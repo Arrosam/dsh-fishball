@@ -46,6 +46,12 @@ export const HOOK = Object.freeze({
   composer: '[data-fishball-deck-composer] textarea', send: '[data-fishball-deck-send]', sent: '[data-fishball-deck-sent]',
   warning: '[data-fishball-deck-front] [data-fishball-deck-pick-warning]', dshComposer: '[data-fbtest-default-composer] textarea',
   notApproving: '[data-fishball-deck-front] [data-fishball-deck-not-approving]',
+  /**
+   * B (the owner, 2026-12-11): the ONE edge flash class (client.asks-style.js), on the answered front card's body and on
+   * the composer copy for a pick; exit copies (drops) are ghosts. The removed fling's hooks must never appear again.
+   */
+  flash: 'fb-deck-flash', ghost: 'fb-deck-ghost', frontBody: '[data-fishball-deck-front] .fb-deck-body', cmpCard: '.fb-cmp-card',
+  removedExit: Object.freeze(['fb-deck-flung', 'fb-deck-stamp', 'fb-deck-flings']),
   figure: '[data-fishball-deck-front] figure.fb-deck-figure', viewer: '[data-fishball-deck-viewer]',
   backTab: (key) => '.fb-deck-layer.fb-deck-back[data-key=' + JSON.stringify(String(key)) + '] .fb-deck-tab',
   retry: '[data-fishball-stream-retry]',

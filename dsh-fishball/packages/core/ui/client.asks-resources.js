@@ -64,11 +64,11 @@ window.__ModuleLoader__.load({
         // The head's sent note stays this long (v4 ④: it replaces the head's title instead of adding a row).
         sentNoteMs: 2600,
         badgeMax: 99,
-        // The mark of an answered card (its tab, the answer row, the fling's stamp).
+        // The mark of an answered card (its tab, the answer row, the pile's count).
         tick: '✓',
-        // How an entry left the front: answered or skipped (the fling's direction and stamp).
+        // How an entry left the front: answered (its border flashes first) or skipped (it slides at once).
         exit: Object.freeze({ answer: 'answer', skip: 'skip' }),
-        // The slid-away window's sheet while its last exits still play (client.asks-deck.js close).
+        // The last answered card while its copy drops and the window waits to close (client.asks-deck.js).
         hidden: 'hidden',
         // The front card's scroll area, found again on a copy of it (the drop keeps its scroll position).
         scrollHook: 'data-fishball-deck-scroll',
@@ -104,7 +104,7 @@ window.__ModuleLoader__.load({
         backSurfacePercent: Object.freeze([82, 60, 40]),
       })
 
-      /** Motion (mockup MOTION, v8 timings). Springs are damped oscillators; the fling is a projectile. */
+      /** Motion (mockup MOTION, v8 timings). Springs are damped oscillators. */
       const MOTION = Object.freeze({
         open: Object.freeze({ ms: 760, zeta: 0.72, hz: 2.0, past: 16 }),
         close: Object.freeze({ ms: 260 }),
@@ -113,11 +113,12 @@ window.__ModuleLoader__.load({
         enter: Object.freeze({ ms: 640, zeta: 0.84, hz: 2.1, dy: 26, fadeFor: 0.24, afterOut: 0.55 }),
         surface: Object.freeze({ ms: 420, zeta: 0.9, hz: 3.2, dy: 16, fadeFor: 0.12, afterOut: 0.5 }),
         pop: Object.freeze({ ms: 520, zeta: 0.45, hz: 3.2, dy: 14 }),
-        fling: Object.freeze({
-          ms: 950, press: 0.07, pressScale: 0.035, flightScale: 0.965, fadeAt: 0.42, fadeFor: 0.3,
-          answer: Object.freeze({ vx: 620, vy: -420, g: 3300, spin: 46 }),
-          skip: Object.freeze({ vx: -560, vy: -300, g: 3300, spin: -40 }),
-        }),
+        /**
+         * One edge flash (the composer copy's on a pick, the answered card's border in green before it slides
+         * down; the owner, 2026-12-11: 「卡片边框先轻微闪一下绿光；再用现有的切换标签动画，把这张问题卡片滑下去」).
+         * The answered card's slide waits this long, so it starts once the flash has played.
+         */
+        flash: Object.freeze({ ms: 520 }),
         slideOut: Object.freeze({ ms: 180, past: 48, fadeFrom: 0.6 }),
         dropChain: Object.freeze({ stagger: 45, minSteps: 2, targetAfter: 0.55 }),
         closeAfterLast: 220,
@@ -129,7 +130,7 @@ window.__ModuleLoader__.load({
         tickMs: 20,
         reducedQuery: '(prefers-reduced-motion: reduce)',
         msPerSecond: 1000,
-        // A motion change: a rotation (switch, answer, send) that the window plays once.
+        // A motion change: a rotation (switch, answer, skip, send) that the window plays once.
         kind: Object.freeze({ rotate: 'rotate' }),
       })
 

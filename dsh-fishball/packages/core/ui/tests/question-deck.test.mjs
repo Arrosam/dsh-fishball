@@ -23,7 +23,7 @@ import { after } from 'node:test'
 import { removedPermissionCard } from './support/ask-card.mjs'
 import { DECK_LIVE, deckLive } from './support/deck-live.mjs'
 import { BLOCK, HOOK, MANAGER, OTHER, REVIEW, STORE, WORDS, asWritten, blockOf, contributedRow, deckFrame, draftOf, entryKey, free, freeCards, headerOf, multi, projectedCard, qCard, reviewCard, single } from './support/deck-cards.mjs'
-import { SETTLE, answer, assertDraft, assertNoSendPort, capture, closeDeck, deckCase, draftNow, frontKey, openedWith, order, pick, pickedLabels, show, sleep, tickOf, until } from './support/deck-steps.mjs'
+import { SETTLE, answer, assertDraft, assertNoSendPort, capture, closeDeck, confirmBy, deckCase, draftNow, frontKey, openedWith, order, pick, pickedLabels, show, sleep, tickOf, until } from './support/deck-steps.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -61,7 +61,7 @@ async function bringToFront(d, key, n = 8) {
   assert.equal(s.deck?.front?.key, key, 'precondition: ' + key + ' is the front: ' + show(s.deck && order(s)))
   return s
 }
-/** Wait until the front card stops moving (its entry motion after a fling): a pointer aimed at it then lands. */
+/** Wait until the front card stops moving (its entry motion after an answer's slide): a pointer aimed at it then lands. */
 async function frontSteady(d, budget = 2000) {
   const read = () => d.run('(() => { const r = document.querySelector(' + show(HOOK.front) + ')?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height].join() : null })()')
   const end = Date.now() + budget
@@ -501,38 +501,46 @@ deckCase('DECK-LAYOUT-EP-02', 'review card', 'R4 layout (the owner, 2026-12-11) 
 })
 
 // ============================================================================ R4 exit animations play once (the owner, 2026-12-11)
-// An answer or a Skip flings a copy of the card sideways; a manual switch (‹ ›) drops copies of the cards in front
-// down and out. Those copies are the deck's exit animation and play once, in the window they were made for: closing
-// the window right after and reopening it from the pile shows no copy of those cards again. Hooks: an exit copy is a
-// .fb-deck-ghost element carrying the card's data-key; a fling's copy is also .fb-deck-flung.
+// B (the owner, 2026-12-11: 「不要现在的回答完成动画了。改成：卡片边框先轻微闪一下绿光；再用现有的切换标签动画，把这张问题卡片滑下去。
+// 动画直接复用，不要另写一套。」): an answer, a Skip and a manual switch (‹ ›) all drop copies of the cards leaving the
+// front down and out — the fling and its stamp are gone. Those copies are the deck's exit animation and play once, in
+// the window they were made for: closing the window right after and reopening it from the pile shows no copy of those
+// cards again. Hooks: an exit copy is a .fb-deck-ghost element carrying the card's data-key; the removed fling's
+// classes (HOOK.removedExit) must never appear.
 const EXIT = Object.freeze({
-  /** How long a row watches the reopened window: well past any exit animation (a fling takes about 1s). */
+  /** How long a row watches the reopened window: well past any exit animation (a drop takes well under 1s). */
   watchMs: 1600,
   budgetMs: 3000,
 })
 /** Page-side, installed before the deck opens: records every exit copy as it appears (inserted or reclassed). */
-const EXIT_PROBE = String(function installExitProbe() {
+const EXIT_PROBE = String(function installExitProbe(hooks) {
   const seen = []
-  const ghost = 'fb-deck-ghost'
-  const note = (el) => seen.push({ key: el.getAttribute('data-key'), flung: el.classList.contains('fb-deck-flung') })
+  const removed = []
+  const note = (el) => seen.push({ key: el.getAttribute('data-key'), classes: [...el.classList].sort() })
+  const look = (el) => {
+    if (el.classList.contains(hooks.ghost)) note(el)
+    for (const name of hooks.removedExit) if (el.classList.contains(name)) removed.push(name)
+  }
   new MutationObserver((records) => {
     for (const r of records) {
-      if (r.type === 'attributes') { if (r.target.classList.contains(ghost) && !String(r.oldValue ?? '').split(/\s+/).includes(ghost)) note(r.target); continue }
-      for (const n of r.addedNodes) if (n.nodeType === 1) for (const el of [n, ...n.querySelectorAll('.' + ghost)]) if (el.classList.contains(ghost)) note(el)
+      if (r.type === 'attributes') { if (!String(r.oldValue ?? '').split(/\s+/).includes(hooks.ghost)) look(r.target); continue }
+      for (const n of r.addedNodes) if (n.nodeType === 1) for (const el of [n, ...n.querySelectorAll('*')]) look(el)
     }
   }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'], attributeOldValue: true })
-  window.exitProbe = { count: () => seen.length, since: (n) => seen.slice(n) }
+  window.exitProbe = { count: () => seen.length, since: (n) => seen.slice(n), removed: () => removed }
 })
 /** A fresh page with the exit probe, showing `frame`, the deck opened. */
 async function exitDeck(t, frame) {
   const d = await live.open(t)
-  await d.run('(' + EXIT_PROBE + ')(), true')
+  await d.run('(' + EXIT_PROBE + ')(' + show(HOOK) + '), true')
   await d.deliver(frame)
   await d.openDeck()
   return d
 }
 const exitMark = (d) => d.run('exitProbe.count()')
 const exitsSince = (d, mark) => d.run('exitProbe.since(' + mark + ')')
+/** B1: no element ever carried a class of the removed fling (fling copy, stamp, fling layer). */
+async function assertNoFling(d, note) { assert.deepEqual(await d.run('exitProbe.removed()'), [], note + ': the removed fling / stamp appeared') }
 /** Close ⌄ at once, wait for the window to be gone, reopen it from the pile; answers the probe mark at the reopen. */
 async function closeAndReopen(d) {
   await d.clickOn(HOOK.close)
@@ -541,37 +549,36 @@ async function closeAndReopen(d) {
   await d.openDeck()
   return mark
 }
-/** Assert that over the watch period after `mark` no copy of `keys` and no fling appeared. */
+/** Assert that over the watch period after `mark` no copy of `keys` appeared. */
 async function assertNoReplay(d, mark, keys, note) {
   await sleep(EXIT.watchMs)
   const after_ = await exitsSince(d, mark)
   assert.deepEqual(after_.filter((x) => keys.includes(x.key)), [], note + ': an exit copy of the exited card(s) replayed in the reopened window')
-  assert.deepEqual(after_.filter((x) => x.flung), [], note + ': a fling played in the reopened window without an answer')
   assert.ok((await d.state()).deck, note + ': the reopened window is open')
 }
-/** The exit rows: what is done on the open deck (`before` first, its own animation let finish), and whether it flings. */
+/** The exit rows: what is done on the open deck (`before` first, its own animation let finish). Every one drops (B). */
 const EXITS = Object.freeze([
-  ['answer', null, (d) => answer(d, 'FBTEST-EXIT answer'), true],
-  ['skip', null, (d) => d.clickOn(HOOK.skip), true],
-  ['manual switch ›', null, async (d) => { await d.clickOn(HOOK.next); await d.clickOn(HOOK.next) }, false],
-  ['manual switch ‹', (d) => d.clickOn(HOOK.next), (d) => d.clickOn(HOOK.prev), false],
-  ['answer, then sent from DSH\'s composer (sent note)', null, async (d) => { await answer(d, 'FBTEST-EXIT early'); await d.sendDraft(true) }, true],
+  ['answer', null, (d) => answer(d, 'FBTEST-EXIT answer')],
+  ['skip', null, (d) => d.clickOn(HOOK.skip)],
+  ['manual switch ›', null, async (d) => { await d.clickOn(HOOK.next); await d.clickOn(HOOK.next) }],
+  ['manual switch ‹', (d) => d.clickOn(HOOK.next), (d) => d.clickOn(HOOK.prev)],
+  ['answer, then sent from DSH\'s composer (sent note)', null, async (d) => { await answer(d, 'FBTEST-EXIT early'); await d.sendDraft(true) }],
 ])
-for (const [row, before, act, flings] of EXITS) {
-  deckCase('DECK-EXIT-ST-01', row, 'R4 exit (the owner, 2026-12-11): ' + row + ' → its exit copies (' + (flings ? 'a fling' : 'drop-out ghosts') + ') play; close ⌄ at once and reopen from the pile → no copy of those cards and no fling appears in the reopened window', async (t) => {
+for (const [row, before, act] of EXITS) {
+  deckCase('DECK-EXIT-ST-01', row, 'R4 exit / B1: ' + row + ' → its exit copies (drop-out ghosts, no fling, no stamp) play; close ⌄ at once and reopen from the pile → no copy of those cards appears in the reopened window', async (t) => {
     const d = await exitDeck(t, deckFrame(freeCards(4, 'FBTEST-EXIT')))
     if (before) { await before(d); await sleep(EXIT.watchMs) }
     const start = await exitMark(d)
     await act(d)
     const exits = await exitsSince(d, start)
     assert.ok(exits.length > 0, 'precondition: the exit animation played')
-    assert.ok(exits.every((x) => x.flung === flings), (flings ? 'answers fling' : 'switches drop, no fling') + ': ' + show(exits))
     const mark = await closeAndReopen(d)
     await assertNoReplay(d, mark, exits.map((x) => x.key), row)
+    await assertNoFling(d, row)
   })
 }
 
-deckCase('DECK-EXIT-ST-02', 'fresh answer animates', 'R4 exit (the owner, 2026-12-11), the control: answer, close ⌄, reopen (no replay); then answering the front in the reopened window flings that card', async (t) => {
+deckCase('DECK-EXIT-ST-02', 'fresh answer animates', 'R4 exit / B2, the control: answer, close ⌄, reopen (no replay); then answering the front in the reopened window drops that card (a ghost of it, no fling)', async (t) => {
   const d = await exitDeck(t, deckFrame(freeCards(3, 'FBTEST-EXIT2')))
   const start = await exitMark(d)
   await answer(d, 'FBTEST-EXIT2 first')
@@ -583,101 +590,311 @@ deckCase('DECK-EXIT-ST-02', 'fresh answer animates', 'R4 exit (the owner, 2026-1
   await answer(d, 'FBTEST-EXIT2 second')
   const end = Date.now() + EXIT.budgetMs
   let fresh = await exitsSince(d, again)
-  while (!fresh.some((x) => x.flung && x.key === front) && Date.now() < end) { await sleep(30); fresh = await exitsSince(d, again) }
-  assert.ok(fresh.some((x) => x.flung && x.key === front), 'the fresh answer flings its card: ' + show(fresh))
+  while (!fresh.some((x) => x.key === front) && Date.now() < end) { await sleep(30); fresh = await exitsSince(d, again) }
+  assert.ok(fresh.some((x) => x.key === front), 'the fresh answer drops its card: ' + show(fresh))
   assert.deepEqual(fresh.filter((x) => first.includes(x.key)), [], 'still no copy of the first answered card')
+  await assertNoFling(d, 'fresh answer')
 })
 
-deckCase('DECK-EXIT-ST-03', 'last answer closes', 'R4 exit (the owner, 2026-12-11) / R7: answering the last card flings it and closes the window; the user sends from DSH\'s composer, the frame drops the cards, a new card arrives and the owner reopens from the pile at once → no copy of the answered cards and no fling', async (t) => {
+deckCase('DECK-EXIT-ST-03', 'last answer closes', 'R4 exit / R7 / B5: answering the last card drops it and closes the window; the user sends from DSH\'s composer, the frame drops the cards, a new card arrives and the owner reopens from the pile at once → no copy of the answered cards', async (t) => {
   const cards = freeCards(2, 'FBTEST-EXIT3')
   const d = await exitDeck(t, deckFrame(cards))
   const start = await exitMark(d)
   await answer(d, 'FBTEST-EXIT3 one')
   await answer(d, 'FBTEST-EXIT3 two')
-  const exited = (await exitsSince(d, start)).filter((x) => x.flung).map((x) => x.key)
-  assert.deepEqual([...new Set(exited)].sort(), cards.map((c) => entryKey(c)).sort(), 'precondition: both cards flung')
   assert.equal((await until(d, (x) => x.deck === null, GEOM.sentMs + GEOM.sentSlackMs)).deck, null, 'the window closed after the last answer')
+  const exited = [...new Set((await exitsSince(d, start)).map((x) => x.key))]
+  assert.deepEqual(cards.map((c) => entryKey(c)).filter((k) => !exited.includes(k)), [], 'precondition: both cards dropped: ' + show(exited))
   await d.sendDraft(true)
   await d.deliver(deckFrame([]))
   const mark = await exitMark(d)
   await d.deliver(deckFrame([qCard([free('q', 'FBTEST-EXIT3 new?')])]))
   await d.openDeck()
   await assertNoReplay(d, mark, exited, 'reopened after the last answer and the send')
+  await assertNoFling(d, 'last answer')
   await assertNoSendPort(d)
 })
 
-// ============================================================================ R10 the last card's exit plays to its end (owner bug, 2026-12-11)
+// ============================================================================ R10 / B5 the last card's exit plays to its end
 // When the LAST card leaves the deck (the last answerable question confirmed or skipped, or the last cards sent
-// from DSH's composer) its exit copies (a fling, or drop-outs) play to their end: the window may slide away, but it
-// stays MOUNTED, the copy inside it, until every exit in flight has ended; only then is the deck no longer open
-// (fishball-asks:open cleared) and the window unmounted. Real Chromium timers, sampled page-side every frame.
-const LAST = Object.freeze({
-  /** MOTION.fling.ms (the requirement's fling duration) and the slack allowed for timer and frame rounding. */
-  flingMs: 950, slackMs: 120,
-  watchMs: 4000, sampleMs: 16,
-})
-/** Page-side: samples every frame the deck root, every exit copy (.fb-deck-ghost) and the stored open state. */
+// from DSH's composer) its exit copies (drop-outs) play to their end: the window may slide away, but it stays MOUNTED,
+// the copy inside it, until every exit in flight has ended; only then is the deck no longer open (fishball-asks:open
+// cleared) and the window unmounted. B5: an answer flashes first, then drops (a Skip drops at once); while it drops
+// nothing surfaces in its place (the live front card is not shown). Real Chromium timers, sampled page-side every frame.
+const LAST = Object.freeze({ watchMs: 4000, sampleMs: 16 })
+/** Page-side: samples every frame the deck root, the live front, every exit copy (.fb-deck-ghost), the stored open state and the confirm / skip time. */
 const LAST_PROBE = String(function installLastProbe(sampleMs, watchMs, hooks) {
   const samples = []
   const start = performance.now()
   const stored = () => { try { return sessionStorage.getItem('fishball-asks:open') } catch { return null } }
+  const shown = (el) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden' && Number(getComputedStyle(el).opacity) > 0
   const ghosts = new Map()
+  const acts = []
+  const onAct = (e) => {
+    const el = e.target instanceof Element ? e.target : null
+    if (!el) return
+    if (e.type === 'keydown' && e.key === 'Enter' && !e.shiftKey && el.closest(hooks.composer)) acts.push(performance.now() - start)
+    if (e.type === 'click' && (el.closest(hooks.send) || el.closest(hooks.skip))) acts.push(performance.now() - start)
+  }
+  document.addEventListener('keydown', onAct, true)
+  document.addEventListener('click', onAct, true)
   const tick = () => {
     const t = performance.now() - start
     const root = document.querySelector(hooks.deck)
-    for (const g of document.querySelectorAll('.fb-deck-ghost')) if (!ghosts.has(g)) ghosts.set(g, { key: g.getAttribute('data-key'), flung: g.classList.contains('fb-deck-flung'), from: t, to: null })
+    for (const g of document.querySelectorAll('.' + hooks.ghost)) if (!ghosts.has(g)) ghosts.set(g, { key: g.getAttribute('data-key'), from: t, to: null })
     const flying = []
     for (const [g, rec] of ghosts) {
       if (rec.to === null && !g.isConnected) rec.to = t
       if (g.isConnected) flying.push({ key: rec.key, inRoot: !!root && root.contains(g) })
     }
-    samples.push({ t, root: !!root, open: stored(), flying })
+    samples.push({ t, root: !!root, open: stored(), front: shown(document.querySelector(hooks.front)), flying })
     if (t < watchMs) setTimeout(tick, sampleMs)
   }
   tick()
-  window.lastProbe = { samples: () => samples, ghosts: () => [...ghosts.values()] }
+  window.lastProbe = { samples: () => samples, ghosts: () => [...ghosts.values()], acts: () => acts }
 })
-/** Start sampling now, run `act`, wait the watch period; answers { samples, ghosts }. */
+/** Start sampling now, run `act`, wait the watch period; answers { samples, ghosts, acts }. */
 async function watchLast(d, act) {
   await d.run('(' + LAST_PROBE + ')(' + LAST.sampleMs + ',' + LAST.watchMs + ',' + show(HOOK) + '), true')
   await act()
   await sleep(LAST.watchMs)
-  return { samples: await d.run('lastProbe.samples()'), ghosts: await d.run('lastProbe.ghosts()') }
+  return { samples: await d.run('lastProbe.samples()'), ghosts: await d.run('lastProbe.ghosts()'), acts: await d.run('lastProbe.acts()') }
 }
-/** The R10 oracle over one watch. */
-function assertLastExit({ samples, ghosts }, { flung }, note) {
-  const exits = ghosts.filter((g) => !flung || g.flung)
-  assert.ok(exits.length > 0, note + ': precondition: the last exit played (' + (flung ? 'a fling' : 'exit copies') + '): ' + show(ghosts))
-  assert.ok(exits.every((g) => g.to !== null), note + ': every exit ended within the watch: ' + show(exits))
-  if (flung) for (const g of exits) assert.ok(g.to - g.from >= LAST.flingMs - LAST.slackMs, note + ': the fling ran its course (' + Math.round(g.to - g.from) + 'ms < ' + LAST.flingMs + 'ms): ' + show(g))
+/** The R10 / B5 oracle over one watch; `flash`: the drop waits for the flash (an answer) or starts at once (a Skip). */
+function assertLastExit({ samples, ghosts, acts }, { flash }, note) {
+  assert.ok(ghosts.length > 0, note + ': precondition: the last exit played (drop copies): ' + show(ghosts))
+  assert.ok(ghosts.every((g) => g.to !== null), note + ': every exit ended within the watch: ' + show(ghosts))
+  assert.ok(acts.length > 0, note + ': precondition: the confirm / Skip was seen')
+  const from = Math.min(...ghosts.map((g) => g.from)) - acts[0]
+  if (flash) assert.ok(from >= FLASH.ms - FLASH.slackMs, note + ': the drop started ' + Math.round(from) + 'ms after the confirm, before the ' + FLASH.ms + 'ms flash')
+  else assert.ok(from < FLASH.ms - FLASH.slackMs, note + ': a Skip drops at once (started after ' + Math.round(from) + 'ms)')
   const inFlight = samples.filter((s) => s.flying.length > 0)
   assert.ok(inFlight.length > 0, note + ': precondition: sampled in flight')
   const bad = inFlight.filter((s) => !s.root || s.flying.some((f) => !f.inRoot) || s.open !== '1')
   assert.deepEqual(bad.slice(0, 3), [], note + ': while an exit is in flight the window is mounted, the copy inside it, the deck still open')
-  const end = Math.max(...exits.map((g) => g.to))
+  assert.deepEqual(inFlight.filter((s) => s.front).slice(0, 3), [], note + ': nothing surfaces while the last card drops (the live front is not shown)')
+  const end = Math.max(...ghosts.map((g) => g.to))
   const gone = samples.find((s) => !s.root)
   assert.ok(gone, note + ': the window unmounts afterwards')
   assert.ok(gone.t >= end, note + ': unmounted at ' + Math.round(gone.t) + 'ms, before the exit ended at ' + Math.round(end) + 'ms')
   assert.notEqual(samples.at(-1).open, '1', note + ': the deck is no longer open at the end')
 }
+/** Confirm on the card without waiting for the deck to move on (the watch measures it). */
+const enter = async (d, text) => { await d.replace(text); await d.key('Enter') }
 const LAST_ROWS = Object.freeze([
-  ['a single card, answered', 1, async (d) => answer(d, 'FBTEST-LAST one'), true],
-  ['a single card, skipped', 1, async (d) => d.clickOn(HOOK.skip), true],
-  ['two cards, the second answered last', 2, async (d) => answer(d, 'FBTEST-LAST two'), true, async (d) => answer(d, 'FBTEST-LAST first')],
-  ['two cards, the second skipped last', 2, async (d) => d.clickOn(HOOK.skip), true, async (d) => answer(d, 'FBTEST-LAST first')],
+  ['a single card, answered', 1, async (d) => enter(d, 'FBTEST-LAST one'), true],
+  ['a single card, skipped', 1, async (d) => d.clickOn(HOOK.skip), false],
+  ['two cards, the second answered last', 2, async (d) => enter(d, 'FBTEST-LAST two'), true, async (d) => answer(d, 'FBTEST-LAST first')],
+  ['two cards, the second skipped last', 2, async (d) => d.clickOn(HOOK.skip), false, async (d) => answer(d, 'FBTEST-LAST first')],
 ])
-for (const [row, n, act, flung, before] of LAST_ROWS) {
-  deckCase('DECK-LAST-ST-01', row, 'R10: ' + row + ' → the last card\'s fling plays its whole ' + LAST.flingMs + 'ms inside the still-mounted window (the deck still open); only after it ends is the window unmounted and the deck closed', async (t) => {
+for (const [row, n, act, flash, before] of LAST_ROWS) {
+  deckCase('DECK-LAST-ST-01', row, 'R10 / B5: ' + row + ' → ' + (flash ? 'the border flash, then' : 'at once') + ' the last card drops inside the still-mounted window (the deck still open), nothing surfacing in its place; only after the drop ends is the window unmounted and the deck closed', async (t) => {
     const d = await opened(t, deckFrame(freeCards(n, 'FBTEST-LAST')))
-    // The earlier card's own fling ends first: the watch then sees only the last card's exit.
+    // The earlier card's own drop ends first: the watch then sees only the last card's exit.
     if (before) { await before(d); await sleep(EXIT.watchMs); await frontSteady(d) }
     const watch = await watchLast(d, () => act(d))
-    assertLastExit(watch, { flung }, row)
+    assertLastExit(watch, { flash }, row)
     const s = await d.state()
     assert.equal(s.deck, null)
     assert.equal(s.pile?.done, WORDS.done(n), show(s.pile))
   })
 }
+
+// ============================================================================ B the answered card's flash and slide
+/**
+ * B2–B6. The flash is the one edge flash class (HOOK.flash) on the front card's body, its outline soft green; its
+ * duration is MOTION.flash.ms (client.asks-resources.js), restated here. The slide reuses the manual switch: the same
+ * drop copies (ghost classes) moving straight down.
+ */
+const FLASH = Object.freeze({ ms: 520, slackMs: 120, watchMs: 2400, sampleMs: 16, quietMs: 1500 })
+/** Page-side: every frame the live front (key, shown), its body's flash and outline colour, the composer copy's flash, each exit copy's top; the confirm / Skip / switch times; the removed fling classes. */
+const FLASH_PROBE = String(function installFlashProbe(hooks, sampleMs, capMs) {
+  const t0 = performance.now()
+  const now = () => performance.now() - t0
+  const samples = [], acts = [], removed = []
+  const ghosts = new Map()
+  const onAct = (e) => {
+    const el = e.target instanceof Element ? e.target : null
+    if (!el) return
+    if (e.type === 'keydown' && e.key === 'Enter' && !e.shiftKey && el.closest(hooks.composer)) acts.push({ t: now(), kind: 'confirm' })
+    if (e.type !== 'click') return
+    const kind = el.closest(hooks.send) ? 'confirm' : el.closest(hooks.skip) ? 'skip' : el.closest(hooks.next) || el.closest(hooks.prev) || el.closest(hooks.tab) ? 'switch' : null
+    if (kind) acts.push({ t: now(), kind })
+  }
+  document.addEventListener('keydown', onAct, true)
+  document.addEventListener('click', onAct, true)
+  const shown = (el) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'
+  const tick = () => {
+    const t = now()
+    const front = document.querySelector(hooks.front)
+    const body = document.querySelector(hooks.frontBody)
+    const cmp = document.querySelector(hooks.cmpCard)
+    for (const g of document.querySelectorAll('.' + hooks.ghost)) {
+      if (!ghosts.has(g)) ghosts.set(g, { key: g.getAttribute('data-key'), classes: [...g.classList].sort(), from: t, tops: [] })
+      if (g.isConnected) ghosts.get(g).tops.push(g.getBoundingClientRect().top)
+    }
+    for (const name of hooks.removedExit) if (document.querySelector('.' + name)) removed.push(name)
+    samples.push({
+      t, front: front?.getAttribute('data-fishball-deck-card') ?? null, frontShown: shown(front),
+      flash: !!body?.classList.contains(hooks.flash), outline: body ? getComputedStyle(body).outlineColor : null,
+      cmpFlash: !!cmp?.classList.contains(hooks.flash), cmpOutline: cmp ? getComputedStyle(cmp).outlineColor : null,
+    })
+    if (t < capMs) setTimeout(tick, sampleMs)
+  }
+  tick()
+  window.flashProbe = { read: () => ({ samples, acts, removed, ghosts: [...ghosts.values()] }) }
+})
+/** A page showing `frame` with the deck open (after `options.before(d)`), then the flash probe installed. */
+async function flashDeck(t, frame, options = {}) {
+  const d = await opened(t, frame, options)
+  if (options.before) await options.before(d)
+  await frontSteady(d)
+  await d.run('(' + FLASH_PROBE + ')(' + show(HOOK) + ',' + FLASH.sampleMs + ',' + (FLASH.watchMs * 4) + '), true')
+  return d
+}
+const flashRead = (d) => d.run('flashProbe.read()')
+/** OKLab (L, a, b) → linear sRGB (Björn Ottosson's matrices): enough to tell the hue's dominant channel. */
+function oklabToRgb(L, a, b) {
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3
+  const s = (L - 0.0894841775 * a - 1.2914855480 * b) ** 3
+  return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s]
+}
+/** A computed CSS colour as [r, g, b, alpha] (rgb(), rgba(), color(srgb …), oklab() or oklch(); Chromium serialises an animated color-mix in OKLab). */
+function rgbaOf(text) {
+  const t = String(text ?? '')
+  const n = t.match(/-?[\d.]+/g)?.map(Number) ?? []
+  if (/^oklab\(/.test(t)) return [...oklabToRgb(n[0], n[1], n[2]), n[3] ?? 1]
+  if (/^oklch\(/.test(t)) { const h = (n[2] * Math.PI) / 180; return [...oklabToRgb(n[0], n[1] * Math.cos(h), n[1] * Math.sin(h)), n[3] ?? 1] }
+  if (/^color\(/.test(t)) return [n[0], n[1], n[2], n[3] ?? 1]
+  return [n[0] / 255, n[1] / 255, n[2] / 255, n[3] ?? 1]
+}
+/** B2 "soft green": the most visible sampled outline is green (its green channel above red and blue). */
+function assertGreen(outlines, note) {
+  const colours = outlines.map(rgbaOf).filter(([, , , a]) => a > 0)
+  assert.ok(colours.length > 0, note + ': the flash shows a coloured outline: ' + show(outlines.slice(0, 5)))
+  const [r, g, b] = colours.sort((x, y) => y[3] - x[3])[0]
+  assert.ok(g > r && g > b, note + ': the flash is green: ' + show([r, g, b]) + ' from ' + show(outlines.find((o) => rgbaOf(o)[3] > 0)))
+}
+const ROTATION = Object.freeze({ confirm: Object.freeze([['Enter', (d) => d.key('Enter')], ['the arrow', (d) => d.clickOn(HOOK.send)]]) })
+
+for (const [way, press] of ROTATION.confirm) {
+  deckCase('DECK-FLASH-ST-01', 'confirm by ' + way, 'B1/B2: three cards; the front confirmed by ' + way + ' → the block holds the answer at once (the card still in front); the front body flashes (the flash class, a green outline) at once; only after the ' + FLASH.ms + 'ms flash a drop copy of it moves straight down, carrying the same classes as a manual switch\'s copy; the next card surfaces; no fling, no stamp', async (t) => {
+    const cards = freeCards(3, 'FBTEST-FL')
+    const [[c0, q0], [c1, q1]] = cards.map((c) => [c, c.questions[0]])
+    const d = await flashDeck(t, deckFrame(cards))
+    await d.replace('FBTEST answered')
+    await press(d)
+    const draft = await draftNow(d)
+    const early = await flashRead(d)
+    assert.equal(early.samples.at(-1).front, entryKey(c0), 'precondition: read while the answered card is still in front')
+    assert.ok(draft.includes(headerOf(c0, q0) + BLOCK.newline + 'FBTEST answered'), 'the answer is in the block at once: ' + show(draft))
+    await sleep(FLASH.watchMs)
+    const { samples, acts, removed, ghosts } = await flashRead(d)
+    const at = acts.find((a) => a.kind === 'confirm')?.t
+    assert.ok(at !== undefined, 'precondition: the confirm was seen')
+    const flashing = samples.filter((s) => s.flash && s.t >= at)
+    assert.ok(flashing.length > 0, 'the front body flashes')
+    assert.ok(flashing[0].t - at < FLASH.slackMs, 'the flash starts at the confirm (after ' + Math.round(flashing[0].t - at) + 'ms)')
+    assert.ok(flashing.every((s) => s.front === entryKey(c0)), 'it is the answered card that flashes')
+    assertGreen(flashing.map((s) => s.outline), way)
+    const drops = ghosts.filter((g) => g.key === entryKey(c0))
+    assert.ok(drops.length > 0, 'a drop copy of the answered card: ' + show(ghosts.map((g) => g.key)))
+    const from = Math.min(...drops.map((g) => g.from)) - at
+    assert.ok(from >= FLASH.ms - FLASH.slackMs, 'the slide starts only after the flash (' + Math.round(from) + 'ms < ' + FLASH.ms + 'ms)')
+    assert.ok(drops.some((g) => g.tops.length > 1 && g.tops.at(-1) > g.tops[0]), 'the copy moves down: ' + show(drops.map((g) => g.tops.slice(0, 2).concat(g.tops.slice(-1)))))
+    assert.deepEqual(removed, [], 'no fling, no stamp')
+    assert.equal(samples.at(-1).front, entryKey(c1), 'the next card surfaced')
+    const s = await d.state()
+    assert.equal(tickOf(s, entryKey(c0)), true, 'the answered card is behind with ✓')
+    await assertDraft(d, draftOf([[c0, q0, 'FBTEST answered']], [c1, q1]))
+    // The control: a manual switch's drop copy carries the same classes (the switch animation is reused).
+    const mark = ghosts.length
+    await d.clickOn(HOOK.next)
+    await sleep(FLASH.quietMs)
+    const switched = (await flashRead(d)).ghosts.slice(mark)
+    assert.ok(switched.length > 0, 'precondition: the switch dropped a copy')
+    assert.deepEqual(drops[0].classes, switched[0].classes, 'the answer\'s copy is the switch\'s')
+  })
+}
+
+/** B3 DT: what is done while the flash is pending → the deck rotates once. [row, act, the front after it, whether ‹ › / tab moved it]. */
+const DURING = Object.freeze([
+  ['a second Enter', (d) => d.key('Enter'), 1],
+  ['the arrow', (d) => d.clickOn(HOOK.send), 1],
+  ['Skip', (d) => d.clickOn(HOOK.skip), 1],
+  ['›', (d) => d.clickOn(HOOK.next), 1],
+  ['a tab click on the third card', async (d, cards) => { const p = await tabSpot(d, entryKey(cards[2])); assert.ok(p, 'precondition: its tab is reachable'); await d.click(p.x, p.y) }, 2],
+])
+for (const [row, act, front] of DURING) {
+  deckCase('DECK-FLASH-ST-02', row + ' during the flash', 'B3: three cards; Enter confirms the first, then ' + row + ' while its flash is pending → one rotation only: card ' + (front + 1) + ' in front and staying there after the flash and the drop; the first answered (✓), the second neither answered nor skipped', async (t) => {
+    const cards = freeCards(3, 'FBTEST-DUR')
+    const [[c0, q0], [c1, q1]] = cards.map((c) => [c, c.questions[0]])
+    const d = await flashDeck(t, deckFrame(cards), { width: GEOM.wide })
+    await d.replace('FBTEST once')
+    await d.key('Enter')
+    await act(d, cards)
+    await sleep(FLASH.watchMs)
+    const { acts } = await flashRead(d)
+    assert.ok(acts.length >= 2 && acts[1].t - acts[0].t < FLASH.ms, 'precondition: the second act came during the flash: ' + show(acts))
+    const s = await settled(d)
+    assert.equal(s.deck.front.key, entryKey(cards[front]), 'one rotation: ' + show(order(s)))
+    assert.equal(s.deck.count, (front + 1) + ' / 3')
+    assert.equal(tickOf(s, entryKey(c0)), true, 'the first is answered')
+    const second = front === 1 ? draftOf([[c0, q0, 'FBTEST once']], [c1, q1]) : draftOf([[c0, q0, 'FBTEST once']], [cards[2], cards[2].questions[0]])
+    await assertDraft(d, second, 'the second card is neither answered nor skipped')
+  })
+}
+
+deckCase('DECK-FLASH-ST-03', 'Skip slides at once', 'B4: Skip on the front → no flash on it; its drop copy starts at once (before the flash duration); the next card surfaces; the block holds [skip]', async (t) => {
+  const cards = freeCards(2, 'FBTEST-SK')
+  const [[c0, q0], [c1, q1]] = cards.map((c) => [c, c.questions[0]])
+  const d = await flashDeck(t, deckFrame(cards))
+  await d.clickOn(HOOK.skip)
+  await sleep(FLASH.watchMs)
+  const { samples, acts, ghosts, removed } = await flashRead(d)
+  const at = acts.find((a) => a.kind === 'skip')?.t
+  assert.ok(at !== undefined, 'precondition: the Skip was seen')
+  assert.deepEqual(samples.filter((s) => s.flash && s.t >= at).slice(0, 2), [], 'no flash on a Skip')
+  const drops = ghosts.filter((g) => g.key === entryKey(c0))
+  assert.ok(drops.length > 0, 'a drop copy of the skipped card')
+  assert.ok(Math.min(...drops.map((g) => g.from)) - at < FLASH.ms - FLASH.slackMs, 'the slide starts at once')
+  assert.deepEqual(removed, [])
+  assert.equal(samples.at(-1).front, entryKey(c1))
+  await assertDraft(d, draftOf([[c0, q0, BLOCK.skip]], [c1, q1]))
+})
+
+deckCase('DECK-FLASH-EP-01', 'reduced motion', 'B6: with prefers-reduced-motion: reduce, Enter confirms and the next card is in front at once (no wait for the flash)', async (t) => {
+  const cards = freeCards(2, 'FBTEST-RM')
+  const d = await flashDeck(t, deckFrame(cards), { before: (x) => x.reduceMotion() })
+  assert.equal(await d.run('matchMedia("(prefers-reduced-motion: reduce)").matches'), true, 'precondition: reduced motion')
+  await d.replace('FBTEST reduced')
+  await d.key('Enter')
+  await sleep(FLASH.quietMs)
+  const { samples, acts } = await flashRead(d)
+  const at = acts.find((a) => a.kind === 'confirm')?.t
+  assert.ok(at !== undefined, 'precondition: the confirm was seen')
+  const surfaced = samples.find((s) => s.t >= at && s.front === entryKey(cards[1]))
+  assert.ok(surfaced, 'the next card surfaced')
+  assert.ok(surfaced.t - at < FLASH.ms - FLASH.slackMs, 'at once (after ' + Math.round(surfaced.t - at) + 'ms, the flash being ' + FLASH.ms + 'ms)')
+})
+
+deckCase('DECK-FLASH-EP-02', 'one shared flash', 'B2: the pick flash on the composer copy and the answered card\'s border flash are the same flash class, each in its own colour (the pick in the question\'s kind colour, the answer in green)', async (t) => {
+  const cards = [qCard([single('q', 'FBTEST-SH which?', ['North', 'South'])]), qCard([free('q', 'FBTEST-SH other?')])]
+  const d = await flashDeck(t, deckFrame(cards))
+  await d.clickOn(HOOK.option('North'))
+  await sleep(FLASH.ms + FLASH.slackMs)
+  await capture(d)
+  await sleep(FLASH.quietMs)
+  const { samples } = await flashRead(d)
+  const picks = samples.filter((s) => s.cmpFlash).map((s) => s.cmpOutline)
+  const answers = samples.filter((s) => s.flash).map((s) => s.outline)
+  assert.ok(picks.length > 0, 'the pick flashes the composer copy with the flash class')
+  assert.ok(answers.length > 0, 'the answer flashes the card body with the flash class')
+  assertGreen(answers, 'the answer')
+  const visible = (list) => list.map(rgbaOf).filter(([, , , a]) => a > 0).sort((x, y) => y[3] - x[3])[0]
+  assert.notDeepEqual(visible(picks)?.slice(0, 3), visible(answers)?.slice(0, 3), 'each use its own colour')
+})
 
 // ============================================================================ R5 stack geometry
 /** Page-side: the deck's geometry (viewport CSS px). */
@@ -1339,7 +1556,7 @@ for (const [row, lang, make, steps, labels = PICKS.labels] of WARN_ROWS) {
   })
 }
 
-deckCase('DECK-ANS-ST-01', 'Enter confirms', 'R2/R7/A4: Enter with text confirms the front question: the card is flung and goes behind with ✓ on its tab, the next unanswered card is the front with its own empty field; DSH\'s draft holds the answered section, then the new front\'s header with nothing under it; nothing is POSTed', async (t) => {
+deckCase('DECK-ANS-ST-01', 'Enter confirms', 'R2/R7/A4: Enter with text confirms the front question: the card slides down (B) and goes behind with ✓ on its tab, the next unanswered card is the front with its own empty field; DSH\'s draft holds the answered section, then the new front\'s header with nothing under it; nothing is POSTed', async (t) => {
   const cards = freeCards(3, 'FBTEST-CAP')
   const d = await opened(t, deckFrame(cards))
   await answer(d, 'FBTEST captured')
@@ -1361,6 +1578,8 @@ for (const [label, text] of [['empty', ''], ['spaces', '   ']]) {
     if (text) await d.type(text)
     await d.key('Enter')
     await d.clickOn(HOOK.send).catch(() => {})
+    // B2: a confirm moves the deck only after its flash; wait past it before reading.
+    await sleep(FLASH.ms + FLASH.slackMs)
     const s = await d.state()
     assert.equal(s.deck.front.key, entryKey(cards[0]))
     assert.equal(s.deck.backs.some((b) => b.tab.includes(WORDS.tick)), false)
@@ -1381,8 +1600,7 @@ for (const lang of ['en', 'zh']) {
     assert.equal(s.deck.composer.value, 'one\ntwo')
     assert.equal(s.deck.front.key, entryKey(cards[0]), 'no confirm')
     assert.equal(s.deck.send.label, WORDS.sendLabel[lang])
-    await d.clickOn(HOOK.send)
-    s = await d.state()
+    s = await confirmBy(d, () => d.clickOn(HOOK.send))
     assert.equal(s.deck.front.key, entryKey(cards[1]), 'confirmed by the arrow')
     assert.equal(tickOf(s, entryKey(cards[0])), true, 'its tab shows ✓')
     await assertDraft(d, draftOf([[cards[0], cards[0].questions[0], 'one\ntwo']], [cards[1], cards[1].questions[0]]))
@@ -1442,7 +1660,7 @@ for (const [label, fault] of STORAGE_FAULTS) {
     await d.clickOn(HOOK.next)
     await d.clickOn(HOOK.prev)
     assert.equal((await d.state()).deck.composer.value, 'FBTEST kept')
-    await d.key('Enter')
+    await capture(d)
     await answer(d, 'FBTEST second')
     await assertDraft(d, blockOf([[cards[0], cards[0].questions[0], 'FBTEST kept'], [cards[1], cards[1].questions[0], 'FBTEST second']]))
     await assertNoSendPort(d, label)
@@ -1525,7 +1743,7 @@ deckCase('DECK-BLOCK-EP-01', 'formatting', 'R3: a question with newline / tab / 
   await d.type('first line')
   await d.key('Enter', ['shift'])
   await d.type('second line')
-  await d.key('Enter')
+  await capture(d)
   const want = [
     '[ask:' + spaced.cardId + '/q] FBTEST-F spaced question here?', 'FBTEST spaced answer',
     '[ask:' + odd.cardId + '/' + encodeURIComponent('q 1/ä?') + '] FBTEST-F odd id?', 'FBTEST odd answer',
@@ -2120,7 +2338,7 @@ const CLOSES = Object.freeze([
   ['3 cards, skip, answer, answer', 3, ['s', 'a', 'a'], true],
 ])
 for (const [row, n, acts, closes] of CLOSES) {
-  deckCase('DECK-DONE-BVA-01', row, 'R7: ' + row + ' → ' + (closes ? 'the last unanswered one confirmed: the window closes after the fling; the pile reads ✓ ' + acts.length : 'one still unanswered: the window stays, the answered tabs show ✓'), async (t) => {
+  deckCase('DECK-DONE-BVA-01', row, 'R7: ' + row + ' → ' + (closes ? 'the last unanswered one confirmed: the window closes after its flash and drop; the pile reads ✓ ' + acts.length : 'one still unanswered: the window stays, the answered tabs show ✓'), async (t) => {
     const cards = freeCards(n, 'FBTEST-DONE-' + n)
     const d = await opened(t, deckFrame(cards))
     for (const act of acts) {
@@ -2173,7 +2391,7 @@ deckCase('DECK-RET-ST-01', 'returned answers', 'returnedAnswers on a pending car
 })
 
 // ============================================================================ R9 a host without the input face
-deckCase('DECK-HOST-EP-01', 'no input face', 'R9: a dock without inputActions / useInput still draws the pile and the deck; picks, typing and confirm work (fling, ✓), the last answer closes the window; no error', async (t) => {
+deckCase('DECK-HOST-EP-01', 'no input face', 'R9: a dock without inputActions / useInput still draws the pile and the deck; picks, typing and confirm work (the slide, ✓), the last answer closes the window; no error', async (t) => {
   const cards = [qCard([single('q', 'FBTEST-HOST pick?', ['Yes', 'No'])]), qCard([free('q', 'FBTEST-HOST text?')])]
   const d = await live.open(t, { noInput: true })
   await d.deliver(deckFrame(cards))
@@ -2181,8 +2399,7 @@ deckCase('DECK-HOST-EP-01', 'no input face', 'R9: a dock without inputActions / 
   await d.openDeck()
   await d.clickOn(HOOK.option('Yes'))
   assert.equal((await d.state()).deck.composer.value, 'Yes')
-  await d.key('Enter')
-  let s = await d.state()
+  let s = await confirmBy(d, () => d.key('Enter'))
   assert.equal(s.deck.front.key, entryKey(cards[1]))
   assert.equal(tickOf(s, entryKey(cards[0])), true)
   await answer(d, 'FBTEST host')

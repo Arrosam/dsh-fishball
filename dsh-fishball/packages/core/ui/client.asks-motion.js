@@ -108,19 +108,17 @@ window.__ModuleLoader__.load({
         run(ms, frame, () => copy.remove())
       }
 
-      /** v3 ④: a copy of the answered front card is thrown off under gravity, a stamp saying what happened. */
-      function fling(copy, box, layer, kind) {
-        const P = MOTION.fling
-        const v = P[kind]
-        playExit(copy, box, layer, P.ms, (t) => {
-          if (t < P.press) { copy.style.transform = 'scale(' + (1 - P.pressScale * (t / P.press)) + ')'; return }
-          const u = t - P.press
-          const x = v.vx * u
-          const y = v.vy * u + 0.5 * v.g * u * u
-          const turn = v.spin * u + 0.5 * v.spin * u * u
-          copy.style.transform = 'translate(' + x + 'px,' + y + 'px) rotate(' + turn + 'deg) scale(' + P.flightScale + ')'
-          copy.style.opacity = String(1 - clamp01((u - P.fadeAt) / P.fadeFor))
-        })
+      /**
+       * Plays `flashClass`'s CSS animation on `element` once (again if it is still running), and takes the
+       * class off when it ends, so a copy made of the element later (a drop) does not play it again. The
+       * stylesheet turns it off under reduced motion, as every deck animation.
+       */
+      function flash(element, flashClass) {
+        if (!element) return
+        element.classList.remove(flashClass)
+        void element.offsetWidth
+        element.classList.add(flashClass)
+        element.addEventListener('animationend', () => element.classList.remove(flashClass), { once: true })
       }
 
       /**
@@ -155,7 +153,7 @@ window.__ModuleLoader__.load({
         springTo(MOTION.pop, (left) => { element.style.transform = 'translateY(' + MOTION.pop.dy * left + 'px)' }, () => { element.style.transform = '' })
       }
 
-      const MOTION_FN = Object.freeze({ reduced, seconds, run, rel, ghost, snapshot, pushLayers, floatIn, fling, slideOut, slideOpen, slideClose, pop })
+      const MOTION_FN = Object.freeze({ reduced, seconds, run, rel, ghost, snapshot, pushLayers, floatIn, flash, slideOut, slideOpen, slideClose, pop })
       return { motion: MOTION_FN }
     }
     return { part }

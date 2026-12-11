@@ -23,6 +23,7 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { askCards, askFrame } from '../support/ask-card.mjs'
 import { BROWSER, deckLive } from '../support/deck-live.mjs'
 import { HOOK, deckFrame, free, qCard, single } from '../support/deck-cards.mjs'
+import { answer } from '../support/deck-steps.mjs'
 import { BAD_FRAMES, HEALTH, HEALTH_HOOK, LANGS, NOTICE_TEXT, TIME } from './constants.mjs'
 import { dockPage } from './page.mjs'
 
@@ -47,14 +48,13 @@ export function registerStreamCases() {
     if (!chromeBinary()) { t.skip(BROWSER.skipNoChrome); return }
     await fn(t)
   })
-  /** An open deck with one answered question in front of an unanswered one. */
+  /** An open deck with one answered question behind the unanswered one now in front (B: after its flash and slide). */
   const openDeck = async (c, options) => {
     const card = qCard([single('q1', 'FBTEST-H first?', ['Yes', 'No']), single('q2', 'FBTEST-H second?', ['Yes', 'No'])])
     const d = await live.open(c, options)
     await d.deliver(deckFrame([card]))
     await d.openDeck()
-    await d.replace('Yes')
-    await d.key('Enter')
+    await answer(d, 'Yes')
     return { d, card }
   }
 

@@ -8,7 +8,7 @@ window.__ModuleLoader__.load({
   id: 'fishball-ui',
   chunk: 'client.asks-style.js',
   factory() {
-    function part({ ASKS_UI, LAYOUT, HOVER, IMAGE }) {
+    function part({ ASKS_UI, LAYOUT, HOVER, IMAGE, MOTION }) {
       const C = Object.freeze({
         id: 'fishball-asks-style', pile: 'fb-deck-pile', miniTabs: 'fb-deck-mini-tabs', dot: 'fb-deck-dot', count: 'fb-deck-count',
         peek: 'fb-deck-peek', done: 'fb-deck-done', chevron: 'fb-deck-chevron', sentLine: 'fb-deck-sent', tick: 'fb-deck-tick', wait: 'fb-deck-wait',
@@ -19,17 +19,17 @@ window.__ModuleLoader__.load({
         shield: 'fb-deck-shield', time: 'fb-deck-time', context: 'fb-deck-context', figure: 'fb-deck-figure', detail: 'fb-deck-detail',
         answer: 'fb-deck-answer', qLine: 'fb-deck-q-line', qText: 'fb-deck-q-text', qHint: 'fb-deck-q-hint', options: 'fb-deck-options',
         option: 'fb-deck-option', mark: 'fb-deck-mark', optBody: 'fb-deck-opt-body', approves: 'fb-deck-approves', foot: 'fb-deck-foot',
-        state: 'fb-deck-state', pickWarning: 'fb-deck-pick-warning', ghostBtn: 'fb-deck-ghost-btn', ghost: 'fb-deck-ghost', flung: 'fb-deck-flung', stamp: 'fb-deck-stamp',
-        ghosts: 'fb-deck-ghosts', flings: 'fb-deck-flings', viewer: 'fb-deck-viewer',
+        state: 'fb-deck-state', pickWarning: 'fb-deck-pick-warning', ghostBtn: 'fb-deck-ghost-btn', ghost: 'fb-deck-ghost', flash: 'fb-deck-flash',
+        ghosts: 'fb-deck-ghosts', viewer: 'fb-deck-viewer',
         cmpRoot: 'fb-cmp-root', cmpCard: 'fb-cmp-card', cmpScroll: 'fb-cmp-scroll', cmpInput: 'fb-cmp-input',
-        cmpRow: 'fb-cmp-row', cmpPrimary: 'fb-cmp-primary', cmpFlash: 'fb-cmp-flash', cmpDock: 'fb-cmp-dock',
+        cmpRow: 'fb-cmp-row', cmpPrimary: 'fb-cmp-primary', cmpDock: 'fb-cmp-dock',
       })
       // Attributes the CSS reads (state, not styling): the window's layout and the stack's pairing,
       // a card's side and depth, the lifted card (v9 ①), a picked option, a stale/locked deck.
       const A = Object.freeze({
         narrow: 'data-fishball-deck-narrow', pair: 'data-fishball-deck-pair', side: 'data-fishball-deck-side', depth: 'data-fishball-deck-depth',
         kind: 'data-fishball-deck-kind', hover: 'data-fishball-deck-hover', more: 'data-fishball-deck-more', picked: 'data-fishball-deck-picked',
-        multi: 'data-fishball-deck-multi', ok: 'data-fishball-deck-ok', skip: 'data-fishball-deck-skip', arrived: 'data-fishball-deck-arrived',
+        multi: 'data-fishball-deck-multi', ok: 'data-fishball-deck-ok', arrived: 'data-fishball-deck-arrived',
       })
       const kindRules = Object.entries(ASKS_UI.kindInk).map(([kind, ink]) => `[${A.kind}="${kind}"]{--fb-kind:var(${ink})}`)
       const backSurfaces = LAYOUT.backSurfacePercent.map((share, index) => `.${C.back}[${A.depth}="${index + 1}"]{--fb-surf:color-mix(in srgb,var(--fb-card) ${share}%,var(--fb-sheet))}`)
@@ -160,14 +160,15 @@ window.__ModuleLoader__.load({
         `.${C.state}[${A.ok}]{color:var(--fb-ok)}`,
         `.${C.ghostBtn}{height:26px;padding:0 12px;border:0;border-radius:var(--dsw-radius-sm);background:none;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13);font-weight:500;cursor:pointer}`,
         `.${C.ghostBtn}:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}`,
-        // Exit copies (fling, drop): never part of the deck, never hit.
+        // Exit copies (drops): never part of the deck, never hit.
         `.${C.ghost}{pointer-events:none}`,
         `.${C.ghosts}{position:absolute;inset:0;pointer-events:none}`,
-        `.${C.flings}{position:absolute;inset:0 0 auto;height:0;z-index:60;pointer-events:none}`,
-        `.${C.flung}{transform-origin:50% 60%}`,
-        `.${C.flung} .${C.body}{box-shadow:0 24px 48px -12px var(--fb-lift)}`,
-        `.${C.stamp}{position:absolute;left:50%;top:38%;z-index:3;padding:6px 16px;border:3px solid var(--fb-ok);border-radius:10px;color:var(--fb-ok);background:color-mix(in srgb,var(--fb-ok) 12%,var(--fb-card));font-size:18px;font-weight:800;line-height:22px;letter-spacing:.08em;text-transform:uppercase;transform:translate(-50%,-50%) rotate(-10deg);box-shadow:0 6px 18px -6px var(--fb-lift)}`,
-        `.${C.stamp}[${A.skip}]{border-color:var(--dsw-alias-label-tertiary);color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-2)}`,
+        // ONE edge flash (motion.flash), its colour per use: the composer copy on a pick in the question's kind
+        // colour (the option went INTO the field), the answered front card's border in soft green before it
+        // slides down (the owner, 2026-12-11). An outline ring, so it adds to whatever shadow the element has.
+        `.${C.flash}{outline:3px solid transparent;outline-offset:0;animation:fb-deck-flash ${MOTION.flash.ms}ms var(--fb-ease)}`,
+        '@keyframes fb-deck-flash{25%{outline-color:color-mix(in srgb,var(--fb-flash) 45%,transparent)}}',
+        `.${C.front}>.${C.body}{--fb-flash:var(--fb-ok)}`,
         // The composer copy: DSH's InputBar (InputBar.module.css), values 1:1, on the window's colour.
         `.${C.cmpRoot}{position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;padding:0 var(--dsh-composer-side-clearance) 4px;background:var(--fb-sheet)}`,
         `.${C.cmpCard}{box-sizing:border-box;position:relative;display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dsh-composer-card-max-width);padding-top:8px;border:0;--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-panel);background:var(--dsw-specific-input-major);box-shadow:var(--dsw-elevation-soft);font-size:var(--dsh-content-font-size,14px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}`,
@@ -186,9 +187,7 @@ window.__ModuleLoader__.load({
         // On the card's answer block (approach D) the field sits flush in the block: no seat padding, no dock row.
         `.${C.answer} .${C.cmpRoot}{padding:0;background:none}`,
         `.${C.answer} .${C.cmpDock}{display:none}`,
-        // A pick flashes the copy's edge in the question's kind colour: the option went INTO the composer.
-        `.${C.cmpCard}.${C.cmpFlash}{animation:fb-cmp-flash 520ms var(--fb-ease)}`,
-        '@keyframes fb-cmp-flash{25%{box-shadow:var(--dsw-elevation-soft),0 0 0 3px color-mix(in srgb,var(--fb-kind) 45%,transparent)}}',
+        `.${C.cmpCard}{--fb-flash:var(--fb-kind)}`,
         `@media (prefers-reduced-motion:reduce){.${C.seat} *,.${C.pile} *{transition-duration:0ms !important;animation:none !important}}`,
       ].join('')
       return { DECK_CSS: C, DECK_ATTR: A, deckCss: css }

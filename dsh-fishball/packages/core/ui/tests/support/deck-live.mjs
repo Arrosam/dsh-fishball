@@ -437,6 +437,8 @@ export function deckLive() {
         pluginNames: () => run('deckProbe.pluginNames()'),
         disposePlugin: async (pattern) => { const out = await run('deckProbe.disposePlugin(' + JSON.stringify(pattern) + ')'); await settle(); return out },
         async fail(closed) { await run('deckProbe.fail(' + JSON.stringify(!!closed) + '), true'); await settle() },
+        /** Emulate the user's prefers-reduced-motion: reduce (DevTools media emulation). */
+        async reduceMotion() { await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }); await settle() },
         /** Trusted pointer input at viewport coordinates. */
         async move(x, y) { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await settle() },
         async click(x, y) { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await tab.click(x, y); await settle() },

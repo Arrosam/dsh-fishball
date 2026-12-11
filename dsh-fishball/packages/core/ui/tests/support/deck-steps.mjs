@@ -35,16 +35,29 @@ export async function until(d, check, budget = POLL.budgetMs) {
   while (!check(s) && Date.now() < end) { await sleep(POLL.everyMs); s = await d.state() }
   return s
 }
-/** Capture `text` as the front question's answer (typed, then Enter). */
-export async function answer(d, text) { await d.replace(text); await d.key('Enter') }
+/**
+ * Confirm by `press` and wait until the deck has moved on: the front is another card or the window is gone (B2: an
+ * answer's slide starts only after its border flash, so the next card surfaces a moment later). A confirm that does
+ * nothing returns after the poll budget.
+ */
+export async function confirmBy(d, press) {
+  const before = await frontKey(d)
+  await press()
+  return until(d, (s) => s.deck === null || (s.deck.front?.key ?? null) !== before)
+}
+/** Capture `text` as the front question's answer (typed, then Enter) and wait for the next card. */
+export async function answer(d, text) { await d.replace(text); await confirmBy(d, () => d.key('Enter')) }
 export const frontKey = async (d) => (await d.state()).deck?.front?.key ?? null
 export const order = (s) => [s.deck.front.key, ...s.deck.backs.map((b) => b.key)]
 /** The front's options whose aria-checked is "true", in option order. */
 export const pickedLabels = (s) => s.deck.front.options.filter((o) => o.checked === 'true').map((o) => o.label)
 /** Click each option label in turn on the front card. */
 export async function pick(d, clicks) { for (const label of clicks) await d.clickOn(HOOK.option(label)) }
-/** Capture the composer copy's text as it is (focus, then Enter). */
-export async function capture(d) { await d.run('document.querySelector(' + JSON.stringify(HOOK.composer) + ').focus(), true'); await d.key('Enter') }
+/** Capture the composer copy's text as it is (focus, then Enter) and wait for the next card. */
+export async function capture(d) {
+  await d.run('document.querySelector(' + JSON.stringify(HOOK.composer) + ').focus(), true')
+  await confirmBy(d, () => d.key('Enter'))
+}
 /**
  * R5 timing (the lead, 2026-12-11): after DSH returns to 'plain' with the block still in the draft, the deck waits
  * ASKS_UI.sendSettleMs (500ms). The block leaving the draft within that window is a SENT draft (DSH clears an
