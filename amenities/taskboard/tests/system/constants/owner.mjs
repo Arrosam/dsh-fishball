@@ -88,20 +88,24 @@ export const SEND_BACK = Object.freeze({
  * Fishball's question card. The Task Board registers waiting source `source` with a questions provider and no rows; the
  * old row source (`retiredSource`) is gone. One card per pending review (a task's own review while awaiting_review, each
  * step review of a running procedure): cardId and question.id are the review id, askedAt the task's updatedAt, header
- * the task title, the question by kind, one option (Accept for a final review, Approve for a step review) and a Markdown
+ * the task title, the question by kind, one option (接受 for a final review, 批准 for a step review) and a Markdown
  * detail with the review fields and the current roster ('- <title or sessionId> (<state>)'; a step's own workers only;
- * the Sessions section omitted when none). The feedback questions provider is unchanged (`feedbackSource`).
+ * the sessions section omitted when none). The feedback questions provider is unchanged (`feedbackSource`).
+ * Item C (the owner reads Chinese only, 2026-12-11): the card's question, option labels and detail headings are
+ * Chinese only; the chosen label approves, typed text sends back as before.
  */
 export const REVIEW_CARD = Object.freeze({
   source: 'fishball-taskboard:review',
   retiredSource: 'fishball-taskboard',
   feedbackSource: 'fishball-taskboard:feedback',
   question: Object.freeze({
-    final: 'Accept this task? Or type what to change to send it back.',
-    step: (stage, stages, name) => 'Review stage ' + stage + '/' + stages + ': ' + name + '. Approve this step? Or type what to change to send it back.',
+    final: '接受此任务？或填写退回理由',
+    step: (stage, stages, name) => '复核第 ' + stage + '/' + stages + ' 阶段：' + name + '。批准此步骤？或填写退回理由',
   }),
-  option: Object.freeze({ final: 'Accept', step: 'Approve' }),
-  heading: Object.freeze({ what: '**What to accept**', how: '**How to verify**', sessions: '**Sessions**' }),
+  option: Object.freeze({ final: '接受', step: '批准' }),
+  /** The English label of before item C: no longer an option of the card. */
+  formerOption: Object.freeze({ final: 'Accept', step: 'Approve' }),
+  heading: Object.freeze({ what: '**验收内容**', how: '**如何验证**', sessions: '**关联会话**' }),
   bullet: '- ',
   sessionLine: (name, state) => REVIEW_CARD.bullet + name + ' (' + state + ')',
 })

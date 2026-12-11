@@ -20,14 +20,15 @@
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
-import { chromeBinary } from 'fishball-test-helpers/browser'
-import { caseTest } from 'fishball-test-helpers/cases'
 import { removedPermissionCard } from './support/ask-card.mjs'
-import { BROWSER, DECK_LIVE, deckLive } from './support/deck-live.mjs'
-import { BLOCK, HOOK, MANAGER, OTHER, STORE, WORDS, asWritten, blockOf, contributedRow, deckFrame, draftOf, entryKey, free, freeCards, headerOf, multi, projectedCard, qCard, reviewCard, single } from './support/deck-cards.mjs'
+import { DECK_LIVE, deckLive } from './support/deck-live.mjs'
+import { BLOCK, HOOK, MANAGER, OTHER, REVIEW, STORE, WORDS, asWritten, blockOf, contributedRow, deckFrame, draftOf, entryKey, free, freeCards, headerOf, multi, projectedCard, qCard, reviewCard, single } from './support/deck-cards.mjs'
+import { SETTLE, answer, assertDraft, assertNoSendPort, capture, closeDeck, deckCase, draftNow, frontKey, openedWith, order, pick, pickedLabels, show, sleep, tickOf, until } from './support/deck-steps.mjs'
 
 const live = deckLive()
 after(() => live.stop())
+/** A fresh page that has shown `frame`, with the deck opened from the pile. */
+const opened = openedWith(live)
 
 /** Layout numbers of the requirement (R5, R6, R8, R10) and the test's own tolerances. */
 const GEOM = Object.freeze({
@@ -36,44 +37,11 @@ const GEOM = Object.freeze({
   imageMax: Object.freeze({ wide: 260, narrow: 200 }), wide: 760, narrow: 520, singleColumn: 440,
   sentMs: 2600, sentSlackMs: 900, far: Object.freeze({ x: 1150, y: 880 }),
 })
-const show = (v) => JSON.stringify(v)
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 /** An SVG data URL of a w×h image of one colour. */
 const svg = (w, h, fill) => 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"><rect width="' + w + '" height="' + h + '" fill="' + fill + '"/></svg>')
 
-/** A browser row: skipped where no Chromium exists. */
-function deckCase(id, row, title, fn) {
-  caseTest(id, row, title, async (t) => {
-    if (!chromeBinary()) { t.skip(BROWSER.skipNoChrome); return }
-    await fn(t)
-  })
-}
-/** A fresh page that has shown `frame`, with the deck opened from the pile. */
-async function opened(t, frame, options) {
-  const d = await live.open(t, options)
-  await d.deliver(frame)
-  await d.openDeck()
-  return d
-}
-/** Poll the page state until `check(state)` holds; answers the last state. */
-async function until(d, check, budget = 3000) {
-  const end = Date.now() + budget
-  let s = await d.state()
-  while (!check(s) && Date.now() < end) { await sleep(30); s = await d.state() }
-  return s
-}
-/** Capture `text` as the front question's answer (typed, then Enter). */
-async function answer(d, text) { await d.replace(text); await d.key('Enter') }
-const frontKey = async (d) => (await d.state()).deck?.front?.key ?? null
-const order = (s) => [s.deck.front.key, ...s.deck.backs.map((b) => b.key)]
-/** The front's options whose aria-checked is "true", in option order. */
-const pickedLabels = (s) => s.deck.front.options.filter((o) => o.checked === 'true').map((o) => o.label)
 /** Of `labels`, those clicked an odd number of times in `clicks`, in option order (what a multi-select toggle leaves picked). */
 const toggled = (labels, clicks) => labels.filter((l) => clicks.filter((c) => c === l).length % 2 === 1)
-/** Click each option label in turn on the front card. */
-async function pick(d, clicks) { for (const label of clicks) await d.clickOn(HOOK.option(label)) }
-/** Capture the composer copy's text as it is (focus, then Enter). */
-async function capture(d) { await d.run('document.querySelector(' + JSON.stringify(HOOK.composer) + ').focus(), true'); await d.key('Enter') }
 /**
  * Answer the front question by `act`: { clicks } (option clicks, then the composer's text is captured), { text } (typed),
  * and { skip } (Skip, after any clicks); `afterPick` (optional) runs between the clicks and the capture.
@@ -86,25 +54,6 @@ async function perform(d, act, afterPick) {
   else await answer(d, act.text)
 }
 
-/**
- * R5 timing (the lead, 2026-12-11): after DSH returns to 'plain' with the block still in the draft, the deck waits
- * ASKS_UI.sendSettleMs (500ms). The block leaving the draft within that window is a SENT draft (DSH clears an
- * accepted draft just after 'plain'); still there after it, the send was REFUSED: nothing is marked sent, and a card
- * change made during the send is written then. A later manual clear never counts as a send. The rows keep well
- * clear of the 500ms edge (timer jitter): inside at 150ms, outside at 900ms.
- */
-const SETTLE = Object.freeze({ ms: 500, inside: 150, outside: 900 })
-/** DSH's composer draft now. */
-const draftNow = async (d) => (await d.input()).draft
-/** Poll until DSH's draft is `want`; answers the last draft. */
-async function untilDraft(d, want, budget = 3000) {
-  const end = Date.now() + budget
-  let now = await draftNow(d)
-  while (now !== want && Date.now() < end) { await sleep(30); now = await draftNow(d) }
-  return now
-}
-/** Assert DSH's draft becomes `want`. */
-async function assertDraft(d, want, note) { assert.equal(await untilDraft(d, want), want, note) }
 /** Step with › until `key` is the front (at most `n` steps); answers the state. */
 async function bringToFront(d, key, n = 8) {
   let s = await d.state()
@@ -118,21 +67,6 @@ async function frontSteady(d, budget = 2000) {
   const end = Date.now() + budget
   let last = await read()
   while (Date.now() < end) { await sleep(60); const now = await read(); if (now !== null && now === last) return; last = now }
-}
-/** R2: the deck never offers a "Send answered" button and never POSTs an answer. */
-async function assertNoSendPort(d, note = '') {
-  const s = await d.state()
-  assert.equal(await d.run('document.querySelectorAll(' + show(HOOK.early) + ').length'), 0, note + ': no Send answered button')
-  assert.equal(s.posts, 0, note + ': no POST to ' + DECK_LIVE.answerRoute)
-}
-/** The ✓ of a back tab of `key` (null when the card is not behind). */
-const tickOf = (s, key) => { const b = s.deck?.backs.find((x) => x.key === key); return b ? b.tab.includes(WORDS.tick) : null }
-/** Close ⌄ and wait until the window is gone; answers the state. */
-async function closeDeck(d) {
-  await d.clickOn(HOOK.close)
-  const s = await until(d, (x) => x.deck === null)
-  assert.equal(s.deck, null, 'the window closed')
-  return s
 }
 /** The [card, question] of the deck entry `key` among `cards` (undefined when none). */
 const entryOf = (cards, key) => cards.flatMap((card) => card.questions.map((q) => [card, q])).find(([card, q]) => entryKey(card, q) === key)
@@ -2014,7 +1948,7 @@ const TYPED_AFTER = Object.freeze([
   ['free text', () => qCard([free('q', 'FBTEST-T which size?')]), 'Large', []],
   ['a single-choice label', () => qCard([single('q', 'FBTEST-T which size?', ['Small', 'Large'])]), 'Large', ['Large']],
   ['multi-choice labels', () => qCard([multi('q', 'FBTEST-T which checks?', ['Lint', 'Smoke tests', 'Docs'])]), 'Lint, Docs', ['Lint', 'Docs']],
-  ['a review card\'s option', () => reviewCard('fbtest-typed-review', 'FBTEST-T review'), 'Accept', ['Accept']],
+  ['a review card\'s option', () => reviewCard('fbtest-typed-review', 'FBTEST-T review'), REVIEW.option.final, [REVIEW.option.final]],
   ['two lines', () => qCard([free('q', 'FBTEST-T notes?')]), 'FBTEST line one\nFBTEST line two', []],
 ])
 for (const [row, make, text, checked] of TYPED_AFTER) {
@@ -2407,15 +2341,15 @@ for (const lang of ['en', 'zh']) {
     assert.equal(s.deck.front.key, entryKey(review))
     assert.equal(s.deck.front.tag, WORDS.reviewTag[lang])
     assert.ok(s.deck.front.text.includes(WORDS.taskReview[lang]), 'the chip: ' + s.deck.front.text)
-    assert.deepEqual(s.deck.front.options.map((o) => o.label), ['Accept'])
+    assert.deepEqual(s.deck.front.options.map((o) => o.label), [REVIEW.option.final])
     assert.equal(s.deck.front.skip, null, 'no Skip on a requiresAnswer card')
     assert.ok(s.deck.composer && !s.deck.composer.disabled, 'the field is enabled')
     assert.equal(s.deck.send?.label, WORDS.sendLabel[lang])
-    await d.clickOn(HOOK.option('Accept'))
-    assert.equal((await d.state()).deck.composer.value, 'Accept')
-    await assertDraft(d, draftOf([], [review, q, asWritten('Accept')]))
+    await d.clickOn(HOOK.option(REVIEW.option.final))
+    assert.equal((await d.state()).deck.composer.value, REVIEW.option.final)
+    await assertDraft(d, draftOf([], [review, q, asWritten(REVIEW.option.final)]))
     await d.replace('FBTEST fix the docs first')
-    await d.clickOn(HOOK.option('Accept'))
+    await d.clickOn(HOOK.option(REVIEW.option.final))
     // The warned click leaves focus on the option: confirm from the field (Enter there).
     s = await d.state()
     assert.equal(s.deck.front.warnings.length, 1, 'the pick warning')

@@ -26,12 +26,13 @@ export const WORDS = Object.freeze({
   sent: (n) => 'Sent ' + n + ' answer',
   sentTail: 'waiting for Fishball',
   taskReview: Object.freeze({ en: 'Task review', zh: '任务复核' }),
-  stage: Object.freeze({ en: (s, n, name) => 'Review stage ' + s + '/' + n + ': ' + name, zh: '复核阶段' }),
   done: (k) => '✓ ' + k,
   tick: '✓',
   cap: '99+',
   /** The pick warning (the owner's rule "丢字二次确认", 2026-12-11): an option clicked while the field holds typed text. */
   pickWarning: Object.freeze({ en: 'Selecting an option will clear the text you typed', zh: '选择选项会覆盖掉输入的文本' }),
+  /** P2 (the owner, 2026-12-11): an approval card's field holds free text that picks no option. */
+  notApproving: Object.freeze({ en: 'Typed text does not approve. To approve, pick the approving option.', zh: '输入的文字不会批准该请求。要批准，请选择批准选项。' }),
 })
 
 /** The public hooks (selectors) of the pile and the deck window. */
@@ -44,6 +45,7 @@ export const HOOK = Object.freeze({
   skip: '[data-fishball-deck-front] [data-fishball-deck-skip]',
   composer: '[data-fishball-deck-composer] textarea', send: '[data-fishball-deck-send]', sent: '[data-fishball-deck-sent]',
   warning: '[data-fishball-deck-front] [data-fishball-deck-pick-warning]', dshComposer: '[data-fbtest-default-composer] textarea',
+  notApproving: '[data-fishball-deck-front] [data-fishball-deck-not-approving]',
   figure: '[data-fishball-deck-front] figure.fb-deck-figure', viewer: '[data-fishball-deck-viewer]',
   backTab: (key) => '.fb-deck-layer.fb-deck-back[data-key=' + JSON.stringify(String(key)) + '] .fb-deck-tab',
   retry: '[data-fishball-stream-retry]',
@@ -70,10 +72,21 @@ export const entryKey = (card, q = card.questions[0]) => JSON.stringify([card.ca
 /** The Task Board's projected review source (a review is a question card of this source). */
 export const REVIEW_SOURCE = 'fishball-taskboard:review'
 /**
- * A Task Board review as core projects it (fishball-taskboard src/panels.js): one question whose id is the
- * review id, the task title as its header, one option (Accept / Approve), requiresAnswer and the source.
+ * A Task Board review's words (item C, the owner reads Chinese only, 2026-12-11): Chinese only, whatever the UI
+ * language — the final review's question and option, a step review's question (stage n/N and the step) and option.
  */
-export const reviewCard = (id, title, { question = 'Accept this task? Or type what to change to send it back.', option = 'Accept', ...extra } = {}) =>
+export const REVIEW = Object.freeze({
+  option: Object.freeze({ final: '接受', step: '批准' }),
+  question: Object.freeze({
+    final: '接受此任务？或填写退回理由',
+    step: (stage, stages, name) => '复核第 ' + stage + '/' + stages + ' 阶段：' + name + '。批准此步骤？或填写退回理由',
+  }),
+})
+/**
+ * A Task Board review as core projects it (fishball-taskboard src/panels.js): one question whose id is the
+ * review id, the task title as its header, one option (接受 / 批准), requiresAnswer and the source.
+ */
+export const reviewCard = (id, title, { question = REVIEW.question.final, option = REVIEW.option.final, ...extra } = {}) =>
   qCard([single(id, question, [option], { header: title })], { cardId: id, requiresAnswer: true, source: REVIEW_SOURCE, ...extra })
 /** Another amenity's projected card (any other source). */
 export const projectedCard = (questions, source, extra = {}) => qCard(questions, { requiresAnswer: true, source, ...extra })

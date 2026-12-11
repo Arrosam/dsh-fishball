@@ -15,7 +15,8 @@
  *   `{sessionId, renderSlot, inputActions, useInput, t}` (DSH's SessionStandardProps input face), and
  *   `renderSlot(key, owner)` renders every entry of the child slot `key` with the owner props;
  * - the session input (DSH's InputState / InputActions, approach D 2026-12-11) is a scripted model:
- *   `{draft, draftRev, phase, occurrences}` (occurrences: reference chips `{offset, length, …}` a case sets);
+ *   `{draft, draftRev, phase, occurrences, attachmentIds}` (attachmentIds: the ids a case attaches; cleared with an
+ *   accepted send); `submit()` (DSH's own Send) only counts its calls; (occurrences: reference chips `{offset, length, …}` a case sets);
  *   `useInput(selector)` subscribes with useSyncExternalStore; `captureInsertion()` answers
  *   `{start, end, draftRev}` (the caret at the draft's end; a case may skew its draftRev so that only a
  *   write using the rendered draftRev passes the guard);
@@ -62,7 +63,7 @@ export const DECK_LIVE = Object.freeze({
 function prepareDeck(seams, spec) {
   // The page's own slot occupants are not subjects here.
   seams.ctx.slots.register = () => () => {}
-  window.deckProbe = { seams, spec, log: { errors: [], requires: [], primitives: [] }, posts: [], rowProps: {}, composers: [], inserts: [], captures: 0 }
+  window.deckProbe = { seams, spec, log: { errors: [], requires: [], primitives: [] }, posts: [], rowProps: {}, composers: [], inserts: [], captures: 0, submits: 0 }
 }
 
 /** Runs in the child realm: builds the conversation column and loads fishball-ui's entry. */
@@ -161,7 +162,7 @@ async function loadDeck() {
   const injectedOf = (options, sessionId) => (typeof options.inject === 'function' ? options.inject(sessionId) ?? {} : {})
   const renderSlot = (key, owner = {}) => listOf(key).map(({ options, Component }) => h(Component, { key: options.id, ...tOf(options), ...owner }))
   // --- the session input (DSH's InputState and InputActions) ---------------------------------------------
-  const input = { draft: '', draftRev: 0, phase: spec.phase.plain, occurrences: [] }
+  const input = { draft: '', draftRev: 0, phase: spec.phase.plain, occurrences: [], attachmentIds: [] }
   probe.captureSkew = 0
   const inputListeners = new Set()
   let inputSnapshot = Object.freeze({ ...input })
@@ -185,7 +186,9 @@ async function loadDeck() {
     },
     insertQuote() { probe.log.errors.push('fbtest: insertQuote called'); return false },
     setDraft(text) { probe.log.errors.push('fbtest: setDraft called: ' + JSON.stringify(text)) },
-    persistDraft() {}, addAttachments: () => false, removeAttachment() {},
+    persistDraft() {}, addAttachments: () => false, removeAttachment() {}, pruneAttachments() {},
+    // DSH's own Send: the deck must never call it (P3); every call is recorded.
+    submit() { probe.submits += 1 },
   })
   probe.input = () => ({ ...input })
   /** The user edits DSH's composer: the whole draft becomes `text` (a new revision). */
@@ -194,7 +197,9 @@ async function loadDeck() {
   /** Reference chips in the draft (a new revision). */
   probe.setOccurrences = (list) => { input.occurrences = list; input.draftRev += 1; publish() }
   /** DSH ends a send: back to plain, the draft cleared when accepted, kept when refused. */
-  probe.endSend = (accepted) => { input.phase = spec.phase.plain; if (accepted) { input.draft = ''; input.draftRev += 1 } publish() }
+  probe.endSend = (accepted) => { input.phase = spec.phase.plain; if (accepted) { input.draft = ''; input.attachmentIds = []; input.draftRev += 1 } publish() }
+  /** The user attaches files in DSH's composer: its ordered attachment ids. */
+  probe.setAttachments = (ids) => { input.attachmentIds = [...ids]; publish() }
   const inputFace = () => (spec.noInput ? {} : { inputActions, useInput })
 
   const renderDock = () => {
@@ -354,6 +359,7 @@ function deckState() {
         skip: skip ? { disabled: skip.disabled } : null,
         rows: qa('[data-fbtest-row]', front).map((el) => el.getAttribute('data-fbtest-row')),
         warnings: qa('[data-fishball-deck-pick-warning]', front).filter(shown).map((el) => ({ text: text(el), role: el.getAttribute('role') })),
+        notApproving: qa('[data-fishball-deck-not-approving]', front).filter(shown).map(text),
         images: qa('figure.fb-deck-figure', front).map((f) => { const img = q('img', f); return { src: img?.getAttribute('src'), width: img?.getAttribute('width'), height: img?.getAttribute('height'), caption: text(q('figcaption', f)) } }),
       } : null,
       backs: qa('.fb-deck-layer.fb-deck-back', root).map((el) => ({ key: el.getAttribute('data-key'), depth: Number(el.getAttribute('data-fishball-deck-depth')), side: el.getAttribute('data-fishball-deck-side'), tab: text(q('.fb-deck-tab', el)), hover: el.hasAttribute('data-fishball-deck-hover') })).sort((a, b) => a.depth - b.depth),
@@ -465,6 +471,12 @@ export function deckLive() {
         input: () => run('deckProbe.input()'),
         /** Every insertText call: { text, span, draftBefore, rev, phase, ok }. */
         inserts: () => run('deckProbe.inserts'),
+        /** How many times DSH's submit() was called. */
+        submits: () => run('deckProbe.submits'),
+        /** The user attaches files in DSH's composer (attachment ids in the input state). */
+        async setAttachments(ids) { await run('deckProbe.setAttachments(' + JSON.stringify(ids) + '), true'); await settle() },
+        /** Whether DSH's composer stand-in can be typed in (neither disabled nor read-only). */
+        composerEditable: () => run('(() => { const a = document.querySelector("[data-fbtest-default-composer] textarea"); return !!a && !a.disabled && !a.readOnly })()'),
         /** The user edits DSH's composer: the draft becomes `text`. */
         async setDraft(text) { await run('deckProbe.setDraft(' + JSON.stringify(text) + '), true'); await settle() },
         /** DSH's submit phase (`sending` while a message is admitted). */

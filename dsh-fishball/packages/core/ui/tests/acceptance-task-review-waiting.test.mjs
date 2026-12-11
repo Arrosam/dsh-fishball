@@ -7,7 +7,7 @@ import { after } from 'node:test'
 import { chromeBinary } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { BROWSER, deckLive } from './support/deck-live.mjs'
-import { OTHER, WORDS, deckFrame, entryKey, free, qCard, reviewCard } from './support/deck-cards.mjs'
+import { OTHER, REVIEW, WORDS, deckFrame, entryKey, free, qCard, reviewCard } from './support/deck-cards.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -35,7 +35,7 @@ caseTest('TBPICK-PANEL-ST', 'review beside questions', 'a pending review is a Re
   await d.clickOn('[data-fishball-deck-next]')
   s = await d.state()
   assert.equal(s.deck.front.key, entryKey(review))
-  assert.deepEqual(s.deck.front.options.map((o) => o.label), ['Accept'], 'the review answers like a question card')
+  assert.deepEqual(s.deck.front.options.map((o) => o.label), [REVIEW.option.final], 'the review answers like a question card (its Chinese option, item C)')
   assert.ok(s.deck.composer && !s.deck.composer.disabled, 'its answer field')
   await d.deliver(deckFrame([question]))
   s = await d.state()

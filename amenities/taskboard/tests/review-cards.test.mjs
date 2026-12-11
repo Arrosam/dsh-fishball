@@ -4,6 +4,8 @@
 // keeps the card pending. The routes' own decision tables are owner-approve and send-back (TBSB-*); the feedback provider is
 // acceptance-block-hooks (TBPICK-FEEDBACK-ST). Techniques: equivalence classes of the reply (selection × custom), the
 // boundaries of "exactly [label]" and of a blank custom, the card's transitions (filed → refreshed → decided / replaced).
+// Item C (the owner reads Chinese only, 2026-12-11): the card's question, labels (接受 / 批准) and detail headings
+// (验收内容 / 如何验证 / 关联会话) are Chinese; the former English labels are no options any more.
 import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
 import { APPROVE, FAKE_CORE, FIXTURE, PROCEDURE, REVIEW_CARD, SEND_BACK, SESSION_STATE, STATUS, TARGET, TOOL, WAIT } from './system/constants.mjs'
@@ -24,13 +26,13 @@ const TITLE = Object.freeze({ a: 'fbtest step A worker', b: 'fbtest step B worke
 const typed = (label) => '  ' + SEND_BACK.feedback(label) + ' \n'
 const cardById = async (tb, cardId) => (await reviewCards(tb)).find((c) => c.cardId === cardId)
 
-/** T1: the card's identity, header, question, single option and the Markdown detail's review fields in order. */
+/** T1: the card's identity, header, question, single option and the Markdown detail's review fields in order (C: Chinese headings). */
 function assertCard(card, task, review, question, option) {
   assert.deepEqual([card?.cardId, card?.askedAt, card?.question?.id, card?.question?.header, card?.question?.question, card?.question?.options],
     [review.id, task.updatedAt, review.id, task.title, question, [{ label: option }]], 'the card: ' + json(card))
   const detail = String(card.question.detail ?? '')
   const at = [REVIEW_CARD.heading.what, review.whatToReview, REVIEW_CARD.heading.how, review.howToVerify].map((s) => detail.indexOf(s))
-  assert.ok(at.every((i, n) => i >= 0 && (n === 0 || i > at[n - 1])), 'What to accept, then How to verify, each with its text: ' + json(detail))
+  assert.ok(at.every((i, n) => i >= 0 && (n === 0 || i > at[n - 1])), REVIEW_CARD.heading.what + ', then ' + REVIEW_CARD.heading.how + ', each with its text: ' + json(detail))
 }
 /** A decision with no effect: resolves; the task (version, status, review), the notices and the card are as before. */
 async function assertNoOp(tb, id, cardId, answer, why) {
@@ -65,7 +67,7 @@ async function staffFree(tb, id, title) {
 const idleLine = (name) => REVIEW_CARD.sessionLine(name, SESSION_STATE.idle)
 
 // ================================================================ T1: the cards
-row(world, 'RC-T1-01', 'final review card', 'T1: an awaiting_review task with an idle titled session and an idle untitled one has one card: cardId and question.id the review id, askedAt its updatedAt, header its title, the final question, options exactly [Accept], detail **What to accept** / **How to verify** with the review\'s texts and **Sessions** "- <title or sessionId> (idle)" lines; the source lists no rows; the old row source is gone and the feedback source stays', async (tb) => {
+row(world, 'RC-T1-01', 'final review card', 'T1: an awaiting_review task with an idle titled session and an idle untitled one has one card: cardId and question.id the review id, askedAt its updatedAt, header its title, the final question ' + QUESTION.final + ', options exactly [' + OPTION.final + '], detail ' + REVIEW_CARD.heading.what + ' / ' + REVIEW_CARD.heading.how + ' with the review\'s texts and ' + REVIEW_CARD.heading.sessions + ' "- <title or sessionId> (idle)" lines; the source lists no rows; the old row source is gone and the feedback source stays', async (tb) => {
   const id = await tb.addOne(FIXTURE.title('review card final'))
   await staffFree(tb, id, FIXTURE.remoteTitle)
   const untitled = await staffFree(tb, id, TITLE.untitled)
@@ -79,7 +81,7 @@ row(world, 'RC-T1-01', 'final review card', 'T1: an awaiting_review task with an
   const sources = await tb.call('coreWaitingSources')
   assert.deepEqual([REVIEW_CARD.source, REVIEW_CARD.feedbackSource, REVIEW_CARD.retiredSource].map((s) => sources.includes(s)), [true, true, false], 'sources: ' + json(sources))
 })
-row(world, 'RC-T1-02', 'no roster', 'T1: an awaiting_review task without a session: the card has the review texts and no **Sessions** section; an in_progress, a blocked and a done task have no card', async (tb) => {
+row(world, 'RC-T1-02', 'no roster', 'T1: an awaiting_review task without a session: the card has the review texts and no ' + REVIEW_CARD.heading.sessions + ' section; an in_progress, a blocked and a done task have no card', async (tb) => {
   const id = await reviewTask(tb, 'review card unstaffed')
   const t = await tb.task(id)
   const card = await reviewCard(tb, id)
@@ -90,7 +92,7 @@ row(world, 'RC-T1-02', 'no roster', 'T1: an awaiting_review task without a sessi
   await tb.quiet()
   for (const other of others) assert.equal(await reviewCard(tb, other), undefined, 'no card for ' + json((await tb.task(other)).status))
 })
-row(world, 'RC-T1-03', 'step review cards', 'T1: a running procedure [Prep] → [A ‖ B] → [Z] with both review steps A and B done with a review: one card per step review (cardId its record id), header the task title, "Review stage 2/3: <step>. Approve this step? …", options exactly [Approve], each roster only that step\'s own worker; a task\'s final review of the same procedure reads the final question with [Accept]', async (tb) => {
+row(world, 'RC-T1-03', 'step review cards', 'T1: a running procedure [Prep] → [A ‖ B] → [Z] with both review steps A and B done with a review: one card per step review (cardId its record id), header the task title, "' + QUESTION.step(2, 3, '<step>') + '", options exactly [' + OPTION.step + '], each roster only that step\'s own worker; a task\'s final review of the same procedure reads the final question with [Accept]', async (tb) => {
   const id = await startedTask(tb, 'review card steps', [['Prep'], [reviewStep('A'), reviewStep('B')], ['Z']])
   await staff(tb, id, 'A', { title: TITLE.a })
   await staff(tb, id, 'B', { title: TITLE.b })
@@ -135,7 +137,7 @@ row(world, 'RC-T2-01', 'changes only', 'T2: onChange stays silent for a board ch
 })
 
 // ================================================================ T3: the reply
-row(world, 'RC-T3-01', 'no effect', 'T3: on a pending final review a reply whose cardId ≠ questionId, an unknown cardId, no selection with a blank / missing custom, or a selection other than exactly [Accept] ([Approve], [accept], [Accept, Accept]) without custom resolves and changes nothing', async (tb) => {
+row(world, 'RC-T3-01', 'no effect', 'T3: on a pending final review a reply whose cardId ≠ questionId, an unknown cardId, no selection with a blank / missing custom, or a selection other than exactly [' + OPTION.final + '] ([' + OPTION.step + '], the former English label [' + REVIEW_CARD.formerOption.final + '], [' + OPTION.final + ', ' + OPTION.final + ']) without custom resolves and changes nothing', async (tb) => {
   const f = await filed(tb, 'no effect')
   const cases = [
     ['cardId ≠ questionId', f.reviewId, { questionId: f.reviewId + '_other', selected: [OPTION.final] }],
@@ -145,27 +147,27 @@ row(world, 'RC-T3-01', 'no effect', 'T3: on a pending final review a reply whose
     ['empty custom', f.reviewId, { selected: [], custom: '' }],
     ['no custom', f.reviewId, { selected: [] }],
     ['the step label', f.reviewId, { selected: [OPTION.step] }],
-    ['another case', f.reviewId, { selected: [OPTION.final.toLowerCase()] }],
+    ['the former English label', f.reviewId, { selected: [REVIEW_CARD.formerOption.final] }],
     ['the label twice', f.reviewId, { selected: [OPTION.final, OPTION.final] }],
   ]
   await inputs(cases, (label, cardId, answer) => assertNoOp(tb, f.id, cardId, answer, label))
   assert.equal((await reviewCard(tb, f.id))?.cardId, f.reviewId, 'still pending')
 })
-row(world, 'RC-T3-02', 'accept', 'T3: selected exactly [Accept] approves at the current version (after a title edit raised it), with or without a custom text: done with the owner\'s approve line, the custom not recorded, the card gone, onChange told; the same reply again is a no-op', async (tb) => {
+row(world, 'RC-T3-02', 'accept', 'T3: selected exactly [' + OPTION.final + '] approves at the current version (after a title edit raised it), with or without a custom text: done with the owner\'s approve line, the custom not recorded, the card gone, onChange told; the same reply again is a no-op', async (tb) => {
   await inputs([['no custom', undefined], ['with custom', 'fbtest custom ignored ' + Date.now()]], async (label, custom) => {
     const f = await filed(tb, 'accept ' + label)
     await tb.ok(TOOL.update, { id: f.id, title: FIXTURE.title('review card accept edited ' + label) })
     assert.ok((await tb.task(f.id)).version > f.task.version, 'precondition: the version rose')
     const answer = { selected: [OPTION.final], ...(custom === undefined ? {} : { custom }) }
     await answerReview(tb, f.reviewId, answer)
-    const done = await tb.taskWhen(f.id, (t) => t.status === STATUS.done, 'Accept approves (done)')
+    const done = await tb.taskWhen(f.id, (t) => t.status === STATUS.done, OPTION.final + ' approves (done)')
     assert.ok(activityHas(done, APPROVE.ownerText), 'the Approve route\'s owner line: ' + json(done.activity))
     if (custom !== undefined) assert.equal(activityHas(done, custom), false, 'a selection wins over the custom text')
     assert.equal(await reviewCard(tb, f.id), undefined, 'the card leaves')
     await assertNoOp(tb, f.id, f.reviewId, answer, 'replay')
   })
 })
-row(world, 'RC-T3-03', 'send back', 'T3: a non-blank custom without exactly [Accept] (no selection, [Approve], [Accept, Accept]) sends back with the trimmed text: in_progress, the review closed, the feedback recorded, one wake keyed owner:<reviewId> quoting it, the idle session kept, nothing stopped, the card gone; the same reply again is a no-op', async (tb) => {
+row(world, 'RC-T3-03', 'send back', 'T3: a non-blank custom without exactly [' + OPTION.final + '] (no selection, [' + OPTION.step + '], [' + OPTION.final + ', ' + OPTION.final + ']) sends back with the trimmed text: in_progress, the review closed, the feedback recorded, one wake keyed owner:<reviewId> quoting it, the idle session kept, nothing stopped, the card gone; the same reply again is a no-op', async (tb) => {
   await inputs([['no selection', []], ['another label', [OPTION.step]], ['the label twice', [OPTION.final, OPTION.final]]], async (label, selected) => {
     const f = await filed(tb, 'send back ' + label)
     const custom = typed(label)
@@ -182,8 +184,8 @@ row(world, 'RC-T3-03', 'send back', 'T3: a non-blank custom without exactly [Acc
     await assertNoOp(tb, f.id, f.reviewId, { selected, custom }, 'replay')
   })
 })
-row(world, 'RC-T3-04', 'refusals propagate', 'T3: Accept and a typed send back while the attached session runs or waits (seen only by a fresh read) or its target is unreachable: the reply rejects, nothing changes and the card stays; once the target is back the same Accept approves', async (tb) => {
-  const replies = [['Accept', { selected: [OPTION.final] }], ['send back', { selected: [], custom: typed('refused') }]]
+row(world, 'RC-T3-04', 'refusals propagate', 'T3: ' + OPTION.final + ' and a typed send back while the attached session runs or waits (seen only by a fresh read) or its target is unreachable: the reply rejects, nothing changes and the card stays; once the target is back the same ' + OPTION.final + ' approves', async (tb) => {
+  const replies = [[OPTION.final, { selected: [OPTION.final] }], ['send back', { selected: [], custom: typed('refused') }]]
   for (const [state, flags] of [[SESSION_STATE.running, { running: true }], [SESSION_STATE.waiting, { running: false, pendingInteraction: true }]]) {
     await inputs(replies.map(([label, answer]) => [state + ' / ' + label, answer]), async (label, answer) => {
       const f = await filed(tb, label)
@@ -199,9 +201,9 @@ row(world, 'RC-T3-04', 'refusals propagate', 'T3: Accept and a typed send back w
   } finally { await tb.call('coreTargets', { targets: [connected(TARGET.a)] }) }
   await tb.taskWhen(f.id, (t) => sessionOf(t, f.session.sessionId)?.state === SESSION_STATE.idle, 'the target is back')
   await answerReview(tb, f.reviewId, { selected: [OPTION.final] })
-  await tb.taskWhen(f.id, (t) => t.status === STATUS.done, 'the same Accept approves')
+  await tb.taskWhen(f.id, (t) => t.status === STATUS.done, 'the same ' + OPTION.final + ' approves')
 })
-row(world, 'RC-T3-05', 'replaced review', 'T3: after the worker ran and Fishball filed a new review, a reply to the old card (Accept or send back) is a no-op; the new card is listed under its own id', async (tb) => {
+row(world, 'RC-T3-05', 'replaced review', 'T3: after the worker ran and Fishball filed a new review, a reply to the old card (' + OPTION.final + ' or send back) is a no-op; the new card is listed under its own id', async (tb) => {
   const f = await filed(tb, 'replaced')
   const s = f.session.sessionId
   await setWorker(tb, s, { running: true })
@@ -211,10 +213,10 @@ row(world, 'RC-T3-05', 'replaced review', 'T3: after the worker ran and Fishball
   await tb.ok(TOOL.update, { id: f.id, status: STATUS.awaitingReview, review: { whatToReview: 'fbtest revised', howToVerify: 'fbtest compare again' } })
   const now = await tb.task(f.id)
   assert.notEqual(now.review.id, f.reviewId, 'precondition: a new review')
-  await inputs([['Accept', { selected: [OPTION.final] }], ['send back', { custom: typed('old card') }]], (label, answer) => assertNoOp(tb, f.id, f.reviewId, answer, label))
+  await inputs([[OPTION.final, { selected: [OPTION.final] }], ['send back', { custom: typed('old card') }]], (label, answer) => assertNoOp(tb, f.id, f.reviewId, answer, label))
   assert.deepEqual([(await reviewCard(tb, f.id))?.cardId, await cardById(tb, f.reviewId)], [now.review.id, undefined])
 })
-row(world, 'RC-T3-06', 'step decisions', 'T3 on a step review of [R] → [B]: [Accept] without custom does nothing; [Approve] approves the step (done, decision approved; the task advances to B, its worker no longer attached); a typed reply sends the step back (in_progress, no record, the session kept, one wake keyed owner:<recordId>); either way the card leaves', async (tb) => {
+row(world, 'RC-T3-06', 'step decisions', 'T3 on a step review of [R] → [B]: [' + OPTION.final + '] without custom does nothing; [' + OPTION.step + '] approves the step (done, decision approved; the task advances to B, its worker no longer attached); a typed reply sends the step back (in_progress, no record, the session kept, one wake keyed owner:<recordId>); either way the card leaves', async (tb) => {
   const spec = [[reviewStep('R')], ['B']]
   const id = await taskWith(tb, 'review card step approve', spec)
   const { s, recordId } = await inReview(tb, id, 'R')
