@@ -90,8 +90,9 @@ export function createHighRiskGate({ enabled, useApproval }) {
     const top = dropRef(args)
     return nested && isRecord(args[nested]) ? { ...top, [nested]: dropRef(args[nested]) } : top
   }
-  /** The reference the call carries: at its top level, else beside its decision. */
-  const refOf = (args, nested) => args[HIGH_RISK.argument] ?? (nested && isRecord(args[nested]) ? args[nested][HIGH_RISK.argument] : undefined)
+  /** The reference the call carries: at its top level (even a malformed one, such as null), else beside its decision. */
+  const refOf = (args, nested) => (Object.hasOwn(args, HIGH_RISK.argument) || !nested || !isRecord(args[nested])
+    ? args[HIGH_RISK.argument] : args[nested][HIGH_RISK.argument])
   return Object.freeze({
     tools: Object.freeze(Object.keys(HIGH_RISK.tools)),
     argument: HIGH_RISK.argument,
