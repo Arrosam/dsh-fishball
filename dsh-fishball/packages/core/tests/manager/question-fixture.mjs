@@ -218,8 +218,9 @@ export function firstHeld() {
 }
 /**
  * A non-owner caller's source (a principal present): its message keeps the manager busy without
- * answering any card. Since approach D (the owner, 2026-12-11) an admitted OWNER message without an
- * answer block answers every pending own question as free text (C4), which these route rows must not trigger.
+ * answering any card. (Under approach D's first cut an admitted OWNER message without an answer block
+ * answered every pending own question (C4); A1 of the follow-ups removed that, and the non-owner source
+ * keeps these route rows independent of either rule.)
  */
 export const NON_OWNER = Object.freeze({ kind: HOST.user, principal: Object.freeze({ kind: 'agent', id: 'fbtest-busy-caller' }) })
 /** Start a manager turn (a non-owner user message, see NON_OWNER) and wait until its model request is held by the case's hook. */

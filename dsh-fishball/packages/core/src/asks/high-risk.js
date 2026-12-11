@@ -13,8 +13,9 @@
  * nothing. Each approval is used up by one allow (one card answer approves one request); it is
  * given back only when the call is known not to have been accepted (a refusal, or a failure before
  * sending): a call that may have reached the connector keeps it spent. Off: Fishball allows on its
- * own judgment. Either way core strips `userApproval` before the call: it is Fishball's field, not
- * the connector's (its schema refuses unknown fields), and the request still reaches only Fishball.
+ * own judgment. `userApproval` is read at the call's top level, or beside the decision when the tool
+ * nests it (approval_answer's `answer`); either way core strips it before the call: it is Fishball's
+ * field, not the connector's (its schema refuses unknown fields), and the request still reaches only Fishball.
  * Checked host side, before anything is sent, so the model cannot talk its way past it.
  *
  * Known limit: the risk is the one Fishball names. A call Fishball labels `low` is not gated; the
@@ -22,14 +23,20 @@
  */
 import { APPROVAL, MCP } from '../../contracts/constants.js'
 import { FACADE_TEXT } from '../bridge/index.js'
+import { isRecord } from './question-shape.js'
 
 export const HIGH_RISK = Object.freeze({
   /** Core's setting path (main/config.js) and its default (the user: on). */
   setting: Object.freeze(['approvals', 'highRiskNeedsUser']),
   default: true,
-  /** The tools an allow goes through, and where each keeps its decision and risk. */
+  /**
+   * The tools an allow goes through, and where each keeps its decision and risk. `nested`: the object
+   * holding them below the call's top level, where a model also puts `userApproval` beside them (seen in
+   * the lab, 2026-12-11: every allow of approval_answer carried it in `answer`, and the gate, reading
+   * the top level only, refused each one as unapproved although the card was approved).
+   */
   tools: Object.freeze({
-    [MCP.tools.approvalAnswer]: Object.freeze((args) => ({ decision: args?.answer?.decision, risk: args?.answer?.risk, request: { sessionId: args?.sessionId, requestId: args?.approvalId } })),
+    [MCP.tools.approvalAnswer]: Object.freeze((args) => ({ decision: args?.answer?.decision, risk: args?.answer?.risk, request: { sessionId: args?.sessionId, requestId: args?.approvalId }, nested: 'answer' })),
     [MCP.tools.promptAnswer]: Object.freeze((args) => ({ decision: args?.decision, risk: args?.risk, request: { sessionId: args?.sessionId, requestId: args?.promptId } })),
   }),
   /** The extra argument this gate reads and strips. */
@@ -76,21 +83,30 @@ const notAccepted = (result) => result?.ok !== true && result?.message !== FACAD
  * @returns the bridge's `guard` option
  */
 export function createHighRiskGate({ enabled, useApproval }) {
-  /** `args` without the gate's own field. */
-  const withoutRef = ({ [HIGH_RISK.argument]: _ref, ...rest }) => rest
+  /** `record` without the gate's own field. */
+  const dropRef = ({ [HIGH_RISK.argument]: _ref, ...rest }) => rest
+  /** `args` without the gate's field, at the top level and in the `nested` object. */
+  const withoutRef = (args, nested) => {
+    const top = dropRef(args)
+    return nested && isRecord(args[nested]) ? { ...top, [nested]: dropRef(args[nested]) } : top
+  }
+  /** The reference the call carries: at its top level (even a malformed one, such as null), else beside its decision. */
+  const refOf = (args, nested) => (Object.hasOwn(args, HIGH_RISK.argument) || !nested || !isRecord(args[nested])
+    ? args[HIGH_RISK.argument] : args[nested][HIGH_RISK.argument])
   return Object.freeze({
     tools: Object.freeze(Object.keys(HIGH_RISK.tools)),
     argument: HIGH_RISK.argument,
     schema: HIGH_RISK.schema,
     async guard(name, args, send) {
-      const { decision, risk, request } = HIGH_RISK.tools[name](args)
-      if (!enabled() || decision !== APPROVAL.decision.allow || risk !== APPROVAL.risk.high) return send(withoutRef(args))
-      const ref = args[HIGH_RISK.argument]
+      const { decision, risk, request, nested } = HIGH_RISK.tools[name](args)
+      const sendWithout = () => send(withoutRef(args, nested))
+      if (!enabled() || decision !== APPROVAL.decision.allow || risk !== APPROVAL.risk.high) return sendWithout()
+      const ref = refOf(args, nested)
       if (ref === undefined) return refusal(HIGH_RISK.refusal.needed, HIGH_RISK.text[HIGH_RISK.refusal.needed])
       if (!isText(ref?.cardId) || !isText(ref?.questionId)) return refusal(HIGH_RISK.refusal.invalid, HIGH_RISK.text[HIGH_RISK.refusal.invalid])
       const used = await useApproval(ref, request)
       if (used.ok !== true) return refusal(used.code, HIGH_RISK.text[used.code] ?? HIGH_RISK.text.unchecked)
-      const result = await send(withoutRef(args))
+      const result = await sendWithout()
       // Spent unless the call surely did not land: a maybe-sent call could have used it already.
       if (notAccepted(result)) await useApproval(ref, request, true)
       return result

@@ -22,7 +22,7 @@ window.__ModuleLoader__.load({
   factory() {
     function part(kit) {
       const { React, h, ASKS_UI, LAYOUT, MOTION, COPY, DECK_CSS: C, DECK_ATTR: A, motion: M } = kit
-      const { entriesOf, pickText, clearsTyping, draftOf, isAnswered, composerBlockOf, blockRegionOf, sectionsOf, entryOfSection, rotated, stackGeometry, without, BackLayer, FrontCard, ImageViewer, tabTitle } = kit
+      const { entriesOf, pickText, clearsTyping, draftOf, blockAnswerOf, withText, withCaptured, isAnswered, visibleOrderOf, expandedKeyOf, composerBlockOf, blockRegionOf, sectionsOf, entryOfSection, rotated, stackGeometry, BackLayer, FrontCard, ImageViewer, tabTitle } = kit
       const PHASE = ASKS_UI.inputPhase
       const { seconds } = M
       const ICON = ASKS_UI.icon
@@ -41,16 +41,15 @@ window.__ModuleLoader__.load({
       function createDeck({ ctx }) {
         const stream = kit.topicStream({ topic: kit.topic.asks, initial: NO_FRAME, valid: (next) => next !== null && typeof next === 'object' && Array.isArray(next.cards) })
         const store = kit.deckStore()
-        // The page language the window last drew in: the stamp and a refusal are written in it.
-        let lang = Object.keys(COPY)[0]
         /** The window's DOM, while open (the controller animates through it). */
-        const view = { root: null, sheet: null, stack: null, ghosts: null, flings: null, composer: null }
+        const view = { root: null, sheet: null, stack: null, ghosts: null, composer: null }
         let sentTimer
         let lastEntries = []
 
-        const visibleOrder = (state = store.get()) => state.order.filter((key) => !state.sending.includes(key))
+        const visibleOrder = (state = store.get()) => visibleOrderOf(state)
         const entryOf = (key) => lastEntries.find((entry) => entry.key === key)
-        const frontKey = () => visibleOrder()[0]
+        /** The card the window's actions apply to: the expanded one (none while the window is closed). */
+        const frontKey = () => expandedKeyOf(store.get()) ?? undefined
         const liveLayers = () => (view.stack ? [...view.stack.querySelectorAll(LIVE_LAYER)] : [])
         const layerOf = (key) => liveLayers().find((element) => element.dataset.key === key)
 
@@ -67,23 +66,29 @@ window.__ModuleLoader__.load({
         }
         const snap = () => (view.stack ? M.snapshot(liveLayers(), view.stack, TAB) : {})
 
+        // The answered card's slide waiting for its flash to end (advance), cancelled by any switch.
+        let pendingSlide = null
+        const cancelSlide = () => { clearTimeout(pendingSlide); pendingSlide = null }
+
         /**
-         * Rotates the visible deck by `steps` (negative: back to front). Without `answeredKey` it is a
-         * MANUAL switch (v6 ①, v7, v8): every card in front of the target drops straight down and out,
-         * front-most first, and the target surfaces as the new front once they are mostly gone.
+         * Rotates the visible deck by `steps` (negative: back to front; 0: the front leaves and comes back
+         * last, see slideOn). THE tab-switch animation (v6 ①, v7, v8), for a manual switch and an answer
+         * alike (the owner, 2026-12-11: 「用现有的切换标签动画…动画直接复用」): every card in front of the
+         * target drops straight down and out, front-most first, and the target surfaces as the new front once
+         * they are mostly gone. A switch also cancels an answered card's slide still waiting for its flash.
          */
-        function rotate(steps, { answeredKey, patch = {}, fling } = {}) {
+        function rotate(steps) {
+          cancelSlide()
           clearHover(true)
           const state = store.get()
           const order = visibleOrder(state)
           if (order.length === 0) return
           const before = snap()
-          const manual = answeredKey === undefined
           const goneRound = steps > 0 ? order.slice(0, steps) : [order[0]]
-          const drops = manual ? goneRound.map(layerOf).filter(Boolean).map((element) => ({
+          const drops = goneRound.map(layerOf).filter(Boolean).map((element) => ({
             copy: M.ghost(element, C.ghost), box: M.rel(element, view.stack),
             scrollTop: element.querySelector(SCROLL)?.scrollTop,
-          })) : []
+          }))
           const target = rotated(order, steps)[0]
           const enter = {}
           if (drops.length) {
@@ -91,65 +96,68 @@ window.__ModuleLoader__.load({
             const gap = seconds(MOTION.dropChain.stagger)
             drops.forEach((_, index) => { enter[goneRound[index]] = index * gap + seconds(O.ms) * MOTION.surface.afterOut })
             if (steps >= MOTION.dropChain.minSteps) enter[target] = (drops.length - 1) * gap + seconds(O.ms) * MOTION.dropChain.targetAfter
-          } else if (answeredKey !== undefined) enter[answeredKey] = 0
-          move({ ...patch, pickWarning: null, order: Object.freeze([...rotated(order, steps), ...state.sending]) },
-            { kind: MOTION.kind.rotate, before, drops, enter, surface: drops.length > 0, fling })
-        }
-
-        /** A copy of the front card for the fling (v3 ④), in the seat's top layer so it flies over the composer. */
-        function flingOf(kind) {
-          const front = layerOf(frontKey())
-          if (!front || !view.flings) return undefined
-          const copy = M.ghost(front, C.ghost)
-          copy.classList.add(C.flung)
-          const copyText = COPY[lang]
-          const stamp = document.createElement('span')
-          stamp.className = C.stamp
-          if (kind === EXIT.skip) stamp.setAttribute(A.skip, '')
-          stamp.textContent = kind === EXIT.skip ? copyText.skipped : ASKS_UI.tick + ' ' + copyText.answered
-          copy.querySelector('.' + C.body)?.prepend(stamp)
-          return { copy, box: M.rel(front, view.flings), kind }
+          }
+          move({ pickWarning: null, order: Object.freeze([...rotated(order, steps), ...state.sending]) },
+            { kind: MOTION.kind.rotate, before, drops, enter, surface: drops.length > 0 })
         }
 
         /**
-         * When the exit animations already started end (epoch ms). The flying copies live in the window's
-         * own layers, so unmounting the window ends them wherever they are: the owner (2026-12-11) saw the
-         * last card's exit cut off, because the window closed (slid away and unmounted) `closeAfterLast` +
-         * `close.ms` after the answer, while the fling runs `fling.ms`. Every change goes through `move`,
-         * which records how long its exits run, and `close` keeps the window mounted until they end (no rule
-         * for "the last card": any close waits for the exits in flight).
+         * When the drops already started end (epoch ms). They play in the window's own layers, so closing it
+         * before they end would cut them off (the owner, 2026-12-11, of the last card's exit): every change
+         * goes through `move`, which records how long its drops run, and `closeAfter` waits for them.
          */
         let exitsEnd = 0
-        const exitMs = ({ fling, drops }) => Math.max(fling ? MOTION.fling.ms : 0,
-          drops.length ? (drops.length - 1) * MOTION.dropChain.stagger + MOTION.slideOut.ms : 0)
+        const exitMs = ({ drops }) => (drops.length ? (drops.length - 1) * MOTION.dropChain.stagger + MOTION.slideOut.ms : 0)
         function move(patch, motion) {
           exitsEnd = Math.max(exitsEnd, Date.now() + exitMs(motion))
           store.move(patch, motion)
         }
-        /** The window slides away shortly after its last card left (v3 ④), unless what it would leave changed meanwhile. */
-        const closeAfter = (stillDone) => setTimeout(() => { if (stillDone()) close() }, MOTION.closeAfterLast)
+        /**
+         * The window slides away shortly after the drops in flight end (v3 ④), unless what it would leave
+         * changed meanwhile (`stillDone`); then `kept` runs instead.
+         */
+        const closeAfter = (stillDone, kept) => setTimeout(() => { if (stillDone()) close(); else kept?.() },
+          Math.max(0, exitsEnd - Date.now()) + MOTION.closeAfterLast)
         const allAnswered = (state) => visibleOrder(state).filter((key) => entryOf(key)?.answerable).every((key) => isAnswered(entryOf(key), state))
 
         /**
-         * After a confirm or a skip: fling the front away and move on to the next unanswered card. Once
-         * every question is answered the composer holds them all, so the window gives way to it: the
-         * user sends from DSH's composer (approach D).
+         * The answered (or skipped) card `key` leaves the front by the tab switch: down to the next
+         * unanswered card. Once every question is answered the composer holds them all, so the window gives
+         * way to it (approach D): the card drops and nothing surfaces in its place (its live layer stays
+         * hidden until the window has closed, or comes back if the deck changed meanwhile).
          */
-        function advance(kind, captured) {
+        function slideOn(key) {
           const state = store.get()
-          const key = frontKey()
-          const patch = { answers: Object.freeze({ ...state.answers, [key]: captured }), drafts: Object.freeze(without(state.drafts, [key])) }
-          const next = { ...state, ...patch }
-          const fling = flingOf(kind)
           const order = visibleOrder(state)
-          if (allAnswered(next)) {
-            move({ ...patch, pickWarning: null }, { kind: MOTION.kind.rotate, before: snap(), drops: [], enter: {}, surface: false, fling })
-            closeAfter(() => allAnswered(store.get()))
+          if (expandedKeyOf(state) !== key) return
+          if (allAnswered(state)) {
+            const front = layerOf(key)
+            rotate(0)
+            if (front) front.style.visibility = ASKS_UI.hidden
+            closeAfter(() => allAnswered(store.get()), () => { if (front) front.style.visibility = '' })
             return
           }
           let steps = 1
-          while (isAnswered(entryOf(order[steps]), next)) steps += 1
-          rotate(steps, { answeredKey: key, patch, fling })
+          while (isAnswered(entryOf(order[steps]), state)) steps += 1
+          rotate(steps)
+        }
+
+        /**
+         * After a confirm or a skip (the owner, 2026-12-11: 「卡片边框先轻微闪一下绿光；再用现有的切换标签动画，
+         * 把这张问题卡片滑下去」): the answer is recorded at once (so the composer block has it), an answered
+         * card's border flashes green, and once the flash has played the card slides on. A skip slides at once,
+         * and so does everything under reduced motion. One confirm at a time: another during the flash does
+         * nothing; a manual switch then cancels the slide (rotate).
+         */
+        function advance(kind, captured) {
+          const key = frontKey()
+          if (pendingSlide !== null || key === undefined) return
+          const state = store.get()
+          store.set({ pickWarning: null, ...withCaptured(state, key, captured) })
+          const body = layerOf(key)?.querySelector('.' + C.body)
+          if (kind !== EXIT.answer || !body || M.reduced()) { slideOn(key); return }
+          M.flash(body, C.flash)
+          pendingSlide = setTimeout(() => { pendingSlide = null; slideOn(key) }, MOTION.flash.ms)
         }
 
         /** Confirms the front question's typed or picked text (v2 ⑤); it is already in the composer. */
@@ -205,32 +213,25 @@ window.__ModuleLoader__.load({
           // A pick that would clear typed text only warns; the same option clicked again applies it.
           const warned = state.pickWarning?.key === key && state.pickWarning.index === index
           if (!warned && clearsTyping(entry.question, text)) { store.set({ pickWarning: Object.freeze({ key, index }) }); return }
-          store.set({ pickWarning: null, drafts: Object.freeze({ ...state.drafts, [key]: pickText(entry.question, text, index) }) })
+          store.set({ pickWarning: null, ...withText(state, key, pickText(entry.question, text, index)) })
           view.composer?.flash()
           view.composer?.focusEnd()
         }
         // Typing answers the warning too: the text it was about has changed.
-        const setDraft = (text) => { const key = frontKey(); if (key) store.set({ pickWarning: null, drafts: Object.freeze({ ...store.get().drafts, [key]: text }) }) }
+        const setDraft = (text) => { const key = frontKey(); if (key) store.set({ pickWarning: null, ...withText(store.get(), key, text) }) }
 
         const open = () => store.set({ open: true, arrived: 0 })
         /**
-         * Slides the window away (v3 ④), then unmounts it once the exits in flight have played (`exitsEnd`):
-         * meanwhile the slid-away sheet is hidden and only the flying copies, in the window's own top layer,
-         * still show.
+         * Slides the window away (v3 ④), then unmounts it. Drops play inside the window's sheet, so one still
+         * in flight slides away with it (`closeAfter` waits for them before an automatic close).
          */
         let closing = false
         function close() {
           if (!store.get().open || closing) return
           closing = true
           const unmount = () => { closing = false; store.set({ open: false }) }
-          const done = () => {
-            const left = exitsEnd - Date.now()
-            if (left <= 0) { unmount(); return }
-            if (view.sheet) view.sheet.style.visibility = ASKS_UI.hidden
-            setTimeout(unmount, left)
-          }
-          if (view.sheet) M.slideClose(view.sheet, done)
-          else done()
+          if (view.sheet) M.slideClose(view.sheet, unmount)
+          else unmount()
         }
 
         /**
@@ -264,8 +265,7 @@ window.__ModuleLoader__.load({
           }
         }
 
-        const setLang = (next) => { lang = next }
-        return Object.freeze({ ctx, setLang, stream, store, view, visibleOrder, draftOf, hold, clearHover, rotate, capture, skip, markSent, writeComposer, pick, setDraft, open, close })
+        return Object.freeze({ ctx, stream, store, view, visibleOrder, draftOf, hold, clearHover, rotate, capture, skip, markSent, writeComposer, pick, setDraft, open, close })
       }
 
       const useStore = (deck) => React.useSyncExternalStore(deck.store.subscribe, deck.store.get)
@@ -291,8 +291,11 @@ window.__ModuleLoader__.load({
 
       /** DSH's composer draft as the clipboard projection with line breaks normalised. */
       const draftText = (draft) => (typeof draft === 'string' ? draft.replace(ASKS_UI.composerBlock.lineEnd, ASKS_UI.composerBlock.newline) : '')
-      /** The deck keys a composer block names (its sections still in the deck). */
-      const keysOfBlock = (entries, region) => sectionsOf(region).map((section) => entryOfSection(entries, section)?.key).filter(Boolean)
+      /**
+       * The deck keys a composer block answers: its sections still in the deck with something under their
+       * header (an expanded card's bare header answers nothing, so its card is not sent).
+       */
+      const keysOfBlock = (entries, region) => sectionsOf(region).filter(({ text }) => text).map((section) => entryOfSection(entries, section)?.key).filter(Boolean)
 
       /**
        * Approach D's one link between the deck and DSH's composer, through DSH's public session input
@@ -389,7 +392,7 @@ window.__ModuleLoader__.load({
             h('span', { className: C.miniTabs, 'aria-hidden': true }, shown.slice(0, LAYOUT.maxBack.single).map((entry) => h('i', { key: entry.key, [A.kind]: entry.kind }))),
             h('span', { className: C.tag }, copy['kind.' + front.kind]),
             state.arrived ? h('span', { className: C.dot, 'aria-hidden': true }) : null,
-            h('span', null, copy.waiting, ' ', h('span', { className: C.count, [HOOK.pileCount]: shown.length }, '· ' + (shown.length > ASKS_UI.badgeMax ? ASKS_UI.badgeMax + '+' : shown.length))),
+            h('span', { className: C.label }, copy.waiting, ' ', h('span', { className: C.count, [HOOK.pileCount]: shown.length }, '· ' + (shown.length > ASKS_UI.badgeMax ? ASKS_UI.badgeMax + '+' : shown.length))),
             h('span', { className: C.peek }, front.title),
             answered ? h('span', { className: C.done }, ASKS_UI.tick + ' ' + answered) : null,
             h('span', { className: C.chevron, 'aria-hidden': true }, h(Chevron, { way: 'up' }))) : null)
@@ -405,12 +408,11 @@ window.__ModuleLoader__.load({
       function makeWindow(deck) {
         return function FishballAskDeck({ sessionId, renderSlot }) {
           const { lang, copy, frame, health, state, entries, shown } = useDeckView(deck, sessionId)
-          React.useEffect(() => deck.setLang(lang), [lang])
           // The manager moved to another conversation (history trim): this window closes; the pile there reopens it.
           React.useEffect(() => { if (frame.managerSessionId != null && frame.managerSessionId !== sessionId) deck.store.set({ open: false }) }, [frame.managerSessionId, sessionId])
           const stale = health !== kit.HEALTH.live
           const locked = stale
-          const refs = { root: React.useRef(null), sheet: React.useRef(null), stack: React.useRef(null), ghosts: React.useRef(null), flings: React.useRef(null), scroll: React.useRef(null), composer: React.useRef(null) }
+          const refs = { root: React.useRef(null), sheet: React.useRef(null), stack: React.useRef(null), ghosts: React.useRef(null), scroll: React.useRef(null), composer: React.useRef(null) }
           const [size, setSize] = React.useState({ width: 0, height: 0 })
           const [zoom, setZoom] = React.useState(null)
           const narrow = size.width > 0 && size.width < ASKS_UI.narrowPx
@@ -446,16 +448,16 @@ window.__ModuleLoader__.load({
             return () => { observer?.disconnect(); scroller?.removeEventListener('scroll', measure); removeEventListener('resize', measure) }
           }, [])
           React.useLayoutEffect(() => {
-            Object.assign(deck.view, { root: refs.root.current, sheet: refs.sheet.current, stack: refs.stack.current, ghosts: refs.ghosts.current, flings: refs.flings.current, composer: refs.composer.current })
+            Object.assign(deck.view, { root: refs.root.current, sheet: refs.sheet.current, stack: refs.stack.current, ghosts: refs.ghosts.current, composer: refs.composer.current })
           })
           React.useEffect(() => () => { Object.keys(deck.view).forEach((key) => { deck.view[key] = null }) }, [])
           // v3 ④: opening slides the whole window up out of the composer seat.
           React.useLayoutEffect(() => { if (refs.sheet.current) M.slideOpen(refs.sheet.current) }, [])
 
-          // Motion of the last change (consumed once): FLIP of the layers, drops, the fling; arrivals float in.
-          // A motion stored before this window mounted belongs to a window that is gone (its ghosts and
-          // fling were cut from that DOM): it counts as played, or closing right after an answer and
-          // reopening would replay the answered card's exit (the owner, 2026-12-11).
+          // Motion of the last change (consumed once): FLIP of the layers, drops; arrivals float in.
+          // A motion stored before this window mounted belongs to a window that is gone (its drop copies
+          // were cut from that DOM): it counts as played, or closing right after an answer and reopening
+          // would replay the answered card's exit (the owner, 2026-12-11).
           const played = React.useRef(state.motion?.seq ?? 0)
           const rendered = React.useRef(null)
           React.useLayoutEffect(() => {
@@ -467,7 +469,6 @@ window.__ModuleLoader__.load({
             if (change && change.seq !== played.current) {
               played.current = change.seq
               change.drops.forEach((drop, index) => M.slideOut(drop.copy, drop.box, refs.ghosts.current, drop.scrollTop, index * seconds(MOTION.dropChain.stagger), change.drops.length - index))
-              if (change.fling && refs.flings.current) M.fling(change.fling.copy, change.fling.box, refs.flings.current, change.fling.kind)
               M.pushLayers(layers, stack, change.before, TAB, change.enter, change.surface ? MOTION.surface : MOTION.enter)
             } else if (rendered.current) {
               // v6 ②: a tab that comes in from behind (a new question) floats up and fades in.
@@ -478,7 +479,8 @@ window.__ModuleLoader__.load({
             rendered.current = new Set(keys)
           })
 
-          const front = shown[0]
+          // The expanded card (expandedKeyOf), never a front of the window's own reckoning.
+          const front = shown.find((entry) => entry.key === expandedKeyOf(state))
           const frontKey = front?.key
           const text = frontKey ? draftOf(state, frontKey) : ''
           // A card always opens at its top, message first (v5 ③); its answer field takes the focus.
@@ -509,7 +511,7 @@ window.__ModuleLoader__.load({
             select: (depth) => deck.rotate(depth),
           }), [])
 
-          const backs = shown.slice(1, 1 + geometry.max)
+          const backs = shown.filter((entry) => entry !== front).slice(0, geometry.max)
           // "n / N" counts in arrival order among the cards still in the deck (v2 ①).
           const position = shown.length ? entries.filter((entry) => shown.includes(entry)).indexOf(front) + 1 : 0
           const single = shown.length < 2
@@ -534,13 +536,12 @@ window.__ModuleLoader__.load({
                   return h(BackLayer, { key: entry.key, entry, depth, geometry, copy, answered: isAnswered(entry, state), on: hoverOn })
                 }),
                 front ? h(FrontCard, {
-                  key: front.key, entry: front, copy, lang, text, answer: state.answers[front.key], locked,
+                  key: front.key, entry: front, copy, lang, text, status: blockAnswerOf(state, front.key), locked,
                   warned: state.pickWarning?.key === front.key, scroll: refs.scroll, onScroll: markMore,
                   onPick: deck.pick, onSkip: deck.skip, onZoom: setZoom, renderRow, field,
                 }) : null,
                 h('div', { ref: refs.ghosts, className: C.ghosts })),
-              h(ImageViewer, { image: zoom, onClose: () => setZoom(null) })),
-            h('div', { ref: refs.flings, className: C.flings }))
+              h(ImageViewer, { image: zoom, onClose: () => setZoom(null) })))
         }
       }
 

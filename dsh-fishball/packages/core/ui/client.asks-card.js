@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
   factory() {
     const VIEWER_CLOSE_KEY = 'Escape'
     const SHIELD = 'M8 1.5l5.5 2v4.2c0 3.3-2.3 5.7-5.5 6.8C4.8 13.4 2.5 11 2.5 7.7V3.5z'
-    function part({ React, h, ui, ASKS_UI, LAYOUT, DECK_CSS: C, DECK_ATTR: A, pickedOf, contextPieces, ComposerCopy }) {
+    function part({ React, h, ui, ASKS_UI, LAYOUT, DECK_CSS: C, DECK_ATTR: A, pickedOf, refusalOf, overLimitOf, contextPieces, ComposerCopy }) {
       const { MarkdownText } = ui
       const HOOK = ASKS_UI.hook
       const Shield = () => h('svg', { width: ASKS_UI.icon.shieldSize, height: ASKS_UI.icon.shieldSize, viewBox: '0 0 16 16', 'aria-hidden': true }, h('path', { d: SHIELD, fill: 'currentColor' }))
@@ -76,15 +76,38 @@ window.__ModuleLoader__.load({
           children)
       }
 
+      /** A one-line notice above the answer field (a pick that would clear typing, text that does not approve, a refusal, a length bound). */
+      const WarnLine = ({ hook, text }) => h('p', { className: C.pickWarning, role: 'status', [hook]: true }, text)
+      /**
+       * Whether the field's text is free text on an approval card (it picks no option): only the option marked `approve` approves
+       * (core's rule: free text never does, high-risk.js), so typed text on an approval card is a reply
+       * to Fishball, never a yes. The card says so instead of letting the owner believe it approved (lab,
+       * 2026-12-11: "可以，只允许这一次" was sent, refused as unapproved, and Fishball asked again).
+       */
+      const notApproving = (entry, picked, text) => entry.kind === ASKS_UI.kinds.approval && text.trim() !== '' && !picked.some(Boolean)
+
+      /**
+       * The footer's status line for `status`, what the question's line in the composer block says
+       * (blockAnswerOf): nothing, the skip token, or the answer text. Derived from the one source the tab's
+       * ✓ and the composer block use, never from a confirmed snapshot: an answer edited after it was
+       * confirmed shows its new text (F1, 2026-12-11: the footer said "Small" after a Large was sent).
+       */
+      const statusText = (copy, status) => {
+        if (!status) return ''
+        return ASKS_UI.tick + ' ' + (status === ASKS_UI.composerBlock.skip ? copy.skipped : copy.answered + ' · “' + status + '”')
+      }
+
       /**
        * The answer block (v5 ②③): the question, its options, its answer field (a pick fills it; its arrow
        * or Enter confirms the answer, approach D: the card is the answer editor) and the Skip row.
        */
-      function AnswerBlock({ entry, copy, text, answer, locked, warned, onPick, onSkip, field }) {
+      function AnswerBlock({ entry, copy, text, status, locked, warned, onPick, onSkip, field }) {
         const { question, card } = entry
         const multi = question.multi_select === true
         const picked = pickedOf(question, text)
-        const state = answer ? ASKS_UI.tick + ' ' + (answer.skipped ? copy.skipped : copy.answered + ' · “' + answer.text + '”') : ''
+        const state = statusText(copy, status)
+        const refused = refusalOf(entry)
+        const limit = overLimitOf(question, text)
         return h('div', { className: C.answer },
           h('div', { className: C.qLine },
             h('p', { className: C.qText }, question.question),
@@ -102,10 +125,15 @@ window.__ModuleLoader__.load({
               option[ASKS_UI.approveFlag] === true ? h('span', { className: C.approves }, h(Shield), copy.approves) : null,
               option.description ? h('span', null, option.description) : null)))) : null,
           // A pick that would clear the typed text waits for a second click (the owner, 2026-12-11).
-          warned ? h('p', { className: C.pickWarning, role: 'status', [HOOK.pickWarning]: true }, copy.pickClears) : null,
-          h(ComposerCopy, { ...field, kind: entry.kind }),
+          warned ? h(WarnLine, { hook: HOOK.pickWarning, text: copy.pickClears }) : null,
+          notApproving(entry, picked, text) ? h(WarnLine, { hook: HOOK.notApproving, text: copy.notApproving }) : null,
+          // Why the card is back: the reason its provider refused the last answer with (a worker still running…).
+          refused ? h(WarnLine, { hook: HOOK.refused, text: refused }) : null,
+          // Over the question's bound the answer is held back here (its provider would refuse it anyway).
+          limit ? h(WarnLine, { hook: HOOK.tooLong, text: copy.tooLong(limit) }) : null,
+          h(ComposerCopy, { ...field, kind: entry.kind, held: limit > 0 }),
           h('footer', { className: C.foot },
-            h('span', { className: C.state, [A.ok]: answer ? true : undefined }, state),
+            h('span', { className: C.state, [A.ok]: status ? true : undefined }, state),
             card.requiresAnswer ? null : h('button', { type: 'button', className: C.ghostBtn, disabled: locked, onClick: onSkip, [HOOK.skip]: true }, copy.skip)))
       }
 
@@ -113,14 +141,14 @@ window.__ModuleLoader__.load({
        * The front card. `scroll` is its scroll area's ref (the window marks "more below" and resets it
        * to the top on every switch, v5 ③); `renderRow` draws a contributed row's own decision UI.
        */
-      function FrontCard({ entry, copy, lang, text, answer, locked, warned, scroll, onScroll, onPick, onSkip, onZoom, renderRow, field }) {
+      function FrontCard({ entry, copy, lang, text, status, locked, warned, scroll, onScroll, onPick, onSkip, onZoom, renderRow, field }) {
         return h('article', { className: C.layer + ' ' + C.front, 'data-key': entry.key, [A.kind]: entry.kind, [A.side]: LAYOUT.side.left, [HOOK.card]: entry.key, [HOOK.front]: true },
           h(Tab, { entry, copy, title: entry.title }),
           h('div', { className: C.body },
             h('div', { className: C.scrollWrap },
               h('div', { ref: scroll, className: C.scroll, onScroll, [ASKS_UI.scrollHook]: true },
                 h(Message, { entry, copy, lang, onZoom }, entry.row ? renderRow(entry.row) : null),
-                entry.answerable ? h(AnswerBlock, { entry, copy, text, answer, locked, warned, onPick, onSkip, field }) : null))))
+                entry.answerable ? h(AnswerBlock, { entry, copy, text, status, locked, warned, onPick, onSkip, field }) : null))))
       }
 
       /**

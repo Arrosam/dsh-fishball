@@ -39,14 +39,17 @@ const MERGED = Object.freeze({
 /**
  * C6 (approach D, the owner, 2026-12-11): the answers arrive as ONE ordinary user message whose leading block has a
  * header line [ask:<cardId>/<questionId>] per answer, [skip] for a skipped one and [/ask] at its end, possibly followed
- * by the user's own text and images; a message without the block answers the pending questions as free text. These
- * replace MGR-MERGED EP-02's "grouped by cardId with question ids" (the {cards} envelope of the POST route).
+ * by the user's own text and images. These replace MGR-MERGED EP-02's "grouped by cardId with question ids" (the
+ * {cards} envelope of the POST route). A1/A2 of the follow-ups (the owner, 2026-12-11) replaced C4's fallback: a
+ * message without the block answers nothing, so neither text may still say it answers the pending questions (as free
+ * text), and the description says it answers nothing (A2 names the description only).
  */
 const COMPOSER = Object.freeze({
   literals: Object.freeze(['[ask:<cardId>/<questionId>]', '[skip]', '[/ask]']),
   ordinary: /\bordinary user message\b/i,
   ownText: /\bown text\b[^.]*\bimages?\b/i,
-  fallback: /\bwithout (?:that|the) block\b[^.]*\bfree text\b/i,
+  oldFallback: /\bwithout (?:that|the) block\b[^.]*\b(?:answers? (?:every|all|them all)|as free text)\b/i,
+  answersNothing: /\bwithout (?:that|the|an?) (?:answer )?block\b[^.]*\b(?:answers|settles) (?:nothing|none|no question)/i,
 })
 /** The answers for `indexes` of FOUR.questions, in the order the indexes are given. */
 const answersAt = (indexes) => indexes.map((index) => FOUR.answers[index])
@@ -309,12 +312,14 @@ export function registerQuestionBatchingCases() {
     }, { modelHook: held.hook })
   }))
 
-  caseTest(MERGED.id, 'EP-02 description and persona (C6)', 'the ask_user description and Fishball\'s own guidance say the answers arrive as ONE ordinary user message whose block has an [ask:<cardId>/<questionId>] header per answer, [skip] for a skip and [/ask] at its end, possibly followed by the user\'s own text and images, and that a message without the block answers the pending questions as free text; neither says one message per cardId', options, (t) => withWorld(t, async ({ boot, inspect }) => {
+  caseTest(MERGED.id, 'EP-02 description and persona (C6)', 'the ask_user description and Fishball\'s own guidance say the answers arrive as ONE ordinary user message whose block has an [ask:<cardId>/<questionId>] header per answer, [skip] for a skip and [/ask] at its end, possibly followed by the user\'s own text and images; neither says one message per cardId nor that a message without the block answers the pending questions (A1); the description says such a message answers nothing (A2)', options, (t) => withWorld(t, async ({ boot, inspect }) => {
     await boot(async ({ manager }) => {
       for (const [label, text] of await proseOf(inspect, manager, (line) => line.includes(FORM.ask) || line.includes('cardId'))) {
         assert.doesNotMatch(text, MERGED.perCard, label + ' still promises one message per card')
         for (const literal of COMPOSER.literals) assert.ok(text.includes(literal), label + ' must name ' + literal + ': ' + text)
-        for (const pattern of [MERGED.combined, COMPOSER.ordinary, COMPOSER.ownText, COMPOSER.fallback]) assert.match(text, pattern, label + ': ' + text)
+        for (const pattern of [MERGED.combined, COMPOSER.ordinary, COMPOSER.ownText]) assert.match(text, pattern, label + ': ' + text)
+        assert.doesNotMatch(text, COMPOSER.oldFallback, label + ' still says a message without the block answers the pending questions')
+        if (label === 'description') assert.match(text, COMPOSER.answersNothing, label + ' must say a message without the block answers nothing')
       }
     })
   }))

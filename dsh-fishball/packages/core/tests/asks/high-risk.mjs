@@ -22,6 +22,11 @@
  *   allow low, grant, reject: never gated (userApproval stripped when present).
  * - Setting OFF: a high-risk allow is sent without any approval (userApproval stripped).
  * - Both façade schemas expose an optional userApproval {cardId, questionId}.
+ * - P1 (the owner's report, 2026-12-11: models put it beside decision/risk): approval_answer's userApproval may sit at
+ *   the call's top level OR inside its `answer` object; both are checked the same way (shape, card, approval, request,
+ *   one use); top level wins when both are present; the call that reaches the connector carries no userApproval
+ *   anywhere. prompt_answer keeps decision/risk at the top level: only its top-level userApproval counts. Calls that
+ *   are not gated pass through with userApproval stripped from both places.
  *
  * Levels: integration (the real question cards over a real table with a stand-in live manager whose admissions the
  * case reports; the real gate; the real bridge over a fake link of K1 shapes, with the model's tool definitions
@@ -30,7 +35,10 @@
  * Techniques: EP HR-SHAPE-EP-01 (approve option partitions), DT HR-APPROVE-DT-01 (reply × admitted → approved),
  * DT HR-GATE-DT-01 (setting × decision × risk × tool → gated / sent), EP HR-GATE-EP-01 (userApproval shapes → code),
  * ST HR-GATE-ST-01 with HR-BIND-ST-01 (approval: given → settled card → used → given back / kept spent), EP HR-GATE-EP-02 (the check fails),
- * EP HR-BRIDGE-EP-01 (façade schemas; plugin client gated), BVA HR-APPROVE-BVA-01 (selections 0 / 1 / 2).
+ * EP HR-BRIDGE-EP-01 (façade schemas; plugin client gated), BVA HR-APPROVE-BVA-01 (selections 0 / 1 / 2);
+ * P1: EP HR-NEST-EP-01…03 (the nested ref: valid, malformed shapes, refused refs), DT HR-NEST-DT-01 (top × nested
+ * presence and validity), DT HR-NEST-DT-02 (prompt_answer: nested never counts), DT HR-NEST-DT-03 (not gated: stripped
+ * from both places), ST HR-NEST-ST-01 (nested: given back → used), EP HR-NEST-BRIDGE-01 (a plugin's scoped client).
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
@@ -117,6 +125,22 @@ async function approvedCard(w, tool = TOOL.approvalAnswer) {
   return { cardId, questionId: APPROVE_Q.id }
 }
 const refusalOf = (result) => ({ ok: result?.ok, code: result?.code })
+/**
+ * P1: argsOf with `nested` (when given) inside the call's `answer` object, beside decision / risk for approval_answer;
+ * prompt_answer has no answer object, so one holding only the ref is added (models misplace it so).
+ */
+function argsWith(tool, { nested, ...rest }) {
+  const args = argsOf(tool, rest)
+  if (nested === undefined) return args
+  return { ...args, answer: { ...(args.answer ?? {}), [HR.argument]: nested } }
+}
+/** Whether `value` holds a userApproval field at any depth. */
+const holdsApproval = (value) => value !== null && typeof value === 'object'
+  && (Object.hasOwn(value, HR.argument) || Object.values(value).some(holdsApproval))
+const MALFORMED = Object.freeze([
+  ['a string', 'fbtest'], ['null', null], ['no questionId', { cardId: 'x' }], ['empty cardId', { cardId: '', questionId: 'q' }],
+  ['empty questionId', { cardId: 'x', questionId: '' }], ['numbers', { cardId: 1, questionId: 2 }],
+])
 
 export function registerHighRiskCases() {
   // ============================================================== ask_user's approve flag
@@ -208,10 +232,7 @@ export function registerHighRiskCases() {
       assert.equal(typeof result.message, 'string')
       assert.deepEqual(g.sent, [])
     })
-    for (const [label, ref] of [
-      ['a string', 'fbtest'], ['null', null], ['no questionId', { cardId: 'x' }], ['empty cardId', { cardId: '', questionId: 'q' }],
-      ['empty questionId', { cardId: 'x', questionId: '' }], ['numbers', { cardId: 1, questionId: 2 }],
-    ]) {
+    for (const [label, ref] of MALFORMED) {
       row('HR-GATE-EP-01', `${tool} userApproval ${label}`, `ON: userApproval ${label} → ${HR.code.invalid}; nothing is sent and no approval is checked`, async () => {
         // The shape is the gate's own check: a stand-in that would approve anything shows it refuses first.
         let checks = 0
@@ -413,5 +434,136 @@ export function registerHighRiskCases() {
       assert.equal((await client.call(tool, argsOf(tool, { decision: D.allow, risk: D.high, ref: { cardId: 'x', questionId: 'y' } }))).ok, true)
     }
     assert.deepEqual(calls.map((c) => [c.name, Object.hasOwn(c.args, HR.argument)]), HR.tools.map((tool) => [tool, false]))
+  })
+
+  // ============================================================== P1: userApproval inside approval_answer's answer
+  const AA = TOOL.approvalAnswer
+  const highAllow = Object.freeze({ decision: D.allow, risk: D.high })
+  row('HR-NEST-EP-01', 'nested valid', 'P1 ON: approval_answer allow + high with a valid userApproval only inside answer → sent once with no userApproval anywhere (neither top level nor inside answer); the same nested approval again → ' + HR.code.used + ', nothing more sent', async (t) => {
+    const w = await cardWorld(t)
+    const ref = await approvedCard(w, AA)
+    const g = await w.gate()
+    const args = argsWith(AA, { ...highAllow, nested: ref })
+    assert.equal((await g.call(AA, args)).ok, true)
+    assert.deepEqual(g.sent, [{ tool: AA, args: argsOf(AA, highAllow) }])
+    assert.equal(holdsApproval(g.sent[0].args), false, 'userApproval reached the connector: ' + json(g.sent[0].args))
+    assert.deepEqual(refusalOf(await g.call(AA, args)), { ok: false, code: HR.code.used })
+    assert.equal(g.sent.length, 1)
+  })
+  for (const [label, ref] of MALFORMED) {
+    row('HR-NEST-EP-02', 'nested ' + label, 'P1 ON: userApproval ' + label + ' inside answer → ' + HR.code.invalid + ' (as at the top level); nothing is sent and no approval is checked', async () => {
+      let checks = 0
+      const g = await gateFor({ useApproval: async () => { checks += 1; return { ok: true } } })
+      assert.deepEqual(refusalOf(await g.call(AA, argsWith(AA, { ...highAllow, nested: ref }))), { ok: false, code: HR.code.invalid })
+      assert.deepEqual([g.sent, checks], [[], 0])
+    })
+  }
+  row('HR-NEST-EP-03', 'nested refusals', 'P1 ON: inside answer, a ref naming no card → ' + HR.code.unknown + '; a declined card → ' + HR.code.notGiven + '; an approval of another request → ' + HR.code2.otherRequest + '; nothing is sent', async (t) => {
+    const w = await cardWorld(t)
+    const declined = await w.ask(approveQ(AA))
+    await w.send([{ cardId: declined, answers: [{ id: APPROVE_Q.id, selected: ['Decline'] }] }])
+    const elsewhere = await approvedCard(w, TOOL.promptAnswer)
+    const g = await w.gate()
+    for (const [ref, code] of [
+      [{ cardId: FIXTURE.unknownCard, questionId: APPROVE_Q.id }, HR.code.unknown],
+      [{ cardId: declined, questionId: APPROVE_Q.id }, HR.code.notGiven],
+      [elsewhere, HR.code2.otherRequest],
+    ]) assert.deepEqual(refusalOf(await g.call(AA, argsWith(AA, { ...highAllow, nested: ref }))), { ok: false, code }, json(ref))
+    assert.deepEqual(g.sent, [])
+  })
+  row('HR-NEST-DT-01', 'top valid, nested malformed', 'P1 ON: a valid top-level userApproval beside a malformed one inside answer → the top level wins: sent once, no userApproval anywhere; the top-level approval is then used', async (t) => {
+    const w = await cardWorld(t)
+    const ref = await approvedCard(w, AA)
+    const g = await w.gate()
+    assert.equal((await g.call(AA, argsWith(AA, { ...highAllow, ref, nested: 'fbtest' }))).ok, true)
+    assert.deepEqual(g.sent, [{ tool: AA, args: argsOf(AA, highAllow) }])
+    assert.deepEqual(refusalOf(await g.call(AA, argsOf(AA, { ...highAllow, ref }))), { ok: false, code: HR.code.used })
+  })
+  row('HR-NEST-DT-01', 'top malformed, nested valid', 'P1 ON: a malformed top-level userApproval beside a valid one inside answer → the top level wins: ' + HR.code.invalid + ', nothing sent; the nested approval stays unused (cited alone inside answer it is then sent)', async (t) => {
+    const w = await cardWorld(t)
+    const ref = await approvedCard(w, AA)
+    const g = await w.gate()
+    assert.deepEqual(refusalOf(await g.call(AA, argsWith(AA, { ...highAllow, ref: 'fbtest', nested: ref }))), { ok: false, code: HR.code.invalid })
+    assert.deepEqual(g.sent, [])
+    assert.equal((await g.call(AA, argsWith(AA, { ...highAllow, nested: ref }))).ok, true)
+    assert.equal(g.sent.length, 1)
+  })
+  row('HR-NEST-DT-01', 'both valid, different cards', 'P1 ON: two valid approvals of the same request, one at the top level and one inside answer → the top-level one is used: sent once, no userApproval anywhere; the top-level one again → ' + HR.code.used + '; the nested one is still unused', async (t) => {
+    const w = await cardWorld(t)
+    const top = await approvedCard(w, AA)
+    const nested = await approvedCard(w, AA)
+    const g = await w.gate()
+    assert.equal((await g.call(AA, argsWith(AA, { ...highAllow, ref: top, nested }))).ok, true)
+    assert.deepEqual(g.sent, [{ tool: AA, args: argsOf(AA, highAllow) }])
+    assert.deepEqual(refusalOf(await g.call(AA, argsOf(AA, { ...highAllow, ref: top }))), { ok: false, code: HR.code.used })
+    assert.equal((await g.call(AA, argsWith(AA, { ...highAllow, nested }))).ok, true, 'the nested approval was spent')
+    assert.equal(g.sent.length, 2)
+  })
+  row('HR-NEST-DT-01', 'neither', 'P1 ON: no userApproval at the top level nor inside answer → ' + HR.code.required + ', nothing sent', async (t) => {
+    const w = await cardWorld(t)
+    const g = await w.gate()
+    assert.deepEqual(refusalOf(await g.call(AA, argsWith(AA, highAllow))), { ok: false, code: HR.code.required })
+    assert.deepEqual(g.sent, [])
+  })
+  row('HR-NEST-DT-02', 'prompt_answer nested', 'P1 ON: prompt_answer allow + high with a valid approval only inside an answer object → ' + HR.code.required + ' (only its top-level userApproval counts), nothing sent, the approval unused; cited at the top level it is sent with no userApproval', async (t) => {
+    const w = await cardWorld(t)
+    const PA = TOOL.promptAnswer
+    const ref = await approvedCard(w, PA)
+    const g = await w.gate()
+    assert.deepEqual(refusalOf(await g.call(PA, argsWith(PA, { ...highAllow, nested: ref }))), { ok: false, code: HR.code.required })
+    assert.deepEqual(g.sent, [])
+    assert.equal((await g.call(PA, argsOf(PA, { ...highAllow, ref }))).ok, true)
+    assert.deepEqual(g.sent, [{ tool: PA, args: argsOf(PA, highAllow) }])
+  })
+  for (const [label, answer, enabled] of [
+    ['ON allow low', { decision: D.allow, risk: D.low }, true],
+    ['ON reject high', { decision: D.reject, risk: D.high }, true],
+    ['ON grant high', { decision: D.grant, risk: D.high }, true],
+    ['OFF allow high', highAllow, false],
+  ]) {
+    for (const [where, place] of [['inside answer', { nested: { cardId: 'x', questionId: 'y' } }], ['at both', { ref: { cardId: 'x', questionId: 'y' }, nested: { cardId: 'x2', questionId: 'y2' } }]]) {
+      row('HR-NEST-DT-03', label + ', userApproval ' + where, 'P1: approval_answer ' + label + ' is not gated: sent once with userApproval stripped from both places; no approval is checked', async () => {
+        let checks = 0
+        const g = await gateFor({ enabled: () => enabled, useApproval: async () => { checks += 1; return { ok: true } } })
+        assert.equal((await g.call(AA, argsWith(AA, { ...answer, ...place }))).ok, true)
+        assert.deepEqual(g.sent, [{ tool: AA, args: argsOf(AA, answer) }])
+        assert.equal(holdsApproval(g.sent[0].args), false)
+        assert.equal(checks, 0)
+      })
+    }
+  }
+  row('HR-NEST-ST-01', 'nested given back', 'P1 ON: a valid approval inside answer, the call refused by the connector → given back: the retry (still nested) is sent; a third → ' + HR.code.used + '; no sent call carries userApproval', async (t) => {
+    const w = await cardWorld(t)
+    const ref = await approvedCard(w, AA)
+    let first = true
+    const g = await w.gate({ reply: () => (first ? (first = false, { ok: false, code: 'expired' }) : { ok: true }) })
+    const args = argsWith(AA, { ...highAllow, nested: ref })
+    assert.equal((await g.call(AA, args)).ok, false)
+    assert.equal((await g.call(AA, args)).ok, true)
+    assert.deepEqual(refusalOf(await g.call(AA, args)), { ok: false, code: HR.code.used })
+    assert.equal(g.sent.length, 2)
+    assert.equal(g.sent.some(({ args: sent }) => holdsApproval(sent)), false)
+  })
+  row('HR-NEST-BRIDGE-01', 'plugin client', 'P1 through the real bridge: a plugin\'s scoped client calling approval_answer allow + high with a valid approval inside answer → reaches the link once with no userApproval anywhere; with a malformed one inside answer → ' + HR.code.invalid + ', nothing reaches the link', async (t) => {
+    const w = await cardWorld(t)
+    const ref = await approvedCard(w, AA)
+    const { createHighRiskGate } = await gateModule()
+    const guard = createHighRiskGate({ enabled: () => true, useApproval: (r, request, give) => w.questions.useApproval(r, request, give) })
+    const calls = []
+    const tools = connectorTools(K1_TOOLS)
+    const link = {
+      status: () => ({ state: TARGET_STATE.connected }), onStatus: () => () => {},
+      tools: () => structuredClone(tools), onTools: () => () => {},
+      async callTool(name, args) { calls.push({ name, args: structuredClone(args) }); return { ok: true, accepted: true } },
+    }
+    const bridge = (await importBound(HR.bridge)).createBridge({ link, guard })
+    t.after(() => bridge.close?.())
+    bridge.mount({ register() { return () => {} } })
+    const client = bridge.bridge(HR.plugin, [...HR.tools])
+    assert.equal((await client.call(AA, argsWith(AA, { ...highAllow, nested: 'fbtest' }))).code, HR.code.invalid)
+    assert.deepEqual(calls, [])
+    assert.equal((await client.call(AA, argsWith(AA, { ...highAllow, nested: ref }))).ok, true)
+    assert.equal(calls.length, 1)
+    assert.equal(holdsApproval(calls[0].args), false, 'userApproval reached the link: ' + json(calls[0].args))
   })
 }

@@ -59,6 +59,9 @@ export async function reviewCard(tb, taskId) {
 /** Core's admitted reply to review card `cardId` (questionId defaults to it); rejects when the provider throws. */
 export const answerReview = (tb, cardId, { questionId = cardId, selected = [], custom } = {}) =>
   tb.call('coreWaitingAnswer', { source: REVIEW_CARD.source, cardId, questionId, selected, ...(custom === undefined ? {} : { custom }) })
+/** D2: the same reply, answering how the provider ended: { taken: true } or { taken: false, reason, code, message }. */
+export const answerOutcome = (tb, cardId, { questionId = cardId, selected = [], custom } = {}) =>
+  tb.call('coreWaitingAnswerOutcome', { source: REVIEW_CARD.source, cardId, questionId, selected, ...(custom === undefined ? {} : { custom }) })
 /** The detail's lines, trimmed. */
 const detailLines = (card) => String(card?.question?.detail ?? '').split('\n').map((l) => l.trim())
 /** Whether the card's detail has the Sessions section. */

@@ -229,9 +229,12 @@ GET /api/fishball/asks/image?card&n serves them until the card settles, when the
 The browser deck writes the answers as a block at the start of DSH's composer draft; the owner sends it as ONE
 ordinary user message (source `{kind: 'user'}`, no principal) and core settles the cards from that admitted message.
 From the lead's requirements C1–C4 only. Block: `[ask:<cardId>/<encodeURIComponent(questionId)>] <question>` then
-the answer lines, `[skip]` = skipped, a `[/ask]` line ends it (the text after it is the owner's own). Without any
-header line, a non-blank owner message answers every pending question of Fishball's own cards as free text (never a
-projected one, never an approval). Rows: [composer.mjs](<composer.mjs>) (the store with a stand-in manager whose
+the answer lines, `[skip]` = skipped, a `[/ask]` line ends it (the text after it is the owner's own). A1 of the
+follow-ups (the owner, 2026-12-11: "如果当前界面展开了卡，那就回答那个卡，如果没展开卡，那就正常发消息，不对任何卡片产生影响。")
+replaced C4's fallback: an owner message without any header line settles nothing, whatever its text and whatever
+cards are pending; it is an ordinary message to Fishball. The deck's expanded card's header is the block's last
+section, without `[/ask]` (A4): everything under it is that answer, nothing under it answers nothing (A8). A2:
+ask_user's description says so. Rows: [composer.mjs](<composer.mjs>) (the store with a stand-in manager whose
 watchers hear admitted user/message events, the real waiting rows as the projected source); through the real manager:
 [../manager/question-composer.mjs](<../manager/question-composer.mjs>).
 
@@ -239,7 +242,9 @@ watchers hear admitted user/message events, the real waiting rows as the project
 - **Main**: the owner sends a block; each section answers the pending question it names: a label selects it
   (multi_select: `, `-joined labels), anything else is custom text; a card with every question answered or withdrawn settles.
 - **A1**: `[skip]` skips an own question; a projected (amenity) card cannot be skipped.
-- **A2**: no block: the whole text answers every pending own question (fallback).
+- **A2** (A1 of the follow-ups): no header line: an ordinary message, nothing settles (the old fallback is gone).
+- **A3** (A4/A8): the block ends with the expanded card's open header (no `[/ask]`): the text under it answers it;
+  nothing under it answers nothing.
 - **E2** (C7): a projected section whose provider throws or goes while settling is given back on its card
   (returnedAnswers); the message's other cards still settle.
 - **E1**: a non-owner message, another session, core's own reply text, an unknown / settled / foreign card or a
@@ -249,18 +254,24 @@ watchers hear admitted user/message events, the real waiting rows as the project
 | --- | --- | --- |
 | CARD-COMPOSER-EP-01 ×6 | EP | single choice: a label; padded label (trimmed); other case; two labels; free text; several lines → onAnswer selected / custom |
 | CARD-COMPOSER-EP-02 ×6 | EP | multi_select: one label; two out of order (option order); all; repeated (distinct); a non-label beside one; "," without the space → selected / custom |
-| CARD-COMPOSER-EP-03 | EP | an encoded id with space, slash, bracket, percent settles; an undecodable id drops its section (never read raw, no fallback) |
+| CARD-COMPOSER-EP-03 | EP | an encoded id with space, slash, bracket, percent settles; an undecodable id drops its section (never read raw): nothing settles |
 | CARD-COMPOSER-EP-04 | EP | a projected card is listed with requiresAnswer: true and source; onAnswer gets {cardId, questionId, selected, custom}; it leaves the list |
 | CARD-COMPOSER-BVA-01 ×2 | BVA | empty / blank answer → pending (own and projected), the sibling settles |
 | CARD-COMPOSER-BVA-02 | BVA | `[skip]`, padded `[skip]` → skipped; `[skip] later` → answered |
-| CARD-COMPOSER-BVA-03 | BVA | text right after `[/ask]` is not the answer; a header after `[/ask]` answers nothing and does not fall back |
+| CARD-COMPOSER-BVA-03 | BVA | text right after `[/ask]` is not the answer; a header after `[/ask]` answers nothing |
 | CARD-COMPOSER-BVA-04 | BVA | a section ends at the next header; header without question text; padded `[/ask]`; no `[/ask]` runs to the end |
 | CARD-COMPOSER-BVA-05 | BVA | text blocks joined by a line break, an image block between them ignored |
-| CARD-COMPOSER-DT-01 ×14 | DT | source (owner / agent principal / principal kind owner / empty principal / schedule) × session (manager / other) × reply prefix, each with and without a block → settles only for the owner in the manager session |
+| CARD-COMPOSER-BVA-06 ×8 | BVA | A4/A8, the open header (no `[/ask]`): header + line break, header alone, blank lines under it → nothing; a label under it → selected; two lines → custom; an answered section before it with nothing / a label under it → only the section / both; an own card: nothing, then "Large" → answered |
+| CARD-COMPOSER-DT-01 ×14 | DT | source (owner / agent principal / principal kind owner / empty principal / schedule) × session (manager / other) × reply prefix: with a block → settles only for the owner in the manager session; without a block → never (A1) |
 | CARD-COMPOSER-DT-02 ×3 | DT | unknown card, answered, withdrawn, settled card; a replaced manager; a queued (route-sent) projected question → nothing changes; a valid sibling settles |
 | CARD-COMPOSER-DT-03 | DT | two sections for one question → the first is used, once |
 | CARD-COMPOSER-DT-04 ×6 | DT | projected: `[skip]` ignored; C7 (the lead, after review): onAnswer throws (two cards) or the provider goes while settling → each answer given back as returnedAnswers {id, selected, custom?} + returnedAt, the question listed again, a later block answers it; provider gone before the message → card unknown, nothing recorded or given back; mixed message (a failing projected section first, then two own cards; throws / gone while settling) → the own cards settle, the projected answer is given back |
-| CARD-COMPOSER-DT-05 ×8 | DT | fallback answers every pending own question of two cards (a skipped one stays skipped), never the projected one; blank, image only, no content, a header naming nothing pending, a header alone, a header after `[/ask]` → nothing; text beside an image → falls back |
+| CARD-COMPOSER-DT-05 ×16 | DT | A1: no header line (plain padded, several lines, a single label, multi labels, the approve label, `[skip]`, text beside an image, `[/ask]` then text, a header inside a line, a header without a question id, blank, image only, no content) × every pending kind at once (two own cards, one with a skipped question; an approve card; a projected card) → nothing settles, no onAnswer, nothing given back, no approval, the skip stands; a header naming nothing pending / a header alone / a header after `[/ask]` → nothing |
 | CARD-COMPOSER-ST-01 ×2 | ST | pending → answered → skipped → answered: settles, report keeps answered / skipped; two cards in one message |
-| CARD-COMPOSER-ST-02 ×6 | ST | approve question: the approve label (also padded) → useApproval ok, then used; Decline, free text naming it, `[skip]`, fallback text equal to the label → user-approval-not-given |
-| CARD-COMPOSER-SYS-DT-01 ×4 | DT | through the real manager: owner block / owner plain text → the card settles; non-owner block / plain → stays listed |
+| CARD-COMPOSER-ST-02 ×5 | ST | approve question: the approve label (also padded) → useApproval ok, then used; Decline, free text naming it, `[skip]` → user-approval-not-given (the no-header "Approve" row moved to DT-05: it settles nothing) |
+| CARD-COMPOSER-ST-03 | ST | A1: a block answers one question → a no-header message (an option label) changes nothing, own or projected → a later block answers the rest once |
+| CARD-COMPOSER-EP-05 | EP | A2: QUESTION_CARD.description says a message without the block answers nothing; no longer that it answers the pending questions |
+| CARD-COMPOSER-CONTRACT-01 ×3 | EP | X2 (core side): the deck's literal drafts (closed with own text after [/ask]; open header with the card's text; open header with nothing) → composerSections / composerAnswer: sections, [skip], decoded id, multi labels incl. labels holding ", ", the open header's text |
+| CARD-REFUSED-EP-01 ×5 | EP | D1 (item D): onAnswer throws with a reason → the given-back answer carries it; no reason, empty, blank or a non-string → given back without one |
+| CARD-REFUSED-ST-01 | ST | D1: refused with a reason → kept across a restart → a later block settles it → no stale reason when listed again |
+| CARD-COMPOSER-SYS-DT-01 ×4 | DT | through the real manager: owner block → the card settles; owner plain text (A1), non-owner block / plain → stays listed |

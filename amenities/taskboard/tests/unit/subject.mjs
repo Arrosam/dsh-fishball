@@ -10,3 +10,7 @@ const load = (file) => importBound(path.join(SRC, file))
 
 export const rules = await load('rules.js')
 export const wake = await load('wake.js')
+/** X1: the review question provider through registerPanels, and the board document it reads. */
+export const panels = await load('panels.js')
+export const store = await load('store.js')
+export const reviews = await load('reviews.js')

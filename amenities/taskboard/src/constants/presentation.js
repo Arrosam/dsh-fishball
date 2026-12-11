@@ -29,6 +29,41 @@ export const MEMO_CONTEXT = Object.freeze({
 
 export const MESSAGE = Object.freeze({ quoteChars: 160, ellipsis: '…', maxLines: 40 })
 
+/**
+ * The owner's review as a question card in Fishball's deck (src/panels.js). Chinese only: the owner
+ * reads Chinese only (2026-12-11), and the card is data core shows as given, not browser copy with a
+ * language switch. The words are the board's own zh copy (client.resources.js zh: accept, approve,
+ * stepReviewOf, the former review row's whatToReview / howToVerify / sendBack). Titles, data and the
+ * labels needed to answer only, no explanatory prose. An option label is also what the owner's composer
+ * block carries back and what `onAnswer` compares, so it is one constant for both.
+ */
+export const REVIEW_CARD = Object.freeze({
+  option: Object.freeze({ final: '接受', step: '批准' }),
+  /** The question field bounding a typed answer's length (fishball-ui's deck reads it, ASKS_UI.answerMaxField). */
+  answerMaxField: 'maxLength',
+  question: Object.freeze({
+    final: '接受此任务？或填写退回理由',
+    step: (step) => `复核第 ${step.stage}/${step.stages} 阶段：${step.name}。批准此步骤？或填写退回理由`,
+  }),
+  detail: Object.freeze({ whatToReview: '**验收内容**', howToVerify: '**如何验证**', sessions: '**关联会话**', paragraph: '\n\n', line: '\n', item: (session) => `- ${session.title || session.sessionId} (${session.state})` }),
+  /**
+   * Why an answer was refused, shown on the card when core gives it back (item D, 2026-12-11: the owner
+   * retried blindly). Built from the refusal the board actually threw (its code and details), never
+   * guessed; `field` is core's QUESTION_CARD.refusedReason, restated (the board imports nothing of core).
+   */
+  refused: Object.freeze({
+    field: 'reason',
+    /** The owner service's Send back argument its length refusal names (owner.js `sendBack`). */
+    feedbackField: 'feedback',
+    busy: (session, state) => `未完成：会话 ${session} 正在工作（${state}），请在它空闲后重试。`,
+    unreachable: (session) => `未完成：无法连接会话 ${session}。请在它可用后重试。`,
+    tooLong: (max) => `未完成：退回理由最多 ${max} 字。`,
+    stale: '未完成：任务已更新，请重新查看后再决定。',
+    boardUnavailable: '未完成：任务板暂不可用，请稍后重试。',
+    other: (code) => `未完成：${code}`,
+  }),
+})
+
 export const LOG = Object.freeze({
   notifyFailed: 'task board notice not delivered to Fishball (%s)',
   pollWriteFailed: 'task board poll state could not be written (%s)',

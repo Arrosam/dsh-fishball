@@ -1,7 +1,7 @@
 /**
  * Answers sent from DSH's composer through the real manager (approach D, the owner, 2026-12-11; requirements C1, C2,
- * C4): the owner's ordinary user message, admitted by DSH into Fishball's manager session, settles the cards it
- * answers. The store-level partitions are ../asks/composer.mjs (CARD-COMPOSER-EP/BVA/DT/ST); these rows check the
+ * and A1 of the follow-ups, which replaced C4's fallback): the owner's ordinary user message, admitted by DSH into
+ * Fishball's manager session, settles the cards its block answers; without a header line it settles nothing. The store-level partitions are ../asks/composer.mjs (CARD-COMPOSER-EP/BVA/DT/ST); these rows check the
  * same rules hold for DSH's real admitted user/message (its source and content shapes), registration-free.
  *
  * Techniques: DT over the message's source (owner / non-owner) × form (block / no block) → settled or pending.
@@ -28,7 +28,7 @@ async function say(sdk, manager, text, source) {
 export function registerQuestionComposerCases() {
   for (const [label, source, form, settles] of [
     ['owner, block', OWNER, 'block', true],
-    ['owner, no block (fallback)', OWNER, 'plain', true],
+    ['owner, no block (A1: an ordinary message)', OWNER, 'plain', false],
     ['non-owner, block', NON_OWNER, 'block', false],
     ['non-owner, no block', NON_OWNER, 'plain', false],
   ]) {
