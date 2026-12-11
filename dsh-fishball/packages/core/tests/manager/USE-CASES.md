@@ -78,7 +78,7 @@ One scenario per SDK, two boots of one home under the repo's TEST_HOMES (os.tmpd
 | MGR-QBATCH-ST-01 (+ MGR-QUESTION singleton submissions) | ST pending → partly → answered | two, then the other two | two messages, each with only its answers; the card leaves the list; replays already-settled |
 | MGR-QBATCH-DT-01 (6 rows in one case) | DT (named question state) | answered / withdrawn / unknown / duplicate / malformed / none beside a pending one | already-settled / expired / invalid-arguments ×4; nothing changes, nothing is sent |
 | MGR-QBATCH-DT-02 | DT (queued) | manager busy: send, identical retry, a part, a queued one beside a pending one, the rest | accepted, retry (no second message), already-settled ×2, accepted; two messages after the turn |
-| MGR-QBATCH-EP-01 | EP (prose) | ask_user description and the guidance line naming it | names cardId; "later", "together/one message", "skip"; never "its own message" / "answered independently" |
+| MGR-QBATCH-EP-01 | EP (prose) | ask_user description and the guidance line naming it | R7 (2026-12-11): names cardId; "later", each send answering one question, others possibly still pending, "skip" (R9's "never its own message" superseded) |
 | MGR-MERGED-BVA-01 ×3 (2, 3 also REG-B3 idle) | BVA (1, 2, 3 cards) | POST {cards} of fully answered cards in reverse order | ONE message: every card's lines in request order, blank line, envelope {cards} |
 | MGR-MERGED-REG-B3 | regression (2, 3 cards × idle / busy) | every card answered in one POST | exactly ONE admitted message carrying every card: idle in BVA-01 2 / 3, busy 3 in ST-01, busy 2 in ST-04 |
 | MGR-MERGED-REG-B2 | regression (partial) | only the confirmed answers of three cards | one message with exactly those; the rest pending, later one more message |
@@ -97,7 +97,7 @@ One scenario per SDK, two boots of one home under the repo's TEST_HOMES (os.tmpd
 | MGR-MERGED-DT-08 | DT (send during recovery) | restart gives back A; B sent first thing in the new process | B delivered once, never given back; A back with returnedAnswers |
 | MGR-MERGED-DT-09 | DT (flush fault) | sessions.flush rejects once after the steer | 200 ok; off the pile, no returnedAnswers; admitted once |
 | MGR-MERGED-DT-10 | DT (refused re-send) | re-send of returned answers while the steer throws | 409 operation-failed; returnedAnswers unchanged; a later re-send clears them |
-| MGR-MERGED-EP-02 | EP (prose) | ask_user description and persona | one combined message, every card, grouped by cardId, question ids; never one message per cardId |
+| MGR-MERGED-EP-02 | EP (prose) | ask_user description and persona | R7 (2026-12-11): no `[ask:`, `[skip]` or `[/ask]`; the envelope {cards: [{cardId, answers}]} and user messages; never one message per cardId; the description says a message without the envelope answers nothing |
 | MGR-QMULTI-EP-01 | EP (prose, R1) | the ask_user description offered to the manager | contains "multi_select: true"; one sentence says selected lists every ticked option |
 | MGR-QMULTI-EP-02 ×10 | EP (R2: multiSelect values) | an own key multiSelect = true / false / null / "true" / 1 / {} / undefined; beside multi_select true / false; on a question without options | exactly "questions[0].multiSelect: not a field; use multi_select" in the usual framing; nothing filed, nothing sent |
 | MGR-QMULTI-BVA-01 ×3 | BVA (index) | multiSelect on the first / middle / last of three questions | the problem names that index |

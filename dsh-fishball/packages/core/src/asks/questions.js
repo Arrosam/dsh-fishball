@@ -7,13 +7,11 @@ import { createUserMessage, freezeMessage } from '@deepseek-ai/dsh-llm'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { MCP } from '../../contracts/constants.js'
 import { codeOf } from '../events/diagnostics.js'
-import { isOwnerSource } from '../manager/owner-source.js'
 import { createHandover } from '../events/handover.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
 import { renderJson } from '../tool-output.js'
 import { HIGH_RISK } from './high-risk.js'
 import { ASK_LOG, ASK_ROUTE, ASK_TOOL, ASK_TOOL_DEFINITION, CARD_STATE, QUESTION_CARD as Q, QUESTION_IMAGE } from './constants.js'
-import { composerAnswer, composerSections, messageText } from './composer-answer.js'
 import { createImageStore, readImages } from './images.js'
 import { answersOf, askProblems, isRecord, isSkip, questionsOf, questionSchema, QUESTION_PARAMETERS, WITHDRAW_PARAMETERS, withdrawalOf } from './question-shape.js'
 
@@ -177,27 +175,37 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     .map(({ id }) => id)
 
   /**
-   * Records `answers` (delivered to Fishball) on their card, shared by an admitted reply and an
-   * owner's composer message. `rest`: the card's other changes (a reply's share leaving its outbox).
-   * A projected card's provider takes each answer first; with the provider gone the card is left as
-   * it is (a reply stays in its outbox to be replayed; a composer answer is given back, settleComposer).
-   * Returns whether new ids were answered.
+   * Records `answers` (delivered to Fishball) on their card. `rest`: the card's other changes (a reply's
+   * share leaving its outbox). A projected card's provider takes each answer first; with the provider
+   * gone the card is left as it is (the reply stays in its outbox to be replayed). A provider that refuses
+   * an answer (e.g. a Task Board review with a worker still running) keeps the ones it took before it; that
+   * answer and the ones after it come back on the card with its reason, so the deck shows the card again
+   * and why (item D, 2026-12-11), and the reply still leaves the outbox: replaying a refused answer would
+   * only be refused again. Only the provider's refusal is caught here; any other failure propagates.
+   * Returns whether the card changed.
    */
   async function settle(record, answers, rest = {}) {
+    let taken = answers
+    let refusal
     if (record.source) {
       // Recovery can replay this idempotent callback, without steering the message again.
       const provider = waiting?.()?.questionSource(record.source)
       if (!provider) return false
-      for (const { id, selected, custom } of answers) {
-        await provider.onAnswer({ cardId: record.cardId, questionId: id, selected, custom })
+      taken = []
+      for (const answer of answers) {
+        const { id, selected, custom } = answer
+        try { await provider.onAnswer({ cardId: record.cardId, questionId: id, selected, custom }) } catch (error) { refusal = error; break }
+        taken.push(answer)
       }
     }
     const { answeredIds = [] } = record
-    const completed = confirmedIds(record, { answers })
-    const approvedIds = [...new Set([...(record.approvedIds ?? []), ...approvedBy(record, { answers })])]
-    const skipped = [...new Set([...skippedIds(record), ...answers.filter(isSkip).map(({ id }) => id)])]
-    await save(record, settledOr(record, { ...record, ...rest, skippedIds: skipped, answeredIds: completed, approvedIds }))
-    return completed.length !== answeredIds.length
+    const completed = confirmedIds(record, { answers: taken })
+    const approvedIds = [...new Set([...(record.approvedIds ?? []), ...approvedBy(record, { answers: taken })])]
+    const skipped = [...new Set([...skippedIds(record), ...taken.filter(isSkip).map(({ id }) => id)])]
+    const returned = refusal === undefined ? {} : { returnedAnswers: returnedWith(record, answers.slice(taken.length), reasonOf(refusal)) }
+    await save(record, settledOr(record, { ...record, ...rest, ...returned, skippedIds: skipped, answeredIds: completed, approvedIds }))
+    if (refusal !== undefined) { warnFailed(refusal); logger?.warn(Q.answerReturned, 1) }
+    return refusal !== undefined || completed.length !== answeredIds.length
   }
 
   /** Records every share of an admitted reply as answered; each card keeps its later replies queued. */
@@ -220,7 +228,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     }
     let changed = false
     for (const { record, reply } of parts) {
-      // A projected card whose provider is gone keeps the durably admitted reply in its outbox.
+      // A projected card whose provider is gone keeps the durably admitted reply in its outbox; one card's
+      // refused answers never hold back the others of the same reply (settle).
       if (await settle(record, reply.answers, { outbox: record.outbox.filter((item) => item !== reply) })) changed = true
     }
     if (partsOf(messageId).length === 0) outstanding.delete(messageId)
@@ -247,81 +256,31 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     return [...records().filter(({ source }) => !source), ...live.map(({ cardId }) => recordOf(cardId, live)).filter((record) => record?.source)]
   }
 
-  /**
-   * The answers an owner's composer message gives, `[{record, answers}]` (approach D, the owner,
-   * 2026-12-11: the card edits the answer, DSH's composer sends it). Only an answer block answers:
-   * each section answers the one pending question it names (the first section for a question wins);
-   * a projected card cannot be skipped. A message without one answers nothing (the owner,
-   * 2026-12-11: 「如果当前界面展开了卡，那就回答那个卡，如果没展开卡，那就正常发消息，不对任何卡片产生影响。」):
-   * the card the owner has expanded in the deck is named by the block the deck writes (its header
-   * last, no end line, so the owner's text under it is its answer), never guessed here.
-   */
-  function composerAnswers(text) {
-    const live = projected()
-    const { sections } = composerSections(text)
-    const byCard = new Map()
-    const seen = new Set()
-    for (const { cardId, questionId, answer } of sections) {
-      const key = JSON.stringify([cardId, questionId])
-      if (seen.has(key)) continue
-      seen.add(key)
-      const record = recordOf(cardId, live)
-      const question = pendingOf(record).find(({ id }) => id === questionId)
-      const given = question && composerAnswer(question, answer)
-      if (!given || (record.source && isSkip(given))) continue
-      if (!byCard.has(cardId)) byCard.set(cardId, { record, answers: [] })
-      byCard.get(cardId).answers.push(given)
-    }
-    return [...byCard.values()]
-  }
-
-  /** Settles what an admitted owner composer message answers (after its flush); one publish. */
-  async function settleComposer(message) {
-    let changed = false
-    for (const { record, answers } of composerAnswers(messageText(message))) {
-      // One card's failure never holds back the others of the same message. A card that could not be
-      // settled (its provider refused, e.g. a Task Board review with a worker still running, or is gone)
-      // gets its answers back on the pile, marked (returnedAnswers, as an undelivered reply's), so the
-      // deck shows it again instead of keeping it hidden as sent.
-      let settled = false
-      let refused
-      try { settled = await settle(record, answers) || !(record.source && !waiting?.()?.questionSource(record.source)) } catch (error) { warnFailed(error); refused = error }
-      if (!settled) await giveBackAnswers(record, answers, reasonOf(refused))
-      changed = true
-    }
-    if (changed) publish()
-  }
   /** The owner-facing reason a provider's refusal carries (`Q.refusedReason`), or undefined. */
   const reasonOf = (error) => {
     const reason = error?.[Q.refusedReason]
     return typeof reason === 'string' && reason.trim() !== '' ? reason : undefined
   }
   /**
-   * A composer answer the card could not take, back on it, stamped (release's returnedAnswers shape),
-   * with the provider's `reason` when it gave one.
+   * The card's `returnedAnswers` with `answers` (its provider refused them) back on it, stamped (release's
+   * returnedAnswers shape), with the provider's `reason` when it gave one.
    */
-  async function giveBackAnswers(record, answers, reason) {
+  function returnedWith(record, answers, reason) {
     const ids = new Set(answers.map(({ id }) => id))
-    const at = Date.now()
     const kept = (record.returnedAnswers ?? []).filter(({ id }) => !ids.has(id))
-    const stamp = { returnedAt: at, ...(reason === undefined ? {} : { [Q.refusedReason]: reason }) }
-    await table.put(record.cardId, { ...record, returnedAnswers: [...kept, ...answers.map((answer) => ({ ...answer, ...stamp }))] })
-    logger?.warn(Q.answerReturned, 1)
+    const stamp = { returnedAt: Date.now(), ...(reason === undefined ? {} : { [Q.refusedReason]: reason }) }
+    return [...kept, ...answers.map((answer) => ({ ...answer, ...stamp }))]
   }
 
-  // Core's own replies are owner-source too (Q.replySource): they settle through their outbox, and
-  // one no longer queued (its text carries the envelope prefix) must not be read as composer text.
-  const isComposerMessage = (message) => isOwnerSource(message) && !messageText(message).includes(Q.answerPrefix)
 
+  // Only core's own replies settle cards: an ordinary message answers nothing (the owner, 2026-12-11: with no
+  // card expanded a message is an ordinary message; with one expanded the deck posts its answer instead).
   const unwatch = watchSession((log, event) => {
-    if (event.type !== Q.event.admitted || !ownsSession(log.id)) return
-    const message = event.data
-    const ours = outstanding.has(message.id)
-    if (!ours && !isComposerMessage(message)) return
+    if (event.type !== Q.event.admitted || !ownsSession(log.id) || !outstanding.has(event.data.id)) return
     void run(async () => {
-      if (ours && partsOf(message.id).length === 0) return
+      if (partsOf(event.data.id).length === 0) return
       if (!await flush(log)) throw new Error(Q.answerUnavailable)
-      await (ours ? complete(message) : settleComposer(message))
+      await complete(event.data)
     })
   })
 

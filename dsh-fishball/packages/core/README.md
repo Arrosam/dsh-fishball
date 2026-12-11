@@ -141,19 +141,16 @@ For its own clarifications, Fishball calls
 `selected` lists every ticked label. A camelCase `multiSelect` is refused with a pointer to
 `multi_select`; other unknown fields are dropped.
 The tool persists one local card for the batch and returns `{cardId}` without waiting. These
-cards are the only rows of the Waiting for you pile (core's `asks` page-stream topic). Only the
-Fishball owner can see and answer them. The bounded pile scrolls between its question rows.
-Confirm or Skip only marks the answer (the row shows it; it can be changed, or removed with Undo)
-and opens the next unmarked question in the pile, whichever card it belongs to; nothing is sent
-while any question waits. Once every question in the pile is marked, all of Fishball's own cards
-are sent together as ONE message, and the pile's footer button "Send answered questions" sends the
-answers marked so far the same way (the rest stay pending).
+cards are the question deck above the composer of Fishball's own chat (core's `asks` page-stream
+topic). Only the Fishball owner can see and answer them. The answer is typed in DSH's own composer:
+while a card is expanded, a send from the composer (an option click writes its label there) is that
+question's answer and is posted at once, never sent as a chat message; Skip posts a skip. With no card
+expanded every message is an ordinary message and answers nothing.
 `ask_user_withdraw({cardId, questionIds?})` removes still-pending questions from one of these cards
 at once (omitted `questionIds`: all pending); it reports which were withdrawn, already answered,
 skipped or unknown, and nothing is ever delivered for a withdrawn question.
 
-Each send queues one user-role follow-up for every card it answers: a readable line per question,
-then the envelope `{cards: [{cardId, answers}]}` with each answer's `id`, `selected` and optional
+Each answer queues one user-role follow-up: its readable line, then the envelope `{cards: [{cardId, answers}]}` with each answer's `id`, `selected` and optional
 `custom`. The send is an ordinary user message: it starts a turn when Fishball is idle and is read at the
 running turn's next step when it is busy. If DSH does not deliver it, the questions come back to
 the pile with the user's answers still marked, and a Fishball notice says so.

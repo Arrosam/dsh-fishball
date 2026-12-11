@@ -13,5 +13,5 @@ registerAskNoticeCases()
 registerHighRiskCases()
 // C1 / C3 (2026-12-10): a card's context, a question's detail and the card's images.
 registerCardContentCases()
-// Approach D (the owner, 2026-12-11): answers sent as one ordinary owner message from DSH's composer.
+// The native-composer change (the owner, 2026-12-11, R7): answers only through the answer route; [ask:] messages settle nothing.
 registerComposerAnswerCases()

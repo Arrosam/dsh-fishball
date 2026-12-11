@@ -88,11 +88,11 @@ function feedbackProvider(store, now) {
  * The owner's reviews as question cards in core's waiting deck (the owner, 2026-12-11: the Review card
  * behaves exactly like the question card). Each pending review (a task's own, or a procedure step's) is
  * one projected question: its facts and current roster in the detail, one option (Accept for a task's
- * final review, Approve for a step's) and the answer field for a Send back reason. Like every question
- * card it is answered in the deck, written into the composer block and decided only when the owner's
- * composer message is admitted (core calls `onAnswer`): the chosen option approves; typed text sends
+ * final review, Approve for a step's), and DSH's composer for a Send back reason. Like every question
+ * card it is answered in the deck (a send from DSH's composer while it is expanded) and decided only when
+ * core's answer reply is admitted (core calls `onAnswer`): the chosen option approves; typed text sends
  * the review back with that text as the owner's instruction. A refusal (a worker running, the review
- * replaced) throws, so core keeps the card pending.
+ * replaced) throws, so core gives the answer back and keeps the card pending.
  */
 const REVIEW_SOURCE = NAMESPACE + ':review'
 const reviewDetail = ({ review, sessions }) => {

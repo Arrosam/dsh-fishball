@@ -98,8 +98,9 @@ export async function sendAnswers(w, agent, cards, { admit = true } = {}) {
  * `t.after` closes it and removes its root. `restart()` closes the store and opens a new one over
  * the same table. `cards` (optional) adds or replaces createQuestionCards options (e.g. `waiting`,
  * `managerSessionId`, `ownsSession` for the composer rows' projected cards and a replaced manager).
+ * `wrapTable(table)` (optional) answers the table the store is given (a case's fault-injecting stand-in over the real one).
  */
-export async function worldFor(t, { agent, cards = {} } = {}) {
+export async function worldFor(t, { agent, cards = {}, wrapTable = (table) => table } = {}) {
   const dirs = new TempDirsHelper()
   const root = dirs.make(FIXTURE.tempPrefix)
   const mod = await subject()
@@ -119,7 +120,7 @@ export async function worldFor(t, { agent, cards = {} } = {}) {
     const questions = mod.questions.createQuestionCards({
       // Core's copies of card images; not created beforehand (production's <home>/fishball/question-images may not exist yet).
       imageDirectory: world.imageDir,
-      table: opened.table, ownsSession: (id) => id === FIXTURE.managerSession, resolveAgent: async (id) => (id === FIXTURE.managerSession ? agent : undefined),
+      table: wrapTable(opened.table), ownsSession: (id) => id === FIXTURE.managerSession, resolveAgent: async (id) => (id === FIXTURE.managerSession ? agent : undefined),
       flush: async () => true, watchSession: (fn) => agent?.watch?.(fn) ?? (() => {}), logger: ctx.logger(FIXTURE.loggerName),
       ...cards,
     })

@@ -22,7 +22,7 @@ registerPtcCases()
 registerQuestionLifecycleCases()
 registerQuestionBatchingCases()
 registerQuestionDeliveryCases()
-// Approach D (the owner, 2026-12-11): answers from DSH's composer as one ordinary owner message, through the real manager.
+// The native-composer change (the owner, 2026-12-11, R7): owner chat messages ([ask:] blocks included) settle nothing, through the real manager.
 registerQuestionComposerCases()
 // R-FIX-CORE / R-FIX-CORE-2 / R3-CORE in-process rows: the manager session, the reminder store, reminder delivery.
 registerManagerSessionCases()

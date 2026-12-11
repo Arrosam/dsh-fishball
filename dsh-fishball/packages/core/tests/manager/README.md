@@ -16,7 +16,7 @@ entry imports and registers each one explicitly, in this order:
 | [question-lifecycle.mjs](<question-lifecycle.mjs>) | a card's lifecycle and withdrawal | MGR-QUESTION (offer, cardId, reload/restart, refused steer, withdraw) |
 | [question-batching.mjs](<question-batching.mjs>) | several answers / cards in one send | MGR-QBATCH, MGR-MERGED BVA/REG/EP/DT-01/ST-01/ST-02 |
 | [question-delivery.mjs](<question-delivery.mjs>) | held delivery and restart (R1–R4) | MGR-MERGED ST-03…05, DT-02…10; MGR-QUESTION partial restart |
-| [question-composer.mjs](<question-composer.mjs>) | answers from DSH's composer through the real manager (approach D, 2026-12-11) | CARD-COMPOSER-SYS-DT-01 (owner / non-owner × block / no block) |
+| [question-composer.mjs](<question-composer.mjs>) | owner chat messages through the real manager after the native-composer change (R7, 2026-12-11): none settles a card | CARD-COMPOSER-SYS-DT-01 (owner / non-owner × closed block / open header / [skip] block / plain) |
 | [manager-session.mjs](<manager-session.mjs>) | the manager session over DSH's agents | RFIX-F05, F06, F18 |
 | [reminder-store.mjs](<reminder-store.mjs>) | the reminder store and its bounds | R3-CORE-REM-STORE-BVA-01, RFIX-F07, RFIX2 CREATE/UPDATE/ABOVE-DT/FULL |
 | [reminder-delivery.mjs](<reminder-delivery.mjs>) | a reminder coming due | RFIX-F08, RFIX2 DELIVER/ABOVE-ST, RFIX-F15 |
@@ -188,18 +188,16 @@ From the lead's requirements R1 (the reminder's wake notice) and decisions D1 / 
 - The PEND rows moved their world to [pending-world.mjs](<pending-world.mjs>); their facts still hold under the
   new text (each request's first line carries target, session, quoted title, kind and id).
 
-## Answers from DSH's composer (approach D, 2026-12-11)
+## Answers after the native-composer change (R7, 2026-12-11)
 
-An admitted owner message (source `{kind: 'user'}`, no principal) now settles question cards: with an
-`[ask:<cardId>/<questionId>]` block its sections; without one nothing (A1 of the follow-ups replaced C4's
-free-text fallback; CARD-COMPOSER-SYS-DT-01 "owner, no block"). `busy()` in [question-fixture.mjs](<question-fixture.mjs>) keeps the manager busy with a NON-OWNER message
-(`NON_OWNER`, an agent principal): the MGR-QUESTION / MGR-QBATCH / MGR-MERGED route rows (queued, Stop, model
-error, give-back, restart) check the answer route as before, and the busy turn no longer answers their cards. The
-description rows follow C6: MGR-QBATCH-EP-01 accepts "ONE ordinary user message", MGR-MERGED-EP-02 (C6) checks
-the `[ask:<cardId>/<questionId>]`, `[skip]` and `[/ask]` literals, the user's own text and images after the block,
-that neither text still promises the no-block fallback and that the description says such a message answers
-nothing (A2) (instead of "grouped by cardId"), and MGR-QMULTI-EP-01 "the answer lists every ticked
-option" (instead of `selected`). The store-level rows are ../asks/composer.mjs.
+Approach D's composer parsing is gone: an admitted owner message settles nothing, with an `[ask:<cardId>/<questionId>]`
+block or without one (CARD-COMPOSER-SYS-DT-01); answers arrive only through the POST answer route (the MGR-QUESTION /
+MGR-QBATCH / MGR-MERGED rows). `busy()` in [question-fixture.mjs](<question-fixture.mjs>) still keeps the manager
+busy with a NON-OWNER message. The description rows follow R7: MGR-QBATCH-EP-01 asks for "each send answering one
+question, others possibly still pending" (R9's "never its own message" is superseded: each send is one question's own
+message), MGR-MERGED-EP-02 for no `[ask:`, `[skip]` or `[/ask]` in the description and the guidance, the envelope's
+words and user messages, and (description) that a message without the envelope answers nothing. The shared prose
+patterns are ../asks/constants.mjs's ANSWER_PROSE; the store-level rows are ../asks/composer.mjs.
 
 ## Regression rows
 

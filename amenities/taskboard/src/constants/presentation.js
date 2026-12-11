@@ -34,8 +34,8 @@ export const MESSAGE = Object.freeze({ quoteChars: 160, ellipsis: '…', maxLine
  * reads Chinese only (2026-12-11), and the card is data core shows as given, not browser copy with a
  * language switch. The words are the board's own zh copy (client.resources.js zh: accept, approve,
  * stepReviewOf, the former review row's whatToReview / howToVerify / sendBack). Titles, data and the
- * labels needed to answer only, no explanatory prose. An option label is also what the owner's composer
- * block carries back and what `onAnswer` compares, so it is one constant for both.
+ * labels needed to answer only, no explanatory prose. An option label is also what the deck's answer
+ * carries back as `selected` and what `onAnswer` compares, so it is one constant for both.
  */
 export const REVIEW_CARD = Object.freeze({
   option: Object.freeze({ final: '接受', step: '批准' }),

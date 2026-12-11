@@ -14,6 +14,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { until } from 'fishball-test-helpers/wait'
+import { ANSWER_PROSE } from '../asks/constants.mjs'
 import {
   CODE, FORM, FOUR, HOST, LONG, SPECS, arrived, batch, batchAnswers, busy, call, cardIdOf, cardsOf, expectCombinedAnswer, expectPending,
   expectRefused, expectUserAnswer, fileCards, firstHeld, freeAnswers, options, pendingOf, report, textOf, userInputs, userMessages, withWorld, withdraw,
@@ -22,10 +23,9 @@ import {
 const BATCH = Object.freeze({
   id: 'MGR-QBATCH',
   unknownId: 'fbtest-not-a-question-of-this-card',
-  /** R9: the old promise, gone; the new ones, found in prose. */
-  ownMessage: /\bits own (?:user )?message\b|\banswered independently\b/i,
-  // C6 (approach D, 2026-12-11): "ONE ordinary user message".
-  together: /\btogether\b|\bone (?:later )?(?:ordinary )?(?:user )?message\b|\bsame (?:user )?message\b/i,
+  // R7 (the owner, 2026-12-11, native composer): each send answers one question, others possibly still pending.
+  oneQuestion: ANSWER_PROSE.oneQuestion,
+  stillPending: ANSWER_PROSE.stillPending,
   later: /\blater\b/i,
   skipped: /\bskip/i,
 })
@@ -37,20 +37,12 @@ const MERGED = Object.freeze({
   everyCard: /\b(?:every|all|each|several)\b[^.]*\bcards?\b|\bcards?\b[^.]*\b(?:every|all|each)\b/i,
 })
 /**
- * C6 (approach D, the owner, 2026-12-11): the answers arrive as ONE ordinary user message whose leading block has a
- * header line [ask:<cardId>/<questionId>] per answer, [skip] for a skipped one and [/ask] at its end, possibly followed
- * by the user's own text and images. These replace MGR-MERGED EP-02's "grouped by cardId with question ids" (the
- * {cards} envelope of the POST route). A1/A2 of the follow-ups (the owner, 2026-12-11) replaced C4's fallback: a
- * message without the block answers nothing, so neither text may still say it answers the pending questions (as free
- * text), and the description says it answers nothing (A2 names the description only).
+ * R7 (the owner, 2026-12-11, native composer; replaces approach D's C6): neither the ask_user description nor Fishball's
+ * own guidance names approach D's [ask:<cardId>/<questionId>], [skip] or [/ask]; answers arrive as user messages
+ * carrying the envelope {cards: [{cardId, answers}]}, and a message without the envelope answers nothing (said by the
+ * description).
  */
-const COMPOSER = Object.freeze({
-  literals: Object.freeze(['[ask:<cardId>/<questionId>]', '[skip]', '[/ask]']),
-  ordinary: /\bordinary user message\b/i,
-  ownText: /\bown text\b[^.]*\bimages?\b/i,
-  oldFallback: /\bwithout (?:that|the) block\b[^.]*\b(?:answers? (?:every|all|them all)|as free text)\b/i,
-  answersNothing: /\bwithout (?:that|the|an?) (?:answer )?block\b[^.]*\b(?:answers|settles) (?:nothing|none|no question)/i,
-})
+const ENVELOPE = Object.freeze({ removedLiterals: ANSWER_PROSE.removedLiterals, words: ANSWER_PROSE.envelope, userMessage: ANSWER_PROSE.userMessage, answersNothing: ANSWER_PROSE.answersNothing })
 /** The answers for `indexes` of FOUR.questions, in the order the indexes are given. */
 const answersAt = (indexes) => indexes.map((index) => FOUR.answers[index])
 const inQuestionOrder = (answers) => FOUR.questions.flatMap(({ id: qid }) => answers.filter((answer) => answer.id === qid))
@@ -176,12 +168,11 @@ export function registerQuestionBatchingCases() {
     }, { modelHook: held.hook })
   }))
 
-  caseTest(BATCH.id, 'EP-01 description and persona', 'the ask_user description and Fishball\'s own guidance name the cardId and say answers arrive later, usually together in one message, the rest possibly later; empty selection = skipped; neither says each answer is its own message', options, (t) => withWorld(t, async ({ boot, inspect }) => {
+  caseTest(BATCH.id, 'EP-01 description and persona', 'R7: the ask_user description and Fishball\'s own guidance name the cardId and say answers arrive later, each send answering one question, others possibly still pending; empty selection = skipped (R9\'s "never its own message" is superseded: each send is one question\'s own message)', options, (t) => withWorld(t, async ({ boot, inspect }) => {
     await boot(async ({ manager }) => {
       for (const [label, text] of await proseOf(inspect, manager, (line) => line.includes(FORM.ask) && line.includes('cardId'))) {
         assert.ok(text.includes('cardId'), label + ' must name the cardId: ' + text)
-        assert.doesNotMatch(text, BATCH.ownMessage, label + ' still says each answer is its own message')
-        for (const pattern of [BATCH.together, BATCH.later, BATCH.skipped]) assert.match(text, pattern, label + ': ' + text)
+        for (const pattern of [BATCH.oneQuestion, BATCH.stillPending, BATCH.later, BATCH.skipped]) assert.match(text, pattern, label + ': ' + text)
       }
     })
   }))
@@ -312,14 +303,13 @@ export function registerQuestionBatchingCases() {
     }, { modelHook: held.hook })
   }))
 
-  caseTest(MERGED.id, 'EP-02 description and persona (C6)', 'the ask_user description and Fishball\'s own guidance say the answers arrive as ONE ordinary user message whose block has an [ask:<cardId>/<questionId>] header per answer, [skip] for a skip and [/ask] at its end, possibly followed by the user\'s own text and images; neither says one message per cardId nor that a message without the block answers the pending questions (A1); the description says such a message answers nothing (A2)', options, (t) => withWorld(t, async ({ boot, inspect }) => {
+  caseTest(MERGED.id, 'EP-02 description and persona (R7)', 'R7: the ask_user description and Fishball\'s own guidance name none of approach D\'s [ask:, [skip] or [/ask]; they say answers arrive as user messages carrying the envelope {cards: [{cardId, answers}]}; neither says one message per cardId; the description says a message without the envelope answers nothing', options, (t) => withWorld(t, async ({ boot, inspect }) => {
     await boot(async ({ manager }) => {
       for (const [label, text] of await proseOf(inspect, manager, (line) => line.includes(FORM.ask) || line.includes('cardId'))) {
         assert.doesNotMatch(text, MERGED.perCard, label + ' still promises one message per card')
-        for (const literal of COMPOSER.literals) assert.ok(text.includes(literal), label + ' must name ' + literal + ': ' + text)
-        for (const pattern of [MERGED.combined, COMPOSER.ordinary, COMPOSER.ownText]) assert.match(text, pattern, label + ': ' + text)
-        assert.doesNotMatch(text, COMPOSER.oldFallback, label + ' still says a message without the block answers the pending questions')
-        if (label === 'description') assert.match(text, COMPOSER.answersNothing, label + ' must say a message without the block answers nothing')
+        for (const literal of ENVELOPE.removedLiterals) assert.equal(text.includes(literal), false, label + ' still names ' + literal + ': ' + text)
+        for (const pattern of [...ENVELOPE.words, ENVELOPE.userMessage]) assert.match(text, pattern, label + ': ' + text)
+        if (label === 'description') assert.match(text, ENVELOPE.answersNothing, label + ' must say a message without the envelope answers nothing')
       }
     })
   }))

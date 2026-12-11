@@ -101,5 +101,21 @@ export const FIXTURE = Object.freeze({
   }),
 })
 
+/**
+ * R7 (the owner, 2026-12-11, native composer): the words ask_user's description and Fishball's guidance must hold, found
+ * in prose (forgiving of phrasing). Shared by ./composer.mjs and ../manager/question-batching.mjs.
+ */
+export const ANSWER_PROSE = Object.freeze({
+  /** Approach D's removed literals. */
+  removedLiterals: Object.freeze(['[ask:', '[/ask]', '[skip]']),
+  /** The envelope {cards: [{cardId, answers}]}. */
+  envelope: Object.freeze([/\bcards\b/, /\bcardId\b/, /\banswers\b/]),
+  userMessage: /\buser messages?\b/i,
+  oneQuestion: /\b(?:each|every|one)\b[^.]*\b(?:send|message|answer)\b[^.]*\bone question\b|\bone question\b[^.]*\b(?:per|each|every|at a time)\b/i,
+  stillPending: /\b(?:still|remain\w*|stay\w*)\b[^.]*\bpending\b|\bpending\b[^.]*\b(?:still|later|remain\w*)\b/i,
+  emptySkip: /\bempty\b[^.]*\bskip\w*\b|\bskip\w*\b[^.]*\bempty\b/i,
+  answersNothing: /\bwithout (?:that|the|this|an?) envelope\b[^.]*\b(?:answers|settles) (?:nothing|none|no question)|\b(?:answers|settles) (?:nothing|no question)\b[^.]*\bwithout (?:that|the|this|an?) envelope\b/i,
+})
+
 /** Harness waits only; never a product oracle. */
 export const WAIT = Object.freeze({ settleMs: 15000, pollMs: 20, quietMs: 30, frameMs: 5000, testMs: 120000 })

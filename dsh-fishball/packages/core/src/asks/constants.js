@@ -43,26 +43,11 @@ export const QUESTION_CARD = Object.freeze({
    */
   aboutField: 'about',
   description: 'Show one card in Fishball and return its cardId immediately. Make the card self-contained: the user answers from the card alone, so state what is decided and why, and the facts by name (session, task, file, error, numbers); put each option\'s consequence in its description, recommended option first. '
-    + 'Long material goes in context (card-level Markdown) or a question\'s detail (Markdown), not in the question line. Images the user needs (e.g. screenshots) go in images [{path, caption?}] (absolute local file paths: PNG, JPEG, GIF or WebP); place image n in context with ![caption](image:n). Do not wait or poll. Answers arrive later as ONE ordinary user message from the user: '
-    + 'its leading block has a header line [ask:<cardId>/<questionId>] <question> above each answer (the question id URI-encoded; the answer is the chosen option label, several labels joined by ", " for multi_select, or the user\'s own text; [skip] means skipped) and ends with [/ask], possibly followed by the user\'s own text and images. If the block has no [/ask], its last section was the card the user had open, and everything under its header is that answer; a header with nothing under it answers nothing. Each message carries only the questions answered or skipped since the last one. '
-    + 'A user message without that block answers no question: it is an ordinary message, and your questions stay pending. To ask the user to approve a high-risk permission request, use one single-choice question with request {sessionId, requestId} (the request\'s approvalId, or a prompt\'s promptId) whose approving option has approve: true; then cite that cardId and question id as userApproval in the allow of that very request.'
+    + 'Long material goes in context (card-level Markdown) or a question\'s detail (Markdown), not in the question line. Images the user needs (e.g. screenshots) go in images [{path, caption?}] (absolute local file paths: PNG, JPEG, GIF or WebP); place image n in context with ![caption](image:n). Do not wait or poll. Each answer arrives later as its own user message as soon as the user answers or skips one question: '
+    + 'readable summary lines, then the envelope {cards: [{cardId, answers}]} naming the card, each answer naming its question id with selected (the chosen option labels) and custom (the user\'s own text); an empty selection without text means skipped. Other questions may still be pending. '
+    + 'A user message without that envelope answers no question: it is an ordinary message, and your questions stay pending. To ask the user to approve a high-risk permission request, use one single-choice question with request {sessionId, requestId} (the request\'s approvalId, or a prompt\'s promptId) whose approving option has approve: true; then cite that cardId and question id as userApproval in the allow of that very request.'
     + ' When a question asks the user about a managed session\'s request, set about {sessionId, requestId} (requestId: the request\'s approvalId): that request is then not reminded while the question is open.'
     + ' For a multi-choice question set multi_select: true (snake_case): the user may tick several options, and the answer lists them all.',
-  /**
-   * The answer block the owner sends from DSH's composer (composer-answer.js; approach D, the owner,
-   * 2026-12-11). The deck writes each header as `[ask:<cardId>/<encodeURIComponent(questionId)>] <question>`
-   * (encoded, so an id cannot contain the slash, bracket or space the header splits on); core decodes it.
-   */
-  composerAnswer: Object.freeze({
-    header: /^\[ask:([^\s/\]]+)\/([^\s\]]+)\](?:[ \t].*)?$/,
-    end: '[/ask]',
-    skip: '[skip]',
-    lineBreak: /\r?\n/,
-    blockJoin: '\n',
-    textBlock: 'text',
-    /** Between a multi_select answer's option labels (the deck joins them so). */
-    choiceSeparator: ', ',
-  }),
   answerPrefix: 'Fishball question card answer: ',
   /** The readable lines above the envelope (questions.js replyText): "Answered: 测试 1 → 能看到". */
   answerSummary: Object.freeze({
