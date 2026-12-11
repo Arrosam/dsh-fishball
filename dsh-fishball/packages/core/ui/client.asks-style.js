@@ -12,7 +12,7 @@ window.__ModuleLoader__.load({
       const C = Object.freeze({
         id: 'fishball-asks-style', pile: 'fb-deck-pile', miniTabs: 'fb-deck-mini-tabs', dot: 'fb-deck-dot', count: 'fb-deck-count',
         peek: 'fb-deck-peek', done: 'fb-deck-done', chevron: 'fb-deck-chevron', sentLine: 'fb-deck-sent', tick: 'fb-deck-tick', wait: 'fb-deck-wait',
-        seat: 'fb-deck-seat', sheet: 'fb-deck-sheet', head: 'fb-deck-head', hello: 'fb-deck-hello', gap: 'fb-deck-gap',
+        label: 'fb-deck-label', seat: 'fb-deck-seat', sheet: 'fb-deck-sheet', head: 'fb-deck-head', hello: 'fb-deck-hello', gap: 'fb-deck-gap',
         nav: 'fb-deck-nav', icon: 'fb-deck-icon', stack: 'fb-deck-stack', layer: 'fb-deck-layer', back: 'fb-deck-back', front: 'fb-deck-front',
         tab: 'fb-deck-tab', tag: 'fb-deck-tag', title: 'fb-deck-title', ok: 'fb-deck-ok', body: 'fb-deck-body', scrollWrap: 'fb-deck-scrollwrap',
         scroll: 'fb-deck-scroll', message: 'fb-deck-message', meta: 'fb-deck-meta', chips: 'fb-deck-chips', chip: 'fb-deck-chip',
@@ -39,14 +39,18 @@ window.__ModuleLoader__.load({
         `.${C.seat},.${C.pile}{--fb-sheet:color-mix(in srgb,var(--dsw-alias-bg-base) 94%,var(--dsw-alias-label-primary));--fb-card:var(--dsw-specific-input-major);--fb-edge-base:color-mix(in srgb,var(--dsw-alias-bg-base) 80%,var(--dsw-alias-label-primary));--fb-lift:var(--dsw-alias-bg-mask-1);--fb-ease:cubic-bezier(.2,0,0,1);--fb-t:180ms;--fb-ok:var(--dsw-alias-state-success-primary);--fb-hover-lift:${HOVER.lift}px;--fb-hover-ms:${HOVER.ms}ms;--fb-img-max:${IMAGE.maxH.wide}px}`,
         `.${C.seat} *,.${C.seat} *::before,.${C.seat} *::after,.${C.pile} *{box-sizing:border-box}`,
         ...kindRules,
-        // The closed pile: one line above the composer, little folder tabs peeking above it.
-        `.${C.pile}{position:relative;display:flex;align-items:center;gap:8px;width:100%;height:40px;margin:9px 0 0;padding:0 6px 0 8px;border:1px solid var(--fb-edge-base);border-radius:12px;background:var(--fb-card);box-shadow:var(--dsw-shadow-lv2);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-strong-13);text-align:start;cursor:pointer}`,
+        // The closed pile: one line above the composer, little folder tabs peeking above it. It is a grid
+        // item of the dock (client.js `dock`), whose track would otherwise grow to the pile's unbroken text
+        // (min-width:auto), pushing the line past the composer in a narrow column; min-width:0 keeps it
+        // the dock's width, and its texts truncate inside it instead: the title first, then the label.
+        `.${C.pile}{position:relative;display:flex;align-items:center;gap:8px;width:100%;min-width:0;height:40px;margin:9px 0 0;padding:0 6px 0 8px;border:1px solid var(--fb-edge-base);border-radius:12px;background:var(--fb-card);box-shadow:var(--dsw-shadow-lv2);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-strong-13);text-align:start;cursor:pointer}`,
         `.${C.pile}:hover{background:var(--dsw-alias-bg-layer-2)}`,
         `.${C.pile}:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-alias-state-business-primary);outline-offset:2px}`,
         `.${C.miniTabs}{position:absolute;left:14px;top:-9px;display:flex;gap:4px}`,
         `.${C.miniTabs} i{width:34px;height:8px;border:1px solid color-mix(in srgb,var(--fb-kind) 55%,var(--fb-edge-base));border-bottom:0;border-radius:5px 5px 0 0;background:color-mix(in srgb,var(--fb-kind) 22%,var(--fb-card))}`,
         `.${C.count}{color:var(--dsw-alias-label-secondary);font-weight:400}`,
-        `.${C.peek}{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12)}`,
+        `.${C.label},.${C.peek}{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}`,
+        `.${C.peek}{flex:1;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12)}`,
         `.${C.done}{flex:none;color:var(--fb-ok);font:var(--dsw-font-xxs-12);font-weight:500}`,
         `.${C.dot}{flex:none;width:7px;height:7px;border-radius:50%;background:var(--dsw-alias-state-warn-primary)}`,
         `.${C.chevron}{flex:none;display:grid;place-items:center;width:28px;height:28px;color:var(--dsw-alias-label-secondary)}`,
