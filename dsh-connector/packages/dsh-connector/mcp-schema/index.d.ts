@@ -123,8 +123,9 @@ export interface TokenEntry {
    */
   readonly hosted: boolean
   /**
-   * Whether the settings page's **Pair phone** made the entry (PHONE-QR amendment, 2026-12-09):
-   * only such an entry is admitted at PATHS.ticket, and the connector's tunnel runs for them.
+   * Whether the owner exposed the entry through a phone QR (PHONE-QR amendment, 2026-12-09; token
+   * first since 2026-12-11): only such an entry is admitted at PATHS.ticket, and the connector's
+   * tunnel runs for them.
    */
   readonly phone: boolean
   /** The settings item's `sidebar` (absent = true): whether the entry gets a sidebar entry. Display only, never a revocation. */

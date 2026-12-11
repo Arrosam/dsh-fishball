@@ -67,7 +67,7 @@ export const SETTING_TEXT = Object.freeze({
   approvalPort: 'The port of the approval page that browser agents sign in on. It binds the same host as DSH.',
   dshName: 'The DSH name shown on the approval page and advertised over MCP with -DSH appended. Empty: the OS device name.',
   publicMcpUrl: 'The public https URL of this DSH\'s MCP endpoint (https://<host>/api/agent/mcp) that a paired phone uses. Its host is the name the connector\'s Cloudflare tunnel publishes; add it to DSH\'s --trusted-host.',
-  tunnelCredentialsFile: 'The credentials file cloudflared tunnel create wrote (~/.cloudflared/<tunnel id>.json). The connector runs that tunnel while a phone is paired or a pairing code is valid.',
+  tunnelCredentialsFile: 'The credentials file cloudflared tunnel create wrote (~/.cloudflared/<tunnel id>.json). The connector runs that tunnel while a switched-on phone token exists.',
   cloudflared: 'The cloudflared program. Empty: cloudflared from PATH.',
   connection: 'How a paired phone reaches this DSH: auto (same Wi-Fi first, then the internet through the Cloudflare tunnel), lan (same Wi-Fi only) or internet (the tunnel only).',
   tunnelHostname: 'The hostname your Cloudflare named tunnel publishes for phones on other networks (e.g. phone.example.com; cloudflared tunnel route dns). The connector runs that tunnel with the credentials file below. Empty: same Wi-Fi only.',

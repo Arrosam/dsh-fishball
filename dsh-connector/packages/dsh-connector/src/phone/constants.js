@@ -40,9 +40,6 @@ export const REDEEM_FIELD = Object.freeze({ clientId: 'client_id', name: 'name',
 /** The redemption's refusal descriptions (OAuth `error_description`; ARCH §5 T4). */
 export const REDEEM_REFUSAL = Object.freeze({ idTaken: 'id-taken' })
 
-/** A generated token's encoding after its prefix (src/tokens VALUE_ENCODING; the stand-in must match its length). */
-export { VALUE_ENCODING as TOKEN_ENCODING } from '../tokens/constants.js'
-
 /** A setting that is absent, not a string or only whitespace reads as unset. */
 export const UNSET_TEXT = ''
 
