@@ -1,8 +1,8 @@
 /**
  * Access tokens (README.md "Access tokens"). Techniques: EP over the pair state (the three groups, with counts),
  * a decision table of the filter, EP / BVA of the search needle, BVA of a group's length (4 shown, then
- * "Show {n} more"), state transitions of New token (closed → named → created and shown once → copied → Done; a
- * refused create) and of Delete unused (asked → kept / deleted), and the immediate saves of the enabled switch and
+ * "Show {n} more"), state transitions of New token (closed → named → created and shown once in the reveal panel →
+ * copied → the toolbar's Done; a refused create; the panel's tunnel rows are in reveal-cases.mjs) and of Delete unused (asked → kept / deleted), and the immediate saves of the enabled switch and
  * the ⋯ menu (one list write each, ✓ Saved, the failure line on a refusal).
  * The pencil (the owner, 2026-12-10, with the lead's refinements: the pencil stays, disabled, while its editor is
  * open; unchanged compares the trimmed input with the trimmed label; "在 access token 页里提供一个笔按钮，用于让用户修改 label"): EP of the rows that
@@ -103,9 +103,13 @@ export function registerTokenCases(sdk) {
     })
   }
 
-  caseTest(sdk, 'SET-TOK-ST-01', 'New token', 'New token → Create disabled while the name is empty or blank → named → Create POSTs {label} → the value once with Copy and Done → Copy → Done: the value is gone, never written to settings, and the new row is under Never paired', async (t) => {
+  // The token-first reveal panel (the lead's brief P1, P2, 2026-12-11): the toolbar's one button is New token, then
+  // Done once created; the panel (data-dsh-connector-reveal = the entry key) holds the value in its own element.
+  caseTest(sdk, 'SET-TOK-ST-01', 'New token', 'New token → Create disabled while the name is empty or blank → named → Create POSTs {label} → the value once in the reveal panel with Copy, the toolbar button reads Done → Copy → Done: the value is gone, never written to settings, and the new row is under Never paired', async (t) => {
     const { w, v } = await open(t, sdk)
-    await v.press(v.button(WORD.newToken))
+    const toggle = () => v.one(v.byAttr(PAGE.attr.panelToggle).filter((n) => v.shown(n)), 'the toolbar panel button')
+    assert.equal(v.text(toggle()).trim(), WORD.newToken)
+    await v.press(toggle())
     const panel = () => v.one(v.byAttr(PAGE.attr.newToken), 'new token panel')
     const create = () => v.button(WORD.create, panel())
     for (const blank of ['', '   ']) {
@@ -116,14 +120,16 @@ export function registerTokenCases(sdk) {
     await v.submit(panel())
     assert.deepEqual(w.posts(WORLD.route.create), [{ label: 'Build bot' }])
     const value = WORLD.createdValue(1)
-    const reveal = () => v.byAttr(PAGE.attr.reveal).filter((n) => v.shown(n))
+    const reveal = () => v.byAttr(PAGE.attr.reveal, WORLD.createdKey(1)).filter((n) => v.shown(n))
     assert.ok(await w.until(() => reveal().length === 1), 'the value is not shown')
-    assert.equal(v.text(reveal()[0]), value)
-    assert.ok(v.text(panel()).includes(WORD.shownOnce))
-    await v.press(v.button(WORD.copy, panel()))
+    assert.equal(v.text(v.one(v.byAttr(PAGE.attr.revealValue, undefined, reveal()[0]), 'value')).trim(), value)
+    assert.ok(v.text(reveal()[0]).includes(WORD.shownOnce))
+    assert.equal(v.text(toggle()).trim(), WORD.done)
+    await v.press(v.button(WORD.copy, reveal()[0]))
     assert.deepEqual(w.clipboard, [value])
-    assert.ok(v.text(panel()).includes(WORD.copied))
-    await v.press(v.button(WORD.done, panel()))
+    assert.ok(v.text(reveal()[0]).includes(WORD.copied))
+    await v.press(toggle())
+    assert.deepEqual(reveal(), [])
     assert.ok(!JSON.stringify(v.tree()).includes(value), 'the value is still in the page after Done')
     assert.ok(!JSON.stringify([w.mutations, w.tokens()]).includes(value), 'the value reached the settings')
     assert.ok(await w.until(() => groupRows(v, G.unused).includes(WORLD.createdKey(1))), 'the new token is not under Never paired')
@@ -132,7 +138,7 @@ export function registerTokenCases(sdk) {
   caseTest(sdk, 'SET-TOK-ST-02', 'New token refused', 'a refused create → "No token was created (<code>)", no value, nothing added', async (t) => {
     const { w, v } = await open(t, sdk)
     w.answers[WORLD.route.create] = () => ({ ok: false, code: 'operation-failed' })
-    await v.press(v.button(WORD.newToken))
+    await v.press(v.one(v.byAttr(PAGE.attr.panelToggle), 'the toolbar panel button'))
     const panel = v.one(v.byAttr(PAGE.attr.newToken), 'new token panel')
     await v.type(v.field(WORD.tokenName, panel), 'Build bot')
     await v.submit(v.one(v.byAttr(PAGE.attr.newToken), 'panel'))

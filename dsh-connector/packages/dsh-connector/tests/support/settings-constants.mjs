@@ -12,7 +12,8 @@ export const WORLD = Object.freeze({
   lang: 'en',
   baseURI: 'http://dsh.test/',
   moduleId: 'dsh-agent-connector',
-  client: path.join(CONNECTOR, 'client.js'),
+  /** FBTEST_CONNECTOR_CLIENT: another client.js (a base-commit copy beside the same chunks), for a regression check. */
+  client: process.env.FBTEST_CONNECTOR_CLIENT ?? path.join(CONNECTOR, 'client.js'),
   frontendAssets: Object.freeze(['@deepseek-ai', 'dsh-web-frontend', 'dist', 'assets']),
   ns: Object.freeze({ connector: 'dsh-connector', adapter: 'dsh-connector-adapter', watchdog: 'dsh-connector-watchdog' }),
   tokensField: 'tokens',
@@ -24,6 +25,8 @@ export const WORLD = Object.freeze({
     notice: '/api/dsh-connector/tokens/notice',
     create: '/api/dsh-connector/tokens/create',
     quickAccess: '/api/dsh-connector/settings/quick-access',
+    /** The reveal panel's tunnel QR route (ARCH §7.2): POST exactly {entryKey, value}. */
+    phoneQr: '/api/dsh-connector/phone/qr',
   }),
   get: 'GET',
   post: 'POST',
@@ -55,6 +58,26 @@ export const WORLD = Object.freeze({
   settleRounds: 40,
   waitMs: 3000,
   pollMs: 50,
+  /** More timers fired in one advance than this is a page that keeps rescheduling at once (a harness guard). */
+  clockGuard: 10000,
+  consoleLevels: Object.freeze(['error', 'warn', 'log', 'info', 'debug', 'trace', 'dir', 'table']),
+  consoleError: 'error',
+  storageAreas: Object.freeze(['localStorage', 'sessionStorage']),
+  /** Fixture: what a refused clipboard write throws. */
+  clipboardRefusal: 'fbtest: the clipboard refused the write',
+  /**
+   * The scripted phone/qr route (ARCH §7.2, §7.3): its refusal code, the tunnel state that draws a QR, the tunnel a
+   * state route without a phone block stands for, and fixture answers (an svg naming its hostname, no quotes, so a
+   * serialized tree can be searched for it; the v1 MCP URL; a DSH name).
+   */
+  qr: Object.freeze({
+    notExposable: 'not-exposable',
+    ready: 'ready',
+    offTunnel: Object.freeze({ state: 'off', reason: null, hostname: null, since: null, restarts: 0 }),
+    svg: (hostname) => '<svg><title>fbtest-qr for ' + hostname + '</title></svg>',
+    mcpUrl: (hostname) => 'https://' + hostname + '/api/agent/mcp',
+    dshName: 'Fishball lab',
+  }),
 })
 
 /** The connector's page surfaces: slots, keys, the Settings section and its data attributes. */
@@ -91,6 +114,13 @@ export const PAGE = Object.freeze({
     rename: 'data-dsh-connector-rename-token', labelEditor: 'data-dsh-connector-label-editor',
     /** The owner (2026-12-10): a Sidebar row's plain tag while no Display name is saved. */
     displayNameUnset: 'data-dsh-connector-display-name-unset',
+    /**
+     * The token-first reveal panel (docs/design/phone-pairing-ui; the lead's brief P1–P6, 2026-12-11): the toolbar's one
+     * button (New token / Cancel / Done), the panel (= its entry key), the value, the phone zone, the Tunnel choice, and
+     * the tunnel status line (= its state; its reason or '').
+     */
+    panelToggle: 'data-dsh-connector-panel-toggle', revealValue: 'data-dsh-connector-reveal-value', phoneZone: 'data-dsh-connector-phone-zone',
+    tunnelChoice: 'data-dsh-connector-tunnel-choice', tunnel: 'data-dsh-connector-tunnel', tunnelReason: 'data-dsh-connector-tunnel-reason',
   }),
   group: Object.freeze({ connected: 'connected', offline: 'offline', unused: 'unused' }),
   /** A long group shows this many rows before "Show {n} more" (design mockup.js UNUSED_SHOWN). */
@@ -177,4 +207,41 @@ export const WORD = Object.freeze({
   /** The pencil's accessible name (the owner's request, 2026-12-10); zh: 重命名 · <label>. */
   rename: (label) => 'Rename · ' + label,
   renameZh: (label) => '重命名 · ' + label,
+  /** The token-first reveal panel and the tunnel status line, en / zh (the lead's brief P1–P7, 2026-12-11). */
+  reveal: Object.freeze({
+    en: Object.freeze({
+      newToken: 'New token', cancel: 'Cancel', done: 'Done', shownOnce: 'Shown once', tokenCaption: 'Token', copy: 'Copy', copied: 'Copied',
+      copyFailed: 'Copy failed; select the token and copy it by hand.', connectPhone: 'Connect a phone', tunnel: 'Tunnel', tunnelChosen: '✓ Tunnel',
+      advanced: 'Advanced → Phone', back: 'Back', notOffered: (code) => 'The tunnel could not be offered for this token (' + code + ').',
+      starting: 'Starting', off: 'Tunnel off (it runs while a switched-on token has chosen the tunnel)', failed: 'Failed to start',
+      disconnected: 'Tunnel disconnected', retrying: (fix) => fix + ' · retrying automatically', connected: 'Tunnel connected',
+      hostnameCaption: 'Tunnel hostname', waiting: 'Waiting for the phone to scan', qrLabel: 'QR code to connect a phone',
+      paired: 'Paired', notYou: 'Not you? Delete', revoked: 'Revoked',
+      reasons: Object.freeze({
+        'cloudflared-missing': Object.freeze(['cloudflared is missing', 'install cloudflared, or set its path under Advanced → Phone']),
+        exited: Object.freeze(['cloudflared exited', 'check the cloudflared process']),
+        'spawn-failed': Object.freeze(['cloudflared could not be started', 'check that cloudflared may be executed']),
+        'config-unwritable': Object.freeze(['the tunnel config cannot be written', 'check that the temporary folder is writable']),
+        'no-hostname': Object.freeze(['no tunnel address was received', "check this computer's internet connection"]),
+        'door-unavailable': Object.freeze(['the local entry for the tunnel could not open', 'check that a loopback port can be opened']),
+      }),
+    }),
+    zh: Object.freeze({
+      newToken: '新建 token', cancel: '取消', done: '完成', shownOnce: '只显示一次', copy: '复制', copied: '已复制',
+      copyFailed: '复制失败；请选中 token 手动复制。', connectPhone: '用手机连接', tunnel: '隧道', tunnelChosen: '✓ 隧道',
+      advanced: '高级 → 手机', back: '返回', notOffered: (code) => '无法为此 token 提供隧道（' + code + '）。',
+      starting: '正在启动', off: '隧道未运行（有启用且选择了隧道的 token 时运行）', failed: '启动失败',
+      disconnected: '隧道已断开', retrying: (fix) => fix + ' · 自动重试中', connected: '隧道已连接',
+      hostnameCaption: '隧道主机名', waiting: '等待手机扫码', qrLabel: '手机连接二维码',
+      paired: '已配对', notYou: '不是你？删除', revoked: '已撤销',
+      reasons: Object.freeze({
+        'cloudflared-missing': Object.freeze(['缺少 cloudflared', '安装 cloudflared，或在「高级 → 手机」中设置它的路径']),
+        exited: Object.freeze(['cloudflared 已退出', '检查 cloudflared 进程']),
+        'spawn-failed': Object.freeze(['无法启动 cloudflared', '检查 cloudflared 的执行权限']),
+        'config-unwritable': Object.freeze(['无法写入隧道配置', '检查临时目录的写入权限']),
+        'no-hostname': Object.freeze(['没有得到隧道地址', '检查本机的互联网连接']),
+        'door-unavailable': Object.freeze(['无法打开隧道的本机入口', '检查本机能否打开回环端口']),
+      }),
+    }),
+  }),
 })

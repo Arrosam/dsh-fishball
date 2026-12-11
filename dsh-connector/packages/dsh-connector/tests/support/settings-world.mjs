@@ -14,8 +14,16 @@
  *   (a role=switch button), SegmentedControl (a radiogroup of role=radio buttons) and Menu (its anchor, and while
  *   open a role=menu of role=menuitem buttons carrying `data-fbtest-menu-item`);
  * - the connector's settings routes, answered from the world: GET state (`entries` built from the token list and
- *   `world.pairs`, `approval`, `overrides`; a `phone` block only when a case sets `world.phone`, as a connector before token-first item 5 answered), POST create (appends the item as the
- *   host does), GET notice, POST quick-access (`world.answers` override any answer).
+ *   `world.pairs`, `approval`, `overrides`; a `phone` block only when a case sets `world.phone`), POST create (appends the item as the
+ *   host does), GET notice, POST quick-access, POST phone/qr (ARCH §7.2, §7.3: 409 not-exposable unless the entry is
+ *   a switched-on token; else ready with `WORLD.qr`'s svg for `world.phone.tunnel.hostname` while the tunnel is ready,
+ *   not ready with the tunnel's {state, reason} otherwise; an exposed entry is tagged phone). `world.answers` override
+ *   any answer (a promise: answered later; a Response: sent as it is, e.g. an unreadable body);
+ * - `clock: true`: the page's setTimeout / setInterval run on a manual clock (`world.tick(ms)`), so a case drives the
+ *   page's polls itself instead of waiting for them;
+ * - the page's console (every level, `world.console`), localStorage / sessionStorage (`world.storage` records each
+ *   write) and location (`world.location()`), so a case can show what a page never puts there;
+ * - the clipboard (`world.clipboard`; `world.clipboardFails` makes writeText reject).
  *
  * LIMIT: the React shim, not React's reconciler; no DOM layout, no focus. Interactions call the elements' handlers.
  */
@@ -85,6 +93,56 @@ export function stateEntry(item, pair = {}) {
   }
 }
 
+/** A Web Storage area that records every write as `{area, key, value}` in `log`. */
+function recordingStorage(area, log) {
+  const items = new Map()
+  return {
+    get length() { return items.size },
+    key: (i) => [...items.keys()][i] ?? null,
+    getItem: (key) => (items.has(String(key)) ? items.get(String(key)) : null),
+    setItem(key, value) { log.push({ area, key: String(key), value: String(value) }); items.set(String(key), String(value)) },
+    removeItem(key) { items.delete(String(key)) },
+    clear() { items.clear() },
+  }
+}
+
+/**
+ * Replaces a page's timers with a manual clock: `advance(ms, settle)` runs every timer due within `ms` in time order
+ * (an interval again every period), settling the page after each, then sets the clock to the end. Time is injected:
+ * nothing fires until a case advances it.
+ */
+function useManualClock(sandbox) {
+  let now = 0
+  let ids = 0
+  const timers = new Map()
+  const add = (every) => (fn, ms, ...args) => {
+    const period = Math.max(0, Number(ms) || 0)
+    timers.set(++ids, { at: now + period, every: every ? Math.max(1, period) : 0, fn, args })
+    return ids
+  }
+  const clear = (id) => { timers.delete(id) }
+  Object.assign(sandbox, { setTimeout: add(false), setInterval: add(true), clearTimeout: clear, clearInterval: clear })
+  return {
+    now: () => now,
+    async advance(ms, settle) {
+      const end = now + ms
+      for (let fired = 0; ; fired++) {
+        assert.ok(fired < WORLD.clockGuard, 'the page keeps scheduling timers at once (a timer loop)')
+        const due = [...timers].filter(([, timer]) => timer.at <= end).sort(([a, x], [b, y]) => x.at - y.at || a - b)[0]
+        if (!due) break
+        const [id, timer] = due
+        now = timer.at
+        if (timer.every) timer.at += timer.every
+        else timers.delete(id)
+        timer.fn(...timer.args)
+        await settle()
+      }
+      now = end
+      await settle()
+    },
+  }
+}
+
 /**
  * Opens the page world.
  * @param options.sdk - the SDK whose Cordis applies the plugins.
@@ -93,14 +151,16 @@ export function stateEntry(item, pair = {}) {
  * @param options.members - `{[rowId]: value}` of the served member rows (dsh-connector-adapter, -watchdog).
  * @param options.pairs - `{[entryKey]: {id, name, nameGenerated, connected, hosted, url, source, agentUrl, override, sidebarName}}`.
  * @param options.bundles - what remote.pluginManager.listBundles answers.
- * @param options.phone - a state route phone block (only a connector before item 5 sent one; none by default), `world.phone` afterwards.
+ * @param options.phone - a state route phone block (`{tunnel: {state, reason, hostname, since, restarts}, cloudflaredSet}`; none by default), `world.phone` afterwards.
+ * @param options.clock - true: the page's timers run on a manual clock (`world.tick(ms)`).
  */
-export async function settingsWorld(t, { sdk, lang = WORLD.lang, connector = {}, members = {}, pairs = {}, overrides = [], bundles = [], readme = null, catalog = WORLD.catalog, phone } = {}) {
+export async function settingsWorld(t, { sdk, lang = WORLD.lang, connector = {}, members = {}, pairs = {}, overrides = [], bundles = [], readme = null, catalog = WORLD.catalog, phone, clock = false } = {}) {
   const shim = createReactShim({ stale() {} })
   const { React } = shim
   const world = {
     pairs: structuredClone(pairs), overrides: structuredClone(overrides), notice: null, answers: {},
     approval: { ...WORLD.approval }, phone: structuredClone(phone), fetches: [], mutations: [], errors: [], readmeCalls: 0,
+    console: [], storage: [], clipboardFails: false,
   }
 
   // ---------------------------------------------------------------- the forms
@@ -169,23 +229,40 @@ export async function settingsWorld(t, { sdk, lang = WORLD.lang, connector = {},
       world.pairs[body.entryKey] = { ...world.pairs[body.entryKey], override: body.url }
       return { ok: true }
     },
+    [WORLD.route.phoneQr]: (body) => {
+      const item = tokens().find((i) => i.key === body?.entryKey)
+      if (!item || item.enabled === false || typeof body.value !== 'string' || body.value === '') return { ok: false, code: WORLD.qr.notExposable }
+      world.pairs[item.key] = { ...world.pairs[item.key], phone: true }
+      const tunnel = world.phone?.tunnel ?? WORLD.qr.offTunnel
+      if (tunnel.state !== WORLD.qr.ready || !tunnel.hostname) return { ok: true, ready: false, tunnel: { state: tunnel.state, reason: tunnel.reason ?? null } }
+      return { ok: true, ready: true, svg: WORLD.qr.svg(tunnel.hostname), hostname: tunnel.hostname, mcpUrl: WORLD.qr.mcpUrl(tunnel.hostname), dshName: WORLD.qr.dshName }
+    },
   }
   async function pageFetch(input, init = {}) {
     const url = new URL(String(input instanceof Request ? input.url : input))
     const method = String(init.method ?? WORLD.get).toUpperCase()
     const body = init.body === undefined ? undefined : JSON.parse(String(init.body))
-    world.fetches.push({ method, path: url.pathname, body })
+    world.fetches.push({ method, path: url.pathname, body, href: url.href, headers: JSON.stringify(Object.fromEntries(new Headers(init.headers ?? {}))) })
     // A case may answer later (a promise): the page then shows its pending state meanwhile.
     const answer = await (world.answers[url.pathname]?.(body) ?? routes[url.pathname]?.(body))
     if (answer === undefined) return new Response('', { status: WORLD.http.notFound })
+    if (answer instanceof Response) return answer
     return new Response(JSON.stringify(answer), { status: answer.ok === false ? WORLD.http.conflict : WORLD.http.ok, headers: { 'content-type': WORLD.json } })
   }
 
   // ---------------------------------------------------------------- the page
-  const pageConsole = { ...console, error: (...a) => world.errors.push(a.map(String).join(' ')), warn: () => {}, log: () => {}, info: () => {}, debug: () => {} }
+  const said = (level) => (...a) => { world.console.push(level + ': ' + a.map(String).join(' ')); if (level === WORLD.consoleError) world.errors.push(a.map(String).join(' ')) }
+  const pageConsole = { ...console, ...Object.fromEntries(WORLD.consoleLevels.map((level) => [level, said(level)])) }
   const page = createBrowserSandbox({ lang, baseURI: WORLD.baseURI, fetch: pageFetch, console: pageConsole })
   world.clipboard = []
-  page.sandbox.navigator.clipboard = { writeText: async (text) => { world.clipboard.push(text) } }
+  page.sandbox.navigator.clipboard = {
+    writeText: async (text) => {
+      if (world.clipboardFails) throw new Error(WORLD.clipboardRefusal)
+      world.clipboard.push(text)
+    },
+  }
+  for (const area of WORLD.storageAreas) page.sandbox[area] = recordingStorage(area, world.storage)
+  if (clock) world.clock = useManualClock(page.sandbox)
   const assets = path.join(runtimeOf(sdk), ...WORLD.frontendAssets)
   const platform = { [BOOT.platform.react]: React, [BOOT.platform.primitives]: primitivesFor(React, { assets, modal: true, extra: controls(React) }) }
   const loaded = loadClients(page, [{ id: WORLD.moduleId, file: WORLD.client }], { platform })
@@ -213,6 +290,22 @@ export async function settingsWorld(t, { sdk, lang = WORLD.lang, connector = {},
     React, settle, entries, services,
     form: (ns = WORLD.ns.connector) => snapshotOf(ns),
     tokens,
+    location: () => page.sandbox.location.href,
+    /** The scripted route's own answer (a case that delays or wraps it). */
+    answerOf: (route, body) => routes[route](body),
+    /** Another writer (another tab, the host) replaces the token list: the next state poll follows it. */
+    async replaceTokens(list) {
+      const f = forms.get(WORLD.ns.connector)
+      f.value = applied(f.value, [{ op: WORLD.op.set, path: [WORLD.tokensField], value: list }])
+      f.revision += 1
+      notify()
+      await settle()
+    },
+    /** `clock: true` only: advances the page's clock by `ms`, running each timer due on the way (settled after each). */
+    async tick(ms) {
+      assert.ok(world.clock, 'tick() needs a world opened with clock: true')
+      await world.clock.advance(ms, settle)
+    },
     writes: (ns = WORLD.ns.connector) => world.mutations.filter((m) => m.ns === ns),
     posts: (route) => world.fetches.filter((f) => f.method === WORLD.post && f.path === route).map((f) => f.body),
     reads: (route) => world.fetches.filter((f) => f.method === WORLD.get && f.path === route).length,

@@ -1,24 +1,27 @@
 /**
  * Phone on the connector's settings page after the token-first redesign (ARCH §7.5, §8): items 1 (R1.6: no Pair phone
  * button, pair dialog, QR or pair request, no LAN or Internet link lines) and 5 (R5.4: the Advanced tab's Phone card
- * holds exactly one field, cloudflared — saved trimmed, a blank unsets it — and nothing else: no Connection control,
- * no Tunnel hostname / Public MCP URL / Tunnel credentials file field, no "DSH trusts" line, no tunnel status line;
- * R5.5: the kit copy keeps no key of the removed controls, and the cloudflared tip is exactly the requirement's, EN
- * and ZH). The Phone tag on phone entries stays. Techniques: Equivalence Partitioning (tag by entry kind; field value
- * set / padded / blank; the removed controls on each tab, with and without a stale state block and stale saved keys).
+ * holds exactly one field, cloudflared — saved trimmed, a blank unsets it — and no Connection control, no Tunnel
+ * hostname / Public MCP URL / Tunnel credentials file field, no "DSH trusts" line; R5.5: the kit copy keeps no key of
+ * the removed controls, and the cloudflared tip is exactly the requirement's, EN and ZH). The tunnel (the lead's brief
+ * P7, 2026-12-11) puts back one thing under the field: the tunnel status line of the state route's phone.tunnel (the
+ * reveal panel's line, the off line included, ./tunnel-status.mjs), the card marked data-dsh-connector-phone=<state>,
+ * and never a QR. The Phone tag on phone entries stays. Techniques: Equivalence Partitioning (tag by entry kind; field
+ * value set / padded / blank; the removed controls on each tab, with and without a stale state block and stale saved
+ * keys); a decision table of the card's status line (state × reason, en and zh).
  * Level: the real client.js in the scripted page of ../support/settings-world.mjs; the kit copy read as data from the
  * connector package's own client.settings-kit.js.
  */
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { caseTest } from 'dsh-connector-test-helpers/cases'
 import { PAGE, WORD, WORLD } from '../support/settings-constants.mjs'
 import { set, stagedCard, unset } from '../support/staged.mjs'
 import { ROUTE } from './constants.mjs'
 import { withTokens } from './fixtures.mjs'
 import { openPlugin } from './page.mjs'
+import { TUNNEL, assertStatusWords, phoneBlock, statusWords, tunnel } from './tunnel-status.mjs'
 
-const ID = Object.freeze({ gone: 'SET-PHONE-GONE-EP-01', tag: 'SET-PHONE-EP-01', card: 'SET-PHONE-ST-02', kit: 'SET-PHONE-KIT-EP-01' })
+const ID = Object.freeze({ gone: 'SET-PHONE-GONE-EP-01', tag: 'SET-PHONE-EP-01', card: 'SET-PHONE-ST-02', status: 'SET-PHONE-DT-01', kit: 'SET-PHONE-KIT-EP-01' })
 const GONE = WORD.removedPhone
 /** Fixture: what an older connector stored and answered for the phone. */
 const F = Object.freeze({
@@ -51,13 +54,18 @@ const KIT = Object.freeze({
   file: new URL('../../client.settings-kit.js', import.meta.url),
   removedKey: /"[lptwv]\.cn\.phone\.(?:connection[^"]*|tunnelHostname[^"]*|publicUrl[^"]*|credentials[^"]*)"/g,
   tipKey: 't.cn.phone.cloudflared',
-  tips: Object.freeze(['The cloudflared program. Empty: cloudflared from PATH.', 'cloudflared 程序。留空：使用 PATH 中的 cloudflared。']),
+  /** R5.5's tip, with the tunnel's sentence the lead added (2026-12-11): a changed program restarts the quick tunnel (ARCH §3.7). */
+  tips: Object.freeze([
+    'The cloudflared program. Empty: cloudflared from PATH. Changing it restarts the tunnel, which then has a new address.',
+    'cloudflared 程序。留空：使用 PATH 中的 cloudflared。修改后隧道会重启，地址随之改变。',
+  ]),
 })
 
 /** Opens the page; by default nothing phone-related is configured (a fresh install) and one ordinary entry exists. */
 const open = (t, sdk, { list = [OTHER_ITEM], pairs = {}, ...rest } = {}) => openPlugin(t, sdk, { connector: withTokens(list), pairs, ...rest })
 
-export function registerPhonePageCases(sdk) {
+export function registerPhonePageCases(sdk, counter) {
+  const caseTest = (...args) => counter.caseTest(...args)
   // ---- what item 1 removed (R1.6) ----
   /** The removed pairing controls are absent from the current tab: no Pair phone mark or button, no QR, no shown dialog. */
   const assertNoPairing = (v, where) => {
@@ -90,8 +98,8 @@ export function registerPhonePageCases(sdk) {
   })
 
   // ---- the Advanced tab's Phone card: cloudflared only (R5.4) ----
-  const phoneCard = async (t, { phone, saved = {} } = {}) => {
-    const { w, v } = await openPlugin(t, sdk, { tab: 'advanced', connector: { tokens: [], phone: saved }, phone })
+  const phoneCard = async (t, { phone, saved = {}, lang } = {}) => {
+    const { w, v } = await openPlugin(t, sdk, { tab: 'advanced', connector: { tokens: [], phone: saved }, phone, ...(lang ? { lang } : {}) })
     return { w, v, c: stagedCard(w, v, PAGE.card.phone, WORLD.ns.connector, (card, name) => v.field(name, card)) }
   }
   const labelsOf = (v, card) => v.find((n) => n.tag === 'label', card).map((n) => v.text(n).trim()).filter((l) => l !== '')
@@ -102,12 +110,11 @@ export function registerPhonePageCases(sdk) {
       assert.equal(v.find((n) => n.tag === 'input' || n.tag === 'textarea', c.card()).length, 1, 'inputs in the card')
       assert.deepEqual(v.find((n) => n.props.role === WORLD.role.radiogroup || n.props.role === WORLD.role.radio, c.card()), [], 'a Connection control')
     })
-    caseTest(sdk, ID.card, 'no lines: ' + part, 'the Phone card draws no trust line, no tunnel status line, no LAN or Internet line, and none of the removed words or stored values', async (t) => {
+    caseTest(sdk, ID.card, 'no lines: ' + part, 'the Phone card draws no trust line, no LAN or Internet line, no former tunnel line frame, and none of the removed words or stored values', async (t) => {
       const { v, c } = await phoneCard(t, options)
       const text = v.text(c.card())
-      const words = [GONE.connection, ...GONE.connectionModes, ...GONE.fields, GONE.trusts, GONE.relayPrefix, ...GONE.tunnel, 'starting', 'connected', F.host, F.tunnelHost, F.url, F.credentials, F.lanAddress, String(F.lanPort)]
+      const words = [GONE.connection, ...GONE.connectionModes, ...GONE.fields, GONE.trusts, GONE.relayPrefix, ...GONE.tunnel, F.host, F.tunnelHost, F.url, F.credentials, F.lanAddress, String(F.lanPort)]
       assert.deepEqual(words.filter((word) => text.includes(word)), [], 'in the card: ' + text)
-      assert.deepEqual(v.byAttr(PAGE.attr.phone, undefined, c.card()), [], 'the card carries a tunnel state mark')
     })
   }
   caseTest(sdk, ID.card, 'saved shown', 'a saved phone.cloudflared is the field\'s value', async (t) => {
@@ -128,6 +135,30 @@ export function registerPhonePageCases(sdk) {
       assert.deepEqual(c.writes(), [[unset(PAGE.path.cloudflared)]])
     })
   }
+
+  // ---- the card's tunnel status line (brief P7): a decision table of state × reason, en and zh ----
+  for (const [lang, status] of [
+    ['en', tunnel(TUNNEL.state.off)], ['en', tunnel(TUNNEL.state.starting)], ['en', tunnel(TUNNEL.state.failed, 'cloudflared-missing')],
+    ['en', tunnel(TUNNEL.state.restarting, TUNNEL.exited)], ['en', tunnel(TUNNEL.state.starting, 'door-unavailable')],
+    ['zh', tunnel(TUNNEL.state.off)], ['zh', tunnel(TUNNEL.state.failed, 'spawn-failed')],
+  ]) {
+    caseTest(sdk, ID.status, `${status.state}/${status.reason ?? 'none'} ${lang}`, `state phone.tunnel ${status.state} / ${status.reason} → the Phone card is marked ${status.state} and says the tunnel line under the cloudflared field; no QR`, async (t) => {
+      const { v, c } = await phoneCard(t, { phone: phoneBlock(status), lang })
+      assert.equal(c.card().props[PAGE.attr.phone], status.state)
+      assertStatusWords(v, c.card(), lang, status, 'Phone card')
+      const order = v.find(() => true, c.card())
+      const input = v.one(v.find((n) => n.tag === 'input', c.card()), 'the cloudflared input')
+      const holders = order.filter((n) => v.text(n).includes(statusWords(lang, status).tag))
+      assert.ok(order.indexOf(input) < order.indexOf(holders.at(-1)), 'the status line is not under the cloudflared field')
+      assert.deepEqual(v.byAttr(PAGE.attr.phoneQr), [])
+    })
+  }
+  caseTest(sdk, ID.status, 'ready en', 'state phone.tunnel ready at a hostname → the Phone card is marked ready; no QR and no svg on the Advanced tab', async (t) => {
+    const { v, c } = await phoneCard(t, { phone: phoneBlock(tunnel(TUNNEL.state.ready, null, TUNNEL.host.a)) })
+    assert.equal(c.card().props[PAGE.attr.phone], TUNNEL.state.ready)
+    assert.deepEqual(v.byAttr(PAGE.attr.phoneQr), [])
+    assert.equal(JSON.stringify(v.tree()).includes(WORLD.qr.svg(TUNNEL.host.a)), false)
+  })
 
   // ---- the kit copy (R5.5) ----
   caseTest(sdk, ID.kit, 'removed keys', 'client.settings-kit.js holds no cn.phone.connection*, cn.phone.tunnelHostname, cn.phone.publicUrl or cn.phone.credentials key (EN or ZH)', async () => {

@@ -22,8 +22,10 @@
  * of being overwritten. Override URLs use the connector's quick-access route.
  *
  * The reveal (R-TOK-11): Create POSTs `{label}` to the owner-only create route; its one answer carries the value.
- * The value lives only in the new-token panel's state, shown once with Copy and Done; Done drops it and nothing
- * re-opens it. It is never put in a URL, the settings document, the console or storage.
+ * The value lives only in the reveal panel's state (docs/design/phone-pairing-ui), shown once with Copy and, under
+ * it, 用手机连接：隧道 (the tunnel QR, drawn only once the tunnel is ready); 完成, where 新建 token was, drops it and
+ * nothing re-opens it. It is never put in a URL, the settings document, the console or storage; it leaves the
+ * page only to the owner-only phone/qr route that exposes the token the owner just saw.
  */
 /**
  * The package's npm name (the user, 2026-11-17: `dsh-connector` is taken on npm). The Loader
@@ -81,6 +83,7 @@ window.__ModuleLoader__.load({
       notice: 'api/dsh-connector/tokens/notice',
       state: 'api/dsh-connector/settings/state',
       quickAccess: 'api/dsh-connector/settings/quick-access',
+      phoneQr: 'api/dsh-connector/phone/qr',
       post: Object.freeze({ method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: Object.freeze({ 'content-type': 'application/json' }) }),
       get: Object.freeze({ method: 'GET', cache: 'no-store', credentials: 'same-origin' }),
       /** The answer that could not be read: shown as this code. */
@@ -96,6 +99,43 @@ window.__ModuleLoader__.load({
     })
     /** The Phone card's one field (docs/design/zero-config-pairing/ARCH.md §7.5), with its copy key. */
     const PHONE_FIELD = Object.freeze({ field: 'cloudflared', k: 'cn.phone.cloudflared' })
+    /**
+     * The tunnel's states (src/phone TUNNEL_STATE; ARCH §3.7), each with its badge's word key and tone, and the
+     * reason's copy-key prefixes (src/phone TUNNEL_REASON values follow them). A browser chunk cannot import the
+     * Node module: change both together.
+     */
+    const TUNNEL = Object.freeze({
+      off: 'off', starting: 'starting', ready: 'ready',
+      exitedReason: 'exited',
+      word: Object.freeze({ off: 'phone.state.off', starting: 'phone.state.starting', ready: 'phone.state.ready', restarting: 'phone.state.restarting', failed: 'phone.state.failed' }),
+      tone: Object.freeze({ off: 'plain', starting: 'warn', ready: 'ok', restarting: 'bad', failed: 'bad' }),
+      why: 'phone.why.',
+      fix: 'phone.fix.',
+    })
+    /**
+     * The reveal panel's layout (docs/design/phone-pairing-ui settings.css: the dashed token line, the phone zone
+     * under a rule, the QR in a white frame with its quiet zone in both themes, the details beside it and under it
+     * when narrow).
+     */
+    const REVEAL_STYLE = Object.freeze({
+      body: Object.freeze({ display: 'grid', gap: '14px' }),
+      tokenField: Object.freeze({ display: 'grid', gap: '6px' }),
+      tokenLine: Object.freeze({ padding: '8px 10px', borderRadius: 'var(--dsw-radius-sm)', border: '.5px dashed var(--dsw-alias-border-l4)', background: 'var(--dsw-alias-bg-layer-3)' }),
+      tokenValue: Object.freeze({ userSelect: 'all', overflowWrap: 'anywhere' }),
+      phoneZone: Object.freeze({ display: 'grid', gap: '10px', paddingTop: '14px', borderTop: '.5px solid var(--dsw-alias-settings-card-stroke)' }),
+      statusBox: Object.freeze({ padding: '12px 14px', borderRadius: 'var(--dsw-radius-md)', background: 'var(--dsw-alias-bg-layer-3)' }),
+      qrLayout: Object.freeze({ display: 'flex', flexWrap: 'wrap', gap: '24px', alignItems: 'center', padding: '16px', borderRadius: 'var(--dsw-radius-md)', background: 'var(--dsw-alias-bg-layer-3)' }),
+      qrFrame: Object.freeze({ width: '240px', height: '240px', padding: '8px', boxSizing: 'border-box', background: '#ffffff', borderRadius: 'var(--dsw-radius-sm)' }),
+      // Beside the code while there is room (the owner checks the host while the phone points at the code), under it when narrow.
+      qrDetails: Object.freeze({ display: 'grid', gap: '6px', justifyItems: 'start', flex: '1 1 180px', minWidth: 0 }),
+      hostname: Object.freeze({ overflowWrap: 'anywhere' }),
+    })
+    /** The chosen connection method's mark before its word (the design's ✓ 隧道). */
+    const CHOSEN_MARK = '✓ '
+    /** One reveal panel per created entry: a new Create mounts a fresh panel (its value, QR and choice start over). */
+    const REVEAL_KEY = 'reveal:'
+    /** A destructive text button's colour (Delete unused, 不是你？删除). */
+    const DANGER_TEXT = Object.freeze({ color: 'var(--dsw-alias-state-error-primary)' })
     /** The `approval.port` bounds (src/settings/constants.js PORT_RANGE). */
     const PORT_RANGE = Object.freeze({ min: 0, max: 65535 })
     /** The approval listener's healthy status (mcp/oauth-web LISTENER_STATUS.ok); any other is shown by its words. */
@@ -127,6 +167,7 @@ window.__ModuleLoader__.load({
       row: 'data-dsh-connector-token-row',
       group: 'data-dsh-connector-token-group',
       newToken: 'data-dsh-connector-new-token',
+      panelToggle: 'data-dsh-connector-panel-toggle',
       notice: 'data-dsh-connector-notice',
       reveal: 'data-dsh-connector-reveal',
       agent: 'data-dsh-connector-sidebar-agent',
@@ -135,6 +176,12 @@ window.__ModuleLoader__.load({
       limits: 'data-dsh-connector-limits',
       override: 'data-dsh-connector-override',
       phone: 'data-dsh-connector-phone',
+      revealValue: 'data-dsh-connector-reveal-value',
+      phoneZone: 'data-dsh-connector-phone-zone',
+      phoneQr: 'data-dsh-connector-phone-qr',
+      tunnel: 'data-dsh-connector-tunnel',
+      tunnelReason: 'data-dsh-connector-tunnel-reason',
+      tunnelChoice: 'data-dsh-connector-tunnel-choice',
       renameToken: 'data-dsh-connector-rename-token',
       labelEditor: 'data-dsh-connector-label-editor',
     })
@@ -210,12 +257,41 @@ window.__ModuleLoader__.load({
       notice: 'These tokens are duplicated or were added by hand, so they refuse service until this is fixed: {labels}. Delete them and create new ones.',
       noticeSeparator: '; ',
       labelSeparator: ', ',
-      revealHint: 'Copy it now: this is the only time it is shown. If you lose it, delete the token and create a new one.',
       copied: 'Copied',
       copyFailed: 'Copy failed; select the token and copy it by hand.',
       'approval.approval-port-in-use': 'the port is in use; it is tried again every 30 seconds. Choose another port or free this one.',
       'overrideState.shadowed': 'Shadowed',
       'overrideState.quarantined': 'Quarantined',
+      'phone.tokenField': 'Token',
+      'phone.connect': 'Connect a phone',
+      'phone.tunnel': 'Tunnel',
+      'phone.settings': 'Advanced → Phone',
+      'phone.back': 'Back',
+      'phone.qrAlt': 'QR code to connect a phone',
+      'phone.qrFailed': 'The tunnel could not be offered for this token ({code}).',
+      'phone.hostname': 'Tunnel hostname',
+      'phone.waiting': 'Waiting for the phone to scan',
+      'phone.retrying': 'retrying automatically',
+      'phone.paired': 'Paired',
+      'phone.notYou': 'Not you? Delete',
+      'phone.revoked': 'Revoked',
+      'phone.state.off': 'Tunnel off (it runs while a switched-on token has chosen the tunnel)',
+      'phone.state.starting': 'Starting',
+      'phone.state.ready': 'Tunnel connected',
+      'phone.state.restarting': 'Tunnel disconnected',
+      'phone.state.failed': 'Failed to start',
+      'phone.why.exited': 'cloudflared exited',
+      'phone.why.cloudflared-missing': 'cloudflared is missing',
+      'phone.why.spawn-failed': 'cloudflared could not be started',
+      'phone.why.config-unwritable': 'the tunnel config cannot be written',
+      'phone.why.no-hostname': 'no tunnel address was received',
+      'phone.why.door-unavailable': 'the local entry for the tunnel could not open',
+      'phone.fix.exited': 'check the cloudflared process',
+      'phone.fix.cloudflared-missing': 'install cloudflared, or set its path under Advanced → Phone',
+      'phone.fix.spawn-failed': 'check that cloudflared may be executed',
+      'phone.fix.config-unwritable': 'check that the temporary folder is writable',
+      'phone.fix.no-hostname': 'check this computer\'s internet connection',
+      'phone.fix.door-unavailable': 'check that a loopback port can be opened',
     }
     const zh = {
       lang: 'zh',
@@ -235,12 +311,41 @@ window.__ModuleLoader__.load({
       notice: '这些 token 重复或是手动添加的，在修复之前拒绝服务：{labels}。请删除它们并新建。',
       noticeSeparator: '；',
       labelSeparator: '、',
-      revealHint: '请现在复制：它只显示这一次。如果丢失，请删除该 token 并新建一个。',
       copied: '已复制',
       copyFailed: '复制失败；请选中 token 手动复制。',
       'approval.approval-port-in-use': '端口被占用；每 30 秒重试一次。请换一个端口或释放此端口。',
       'overrideState.shadowed': '被遮蔽',
       'overrideState.quarantined': '已隔离',
+      'phone.tokenField': 'Token',
+      'phone.connect': '用手机连接',
+      'phone.tunnel': '隧道',
+      'phone.settings': '高级 → 手机',
+      'phone.back': '返回',
+      'phone.qrAlt': '手机连接二维码',
+      'phone.qrFailed': '无法为此 token 提供隧道（{code}）。',
+      'phone.hostname': '隧道主机名',
+      'phone.waiting': '等待手机扫码',
+      'phone.retrying': '自动重试中',
+      'phone.paired': '已配对',
+      'phone.notYou': '不是你？删除',
+      'phone.revoked': '已撤销',
+      'phone.state.off': '隧道未运行（有启用且选择了隧道的 token 时运行）',
+      'phone.state.starting': '正在启动',
+      'phone.state.ready': '隧道已连接',
+      'phone.state.restarting': '隧道已断开',
+      'phone.state.failed': '启动失败',
+      'phone.why.exited': 'cloudflared 已退出',
+      'phone.why.cloudflared-missing': '缺少 cloudflared',
+      'phone.why.spawn-failed': '无法启动 cloudflared',
+      'phone.why.config-unwritable': '无法写入隧道配置',
+      'phone.why.no-hostname': '没有得到隧道地址',
+      'phone.why.door-unavailable': '无法打开隧道的本机入口',
+      'phone.fix.exited': '检查 cloudflared 进程',
+      'phone.fix.cloudflared-missing': '安装 cloudflared，或在「高级 → 手机」中设置它的路径',
+      'phone.fix.spawn-failed': '检查 cloudflared 的执行权限',
+      'phone.fix.config-unwritable': '检查临时目录的写入权限',
+      'phone.fix.no-hostname': '检查本机的互联网连接',
+      'phone.fix.door-unavailable': '检查本机能否打开回环端口',
     }
 
     const routeUrl = (path) => new URL(path, document.baseURI).toString()
@@ -521,21 +626,18 @@ window.__ModuleLoader__.load({
     // ---------------------------------------------------------------- Access tokens
 
     /**
-     * New token: a panel that folds open under the filters: name, Create (the owner-only create route), then the
-     * value once with Copy and Done (R-TOK-11). Done drops the value and closes the panel; the new row rises in
-     * under Never paired (`onCreated` marks its key).
+     * New token: a form that folds open under the filters: name and Create (the owner-only create route, R-TOK-11).
+     * Its one answer opens the reveal panel (`onCreated` gets `{entryKey, label, value}`); the toolbar's button
+     * cancels the form.
      */
-    function NewTokenPanel({ page, open, close, onCreated }) {
+    function NewTokenForm({ page, open, onCreated }) {
       const { kit, t } = page
       const [name, setName] = React.useState('')
-      const [value, setValue] = React.useState(null)
       const [problem, setProblem] = React.useState(null)
       const [busy, setBusy] = React.useState(false)
-      const [copied, setCopied] = React.useState(null)
       const input = React.useRef(null)
       const id = React.useId()
-      React.useEffect(() => { if (open) input.current?.focus() }, [open])
-      const reset = () => { setName(''); setValue(null); setProblem(null); setCopied(null); close() }
+      React.useEffect(() => { if (open) input.current?.focus(); else { setName(''); setProblem(null) } }, [open])
       const create = async (event) => {
         event?.preventDefault()
         if (busy || name.trim() === '') { input.current?.focus(); return }
@@ -543,30 +645,116 @@ window.__ModuleLoader__.load({
         setProblem(null)
         const answer = await call(ROUTE.create, { ...ROUTE.post, body: JSON.stringify({ label: name.trim() }) })
         setBusy(false)
-        if (!answer.ok || typeof answer.value !== 'string') { setProblem(t('createFailed', { code: answer.code ?? ROUTE.unreadable })); return }
-        if (typeof answer.entryKey === 'string') onCreated(answer.entryKey)
-        setValue(answer.value)
+        if (!answer.ok || typeof answer.value !== 'string' || typeof answer.entryKey !== 'string') { setProblem(t('createFailed', { code: answer.code ?? ROUTE.unreadable })); return }
+        onCreated({ entryKey: answer.entryKey, label: answer.label ?? name.trim(), value: answer.value })
         await page.runtime.read()
-      }
-      const copy = async () => {
-        try { await navigator.clipboard.writeText(value); setCopied(true) } catch { setCopied(false) }
       }
       return h(kit.Collapse, { open },
         h('form', { onSubmit: (event) => void create(event), style: { display: 'grid', gap: '10px', padding: '12px 16px', border: '1px dashed var(--dsw-alias-border-l4)', borderRadius: 'var(--dsw-radius-xl)' }, [DATA.newToken]: true },
           h(kit.Line, null,
-            h('div', { className: kit.css.grow }, h(kit.TextInput, { ref: input, id, value: name, placeholder: kit.copy.word('tokenName'), 'aria-label': kit.copy.word('tokenName'), disabled: page.disabled || value !== null || busy,
+            h('div', { className: kit.css.grow }, h(kit.TextInput, { ref: input, id, value: name, placeholder: kit.copy.word('tokenName'), 'aria-label': kit.copy.word('tokenName'), disabled: page.disabled || busy,
               invalid: Boolean(problem), errorId: id + '-error', onChange: (event) => { setName(event.target.value); setProblem(null) } })),
-            value === null ? h(kit.Button, { type: 'submit', size: 'sm', variant: 'primary', disabled: page.disabled || busy || name.trim() === '' }, kit.copy.word('create')) : null,
-            value === null ? h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', onClick: reset }, kit.copy.word('cancel')) : null),
-          h(kit.FieldError, { id: id + '-error', text: problem }),
-          h(kit.Collapse, { open: value !== null },
-            value === null ? null : h('div', { style: { display: 'grid', gap: '8px' } },
-              h(kit.Line, { style: { padding: '8px 10px', borderRadius: 'var(--dsw-radius-sm)', border: '.5px dashed var(--dsw-alias-border-l4)', background: 'var(--dsw-alias-bg-layer-3)' } },
-                h('span', { className: kit.css.mono + ' ' + kit.css.grow, style: { userSelect: 'all' }, [DATA.reveal]: true }, value),
-                h(kit.KitTag, { tone: 'warn' }, kit.copy.word('tokenOnce')),
-                h(kit.Button, { type: 'button', size: 'sm', variant: 'outline', onClick: () => void copy() }, kit.copy.word('copy')),
-                h(kit.Button, { type: 'button', size: 'sm', variant: 'primary', onClick: reset }, kit.copy.word('done'))),
-              h('p', { className: kit.css.purpose, role: 'status' }, copied === null ? t('revealHint') : t(copied ? 'copied' : 'copyFailed'))))))
+            h(kit.Button, { type: 'submit', size: 'sm', variant: 'primary', disabled: page.disabled || busy || name.trim() === '' }, kit.copy.word('create'))),
+          h(kit.FieldError, { id: id + '-error', text: problem })))
+    }
+
+    /**
+     * The tunnel's state as one status line (the reveal panel while it waits, and Advanced → Phone): its badge,
+     * and for a failure the reason, what fixes it and that it retries by itself (docs/design/phone-pairing-ui
+     * DESIGN.md 状态判定). A `starting` that still carries a reason is a retry after that failure, so the failure
+     * stays on screen instead of flickering. `off` is said only where asked (`showOff`).
+     */
+    function TunnelStatus({ page, tunnel, showOff = false }) {
+      const { kit, t } = page
+      if (!tunnel || (tunnel.state === TUNNEL.off && !showOff)) return null
+      const failing = tunnel.reason !== null && tunnel.reason !== undefined && tunnel.state !== TUNNEL.ready
+      const badge = failing ? (tunnel.reason === TUNNEL.exitedReason ? TUNNEL.word.restarting : TUNNEL.word.failed) : TUNNEL.word[tunnel.state] ?? TUNNEL.word.failed
+      return h(kit.Line, { role: 'status', [DATA.tunnel]: tunnel.state, [DATA.tunnelReason]: tunnel.reason ?? '' },
+        h(kit.KitTag, { tone: failing ? 'bad' : TUNNEL.tone[tunnel.state] ?? 'bad' }, t(badge)),
+        failing ? h('strong', null, t(TUNNEL.why + tunnel.reason)) : null,
+        failing ? h('span', { className: kit.css.muted }, t(TUNNEL.fix + tunnel.reason) + SEPARATOR + t('phone.retrying')) : null)
+    }
+
+    /**
+     * The one reveal (docs/design/phone-pairing-ui DESIGN.md; ARCH.md §2, §7.5): the new token's text with Copy,
+     * and under it "用手机连接：隧道". Choosing 隧道 exposes this token (the phone/qr route); the QR appears under
+     * the text only while the panel still holds the value, the entry is enabled and unpaired, and the tunnel is
+     * ready with the hostname the QR was drawn for; in any other state no scannable code is shown. A paired entry
+     * replaces the reveal with its pair and "不是你？删除"; an entry switched off or deleted elsewhere replaces it
+     * with 已撤销. The toolbar's 完成 drops the value and the QR; it never revokes the entry.
+     */
+    function RevealPanel({ page, reveal }) {
+      const { kit, t } = page
+      const [copied, setCopied] = React.useState(null)
+      const [exposed, setExposed] = React.useState(false)
+      const [qr, setQr] = React.useState(null)
+      const [problem, setProblem] = React.useState(null)
+      const [inline, setInline] = React.useState(false)
+      const asking = React.useRef(false)
+      const immediate = useImmediate(page)
+      const entry = page.entryOf(reveal.entryKey)
+      const tunnel = page.state?.phone?.tunnel
+      // Revoked only once the state has listed the entry: right after Create the state may predate it.
+      const seen = React.useRef(false)
+      if (entry !== undefined) seen.current = true
+      const revoked = page.known && seen.current && (entry === undefined || !entry.enabled)
+      const paired = exposed && entry?.paired === true
+      const ready = tunnel?.state === TUNNEL.ready
+      // Every condition must be known to hold now: a failed state read hides the code too.
+      const shown = page.known && exposed && !revoked && !paired && ready && qr !== null && qr.hostname === tunnel.hostname
+      // One request at a time; a waiting answer only marks the choice (the state poll follows the tunnel).
+      const ask = React.useCallback(async () => {
+        if (asking.current) return
+        asking.current = true
+        const answer = await call(ROUTE.phoneQr, { ...ROUTE.post, body: JSON.stringify({ entryKey: reveal.entryKey, value: reveal.value }) })
+        asking.current = false
+        if (!answer.ok) { setProblem(t('phone.qrFailed', { code: answer.code ?? ROUTE.unreadable })); return }
+        setProblem(null)
+        setExposed(true)
+        if (answer.ready === true && typeof answer.svg === 'string') setQr({ svg: answer.svg, hostname: answer.hostname })
+        await page.runtime.read()
+      }, [reveal.entryKey, reveal.value, t, page.runtime.read])
+      // A ready tunnel without a QR for its hostname (first ready, or a new hostname after a restart) is asked again.
+      React.useEffect(() => {
+        if (exposed && !revoked && !paired && ready && qr?.hostname !== tunnel.hostname) void ask()
+      }, [exposed, revoked, paired, ready, tunnel?.hostname, qr?.hostname, ask])
+      const copy = async () => {
+        try { await navigator.clipboard.writeText(reveal.value); setCopied(true) } catch { setCopied(false) }
+      }
+      const remove = () => immediate.run(() => page.writeList((items) => items.filter((item) => item.key !== reveal.entryKey)))
+      const result = revoked ? h(kit.Line, null, h(kit.KitTag, { tone: 'bad' }, t('phone.revoked')), h('span', null, reveal.label))
+        : paired ? h(kit.Line, null, h(kit.KitTag, { tone: 'ok' }, t('phone.paired')), h('span', null, agentName(t, entry) ?? kit.copy.word('phone')),
+          h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: page.disabled, onClick: () => void remove(), style: DANGER_TEXT }, t('phone.notYou')))
+          : null
+      // Ready but no QR for this hostname yet: still "starting" to the owner, never an old code.
+      const waiting = ready ? { ...tunnel, state: TUNNEL.starting } : tunnel
+      const status = inline ? h(PhoneCard, { page })
+        : !exposed ? null
+          : shown ? h('div', { style: REVEAL_STYLE.qrLayout },
+            h('div', { [DATA.phoneQr]: qr.hostname, role: 'img', 'aria-label': t('phone.qrAlt'), style: REVEAL_STYLE.qrFrame, dangerouslySetInnerHTML: { __html: qr.svg } }),
+            h('div', { style: REVEAL_STYLE.qrDetails },
+              h(TunnelStatus, { page, tunnel }),
+              h('span', { className: kit.css.muted }, t('phone.hostname')),
+              h('span', { className: kit.css.mono, style: REVEAL_STYLE.hostname }, qr.hostname),
+              h('span', { className: kit.css.muted }, t('phone.waiting'))))
+            : h('div', { style: REVEAL_STYLE.statusBox }, h(TunnelStatus, { page, tunnel: waiting, showOff: true }))
+      return h(kit.Card, { title: reveal.label, purpose: null, [DATA.reveal]: reveal.entryKey, end: result ? null : h(kit.KitTag, { tone: 'warn' }, kit.copy.word('tokenOnce')) },
+        result ?? h('div', { style: REVEAL_STYLE.body },
+          h('div', { style: REVEAL_STYLE.tokenField },
+            h('span', { className: kit.css.muted }, t('phone.tokenField')),
+            h(kit.Line, { style: REVEAL_STYLE.tokenLine },
+              h('span', { className: kit.css.mono + ' ' + kit.css.grow, style: REVEAL_STYLE.tokenValue, [DATA.revealValue]: true }, reveal.value),
+              h(kit.Button, { type: 'button', size: 'sm', variant: 'outline', onClick: () => void copy() }, copied === true ? t('copied') : kit.copy.word('copy'))),
+            copied === false ? h(kit.FieldError, { text: t('copyFailed') }) : null),
+          h('section', { style: REVEAL_STYLE.phoneZone, [DATA.phoneZone]: true },
+            h(kit.Line, null,
+              h('strong', null, t('phone.connect')),
+              h(kit.Button, { type: 'button', size: 'sm', variant: 'outline', 'aria-pressed': exposed, disabled: page.disabled || exposed || inline, onClick: () => void ask(), [DATA.tunnelChoice]: true },
+                (exposed ? CHOSEN_MARK : '') + t('phone.tunnel')),
+              h('span', { className: kit.css.end }, h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', 'aria-expanded': inline, onClick: () => setInline(!inline) }, t(inline ? 'phone.back' : 'phone.settings')))),
+            h(kit.FieldError, { text: problem }),
+            status),
+          immediate.error))
     }
 
     /**
@@ -664,7 +852,7 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', 'aria-expanded': open, onClick: toggle, style: { display: 'inline-flex', alignItems: 'center', gap: '6px', padding: 0, border: 0, background: 'none', color: 'inherit', font: 'inherit', cursor: 'pointer' } },
             h(open ? IconChevronDownOutlineRegular : IconChevronUpOutlineRegular, { size: ICON }), kit.copy.label(k) + SEPARATOR + rows.length),
           h(kit.InfoTip, { k }),
-          onDeleteUnused ? h('span', { className: kit.css.end }, h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: page.disabled, onClick: onDeleteUnused, style: { color: 'var(--dsw-alias-state-error-primary)' } },
+          onDeleteUnused ? h('span', { className: kit.css.end }, h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: page.disabled, onClick: onDeleteUnused, style: DANGER_TEXT },
             kit.copy.label('cn.deleteUnused')), h(kit.InfoTip, { k: 'cn.deleteUnused' })) : null),
         h(kit.Collapse, { open },
           shown.map(({ item, index }) => h(TokenRow, { key: item.key + ':' + index, page, immediate, item, index, fresh: fresh.has(item.key) })),
@@ -676,6 +864,8 @@ window.__ModuleLoader__.load({
       const [query, setQuery] = React.useState('')
       const [filter, setFilter] = React.useState(ALL)
       const [creating, setCreating] = React.useState(false)
+      // The one reveal `{entryKey, label, value}`: the value lives only here, until 完成 (R-TOK-11).
+      const [reveal, setReveal] = React.useState(null)
       const [confirm, setConfirm] = React.useState(false)
       const [fresh, setFresh] = React.useState(() => new Set())
       const immediate = useImmediate(page)
@@ -685,6 +875,12 @@ window.__ModuleLoader__.load({
       const groups = Object.keys(GROUP).filter((id) => filter === ALL || filter === id)
         .map((id) => [id, rows.filter((row) => groupOf(row.entry) === id)]).filter(([, members]) => members.length > 0)
       const unused = new Set(page.list.filter((item) => groupOf(page.entryOf(item.key)) === GROUP_ID.unused).map((item) => item.key))
+      const open = creating || reveal !== null
+      const toggle = () => { if (open) { setCreating(false); setReveal(null) } else setCreating(true) }
+      const created = (next) => {
+        setReveal(next)
+        if (typeof next.entryKey === 'string') setFresh((current) => new Set([...current, next.entryKey]))
+      }
       const deleteUnused = async () => {
         setConfirm(false)
         await immediate.run(() => page.writeList((items) => items.filter((item) => !unused.has(item.key))))
@@ -694,11 +890,14 @@ window.__ModuleLoader__.load({
           h('div', { className: kit.css.grow }, h(kit.TextInput, { type: 'search', value: query, placeholder: kit.copy.word('search'), 'aria-label': kit.copy.word('search'), onChange: (event) => setQuery(event.target.value) })),
           h(kit.Segmented, { id: 'dsh-connector-token-filter', label: kit.copy.label('cn.card.tokens'), value: filter, onChange: setFilter,
             options: [{ value: ALL, label: kit.copy.word('all') }, ...Object.entries(GROUP).map(([id, group]) => ({ value: id, label: kit.copy.label(group.k) }))] }),
+          // One button where 新建 token is: 取消 while the name form is open, 完成 while a value is shown
+          // (it drops the value and the QR, never the entry; docs/design/phone-pairing-ui DESIGN.md).
           h('span', { className: kit.css.check },
-            h(kit.Button, { type: 'button', size: 'sm', variant: 'primary', disabled: page.disabled, 'aria-expanded': creating, onClick: () => setCreating(true) },
-              h(IconPlusOutlineRegular, { size: ICON }), kit.copy.label('cn.newToken')),
-            h(kit.InfoTip, { k: 'cn.newToken' }))),
-        h(NewTokenPanel, { key: 'new', page, open: creating, close: () => setCreating(false), onCreated: (key) => setFresh((current) => new Set([...current, key])) }),
+            h(kit.Button, { type: 'button', size: 'sm', variant: 'primary', disabled: page.disabled && !open, 'aria-expanded': open, onClick: toggle, [DATA.panelToggle]: true },
+              reveal !== null ? kit.copy.word('done') : creating ? kit.copy.word('cancel') : h(React.Fragment, null, h(IconPlusOutlineRegular, { size: ICON }), kit.copy.label('cn.newToken'))),
+            open ? null : h(kit.InfoTip, { k: 'cn.newToken' }))),
+        h(NewTokenForm, { key: 'new', page, open: creating && reveal === null, onCreated: created }),
+        reveal === null ? null : h(RevealPanel, { key: REVEAL_KEY + reveal.entryKey, page, reveal }),
         h(Notice, { key: 'notice', page }),
         h(kit.Card, { key: 'tokens', k: 'cn.card.tokens', state: page.listState, saved: immediate.saved, end: h('span', { className: kit.css.muted }, String(page.list.length)), [DATA.root]: true },
           immediate.error,
@@ -865,7 +1064,11 @@ window.__ModuleLoader__.load({
         h(kit.StagedRow, { k: 'cn.approval.dshName', staged, field: 'name', inputProps: { disabled: page.disabled } }))
     }
 
-    /** Advanced → Phone: the cloudflared program, saved trimmed (blank unsets: cloudflared from PATH). */
+    /**
+     * Advanced → Phone: the cloudflared program, saved trimmed (blank unsets: cloudflared from PATH), and the
+     * tunnel's status under it (ARCH §7.5). Also drawn inside the reveal panel (「高级 → 手机」), so a missing
+     * cloudflared can be fixed without leaving the token that is being shown.
+     */
     function PhoneCard({ page }) {
       const { kit, t } = page
       const { field, k } = PHONE_FIELD
@@ -875,8 +1078,10 @@ window.__ModuleLoader__.load({
         // Saved trimmed: a stray space would make the path unrunnable; blank unsets.
         save: async (draft) => (await page.write([op(SETTING_PATH[field], draft[field].trim())])) || { [field]: t('saveFailed') },
       })
-      return h(kit.Card, { k: 'cn.card.phone', state: page.cardState, dirty: staged.dirty, saved: staged.saved, footer: staged.footer },
-        h(kit.StagedRow, { k, staged, field, inputProps: { disabled: page.disabled } }))
+      const tunnel = page.known ? page.state.phone?.tunnel : undefined
+      return h(kit.Card, { k: 'cn.card.phone', state: page.cardState, dirty: staged.dirty, saved: staged.saved, footer: staged.footer, [DATA.phone]: tunnel?.state ?? '' },
+        h(kit.StagedRow, { k, staged, field, inputProps: { disabled: page.disabled } }),
+        tunnel ? h(kit.Row, { label: '' }, h(TunnelStatus, { page, tunnel, showOff: true })) : null)
     }
 
     /** The safety limits, staged together; each a whole number of 1 or more. */
@@ -1001,4 +1206,4 @@ window.__ModuleLoader__.load({
     return { name: PAGE.id, inject: ['slots', 'locale', 'configForms'], apply, ui: UI_CLIENT }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 2918e392c86c8c6e */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): dc6c19db7f37bc4b */
