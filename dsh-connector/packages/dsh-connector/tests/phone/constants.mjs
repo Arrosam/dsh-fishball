@@ -26,6 +26,8 @@ export const SUBJECT = Object.freeze({
   phone: path.join(SRC, 'phone', 'index.js'),
   phoneConstants: path.join(SRC, 'phone', 'constants.js'),
   qr: path.join(SRC, 'phone', 'qr.js'),
+  /** The quick-tunnel supervisor (item 3): createTunnel, hostnameIn. */
+  tunnel: path.join(SRC, 'phone', 'tunnel.js'),
   redeem: path.join(SRC, 'phone', 'redeem.js'),
   routes: path.join(SRC, 'phone', 'routes.js'),
   httpIndex: path.join(SRC, 'mcp', 'http', 'index.js'),
@@ -37,6 +39,9 @@ export const SUBJECT = Object.freeze({
     redeem: Object.freeze(['createPhoneRedemption']),
     httpIndex: Object.freeze(['createHostTrust', 'createRequestGate']),
     phoneConstants: Object.freeze([]),
+    /** What item 3 adds to src/phone/index.js (the lead's R1–R3, R5, 2026-12-11). */
+    item3: Object.freeze(['createTunnel', 'TUNNEL_REASON', 'TUNNEL_STATE', 'createTunnelDoor', 'createRequestMarks', 'tunnelAwareGate', 'tunnelGateFor', 'createPhone']),
+    tunnel: Object.freeze(['createTunnel', 'hostnameIn']),
   }),
   /** The token endpoint's shared-pipeline route maker (design §5.3 "one implementation, two routes"). */
   formRoute: 'formRoute',
@@ -50,7 +55,7 @@ export const PHONE_SETTINGS = Object.freeze({
   fields: Object.freeze(['cloudflared']),
   /** The four keys item 5 removed: a stored profile may still carry them; nothing reads them. */
   removedFields: Object.freeze(['publicMcpUrl', 'tunnelCredentialsFile', 'connection', 'tunnelHostname']),
-  /** The state route's former phone block key (removed by item 5, R5.3). */
+  /** The state route's phone block key (removed by item 5, R5.3; back with item 3, R7: {tunnel, cloudflaredSet}). */
   stateKey: 'phone',
   /** Each state entry's marker (task brief D; kept). */
   entryKey: 'phone',
@@ -85,22 +90,25 @@ export const QR_V1 = Object.freeze({
 })
 
 /**
- * The phone module after item 5 (R5.2; item 1's R1.3 as amended): its exact export list, and what is gone — files,
- * exports of src/phone/index.js and of src/phone/constants.js.
+ * The phone module after item 3 (the lead's R8, 2026-12-11, superseding item 5's "exactly the four"): the four the
+ * token-first flow kept plus what item 3 brings back (the quick-tunnel supervisor, the door, the request marks, the
+ * tunnel gate, createPhone), and what stays gone — files, exports of src/phone/index.js and of src/phone/constants.js.
+ * listen.js and gate.js are item 3's again (the door's listen step and the tunnel gate), so item 1's list no longer
+ * names them; tunnel.js is back as the quick-tunnel supervisor.
  */
 export const PHONE_SURFACE = Object.freeze({
-  exports: Object.freeze(['createPhoneRedemption', 'doorRoutes', 'pairingPayload', 'qrSvg']),
+  exports: Object.freeze(['createPhoneRedemption', 'doorRoutes', 'pairingPayload', 'qrSvg', ...SUBJECT.exports.item3]),
   removedExports: Object.freeze([
     'createPairingCodes', 'createPairingExchange', 'createTunnelOrigin', 'createPhoneLink', 'openPhoneIdentity', 'createMdnsResponder',
-    'LINK_STATE', 'PAIRING_STATE', 'PAIR_REFUSAL', 'tunnelHostnameOf', 'createRequestMarks', 'phoneAwareGate', 'phoneGateFor', 'virtualHostOf',
+    'LINK_STATE', 'PAIRING_STATE', 'PAIR_REFUSAL', 'tunnelHostnameOf', 'phoneAwareGate', 'phoneGateFor', 'virtualHostOf',
   ]),
-  removedFiles: Object.freeze(['codes.js', 'exchange.js', 'tunnel-origin.js', 'link.js', 'identity.js', 'cert.js', 'addresses.js', 'mdns.js', 'listen.js', 'gate.js']),
-  /** What item 5 removes (R5.2): the named tunnel, the Public MCP URL, the phone module and their vocabulary. */
+  removedFiles: Object.freeze(['codes.js', 'exchange.js', 'tunnel-origin.js', 'link.js', 'identity.js', 'cert.js', 'addresses.js', 'mdns.js']),
+  /** What item 5 removed and item 3 does not bring back (R8): the named tunnel's Public MCP URL and vocabulary. */
   item5: Object.freeze({
-    removedFiles: Object.freeze(['public-url.js', 'tunnel.js']),
-    removedExports: Object.freeze(['createPhone', 'createTunnel', 'parsePublicMcpUrl', 'tunnelHostnameOf', 'CONNECTION_MODE', 'READY_REASON', 'TUNNEL_REASON', 'TUNNEL_STATE', 'PHONE_PATHS', 'originService']),
-    /** src/phone/constants.js no longer exports these. */
-    removedConstants: Object.freeze(['READY_REASON', 'CONNECTION_MODE', 'PUBLISHING_MODES', 'TUNNEL', 'TUNNEL_CONFIG', 'ORIGIN_SERVICE', 'TUNNEL_STATE', 'TUNNEL_REASON', 'HOME_PREFIX', 'UNSET_TEXT', 'LOG']),
+    removedFiles: Object.freeze(['public-url.js']),
+    removedExports: Object.freeze(['parsePublicMcpUrl', 'tunnelHostnameOf', 'CONNECTION_MODE', 'READY_REASON', 'PHONE_PATHS', 'originService']),
+    /** src/phone/constants.js still exports none of these. */
+    removedConstants: Object.freeze(['READY_REASON', 'CONNECTION_MODE', 'PUBLISHING_MODES', 'TUNNEL_CONFIG', 'ORIGIN_SERVICE', 'HOME_PREFIX']),
   }),
   dir: path.join(SRC, 'phone'),
   /** src/tokens/index.js no longer exports this; the registry has no createPhone (R1.5). */
@@ -181,4 +189,78 @@ export const LEGACY_PHONE = Object.freeze({
   publicMcpUrl: WIRE.publicMcpUrl,
   connection: 'internet',
   tunnelHostname: 'fbtest-legacy-tunnel.example',
+})
+
+/**
+ * The quick-tunnel supervisor (token-first item 3, the lead's R1, 2026-12-11): what it writes and runs, its timing
+ * and its status vocabulary, written here as the requirement spells them (expected values, not read from src/).
+ */
+export const QUICK_TUNNEL = Object.freeze({
+  tempPrefix: 'dsh-connector-tunnel-',
+  configFile: 'config.yml',
+  configText: 'no-autoupdate: true\n',
+  configMode: 0o600,
+  args: (config, service) => ['tunnel', '--no-autoupdate', '--grace-period', '3s', '--config', config, '--url', service],
+  stdio: Object.freeze(['ignore', 'ignore', 'pipe']),
+  rmOptions: Object.freeze({ recursive: true, force: true }),
+  readyMarker: 'Registered tunnel connection',
+  hostSuffix: '.trycloudflare.com',
+  readyTimeoutMs: 30000,
+  backoff: Object.freeze({ firstMs: 1000, factor: 2, maxMs: 60000, stableMs: 60000 }),
+  stopGraceMs: 5000,
+  signal: Object.freeze({ stop: 'SIGTERM', kill: 'SIGKILL' }),
+  /** Node's spawn error code for a missing program. */
+  missing: 'ENOENT',
+  /** The default program when phone.cloudflared is unset or blank (R5). */
+  defaultProgram: 'cloudflared',
+  /** The service the tunnel points at: the door's loopback URL (R5). */
+  serviceOf: (port) => 'http://127.0.0.1:' + port,
+})
+
+/** status().state values (R1). */
+export const TUNNEL_STATE = Object.freeze({ off: 'off', starting: 'starting', ready: 'ready', restarting: 'restarting', failed: 'failed' })
+/** status().reason values (R1; door-unavailable is createPhone's, R5). */
+export const TUNNEL_REASON = Object.freeze({
+  exited: 'exited', missing: 'cloudflared-missing', spawnFailed: 'spawn-failed', config: 'config-unwritable', noHostname: 'no-hostname', doorUnavailable: 'door-unavailable',
+})
+/** The status of a supervisor that runs nothing. */
+export const TUNNEL_OFF = Object.freeze({ state: TUNNEL_STATE.off, reason: null, hostname: null, since: null, restarts: 0 })
+
+/** The tunnel door (R2). */
+export const DOOR = Object.freeze({
+  listenHost: '127.0.0.1',
+  loopbackPeers: Object.freeze(['127.0.0.1', '::1', '::ffff:127.0.0.1']),
+  callerHeader: 'cf-connecting-ip',
+  maxInFlight: 32,
+  maxInFlightPerAddress: 8,
+  retryAfter: '1',
+  state: Object.freeze({ closed: 'closed', open: 'open', failed: 'failed' }),
+})
+
+/** The settings page's phone QR route (R6) and createPhone's answers (R5). */
+export const PHONE_QR = Object.freeze({
+  path: '/api/dsh-connector/phone/qr',
+  notExposable: 'not-exposable',
+  exposed: 'exposed',
+  conflict: 409,
+  keys: Object.freeze(['entryKey', 'value']),
+})
+
+/** The v1 payload the requirement spells (R5; the same rule as qr-cases.mjs). */
+export const payloadOf = ({ mcpUrl, token, dshName }) => QR_V1.prefix + 'v=' + QR_V1.version + '&mcp=' + encodeURIComponent(mcpUrl) + '&t=' + encodeURIComponent(token) + '&n=' + encodeURIComponent(dshName)
+/** Fixture data of the item 3 unit rows: not product values. */
+export const TUNNEL_FIXTURE = Object.freeze({
+  tmpdir: '/fbtest-tmp',
+  program: '/opt/fbtest/bin/cloudflared',
+  otherProgram: '/opt/fbtest/bin/cloudflared-2',
+  service: 'http://127.0.0.1:47101',
+  otherService: 'http://127.0.0.1:47102',
+  hostname: 'fbtest-abc-123.trycloudflare.com',
+  otherHostname: 'fbtest-def-456.trycloudflare.com',
+  exitCode: 1,
+  spawnClose: -2,
+  failedWrite: 'fbtest: scripted file failure',
+  doorPort: 47201,
+  dshName: 'Studio DSH & Co',
+  svg: '<svg xmlns="http://www.w3.org/2000/svg" data-fbtest="qr"/>',
 })

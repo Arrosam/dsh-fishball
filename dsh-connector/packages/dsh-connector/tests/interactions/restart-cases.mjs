@@ -98,11 +98,11 @@ export function registerRestartCases(sdk) {
   // MULTI-2 user naming decision (2026-11-18): approval reuses the bare resolved base;
   // only MCP discovery/resource identity appends -DSH. URL/origin is no longer a fallback.
   // Connector tool overrides add `overrides`: the override table's owner view (an array).
-  // M3 (task brief D) added the state answer's phone block; token-first item 5 (R5.3) removed it again.
-  row(sdk, 'IX-SET-05', 'EP (the state route)', 'GET state answers {ok, entries, approval, overrides}: no designated field (q5), no phone block (item 5); overrides is an array', async () => {
+  // M3 (task brief D) added the state answer's phone block; token-first item 5 (R5.3) removed it; item 3 (R7) brings it back.
+  row(sdk, 'IX-SET-05', 'EP (the state route)', 'GET state answers {ok, entries, approval, overrides, phone}: no designated field (q5), the phone block (item 3); overrides is an array', async () => {
     const w = await world(sdk)
     const r = await w.owner('GET', SURFACE.route.state)
-    assert.deepEqual(Object.keys(r.json).sort(), [...SURFACE.stateKeys].sort())
+    assert.deepEqual(Object.keys(r.json).sort(), [...SURFACE.stateKeys, PHONE_SETTINGS.stateKey].sort())
     assert.ok(Array.isArray(r.json.overrides), 'overrides is not an array: ' + JSON.stringify(r.json.overrides))
     assert.deepEqual(Object.keys(r.json.approval).sort(), [...SURFACE.approvalKeys])
   })

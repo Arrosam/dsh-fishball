@@ -128,7 +128,6 @@ const urlOf = (req) => new URL(req.url, URL_BASE)
 const gateRequestOf = (req) => Object.freeze({ method: req.method, path: urlOf(req).pathname, headers: req.headers })
 
 const retryAfterSeconds = (retryAfterMs) => String(Math.ceil(retryAfterMs / TIME_UNIT.msPerSecond))
-const remoteAddressOf = (req) => req.socket?.remoteAddress ?? UNKNOWN_ADDRESS
 
 /**
  * An OAuth error for a request whose body is left unread: `Connection: close`, and the request is
@@ -164,12 +163,17 @@ function createKeyedQueue() {
  *   this client (C-WIRE / C-OAUTH-WEB know the approval port; design §5.5a item 8)
  * @param deps.now - injected clock
  * @param deps.logger - background log
+ * @param deps.addressOf - `(req) => string | undefined`: the caller's address when the socket's peer
+ *   is not the caller (the tunnel door's mark, docs/design/zero-config-pairing/ARCH.md §3.4: every
+ *   tunnel request comes from cloudflared on loopback); undefined falls back to the socket's peer.
+ *   Used for the failure limiter's keys only, never for a trust decision
  * @returns `{register(handler), formRoute(path, handler), grantRoute(path, grantTypes), handleToken(req, res), handleProtectedResource(req, res),
  *   handleAuthorizationServer(req, res), routes}`: `register` is the K1b `GrantRegistry`; `routes`
  *   are the three DSH `WebRoute`s (exact) for `webServer.register`; `formRoute` builds one more
  *   route on the same pipeline with a fixed handler (the phone redemption at PATHS.ticket).
  */
-export function createTokenEndpoint({ gate, failureLimiter, tokenStore, tokenRegistry, pairStore, secure, approvalOrigin, now, logger = SILENT_LOGGER }) {
+export function createTokenEndpoint({ gate, failureLimiter, tokenStore, tokenRegistry, pairStore, secure, approvalOrigin, now, logger = SILENT_LOGGER, addressOf = () => undefined }) {
+  const remoteAddressOf = (req) => addressOf(req) ?? req.socket?.remoteAddress ?? UNKNOWN_ADDRESS
   const handlers = new Map()
   const builtIn = [createClientCredentialsGrant({ tokenStore, tokenRegistry, pairStore })]
   for (const handler of builtIn) handlers.set(handler.grantType, handler)

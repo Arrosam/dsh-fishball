@@ -2,9 +2,10 @@
  * TF-OBSOLETE: what token-first item 5 removes (R5.1, R5.2; ARCH §8 rows "Connection mode" and "Named tunnel /
  * Public MCP URL"), unit level.
  *
- * - Modules: src/phone/public-url.js and src/phone/tunnel.js are gone (one row each); src/phone/index.js exports
- *   none of createPhone, the named-tunnel supervisor, the Public MCP URL parser and their vocabulary;
- *   src/phone/constants.js exports none of the removed constants.
+ * - Modules: src/phone/public-url.js is gone (src/phone/tunnel.js is back as item 3's quick-tunnel supervisor, the
+ *   lead's R8); src/phone/index.js exports none of the Public MCP URL parser and the named tunnel's vocabulary
+ *   (createTunnel, createPhone, TUNNEL_STATE and TUNNEL_REASON are item 3's again); src/phone/constants.js exports
+ *   none of the removed constants that item 3 does not bring back.
  * - The row's Config (Schemastery, as DSH resolves it), Equivalence Partitioning: phone.cloudflared is an optional
  *   string with no default (unset, a path, a number refused); the four removed keys are no longer declared, so a
  *   stored profile carrying any of them — valid or not by the old rules — still resolves, cloudflared beside them kept.

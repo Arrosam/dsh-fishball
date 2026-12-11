@@ -4,9 +4,11 @@
  * hostname), with phone.cloudflared naming a fake program and one phone entry (token-first item 5, R5.1, R5.3):
  *
  * - the connector starts and keeps phone.cloudflared; the served settings schema's phone group declares only it;
- * - no cloudflared runs: the fake program records every start in a marker file, which stays absent;
- * - GET /api/dsh-connector/settings/state has no phone key; entries keep their phone boolean (true for the phone
- *   entry, false for a page-made one).
+ * - amended by item 3 (the lead's R8): cloudflared runs, but as a quick tunnel: the fake program records every start in
+ *   a marker file, and every recorded start has '--url' and no 'run', no '--credentials-file' and no value of a
+ *   removed key;
+ * - GET /api/dsh-connector/settings/state has a phone block (item 3) and no removed key's value; entries keep their
+ *   phone boolean (true for the phone entry, false for a page-made one).
  * The phone entry is made as a connector of an earlier build left it: a page-made token whose stored record carries
  * phone: true, edited by hand while DSH is down (the token store's per-record JSON layout, ../tokens/constants.mjs
  * STORE), then DSH started again. Use Case (one flow), observed by Equivalence Partitioning on its outcomes.
@@ -16,12 +18,15 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { after } from 'node:test'
+import { until } from 'dsh-connector-test-helpers/wait'
 import { BUDGET, SURFACE } from 'dsh-connector-test-helpers/connector-world/constants'
 import { scenario } from 'dsh-connector-test-helpers/connector-world/world'
 import { STORE } from '../tokens/constants.mjs'
 import { HTTP, LEGACY_PHONE, PHONE_SETTINGS } from './constants.mjs'
 
 const ID = 'TF-OBSOLETE-UC-01'
+/** A quick tunnel's argument, and what only a named tunnel would pass (item 3, R8). */
+const QUICK = Object.freeze({ url: '--url', never: Object.freeze(['run', '--credentials-file']) })
 const T = { timeout: BUDGET.testMs }
 const CLOUDFLARED = 'cloudflared'
 /** Fixture files of the fake cloudflared (a shell script that records each start, then exits). */
@@ -86,7 +91,7 @@ function setup(sdk) {
       const page = await w.owner(HTTP.post, SURFACE.route.create, { label: 'fbtest page' })
       assert.equal(page.json?.ok, true, 'harness: no second token was created: ' + page.text)
       await new Promise((resolve) => setTimeout(resolve, BUDGET.quietMs * 2))
-      return { w, dir, marker, program, phoneKey: phone.json.entryKey, pageKey: page.json.entryKey }
+      return { w, dir, marker, program, phoneKey: phone.json.entryKey, pageKey: page.json.entryKey, legacyValues: [...Object.values(LEGACY_PHONE), credentials] }
     })())
   }
   return setups.get(sdk)
@@ -106,12 +111,19 @@ export function registerObsoleteWireCases(sdk, counter) {
     assert.ok(group?.dict, 'harness: no phone group in the served schema')
     assert.deepEqual(Object.keys(group.dict), [CLOUDFLARED])
   })
-  row('no cloudflared', 'with an enabled phone entry and every removed key set, no cloudflared is started (the fake program never ran)', async ({ marker }) => {
-    assert.equal(fs.existsSync(marker), false, 'cloudflared was started: ' + (fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8') : ''))
+  row('quick tunnel only', 'with an enabled phone entry and every removed key set, cloudflared is started as a quick tunnel: each start has --url and none has run, --credentials-file or a removed key\'s value', async ({ marker, legacyValues }) => {
+    assert.ok(await until(() => fs.existsSync(marker), BUDGET.readyMs, BUDGET.pollMs), 'cloudflared was never started')
+    const starts = fs.readFileSync(marker, 'utf8').trim().split('\n').map((line) => line.split(' '))
+    for (const args of starts) {
+      assert.ok(args.includes(QUICK.url), 'a start without --url: ' + args.join(' '))
+      assert.deepEqual(args.filter((a) => QUICK.never.includes(a) || legacyValues.includes(a)), [], 'a named-tunnel start: ' + args.join(' '))
+    }
   })
-  row('state', 'GET state has no phone key; the phone entry reads phone: true, the page-made one phone: false', async ({ w, phoneKey, pageKey }) => {
+  row('state', 'GET state has a phone block {tunnel, cloudflaredSet: true} and no removed key\'s value; the phone entry reads phone: true, the page-made one phone: false', async ({ w, phoneKey, pageKey, legacyValues }) => {
     const state = (await w.owner(HTTP.get, SURFACE.route.state)).json
-    assert.equal(Object.hasOwn(state, PHONE_SETTINGS.stateKey), false, 'a phone block: ' + JSON.stringify(state[PHONE_SETTINGS.stateKey]))
+    const block = state[PHONE_SETTINGS.stateKey]
+    assert.deepEqual([Object.keys(block ?? {}).sort(), Object.keys(block?.tunnel ?? {}).sort(), block?.cloudflaredSet], [['cloudflaredSet', 'tunnel'], ['hostname', 'reason', 'restarts', 'since', 'state'], true], 'the phone block: ' + JSON.stringify(block))
+    assert.deepEqual(legacyValues.filter((v) => JSON.stringify(block).includes(v)), [])
     const phoneOf = (key) => state.entries.find((e) => e.key === key)?.[PHONE_SETTINGS.entryKey]
     assert.deepEqual([phoneOf(phoneKey), phoneOf(pageKey)], [true, false])
   })

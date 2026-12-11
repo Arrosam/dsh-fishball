@@ -1,6 +1,6 @@
 /**
- * PHONE-WIRE: the phone pieces wired in a real DSH (connector-world, one boot per SDK): the state route without a
- * phone block but with each entry's phone marker (token-first item 5, R5.3), and two routes DSH's listener does not
+ * PHONE-WIRE: the phone pieces wired in a real DSH (connector-world, one boot per SDK): the state route with item 3's
+ * phone block (the tunnel off while no entry is a phone entry) and each entry's phone marker, and two routes DSH's listener does not
  * serve: the redemption (design §5.3; the lead
  * 2026-12-11, R7, kept by token-first: the ticket lives on the tunnel door only, ARCH §5) and the settings page's
  * former Pair phone route (token-first item 1, R1.6). Each answers exactly as an unregistered path beside it.
@@ -11,7 +11,7 @@ import test from 'node:test'
 import { caseName } from 'dsh-connector-test-helpers/cases'
 import { BUDGET, HTTP as WORLD_HTTP, SURFACE } from 'dsh-connector-test-helpers/connector-world/constants'
 import { scenario } from 'dsh-connector-test-helpers/connector-world/world'
-import { FIXTURE, HTTP, HTTP_STATUS, LEGACY_PHONE, PAIR_ROUTE, PATHS, PHONE_SETTINGS, REDEEM, WIRE } from './constants.mjs'
+import { FIXTURE, HTTP, HTTP_STATUS, LEGACY_PHONE, PAIR_ROUTE, PATHS, PHONE_SETTINGS, REDEEM, TUNNEL_OFF, WIRE } from './constants.mjs'
 
 const ID = 'PHONE-WIRE-UC-01'
 const T = { timeout: BUDGET.testMs }
@@ -31,12 +31,13 @@ const redeem = (w, clientId, secret, method = HTTP.post, path = PATHS.ticket) =>
 
 export function registerWireCases(sdk) {
   const row = (part, title, fn) => test(caseName(sdk, ID, part, title), T, fn)
-  row('state', 'with the removed phone keys stored, the state route has no phone block; each entry still carries its phone boolean (false for a page-made token)', async () => {
+  // Amended by item 3 (the lead's R7, R8): the phone block is back; with no phone entry the tunnel is off.
+  row('state', 'with the removed phone keys stored and no phone entry, the state route\'s phone block is {tunnel: off, cloudflaredSet: false}; each entry still carries its phone boolean (false for a page-made token)', async () => {
     const w = await world(sdk)
     const created = await w.owner(HTTP.post, SURFACE.route.create, { label: 'fbtest wire state' })
     assert.equal(created.json?.ok, true, 'harness: no token was created: ' + created.text)
     const state = await stateOf(w)
-    assert.equal(Object.hasOwn(state, PHONE_SETTINGS.stateKey), false, 'the state still has a phone block: ' + JSON.stringify(state[PHONE_SETTINGS.stateKey]))
+    assert.deepEqual(state[PHONE_SETTINGS.stateKey], { tunnel: { ...TUNNEL_OFF }, cloudflaredSet: false })
     assert.ok(state.entries.length > 0)
     for (const e of state.entries) assert.equal(typeof e[PHONE_SETTINGS.entryKey], 'boolean', 'entry ' + e.key + ' has no phone boolean')
     assert.equal(state.entries.find((e) => e.key === created.json.entryKey)?.[PHONE_SETTINGS.entryKey], false)

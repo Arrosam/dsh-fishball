@@ -61,7 +61,7 @@ All routes are on DSH's own web listener, except the approval page and the phone
 | --- | --- |
 | `/api/agent/mcp` | The MCP endpoint (Streamable HTTP, protocol revision `2026-07-28` only). |
 | `/api/agent/oauth` | The OAuth issuer. The token endpoint is `/api/agent/oauth/token`. |
-| `/api/agent/oauth/ticket` | Phone pairing: a v1 QR's token is redeemed here. Never on DSH's own listener; the connector's tunnel door (its loopback server behind the Cloudflare quick tunnel) will serve it, and is not built yet. |
+| `/api/agent/oauth/ticket` | Phone pairing: a v1 QR's token is redeemed here. Never on DSH's own listener: only the connector's tunnel door serves it (see [Pair a phone](#pair-a-phone)). |
 | `/.well-known/oauth-protected-resource/api/agent/mcp` | Protected-resource metadata (RFC 9728). |
 | `/.well-known/oauth-authorization-server/api/agent/oauth` | Authorization-server metadata (RFC 8414). |
 | `/authorize` on the approval port | The approval page, where a person authorizes a browser client. |
@@ -161,9 +161,8 @@ spaces. A whitespace-only setting counts as unset.
 - **cloudflared** (`phone.cloudflared`): the program the phone tunnel runs. Empty: `cloudflared` from
   `PATH`. Optional.
 
-The connector does not run cloudflared yet: the token-first phone tunnel (a Cloudflare quick tunnel
-to the connector's own loopback server) comes with the pairing redesign (see
-[Pair a phone](#pair-a-phone)). The older settings `phone.publicMcpUrl`, `phone.tunnelCredentialsFile`,
+Changing it restarts the tunnel, which gives it a new address (see [Pair a phone](#pair-a-phone)). The
+card also shows the tunnel's state. The older settings `phone.publicMcpUrl`, `phone.tunnelCredentialsFile`,
 `phone.tunnelHostname` and `phone.connection` are gone; a profile that still holds them loads, and
 they are ignored.
 
@@ -270,12 +269,39 @@ routing.
 
 ## Pair a phone
 
-Phone pairing is being redesigned "token first" (docs/design/zero-config-pairing/ARCH.md): the QR
-(`fishball://pair?v=1&mcp=<tunnel URL>/api/agent/mcp&t=<token>&n=<DSH name>`, the shape the
-installed Fishball app reads) is shown under a new token's text, and the phone reaches this computer
-through a Cloudflare quick tunnel to a small loopback server of the connector. Until that lands the
-settings page shows no pairing QR. The one-time code exchange, the separate phone listener (LAN and
-WebSocket tunnel) and mDNS are gone.
+Token first (docs/design/zero-config-pairing/ARCH.md, docs/design/phone-pairing-ui): **Access tokens →
+New token**, name it, **Create**. The panel shows the token's text with **Copy** and, under it,
+**Connect a phone: Tunnel**. Choosing **Tunnel** exposes that token to phones: the connector opens its
+tunnel door (a plain HTTP server on `127.0.0.1`, an OS-chosen port) and runs `cloudflared` as a
+Cloudflare Quick Tunnel to it (no Cloudflare account, no configuration). Once the tunnel is ready, the
+QR appears under the token's text, with the tunnel's hostname:
+`fishball://pair?v=1&mcp=https://<random>.trycloudflare.com/api/agent/mcp&t=<token>&n=<DSH name>`, the
+shape the installed Fishball app reads. While it starts, or when it failed (for example cloudflared is
+missing), the panel says why and retries by itself (1 s, doubling up to 60 s); no QR is shown then.
+**Done**, where **New token** was, drops the text and the QR; the token stays. The list cannot show
+either again.
+
+The door serves exactly `POST /api/agent/oauth/ticket`, `POST /api/agent/oauth/token` (renewal by
+client credentials only) and `POST /api/agent/mcp`, and only for requests that came through this
+tunnel (a loopback peer, the tunnel's current `Host`, Cloudflare's `cf-connecting-ip`); everything
+else gets 404 or 403 before a body byte is read. At most 32 requests run at once, 8 per caller address
+(an IPv6 caller's /64). DSH's own listener, UI and the approval page are never published, and DSH needs
+no `--trusted-host`. TLS ends at Cloudflare's edge, so Cloudflare can see the traffic.
+
+The tunnel runs while a switched-on token that chose the tunnel exists, and no longer than this DSH:
+it stops when the connector unloads or DSH exits. A quick tunnel's hostname is new every time
+cloudflared starts (a DSH restart, a cloudflared exit, the last such token switched off and on, a
+new cloudflared path). The installed app does not look the address up again, so after that a phone
+must scan a new QR: delete that phone's token (its pairing goes with it), then **New token → Tunnel** and
+scan again with "连接新的 DSH" in the app. Scanning a new token's QR while the phone is still paired through
+an older token is refused (`id-taken`).
+
+The per-caller limits use Cloudflare's `cf-connecting-ip`. Should every caller arrive with one shared
+address, a stranger who knows the hostname could trip the shared failure limits for the owner's phone
+too: a denial of service, never access (the hostname is not a secret; the token is).
+
+Switch a token off or delete it to cut its phone off; the panel then drops its QR. The one-time code
+exchange, the separate phone listener (LAN and WebSocket tunnel) and mDNS are gone.
 
 ## Session routing
 

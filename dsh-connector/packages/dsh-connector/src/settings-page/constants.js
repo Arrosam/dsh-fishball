@@ -35,7 +35,17 @@ export const SETTINGS_PAGE = Object.freeze({
      */
     state: '/api/dsh-connector/settings/state',
     quickAccess: '/api/dsh-connector/settings/quick-access',
+    /**
+     * POST exactly `{entryKey, value}` (docs/design/zero-config-pairing/ARCH.md §7.2): the reveal
+     * panel's "隧道". Exposes the entry the owner was just shown and answers
+     * `{ok: true, ready: true, svg, mcpUrl, hostname, dshName}` once the tunnel is ready, else
+     * `{ok: true, ready: false, tunnel: {state, reason}}`; 400 `bad-body`, 409 `not-exposable`,
+     * 500 `operation-failed` (no `qrcode`, or the registry write failed: nothing recorded).
+     */
+    phoneQr: '/api/dsh-connector/phone/qr',
   }),
+  /** The phone/qr body's keys, exactly these two. */
+  phoneQrFields: Object.freeze(['entryKey', 'value']),
   /**
    * The largest create body read (design §5.9 "JSON body bound"; the value is this route's own
    * choice, not the token endpoint's form bound, which bounds another body): a label is short and
@@ -49,5 +59,7 @@ export const SETTINGS_PAGE = Object.freeze({
 /** Log lines: the label and codes only, never a value (design §5.9 step 4). */
 export const LOG = Object.freeze({
   created: 'token entry "%s" created',
+  /** The phone/qr outcome (ready, waiting, or a refusal code): never the value, the hostname or the label. */
+  phoneQr: 'phone QR requested: %s',
   routeUnavailable: 'settings page route %s not registered (%s)',
 })

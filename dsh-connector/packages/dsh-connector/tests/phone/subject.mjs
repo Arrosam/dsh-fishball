@@ -2,7 +2,10 @@
  * The one place that binds the phone cases to the relayed modules (task brief M3, 2026-12-09; token-first items 1, 2
  * and 5, the lead 2026-12-11):
  *
- *   src/phone/index.js        exactly createPhoneRedemption, doorRoutes, pairingPayload, qrSvg (item 5, R5.2)
+ *   src/phone/index.js        createPhoneRedemption, doorRoutes, pairingPayload, qrSvg (item 5, R5.2), and item 3's
+ *                             createTunnel, TUNNEL_STATE, TUNNEL_REASON, createTunnelDoor, createRequestMarks,
+ *                             tunnelAwareGate, tunnelGateFor, createPhone (the lead's R1–R3, R5)
+ *   src/phone/tunnel.js       createTunnel (as re-exported), hostnameIn(line) (item 3, R1)
  *   src/phone/constants.js    the phone vocabulary (read only for what it no longer exports, R5.2)
  *   src/phone/qr.js           pairingPayload({mcpUrl, token, dshName}) → the v1 payload, loadQrRenderer(),
  *                             qrSvg(payload) → Promise<string>
@@ -31,6 +34,9 @@ export async function bound(sdk, file, names) {
 }
 
 export const phoneModule = (sdk) => bound(sdk, SUBJECT.phone, SUBJECT.exports.phone)
+/** src/phone/index.js with item 3's exports (the quick tunnel, the door, the marks, the gate, createPhone). */
+export const item3Module = (sdk) => bound(sdk, SUBJECT.phone, SUBJECT.exports.item3)
+export const tunnelModule = (sdk) => bound(sdk, SUBJECT.tunnel, SUBJECT.exports.tunnel)
 export const phoneConstantsModule = (sdk) => bound(sdk, SUBJECT.phoneConstants, SUBJECT.exports.phoneConstants)
 export const qrModule = (sdk) => bound(sdk, SUBJECT.qr, SUBJECT.exports.qr)
 export const redeemModule = (sdk) => bound(sdk, SUBJECT.redeem, SUBJECT.exports.redeem)

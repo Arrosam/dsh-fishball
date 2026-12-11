@@ -1,9 +1,10 @@
 /**
  * TF-GONE: what token-first item 1 removes (R1.3, amended by the lead 2026-12-11; R1.5): the zero-config pairing
  * modules (one-time codes, the code exchange, the WebSocket tunnel origin, the phone link and its LAN listener, the
- * identity and certificate, the LAN addresses, mDNS, the shared listen step and the phone gate), their exports, and
- * the token registry's phone creator. Equivalence Partitioning: one row per removed file; the phone module's export
- * list pinned exactly (amended by item 5: the four exports the token-first flow keeps); the token module and registry
+ * identity and certificate, the LAN addresses, mDNS), their exports, and the token registry's phone creator (item 3
+ * brings a listen step and a gate back as the tunnel door's, so listen.js and gate.js are no longer rows here).
+ * Equivalence Partitioning: one row per removed file; the phone module's exports (amended by items 5 and 3: the four
+ * the token-first flow keeps and item 3's); the token module and registry
  * each without their phone creator. Item 5's own removals are in obsolete-cases.mjs.
  * Level: the source tree (file existence only, never read), the phone module and the token registry as loaded
  * (../tokens/world.mjs: the real registry over DSH storage).
@@ -32,9 +33,11 @@ export function registerRemovalCases(sdk, counter) {
       assert.equal(fs.existsSync(path.join(PHONE_SURFACE.dir, file)), false, 'src/phone/' + file + ' still exists')
     })
   }
-  // Amended by item 5 (R5.2): the list is the four the token-first flow keeps.
-  row(ID.exports, 'exact list', `src/phone/index.js exports exactly ${PHONE_SURFACE.exports.join(', ')}`, async () => {
-    assert.deepEqual(Object.keys(await phoneModule(sdk)).sort(), [...PHONE_SURFACE.exports].sort())
+  // Amended by item 5 (R5.2: the four the token-first flow keeps), then by item 3 (the lead's R8): those four and
+  // item 3's own exports are all there; the requirement no longer pins the list exactly.
+  row(ID.exports, 'kept and item 3', `src/phone/index.js exports each of ${PHONE_SURFACE.exports.join(', ')}`, async () => {
+    const mod = await phoneModule(sdk)
+    assert.deepEqual(PHONE_SURFACE.exports.filter((n) => !Object.hasOwn(mod, n)), [])
   })
   row(ID.exports, 'removed names', `src/phone/index.js exports none of ${PHONE_SURFACE.removedExports.join(', ')}`, async () => {
     const mod = await phoneModule(sdk)

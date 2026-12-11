@@ -32,8 +32,8 @@ const S = SURFACE.settings
 // The settings redesign adds hosted, sidebar and agentUrl; the single sidebar URL removed exposedUrl (their rules: ../sidebar).
 // M3 (task brief D) adds each entry's phone marker.
 const STATE_ENTRY_KEYS = Object.freeze([...SURFACE.stateEntryKeys, 'quickAccessPublishedUrl', 'quickAccessSource', 'quickAccessUrl', 'agentUrl', 'hosted', 'sidebar', PHONE_SETTINGS.entryKey].sort())
-/** M3 (task brief D) added the state answer's phone block; token-first item 5 (R5.3) removed it again. */
-const STATE_KEYS = Object.freeze([...SURFACE.stateKeys].sort())
+/** M3 (task brief D) added the state answer's phone block; token-first item 5 (R5.3) removed it; item 3 (R7) brings it back. */
+const STATE_KEYS = Object.freeze([...SURFACE.stateKeys, PHONE_SETTINGS.stateKey].sort())
 let counter = 0
 /** A fresh fixture id (ids are unique per connector, R-ID-13). */
 const fresh = (base) => `${base}-${process.pid}-${++counter}`
@@ -661,7 +661,7 @@ function machineRows(sdk) {
     assert.deepEqual(await tokensOf(w), before)
   })
   // AUTH-UC-09 (integration part) / R13: the state route.
-  row(sdk, 'AUTH-UC-09', 'main (R13)', 'GET state: owner-only JSON no-store {ok, entries, approval, overrides} (no designated since C-WIRE-2, q5; no phone block since token-first item 5); entries in settings order with {key, label, enabled, paired, id, name, lastSeenAt, connected, quickAccessOverride, quickAccessPublishedUrl, quickAccessSource, quickAccessUrl, hosted, sidebar {show, url, source, name}, agentUrl}; sidebar.name: unpaired → null, a named or name-generated non-hosted agent → its name', async (t) => {
+  row(sdk, 'AUTH-UC-09', 'main (R13)', 'GET state: owner-only JSON no-store {ok, entries, approval, overrides, phone} (no designated since C-WIRE-2, q5; the phone block back since token-first item 3); entries in settings order with {key, label, enabled, paired, id, name, lastSeenAt, connected, quickAccessOverride, quickAccessPublishedUrl, quickAccessSource, quickAccessUrl, hosted, sidebar {show, url, source, name}, agentUrl}; sidebar.name: unpaired → null, a named or name-generated non-hosted agent → its name', async (t) => {
     const w = await main(sdk)
     const e1 = await createToken(w, FIXTURE.label.a)
     const e2 = await pairedPrincipal(t, w, { label: FIXTURE.label.b, name: fresh(FIXTURE.name.a) })

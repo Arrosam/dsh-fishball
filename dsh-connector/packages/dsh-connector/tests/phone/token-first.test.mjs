@@ -8,8 +8,8 @@ import { registerQrCases } from './qr-cases.mjs'
 import { registerRemovalCases } from './removal-cases.mjs'
 import { registerSocketCases } from './sockets-cases.mjs'
 
-/** qr-cases 9 + 2 × 9 specials + removal-cases 10 files + 4 + sockets-cases 1. */
-const CASES_PER_VERSION = 42
+/** qr-cases 9 + 2 × 9 specials + removal-cases 8 files (item 3 brought listen.js and gate.js back) + 4 + sockets-cases 1. */
+const CASES_PER_VERSION = 40
 
 const counter = caseCounter()
 forEachVersion((version) => {

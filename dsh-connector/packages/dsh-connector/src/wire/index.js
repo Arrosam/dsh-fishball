@@ -27,9 +27,11 @@
  * every `inbox_ack` through this port"): the mailbox C-TOOLS and C-HTTP get is the one whose
  * `ack` fires `onAcked`, so an ack marks offers acked.
  */
-import { readFile } from 'node:fs/promises'
+import { spawn } from 'node:child_process'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import http from 'node:http'
 import https from 'node:https'
-import { hostname } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { APPROVAL_LISTENER, HOSTS, PATHS } from '../../mcp-schema/index.js'
 import { createContributions } from '../contrib/index.js'
@@ -45,6 +47,9 @@ import {
 import { createCoreTools } from '../mcp/tools/index.js'
 import { createToolOverrides } from '../overrides/index.js'
 import { openPairStore } from '../pairs/index.js'
+import {
+  createPhone, createPhoneRedemption, createRequestMarks, createTunnel, createTunnelDoor, doorRoutes, tunnelAwareGate, tunnelGateFor,
+} from '../phone/index.js'
 import { createRevocation } from '../revocation/index.js'
 import { openRouting } from '../routing/index.js'
 import { registerSettingsPage } from '../settings-page/index.js'
@@ -205,7 +210,19 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
     let approval
     const approvalPort = () => approval?.port() ?? settings.read().approvalPort
     const facts = listenerFacts(webServer, ctx, approvalPort)
-    const gate = createRequestGate(facts, { logger })
+    // One gate for both doors (docs/design/zero-config-pairing/ARCH.md §3.2): DSH's own rule, and the
+    // tunnel's for the requests the tunnel door marked, built once per tunnel hostname.
+    const marks = createRequestMarks()
+    let phone
+    let tunnelGate
+    const currentTunnelGate = () => {
+      const name = phone?.hostname() ?? null
+      if (name === null) return undefined
+      if (tunnelGate?.hostname !== name) tunnelGate = Object.freeze({ hostname: name, gate: tunnelGateFor(name, facts) })
+      return tunnelGate.gate
+    }
+    const gate = tunnelAwareGate(createRequestGate(facts, { logger }), marks, currentTunnelGate)
+    const addressOf = marks.addressOf
     const verifier = createBearerVerifier({ tokenStore: oauthStore, tokenRegistry: tokens, pairStore: pairs, logger })
 
     const notes = createSessionNotes(ctx)
@@ -244,7 +261,7 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
     endpoint = createMcpEndpoint({
       gate, verifier, failures, pairs, secure: facts.secure,
       readEvents: (principalKey) => readEventsResource(mailbox, principalKey),
-      dshName: dshName.read, populate, now: Date.now, logger,
+      dshName: dshName.read, populate, now: Date.now, logger, addressOf,
     })
     closers.push(() => endpoint.close())
     // A revoked refresh chain ends the listen streams its access tokens opened (security review
@@ -260,7 +277,7 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
     const tokenEndpoint = createTokenEndpoint({
       gate, failureLimiter: failures, tokenStore: oauthStore, tokenRegistry: tokens, pairStore: pairs, secure: facts.secure,
       approvalOrigin: (req, origin) => approvalOriginFor(origin, dshPort(), approvalPort()),
-      now: Date.now, logger,
+      now: Date.now, logger, addressOf,
     })
     const grantDeps = Object.freeze({ store: oauthStore, tokens, pairs })
     tokenEndpoint.register(createAuthorizationCodeGrant(grantDeps))
@@ -277,6 +294,24 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
     // A change of `approval.port` rebinds at once (AUTH-DT-09 rule 5).
     closers.push(settings.onChange(() => { void approval.setPort(settings.read().approvalPort) }))
 
+    // Phone pairing (docs/design/zero-config-pairing/ARCH.md §3): the tunnel door serves the ticket
+    // redemption, client-credentials renewal and MCP (never on DSH's listener), cloudflared's quick
+    // tunnel points at it, and both follow every settings change, which includes every token list
+    // change (a phone entry switched off or deleted).
+    const redemption = createPhoneRedemption({ tokenStore: oauthStore, tokenRegistry: tokens, pairStore: pairs })
+    const door = createTunnelDoor({
+      createServer: http.createServer, routes: doorRoutes({ mcpHandler: endpoint.handler, tokenEndpoint, redemption }), marks,
+      hostname: () => phone?.hostname() ?? null, logger,
+    })
+    phone = createPhone({
+      tokens, isPaired: (entryKey) => pairs.pairOf(entryKey) !== undefined, readSettings: settings.read,
+      tunnel: createTunnel({ spawn, files: Object.freeze({ mkdtemp, writeFile, rm }), tmpdir, logger }), door, dshName: dshName.read,
+    })
+    const syncPhone = () => { phone.sync().catch((error) => logger.warn(LOG.format, LOG.phoneSyncFailed, diagnosticOf(error))) }
+    closers.push(() => phone.close())
+    closers.push(settings.onChange(syncPhone))
+    syncPhone()
+
     for (const route of [...tokenEndpoint.routes, Object.freeze({ kind: ROUTE_KIND, path: PATHS.mcp, handler: endpoint.handler })]) {
       closers.push(webServer.register(route))
     }
@@ -292,7 +327,8 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
     closers.push(ctx.effect(() => ctx.provide(HOSTED_SERVICE.name, hosted.service), LABEL.services))
     closers.push(...registerSettingsPage(ctx, {
       tokens,
-      state: () => settingsState({ tokens, pairs, presence, quickAccess, approval, overrides }),
+      state: () => settingsState({ tokens, pairs, presence, quickAccess, approval, overrides, phone }),
+      phoneQr: phone.qr,
       setQuickAccess(entryKey, url) {
         const pair = pairs.pairOf(entryKey)
         if (pair === undefined) return false
@@ -314,10 +350,12 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
  * `overrides` is the plugins' shadows of built-in tools as the owner sees them (src/overrides `list`:
  * per shadowed name `{tool, rows}`, rows newest first and the built-in last, each `{plugin,
  * version, state}` or `{builtIn: true, state}`; docs/design/override-name-shadowing ARCH §2.7).
+ * `phone` is the tunnel's block (src/phone `state`: `{tunnel: {state, reason, hostname, since, restarts},
+ * cloudflaredSet}`; docs/design/zero-config-pairing/ARCH.md §7.2).
  * Each entry's `hosted`, `sidebar` (`{show, url, source, name}`) and `agentUrl` are
  * quick-access.js `sidebar` (IMPLEMENTATION.md "Connector").
  */
-function settingsState({ tokens, pairs, presence, quickAccess, approval, overrides }) {
+function settingsState({ tokens, pairs, presence, quickAccess, approval, overrides, phone }) {
   return Object.freeze({
     entries: tokens.list().map((entry) => {
       const pair = pairs.pairOf(entry.entryKey)
@@ -335,5 +373,6 @@ function settingsState({ tokens, pairs, presence, quickAccess, approval, overrid
     }),
     approval: Object.freeze({ status: approval.status(), port: approval.port(), defaultPort: APPROVAL_LISTENER.defaultPort }),
     overrides: overrides.list(),
+    phone: phone.state(),
   })
 }

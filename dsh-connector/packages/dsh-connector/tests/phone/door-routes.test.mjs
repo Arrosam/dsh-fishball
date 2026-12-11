@@ -15,10 +15,10 @@ const CASES_PER_VERSION = 22
 const counter = caseCounter()
 forEachVersion((version) => {
   registerDoorCases(version, counter)
-  // Amended by item 5 (R5.2): the phone module's list is exactly the four the token-first flow keeps.
-  counter.caseTest(version, 'TF-DOOR-EP-02', 'exports', `src/phone/index.js exports exactly ${PHONE_SURFACE.exports.join(', ')}; its doorRoutes is src/phone/routes.js's`, async () => {
+  // Amended by item 5 (R5.2: exactly the four the token-first flow keeps) and item 3 (R8: those and item 3's exports).
+  counter.caseTest(version, 'TF-DOOR-EP-02', 'exports', `src/phone/index.js exports each of ${PHONE_SURFACE.exports.join(', ')}; its doorRoutes is src/phone/routes.js's`, async () => {
     const mod = await phoneModule(version)
-    assert.deepEqual(Object.keys(mod).sort(), [...PHONE_SURFACE.exports].sort())
+    assert.deepEqual(PHONE_SURFACE.exports.filter((n) => !Object.hasOwn(mod, n)), [])
     assert.equal(mod.doorRoutes, (await routesModule(version)).doorRoutes)
   })
 })
