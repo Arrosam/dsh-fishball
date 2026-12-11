@@ -392,7 +392,7 @@ window.__ModuleLoader__.load({
             h('span', { className: C.miniTabs, 'aria-hidden': true }, shown.slice(0, LAYOUT.maxBack.single).map((entry) => h('i', { key: entry.key, [A.kind]: entry.kind }))),
             h('span', { className: C.tag }, copy['kind.' + front.kind]),
             state.arrived ? h('span', { className: C.dot, 'aria-hidden': true }) : null,
-            h('span', null, copy.waiting, ' ', h('span', { className: C.count, [HOOK.pileCount]: shown.length }, '· ' + (shown.length > ASKS_UI.badgeMax ? ASKS_UI.badgeMax + '+' : shown.length))),
+            h('span', { className: C.label }, copy.waiting, ' ', h('span', { className: C.count, [HOOK.pileCount]: shown.length }, '· ' + (shown.length > ASKS_UI.badgeMax ? ASKS_UI.badgeMax + '+' : shown.length))),
             h('span', { className: C.peek }, front.title),
             answered ? h('span', { className: C.done }, ASKS_UI.tick + ' ' + answered) : null,
             h('span', { className: C.chevron, 'aria-hidden': true }, h(Chevron, { way: 'up' }))) : null)
