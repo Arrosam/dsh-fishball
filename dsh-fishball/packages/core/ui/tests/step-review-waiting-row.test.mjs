@@ -9,7 +9,8 @@ import { after } from 'node:test'
 import { chromeBinary } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { BROWSER, deckLive } from './support/deck-live.mjs'
-import { REVIEW, WORDS, deckFrame, free, qCard, reviewCard } from './support/deck-cards.mjs'
+import { REVIEW, WORDS, deckFrame, entryKey, free, qCard, reviewCard } from './support/deck-cards.mjs'
+import { clickBackTab } from './support/deck-steps.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -24,8 +25,7 @@ caseTest('TBPS-R-11', 'the front step review shows "' + LABEL + '"', 'a step rev
   await d.deliver(deckFrame([question, review]))
   assert.ok((await d.state()).pile, 'the waiting pile')
   await d.openDeck()
-  await d.clickOn('[data-fishball-deck-next]')
-  const { front } = (await d.state()).deck
+  const { front } = (await clickBackTab(d, entryKey(review))).deck
   assert.equal(front.tag, WORDS.tag.review)
   assert.ok(front.title.includes(UI.title), 'the tab: ' + front.tab)
   assert.ok(front.text.includes(LABEL), 'the stage: ' + front.text)

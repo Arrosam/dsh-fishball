@@ -33,6 +33,7 @@ import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { SEAM_PAGE_STREAM, SEAM_TARGETS, UI_SEAM } from 'fishball-shared/ui-seam'
 import { QUESTION_CARD, QUESTION_IMAGE } from '../asks/constants.js'
 import { createQuestionCards, openQuestionCards } from '../asks/questions.js'
+import { createAnswerAttachments } from '../asks/attachments.js'
 import { createAskNotices } from '../asks/notices.js'
 import { createWaitingRows } from '../asks/waiting.js'
 import { registerAskRoutes } from '../asks/routes.js'
@@ -128,15 +129,18 @@ export async function apply(ctx, config) {
     isCurrentWorkTurn: (...args) => targets?.isCurrentWorkTurn(...args),
     callTool: (source, toolName, args) => targets.callTool(source, toolName, args),
   })
+  // Whether the manager's current model reads images: the façade's image tools and an answer's images ask it.
+  const imagesSupported = async () => {
+    const selection = session.currentModel()
+    if (selection === undefined) return true
+    // Read on use (MAIN.inject leaves `llm` out): a property read of a service the row does not inject throws.
+    const info = await ctx.get(MAIN.llm)?.resolveModelInfo(selection.provider, selection.model).catch(() => undefined)
+    return info?.inputModalities === undefined || info.inputModalities.includes(MAIN.imageModality)
+  }
   const bridgeOptions = Object.freeze({
     logger: ctx.logger(BRIDGE_LOG.name),
     attachments: () => ctx.get(MAIN.attachments),
-    imagesSupported: async () => {
-      const selection = session.currentModel()
-      if (selection === undefined) return true
-      const info = await ctx.llm.resolveModelInfo(selection.provider, selection.model).catch(() => undefined)
-      return info?.inputModalities === undefined || info.inputModalities.includes(MAIN.imageModality)
-    },
+    imagesSupported,
     // SEC-M1: read at each (re)registration of a target's tools (volatile fields).
     // An absent or invalid value reads as its default in the bridge (limitsOf), so the bound never lifts.
     toolText: () => settings('toolText'),
@@ -154,6 +158,12 @@ export async function apply(ctx, config) {
     waiting: () => waiting, managerSessionId: session.sessionId,
     // Core's private directory under the profile home, as reminders.js keeps its store: it survives a restart.
     imageDirectory: path.join(ctx.get(QUESTION_IMAGE.profileService).home, ...QUESTION_IMAGE.directory),
+    // The composer's images and files an answer carries (DSH's attachment and upload services, read on use).
+    admitAttachments: createAnswerAttachments({
+      attachments: () => ctx.get(MAIN.attachments),
+      fileUploads: () => ctx.get(MAIN.fileUploads),
+      imagesSupported,
+    }).admit,
   })
   // New question rows get one Fishball notice (asks/notices.js). `targets` is bound below; a notice
   // before then has no target to go to.

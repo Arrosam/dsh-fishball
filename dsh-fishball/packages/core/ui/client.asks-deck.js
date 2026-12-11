@@ -4,13 +4,16 @@
  * area shows only the question, its options and Skip, never a second input).
  *
  * - Closed: one pile line in DSH's `conversation.input.dock` above the composer (`Pile`).
- * - Open: the same dock draws the answer window OVER the whole conversation area above the composer
- *   (v4 ②, v5 ①): a fixed height measured from the page, never from the card (v4 ④), a head
- *   (‹ n / N ›, close) and the folder stack. DSH's composer stays visible and usable below it.
+ * - Open: the same dock draws the answer window OVER the conversation area above the composer
+ *   (v4 ②, v5 ①): a fixed height measured from the page, never from the card (v4 ④), capped at a reading
+ *   height (LAYOUT.maxSheetPx), a head (its title only) and the folder stack. DSH's composer stays visible
+ *   and usable below it. A click outside the cards and DSH's composer closes it (the owner, 2026-12-11:
+ *   no pager, no collapse button); a click on a card's tab brings that card to the front.
  * - One card, one answer, at once (the owner, 2026-12-11): while a card is expanded, a send from DSH's
  *   composer (Enter or its Send button, slash lines included) is intercepted (`useSendIntercept`) and
  *   posted to core's answer route as that question's answer; it never becomes a chat message. With
- *   no card expanded every send is DSH's own. An option click writes its label into DSH's composer.
+ *   no card expanded every send is DSH's own. The composer's images and files ride with the answer. An
+ *   option click writes its label into DSH's composer.
  *
  * A part of client.asks.js.
  */
@@ -29,11 +32,19 @@ window.__ModuleLoader__.load({
       const HOOK = ASKS_UI.hook
       const EXIT = ASKS_UI.exit
       const SCROLL = '[' + ASKS_UI.scrollHook + ']'
-      const CHEVRON = Object.freeze({ up: 'M4 10l4-4 4 4', down: 'M4 6l4 4 4-4', left: 'M10 4L6 8l4 4', right: 'M6 4l4 4-4 4' })
+      const CHEVRON = Object.freeze({ up: 'M4 10l4-4 4 4' })
       const Chevron = ({ way, size = ICON.size }) => h('svg', { width: size, height: size, viewBox: '0 0 16 16', 'aria-hidden': true },
         h('path', { d: CHEVRON[way], fill: 'none', stroke: 'currentColor', strokeWidth: ICON.stroke, strokeLinecap: 'round', strokeLinejoin: 'round' }))
       const LIVE_LAYER = '.' + C.layer + ':not(.' + C.ghost + ')'
       const TAB = '.' + C.tab
+      /**
+       * What a click may land on without closing the open window (the owner, 2026-12-11: a click outside the tab
+       * strip collapses it): a card (its tab or body; the layer's empty band takes no pointer, so a click there
+       * lands on the stack, outside), the image viewer a card opened, and DSH's composer, where the answer is typed
+       * and sent.
+       */
+      const INSIDE = ['.' + C.layer, '[' + HOOK.viewer + ']', DSH.card].join(',')
+      const NO_ATTACHMENTS = Object.freeze([])
       const NO_FRAME = Object.freeze({ managerSessionId: null, cards: Object.freeze([]) })
 
       /** The deck's shared model: one frame stream, one store, one press store, for both slot trees. */
@@ -134,13 +145,13 @@ window.__ModuleLoader__.load({
          * card that waited for the reply would vanish with that frame, unanimated. A refusal brings it back to
          * the front with the reply shown on it (`store.posted`). One post at a time; resolves whether core took it.
          */
-        async function post(kind, answerOf) {
+        async function post(kind, answerOf, attachments = NO_ATTACHMENTS) {
           const key = frontKey()
           const entry = entryOf(key)
           if (store.get().posting !== null || !entry?.answerable) return false
           store.set({ posting: key, pickWarning: null })
           leave(key, kind)
-          const reply = await kit.press(ASKS_UI.answer, answerBodyOf(entry, answerOf(entry.question)))
+          const reply = await kit.press(ASKS_UI.answer, answerBodyOf(entry, answerOf(entry.question), attachments))
           // Whether core took it, by the kit's one reading of an answer (no sentence without a refusal).
           const taken = kit.refusalText(reply) === null
           if (!taken) { clearTimeout(sentTimer); store.set({ sentNote: null }) }
@@ -149,15 +160,39 @@ window.__ModuleLoader__.load({
         }
 
         /**
-         * The text sent from DSH's composer while a card is expanded, as its answer: never blank, never over the
-         * question's bound (the card shows the bound; its provider would refuse it anyway).
+         * The draft's attachments (`ids`) as the answer carries them, serialized by DSH's own conversation service
+         * the way a command receives them, or undefined when DSH cannot serialize them now (a file still uploading,
+         * a draft attachment gone): then nothing is posted and the draft stays, as for a blank draft.
          */
-        function capture(text) {
-          const question = entryOf(frontKey())?.question
-          if (!question || text.trim() === '' || overLimitOf(question, text) > 0) return Promise.resolve(false)
-          return post(EXIT.answer, (asked) => wireAnswerOf(asked, text))
+        async function attachmentsOf(ids) {
+          if (ids.length === 0) return NO_ATTACHMENTS
+          try { return (await ctx.get(ASKS_UI.conversation).serializeDraftAttachments(ids)).attachments } catch { return undefined }
+        }
+
+        /**
+         * The text sent from DSH's composer while a card is expanded, as its answer, with the composer's attachments
+         * (`ids`; the owner, 2026-12-11: the native composer experience, images included): never blank, never over
+         * the question's bound (the card shows the bound; its provider would refuse it anyway). Serializing takes a
+         * moment, so the answer goes only to the card it was typed for: if another card came to the front
+         * meanwhile, nothing is posted.
+         */
+        async function capture(text, ids = NO_ATTACHMENTS) {
+          const key = frontKey()
+          const question = entryOf(key)?.question
+          if (!question || text.trim() === '' || overLimitOf(question, text) > 0) return false
+          const attachments = await attachmentsOf(ids)
+          if (attachments === undefined || frontKey() !== key) return false
+          return post(EXIT.answer, (asked) => wireAnswerOf(asked, text), attachments)
         }
         const skip = () => post(EXIT.skip, skipAnswerOf)
+        /**
+         * The sent attachments `ids` leave DSH's draft the way DSH's own composer removes one: through the input
+         * face, then the conversation service releases its browser objects (the slot's face does not release).
+         */
+        function releaseSent(ids, inputActions) {
+          const conversation = ctx.get(ASKS_UI.conversation)
+          for (const id of ids) { inputActions?.removeAttachment(id); conversation?.releaseDraftAttachment(id) }
+        }
 
         /**
          * An option click over DSH's composer `text` (the owner, 2026-12-11): a pick that would drop typed text
@@ -230,7 +265,7 @@ window.__ModuleLoader__.load({
         /** The expanded card when it is a question (a contributed review row answers through its own slot). */
         const expandedQuestion = () => { const entry = entryOf(frontKey()); return entry?.answerable ? entry : undefined }
 
-        return Object.freeze({ ctx, stream, store, view, visibleOrder, expandedQuestion, hold, clearHover, rotate, capture, skip, pick, open, close })
+        return Object.freeze({ ctx, stream, store, view, visibleOrder, expandedQuestion, hold, clearHover, rotate, capture, skip, releaseSent, pick, open, close })
       }
 
       const useStore = (deck) => React.useSyncExternalStore(deck.store.subscribe, deck.store.get)
@@ -268,6 +303,32 @@ window.__ModuleLoader__.load({
         const composing = event.isComposing || event.keyCode === ASKS_UI.imeKeyCode || editor.hasAttribute(DSH.composing) || Date.now() < composedAt + DSH.imeGraceMs
         return !composing && card.querySelector(DSH.menuPick) === null
       }
+      /**
+       * Puts the keyboard in DSH's composer with the caret after its text (the owner, 2026-12-11: after an option
+       * click the owner presses Enter to send, or types on to extend the answer, without clicking into the
+       * composer first). DSH's input face offers a slot no focus, so this does what DSH's own SessionInput.focus
+       * does for a caller that took the focus away: the editor root takes the focus and the caret goes to its end
+       * (DSH's editor reads the DOM selection). One task later, so DSH's editor has drawn the pick first. A locked
+       * composer is left alone. Focusing is no click, so it never closes the window (INSIDE).
+       */
+      function focusComposer(root) {
+        setTimeout(() => {
+          const editor = composerCardNear(root)?.querySelector(DSH.editor)
+          if (!editor || lockedEditor(editor)) return
+          editor.focus({ preventScroll: true })
+          const selection = editor.ownerDocument.getSelection()
+          selection?.selectAllChildren(editor)
+          selection?.collapseToEnd()
+        })
+      }
+      /** Whether DSH's composer editor is locked (blocked, removed, no session): no send exists to take, no focus to give. */
+      const lockedEditor = (editor) => editor?.getAttribute(DSH.locked) === DSH.lockedValue
+      /** The page's own tree the deck sits in: its ancestor right under the body (portaled layers are its siblings). */
+      function appRootOf(element) {
+        let box = element
+        while (box?.parentElement && box.parentElement !== element.ownerDocument.body) box = box.parentElement
+        return box
+      }
       /** DSH's composer card of the conversation the deck draws in: the nearest one reachable from the deck's own DOM. */
       function composerCardNear(element) {
         for (let box = element?.parentElement; box; box = box.parentElement) {
@@ -284,8 +345,9 @@ window.__ModuleLoader__.load({
        * DSH has no public hook before its own send, so the window listens on DSH's composer card in the capture
        * phase: an Enter that DSH would send, or a click on its Send button with something to send, is stopped
        * there, before DSH's editor and button see it, and the draft (`useInput`, DSH's public input face) is posted
-       * as the expanded card's answer; DSH's composer is cleared through `inputActions.setDraft` once core took it,
-       * unless the owner changed the draft meanwhile. A blank or over-long draft, a held-down Enter and a send while
+       * as the expanded card's answer with the draft's attachments; once core took it, DSH's composer text is cleared
+       * through `inputActions.setDraft` unless the owner changed it meanwhile, and the sent attachments leave the
+       * draft the way DSH's own composer removes one (its input face, then the conversation service's release). A blank or over-long draft, a held-down Enter and a send while
        * a post is in flight are swallowed and post nothing. Only while a card is expanded (the window is open and
        * its front is a question) and DSH would take a send (its phase plain or claimed); otherwise every event is
        * DSH's own. A host without the input face keeps DSH's sends as they are.
@@ -293,26 +355,31 @@ window.__ModuleLoader__.load({
       function useSendIntercept(deck, { inputActions, useInput }, root, active) {
         const raw = useInput ? useInput((input) => input.draft) : ''
         const phase = useInput ? useInput((input) => input.phase) : null
-        const attached = useInput ? useInput((input) => input.attachmentIds?.length ?? 0) : 0
+        const attachmentIds = (useInput ? useInput((input) => input.attachmentIds) : undefined) ?? NO_ATTACHMENTS
         const latest = React.useRef(null)
         // `editable`: DSH would take a send or an edit now (not while it adjudicates, submits or sends).
-        latest.current = { draft: typeof raw === 'string' ? raw : '', editable: phase === PHASE.plain || phase === PHASE.claimed, attached, active }
+        latest.current = { draft: typeof raw === 'string' ? raw : '', editable: phase === PHASE.plain || phase === PHASE.claimed, attachmentIds, active }
         React.useEffect(() => {
           const card = composerCardNear(root.current)
           if (!card || !useInput) return undefined
           let composedAt = -Infinity
-          // DSH's own composer is locked (blocked, removed, no session): its primary button is then Stop or
-          // nothing, and no send exists to take.
-          const locked = () => card.querySelector(DSH.editor)?.getAttribute(DSH.locked) === DSH.lockedValue
+          // A locked composer's primary button is Stop or nothing.
+          const locked = () => lockedEditor(card.querySelector(DSH.editor))
           const expanded = () => latest.current.active && latest.current.editable && !locked() && deck.expandedQuestion() !== undefined
           const answer = (event) => {
             event.preventDefault()
             event.stopPropagation()
             if (event.repeat) return
-            const sent = latest.current.draft
-            // The owner's draft is cleared only once core took it, and only if it was not changed meanwhile.
-            void deck.capture(sent).then((taken) => {
-              if (taken && latest.current.draft === sent) inputActions?.setDraft('')
+            const { draft: sent, attachmentIds: ids } = latest.current
+            // The owner's draft is cleared only once core took it, and only if it was not changed meanwhile;
+            // attachments added after the send stay.
+            void deck.capture(sent, ids).then((taken) => {
+              if (!taken) return
+              const now = latest.current
+              if (now.draft === sent) inputActions?.setDraft('')
+              // Only ids still in an editable draft: DSH refuses a removal while it holds the draft for a send of
+              // its own (it may be serializing them), and releasing those would pull them from under that send.
+              if (now.editable) deck.releaseSent(ids.filter((id) => now.attachmentIds.includes(id)), inputActions)
             })
           }
           const onComposed = () => { composedAt = Date.now() }
@@ -320,7 +387,7 @@ window.__ModuleLoader__.load({
           const onClick = (event) => {
             const send = event.target instanceof Element ? event.target.closest(DSH.send) : null
             const now = latest.current
-            if (send && card.contains(send) && !send.disabled && (now.draft.trim() !== '' || now.attached > 0) && expanded()) answer(event)
+            if (send && card.contains(send) && !send.disabled && (now.draft.trim() !== '' || now.attachmentIds.length > 0) && expanded()) answer(event)
           }
           card.addEventListener(DSH.compositionEnd, onComposed, true)
           card.addEventListener(DSH.keydown, onKey, true)
@@ -384,7 +451,7 @@ window.__ModuleLoader__.load({
       /** The open window, drawn in the dock above DSH's composer (no takeover: the composer stays visible). */
       function makeWindow(deck) {
         return function FishballAskDeck({ sessionId, renderSlot, inputActions, useInput, live }) {
-          const { lang, copy, frame, health, state, entries, shown } = useDeckView(deck, sessionId)
+          const { lang, copy, frame, health, state, shown } = useDeckView(deck, sessionId)
           // The manager moved to another conversation (history trim): this window closes; the pile there reopens it.
           React.useEffect(() => { if (frame.managerSessionId != null && frame.managerSessionId !== sessionId) deck.store.set({ open: false }) }, [frame.managerSessionId, sessionId])
           const stale = health !== kit.HEALTH.live
@@ -396,7 +463,8 @@ window.__ModuleLoader__.load({
           const geometry = stackGeometry(size.width, narrow, LAYOUT)
 
           // v5 ①: the window reaches from the top of the conversation's scroll area (the page header's
-          // bottom) down to the dock: measured from the page, never from the card (v4 ④).
+          // bottom) down to the dock: measured from the page, never from the card (v4 ④), but never taller
+          // than a reading height (LAYOUT.maxSheetPx): above it the conversation shows as it is.
           // The dock also MOVES without resizing, so sizes alone are not enough: opening swaps the pile line
           // for this window's in-flow part and DSH's composer below grows with its draft, and the
           // scroll area clamps its scrollTop to the shorter content only after this effect has measured
@@ -408,7 +476,7 @@ window.__ModuleLoader__.load({
             const scroller = root?.closest(ASKS_UI.scrollBody)
             const measure = () => {
               const top = scroller ? scroller.getBoundingClientRect().top : 0
-              const next = { width: root.clientWidth, height: Math.max(0, Math.round(root.getBoundingClientRect().top - top)) }
+              const next = { width: root.clientWidth, height: Math.min(LAYOUT.maxSheetPx, Math.max(0, Math.round(root.getBoundingClientRect().top - top))) }
               // Unchanged: keep the state, so scrolling under the open window does not re-render it.
               setSize((now) => (now.width === next.width && now.height === next.height ? now : next))
             }
@@ -430,6 +498,20 @@ window.__ModuleLoader__.load({
           React.useEffect(() => () => { Object.keys(deck.view).forEach((key) => { deck.view[key] = null }) }, [])
           // v3 ④: opening slides the whole window up out of the composer seat.
           React.useLayoutEffect(() => { if (refs.sheet.current) M.slideOpen(refs.sheet.current) }, [])
+          // A click outside the cards, the image viewer and DSH's composer closes the window (INSIDE; the owner,
+          // 2026-12-11, replacing the collapse button). Listened in the capture phase on the document, so a handler
+          // that stops the click cannot keep the window open, and the click that opened it (already past the
+          // document) never closes it. Only clicks in the page's own tree count: a floating layer DSH portals to the
+          // body (a composer menu, a tooltip) belongs to the control that opened it, not to "outside".
+          React.useEffect(() => {
+            const page = appRootOf(refs.root.current)
+            const onClick = (event) => {
+              const target = event.target
+              if (target instanceof Element && page?.contains(target) && target.closest(INSIDE) === null) deck.close()
+            }
+            document.addEventListener(DSH.click, onClick, true)
+            return () => document.removeEventListener(DSH.click, onClick, true)
+          }, [])
 
           // Motion of the last change (consumed once): FLIP of the layers, drops; arrivals float in.
           // A motion stored before this window mounted belongs to a window that is gone (its drop copies
@@ -455,7 +537,6 @@ window.__ModuleLoader__.load({
               // v6 ②: a tab that comes in from behind (a new question) floats up and fades in.
               const fresh = layers.filter((element) => !rendered.current.has(element.dataset.key))
               fresh.forEach((element) => M.floatIn(element))
-              if (fresh.length) kit.motion.pop(stack.parentElement.querySelector('[' + HOOK.count + ']'))
             }
             rendered.current = new Set(keys)
           })
@@ -494,21 +575,11 @@ window.__ModuleLoader__.load({
           }), [])
 
           const backs = shown.filter((entry) => entry !== front).slice(0, geometry.max)
-          // "n / N" counts in arrival order among the cards still in the deck (v2 ①).
-          const position = shown.length ? entries.filter((entry) => shown.includes(entry)).indexOf(front) + 1 : 0
-          const single = shown.length < 2
           const renderRow = (row) => renderSlot?.(ASKS_UI.rowSlot, { row, stale, expanded: true, refresh: deck.stream.refresh }, { only: row.source })
           return h('div', { ref: refs.root, className: C.seat, [A.narrow]: narrow || undefined, [HOOK.deck]: true, [HOOK.stale]: stale ? health : undefined },
             h('section', { ref: refs.sheet, className: C.sheet, style: { height: size.height + 'px' }, 'aria-label': copy.waiting },
               h('div', { className: C.head },
-                state.sentNote ? h(SentLine, { copy, count: state.sentNote }) : h('span', { className: C.hello }, copy.waiting),
-                h('span', { className: C.gap }),
-                h('span', { className: C.nav },
-                  h('button', { type: 'button', className: C.icon, 'aria-label': copy.previous, disabled: single, onClick: () => deck.rotate(-1), [HOOK.prev]: true }, h(Chevron, { way: 'left', size: ICON.navSize })),
-                  h('span', { className: C.count, [HOOK.count]: true }, position + ' / ' + shown.length),
-                  h('button', { type: 'button', className: C.icon, 'aria-label': copy.next, disabled: single, onClick: () => deck.rotate(1), [HOOK.next]: true }, h(Chevron, { way: 'right', size: ICON.navSize }))),
-                // Close sits where the pile line's chevron opened it.
-                h('button', { type: 'button', className: C.icon, 'aria-label': copy.close, onClick: deck.close, [HOOK.close]: true }, h(Chevron, { way: 'down' }))),
+                state.sentNote ? h(SentLine, { copy, count: state.sentNote }) : h('span', { className: C.hello }, copy.waiting)),
               h(kit.StreamNotice, { health, lang }),
               // The band for the tabs is reserved for the most cards this width shows (v4 ④): the front card's top never moves.
               h('div', { ref: refs.stack, className: C.stack, [A.pair]: geometry.pair || undefined, style: { paddingTop: geometry.reserve + 'px' } },
@@ -521,7 +592,9 @@ window.__ModuleLoader__.load({
                   tip: state.pickWarning?.key === front.key ? state.pickWarning : null,
                   refused: state.refused[front.key] ? kit.refusalText(state.refused[front.key], lang) : undefined, scroll: refs.scroll, onScroll: markMore,
                   // A pick rewrites DSH's draft, so never while DSH holds it for a send (it restores it on a failure).
-                  onPick: (index) => { if (composer.editable) deck.pick(index, text, inputActions) }, onSkip: deck.skip, onZoom: setZoom, renderRow,
+                  // After any option click the keyboard is in DSH's composer (focusComposer), whether the pick was
+                  // written or only its tooltip shown.
+                  onPick: (index) => { if (composer.editable) { deck.pick(index, text, inputActions); focusComposer(refs.root.current) } }, onSkip: deck.skip, onZoom: setZoom, renderRow,
                 }) : null,
                 h('div', { ref: refs.ghosts, className: C.ghosts })),
               h(ImageViewer, { image: zoom, onClose: () => setZoom(null) })))

@@ -139,8 +139,14 @@ window.__ModuleLoader__.load({
       }
       /** A skip on the wire: no selection, no text. */
       const skipAnswerOf = (question) => ({ id: question.id, selected: [] })
-      /** The one POST body for one answered question (the owner, 2026-12-11: at once, one card, one answer). */
-      const answerBodyOf = (entry, answer) => ({ [ASKS_UI.cardsField]: [{ cardId: entry.card.cardId, answers: [answer] }] })
+      /**
+       * The one POST body for one answered question (the owner, 2026-12-11: at once, one card, one answer), with the
+       * composer's serialized `attachments` when it carried any (the field is left out otherwise).
+       */
+      const answerBodyOf = (entry, answer, attachments = []) => ({
+        [ASKS_UI.cardsField]: [{ cardId: entry.card.cardId, answers: [answer] }],
+        ...(attachments.length > 0 ? { [ASKS_UI.attachmentsField]: attachments } : {}),
+      })
 
       /**
        * Why this question's last answer came back (item D, 2026-12-11): the reason the provider gave when it

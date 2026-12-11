@@ -9,6 +9,10 @@
  * left to DSH only while its candidate menu has a highlighted row, within 10 ms of a compositionend, or while its
  * editor is aria-disabled; a disabled send button is never intercepted; an option or Skip press keeps the focus;
  * picks are ignored unless DSH's phase is plain or claimed.
+ * The owner's send-back (2026-12-11, UI-1…UI-5): the pager and the collapse ⌄ are gone (a card is switched by a click on
+ * its back tab, the window closed by a click outside the cards: support/deck-steps.mjs clickBackTab / stepNext /
+ * closeDeck), and the window is at most 720px tall (UI-4, DECK-HEIGHT-BVA-03/04, -ST-07); the window's own rows are
+ * deck-window.test.mjs, the composer's attachments deck-attachments.test.mjs.
  * Black-box rows written from the requirements alone (client.asks*.js is not read: hooks and words come from the
  * requirements and the earlier rows), in a real Chromium page (./support/deck-live.mjs) on DSH's page styles, with
  * trusted pointer and keyboard input, a stand-in of DSH's composer card (its editor, command-menu and send buttons,
@@ -29,8 +33,8 @@ import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { removedPermissionCard } from './support/ask-card.mjs'
 import { DECK_LIVE, deckLive } from './support/deck-live.mjs'
-import { HOOK, LIST_SEPARATOR, MANAGER, OTHER, REVIEW, WORDS, answerBody, contributedRow, deckFrame, entryKey, free, freeCards, multi, projectedCard, qCard, reviewCard, single } from './support/deck-cards.mjs'
-import { QUIET_MS, SEND_WAYS, answer, assertDraft, assertNoPost, assertPosts, bodiesOf, closeDeck, confirmBy, deckCase, dshSaw, frontKey, openedWith, order, pick, pickedLabels, show, sleep, until, untilValue } from './support/deck-steps.mjs'
+import { HOOK, LIST_SEPARATOR, MANAGER, MAX_SHEET_PX, OTHER, REVIEW, WORDS, answerBody, contributedRow, deckFrame, entryKey, free, freeCards, multi, projectedCard, qCard, reviewCard, single } from './support/deck-cards.mjs'
+import { QUIET_MS, SEND_WAYS, answer, assertDraft, assertNoPost, assertPosts, bodiesOf, clickBackTab, closeDeck, confirmBy, deckCase, dshSaw, frontKey, openedWith, order, outsideSpot, pick, pickedLabels, show, sleep, stepNext, switchTo, tabSpot, until, untilValue } from './support/deck-steps.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -48,13 +52,10 @@ const GEOM = Object.freeze({
 /** An SVG data URL of a w×h image of one colour. */
 const svg = (w, h, fill) => 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"><rect width="' + w + '" height="' + h + '" fill="' + fill + '"/></svg>')
 
-/** Step with › until 'key' is the front (at most 'n' steps); answers the state. */
-async function bringToFront(d, key, n = 8) {
-  let s = await d.state()
-  for (let i = 0; i < n && s.deck?.front?.key !== key; i++) { await d.clickOn(HOOK.next); s = await d.state() }
-  assert.equal(s.deck?.front?.key, key, 'precondition: ' + key + ' is the front: ' + show(s.deck && order(s)))
-  return s
-}
+/** Bring 'key' to the front by clicking back tabs (UI-2: the pager is gone); answers the state. */
+const bringToFront = (d, key) => switchTo(d, key)
+/** How many entries the open window holds (UI-2: no "n / N" any more): the front and the cards behind it (below the caps). */
+const entries = (s) => (s.deck?.front ? 1 + s.deck.backs.length : 0)
 /** Wait until the front card stops moving (its entry motion after a slide): a pointer aimed at it then lands. */
 async function frontSteady(d, budget = 2000) {
   const read = () => d.run('(() => { const r = document.querySelector(' + show(HOOK.front) + ')?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height].join() : null })()')
@@ -96,7 +97,7 @@ for (const [row, { session, manager }, draws] of MGR.rows) {
     }
     assert.equal(s.pile?.count, '1')
     await d.openDeck()
-    assert.equal((await d.state()).deck.count, '1 / 1')
+    assert.equal(entries(await d.state()), 1)
   })
 }
 
@@ -115,12 +116,12 @@ deckCase('DECK-MGR-EP-01', 'card partitions', 'R1: of an own open question card,
   assert.equal((await d.state()).pile?.count, '1', 'closed pile')
   await d.openDeck()
   const s = await d.state()
-  assert.equal(s.deck.count, '1 / 1')
+  assert.equal(entries(s), 1)
   assert.equal(s.deck.front.key, entryKey(own))
   assert.deepEqual(s.deck.backs, [])
 })
 
-deckCase('DECK-MGR-ST-01', 'registrations', 'R1 (approach D): only the dock entry fishball-asks (order -10) of conversation.input.dock, declaring the list slot fishball.waiting.row; nothing in conversation.composer closed or open; DSH\'s composer stays; open → the window drawn in the dock seat and the pile line not shown; close ⌄ → the pile line again, open not stored', async (t) => {
+deckCase('DECK-MGR-ST-01', 'registrations', 'R1 (approach D): only the dock entry fishball-asks (order -10) of conversation.input.dock, declaring the list slot fishball.waiting.row; nothing in conversation.composer closed or open; DSH\'s composer stays; open → the window drawn in the dock seat and the pile line not shown; a click outside the cards (UI-3) → the pile line again, open not stored', async (t) => {
   const d = await live.open(t)
   await d.deliver(deckFrame([qCard([free('q', 'FBTEST-REG?')])]))
   const [dock, ...moreDocks] = await d.run('deckProbe.dockEntries()')
@@ -142,9 +143,7 @@ deckCase('DECK-MGR-ST-01', 'registrations', 'R1 (approach D): only the dock entr
   assert.ok(s.pile === null || s.pile.visible === false, 'open: the pile line is not shown: ' + show(s.pile))
   assert.equal(s.storage.open, '1')
   assert.ok(s.deck.text.includes(WORDS.waiting), 'head: ' + s.deck.text)
-  await d.clickOn(HOOK.close)
-  const closed = await until(d, (x) => x.deck === null)
-  assert.equal(closed.deck, null, 'close ⌄ closes the window')
+  const closed = await closeDeck(d)
   assert.deepEqual(await d.run('deckProbe.composerEntries()'), [])
   assert.equal(closed.defaultComposer, true)
   assert.notEqual(closed.storage.open, '1')
@@ -273,12 +272,12 @@ deckCase('DECK-PILE-ST-03', 'conversation switch', 'R3: entries first seen becau
 })
 
 
-deckCase('DECK-PILE-ST-04', 'no answered count', 'R3: 3 entries; one answered from DSH\'s composer (posted at once) and one skipped → the window reads n / 1, no ✓ on any tab; closed, the pile reads 1 with no "✓ n"', async (t) => {
+deckCase('DECK-PILE-ST-04', 'no answered count', 'R3: 3 entries; one answered from DSH\'s composer (posted at once) and one skipped → one card left in the window, no ✓ on any tab; closed, the pile reads 1 with no "✓ n"', async (t) => {
   const d = await opened(t, deckFrame(freeCards(3, 'FBTEST-DONE')))
   await answer(d, 'FBTEST one')
   await confirmBy(d, () => d.clickOn(HOOK.skip))
-  const s = await until(d, (x) => /\/ 1$/.test(x.deck?.count ?? ''))
-  assert.match(s.deck.count, /\/ 1$/, 'both left the deck')
+  const s = await until(d, (x) => entries(x) === 1)
+  assert.equal(entries(s), 1, 'both left the deck')
   assertNoAnsweredMarks(s, 'open')
   const closed = await closeDeck(d)
   assert.equal(closed.pile?.count, '1', show(closed.pile))
@@ -287,29 +286,19 @@ deckCase('DECK-PILE-ST-04', 'no answered count', 'R3: 3 entries; one answered fr
 
 
 // ============================================================================ R4 the open window
-deckCase('DECK-WIN-ST-01', 'counter and stepping', 'R4: head "Waiting for you", "1 / 3"; › → "2 / 3" and the next entry in front; ‹ → "1 / 3" again', async (t) => {
+deckCase('DECK-WIN-ST-01', 'switching by back tabs', 'R4 / UI-2 (the owner, 2026-12-11): head "Waiting for you", no pager; a click on the tab right behind → that card in front, the old front behind; a click on the tab of the first card (now at depth 2) → it is in front again; the window stays open throughout', async (t) => {
   const cards = freeCards(3, 'FBTEST-STEP')
   const d = await opened(t, deckFrame(cards))
   let s = await d.state()
   assert.ok(s.deck.text.includes(WORDS.waiting))
-  assert.equal(s.deck.count, '1 / 3')
-  await d.clickOn(HOOK.next)
-  s = await d.state()
-  assert.equal(s.deck.count, '2 / 3')
+  assert.equal(s.pager, 0, 'no pager hooks')
+  s = await clickBackTab(d, entryKey(cards[1]))
   assert.equal(s.deck.front.key, entryKey(cards[1]))
-  await d.clickOn(HOOK.prev)
-  s = await d.state()
-  assert.equal(s.deck.count, '1 / 3')
+  assert.ok(s.deck.backs.some((b) => b.key === entryKey(cards[0])), 'the old front is behind: ' + show(s.deck.backs))
+  s = await clickBackTab(d, entryKey(cards[0]))
   assert.equal(s.deck.front.key, entryKey(cards[0]))
+  assert.equal(s.storage.open, '1', 'still open')
 })
-for (const [n, disabled] of [[1, true], [2, false]]) {
-  deckCase('DECK-WIN-BVA-01', n + ' card(s)', 'R4/R5: with ' + n + ' card(s) ‹ and › are ' + (disabled ? 'disabled' : 'enabled'), async (t) => {
-    const d = await opened(t, deckFrame(freeCards(n, 'FBTEST-NAV')))
-    const s = await d.state()
-    assert.equal(s.deck.prev, disabled)
-    assert.equal(s.deck.next, disabled)
-  })
-}
 
 deckCase('DECK-WIN-ST-02', 'arrivals join the back', 'R4: while open, a frame adding a card (even one asked earlier) never changes the front; N grows and the new entry is behind', async (t) => {
   const [a, b] = freeCards(2, 'FBTEST-ARR')
@@ -319,7 +308,7 @@ deckCase('DECK-WIN-ST-02', 'arrivals join the back', 'R4: while open, a frame ad
   await d.deliver(deckFrame([a, b, early]))
   const s = await d.state()
   assert.equal(s.deck.front.key, before)
-  assert.match(s.deck.count, /\/ 3$/)
+  assert.equal(entries(s), 3)
   assert.ok(s.deck.backs.some((x) => x.key === entryKey(early)), 'the arrival is behind: ' + show(s.deck.backs))
 })
 
@@ -523,7 +512,7 @@ for (const lang of ['en', 'zh']) {
 // 动画直接复用，不要另写一套。」): an answer, a Skip and a manual switch (‹ ›) all drop copies of the cards leaving the
 // front down and out — the fling and its stamp are gone. Those copies are the deck's exit animation and play once, in
 // the window they were made for: closing the window right after and reopening it from the pile shows no copy of those
-// cards again. Hooks: an exit copy is a .fb-deck-ghost element carrying the card's data-key; the removed fling's
+// cards again (UI-2/UI-3, the owner 2026-12-11: the switch is a back tab's click, the close a click outside the cards). Hooks: an exit copy is a .fb-deck-ghost element carrying the card's data-key; the removed fling's
 // classes (HOOK.removedExit) must never appear.
 const EXIT = Object.freeze({
   /** How long a row watches the reopened window: well past any exit animation (a drop takes well under 1s). */
@@ -559,10 +548,9 @@ const exitMark = (d) => d.run('exitProbe.count()')
 const exitsSince = (d, mark) => d.run('exitProbe.since(' + mark + ')')
 /** B1: no element ever carried a class of the removed fling (fling copy, stamp, fling layer). */
 async function assertNoFling(d, note) { assert.deepEqual(await d.run('exitProbe.removed()'), [], note + ': the removed fling / stamp appeared') }
-/** Close ⌄ at once, wait for the window to be gone, reopen it from the pile; answers the probe mark at the reopen. */
+/** Close at once by a click outside the cards, wait for the window to be gone, reopen it from the pile; answers the probe mark at the reopen. */
 async function closeAndReopen(d) {
-  await d.clickOn(HOOK.close)
-  assert.equal((await until(d, (x) => x.deck === null)).deck, null, 'the window closed')
+  await closeDeck(d)
   const mark = await exitMark(d)
   await d.openDeck()
   return mark
@@ -578,11 +566,11 @@ async function assertNoReplay(d, mark, keys, note) {
 const EXITS = Object.freeze([
   ['answer', null, (d) => answer(d, 'FBTEST-EXIT answer')],
   ['skip', null, (d) => d.clickOn(HOOK.skip)],
-  ['manual switch ›', null, async (d) => { await d.clickOn(HOOK.next); await d.clickOn(HOOK.next) }],
-  ['manual switch ‹', (d) => d.clickOn(HOOK.next), (d) => d.clickOn(HOOK.prev)],
+  ['manual switch, the tab behind', null, async (d) => { await stepNext(d); await stepNext(d) }],
+  ['manual switch, a deeper tab', null, async (d) => { const s = await d.state(); await clickBackTab(d, s.deck.backs.find((b) => b.depth === 2).key) }],
 ])
 for (const [row, before, act] of EXITS) {
-  deckCase('DECK-EXIT-ST-01', row, 'R4 exit / B1: ' + row + ' → its exit copies (drop-out ghosts, no fling, no stamp) play; close ⌄ at once and reopen from the pile → no copy of those cards appears in the reopened window', async (t) => {
+  deckCase('DECK-EXIT-ST-01', row, 'R4 exit / B1: ' + row + ' → its exit copies (drop-out ghosts, no fling, no stamp) play; closed at once by a click outside and reopened from the pile → no copy of those cards appears in the reopened window', async (t) => {
     const d = await exitDeck(t, deckFrame(freeCards(4, 'FBTEST-EXIT')))
     if (before) { await before(d); await sleep(EXIT.watchMs) }
     const start = await exitMark(d)
@@ -595,7 +583,7 @@ for (const [row, before, act] of EXITS) {
   })
 }
 
-deckCase('DECK-EXIT-ST-02', 'fresh answer animates', 'R4 exit / B2, the control: answer, close ⌄, reopen (no replay); then answering the front in the reopened window drops that card (a ghost of it, no fling)', async (t) => {
+deckCase('DECK-EXIT-ST-02', 'fresh answer animates', 'R4 exit / B2, the control: answer, close (a click outside), reopen (no replay); then answering the front in the reopened window drops that card (a ghost of it, no fling)', async (t) => {
   const d = await exitDeck(t, deckFrame(freeCards(3, 'FBTEST-EXIT2')))
   const start = await exitMark(d)
   await answer(d, 'FBTEST-EXIT2 first')
@@ -737,7 +725,7 @@ const FLASH_PROBE = String(function installFlashProbe(hooks, sampleMs, capMs) {
     if (!el) return
     if (e.type === 'keydown' && e.key === 'Enter' && !e.shiftKey && el.closest(hooks.dshInput)) acts.push({ t: now(), kind: 'send' })
     if (e.type !== 'click') return
-    const kind = el.closest(hooks.dshSend) ? 'send' : el.closest(hooks.skip) ? 'skip' : el.closest(hooks.next) || el.closest(hooks.prev) || el.closest(hooks.tab) ? 'switch' : null
+    const kind = el.closest(hooks.dshSend) ? 'send' : el.closest(hooks.skip) ? 'skip' : el.closest(hooks.tab) ? 'switch' : null
     if (kind) acts.push({ t: now(), kind })
   }
   document.addEventListener('keydown', onAct, true)
@@ -841,7 +829,7 @@ for (const [way, press] of SEND_WAYS) {
     await assertPosts(d, [answerBody(c0, c0.questions[0], [], 'FBTEST answered')], way)
     // The control: a manual switch's drop copy carries the same classes (the switch animation is reused).
     const mark = read.ghosts.length
-    await d.clickOn(HOOK.next)
+    await stepNext(d)
     await sleep(FLASH.quietMs)
     const switched = (await flashRead(d)).ghosts.slice(mark)
     assert.ok(switched.length > 0, 'precondition: the switch dropped a copy')
@@ -941,7 +929,8 @@ deckCase('DECK-GEOM-01', 'sheet height', 'R5: section.fb-deck-sheet is as tall a
 })
 
 // ============================================================================ R5 the window height (design v5 ①, v4 ④)
-// Contract: while open, the <section> sheet's inline height is max(0, round(root.top − scrollArea.top)) px, the
+// Contract: while open, the <section> sheet's inline height is min(720, max(0, round(root.top − scrollArea.top))) px
+// (UI-4, the owner 2026-12-11: never more than LAYOUT.maxSheetPx = 720 CSS px), the
 // scroll area being the root's closest [data-conversation-scroll] ancestor (reference top 0 without one).
 // Measured on mount; re-measured on a root resize, a scroll-area resize, window 'resize' and a scroll event on
 // the scroll area (the seat can move without any size change: DSH clamps scrollTop after the window opened).
@@ -969,7 +958,7 @@ const HEIGHT = Object.freeze({
  * composer seat without resizing anything (position: relative; top), fires the triggers, and records the
  * scroll listeners the scroll area holds (added, removed, or aborted through their signal).
  */
-const HEIGHT_PROBE = String(function installHeightProbe(spec, hooks, step) {
+const HEIGHT_PROBE = String(function installHeightProbe(spec, hooks, step, cap) {
   const area = document.getElementById(spec.ids.scroll)
   // The deck (open window included) is drawn by the dock entry (approach D): the seat that moves is the dock's.
   const seat = document.getElementById(spec.ids.dock)
@@ -991,7 +980,7 @@ const HEIGHT_PROBE = String(function installHeightProbe(spec, hooks, step) {
     if (!r) return null
     const ref = r.closest('[data-conversation-scroll]')
     const raw = r.getBoundingClientRect().top - (ref ? ref.getBoundingClientRect().top : 0)
-    return { inline: r.querySelector(hooks.sheet)?.style.height ?? null, raw, expected: Math.max(0, Math.round(raw)) + 'px' }
+    return { inline: r.querySelector(hooks.sheet)?.style.height ?? null, raw, expected: Math.min(cap, Math.max(0, Math.round(raw))) + 'px', box: r.querySelector(hooks.sheet)?.getBoundingClientRect().height ?? null }
   }
   const grow = (el, prop) => { el.style[prop] = (el.getBoundingClientRect().height + step) + 'px' }
   window.heightProbe = {
@@ -1017,7 +1006,7 @@ const HEIGHT_PROBE = String(function installHeightProbe(spec, hooks, step) {
 /** A fresh page with the height probe installed, then `before(d)` (page set-up), showing `n` cards in the closed pile. */
 async function heightPage(t, { before, n = 2, ...options } = {}) {
   const d = await live.open(t, options)
-  await d.run('(' + HEIGHT_PROBE + ')(' + show(d.spec) + ',' + show(HOOK) + ',' + HEIGHT.step + '), true')
+  await d.run('(' + HEIGHT_PROBE + ')(' + show(d.spec) + ',' + show(HOOK) + ',' + HEIGHT.step + ',' + MAX_SHEET_PX + '), true')
   if (before) await before(d)
   await d.deliver(deckFrame(freeCards(n, 'FBTEST-HEIGHT')))
   return d
@@ -1139,12 +1128,11 @@ deckCase('DECK-HEIGHT-ST-04', 'real scroll', 'R5 height: in an overflowing conve
   assert.notEqual(after.inline, before.inline, 'the seat moved down and the height followed: ' + show({ before, after }))
 })
 
-deckCase('DECK-HEIGHT-ST-05', 'field reopen', 'R5 height (the field defect): open → close ⌄ → a draft in DSH\'s composer, the seat ' + HEIGHT.raise + 'px higher → reopen: measured there; the seat moves back down without a size change and a scroll event arrives → corrected to the first height', async (t) => {
+deckCase('DECK-HEIGHT-ST-05', 'field reopen', 'R5 height (the field defect): open → close (a click outside) → a draft in DSH\'s composer, the seat ' + HEIGHT.raise + 'px higher → reopen: measured there; the seat moves back down without a size change and a scroll event arrives → corrected to the first height', async (t) => {
   const d = await heightDeck(t)
   const first = await assertMeasured(d, 'first open')
   assert.ok(first.raw > HEIGHT.raise, 'precondition: room for the raise: ' + show(first))
-  await d.clickOn(HOOK.close)
-  assert.equal((await until(d, (x) => x.deck === null)).deck, null, 'closed')
+  await closeDeck(d)
   await d.setDraft('FBTEST draft in DSH composer')
   await d.run('heightProbe.shift(-' + HEIGHT.raise + '), true')
   await d.openDeck()
@@ -1159,19 +1147,60 @@ deckCase('DECK-HEIGHT-ST-05', 'field reopen', 'R5 height (the field defect): ope
   assert.deepEqual(await d.errors(), [])
 })
 
-deckCase('DECK-HEIGHT-ST-06', 'unmount', 'R5 height: open adds a scroll listener on the scroll area; close ⌄ removes it, and later moves and scroll events raise no error', async (t) => {
+deckCase('DECK-HEIGHT-ST-06', 'unmount', 'R5 height: open adds a scroll listener on the scroll area; closing it (a click outside) removes it, and later moves and scroll events raise no error', async (t) => {
   const d = await heightPage(t)
   const baseline = await d.run('heightProbe.listeners()')
   await d.openDeck()
   assert.ok(await d.run('heightProbe.listeners()') > baseline, 'open: a scroll listener on the scroll area')
-  await d.clickOn(HOOK.close)
-  assert.equal((await until(d, (x) => x.deck === null)).deck, null, 'closed')
+  await closeDeck(d)
   assert.equal(await d.run('heightProbe.listeners()'), baseline, 'close: the scroll listener is gone')
   await d.run('heightProbe.shift(-' + HEIGHT.move + '), true')
   await fire(d, 'scroll')
   await sleep(HEIGHT.quietMs)
   assert.equal(await measure(d), null, 'no window')
   assert.deepEqual(await d.errors(), [])
+})
+
+// ============================================================================ UI-4 the window's height cap (the owner, 2026-12-11)
+// The sheet's height is the measured distance (above) but never more than MAX_SHEET_PX (720 CSS px). BVA of the measured
+// distance 719 / 720 / 721 / 2400 → 719 / 720 / 720 / 720 (the seat placed, then a scroll event re-measures); a column
+// taller than the cap on open; a long card still scrolls inside the capped window.
+/** A column taller than the cap (CSS px): the measured distance on open is far above 720. */
+const TALL = Object.freeze({ column: 1400 })
+for (const [distance, px] of [[MAX_SHEET_PX - 1, MAX_SHEET_PX - 1], [MAX_SHEET_PX, MAX_SHEET_PX], [MAX_SHEET_PX + 1, MAX_SHEET_PX], [2400, MAX_SHEET_PX]]) {
+  deckCase('DECK-HEIGHT-BVA-03', 'measured ' + distance, 'UI-4: root.top − scroll area top = ' + distance + 'px, then a scroll event → the sheet is ' + px + 'px tall (inline height and its box; never more than ' + MAX_SHEET_PX + 'px)', async (t) => {
+    const d = await heightDeck(t, { height: TALL.column, scriptOpen: true })
+    await assertMeasured(d, 'on open')
+    const raw = await place(d, distance)
+    assert.equal(raw, distance, 'precondition: the seat sits at the distance')
+    await fire(d, 'scroll')
+    const m = await assertMeasured(d, 'after the scroll event')
+    assert.equal(m.inline, px + 'px')
+    assert.ok(Math.abs(m.box - px) <= GEOM.epsilon, 'the sheet\'s box is ' + m.box + 'px')
+  })
+}
+deckCase('DECK-HEIGHT-BVA-04', 'tall column on open', 'UI-4: a ' + TALL.column + 'px conversation column (the seat far more than ' + MAX_SHEET_PX + 'px below its top) → on open the sheet is ' + MAX_SHEET_PX + 'px tall', async (t) => {
+  const d = await heightDeck(t, { height: TALL.column, scriptOpen: true })
+  const m = await assertMeasured(d, 'on open')
+  assert.ok(m.raw > MAX_SHEET_PX, 'precondition: measured above the cap: ' + show(m))
+  assert.equal(m.inline, MAX_SHEET_PX + 'px')
+  assert.ok(Math.abs(m.box - MAX_SHEET_PX) <= GEOM.epsilon, 'the sheet\'s box: ' + show(m))
+})
+deckCase('DECK-HEIGHT-ST-07', 'long card in the capped window', 'UI-4: a long card in a window capped at ' + MAX_SHEET_PX + 'px (a ' + TALL.column + 'px column) → the front card\'s scroll area overflows and opens at its top; scrolled to the end the answer block ends the content', async (t) => {
+  const [, make] = LONG_CARDS[0]
+  // The pile line sits below the viewport in so tall a column: it is clicked by script.
+  const d = await live.open(t, { height: TALL.column })
+  await d.deliver(deckFrame([make()]))
+  await d.run('document.querySelector(' + show(HOOK.toggle) + ').click(), true')
+  assert.ok(await d.wait('!!document.querySelector(' + show(HOOK.front) + ')'), 'the deck opened')
+  const sheet = await d.run('document.querySelector(' + show(HOOK.sheet) + ').getBoundingClientRect().height')
+  assert.ok(Math.abs(sheet - MAX_SHEET_PX) <= GEOM.epsilon, 'precondition: the capped window (' + sheet + 'px)')
+  const m = await cardLayout(d)
+  assert.equal(assertCardLayout(m, 'capped'), true, 'the long card scrolls inside the front card: ' + show(m))
+  await d.run('(() => { const a = document.querySelector("[data-fishball-deck-front] [data-fishball-deck-scroll]"); a.scrollTop = a.scrollHeight; return true })()')
+  const end = await cardLayout(d)
+  assert.ok(end.scrollTop > 0, 'the scroll area scrolls')
+  assert.ok(near(end.answer.bottom, end.area.bottom), 'the answer block ends the content: ' + show(end))
 })
 
 // ============================================================================ R6 the hit area
@@ -1204,19 +1233,6 @@ const BODY_SPOT = String(function bodySpot(key, box) {
   }
   return null
 })
-/** Page-side: a point of `key`'s own tab that is the top element there (its centre when visible), or null. */
-const TAB_SPOT = String(function tabSpot(key) {
-  const layer = [...document.querySelectorAll('.fb-deck-layer.fb-deck-back')].find((el) => el.getAttribute('data-key') === key)
-  const tab = layer?.querySelector('.fb-deck-tab')
-  if (!tab) return null
-  const r = tab.getBoundingClientRect()
-  const mine = (x, y) => document.elementFromPoint(x, y)?.closest('.fb-deck-tab') === tab
-  const c = { x: r.left + r.width / 2, y: r.top + r.height / 2 }
-  if (mine(c.x, c.y)) return c
-  for (let y = r.top + 1; y < r.bottom; y += 2) for (let x = r.left + 2; x < r.right; x += 8) if (mine(x, y)) return { x, y }
-  return null
-})
-const tabSpot = (d, key) => d.run('(' + TAB_SPOT + ')(' + JSON.stringify(key) + ')')
 /** The deck once its back cards are settled (no key drawn twice while a card moves). */
 const settled = (d) => until(d, (s) => s.deck && new Set(s.deck.backs.map((b) => b.key)).size === s.deck.backs.length && !s.deck.backs.some((b) => b.key === s.deck.front?.key), 1500)
 /** Wait until no back card moves (the window's own opening or reordering motion has ended). */
@@ -1295,31 +1311,36 @@ for (const [mode, width, n] of [['paired', GEOM.wide, 5], ['single', GEOM.single
     assert.deepEqual(wrong, [], 'cards lifted from outside their own tab and body')
   })
 
-  deckCase('DECK-HIT-EP-02', mode + ' outside does not select', 'R6 (' + mode + '): a click beside a back tab, above it or on the window background where no card\'s own tab or body is under the pointer changes neither the front nor n / N', async (t) => {
+  deckCase('DECK-HIT-EP-02', mode + ' outside closes, never selects', 'R6 / UI-3 (' + mode + ', the owner 2026-12-11): a click beside a back tab (the empty band, which takes no pointer), above it or on the window background where no card\'s own tab or body is under the pointer closes the window (the pile line back, open not stored) and selects no card: reopened, the same card is in front with the same cards behind', async (t) => {
     const d = await opened(t, deckFrame(freeCards(n, 'FBTEST-NOSEL')), { width })
     await steady(d)
     const g = await geometry(d)
     const candidates = g.layers.flatMap((L) => outsidePoints(L, g.sheet).map((p) => ({ ...p, depth: L.depth })))
     candidates.push({ where: 'window background', x: g.sheet.left + GEOM.edge, y: g.sheet.top + GEOM.edge, depth: 0 })
+    const empty = []
+    for (const p of candidates) if (await ownerAt(d, p) === null) empty.push(p)
+    t.diagnostic(empty.length + ' empty points')
+    assert.ok(empty.length > 0, 'precondition: an empty point exists')
     const wrong = []
-    let tried = 0
-    for (const p of candidates) {
-      if (await ownerAt(d, p) !== null) continue
-      tried += 1
+    for (const p of empty) {
+      if (!(await d.state()).deck) { await d.openDeck(); await steady(d) }
       const before = await settled(d)
       await d.click(p.x, p.y)
-      const after_ = await settled(d)
-      if (after_.deck?.front?.key !== before.deck.front.key || after_.deck?.count !== before.deck.count) wrong.push({ point: p.where, depth: p.depth, x: Math.round(p.x), y: Math.round(p.y), from: before.deck.front.key, to: after_.deck?.front?.key })
+      const closed = await until(d, (x) => x.deck === null)
+      const where = { point: p.where, depth: p.depth, x: Math.round(p.x), y: Math.round(p.y) }
+      if (closed.deck !== null) { wrong.push({ ...where, observed: 'stayed open, front ' + closed.deck.front?.key }); continue }
+      if (closed.storage.open === '1' || closed.pile?.visible !== true) wrong.push({ ...where, observed: 'closed but open stored ' + closed.storage.open + ' / pile ' + show(closed.pile?.visible) })
+      await d.openDeck()
+      const again = await settled(d)
+      if (show(order(again)) !== show(order(before))) wrong.push({ ...where, observed: 'reopened as ' + show(order(again)) + ', was ' + show(order(before)) })
     }
-    t.diagnostic(tried + ' empty points clicked')
-    assert.ok(tried > 0, 'precondition: an empty point exists')
-    assert.deepEqual(wrong, [], 'a click outside every card selected one')
+    assert.deepEqual(wrong, [], 'a click outside every card must close the window and select nothing')
   })
 }
 
 for (const [mode, width, n, depths] of [['paired', GEOM.wide, 5, [1, 2, 3, 4]], ['single', GEOM.singleColumn, 4, [1, 3]]]) {
   for (const depth of depths) {
-    deckCase('DECK-HIT-ST-02', mode + ' click depth ' + depth, 'R6 (' + mode + '): a click on the tab of the card at depth ' + depth + ' makes it the front (n / N follows) and moves the ' + depth + ' card(s) in front of it to the back, in order', async (t) => {
+    deckCase('DECK-HIT-ST-02', mode + ' click depth ' + depth, 'R6 / UI-3 (' + mode + '): a click on the tab of the card at depth ' + depth + ' makes it the front and moves the ' + depth + ' card(s) in front of it to the back, in order; the window stays open', async (t) => {
       const cards = freeCards(n, 'FBTEST-ROT')
       const d = await opened(t, deckFrame(cards), { width })
       const all = cards.map((c) => entryKey(c))
@@ -1332,7 +1353,7 @@ for (const [mode, width, n, depths] of [['paired', GEOM.wide, 5, [1, 2, 3, 4]], 
       const s = await settled(d)
       const rotated = [...all.slice(depth), ...all.slice(0, depth)]
       assert.equal(s.deck.front.key, target.key)
-      assert.equal(s.deck.count, (depth + 1) + ' / ' + n)
+      assert.equal(s.storage.open, '1', 'a back tab\'s click does not close the window')
       assert.deepEqual(order(s), rotated.slice(0, 1 + s.deck.backs.length), 'the cards in front went to the back in order')
     })
   }
@@ -1538,10 +1559,10 @@ for (const [row, draft, attachments, outcome] of CLICKS) {
  */
 const EXPANDED = Object.freeze([
   ['all hold (control)', async () => {}, true],
-  ['the window closed by ⌄', (d) => closeDeck(d), false],
+  ['the window closed by a click outside', (d) => closeDeck(d), false],
   ['a contributed (non-answerable) row in front', async (d) => {
     let s = await d.state()
-    for (let i = 0; i < 4 && !s.deck?.front?.rows.length; i++) { await d.clickOn(HOOK.next); s = await d.state() }
+    for (let i = 0; i < 4 && !s.deck?.front?.rows.length; i++) s = await stepNext(d)
     assert.equal(s.deck?.front?.rows.length, 1, 'precondition: the row is in front: ' + show(s.deck?.front))
   }, false],
   ['another session', (d) => d.switchSession(OTHER), false],
@@ -1580,7 +1601,7 @@ deckCase('DECK-SEND-ST-04', 'never opened', 'R2: the pile closed (never opened) 
 })
 
 // ------------------------------------------------------------------ R2 what a captured send does (ST)
-deckCase('DECK-SEND-ST-01', 'accepted', 'R2: three cards, the first expanded; a slash-command line "/goal x" sent with Enter → it is the answer (one POST {cards: [{cardId, answers: [{id, selected: [], custom: "/goal x"}]}]} to the page-relative api/fishball/asks/answer), not a command and not a message (DSH\'s handler never sees it); on 200 {ok: true}: setDraft(\'\'), the card leaves (n / 2), the next card in front, the head shows the sent note briefly; no answered mark', async (t) => {
+deckCase('DECK-SEND-ST-01', 'accepted', 'R2: three cards, the first expanded; a slash-command line "/goal x" sent with Enter → it is the answer (one POST {cards: [{cardId, answers: [{id, selected: [], custom: "/goal x"}]}]} to the page-relative api/fishball/asks/answer), not a command and not a message (DSH\'s handler never sees it); on 200 {ok: true}: setDraft(\'\'), the card leaves (two cards left), the next card in front, the head shows the sent note briefly; no answered mark', async (t) => {
   const cards = freeCards(3, 'FBTEST-OK')
   const [c0, c1] = cards
   const d = await opened(t, deckFrame(cards))
@@ -1591,7 +1612,7 @@ deckCase('DECK-SEND-ST-01', 'accepted', 'R2: three cards, the first expanded; a 
   assert.equal(await d.submits(), 0, 'DSH\'s submit() never called')
   assert.deepEqual(await d.setDrafts(), [''])
   assert.equal(s.deck.front.key, entryKey(c1), 'the next card in front')
-  assert.match(s.deck.count, /\/ 2$/, 'the answered card left')
+  assert.equal(entries(s), 2, 'the answered card left')
   assert.equal(order(s).includes(entryKey(c0)), false)
   assertNoAnsweredMarks(s, 'after the answer')
   const noted = await until(d, (x) => x.sent.length > 0)
@@ -1898,6 +1919,85 @@ deckCase('DECK-FOCUS-ST-01', 'option and Skip keep the focus', 'R4/R2 (after rev
   assert.equal(await dshSaw(d, 'key'), 0, 'every Enter was a captured send')
 })
 
+// ------------------------------------------------------------------ UI-6 an option click moves the focus into DSH's composer
+// UI-6 (the owner, relayed by the lead 2026-12-11): after a click on an option of the expanded card — whether it wrote
+// the pick into DSH's draft or only showed the overwrite tooltip — the keyboard focus moves into DSH's composer editor
+// with the caret at the END of its text (one task after the click), so Enter then answers. Not while DSH's editor is
+// locked (aria-disabled="true"), not for a pick ignored outside phases plain / claimed; Skip moves no focus; the move
+// never closes the window (UI-3). Each row starts with the focus outside the editor.
+/** Page-side: whether the focus is in DSH's editor, and whether the caret is collapsed at the end of its text. */
+const CARET = String(function caret(selector) {
+  const editor = document.querySelector(selector)
+  const active = document.activeElement
+  const inEditor = !!editor && !!active && (active === editor || editor.contains(active))
+  const sel = getSelection()
+  let offset = null
+  if (inEditor && sel.rangeCount) {
+    const r = sel.getRangeAt(0)
+    if (editor.contains(r.endContainer)) { const pre = document.createRange(); pre.selectNodeContents(editor); pre.setEnd(r.endContainer, r.endOffset); offset = pre.toString().length }
+  }
+  return { inEditor, collapsed: sel.isCollapsed, offset, length: editor?.textContent.length ?? null, text: editor?.textContent ?? null, active: active?.tagName ?? null }
+})
+const caretOf = (d) => d.run('(' + CARET + ')(' + show(HOOK.dshInput) + ')')
+const atEnd = (c) => c.inEditor && c.collapsed && c.offset === c.length
+/** The focus leaves DSH's editor (nothing focused). */
+const blurAll = (d) => d.run('(document.activeElement?.blur?.(), getSelection().removeAllRanges(), true)')
+/** DT rows: [row, make, the draft before, the click, set-up, moves (the focus lands at the end), what the click writes (null: nothing)]. */
+const FOCUS_ROWS = Object.freeze([
+  ['single, blank draft, written', single, '', LINT, null, true, LINT],
+  ['multi, blank draft, written', multi, '', LINT, null, true, LINT],
+  ['multi, a label in the draft, written', multi, DOCS, LINT, null, true, 'list'],
+  ['single, typed text, tooltip only', single, CHOICE.typed, LINT, null, true, null],
+  ['multi, typed text, tooltip only', multi, CHOICE.typed, LINT, null, true, null],
+  ['single, blank draft, editor locked', single, '', LINT, (d) => d.setLocked(true), false, undefined],
+  ['multi, typed text (tooltip), editor locked', multi, CHOICE.typed, LINT, (d) => d.setLocked(true), false, undefined],
+  ['single, phase sending (pick ignored)', single, '', LINT, (d) => d.setPhase(DECK_LIVE.phase.sending), false, null],
+  ['single, Skip clicked', single, '', null, null, false, null],
+])
+for (const [row, make, draft, click, setUp, moves, writes] of FOCUS_ROWS) {
+  deckCase('DECK-FOCUS-DT-02', row, 'UI-6: the focus outside DSH\'s editor, DSH\'s draft ' + show(draft) + '; ' + (click ? 'a click on the option ' + click : 'a click on Skip') + ' (' + row + ') → ' + (moves ? 'the focus moves into DSH\'s editor with the caret collapsed at the end of its text' : 'the focus does not move into DSH\'s editor') + '; the window stays open', async (t) => {
+    const cards = [qCard([make('q', 'FBTEST-UI6 ' + row + '?', CHOICE.labels)]), qCard([free('q', 'FBTEST-UI6 other?')])]
+    const d = await opened(t, deckFrame(cards))
+    await d.setDraft(draft)
+    if (setUp) await setUp(d)
+    await blurAll(d)
+    assert.equal((await caretOf(d)).inEditor, false, 'precondition: the focus is outside the editor')
+    await d.clickOn(click ? HOOK.option(click) : HOOK.skip)
+    if (moves) {
+      const c = await untilValue(() => caretOf(d), atEnd)
+      assert.ok(atEnd(c), 'the focus in DSH\'s editor, the caret at the end: ' + show(c))
+      if (writes === LINT) assert.equal(c.text, LINT, 'the pick is written')
+      if (writes === 'list') assert.ok(isListOf(c.text, [LINT, DOCS]), 'the pick is written: ' + c.text)
+      if (writes === null) assert.equal(c.text, draft, 'tooltip only: the draft unchanged')
+    } else {
+      await sleep(QUIET_MS)
+      const c = await caretOf(d)
+      assert.equal(c.inEditor, false, 'the focus moved into DSH\'s editor: ' + show(c))
+    }
+    const s = await d.state()
+    assert.ok(s.deck, 'the window stays open')
+    assert.equal(s.storage.open, '1')
+  })
+}
+deckCase('DECK-FOCUS-ST-02', 'option → Enter answers', 'UI-6: the focus outside DSH\'s editor; a click on the option Lint (a blank draft) → the focus in the editor at the end of "Lint" → Enter there (no refocus) → one POST {selected: [Lint]}, DSH\'s handler never sees it, the next card in front; then typed text and a click on Docs (tooltip only) → the focus at the end of the typed text → Enter → the typed text is the answer', async (t) => {
+  const first = qCard([single('q', 'FBTEST-UI6 ST which?', CHOICE.labels)])
+  const second = qCard([single('q', 'FBTEST-UI6 ST again?', CHOICE.labels)])
+  const d = await opened(t, deckFrame([first, second, qCard([free('q', 'FBTEST-UI6 ST last?')])]))
+  await blurAll(d)
+  await pick(d, [LINT])
+  assert.ok(atEnd(await untilValue(() => caretOf(d), atEnd)), 'the focus at the end of the pick')
+  const s = await confirmBy(d, () => d.enterHere())
+  assert.equal(s.deck.front.key, entryKey(second), 'the next card in front')
+  await d.setDraft(CHOICE.typed)
+  await blurAll(d)
+  await pick(d, [DOCS])
+  const c = await untilValue(() => caretOf(d), atEnd)
+  assert.ok(atEnd(c) && c.text === CHOICE.typed, 'tooltip only: the focus at the end of the typed text: ' + show(c))
+  await confirmBy(d, () => d.enterHere())
+  await assertPosts(d, [answerBody(first, first.questions[0], [LINT]), answerBody(second, second.questions[0], [], CHOICE.typed)])
+  assert.equal(await dshSaw(d, 'key'), 0, 'every Enter was a captured send')
+})
+
 // ------------------------------------------------------------------ R4 the pick tooltip
 /** The tooltip's own numbers: how long a row waits for it to fade out (ms); how close the fade durations must be (sampling jitter). */
 const TOOLTIP = Object.freeze({ goneMs: 10000, fadeToleranceMs: 50, sampleMs: 8000, visible: 0.01 })
@@ -2074,8 +2174,7 @@ for (const [row, make, reason] of [
     let s = await d.state()
     assert.equal(s.deck.front.key, entryKey(card), 'precondition: the given-back card in front')
     assert.deepEqual(s.deck.front.refused, reason ? [reason] : [], 'the reason line')
-    await d.clickOn(HOOK.next)
-    s = await d.state()
+    s = await stepNext(d)
     assert.equal(s.deck.front.key, entryKey(other))
     assert.deepEqual(s.deck.front.refused, [], 'no reason on a card with nothing given back')
   })
@@ -2091,11 +2190,11 @@ deckCase('DECK-REFUSED-EP-02', 'per question', 'D3: a two-question card with onl
 })
 
 // ============================================================================ R13 close runs once
-deckCase('DECK-CLOSE-ST-01', 'double close', 'R13: close ⌄ pressed twice while the window is closing → it closes once (the pile back, open not stored, no error); reopened at once, the window stays open (no second close lands later)', async (t) => {
+deckCase('DECK-CLOSE-ST-01', 'double close', 'R13 / UI-3: two clicks outside the cards in a row, the second while the window is closing → it closes once (the pile back, open not stored, no error); reopened at once, the window stays open (no second close lands later)', async (t) => {
   const d = await opened(t, deckFrame(freeCards(2, 'FBTEST-CLOSE2')))
-  await d.run('(() => { const b = document.querySelector(' + show(HOOK.close) + '); b.click(); b.click(); return true })()')
-  await sleep(60)
-  await d.run('(() => { document.querySelector(' + show(HOOK.close) + ')?.click(); return true })()')
+  const p = await outsideSpot(d)
+  await d.click(p.x, p.y)
+  await d.click(p.x, p.y)
   const closed = await until(d, (x) => x.deck === null)
   assert.equal(closed.deck, null)
   assert.notEqual(closed.storage.open, '1')
@@ -2132,13 +2231,13 @@ const STORAGE_FAULTS = Object.freeze([
   ['methods throw', 'function () { const no = () => { throw new DOMException("fbtest: storage refused", "QuotaExceededError") }; Object.defineProperty(window, "sessionStorage", { configurable: true, get: () => ({ length: 0, key: no, getItem: no, setItem: no, removeItem: no, clear: no }) }) }'],
 ])
 for (const [label, fault] of STORAGE_FAULTS) {
-  deckCase('DECK-STORE-EP-01', 'sessionStorage ' + label, 'R2 (the lead, 2026-12-10): with sessionStorage ' + label + ' the deck still opens, steps, captures a send from DSH\'s composer (one POST) and skips (state lives in memory)', async (t) => {
+  deckCase('DECK-STORE-EP-01', 'sessionStorage ' + label, 'R2 (the lead, 2026-12-10): with sessionStorage ' + label + ' the deck still opens, switches by its back tabs, captures a send from DSH\'s composer (one POST) and skips (state lives in memory)', async (t) => {
     const cards = freeCards(2, 'FBTEST-STORE')
     const d = await live.open(t, { beforeLoad: fault })
     await d.deliver(deckFrame(cards))
     await d.openDeck()
-    await d.clickOn(HOOK.next)
-    await d.clickOn(HOOK.prev)
+    await stepNext(d)
+    await stepNext(d)
     await answer(d, 'FBTEST kept')
     await confirmBy(d, () => d.clickOn(HOOK.skip))
     await assertPosts(d, [answerBody(cards[0], cards[0].questions[0], [], 'FBTEST kept'), answerBody(cards[1], cards[1].questions[0], [])], label)
@@ -2329,14 +2428,13 @@ deckCase('DECK-REV-ST-02', 'stale and withdrawn', 'R8: with a question and a rev
   const d = await opened(t, deckFrame([review, card]))
   let s = await d.state()
   assert.equal(s.deck.front.key, entryKey(card))
-  await d.clickOn(HOOK.next)
-  s = await d.state()
+  s = await stepNext(d)
   assert.equal(s.deck.front.key, entryKey(review))
   await d.fail(false)
   s = await d.state()
   assert.ok(s.deck.front.options.every((o) => o.disabled), 'locked while stale')
   await d.deliver(deckFrame([card]))
-  s = await d.state()
-  assert.equal(s.deck.count, '1 / 1')
+  s = await until(d, (x) => entries(x) === 1)
+  assert.equal(entries(s), 1)
   assert.equal(s.deck.front.key, entryKey(card))
 })

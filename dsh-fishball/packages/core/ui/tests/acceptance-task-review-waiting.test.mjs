@@ -8,6 +8,7 @@ import { chromeBinary } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { BROWSER, deckLive } from './support/deck-live.mjs'
 import { OTHER, REVIEW, WORDS, deckFrame, entryKey, free, qCard, reviewCard } from './support/deck-cards.mjs'
+import { clickBackTab, until } from './support/deck-steps.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -32,14 +33,13 @@ caseTest('TBPICK-PANEL-ST', 'review beside questions', 'a pending review is a Re
   assert.equal(s.deck.front.key, entryKey(question))
   const back = s.deck.backs.find((b) => b.tab.includes(UI.title))
   assert.ok(back && back.tab.startsWith(WORDS.tag.review), 'the review is behind the question: ' + JSON.stringify(s.deck.backs))
-  await d.clickOn('[data-fishball-deck-next]')
-  s = await d.state()
+  s = await clickBackTab(d, entryKey(review))
   assert.equal(s.deck.front.key, entryKey(review))
   assert.deepEqual(s.deck.front.options.map((o) => o.label), [REVIEW.option.final], 'the review answers like a question card (its Chinese option, item C)')
   assert.equal(s.deck.front.skip, null, 'no Skip on a review')
   assert.equal(s.deck.front.fields, 0, 'no answer field on the card (R1)')
   await d.deliver(deckFrame([question]))
-  s = await d.state()
-  assert.equal(s.deck.count, '1 / 1', 'the review was withdrawn')
+  s = await until(d, (x) => x.deck?.backs.length === 0)
+  assert.deepEqual(s.deck.backs, [], 'the review was withdrawn')
   assert.equal(s.deck.front.key, entryKey(question), 'the question remains')
 })

@@ -32,6 +32,10 @@ export const MAIN = Object.freeze({
   webServer: 'webServer',
   /** DSH's attachment store (dsh-attachment), read on use: the façade saves an image the model reads into it. */
   attachments: 'attachments',
+  /** DSH's model service, read on use like `attachments` (see `inject`): whether the manager's model reads images. */
+  llm: 'llm',
+  /** DSH's upload service (dsh-client-file-upload), read on use: an answer's staged files resolve through it. */
+  fileUploads: 'fileUploads',
   /**
    * `fishballInstance` (K3 `index.d.ts`, its name fishball-shared's `UI_INSTANCE.service`) and its
    * version: MULTI-0's 2 (`index.d.ts` `FishballInstance.apiVersion`: `ui`, `bridge` and `attention`

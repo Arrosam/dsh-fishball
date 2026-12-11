@@ -10,8 +10,9 @@
  *   tells the page which conversation is Fishball's, so the card shows there only; a frame on its
  *   change is what shows cards already stored when the page connected before the manager existed.
  *   Its lifetime is core's `StreamingRouteHelper` (http/routes.js).
- * - POST `ASK_ROUTE.answer` `{cards: [{cardId, answers}]}`: `service.answer` (Fishball's own
- *   question cards, questions.js): one send, all or nothing, delivered to Fishball as one message;
+ * - POST `ASK_ROUTE.answer` `{cards: [{cardId, answers}], attachments?}`: `service.answer` (Fishball's own
+ *   question cards, questions.js): one send, all or nothing, delivered to Fishball as one message,
+ *   carrying the composer's `attachments` after its text (attachments.js);
  *   the older one-card body `{cardId, answers}` is that send with one card. 200 `{ok: true}`, 404
  *   for `unknown-target`, 409 for another refusal, 400 for an unreadable body or
  *   `invalid-arguments`. Nothing is sent to a target. There are no permission or managed cards
@@ -77,7 +78,7 @@ export function registerAskRoutes(ctx, { service, managerSessionId, onManagerCha
     if (body === null || typeof body !== 'object') return json(ASK_HTTP.badRequest, { ok: false, code: REFUSAL.invalidArguments })
     const cards = Object.hasOwn(body, ASK_ROUTE.cardsField) ? body[ASK_ROUTE.cardsField]
       : Object.hasOwn(body, ASK_ROUTE.cardIdField) ? [{ cardId: body.cardId, answers: body.answers }] : undefined
-    const result = cards === undefined ? { ok: false, code: REFUSAL.invalidArguments } : await service.answer(cards)
+    const result = cards === undefined ? { ok: false, code: REFUSAL.invalidArguments } : await service.answer(cards, body[ASK_ROUTE.attachmentsField])
     return json(statusOf(result), result)
   }
 

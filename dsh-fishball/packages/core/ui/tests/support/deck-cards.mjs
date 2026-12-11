@@ -40,7 +40,9 @@ export const WORDS = Object.freeze({
 export const HOOK = Object.freeze({
   pile: '[data-fishball-asks]', toggle: '[data-fishball-asks-toggle]', count: '[data-fishball-asks-count]',
   deck: '[data-fishball-deck]', sheet: 'section.fb-deck-sheet', stack: '.fb-deck-stack',
-  early: '[data-fishball-deck-early]', prev: '[data-fishball-deck-prev]', next: '[data-fishball-deck-next]', close: '[data-fishball-deck-close]',
+  early: '[data-fishball-deck-early]',
+  /** UI-2 (the owner, 2026-12-11): the pager (‹ › and "n / N") and the collapse ⌄ are gone; their hooks must not exist. */
+  removedPager: Object.freeze(['[data-fishball-deck-prev]', '[data-fishball-deck-next]', '[data-fishball-deck-count]', '[data-fishball-deck-close]']),
   front: '[data-fishball-deck-front]', back: '.fb-deck-layer.fb-deck-back', tab: '.fb-deck-tab', body: '.fb-deck-body',
   option: (label) => '[data-fishball-deck-front] [data-fishball-deck-option="' + label + '"]',
   skip: '[data-fishball-deck-front] [data-fishball-deck-skip]',
@@ -61,6 +63,9 @@ export const HOOK = Object.freeze({
 
 /** sessionStorage keys (interface facts; A7: open and order together say which card is expanded). */
 export const STORE = Object.freeze({ open: 'fishball-asks:open', order: 'fishball-asks:order' })
+
+/** UI-4 (the owner, 2026-12-11): the window's height cap (CSS px; LAYOUT.maxSheetPx). */
+export const MAX_SHEET_PX = 720
 
 const AT = Date.UTC(2026, 11, 1, 9, 30)
 let made = 0
@@ -104,8 +109,11 @@ export const contributedRow = (id, title, extra = {}) => ({ id, source: ROW_SOUR
 
 /** One wire answer of the route (R2): {id, selected, custom?}. */
 export const wireAnswer = (q, selected, custom) => ({ id: q.id, selected, ...(custom === undefined ? {} : { custom }) })
-/** The answer route's body for ONE captured send: exactly one card and one question. */
-export const answerBody = (card, q, selected, custom) => ({ cards: [{ cardId: card.cardId, answers: [wireAnswer(q, selected, custom)] }] })
+/**
+ * The answer route's body for ONE captured send: exactly one card and one question; `attachments` (UI-5, the owner
+ * 2026-12-11: the composer's images and files, DSH's SubmitAttachment parts in order) only when the send carried some.
+ */
+export const answerBody = (card, q, selected, custom, attachments) => ({ cards: [{ cardId: card.cardId, answers: [wireAnswer(q, selected, custom)] }], ...(attachments ? { attachments } : {}) })
 /** R2: the multi-select list separator. */
 export const LIST_SEPARATOR = ', '
 /** A one-question card for each of `n` free-text questions. */

@@ -26,7 +26,8 @@ window.__ModuleLoader__.load({
       /**
        * A card behind (v4 ①, v9 ①). Only its tab and its body take the pointer (the layer box itself
        * does not: client.asks-style.js); the window owns hover and click through `on` handlers. Hidden
-       * from assistive technology: ‹ › in the head reach every card by keyboard.
+       * from assistive technology. Since the head's ‹ › pager went (the owner, 2026-12-11), a card behind is reached
+       * by pointer only: answering the front card brings the next one forward (the owner accepted this gap).
        */
       function BackLayer({ entry, depth, geometry, copy, on }) {
         return h('div', {
@@ -77,8 +78,8 @@ window.__ModuleLoader__.load({
 
       /**
        * A pointer press on an option or Skip keeps the focus where it was (DSH's own keepFocus on its composer
-       * buttons): typing goes on in DSH's composer, and the next Enter sends there instead of pressing the button
-       * again (on a multi-choice card that would toggle the pick back off).
+       * buttons): the button never takes it, so the next Enter never presses it again (on a multi-choice card that
+       * would toggle the pick back off). After an option click the deck then puts the keyboard in DSH's composer.
        */
       const keepFocus = (event) => event.preventDefault()
       /** A one-line notice under the options (text that does not approve, a refusal, a length bound). */

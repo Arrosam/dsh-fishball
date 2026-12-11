@@ -81,9 +81,12 @@ export class AdmittingManager extends FakeManager {
   }
 }
 
-/** Sends `cards` through the store's answer and, by default, has DSH admit the one steered message; answers that message. */
-export async function sendAnswers(w, agent, cards, { admit = true } = {}) {
-  const result = await w.questions.answer(cards)
+/**
+ * Sends `cards` (with `attachments`, the answer route's parts, when given) through the store's answer and, by default,
+ * has DSH admit the one steered message; answers that message.
+ */
+export async function sendAnswers(w, agent, cards, { admit = true, attachments } = {}) {
+  const result = await (attachments === undefined ? w.questions.answer(cards) : w.questions.answer(cards, attachments))
   assert.deepEqual(result, { ok: true }, 'harness: the send was refused: ' + json(result))
   const message = agent.inbox.nextStep.at(-1)
   assert.ok(message, 'harness: nothing was steered')

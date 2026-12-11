@@ -43,6 +43,13 @@
  * - `fetch` of the answer route is answered by the case (`reply`: {status, json}; {hold: true} until `release()`;
  *   {network: true}: the fetch rejects, no answer at all), and every call is recorded with the URL as the page
  *   wrote it.
+ * - the page's app root is DSH's `#root` (dsh-web-frontend's index.html): the conversation column and LITE's frame
+ *   (sidebar, header, overlay) live in it; a case may portal a floating layer to document.body outside it, as DSH's
+ *   composer menus are;
+ * - DSH's conversation service (`ctx.get('conversation')`, dsh-client-ui-conversation) is a stand-in of its draft
+ *   attachment part: `serializeDraftAttachments(ids)` answers `{attachments: [the parts a case set for those ids, in id
+ *   order]}` (or rejects while a case says so, e.g. a file still uploading) and `releaseDraftAttachment(id)`; every call
+ *   is recorded; `inputActions.removeAttachment(id)` drops the id from the input's attachmentIds and is recorded.
  * Pointer input is DevTools Input (trusted); geometry is Chromium's own layout.
  */
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
@@ -63,7 +70,7 @@ export const DECK_LIVE = Object.freeze({
   slot: Object.freeze({ dock: 'conversation.input.dock', composer: 'conversation.composer', row: 'fishball.waiting.row' }),
   phase: Object.freeze({ plain: 'plain', claimed: 'claimed', sending: 'sending', submitting: 'submitting', adjudicating: 'adjudicating', inert: 'inert' }),
   stream: 'api/fishball/page/events', topic: 'asks', answerRoute: 'api/fishball/asks/answer',
-  ids: Object.freeze({ scroll: 'fbtest-conversation', dock: 'fbtest-dock-seat', composer: 'fbtest-composer-seat', transcript: 'fbtest-transcript', other: 'fbtest-other-conversation' }),
+  ids: Object.freeze({ app: 'root', scroll: 'fbtest-conversation', dock: 'fbtest-dock-seat', composer: 'fbtest-composer-seat', transcript: 'fbtest-transcript', other: 'fbtest-other-conversation' }),
   /** DSH's composer DOM (InputBar.tsx): the hooks the stand-in carries and the deck reads. */
   composer: Object.freeze({ card: '[data-composer-card]', input: '[data-composer-input]', menu: '[data-composer-card] button[aria-haspopup="listbox"]', send: '[data-composer-card] button[aria-busy]', composing: 'data-composer-composing' }),
   /** The column's default box (CSS px) and the tab's viewport. */
@@ -130,7 +137,11 @@ async function loadDeck() {
   composerSeat.id = spec.ids.composer
   column.append(transcript, dockSeat, composerSeat)
   document.body.style.margin = '0'
-  document.body.prepend(column)
+  // DSH's app root (#root): the column first, then LITE's frame (its sidebar and header) below it.
+  const app = document.createElement('div')
+  app.id = spec.ids.app
+  app.append(column, ...[...document.body.children].filter((el) => el.tagName !== 'SCRIPT'))
+  document.body.prepend(app)
 
   // --- locale --------------------------------------------------------------------------------------
   const dicts = new Map()
@@ -201,7 +212,8 @@ async function loadDeck() {
     },
     insertQuote() { probe.log.errors.push('fbtest: insertQuote called'); return false },
     setDraft(text) { probe.setDrafts.push(text); input.draft = String(text); input.draftRev += 1; publish() },
-    persistDraft() {}, addAttachments: () => false, removeAttachment() {}, pruneAttachments() {},
+    persistDraft() {}, addAttachments: () => false, pruneAttachments() {},
+    removeAttachment(id) { probe.attach.removed.push(id); input.attachmentIds = input.attachmentIds.filter((x) => x !== id); publish() },
     // DSH's own Send: the deck must never call it (P3); every call is recorded.
     submit() { probe.submits += 1 },
   })
@@ -213,6 +225,16 @@ async function loadDeck() {
   probe.setOccurrences = (list) => { input.occurrences = list; input.draftRev += 1; publish() }
   /** DSH ends a send: back to plain, the draft cleared when accepted, kept when refused. */
   probe.endSend = (accepted) => { input.phase = spec.phase.plain; if (accepted) { input.draft = ''; input.attachmentIds = []; input.draftRev += 1 } publish() }
+  // DSH's conversation service, its draft attachment part (stand-in): the parts a case set per id; 'reject' rejects.
+  probe.attach = { parts: {}, reject: false, serialized: [], released: [], removed: [] }
+  ctx.conversation = Object.freeze({
+    serializeDraftAttachments(ids) {
+      probe.attach.serialized.push([...ids])
+      if (probe.attach.reject) return Promise.reject(new Error('fbtest: an attachment is still uploading'))
+      return Promise.resolve({ attachments: ids.map((id) => probe.attach.parts[id]) })
+    },
+    releaseDraftAttachment(id) { probe.attach.released.push(id) },
+  })
   /** The user attaches files in DSH's composer: its ordered attachment ids. */
   probe.setAttachments = (ids) => { input.attachmentIds = [...ids]; publish() }
   /** DSH's command menu open or closed (the menu button's aria-expanded). */
@@ -267,7 +289,7 @@ async function loadDeck() {
     const other = document.createElement('div')
     other.id = spec.ids.other
     other.style.cssText = 'width:' + spec.width + 'px'
-    document.body.append(other)
+    app.append(other)
     R.createRootOf(other, () => composerCard(probe.otherDsh, false))
   }
   const rerender = () => { dockRoot.rerender(); composerRoot.rerender() }
@@ -397,8 +419,6 @@ function deckState() {
     const skip = front && q('[data-fishball-deck-skip]', front)
     deck = {
       narrow: root.hasAttribute('data-fishball-deck-narrow'), box: box(root), text: text(root),
-      count: text(q('[data-fishball-deck-count]', root)),
-      prev: q('[data-fishball-deck-prev]', root)?.disabled ?? null, next: q('[data-fishball-deck-next]', root)?.disabled ?? null,
       early: shown(early) ? { text: text(early), n: text(q('.fb-deck-early-n', early)), disabled: early.disabled } : null,
       pair: !!q('.fb-deck-stack[data-fishball-deck-pair]', root),
       front: front ? {
@@ -428,6 +448,8 @@ function deckState() {
   }
   return {
     pile, deck,
+    // UI-2 (the owner, 2026-12-11): the removed pager and collapse button's hooks, anywhere in the document.
+    pager: qa('[data-fishball-deck-prev], [data-fishball-deck-next], [data-fishball-deck-count], [data-fishball-deck-close]').length,
     sent: qa('[data-fishball-deck-sent]').filter(shown).map((el) => ({ n: el.getAttribute('data-fishball-deck-sent'), text: text(el) })),
     // R4: the pick tooltip (anywhere: it may be portaled), with its box and opacity.
     tooltips: qa('[data-fishball-deck-pick-warning]').filter(shown).map((el) => ({ text: text(el), role: el.getAttribute('role'), box: box(el), opacity: Number(getComputedStyle(el).opacity) })),
@@ -502,6 +524,10 @@ export function deckLive() {
         /** Trusted pointer input at viewport coordinates. */
         async move(x, y) { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await settle() },
         async click(x, y) { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await tab.click(x, y); await settle() },
+        /** Half a click: the left button pressed at (x, y) and held. */
+        async press(x, y) { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 }); await settle() },
+        /** The other half: the left button released at (x, y). */
+        async releaseAt(x, y) { await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }); await settle() },
         /** The centre of the first element matching `selector` (null when none or not laid out). */
         centre: (selector) => run('(() => { const el = document.querySelector(' + JSON.stringify(selector) + '); if (!el) return null; const r = el.getBoundingClientRect(); return r.width && r.height ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null })()'),
         async clickOn(selector) {
@@ -558,6 +584,12 @@ export function deckLive() {
         inserts: () => run('deckProbe.inserts'),
         /** How many times DSH's submit() was called. */
         submits: () => run('deckProbe.submits'),
+        /** The parts DSH's conversation service serializes for draft attachment ids ({id: SubmitAttachment}). */
+        async setAttachmentParts(parts) { await run('Object.assign(deckProbe.attach.parts, ' + JSON.stringify(parts) + '), true') },
+        /** serializeDraftAttachments rejects from now on (`on`), e.g. while a file is still uploading. */
+        async rejectSerialize(on) { await run('deckProbe.attach.reject = ' + JSON.stringify(!!on) + ', true') },
+        /** The recorded attachment calls: { serialized: [ids per call], released: [id], removed: [id] }. */
+        attachCalls: () => run('({ serialized: deckProbe.attach.serialized, released: deckProbe.attach.released, removed: deckProbe.attach.removed })'),
         /** The user attaches files in DSH's composer (attachment ids in the input state). */
         async setAttachments(ids) { await run('deckProbe.setAttachments(' + JSON.stringify(ids) + '), true'); await settle() },
         /** The user edits DSH's composer: the draft becomes `text`. */

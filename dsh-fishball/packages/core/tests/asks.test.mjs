@@ -6,6 +6,7 @@ import { registerAskNoticeCases } from './asks/notices.mjs'
 import { registerHighRiskCases } from './asks/high-risk.mjs'
 import { registerCardContentCases } from './asks/content.mjs'
 import { registerComposerAnswerCases } from './asks/composer.mjs'
+import { registerAnswerAttachmentCases } from './asks/attachments.mjs'
 
 registerAskCases()
 registerAskNoticeCases()
@@ -15,3 +16,5 @@ registerHighRiskCases()
 registerCardContentCases()
 // The native-composer change (the owner, 2026-12-11, R7): answers only through the answer route; [ask:] messages settle nothing.
 registerComposerAnswerCases()
+// CORE-1…5 (the owner's send-back, 2026-12-11): the composer's images and files ride with a card answer.
+registerAnswerAttachmentCases()

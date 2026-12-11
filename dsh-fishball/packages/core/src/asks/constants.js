@@ -192,6 +192,21 @@ export const ASK_ROUTE = Object.freeze({
   cardsField: 'cards',
   /** The older one-card body `{cardId, answers}`, a send of that one card; `cards` wins when a body has both. */
   cardIdField: 'cardId',
+  /** The send's attachments from DSH's composer (attachments.js), optional: absent means none. */
+  attachmentsField: 'attachments',
+})
+
+/**
+ * The attachments an answer carries (the owner, 2026-12-11: answering a card is DSH's native composer
+ * experience, images included), in DSH's own wire shape for the composer's attachments (the browser
+ * serializes them with DSH's conversation service, as for a command, dsh-client-ui-conversation
+ * SubmitAttachment): an inline image `{type: 'image', mediaType, data (base64), name?}` or a file staged
+ * by DSH's upload `{type: 'file', receiptId}`.
+ */
+export const ANSWER_ATTACHMENT = Object.freeze({
+  type: Object.freeze({ image: 'image', file: 'file' }),
+  /** Every field each part may have: a part with any other field is refused. */
+  fields: Object.freeze({ image: Object.freeze(['type', 'mediaType', 'data', 'name']), file: Object.freeze(['type', 'receiptId']) }),
 })
 
 export const ASK_HTTP = Object.freeze({

@@ -32,7 +32,7 @@ const ID = Object.freeze({
 const refused = (code) => ({ ok: false, code })
 
 /** A stand-in question service: records each answer call and answers `result`. */
-function recordingService(result) {
+export function recordingService(result) {
   const calls = []
   return {
     calls,
@@ -42,7 +42,7 @@ function recordingService(result) {
   }
 }
 /** POST the answer route with `body` (a string is sent raw). */
-async function post(routes, body) {
+export async function post(routes, body) {
   const response = await routes.get(ROUTE.answer).fetch(request(ROUTE.answer, ROUTE.post, body))
   return { status: response.status, json: await response.json() }
 }
@@ -186,23 +186,23 @@ export function registerAskCases() {
     const reply = await post(r.routes, { cardId: FIXTURE.unknownCard, answers: [{ id: Q.bare.id, selected: [] }] })
     assert.deepEqual(reply, { status: ROUTE.status.notFound, json: refused(CODE.unknownTarget) })
   })
-  row(ID.ep02, 'one-card body', 'POST answer {cardId, answers, handle, choice}: the question service gets ONE send of exactly [{cardId, answers}]; the extra fields are not passed', async () => {
+  row(ID.ep02, 'one-card body', 'POST answer {cardId, answers, handle, choice}: the question service gets ONE send of exactly [{cardId, answers}] and no attachments (the second argument undefined: the body has none, CORE-1 2026-12-11); the extra fields are not passed', async () => {
     const service = recordingService({ ok: true })
     const r = await routesFor(service)
     const answers = [{ id: Q.bare.id, selected: [], custom: FIXTURE.text }]
     const reply = await post(r.routes, { cardId: FIXTURE.unknownCard, answers, [REMOVED.handleField]: 'fbtest-handle', choice: REMOVED.choices[0] })
     await r.dispose()
     assert.equal(reply.status, ROUTE.status.ok)
-    assert.deepEqual(service.calls, [[[{ cardId: FIXTURE.unknownCard, answers }]]])
+    assert.deepEqual(service.calls, [[[{ cardId: FIXTURE.unknownCard, answers }], undefined]])
   })
-  row(ID.ep02, 'merged body', 'POST answer {cards: [two cards]}: the question service gets ONE send of exactly those cards, in order', async () => {
+  row(ID.ep02, 'merged body', 'POST answer {cards: [two cards]}: the question service gets ONE send of exactly those cards, in order, and no attachments (the second argument undefined, CORE-1)', async () => {
     const service = recordingService({ ok: true })
     const r = await routesFor(service)
     const cards = [{ cardId: FIXTURE.unknownCard, answers: [{ id: Q.bare.id, selected: [] }] }, { cardId: FIXTURE.otherCard, answers: [{ id: Q.headed.id, selected: ['Stable'] }] }]
     const reply = await post(r.routes, { cards })
     await r.dispose()
     assert.equal(reply.status, ROUTE.status.ok)
-    assert.deepEqual(service.calls, [[cards]])
+    assert.deepEqual(service.calls, [[cards, undefined]])
   })
   row(ID.uc02, 'real merged send refused without the agent', 'POST {cards: [an own card]} with no live manager agent: refused, not 200, and the card stays pending', async (t) => {
     const w = await worldFor(t)

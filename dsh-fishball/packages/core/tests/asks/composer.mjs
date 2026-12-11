@@ -57,7 +57,7 @@ const ANSWERS = Object.freeze({
   reason: '未完成：会话 fbtest worker 正在工作（running），请在它空闲后重试。',
 })
 /** Fixture questions. */
-const Q = Object.freeze({
+export const Q = Object.freeze({
   single: Object.freeze({ id: 'fbtest-cmp-branch', question: 'FBTEST Which branch?', options: Object.freeze([{ label: 'Preview' }, { label: 'Stable' }]) }),
   multi: Object.freeze({ id: 'fbtest-cmp-checks', question: 'FBTEST Which checks?', multi_select: true, options: Object.freeze([{ label: 'Lint' }, { label: 'Unit' }, { label: 'Docs' }]) }),
   free: Object.freeze({ id: 'fbtest-cmp-notes', question: 'FBTEST Any notes?' }),
@@ -66,7 +66,7 @@ const Q = Object.freeze({
     options: Object.freeze([{ label: 'Approve', approve: true }, { label: 'Decline' }]) }),
 })
 /** Projected card ids (test data). */
-const P = Object.freeze({ card: 'fbtest-tb-review-1', other: 'fbtest-tb-review-2' })
+export const P = Object.freeze({ card: 'fbtest-tb-review-1', other: 'fbtest-tb-review-2' })
 
 const header = (cardId, questionId, question = 'FBTEST the question') => ANSWERS.removed.headerStart + cardId + '/' + encodeURIComponent(questionId) + '] ' + question
 /** Approach D's closed block of [cardId, questionId, answer] sections, ended by [/ask]: now an ordinary message. */
@@ -74,12 +74,12 @@ const block = (sections, after) => [...sections.flatMap(([cardId, questionId, an
 const textContent = (text) => [{ type: 'text', text }]
 const IMAGE = Object.freeze({ type: 'image', mediaType: 'image/png', data: 'iVBORw0KGgo=' })
 /** One answer of the route's wire shape. */
-const wire = (id, selected, custom) => ({ id, selected, ...(custom === undefined ? {} : { custom }) })
+export const wire = (id, selected, custom) => ({ id, selected, ...(custom === undefined ? {} : { custom }) })
 /** One card's answers in the route's body shape. */
-const cardOf = (cardId, ...answers) => ({ cardId, answers })
+export const cardOf = (cardId, ...answers) => ({ cardId, answers })
 const sorted = (ids) => [...ids].sort()
 /** A projected card holding one question. */
-const projectedCard = (cardId, question) => ({ cardId, question })
+export const projectedCard = (cardId, question) => ({ cardId, question })
 /** A refused answer as it comes back on the card (returnedAt aside). */
 const givenBack = (answer, reason) => ({ ...answer, ...(reason === undefined ? {} : { [ANSWERS.reasonField]: reason }) })
 
@@ -104,10 +104,10 @@ class OwnerMessageManager extends AdmittingManager {
     this.#seq += 1
     this.#fire(sessionId, { id: 'fbtest-owner-message-' + this.#seq, source, content: typeof content === 'string' ? textContent(content) : content })
   }
-  /** DSH admits core's steered reply 'message' into the manager session. */
-  async admit(message) {
+  /** DSH admits core's steered reply 'message' into the manager session (with 'content': as DSH recorded it, when it differs). */
+  async admit(message, content = message.content) {
     this.inbox.nextStep = this.inbox.nextStep.filter((m) => m.id !== message.id)
-    this.#fire(FIXTURE.managerSession, { id: message.id, source: message.source, content: message.content })
+    this.#fire(FIXTURE.managerSession, { id: message.id, source: message.source, content })
     await turns()
   }
 }
@@ -139,18 +139,20 @@ let waitingModule
  * The cards with an OwnerMessageManager, the real waiting rows as their projected sources, and the world's restart.
  * w.say(content, options) has DSH admit one owner message; w.send(cards, {admit}) POSTs through the answer route (the
  * store's answer) and has DSH admit the steered reply unless admit is false (w.admit(reply) later); each waits until
- * the cards handled it (useApproval queues behind it).
+ * the cards handled it (useApproval queues behind it). 'cards' adds createQuestionCards options (e.g. admitAttachments);
+ * w.agent is the live manager stand-in; w.admit(reply, content) admits the reply with other content (as DSH recorded it).
  */
-async function answerWorld(t, { wrapTable } = {}) {
+export async function answerWorld(t, { wrapTable, cards = {} } = {}) {
   const agent = new OwnerMessageManager()
   const { createWaitingRows } = (waitingModule ??= await importBound(ANSWERS.waiting))
   const waiting = createWaitingRows({ watchRows: () => () => {} })
-  const w = await worldFor(t, { agent, wrapTable, cards: { waiting: () => waiting, managerSessionId: () => FIXTURE.managerSession } })
+  const w = await worldFor(t, { agent, wrapTable, cards: { waiting: () => waiting, managerSessionId: () => FIXTURE.managerSession, ...cards } })
   const drain = async () => { await turns(); await w.questions.useApproval({ cardId: FIXTURE.unknownCard, questionId: Q.free.id }, Q.approve.request); await turns() }
   return Object.assign(w, {
+    agent,
     async say(content, options) { agent.admitMessage(content, options); await drain() },
     async send(cards, options) { const reply = await sendAnswers(w, agent, cards, options); if (options?.admit !== false) await drain(); return reply },
-    async admit(reply) { await agent.admit(reply); await drain() },
+    async admit(reply, content) { await agent.admit(reply, content); await drain() },
     /** Registers an amenity with projected question cards; answers its source and the disposer. */
     project(cards, options) {
       const source = questionSource(cards, options)

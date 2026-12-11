@@ -13,10 +13,10 @@ import { renderJson } from '../tool-output.js'
 import { HIGH_RISK } from './high-risk.js'
 import { ASK_LOG, ASK_ROUTE, ASK_TOOL, ASK_TOOL_DEFINITION, CARD_STATE, QUESTION_CARD as Q, QUESTION_IMAGE } from './constants.js'
 import { createImageStore, readImages } from './images.js'
-import { answersOf, askProblems, isRecord, isSkip, questionsOf, questionSchema, QUESTION_PARAMETERS, WITHDRAW_PARAMETERS, withdrawalOf } from './question-shape.js'
+import { attachmentPartsOf } from './attachments.js'
+import { answersOf, askProblems, isRecord, isSkip, refusal, questionsOf, questionSchema, QUESTION_PARAMETERS, WITHDRAW_PARAMETERS, withdrawalOf } from './question-shape.js'
 
 const { refusal: REFUSAL } = MCP
-const refusal = (code) => ({ ok: false, code })
 const ok = Object.freeze({ ok: true })
 
 export async function openQuestionCards(ctx, { defineDomain, domainTable }) {
@@ -60,6 +60,10 @@ const invalidText = (problems) => `${Q.invalid.lead} ${problems.join(Q.invalid.s
 
 const textBlock = (text) => ({ type: 'text', text })
 const replyContentHash = (text) => createHash('sha256').update(text).digest('hex')
+const NO_ATTACHMENTS = Object.freeze({ ok: true, content: Object.freeze([]) })
+/** Whether two lists of attachment blocks name the same stored attachments, in the same order. */
+const sameAttachments = (blocks, kept) => blocks.length === kept.length
+  && blocks.every((block, index) => block?.type === kept[index].type && block.attachment?.attachmentId === kept[index].attachment.attachmentId)
 
 /** A listed card's images: the route's url for each, with its pixel size and caption. */
 const listedImages = (cardId, images) => images.map(({ width, height, caption }, index) => ({
@@ -70,8 +74,12 @@ const listedImages = (cardId, images) => images.map(({ width, height, caption },
  * @param {object} options
  * @param {string} options.imageDirectory absolute directory of core's copies of card images (main:
  *   <profile home>/fishball/question-images); a card's copies go when it settles
+ * @param {(agent: object, parts: object[]) => Promise<{ok: true, content: object[]} | {ok: false, code: string}>} [options.admitAttachments]
+ *   the durable blocks of a send's composer attachments for the manager's agent (attachments.js
+ *   `createAnswerAttachments`), or the send's refusal; without it a send with attachments is refused
  */
-export function createQuestionCards({ table, resolveAgent, ownsSession, flush, watchSession, logger, waiting, managerSessionId, imageDirectory }) {
+export function createQuestionCards({ table, resolveAgent, ownsSession, flush, watchSession, logger, waiting, managerSessionId, imageDirectory,
+  admitAttachments = async () => refusal(REFUSAL.operationFailed) }) {
   const listeners = new Set()
   const images = createImageStore(imageDirectory)
   const warnFailed = (error) => logger?.warn(ASK_LOG.commitFailed, Q.kind, codeOf(error))
@@ -139,9 +147,16 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     return reply === undefined ? [] : [{ record, reply }]
   })
   const textOf = (parts) => replyText(parts.map(({ record, reply }) => ({ record, answers: reply.answers })))
+  // Every share of a reply keeps the same attachment blocks (the send's), so any share tells them.
+  const keptAttachments = (reply) => reply?.attachments ?? []
+  const attachmentsOf = (parts) => keptAttachments(parts[0]?.reply)
   const admitted = (live, id) => live.session.snapshotEvents().find((event) => event.type === Q.event.admitted && event.data.id === id)?.data
   const pendingIn = (live, id) => [live.inbox.nextStep, live.inbox.nextTurn].some((list) => list.some((message) => message.id === id))
-  const messageOf = (messageId) => freezeMessage({ id: messageId, role: 'user', source: Q.replySource, content: [textBlock(textOf(partsOf(messageId)))] })
+  // The text first, then the send's attachments in the order the composer held them (a normal message's order).
+  const messageOf = (messageId) => {
+    const parts = partsOf(messageId)
+    return freezeMessage({ id: messageId, role: 'user', source: Q.replySource, content: [textBlock(textOf(parts)), ...attachmentsOf(parts)] })
+  }
 
   const confirmedIds = ({ answeredIds = [] }, { answers }) => [...new Set([...answeredIds, ...answers.map(({ id }) => id)])]
   const queuedIds = ({ outbox = [] }) => outbox.flatMap(({ answers }) => answers.map(({ id }) => id))
@@ -219,8 +234,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
       const { record, reply } = parts[0]
       const expected = parts.find(({ reply }) => reply.contentHash !== undefined)?.reply.contentHash
         ?? (parts.length === cardsOfReply(record.cardId, reply).length ? replyContentHash(textOf(parts)) : undefined)
-      const [block] = message.content ?? []
-      if (expected === undefined || message.source?.kind !== Q.replySource.kind || message.content?.length !== 1
+      const [block, ...attached] = message.content ?? []
+      if (expected === undefined || message.source?.kind !== Q.replySource.kind || !sameAttachments(attached, attachmentsOf(parts))
           || block?.type !== 'text' || typeof block.text !== 'string' || replyContentHash(block.text) !== expected) {
         await release(messageId, { returned: true })
         return
@@ -361,12 +376,14 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
    * One send from the pile: `cards` is `[{cardId, answers}]`, each any non-empty set of that card's
    * still-pending questions (the user, 2026-11-30: everything answered in one send reaches Fishball
    * as ONE message, grouped by cardId). All or nothing: the first refusal of any card refuses the
-   * whole send and claims nothing. An exact repeat of a send still in the outboxes is accepted and
-   * sends nothing new.
+   * whole send and claims nothing. An exact repeat of a send still in the outboxes (its attachments
+   * included) is accepted and sends nothing new. `attachments`: the composer's parts the message carries
+   * after its text (attachments.js), admitted before anything is claimed.
    */
-  function answer(cards) {
+  function answer(cards, attachments) {
     const requested = requestedCards(cards)
-    if (requested === undefined) return Promise.resolve(refusal(REFUSAL.invalidArguments))
+    const parts = attachmentPartsOf(attachments)
+    if (requested === undefined || parts === undefined) return Promise.resolve(refusal(REFUSAL.invalidArguments))
     return run(async () => {
       const checked = []
       for (const { cardId, answers: input } of requested) {
@@ -390,8 +407,17 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
       const { sessionId } = checked[0].record
       const live = await resolveAgent(sessionId)
       if (live?.id !== sessionId || checked.some(({ record }) => record.source && !recordOf(record.cardId))) return refusal(REFUSAL.expired)
-      // An exact repeat of a send DSH already holds (or admitted): accepted, nothing new.
-      if (retry !== undefined) return ok
+      // Admitted for the manager's agent (a staged upload is that session's), before anything is claimed, and
+      // before the repeat check below: the stored ids are known only once DSH normalized the images (they are
+      // content-addressed, so admitting a repeat again stores nothing new).
+      const admission = parts.length === 0 ? NO_ATTACHMENTS : await admitAttachments(live, parts)
+      if (!admission.ok) return refusal(admission.code)
+      // An exact repeat of a send DSH already holds (or admitted): accepted, nothing new. The same answers
+      // with other attachments are another send of questions already answered.
+      if (retry !== undefined) {
+        const kept = keptAttachments(checked[0].record.outbox.find((reply) => reply.messageId === retry))
+        return sameAttachments(admission.content, kept) ? ok : refusal(REFUSAL.alreadySettled)
+      }
       // Persist the reply's identity and claim its question IDs on every card before delivery.
       // The writes are per card (the table has no multi-key transaction): a crash between them
       // leaves the later cards unclaimed, so their questions are simply still pending.
@@ -402,7 +428,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
       const contentHash = checked.some(({ record }) => record.source) ? replyContentHash(replyText(checked)) : undefined
       outstanding.set(messageId, cardIds)
       for (const { record, answers } of checked) {
-        const reply = { messageId, answers, cards: cardIds, queuedAt, ...(contentHash === undefined ? {} : { contentHash }) }
+        const reply = { messageId, answers, cards: cardIds, queuedAt, ...(contentHash === undefined ? {} : { contentHash }),
+          ...(admission.content.length === 0 ? {} : { attachments: admission.content }) }
         const answered = new Set(answers.map(({ id }) => id))
         // A re-send of returned answers clears them; those not re-sent stay returned.
         const returnedAnswers = (record.returnedAnswers ?? []).filter(({ id }) => !answered.has(id))

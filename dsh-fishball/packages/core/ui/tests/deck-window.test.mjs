@@ -1,0 +1,294 @@
+/**
+ * The question deck's open window after the owner's send-back (2026-12-11, UI-1…UI-3), black box in the live deck page
+ * (./support/deck-live.mjs: fishball-ui's real entry and asks chunks on DSH's page styles and theme, the conversation
+ * column and LITE's frame inside DSH's app root #root, a stand-in of DSH's composer card), from the requirements alone.
+ * UI-1 No backdrop wall: the sheet (section.fb-deck-sheet of the [data-fishball-deck] root) is filled with DSH's page
+ *      colour (var(--dsw-alias-bg-base)) and draws no box-shadow and no top edge line, light and dark.
+ * UI-2 No pager and no collapse button: no previous / next, no "n / N", no ⌄; their hooks exist nowhere; the head still
+ *      shows "Waiting for you" / "等你处理" (and the sent note after an answer).
+ * UI-3 Click-outside collapse: while open, a completed click anywhere outside the inside regions closes the window (it
+ *      goes, the pile line shows again, sessionStorage 'fishball-asks:open' is cleared), whatever the clicked element
+ *      does with propagation. Inside: (a) every tab and card body, front and back (options, Skip, the scroll area);
+ *      (b) the image viewer (a click closes only the viewer); (c) DSH's composer card [data-composer-card]; (d) floating
+ *      layers portaled to document.body outside the app root. A back tab's click selects and does not close; the
+ *      opening click on the pile is not an outside click; nothing else closes the window (no Escape, no timer).
+ * Techniques: DT (UI-3 click target → closes / stays, DECK-OUTSIDE-DT-01), EP (UI-1 widths × themes; UI-2 languages ×
+ * entry counts), BVA (UI-2 one card / three cards), ST (UI-3 open → outside → closed → reopen; press without release;
+ * Escape and idle time; the viewer). The empty band beside a back tab is DECK-HIT-EP-02 (question-deck.test.mjs).
+ */
+import assert from 'node:assert/strict'
+import { after } from 'node:test'
+import { DECK_LIVE, deckLive } from './support/deck-live.mjs'
+import { HOOK, WORDS, deckFrame, entryKey, free, freeCards, qCard, single } from './support/deck-cards.mjs'
+import { HEAD_SPOT, QUIET_MS, closeDeck, deckCase, dshSaw, openedWith, outsideSpot, show, sleep, stepNext, until } from './support/deck-steps.mjs'
+
+const live = deckLive()
+after(() => live.stop())
+const opened = openedWith(live)
+
+/** The rows' own numbers (CSS px / ms) and words. */
+const WIN = Object.freeze({
+  wide: 760, narrow: 520, cards: 5,
+  /** A column so tall that the transcript shows above the capped (720px) window, the pile line still in the viewport. */
+  tall: 880,
+  /** How long a row watches that a window stays open (past the close motion and the head's sent note). */
+  stayMs: 800, idleMs: 3200,
+  title: Object.freeze({ en: 'Waiting for you', zh: '等你处理' }),
+  /** A pager count "n / N". */
+  pagerCount: /\b\d+\s*\/\s*\d+\b/,
+  /** A flat line: a painted pseudo-element at most this tall (px). */
+  lineMaxPx: 2,
+  floating: 'fbtest-floating-layer',
+  svg: 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="400" height="300" fill="#a33"/></svg>'),
+})
+
+// ============================================================================ UI-1 no backdrop wall
+/** Page-side: the sheet's paint against DSH's page colour token resolved in the same app root. */
+const BACKDROP = String(function backdrop() {
+  const root = document.querySelector('[data-fishball-deck]')
+  const sheet = root?.querySelector('section.fb-deck-sheet')
+  if (!sheet) return null
+  const probe = document.createElement('div')
+  probe.style.background = 'var(--dsw-alias-bg-base)'
+  ;(document.getElementById('root') ?? document.body).appendChild(probe)
+  const token = getComputedStyle(probe).backgroundColor
+  probe.remove()
+  const paint = (el, pseudo) => { const s = getComputedStyle(el, pseudo); return { content: s.content, background: s.backgroundColor, shadow: s.boxShadow, borderTop: s.borderTopStyle === 'none' ? '0px' : s.borderTopWidth, height: parseFloat(s.height) || 0 } }
+  return { token, sheet: paint(sheet, null), root: paint(root, null), pseudos: [sheet, root].flatMap((el) => ['::before', '::after'].map((p) => ({ on: el === sheet ? 'sheet' : 'root', pseudo: p, ...paint(el, p) }))) }
+})
+for (const [theme, dark] of [['light', false], ['dark', true]]) {
+  for (const width of [WIN.wide, WIN.narrow]) {
+    deckCase('DECK-BACKDROP-EP-01', theme + ' ' + width + 'px', 'UI-1 (' + theme + ' theme, a ' + width + 'px column): the open sheet\'s background is DSH\'s page colour var(--dsw-alias-bg-base); the sheet and the window root draw no box-shadow and no top border, and no ::before / ::after paints a shadow, a top border or a flat line', async (t) => {
+      const d = await opened(t, deckFrame(freeCards(3, 'FBTEST-BG')), { width })
+      if (dark) { await d.run('document.body.setAttribute("data-ds-dark-theme", ""), true'); await d.settle() }
+      const m = await d.run('(' + BACKDROP + ')()')
+      t.diagnostic(show(m))
+      assert.ok(m, 'the window is open')
+      assert.equal(m.sheet.background, m.token, 'the sheet is filled with DSH\'s page colour')
+      for (const [name, p] of [['sheet', m.sheet], ['root', m.root]]) {
+        assert.equal(p.shadow, 'none', name + ': no box-shadow')
+        assert.equal(p.borderTop, '0px', name + ': no top edge line (border-top)')
+      }
+      const painted = m.pseudos.filter((p) => p.content !== 'none' && p.content !== 'normal')
+      assert.deepEqual(painted.filter((p) => p.shadow !== 'none' || p.borderTop !== '0px' || (p.height <= WIN.lineMaxPx && p.height > 0 && !/rgba\(0, 0, 0, 0\)|transparent/.test(p.background))), [], 'no pseudo-element draws a shadow or an edge line')
+    })
+  }
+}
+
+// ============================================================================ UI-2 no pager, no collapse button
+/** Page-side: the window's head: the visible buttons and the text outside the folder stack. */
+const HEAD = String(function head() {
+  const root = document.querySelector('[data-fishball-deck]')
+  if (!root) return null
+  const stack = root.querySelector('.fb-deck-stack')
+  const outside = (el) => !stack || !stack.contains(el)
+  const shown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'
+  const texts = []
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) if (outside(n.parentElement) && n.textContent.trim() && shown(n.parentElement)) texts.push(n.textContent.trim())
+  return { buttons: [...root.querySelectorAll('button, [role="button"]')].filter((b) => outside(b) && shown(b)).map((b) => b.getAttribute('aria-label') ?? b.textContent.trim()), text: texts.join(' ') }
+})
+for (const lang of ['en', 'zh']) {
+  for (const n of [1, 3]) {
+    deckCase('DECK-HEAD-EP-01', lang + ', ' + n + ' card(s)', 'UI-2 (' + lang + ', ' + n + ' card(s)): the open window\'s head shows "' + WIN.title[lang] + '" and nothing to press: no previous / next button, no "n / N" count, no close / collapse chevron; data-fishball-deck-prev / -next / -count / -close exist nowhere in the document', async (t) => {
+      const d = await opened(t, deckFrame(freeCards(n, 'FBTEST-HEAD')), { lang })
+      const s = await d.state()
+      assert.equal(s.pager, 0, 'the pager / collapse hooks exist: ' + show(HOOK.removedPager))
+      const head = await d.run('(' + HEAD + ')()')
+      t.diagnostic(show(head))
+      assert.ok(head.text.includes(WIN.title[lang]), 'the head shows its title: ' + head.text)
+      assert.deepEqual(head.buttons, [], 'no button in the head (outside the cards)')
+      assert.doesNotMatch(head.text, WIN.pagerCount, 'no "n / N" count')
+    })
+  }
+}
+deckCase('DECK-HEAD-ST-01', 'sent note', 'UI-2: three cards; the front answered from DSH\'s composer → the head shows the sent note "' + WORDS.sent(1) + ' … ' + WORDS.sentTail + '" in place of its title, still with no pager; when the note goes the title "' + WIN.title.en + '" is back', async (t) => {
+  const d = await opened(t, deckFrame(freeCards(3, 'FBTEST-NOTE')))
+  await d.setDraft('FBTEST noted')
+  await d.enter()
+  const noted = await until(d, (x) => x.sent.length > 0)
+  assert.equal(noted.sent.length, 1, 'the sent note shows')
+  assert.ok(noted.sent[0].text.includes(WORDS.sent(1)) && noted.sent[0].text.includes(WORDS.sentTail), noted.sent[0].text)
+  assert.equal(noted.pager, 0)
+  const gone = await until(d, (x) => x.sent.length === 0, 8000)
+  assert.deepEqual(gone.sent, [])
+  assert.ok((await d.run('(' + HEAD + ')()')).text.includes(WIN.title.en), 'the title is back')
+})
+
+// ============================================================================ UI-3 click outside collapses (DT)
+/** Page-side: what is the top element at (x, y), described ([data-fishball-deck] part, composer, transcript, …). */
+const TOP_AT = String(function topAt(x, y) {
+  const el = document.elementFromPoint(x, y)
+  if (!el) return null
+  return { tag: el.tagName.toLowerCase(), id: el.id || null, deck: !!el.closest('[data-fishball-deck]'), stack: !!el.closest('.fb-deck-tab, .fb-deck-body'), composer: !!el.closest('[data-composer-card]'), viewer: !!el.closest('[data-fishball-deck-viewer]'), app: !!el.closest('#root') }
+})
+const topAt = (d, p) => d.run('(' + TOP_AT + ')(' + p.x + ',' + p.y + ')')
+/** Page-side: the centre of the first `selector` when the top element there is it or inside it; null otherwise. */
+const OWN_SPOT = String(function ownSpot(selector) {
+  const el = document.querySelector(selector)
+  if (!el) return null
+  const r = el.getBoundingClientRect()
+  const mine = (x, y) => { const at = document.elementFromPoint(x, y); return !!at && (at === el || el.contains(at)) }
+  const c = { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  if (mine(c.x, c.y)) return c
+  for (let y = r.top + 1; y < r.bottom; y += 3) for (let x = r.left + 2; x < r.right; x += 6) if (mine(x, y)) return { x, y }
+  return null
+})
+async function ownSpot(d, selector) {
+  const p = await d.run('(' + OWN_SPOT + ')(' + JSON.stringify(selector) + ')')
+  assert.ok(p, 'precondition: a reachable point of ' + selector)
+  return p
+}
+/** Page-side: a point of a back card's body (any depth) whose top element is that body, or null. */
+const BACK_BODY_SPOT = String(function backBodySpot() {
+  for (const layer of document.querySelectorAll('.fb-deck-layer.fb-deck-back')) {
+    const body = layer.querySelector('.fb-deck-body')
+    const r = body?.getBoundingClientRect()
+    if (!r) continue
+    for (let y = r.top + 1; y < r.bottom; y += 2) for (let x = r.left + 2; x < r.right; x += 12) if (document.elementFromPoint(x, y)?.closest('.fb-deck-body') === body) return { x, y }
+  }
+  return null
+})
+/** Page-side: a floating layer portaled to document.body (outside #root), over the window, holding a button; answers its centre. */
+const FLOATING = String(function floating(id) {
+  const sheet = document.querySelector('section.fb-deck-sheet').getBoundingClientRect()
+  const layer = document.createElement('div')
+  layer.id = id
+  layer.setAttribute('role', 'menu')
+  layer.style.cssText = 'position:fixed;z-index:2147483647;background:#fff;border:1px solid #888;width:180px;height:60px;left:' + (sheet.left + 24) + 'px;top:' + (Math.max(sheet.top, 0) + 24) + 'px'
+  const item = document.createElement('button')
+  item.type = 'button'
+  item.setAttribute('role', 'menuitem')
+  item.textContent = 'fbtest model'
+  layer.append(item)
+  document.body.append(layer)
+  const r = item.getBoundingClientRect()
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+})
+/** Page-side: every pointer and click event on `selector` stops propagation (bubble and capture at the target). */
+const STOPPER = String(function stopper(selector) {
+  const el = document.querySelector(selector)
+  for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) { el.addEventListener(type, (e) => { e.stopPropagation(); e.stopImmediatePropagation() }); el.addEventListener(type, (e) => e.stopPropagation(), true) }
+  return true
+})
+
+/** The LITE frame's sidebar and header controls (inside #root, below the column). */
+const PAGE = Object.freeze({ sidebar: '#fb-sidebar-search', header: '#fb-header-action', transcript: '#' + DECK_LIVE.ids.transcript })
+/**
+ * DT rows: [row, closes, where (answers the point to click, after any set-up), options (page), cards].
+ * Inside rows (stays open) and outside rows (closes).
+ */
+const TARGETS = Object.freeze([
+  ['the front card\'s tab', false, (d) => ownSpot(d, HOOK.front + ' .fb-deck-tab')],
+  ['the front card\'s question text (its body)', false, (d) => ownSpot(d, HOOK.front + ' .fb-deck-q-text')],
+  ['the front card\'s scroll area', false, (d) => ownSpot(d, HOOK.front + ' [data-fishball-deck-scroll]')],
+  ['an option', false, (d) => ownSpot(d, HOOK.option('FBTEST-OUT one'))],
+  ['Skip', false, (d) => ownSpot(d, HOOK.skip)],
+  ['a back card\'s body (a visible part)', false, async (d) => { const p = await d.run('(' + BACK_BODY_SPOT + ')()'); assert.ok(p, 'precondition: a visible part of a back body'); return p }],
+  ['DSH\'s composer editor', false, (d) => ownSpot(d, HOOK.dshInput)],
+  ['DSH\'s command-menu button', false, (d) => ownSpot(d, DECK_LIVE.composer.menu)],
+  ['DSH\'s send button (an empty draft: DSH\'s own)', false, (d) => ownSpot(d, HOOK.dshSend)],
+  ['DSH\'s composer card\'s own padding', false, async (d) => {
+    const r = await d.run('(() => { const c = document.querySelector(' + JSON.stringify('#' + DECK_LIVE.ids.composer + ' ' + DECK_LIVE.composer.card) + ').getBoundingClientRect(); return { x: c.left + 2, y: c.top + 2 } })()')
+    return r
+  }],
+  ['a floating layer portaled to the body (outside the app root)', false, (d) => d.run('(' + FLOATING + ')(' + JSON.stringify(WIN.floating) + ')')],
+  ['the window head\'s title line', true, async (d) => { const p = await d.run('(' + HEAD_SPOT + ')(' + JSON.stringify(Object.values(WIN.title)) + ')'); assert.ok(p, 'precondition: the title text is reachable'); return p }],
+  ['the window\'s empty sheet (no card under it)', true, (d) => outsideSpot(d)],
+  ['the page sidebar', true, (d) => ownSpot(d, PAGE.sidebar)],
+  ['a page header action (elsewhere in the app root)', true, (d) => ownSpot(d, PAGE.header)],
+  ['the page sidebar, stopping propagation', true, async (d) => { await d.run('(' + STOPPER + ')(' + JSON.stringify(PAGE.sidebar) + ')'); return ownSpot(d, PAGE.sidebar) }],
+  ['the transcript above the capped window', true, (d) => ownSpot(d, PAGE.transcript), { height: WIN.tall }],
+])
+/** Assert the window closed as UI-3 says (gone, the pile line back, open not stored). */
+async function assertClosed(d, note) {
+  const s = await until(d, (x) => x.deck === null)
+  assert.equal(s.deck, null, note + ': the window closes')
+  assert.notEqual(s.storage.open, '1', note + ': sessionStorage open cleared')
+  assert.equal(s.pile?.visible, true, note + ': the pile line shows again')
+  return s
+}
+/** Assert the window stays open over the watch period. */
+async function assertStaysOpen(d, note, ms = WIN.stayMs) {
+  await sleep(ms)
+  const s = await d.state()
+  assert.ok(s.deck, note + ': the window stays open')
+  assert.equal(s.storage.open, '1', note + ': open stays stored')
+  return s
+}
+for (const [row, closes, where, options = {}] of TARGETS) {
+  deckCase('DECK-OUTSIDE-DT-01', row, 'UI-3: the window open (' + WIN.cards + ' cards, DSH\'s draft empty); a click on ' + row + ' → ' + (closes ? 'outside: the window closes, the pile line shows again, fishball-asks:open is cleared' : 'inside: the window stays open'), async (t) => {
+    const cards = [qCard([single('q', 'FBTEST-OUT pick?', ['FBTEST-OUT one', 'FBTEST-OUT two'])]), ...freeCards(WIN.cards - 1, 'FBTEST-OUT')]
+    const d = await opened(t, deckFrame(cards), { width: WIN.wide, ...options })
+    await sleep(QUIET_MS)
+    const p = await where(d)
+    t.diagnostic(show({ point: p, top: await topAt(d, p) }))
+    await d.click(p.x, p.y)
+    if (closes) { await assertClosed(d, row); return }
+    const s = await assertStaysOpen(d, row)
+    if (row.startsWith('DSH\'s send button')) assert.equal(await dshSaw(d, 'click'), 1, 'DSH\'s own handler took the click')
+    if (row.startsWith('DSH\'s command-menu')) assert.equal(await dshSaw(d, 'menu'), 1, 'DSH\'s own handler took the click')
+    if (row === 'Skip') assert.equal(s.deck.front.key, entryKey(cards[1]), 'Skip moved on')
+  })
+}
+
+deckCase('DECK-OUTSIDE-DT-02', 'a back tab selects', 'UI-3: a click on a back card\'s tab is inside: that card comes to the front and the window stays open', async (t) => {
+  const cards = freeCards(3, 'FBTEST-TAB')
+  const d = await opened(t, deckFrame(cards), { width: WIN.wide })
+  const s = await stepNext(d)
+  assert.equal(s.deck.front.key, entryKey(cards[1]))
+  await assertStaysOpen(d, 'after the back tab')
+})
+
+for (const close of ['click', 'Escape']) {
+  deckCase('DECK-OUTSIDE-DT-03', 'the image viewer, ' + close, 'UI-3 (b): an image opened in the viewer; ' + (close === 'click' ? 'a click on the viewer' : 'Escape') + ' closes only the viewer: the window stays open with the same card in front', async (t) => {
+    const card = qCard([free('q', 'FBTEST-VIEW?')], { context: 'FBTEST view', images: [{ url: WIN.svg, width: 400, height: 300 }] })
+    const d = await opened(t, deckFrame([card, qCard([free('q', 'FBTEST-VIEW other?')])]))
+    await d.clickOn(HOOK.figure + ' button')
+    assert.equal((await until(d, (x) => x.viewer)).viewer, true, 'precondition: the viewer opened')
+    if (close === 'click') await d.clickOn(HOOK.viewer)
+    else await d.key('Escape')
+    assert.equal((await until(d, (x) => !x.viewer)).viewer, false, 'the viewer closed')
+    const s = await assertStaysOpen(d, 'after the viewer closed')
+    assert.equal(s.deck.front.key, entryKey(card))
+  })
+}
+
+// ============================================================================ UI-3 state transitions
+deckCase('DECK-OUTSIDE-ST-01', 'open → outside → reopen', 'UI-3: opened from the pile → the opening click does not close it (still open after ' + WIN.stayMs + 'ms); a click outside → closed; a click in the transcript region while closed changes nothing; the pile clicked again → open and it stays open; outside again → closed', async (t) => {
+  const d = await opened(t, deckFrame(freeCards(2, 'FBTEST-ST')))
+  await assertStaysOpen(d, 'after the opening click')
+  await closeDeck(d)
+  await assertClosed(d, 'first close')
+  const side = await ownSpot(d, PAGE.sidebar)
+  await d.click(side.x, side.y)
+  await sleep(WIN.stayMs)
+  const still = await d.state()
+  assert.equal(still.deck, null, 'a click while closed opens nothing')
+  assert.equal(still.pile?.visible, true)
+  await d.openDeck()
+  await assertStaysOpen(d, 'reopened')
+  await closeDeck(d)
+  await assertClosed(d, 'second close')
+})
+
+deckCase('DECK-OUTSIDE-ST-02', 'a completed click only', 'UI-3: the left button pressed outside the cards and held → the window stays open; released there (the click completes) → it closes', async (t) => {
+  const d = await opened(t, deckFrame(freeCards(2, 'FBTEST-PRESS')))
+  const p = await ownSpot(d, PAGE.sidebar)
+  await d.press(p.x, p.y)
+  await assertStaysOpen(d, 'pressed, not released')
+  await d.releaseAt(p.x, p.y)
+  await assertClosed(d, 'released')
+})
+
+deckCase('DECK-OUTSIDE-ST-03', 'no other trigger', 'UI-3: no Escape (focus in DSH\'s editor, then on the page) and no timer (' + WIN.idleMs + 'ms idle) closes the window; a click outside then does', async (t) => {
+  const d = await opened(t, deckFrame(freeCards(2, 'FBTEST-ESC')))
+  await d.focusEditor()
+  await d.key('Escape')
+  await assertStaysOpen(d, 'Escape in DSH\'s editor')
+  await d.run('(document.activeElement?.blur?.(), true)')
+  await d.key('Escape')
+  await assertStaysOpen(d, 'Escape on the page')
+  await assertStaysOpen(d, 'idle', WIN.idleMs)
+  await closeDeck(d)
+})

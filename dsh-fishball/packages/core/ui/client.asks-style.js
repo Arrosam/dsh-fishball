@@ -11,8 +11,8 @@ window.__ModuleLoader__.load({
       const C = Object.freeze({
         id: 'fishball-asks-style', pile: 'fb-deck-pile', miniTabs: 'fb-deck-mini-tabs', dot: 'fb-deck-dot', count: 'fb-deck-count',
         peek: 'fb-deck-peek', chevron: 'fb-deck-chevron', sentLine: 'fb-deck-sent', tick: 'fb-deck-tick', wait: 'fb-deck-wait',
-        label: 'fb-deck-label', seat: 'fb-deck-seat', sheet: 'fb-deck-sheet', head: 'fb-deck-head', hello: 'fb-deck-hello', gap: 'fb-deck-gap',
-        nav: 'fb-deck-nav', icon: 'fb-deck-icon', stack: 'fb-deck-stack', layer: 'fb-deck-layer', back: 'fb-deck-back', front: 'fb-deck-front',
+        label: 'fb-deck-label', seat: 'fb-deck-seat', sheet: 'fb-deck-sheet', head: 'fb-deck-head', hello: 'fb-deck-hello',
+        stack: 'fb-deck-stack', layer: 'fb-deck-layer', back: 'fb-deck-back', front: 'fb-deck-front',
         tab: 'fb-deck-tab', tag: 'fb-deck-tag', title: 'fb-deck-title', body: 'fb-deck-body', scrollWrap: 'fb-deck-scrollwrap',
         scroll: 'fb-deck-scroll', message: 'fb-deck-message', meta: 'fb-deck-meta', chips: 'fb-deck-chips', chip: 'fb-deck-chip',
         shield: 'fb-deck-shield', time: 'fb-deck-time', context: 'fb-deck-context', figure: 'fb-deck-figure', detail: 'fb-deck-detail',
@@ -31,9 +31,10 @@ window.__ModuleLoader__.load({
       const kindRules = Object.entries(ASKS_UI.kindInk).map(([kind, ink]) => `[${A.kind}="${kind}"]{--fb-kind:var(${ink})}`)
       const backSurfaces = LAYOUT.backSurfacePercent.map((share, index) => `.${C.back}[${A.depth}="${index + 1}"]{--fb-surf:color-mix(in srgb,var(--fb-card) ${share}%,var(--fb-sheet))}`)
       const css = [
-        // Surfaces (v3 ①): the window one step off the page, cards one step lighter than the window, and
-        // an edge that differs from both, mixed from DSH's own tokens so both themes follow.
-        `.${C.seat},.${C.pile}{--fb-sheet:color-mix(in srgb,var(--dsw-alias-bg-base) 94%,var(--dsw-alias-label-primary));--fb-card:var(--dsw-specific-input-major);--fb-edge-base:color-mix(in srgb,var(--dsw-alias-bg-base) 80%,var(--dsw-alias-label-primary));--fb-lift:var(--dsw-alias-bg-mask-1);--fb-ease:cubic-bezier(.2,0,0,1);--fb-t:180ms;--fb-ok:var(--dsw-alias-state-success-primary);--fb-hover-lift:${HOVER.lift}px;--fb-hover-ms:${HOVER.ms}ms;--fb-img-max:${IMAGE.maxH.wide}px}`,
+        // Surfaces (v3 ①): the window is the page itself (the owner, 2026-12-11: its own backdrop wall behind the
+        // tabs was redundant; it keeps the page colour only so the transcript under it stays hidden), cards one
+        // step lighter, and an edge that differs from both, mixed from DSH's own tokens so both themes follow.
+        `.${C.seat},.${C.pile}{--fb-sheet:var(--dsw-alias-bg-base);--fb-card:var(--dsw-specific-input-major);--fb-edge-base:color-mix(in srgb,var(--dsw-alias-bg-base) 80%,var(--dsw-alias-label-primary));--fb-lift:var(--dsw-alias-bg-mask-1);--fb-ease:cubic-bezier(.2,0,0,1);--fb-t:180ms;--fb-ok:var(--dsw-alias-state-success-primary);--fb-hover-lift:${HOVER.lift}px;--fb-hover-ms:${HOVER.ms}ms;--fb-img-max:${IMAGE.maxH.wide}px}`,
         `.${C.seat} *,.${C.seat} *::before,.${C.seat} *::after,.${C.pile} *{box-sizing:border-box}`,
         ...kindRules,
         // The closed pile: one line above the composer, little folder tabs peeking above it. It is a grid
@@ -57,7 +58,7 @@ window.__ModuleLoader__.load({
         '@keyframes fb-deck-pulse{50%{opacity:.25}}',
         // The open dock: the window lies OVER the conversation above DSH's composer (v4 ②, v5 ①).
         `.${C.seat}{position:relative;container-type:inline-size;display:flex;flex-direction:column}`,
-        `.${C.sheet}{position:absolute;left:0;right:0;bottom:100%;z-index:1;display:flex;flex-direction:column;padding:0 var(--fb-side) 8px;background:var(--fb-sheet);box-shadow:0 -.5px 0 var(--dsw-alias-border-l2),0 -10px 24px -14px var(--fb-lift);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13)}`,
+        `.${C.sheet}{position:absolute;left:0;right:0;bottom:100%;z-index:1;display:flex;flex-direction:column;padding:0 var(--fb-side) 8px;background:var(--fb-sheet);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13)}`,
         `.${C.seat}{--fb-side:${LAYOUT.wide.side}px}`,
         // The window's content keeps the composer card's width (DSH's shared width axis), so the card lines up
         // with DSH's composer below it, on any column width.
@@ -67,14 +68,7 @@ window.__ModuleLoader__.load({
         `.${C.hello}{display:inline-flex;align-items:center;gap:8px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}`,
         `.${C.hello}::before{content:'';flex:none;width:8px;height:8px;border-radius:50%;background:var(--dsw-alias-state-business-primary);box-shadow:0 0 0 3px color-mix(in srgb,var(--dsw-alias-state-business-primary) 22%,transparent);animation:fb-deck-breathe 2.4s ease-in-out infinite}`,
         '@keyframes fb-deck-breathe{50%{box-shadow:0 0 0 6px transparent}}',
-        `.${C.gap}{flex:1}`,
-        // A fixed-width count: ‹ › never shift as it changes (v4 ④).
-        `.${C.nav}{display:inline-flex;align-items:center;gap:2px;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}`,
-        `.${C.nav} .${C.count}{display:inline-block;min-width:46px;text-align:center;color:inherit}`,
-        `.${C.icon}{flex:none;display:grid;place-items:center;width:28px;height:28px;padding:0;border:0;border-radius:var(--dsw-radius-sm);background:none;color:var(--dsw-alias-label-secondary);cursor:pointer}`,
-        `.${C.icon}:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}`,
-        `.${C.icon}:disabled{opacity:.35;cursor:default}`,
-        `.${C.icon}:focus-visible,.${C.option}:focus-visible,.${C.ghostBtn}:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-alias-state-business-primary);outline-offset:1px}`,
+        `.${C.option}:focus-visible,.${C.ghostBtn}:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-alias-state-business-primary);outline-offset:1px}`,
         // The folder stack (v3 ⑥, v4 ①). Back layers take NO z-index, so they paint deepest-first by DOM order.
         `.${C.stack}{position:relative;flex:1 1 auto;display:flex;flex-direction:column;min-height:0}`,
         // THE HIT AREA (the owner's correction of the v9 mockup, 2026-12-10): a layer's box is wider than

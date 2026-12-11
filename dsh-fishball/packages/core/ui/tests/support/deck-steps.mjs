@@ -86,10 +86,106 @@ export async function assertNoPost(d, note = '') {
 }
 /** DSH's own handlers saw exactly 'n' gestures of 'kind' (key | click | menu). */
 export const dshSaw = async (d, kind, other = false) => (await d.dsh(other)).filter((g) => g.kind === kind).length
-/** Close ⌄ and wait until the window is gone; answers the state. */
+// ------------------------------------------------------------------ switching and closing without the pager (UI-2/UI-3)
+/** Page-side: a point of back card `key`'s own tab that is the top element there (its centre when visible), or null. */
+export const TAB_SPOT = String(function tabSpot(key) {
+  const layer = [...document.querySelectorAll('.fb-deck-layer.fb-deck-back')].find((el) => el.getAttribute('data-key') === key)
+  const tab = layer?.querySelector('.fb-deck-tab')
+  if (!tab) return null
+  const r = tab.getBoundingClientRect()
+  const mine = (x, y) => document.elementFromPoint(x, y)?.closest('.fb-deck-tab') === tab
+  const c = { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  if (mine(c.x, c.y)) return c
+  for (let y = r.top + 1; y < r.bottom; y += 2) for (let x = r.left + 2; x < r.right; x += 8) if (mine(x, y)) return { x, y }
+  return null
+})
+export const tabSpot = (d, key) => d.run('(' + TAB_SPOT + ')(' + JSON.stringify(key) + ')')
+/** A reachable point of `key`'s back tab once it stopped moving (the same point twice in a row), or null. */
+export async function steadyTabSpot(d, key, budget = POLL.budgetMs) {
+  const end = Date.now() + budget
+  let last = await tabSpot(d, key)
+  while (Date.now() < end) {
+    await sleep(POLL.everyMs * 2)
+    const now = await tabSpot(d, key)
+    if (now && last && show(now) === show(last)) return now
+    last = now
+  }
+  return last
+}
+/** Click back card `key`'s tab (the remaining switch gesture, UI-2) and wait until it is the front; answers the state. */
+export async function clickBackTab(d, key) {
+  const p = await steadyTabSpot(d, key)
+  assert.ok(p, 'precondition: the back tab of ' + key + ' is reachable: ' + show((await d.state()).deck?.backs))
+  await d.click(p.x, p.y)
+  return until(d, (s) => s.deck?.front?.key === key)
+}
+/** The next card to the front: a click on the tab of the card right behind the front (depth 1). */
+export async function stepNext(d) {
+  const s = await d.state()
+  const next = s.deck?.backs?.find((b) => b.depth === 1)
+  assert.ok(next, 'precondition: a card behind the front: ' + show(s.deck))
+  return clickBackTab(d, next.key)
+}
+/** Bring `key` to the front by back-tab clicks (its own tab when drawn, else the deepest one's); answers the state. */
+export async function switchTo(d, key, n = 8) {
+  let s = await d.state()
+  for (let i = 0; i < n && s.deck && s.deck.front?.key !== key; i++) {
+    const back = s.deck.backs.find((b) => b.key === key) ?? s.deck.backs.at(-1)
+    if (!back) break
+    s = await clickBackTab(d, back.key)
+  }
+  assert.equal(s.deck?.front?.key, key, 'precondition: ' + key + ' is the front: ' + show(s.deck && [s.deck.front?.key, ...s.deck.backs.map((b) => b.key)]))
+  return s
+}
+/**
+ * Page-side: a point of the open window that is outside the folder stack (UI-3: the head or the empty sheet around the
+ * cards; no tab, card body, control or viewer under it), scanning the sheet from its top; null when none.
+ */
+export const OUTSIDE_SPOT = String(function outsideSpot() {
+  const root = document.querySelector('[data-fishball-deck]')
+  const sheet = root?.querySelector('section.fb-deck-sheet') ?? root
+  if (!sheet) return null
+  const r = sheet.getBoundingClientRect()
+  const inside = '.fb-deck-tab, .fb-deck-body, [data-fishball-deck-front], [data-fishball-deck-viewer], .fb-deck-ghost, button, a, [role="button"], [data-composer-card]'
+  for (let y = Math.max(r.top, 0) + 2; y < Math.min(r.bottom, innerHeight); y += 4) {
+    for (let x = r.left + 2; x < r.right; x += 8) {
+      const el = document.elementFromPoint(x, y)
+      if (el && root.contains(el) && !el.closest(inside)) return { x, y }
+    }
+  }
+  return null
+})
+/**
+ * Page-side: the centre of the window head's title text ("Waiting for you" / "等你处理", any of `words`) when the top
+ * element there is in the window, outside the folder stack; null otherwise.
+ */
+export const HEAD_SPOT = String(function headSpot(words) {
+  const root = document.querySelector('[data-fishball-deck]')
+  if (!root) return null
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    if (!words.some((w) => n.textContent.includes(w)) || n.parentElement.closest('.fb-deck-stack')) continue
+    const range = document.createRange()
+    range.selectNodeContents(n)
+    const r = range.getBoundingClientRect()
+    if (!r.width || !r.height) continue
+    const p = { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    const el = document.elementFromPoint(p.x, p.y)
+    if (el && root.contains(el) && !el.closest('.fb-deck-stack')) return p
+  }
+  return null
+})
+/** A point outside the folder stack inside the open window (UI-3); asserts there is one. */
+export async function outsideSpot(d) {
+  const p = await d.run('(' + OUTSIDE_SPOT + ')()')
+  assert.ok(p, 'precondition: a point of the window outside the cards: ' + show((await d.state()).deck?.box))
+  return p
+}
+/** Close the window by a click outside the cards (UI-3) and wait until it is gone; answers the state. */
 export async function closeDeck(d) {
-  await d.clickOn(HOOK.close)
+  const p = await outsideSpot(d)
+  await d.click(p.x, p.y)
   const s = await until(d, (x) => x.deck === null)
-  assert.equal(s.deck, null, 'the window closed')
+  assert.equal(s.deck, null, 'a click outside the cards closed the window')
   return s
 }

@@ -22,6 +22,8 @@ export const SUBJECT = Object.freeze({
   questions: src('asks', 'questions.js'),
   notices: src('asks', 'notices.js'),
   routes: src('asks', 'routes.js'),
+  /** The answer's attachments (CORE-1/2, the owner's send-back 2026-12-11): attachmentPartsOf, createAnswerAttachments. */
+  attachments: src('asks', 'attachments.js'),
   persona: src('persona.js'),
   /** The removed permission card store (R2): it must not come back. */
   removedStore: Object.freeze([src('asks', 'index.js'), src('asks', 'store.js')]),
@@ -36,6 +38,8 @@ export const CODE = Object.freeze({
   unknownTarget: SEAM_TARGETS.refusal.unknownTarget,
   expired: REFUSAL.expired,
   alreadySettled: REFUSAL.alreadySettled,
+  operationFailed: REFUSAL.operationFailed,
+  imagesUnsupported: REFUSAL.imagesUnsupported,
 })
 
 /** The owner-only Fetch routes and their documented statuses (R2; image: question card images, 2026-12-10). */
@@ -69,6 +73,9 @@ export const DSH = Object.freeze({
   storageDomain: 'dsh-storage-domain',
   storageJson: 'dsh-storage-json',
   jsonBackend: 'json',
+  /** DSH's attachment package (AttachmentError) and one of its codes. */
+  attachment: 'dsh-attachment',
+  attachmentCode: 'INVALID_IMAGE_BASE64',
 })
 
 /** DSH's live agent vocabulary the stand-in manager speaks (world.mjs FakeManager). */

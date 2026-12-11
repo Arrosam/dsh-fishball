@@ -268,3 +268,27 @@ rows as the projected source); through the real manager: [../manager/question-co
 
 Retired with approach D: CARD-COMPOSER-EP-01…03, -BVA-01…06, -DT-02…04, -ST-03, -CONTRACT-01 (the block parser and
 its section rules; composer-answer.js is deleted).
+
+## CORE-1…5: the composer's images and files ride with a card answer (the owner's send-back, 2026-12-11)
+
+The deck posts `{cards: [one answer], attachments: [SubmitAttachment parts]}` when DSH's composer held attachments.
+Core checks the parts' shapes (CORE-1), admits them with DSH's own services for the manager's agent (CORE-2), steers ONE
+message `[text block as before, …admitted blocks]` (CORE-3), keeps the blocks with the queued reply for recovery and the
+projected cards' admission check (CORE-4), and accepts only an exact repeat of a queued send (CORE-5). Rows in
+[attachments.mjs](<attachments.mjs>).
+
+| Id | Technique | Rows |
+| --- | --- | --- |
+| ATTACH-SHAPE-EP-01 ×26 | EP/BVA | attachmentPartsOf: undefined → [], [], one image, a named image, a file, image/file/image → the parts; null, an object, a string, a number, true, [null], ['x'], [{}], a text part, an unknown type, an image without data / mediaType, numeric data / mediaType / name, an image with an extra field, a file without / with a numeric receiptId, a file with an extra field, good parts plus one bad → undefined |
+| ATTACH-ROUTE-DT-01 ×26 | DT | the route passes {cards, attachments} (one / three / []) as service.answer(cards, parts); each malformed value of SHAPE-EP-01 through the real cards → 400 invalid-arguments, admitAttachments never called, nothing steered or claimed; the service's invalid-arguments / images-unsupported / already-settled → 400 / 409 / 409 |
+| ATTACH-ROUTE-ST-01 | ST | the real route: malformed → 400; admission refusals → 409 / 400, nothing steered; then accepted → one message ending with the image's block |
+| ATTACH-ADMIT-BVA-01 | BVA | no parts → {ok: true, content: []}, no service called (none present, no image input) |
+| ATTACH-ADMIT-DT-01 ×11 | DT | inline image / file / a receipt resolving to an image × image input on/off; unknown receipt → invalid-arguments; images off with an image → images-unsupported (admitPromptContent never called); AttachmentError → invalid-arguments; no store / no upload service → operation-failed; receipts resolved for the given agent, in order |
+| ATTACH-ADMIT-EP-01 | EP | png, file, image receipt, named jpeg → the blocks in that order |
+| ATTACH-MSG-EP-01 | EP | an own card answered with [png, file] → admitAttachments(the manager agent, the parts) once; content = [the text block a send without attachments writes, block, block] |
+| ATTACH-MSG-BVA-01 ×2 | BVA | attachments absent / [] → content is exactly one text block |
+| ATTACH-CARDS-DT-01 ×3 | DT | admitAttachments refuses invalid-arguments / images-unsupported / operation-failed → that refusal, nothing steered, the question pending, a later send without attachments accepted |
+| ATTACH-CARDS-DT-02 | DT | no admitAttachments option: a send with attachments → operation-failed, nothing claimed; without attachments as before |
+| ATTACH-REPEAT-ST-01 | ST | queued send with [png, file] → exact repeat ok, nothing new; [png] only / reordered / without → already-settled, nothing sent |
+| ATTACH-CHECK-DT-01 ×5 | DT | a projected card's reply admitted with identical content → accepted; blocks dropped / reordered / an attachmentId changed / an extra block → no onAnswer, given back (pending again, the answer in returnedAnswers) |
+| ATTACH-RECOVER-ST-01 | ST | queued → restart → a re-steered reply has the identical content; the original admitted → the same outcome as without attachments |

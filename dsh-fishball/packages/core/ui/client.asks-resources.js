@@ -35,6 +35,11 @@ window.__ModuleLoader__.load({
         // captured answer, `{cards: [{cardId, answers: [{id, selected, custom?}]}]}`, one card, one question.
         answer: 'api/fishball/asks/answer',
         cardsField: 'cards',
+        // The composer's attachments ride with the answer (the owner, 2026-12-11: answering a card is DSH's native
+        // composer experience, images included): the body's field for them, in DSH's command-attachment wire shape
+        // (SubmitAttachment), which DSH's conversation service (`conversation`) serializes from the draft's ids.
+        attachmentsField: 'attachments',
+        conversation: 'conversation',
         /** sessionStorage keys: the deck's open state and order (together they say which card is expanded), adopted returns. */
         storage: Object.freeze({ open: 'fishball-asks:open', openValue: '1', order: 'fishball-asks:order', adopted: 'fishball-asks:returned' }),
         /**
@@ -81,11 +86,10 @@ window.__ModuleLoader__.load({
         // The front card's scroll area, found again on a copy of it (the drop keeps its scroll position).
         scrollHook: 'data-fishball-deck-scroll',
         // The views' hook attributes (no styling, nothing the CSS reads: DECK_ATTR has those): what the
-        // window looks up again (the count it pops), and stable handles for the tests and the lab.
+        // deck looks up again (the image viewer), and stable handles for the tests and the lab.
         hook: Object.freeze({
           pile: 'data-fishball-asks', stale: 'data-fishball-asks-stale', toggle: 'data-fishball-asks-toggle', pileCount: 'data-fishball-asks-count',
-          deck: 'data-fishball-deck', sent: 'data-fishball-deck-sent', prev: 'data-fishball-deck-prev',
-          next: 'data-fishball-deck-next', count: 'data-fishball-deck-count', close: 'data-fishball-deck-close',
+          deck: 'data-fishball-deck', sent: 'data-fishball-deck-sent',
           card: 'data-fishball-deck-card', front: 'data-fishball-deck-front', context: 'data-fishball-deck-context', detail: 'data-fishball-deck-detail',
           option: 'data-fishball-deck-option', skip: 'data-fishball-deck-skip', viewer: 'data-fishball-deck-viewer',
           pickWarning: 'data-fishball-deck-pick-warning',
@@ -95,7 +99,7 @@ window.__ModuleLoader__.load({
         moreEpsilonPx: 2,
         // An IME confirms a candidate with an Enter whose keyCode is 229 (DSH keymap.ts's guard too).
         imeKeyCode: 229,
-        icon: Object.freeze({ size: 16, navSize: 14, shieldSize: 12, stroke: 1.6 }),
+        icon: Object.freeze({ size: 16, shieldSize: 12, stroke: 1.6 }),
       })
 
       /**
@@ -110,6 +114,9 @@ window.__ModuleLoader__.load({
         side: Object.freeze({ left: 'left', right: 'right' }),
         // The fill of each card behind, as a share of the card colour mixed into the window's (v3 ⑥), by depth.
         backSurfacePercent: Object.freeze([82, 60, 40]),
+        // The window's height cap (the owner, 2026-12-11: on a 4K or portrait screen a full-height deck is hard to
+        // read): at most a comfortable reading height; a longer card scrolls inside it.
+        maxSheetPx: 720,
       })
 
       // The pick tooltip's two timings, and the two moments derived from them once for the CSS and the deck alike:
@@ -162,9 +169,6 @@ window.__ModuleLoader__.load({
       const en = {
         waiting: 'Waiting for you',
         open: 'Open the questions',
-        close: 'Close',
-        previous: 'Previous',
-        next: 'Next',
         skip: 'Skip',
         pickAny: 'Pick any',
         pickClears: PICK_CLEARS,
@@ -180,9 +184,6 @@ window.__ModuleLoader__.load({
       const zh = {
         waiting: '等你处理',
         open: '打开问题',
-        close: '关闭',
-        previous: '上一个',
-        next: '下一个',
         skip: '跳过',
         pickAny: '多选',
         pickClears: PICK_CLEARS,

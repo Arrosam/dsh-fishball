@@ -17,7 +17,7 @@ import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { deckLive } from './support/deck-live.mjs'
 import { HOOK, WORDS, answerBody, deckFrame, entryKey, free, projectedCard, qCard, reviewCard, single } from './support/deck-cards.mjs'
-import { SEND_WAYS, assertPosts, confirmBy, deckCase, dshSaw, openedWith, pick, show, until } from './support/deck-steps.mjs'
+import { SEND_WAYS, assertPosts, confirmBy, deckCase, dshSaw, openedWith, pick, show, stepNext, until } from './support/deck-steps.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -79,7 +79,7 @@ for (const [row, make, shown] of KINDS) {
 }
 
 for (const lang of ['en', 'zh']) {
-  deckCase('DECK-APPROVE-ST-01', 'the line follows the draft ' + lang, 'P2/R5 (' + lang + '): an approval card then a question card: free text in DSH\'s draft → the line; the approving label → gone; words added → back; the approving option clicked twice (the tooltip, then overwritten) → gone; the other option clicked → still absent; › to the question card → none there; ‹ with free text again → back', async (t) => {
+  deckCase('DECK-APPROVE-ST-01', 'the line follows the draft ' + lang, 'P2/R5 (' + lang + '): an approval card then a question card: free text in DSH\'s draft → the line; the approving label → gone; words added → back; the approving option clicked twice (the tooltip, then overwritten) → gone; the other option clicked → still absent; the question card\'s back tab clicked → none there; the approval card\'s back tab clicked with free text again → back', async (t) => {
     const card = approvalCard()
     const other = qCard([single('q', 'FBTEST-AP other?', LABEL.plain)])
     const d = await opened(t, deckFrame([card, other]), { lang })
@@ -94,11 +94,10 @@ for (const lang of ['en', 'zh']) {
       const s = await until(d, (x) => lineOf(x).length === (shown ? 1 : 0))
       assertLine(s, shown, lang, 'after ' + step + ' (draft ' + show(s.draft) + ')')
     }
-    await d.clickOn(HOOK.next)
-    let s = await d.state()
+    let s = await stepNext(d)
     assert.equal(s.deck.front.key, entryKey(other))
     assertLine(await draftLine(d, 'FBTEST free again', false), false, lang, 'a question card')
-    await d.clickOn(HOOK.prev)
+    await stepNext(d)
     s = await until(d, (x) => lineOf(x).length === 1)
     assert.equal(s.deck.front.key, entryKey(card))
     assertLine(s, true, lang, 'back on the approval card')
