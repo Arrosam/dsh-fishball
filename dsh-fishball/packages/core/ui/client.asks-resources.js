@@ -81,6 +81,7 @@ window.__ModuleLoader__.load({
           card: 'data-fishball-deck-card', front: 'data-fishball-deck-front', context: 'data-fishball-deck-context', detail: 'data-fishball-deck-detail',
           option: 'data-fishball-deck-option', skip: 'data-fishball-deck-skip', viewer: 'data-fishball-deck-viewer',
           composer: 'data-fishball-deck-composer', send: 'data-fishball-deck-send', pickWarning: 'data-fishball-deck-pick-warning',
+          notApproving: 'data-fishball-deck-not-approving',
         }),
         // Overflow below this many px is rounding, not "more below" (the fade at the card's lower edge).
         moreEpsilonPx: 2,
@@ -148,6 +149,7 @@ window.__ModuleLoader__.load({
         skipped: 'Skipped',
         pickAny: 'Pick any',
         pickClears: 'Selecting an option will clear the text you typed',
+        notApproving: 'Typed text does not approve. To approve, pick the approving option.',
         'kind.ask': 'Question', 'kind.approval': 'Approval', 'kind.review': 'Review',
         highRisk: 'High risk',
         approves: 'Approves the high-risk action',
@@ -168,6 +170,7 @@ window.__ModuleLoader__.load({
         skipped: '已跳过',
         pickAny: '多选',
         pickClears: '选择选项会覆盖掉输入的文本',
+        notApproving: '输入的文字不会批准该请求。要批准，请选择批准选项。',
         'kind.ask': '问题', 'kind.approval': '审批', 'kind.review': '复核',
         highRisk: '高风险',
         approves: '选择此项即批准该高风险操作',

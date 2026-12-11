@@ -76,6 +76,16 @@ window.__ModuleLoader__.load({
           children)
       }
 
+      /** A one-line notice above the answer field (a pick that would clear typing, text that does not approve). */
+      const WarnLine = ({ hook, text }) => h('p', { className: C.pickWarning, role: 'status', [hook]: true }, text)
+      /**
+       * Whether the field's text is free text on an approval card (it picks no option): only the option marked `approve` approves
+       * (core's rule: free text never does, high-risk.js), so typed text on an approval card is a reply
+       * to Fishball, never a yes. The card says so instead of letting the owner believe it approved (lab,
+       * 2026-12-11: "可以，只允许这一次" was sent, refused as unapproved, and Fishball asked again).
+       */
+      const notApproving = (entry, picked, text) => entry.kind === ASKS_UI.kinds.approval && text.trim() !== '' && !picked.some(Boolean)
+
       /**
        * The answer block (v5 ②③): the question, its options, its answer field (a pick fills it; its arrow
        * or Enter confirms the answer, approach D: the card is the answer editor) and the Skip row.
@@ -102,7 +112,8 @@ window.__ModuleLoader__.load({
               option[ASKS_UI.approveFlag] === true ? h('span', { className: C.approves }, h(Shield), copy.approves) : null,
               option.description ? h('span', null, option.description) : null)))) : null,
           // A pick that would clear the typed text waits for a second click (the owner, 2026-12-11).
-          warned ? h('p', { className: C.pickWarning, role: 'status', [HOOK.pickWarning]: true }, copy.pickClears) : null,
+          warned ? h(WarnLine, { hook: HOOK.pickWarning, text: copy.pickClears }) : null,
+          notApproving(entry, picked, text) ? h(WarnLine, { hook: HOOK.notApproving, text: copy.notApproving }) : null,
           h(ComposerCopy, { ...field, kind: entry.kind }),
           h('footer', { className: C.foot },
             h('span', { className: C.state, [A.ok]: answer ? true : undefined }, state),
