@@ -20,13 +20,11 @@ import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { DECK_LIVE, deckLive } from './support/deck-live.mjs'
 import { HOOK, WORDS, deckFrame, draftOf, entryKey, free, projectedCard, qCard, reviewCard, single } from './support/deck-cards.mjs'
-import { SETTLE, assertDraft, assertNoSendPort, capture, closeDeck, deckCase, draftNow, openedWith, order, pick, show, sleep, until } from './support/deck-steps.mjs'
+import { QUIET_MS, SETTLE, assertDraft, assertNoSendPort, capture, closeDeck, deckCase, draftNow, openedWith, order, pick, show, sleep, until } from './support/deck-steps.mjs'
 
 const live = deckLive()
 after(() => live.stop())
 const opened = openedWith(live)
-/** How long a row waits to show that nothing (more) happened after an edit (ms). */
-const QUIET_MS = 300
 
 /** Test data: an approval question's options (the approving one first) and a plain question's. */
 const LABEL = Object.freeze({ approve: '批准', decline: '拒绝', plain: Object.freeze(['North', 'South']) })

@@ -360,6 +360,8 @@ function deckState() {
         rows: qa('[data-fbtest-row]', front).map((el) => el.getAttribute('data-fbtest-row')),
         warnings: qa('[data-fishball-deck-pick-warning]', front).filter(shown).map((el) => ({ text: text(el), role: el.getAttribute('role') })),
         notApproving: qa('[data-fishball-deck-not-approving]', front).filter(shown).map(text),
+        // E1: the footer status (.fb-deck-state) and its ok mark.
+        status: (() => { const el = q('.fb-deck-state', front); return el ? { text: text(el), ok: el.hasAttribute('data-fishball-deck-ok') } : null })(),
         images: qa('figure.fb-deck-figure', front).map((f) => { const img = q('img', f); return { src: img?.getAttribute('src'), width: img?.getAttribute('width'), height: img?.getAttribute('height'), caption: text(q('figcaption', f)) } }),
       } : null,
       backs: qa('.fb-deck-layer.fb-deck-back', root).map((el) => ({ key: el.getAttribute('data-key'), depth: Number(el.getAttribute('data-fishball-deck-depth')), side: el.getAttribute('data-fishball-deck-side'), tab: text(q('.fb-deck-tab', el)), hover: el.hasAttribute('data-fishball-deck-hover') })).sort((a, b) => a.depth - b.depth),

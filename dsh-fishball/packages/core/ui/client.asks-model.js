@@ -124,6 +124,16 @@ window.__ModuleLoader__.load({
 
       /** A question's text: what was typed or picked for it, else its captured answer (v9 per-question drafts). */
       const draftOf = (state, key) => state.drafts[key] ?? (state.answers[key] && !state.answers[key].skipped ? state.answers[key].text : '')
+      /**
+       * The store patch that makes `text` question `key`'s text. A question's text has ONE owner: its draft
+       * while it is being edited, its captured answer once confirmed (advance moves it there), never both:
+       * an edit after a confirm (on the card or in DSH's composer) drops the captured copy, so no stale
+       * answer is left behind to be shown or kept in sessionStorage (F1, 2026-12-11).
+       */
+      const withText = (state, key, text) => ({
+        drafts: Object.freeze({ ...state.drafts, [key]: text }),
+        answers: Object.freeze(without(state.answers, [key])),
+      })
 
       /*
        * Approach D (the owner, 2026-12-11: "card = answer editor, real composer = sole send port"): the
@@ -357,7 +367,7 @@ window.__ModuleLoader__.load({
               const entry = entryOfSection(entries, section)
               if (entry === undefined || seen.has(entry.key)) continue
               seen.add(entry.key)
-              if (section.text === B.skip) { delete drafts[entry.key]; answers[entry.key] = SKIPPED } else drafts[entry.key] = section.text
+              if (section.text === B.skip) { delete drafts[entry.key]; answers[entry.key] = SKIPPED } else { drafts[entry.key] = section.text; delete answers[entry.key] }
             }
             const next = { ...state, drafts, answers }
             set({ drafts: Object.freeze(drafts), answers: Object.freeze(answers), pickWarning: null, composer: Object.freeze({ region, block: composerBlockOf(entries, next) }) })
@@ -368,7 +378,7 @@ window.__ModuleLoader__.load({
       }
 
       return {
-        entriesOf, pickedOf, pickText, clearsTyping, draftOf, isAnswered, visibleOrderOf, expandedKeyOf, composerBlockOf, blockRegionOf, sectionsOf, entryOfSection,
+        entriesOf, pickedOf, pickText, clearsTyping, draftOf, withText, blockAnswerOf, isAnswered, visibleOrderOf, expandedKeyOf, composerBlockOf, blockRegionOf, sectionsOf, entryOfSection,
         reconcileOrder, rotated, stackGeometry, contextPieces, deckStore, without,
       }
     }

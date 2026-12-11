@@ -87,14 +87,25 @@ window.__ModuleLoader__.load({
       const notApproving = (entry, picked, text) => entry.kind === ASKS_UI.kinds.approval && text.trim() !== '' && !picked.some(Boolean)
 
       /**
+       * The footer's status line for `status`, what the question's line in the composer block says
+       * (blockAnswerOf): nothing, the skip token, or the answer text. Derived from the one source the tab's
+       * ✓ and the composer block use, never from a confirmed snapshot: an answer edited after it was
+       * confirmed shows its new text (F1, 2026-12-11: the footer said "Small" after a Large was sent).
+       */
+      const statusText = (copy, status) => {
+        if (!status) return ''
+        return ASKS_UI.tick + ' ' + (status === ASKS_UI.composerBlock.skip ? copy.skipped : copy.answered + ' · “' + status + '”')
+      }
+
+      /**
        * The answer block (v5 ②③): the question, its options, its answer field (a pick fills it; its arrow
        * or Enter confirms the answer, approach D: the card is the answer editor) and the Skip row.
        */
-      function AnswerBlock({ entry, copy, text, answer, locked, warned, onPick, onSkip, field }) {
+      function AnswerBlock({ entry, copy, text, status, locked, warned, onPick, onSkip, field }) {
         const { question, card } = entry
         const multi = question.multi_select === true
         const picked = pickedOf(question, text)
-        const state = answer ? ASKS_UI.tick + ' ' + (answer.skipped ? copy.skipped : copy.answered + ' · “' + answer.text + '”') : ''
+        const state = statusText(copy, status)
         return h('div', { className: C.answer },
           h('div', { className: C.qLine },
             h('p', { className: C.qText }, question.question),
@@ -116,7 +127,7 @@ window.__ModuleLoader__.load({
           notApproving(entry, picked, text) ? h(WarnLine, { hook: HOOK.notApproving, text: copy.notApproving }) : null,
           h(ComposerCopy, { ...field, kind: entry.kind }),
           h('footer', { className: C.foot },
-            h('span', { className: C.state, [A.ok]: answer ? true : undefined }, state),
+            h('span', { className: C.state, [A.ok]: status ? true : undefined }, state),
             card.requiresAnswer ? null : h('button', { type: 'button', className: C.ghostBtn, disabled: locked, onClick: onSkip, [HOOK.skip]: true }, copy.skip)))
       }
 
@@ -124,14 +135,14 @@ window.__ModuleLoader__.load({
        * The front card. `scroll` is its scroll area's ref (the window marks "more below" and resets it
        * to the top on every switch, v5 ③); `renderRow` draws a contributed row's own decision UI.
        */
-      function FrontCard({ entry, copy, lang, text, answer, locked, warned, scroll, onScroll, onPick, onSkip, onZoom, renderRow, field }) {
+      function FrontCard({ entry, copy, lang, text, status, locked, warned, scroll, onScroll, onPick, onSkip, onZoom, renderRow, field }) {
         return h('article', { className: C.layer + ' ' + C.front, 'data-key': entry.key, [A.kind]: entry.kind, [A.side]: LAYOUT.side.left, [HOOK.card]: entry.key, [HOOK.front]: true },
           h(Tab, { entry, copy, title: entry.title }),
           h('div', { className: C.body },
             h('div', { className: C.scrollWrap },
               h('div', { ref: scroll, className: C.scroll, onScroll, [ASKS_UI.scrollHook]: true },
                 h(Message, { entry, copy, lang, onZoom }, entry.row ? renderRow(entry.row) : null),
-                entry.answerable ? h(AnswerBlock, { entry, copy, text, answer, locked, warned, onPick, onSkip, field }) : null))))
+                entry.answerable ? h(AnswerBlock, { entry, copy, text, status, locked, warned, onPick, onSkip, field }) : null))))
       }
 
       /**

@@ -22,7 +22,7 @@ window.__ModuleLoader__.load({
   factory() {
     function part(kit) {
       const { React, h, ASKS_UI, LAYOUT, MOTION, COPY, DECK_CSS: C, DECK_ATTR: A, motion: M } = kit
-      const { entriesOf, pickText, clearsTyping, draftOf, isAnswered, visibleOrderOf, expandedKeyOf, composerBlockOf, blockRegionOf, sectionsOf, entryOfSection, rotated, stackGeometry, without, BackLayer, FrontCard, ImageViewer, tabTitle } = kit
+      const { entriesOf, pickText, clearsTyping, draftOf, blockAnswerOf, withText, isAnswered, visibleOrderOf, expandedKeyOf, composerBlockOf, blockRegionOf, sectionsOf, entryOfSection, rotated, stackGeometry, without, BackLayer, FrontCard, ImageViewer, tabTitle } = kit
       const PHASE = ASKS_UI.inputPhase
       const { seconds } = M
       const ICON = ASKS_UI.icon
@@ -213,12 +213,12 @@ window.__ModuleLoader__.load({
           // A pick that would clear typed text only warns; the same option clicked again applies it.
           const warned = state.pickWarning?.key === key && state.pickWarning.index === index
           if (!warned && clearsTyping(entry.question, text)) { store.set({ pickWarning: Object.freeze({ key, index }) }); return }
-          store.set({ pickWarning: null, drafts: Object.freeze({ ...state.drafts, [key]: pickText(entry.question, text, index) }) })
+          store.set({ pickWarning: null, ...withText(state, key, pickText(entry.question, text, index)) })
           view.composer?.flash()
           view.composer?.focusEnd()
         }
         // Typing answers the warning too: the text it was about has changed.
-        const setDraft = (text) => { const key = frontKey(); if (key) store.set({ pickWarning: null, drafts: Object.freeze({ ...store.get().drafts, [key]: text }) }) }
+        const setDraft = (text) => { const key = frontKey(); if (key) store.set({ pickWarning: null, ...withText(store.get(), key, text) }) }
 
         const open = () => store.set({ open: true, arrived: 0 })
         /**
@@ -536,7 +536,7 @@ window.__ModuleLoader__.load({
                   return h(BackLayer, { key: entry.key, entry, depth, geometry, copy, answered: isAnswered(entry, state), on: hoverOn })
                 }),
                 front ? h(FrontCard, {
-                  key: front.key, entry: front, copy, lang, text, answer: state.answers[front.key], locked,
+                  key: front.key, entry: front, copy, lang, text, status: blockAnswerOf(state, front.key), locked,
                   warned: state.pickWarning?.key === front.key, scroll: refs.scroll, onScroll: markMore,
                   onPick: deck.pick, onSkip: deck.skip, onZoom: setZoom, renderRow, field,
                 }) : null,

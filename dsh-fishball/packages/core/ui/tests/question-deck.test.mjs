@@ -23,7 +23,7 @@ import { after } from 'node:test'
 import { removedPermissionCard } from './support/ask-card.mjs'
 import { DECK_LIVE, deckLive } from './support/deck-live.mjs'
 import { BLOCK, HOOK, MANAGER, OTHER, REVIEW, STORE, WORDS, asWritten, blockOf, contributedRow, deckFrame, draftOf, entryKey, free, freeCards, headerOf, multi, projectedCard, qCard, reviewCard, single } from './support/deck-cards.mjs'
-import { SETTLE, answer, assertDraft, assertNoSendPort, capture, closeDeck, confirmBy, deckCase, draftNow, frontKey, openedWith, order, pick, pickedLabels, show, sleep, tickOf, until } from './support/deck-steps.mjs'
+import { QUIET_MS, SETTLE, answer, assertDraft, assertNoSendPort, capture, closeDeck, confirmBy, deckCase, draftNow, frontKey, openedWith, order, pick, pickedLabels, show, sleep, tickOf, until } from './support/deck-steps.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -2309,6 +2309,135 @@ deckCase('DECK-EXPAND-DT-02', 'a contributed row in front', 'A4/A5: a contribute
   await assertDraft(d, draftOf([], [cards[0], cards[0].questions[0], asWritten('FBTEST typed')]), 'a card in front: its header')
   await toRow()
   await assertDraft(d, blockOf([[cards[0], cards[0].questions[0], 'FBTEST typed']]), 'a row in front: the typed card\'s section, ending with [/ask]')
+})
+
+// ============================================================================ E the footer status follows the block (F1)
+// The owner's bug F1 (2026-12-11): a confirmed answer edited in the composer (Small → Large) still read "✓ Answered ·
+// “Small”" on the card and in fishball-asks:answers while the message carried Large. E1: the front card's footer status
+// is what the question's line in the block says — blank: no status text and no data-fishball-deck-ok; [skip]: "✓
+// Skipped"; else "✓ Answered · “<the current text>”", confirmed or not. E2: one owner per question's text — after any
+// edit following a confirm (typing on the card, a pick, an edit of the block in DSH's composer) fishball-asks:answers no
+// longer holds the question, its text is in fishball-asks:drafts; a skip edited to text drops the skip; text edited to
+// [skip] drops the draft and records the skip. E3: the sent message carries the latest text.
+/** The stored map at `storeKey` (an object keyed by entry key; {} when absent). */
+async function storedMap(d, storeKey) {
+  const raw = await d.stored(storeKey)
+  if (raw === null) return {}
+  const value = JSON.parse(raw)
+  assert.ok(value && typeof value === 'object' && !Array.isArray(value), storeKey + ' is a map keyed by entry key: ' + raw)
+  return value
+}
+/** E2: where the question `key` lives in sessionStorage: { answer: held in answers, draft: its draft text or null }. */
+async function ownerOf(d, key) {
+  const [answers, drafts] = [await storedMap(d, STORE.answers), await storedMap(d, STORE.drafts)]
+  return { answer: Object.hasOwn(answers, key), draft: Object.hasOwn(drafts, key) ? drafts[key] : null }
+}
+/** E1: assert the front's footer status: null → no status text and no ok mark; else exactly `want` with the ok mark. */
+async function assertStatus(d, want, note) {
+  const s = await until(d, (x) => (x.deck?.front?.status?.text || null) === want)
+  const status = s.deck?.front?.status ?? null
+  if (want === null) {
+    assert.ok(!status || status.text === '', note + ': no status text: ' + show(status))
+    assert.ok(!status || status.ok === false, note + ': no ok mark: ' + show(status))
+    return
+  }
+  assert.deepEqual(status, { text: want, ok: true }, note)
+}
+const SIZE = Object.freeze({ labels: Object.freeze(['Small', 'Large']), small: 'Small', large: 'Large' })
+/** Two cards, a size question first; Small picked and confirmed, then the size card brought back to the front. */
+async function confirmedSmall(t, lang = 'en') {
+  const cards = [qCard([single('q', 'FBTEST-E which size?', SIZE.labels)]), qCard([free('q', 'FBTEST-E other?')])]
+  const d = await opened(t, deckFrame(cards), { lang })
+  await pick(d, [SIZE.small])
+  await capture(d)
+  await bringToFront(d, entryKey(cards[0]))
+  await assertStatus(d, WORDS.status.answered[lang](SIZE.small), 'precondition: confirmed Small')
+  assert.deepEqual(await ownerOf(d, entryKey(cards[0])), { answer: true, draft: null }, 'precondition: Small is the confirmed answer')
+  return { d, cards, entries: cards.map((c) => [c, c.questions[0]]) }
+}
+
+for (const lang of ['en', 'zh']) {
+  deckCase('DECK-STATUS-DT-01', 'the line → the status ' + lang, 'E1 (' + lang + '): a free question: nothing typed → no status, no ok mark; text typed (not confirmed) → "' + WORDS.status.answered[lang]('<text>') + '"; cleared → no status again; skipped (brought back) → "' + WORDS.status.skipped[lang] + '"', async (t) => {
+    const cards = freeCards(2, 'FBTEST-ST')
+    const d = await opened(t, deckFrame(cards), { lang })
+    await assertStatus(d, null, 'nothing typed')
+    await d.replace('FBTEST typed')
+    await assertStatus(d, WORDS.status.answered[lang]('FBTEST typed'), 'typed, not confirmed')
+    await d.replace('')
+    await assertStatus(d, null, 'cleared')
+    await confirmBy(d, () => d.clickOn(HOOK.skip))
+    await bringToFront(d, entryKey(cards[0]))
+    await assertStatus(d, WORDS.status.skipped[lang], 'skipped')
+  })
+}
+
+/** E2 ST: confirmed Small, then edited to Large by `how` → the status and storage follow; the send carries Large. */
+const EDITS = Object.freeze([
+  ['typed on the card', async (d) => d.replace(SIZE.large)],
+  ['the other option picked', async (d) => pick(d, [SIZE.large])],
+  ['the block edited in DSH\'s composer', async (d, [[c0, q0]]) => d.setDraft(draftOf([], [c0, q0, SIZE.large]))],
+])
+for (const [row, edit] of EDITS) {
+  deckCase('DECK-STATUS-ST-01', 'confirm, then ' + row, 'E1/E2/E3 (F1): Small picked and confirmed (status Small, held in answers) → ' + row + ' Large → the status reads Large; answers no longer holds the question, drafts holds Large; the draft DSH sends carries Large', async (t) => {
+    const { d, cards, entries } = await confirmedSmall(t)
+    const key = entryKey(cards[0])
+    await edit(d, entries)
+    await assertStatus(d, WORDS.status.answered.en(SIZE.large), 'after the edit')
+    assert.deepEqual(await ownerOf(d, key), { answer: false, draft: SIZE.large }, 'one owner: the draft')
+    await d.setPhase(DECK_LIVE.phase.sending)
+    const sent = await draftNow(d)
+    assert.ok(sent.includes(headerOf(...entries[0]) + BLOCK.newline + SIZE.large) && !sent.includes(SIZE.small), 'the sent draft carries Large: ' + show(sent))
+    await d.endSend(true)
+  })
+}
+
+deckCase('DECK-STATUS-ST-02', 'composer edit while behind', 'E1/E2: Small confirmed; while another card is in front the owner edits the size section in DSH\'s composer to Large → brought back, the size card reads Large and its field shows it; answers no longer holds it, drafts holds Large', async (t) => {
+  const { d, cards, entries } = await confirmedSmall(t)
+  await bringToFront(d, entryKey(cards[1]))
+  await assertDraft(d, draftOf([[...entries[0], SIZE.small]], entries[1]), 'precondition: Small in the block')
+  await d.setDraft(draftOf([[...entries[0], SIZE.large]], entries[1]))
+  await sleep(QUIET_MS)
+  const s = await bringToFront(d, entryKey(cards[0]))
+  assert.equal(s.deck.composer.value, SIZE.large)
+  await assertStatus(d, WORDS.status.answered.en(SIZE.large), 'brought back')
+  assert.deepEqual(await ownerOf(d, entryKey(cards[0])), { answer: false, draft: SIZE.large })
+})
+
+/** E2 ST of skips: [row, from, edit, the status after, the owner after]. */
+const SKIP_EDITS = Object.freeze([
+  ['skip, then text typed on the card', 'skip', async (d) => d.replace('FBTEST now text'), WORDS.status.answered.en('FBTEST now text'), { answer: false, draft: 'FBTEST now text' }],
+  ['skip, then text in DSH\'s composer', 'skip', async (d, [c0, q0]) => d.setDraft(draftOf([], [c0, q0, 'FBTEST composer text'])), WORDS.status.answered.en('FBTEST composer text'), { answer: false, draft: 'FBTEST composer text' }],
+  ['text confirmed, then [skip] in DSH\'s composer', 'text', async (d, [c0, q0]) => d.setDraft(draftOf([], [c0, q0, BLOCK.skip])), WORDS.status.skipped.en, { answer: true, draft: null }],
+])
+for (const [row, from, edit, status, owner] of SKIP_EDITS) {
+  deckCase('DECK-STATUS-ST-03', row, 'E1/E2: ' + row + ' → the status reads ' + show(status) + '; answers ' + (owner.answer ? 'holds the skip' : 'no longer holds the question') + ', drafts ' + (owner.draft === null ? 'holds no draft of it' : 'holds the text'), async (t) => {
+    const cards = freeCards(2, 'FBTEST-SKE')
+    const entry0 = [cards[0], cards[0].questions[0]]
+    const d = await opened(t, deckFrame(cards))
+    if (from === 'skip') await confirmBy(d, () => d.clickOn(HOOK.skip))
+    else await answer(d, 'FBTEST confirmed text')
+    await bringToFront(d, entryKey(cards[0]))
+    assert.equal((await ownerOf(d, entryKey(cards[0]))).answer, true, 'precondition: confirmed')
+    await edit(d, entry0)
+    await assertStatus(d, status, row)
+    await sleep(QUIET_MS)
+    assert.deepEqual(await ownerOf(d, entryKey(cards[0])), owner, 'one owner')
+  })
+}
+
+deckCase('DECK-STATUS-ST-04', 'reload after an edit', 'E2: Small confirmed, then Large typed on the card; a reload in the same tab → storage holds only the latest (no answer, the draft Large); the size card, expanded again, reads Large', async (t) => {
+  const { d, cards } = await confirmedSmall(t)
+  await d.replace(SIZE.large)
+  await assertStatus(d, WORDS.status.answered.en(SIZE.large), 'edited')
+  const kept = await draftNow(d)
+  await d.reload()
+  // DSH keeps the session's draft across a reload; the harness's draft lives in the page, so it is put back.
+  await d.setDraft(kept)
+  await d.deliver(deckFrame(cards))
+  assert.deepEqual(await ownerOf(d, entryKey(cards[0])), { answer: false, draft: SIZE.large }, 'only the latest is stored')
+  const s = await until(d, (x) => x.deck?.front?.key === entryKey(cards[0]))
+  assert.equal(s.deck?.front?.key, entryKey(cards[0]), 'precondition: the size card is expanded again')
+  await assertStatus(d, WORDS.status.answered.en(SIZE.large), 'after the reload')
 })
 
 // ============================================================================ R13 close runs once

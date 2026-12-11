@@ -11,6 +11,8 @@ import { HOOK, WORDS } from './deck-cards.mjs'
 
 /** How long a step polls the page, and how often (ms). */
 const POLL = Object.freeze({ budgetMs: 3000, everyMs: 30 })
+/** How long a row waits to show that nothing (more) happened after an edit (ms). */
+export const QUIET_MS = 300
 export const show = (v) => JSON.stringify(v)
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
