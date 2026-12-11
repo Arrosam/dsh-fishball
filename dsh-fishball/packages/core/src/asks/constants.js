@@ -74,6 +74,13 @@ export const QUESTION_CARD = Object.freeze({
     envelopeSeparator: '\n\n',
   }),
   answerUnavailable: 'Fishball question answer could not be durably queued',
+  /**
+   * The field of the error a projected question's provider throws from `onAnswer` holding the
+   * owner-facing reason it refused the answer (e.g. a Task Board review's worker still running). Core
+   * keeps it on each given-back answer (`returnedAnswers[].reason`), so the deck shows WHY the card is
+   * back instead of showing it again silently; a refusal without one is given back without a reason.
+   */
+  refusedReason: 'reason',
   /** Log line (printf) when DSH did not deliver a reply and its questions went back to the pile (questions.js `release`). */
   answerReturned: 'question answer did not reach Fishball; %d card(s) back in the pile',
   /**

@@ -284,18 +284,28 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
       // gets its answers back on the pile, marked (returnedAnswers, as an undelivered reply's), so the
       // deck shows it again instead of keeping it hidden as sent.
       let settled = false
-      try { settled = await settle(record, answers) || !(record.source && !waiting?.()?.questionSource(record.source)) } catch (error) { warnFailed(error) }
-      if (!settled) await giveBackAnswers(record, answers)
+      let refused
+      try { settled = await settle(record, answers) || !(record.source && !waiting?.()?.questionSource(record.source)) } catch (error) { warnFailed(error); refused = error }
+      if (!settled) await giveBackAnswers(record, answers, reasonOf(refused))
       changed = true
     }
     if (changed) publish()
   }
-  /** A composer answer the card could not take back on it, stamped (release's returnedAnswers shape). */
-  async function giveBackAnswers(record, answers) {
+  /** The owner-facing reason a provider's refusal carries (`Q.refusedReason`), or undefined. */
+  const reasonOf = (error) => {
+    const reason = error?.[Q.refusedReason]
+    return typeof reason === 'string' && reason.trim() !== '' ? reason : undefined
+  }
+  /**
+   * A composer answer the card could not take, back on it, stamped (release's returnedAnswers shape),
+   * with the provider's `reason` when it gave one.
+   */
+  async function giveBackAnswers(record, answers, reason) {
     const ids = new Set(answers.map(({ id }) => id))
     const at = Date.now()
     const kept = (record.returnedAnswers ?? []).filter(({ id }) => !ids.has(id))
-    await table.put(record.cardId, { ...record, returnedAnswers: [...kept, ...answers.map((answer) => ({ ...answer, returnedAt: at }))] })
+    const stamp = { returnedAt: at, ...(reason === undefined ? {} : { [Q.refusedReason]: reason }) }
+    await table.put(record.cardId, { ...record, returnedAnswers: [...kept, ...answers.map((answer) => ({ ...answer, ...stamp }))] })
     logger?.warn(Q.answerReturned, 1)
   }
 

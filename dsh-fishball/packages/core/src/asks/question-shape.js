@@ -240,10 +240,11 @@ export const questionSchema = Object.freeze({
     const { questions, answeredIds = [], outbox = [], skippedIds = [], withdrawnIds = [], returnedAnswers = [], approvedIds = [], usedApprovalIds = [] } = value
     const ids = new Set(questions.map(({ id }) => id))
     const within = (list) => idList(list) && list.every((id) => ids.has(id))
-    // Answers DSH did not deliver, kept to be sent again (questions.js `release`): valid answers, stamped.
+    // Answers DSH did not deliver or a provider refused, kept to be sent again (questions.js `release`,
+    // `giveBackAnswers`): valid answers, stamped, with the provider's reason when it gave one.
     const validReturned = Array.isArray(returnedAnswers) && returnedAnswers.every(isRecord)
-      && returnedAnswers.every(({ returnedAt }) => Number.isSafeInteger(returnedAt))
-      && (returnedAnswers.length === 0 || answersOf(questions, returnedAnswers.map(({ returnedAt, ...answer }) => answer)) !== undefined)
+      && returnedAnswers.every(({ returnedAt, [QUESTION_CARD.refusedReason]: reason }) => Number.isSafeInteger(returnedAt) && optional(reason, isString))
+      && (returnedAnswers.length === 0 || answersOf(questions, returnedAnswers.map(({ returnedAt, [QUESTION_CARD.refusedReason]: _reason, ...answer }) => answer)) !== undefined)
     if (!validReturned || !within(answeredIds) || !within(skippedIds) || !within(withdrawnIds) || !within(approvedIds) || !within(usedApprovalIds)
       || !Array.isArray(outbox) || !outbox.every((reply) => validReply(questions, reply, value.cardId))
       || !unique(outbox.map(({ messageId }) => messageId))) throw new TypeError(QUESTION_CARD.malformed)
