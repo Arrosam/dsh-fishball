@@ -4,7 +4,7 @@
  */
 import { createNotifyTransport } from 'fishball-shared/notify-transport'
 import { NAMESPACE } from './constants/host.js'
-import { ACTIVITY, LOG } from './constants/presentation.js'
+import { ACTIVITY, LOG, REVIEW_CARD } from './constants/presentation.js'
 import { STATUS } from './constants/statuses.js'
 import { HOOK, pendingHook, unlockBlock } from './blocks.js'
 import { activeBindings, unitsOf, withActivity } from './tasks.js'
@@ -93,16 +93,8 @@ function feedbackProvider(store, now) {
  * replaced) throws, so core keeps the card pending.
  */
 const REVIEW_SOURCE = NAMESPACE + ':review'
-const REVIEW_QUESTION = Object.freeze({
-  option: Object.freeze({ final: 'Accept', step: 'Approve' }),
-  question: Object.freeze({
-    final: 'Accept this task? Or type what to change to send it back.',
-    step: (step) => `Review stage ${step.stage}/${step.stages}: ${step.name}. Approve this step? Or type what to change to send it back.`,
-  }),
-  detail: Object.freeze({ whatToReview: '**What to accept**', howToVerify: '**How to verify**', sessions: '**Sessions**', paragraph: '\n\n', line: '\n', item: (session) => `- ${session.title || session.sessionId} (${session.state})` }),
-})
 const reviewDetail = ({ review, sessions }) => {
-  const D = REVIEW_QUESTION.detail
+  const D = REVIEW_CARD.detail
   return [
     D.whatToReview + D.line + review.whatToReview,
     D.howToVerify + D.line + review.howToVerify,
@@ -124,13 +116,13 @@ function pendingReviews(doc, stateOf) {
     ]
   })
 }
-const optionOf = ({ step }) => (step ? REVIEW_QUESTION.option.step : REVIEW_QUESTION.option.final)
+const optionOf = ({ step }) => (step ? REVIEW_CARD.option.step : REVIEW_CARD.option.final)
 const reviewCard = (found) => ({
   cardId: found.review.id,
   askedAt: found.task.updatedAt,
   question: {
     id: found.review.id, header: found.task.title,
-    question: found.step ? REVIEW_QUESTION.question.step(found.step) : REVIEW_QUESTION.question.final,
+    question: found.step ? REVIEW_CARD.question.step(found.step) : REVIEW_CARD.question.final,
     detail: reviewDetail(found), options: [{ label: optionOf(found) }],
   },
 })

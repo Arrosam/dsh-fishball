@@ -29,6 +29,23 @@ export const MEMO_CONTEXT = Object.freeze({
 
 export const MESSAGE = Object.freeze({ quoteChars: 160, ellipsis: '…', maxLines: 40 })
 
+/**
+ * The owner's review as a question card in Fishball's deck (src/panels.js). Chinese only: the owner
+ * reads Chinese only (2026-12-11), and the card is data core shows as given, not browser copy with a
+ * language switch. The words are the board's own zh copy (client.resources.js zh: accept, approve,
+ * stepReviewOf, the former review row's whatToReview / howToVerify / sendBack). Titles, data and the
+ * labels needed to answer only, no explanatory prose. An option label is also what the owner's composer
+ * block carries back and what `onAnswer` compares, so it is one constant for both.
+ */
+export const REVIEW_CARD = Object.freeze({
+  option: Object.freeze({ final: '接受', step: '批准' }),
+  question: Object.freeze({
+    final: '接受此任务？或填写退回理由',
+    step: (step) => `复核第 ${step.stage}/${step.stages} 阶段：${step.name}。批准此步骤？或填写退回理由`,
+  }),
+  detail: Object.freeze({ whatToReview: '**验收内容**', howToVerify: '**如何验证**', sessions: '**关联会话**', paragraph: '\n\n', line: '\n', item: (session) => `- ${session.title || session.sessionId} (${session.state})` }),
+})
+
 export const LOG = Object.freeze({
   notifyFailed: 'task board notice not delivered to Fishball (%s)',
   pollWriteFailed: 'task board poll state could not be written (%s)',
