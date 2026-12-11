@@ -28,14 +28,16 @@ window.__ModuleLoader__.load({
         questionKind: 'question',
         approveFlag: 'approve',
         /**
-         * sessionStorage keys: the deck's open state, captured answers, per-question drafts, adopted returns,
-         * and the block last written to DSH's composer with the block it stood for.
+         * sessionStorage keys: the deck's open state and order (together they say which card is expanded),
+         * captured answers, per-question drafts, adopted returns, and the block last written to DSH's
+         * composer with the block it stood for.
          */
-        storage: Object.freeze({ open: 'fishball-asks:open', openValue: '1', answers: 'fishball-asks:answers', drafts: 'fishball-asks:drafts', adopted: 'fishball-asks:returned', composer: 'fishball-asks:composer' }),
+        storage: Object.freeze({ open: 'fishball-asks:open', openValue: '1', order: 'fishball-asks:order', answers: 'fishball-asks:answers', drafts: 'fishball-asks:drafts', adopted: 'fishball-asks:returned', composer: 'fishball-asks:composer' }),
         /**
          * The answers' block in DSH's composer draft (approach D), core's QUESTION_CARD.composerAnswer
          * restated: per answered question a header line `[ask:<cardId>/<encoded question id>] <question>`
-         * and the answer under it (`[skip]` for a skip), then `[/ask]`; the user's own text follows.
+         * and the answer under it (`[skip]` for a skip), then `[/ask]`; the user's own text follows. While a
+         * card is expanded its header is last and there is no `[/ask]`: what follows it is its answer.
          */
         composerBlock: Object.freeze({
           open: '[ask:', idSeparator: '/', close: ']', end: '[/ask]', skip: '[skip]', space: ' ', newline: '\n', cr: '\r',

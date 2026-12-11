@@ -22,7 +22,7 @@ window.__ModuleLoader__.load({
   factory() {
     function part(kit) {
       const { React, h, ASKS_UI, LAYOUT, MOTION, COPY, DECK_CSS: C, DECK_ATTR: A, motion: M } = kit
-      const { entriesOf, pickText, clearsTyping, draftOf, isAnswered, composerBlockOf, blockRegionOf, sectionsOf, entryOfSection, rotated, stackGeometry, without, BackLayer, FrontCard, ImageViewer, tabTitle } = kit
+      const { entriesOf, pickText, clearsTyping, draftOf, isAnswered, visibleOrderOf, expandedKeyOf, composerBlockOf, blockRegionOf, sectionsOf, entryOfSection, rotated, stackGeometry, without, BackLayer, FrontCard, ImageViewer, tabTitle } = kit
       const PHASE = ASKS_UI.inputPhase
       const { seconds } = M
       const ICON = ASKS_UI.icon
@@ -48,9 +48,10 @@ window.__ModuleLoader__.load({
         let sentTimer
         let lastEntries = []
 
-        const visibleOrder = (state = store.get()) => state.order.filter((key) => !state.sending.includes(key))
+        const visibleOrder = (state = store.get()) => visibleOrderOf(state)
         const entryOf = (key) => lastEntries.find((entry) => entry.key === key)
-        const frontKey = () => visibleOrder()[0]
+        /** The card the window's actions apply to: the expanded one (none while the window is closed). */
+        const frontKey = () => expandedKeyOf(store.get()) ?? undefined
         const liveLayers = () => (view.stack ? [...view.stack.querySelectorAll(LIVE_LAYER)] : [])
         const layerOf = (key) => liveLayers().find((element) => element.dataset.key === key)
 
@@ -291,8 +292,11 @@ window.__ModuleLoader__.load({
 
       /** DSH's composer draft as the clipboard projection with line breaks normalised. */
       const draftText = (draft) => (typeof draft === 'string' ? draft.replace(ASKS_UI.composerBlock.lineEnd, ASKS_UI.composerBlock.newline) : '')
-      /** The deck keys a composer block names (its sections still in the deck). */
-      const keysOfBlock = (entries, region) => sectionsOf(region).map((section) => entryOfSection(entries, section)?.key).filter(Boolean)
+      /**
+       * The deck keys a composer block answers: its sections still in the deck with something under their
+       * header (an expanded card's bare header answers nothing, so its card is not sent).
+       */
+      const keysOfBlock = (entries, region) => sectionsOf(region).filter(({ text }) => text).map((section) => entryOfSection(entries, section)?.key).filter(Boolean)
 
       /**
        * Approach D's one link between the deck and DSH's composer, through DSH's public session input
@@ -478,7 +482,8 @@ window.__ModuleLoader__.load({
             rendered.current = new Set(keys)
           })
 
-          const front = shown[0]
+          // The expanded card (expandedKeyOf), never a front of the window's own reckoning.
+          const front = shown.find((entry) => entry.key === expandedKeyOf(state))
           const frontKey = front?.key
           const text = frontKey ? draftOf(state, frontKey) : ''
           // A card always opens at its top, message first (v5 ③); its answer field takes the focus.
@@ -509,7 +514,7 @@ window.__ModuleLoader__.load({
             select: (depth) => deck.rotate(depth),
           }), [])
 
-          const backs = shown.slice(1, 1 + geometry.max)
+          const backs = shown.filter((entry) => entry !== front).slice(0, geometry.max)
           // "n / N" counts in arrival order among the cards still in the deck (v2 ①).
           const position = shown.length ? entries.filter((entry) => shown.includes(entry)).indexOf(front) + 1 : 0
           const single = shown.length < 2

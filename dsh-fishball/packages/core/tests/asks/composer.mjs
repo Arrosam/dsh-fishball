@@ -17,17 +17,24 @@
  *    requiresAnswer: true and source.
  * C7 (the lead, after review): a projected section that cannot settle (onAnswer throws, provider gone) is given back on
  *    its card as returnedAnswers [{id, selected, custom?, returnedAt}], listed again; other cards of the message settle.
- * C4 fallback: an owner message with NO header line and non-blank text answers every pending question of Fishball's
- *    own cards with {selected: [], custom: <whole trimmed text>} (never approves); projected questions never; a blank /
- *    image-only message settles nothing; a message with any header line never falls back.
+ * A1 (the owner, 2026-12-11: "如果当前界面展开了卡，那就回答那个卡，如果没展开卡，那就正常发消息，不对任何卡片产生影响。";
+ *    replaces C4's fallback): an owner message with NO header line settles NOTHING — no card or question changes,
+ *    whatever cards are pending (own or projected) and whatever its text; it is an ordinary message to Fishball.
+ *    Messages with header lines are unchanged: each section answers the question it names, a header with nothing
+ *    under it answers nothing, text after [/ask] is the owner's own. A4/A8 (the deck's open header): the expanded
+ *    card's header is the block's last section and has no [/ask]: everything after it is that answer; with nothing
+ *    under it, nothing.
+ * A2 ask_user's description (QUESTION_CARD.description) says a message without the block answers nothing, and no
+ *    longer that it answers every pending question.
  *
  * Observed: the listed pending questions (list), ask_user_withdraw naming the questions (reports answered / skipped; a final
  * observation, as it withdraws any still pending), useApproval, and a recording provider's onAnswer calls (the only public view of selected /
  * custom). The live manager is a stand-in whose watchers the case drives with admitted user/message events.
  *
  * Techniques: EP (answer partitions single / multi), BVA (empty, blank, [skip] with spaces, header without question
- * text, text right after [/ask]), DT (source × session × prefix; card / question state; fallback triggers), ST (a card
- * answered over several messages; approval given → used).
+ * text, text right after [/ask], the open header with nothing / something under it), DT (source × session × prefix; card /
+ * question state; message without a header × pending cards), ST (a card answered over several messages, a message
+ * without a header between them; approval given → used).
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
@@ -46,11 +53,21 @@ const COMPOSER = Object.freeze({
   waiting: path.join(SUBJECT.packageDir, 'src', 'asks', 'waiting.js'),
   source: 'fbtest-taskboard',
 })
+/**
+ * A2's prose: the description says a message without the block answers nothing (any of these phrasings), and no
+ * longer that such a message answers the pending questions (every / all of them, as free text).
+ */
+const DESCRIPTION = Object.freeze({
+  answersNothing: /\bwithout (?:that|the|an?) (?:answer )?block\b[^.]*\b(?:answers|settles) (?:nothing|none|no question)/i,
+  oldFallback: /\bwithout (?:that|the) block\b[^.]*\b(?:answers? (?:every|all|them all)|as free text)\b/i,
+  constants: path.join(SUBJECT.packageDir, 'src', 'asks', 'constants.js'),
+})
 /** Fixture questions. */
 const Q = Object.freeze({
   single: Object.freeze({ id: 'fbtest-cmp-branch', question: 'FBTEST Which branch?', options: Object.freeze([{ label: 'Preview' }, { label: 'Stable' }]) }),
   multi: Object.freeze({ id: 'fbtest-cmp-checks', question: 'FBTEST Which checks?', multi_select: true, options: Object.freeze([{ label: 'Lint' }, { label: 'Unit' }, { label: 'Docs' }]) }),
   free: Object.freeze({ id: 'fbtest-cmp-notes', question: 'FBTEST Any notes?' }),
+  size: Object.freeze({ id: 'fbtest-cmp-size', question: 'FBTEST Which size?', options: Object.freeze([{ label: 'Small' }, { label: 'Large' }]) }),
   extra: Object.freeze({ id: 'fbtest-cmp-extra', question: 'FBTEST Anything else?' }),
   approve: Object.freeze({ id: 'fbtest-cmp-approve', question: 'FBTEST Allow the deploy?', request: Object.freeze({ sessionId: 'fbtest-s1', requestId: 'apr_' + '7'.repeat(32) }),
     options: Object.freeze([{ label: 'Approve', approve: true }, { label: 'Decline' }]) }),
@@ -205,14 +222,14 @@ export function registerComposerAnswerCases() {
     assert.deepEqual(await w.settled(cardId, [Q.free.id, Q.extra.id, Q.single.id]), { answered: [Q.single.id], skipped: sorted([Q.free.id, Q.extra.id]) })
     assert.deepEqual(w.pending(cardId), [])
   })
-  row('CARD-COMPOSER-BVA-03', 'after [/ask]', 'the text right after [/ask] is the owner\'s own: it is not part of the last answer, and a header after [/ask] answers nothing (nor falls back)', async (t) => {
+  row('CARD-COMPOSER-BVA-03', 'after [/ask]', 'the text right after [/ask] is the owner\'s own: it is not part of the last answer, and a header after [/ask] answers nothing', async (t) => {
     const w = await composerWorld(t)
     const own = await w.ask(Q.free, Q.extra)
     const { source } = w.project([projectedCard(P.card, Q.single)])
     const after = 'FBTEST my own words\n' + header(own, Q.extra.id) + '\nFBTEST not an answer'
     await w.say(block([[P.card, Q.single.id, 'Stable']], after))
     assert.deepEqual(source.calls, [{ cardId: P.card, questionId: Q.single.id, selected: ['Stable'] }], 'the answer must stop at [/ask]')
-    assert.deepEqual(w.pending(own), [Q.free.id, Q.extra.id], 'a header after [/ask] answered, or the message fell back')
+    assert.deepEqual(w.pending(own), [Q.free.id, Q.extra.id], 'a header after [/ask] answered')
   })
   row('CARD-COMPOSER-BVA-04', 'sections and headers', 'each section runs to the next header; a header without question text still names its question; [/ask] with spaces ends the block; no [/ask] runs to the end', async (t) => {
     const w = await composerWorld(t)
@@ -234,7 +251,7 @@ export function registerComposerAnswerCases() {
     await w.say([{ type: 'text', text: header(P.card, Q.single.id) }, IMAGE, { type: 'text', text: 'Stable' }, { type: 'text', text: COMPOSER.end }])
     assert.deepEqual(source.calls, [{ cardId: P.card, questionId: Q.single.id, selected: ['Stable'] }])
   })
-  row('CARD-COMPOSER-EP-03', 'question ids', 'an encoded question id (space, slash, bracket, percent) is decoded and settles its question; an undecodable one drops its section (never read raw) and does not fall back', async (t) => {
+  row('CARD-COMPOSER-EP-03', 'question ids', 'an encoded question id (space, slash, bracket, percent) is decoded and settles its question; an undecodable one drops its section (never read raw): nothing settles', async (t) => {
     const odd = { id: 'fbtest a/b]c%', question: 'FBTEST Odd id?' }
     const raw = { id: '%E0', question: 'FBTEST Raw id?' }
     const w = await composerWorld(t)
@@ -242,7 +259,7 @@ export function registerComposerAnswerCases() {
     await w.say(block([[cardId, odd.id, 'FBTEST decoded']]))
     assert.deepEqual(w.pending(cardId), [raw.id])
     await w.say(['[ask:' + cardId + '/' + raw.id + '] FBTEST Raw id?', 'FBTEST raw', COMPOSER.end].join(COMPOSER.lineJoin))
-    assert.deepEqual(w.pending(cardId), [raw.id], 'an undecodable id was read raw, or the message fell back')
+    assert.deepEqual(w.pending(cardId), [raw.id], 'an undecodable id was read raw')
   })
 
   // ============================================================== C2: which messages settle (DT)
@@ -263,11 +280,13 @@ export function registerComposerAnswerCases() {
       assert.deepEqual(w.pending(cardId), settles ? [] : [Q.free.id])
       assert.deepEqual(await w.settled(cardId, [Q.free.id]), { answered: settles ? [Q.free.id] : [], skipped: [] })
     })
-    row('CARD-COMPOSER-DT-01', label + ', no block', label + ': a message without a block ' + (settles ? 'falls back' : 'never falls back'), async (t) => {
+    // A1: without a header line nothing settles, whoever sends it (the owner included).
+    row('CARD-COMPOSER-DT-01', label + ', no block', label + ': a message without a header line settles nothing', async (t) => {
       const w = await composerWorld(t)
       const cardId = await w.ask(Q.free)
       await w.say(withPrefix ? 'FBTEST words\n' + replyText : 'FBTEST plain words', options)
-      assert.deepEqual(w.pending(cardId), settles ? [] : [Q.free.id])
+      assert.deepEqual(w.pending(cardId), [Q.free.id])
+      assert.deepEqual(await w.settled(cardId, [Q.free.id]), { answered: [], skipped: [] })
     })
   }
 
@@ -337,7 +356,6 @@ export function registerComposerAnswerCases() {
     ['the other label', (cardId) => block([[cardId, Q.approve.id, 'Decline']]), false],
     ['free text naming it', (cardId) => block([[cardId, Q.approve.id, 'Approve please']]), false],
     ['skipped', (cardId) => block([[cardId, Q.approve.id, COMPOSER.skip]]), false],
-    ['fallback text equal to the label', () => 'Approve', false],
   ]) {
     row('CARD-COMPOSER-ST-02', label, 'an approve question answered with ' + label + ' → useApproval ' + (approved ? 'ok, then refused as used' : NOT_APPROVED), async (t) => {
       const w = await composerWorld(t)
@@ -430,40 +448,117 @@ export function registerComposerAnswerCases() {
     })
   }
 
-  // ============================================================== C4: the fallback (DT)
-  row('CARD-COMPOSER-DT-05', 'fallback answers own', 'an owner message without a header answers every pending question of every own card (answered, not skipped; a skipped one stays skipped) and never a projected question', async (t) => {
+  // ============================================================== A1: a message without a header line (DT)
+  /**
+   * Every kind of pending card at once: own card a (free; extra already skipped), own card b (single, multi), own
+   * approve card c, and a projected card; then the owner's message 'content' (or content(cards)).
+   */
+  async function saidToEveryCard(t, content) {
     const w = await composerWorld(t)
-    const a = await w.ask(Q.free, Q.extra)
-    const b = await w.ask(Q.single)
-    await w.say(block([[a, Q.extra.id, COMPOSER.skip]]))
-    const { source } = w.project([projectedCard(P.card, Q.free)])
-    await w.say('  FBTEST do whatever you think is best  ')
-    assert.deepEqual(w.pending(a), [])
-    assert.deepEqual(w.pending(b), [])
-    assert.deepEqual(await w.settled(a, [Q.free.id, Q.extra.id]), { answered: [Q.free.id], skipped: [Q.extra.id] })
-    assert.deepEqual(await w.settled(b, [Q.single.id]), { answered: [Q.single.id], skipped: [] })
-    assert.deepEqual(source.calls, [], 'the fallback answered a projected question')
-    assert.deepEqual(w.pending(P.card), [Q.free.id])
-  })
+    const cards = { a: await w.ask(Q.free, Q.extra), b: await w.ask(Q.single, Q.multi), c: await w.ask(Q.approve) }
+    await w.say(block([[cards.a, Q.extra.id, COMPOSER.skip]]))
+    const { source } = w.project([projectedCard(P.card, Q.single)])
+    await w.say(typeof content === 'function' ? content(cards) : content)
+    return { w, source, cards }
+  }
   for (const [label, content] of [
+    ['plain text, padded', '  FBTEST do whatever you think is best  '],
+    ['several lines', 'FBTEST line one\nFBTEST line two'],
+    ['a single-choice option label', 'Stable'],
+    ['labels of the multi-choice question', 'Lint, Unit'],
+    ['the approve option\'s label', 'Approve'],
+    ['the skip word', COMPOSER.skip],
+    ['text beside an image', [IMAGE, { type: 'text', text: 'FBTEST see the picture' }]],
+    ['an end line, then text', COMPOSER.end + COMPOSER.lineJoin + 'FBTEST own words'],
+    ['a header inside a line (not a header line)', ({ a }) => 'FBTEST see ' + header(a, Q.free.id) + COMPOSER.lineJoin + 'FBTEST answer'],
+    ['a header without a question id', ({ a }) => '[ask:' + a + '] FBTEST' + COMPOSER.lineJoin + 'FBTEST answer'],
     ['blank text', '  \n\t '],
     ['image only', [IMAGE]],
     ['no content', []],
+  ]) {
+    row('CARD-COMPOSER-DT-05', 'no header: ' + label, 'A1: an owner message without a header line (' + label + ') settles nothing: every own, approve and projected question stays pending, no onAnswer, nothing given back, no approval; the earlier skip stands', async (t) => {
+      const { w, source, cards } = await saidToEveryCard(t, content)
+      assert.deepEqual(w.pending(cards.a), [Q.free.id])
+      assert.deepEqual(w.pending(cards.b), [Q.single.id, Q.multi.id])
+      assert.deepEqual(w.pending(cards.c), [Q.approve.id])
+      assert.deepEqual(w.pending(P.card), [Q.single.id])
+      assert.deepEqual(source.calls, [], 'a projected question was answered')
+      assert.deepEqual(w.returned(P.card), [])
+      assert.equal((await w.questions.useApproval({ cardId: cards.c, questionId: Q.approve.id }, Q.approve.request)).ok, false, 'no approval')
+      assert.deepEqual(await w.settled(cards.a, [Q.free.id, Q.extra.id]), { answered: [], skipped: [Q.extra.id] })
+      assert.deepEqual(await w.settled(cards.b, [Q.single.id, Q.multi.id]), { answered: [], skipped: [] })
+      assert.deepEqual(await w.settled(cards.c, [Q.approve.id]), { answered: [], skipped: [] })
+    })
+  }
+  for (const [label, content] of [
     ['a header naming nothing pending', header(FIXTURE.unknownCard, Q.free.id) + '\nFBTEST stray'],
     ['a header alone', header(FIXTURE.unknownCard, 'nothing')],
     ['a header after [/ask]', COMPOSER.end + '\n' + header(FIXTURE.unknownCard, Q.free.id) + '\nFBTEST x'],
   ]) {
-    row('CARD-COMPOSER-DT-05', 'no fallback: ' + label, 'an owner message with ' + label + ' settles nothing', async (t) => {
+    row('CARD-COMPOSER-DT-05', 'header, nothing named: ' + label, 'an owner message with ' + label + ' settles nothing', async (t) => {
       const w = await composerWorld(t)
       const cardId = await w.ask(Q.free)
       await w.say(content)
       assert.deepEqual(w.pending(cardId), [Q.free.id])
     })
   }
-  row('CARD-COMPOSER-DT-05', 'fallback with an image', 'text beside an image still falls back (the image is not text)', async (t) => {
+
+  // ============================================================== A4 / A8: the open (expanded) header (BVA)
+  // The deck's draft while a card is expanded: its header is the block's last section, without [/ask]; everything
+  // under it is the answer; nothing under it answers nothing (A8). Projected cards show what was selected.
+  const sizeHeader = header(P.card, Q.size.id, Q.size.question)
+  const otherSection = [header(P.other, Q.free.id, Q.free.question), 'FBTEST other answer'].join(COMPOSER.lineJoin)
+  const otherCall = { cardId: P.other, questionId: Q.free.id, selected: [], custom: 'FBTEST other answer' }
+  for (const [label, text, calls] of [
+    ['the header and a line break only', sizeHeader + COMPOSER.lineJoin, []],
+    ['the header alone, no line break', sizeHeader, []],
+    ['the header, blank lines under it', sizeHeader + '\n  \n\t', []],
+    ['an option label under it', sizeHeader + COMPOSER.lineJoin + 'Large', [{ cardId: P.card, questionId: Q.size.id, selected: ['Large'] }]],
+    ['two lines of free text under it', sizeHeader + '\nFBTEST large please\nFBTEST soon', [{ cardId: P.card, questionId: Q.size.id, selected: [], custom: 'FBTEST large please\nFBTEST soon' }]],
+    ['an answered section, then the header with nothing under it', otherSection + COMPOSER.lineJoin + sizeHeader + COMPOSER.lineJoin, [otherCall]],
+    ['an answered section, then the header with a label under it', otherSection + COMPOSER.lineJoin + sizeHeader + COMPOSER.lineJoin + 'Large', [otherCall, { cardId: P.card, questionId: Q.size.id, selected: ['Large'] }]],
+  ]) {
+    row('CARD-COMPOSER-BVA-06', label, 'A4/A8: a draft ending in the expanded card\'s header (no [/ask]): ' + label + ' → ' + (calls.length ? calls.length + ' answer(s): ' + json(calls) : 'nothing answered, the question pending'), async (t) => {
+      const w = await composerWorld(t)
+      const { source } = w.project([projectedCard(P.card, Q.size), projectedCard(P.other, Q.free)])
+      await w.say(text)
+      assert.deepEqual(source.calls, calls)
+      const answered = new Set(calls.map(({ cardId }) => cardId))
+      assert.deepEqual(w.pending(P.card), answered.has(P.card) ? [] : [Q.size.id])
+      assert.deepEqual(w.pending(P.other), answered.has(P.other) ? [] : [Q.free.id])
+    })
+  }
+  row('CARD-COMPOSER-BVA-06', 'own card, open header', 'A4/A8: an own card\'s expanded header with nothing under it leaves the question pending; the same header with "Large" under it answers it', async (t) => {
     const w = await composerWorld(t)
-    const cardId = await w.ask(Q.free)
-    await w.say([IMAGE, { type: 'text', text: 'FBTEST see the picture' }])
+    const cardId = await w.ask(Q.size)
+    await w.say(header(cardId, Q.size.id, Q.size.question) + COMPOSER.lineJoin)
+    assert.deepEqual(w.pending(cardId), [Q.size.id])
+    await w.say(header(cardId, Q.size.id, Q.size.question) + COMPOSER.lineJoin + 'Large')
     assert.deepEqual(w.pending(cardId), [])
+    assert.deepEqual(await w.settled(cardId, [Q.size.id]), { answered: [Q.size.id], skipped: [] })
+  })
+
+  // ============================================================== A1 over several messages (ST)
+  row('CARD-COMPOSER-ST-03', 'no header between blocks', 'A1: pending → a block answers one → a message without a header (an option label) changes nothing → a later block answers the other once: the report shows only the blocks\' answers; a projected question likewise gets only the block\'s onAnswer', async (t) => {
+    const w = await composerWorld(t)
+    const cardId = await w.ask(Q.free, Q.single)
+    const { source } = w.project([projectedCard(P.card, Q.single)])
+    await w.say(block([[cardId, Q.free.id, 'FBTEST first']]))
+    assert.deepEqual(w.pending(cardId), [Q.single.id])
+    await w.say('Stable')
+    assert.deepEqual(w.pending(cardId), [Q.single.id], 'a message without a header answered')
+    assert.deepEqual(w.pending(P.card), [Q.single.id])
+    assert.deepEqual(source.calls, [])
+    await w.say(block([[cardId, Q.single.id, 'Preview'], [P.card, Q.single.id, 'Preview']]))
+    assert.deepEqual(w.questions.list(), [])
+    assert.deepEqual(source.calls, [{ cardId: P.card, questionId: Q.single.id, selected: ['Preview'] }])
+    assert.deepEqual(await w.settled(cardId, [Q.free.id, Q.single.id]), { answered: sorted([Q.free.id, Q.single.id]), skipped: [] })
+  })
+
+  // ============================================================== A2: ask_user's description
+  row('CARD-COMPOSER-EP-05', 'tool description', 'A2: QUESTION_CARD.description says a user message without the block answers nothing, and no longer that it answers every pending question (as free text)', async () => {
+    const { QUESTION_CARD } = await importBound(DESCRIPTION.constants)
+    assert.match(QUESTION_CARD.description, DESCRIPTION.answersNothing)
+    assert.doesNotMatch(QUESTION_CARD.description, DESCRIPTION.oldFallback)
   })
 }

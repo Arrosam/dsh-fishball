@@ -22,10 +22,10 @@ export const messageText = (message) => (Array.isArray(message?.content) ? messa
 const decoded = (value) => { try { return decodeURIComponent(value) } catch { return undefined } }
 
 /**
- * `{marked, sections: [{cardId, questionId, answer}]}`. `marked`: some line is a header, so the
- * message is a block send and never the free-text fallback, even when none of its sections applies.
- * A section's answer runs to the next header, the end line or the end, trimmed; sections stop at the
- * first end line. A question id that does not URI-decode drops its section.
+ * `{sections: [{cardId, questionId, answer}]}`. A section's answer runs to the next header, the end
+ * line or the end, trimmed (the deck leaves out the end line while a card is expanded, so the owner's
+ * text under its header is its answer); sections stop at the first end line. A question id that does
+ * not URI-decode drops its section. Text with no header has no sections: it answers nothing.
  */
 export function composerSections(text) {
   const lines = text.split(C.lineBreak)
@@ -39,7 +39,6 @@ export function composerSections(text) {
     sections.push(current)
   }
   return {
-    marked: lines.some((line) => C.header.test(line)),
     sections: sections.filter(({ questionId }) => questionId !== undefined)
       .map(({ cardId, questionId, lines: body }) => ({ cardId, questionId, answer: body.join(C.blockJoin).trim() })),
   }

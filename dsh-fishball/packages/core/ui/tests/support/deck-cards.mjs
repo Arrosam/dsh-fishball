@@ -49,8 +49,8 @@ export const HOOK = Object.freeze({
   retry: '[data-fishball-stream-retry]',
 })
 
-/** sessionStorage keys (interface facts). */
-export const STORE = Object.freeze({ open: 'fishball-asks:open', answers: 'fishball-asks:answers', drafts: 'fishball-asks:drafts', returned: 'fishball-asks:returned', composer: 'fishball-asks:composer' })
+/** sessionStorage keys (interface facts; A7: open and order together say which card is expanded). */
+export const STORE = Object.freeze({ open: 'fishball-asks:open', order: 'fishball-asks:order', answers: 'fishball-asks:answers', drafts: 'fishball-asks:drafts', returned: 'fishball-asks:returned', composer: 'fishball-asks:composer' })
 
 const AT = Date.UTC(2026, 11, 1, 9, 30)
 let made = 0
@@ -77,20 +77,39 @@ export const reviewCard = (id, title, { question = 'Accept this task? Or type wh
   qCard([single(id, question, [option], { header: title })], { cardId: id, requiresAnswer: true, source: REVIEW_SOURCE, ...extra })
 /** Another amenity's projected card (any other source). */
 export const projectedCard = (questions, source, extra = {}) => qCard(questions, { requiresAnswer: true, source, ...extra })
+/** An amenity's contributed (non-answerable) row of the frame's `rows`, drawn by the fishball.waiting.row slot. */
+export const ROW_SOURCE = 'fbtest-amenity'
+export const contributedRow = (id, title, extra = {}) => ({ id, source: ROW_SOURCE, title, ...extra })
 
 /** The answers' block's words (R3): one section per answered question, then the end line. */
 export const BLOCK = Object.freeze({ skip: '[skip]', end: '[/ask]', newline: '\n' })
+/** A question's header line: '[ask:<cardId>/<encodeURIComponent(questionId)>] <question, whitespace runs as one space>'. */
+export const headerOf = (card, q) => '[ask:' + card.cardId + '/' + encodeURIComponent(q.id) + '] ' + q.question.replace(/\s+/g, ' ').trim()
+/** The sections of `answers` = [[card, question, answer]]: each header line, its answer (trimmed, or BLOCK.skip), a newline. */
+const sectionsOf = (answers) => answers.map(([card, q, text]) => headerOf(card, q) + BLOCK.newline + (text === BLOCK.skip ? BLOCK.skip : text.trim()) + BLOCK.newline).join('')
 /**
  * The block the deck writes at the start of DSH's draft for `answers` = [[card, question, answer]] in deck
- * order; `answer` is the text (trimmed here) or BLOCK.skip. No answers → ''.
+ * order, no card expanded (A5); `answer` is the text (trimmed here) or BLOCK.skip. No answers → ''.
  */
 export function blockOf(answers) {
-  if (answers.length === 0) return ''
-  const lines = answers.flatMap(([card, q, text]) => [
-    '[ask:' + card.cardId + '/' + encodeURIComponent(q.id) + '] ' + q.question.replace(/\s+/g, ' ').trim(),
-    text === BLOCK.skip ? BLOCK.skip : text.trim(),
-  ])
-  return [...lines, BLOCK.end].join(BLOCK.newline) + BLOCK.newline
+  return answers.length === 0 ? '' : sectionsOf(answers) + BLOCK.end + BLOCK.newline
+}
+/**
+ * DSH's draft the deck writes (A4/A5): `answers` as for blockOf (the expanded question left out), `open` = [card,
+ * question, text = ''] the expanded front card, or null when none is expanded (then blockOf(answers)). Expanded: the
+ * answered sections, then the expanded card's header line LAST, a newline and its answer text exactly as on the card
+ * (no [/ask]: everything after that header is its answer).
+ */
+/**
+ * The expanded card's text as the deck itself writes it under the header: a line ended by a newline (empty: nothing).
+ * Text the owner types after the header in DSH's composer is left exactly as typed. (A4 does not say whether the
+ * deck ends that text with a newline; this follows the sections' own line form and the implementation of 2026-12-11.)
+ */
+export const asWritten = (text) => (text === '' ? '' : text + BLOCK.newline)
+export function draftOf(answers, open = null) {
+  if (!open) return blockOf(answers)
+  const [card, q, text = ''] = open
+  return sectionsOf(answers) + headerOf(card, q) + BLOCK.newline + text
 }
 /** A one-question card for each of `n` free-text questions. */
 export const freeCards = (n, prefix = 'FBTEST-Q') => Array.from({ length: n }, (_x, i) => qCard([free('q', prefix + ' ' + (i + 1) + '?')]))

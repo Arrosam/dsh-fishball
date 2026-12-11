@@ -20,8 +20,8 @@
  *   `{start, end, draftRev}` (the caret at the draft's end; a case may skew its draftRev so that only a
  *   write using the rendered draftRev passes the guard);
  *   `insertText(text, span)` applies only when span.draftRev is current, phase is 'plain' and
- *   0 ≤ start ≤ end ≤ draft length (DSH's revision guard; false otherwise), bumps draftRev, and every call
- *   is recorded; a case edits the draft as the user would and scripts DSH's send phases
+ *   0 ≤ start ≤ end ≤ draft length (DSH's revision guard; false otherwise), bumps draftRev, moves the reference
+ *   chips after the replaced span with the text, and every call is recorded; a case edits the draft as the user would and scripts DSH's send phases
  *   (`sending`, then `plain` with the draft cleared on acceptance or kept on refusal);
  *   `noInput: true` mounts the dock without the input face (a host without it);
  * - a case may register a recording `fishball.waiting.row` occupant (`rowSlot`), as the Task Board does;
@@ -176,6 +176,9 @@ async function loadDeck() {
       probe.inserts.push({ text, span: span ? { start: span.start, end: span.end, draftRev: span.draftRev } : null, draftBefore: input.draft, rev: input.draftRev, phase: input.phase, ok })
       if (!ok) return false
       input.draft = input.draft.slice(0, span.start) + text + input.draft.slice(span.end)
+      // Like DSH's reference chips, a chip after the replaced span moves with the text after it.
+      const delta = text.length - (span.end - span.start)
+      input.occurrences = input.occurrences.map((o) => (o.offset >= span.end ? { ...o, offset: o.offset + delta } : o))
       input.draftRev += 1
       publish()
       return true
@@ -369,7 +372,7 @@ function deckState() {
     draft: window.deckProbe.input().draft,
     alerts: qa('[role="alert"]').map(text),
     notices: qa('[data-fishball-stream-notice]').map((el) => el.getAttribute('data-fishball-stream-notice')),
-    storage: Object.fromEntries(['open', 'answers', 'drafts', 'returned'].map((k) => { try { return [k, window.sessionStorage?.getItem('fishball-asks:' + k) ?? null] } catch { return [k, null] } })),
+    storage: Object.fromEntries(['open', 'order', 'answers', 'drafts', 'returned'].map((k) => { try { return [k, window.sessionStorage?.getItem('fishball-asks:' + k) ?? null] } catch { return [k, null] } })),
     posts: window.deckProbe.posts.length,
     errors: window.deckProbe.log.errors,
   }

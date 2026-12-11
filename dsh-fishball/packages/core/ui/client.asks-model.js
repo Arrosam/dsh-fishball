@@ -141,16 +141,33 @@ window.__ModuleLoader__.load({
       }
       /** One rule for "answered": a question whose block line says something (a review row is never answered here). */
       const isAnswered = (entry, state) => Boolean(entry?.answerable && blockAnswerOf(state, entry.key))
+      /** The deck's order without the keys a composer message already carried (they wait for core to drop them). */
+      const visibleOrderOf = (state) => state.order.filter((key) => !state.sending.includes(key))
+      /**
+       * THE expanded card (the owner, 2026-12-11: 「如果当前界面展开了卡，那就回答那个卡，如果没展开卡，那就正常发消息，
+       * 不对任何卡片产生影响。」): the front of the deck while the window is open, else none. One card at most;
+       * the others are answered one at a time by bringing them to the front. Open state and order both
+       * live in sessionStorage, so after a reload the same card is expanded. Every reader (the window's
+       * front card, the deck's actions, the composer block) asks this, never its own notion of "front".
+       */
+      const expandedKeyOf = (state) => (state.open ? visibleOrderOf(state)[0] ?? null : null)
       const headerOf = ({ card, question }) => B.open + card.cardId + B.idSeparator + encodeURIComponent(question.id) + B.close
         + B.space + trimmed(question.question.replace(B.spaces, B.space))
+      /** A question's section: its header line, then its answer line when it has one. */
+      const sectionLinesOf = (entry, state) => { const answer = blockAnswerOf(state, entry.key); return [headerOf(entry), ...(answer ? [lineOf(answer)] : [])] }
       /**
-       * The composer block for the answered questions of `entries` not already sent, in deck arrival order:
-       * a header line and the answer under it for each, then the end line and its line break (so the
-       * user's own text starts on a line of its own). '' when nothing is answered.
+       * The composer block for the questions of `entries` not already sent, in deck arrival order, each
+       * answered one as its header line and the answer under it. With an expanded answerable card, that
+       * card's section comes LAST, answered or not, and there is no end line: everything the owner types
+       * after its header in DSH's composer is its answer (core reads a section to the next header or the
+       * message's end). With none, the end line and its line break close the block, so the owner's own
+       * text after it is never an answer. '' when there is nothing to write: a plain message then.
        */
       function composerBlockOf(entries, state) {
-        const lines = entries.filter((entry) => entry.answerable && !state.sending.includes(entry.key))
-          .flatMap((entry) => { const answer = blockAnswerOf(state, entry.key); return answer ? [headerOf(entry), lineOf(answer)] : [] })
+        const live = entries.filter((entry) => entry.answerable && !state.sending.includes(entry.key))
+        const expanded = live.find((entry) => entry.key === expandedKeyOf(state))
+        const lines = live.filter((entry) => entry !== expanded && isAnswered(entry, state)).flatMap((entry) => sectionLinesOf(entry, state))
+        if (expanded) return [...lines, ...sectionLinesOf(expanded, state)].join(B.newline) + B.newline
         return lines.length ? [...lines, B.end].join(B.newline) + B.newline : ''
       }
       /**
@@ -168,7 +185,7 @@ window.__ModuleLoader__.load({
         }
         return draft
       }
-      /** A block's sections `[{cardId, questionId, text}]`, each text trimmed; an undecodable id is null. */
+      /** A block's sections `[{cardId, questionId, text}]`, each text trimmed (a header with nothing under it: ''); an undecodable id is null. */
       function sectionsOf(region) {
         const sections = []
         for (const line of region.split(B.newline)) {
@@ -249,6 +266,7 @@ window.__ModuleLoader__.load({
         try { if (value === null) globalThis.sessionStorage?.removeItem(key); else globalThis.sessionStorage?.setItem(key, value) } catch { /* memory only */ }
       }
       const writeJson = (key, value) => write(key, Object.keys(value).length ? JSON.stringify(value) : null)
+      const strings = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string') : [])
       const record = (value) => (value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {})
       const isCaptured = (value) => record(value) === value && typeof value.text === 'string' && (value.skipped === undefined || value.skipped === true)
       const onlyValid = (value, valid) => Object.fromEntries(Object.entries(record(value)).filter(([, item]) => valid(item)))
@@ -260,7 +278,7 @@ window.__ModuleLoader__.load({
 
       /**
        * The deck's browser-local state (one owner for it, shared by the closed pile and the open
-       * window): open, order, captured answers (accumulate until sent, v2 ⑥), drafts per question (kept
+       * window): open and order (both kept across reloads), captured answers (accumulate until sent, v2 ⑥), drafts per question (kept
        * across switching, closing and reloads), the keys the user's composer message carried (until core
        * drops them), the head's sent note, a pick awaiting confirmation and `composer`: the block last
        * written to (or read from) DSH's composer, `region`, with the block of the deck's state it stands
@@ -270,7 +288,8 @@ window.__ModuleLoader__.load({
       function deckStore() {
         let state = Object.freeze({
           open: readRaw(S.open) === S.openValue,
-          order: Object.freeze([]),
+          // Kept with `open` so a reload expands the same card (expandedKeyOf); `follow` prunes gone keys.
+          order: Object.freeze(strings(readJson(S.order, []))),
           answers: Object.freeze(onlyValid(readJson(S.answers, {}), isCaptured)),
           drafts: Object.freeze(onlyValid(readJson(S.drafts, {}), (text) => typeof text === 'string')),
           sending: Object.freeze([]),
@@ -286,6 +305,7 @@ window.__ModuleLoader__.load({
         function set(patch) {
           const next = Object.freeze({ ...state, ...patch })
           if (next.open !== state.open) write(S.open, next.open ? S.openValue : null)
+          if (next.order !== state.order) writeJson(S.order, next.order)
           if (next.answers !== state.answers) writeJson(S.answers, next.answers)
           if (next.drafts !== state.drafts) writeJson(S.drafts, next.drafts)
           if (next.composer !== state.composer) writeJson(S.composer, next.composer.region ? next.composer : {})
@@ -348,7 +368,7 @@ window.__ModuleLoader__.load({
       }
 
       return {
-        entriesOf, pickedOf, pickText, clearsTyping, draftOf, isAnswered, composerBlockOf, blockRegionOf, sectionsOf, entryOfSection,
+        entriesOf, pickedOf, pickText, clearsTyping, draftOf, isAnswered, visibleOrderOf, expandedKeyOf, composerBlockOf, blockRegionOf, sectionsOf, entryOfSection,
         reconcileOrder, rotated, stackGeometry, contextPieces, deckStore, without,
       }
     }

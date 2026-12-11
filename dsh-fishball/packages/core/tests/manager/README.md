@@ -191,13 +191,14 @@ From the lead's requirements R1 (the reminder's wake notice) and decisions D1 / 
 ## Answers from DSH's composer (approach D, 2026-12-11)
 
 An admitted owner message (source `{kind: 'user'}`, no principal) now settles question cards: with an
-`[ask:<cardId>/<questionId>]` block its sections, without one every pending own question as free text (C4). So
-`busy()` in [question-fixture.mjs](<question-fixture.mjs>) keeps the manager busy with a NON-OWNER message
+`[ask:<cardId>/<questionId>]` block its sections; without one nothing (A1 of the follow-ups replaced C4's
+free-text fallback; CARD-COMPOSER-SYS-DT-01 "owner, no block"). `busy()` in [question-fixture.mjs](<question-fixture.mjs>) keeps the manager busy with a NON-OWNER message
 (`NON_OWNER`, an agent principal): the MGR-QUESTION / MGR-QBATCH / MGR-MERGED route rows (queued, Stop, model
 error, give-back, restart) check the answer route as before, and the busy turn no longer answers their cards. The
 description rows follow C6: MGR-QBATCH-EP-01 accepts "ONE ordinary user message", MGR-MERGED-EP-02 (C6) checks
-the `[ask:<cardId>/<questionId>]`, `[skip]` and `[/ask]` literals, the user's own text and images after the block
-and the no-block fallback (instead of "grouped by cardId"), and MGR-QMULTI-EP-01 "the answer lists every ticked
+the `[ask:<cardId>/<questionId>]`, `[skip]` and `[/ask]` literals, the user's own text and images after the block,
+that neither text still promises the no-block fallback and that the description says such a message answers
+nothing (A2) (instead of "grouped by cardId"), and MGR-QMULTI-EP-01 "the answer lists every ticked
 option" (instead of `selected`). The store-level rows are ../asks/composer.mjs.
 
 ## Regression rows

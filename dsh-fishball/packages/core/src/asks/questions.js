@@ -249,22 +249,16 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
 
   /**
    * The answers an owner's composer message gives, `[{record, answers}]` (approach D, the owner,
-   * 2026-12-11: the card edits the answer, DSH's composer sends it). With an answer block, each
-   * section answers the one pending question it names (the first section for a question wins); a
-   * projected card cannot be skipped. Without one, a non-blank message answers every pending
-   * question of Fishball's own cards with its whole text as free text, never a selection, so it
-   * never approves. Projected questions are left out (the lead, 2026-12-11): an amenity (a Task
-   * Board review or feedback) projects a decision there, and a chat message must never decide it.
+   * 2026-12-11: the card edits the answer, DSH's composer sends it). Only an answer block answers:
+   * each section answers the one pending question it names (the first section for a question wins);
+   * a projected card cannot be skipped. A message without one answers nothing (the owner,
+   * 2026-12-11: 「如果当前界面展开了卡，那就回答那个卡，如果没展开卡，那就正常发消息，不对任何卡片产生影响。」):
+   * the card the owner has expanded in the deck is named by the block the deck writes (its header
+   * last, no end line, so the owner's text under it is its answer), never guessed here.
    */
   function composerAnswers(text) {
     const live = projected()
-    const { marked, sections } = composerSections(text)
-    if (!marked) {
-      const custom = text.trim()
-      if (custom === '') return []
-      return visibleRecords(live).filter(({ source }) => !source).map((record) => ({ record, answers: pendingOf(record).map(({ id }) => ({ id, selected: [], custom })) }))
-        .filter(({ answers }) => answers.length > 0)
-    }
+    const { sections } = composerSections(text)
     const byCard = new Map()
     const seen = new Set()
     for (const { cardId, questionId, answer } of sections) {
