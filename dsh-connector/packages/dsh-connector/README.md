@@ -55,13 +55,13 @@ the profile. Agents that used it lose access at once.
 
 ## What it serves
 
-All routes are on DSH's own web listener, except the approval page.
+All routes are on DSH's own web listener, except the approval page and the phone redemption.
 
 | Path | What it is |
 | --- | --- |
 | `/api/agent/mcp` | The MCP endpoint (Streamable HTTP, protocol revision `2026-07-28` only). |
 | `/api/agent/oauth` | The OAuth issuer. The token endpoint is `/api/agent/oauth/token`. |
-| `/api/agent/oauth/ticket` | Phone pairing through a tunnel: a token-carrying v1 QR is redeemed here. |
+| `/api/agent/oauth/ticket` | Phone pairing: a v1 QR's token is redeemed here. Never on DSH's own listener; the connector's tunnel door (its loopback server behind the Cloudflare quick tunnel) will serve it, and is not built yet. |
 | `/.well-known/oauth-protected-resource/api/agent/mcp` | Protected-resource metadata (RFC 9728). |
 | `/.well-known/oauth-authorization-server/api/agent/oauth` | Authorization-server metadata (RFC 8414). |
 | `/authorize` on the approval port | The approval page, where a person authorizes a browser client. |
@@ -177,7 +177,7 @@ Settings for pairing the Fishball phone app (see [Pair a phone](#pair-a-phone)).
 **The tunnel.** The connector runs one `cloudflared` itself while a credentials file is set, the
 Public MCP URL is valid, **Connection** is Automatic or Internet and a switched-on phone token
 exists. It writes a private config that publishes only the phone's paths and answers every other
-path 404, so DSH's own pages and the approval port are never on it: on the Public MCP URL's host, `/api/agent/mcp`, `/api/agent/oauth/token`, `/api/agent/oauth/ticket`,
+path 404, so DSH's own pages and the approval port are never on it: on the Public MCP URL's host, `/api/agent/mcp`, `/api/agent/oauth/token`,
 `/.well-known/oauth-protected-resource/api/agent/mcp` and
 `/.well-known/oauth-authorization-server/api/agent/oauth` (to DSH's listener; cloudflared forwards
 the public `Host` unchanged). It never reads or changes `~/.cloudflared/config.yml`. If cloudflared stops, the connector starts it again after 1 second, then waits twice as

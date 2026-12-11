@@ -1,8 +1,9 @@
 /**
  * Phone pairing, the connector side: M3's Phone settings and supervised tunnel (docs/design/connector-mcp-qr
- * README), the phone redemption and the QR (v1, docs/design/zero-config-pairing/ARCH.md §4).
+ * README), the phone redemption, the tunnel door's route map (./routes.js) and the QR (v1,
+ * docs/design/zero-config-pairing/ARCH.md §4).
  *
- * `createPhone({readSettings, tokens, hostTrust, listener, tunnel, logger})` →
+ * `createPhone({readSettings, tokens, hostTrust, listener, tunnel})` →
  * - `state()`: the settings page's `phone` block: M3's Public MCP URL judgement and the tunnel status
  *   (the Phone card);
  * - `sync()`: the one supervised cloudflared runs M3's rule while an **enabled phone entry** exists,
@@ -19,6 +20,7 @@ import { parsePublicMcpUrl, settingText } from './public-url.js'
 export { parsePublicMcpUrl } from './public-url.js'
 export { createTunnel } from './tunnel.js'
 export { createPhoneRedemption } from './redeem.js'
+export { doorRoutes } from './routes.js'
 export { pairingPayload, qrSvg } from './qr.js'
 export { CONNECTION_MODE, READY_REASON, TUNNEL_REASON, TUNNEL_STATE } from './constants.js'
 

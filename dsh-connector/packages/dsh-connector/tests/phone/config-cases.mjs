@@ -104,7 +104,7 @@ export function registerConfigCases(sdk) {
     assert.equal(re.test(PATHS.token), false)
   })
 
-  // ---- several rules (zero-config-pairing.md §6.2: the origin rule, then M3's) ----
+  // ---- several rules (configText takes any list: a second rule as fixture, then M3's) ----
   const both = () => planOf({ rules: [ruleOf(ORIGIN_RULE), ruleOf(M3_TLS_RULE)] })
   caseTest(sdk, ID.rules, 'origin then M3', 'two rules → ingress [origin rule, M3 rule, http_status:404] in that order, each {hostname, path, service}; noTLSVerify only on the TLS rule, none at the top', async () => {
     const { doc } = await readBack(sdk, both())

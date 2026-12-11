@@ -3,8 +3,8 @@
  * §5.9; R-TOK-03…11; requirements 1.27–1.29).
  *
  * A token entry is one item `{label, enabled, key, sidebar?, displayName?}` of the connector's native settings list plus
- * one durable record (store.js) holding the SHA-256 digest of its value (and `hosted` / `phone`,
- * which entry kind made it). **Only the connector
+ * one durable record (store.js) holding the SHA-256 digest of its value (and `hosted`, which entry
+ * kind made it, and `phone`, set once the owner exposed it through a QR: `expose`). **Only the connector
  * generates a value** (`create`, `createHosted`), and each returns it **once**: nothing here keeps
  * it, and nothing can read it back (R-TOK-04, R-TOK-11). Nothing in this module touches
  * `ctx.credentials`: the host keeps no token value at all, hosted ones included (R1).
@@ -45,7 +45,7 @@ import { serialChain } from '../serial.js'
 // mcp/oauth/digest.js): a token value's stored digest is taken the same way as every OAuth token's.
 import { DIGEST_ENCODING } from '../mcp/oauth/constants.js'
 import { digestOf } from '../mcp/oauth/digest.js'
-import { CREATE_ERROR, ENTRY_KEY, GENERATION, HOSTED_TOKEN, LOG, NO_TEXT, SYNC_REASON, VALUE_ENCODING } from './constants.js'
+import { CREATE_ERROR, ENTRY_KEY, EXPOSE, GENERATION, HOSTED_TOKEN, LOG, NO_TEXT, SYNC_REASON, VALUE_ENCODING } from './constants.js'
 import { openTokenStore } from './store.js'
 
 /** A generated token value (design §5.2): prefix + base64url of the K1 number of random bytes. */
@@ -197,6 +197,16 @@ export function createTokenRegistry({ ctx, logger, settings, restoreTokens }) {
     }
   }
 
+  /**
+   * Writes `record` to the store, then makes it the held and stored copy; rejects with the store's
+   * error (nothing in memory changed). Call it on the chain.
+   */
+  async function putRecord(record) {
+    await store.table.put(record.entryKey, record)
+    records.set(record.entryKey, record)
+    stored.set(record.entryKey, record)
+  }
+
   /** One store write; false (logged) when it failed. */
   async function attempt(write) {
     try {
@@ -332,9 +342,7 @@ export function createTokenRegistry({ ctx, logger, settings, restoreTokens }) {
     const record = { entryKey: newEntryKey(), label, enabled: true, generation: GENERATION.first, digest: digestOf(value), hosted, removed: false }
     try {
       await serial(async () => {
-        await store.table.put(record.entryKey, record)
-        records.set(record.entryKey, record)
-        stored.set(record.entryKey, record)
+        await putRecord(record)
         creating.add(record.entryKey)
       })
     } catch (error) {
@@ -389,6 +397,41 @@ export function createTokenRegistry({ ctx, logger, settings, restoreTokens }) {
      * to the instance in process; it never reaches a UI.
      */
     createHosted: () => createEntry(HOSTED_TOKEN.label, { hosted: true }),
+
+    /**
+     * Exposes an entry through a QR (docs/design/zero-config-pairing/ARCH.md §6): marks it a phone
+     * entry, the only kind the phone redemption admits. The value must be **that** entry's (a
+     * constant-time compare with its own digest only): the page holds a value only in the reveal
+     * panel right after `create`, so the value is the proof that the owner is exposing the token
+     * they just saw. Exposed when the entry is listed and usable (enabled, recorded, written) and
+     * either unpaired or already a phone entry: a paired ordinary entry is another agent's token and
+     * must never be handed to a phone. Idempotent; no generation change and no `onRevoked`.
+     * "Write the record, then switch memory, then answer", on the registry's chain, so a failed
+     * write changes nothing and a restart cannot lose an answered exposure.
+     * @param {string} entryKey
+     * @param {string} value - the token value the page shows
+     * @param {(entryKey: string) => boolean} isPaired - whether the entry has a pair now (the pair
+     *   store's `pairOf`; the registry keeps no pairs). Asked on the registry's chain, right before
+     *   the write, so the window in which a pair bound elsewhere can be missed is as short as it can
+     *   be without a lock shared with the pair store.
+     * @returns {Promise<'exposed' | 'not-exposable'>} EXPOSE; rejects with the store's error when the
+     *   record could not be written
+     */
+    expose: (entryKey, value, isPaired) => serial(async () => {
+      const state = live.find((candidate) => candidate.entry.entryKey === entryKey)
+      if (state === undefined || typeof value !== 'string' || !usable(state) || !sameDigest(state.digest, digestOf(value))) return EXPOSE.notExposable
+      if (state.entry.phone) return EXPOSE.exposed
+      if (isPaired(entryKey)) return EXPOSE.notExposable
+      // `phone` is written only when true: an older record has no such field and reads as not a
+      // phone entry, so no store version bump (which would drop every entry) is needed.
+      const record = { ...records.get(entryKey), phone: true }
+      try { await putRecord(record) } catch (error) {
+        logger.warn(LOG.storeWriteFailed, diagnosticOf(error))
+        throw error
+      }
+      live = live.map((candidate) => (candidate === state ? { ...state, entry: Object.freeze({ ...state.entry, phone: true }) } : candidate))
+      return EXPOSE.exposed
+    }),
 
     /**
      * K1: constant-time match of the presented value's digest against the usable entries' digests

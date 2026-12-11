@@ -204,7 +204,7 @@ export const TUNNEL_STATE = Object.freeze({ off: 'off', starting: 'starting', co
 export const TUNNEL_REASON = Object.freeze({ exited: 'exited', missing: 'cloudflared-missing', spawnFailed: 'spawn-failed', credentials: 'credentials-unreadable', config: 'config-unwritable' })
 export const TUNNEL_OFF = Object.freeze({ state: TUNNEL_STATE.off, reason: null, restarts: 0 })
 
-/** Readiness (design §3.3 Pair phone enabled; task brief A.6), in precedence order. */
+/** Readiness of the Public MCP URL tunnel (design §3.3; task brief A.6), in precedence order; shown on the Phone card, it gates nothing. */
 export const READY_REASON = Object.freeze({ noUrl: 'no-public-url', invalidUrl: 'invalid-public-url', untrusted: 'host-not-trusted', noCredentials: 'no-credentials' })
 export const PHONE_STATE_KEYS = Object.freeze(['publicMcpUrl', 'valid', 'host', 'trusted', 'credentialsSet', 'ready', 'reason', 'tunnel'])
 

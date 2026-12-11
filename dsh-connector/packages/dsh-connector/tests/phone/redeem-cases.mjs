@@ -168,7 +168,7 @@ export function registerRedeemCases(sdk) {
   })
 
   // ---- refusals: one answer for all, counted ----
-  /** The refused credentials (the entry or token is not one Pair phone made). */
+  /** The refused credentials (the entry is not a phone entry, or the token matches no entry). */
   const CREDENTIAL_REFUSALS = Object.freeze([
     ['non-phone entry', (w) => ({ clientId: FIXTURE.agentId, secret: w.tokens.add().value })],
     ['hosted entry', (w) => ({ clientId: FIXTURE.agentId, secret: w.tokens.add({ hosted: true }).value })],

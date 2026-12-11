@@ -43,6 +43,9 @@ export const NO_TEXT = ''
  */
 export const HOSTED_TOKEN = Object.freeze({ label: 'Fishball (hosted)' })
 
+/** `expose`'s answers (docs/design/zero-config-pairing/ARCH.md §6). */
+export const EXPOSE = Object.freeze({ exposed: 'exposed', notExposable: 'not-exposable' })
+
 /**
  * Why a sync runs. Only `settings` counts as "the user saved the settings", so only a save is
  * refused and undone for a duplicate (design §5.9, R3, R5); one found at `start` cannot be undone

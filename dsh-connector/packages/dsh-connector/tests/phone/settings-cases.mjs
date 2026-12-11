@@ -1,9 +1,9 @@
 /**
- * PHONE-SET: the phone settings the token-first item 1 keeps declared until item 5 (moved from the removed
- * zcp-settings-cases.mjs; zero-config-pairing.md §6.3, §6.4): the row's Config (Schemastery, as DSH resolves it).
- * Equivalence Partitioning on phone.connection (each mode, missing → auto, an unknown word / a number refused) and
- * phone.tunnelHostname (a string kept as stored; missing → undefined; a number refused). The K1 pairExchange row is
- * gone with the path (../contract/k1-mcp-schema amend-cases.mjs pins its absence).
+ * PHONE-SET: the phone settings token-first keeps declared until item 5 removes them (docs/design/zero-config-pairing/
+ * ARCH.md §8 "Connection mode", "Named tunnel"; the lead, 2026-12-11): the row's Config (Schemastery, as DSH resolves
+ * it). Equivalence Partitioning on phone.connection (each mode, missing → auto, an unknown word / a number refused) and
+ * phone.tunnelHostname (a string kept as stored, read by nothing; missing → undefined; a number refused). The absence
+ * of PATHS.pairExchange is pinned by ../contract/k1-mcp-schema amend-cases.mjs.
  * Level: unit over the plugin entry's Config (../wire/subject.mjs resolveConfig).
  */
 import assert from 'node:assert/strict'
