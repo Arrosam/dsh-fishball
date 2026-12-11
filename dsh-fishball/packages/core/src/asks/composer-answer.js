@@ -45,6 +45,32 @@ export function composerSections(text) {
 }
 
 /**
+ * The labels (trimmed) `text` lists, read against the KNOWN labels, never split first: a label may itself
+ * hold the separator ("Yes, ship it"), as the deck reads it (fishball-ui client.asks-model.js `listOf`).
+ * Each item is a label followed by the separator or the end, with white space around items ignored.
+ * `undefined` when no reading consists of labels only (then the text is the owner's own).
+ */
+function labelsListed(text, labels) {
+  const memo = new Map()
+  const readFrom = (at) => {
+    const start = text.length - text.slice(at).trimStart().length
+    if (start >= text.length) return []
+    if (memo.has(start)) return memo.get(start)
+    let reading
+    for (const label of labels) {
+      if (!label || !text.startsWith(label, start)) continue
+      const after = text.length - text.slice(start + label.length).trimStart().length
+      if (after < text.length && !text.startsWith(C.choiceSeparator, after)) continue
+      const rest = readFrom(after < text.length ? after + C.choiceSeparator.length : after)
+      if (rest !== undefined) { reading = [label, ...rest]; break }
+    }
+    memo.set(start, reading)
+    return reading
+  }
+  return readFrom(0)
+}
+
+/**
  * One section's answer to `question` in the route's answer shape, or undefined for an empty one.
  * An option label (or, for multi_select, labels joined by the deck's separator, every one a label)
  * selects; anything else is the owner's own text, so free text never selects an approving option.
@@ -52,10 +78,9 @@ export function composerSections(text) {
 export function composerAnswer({ id, options = [], multi_select: multi }, answer) {
   if (answer === '') return undefined
   if (answer === C.skip) return { id, selected: [] }
-  const items = (multi === true ? answer.split(C.choiceSeparator) : [answer]).map((item) => item.trim())
   const labels = options.map(({ label }) => label)
-  if (items.every((item) => labels.some((label) => label.trim() === item))) {
-    return { id, selected: labels.filter((label) => items.includes(label.trim())) }
-  }
+  const known = labels.map((label) => label.trim())
+  const listed = multi === true ? labelsListed(answer, known) : (known.includes(answer.trim()) ? [answer.trim()] : undefined)
+  if (listed !== undefined) return { id, selected: labels.filter((label) => listed.includes(label.trim())) }
   return { id, selected: [], custom: answer }
 }

@@ -51,6 +51,8 @@ const COMPOSER = Object.freeze({
   owner: Object.freeze({ kind: 'user' }),
   nonOwner: Object.freeze({ kind: 'user', principal: Object.freeze({ kind: 'agent', id: 'fbtest-other-caller' }) }),
   waiting: path.join(SUBJECT.packageDir, 'src', 'asks', 'waiting.js'),
+  /** X2: core's parser of the composer block (composerSections / composerAnswer). */
+  answerModule: path.join(SUBJECT.packageDir, 'src', 'asks', 'composer-answer.js'),
   source: 'fbtest-taskboard',
 })
 /**
@@ -452,6 +454,52 @@ export function registerComposerAnswerCases() {
       assert.deepEqual(await w.settled(own, [Q.free.id]), { answered: [Q.free.id], skipped: [] })
       if (label.startsWith('provider gone')) w.project([projectedCard(P.card, Q.single)])
       assert.deepEqual(w.returned(P.card), [{ id: Q.single.id, selected: ['Stable'] }])
+    })
+  }
+
+  // ============================================================== X2: the deck's drafts, parsed by core (contract, core side)
+  // The drafts below are, character for character, what fishball-ui's deck writes into DSH's composer (its rows
+  // DECK-BLOCK-EP-01 / DECK-EXPAND-* assert these exact strings in a live page): answered sections, a skip, a
+  // multi-select label list, labels holding ", ", a URI-encoded question id, and the expanded card's open header with
+  // the card's text under it and no [/ask]. No package may import both the deck's harness and core's parser, so the
+  // shared literal format is the contract; here core's own composerSections / composerAnswer read it.
+  const DECK = Object.freeze({
+    branch: { id: 'q1', question: 'FBTEST Which branch?', options: [{ label: 'Preview' }, { label: 'Stable' }] },
+    checks: { id: 'q2', question: 'FBTEST Which checks?', multi_select: true, options: [{ label: 'Lint' }, { label: 'Unit' }, { label: 'Docs' }] },
+    ship: { id: 'q3', question: 'FBTEST Ship how?', multi_select: true, options: [{ label: 'Yes, ship it' }, { label: 'No' }, { label: 'Later, maybe' }] },
+    proceed: { id: 'q4', question: 'FBTEST Proceed?', options: [{ label: 'Yes, proceed' }, { label: 'No' }] },
+    odd: { id: 'q 1/ä?', question: 'FBTEST Odd id?' },
+    skipped: { id: 'q6', question: 'FBTEST Skip me?' },
+    notes: { id: 'q7', question: 'FBTEST Notes?' },
+    card: 'fbtest-deck-card-1', other: 'fbtest-deck-card-2',
+  })
+  const deckHeader = (cardId, q) => '[ask:' + cardId + '/' + encodeURIComponent(q.id) + '] ' + q.question
+  const deckSections = [
+    [DECK.card, DECK.branch, 'Stable'], [DECK.card, DECK.checks, 'Lint, Docs'], [DECK.card, DECK.ship, 'Yes, ship it, Later, maybe'],
+    [DECK.card, DECK.proceed, 'Yes, proceed'], [DECK.other, DECK.odd, 'FBTEST odd answer'], [DECK.other, DECK.skipped, COMPOSER.skip],
+  ]
+  const asText = (sections) => sections.map(([cardId, q, answer]) => deckHeader(cardId, q) + '\n' + answer + '\n').join('')
+  /** What each section must parse to: the route's answer shape (selected labels in option order, else the custom text). */
+  const INTENDED = Object.freeze([
+    [DECK.branch, { selected: ['Stable'] }], [DECK.checks, { selected: ['Lint', 'Docs'] }], [DECK.ship, { selected: ['Yes, ship it', 'Later, maybe'] }],
+    [DECK.proceed, { selected: ['Yes, proceed'] }], [DECK.odd, { selected: [], custom: 'FBTEST odd answer' }],
+  ])
+  const sectionsOfDraft = async (text) => (await importBound(COMPOSER.answerModule)).composerSections(text)
+  const answerOf = async (q, answer) => (await importBound(COMPOSER.answerModule)).composerAnswer(q, answer)
+  for (const [label, draft, openText] of [
+    ['closed block with the owner\'s text after it', asText(deckSections) + COMPOSER.end + '\nFBTEST my own words', null],
+    ['open header with the card\'s text (the deck\'s line ends with a newline)', asText(deckSections) + deckHeader(DECK.other, DECK.notes) + '\nFBTEST typed\nsecond line\n', 'FBTEST typed\nsecond line'],
+    ['open header with nothing under it', asText(deckSections) + deckHeader(DECK.other, DECK.notes) + '\n', ''],
+  ]) {
+    row('CARD-COMPOSER-CONTRACT-01', label, 'X2: the deck\'s draft (' + label + ') → composerSections names every section\'s card, decoded question id and answer ([skip] for the skip; the open header\'s text when given, nothing when empty; the owner\'s text after [/ask] in none) → composerAnswer gives each the intended selection or custom text', async () => {
+      const { sections } = await sectionsOfDraft(draft)
+      const want = [...deckSections.map(([cardId, q, answer]) => ({ cardId, questionId: q.id, answer })), ...(openText === null ? [] : [{ cardId: DECK.other, questionId: DECK.notes.id, answer: openText }])]
+      assert.deepEqual(sections.filter((s) => s.answer !== ''), want.filter((s) => s.answer !== ''), 'the sections: ' + json(sections))
+      const parsed = []
+      for (const [q] of INTENDED) parsed.push(await answerOf(q, sections.find((s) => s.questionId === q.id)?.answer ?? ''))
+      assert.deepEqual(parsed, INTENDED.map(([q, intended]) => ({ id: q.id, ...intended })), 'each section parses to the answer the deck meant')
+      if (openText) assert.deepEqual(await answerOf(DECK.notes, openText), { id: DECK.notes.id, selected: [], custom: openText })
+      if (openText === '') assert.equal(await answerOf(DECK.notes, ''), undefined, 'an empty open section answers nothing')
     })
   }
 
