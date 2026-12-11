@@ -109,16 +109,22 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * Plays `flashClass`'s CSS animation on `element` once (again if it is still running), and takes the
-       * class off when it ends, so a copy made of the element later (a drop) does not play it again. The
-       * stylesheet turns it off under reduced motion, as every deck animation.
+       * Flashes `element`'s outline once (an answered card's drop copy, as it starts to fall): `flashClass` marks
+       * it and sets the ring; its colour rises to MOTION.flash's peak and fades out. Under reduced motion it
+       * jumps to its end (no flash), as every deck animation.
        */
       function flash(element, flashClass) {
         if (!element) return
-        element.classList.remove(flashClass)
-        void element.offsetWidth
+        const F = MOTION.flash
         element.classList.add(flashClass)
-        element.addEventListener('animationend', () => element.classList.remove(flashClass), { once: true })
+        // Driven by the deck's own clock, as the drop it starts with: a CSS animation on a copy just put in the
+        // page waits for its start time while the drop already runs (seen in headless Chromium: still at 0 ms
+        // 90 ms later), so the flash would lag the slide it must start with.
+        run(F.ms, (t) => {
+          const p = t * MOTION.msPerSecond / F.ms
+          const strength = p < F.peakAt ? p / F.peakAt : (1 - p) / (1 - F.peakAt)
+          element.style.outlineColor = F.ink(Math.round(F.peakPercent * clamp01(strength)))
+        }, () => { element.style.outlineColor = ''; element.classList.remove(flashClass) })
       }
 
       /**

@@ -83,9 +83,9 @@ and counts):
 |---|---|
 | `brand.test.mjs` | the sidebar brand row, its states, the manager-session button, the reply avatar |
 | `connections.test.mjs` | the page's one live connection, whatever readers are mounted |
-| `contrast.test.mjs` | WCAG contrast of the question deck's composer copy hint and pile count; DSH tokens only |
+| `contrast.test.mjs` | WCAG contrast of the question deck's pile count; DSH tokens only |
 | `model-dialog.test.mjs` | absence of the retired model dialog, the sidebar DSH targets, ask-card sources, running sessions |
-| `question-deck.test.mjs` | the question deck: pile, window, hit area, answering through the composer copy, sending, images |
+| `question-deck.test.mjs` | the question deck: pile, window, hit area, a send from DSH's own composer captured as the expanded card's answer and posted at once, option picks and the pick tooltip, images |
 | `package.test.mjs` | the manifests and shipped files, the part loader, fishball-page's navigation and narrow bar |
 | `page.test.mjs` | fishball-page's LITE guards in a real browser |
 | `pairing.test.mjs` | the pairing view model |

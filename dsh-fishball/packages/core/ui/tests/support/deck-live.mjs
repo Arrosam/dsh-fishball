@@ -9,14 +9,24 @@
  *   browser's); LITE's own React still runs the fishball-page client, whose slots are inert here;
  * - DSH's conversation column is modelled minimally: a [data-conversation-scroll] column holding the
  *   transcript, the `conversation.input.dock` seat and the composer seat. The composer seat shows a
- *   stand-in of DSH's own composer (a textarea showing the session's input draft; typing in it edits the
- *   draft) unless a `conversation.composer` chain entry is registered whose `select(owner)` matches the
- *   current session (recorded so a case can see that none is); dock entries render with
+ *   stand-in of DSH's own composer card (DSH's InputBar DOM, native composer change 2026-12-11): a
+ *   [data-composer-card] holding the [data-composer-input] contenteditable editor (showing the draft; it takes no
+ *   typing: a case edits the draft through the probe), the command-menu button (aria-haspopup="listbox",
+ *   aria-expanded as the case sets it), DSH's candidate menu when a case opens it ([data-trigger-menu] holding a
+ *   role=listbox, its aria-activedescendant naming the highlighted row) and the send button (carrying aria-busy;
+ *   enabled unless a case disables it, so a blank click reaches it as DSH's Stop / Continue would); a case may lock
+ *   the editor (aria-disabled="true"). DSH's own submit handlers are stand-ins too: a bubbling
+ *   keydown listener on the editor (every Enter it sees is recorded and default-prevented) and a click listener
+ *   on the send button, both recorded in `probe.dsh`; a case asserts whether DSH saw a gesture. `otherComposer`
+ *   adds a second composer card OUTSIDE the conversation column (another conversation's), recorded in
+ *   `probe.otherDsh`. The stand-in shows unless a `conversation.composer` chain entry is registered whose
+ *   `select(owner)` matches the current session (recorded so a case can see that none is); dock entries render with
  *   `{sessionId, renderSlot, inputActions, useInput, t}` (DSH's SessionStandardProps input face), and
  *   `renderSlot(key, owner)` renders every entry of the child slot `key` with the owner props;
- * - the session input (DSH's InputState / InputActions, approach D 2026-12-11) is a scripted model:
- *   `{draft, draftRev, phase, occurrences, attachmentIds}` (attachmentIds: the ids a case attaches; cleared with an
- *   accepted send); `submit()` (DSH's own Send) only counts its calls; (occurrences: reference chips `{offset, length, …}` a case sets);
+ * - the session input (DSH's InputState / InputActions) is a scripted model: `{draft, draftRev, phase,
+ *   occurrences, attachmentIds, queue}` (attachmentIds: the ids a case attaches); `setDraft(text)` applies the text
+ *   as a new revision and records every call (`probe.setDrafts`); `submit()` (DSH's own Send) only counts its
+ *   calls; (occurrences: reference chips `{offset, length, …}` a case sets);
  *   `useInput(selector)` subscribes with useSyncExternalStore; `captureInsertion()` answers
  *   `{start, end, draftRev}` (the caret at the draft's end; a case may skew its draftRev so that only a
  *   write using the rendered draftRev passes the guard);
@@ -30,8 +40,9 @@
  *   (<span data-tone>), Tooltip (its child), StateDot, icons (<svg aria-hidden>), MarkdownText (a <div> of
  *   the text it is given); any other primitive a chunk reads is a <span> wrapper and is logged;
  * - the locale service keeps the dictionaries a part registers and answers in LITE's active language;
- * - `fetch` of the answer route is answered by the case (`reply`, or held until `release()`), and every
- *   call is recorded with the URL as the page wrote it.
+ * - `fetch` of the answer route is answered by the case (`reply`: {status, json}; {hold: true} until `release()`;
+ *   {network: true}: the fetch rejects, no answer at all), and every call is recorded with the URL as the page
+ *   wrote it.
  * Pointer input is DevTools Input (trusted); geometry is Chromium's own layout.
  */
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
@@ -50,20 +61,24 @@ export const DECK_LIVE = Object.freeze({
   primitives: '@deepseek-ai/dsh-client-ui-primitives',
   manager: 'fbtest-deck-manager', other: 'fbtest-deck-other',
   slot: Object.freeze({ dock: 'conversation.input.dock', composer: 'conversation.composer', row: 'fishball.waiting.row' }),
-  phase: Object.freeze({ plain: 'plain', sending: 'sending' }),
+  phase: Object.freeze({ plain: 'plain', claimed: 'claimed', sending: 'sending', submitting: 'submitting', adjudicating: 'adjudicating', inert: 'inert' }),
   stream: 'api/fishball/page/events', topic: 'asks', answerRoute: 'api/fishball/asks/answer',
-  ids: Object.freeze({ scroll: 'fbtest-conversation', dock: 'fbtest-dock-seat', composer: 'fbtest-composer-seat', transcript: 'fbtest-transcript' }),
+  ids: Object.freeze({ scroll: 'fbtest-conversation', dock: 'fbtest-dock-seat', composer: 'fbtest-composer-seat', transcript: 'fbtest-transcript', other: 'fbtest-other-conversation' }),
+  /** DSH's composer DOM (InputBar.tsx): the hooks the stand-in carries and the deck reads. */
+  composer: Object.freeze({ card: '[data-composer-card]', input: '[data-composer-input]', menu: '[data-composer-card] button[aria-haspopup="listbox"]', send: '[data-composer-card] button[aria-busy]', composing: 'data-composer-composing' }),
   /** The column's default box (CSS px) and the tab's viewport. */
   width: 760, height: 720, viewport: Object.freeze({ width: 1200, height: 900 }),
   budgetMs: 3000, pollMs: 15,
   rowProbe: 'fbtest-row-probe',
+  /** The id of the stand-in candidate menu's row. */
+  candidate: 'fbtest-candidate-1',
 })
 
 /** Runs in the child realm (stringified): keeps the seams for probe.load. */
 function prepareDeck(seams, spec) {
   // The page's own slot occupants are not subjects here.
   seams.ctx.slots.register = () => () => {}
-  window.deckProbe = { seams, spec, log: { errors: [], requires: [], primitives: [] }, posts: [], rowProps: {}, composers: [], inserts: [], captures: 0, submits: 0 }
+  window.deckProbe = { seams, spec, log: { errors: [], requires: [], primitives: [] }, posts: [], rowProps: {}, composers: [], inserts: [], captures: 0, submits: 0, setDrafts: [], dsh: [], otherDsh: [], menuOpen: false, composing: false, candidates: null, locked: false, sendDisabled: false }
 }
 
 /** Runs in the child realm: builds the conversation column and loads fishball-ui's entry. */
@@ -162,7 +177,7 @@ async function loadDeck() {
   const injectedOf = (options, sessionId) => (typeof options.inject === 'function' ? options.inject(sessionId) ?? {} : {})
   const renderSlot = (key, owner = {}) => listOf(key).map(({ options, Component }) => h(Component, { key: options.id, ...tOf(options), ...owner }))
   // --- the session input (DSH's InputState and InputActions) ---------------------------------------------
-  const input = { draft: '', draftRev: 0, phase: spec.phase.plain, occurrences: [], attachmentIds: [] }
+  const input = { draft: '', draftRev: 0, phase: spec.phase.plain, occurrences: [], attachmentIds: [], queue: [] }
   probe.captureSkew = 0
   const inputListeners = new Set()
   let inputSnapshot = Object.freeze({ ...input })
@@ -185,7 +200,7 @@ async function loadDeck() {
       return true
     },
     insertQuote() { probe.log.errors.push('fbtest: insertQuote called'); return false },
-    setDraft(text) { probe.log.errors.push('fbtest: setDraft called: ' + JSON.stringify(text)) },
+    setDraft(text) { probe.setDrafts.push(text); input.draft = String(text); input.draftRev += 1; publish() },
     persistDraft() {}, addAttachments: () => false, removeAttachment() {}, pruneAttachments() {},
     // DSH's own Send: the deck must never call it (P3); every call is recorded.
     submit() { probe.submits += 1 },
@@ -200,6 +215,16 @@ async function loadDeck() {
   probe.endSend = (accepted) => { input.phase = spec.phase.plain; if (accepted) { input.draft = ''; input.attachmentIds = []; input.draftRev += 1 } publish() }
   /** The user attaches files in DSH's composer: its ordered attachment ids. */
   probe.setAttachments = (ids) => { input.attachmentIds = [...ids]; publish() }
+  /** DSH's command menu open or closed (the menu button's aria-expanded). */
+  probe.setMenu = (open) => { probe.menuOpen = !!open; publish() }
+  /** DSH's editor marks an IME composition (data-composer-composing). */
+  probe.setComposing = (on) => { probe.composing = !!on; publish() }
+  /** DSH's candidate menu: null (none), or {highlighted}: whether a row is highlighted (aria-activedescendant). */
+  probe.setCandidates = (menu) => { probe.candidates = menu; publish() }
+  /** DSH's composer locked: its editor carries aria-disabled="true". */
+  probe.setLocked = (on) => { probe.locked = !!on; publish() }
+  /** DSH's send button disabled. */
+  probe.setSendDisabled = (on) => { probe.sendDisabled = !!on; publish() }
   const inputFace = () => (spec.noInput ? {} : { inputActions, useInput })
 
   const renderDock = () => {
@@ -213,12 +238,38 @@ async function loadDeck() {
       const matched = typeof options.select === 'function' ? options.select(owner) : owner
       if (matched) return h(Component, { key: options.id, ...tOf(options), ...owner, matched, renderSlot })
     }
-    return h('div', { 'data-fbtest-default-composer': '' }, h('textarea', { placeholder: 'fbtest default composer', rows: 2, value: input.draft, onChange: (event) => probe.setDraft(event.target.value) }))
+    return composerCard(probe.dsh, true)
   }
+  /** What a recorded gesture carries (enough to tell which gesture DSH saw). */
+  const gestureOf = (kind, e) => ({ kind, key: e.key ?? null, shift: !!e.shiftKey, ctrl: !!e.ctrlKey, meta: !!e.metaKey, alt: !!e.altKey, repeat: !!e.repeat, defaultPrevented: e.defaultPrevented, draft: input.draft })
+  /**
+   * DSH's composer card stand-in (InputBar.tsx's DOM): the editor and its two buttons, DSH's own handlers recording
+   * into `record`. `own`: this conversation's composer (the editor shows the session draft); otherwise another one.
+   */
+  const composerCard = (record, own) => h('div', { 'data-composer-card': '', 'data-fbtest-default-composer': own ? '' : undefined, tabIndex: -1, style: { border: '1px solid #888', padding: '4px' } },
+    h('div', {
+      'data-composer-input': '', contentEditable: 'true', role: 'textbox', 'aria-multiline': 'true', tabIndex: 0,
+      'data-composer-composing': own && probe.composing ? '' : undefined, 'aria-disabled': own && probe.locked ? 'true' : undefined, style: { minHeight: '24px', whiteSpace: 'pre-wrap' },
+      onBeforeInput: (e) => e.preventDefault(),
+      onKeyDown: (e) => { if (e.key === 'Enter') { record.push(gestureOf('key', e)); e.preventDefault() } },
+    }, own ? input.draft : ''),
+    // DSH's candidate menu (input-trigger's MenuView): a listbox inside [data-trigger-menu]; a highlighted row is its aria-activedescendant.
+    own && probe.candidates ? h('div', { 'data-trigger-menu': '' }, h('div', { role: 'listbox', 'aria-activedescendant': probe.candidates.highlighted ? spec.candidate : undefined },
+      h('div', { id: spec.candidate, role: 'option' }, 'fbtest candidate'))) : null,
+    h('div', null,
+      h('button', { type: 'button', 'aria-haspopup': 'listbox', 'aria-expanded': String(own && probe.menuOpen), 'aria-label': 'fbtest commands', onClick: (e) => record.push(gestureOf('menu', e)) }, '+'),
+      h('button', { type: 'button', 'aria-label': 'fbtest send', 'aria-busy': String(input.phase === spec.phase.sending), disabled: own && probe.sendDisabled, onClick: (e) => record.push(gestureOf('click', e)) }, '↑')))
   probe.dockShown = () => !probe.dockHidden
   let composerRoot = null
   const dockRoot = R.createRootOf(dockSeat, renderDock)
   composerRoot = R.createRootOf(composerSeat, renderComposer)
+  if (spec.otherComposer) {
+    const other = document.createElement('div')
+    other.id = spec.ids.other
+    other.style.cssText = 'width:' + spec.width + 'px'
+    document.body.append(other)
+    R.createRootOf(other, () => composerCard(probe.otherDsh, false))
+  }
   const rerender = () => { dockRoot.rerender(); composerRoot.rerender() }
   probe.switchSession = (id) => { probe.session = id; rerender() }
   const slots = {
@@ -253,7 +304,8 @@ async function loadDeck() {
       try { body = JSON.parse(String(init.body)) } catch { body = String(init.body) }
       probe.posts.push({ written: String(input), method: String(init.method ?? 'GET').toUpperCase(), body })
       const reply = probe.reply
-      const respond = () => new Response(JSON.stringify(reply.json), { status: reply.status, headers: { 'content-type': 'application/json' } })
+      // {network: true}: no answer at all (the fetch rejects), at once or on release() when held.
+      const respond = () => (reply.network ? Promise.reject(new TypeError('fbtest: no answer (network)')) : new Response(JSON.stringify(reply.json), { status: reply.status, headers: { 'content-type': 'application/json' } }))
       if (reply.hold) return new Promise((resolve) => { probe.release = () => resolve(respond()) })
       return respond()
     }
@@ -341,8 +393,6 @@ function deckState() {
   let deck = null
   if (root) {
     const front = q('[data-fishball-deck-front]', root)
-    const area = q('[data-fishball-deck-composer] textarea', root)
-    const send = q('[data-fishball-deck-send]', root)
     const early = q('[data-fishball-deck-early]', root)
     const skip = front && q('[data-fishball-deck-skip]', front)
     deck = {
@@ -355,22 +405,23 @@ function deckState() {
         key: front.getAttribute('data-fishball-deck-card'), tag: text(q('.fb-deck-tag', front)), title: text(q('.fb-deck-title', front)),
         tab: text(q('.fb-deck-tab', front)), text: text(front), question: text(q('.fb-deck-q-text', front)),
         detail: text(q('[data-fishball-deck-detail]', front)), context: text(q('[data-fishball-deck-context]', front)),
-        options: qa('[data-fishball-deck-option]', front).map((b) => ({ label: b.getAttribute('data-fishball-deck-option'), role: b.getAttribute('role'), checked: b.getAttribute('aria-checked'), disabled: b.disabled, text: text(b) })),
+        options: qa('[data-fishball-deck-option]', front).map((b) => ({ label: b.getAttribute('data-fishball-deck-option'), role: b.getAttribute('role'), checked: b.getAttribute('aria-checked'), disabled: b.disabled, text: text(b), box: box(b) })),
         skip: skip ? { disabled: skip.disabled } : null,
         rows: qa('[data-fbtest-row]', front).map((el) => el.getAttribute('data-fbtest-row')),
-        warnings: qa('[data-fishball-deck-pick-warning]', front).filter(shown).map((el) => ({ text: text(el), role: el.getAttribute('role') })),
+        // The removed answer field and its arrow (R1): every text field and the old hooks inside the front card.
+        fields: qa('textarea, input:not([type=checkbox]):not([type=radio]), [contenteditable]:not([contenteditable=false])', front).length,
         notApproving: qa('[data-fishball-deck-not-approving]', front).filter(shown).map(text),
         // D3 / D4: the refusal reason line and the too-long line.
         refused: qa('[data-fishball-deck-refused]', front).filter(shown).map(text),
         tooLong: qa('[data-fishball-deck-too-long]', front).filter(shown).map(text),
-        // E1: the footer status (.fb-deck-state) and its ok mark.
+        // The removed footer status (.fb-deck-state, R3).
         status: (() => { const el = q('.fb-deck-state', front); return el ? { text: text(el), ok: el.hasAttribute('data-fishball-deck-ok') } : null })(),
         images: qa('figure.fb-deck-figure', front).map((f) => { const img = q('img', f); return { src: img?.getAttribute('src'), width: img?.getAttribute('width'), height: img?.getAttribute('height'), caption: text(q('figcaption', f)) } }),
       } : null,
       backs: qa('.fb-deck-layer.fb-deck-back', root).map((el) => ({ key: el.getAttribute('data-key'), depth: Number(el.getAttribute('data-fishball-deck-depth')), side: el.getAttribute('data-fishball-deck-side'), tab: text(q('.fb-deck-tab', el)), hover: el.hasAttribute('data-fishball-deck-hover') })).sort((a, b) => a.depth - b.depth),
       frontHover: !!front?.closest('[data-fishball-deck-hover]'),
-      composer: area ? { value: area.value, placeholder: area.getAttribute('placeholder'), disabled: area.disabled || area.readOnly } : null,
-      send: send ? { disabled: send.disabled, label: send.getAttribute('aria-label') } : null,
+      removedHooks: qa('[data-fishball-deck-composer], [data-fishball-deck-send]', root).length,
+      fields: qa('textarea, input:not([type=checkbox]):not([type=radio]), [contenteditable]:not([contenteditable=false])', root).length,
       alerts: qa('[role="alert"]', root).map(text),
       notice: q('[data-fishball-stream-notice]', root)?.getAttribute('data-fishball-stream-notice') ?? null,
     }
@@ -378,9 +429,13 @@ function deckState() {
   return {
     pile, deck,
     sent: qa('[data-fishball-deck-sent]').filter(shown).map((el) => ({ n: el.getAttribute('data-fishball-deck-sent'), text: text(el) })),
+    // R4: the pick tooltip (anywhere: it may be portaled), with its box and opacity.
+    tooltips: qa('[data-fishball-deck-pick-warning]').filter(shown).map((el) => ({ text: text(el), role: el.getAttribute('role'), box: box(el), opacity: Number(getComputedStyle(el).opacity) })),
     viewer: shown(q('[data-fishball-deck-viewer]')),
     defaultComposer: !!q('[data-fbtest-default-composer]'),
     draft: window.deckProbe.input().draft,
+    // DSH's own composer as the deck leaves it (R1: never disabled or blocked).
+    dshComposer: (() => { const c = q('[data-fbtest-default-composer]'); const e = c && q('[data-composer-input]', c); const b = c && q('button[aria-busy]', c); return c ? { editable: e?.getAttribute('contenteditable') === 'true' && !e.hasAttribute('aria-disabled') && !e.hasAttribute('inert'), sendDisabled: !!b?.disabled, inert: !!c.closest('[inert]') } : null })(),
     alerts: qa('[role="alert"]').map(text),
     notices: qa('[data-fishball-stream-notice]').map((el) => el.getAttribute('data-fishball-stream-notice')),
     storage: Object.fromEntries(['open', 'order', 'answers', 'drafts', 'returned'].map((k) => { try { return [k, window.sessionStorage?.getItem('fishball-asks:' + k) ?? null] } catch { return [k, null] } })),
@@ -395,7 +450,7 @@ const chunkFiles = () => readdirSync(UI.dir).filter((f) => DECK_LIVE.asksChunk.t
 
 /**
  * Start (once per file) the LITE environment; null without Chromium (`open` then throws: guard with chromeBinary()).
- * `open(t, options)` opens a fresh tab: { width, height, lang, session, rowSlot, noInput, beforeLoad (page source run before the entry) }.
+ * `open(t, options)` opens a fresh tab: { width, height, lang, session, rowSlot, noInput, otherComposer, beforeLoad (page source run before the entry) }.
  */
 export function deckLive() {
   let started
@@ -414,7 +469,7 @@ export function deckLive() {
     async open(t, options = {}) {
       const live = await env()
       if (!live) throw new Error('fbtest: no Chromium')
-      const spec = { ...DECK_LIVE, chunks: chunkFiles(), width: options.width ?? DECK_LIVE.width, height: options.height ?? DECK_LIVE.height, session: options.session ?? DECK_LIVE.manager, rowSlot: !!options.rowSlot, noInput: !!options.noInput }
+      const spec = { ...DECK_LIVE, chunks: chunkFiles(), width: options.width ?? DECK_LIVE.width, height: options.height ?? DECK_LIVE.height, session: options.session ?? DECK_LIVE.manager, rowSlot: !!options.rowSlot, noInput: !!options.noInput, otherComposer: !!options.otherComposer }
       const tab = await live.openChild()
       tabs.add(tab)
       t.after(() => closeTab(tab))
@@ -454,19 +509,42 @@ export function deckLive() {
           if (!at) throw new Error('fbtest: nothing to click at ' + selector + ': ' + JSON.stringify(await handle.state()))
           await handle.click(at.x, at.y)
         },
-        /** Focus the deck's composer copy and type `text` (trusted text input). */
-        async type(text) {
-          await run('(() => { const a = document.querySelector("[data-fishball-deck-composer] textarea"); a?.focus(); return !!a })()')
-          await tab.type(text)
+        /** Focus DSH's composer editor (this conversation's, or the other one's with `other`). */
+        focusEditor: (other = false) => run('(() => { const root = ' + (other ? 'document.getElementById(' + JSON.stringify(DECK_LIVE.ids.other) + ')' : 'document.getElementById(' + JSON.stringify(DECK_LIVE.ids.composer) + ')') + '; const e = root?.querySelector(' + JSON.stringify(DECK_LIVE.composer.input) + '); e?.focus(); return !!e })()'),
+        /** A trusted Enter in DSH's composer editor with `modifiers` (alt, control, meta, shift). */
+        async enter(modifiers = [], other = false) {
+          await handle.focusEditor(other)
+          await tab.press({ key: 'Enter', code: 'Enter', keyCode: 13, text: '\r', modifiers })
           await settle()
         },
-        /** Replace the composer copy's text (select all, then trusted text input; empty deletes). */
-        async replace(text) {
-          await run('(() => { const a = document.querySelector("[data-fishball-deck-composer] textarea"); a.focus(); a.select(); return true })()')
-          if (text === '') await tab.press({ key: 'Backspace', code: 'Backspace', keyCode: 8 })
-          else await tab.type(text)
+        /** A scripted keydown dispatched on DSH's editor (`init`: KeyboardEventInit beyond key/code/bubbles/cancelable); answers whether it was default-prevented. */
+        async keydown(init = {}) {
+          const out = await run('(() => { const e = document.getElementById(' + JSON.stringify(DECK_LIVE.ids.composer) + ').querySelector(' + JSON.stringify(DECK_LIVE.composer.input) + '); const ev = new KeyboardEvent("keydown", Object.assign({ key: "Enter", code: "Enter", keyCode: 13, bubbles: true, cancelable: true, composed: true }, ' + JSON.stringify(init) + ')); e.dispatchEvent(ev); return ev.defaultPrevented })()')
           await settle()
+          return out
         },
+        /** A trusted Enter wherever the focus is now (no refocus). */
+        async enterHere(modifiers = []) { await tab.press({ key: 'Enter', code: 'Enter', keyCode: 13, text: '\r', modifiers }); await settle() },
+        /** Whether the focus is in DSH's composer editor. */
+        focusInEditor: () => run('!!document.activeElement?.closest(' + JSON.stringify('#' + DECK_LIVE.ids.composer + ' ' + DECK_LIVE.composer.input) + ')'),
+        /** A compositionend on DSH's editor (it bubbles to the composer card), then a scripted Enter keydown `delayMs` later; answers whether that keydown was default-prevented. */
+        async enterAfterComposition(delayMs) {
+          // The delay is a busy wait in one task so that the Enter lands exactly `delayMs` after the compositionend.
+          const out = await run('(async () => { const e = document.getElementById(' + JSON.stringify(DECK_LIVE.ids.composer) + ').querySelector(' + JSON.stringify(DECK_LIVE.composer.input) + '); e.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, composed: true, data: "拼音" })); const until = performance.now() + ' + Number(delayMs) + '; while (performance.now() < until) { /* a busy wait: a timer may fire late */ } const ev = new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true, cancelable: true, composed: true }); e.dispatchEvent(ev); return ev.defaultPrevented })()')
+          await settle()
+          return out
+        },
+        async setCandidates(menu) { await run('deckProbe.setCandidates(' + JSON.stringify(menu) + '), true'); await settle() },
+        async setLocked(on) { await run('deckProbe.setLocked(' + JSON.stringify(!!on) + '), true'); await settle() },
+        async setSendDisabled(on) { await run('deckProbe.setSendDisabled(' + JSON.stringify(!!on) + '), true'); await settle() },
+        /** A trusted click on DSH's send button (this conversation's, or the other one's). */
+        clickSend: (other = false) => handle.clickOn('#' + (other ? DECK_LIVE.ids.other : DECK_LIVE.ids.composer) + ' ' + DECK_LIVE.composer.send),
+        /** Every gesture DSH's own handlers saw ({kind: key | click | menu, …}); `other`: the other conversation's. */
+        dsh: (other = false) => run(other ? 'deckProbe.otherDsh' : 'deckProbe.dsh'),
+        /** Every inputActions.setDraft call's text. */
+        setDrafts: () => run('deckProbe.setDrafts'),
+        async setMenu(open) { await run('deckProbe.setMenu(' + JSON.stringify(!!open) + '), true'); await settle() },
+        async setComposing(on) { await run('deckProbe.setComposing(' + JSON.stringify(!!on) + '), true'); await settle() },
         /** A trusted key press in the focused element: Enter, Shift+Enter, Escape. */
         async key(name, modifiers = []) {
           const keys = { Enter: { key: 'Enter', code: 'Enter', keyCode: 13, text: '\r' }, Escape: { key: 'Escape', code: 'Escape', keyCode: 27 } }
@@ -482,8 +560,6 @@ export function deckLive() {
         submits: () => run('deckProbe.submits'),
         /** The user attaches files in DSH's composer (attachment ids in the input state). */
         async setAttachments(ids) { await run('deckProbe.setAttachments(' + JSON.stringify(ids) + '), true'); await settle() },
-        /** Whether DSH's composer stand-in can be typed in (neither disabled nor read-only). */
-        composerEditable: () => run('(() => { const a = document.querySelector("[data-fbtest-default-composer] textarea"); return !!a && !a.disabled && !a.readOnly })()'),
         /** The user edits DSH's composer: the draft becomes `text`. */
         async setDraft(text) { await run('deckProbe.setDraft(' + JSON.stringify(text) + '), true'); await settle() },
         /** DSH's submit phase (`sending` while a message is admitted). */

@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
         // (todo 0, goal 10, queue 20, both SDKs).
         dock: Object.freeze({ slot: 'conversation.input.dock', id: 'fishball-asks', order: -10 }),
         // The open deck draws in the same dock, its window lying over the conversation above it; DSH's own
-        // composer stays visible below it as the one send port (approach D, the owner, 2026-12-11).
+        // composer stays visible below it as the one input (the owner, 2026-12-11).
         // An amenity may contribute its own decision row through this child slot.
         rowSlot: 'fishball.waiting.row',
         // The projected question source of Task Board reviews (fishball-taskboard src/panels.js REVIEW_SOURCE):
@@ -31,28 +31,32 @@ window.__ModuleLoader__.load({
         // bounds a typed answer's length (a Task Board review's Send back reason: REVIEW_CARD.answerMaxField).
         refusedReason: 'reason',
         answerMaxField: 'maxLength',
+        // Core's published answer route (ASK_ROUTE.answer, page-relative) and its body field: one POST per
+        // captured answer, `{cards: [{cardId, answers: [{id, selected, custom?}]}]}`, one card, one question.
+        answer: 'api/fishball/asks/answer',
+        cardsField: 'cards',
+        /** sessionStorage keys: the deck's open state and order (together they say which card is expanded), adopted returns. */
+        storage: Object.freeze({ open: 'fishball-asks:open', openValue: '1', order: 'fishball-asks:order', adopted: 'fishball-asks:returned' }),
         /**
-         * sessionStorage keys: the deck's open state and order (together they say which card is expanded),
-         * captured answers, per-question drafts, adopted returns, and the block last written to DSH's
-         * composer with the block it stood for.
+         * DSH's native composer (dsh-client-ui-conversation InputBar, keymap.ts), read only to intercept a send
+         * while a card is expanded (the owner, 2026-12-11: the user types into DSH's composer; a send then answers
+         * the expanded card and is never a chat message). DSH offers no public send hook, so the deck listens on
+         * the composer card in the capture phase, before DSH's editor (Lexical) and Send button see the event.
+         * `card`/`editor`: InputBar's data attributes; `send`: the primary button, the only one with aria-busy (it
+         * shows Stop instead only while the draft is empty or DSH's composer is locked, and neither is taken as a
+         * send); `locked`/`lockedValue`: the editor's mark while DSH's composer is locked; `menuPick`: DSH's
+         * candidate menu with a highlighted row (input-trigger MenuView), where Enter picks that row and does not
+         * send; `composing`: the editor's IME mark, and `imeGraceMs` DSH's window after a composition ends in
+         * which Safari's late closing Enter still belongs to the IME (keymap.ts).
          */
-        storage: Object.freeze({ open: 'fishball-asks:open', openValue: '1', order: 'fishball-asks:order', answers: 'fishball-asks:answers', drafts: 'fishball-asks:drafts', adopted: 'fishball-asks:returned', composer: 'fishball-asks:composer' }),
-        /**
-         * The answers' block in DSH's composer draft (approach D), core's QUESTION_CARD.composerAnswer
-         * restated: per answered question a header line `[ask:<cardId>/<encoded question id>] <question>`
-         * and the answer under it (`[skip]` for a skip), then `[/ask]`; the user's own text follows. While a
-         * card is expanded its header is last and there is no `[/ask]`: what follows it is its answer.
-         */
-        composerBlock: Object.freeze({
-          open: '[ask:', idSeparator: '/', close: ']', end: '[/ask]', skip: '[skip]', space: ' ', newline: '\n', cr: '\r',
-          header: /^\[ask:([^\s/\]]+)\/([^\s\]]+)\](?:[ \t].*)?$/, spaces: /\s+/g, lineEnd: /\r\n?/g,
+        composer: Object.freeze({
+          card: '[data-composer-card]', editor: '[data-composer-input]', send: 'button[aria-busy]',
+          locked: 'aria-disabled', lockedValue: 'true',
+          menuPick: '[data-trigger-menu] [role="listbox"][aria-activedescendant]', composing: 'data-composer-composing', imeGraceMs: 10,
+          enter: 'Enter', altGraph: 'AltGraph', keydown: 'keydown', click: 'click', compositionEnd: 'compositionend',
         }),
-        // DSH's composer submit phases (InputState.phase): an ordinary message is `sending` until the Host
-        // accepts or refuses it; the editor is read-only meanwhile.
-        inputPhase: Object.freeze({ plain: 'plain', sending: 'sending' }),
-        // How long a block may stay in the draft after DSH is `plain` again before the send counts as
-        // refused (DSH clears an accepted draft just after publishing `plain`; dev-1, 6ee469284).
-        sendSettleMs: 500,
+        // DSH's composer submit phases (InputState.phase) in which DSH itself would take a send.
+        inputPhase: Object.freeze({ plain: 'plain', claimed: 'claimed' }),
         /** How the composer text maps to options (v2 ④): a multi-select pick lists its labels with this separator. */
         choiceSeparator: ', ',
         // Image markers in a card's context (owner, 2026-12-10): `![caption](image:n)`, n counted from 1.
@@ -68,9 +72,9 @@ window.__ModuleLoader__.load({
         // The head's sent note stays this long (v4 ④: it replaces the head's title instead of adding a row).
         sentNoteMs: 2600,
         badgeMax: 99,
-        // The mark of an answered card (its tab, the answer row, the pile's count).
+        // The sent note's mark in the head.
         tick: '✓',
-        // How an entry left the front: answered (its border flashes first) or skipped (it slides at once).
+        // How an entry left the front: answered (its border flashes as it slides) or skipped (it only slides).
         exit: Object.freeze({ answer: 'answer', skip: 'skip' }),
         // The last answered card while its copy drops and the window waits to close (client.asks-deck.js).
         hidden: 'hidden',
@@ -84,12 +88,12 @@ window.__ModuleLoader__.load({
           next: 'data-fishball-deck-next', count: 'data-fishball-deck-count', close: 'data-fishball-deck-close',
           card: 'data-fishball-deck-card', front: 'data-fishball-deck-front', context: 'data-fishball-deck-context', detail: 'data-fishball-deck-detail',
           option: 'data-fishball-deck-option', skip: 'data-fishball-deck-skip', viewer: 'data-fishball-deck-viewer',
-          composer: 'data-fishball-deck-composer', send: 'data-fishball-deck-send', pickWarning: 'data-fishball-deck-pick-warning',
+          pickWarning: 'data-fishball-deck-pick-warning',
           notApproving: 'data-fishball-deck-not-approving', refused: 'data-fishball-deck-refused', tooLong: 'data-fishball-deck-too-long',
         }),
         // Overflow below this many px is rounding, not "more below" (the fade at the card's lower edge).
         moreEpsilonPx: 2,
-        // Safari confirms an IME candidate with an Enter whose keyCode is 229 (InputBar's guard too).
+        // An IME confirms a candidate with an Enter whose keyCode is 229 (DSH keymap.ts's guard too).
         imeKeyCode: 229,
         icon: Object.freeze({ size: 16, navSize: 14, shieldSize: 12, stroke: 1.6 }),
       })
@@ -108,6 +112,10 @@ window.__ModuleLoader__.load({
         backSurfacePercent: Object.freeze([82, 60, 40]),
       })
 
+      // The pick tooltip's two timings, and the two moments derived from them once for the CSS and the deck alike:
+      // when its fade-out starts (`outAtMs`) and when it has gone (`visibleMs`).
+      const TIP_TIMES = Object.freeze({ fadeMs: 200, holdMs: 1800 })
+      const TIP = Object.freeze({ ...TIP_TIMES, outAtMs: TIP_TIMES.fadeMs + TIP_TIMES.holdMs, visibleMs: 2 * TIP_TIMES.fadeMs + TIP_TIMES.holdMs })
       /** Motion (mockup MOTION, v8 timings). Springs are damped oscillators. */
       const MOTION = Object.freeze({
         open: Object.freeze({ ms: 760, zeta: 0.72, hz: 2.0, past: 16 }),
@@ -118,11 +126,17 @@ window.__ModuleLoader__.load({
         surface: Object.freeze({ ms: 420, zeta: 0.9, hz: 3.2, dy: 16, fadeFor: 0.12, afterOut: 0.5 }),
         pop: Object.freeze({ ms: 520, zeta: 0.45, hz: 3.2, dy: 14 }),
         /**
-         * One edge flash (the composer copy's on a pick, the answered card's border in green before it slides
-         * down; the owner, 2026-12-11: 「卡片边框先轻微闪一下绿光；再用现有的切换标签动画，把这张问题卡片滑下去」).
-         * The answered card's slide waits this long, so it starts once the flash has played.
+         * The answered card's border flash in green (the owner, 2026-12-11: 「卡片边框先轻微闪一下绿光；再用现有的切换标签动画，
+         * 把这张问题卡片滑下去」; later the same day: the slide starts together with the flash, not after it).
          */
-        flash: Object.freeze({ ms: 520 }),
+        // `peakAt`: the share of `ms` at which the ring is strongest, `peakPercent` of its colour (--fb-flash) mixed in then.
+        flash: Object.freeze({ ms: 520, peakAt: 0.25, peakPercent: 45, ink: (percent) => 'color-mix(in srgb,var(--fb-flash) ' + percent + '%,transparent)' }),
+        /**
+         * The pick tooltip (the owner, 2026-12-11): it fades in, holds, then fades out, fade-in and fade-out
+         * EXACTLY equal (one value, `fadeMs`, serves both). A second click on the same option overwrites the
+         * typed text only while it is still visible: `fadeMs + holdMs + fadeMs` from the first click.
+         */
+        tip: TIP,
         slideOut: Object.freeze({ ms: 180, past: 48, fadeFrom: 0.6 }),
         dropChain: Object.freeze({ stagger: 45, minSteps: 2, targetAfter: 0.55 }),
         closeAfterLast: 220,
@@ -143,6 +157,8 @@ window.__ModuleLoader__.load({
       /** v9 ②: an image in a card is capped at this height (px), wide / narrow; the viewer shows it whole. */
       const IMAGE = Object.freeze({ maxH: Object.freeze({ wide: 260, narrow: 200 }) })
 
+      // The pick tooltip's words, the owner's literal string in every language (2026-12-11).
+      const PICK_CLEARS = '再次点击以覆盖已输入文本'
       const en = {
         waiting: 'Waiting for you',
         open: 'Open the questions',
@@ -150,17 +166,13 @@ window.__ModuleLoader__.load({
         previous: 'Previous',
         next: 'Next',
         skip: 'Skip',
-        answered: 'Answered',
-        skipped: 'Skipped',
         pickAny: 'Pick any',
-        pickClears: 'Selecting an option will clear the text you typed',
+        pickClears: PICK_CLEARS,
         notApproving: 'Typed text does not approve. To approve, pick the approving option.',
         tooLong: (max) => 'At most ' + max + ' characters.',
         'kind.ask': 'Question', 'kind.approval': 'Approval', 'kind.review': 'Review',
         highRisk: 'High risk',
         approves: 'Approves the high-risk action',
-        placeholder: 'Type your answer, or pick an option',
-        sendLabel: 'Confirm this answer',
         sent: (count) => 'Sent ' + count + (count === 1 ? ' answer' : ' answers'),
         waitingForFishball: 'waiting for Fishball',
         review: 'Task review',
@@ -172,17 +184,13 @@ window.__ModuleLoader__.load({
         previous: '上一个',
         next: '下一个',
         skip: '跳过',
-        answered: '已回答',
-        skipped: '已跳过',
         pickAny: '多选',
-        pickClears: '选择选项会覆盖掉输入的文本',
+        pickClears: PICK_CLEARS,
         notApproving: '输入的文字不会批准该请求。要批准，请选择批准选项。',
         tooLong: (max) => '最多 ' + max + ' 字。',
         'kind.ask': '问题', 'kind.approval': '审批', 'kind.review': '复核',
         highRisk: '高风险',
         approves: '选择此项即批准该高风险操作',
-        placeholder: '输入你的回答，或选择一个选项',
-        sendLabel: '确认此回答',
         sent: (count) => '已发送 ' + count + ' 个回答',
         waitingForFishball: '等待 Fishball 读取',
         review: '任务复核',

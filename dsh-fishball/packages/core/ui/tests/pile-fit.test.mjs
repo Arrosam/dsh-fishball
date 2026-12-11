@@ -8,14 +8,14 @@
  * Requirements: R1 the pile button is never wider than its dock block at any column width (as a grid item it
  * may shrink below its text's unwrapped width); R2 long text truncates inside the banner, on one line, with an
  * ellipsis: the title peek first, then the "Waiting for you · N" label; R3 the fixed parts (kind tag, arrival
- * dot, answered tick, chevron) keep their size; R4 at wide widths nothing changes: the banner's height, width
+ * dot, chevron; the answered tick is gone with the native composer requirements' R3, 2026-12-11) keep their size; R4 at wide widths nothing changes: the banner's height, width
  * (100% of the dock), padding, border, radius, colours and font, and the dock's width formula.
  * Parts are found without class names the requirements leave open: the label is the button's child holding
  * "Waiting for you", the peek is `.fb-deck-peek`, the mini tabs are the absolutely positioned children, and
- * every other child is a fixed part (the dot and the tick through the hooks the deck's other rows read).
+ * every other child is a fixed part (the dot through the hook the deck's other rows read).
  *
  * Techniques: EP of column widths (wide, narrow, below the fixed parts' sum) × title shapes (short, long words,
- * one unbroken token) × optional parts (dot, tick, 99+); a DT of which text truncates per width band, whose
+ * one unbroken token) × optional parts (dot, 99+); a DT of which text truncates per width band, whose
  * label-edge rows are BVA (±2px: sub-pixel text widths make ±1px flaky); BVA of the dock formula around its
  * max-width.
  */
@@ -34,9 +34,9 @@ const FIT = Object.freeze({
   wide: 760,
   /** R1: wide, the deck's narrow band, phone-like, and below the fixed parts' sum. */
   widths: Object.freeze([760, 480, 320, 240, 160, 96]),
-  /** R3: the narrow widths the full pile (dot, tick, 99+) is measured at against its wide layout. */
+  /** R3: the narrow widths the full pile (dot, 99+) is measured at against its wide layout. */
   partWidths: Object.freeze([480, 240, 160]),
-  edge: 2, room: 8, epsilon: 0.5, many: 100, closeMs: 3000, pollMs: 30,
+  edge: 2, room: 8, epsilon: 0.5, many: 100,
 })
 const TITLES = Object.freeze({
   short: 'FBTEST-FIT short?',
@@ -46,7 +46,7 @@ const TITLES = Object.freeze({
 /** What the page probe reads (public hooks; the peek's class is the requirement's). */
 const PROBE = Object.freeze({
   column: DECK_LIVE.ids.scroll, dock: HOOK.pile, toggle: HOOK.toggle, waiting: WORDS.waiting,
-  peek: '.fb-deck-peek', dot: '.fb-deck-dot', tick: '.fb-deck-done',
+  peek: '.fb-deck-peek', dot: '.fb-deck-dot',
   styles: Object.freeze(['flex-shrink', 'white-space', 'text-wrap-mode', 'text-overflow', 'overflow-x']),
 })
 /**
@@ -69,7 +69,6 @@ const COMPOSER = Object.freeze({ clearance: 12, inset: 3, cardMax: 700, widths: 
 const composerVars = Object.freeze({ '--dsh-composer-side-clearance': COMPOSER.clearance, '--dsh-composer-dock-inset': COMPOSER.inset, '--dsh-composer-card-max-width': COMPOSER.cardMax })
 
 const show = (v) => JSON.stringify(v)
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const near = (a, b) => Math.abs(a - b) <= FIT.epsilon
 
 /** In the page: the column, the dock, the pile button and its in-flow children (role, box, text extent, styles). */
@@ -81,7 +80,7 @@ function pileFit(p) {
   const read = (el, names) => { const cs = getComputedStyle(el); return Object.fromEntries(names.map((n) => [n, cs.getPropertyValue(n)])) }
   // The text's own extent, clipped or not: wider than the box means the part is truncated.
   const ink = (el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect().width }
-  const role = (el) => (el.textContent.includes(p.waiting) ? 'label' : el.matches(p.peek) ? 'peek' : el.matches(p.dot) ? 'dot' : el.matches(p.tick) ? 'tick' : 'fixed')
+  const role = (el) => (el.textContent.includes(p.waiting) ? 'label' : el.matches(p.peek) ? 'peek' : el.matches(p.dot) ? 'dot' : 'fixed')
   const parts = [...pile.children].filter((el) => getComputedStyle(el).position !== 'absolute')
     .map((el) => ({ role: role(el), text: el.textContent, box: box(el), ink: ink(el), style: read(el, p.styles) }))
   let look = null
@@ -206,36 +205,24 @@ for (const [shape, band, label, peek] of TRUNCATION) {
 }
 
 // ============================================================================ R3 fixed parts keep their size
-/** Wait until the deck window has closed. */
-async function untilClosed(d) {
-  const end = Date.now() + FIT.closeMs
-  while ((await d.state()).deck !== null && Date.now() < end) await sleep(FIT.pollMs)
-}
 /**
- * A pile with every optional part: 100 entries ("99+"), one answered (the tick), then an arrival while closed
- * (the dot), long titles; answers the page and its wide layout.
+ * A pile with every optional part: 100 entries ("99+"), then an arrival while closed (the dot), long titles; answers
+ * the page and its wide layout. (The answered tick is gone: R3 of the native composer requirements, 2026-12-11.)
  */
 async function fullPile(t) {
   const d = await live.open(t, { width: FIT.wide })
   const card = qCard(Array.from({ length: FIT.many }, (_x, i) => free('q' + i, TITLES.words + ' ' + (i + 1))))
   await d.deliver(deckFrame([card]))
-  // Opened by script, not by a pointer: a pile wider than the viewport (the bug) has its centre off screen.
-  await d.run('document.querySelector(' + show(HOOK.toggle) + ').click(), true')
-  assert.ok(await d.wait('document.querySelector(' + show(HOOK.front) + ')'), 'precondition: the deck opens')
-  await d.settle()
-  await d.replace('FBTEST fit')
-  await d.key('Enter')
-  await d.clickOn(HOOK.close)
-  await untilClosed(d)
   await d.deliver(deckFrame([card, qCard([free('q', TITLES.token)])]))
   const wide = await measure(d)
   const roles = wide?.parts.map((p) => p.role) ?? []
-  assert.ok(roles.includes('dot') && roles.includes('tick') && fixedOf(wide).length >= 4, 'precondition: tag, dot, tick and chevron are drawn: ' + show(wide?.parts.map((p) => [p.role, p.text])))
+  assert.ok(roles.includes('dot') && fixedOf(wide).length >= 3, 'precondition: tag, dot and chevron are drawn: ' + show(wide?.parts.map((p) => [p.role, p.text])))
+  assert.equal(roles.includes('tick'), false, 'no answered tick')
   assert.ok(roleOf(wide, 'label').text.includes(WORDS.cap), 'precondition: the label reads 99+: ' + roleOf(wide, 'label').text)
   return { d, wide }
 }
 for (const width of FIT.partWidths) {
-  fitCase('PILE-FIT-EP-02', 'all parts, ' + width + 'px', 'R1/R3: with the tag, the dot, the label at 99+, the peek, the tick and the chevron, a ' + width + 'px column → every fixed part keeps its wide width (it does not shrink), the label one line, the pile within its dock', async (t) => {
+  fitCase('PILE-FIT-EP-02', 'all parts, ' + width + 'px', 'R1/R3: with the tag, the dot, the label at 99+, the peek and the chevron, a ' + width + 'px column → every fixed part keeps its wide width (it does not shrink), the label one line, the pile within its dock', async (t) => {
     const { d, wide } = await fullPile(t)
     const m = await columnAt(d, width)
     const note = width + 'px'

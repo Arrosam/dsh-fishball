@@ -4,8 +4,8 @@ Entry: [`../contrast.test.mjs`](<../contrast.test.mjs>). Ported from `test/v3/fi
 
 Authority: the user's UI-FIX-F requirements (2026-11-18: a placeholder at least 4.5:1 against its own fill,
 light and dark; DSH design tokens only, no hard-coded colours) and the question deck's R12 (owner-approved
-design v9, 2026-12-10): the deck's composer-copy placeholder and the closed pile's count meet WCAG AA 4.5:1 in
-light and dark on DSH tokens.
+design v9, 2026-12-10): the closed pile's count meets WCAG AA 4.5:1 in light and dark on DSH tokens (the deck's
+composer-copy placeholder went with the card's answer field: R1 of the native composer requirements, 2026-12-11).
 
 ## How (live browser)
 
@@ -20,13 +20,13 @@ each translucent layer composited over what is behind it. Rows skip where no Chr
 
 | Id | Technique | Expected outcome |
 | --- | --- | --- |
-| DECK-CONTRAST-DT-01 `placeholder <en\|zh> <light\|dark>` (4) | DT | The composer copy's placeholder ("Type your answer, or pick an option" in en; its own zh text) is painted at least 4.5:1 against the textarea's fill |
 | DECK-CONTRAST-DT-02 `pile count <light\|dark>` (2) | DT | The closed pile's count text reaches 4.5:1 on its painted backdrop |
-| UIFF-TOKENS-EP-01 `<composer copy\|pile count\|target list> <theme>` (6) | EP | Every colour declaration of Fishball's sheets on the measured elements uses DSH tokens only |
-| UIFF-ORACLE-CTRL-01 `placeholder <theme>` (2) | Control | DSH's default placeholder token over the composer copy's fill measures below 4.5:1, so a pass is not an artefact |
+| UIFF-TOKENS-EP-01 `<front card option\|pile count\|target list> <theme>` (6) | EP | Every colour declaration of Fishball's sheets on the measured elements uses DSH tokens only |
 
 ## Retired with the old pile (design v9 replaces it)
 
+Native composer (R1, 2026-12-11): DECK-CONTRAST-DT-01 (the composer copy's placeholder), the placeholder control
+UIFF-ORACLE-CTRL-01 and UIFF-TOKENS-EP-01 `composer copy` (now `front card option`): the card has no answer field.
 UIFF-ASK-DT-01 (the per-row answer box), RESHOOT-ASKBADGE-DT-01 (the shared badge), UIFF-TOKENS-EP-01 `ask card` /
 `shared badge`, ASK-AMBER-DT-01 / ASK-AMBER-TOKENS-EP-01 / ASK-AMBER-EP-01 (the amber frame and beacon) and the
 warning-Tag control of UIFF-ORACLE-CTRL-01. Earlier: UIFF-STRIP-DT-01 (MULTI-3 D03), RESHOOT-ASKBADGE-ST-01

@@ -4,13 +4,13 @@
  * chunk of fishball-ui's client, started by client.js as `asksPart`. The card store and its routes
  * stay core's (src/asks/); the drawing is fishball-ui's (R-FB-14).
  *
- * The card is the answer editor (the owner, 2026-12-10: "要求在卡片中包含所有回答所需的信息，还是以卡片
- * 为主要的沟通方式"; approach D, 2026-12-11): everything needed to answer is on the card, and the
- * answers are written into DSH's own composer, the one send port. It runs only where fishball-ui runs
- * beside core, and draws in the manager's conversation only.
+ * Everything needed to answer is on the card (the owner, 2026-12-10: "要求在卡片中包含所有回答所需的信息，
+ * 还是以卡片为主要的沟通方式"); the answer is typed in DSH's own composer (the owner, 2026-12-11: no
+ * second input on the card), whose send answers the expanded card instead of becoming a chat message.
+ * It runs only where fishball-ui runs beside core, and draws in the manager's conversation only.
  *
  * This entry loads its parts (package-local chunks, as the Task Board's entry does) in kit order, each
- * adding to one frozen kit: resources → model → motion → style → composer → card → deck. It then
+ * adding to one frozen kit: resources → model → motion → style → card → deck. It then
  * registers the deck in `conversation.input.dock`: the pile line while closed, the window while open,
  * DSH's composer staying visible below both.
  */
@@ -24,7 +24,7 @@ window.__ModuleLoader__.load({
       inject: Object.freeze(['slots', 'locale']),
       parts: Object.freeze([
         './client.asks-resources.js', './client.asks-model.js', './client.asks-motion.js', './client.asks-style.js',
-        './client.asks-composer.js', './client.asks-card.js', './client.asks-deck.js',
+        './client.asks-card.js', './client.asks-deck.js',
       ]),
       unavailable: 'fishball-ui: asks part unavailable',
       loading: 'fishball-ui: asks parts',
@@ -35,9 +35,8 @@ window.__ModuleLoader__.load({
       .reduce((kit, module) => Object.freeze({ ...kit, ...module.part(kit) }), base)
 
     /**
-     * The deck's one registration, in DSH's session-scoped dock above the composer (approach D: no
-     * composer takeover, so DSH's composer stays the send port). It owns the review rows' child slot,
-     * the only place they are drawn.
+     * The deck's one registration, in DSH's session-scoped dock above the composer (no composer takeover:
+     * DSH's composer stays the one input). It owns the review rows' child slot, the only place they are drawn.
      */
     function applyDeck(kit, ctx) {
       const { ASKS_UI } = kit

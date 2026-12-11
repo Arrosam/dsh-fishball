@@ -34,11 +34,10 @@ const badText = (raw) => (raw === 'cards-not-array' ? JSON.stringify({ ...deckFr
 /** Page-side source: Date and Intl answer `forced` when no locale is given (F9). */
 const forceDefaultLocale = (forced) => 'function () { const f = ' + JSON.stringify(forced) + '; const proto = Date.prototype; for (const name of ["toLocaleString", "toLocaleDateString", "toLocaleTimeString"]) { const base = proto[name]; proto[name] = function (locales, options) { return base.call(this, locales ?? f, options) } } const DTF = Intl.DateTimeFormat; const Forced = function (locales, options) { return new DTF(locales ?? f, options) }; Forced.supportedLocalesOf = DTF.supportedLocalesOf; Forced.prototype = DTF.prototype; Intl.DateTimeFormat = Forced }'
 
-/** The deck's locked controls: the front's options and Skip, and the card's answer field. */
+/** The deck's locked controls: the front's options and Skip (the card has no answer field: R1, 2026-12-11). */
 const controlsOf = (s) => ({
   options: s.deck.front.options.map((o) => o.disabled),
   skip: s.deck.front.skip?.disabled ?? null,
-  composer: s.deck.composer.disabled,
 })
 
 export function registerStreamCases() {
@@ -48,7 +47,7 @@ export function registerStreamCases() {
     if (!chromeBinary()) { t.skip(BROWSER.skipNoChrome); return }
     await fn(t)
   })
-  /** An open deck with one answered question behind the unanswered one now in front (B: after its flash and slide). */
+  /** An open deck whose first question was answered from DSH's composer (posted, gone), the second now in front. */
   const openDeck = async (c, options) => {
     const card = qCard([single('q1', 'FBTEST-H first?', ['Yes', 'No']), single('q2', 'FBTEST-H second?', ['Yes', 'No'])])
     const d = await live.open(c, options)
@@ -65,10 +64,10 @@ export function registerStreamCases() {
 
   for (const lang of LANGS) {
     for (const [health, closed] of [[HEALTH.stale, false], [HEALTH.closed, true]]) {
-      browserCase('HEALTH-DT-01', `asks ${health} ${lang}`, `(${lang}) an open deck, error ${closed ? 'CLOSED' : 'reconnecting'} → the ${health} notice in the window, [${HEALTH_HOOK.asksStale}=${health}], the cards still readable, the options, Skip and the answer field locked${closed ? ', Reconnect' : ''}`, async (c) => {
+      browserCase('HEALTH-DT-01', `asks ${health} ${lang}`, `(${lang}) an open deck, error ${closed ? 'CLOSED' : 'reconnecting'} → the ${health} notice in the window, [${HEALTH_HOOK.asksStale}=${health}], the cards still readable, the options and Skip locked${closed ? ', Reconnect' : ''}`, async (c) => {
         const { d } = await openDeck(c, { lang })
         const before = await d.state()
-        assert.deepEqual(controlsOf(before), { options: [false, false], skip: false, composer: false }, 'precondition: live controls enabled')
+        assert.deepEqual(controlsOf(before), { options: [false, false], skip: false }, 'precondition: live controls enabled')
         await d.fail(closed)
         const s = await d.state()
         assert.equal(s.deck.notice, health, show(s.notices))
@@ -76,18 +75,18 @@ export function registerStreamCases() {
         assert.ok(text.includes(NOTICE_TEXT[health][lang]), text)
         assert.ok((await d.run('[...document.querySelectorAll("[' + HEALTH_HOOK.asksStale + ']")].map((n) => n.getAttribute("' + HEALTH_HOOK.asksStale + '"))')).includes(health))
         assert.equal(s.deck.front.question, 'FBTEST-H second?', 'the cached card is readable')
-        assert.deepEqual(controlsOf(s), { options: [true, true], skip: true, composer: true }, 'locked while ' + health)
+        assert.deepEqual(controlsOf(s), { options: [true, true], skip: true }, 'locked while ' + health)
         assert.equal(await d.run('document.querySelectorAll("[data-fishball-deck] ' + HOOK.retry + '").length'), closed ? 1 : 0)
       })
     }
   }
-  browserCase('HEALTH-ST-04', 'asks recovery', 'asks stale → a fresh valid frame unlocks the options, Skip and the answer field; the notice goes', async (c) => {
+  browserCase('HEALTH-ST-04', 'asks recovery', 'asks stale → a fresh valid frame unlocks the options and Skip; the notice goes', async (c) => {
     const { d, card } = await openDeck(c)
     await d.fail(false)
     await d.deliver(deckFrame([card]))
     const s = await d.state()
     assert.deepEqual(s.notices, [])
-    assert.deepEqual(controlsOf(s), { options: [false, false], skip: false, composer: false })
+    assert.deepEqual(controlsOf(s), { options: [false, false], skip: false })
   })
   browserCase('HEALTH-EP-01', 'invalid ask frames', 'malformed ask payloads keep the stale notice and the deck locked', async (c) => {
     const { d } = await openDeck(c)
@@ -96,7 +95,7 @@ export function registerStreamCases() {
       await d.deliverRaw(badText(raw))
       const s = await d.state()
       assert.equal(s.deck.notice, HEALTH.stale, label)
-      assert.deepEqual(controlsOf(s), { options: [true, true], skip: true, composer: true }, label)
+      assert.deepEqual(controlsOf(s), { options: [true, true], skip: true }, label)
     }
   })
   browserCase('HEALTH-ST-05', 'asks closed → Reconnect → stale → live', 'asks closed → Reconnect: the old stream is closed, one is open, the notice is stale (not closed) until a frame arrives, then gone', async (c) => {

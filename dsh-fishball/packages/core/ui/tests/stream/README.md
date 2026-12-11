@@ -2,8 +2,8 @@
 
 Requirement: the R-FIX-FUI brief F3 and F9 (lead, 2026-11-18), with the review additions (Reconnect
 reopens every fishball-ui stream; a stream closed and then re-subscribed reads stale), re-baselined for the
-question deck (owner-approved design v9: a stale stream locks the options, Skip and the card's answer field
-and shows the stream notice) and approach D (the owner, 2026-12-11): the closed pile and the open window are
+question deck (owner-approved design v9: a stale stream locks the options and Skip
+and shows the stream notice; the card's answer field is gone since the native composer requirements' R1, 2026-12-11) and approach D (the owner, 2026-12-11): the closed pile and the open window are
 one `conversation.input.dock` entry, which holds the asks stream; it is released when the dock unmounts or
 the asks plugin is disposed.
 
@@ -15,7 +15,7 @@ Two pages. The connection's lifecycle rows that need only the closed pile use th
 | Id | Technique | Expected outcome |
 | --- | --- | --- |
 | HEALTH-ST-00 | ST | No frame, no error → no notice |
-| HEALTH-DT-01 asks `<stale\|closed> <en\|zh>` (4) | DT (health × lang) | The window shows the notice in the language and `[data-fishball-asks-stale]`; the cached front card stays readable; options, Skip and the answer field are locked; Reconnect only when closed |
+| HEALTH-DT-01 asks `<stale\|closed> <en\|zh>` (4) | DT (health × lang) | The window shows the notice in the language and `[data-fishball-asks-stale]`; the cached front card stays readable; options and Skip are locked; Reconnect only when closed |
 | HEALTH-ST-04 | ST | Stale → a valid frame unlocks them and the notice goes |
 | HEALTH-EP-01 | EP | Not JSON / null / no cards array / an array do not count as fresh: still stale and locked |
 | HEALTH-ST-05 | ST | Closed → Reconnect → one open stream, stale → frame → live |

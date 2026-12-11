@@ -1,7 +1,7 @@
 /**
  * The ask deck's model (design v9; ARCH §4.3–§4.5 adapted to the approved deck): pure functions from
  * core's frame to the deck's entries, the composer text ↔ answer rules, and the deck store that keeps
- * the browser-local state (open, order, captured answers, drafts) in sessionStorage. No React, no DOM.
+ * the browser-local state (open, order, sent keys) in sessionStorage. No React, no DOM.
  * A part of client.asks.js.
  *
  * One deck entry is one QUESTION (v2 ①): the questions of one Fishball card become consecutive entries
@@ -108,8 +108,9 @@ window.__ModuleLoader__.load({
         return options.filter((_, at) => picked[at]).map(textOf).join(SEPARATOR)
       }
       /**
-       * Whether picking an option would clear text the user typed (the owner, 2026-12-11: such a pick
-       * first warns, and takes effect only on a second click of the same option; "丢字二次确认"). A pick
+       * Whether picking an option would clear text the user typed in DSH's composer (the owner, 2026-12-11:
+       * the first click only shows a fading tooltip, a second click on the same option while it shows
+       * overwrites; "丢字二次确认"). A pick
        * rebuilds the text from option labels, so what it drops is the typed part: a multi-select text's
        * free items, or a single-select text that is not exactly one option's label. The owner reported
        * (2026-12-11) that a single-select pick replaced typed text silently: v9 asked only multi-select.
@@ -118,42 +119,29 @@ window.__ModuleLoader__.load({
         if (question.multi_select === true) return listOf(question.options ?? [], text).rest.some(Boolean)
         return trimmed(text) !== '' && !pickedOf(question, text).some(Boolean)
       }
-      /** A returned answer (DSH did not deliver it) as the composer text it was given with. */
-      const textOfAnswer = ({ selected, custom }) => [...selected, ...(custom ? [custom] : [])].join(SEPARATOR)
-      const isSkipAnswer = ({ selected, custom }) => selected.length === 0 && !custom
-
-      /** A question's text: what was typed or picked for it, else its captured answer (v9 per-question drafts). */
-      const draftOf = (state, key) => state.drafts[key] ?? (state.answers[key] && !state.answers[key].skipped ? state.answers[key].text : '')
       /**
-       * The store patch that makes `text` question `key`'s text. A question's text has ONE owner: its draft
-       * while it is being edited, its captured answer once confirmed (advance moves it there), never both:
-       * an edit after a confirm (on the card or in DSH's composer) drops the captured copy, so no stale
-       * answer is left behind to be shown or kept in sessionStorage (F1, 2026-12-11).
+       * The wire answer (core's `{id, selected, custom?}`) of the composer `text` sent for `question`: option
+       * labels (trimmed, as a pick writes them) become `selected` with each label exactly as core gave it, so
+       * an approving option still approves; anything else is `custom`, which never approves. A multi-select
+       * text lists its labels, its free items joined as one custom text.
        */
-      const withText = (state, key, text) => ({
-        drafts: Object.freeze({ ...state.drafts, [key]: text }),
-        answers: Object.freeze(without(state.answers, [key])),
-      })
-      /** The store patch that captures `captured` (a confirmed answer, or a skip) for `key`: its draft goes. */
-      const withCaptured = (state, key, captured) => ({
-        drafts: Object.freeze(without(state.drafts, [key])),
-        answers: Object.freeze({ ...state.answers, [key]: captured }),
-      })
-
-      /*
-       * Approach D (the owner, 2026-12-11: "card = answer editor, real composer = sole send port"): the
-       * card keeps each question's answer; every change is rendered as ONE block at the start of DSH's
-       * own composer draft, which the user sends as an ordinary message (images, attachments and every
-       * composer plugin stay DSH's). Core recognises the block's header lines (fishball-core
-       * QUESTION_CARD.composerAnswer, restated in ASKS_UI.composerBlock).
-       */
-      const B = ASKS_UI.composerBlock
-      const lineOf = (text) => text.replace(B.lineEnd, B.newline)
-      /** What the block says for one question: its text, the skip token, or '' (not answered yet). */
-      function blockAnswerOf(state, key) {
-        if (state.drafts[key] === undefined && state.answers[key]?.skipped === true) return B.skip
-        return trimmed(draftOf(state, key))
+      function wireAnswerOf(question, text) {
+        const options = question.options ?? []
+        const typed = trimmed(text)
+        if (question.multi_select !== true) {
+          const option = options.find((item) => textOf(item) === typed)
+          return option ? { id: question.id, selected: [option.label] } : { id: question.id, selected: [], custom: typed }
+        }
+        const { picks, rest } = listOf(options, typed)
+        const selected = [...new Set(picks)].map((index) => options[index].label)
+        const custom = [...new Set(rest.filter(Boolean))].join(SEPARATOR)
+        return { id: question.id, selected, ...(custom ? { custom } : {}) }
       }
+      /** A skip on the wire: no selection, no text. */
+      const skipAnswerOf = (question) => ({ id: question.id, selected: [] })
+      /** The one POST body for one answered question (the owner, 2026-12-11: at once, one card, one answer). */
+      const answerBodyOf = (entry, answer) => ({ [ASKS_UI.cardsField]: [{ cardId: entry.card.cardId, answers: [answer] }] })
+
       /**
        * Why this question's last answer came back (item D, 2026-12-11): the reason the provider gave when it
        * refused it (core keeps it on the given-back answer), or undefined. Data from the refusal, not a guess.
@@ -164,67 +152,16 @@ window.__ModuleLoader__.load({
         const max = question?.[ASKS_UI.answerMaxField]
         return Number.isSafeInteger(max) && [...trimmed(text)].length > max ? max : 0
       }
-      /** One rule for "answered": a question whose block line says something (a review row is never answered here). */
-      const isAnswered = (entry, state) => Boolean(entry?.answerable && blockAnswerOf(state, entry.key))
-      /** The deck's order without the keys a composer message already carried (they wait for core to drop them). */
+      /** The deck's order without the keys already sent (they wait for core to drop them). */
       const visibleOrderOf = (state) => state.order.filter((key) => !state.sending.includes(key))
       /**
        * THE expanded card (the owner, 2026-12-11: 「如果当前界面展开了卡，那就回答那个卡，如果没展开卡，那就正常发消息，
        * 不对任何卡片产生影响。」): the front of the deck while the window is open, else none. One card at most;
        * the others are answered one at a time by bringing them to the front. Open state and order both
        * live in sessionStorage, so after a reload the same card is expanded. Every reader (the window's
-       * front card, the deck's actions, the composer block) asks this, never its own notion of "front".
+       * front card, the deck's actions, the send interception) asks this, never its own notion of "front".
        */
       const expandedKeyOf = (state) => (state.open ? visibleOrderOf(state)[0] ?? null : null)
-      const headerOf = ({ card, question }) => B.open + card.cardId + B.idSeparator + encodeURIComponent(question.id) + B.close
-        + B.space + trimmed(question.question.replace(B.spaces, B.space))
-      /** A question's section: its header line, then its answer line when it has one. */
-      const sectionLinesOf = (entry, state) => { const answer = blockAnswerOf(state, entry.key); return [headerOf(entry), ...(answer ? [lineOf(answer)] : [])] }
-      /**
-       * The composer block for the questions of `entries` not already sent, in deck arrival order, each
-       * answered one as its header line and the answer under it. With an expanded answerable card, that
-       * card's section comes LAST, answered or not, and there is no end line: everything the owner types
-       * after its header in DSH's composer is its answer (core reads a section to the next header or the
-       * message's end). With none, the end line and its line break close the block, so the owner's own
-       * text after it is never an answer. '' when there is nothing to write: a plain message then.
-       */
-      function composerBlockOf(entries, state) {
-        const live = entries.filter((entry) => entry.answerable && !state.sending.includes(entry.key))
-        const expanded = live.find((entry) => entry.key === expandedKeyOf(state))
-        const lines = live.filter((entry) => entry !== expanded && isAnswered(entry, state)).flatMap((entry) => sectionLinesOf(entry, state))
-        if (expanded) return [...lines, ...sectionLinesOf(expanded, state)].join(B.newline) + B.newline
-        return lines.length ? [...lines, B.end].join(B.newline) + B.newline : ''
-      }
-      /**
-       * The block at the start of a composer `draft`: through its end line and that line's break, or to
-       * the draft's end when the user removed the end line; '' when the draft does not start with a header.
-       */
-      function blockRegionOf(draft) {
-        const lines = draft.split(B.newline)
-        if (!B.header.test(lines[0])) return ''
-        let at = 0
-        for (const line of lines) {
-          at += line.length
-          if (trimmed(line) === B.end) return draft.slice(0, Math.min(draft.length, at + B.newline.length))
-          at += B.newline.length
-        }
-        return draft
-      }
-      /** A block's sections `[{cardId, questionId, text}]`, each text trimmed (a header with nothing under it: ''); an undecodable id is null. */
-      function sectionsOf(region) {
-        const sections = []
-        for (const line of region.split(B.newline)) {
-          if (trimmed(line) === B.end) break
-          const header = B.header.exec(line)
-          if (header === null) { sections.at(-1)?.lines.push(line); continue }
-          let questionId = null
-          try { questionId = decodeURIComponent(header[2]) } catch { /* not a question id core issued */ }
-          sections.push({ cardId: header[1], questionId, lines: [] })
-        }
-        return sections.map(({ cardId, questionId, lines }) => ({ cardId, questionId, text: trimmed(lines.join(B.newline)) }))
-      }
-      /** The entry a block section answers, if it is still in the deck. */
-      const entryOfSection = (entries, { cardId, questionId }) => entries.find((entry) => entry.answerable && entry.card.cardId === cardId && entry.question.id === questionId)
 
       /**
        * The deck order: the keys still listed keep their place, new ones join the BACK (v2 ①: an
@@ -290,50 +227,39 @@ window.__ModuleLoader__.load({
       function write(key, value) {
         try { if (value === null) globalThis.sessionStorage?.removeItem(key); else globalThis.sessionStorage?.setItem(key, value) } catch { /* memory only */ }
       }
-      const writeJson = (key, value) => write(key, Object.keys(value).length ? JSON.stringify(value) : null)
       const strings = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string') : [])
-      const record = (value) => (value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {})
-      const isCaptured = (value) => record(value) === value && typeof value.text === 'string' && (value.skipped === undefined || value.skipped === true)
-      const onlyValid = (value, valid) => Object.fromEntries(Object.entries(record(value)).filter(([, item]) => valid(item)))
       const without = (map, keys) => Object.fromEntries(Object.entries(map).filter(([key]) => !keys.includes(key)))
       const S = ASKS_UI.storage
-      const NO_COMPOSER = Object.freeze({ region: '', block: '' })
-      const composerOf = (value) => (typeof value?.region === 'string' && typeof value.block === 'string' ? { region: value.region, block: value.block } : NO_COMPOSER)
-      const SKIPPED = Object.freeze({ text: '', skipped: true })
 
       /**
-       * The deck's browser-local state (one owner for it, shared by the closed pile and the open
-       * window): open and order (both kept across reloads), captured answers (accumulate until sent, v2 ⑥), drafts per question (kept
-       * across switching, closing and reloads), the keys the user's composer message carried (until core
-       * drops them), the head's sent note, a pick awaiting confirmation and `composer`: the block last
-       * written to (or read from) DSH's composer, `region`, with the block of the deck's state it stands
-       * for, `block`. `motion` carries the last change's animation description to the window (consumed
-       * once, by sequence).
+       * The deck's browser-local state (one owner for it, shared by the closed pile and the open window):
+       * open and order (both kept across reloads), the keys whose answer was posted (until core drops
+       * them), the one post in flight (`posting`), the head's sent note, the option whose overwrite awaits its second click (`pickWarning`,
+       * {key, index, until}: the tooltip's end, epoch ms), core's refusal of the last post per key
+       * (`refused`, its reply), the arrival dot and `motion`, the last change's animation for the window (consumed
+       * once, by sequence). A question's text is not kept here: it is DSH's composer draft (the owner,
+       * 2026-12-11: the user types into DSH's own composer).
        */
       function deckStore() {
         let state = Object.freeze({
           open: readRaw(S.open) === S.openValue,
           // Kept with `open` so a reload expands the same card (expandedKeyOf); `follow` prunes gone keys.
           order: Object.freeze(strings(readJson(S.order, []))),
-          answers: Object.freeze(onlyValid(readJson(S.answers, {}), isCaptured)),
-          drafts: Object.freeze(onlyValid(readJson(S.drafts, {}), (text) => typeof text === 'string')),
           sending: Object.freeze([]),
           sentNote: null,
-          // The option pick waiting for its confirming second click ({key, index}), see clearsTyping.
           pickWarning: null,
+          // The question whose answer is being posted (one post at a time), else null.
+          posting: null,
+          refused: Object.freeze({}),
           arrived: 0,
           motion: null,
-          composer: Object.freeze(composerOf(readJson(S.composer, NO_COMPOSER))),
         })
         const listeners = new Set()
         let motionSeq = 0
         function set(patch) {
           const next = Object.freeze({ ...state, ...patch })
           if (next.open !== state.open) write(S.open, next.open ? S.openValue : null)
-          if (next.order !== state.order) writeJson(S.order, next.order)
-          if (next.answers !== state.answers) writeJson(S.answers, next.answers)
-          if (next.drafts !== state.drafts) writeJson(S.drafts, next.drafts)
-          if (next.composer !== state.composer) writeJson(S.composer, next.composer.region ? next.composer : {})
+          if (next.order !== state.order) write(S.order, next.order.length ? JSON.stringify(next.order) : null)
           state = next
           for (const listener of [...listeners]) listener()
         }
@@ -343,55 +269,50 @@ window.__ModuleLoader__.load({
           set,
           /** A change with an animation for the window (`motion` = {kind, ...}). */
           move(patch, motion) { set({ ...patch, motion: Object.freeze({ ...motion, seq: ++motionSeq }) }) },
-          /** Follows a live frame: the order keeps its places, answers and drafts of gone entries go. */
+          /**
+           * A post of `key`'s answer ended: core took it (`refusal` null), or refused it (`refusal`: core's reply
+           * `{status, body}`, worded on the card in the page's language). A refused card had already left (the
+           * deck animates it out as the post starts): it comes back to the front, expanded again.
+           */
+          posted(key, refusal) {
+            if (refusal === null) { set({ posting: null, refused: Object.freeze(without(state.refused, [key])) }); return }
+            set({
+              posting: null,
+              sending: Object.freeze(state.sending.filter((item) => item !== key)),
+              order: Object.freeze(state.order.includes(key) ? [key, ...state.order.filter((item) => item !== key)] : state.order),
+              refused: Object.freeze({ ...state.refused, [key]: refusal }),
+            })
+          },
+          /** Follows a live frame: the order keeps its places; sent keys and refusals of gone entries go. */
           follow(entries) {
             const order = reconcileOrder(state.order, entries)
             const live = new Set(order)
-            const gone = (map) => Object.keys(map).filter((key) => !live.has(key))
             const patch = {}
             if (order.join('\n') !== state.order.join('\n')) patch.order = Object.freeze(order)
-            if (gone(state.answers).length) patch.answers = Object.freeze(without(state.answers, gone(state.answers)))
-            if (gone(state.drafts).length) patch.drafts = Object.freeze(without(state.drafts, gone(state.drafts)))
             if (state.sending.some((key) => !live.has(key))) patch.sending = Object.freeze(state.sending.filter((key) => live.has(key)))
+            const gone = Object.keys(state.refused).filter((key) => !live.has(key))
+            if (gone.length) patch.refused = Object.freeze(without(state.refused, gone))
             if (Object.keys(patch).length) set(patch)
           },
-          /** Answers DSH did not deliver come back captured, each return once (its returnedAt). */
+          /**
+           * Answers core gave back (its provider refused them, or DSH did not deliver them) show their card
+           * again, each return once (its returnedAt); the card then shows why (refusalOf).
+           */
           adopt(entries) {
             const adopted = new Set(readJson(S.adopted, []).filter?.((key) => typeof key === 'string') ?? [])
             const current = entries.filter((entry) => entry.answerable).flatMap((entry) => (entry.card.returnedAnswers ?? [])
               .filter((item) => item.id === entry.question.id)
-              .map((item) => ({ entry, item, key: keyOf(entry.key, item.returnedAt) })))
+              .map((item) => ({ entry, key: keyOf(entry.key, item.returnedAt) })))
             const fresh = current.filter(({ key }) => !adopted.has(key))
             write(S.adopted, current.length ? JSON.stringify(current.map(({ key }) => key)) : null)
             if (fresh.length === 0) return
-            const answers = { ...state.answers }
-            for (const { entry, item } of fresh) answers[entry.key] = isSkipAnswer(item) ? SKIPPED : { text: textOfAnswer(item) }
-            set({ answers: Object.freeze(answers), sending: Object.freeze(state.sending.filter((key) => !fresh.some(({ entry }) => entry.key === key))) })
+            set({ sending: Object.freeze(state.sending.filter((key) => !fresh.some(({ entry }) => entry.key === key))) })
           },
-          /**
-           * The user edited the block in DSH's composer: each section still in the deck becomes that
-           * question's text (`[skip]`: skipped), so the card shows what the composer says and a later
-           * rewrite of the block loses nothing typed there. A section the user deleted is not an answer
-           * withdrawn: its question keeps its answer.
-           */
-          adoptComposer(entries, region) {
-            let next = state
-            const seen = new Set()
-            for (const section of sectionsOf(region)) {
-              const entry = entryOfSection(entries, section)
-              if (entry === undefined || seen.has(entry.key)) continue
-              seen.add(entry.key)
-              next = { ...next, ...(section.text === B.skip ? withCaptured(next, entry.key, SKIPPED) : withText(next, entry.key, section.text)) }
-            }
-            set({ drafts: next.drafts, answers: next.answers, pickWarning: null, composer: Object.freeze({ region, block: composerBlockOf(entries, next) }) })
-          },
-          /** The block now in DSH's composer, written by the deck for its state's `block`. */
-          wrote(region, block) { set({ composer: Object.freeze({ region, block }) }) },
         })
       }
 
       return {
-        entriesOf, pickedOf, pickText, clearsTyping, draftOf, withText, withCaptured, refusalOf, overLimitOf, blockAnswerOf, isAnswered, visibleOrderOf, expandedKeyOf, composerBlockOf, blockRegionOf, sectionsOf, entryOfSection,
+        entriesOf, pickedOf, pickText, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, refusalOf, overLimitOf, visibleOrderOf, expandedKeyOf,
         reconcileOrder, rotated, stackGeometry, contextPieces, deckStore,
       }
     }

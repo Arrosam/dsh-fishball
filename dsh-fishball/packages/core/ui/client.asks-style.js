@@ -1,8 +1,7 @@
 /**
  * The ask deck's look (design v3–v9, mockup-v9.html's CSS on DSH's tokens): the closed pile line, the
- * answer window (sheet), the folder-tab stack, the front card, the composer copy (DSH's InputBar
- * values 1:1, dsh-client-ui-conversation InputBar.module.css), the image viewer and the narrow
- * layout. A part of client.asks.js; `DECK_CSS` are the class names, `deckCss` the sheet.
+ * answer window (sheet), the folder-tab stack, the front card, the pick tooltip, the image viewer and
+ * the narrow layout. A part of client.asks.js; `DECK_CSS` are the class names, `deckCss` the sheet.
  */
 window.__ModuleLoader__.load({
   id: 'fishball-ui',
@@ -11,25 +10,23 @@ window.__ModuleLoader__.load({
     function part({ ASKS_UI, LAYOUT, HOVER, IMAGE, MOTION }) {
       const C = Object.freeze({
         id: 'fishball-asks-style', pile: 'fb-deck-pile', miniTabs: 'fb-deck-mini-tabs', dot: 'fb-deck-dot', count: 'fb-deck-count',
-        peek: 'fb-deck-peek', done: 'fb-deck-done', chevron: 'fb-deck-chevron', sentLine: 'fb-deck-sent', tick: 'fb-deck-tick', wait: 'fb-deck-wait',
+        peek: 'fb-deck-peek', chevron: 'fb-deck-chevron', sentLine: 'fb-deck-sent', tick: 'fb-deck-tick', wait: 'fb-deck-wait',
         label: 'fb-deck-label', seat: 'fb-deck-seat', sheet: 'fb-deck-sheet', head: 'fb-deck-head', hello: 'fb-deck-hello', gap: 'fb-deck-gap',
         nav: 'fb-deck-nav', icon: 'fb-deck-icon', stack: 'fb-deck-stack', layer: 'fb-deck-layer', back: 'fb-deck-back', front: 'fb-deck-front',
-        tab: 'fb-deck-tab', tag: 'fb-deck-tag', title: 'fb-deck-title', ok: 'fb-deck-ok', body: 'fb-deck-body', scrollWrap: 'fb-deck-scrollwrap',
+        tab: 'fb-deck-tab', tag: 'fb-deck-tag', title: 'fb-deck-title', body: 'fb-deck-body', scrollWrap: 'fb-deck-scrollwrap',
         scroll: 'fb-deck-scroll', message: 'fb-deck-message', meta: 'fb-deck-meta', chips: 'fb-deck-chips', chip: 'fb-deck-chip',
         shield: 'fb-deck-shield', time: 'fb-deck-time', context: 'fb-deck-context', figure: 'fb-deck-figure', detail: 'fb-deck-detail',
         answer: 'fb-deck-answer', qLine: 'fb-deck-q-line', qText: 'fb-deck-q-text', qHint: 'fb-deck-q-hint', options: 'fb-deck-options',
-        option: 'fb-deck-option', mark: 'fb-deck-mark', optBody: 'fb-deck-opt-body', approves: 'fb-deck-approves', foot: 'fb-deck-foot',
-        state: 'fb-deck-state', pickWarning: 'fb-deck-pick-warning', ghostBtn: 'fb-deck-ghost-btn', ghost: 'fb-deck-ghost', flash: 'fb-deck-flash',
+        optSeat: 'fb-deck-opt-seat', option: 'fb-deck-option', mark: 'fb-deck-mark', optBody: 'fb-deck-opt-body', approves: 'fb-deck-approves', foot: 'fb-deck-foot',
+        warn: 'fb-deck-warn', tip: 'fb-deck-tip', ghostBtn: 'fb-deck-ghost-btn', ghost: 'fb-deck-ghost', flash: 'fb-deck-flash',
         ghosts: 'fb-deck-ghosts', viewer: 'fb-deck-viewer',
-        cmpRoot: 'fb-cmp-root', cmpCard: 'fb-cmp-card', cmpScroll: 'fb-cmp-scroll', cmpInput: 'fb-cmp-input',
-        cmpRow: 'fb-cmp-row', cmpPrimary: 'fb-cmp-primary', cmpDock: 'fb-cmp-dock',
       })
       // Attributes the CSS reads (state, not styling): the window's layout and the stack's pairing,
       // a card's side and depth, the lifted card (v9 ①), a picked option, a stale/locked deck.
       const A = Object.freeze({
         narrow: 'data-fishball-deck-narrow', pair: 'data-fishball-deck-pair', side: 'data-fishball-deck-side', depth: 'data-fishball-deck-depth',
         kind: 'data-fishball-deck-kind', hover: 'data-fishball-deck-hover', more: 'data-fishball-deck-more', picked: 'data-fishball-deck-picked',
-        multi: 'data-fishball-deck-multi', ok: 'data-fishball-deck-ok', arrived: 'data-fishball-deck-arrived',
+        multi: 'data-fishball-deck-multi', arrived: 'data-fishball-deck-arrived',
       })
       const kindRules = Object.entries(ASKS_UI.kindInk).map(([kind, ink]) => `[${A.kind}="${kind}"]{--fb-kind:var(${ink})}`)
       const backSurfaces = LAYOUT.backSurfacePercent.map((share, index) => `.${C.back}[${A.depth}="${index + 1}"]{--fb-surf:color-mix(in srgb,var(--fb-card) ${share}%,var(--fb-sheet))}`)
@@ -51,7 +48,6 @@ window.__ModuleLoader__.load({
         `.${C.count}{color:var(--dsw-alias-label-secondary);font-weight:400}`,
         `.${C.label},.${C.peek}{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}`,
         `.${C.peek}{flex:1;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12)}`,
-        `.${C.done}{flex:none;color:var(--fb-ok);font:var(--dsw-font-xxs-12);font-weight:500}`,
         `.${C.dot}{flex:none;width:7px;height:7px;border-radius:50%;background:var(--dsw-alias-state-warn-primary)}`,
         `.${C.chevron}{flex:none;display:grid;place-items:center;width:28px;height:28px;color:var(--dsw-alias-label-secondary)}`,
         `.${C.sentLine}{display:flex;align-items:center;gap:8px;min-width:0;height:32px;padding:0 8px;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12)}`,
@@ -63,8 +59,8 @@ window.__ModuleLoader__.load({
         `.${C.seat}{position:relative;container-type:inline-size;display:flex;flex-direction:column}`,
         `.${C.sheet}{position:absolute;left:0;right:0;bottom:100%;z-index:1;display:flex;flex-direction:column;padding:0 var(--fb-side) 8px;background:var(--fb-sheet);box-shadow:0 -.5px 0 var(--dsw-alias-border-l2),0 -10px 24px -14px var(--fb-lift);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13)}`,
         `.${C.seat}{--fb-side:${LAYOUT.wide.side}px}`,
-        // The window's content keeps the composer card's width (DSH's shared width axis), so the card and the
-        // composer copy under it line up as in the design's frame, on any column width.
+        // The window's content keeps the composer card's width (DSH's shared width axis), so the card lines up
+        // with DSH's composer below it, on any column width.
         `.${C.sheet}>*:not(.${C.viewer}){width:100%;max-width:var(--dsh-composer-card-max-width,100%);margin-inline:auto}`,
         `.${C.seat}[${A.narrow}]{--fb-side:${LAYOUT.narrow.side}px;--fb-img-max:${IMAGE.maxH.narrow}px}`,
         `.${C.head}{flex:none;display:flex;align-items:center;gap:8px;height:44px;padding:0 2px 0 6px;font:var(--dsw-font-xs-strong-13)}`,
@@ -90,7 +86,6 @@ window.__ModuleLoader__.load({
         `.${C.tab}{position:relative;z-index:1;flex:none;align-self:flex-start;display:flex;align-items:center;gap:8px;max-width:calc(100% - 48px);min-height:30px;margin-bottom:-2px;padding:4px 14px 6px 6px;border:1px solid var(--fb-edge);border-bottom:0;border-radius:11px 11px 0 0;background:color-mix(in srgb,var(--fb-kind) 13%,var(--fb-surf));box-shadow:0 -5px 12px -8px var(--fb-lift)}`,
         `.${C.tag}{flex:none;height:20px;padding:0 8px;border-radius:6px;background:var(--fb-kind);color:var(--dsw-alias-bg-base);font-size:10.5px;font-weight:700;line-height:20px;letter-spacing:.04em;text-transform:uppercase}`,
         `.${C.title}{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-strong-13)}`,
-        `.${C.ok}{flex:none;color:var(--fb-ok);font-weight:600}`,
         `.${C.body}{position:relative;flex:1 1 auto;min-height:0;display:flex;flex-direction:column;border:1px solid var(--fb-edge);border-top:3px solid var(--fb-kind);border-radius:0 14px 14px 14px;background:var(--fb-surf);box-shadow:0 -7px 14px -9px var(--fb-lift)}`,
         `.${C.back}{position:absolute;bottom:0;cursor:pointer}`,
         `.${C.stack}:not([${A.pair}]) .${C.back} .${C.tab}{margin-left:calc(var(--fb-d) * var(--fb-stagger))}`,
@@ -138,14 +133,15 @@ window.__ModuleLoader__.load({
         // to resolve against, so a taller-than-window image overflowed and was cut off.
         `.${C.viewer}{position:absolute;inset:0;z-index:90;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);place-items:center;padding:24px;border:0;background:var(--dsw-alias-bg-mask-photo);cursor:zoom-out}`,
         `.${C.viewer} img{display:block;max-width:100%;max-height:100%;border-radius:8px;box-shadow:var(--dsw-shadow-lv3)}`,
-        // One shrinkable column: a long unbroken answer (the footer's status line, the field's text) must wrap
-        // or ellipsize inside the card, never widen the block past it (dev-2, 2026-12-11: a 501-character reason
-        // pushed the options and the field off the card's right edge).
+        // One shrinkable column: a long unbroken line (a refusal reason, an option) must wrap inside the card,
+        // never widen the block past it (dev-2, 2026-12-11: a 501-character reason pushed the options off the
+        // card's right edge).
         `.${C.answer}{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:10px 16px;border-top:1px solid color-mix(in srgb,var(--fb-edge) 55%,transparent);background:color-mix(in srgb,var(--fb-kind) 3%,var(--fb-surf));border-radius:0 0 13px 13px}`,
         `.${C.qLine}{display:flex;gap:8px;align-items:baseline}`,
         `.${C.qText}{flex:1;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:var(--dsw-font-s-strong-14)}`,
         `.${C.qHint}{flex:none;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums}`,
         `.${C.options}{display:grid;gap:6px}`,
+        `.${C.optSeat}{position:relative;min-width:0}`,
         `.${C.option}{display:flex;gap:10px;align-items:flex-start;width:100%;min-height:40px;padding:8px 12px;border:0;border-radius:var(--dsw-radius-sm);background:var(--fb-card);box-shadow:inset 0 0 0 1px var(--dsw-alias-border-l3);text-align:start;color:var(--dsw-alias-label-primary);font:inherit;cursor:pointer;transition:background var(--fb-t),box-shadow var(--fb-t),transform 120ms var(--fb-ease)}`,
         `.${C.option}:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-solid);box-shadow:inset 0 0 0 1px var(--dsw-alias-border-l4)}`,
         `.${C.option}:active:not(:disabled){transform:scale(.985)}`,
@@ -160,41 +156,23 @@ window.__ModuleLoader__.load({
         `.${C.optBody} span{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12)}`,
         `.${C.option}[aria-checked=true] .${C.optBody} span{color:var(--dsw-alias-label-secondary)}`,
         `.${C.optBody} .${C.approves}{display:inline-flex;align-items:center;gap:4px;color:var(--dsw-alias-state-warn-label);font-weight:600}`,
-        // The bottom row is always present, so it keeps one height and Skip stays in one place (v4 ④).
-        `.${C.pickWarning}{margin:6px 0 0;color:var(--dsw-alias-state-warn-primary);font:var(--dsw-font-xxs-12)}`,
-        `.${C.foot}{display:flex;align-items:center;gap:8px;min-height:26px}`,
-        `.${C.state}{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12)}`,
-        `.${C.state}[${A.ok}]{color:var(--fb-ok)}`,
+        `.${C.warn}{margin:6px 0 0;overflow-wrap:anywhere;color:var(--dsw-alias-state-warn-primary);font:var(--dsw-font-xxs-12)}`,
+        // Skip sits at the block's end edge.
+        `.${C.foot}{display:flex;align-items:center;justify-content:flex-end;gap:8px;min-height:26px}`,
+        // The pick tooltip (the owner, 2026-12-11): above its option's end edge, fading in and out over the SAME
+        // duration (MOTION.tip.fadeMs serves both), the fade-out starting after the hold; it never takes the pointer.
+        `.${C.tip}{position:absolute;right:8px;bottom:calc(100% + 4px);z-index:3;max-width:calc(100% - 16px);padding:4px 8px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-label-primary);box-shadow:var(--dsw-shadow-lv2);color:var(--dsw-alias-bg-base);font:var(--dsw-font-xxs-12);pointer-events:none;animation:fb-deck-tip-in ${MOTION.tip.fadeMs}ms var(--fb-ease) both,fb-deck-tip-out ${MOTION.tip.fadeMs}ms var(--fb-ease) ${MOTION.tip.outAtMs}ms forwards}`,
+        '@keyframes fb-deck-tip-in{from{opacity:0}to{opacity:1}}',
+        '@keyframes fb-deck-tip-out{from{opacity:1}to{opacity:0}}',
         `.${C.ghostBtn}{height:26px;padding:0 12px;border:0;border-radius:var(--dsw-radius-sm);background:none;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13);font-weight:500;cursor:pointer}`,
         `.${C.ghostBtn}:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}`,
         // Exit copies (drops): never part of the deck, never hit.
         `.${C.ghost}{pointer-events:none}`,
         `.${C.ghosts}{position:absolute;inset:0;pointer-events:none}`,
-        // ONE edge flash (motion.flash), its colour per use: the composer copy on a pick in the question's kind
-        // colour (the option went INTO the field), the answered front card's border in soft green before it
-        // slides down (the owner, 2026-12-11). An outline ring, so it adds to whatever shadow the element has.
-        `.${C.flash}{outline:3px solid transparent;outline-offset:0;animation:fb-deck-flash ${MOTION.flash.ms}ms var(--fb-ease)}`,
-        '@keyframes fb-deck-flash{25%{outline-color:color-mix(in srgb,var(--fb-flash) 45%,transparent)}}',
+        // The answered front card's border flashes soft green while it slides down (motion.flash drives its colour;
+        // the owner, 2026-12-11). An outline ring, so it adds to whatever shadow the element has.
+        `.${C.flash}{outline:3px solid transparent;outline-offset:0}`,
         `.${C.front}>.${C.body}{--fb-flash:var(--fb-ok)}`,
-        // The composer copy: DSH's InputBar (InputBar.module.css), values 1:1, on the window's colour.
-        `.${C.cmpRoot}{position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;padding:0 var(--dsh-composer-side-clearance) 4px;background:var(--fb-sheet)}`,
-        `.${C.cmpCard}{box-sizing:border-box;position:relative;display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dsh-composer-card-max-width);padding-top:8px;border:0;--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-panel);background:var(--dsw-specific-input-major);box-shadow:var(--dsw-elevation-soft);font-size:var(--dsh-content-font-size,14px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}`,
-        '@media (pointer:coarse){.' + C.cmpCard + '{font-size:max(16px,var(--dsh-content-font-size,14px))}}',
-        `.${C.cmpScroll}{max-height:var(--dsh-composer-text-max-height,336px);overflow-y:auto;margin-right:4px}`,
-        `.${C.cmpInput}{display:block;box-sizing:border-box;width:100%;min-height:36px;margin:0;padding:4px 8px 0 14px;border:0;outline:none;resize:none;overflow:hidden;background:none;font-family:var(--dsw-font-family);font-size:inherit;line-height:inherit;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;color:var(--dsw-alias-label-primary);caret-color:var(--dsw-alias-state-business-primary)}`,
-        // UI-FIX-F (kept): DSH's caption ink is under 4.5:1 on the input fill, so the copy's hint uses the
-        // secondary label, as the old answer boxes did; typed text stays primary, so it still reads as a hint.
-        `.${C.cmpInput}::placeholder{color:var(--dsw-alias-label-secondary);opacity:1}`,
-        `.${C.cmpInput}:disabled{color:var(--dsw-alias-label-tertiary);cursor:not-allowed}`,
-        `.${C.cmpRow}{display:flex;align-items:center;justify-content:flex-end;gap:12px;padding:2px 8px 6px;min-width:0}`,
-        `.${C.cmpPrimary}{display:grid;place-items:center;flex:none;width:34px;height:34px;border:none;border-radius:999px;background:var(--dsw-alias-button-info-fill);color:var(--dsw-alias-label-on-color);cursor:pointer;transition:background-color 100ms ease;transform:translateY(-2px)}`,
-        `.${C.cmpPrimary}:hover:not(:disabled){background:var(--dsw-alias-button-info-hover)}`,
-        `.${C.cmpPrimary}:disabled{opacity:.4;cursor:default}`,
-        `.${C.cmpDock}{min-height:22px;padding-top:4px}`,
-        // On the card's answer block (approach D) the field sits flush in the block: no seat padding, no dock row.
-        `.${C.answer} .${C.cmpRoot}{padding:0;background:none}`,
-        `.${C.answer} .${C.cmpDock}{display:none}`,
-        `.${C.cmpCard}{--fb-flash:var(--fb-kind)}`,
         `@media (prefers-reduced-motion:reduce){.${C.seat} *,.${C.pile} *{transition-duration:0ms !important;animation:none !important}}`,
       ].join('')
       return { DECK_CSS: C, DECK_ATTR: A, deckCss: css }

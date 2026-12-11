@@ -1,10 +1,10 @@
 /**
- * The question deck's test data and the approved design's words (v9, relayed by the lead; approach D, the
- * owner 2026-12-11): Fishball's own question cards as core serves them on the page connection's `asks`
- * topic, projected cards (a Task Board review is a card of source 'fishball-taskboard:review' with
- * requiresAnswer: true), the answers' block the deck writes into DSH's composer draft, and the public hooks
- * the deck draws. Every value is test data in the contract's shape or a word of the requirements; nothing
- * comes from the implementation.
+ * The question deck's test data and the approved design's words (v9, relayed by the lead; the owner's native
+ * composer requirements R1–R7, 2026-12-11): Fishball's own question cards as core serves them on the page
+ * connection's `asks` topic, projected cards (a Task Board review is a card of source 'fishball-taskboard:review'
+ * with requiresAnswer: true), the answer route's body the deck POSTs for one captured send, and the public hooks
+ * the deck draws. Every value is test data in the contract's shape or a word of the requirements (fishball-ui's
+ * shared refusal words: client.js's kit); nothing comes from the asks chunks.
  */
 import { DECK_LIVE } from './deck-live.mjs'
 
@@ -15,9 +15,6 @@ export const OTHER = DECK_LIVE.other
 export const WORDS = Object.freeze({
   waiting: 'Waiting for you',
   openLabel: Object.freeze({ en: 'Open the questions', zh: '打开问题' }),
-  placeholder: 'Type your answer, or pick an option',
-  /** The card field's arrow (approach D): it confirms the answer, it never sends. */
-  sendLabel: Object.freeze({ en: 'Confirm this answer', zh: '确认此回答' }),
   tag: Object.freeze({ question: 'Question', approval: 'Approval', review: 'Review' }),
   reviewTag: Object.freeze({ en: 'Review', zh: '复核' }),
   highRisk: 'High risk',
@@ -26,20 +23,17 @@ export const WORDS = Object.freeze({
   sent: (n) => 'Sent ' + n + ' answer',
   sentTail: 'waiting for Fishball',
   taskReview: Object.freeze({ en: 'Task review', zh: '任务复核' }),
-  done: (k) => '✓ ' + k,
+  /** R3: the removed answered marks (✓ on tabs, "✓ n" on the pile). */
   tick: '✓',
   cap: '99+',
-  /** The pick warning (the owner's rule "丢字二次确认", 2026-12-11): an option clicked while the field holds typed text. */
-  pickWarning: Object.freeze({ en: 'Selecting an option will clear the text you typed', zh: '选择选项会覆盖掉输入的文本' }),
+  /** R4: the pick tooltip, the same Chinese words on en and zh pages. */
+  pickTooltip: '再次点击以覆盖已输入文本',
   /** P2 (the owner, 2026-12-11): an approval card's field holds free text that picks no option. */
   notApproving: Object.freeze({ en: 'Typed text does not approve. To approve, pick the approving option.', zh: '输入的文字不会批准该请求。要批准，请选择批准选项。' }),
-  /** D4: a question's maxLength exceeded by the field's trimmed text (code points). */
+  /** R2: a question's maxLength exceeded by the draft's trimmed text (code points). */
   tooLong: Object.freeze({ en: (n) => 'At most ' + n + ' characters.', zh: (n) => '最多 ' + n + ' 字。' }),
-  /** E1: the front card's footer status: "✓ Skipped" or "✓ Answered · “<text>”" (en / zh). */
-  status: Object.freeze({
-    skipped: Object.freeze({ en: '✓ Skipped', zh: '✓ 已跳过' }),
-    answered: Object.freeze({ en: (text) => '✓ Answered · “' + text + '”', zh: (text) => '✓ 已回答 · “' + text + '”' }),
-  }),
+  /** R5 / R2: an unknown refusal code is shown as-is after fishball-ui's conflict sentence (client.js's shared refusal words). */
+  refusedCode: Object.freeze({ en: (code) => 'Fishball refused that. (' + code + ')', zh: (code) => 'Fishball 拒绝了此操作。（' + code + '）' }),
 })
 
 /** The public hooks (selectors) of the pile and the deck window. */
@@ -50,14 +44,15 @@ export const HOOK = Object.freeze({
   front: '[data-fishball-deck-front]', back: '.fb-deck-layer.fb-deck-back', tab: '.fb-deck-tab', body: '.fb-deck-body',
   option: (label) => '[data-fishball-deck-front] [data-fishball-deck-option="' + label + '"]',
   skip: '[data-fishball-deck-front] [data-fishball-deck-skip]',
-  composer: '[data-fishball-deck-composer] textarea', send: '[data-fishball-deck-send]', sent: '[data-fishball-deck-sent]',
-  warning: '[data-fishball-deck-front] [data-fishball-deck-pick-warning]', dshComposer: '[data-fbtest-default-composer] textarea',
+  sent: '[data-fishball-deck-sent]', tooltip: '[data-fishball-deck-pick-warning]',
+  /** DSH's composer editor and send button (the stand-in of this conversation). */
+  dshInput: '#' + DECK_LIVE.ids.composer + ' ' + DECK_LIVE.composer.input, dshSend: '#' + DECK_LIVE.ids.composer + ' ' + DECK_LIVE.composer.send,
   notApproving: '[data-fishball-deck-front] [data-fishball-deck-not-approving]',
   /**
-   * B (the owner, 2026-12-11): the ONE edge flash class (client.asks-style.js), on the answered front card's body and on
-   * the composer copy for a pick; exit copies (drops) are ghosts. The removed fling's hooks must never appear again.
+   * R6 (the owner, 2026-12-11): the ONE edge flash class on the answered front card's body; exit copies (drops) are
+   * ghosts. The removed fling's hooks must never appear again.
    */
-  flash: 'fb-deck-flash', ghost: 'fb-deck-ghost', frontBody: '[data-fishball-deck-front] .fb-deck-body', cmpCard: '.fb-cmp-card',
+  flash: 'fb-deck-flash', ghost: 'fb-deck-ghost', frontBody: '[data-fishball-deck-front] .fb-deck-body',
   removedExit: Object.freeze(['fb-deck-flung', 'fb-deck-stamp', 'fb-deck-flings']),
   figure: '[data-fishball-deck-front] figure.fb-deck-figure', viewer: '[data-fishball-deck-viewer]',
   backTab: (key) => '.fb-deck-layer.fb-deck-back[data-key=' + JSON.stringify(String(key)) + '] .fb-deck-tab',
@@ -65,7 +60,7 @@ export const HOOK = Object.freeze({
 })
 
 /** sessionStorage keys (interface facts; A7: open and order together say which card is expanded). */
-export const STORE = Object.freeze({ open: 'fishball-asks:open', order: 'fishball-asks:order', answers: 'fishball-asks:answers', drafts: 'fishball-asks:drafts', returned: 'fishball-asks:returned', composer: 'fishball-asks:composer' })
+export const STORE = Object.freeze({ open: 'fishball-asks:open', order: 'fishball-asks:order' })
 
 const AT = Date.UTC(2026, 11, 1, 9, 30)
 let made = 0
@@ -107,35 +102,11 @@ export const projectedCard = (questions, source, extra = {}) => qCard(questions,
 export const ROW_SOURCE = 'fbtest-amenity'
 export const contributedRow = (id, title, extra = {}) => ({ id, source: ROW_SOURCE, title, ...extra })
 
-/** The answers' block's words (R3): one section per answered question, then the end line. */
-export const BLOCK = Object.freeze({ skip: '[skip]', end: '[/ask]', newline: '\n' })
-/** A question's header line: '[ask:<cardId>/<encodeURIComponent(questionId)>] <question, whitespace runs as one space>'. */
-export const headerOf = (card, q) => '[ask:' + card.cardId + '/' + encodeURIComponent(q.id) + '] ' + q.question.replace(/\s+/g, ' ').trim()
-/** The sections of `answers` = [[card, question, answer]]: each header line, its answer (trimmed, or BLOCK.skip), a newline. */
-const sectionsOf = (answers) => answers.map(([card, q, text]) => headerOf(card, q) + BLOCK.newline + (text === BLOCK.skip ? BLOCK.skip : text.trim()) + BLOCK.newline).join('')
-/**
- * The block the deck writes at the start of DSH's draft for `answers` = [[card, question, answer]] in deck
- * order, no card expanded (A5); `answer` is the text (trimmed here) or BLOCK.skip. No answers → ''.
- */
-export function blockOf(answers) {
-  return answers.length === 0 ? '' : sectionsOf(answers) + BLOCK.end + BLOCK.newline
-}
-/**
- * DSH's draft the deck writes (A4/A5): `answers` as for blockOf (the expanded question left out), `open` = [card,
- * question, text = ''] the expanded front card, or null when none is expanded (then blockOf(answers)). Expanded: the
- * answered sections, then the expanded card's header line LAST, a newline and its answer text exactly as on the card
- * (no [/ask]: everything after that header is its answer).
- */
-/**
- * The expanded card's text as the deck itself writes it under the header: a line ended by a newline (empty: nothing).
- * Text the owner types after the header in DSH's composer is left exactly as typed. (A4 does not say whether the
- * deck ends that text with a newline; this follows the sections' own line form and the implementation of 2026-12-11.)
- */
-export const asWritten = (text) => (text === '' ? '' : text + BLOCK.newline)
-export function draftOf(answers, open = null) {
-  if (!open) return blockOf(answers)
-  const [card, q, text = ''] = open
-  return sectionsOf(answers) + headerOf(card, q) + BLOCK.newline + text
-}
+/** One wire answer of the route (R2): {id, selected, custom?}. */
+export const wireAnswer = (q, selected, custom) => ({ id: q.id, selected, ...(custom === undefined ? {} : { custom }) })
+/** The answer route's body for ONE captured send: exactly one card and one question. */
+export const answerBody = (card, q, selected, custom) => ({ cards: [{ cardId: card.cardId, answers: [wireAnswer(q, selected, custom)] }] })
+/** R2: the multi-select list separator. */
+export const LIST_SEPARATOR = ', '
 /** A one-question card for each of `n` free-text questions. */
 export const freeCards = (n, prefix = 'FBTEST-Q') => Array.from({ length: n }, (_x, i) => qCard([free('q', prefix + ' ' + (i + 1) + '?')]))
