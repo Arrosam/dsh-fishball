@@ -27,17 +27,16 @@
  * every `inbox_ack` through this port"): the mailbox C-TOOLS and C-HTTP get is the one whose
  * `ack` fires `onAcked`, so an ack marks offers acked.
  */
-import { spawn } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import https from 'node:https'
-import { hostname, tmpdir } from 'node:os'
+import { hostname } from 'node:os'
 import { resolve } from 'node:path'
 import { APPROVAL_LISTENER, HOSTS, PATHS } from '../../mcp-schema/index.js'
 import { createContributions } from '../contrib/index.js'
 import { diagnosticOf } from '../errors.js'
 import { HOSTED_SERVICE, createHostedTokens, openHostedStore } from '../hosted/index.js'
 import { createMailbox, openMailboxTables, readEventsResource } from '../mailbox/index.js'
-import { createHostTrust, createMcpEndpoint, createRequestGate } from '../mcp/http/index.js'
+import { createMcpEndpoint, createRequestGate } from '../mcp/http/index.js'
 import { HOSTNAME_WATCH } from '../mcp/http/constants.js'
 import { createBearerVerifier, createFailureLimiter, createTokenEndpoint, followRevocations, openOAuthTokenStore, originOf } from '../mcp/oauth/index.js'
 import {
@@ -46,7 +45,6 @@ import {
 import { createCoreTools } from '../mcp/tools/index.js'
 import { createToolOverrides } from '../overrides/index.js'
 import { openPairStore } from '../pairs/index.js'
-import { createPhone, createTunnel } from '../phone/index.js'
 import { createRevocation } from '../revocation/index.js'
 import { openRouting } from '../routing/index.js'
 import { registerSettingsPage } from '../settings-page/index.js'
@@ -279,18 +277,6 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
     // A change of `approval.port` rebinds at once (AUTH-DT-09 rule 5).
     closers.push(settings.onChange(() => { void approval.setPort(settings.read().approvalPort) }))
 
-    // Phone pairing (docs/design/connector-mcp-qr): the supervised tunnel follows every settings
-    // change, which includes every token list change (a phone entry switched off or deleted).
-    const phone = createPhone({
-      readSettings: settings.read, tokens, hostTrust: createHostTrust(facts),
-      listener: () => ({ host: webServer.host, port: webServer.port, secure: facts.secure }),
-      tunnel: createTunnel({ spawn, files: Object.freeze({ readFile, mkdtemp, writeFile, rm }), tmpdir, logger }),
-    })
-    const syncPhone = () => { phone.sync().catch((error) => logger.warn(LOG.format, LOG.phoneSyncFailed, diagnosticOf(error))) }
-    closers.push(() => phone.close())
-    closers.push(settings.onChange(syncPhone))
-    syncPhone()
-
     for (const route of [...tokenEndpoint.routes, Object.freeze({ kind: ROUTE_KIND, path: PATHS.mcp, handler: endpoint.handler })]) {
       closers.push(webServer.register(route))
     }
@@ -306,7 +292,7 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
     closers.push(ctx.effect(() => ctx.provide(HOSTED_SERVICE.name, hosted.service), LABEL.services))
     closers.push(...registerSettingsPage(ctx, {
       tokens,
-      state: () => settingsState({ tokens, pairs, presence, quickAccess, approval, overrides, phone }),
+      state: () => settingsState({ tokens, pairs, presence, quickAccess, approval, overrides }),
       setQuickAccess(entryKey, url) {
         const pair = pairs.pairOf(entryKey)
         if (pair === undefined) return false
@@ -328,11 +314,10 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
  * `overrides` is the plugins' shadows of built-in tools as the owner sees them (src/overrides `list`:
  * per shadowed name `{tool, rows}`, rows newest first and the built-in last, each `{plugin,
  * version, state}` or `{builtIn: true, state}`; docs/design/override-name-shadowing ARCH §2.7).
- * `phone` is the Phone card's block (src/phone `state`: Public MCP URL, trust, tunnel status).
  * Each entry's `hosted`, `sidebar` (`{show, url, source, name}`) and `agentUrl` are
  * quick-access.js `sidebar` (IMPLEMENTATION.md "Connector").
  */
-function settingsState({ tokens, pairs, presence, quickAccess, approval, overrides, phone }) {
+function settingsState({ tokens, pairs, presence, quickAccess, approval, overrides }) {
   return Object.freeze({
     entries: tokens.list().map((entry) => {
       const pair = pairs.pairOf(entry.entryKey)
@@ -350,6 +335,5 @@ function settingsState({ tokens, pairs, presence, quickAccess, approval, overrid
     }),
     approval: Object.freeze({ status: approval.status(), port: approval.port(), defaultPort: APPROVAL_LISTENER.defaultPort }),
     overrides: overrides.list(),
-    phone: phone.state(),
   })
 }

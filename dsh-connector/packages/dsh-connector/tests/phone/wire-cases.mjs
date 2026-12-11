@@ -1,16 +1,17 @@
 /**
- * PHONE-WIRE: the phone pieces wired in a real DSH (connector-world, one boot per SDK): the state route's phone
- * block and phone marker, and two routes DSH's listener does not serve: the redemption (design §5.3; the lead
+ * PHONE-WIRE: the phone pieces wired in a real DSH (connector-world, one boot per SDK): the state route without a
+ * phone block but with each entry's phone marker (token-first item 5, R5.3), and two routes DSH's listener does not
+ * serve: the redemption (design §5.3; the lead
  * 2026-12-11, R7, kept by token-first: the ticket lives on the tunnel door only, ARCH §5) and the settings page's
  * former Pair phone route (token-first item 1, R1.6). Each answers exactly as an unregistered path beside it.
- * The Public MCP URL host is one of the world's --trusted-host names; the credentials file does not exist, so the tunnel fails before spawning anything.
+ * The profile still stores the phone keys item 5 removed (R5.1: it loads; nothing reads them).
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { caseName } from 'dsh-connector-test-helpers/cases'
 import { BUDGET, HTTP as WORLD_HTTP, SURFACE } from 'dsh-connector-test-helpers/connector-world/constants'
 import { scenario } from 'dsh-connector-test-helpers/connector-world/world'
-import { FIXTURE, HTTP, HTTP_STATUS, PAIR_ROUTE, PATHS, PHONE_SETTINGS, REDEEM, WIRE } from './constants.mjs'
+import { FIXTURE, HTTP, HTTP_STATUS, LEGACY_PHONE, PAIR_ROUTE, PATHS, PHONE_SETTINGS, REDEEM, WIRE } from './constants.mjs'
 
 const ID = 'PHONE-WIRE-UC-01'
 const T = { timeout: BUDGET.testMs }
@@ -18,7 +19,7 @@ let counter = 0
 const freshId = () => `${FIXTURE.agentId}-${process.pid}-${++counter}`
 
 const world = (sdk) => scenario(sdk, WIRE.scenario, {
-  rowConfig: () => ({ approval: { port: 0 }, [PHONE_SETTINGS.section]: { publicMcpUrl: WIRE.publicMcpUrl, tunnelCredentialsFile: WIRE.missingCredentials } }),
+  rowConfig: () => ({ approval: { port: 0 }, [PHONE_SETTINGS.section]: { ...LEGACY_PHONE, tunnelCredentialsFile: WIRE.missingCredentials } }),
 })
 const stateOf = async (w) => (await w.owner(HTTP.get, SURFACE.route.state)).json
 /** A redemption-shaped form request to `path` (the retired ticket route, or a control path), through the public host. */
@@ -30,10 +31,15 @@ const redeem = (w, clientId, secret, method = HTTP.post, path = PATHS.ticket) =>
 
 export function registerWireCases(sdk) {
   const row = (part, title, fn) => test(caseName(sdk, ID, part, title), T, fn)
-  row('state', 'the state route carries the phone block: the URL, its trusted host, credentials set, ready', async () => {
+  row('state', 'with the removed phone keys stored, the state route has no phone block; each entry still carries its phone boolean (false for a page-made token)', async () => {
     const w = await world(sdk)
-    const phone = (await stateOf(w))[PHONE_SETTINGS.stateKey]
-    assert.deepEqual([phone?.publicMcpUrl, phone?.valid, phone?.host, phone?.trusted, phone?.credentialsSet, phone?.ready, phone?.reason], [WIRE.publicMcpUrl, true, WIRE.host, true, true, true, null], JSON.stringify(phone))
+    const created = await w.owner(HTTP.post, SURFACE.route.create, { label: 'fbtest wire state' })
+    assert.equal(created.json?.ok, true, 'harness: no token was created: ' + created.text)
+    const state = await stateOf(w)
+    assert.equal(Object.hasOwn(state, PHONE_SETTINGS.stateKey), false, 'the state still has a phone block: ' + JSON.stringify(state[PHONE_SETTINGS.stateKey]))
+    assert.ok(state.entries.length > 0)
+    for (const e of state.entries) assert.equal(typeof e[PHONE_SETTINGS.entryKey], 'boolean', 'entry ' + e.key + ' has no phone boolean')
+    assert.equal(state.entries.find((e) => e.key === created.json.entryKey)?.[PHONE_SETTINGS.entryKey], false)
   })
   // The lead, 2026-12-11 (audit round, R7): the QR v1 ticket route is retired; the redemption runs only inside the pairing exchange.
   // "Like any unknown path": DSH answers an unregistered path of a raw (not signed-in) request as it does (401 in this

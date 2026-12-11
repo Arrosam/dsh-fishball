@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { BUDGET, SURFACE } from 'dsh-connector-test-helpers/connector-world/constants'
 import { freePort, scenario } from 'dsh-connector-test-helpers/connector-world/world'
-import { CONNECTION, HTTP, PAIR_ROUTE, PHONE_SETTINGS, WIRE } from './constants.mjs'
+import { HTTP, LEGACY_PHONE, PAIR_ROUTE, PHONE_SETTINGS, WIRE } from './constants.mjs'
 
 const ID = 'TF-SOCKETS-UC-01'
 const T = { timeout: BUDGET.testMs }
@@ -54,7 +54,8 @@ export function registerSocketCases(sdk, counter) {
     const w = await scenario(sdk, 'token-first-sockets', {
       rowConfig: () => ({
         approval: { port: approvalPort },
-        [PHONE_SETTINGS.section]: { publicMcpUrl: WIRE.publicMcpUrl, tunnelCredentialsFile: WIRE.missingCredentials, [CONNECTION.field]: CONNECTION.auto, [CONNECTION.tunnelHostname]: TUNNEL_HOSTNAME },
+        // Item 5 removed these keys (R5.1); a profile that still stores them loads, and they open nothing.
+        [PHONE_SETTINGS.section]: { ...LEGACY_PHONE, tunnelCredentialsFile: WIRE.missingCredentials, tunnelHostname: TUNNEL_HOSTNAME },
       }),
     })
     const created = await w.owner(HTTP.post, SURFACE.route.create, { label: 'fbtest sockets' })

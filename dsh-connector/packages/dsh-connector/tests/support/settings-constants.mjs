@@ -40,14 +40,6 @@ export const WORLD = Object.freeze({
     Object.freeze({ id: 'thinker', name: 'Thinker', reasoning: Object.freeze({ efforts: Object.freeze([Object.freeze({ id: 'low', name: 'Low' }), Object.freeze({ id: 'high', name: 'High' })]), defaultEffort: 'low' }) }),
   ]) })]) }),
   revision: 1,
-  /**
-   * Fixture: the state route's phone block when a case sets none: nothing configured (M3: tunnel off, not ready). The
-   * zero-config keys (connection, relay, tunnelHost, link, pairings) are gone with token-first item 1 (R1.7).
-   */
-  phone: Object.freeze({
-    publicMcpUrl: null, valid: false, host: null, trusted: false, credentialsSet: false, ready: false, reason: 'no-public-url',
-    tunnel: Object.freeze({ state: 'off', reason: null, restarts: 0 }),
-  }),
   /** Fixture: what the scripted create route makes. */
   createdKey: (n) => 'fbtest-created-' + n,
   createdValue: (n) => 'dsht_fbtestcreatedvalue' + n,
@@ -105,8 +97,8 @@ export const PAGE = Object.freeze({
   groupShown: 4,
   path: Object.freeze({
     port: Object.freeze(['approval', 'port']), dshName: Object.freeze(['approval', 'dshName']),
-    connection: Object.freeze(['phone', 'connection']), tunnelHostname: Object.freeze(['phone', 'tunnelHostname']),
-    publicMcpUrl: Object.freeze(['phone', 'publicMcpUrl']), tunnelCredentialsFile: Object.freeze(['phone', 'tunnelCredentialsFile']), cloudflared: Object.freeze(['phone', 'cloudflared']),
+    /** The one phone setting left (token-first item 5, R5.4). */
+    cloudflared: Object.freeze(['phone', 'cloudflared']),
   }),
   limits: Object.freeze(['maxQueuedInputs', 'argumentExcerptBytes', 'maxMessageBytes', 'readSessionMessages', 'readSessionBytes']),
 })
@@ -166,16 +158,22 @@ export const WORD = Object.freeze({
   discardQ: 'Discard changes?', keep: 'Keep editing', readOnly: 'Read-only', add: 'Add', remove: 'Remove',
   serverName: 'Server name', mcpUrl: 'MCP URL', notSetModel: '—', effortNotSet: 'Not set',
   listInvalid: 'Not a valid value.', listUnique: 'Each entry needs its own name.',
-  /** M3 phone words (the lead's relay of design §3.3 / §4.1, 2026-12-09); Pair phone is removed (token-first item 1) and asserted absent. */
-  pairPhone: 'Pair phone', phoneTag: 'Phone',
-  connection: 'Connection',
-  connectionModes: Object.freeze([['auto', 'Automatic'], ['lan', 'Same Wi-Fi'], ['internet', 'Internet']]),
-  tunnelHostname: 'Tunnel hostname',
-  /** The removed Internet (Cloudflare tunnel) link line opened with this (zero-config-pairing.md §6.3): asserted absent. */
-  relayPrefix: 'Internet: ',
-  publicUrl: 'Public MCP URL', credentials: 'Tunnel credentials file', cloudflared: 'cloudflared', trusts: (host) => 'DSH trusts ' + host,
-  /** The tunnel line: restarting and failed name their reason in words (review 2026-12-09), so only the frame is fixed. */
-  tunnel: Object.freeze({ off: 'off', starting: 'starting', connected: 'connected', restarting: Object.freeze(['restarting (']), failed: Object.freeze(['failed: ', '; retrying']) }),
+  /** M3 phone words (the lead's relay of design §3.3 / §4.1, 2026-12-09): the Phone tag and the cloudflared field stay. */
+  phoneTag: 'Phone', cloudflared: 'cloudflared',
+  /**
+   * Phone words the token-first redesign removed, asserted absent: Pair phone (item 1); the Connection control and its
+   * modes, the three tunnel fields, the trust line and the tunnel line (item 5); the Internet link line (item 1).
+   */
+  removedPhone: Object.freeze({
+    pairPhone: 'Pair phone',
+    connection: 'Connection',
+    connectionModes: Object.freeze(['Automatic', 'Same Wi-Fi']),
+    fields: Object.freeze(['Tunnel hostname', 'Public MCP URL', 'Tunnel credentials file']),
+    trusts: 'DSH trusts',
+    relayPrefix: 'Internet: ',
+    /** The tunnel line's frames (review 2026-12-09). */
+    tunnel: Object.freeze(['restarting (', 'failed: ', '; retrying']),
+  }),
   /** The pencil's accessible name (the owner's request, 2026-12-10); zh: 重命名 · <label>. */
   rename: (label) => 'Rename · ' + label,
   renameZh: (label) => '重命名 · ' + label,

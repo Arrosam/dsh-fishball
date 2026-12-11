@@ -158,37 +158,14 @@ spaces. A whitespace-only setting counts as unset.
 
 ### Phone
 
-Settings for pairing the Fishball phone app (see [Pair a phone](#pair-a-phone)). All are optional.
+- **cloudflared** (`phone.cloudflared`): the program the phone tunnel runs. Empty: `cloudflared` from
+  `PATH`. Optional.
 
-- **Connection** (`phone.connection`): `auto` (default), `lan` or `internet`. `lan` publishes nothing
-  through the tunnel.
-- **Tunnel hostname** (`phone.tunnelHostname`): no longer read (the zero-config phone listener it
-  named is gone); the setting goes with the pairing redesign.
-
-- **Public MCP URL** (`phone.publicMcpUrl`): `https://<public host>/api/agent/mcp`. Only an
-  `https` URL with exactly that path and no query, fragment or user name counts; anything else is
-  shown as invalid. Its host is the name the connector's tunnel publishes. The card shows whether
-  DSH trusts that host (`--trusted-host`, the same rule DSH's routes use).
-- **Tunnel credentials file** (`phone.tunnelCredentialsFile`): the file `cloudflared tunnel create`
-  wrote, such as `~/.cloudflared/<tunnel id>.json`. The connector reads only its tunnel id; the
-  secret stays in that file and never enters DSH's settings.
-- **cloudflared** (`phone.cloudflared`): the program to run. Empty: `cloudflared` from `PATH`.
-
-**The tunnel.** The connector runs one `cloudflared` itself while a credentials file is set, the
-Public MCP URL is valid, **Connection** is Automatic or Internet and a switched-on phone token
-exists. It writes a private config that publishes only the phone's paths and answers every other
-path 404, so DSH's own pages and the approval port are never on it: on the Public MCP URL's host, `/api/agent/mcp`, `/api/agent/oauth/token`,
-`/.well-known/oauth-protected-resource/api/agent/mcp` and
-`/.well-known/oauth-authorization-server/api/agent/oauth` (to DSH's listener; cloudflared forwards
-the public `Host` unchanged). It never reads or changes `~/.cloudflared/config.yml`. If cloudflared stops, the connector starts it again after 1 second, then waits twice as
-long each time, up to 60 seconds; after a run of 60 seconds the wait starts again at 1 second. A
-settings change restarts it with the new values. When nothing needs it any more (the last phone token
-switched off or deleted, or the settings cleared), the connector stops it (`SIGTERM`, then `SIGKILL` after 5
-seconds). If DSH exits without unloading the connector, the connector kills cloudflared on the way
-out; if DSH itself is killed (`SIGKILL`), cloudflared is left running and must be stopped by hand.
-The card shows the tunnel's state: off, starting, connected, restarting or failed (with
-the reason: `cloudflared-missing`, `credentials-unreadable`, `config-unwritable`,
-`spawn-failed`).
+The connector does not run cloudflared yet: the token-first phone tunnel (a Cloudflare quick tunnel
+to the connector's own loopback server) comes with the pairing redesign (see
+[Pair a phone](#pair-a-phone)). The older settings `phone.publicMcpUrl`, `phone.tunnelCredentialsFile`,
+`phone.tunnelHostname` and `phone.connection` are gone; a profile that still holds them loads, and
+they are ignored.
 
 ### Automatic rejection of incomplete permission requests
 
@@ -283,9 +260,8 @@ stranger's requests lock out an agent with a valid credential:
 ### Plain http only on loopback
 
 `localhost`, `127.0.0.1` and `[::1]` may use plain `http`. Every other host must use `https`: start
-DSH with TLS, or put it behind your own tunnel. The connector runs a tunnel itself only for phone
-pairing, and that tunnel publishes only the phone's paths (see [Pair a phone](#pair-a-phone)). Add
-each public host name to DSH's `--trusted-host` list; requests to any other host are refused. If
+DSH with TLS, or put it behind your own tunnel. Add each public host name to DSH's `--trusted-host`
+list; requests to any other host are refused. If
 DSH listens on a non-loopback address over plain http, every connector route answers 503
 (`insecure-listener`).
 

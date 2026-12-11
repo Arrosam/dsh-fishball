@@ -92,30 +92,10 @@ window.__ModuleLoader__.load({
     const SETTING_PATH = Object.freeze({
       approvalPort: Object.freeze(['approval', 'port']),
       dshName: Object.freeze(['approval', 'dshName']),
-      publicMcpUrl: Object.freeze(['phone', 'publicMcpUrl']),
-      tunnelCredentialsFile: Object.freeze(['phone', 'tunnelCredentialsFile']),
       cloudflared: Object.freeze(['phone', 'cloudflared']),
-      connection: Object.freeze(['phone', 'connection']),
-      tunnelHostname: Object.freeze(['phone', 'tunnelHostname']),
     })
-    /**
-     * Phone pairing (docs/design/connector-mcp-qr §4.1): the supervised tunnel's healthy state (src/phone
-     * TUNNEL_STATE.connected) and the Phone fields, in their card's order, with their copy keys. A browser chunk
-     * cannot import the Node module: change both together.
-     */
-    const PHONE = Object.freeze({
-      /** Each tunnel state's dot tone (the kit's StateLine tones). */
-      tone: Object.freeze({ off: 'idle', starting: 'idle', connected: 'ok', restarting: 'bad', failed: 'bad' }),
-      /** The connection modes (src/phone CONNECTION_MODE), in the control's order; automatic is the default. */
-      modes: Object.freeze(['auto', 'lan', 'internet']),
-      defaultMode: 'auto',
-      fields: Object.freeze([
-        Object.freeze({ field: 'tunnelHostname', k: 'cn.phone.tunnelHostname' }),
-        Object.freeze({ field: 'publicMcpUrl', k: 'cn.phone.publicUrl' }),
-        Object.freeze({ field: 'tunnelCredentialsFile', k: 'cn.phone.credentials' }),
-        Object.freeze({ field: 'cloudflared', k: 'cn.phone.cloudflared' }),
-      ]),
-    })
+    /** The Phone card's one field (docs/design/zero-config-pairing/ARCH.md §7.5), with its copy key. */
+    const PHONE_FIELD = Object.freeze({ field: 'cloudflared', k: 'cn.phone.cloudflared' })
     /** The `approval.port` bounds (src/settings/constants.js PORT_RANGE). */
     const PORT_RANGE = Object.freeze({ min: 0, max: 65535 })
     /** The approval listener's healthy status (mcp/oauth-web LISTENER_STATUS.ok); any other is shown by its words. */
@@ -236,21 +216,6 @@ window.__ModuleLoader__.load({
       'approval.approval-port-in-use': 'the port is in use; it is tried again every 30 seconds. Choose another port or free this one.',
       'overrideState.shadowed': 'Shadowed',
       'overrideState.quarantined': 'Quarantined',
-      'phone.reason.no-public-url': 'Set the Public MCP URL under Advanced → Phone first.',
-      'phone.reason.invalid-public-url': 'The Public MCP URL must be https://<host>/api/agent/mcp (Advanced → Phone).',
-      'phone.reason.host-not-trusted': 'DSH does not trust {host}: start DSH with --trusted-host {host}.',
-      'phone.reason.no-credentials': 'Set the tunnel credentials file under Advanced → Phone first.',
-      'phone.trusted': 'DSH trusts {host}',
-      'phone.tunnel.off': 'Tunnel off (it runs while a phone token is switched on)',
-      'phone.tunnel.starting': 'Tunnel starting',
-      'phone.tunnel.connected': 'Tunnel connected',
-      'phone.tunnel.restarting': 'Tunnel restarting ({reason})',
-      'phone.tunnel.failed': 'Tunnel failed: {reason}; retrying',
-      'phone.why.exited': 'cloudflared stopped',
-      'phone.why.cloudflared-missing': 'cloudflared was not found',
-      'phone.why.spawn-failed': 'cloudflared could not be started',
-      'phone.why.credentials-unreadable': 'the credentials file cannot be read',
-      'phone.why.config-unwritable': 'the tunnel config cannot be written',
     }
     const zh = {
       lang: 'zh',
@@ -276,21 +241,6 @@ window.__ModuleLoader__.load({
       'approval.approval-port-in-use': '端口被占用；每 30 秒重试一次。请换一个端口或释放此端口。',
       'overrideState.shadowed': '被遮蔽',
       'overrideState.quarantined': '已隔离',
-      'phone.reason.no-public-url': '请先在“高级 → 手机”中设置公网 MCP URL。',
-      'phone.reason.invalid-public-url': '公网 MCP URL 必须是 https://<主机>/api/agent/mcp（高级 → 手机）。',
-      'phone.reason.host-not-trusted': 'DSH 不信任 {host}：请用 --trusted-host {host} 启动 DSH。',
-      'phone.reason.no-credentials': '请先在“高级 → 手机”中设置隧道凭据文件。',
-      'phone.trusted': 'DSH 信任 {host}',
-      'phone.tunnel.off': '隧道未运行（有启用的手机 token 时运行）',
-      'phone.tunnel.starting': '隧道启动中',
-      'phone.tunnel.connected': '隧道已连接',
-      'phone.tunnel.restarting': '隧道重启中（{reason}）',
-      'phone.tunnel.failed': '隧道失败：{reason}；正在重试',
-      'phone.why.exited': 'cloudflared 已退出',
-      'phone.why.cloudflared-missing': '找不到 cloudflared',
-      'phone.why.spawn-failed': '无法启动 cloudflared',
-      'phone.why.credentials-unreadable': '无法读取凭据文件',
-      'phone.why.config-unwritable': '无法写入隧道配置',
     }
 
     const routeUrl = (path) => new URL(path, document.baseURI).toString()
@@ -619,18 +569,6 @@ window.__ModuleLoader__.load({
               h('p', { className: kit.css.purpose, role: 'status' }, copied === null ? t('revealHint') : t(copied ? 'copied' : 'copyFailed'))))))
     }
 
-    /** The supervised tunnel's state as one status line (Phone card); nothing before the first state read. */
-    function TunnelStatus({ page }) {
-      const { kit, t } = page
-      const tunnel = page.state?.phone?.tunnel
-      if (!tunnel) return null
-      const reason = tunnel.reason ? t('phone.why.' + tunnel.reason) : ''
-      return h(kit.StateLine, { tone: PHONE.tone[tunnel.state] ?? PHONE.tone.failed }, t('phone.tunnel.' + tunnel.state, { reason }))
-    }
-
-    /** Why the tunnel cannot run (state route `phone.reason`), in the page's words; null when it can. */
-    const phoneReason = (t, phone) => (phone?.reason ? t('phone.reason.' + phone.reason, { host: phone.host ?? '' }) : null)
-
     /**
      * The token label's inline editor (the pencil): Save or Enter writes the trimmed label at once, Cancel or
      * Escape closes it unchanged. A blank label cannot be saved (the registry and the create route require one).
@@ -927,34 +865,18 @@ window.__ModuleLoader__.load({
         h(kit.StagedRow, { k: 'cn.approval.dshName', staged, field: 'name', inputProps: { disabled: page.disabled } }))
     }
 
-    /**
-     * Phone pairing (docs/design/connector-mcp-qr §3.3): the Public MCP URL, the tunnel credentials file and the
-     * cloudflared program, staged together and saved trimmed (blank unsets); under them the connector's judgement
-     * (URL invalid, host trusted or not) and the tunnel's state.
-     */
+    /** Advanced → Phone: the cloudflared program, saved trimmed (blank unsets: cloudflared from PATH). */
     function PhoneCard({ page }) {
       const { kit, t } = page
-      const phone = page.known ? page.state.phone : undefined
-      const saved = Object.fromEntries(PHONE.fields.map(({ field }) => [field, valueAt(page.value, SETTING_PATH[field]) ?? '']))
+      const { field, k } = PHONE_FIELD
+      const saved = { [field]: valueAt(page.value, SETTING_PATH[field]) ?? '' }
       const staged = kit.useStaged({
         id: 'cn.card.phone', values: saved,
-        // Saved trimmed: a stray space would make a path unreadable; blank unsets.
-        save: async (draft) => (await page.write(PHONE.fields.filter(({ field }) => draft[field] !== saved[field])
-          .map(({ field }) => op(SETTING_PATH[field], draft[field].trim())))) || { [PHONE.fields[0].field]: t('saveFailed') },
+        // Saved trimmed: a stray space would make the path unrunnable; blank unsets.
+        save: async (draft) => (await page.write([op(SETTING_PATH[field], draft[field].trim())])) || { [field]: t('saveFailed') },
       })
-      // A set URL is judged: invalid, or its host trusted or not (an unset one needs no line).
-      const trust = phone?.publicMcpUrl == null ? null
-        : phone.valid && phone.trusted ? h(kit.StateLine, { tone: 'ok' }, t('phone.trusted', { host: phone.host })) : h(kit.StateLine, { tone: 'bad' }, phoneReason(t, phone))
-      const immediate = useImmediate(page)
-      const mode = valueAt(page.value, SETTING_PATH.connection) ?? PHONE.defaultMode
-      const setMode = (next) => immediate.run(() => page.write([op(SETTING_PATH.connection, next)]))
-      return h(kit.Card, { k: 'cn.card.phone', state: page.cardState, dirty: staged.dirty, saved: staged.saved || immediate.saved, footer: staged.footer, [DATA.phone]: phone?.tunnel?.state ?? '' },
-        immediate.error,
-        h(kit.Row, { k: 'cn.phone.connection' }, h(kit.Segmented, { id: 'dsh-connector-phone-connection', label: kit.copy.label('cn.phone.connection'), value: mode, disabled: page.disabled, onChange: (next) => void setMode(next),
-          options: PHONE.modes.map((value) => ({ value, label: kit.copy.label('cn.phone.connection.' + value) })) })),
-        PHONE.fields.map(({ field, k }) => h(kit.StagedRow, { key: field, k, staged, field, inputProps: { disabled: page.disabled } })),
-        trust ? h(kit.Row, { label: '' }, h(kit.Line, null, trust)) : null,
-        phone ? h(kit.Row, { label: '' }, h(kit.Line, null, h(TunnelStatus, { page }))) : null)
+      return h(kit.Card, { k: 'cn.card.phone', state: page.cardState, dirty: staged.dirty, saved: staged.saved, footer: staged.footer },
+        h(kit.StagedRow, { k, staged, field, inputProps: { disabled: page.disabled } }))
     }
 
     /** The safety limits, staged together; each a whole number of 1 or more. */
@@ -1079,4 +1001,4 @@ window.__ModuleLoader__.load({
     return { name: PAGE.id, inject: ['slots', 'locale', 'configForms'], apply, ui: UI_CLIENT }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 6c96c9adc1658ec5 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 2918e392c86c8c6e */

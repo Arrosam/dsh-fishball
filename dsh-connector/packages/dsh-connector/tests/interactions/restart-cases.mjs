@@ -61,7 +61,8 @@ export function registerRestartCases(sdk) {
 
   // ------------------------------------------------------------------------- settings (the user's decisions)
   // Name shadowing (docs/design/override-name-shadowing ARCH §6.2) removed disabledOverrides with the v1 overrides.
-  // Amended by M3 (docs/design/connector-mcp-qr §3.3): the optional phone section, every field unset by default.
+  // Amended by M3 (docs/design/connector-mcp-qr §3.3): the optional phone section, every field unset by default
+  // (token-first item 5: cloudflared alone).
   row(sdk, 'IX-SET-01', 'EP (settings schema and defaults)', `the settings hold exactly tokens, approval, ${PHONE_SETTINGS.section}, ${Object.keys(RELAYED.kept).join(', ')} (no ${SURFACE.settings.removedDisabledOverrides}); limits retain their defaults, ${PHONE_SETTINGS.fields.join(' / ')} unset; no ${REQUESTS} section`, async () => {
     const w = await world(sdk)
     const { value: v } = await w.settings()
@@ -97,11 +98,11 @@ export function registerRestartCases(sdk) {
   // MULTI-2 user naming decision (2026-11-18): approval reuses the bare resolved base;
   // only MCP discovery/resource identity appends -DSH. URL/origin is no longer a fallback.
   // Connector tool overrides add `overrides`: the override table's owner view (an array).
-  // Amended by M3 (task brief D): the state answer also carries the phone block.
-  row(sdk, 'IX-SET-05', 'EP (the state route)', 'GET state answers {ok, entries, approval, overrides, phone}: no designated field (q5); overrides is an array', async () => {
+  // M3 (task brief D) added the state answer's phone block; token-first item 5 (R5.3) removed it again.
+  row(sdk, 'IX-SET-05', 'EP (the state route)', 'GET state answers {ok, entries, approval, overrides}: no designated field (q5), no phone block (item 5); overrides is an array', async () => {
     const w = await world(sdk)
     const r = await w.owner('GET', SURFACE.route.state)
-    assert.deepEqual(Object.keys(r.json).sort(), [...SURFACE.stateKeys, PHONE_SETTINGS.stateKey].sort())
+    assert.deepEqual(Object.keys(r.json).sort(), [...SURFACE.stateKeys].sort())
     assert.ok(Array.isArray(r.json.overrides), 'overrides is not an array: ' + JSON.stringify(r.json.overrides))
     assert.deepEqual(Object.keys(r.json.approval).sort(), [...SURFACE.approvalKeys])
   })

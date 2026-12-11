@@ -83,7 +83,6 @@ export const LOG = Object.freeze({
   sessionReadFailed: 'v3 wiring: a session state read failed',
   ackListenerFailed: 'v3 wiring: an inbox_ack listener failed; the ack stands',
   closeChainsFailed: 'v3 wiring: closing the listen streams of a revoked chain failed; the revocation stands',
-  phoneSyncFailed: 'v3 wiring: the phone tunnel could not follow the settings',
 })
 
 /** DSH's TLS PEM files (dsh-host-webserver TlsConfig), read as DSH reads them. */
