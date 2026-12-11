@@ -134,6 +134,11 @@ window.__ModuleLoader__.load({
         drafts: Object.freeze({ ...state.drafts, [key]: text }),
         answers: Object.freeze(without(state.answers, [key])),
       })
+      /** The store patch that captures `captured` (a confirmed answer, or a skip) for `key`: its draft goes. */
+      const withCaptured = (state, key, captured) => ({
+        drafts: Object.freeze(without(state.drafts, [key])),
+        answers: Object.freeze({ ...state.answers, [key]: captured }),
+      })
 
       /*
        * Approach D (the owner, 2026-12-11: "card = answer editor, real composer = sole send port"): the
@@ -370,17 +375,15 @@ window.__ModuleLoader__.load({
            * withdrawn: its question keeps its answer.
            */
           adoptComposer(entries, region) {
-            const drafts = { ...state.drafts }
-            const answers = { ...state.answers }
+            let next = state
             const seen = new Set()
             for (const section of sectionsOf(region)) {
               const entry = entryOfSection(entries, section)
               if (entry === undefined || seen.has(entry.key)) continue
               seen.add(entry.key)
-              if (section.text === B.skip) { delete drafts[entry.key]; answers[entry.key] = SKIPPED } else { drafts[entry.key] = section.text; delete answers[entry.key] }
+              next = { ...next, ...(section.text === B.skip ? withCaptured(next, entry.key, SKIPPED) : withText(next, entry.key, section.text)) }
             }
-            const next = { ...state, drafts, answers }
-            set({ drafts: Object.freeze(drafts), answers: Object.freeze(answers), pickWarning: null, composer: Object.freeze({ region, block: composerBlockOf(entries, next) }) })
+            set({ drafts: next.drafts, answers: next.answers, pickWarning: null, composer: Object.freeze({ region, block: composerBlockOf(entries, next) }) })
           },
           /** The block now in DSH's composer, written by the deck for its state's `block`. */
           wrote(region, block) { set({ composer: Object.freeze({ region, block }) }) },
@@ -388,8 +391,8 @@ window.__ModuleLoader__.load({
       }
 
       return {
-        entriesOf, pickedOf, pickText, clearsTyping, draftOf, withText, refusalOf, overLimitOf, blockAnswerOf, isAnswered, visibleOrderOf, expandedKeyOf, composerBlockOf, blockRegionOf, sectionsOf, entryOfSection,
-        reconcileOrder, rotated, stackGeometry, contextPieces, deckStore, without,
+        entriesOf, pickedOf, pickText, clearsTyping, draftOf, withText, withCaptured, refusalOf, overLimitOf, blockAnswerOf, isAnswered, visibleOrderOf, expandedKeyOf, composerBlockOf, blockRegionOf, sectionsOf, entryOfSection,
+        reconcileOrder, rotated, stackGeometry, contextPieces, deckStore,
       }
     }
     return { part }

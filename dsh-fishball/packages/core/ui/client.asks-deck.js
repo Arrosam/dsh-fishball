@@ -22,7 +22,7 @@ window.__ModuleLoader__.load({
   factory() {
     function part(kit) {
       const { React, h, ASKS_UI, LAYOUT, MOTION, COPY, DECK_CSS: C, DECK_ATTR: A, motion: M } = kit
-      const { entriesOf, pickText, clearsTyping, draftOf, blockAnswerOf, withText, isAnswered, visibleOrderOf, expandedKeyOf, composerBlockOf, blockRegionOf, sectionsOf, entryOfSection, rotated, stackGeometry, without, BackLayer, FrontCard, ImageViewer, tabTitle } = kit
+      const { entriesOf, pickText, clearsTyping, draftOf, blockAnswerOf, withText, withCaptured, isAnswered, visibleOrderOf, expandedKeyOf, composerBlockOf, blockRegionOf, sectionsOf, entryOfSection, rotated, stackGeometry, BackLayer, FrontCard, ImageViewer, tabTitle } = kit
       const PHASE = ASKS_UI.inputPhase
       const { seconds } = M
       const ICON = ASKS_UI.icon
@@ -153,7 +153,7 @@ window.__ModuleLoader__.load({
           const key = frontKey()
           if (pendingSlide !== null || key === undefined) return
           const state = store.get()
-          store.set({ pickWarning: null, answers: Object.freeze({ ...state.answers, [key]: captured }), drafts: Object.freeze(without(state.drafts, [key])) })
+          store.set({ pickWarning: null, ...withCaptured(state, key, captured) })
           const body = layerOf(key)?.querySelector('.' + C.body)
           if (kind !== EXIT.answer || !body || M.reduced()) { slideOn(key); return }
           M.flash(body, C.flash)
