@@ -28,7 +28,7 @@ const LANGS = Object.freeze(['en', 'zh'])
 const ID = Object.freeze({
   toolbar: 'SET-REVEAL-ST-01', content: 'SET-REVEAL-EP-01', copy: 'SET-REVEAL-DT-01', choose: 'SET-REVEAL-ST-02', refused: 'SET-REVEAL-DT-02',
   status: 'SET-REVEAL-DT-03', qr: 'SET-REVEAL-ST-03', poll: 'SET-REVEAL-BVA-01', inFlight: 'SET-REVEAL-BVA-02', outcome: 'SET-REVEAL-ST-04',
-  advanced: 'SET-REVEAL-ST-05', leak: 'SET-REVEAL-EP-02', noPairing: 'SET-REVEAL-EP-03',
+  advanced: 'SET-REVEAL-ST-05', leak: 'SET-REVEAL-EP-02', noPairing: 'SET-REVEAL-EP-03', indep: 'SET-REVEAL-INDEP-01',
 })
 /** Fixture: the new token's name, a cloudflared path typed padded, a saved one, the paired phone agent, a refusal. */
 const F = Object.freeze({
@@ -445,6 +445,33 @@ export function registerRevealCases(sdk, counter) {
     await w.tick(TUNNEL.pollMs)
     assert.ok(v.text(panel(v)).includes(WORD.reveal.zh.revoked), v.text(panel(v)))
     assert.equal(inTree(v, VALUE), false)
+  })
+  // Independent rows (stage 5 testing, 2026-12-11; ARCH §7.5 "from any state → revoked", "shown(h)").
+  row(ID.indep, 'paired, then switched off', 'QR shown → the entry paired (Paired, Not you? Delete) → then switched off elsewhere → one poll later: Revoked with the label replaces Paired; no Not you? Delete, no value, no QR', async (t) => {
+    const { w, v } = await open(t, sdk)
+    await chosen(w, v, H.a)
+    pairPhone(w)
+    assert.ok(await polls(w, () => v.text(panel(v)).includes(WORD.reveal.en.paired)), 'harness: not paired: ' + v.text(panel(v)))
+    await w.replaceTokens([...others, { ...created, enabled: false }])
+    await w.tick(TUNNEL.pollMs)
+    const text = v.text(panel(v))
+    assert.ok(text.includes(WORD.reveal.en.revoked) && text.includes(F.label), 'not revoked: ' + text)
+    assert.equal(text.includes(WORD.reveal.en.paired), false, 'Paired still shown for a switched-off entry')
+    assert.deepEqual(v.buttons(WORD.reveal.en.notYou), [])
+    assert.deepEqual([inTree(v, VALUE), qrs(v).length], [false, 0])
+  })
+  row(ID.indep, 'a QR answer for another hostname', 'chosen; the state says ready at A while phone/qr answers a QR for B (the tunnel moved between the two reads) → no QR while the state says A; the state reaches B → the QR for B', async (t) => {
+    const { w, v } = await open(t, sdk)
+    await chosen(w, v)
+    w.answers[WORLD.route.phoneQr] = (body) => ({ ...w.answerOf(WORLD.route.phoneQr, body), svg: SVG_B, hostname: H.b, mcpUrl: WORLD.qr.mcpUrl(H.b) })
+    w.phone = phoneBlock(tunnel(S.ready, null, H.a))
+    for (let i = 0; i < 3; i++) await w.tick(TUNNEL.pollMs)
+    assert.ok(qrPosts(w).length >= 2, 'harness: phone/qr was not asked again once ready')
+    assert.deepEqual(qrs(v), [], 'a QR drawn for a hostname the state does not show')
+    assert.equal(inTree(v, SVG_B), false)
+    setTunnel(w, tunnel(S.ready, null, H.b))
+    assert.ok(await polls(w, () => qrs(v).length === 1), 'no QR once the state reaches B')
+    assertQr(v, WORD.reveal.en, H.b, SVG_B)
   })
 
   // ---- P6: Advanced → Phone in the panel ----

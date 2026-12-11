@@ -27,11 +27,14 @@ import { recordingLogger } from './fakes.mjs'
 import { rawExchange } from './raw-http.mjs'
 import { item3Module } from './subject.mjs'
 
-const ID = Object.freeze({ st: 'DOOR3-ST-01', dt: 'DOOR3-DT-01', peer: 'DOOR3-EP-01', target: 'DOOR3-EP-02', host: 'DOOR3-EP-03', caller: 'DOOR3-EP-04', caps: 'DOOR3-BVA-01', marks: 'DOOR3-EP-05' })
+const ID = Object.freeze({ st: 'DOOR3-ST-01', dt: 'DOOR3-DT-01', peer: 'DOOR3-EP-01', target: 'DOOR3-EP-02', host: 'DOOR3-EP-03', caller: 'DOOR3-EP-04', caps: 'DOOR3-BVA-01', marks: 'DOOR3-EP-05', indep: 'DOOR3-INDEP-01' })
 /** Fixture: the stand-in handlers' answer, callers' addresses, harness waits. */
 const HANDLER = Object.freeze({ status: 200, body: 'fbtest-door-handler' })
 const CALLER = Object.freeze({ v4: '203.0.113.7', otherV4: '198.51.100.20', v6: '2001:db8:0:7::1', mapped: '::ffff:192.0.2.1', otherMapped: '::ffff:192.0.2.2' })
-const WAIT = Object.freeze({ arriveMs: 5000, closeMs: 3000, freeMs: 200, pollMs: 10 })
+const WAIT = Object.freeze({ arriveMs: 5000, closeMs: 3000, freeMs: 200, pollMs: 10, answerMs: 2000 })
+/** Fixture: a body a request declares and never sends; what a failing handler wrote before it threw. */
+const UNSENT_BODY_BYTES = 1048576
+const PARTIAL = Object.freeze({ declared: '100', written: 'fbtest-partial' })
 const STATUS = Object.freeze({ forbidden: 403, notFound: 404, tooMany: 429, unavailable: 503, serverError: 500 })
 const SERVED = Object.freeze([PATHS.ticket, PATHS.token, PATHS.mcp])
 
@@ -42,10 +45,18 @@ const SERVED = Object.freeze([PATHS.ticket, PATHS.token, PATHS.mcp])
 async function doorWorld(t, sdk, { open = true } = {}) {
   const mod = await item3Module(sdk)
   const marks = mod.createRequestMarks()
-  const env = { marks, hostname: F.hostname, peer: undefined, holding: false, throws: false, arrivals: [], held: [], servers: [] }
+  const env = { marks, hostname: F.hostname, peer: undefined, holding: false, throws: false, throwsAfterHead: false, failListens: 0, arrivals: [], held: [], servers: [] }
   const createServer = (...args) => {
     const server = http.createServer(...args)
     env.servers.push(server)
+    // `env.failListens` > 0: this server's listen fails as a taken port would (EADDRINUSE), once per count.
+    if (env.failListens > 0) {
+      env.failListens -= 1
+      server.listen = function () {
+        process.nextTick(() => this.emit('error', Object.assign(new Error('fbtest: listen EADDRINUSE'), { code: 'EADDRINUSE' })))
+        return this
+      }
+    }
     server.prependListener('connection', (socket) => {
       if (env.peer !== undefined) Object.defineProperty(socket, 'remoteAddress', { value: env.peer, configurable: true })
     })
@@ -54,6 +65,11 @@ async function doorWorld(t, sdk, { open = true } = {}) {
   const handler = async (req, res) => {
     env.arrivals.push({ method: req.method, url: req.url, address: marks.addressOf(req), owns: marks.owns(req.headers) })
     if (env.throws) throw new Error('fbtest: a handler failure')
+    if (env.throwsAfterHead) {
+      res.writeHead(HANDLER.status, { 'content-type': 'text/plain', 'content-length': PARTIAL.declared })
+      res.write(PARTIAL.written)
+      throw new Error('fbtest: a handler failure after its head')
+    }
     if (env.holding) {
       const d = deferred()
       env.held.push(d)
@@ -74,9 +90,15 @@ async function doorWorld(t, sdk, { open = true } = {}) {
 }
 
 /** One request through the door: Host and cf-connecting-ip default to the current hostname and CALLER.v4 (null: omitted). */
-function send(env, { method = 'POST', target = PATHS.mcp, host = env.hostname ?? F.hostname, cf = CALLER.v4, extra = [] } = {}) {
+function send(env, { method = 'POST', target = PATHS.mcp, host = env.hostname ?? F.hostname, cf = CALLER.v4, extra = [], contentLength, onSocket } = {}) {
   const headers = [...(host === null ? [] : [['Host', host]]), ...(cf === null ? [] : [[DOOR.callerHeader, cf]]), ...extra]
-  return rawExchange(env.port, { method, target, headers })
+  return rawExchange(env.port, { method, target, headers, contentLength, onSocket })
+}
+/** `pending`, or a failure naming `what` when it has not settled within WAIT.answerMs (a hang fails, never stalls the run). */
+function within(pending, what) {
+  let timer
+  const late = new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error(what + ': no answer within ' + WAIT.answerMs + ' ms')), WAIT.answerMs) })
+  return Promise.race([pending, late]).finally(() => clearTimeout(timer))
 }
 /** A refusal: `status`, empty body, Connection: close, and no handler ran for it. */
 async function assertRefused(env, pending, status, extraHeaders = {}) {
@@ -97,11 +119,11 @@ async function assertPassed(env, pending) {
   assert.equal(env.arrivals.length, before + 1)
   return env.arrivals.at(-1)
 }
-/** Sends one request per address in `addresses` that its handler holds; resolves once all are in flight. */
-async function holdMany(env, addresses) {
+/** Sends one request per address in `addresses` that its handler holds; resolves once all are in flight. `sockets` (optional) collects their client sockets. */
+async function holdMany(env, addresses, sockets) {
   env.holding = true
   const target = env.arrivals.length + addresses.length
-  const pending = addresses.map((cf) => send(env, { cf }).catch((e) => e))
+  const pending = addresses.map((cf) => send(env, { cf, onSocket: sockets && ((s) => sockets.push(s)) }).catch((e) => e))
   assert.ok(await until(() => env.arrivals.length >= target, WAIT.arriveMs, WAIT.pollMs), `harness: only ${env.arrivals.length} of ${target} reached a handler`)
   return pending
 }
@@ -315,5 +337,57 @@ export function registerDoorCases(sdk, counter) {
     env.throws = true
     const res = await send(env)
     assert.deepEqual([res.status, res.text], [STATUS.serverError, ''])
+  })
+
+  // ---------------------------------------------------------------- independent rows (stage 5 testing, 2026-12-11)
+  // ARCH §3.1, §3.2 and §11 "door-cases" items the rows above leave open: a refusal reads no body, the in-flight slot of
+  // a caller that went away, Node's slowloris timers, a handler failing after its head, and open() as one flight that a
+  // failed bind does not wedge.
+  row(ID.indep, 'refusals read no body', `a request declaring a ${UNSENT_BODY_BYTES}-byte body it never sends: an unknown path → 404 and a wrong Host → 403 answer at once (before any body byte), no handler`, async (t) => {
+    const env = await doorWorld(t, sdk)
+    await assertRefused(env, within(send(env, { target: '/', contentLength: UNSENT_BODY_BYTES }), 'unknown path'), STATUS.notFound)
+    await assertRefused(env, within(send(env, { host: F.otherHostname, contentLength: UNSENT_BODY_BYTES }), 'wrong Host'), STATUS.forbidden)
+  })
+  row(ID.indep, 'a caller that went away frees its slot', `${DOOR.maxInFlightPerAddress} held from one address (the next is 429); one of them closes its connection unanswered → the next from that address passes`, async (t) => {
+    const env = await doorWorld(t, sdk)
+    const sockets = []
+    const pending = await holdMany(env, range(DOOR.maxInFlightPerAddress, () => CALLER.v4), sockets)
+    await assertRefused(env, send(env, { cf: CALLER.v4 }), STATUS.tooMany, { 'retry-after': DOOR.retryAfter })
+    sockets[0].destroy()
+    assert.ok((await pending[0]) instanceof Error, 'harness: the aborted request got an answer')
+    await new Promise((r) => setTimeout(r, WAIT.freeMs))
+    env.holding = false
+    await assertPassed(env, within(send(env, { cf: CALLER.v4 }), 'after the abort'))
+  })
+  row(ID.indep, 'slowloris timers', `the door's server: headersTimeout ${DOOR.timers.headersMs} ms, requestTimeout ${DOOR.timers.requestMs} ms, keepAliveTimeout ${DOOR.timers.keepAliveMs} ms (ARCH §3.1)`, async (t) => {
+    const env = await doorWorld(t, sdk)
+    const server = env.servers.at(-1)
+    assert.deepEqual([server.headersTimeout, server.requestTimeout, server.keepAliveTimeout], [DOOR.timers.headersMs, DOOR.timers.requestMs, DOOR.timers.keepAliveMs])
+  })
+  row(ID.indep, 'handler fails after its head', 'a handler that wrote its head and part of its body, then throws: the connection ends without a complete answer (no hang); the door serves the next request', async (t) => {
+    const env = await doorWorld(t, sdk)
+    env.throwsAfterHead = true
+    const outcome = await within(send(env).then((r) => r, (e) => e), 'after the failure')
+    assert.ok(outcome instanceof Error && outcome.closed, 'a complete answer after the handler failed: ' + JSON.stringify(outcome))
+    env.throwsAfterHead = false
+    await assertPassed(env, within(send(env), 'the next request'))
+  })
+  row(ID.indep, 'two opens at once', 'open() twice before the first resolves: both answer the same port and one server was made', async (t) => {
+    const env = await doorWorld(t, sdk, { open: false })
+    const [a, b] = await Promise.all([env.door.open(), env.door.open()])
+    assert.equal(a, b)
+    assert.equal(env.servers.length, 1)
+    env.port = a
+    await assertPassed(env, send(env))
+  })
+  row(ID.indep, 'failed open → open', 'a bind that fails: open() rejects and status is {failed, null}; the next open() binds a new server and the door serves', async (t) => {
+    const env = await doorWorld(t, sdk, { open: false })
+    env.failListens = 1
+    await assert.rejects(env.door.open(), (e) => e.code === 'EADDRINUSE')
+    assert.deepEqual({ ...env.door.status() }, { state: DOOR.state.failed, port: null })
+    env.port = await env.door.open()
+    assert.deepEqual({ ...env.door.status() }, { state: DOOR.state.open, port: env.port })
+    assert.equal(env.servers.length, 2)
+    await assertPassed(env, send(env))
   })
 }

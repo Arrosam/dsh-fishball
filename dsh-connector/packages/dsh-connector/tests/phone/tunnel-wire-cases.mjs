@@ -29,8 +29,11 @@ import { tokenValue } from './fakes.mjs'
 const ID = Object.freeze({ ready: 'TUNNEL-WIRE-UC-01', missing: 'TUNNEL-WIRE-UC-02' })
 const T = { timeout: BUDGET.testMs }
 const CLOUDFLARED = 'cloudflared'
-/** Fixture: the fake cloudflared and what it prints; a caller's cf-connecting-ip; the door's request headers. */
-const FAKE = Object.freeze({
+/**
+ * Fixture: the fake cloudflared and what it prints; a caller's cf-connecting-ip; the door's request headers. The fake,
+ * the boot and the request helpers are exported for tunnel-life-wire-cases.mjs (the independent rows, stage 5).
+ */
+export const FAKE = Object.freeze({
   prefix: 'fbtest-quick-tunnel-',
   program: 'cloudflared',
   marker: 'started.log',
@@ -42,10 +45,10 @@ const FAKE = Object.freeze({
     + 'echo "2026-12-11T00:00:01Z INF Registered tunnel connection connIndex=0 location=fbtest" >&2\n'
     + 'exec sleep 600\n',
 })
-const CALLER_IP = '203.0.113.7'
+export const CALLER_IP = '203.0.113.7'
 const CF_HEADER = 'cf-connecting-ip'
-const ARG = Object.freeze({ url: '--url', config: '--config', run: 'run', service: /^http:\/\/127\.0\.0\.1:(\d+)$/ })
-const STATUS = Object.freeze({ ok: 200, badRequest: 400, forbidden: 403, notFound: 404 })
+export const ARG = Object.freeze({ url: '--url', config: '--config', run: 'run', service: /^http:\/\/127\.0\.0\.1:(\d+)$/ })
+export const STATUS = Object.freeze({ ok: 200, badRequest: 400, forbidden: 403, notFound: 404 })
 const SVG = /^\s*(?:<\?xml[^>]*\?>\s*)?<svg\b/
 
 const made = []
@@ -59,7 +62,7 @@ after(() => {
 })
 
 /** The fake's starts: [{pid, args}] (none before the first start). */
-function startsOf(marker) {
+export function startsOf(marker) {
   if (!fs.existsSync(marker)) return []
   return fs.readFileSync(marker, 'utf8').trim().split('\n').filter(Boolean).map((line) => {
     const [pid, ...args] = line.split(' ')
@@ -67,25 +70,25 @@ function startsOf(marker) {
     return { pid: Number(pid), args }
   })
 }
-const alive = (pid) => { try { process.kill(pid, 0); return true } catch { return false } }
+export const alive = (pid) => { try { process.kill(pid, 0); return true } catch { return false } }
 const stateOf = async (w) => (await w.owner(HTTP.get, SURFACE.route.state)).json
-const phoneOf = async (w) => (await stateOf(w))?.[PHONE_SETTINGS.stateKey]
-const qr = (w, body) => w.owner(HTTP.post, PHONE_QR.path, body)
-const eventually = (predicate) => until(predicate, BUDGET.readyMs, BUDGET.pollMs)
-const entryOf = async (w, key) => (await stateOf(w)).entries.find((e) => e.key === key)
+export const phoneOf = async (w) => (await stateOf(w))?.[PHONE_SETTINGS.stateKey]
+export const qr = (w, body) => w.owner(HTTP.post, PHONE_QR.path, body)
+export const eventually = (predicate) => until(predicate, BUDGET.readyMs, BUDGET.pollMs)
+export const entryOf = async (w, key) => (await stateOf(w)).entries.find((e) => e.key === key)
 /** A token made with the owner's New token. */
-async function created(w, label) {
+export async function created(w, label) {
   const r = await w.owner(HTTP.post, SURFACE.route.create, { label })
   assert.equal(r.json?.ok, true, 'harness: no token was created: ' + r.text)
   return r.json
 }
 /** One request to the door on `port`: Host and cf-connecting-ip as given. */
-const door = (port, { path: target, host = FAKE.hostname, headers = {}, body }) => rawRequest({ port, host, method: HTTP.post, path: target, headers: { [CF_HEADER]: CALLER_IP, ...headers }, body })
-const ticketForm = (clientId, secret) => new URLSearchParams({ [REDEEM.clientId]: clientId, [REDEEM.clientSecret]: secret }).toString()
+export const door = (port, { path: target, host = FAKE.hostname, headers = {}, body }) => rawRequest({ port, host, method: HTTP.post, path: target, headers: { [CF_HEADER]: CALLER_IP, ...headers }, body })
+export const ticketForm = (clientId, secret) => new URLSearchParams({ [REDEEM.clientId]: clientId, [REDEEM.clientSecret]: secret }).toString()
 
 const worlds = new Map()
 /** Boots `label` with phone.cloudflared = `program(dir)`, once per SDK. */
-function boot(sdk, label, program) {
+export function boot(sdk, label, program) {
   const key = sdk + '/' + label
   if (!worlds.has(key)) {
     worlds.set(key, (async () => {

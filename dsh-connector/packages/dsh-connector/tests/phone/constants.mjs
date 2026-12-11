@@ -235,6 +235,8 @@ export const DOOR = Object.freeze({
   maxInFlightPerAddress: 8,
   retryAfter: '1',
   state: Object.freeze({ closed: 'closed', open: 'open', failed: 'failed' }),
+  /** Node's server timers the door sets against slowloris (ARCH §3.1). */
+  timers: Object.freeze({ headersMs: 10000, requestMs: 30000, keepAliveMs: 5000 }),
 })
 
 /** The settings page's phone QR route (R6) and createPhone's answers (R5). */

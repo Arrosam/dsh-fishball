@@ -20,9 +20,10 @@ import { registerRevealCases } from './reveal-cases.mjs'
  * an entryKey + 4 copy + 2 chosen + 6 refused + 22 status lines + 2 ready + 1 ready at choice + 4 leaving ready
  * + 1 new hostname + 1 ready again + 1 state read fails + 1 poll + 1 in flight + 2 paired + 1 paired waiting
  * + 1 paired not chosen + 6 revoked + 1 not listed yet + 1 revoked zh + 2 advanced + 1 blank unsets
- * + 1 chosen survives + 1 leak = 73.
+ * + 1 chosen survives + 1 leak + 2 independent (stage 5: paired then switched off; a QR answer for another hostname)
+ * = 75.
  */
-const TOKEN_FIRST_CASES_PER_VERSION = 22 + 73
+const TOKEN_FIRST_CASES_PER_VERSION = 22 + 75
 
 const counter = caseCounter()
 forEachVersion((version) => {

@@ -24,6 +24,7 @@ import { item3Module, tunnelModule } from './subject.mjs'
 
 const ID = Object.freeze({
   st: 'TUN3-ST-01', host: 'TUN3-EP-01', ready: 'TUN3-BVA-01', backoff: 'TUN3-BVA-02', stable: 'TUN3-BVA-03', grace: 'TUN3-BVA-04', fail: 'TUN3-DT-01', plan: 'TUN3-ST-02',
+  indep: 'TUN3-INDEP-01',
 })
 const B = Q.backoff
 const S = Q.signal
@@ -33,8 +34,8 @@ const WAITS = (() => {
   for (let w = B.firstMs; out.length < 8; w = Math.min(w * B.factor, B.maxMs)) out.push(w)
   return out
 })()
-/** cloudflared's stderr lines (fixture text around the parts the requirement names). */
-const LINE = Object.freeze({
+/** cloudflared's stderr lines (fixture text around the parts the requirement names; also chain-cases.mjs's). */
+export const LINE = Object.freeze({
   host: (h = F.hostname) => `2026-12-11T00:00:00Z INF |  https://${h}                     |\n`,
   ready: () => `2026-12-11T00:00:01Z INF ${Q.readyMarker} connIndex=0 connection=fbtest location=akl01 protocol=quic\n`,
   noise: () => '2026-12-11T00:00:00Z INF Requesting new quick Tunnel on trycloudflare.com...\n',
@@ -408,5 +409,57 @@ export function registerTunnelCases(sdk, counter) {
     assert.ok(env.hostExit.hooks.size > 0, 'no host-exit listener was registered')
     env.hostExit.exit()
     assert.ok(env.child().signals.length > 0, 'the host exit sent no signal')
+  })
+
+  // ---------------------------------------------------------------- independent rows (stage 5 testing, 2026-12-11)
+  // ARCH §3.5 / §3.7 edges the rows above leave open: one host-exit listener per live child (restarts must not pile
+  // them up on DSH's process), a stopping child's late stderr (its hostname died with the stop), and a child that
+  // ignores SIGKILL too (given up one more grace later, so it never blocks the next plan).
+  row(ID.indep, 'host-exit listener per live child', 'one listener while a child runs; none after it exits; one again for the restarted child; none after a stop', async (t) => {
+    const env = await running(t, sdk, { ready: true })
+    assert.equal(env.hostExit.hooks.size, 1, 'listeners while the first child runs')
+    for (const [i, wait] of WAITS.slice(0, 2).entries()) {
+      await env.child().exit()
+      assert.equal(env.hostExit.hooks.size, 0, 'listeners left after exit ' + (i + 1))
+      await env.time.advance(wait)
+      assert.equal(env.processes.count, i + 2, 'harness: no restart')
+      assert.equal(env.hostExit.hooks.size, 1, 'listeners while restarted child ' + (i + 1) + ' runs')
+    }
+    const stopping = await env.configure(undefined)
+    await env.child().exit(null, S.stop)
+    await stopping.promise
+    assert.equal(env.hostExit.hooks.size, 0, 'listeners left after the stop')
+  })
+  row(ID.indep, 'a stopping child\'s late lines', 'a new plan while starting: SIGTERM to the old child, which then prints a hostname and the connected line before it exits → never ready, no hostname; after it exits the new run starts with no hostname', async (t) => {
+    const env = await running(t, sdk)
+    const old = env.child()
+    const changing = await env.configure(planOf({ service: F.otherService }))
+    assert.deepEqual(old.signals, [S.stop])
+    await old.say(LINE.host())
+    await old.say(LINE.ready())
+    assert.notEqual(env.status().state, TUNNEL_STATE.ready, 'ready from a stopping child: ' + JSON.stringify(env.status()))
+    assert.equal(env.status().hostname, null)
+    await old.exit(null, S.stop)
+    await changing.promise
+    await settle()
+    assert.equal(env.processes.count, 2)
+    assertStatus(env, { state: TUNNEL_STATE.starting, hostname: null, since: null })
+  })
+  row(ID.indep, 'a child that ignores SIGKILL', `configure(undefined) on a child that never exits: SIGKILL at ${Q.stopGraceMs} ms; still pending at ${2 * Q.stopGraceMs - 1} ms; resolved, off, at ${2 * Q.stopGraceMs} ms; the next plan spawns`, async (t) => {
+    const env = await running(t, sdk, { ready: true })
+    const stopping = await env.configure(undefined)
+    await env.time.advance(Q.stopGraceMs)
+    assert.deepEqual(env.child().signals, [S.stop, S.kill])
+    await env.time.advance(Q.stopGraceMs - 1)
+    assert.equal(stopping.done, false, 'given up before the second grace ended')
+    await env.time.advance(1)
+    await settle()
+    assert.equal(stopping.done, true, 'configure(undefined) still waits on a stuck child')
+    assert.deepEqual(env.status(), { ...TUNNEL_OFF })
+    const next = await env.configure(planOf({ service: F.otherService }))
+    await next.promise
+    await settle()
+    assert.equal(env.processes.count, 2)
+    assert.deepEqual(env.processes.spawns[1].args, Q.args(env.configOf(1).file, F.otherService))
   })
 }

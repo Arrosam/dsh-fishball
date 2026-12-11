@@ -56,9 +56,11 @@ function parse(buf, ended) {
 
 /**
  * Sends one request to 127.0.0.1:`port`. `headers` is a list of [name, value] lines, in order. Resolves the parsed
- * response; rejects when the connection ends without one (`error.closed` true).
+ * response; rejects when the connection ends without one (`error.closed` true). `contentLength` (default: the body's
+ * byte length) is the Content-Length sent, so a case can declare a body it never sends; `onSocket` receives the
+ * client socket, so a case can abort the request.
  */
-export function rawExchange(port, { method = 'POST', target, headers = [], body = '' }) {
+export function rawExchange(port, { method = 'POST', target, headers = [], body = '', contentLength = Buffer.byteLength(body), onSocket }) {
   return new Promise((resolve, reject) => {
     const socket = net.connect(port, '127.0.0.1')
     let buf = Buffer.alloc(0)
@@ -76,7 +78,8 @@ export function rawExchange(port, { method = 'POST', target, headers = [], body 
     })
     socket.on('close', () => finish(reject, Object.assign(new Error('the connection closed without a response'), { closed: true })))
     socket.on('error', (e) => finish(reject, Object.assign(e, { closed: true })))
-    const head = [`${method} ${target} HTTP/1.1`, ...headers.map(([k, v]) => `${k}: ${v}`), `Content-Length: ${Buffer.byteLength(body)}`]
+    onSocket?.(socket)
+    const head = [`${method} ${target} HTTP/1.1`, ...headers.map(([k, v]) => `${k}: ${v}`), `Content-Length: ${contentLength}`]
     socket.write(head.join(CRLF) + HEAD_END + body)
   })
 }
