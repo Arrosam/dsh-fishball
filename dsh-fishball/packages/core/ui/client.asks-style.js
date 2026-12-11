@@ -134,7 +134,10 @@ window.__ModuleLoader__.load({
         // to resolve against, so a taller-than-window image overflowed and was cut off.
         `.${C.viewer}{position:absolute;inset:0;z-index:90;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);place-items:center;padding:24px;border:0;background:var(--dsw-alias-bg-mask-photo);cursor:zoom-out}`,
         `.${C.viewer} img{display:block;max-width:100%;max-height:100%;border-radius:8px;box-shadow:var(--dsw-shadow-lv3)}`,
-        `.${C.answer}{display:grid;gap:8px;padding:10px 16px;border-top:1px solid color-mix(in srgb,var(--fb-edge) 55%,transparent);background:color-mix(in srgb,var(--fb-kind) 3%,var(--fb-surf));border-radius:0 0 13px 13px}`,
+        // One shrinkable column: a long unbroken answer (the footer's status line, the field's text) must wrap
+        // or ellipsize inside the card, never widen the block past it (dev-2, 2026-12-11: a 501-character reason
+        // pushed the options and the field off the card's right edge).
+        `.${C.answer}{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:10px 16px;border-top:1px solid color-mix(in srgb,var(--fb-edge) 55%,transparent);background:color-mix(in srgb,var(--fb-kind) 3%,var(--fb-surf));border-radius:0 0 13px 13px}`,
         `.${C.qLine}{display:flex;gap:8px;align-items:baseline}`,
         `.${C.qText}{flex:1;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:var(--dsw-font-s-strong-14)}`,
         `.${C.qHint}{flex:none;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums}`,

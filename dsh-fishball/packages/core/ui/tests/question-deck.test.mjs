@@ -500,6 +500,53 @@ deckCase('DECK-LAYOUT-EP-02', 'review card', 'R4 layout (the owner, 2026-12-11) 
   assert.ok(m.message.top - m.area.top > GEOM.epsilon, 'blank space above: ' + show(m))
 })
 
+// The owner's lab bug (2026-12-11): a long UNBROKEN answer (501 × 退 in the card field, echoed by the footer status) made
+// the answer block wider than the card. Whatever the answer's length and spaces, the answer block, each option, the
+// composer copy card and the footer status stay within the front card body's width; the status keeps one line
+// (ellipsized) and the field wraps (no sideways overflow).
+const WIDE_ANSWERS = Object.freeze([
+  ['a short answer', 'FBTEST short'],
+  ['a long text with spaces', 'FBTEST word '.repeat(60).trim()],
+  ['600 unbroken CJK characters', '退'.repeat(600)],
+])
+/** Page-side: the front body's box and the right / left edges of the answer block, options, composer copy card and status; the status's lines; the field's overflow. */
+const ANSWER_BOX = String(function answerBox() {
+  const front = document.querySelector('[data-fishball-deck-front]')
+  const body = front?.querySelector('.fb-deck-body')
+  if (!body) return null
+  const edge = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, height: r.height } }
+  const status = front.querySelector('.fb-deck-state')
+  const area = front.querySelector('[data-fishball-deck-composer] textarea')
+  const line = status ? parseFloat(getComputedStyle(status).lineHeight) : NaN
+  return {
+    body: edge(body),
+    parts: [
+      ...[...front.querySelectorAll('.fb-deck-answer')].map((el) => ['answer block', edge(el)]),
+      ...[...front.querySelectorAll('[data-fishball-deck-option]')].map((el) => ['option ' + el.getAttribute('data-fishball-deck-option'), edge(el)]),
+      ...[...front.querySelectorAll('.fb-cmp-card')].map((el) => ['composer copy card', edge(el)]),
+      ...(status ? [['status', edge(status)]] : []),
+    ],
+    status: status ? { text: status.textContent, height: status.getBoundingClientRect().height, line } : null,
+    field: area ? { scrollWidth: area.scrollWidth, clientWidth: area.clientWidth } : null,
+  }
+})
+for (const lang of ['en', 'zh']) {
+  for (const [row, text] of WIDE_ANSWERS) {
+    deckCase('DECK-LAYOUT-EP-03', row + ' ' + lang, 'Layout (the owner\'s lab bug, ' + lang + '): ' + row + ' typed in the card field → the answer block, each option, the composer copy card and the footer status end within the front card body (right edge ≤ its right, left ≥ its left); the status keeps one line; the field wraps (no sideways overflow)', async (t) => {
+      const d = await opened(t, deckFrame([qCard([single('q', 'FBTEST-W which size?', ['Small', 'Large'])]), qCard([free('q', 'FBTEST-W other?')])]), { lang })
+      await d.replace(text)
+      await until(d, (x) => Boolean(x.deck?.front?.status?.text))
+      const m = await d.run('(' + ANSWER_BOX + ')()')
+      assert.ok(m && m.status, 'precondition: a front body and a status: ' + show(m))
+      assert.ok(m.status.text.startsWith(WORDS.status.answered[lang]('').slice(0, 4)), 'precondition: the answered status: ' + show(m.status.text.slice(0, 40)))
+      const out = m.parts.filter(([, box]) => box.right > m.body.right + GEOM.epsilon || box.left < m.body.left - GEOM.epsilon)
+      assert.deepEqual(out.map(([name, box]) => [name, Math.round(box.left), Math.round(box.right)]), [], 'inside the card body [' + Math.round(m.body.left) + ', ' + Math.round(m.body.right) + ']')
+      assert.ok(m.status.height < 2 * m.status.line, 'the status keeps one line: ' + show(m.status.height) + ' vs line ' + show(m.status.line))
+      assert.ok(m.field.scrollWidth <= m.field.clientWidth + GEOM.epsilon, 'the field wraps: ' + show(m.field))
+    })
+  }
+}
+
 // ============================================================================ R4 exit animations play once (the owner, 2026-12-11)
 // B (the owner, 2026-12-11: 「不要现在的回答完成动画了。改成：卡片边框先轻微闪一下绿光；再用现有的切换标签动画，把这张问题卡片滑下去。
 // 动画直接复用，不要另写一套。」): an answer, a Skip and a manual switch (‹ ›) all drop copies of the cards leaving the
