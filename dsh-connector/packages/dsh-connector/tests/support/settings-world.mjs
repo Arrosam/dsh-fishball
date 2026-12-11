@@ -15,7 +15,7 @@
  *   open a role=menu of role=menuitem buttons carrying `data-fbtest-menu-item`);
  * - the connector's settings routes, answered from the world: GET state (`entries` built from the token list and
  *   `world.pairs`, `approval`, `overrides`, M3's `phone` block from `world.phone`), POST create (appends the item as the
- *   host does), GET notice, POST quick-access, POST phone/pair (`world.answers` override any answer).
+ *   host does), GET notice, POST quick-access (`world.answers` override any answer).
  *
  * LIMIT: the React shim, not React's reconciler; no DOM layout, no focus. Interactions call the elements' handlers.
  */
@@ -169,8 +169,6 @@ export async function settingsWorld(t, { sdk, lang = WORLD.lang, connector = {},
       world.pairs[body.entryKey] = { ...world.pairs[body.entryKey], override: body.url }
       return { ok: true }
     },
-    /** A case answers Pair phone through `world.answers`; unscripted, the pairing fails. */
-    [WORLD.route.phonePair]: () => ({ ...WORLD.pairUnscripted }),
   }
   async function pageFetch(input, init = {}) {
     const url = new URL(String(input instanceof Request ? input.url : input))

@@ -18,12 +18,15 @@ import path from 'node:path'
 import { caseTest, caseName } from 'dsh-connector-test-helpers/cases'
 import test from 'node:test'
 import { CONFIG, FIXTURE, ORIGIN, PATHS, PHONE_PATH_LIST as EXPECTED_PATHS } from './constants.mjs'
-import { TUNNEL_ORIGIN } from './zcp-constants.mjs'
 import { planOf, ruleOf } from './fakes.mjs'
 import { phoneModule, tunnelModule, yamlOf } from './subject.mjs'
 
 const ID = Object.freeze({ origin: 'PHONE-ORIGIN-EP-01', paths: 'PHONE-PATHS-EP-01', cfg: 'PHONE-CFG-EP-01', cfgBva: 'PHONE-CFG-BVA-01', cloudflared: 'PHONE-CFG-CF-01', rules: 'PHONE-CFG-DT-01' })
-/** zero-config-pairing.md §6.2: the tunnel origin's rule (plain HTTP on loopback) and M3's (fixture ports). */
+/**
+ * A second rule beside M3's, as the removed tunnel origin had one (plain HTTP on loopback, one path; fixture data now:
+ * configText takes any rules) and its ingress path regex as the design spelled it.
+ */
+const TUNNEL_ORIGIN = Object.freeze({ path: '/v1/connect', pathRegex: '^(/v1/connect)$', service: (port) => 'http://127.0.0.1:' + port })
 const ORIGIN_RULE = Object.freeze({ hostname: FIXTURE.otherHostname, paths: Object.freeze([TUNNEL_ORIGIN.path]), service: TUNNEL_ORIGIN.service(47901), tls: false })
 const M3_TLS_RULE = Object.freeze({ hostname: FIXTURE.hostname, service: 'https://127.0.0.1:47999', tls: true })
 

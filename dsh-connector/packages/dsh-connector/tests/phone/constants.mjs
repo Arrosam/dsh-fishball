@@ -1,7 +1,9 @@
 /**
  * Vocabulary for the M3 phone cases (docs/design/connector-mcp-qr/README.md §3–§6, §9): the Public
  * MCP URL rule, the shared host trust, the tunnel's origin service, generated config and
- * supervisor, the phone readiness / sync / pairing, the QR payload, and the redemption route.
+ * supervisor, the phone readiness / sync, the QR payload, and the redemption route. Amended by the
+ * token-first redesign (docs/design/zero-config-pairing/ARCH.md §4, §5, §8; the lead's items 1 and 2,
+ * 2026-12-11): QR v1 again, the zero-config machinery removed, the ticket on the tunnel door's route map.
  *
  * Product values are the design's and the task brief's (expected values, written here once), or
  * K1's (`mcp-schema`). The modules' own layout (SUBJECT) is the surface the lead relayed; nothing
@@ -31,10 +33,13 @@ export const SUBJECT = Object.freeze({
   tunnel: path.join(SRC, 'phone', 'tunnel.js'),
   qr: path.join(SRC, 'phone', 'qr.js'),
   redeem: path.join(SRC, 'phone', 'redeem.js'),
+  routes: path.join(SRC, 'phone', 'routes.js'),
   gate: path.join(SRC, 'mcp', 'http', 'gate.js'),
   httpIndex: path.join(SRC, 'mcp', 'http', 'index.js'),
   exports: Object.freeze({
     phone: Object.freeze(['parsePublicMcpUrl', 'originService', 'PHONE_PATHS', 'createPhone', 'createTunnel', 'READY_REASON', 'TUNNEL_STATE', 'TUNNEL_REASON']),
+    /** The tunnel door's route map (item 2): src/phone/routes.js, re-exported by src/phone/index.js. */
+    routes: Object.freeze(['doorRoutes']),
     publicUrl: Object.freeze(['parsePublicMcpUrl']),
     tunnel: Object.freeze(['configText', 'createTunnel']),
     qr: Object.freeze(['pairingPayload', 'qrSvg']),
@@ -42,9 +47,11 @@ export const SUBJECT = Object.freeze({
     gate: Object.freeze(['createHostTrust', 'createRequestGate']),
     httpIndex: Object.freeze(['createHostTrust', 'createRequestGate']),
   }),
-  /** createTunnel's answer and createPhone's answer. */
+  /** createTunnel's answer and createPhone's answer (item 1, R1.7: no pair() any more). */
   tunnelMembers: Object.freeze(['configure', 'status', 'close']),
-  phoneMembers: Object.freeze(['state', 'sync', 'pair']),
+  phoneMembers: Object.freeze(['state', 'sync', 'close']),
+  /** The token endpoint's grant-restricted route maker (item 2: the door's token route). */
+  grantRoute: 'grantRoute',
   /** The token endpoint's shared-pipeline route maker (design §5.3 "one implementation, two routes"). */
   formRoute: 'formRoute',
   /** A DSH WebRoute's kind for an exact path. */
@@ -201,22 +208,62 @@ export const TUNNEL_OFF = Object.freeze({ state: TUNNEL_STATE.off, reason: null,
 export const READY_REASON = Object.freeze({ noUrl: 'no-public-url', invalidUrl: 'invalid-public-url', untrusted: 'host-not-trusted', noCredentials: 'no-credentials' })
 export const PHONE_STATE_KEYS = Object.freeze(['publicMcpUrl', 'valid', 'host', 'trusted', 'credentialsSet', 'ready', 'reason', 'tunnel'])
 
-/** Pairing (design §4, §5.2). The v1 payload and the M3 answer shape were superseded by zero-config pairing (zcp-constants.mjs QR2, PAIR_ANSWER). */
+/** Pairing (design §4, §5.2; ARCH §4, §5). */
 export const PAIRING = Object.freeze({
   label: 'Fishball Mobile',
   /** qrcode's call the design names (§5.2: an SVG string, error correction M). */
   qrOptions: Object.freeze({ type: 'svg', errorCorrectionLevel: 'M' }),
-  svgStart: '<svg',
-  operationFailed: 'operation-failed',
+  /** An SVG document: optional whitespace and XML prolog, then the svg element. */
+  svgStart: /^\s*(?:<\?xml[^>]*\?>\s*)?<svg\b/,
   defaultProgram: 'cloudflared',
   homePrefix: '~/',
+  /** The pinned QR drawer, imported for real by the QR rows (a missing package fails the run, never a skip). */
   qrcode: 'qrcode',
-  /** Why a QR row fails when qrcode does not resolve (a test-run failure, never a skip: see zcp-subject.mjs requireQrcode). */
-  qrcodeNotInstalled: 'the pinned dependency qrcode is not installed in this checkout: run npm install',
 })
 
-/** The redemption endpoint (design §5.3). */
+/**
+ * The QR payload v1 and the installed app's published parsing rules (item 1, R1.1; ARCH §1, §4), restated here as
+ * the independent decoder of qr-cases.mjs.
+ */
+export const QR_V1 = Object.freeze({
+  prefix: 'fishball://pair?',
+  scheme: 'fishball:',
+  host: 'pair',
+  version: '1',
+  /** The fields in their fixed order. */
+  field: Object.freeze({ version: 'v', mcp: 'mcp', token: 't', name: 'n' }),
+  order: Object.freeze(['v', 'mcp', 't', 'n']),
+  mcpScheme: 'https:',
+  /** A quick-tunnel-like host (fixture). */
+  tunnelHost: 'abc-def.trycloudflare.com',
+})
+
+/** The phone module after item 1 (R1.3, amended by the lead 2026-12-11): its exact export list, and what is gone. */
+export const PHONE_SURFACE = Object.freeze({
+  exports: Object.freeze([
+    'createPhone', 'createTunnel', 'createPhoneRedemption', 'pairingPayload', 'qrSvg', 'parsePublicMcpUrl',
+    'CONNECTION_MODE', 'READY_REASON', 'TUNNEL_REASON', 'TUNNEL_STATE', 'PHONE_PATHS', 'originService',
+  ]),
+  /** Item 2's addition to the list (the tunnel door's route map). */
+  itemTwo: 'doorRoutes',
+  removedExports: Object.freeze([
+    'createPairingCodes', 'createPairingExchange', 'createTunnelOrigin', 'createPhoneLink', 'openPhoneIdentity', 'createMdnsResponder',
+    'LINK_STATE', 'PAIRING_STATE', 'PAIR_REFUSAL', 'tunnelHostnameOf', 'createRequestMarks', 'phoneAwareGate', 'phoneGateFor', 'virtualHostOf',
+  ]),
+  removedFiles: Object.freeze(['codes.js', 'exchange.js', 'tunnel-origin.js', 'link.js', 'identity.js', 'cert.js', 'addresses.js', 'mdns.js', 'listen.js', 'gate.js']),
+  dir: path.join(SRC, 'phone'),
+  /** src/tokens/index.js no longer exports this; the registry has no createPhone (R1.5). */
+  removedTokenExport: 'PHONE_TOKEN',
+  removedRegistryMember: 'createPhone',
+})
+
+/** phone.connection (zero-config-pairing.md §6.3; kept until item 5): the modes and the default. */
+export const CONNECTION = Object.freeze({ auto: 'auto', lan: 'lan', internet: 'internet', field: 'connection', tunnelHostname: 'tunnelHostname' })
+
+/** The redemption endpoint (design §5.3; ARCH §5). */
 export const REDEEM = Object.freeze({
+  /** T4: the error_description of an id another entry holds. */
+  idTaken: 'id-taken',
   /** The success body beyond K1's token fields. */
   extraKeys: Object.freeze(['client_id', 'name', 'mcp_url']),
   clientId: 'client_id',
@@ -225,13 +272,12 @@ export const REDEEM = Object.freeze({
   bearer: 'Bearer',
 })
 
-/** Settings-page phone route (task brief D). */
+/** The settings page's former Pair phone route (task brief D), removed by item 1 (R1.6). */
 export const PAIR_ROUTE = Object.freeze({
   path: '/api/dsh-connector/phone/pair',
   key: 'phonePair',
-  ok: 200,
-  conflict: 409,
-  serverError: 500,
+  /** An unregistered path beside it, the control the removed route must answer like. */
+  unregistered: '/api/dsh-connector/phone/fbtest-unregistered',
 })
 
 /** HTTP's own vocabulary (RFC 9110, RFC 6749 §2.3.1), not product values. */

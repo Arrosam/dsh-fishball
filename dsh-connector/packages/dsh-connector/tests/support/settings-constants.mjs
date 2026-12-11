@@ -24,8 +24,6 @@ export const WORLD = Object.freeze({
     notice: '/api/dsh-connector/tokens/notice',
     create: '/api/dsh-connector/tokens/create',
     quickAccess: '/api/dsh-connector/settings/quick-access',
-    /** M3 (docs/design/connector-mcp-qr §4.2): Pair phone. */
-    phonePair: '/api/dsh-connector/phone/pair',
   }),
   get: 'GET',
   post: 'POST',
@@ -43,17 +41,13 @@ export const WORLD = Object.freeze({
   ]) })]) }),
   revision: 1,
   /**
-   * Fixture: the state route's phone block when a case sets none: nothing configured (M3: tunnel off, not ready;
-   * zero-config pairing: Connection automatic, no relay, the phone link closed, no pairing code).
+   * Fixture: the state route's phone block when a case sets none: nothing configured (M3: tunnel off, not ready). The
+   * zero-config keys (connection, relay, tunnelHost, link, pairings) are gone with token-first item 1 (R1.7).
    */
   phone: Object.freeze({
     publicMcpUrl: null, valid: false, host: null, trusted: false, credentialsSet: false, ready: false, reason: 'no-public-url',
     tunnel: Object.freeze({ state: 'off', reason: null, restarts: 0 }),
-    connection: 'auto', relay: false, tunnelHost: null, pairings: Object.freeze([]),
-    link: Object.freeze({ open: false, lan: Object.freeze({ state: 'off', port: null, addresses: Object.freeze([]) }), mdns: 'off', relay: 'off' }),
   }),
-  /** Fixture: what the scripted Pair phone route answers when a case scripts nothing. */
-  pairUnscripted: Object.freeze({ ok: false, code: 'operation-failed' }),
   /** Fixture: what the scripted create route makes. */
   createdKey: (n) => 'fbtest-created-' + n,
   createdValue: (n) => 'dsht_fbtestcreatedvalue' + n,
@@ -99,7 +93,7 @@ export const PAGE = Object.freeze({
     row: 'data-dsh-connector-token-row', group: 'data-dsh-connector-token-group', newToken: 'data-dsh-connector-new-token', reveal: 'data-dsh-connector-reveal',
     agent: 'data-dsh-connector-sidebar-agent', override: 'data-dsh-connector-override', limit: 'data-dsh-connector-limit',
     watchdogLimit: 'data-dsh-connector-watchdog-limit', adapterServer: 'data-dsh-connector-adapter-server', deleteUnused: 'data-dsh-connector-delete-unused',
-    /** M3: the Pair phone button, the dialog's QR (= its entry key), the Phone tag and the Phone card (= the tunnel state). */
+    /** M3: the Pair phone button and the dialog's QR (both removed by token-first item 1, R1.6: asserted absent), the Phone tag and the Phone card (= the tunnel state). */
     pairPhone: 'data-dsh-connector-pair-phone', phoneQr: 'data-dsh-connector-phone-qr', phone: 'data-dsh-connector-phone',
     /** The owner's pencil (2026-12-10): a token row's rename button (= its entry key) and the inline label editor it opens. */
     rename: 'data-dsh-connector-rename-token', labelEditor: 'data-dsh-connector-label-editor',
@@ -172,29 +166,16 @@ export const WORD = Object.freeze({
   discardQ: 'Discard changes?', keep: 'Keep editing', readOnly: 'Read-only', add: 'Add', remove: 'Remove',
   serverName: 'Server name', mcpUrl: 'MCP URL', notSetModel: '—', effortNotSet: 'Not set',
   listInvalid: 'Not a valid value.', listUnique: 'Each entry needs its own name.',
-  /** M3 phone words (the lead's relay of design §3.3 / §4.1, 2026-12-09). */
-  pairPhone: 'Pair phone', phoneTag: 'Phone', close: 'Close', waitingPhone: 'Waiting for the phone…',
-  paired: (name) => 'Paired: ' + name, notYou: 'Not you? Remove',
-  /** Zero-config pairing (zero-config-pairing.md §5, §6.3; the lead's relay of the copy, 2026-12-10). */
-  creatingPhone: 'Making a pairing code…',
-  phoneFailed: (code) => 'No pairing code was made (' + code + ').',
-  noEndpoint: 'No way to reach this computer: connect it to a network, or choose another Connection under Advanced → Phone.',
-  expired: 'This code has expired. Press Pair phone again.',
+  /** M3 phone words (the lead's relay of design §3.3 / §4.1, 2026-12-09); Pair phone is removed (token-first item 1) and asserted absent. */
+  pairPhone: 'Pair phone', phoneTag: 'Phone',
   connection: 'Connection',
   connectionModes: Object.freeze([['auto', 'Automatic'], ['lan', 'Same Wi-Fi'], ['internet', 'Internet']]),
   tunnelHostname: 'Tunnel hostname',
-  /** The Internet (Cloudflare tunnel) line by the link's relay state (zero-config-pairing.md §6.3; the lead's relay of the copy, 2026-12-10). */
-  relayLine: Object.freeze({
-    on: 'Internet: Cloudflare tunnel connected',
-    starting: 'Internet: Cloudflare tunnel connecting',
-    failed: 'Internet: Cloudflare tunnel down; retrying',
-    unavailable: 'Internet: set the tunnel hostname and credentials file first',
-  }),
+  /** The removed Internet (Cloudflare tunnel) link line opened with this (zero-config-pairing.md §6.3): asserted absent. */
   relayPrefix: 'Internet: ',
   publicUrl: 'Public MCP URL', credentials: 'Tunnel credentials file', cloudflared: 'cloudflared', trusts: (host) => 'DSH trusts ' + host,
   /** The tunnel line: restarting and failed name their reason in words (review 2026-12-09), so only the frame is fixed. */
   tunnel: Object.freeze({ off: 'off', starting: 'starting', connected: 'connected', restarting: Object.freeze(['restarting (']), failed: Object.freeze(['failed: ', '; retrying']) }),
-  revoked: 'This phone\'s token was switched off or deleted.',
   /** The pencil's accessible name (the owner's request, 2026-12-10); zh: 重命名 · <label>. */
   rename: (label) => 'Rename · ' + label,
   renameZh: (label) => '重命名 · ' + label,

@@ -35,12 +35,6 @@ export const SETTINGS_PAGE = Object.freeze({
      */
     state: '/api/dsh-connector/settings/state',
     quickAccess: '/api/dsh-connector/settings/quick-access',
-    /**
-     * POST → `{ok: true, pairingId, payload, svg, expiresAt, endpoints, dshName}`: **Pair phone**
-     * (docs/design/connector-mcp-qr/zero-config-pairing.md §4), whose QR carries a one-time code;
-     * 409 `{ok: false, code}` (src/phone PAIR_REFUSAL) when no endpoint can be listed.
-     */
-    phonePair: '/api/dsh-connector/phone/pair',
   }),
   /**
    * The largest create body read (design §5.9 "JSON body bound"; the value is this route's own
@@ -55,6 +49,5 @@ export const SETTINGS_PAGE = Object.freeze({
 /** Log lines: the label and codes only, never a value (design §5.9 step 4). */
 export const LOG = Object.freeze({
   created: 'token entry "%s" created',
-  pairingCode: 'phone pairing code issued',
   routeUnavailable: 'settings page route %s not registered (%s)',
 })

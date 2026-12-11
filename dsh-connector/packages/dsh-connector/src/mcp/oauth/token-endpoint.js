@@ -310,8 +310,8 @@ export function createTokenEndpoint({ gate, failureLimiter, tokenStore, tokenReg
   const formPipelineRoute = (path, handlerOf) => Object.freeze({ kind: ROUTE_KIND, path, handler: guarded(serveForm(handlerOf)) })
 
   /**
-   * Another form route on this pipeline with one fixed handler (the pairing exchange at
-   * PATHS.pairExchange, zero-config-pairing.md §5): the same gate on the `token` surface, form
+   * Another form route on this pipeline with one fixed handler (the phone redemption at
+   * PATHS.ticket, docs/design/zero-config-pairing/ARCH.md §5): the same gate on the `token` surface, form
    * rules, client authentication, limits and queue, so the rules are written once. The handler
    * answers a K1b GrantResult; it is not a grant type and is never advertised.
    * @returns a DSH `WebRoute` (exact) for `webServer.register`
@@ -322,8 +322,8 @@ export function createTokenEndpoint({ gate, failureLimiter, tokenStore, tokenReg
     return formPipelineRoute(path, () => fixed)
   }
   /**
-   * The token route limited to `grantTypes` (the phone listener serves client_credentials renewal
-   * only, docs/design/connector-mcp-qr/zero-config-pairing.md §3.1): another grant type is
+   * The token route limited to `grantTypes` (the tunnel door serves client_credentials renewal
+   * only, docs/design/zero-config-pairing/ARCH.md §3.3): another grant type is
    * `unsupported_grant_type`, as an unregistered one is; everything else is the token route's.
    * @returns a WebRoute (exact)
    */

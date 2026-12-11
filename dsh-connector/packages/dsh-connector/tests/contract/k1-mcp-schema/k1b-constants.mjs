@@ -125,8 +125,7 @@ export const ROUTES = Object.freeze({
     [['token'], [METHODS.post]],
     // Amended by M3 (docs/design/connector-mcp-qr §5.3): the QR redemption runs the token endpoint's pipeline.
     [['ticket'], [METHODS.post]],
-    // Amended by zero-config pairing (docs/design/connector-mcp-qr/zero-config-pairing.md §5): the code exchange, on the phone listener.
-    [['pairExchange'], [METHODS.post]],
+    // Token-first item 1 (R1.4; ARCH §8): the zero-config code exchange row (K1-AMEND-ZCP) is gone again.
     [['protectedResourcePrefix', 'mcp'], [METHODS.get]],
     [['authorizationServerPrefix', 'issuer'], [METHODS.get]],
   ]),

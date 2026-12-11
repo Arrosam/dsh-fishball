@@ -43,9 +43,6 @@ export const NO_TEXT = ''
  */
 export const HOSTED_TOKEN = Object.freeze({ label: 'Fishball (hosted)' })
 
-/** The entry **Pair phone** makes (docs/design/connector-mcp-qr §4.1): its settings label. */
-export const PHONE_TOKEN = Object.freeze({ label: 'Fishball Mobile' })
-
 /**
  * Why a sync runs. Only `settings` counts as "the user saved the settings", so only a save is
  * refused and undone for a duplicate (design §5.9, R3, R5); one found at `start` cannot be undone

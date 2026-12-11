@@ -12,13 +12,13 @@
  * - `fakeHostExit()`: the `onHostExit(listener) → unhook` port, so no case touches `process`.
  * - `FakeFiles`: `{readFile, mkdtemp, writeFile, rm}` over memory, with scripted failures.
  * - `recordingLogger()`: every line of every level.
- * - `phoneDeps()`: createPhone's ports (settings, tokens, host trust, listener, tunnel, DSH name).
+ * - `phoneDeps()`: createPhone's ports (settings, tokens, host trust, listener, tunnel, logger; item 1, R1.7).
  */
 import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { settle } from 'dsh-connector-test-helpers/wait'
-import { FIXTURE, PAIRING, PHONE_PATH_LIST, TOKEN_VALUE, TUNNEL_OFF } from './constants.mjs'
+import { FIXTURE, PHONE_PATH_LIST, TOKEN_VALUE, TUNNEL_OFF } from './constants.mjs'
 
 /** One ingress rule of a tunnel plan (zero-config-pairing.md §6.2: {hostname, paths, service, tls}). */
 export const ruleOf = ({ hostname = FIXTURE.hostname, paths = [...PHONE_PATH_LIST], service = FIXTURE.service, tls = false } = {}) => ({ hostname, paths: [...paths], service, tls })
@@ -228,24 +228,11 @@ export function tunnelDeps() {
 /** A generated-shape token value (`dsht_` + 32 random bytes). */
 export const tokenValue = () => TOKEN_VALUE.generatedPrefix + randomBytes(TOKEN_VALUE.generatedBytes).toString('base64url')
 
-/** The token registry's phone side, faked (task brief B): `list()` and `createPhone()`. */
+/** The token registry's phone side, faked (task brief B): `list()` (the registry makes no phone entry itself any more, R1.5). */
 export class FakePhoneTokens {
   entries = []
-  made = []
-  createCalls = 0
-  failCreate = false
-  #seq = 0
   add(entry) { this.entries.push(Object.freeze({ entryKey: 'fbtest-entry-' + (this.entries.length + 1), label: 'fbtest', enabled: true, hosted: false, phone: false, ...entry })) }
   list() { return this.entries }
-  async createPhone() {
-    this.createCalls += 1
-    if (this.failCreate) throw Object.assign(new Error('fbtest: create failed'), { code: PAIRING.operationFailed })
-    this.#seq += 1
-    const made = { entryKey: 'fbtest-phone-' + this.#seq, label: PAIRING.label, value: tokenValue() }
-    this.made.push(made)
-    this.add({ entryKey: made.entryKey, label: made.label, phone: true })
-    return made
-  }
 }
 
 /** A tunnel port that records every configure (the supervisor is tested on its own). */
@@ -261,24 +248,26 @@ export function fakeTunnel(status = TUNNEL_OFF) {
 }
 
 /**
- * createPhone's ports: `phone` is the settings' phone section, `entries` the token entries,
- * `trusted` the answer of hostTrust (every call is recorded), `listener` DSH's listener facts.
+ * createPhone's ports (item 1, R1.7: {readSettings, tokens, hostTrust, listener, tunnel, logger}, no link, codes or
+ * DSH name): `phone` is the settings' phone section, `entries` the token entries, `trusted` the answer of hostTrust
+ * (every call is recorded), `listener` DSH's listener facts.
  */
-export function phoneDeps({ phone = {}, entries = [], trusted = true, listener = FIXTURE.listener, status = TUNNEL_OFF, dshName = FIXTURE.dshName } = {}) {
+export function phoneDeps({ phone = {}, entries = [], trusted = true, listener = FIXTURE.listener, status = TUNNEL_OFF } = {}) {
   const tokens = new FakePhoneTokens()
   for (const e of entries) tokens.add(e)
   const trustCalls = []
   const tunnel = fakeTunnel(status)
   const settings = { phone: { ...phone } }
+  const logger = recordingLogger()
   return {
-    settings, tokens, trustCalls, tunnel,
+    settings, tokens, trustCalls, tunnel, logger,
     deps: {
       readSettings: () => structuredClone(settings),
       tokens,
       hostTrust: (authority) => { trustCalls.push(authority); return trusted },
       listener: () => ({ ...listener }),
       tunnel,
-      dshName: () => dshName,
+      logger,
     },
   }
 }

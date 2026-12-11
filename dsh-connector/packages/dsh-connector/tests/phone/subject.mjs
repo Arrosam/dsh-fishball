@@ -3,12 +3,16 @@
  *
  *   src/phone/public-url.js   parsePublicMcpUrl(value) → frozen {set, valid[, url, host, hostname]}
  *   src/phone/index.js        parsePublicMcpUrl, originService({host, port, secure}), PHONE_PATHS,
- *                             createPhone({readSettings, tokens, hostTrust, listener, tunnel, dshName})
- *                               → {state(), sync(), pair()}, createTunnel, READY_REASON, TUNNEL_STATE, TUNNEL_REASON
+ *                             createPhone({readSettings, tokens, hostTrust, listener, tunnel, logger})
+ *                               → {state(), sync(), close()} (item 1, R1.7), createTunnel, READY_REASON, TUNNEL_STATE,
+ *                             TUNNEL_REASON, CONNECTION_MODE, pairingPayload, qrSvg, createPhoneRedemption (R1.3);
+ *                             doorRoutes (item 2)
  *   src/phone/tunnel.js       configText(plan, tunnelId), createTunnel({spawn, files, tmpdir, timers, now, logger})
  *                               → {configure(plan | undefined), status(), close()}
- *   src/phone/qr.js           pairingPayload({mcpUrl, token, dshName}), qrSvg(payload) → Promise<string>
+ *   src/phone/qr.js           pairingPayload({mcpUrl, token, dshName}) → the v1 payload, loadQrRenderer(),
+ *                             qrSvg(payload) → Promise<string>
  *   src/phone/redeem.js       createPhoneRedemption({tokenStore, tokenRegistry, pairStore}) → the ticket handler
+ *   src/phone/routes.js       doorRoutes({mcpHandler, tokenEndpoint, redemption}) → a frozen Map path → handler (item 2)
  *   src/mcp/http/gate.js      createHostTrust(facts) → (authority) → boolean; createRequestGate(facts)
  *   src/mcp/http/index.js     re-exports both
  *
@@ -37,6 +41,7 @@ export const publicUrlModule = (sdk) => bound(sdk, SUBJECT.publicUrl, SUBJECT.ex
 export const tunnelModule = (sdk) => bound(sdk, SUBJECT.tunnel, SUBJECT.exports.tunnel)
 export const qrModule = (sdk) => bound(sdk, SUBJECT.qr, SUBJECT.exports.qr)
 export const redeemModule = (sdk) => bound(sdk, SUBJECT.redeem, SUBJECT.exports.redeem)
+export const routesModule = (sdk) => bound(sdk, SUBJECT.routes, SUBJECT.exports.routes)
 export const gateModule = (sdk) => bound(sdk, SUBJECT.gate, SUBJECT.exports.gate)
 export const httpModule = (sdk) => bound(sdk, SUBJECT.httpIndex, SUBJECT.exports.httpIndex)
 

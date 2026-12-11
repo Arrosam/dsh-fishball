@@ -3,8 +3,8 @@
  * 2026-12-09: the connector itself starts and supervises `cloudflared`).
  *
  * `configure(plan)` says what should run: a plan `{credentialsFile, program, rules}`, each rule
- * `{hostname, paths, service, tls}` (zero-config-pairing.md §6: the phone's WebSocket path to the
- * tunnel origin; M3's rule: its paths to DSH's listener), or `undefined` (nothing). The caller
+ * `{hostname, paths, service, tls}` (M3's rule: its paths to DSH's listener), or `undefined`
+ * (nothing). The caller
  * (./index.js) decides when a tunnel is wanted; this module only runs it:
  * - a new plan stops the current run (if any) and starts one with the plan; the same plan again is a
  *   no-op, so the caller may call it on every settings change;

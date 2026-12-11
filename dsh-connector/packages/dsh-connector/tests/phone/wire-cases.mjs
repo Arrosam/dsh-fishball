@@ -1,8 +1,8 @@
 /**
  * PHONE-WIRE: the phone pieces wired in a real DSH (connector-world, one boot per SDK): the state route's phone
- * block and phone marker, the owner-only Pair phone route, and the retired redemption route (design §4.2 steps 1–4,
- * §5.3; task brief C, D; the lead 2026-12-11, R7): the ticket path is 404 on DSH's listener; owner-only refusal. The M3 flow end
- * to end (a v1 QR carrying a token) was superseded by zero-config pairing; its end-to-end rows are zcp-wire-cases.mjs.
+ * block and phone marker, and two routes DSH's listener does not serve: the redemption (design §5.3; the lead
+ * 2026-12-11, R7, kept by token-first: the ticket lives on the tunnel door only, ARCH §5) and the settings page's
+ * former Pair phone route (token-first item 1, R1.6). Each answers exactly as an unregistered path beside it.
  * The Public MCP URL host is one of the world's --trusted-host names; the credentials file does not exist, so the tunnel fails before spawning anything.
  */
 import assert from 'node:assert/strict'
@@ -48,11 +48,14 @@ export function registerWireCases(sdk) {
       assert.equal(ticket.json?.error, undefined, method + ': an OAuth answer: ' + ticket.text)
     }
   })
-  row('owner-only', 'Pair phone without the owner\'s login is refused and creates no entry', async () => {
+  // Token-first item 1 (R1.6): the settings page registers no Pair phone route; the owner's own POST there answers as
+  // a path nobody registered, and makes no token entry.
+  row('pair route gone', `the owner's POST ${PAIR_ROUTE.path} answers exactly as the unregistered ${PAIR_ROUTE.unregistered} (status and body) and makes no entry`, async () => {
     const w = await world(sdk)
     const before = (await stateOf(w)).entries.length
-    const res = await w.raw(HTTP.post, PAIR_ROUTE.path, { headers: { [HTTP.contentType]: HTTP.jsonType }, body: '{}' })
-    assert.notEqual(res.status, WORLD_HTTP.ok)
+    const [pair, control] = [await w.owner(HTTP.post, PAIR_ROUTE.path, {}), await w.owner(HTTP.post, PAIR_ROUTE.unregistered, {})]
+    assert.deepEqual([pair.status, pair.text], [control.status, control.text], 'the pair route answers ' + pair.status + ' ' + pair.text)
+    assert.notEqual(pair.status, WORLD_HTTP.ok)
     assert.equal((await stateOf(w)).entries.length, before)
   })
 }

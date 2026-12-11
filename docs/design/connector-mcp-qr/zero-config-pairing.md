@@ -1,5 +1,9 @@
 # Zero-config phone pairing — LAN direct + Cloudflare tunnel (design)
 
+> **Superseded** by docs/design/zero-config-pairing/ARCH.md (branch `design/phone-pairing-token-first`, owner decisions
+> D1–D3, 2026-12-11): QR v1 again, token first, tunnel only. The one-time codes, the code exchange, the phone listener
+> (LAN + WebSocket tunnel origin) and mDNS described here were removed on branch `feat/phone-pairing-token-first`.
+
 Status: **architecture approved by the owner** (verbatim: “局域网直连 + 中继一起规划”, “可选局域网或互联网连接”,
 hard requirement “用户完全不需要任何配置就能配对手机”). Phase 1 (LAN direct) is implemented and live-tested on
 branch `feat/zero-config-pairing`. Phase 2 (internet): the owner chose (2026-12-10, verbatim) **“用 Cloudflare

@@ -1,15 +1,16 @@
 /**
- * The phone credential's redemption (docs/design/connector-mcp-qr §5.3; owner decisions Q2, Q4, Q7),
- * run only by the pairing exchange (./exchange.js) on the phone listener, inside the token endpoint's
- * pipeline. (Its own public route, PATHS.ticket, went with QR v1.) Not an OAuth grant.
+ * The phone credential's redemption (docs/design/connector-mcp-qr §5.3; owner decisions Q2, Q4, Q7;
+ * docs/design/zero-config-pairing/ARCH.md §5), run at PATHS.ticket inside the token endpoint's
+ * pipeline. Not an OAuth grant.
  *
  * The credential is the machine client's (Q2: id + token): the QR's token as the client secret and
- * the phone's own agent id as the client id. Admitted only for an entry **Pair phone** made:
+ * the phone's own agent id as the client id. Admitted only for a phone entry (`phone: true`: one the
+ * owner exposed through a QR):
  * - unpaired: the id is bound as a machine pair (so `client_credentials` keeps working) asking for
  *   the name "Fishball Mobile" (a clash gets a generated name, the pair store's rule);
  * - already paired to this id: the same success again (a retry after a lost answer);
  * - an id another pair holds: `invalid_grant` `id-taken`, not counted (ID_TAKEN). The pair store's
- *   bind is the one judge of it, so two exchanges racing for one id get one success and one
+ *   bind is the one judge of it, so two redemptions racing for one id get one success and one
  *   `id-taken`;
  * - anything else (no match, not a phone entry, paired to another id — "the token stops working"
  *   once the scan bound it, Q2/Q4) is the one counted `invalid_client`, so the answer never tells which.
@@ -18,18 +19,16 @@
 import { OAUTH_ERROR, REFUSAL, oauthUrls } from '../../mcp-schema/index.js'
 import { authenticate, issueAccess } from '../mcp/oauth/index.js'
 import { isPageBound } from '../pairs/index.js'
-import { EXCHANGE_REFUSAL, PHONE_AGENT, REDEEM_FIELD } from './constants.js'
+import { PHONE_AGENT, REDEEM_FIELD, REDEEM_REFUSAL } from './constants.js'
 
 /** A GrantHandler refusal: the OAuth `error`, whether it counts as a failure, and an optional `error_description`. */
-export const refused = (error, countedFailure, description = undefined) =>
+const refused = (error, countedFailure, description = undefined) =>
   Object.freeze({ ok: false, error, countedFailure, ...(description === undefined ? {} : { description }) })
 // No secret at all guesses nothing (as client_credentials): not counted.
 const UNAUTHENTICATED = refused(OAUTH_ERROR.invalidClient, false)
 const BAD_CREDENTIAL = refused(OAUTH_ERROR.invalidClient, true)
-/** The id names another agent here: judged only after the code and the entry's secret, so only a code holder learns it. */
-export const ID_TAKEN = refused(OAUTH_ERROR.invalidGrant, false, EXCHANGE_REFUSAL.idTaken)
-/** Whether a redemption answer is the id-taken refusal (judged by value: the answer is a GrantResult, not an identity). */
-export const isIdTaken = (result) => result.ok === false && result.error === ID_TAKEN.error && result.description === ID_TAKEN.description
+/** The id names another agent here: judged only after the entry's secret, so only a token holder learns it. */
+const ID_TAKEN = refused(OAUTH_ERROR.invalidGrant, false, REDEEM_REFUSAL.idTaken)
 
 /**
  * @param deps.tokenStore - the K1 `OAuthTokenStore` (`putAccess`)

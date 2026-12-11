@@ -1,7 +1,7 @@
 /**
  * The redemption world (design §5.3; task brief C). The lead, 2026-12-11 (R7): DSH's listener no longer registers the
- * ticket route; the redemption runs only inside the pairing exchange, through the same token-endpoint pipeline. This
- * world keeps that pipeline around the handler, mounted on the harness's own server at the K1 path PATHS.ticket (a
+ * ticket route (token-first: it is on the tunnel door's route map only, door-world.mjs). This world keeps the
+ * token-endpoint pipeline around the handler, mounted on the harness's own server at the K1 path PATHS.ticket (a
  * test mount, not DSH's listener), and offers the handler itself as `redemption` for direct handle() rows.
  * It wires the real token store, failure limiter, bearer
  * verifier and token endpoint of C-OAUTH (bound as ../oauth/subject.mjs binds them), the real

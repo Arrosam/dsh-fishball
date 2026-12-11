@@ -156,8 +156,8 @@ export function registerSettingsPageCases(sdk) {
   row(sdk, ID.plat03, '1 (routes)', 'without optional ports the settings page serves exactly two routes: POST create and GET notice, at the relayed paths', async (t) => {
     const { routes } = await routeWorld(t, sdk)
     const mod = await pageModule(sdk)
-    // Amended by M3 (docs/design/connector-mcp-qr §4.2): the route table also names phonePair; without a pairPhone port it is not served.
-    assert.deepEqual(mod[SUBJECT.constants].route, { create: ROUTE.create, notice: ROUTE.notice, state: ROUTE.state, quickAccess: ROUTE.quickAccess, phonePair: ROUTE.phonePair })
+    // M3 added phonePair to the route table; token-first item 1 (R1.6) removed it again.
+    assert.deepEqual(mod[SUBJECT.constants].route, { create: ROUTE.create, notice: ROUTE.notice, state: ROUTE.state, quickAccess: ROUTE.quickAccess })
     assert.equal(mod[SUBJECT.constants].maxBodyBytes, ROUTE.maxBodyBytes)
     assert.deepEqual(routeSet(routes), [...PATHS.two].sort())
   })

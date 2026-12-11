@@ -1,41 +1,34 @@
 /**
- * PHONE-READY, PHONE-SYNC, PHONE-PAIR and PHONE-QR: the phone module's readiness, tunnel wish and
- * pairing (design §3.2 "Wanted", §3.3, §4.1, §5.1–§5.2; task brief A.6).
+ * PHONE-READY, PHONE-SYNC, PHONE-MODE and PHONE-CLOSE: the phone module's readiness, tunnel wish and lifecycle
+ * (design §3.2 "Wanted", §3.3; task brief A.6), as the token-first item 1 leaves it (R1.7, the lead 2026-12-11):
+ * createPhone({readSettings, tokens, hostTrust, listener, tunnel, logger}) → {sync, state, close}; no pair(), no link,
+ * no codes, no DSH name.
  *
- * - state(): Decision Table over URL (unset / invalid / valid) × trusted × credentials, in the
- *   brief's precedence (one test per rule).
- * - sync(): Decision Table over URL validity × credentials × phone entries (enabled, disabled,
- *   non-phone) → configure(plan) or configure(undefined); Equivalence Partitioning on the plan's
- *   fields (program default, '~/' expansion, TLS listener, hostname without port). Amended by zero-config pairing
- *   (§6.2): the plan is {credentialsFile, program, rules}; with no tunnel origin M3's rule is the only one.
- * - pair() and the QR payload: superseded by zero-config pairing (zero-config-pairing.md §2, §4): Pair phone no
- *   longer needs readiness, makes no token entry and draws QR v2; see zcp-phone-cases.mjs and zcp-codes-cases.mjs.
- *   The readiness rows stay: the M3 tunnel card (Advanced → Phone) still shows them; they gate nothing.
- * - qr.js: the SVG is the qrcode drawing of exactly the payload (fails when this checkout lacks qrcode).
- * Level: unit over src/phone/index.js and src/phone/qr.js with fake ports (fakes.mjs).
+ * - state(): Decision Table over URL (unset / invalid / valid) × trusted × credentials, in the brief's precedence (one
+ *   test per rule); the key set is exactly the eight M3 keys (no connection, relay, tunnelHost, link, pairings).
+ * - sync(): Decision Table over URL validity × credentials × phone entries (enabled, disabled, non-phone) →
+ *   configure(plan) or configure(undefined); Decision Table over phone.connection (auto / internet publish, lan
+ *   publishes nothing); Equivalence Partitioning on the plan's fields (program default, '~/' expansion, TLS listener,
+ *   hostname without port). The plan is {credentialsFile, program, rules: [M3's rule]}.
+ * - close(): State Transition (open → closed): the tunnel is closed.
+ * The QR drawing moved to qr-cases.mjs (QR v1). Level: unit over src/phone/index.js with fake ports (fakes.mjs).
  */
 import assert from 'node:assert/strict'
 import os from 'node:os'
 import path from 'node:path'
 import { caseTest } from 'dsh-connector-test-helpers/cases'
-import { FIXTURE, PAIRING, PHONE_PATH_LIST, PHONE_STATE_KEYS, PUBLIC_URL, READY_REASON, TUNNEL_STATE } from './constants.mjs'
+import { CONNECTION, FIXTURE, PAIRING, PHONE_PATH_LIST, PHONE_STATE_KEYS, PUBLIC_URL, READY_REASON, SUBJECT, TUNNEL_STATE } from './constants.mjs'
 import { phoneDeps } from './fakes.mjs'
-import { fakeLink, idleCodes } from './zcp-fakes.mjs'
-import { requireQrcode } from './zcp-subject.mjs'
-import { makePhone, phoneModule, qrModule } from './subject.mjs'
+import { makePhone, phoneModule } from './subject.mjs'
 
 const ID = Object.freeze({
-  ready: 'PHONE-READY-DT-01', readyEp: 'PHONE-READY-EP-01', sync: 'PHONE-SYNC-DT-01', plan: 'PHONE-SYNC-EP-01', qr: 'PHONE-QR-EP-01',
+  ready: 'PHONE-READY-DT-01', readyEp: 'PHONE-READY-EP-01', sync: 'PHONE-SYNC-DT-01', plan: 'PHONE-SYNC-EP-01', mode: 'PHONE-MODE-DT-01', close: 'PHONE-CLOSE-ST-01', shape: 'PHONE-SHAPE-EP-01',
 })
 /** A ready phone's settings (valid URL, credentials set). */
 const READY = Object.freeze({ publicMcpUrl: PUBLIC_URL.valid, tunnelCredentialsFile: FIXTURE.credentialsFile })
 const PHONE_ON = Object.freeze({ phone: true, enabled: true })
 /** A status the fake tunnel answers, to show state() passes it through. */
 const TUNNEL_SEEN = Object.freeze({ state: TUNNEL_STATE.restarting, reason: 'exited', restarts: 2 })
-/** qrcode's own drawing of `payload` (the package is loaded only by the rows that need it). */
-const qrcodeSvg = async (payload) => (await import(PAIRING.qrcode)).default.toString(payload, { ...PAIRING.qrOptions })
-/** A payload to draw (fixture data). */
-const SAMPLE_PAYLOAD = 'fishball://pair?v=2&id=x&eps=lan%40192.0.2.1%3A1&fp=y&code=z&n=Studio%20DSH'
 
 /** [rule, phone settings, trusted, expected fields] — precedence: URL unset, invalid, untrusted, no credentials. */
 const READY_TABLE = Object.freeze([
@@ -52,15 +45,16 @@ const READY_TABLE = Object.freeze([
 const pick = (object, keys) => Object.fromEntries(keys.map((k) => [k, object[k]]))
 
 export function registerPhoneCases(sdk) {
+  /** A phone over exactly the R1.7 ports (fakes.mjs phoneDeps): nothing else is handed to createPhone. */
   const world = async (options) => {
     const env = phoneDeps(options)
-    env.phone = await makePhone(sdk, { ...env.deps, link: fakeLink(), codes: idleCodes() })
+    env.phone = await makePhone(sdk, env.deps)
     return env
   }
   /**
-   * The plan sync() should hand the tunnel for `phone` settings and `listener` (task brief A.6; zero-config-pairing.md
-   * §6.2: {credentialsFile, program, rules}). The link has no tunnel origin here, so M3's rule is the only one.
-   * `override` replaces plan fields (credentialsFile, program) and rule fields (hostname).
+   * The plan sync() should hand the tunnel for `phone` settings and `listener` (task brief A.6; {credentialsFile,
+   * program, rules}: M3's rule is the only one). `override` replaces plan fields (credentialsFile, program) and the
+   * rule's hostname.
    */
   const expectedPlan = async (phone, listener = FIXTURE.listener, { hostname, ...top } = {}) => ({
     credentialsFile: phone.tunnelCredentialsFile,
@@ -78,6 +72,21 @@ export function registerPhoneCases(sdk) {
     return env.tunnel.configures.at(-1)
   }
 
+  // ---------------------------------------------------------------- the phone's shape (R1.7)
+  caseTest(sdk, ID.shape, 'members', `createPhone(...) answers exactly {${SUBJECT.phoneMembers.join(', ')}} as functions: no pair()`, async () => {
+    const env = await world()
+    const names = new Set()
+    for (let o = env.phone; o && o !== Object.prototype; o = Object.getPrototypeOf(o)) for (const n of Object.getOwnPropertyNames(o)) if (n !== 'constructor' && typeof env.phone[n] === 'function') names.add(n)
+    const members = [...names].sort()
+    assert.deepEqual(members, [...SUBJECT.phoneMembers].sort())
+    assert.equal(env.phone.pair, undefined, 'the phone still has pair()')
+  })
+  caseTest(sdk, ID.shape, 'state keys', `state() has exactly the keys ${PHONE_STATE_KEYS.join(', ')} (no connection, relay, tunnelHost, link, pairings)`, async () => {
+    const env = await world({ phone: { ...READY, connection: CONNECTION.internet, tunnelHostname: FIXTURE.otherHostname }, entries: [PHONE_ON] })
+    await env.phone.sync()
+    assert.deepEqual(Object.keys(env.phone.state()).sort(), [...PHONE_STATE_KEYS].sort())
+  })
+
   // ---------------------------------------------------------------- state()
   caseTest(sdk, ID.readyEp, 'reasons', 'READY_REASON is exactly the four reason words', async () => {
     assert.deepEqual(Object.values((await phoneModule(sdk)).READY_REASON).sort(), Object.values(READY_REASON).sort())
@@ -86,8 +95,6 @@ export function registerPhoneCases(sdk) {
     caseTest(sdk, ID.ready, rule, `state() → ${JSON.stringify(expected)}; tunnel is tunnel.status()`, async () => {
       const env = await world({ phone, trusted, status: TUNNEL_SEEN })
       const state = env.phone.state()
-      // Amended by zero-config pairing: state() also carries connection, relay, link and pairings (zcp-phone-cases.mjs).
-      for (const key of PHONE_STATE_KEYS) assert.ok(Object.hasOwn(state, key), 'state() has no ' + key)
       assert.deepEqual(pick(state, Object.keys(expected)), expected)
       assert.deepEqual(state.tunnel, { ...TUNNEL_SEEN })
     })
@@ -120,6 +127,25 @@ export function registerPhoneCases(sdk) {
       else assert.equal(lastConfigure(env), undefined)
     })
   }
+  // R11 kept (owner decision M2, 2026-12-11): Same Wi-Fi publishes nothing; auto and internet publish M3's rule.
+  const MODES = Object.freeze([[CONNECTION.auto, true], [CONNECTION.internet, true], [CONNECTION.lan, false]])
+  for (const [mode, wanted] of MODES) {
+    caseTest(sdk, ID.mode, mode, `phone.connection ${mode}, a valid URL, credentials and an enabled phone entry: sync() → configure(${wanted ? 'plan' : 'undefined'})`, async () => {
+      const phone = { ...READY, [CONNECTION.field]: mode }
+      const env = await world({ phone, entries: [PHONE_ON] })
+      await env.phone.sync()
+      if (wanted) assert.deepEqual(lastConfigure(env), await expectedPlan(phone))
+      else assert.equal(lastConfigure(env), undefined)
+    })
+  }
+  caseTest(sdk, ID.mode, 'lan → auto', 'phone.connection lan, then auto (the next sync): configure(undefined), then configure(plan)', async () => {
+    const env = await world({ phone: { ...READY, [CONNECTION.field]: CONNECTION.lan }, entries: [PHONE_ON] })
+    await env.phone.sync()
+    assert.equal(lastConfigure(env), undefined)
+    env.settings.phone[CONNECTION.field] = CONNECTION.auto
+    await env.phone.sync()
+    assert.deepEqual(lastConfigure(env), await expectedPlan(env.settings.phone))
+  })
   const PLANS = Object.freeze([
     ['program set', { ...READY, cloudflared: FIXTURE.program }, FIXTURE.listener, {}],
     ...FIXTURE.blanks.map(([part, blank]) => [`program ${part}`, { ...READY, cloudflared: blank }, FIXTURE.listener, { program: PAIRING.defaultProgram }]),
@@ -136,21 +162,27 @@ export function registerPhoneCases(sdk) {
       assert.deepEqual(lastConfigure(env), await expectedPlan(phone, listener, override))
     })
   }
+  caseTest(sdk, ID.plan, 'tunnel hostname ignored', 'phone.tunnelHostname set (kept as a setting until item 5, read by nothing): the plan is M3\'s alone', async () => {
+    const phone = { ...READY, [CONNECTION.tunnelHostname]: FIXTURE.otherHostname }
+    const env = await world({ phone, entries: [PHONE_ON] })
+    await env.phone.sync()
+    assert.deepEqual(lastConfigure(env), await expectedPlan(phone))
+  })
+  caseTest(sdk, ID.sync, 'last entry off', 'planned for an enabled phone entry; the entry switched off: the next sync() → configure(undefined)', async () => {
+    const env = await world({ phone: { ...READY }, entries: [PHONE_ON] })
+    await env.phone.sync()
+    assert.notEqual(lastConfigure(env), undefined)
+    env.tokens.entries = env.tokens.entries.map((e) => Object.freeze({ ...e, enabled: false }))
+    await env.phone.sync()
+    assert.equal(lastConfigure(env), undefined)
+  })
 
-  // ---------------------------------------------------------------- qr.js (the drawing)
-  const qrRow = (part, title, fn) => caseTest(sdk, ID.qr, part, title, async () => {
-    await requireQrcode()
-    await fn()
-  })
-  qrRow('svg', 'qrSvg(payload) resolves the qrcode SVG (error correction M) of exactly the payload', async () => {
-    const svg = await (await qrModule(sdk)).qrSvg(SAMPLE_PAYLOAD)
-    assert.ok(svg.startsWith(PAIRING.svgStart))
-    assert.equal(svg, await qrcodeSvg(SAMPLE_PAYLOAD))
-  })
-  qrRow('renderer', 'loadQrRenderer() resolves a drawer whose SVG equals qrSvg\'s', async () => {
-    const mod = await qrModule(sdk)
-    assert.equal(typeof mod.loadQrRenderer, 'function', 'qr.js exports no loadQrRenderer()')
-    const draw = await mod.loadQrRenderer()
-    assert.equal(await draw(SAMPLE_PAYLOAD), await mod.qrSvg(SAMPLE_PAYLOAD))
+  // ---------------------------------------------------------------- close()
+  caseTest(sdk, ID.close, 'closes the tunnel', 'a synced phone, then close(): the tunnel is closed once', async () => {
+    const env = await world({ phone: { ...READY }, entries: [PHONE_ON] })
+    await env.phone.sync()
+    assert.equal(env.tunnel.closes, 0)
+    await env.phone.close()
+    assert.equal(env.tunnel.closes, 1)
   })
 }
