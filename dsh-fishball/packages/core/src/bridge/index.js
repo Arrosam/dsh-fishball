@@ -42,11 +42,11 @@
  * renamed (other targets are untouched). `close()` (removal, URL edit) withdraws everything, and a
  * call reaching a closed façade sends nothing.
  */
-import { randomUUID } from 'node:crypto'
+import { createHmac, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { LINK, TARGETS } from '../../contracts/constants.js'
 import { isEventType } from '../link/schema.js'
-import { CODE, FACADE, LOG, MISUSE, TEXT, TOOL_OUTPUT, TOOL_TEXT } from './constants.js'
+import { CODE, FACADE, LOG, MARKER, MISUSE, TEXT, TOOL_OUTPUT, TOOL_TEXT } from './constants.js'
 import { imageContent } from './image.js'
 import { offerOf } from './names.js'
 
@@ -163,8 +163,8 @@ function splitSchema(schema, at = [], words = []) {
 
 /**
  * A tool's description (MULTI-0 security amendment; SEC-M1, security review 2026-12-08). Everything a server wrote
- * is untrusted data inside a random-marker block, with one fresh local marker per description, so no server text
- * can close a block or imitate core's own lines:
+ * is untrusted data inside a marker block, with one marker per target and tool that the server cannot predict
+ * (`markerOf`), so no server text can close a block or imitate core's own lines:
  * - with a label, first the server's name: `TARGETS.text.toolSource` over its JSON-quoted value in a block;
  *   before any discovery there is no server text at all, so no block: a trusted line names the target by its
  *   state instead (`TEXT.unnamedTarget`); then a trusted line gives the local target id, which tells two equal
@@ -175,8 +175,7 @@ function splitSchema(schema, at = [], words = []) {
  *   line after the block says when the description was cut. The schema's length is bounded before this, by
  *   `offerFor`. Only the words, not the whole schema, are shown again, so the schema's structure is sent once.
  */
-function describe(label, tool, words, { descriptionChars }) {
-  const marker = randomUUID()
+function describe(label, tool, words, { descriptionChars }, marker) {
   const fenced = (...lines) => [TEXT.untrustedOpen(marker), ...lines, TEXT.untrustedClose(marker)]
   const source = label === undefined ? [] : [
     ...(label.name === null ? [TEXT.unnamedTarget] : fenced(TARGETS.text.toolSource(JSON.stringify(label.name)))),
@@ -186,6 +185,20 @@ function describe(label, tool, words, { descriptionChars }) {
   const cut = description.length > descriptionChars
   const own = fenced(TEXT.descriptionField + JSON.stringify(description.slice(0, descriptionChars).join('')), TEXT.schemaField + JSON.stringify(words))
   return [...source, TEXT.toolText, ...own, ...(cut ? [TEXT.descriptionCut(descriptionChars)] : [])].join(TEXT.lineEnd)
+}
+
+/**
+ * A tool's block marker (`MARKER`): stable for one key, target and raw tool name, unpredictable without the key.
+ * @param {string} key the per-install marker key
+ * @param {string | undefined} targetId the façade's target (none for a single-link façade)
+ * @param {string} name the tool's raw (connector) name
+ */
+function markerOf(key, targetId, name) {
+  const digest = createHmac(MARKER.hash, key).update(JSON.stringify([targetId ?? null, name])).digest().subarray(0, MARKER.uuidBytes)
+  for (const { byte, keep, set } of [MARKER.version, MARKER.variant]) digest[byte] = (digest[byte] & keep) | set
+  const hex = digest.toString(MARKER.hex)
+  let at = 0
+  return MARKER.hexGroups.map((length) => hex.slice(at, at += length)).join(MARKER.groupSeparator)
 }
 
 /**
@@ -228,17 +241,21 @@ export function presentEvent(event) {
  * @param {() => {descriptionChars: number, schemaChars: number}} [options.toolText] SEC-M1: the bounds on a
  *   target's own tool text (`TOOL_TEXT`), read at each (re)registration of the offer (a tools list, a reconnect, a
  *   rename, a new mount); default `TOOL_TEXT.defaults`
+ * @param {string} [options.markerKey] the per-install key every tool's block marker is derived from (`markerOf`);
+ *   default: a fresh random key of this façade, so its markers are stable for the façade's life only
  * @param {(name: string, args: object, result: object) => void} [options.called] told of every
  *   call that reached the connector and answered, with the tool's raw name, its arguments and the
  *   answer (the target collection refreshes its running sessions after Fishball's own calls). A
  *   listener's failure is logged and never changes the answer.
  */
-export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = async () => true, attachments = () => undefined, logger, naming = BARE_NAMING, guard, toolText = () => TOOL_TEXT.defaults, called }) {
+export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = async () => true, attachments = () => undefined, logger, naming = BARE_NAMING, guard, toolText = () => TOOL_TEXT.defaults, markerKey = randomUUID(), called }) {
   if (!isPortLink(link)) throw new TypeError(MISUSE.link)
   // Checked here so a wrong port fails at wiring time, not as a refused call at the model's turn.
   if (typeof gate?.send !== 'function') throw new TypeError(MISUSE.gate)
   if (typeof imagesSupported !== 'function') throw new TypeError(MISUSE.imagesSupported)
   if (typeof toolText !== 'function') throw new TypeError(MISUSE.toolText)
+  // An empty key would make every marker public (an HMAC anyone can compute).
+  if (typeof markerKey !== 'string' || markerKey === '') throw new TypeError(MISUSE.markerKey)
   const mounts = new Set()
   const listeners = new Set()
   // Connector names already logged as not offered: each is logged once, not on every re-list.
@@ -301,7 +318,7 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
     const { schema, words } = splitSchema(tool.inputSchema)
     const definition = {
       name: modelName,
-      description: describe(label, tool, words, limitsOf(toolText())),
+      description: describe(label, tool, words, limitsOf(toolText()), markerOf(markerKey, label?.targetId, name)),
       // Core's own guard argument is added after the server's words are taken out: its text is core's.
       parameters: guard?.tools.includes(name) ? withArgument(schema, guard) : schema,
       output: { schema: TOOL_OUTPUT.schema, render },
@@ -335,6 +352,7 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
 
   /** Withdraw one mount's tools; a disposer that throws (a scope already gone) stops no other. */
   function withdraw(mount) {
+    mount.snapshot = null
     for (const dispose of mount.disposers.splice(0)) {
       try { dispose() } catch (error) { logger?.warn(LOG.withdrawFailed, codeOf(error)) }
     }
@@ -347,10 +365,22 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
    * one bad contributed tool must not take the core tools away with it.
    */
   function sync(mount, atomic = false) {
+    const next = offer.offered.map((entry) => ({ entry, definition: definitionOf(entry) }))
+    const snapshot = next.map(({ entry, definition }) => ({
+      name: entry.name,
+      modelName: definition.name,
+      description: definition.description,
+      parameters: definition.parameters,
+    }))
+    // A re-list that changes nothing the model sees (a reconnect's) keeps the registered tools: withdrawing and
+    // registering them again would at best change nothing and at worst reorder the manager's tool list, a prompt change.
+    if (!atomic && mount.snapshot !== null && isDeepStrictEqual(mount.snapshot, snapshot)) return
     withdraw(mount)
-    for (const entry of offer.offered) {
-      try { mount.disposers.push(mount.tools.register(definitionOf(entry))) }
+    let failed = false
+    for (const { entry, definition } of next) {
+      try { mount.disposers.push(mount.tools.register(definition)) }
       catch (error) {
+        failed = true
         logger?.warn(LOG.registerFailed, logName(entry.modelName), codeOf(error))
         // A rename registers all of its new names or none (see the header): no mixed set. The
         // target's tools stay unavailable, the failure shows in its view (`renameFailed`), and every
@@ -358,6 +388,8 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
         if (atomic) { withdraw(mount); renameFailed = true; return }
       }
     }
+    // After a failed registration the next re-list registers the whole offer again, so the failed tool is retried.
+    mount.snapshot = failed ? null : snapshot
   }
 
   /**
@@ -444,7 +476,7 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
   /** Offer the tools into one DSH `tools` service (an agent scope); returns its disposer. */
   function mount(tools) {
     if (closed) return () => {}
-    const entry = { tools, disposers: [] }
+    const entry = { tools, disposers: [], snapshot: null }
     mounts.add(entry)
     sync(entry)
     return () => { if (mounts.delete(entry)) withdraw(entry) }

@@ -25,6 +25,7 @@ import { applyPersona } from './persona.js'
 import { installDirectReplies } from './direct-reply.js'
 import { installManagerPtc, MANAGER_PTC } from './ptc.js'
 import { installManagerMailGuard } from './mail-guard.js'
+import { mcpSettled } from './mcp-ready.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
 
 const MANAGER_SESSION = Object.freeze({
@@ -255,6 +256,8 @@ export function createManagerSession(ctx, options) {
   let started = false
   let closed = false
   let stopWatchingAgents
+  // Aborted by close(): a first-turn gate still waiting (mcp-ready.js) never outlives this module.
+  const lifetime = new AbortController()
   // The switch of a clear in flight: activations wait for it, so none opens the old Session.
   let switching
   // The whole clear in flight, its open included: a second request joins it.
@@ -841,10 +844,15 @@ export function createManagerSession(ctx, options) {
     if (closed || started) return
     // DSH releases queued work after this hook, so mount every Fishball contribution here, not
     // just the persona. Recovery can wake the agent and must stay outside factory maintenance.
-    stopWatchingAgents = ctx.on?.(MANAGER_SESSION.agentCreated, async ({ agent: live }) => {
+    stopWatchingAgents = ctx.on?.(MANAGER_SESSION.agentCreated, async ({ agent: live, signal }) => {
       if (closed || live.id !== sessionId) return
       // Reconcile restored mail before DSH can admit queued work, including native opens.
       await prepareMailWake?.(live)
+      // DSH admits no queued input until this hook settles, whatever wakes the manager (page, notice, reminder,
+      // native resume), so the first turn is held here until every MCP server has finished connecting and its
+      // tools are in the first request (mcp-ready.js).
+      await mcpSettled(ctx, AbortSignal.any([lifetime.signal, signal].filter(Boolean)))
+      if (closed || signal?.aborted) return
       if (compositions.has(live)) return
       await composeOwn(live.ctx, live)
       void live.whenIdle().then(() => { if (!closed && ctx.get(services.agents)?.get(live.id) === live) return prepare() })
@@ -856,6 +864,7 @@ export function createManagerSession(ctx, options) {
   function close() {
     if (closed) return
     closed = true
+    lifetime.abort()
     stopWatchingAgents?.()
     listeners.clear()
   }

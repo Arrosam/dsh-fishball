@@ -12,7 +12,8 @@
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { FIXTURE } from './constants.mjs'
+import { sleep } from 'fishball-test-helpers/wait'
+import { FIXTURE, WAIT } from './constants.mjs'
 import { bridgeExport } from './subject.mjs'
 import { AgentFacadeWorld, FacadeWorld } from './world.mjs'
 import { FakeLink } from './fakes.mjs'
@@ -87,6 +88,32 @@ function triples(words) {
 const expectTriples = (list) => list.map(([at, key, value]) => json([at.map(String), key, value])).sort()
 
 const text = (offered, n) => offeredTool(offered, n).description
+
+/** Prompt-cache stability (1): the marker's required shape and the keys and targets its rows vary. */
+const MARKER = Object.freeze({
+  uuidV8: /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+  keys: Object.freeze({ a: 'fbtest-marker-key-a', b: 'fbtest-marker-key-b' }),
+  /** One character, a long key and a non-ASCII one. */
+  edgeKeys: Object.freeze(['k', 'K'.repeat(1024), '鍵-🔑']),
+  otherTarget: Object.freeze({ name: WORLD_TARGET.name, targetId: 'fbtest-target-2' }),
+  renamedTarget: Object.freeze({ name: 'FBTEST Renamed Server', targetId: WORLD_TARGET.targetId }),
+})
+const namingFor = (target) => ({ finalName: undefined, admit: () => true, label: () => ({ ...target }) })
+/** One façade over `tools` mounted on a recording registry; `text(n)` is tool n's registered description, read live. */
+async function described(t, tools, options = {}) {
+  const w = await FacadeWorld.open(t, { tools }, options)
+  const text = (n) => {
+    const definition = [...w.registered].find((d) => d.name === modelNameOf(n))
+    assert.ok(definition, 'tool ' + n + ' is not registered')
+    return definition.description
+  }
+  return { w, text }
+}
+/** The marker of the one listed tool in a fresh façade with `options`. */
+async function markerOf(t, listed, options) {
+  const n = Number(listed.name.slice(publicName('').length))
+  return (await parse((await described(t, [listed], options)).text(n))).marker
+}
 
 export function registerSecToolTextCases() {
   // ------------------------------------------------------------------ items 1, 2: the frame
@@ -361,5 +388,107 @@ export function registerSecToolTextCases() {
     w.link.listChanged(tools)
     const third = await w.offered()
     assert.equal((await parse(text(third, 1))).description, 'abcde')
+  })
+
+  caseTest('SEC-M1-ST-02', 'stable random markers across identical re-lists', 're-listing identical tools (e.g. after an hourly token-refresh reconnect) keeps byte-identical descriptions and markers per tool, while distinct tools still carry distinct random UUID markers', async (t) => {
+    const naming = { finalName: undefined, admit: () => true, label: () => ({ ...WORLD_TARGET }) }
+    const tools = [tool(1, 'Desc one'), tool(2, 'Desc two')]
+    const w = await open(t, tools, { naming })
+    const first = await w.offered()
+    const d1Before = text(first, 1)
+    const d2Before = text(first, 2)
+    const p1Before = await parse(d1Before)
+    const p2Before = await parse(d2Before)
+    assert.notEqual(p1Before.marker, p2Before.marker)
+    // Simulate a reconnect re-listing the exact same tools (fresh objects, same content).
+    w.link.listChanged([tool(1, 'Desc one'), tool(2, 'Desc two')])
+    const second = await w.offered()
+    assert.equal(text(second, 1), d1Before, 'unchanged tool 1 description mutated across re-list')
+    assert.equal(text(second, 2), d2Before, 'unchanged tool 2 description mutated across re-list')
+    // Adding a third tool keeps existing tools' markers intact and gives the new tool its own distinct marker.
+    w.link.listChanged([tool(1, 'Desc one'), tool(2, 'Desc two'), tool(3, 'Desc three')])
+    const third = await w.offered()
+    assert.equal(text(third, 1), d1Before)
+    assert.equal(text(third, 2), d2Before)
+    const p3 = await parse(text(third, 3))
+    assert.notEqual(p3.marker, p1Before.marker)
+    assert.notEqual(p3.marker, p2Before.marker)
+  })
+
+  // ------------------------------------------------------------------ prompt-cache stability: deterministic markers
+  // Requirement (prompt-cache-stability (1)): marker = HMAC-SHA256(markerKey, target id (none without naming) + the
+  // tool's raw connector name), UUID-shaped (RFC 9562 version 8). The exact HMAC input encoding is not specified, so
+  // these rows check the derivation's properties (equal inputs → equal bytes; each input changes it), never a digest.
+  caseTest('SEC-M1-ST-03', 'restart with the same key, target', 'two façades (a restart or hot reload) created with the same markerKey and target id offer byte-identical descriptions for the same tools', async (t) => {
+    const first = await described(t, [tool(1, 'Desc one'), tool(2, 'Desc two')], { markerKey: MARKER.keys.a, naming: namingFor(WORLD_TARGET) })
+    const before = [first.text(1), first.text(2)]
+    await first.w.close()
+    const second = await described(t, [tool(1, 'Desc one'), tool(2, 'Desc two')], { markerKey: MARKER.keys.a, naming: namingFor(WORLD_TARGET) })
+    assert.deepEqual([second.text(1), second.text(2)], before, 'the restarted façade changed a description')
+  })
+  caseTest('SEC-M1-ST-03', 'restart with the same key, no naming', 'without naming (no target id) two façades with the same markerKey still offer byte-identical descriptions', async (t) => {
+    const first = await described(t, [tool(1, 'Desc one')], { markerKey: MARKER.keys.a })
+    const before = first.text(1)
+    await first.w.close()
+    assert.equal((await described(t, [tool(1, 'Desc one')], { markerKey: MARKER.keys.a })).text(1), before)
+  })
+
+  // [row, variant façade options, variant tool, marker equal to the base's?] — base: key a, WORLD_TARGET, tool 1 'Desc one'.
+  const MARKER_ROWS = [
+    ['same key, target and tool', {}, tool(1, 'Desc one'), true],
+    ['key differs', { markerKey: MARKER.keys.b }, tool(1, 'Desc one'), false],
+    ['target id differs', { naming: namingFor(MARKER.otherTarget) }, tool(1, 'Desc one'), false],
+    ['no naming (no target id)', { naming: undefined }, tool(1, 'Desc one'), false],
+    ['tool name differs', {}, tool(2, 'Desc one'), false],
+    ['only the target name differs', { naming: namingFor(MARKER.renamedTarget) }, tool(1, 'Desc one'), true],
+    ['only the description differs', {}, tool(1, 'Another description'), true],
+  ]
+  for (const [row, variant, listed, equal] of MARKER_ROWS) {
+    caseTest('SEC-M1-DT-03', 'marker inputs: ' + row, `the marker of a second façade (${row}) is ${equal ? 'equal to' : 'different from'} the base façade's: only markerKey, target id and the raw tool name derive it`, async (t) => {
+      const base = { markerKey: MARKER.keys.a, naming: namingFor(WORLD_TARGET) }
+      const expected = await markerOf(t, tool(1, 'Desc one'), base)
+      const options = { ...base, ...variant }
+      if (options.naming === undefined) delete options.naming
+      const actual = await markerOf(t, listed, options)
+      assert.match(actual, MARKER.uuidV8)
+      if (equal) assert.equal(actual, expected)
+      else assert.notEqual(actual, expected)
+    })
+  }
+
+  caseTest('SEC-M1-BVA-09', 'UUID version 8 shape', 'for short, long and non-ASCII keys, without a key, with and without naming, every marker is 8-4-4-4-12 lowercase hex with version digit 8 and variant digit in [89ab], one per tool', async (t) => {
+    for (const markerKey of [...MARKER.edgeKeys, undefined]) {
+      for (const naming of [namingFor(WORLD_TARGET), undefined]) {
+        const listed = [tool(1, 'a'), tool(2, 'b'), tool(3, 'c')]
+        const { text: of } = await described(t, listed, { ...(markerKey === undefined ? {} : { markerKey }), ...(naming === undefined ? {} : { naming }) })
+        const markers = await Promise.all([1, 2, 3].map(async (n) => (await parse(of(n))).marker))
+        for (const m of markers) assert.match(m, MARKER.uuidV8, 'key ' + json(markerKey) + ', naming ' + (naming !== undefined))
+        assert.equal(new Set(markers).size, markers.length, 'two tools share a marker: ' + json(markers))
+      }
+    }
+  })
+
+  caseTest('SEC-M1-EP-09', 'without markerKey: per-façade random key', 'two façades created without markerKey (same target, same tools) give different markers; each façade keeps its own descriptions byte-identical across an identical re-list', async (t) => {
+    const listed = () => [tool(1, 'Desc one'), tool(2, 'Desc two')]
+    const a = await described(t, listed(), { naming: namingFor(WORLD_TARGET) })
+    const b = await described(t, listed(), { naming: namingFor(WORLD_TARGET) })
+    for (const n of [1, 2]) assert.notEqual((await parse(a.text(n))).marker, (await parse(b.text(n))).marker, 'two keyless façades share a marker for tool ' + n)
+    const before = [a.text(1), a.text(2)]
+    a.w.link.listChanged(listed())
+    await sleep(WAIT.quietMs)
+    assert.deepEqual([a.text(1), a.text(2)], before, 'a keyless façade changed its descriptions on an identical re-list')
+  })
+
+  caseTest('SEC-M1-ST-04', 'identical re-list: no churn', 'link.listChanged with equal tools (fresh objects) neither withdraws nor registers any tool and keeps every description byte-identical; a second identical re-list too', async (t) => {
+    const listed = () => [tool(1, 'Desc one'), tool(2, 'Desc two')]
+    const d = await described(t, listed(), { markerKey: MARKER.keys.a, naming: namingFor(WORLD_TARGET) })
+    const before = { churn: { ...d.w.churn }, texts: [d.text(1), d.text(2)], definitions: [...d.w.registered] }
+    for (let i = 0; i < 2; i += 1) {
+      d.w.link.listChanged(listed())
+      await sleep(WAIT.quietMs)
+      assert.deepEqual(d.w.churn, before.churn, 'an identical re-list registered or withdrew a tool')
+      assert.deepEqual([d.text(1), d.text(2)], before.texts)
+      assert.deepEqual([...d.w.registered], before.definitions, 'the registered definitions were replaced')
+    }
   })
 }

@@ -1,8 +1,10 @@
 /**
  * R1 (the user, 2026-12-09) at unit level: core's two exported helpers of the generated `identity.id`
  * (packages/core/src/main/identity.js), driven through their signatures only:
- *   openGeneratedId(ctx, {defineDomain, domainTable}) → {id, close}: the id kept in core's storage domain
- *     `fishball_core_main` (table identity, key generated-id), generated once (`fb-` + 16 of a–z 2–7);
+ *   openGeneratedId(ctx, {defineDomain, domainTable}) → {id, markerKey, close}: the id kept in core's storage domain
+ *     `fishball_core_main` (table identity, key generated-id), generated once (`fb-` + 16 of a–z 2–7); since
+ *     prompt-cache stability (1) also the per-install tool-marker key (32 random bytes, base64url) in the same table
+ *     under key tool-marker-key, created on the first open and answered unchanged by every reopen;
  *   saveGeneratedId(ctx, read, generated): ctx gives `settings.mutate(ns, ops)` and `get(name)`; `read()` is the live
  *     identity.id setting, re-read just before saving (a value that appeared meanwhile is kept); with DSH's `hmr`
  *     service exposing `executing.exit`, the save runs inside `exit(fn)` (outside a running HMR transaction).
@@ -12,6 +14,7 @@
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { importBound } from 'fishball-test-helpers/bind'
 import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
@@ -26,14 +29,21 @@ async function helpers() {
   for (const name of GENERATED.helpers) assert.equal(typeof mod[name], 'function', 'identity.js exports no ' + name + '()')
   return mod
 }
-/** One open of the generated id over `root` (a start), closed with its storage before answering. */
-async function openOnce(mod, root) {
+/** One open of the generated identity over `root` (a start), closed with its storage before answering {id, markerKey}. */
+async function openKeys(mod, root) {
   const { ctx, helpers: domain } = await storageContext(root)
   try {
     const opened = await mod.openGeneratedId(ctx, domain)
     await opened.close()
-    return opened.id
+    return { id: opened.id, markerKey: opened.markerKey }
   } finally { await ctx.fiber.dispose() }
+}
+/** One open of the generated id over `root` (a start). */
+const openOnce = async (mod, root) => (await openKeys(mod, root)).id
+/** The identity table of every JSON domain document under `root` that holds one (the JSON backend's files). */
+function storedTables(root) {
+  const files = fs.readdirSync(root, { recursive: true }).map((f) => path.join(root, f)).filter((f) => GENERATED.jsonFile.test(f) && fs.statSync(f).isFile())
+  return files.map((f) => JSON.parse(fs.readFileSync(f, 'utf8'))?.tables?.[GENERATED.store.table]).filter((table) => table !== undefined)
 }
 /** A throwaway storage root removed after the case. */
 function rootFor(t) {
@@ -87,6 +97,30 @@ export function registerGeneratedIdCases() {
     const first = await openOnce(mod, root)
     assert.equal(await openOnce(mod, root), first, 'the reopened storage answered another id')
     assert.notEqual(await openOnce(mod, rootFor(t)), first, 'two fresh storages answered the same id')
+  })
+  // ------------------------------------------------------------------ prompt-cache stability (1): the tool-marker key
+  caseTest('MGR-ID-EP-04', 'marker key on first open', 'openGeneratedId on fresh storage also answers markerKey: a non-empty base64url string of exactly 32 bytes (43 characters, no padding), distinct from the id', async (t) => {
+    const { id, markerKey } = await openKeys(await helpers(), rootFor(t))
+    assert.equal(typeof markerKey, 'string', 'no markerKey string: ' + JSON.stringify(markerKey))
+    assert.match(markerKey, GENERATED.markerKey.pattern)
+    const bytes = Buffer.from(markerKey, GENERATED.markerKey.encoding)
+    assert.equal(bytes.length, GENERATED.markerKey.bytes)
+    assert.equal(bytes.toString(GENERATED.markerKey.encoding), markerKey, 'the key is not canonical base64url')
+    assert.notEqual(markerKey, id)
+  })
+  caseTest('MGR-ID-ST-07', 'marker key reopen', 'reopening the same storage (a restart, twice) answers the SAME markerKey and id; a fresh storage gets a different markerKey', async (t) => {
+    const mod = await helpers()
+    const root = rootFor(t)
+    const first = await openKeys(mod, root)
+    assert.deepEqual(await openKeys(mod, root), first, 'the first reopen changed the id or the marker key')
+    assert.deepEqual(await openKeys(mod, root), first, 'the second reopen changed the id or the marker key')
+    assert.notEqual((await openKeys(mod, rootFor(t))).markerKey, first.markerKey, 'two fresh storages answered the same marker key')
+  })
+  caseTest('MGR-ID-EP-05', 'marker key stored beside the id', 'after the first open the storage domain\'s identity table holds the key under tool-marker-key next to the generated id (generated-id)', async (t) => {
+    const root = rootFor(t)
+    const { id, markerKey } = await openKeys(await helpers(), root)
+    const tables = storedTables(root)
+    assert.ok(tables.some((table) => table[GENERATED.markerKey.storeKey] === markerKey && table[GENERATED.store.key] === id), 'no identity table holds both keys: ' + JSON.stringify(tables.map(Object.keys)))
   })
   for (const [row, current, saves] of SAVE_ROWS) {
     caseTest('MGR-ID-DT-01', row, 'saveGeneratedId with identity.id ' + JSON.stringify(current) + ': ' + (saves ? 'one mutate setting identity.id to the generated id, answers true' : 'no mutate, answers false'), async (t) => {

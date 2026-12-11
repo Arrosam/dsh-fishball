@@ -144,6 +144,8 @@ export async function apply(ctx, config) {
     // SEC-M1: read at each (re)registration of a target's tools (volatile fields).
     // An absent or invalid value reads as its default in the bridge (limitsOf), so the bound never lifts.
     toolText: () => settings('toolText'),
+    // Every façade derives its tools' block markers from the install's key, so they survive restarts (bridge MARKER).
+    markerKey: generated.markerKey,
     // Fishball's high-risk approval gate on every target's approval_answer (asks/high-risk.js).
     guard: createHighRiskGate({
       enabled: () => setting('highRiskNeedsUser') ?? HIGH_RISK.default,

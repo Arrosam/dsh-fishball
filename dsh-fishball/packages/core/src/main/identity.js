@@ -10,7 +10,12 @@
  * instance rebuilds gets the same id back. Accepted cost (the user, 2026-12-09): a settings save
  * reconciles the profile at once (dsh-config-editor, both SDKs), so the first start also applies
  * core's moved bundle order, earlier than R-FB-12's "from the next start" with HMR off.
+ *
+ * The same record keeps the install's tool-marker key (`IDENTITY_STORE.markerKey`), generated at the
+ * first start the same way: the façades derive every tool's block marker from it, so markers stay
+ * stable across restarts (bridge/constants.js `MARKER`). It is local only and never sent.
  */
+import { randomBytes } from 'node:crypto'
 import { generateId } from '../identity/index.js'
 import { IDENTITY_STORE, MAIN } from './constants.js'
 
@@ -24,8 +29,8 @@ const recordSchema = Object.freeze({
 /**
  * @param ctx - a Cordis context with `ctx.storage.domain`
  * @param storageDomain - `{defineDomain, domainTable}` from `@deepseek-ai/dsh-storage-domain`
- * @returns {Promise<{id: string, close: () => Promise<void>}>} the generated id (created and saved
- *   when absent) and the domain's closer
+ * @returns {Promise<{id: string, markerKey: string, close: () => Promise<void>}>} the generated id and
+ *   the tool-marker key (each created and saved when absent) and the domain's closer
  */
 export async function openGeneratedId(ctx, { defineDomain, domainTable }) {
   const domain = await ctx.storage.domain.open(defineDomain({
@@ -34,12 +39,18 @@ export async function openGeneratedId(ctx, { defineDomain, domainTable }) {
     tables: { [IDENTITY_STORE.table]: domainTable(recordSchema) },
   }))
   const table = domain.table(IDENTITY_STORE.table)
-  let id = table.get(IDENTITY_STORE.key)
-  if (id === undefined) {
-    id = generateId()
-    await table.put(IDENTITY_STORE.key, id)
+  /** The value kept under `key`, generated and saved at the first start. */
+  const kept = async (key, generate) => {
+    let value = table.get(key)
+    if (value === undefined) {
+      value = generate()
+      await table.put(key, value)
+    }
+    return value
   }
-  return { id, close: () => domain.close() }
+  const id = await kept(IDENTITY_STORE.key, generateId)
+  const markerKey = await kept(IDENTITY_STORE.markerKey, () => randomBytes(IDENTITY_STORE.markerKeyBytes).toString(IDENTITY_STORE.markerKeyEncoding))
+  return { id, markerKey, close: () => domain.close() }
 }
 
 /**

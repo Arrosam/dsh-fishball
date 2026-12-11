@@ -43,7 +43,7 @@ export const INPROC = Object.freeze({
     'dsh-session', 'dsh-session-projection', 'dsh-agent', 'dsh-system-prompt',
     'dsh-tools', 'dsh-llm', 'dsh-storage', 'dsh-sandbox-policy', 'dsh-user-approval',
   ]),
-  services: Object.freeze({ agents: 'agents', profileContext: 'profileContext', workspaceRegistry: 'workspaceRegistry' }),
+  services: Object.freeze({ agents: 'agents', profileContext: 'profileContext', workspaceRegistry: 'workspaceRegistry', mcpManager: 'mcpManager' }),
   provider: 'fbtest-rfix',
   models: Object.freeze({ dshDefault: 'fbtest-rfix-default', a: 'fbtest-rfix-a', b: 'fbtest-rfix-b', c: 'fbtest-rfix-c' }),
   modelText: 'fbtest rfix ok',
@@ -126,6 +126,8 @@ function fakeModel(LlmAdapter, state) {
  * - `onRequest(options)`: acts inside a model request; returning `'aborted'` ends it with no answer;
  * - `workspaceRegistry`: provided as DSH's `workspaceRegistry` service (a fake of dsh-workspace's public API);
  *   omitted, the world composes none;
+ * - `mcpManager`: provided as DSH's `mcpManager` service (a fake of dsh-mcp-manager's `list()`; its status events are
+ *   the world ctx's own `mcp-manager/status`); omitted, the world composes none;
  * - `service`: also compose core's manager service around the session as core's main row does (its setup,
  *   published and prepareMailWake, bind, start), marked ready after the session starts (`world.service`).
  * `world.close()` closes everything; `t.after` removes the root.
@@ -156,6 +158,7 @@ export async function openInproc(t, options = {}) {
   await ctx.plugin(p[INPROC.agentLoop].default, { agents: [], maxParallelToolCalls: 1 }).await()
   ctx.provide(INPROC.services.profileContext, { home: root })
   if (options.workspaceRegistry !== undefined) ctx.provide(INPROC.services.workspaceRegistry, options.workspaceRegistry)
+  if (options.mcpManager !== undefined) ctx.provide(INPROC.services.mcpManager, options.mcpManager)
   options.globalPrompt?.(ctx)
 
   // DSH's agent service, as the manager reads it (`ctx.get('agents')`), with the case's faults.

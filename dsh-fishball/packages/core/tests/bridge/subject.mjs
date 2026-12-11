@@ -2,7 +2,7 @@
  * The one place that binds the F-FACADE cases to the façade module (`packages/core/src/bridge/`).
  * The surface was relayed by Fishball on 2026-11-15 (`dev/v3-f-facade` @ 9694c90c):
  *
- *   createBridge({link, gate?, imagesSupported?, logger?}) → Bridge
+ *   createBridge({link, gate?, imagesSupported?, logger?, markerKey?}) → Bridge
  *     link             core's link, public API: status(), tools(), onTools(fn), callTool(name, args)
  *                      (fakes.mjs FakeLink)
  *     gate             X19: `gate.send('session.message' | 'session.redirect', sessionId)` →
@@ -44,7 +44,7 @@ async function bound(file, owner) {
  * One façade over `link`, mounted on `tools`. `gate` and `imagesSupported` are passed only
  * when a case sets them, so the module's own defaults apply otherwise.
  */
-export async function makeBridge({ tools, link, logger, gate, imagesSupported, attachments, toolText, naming, guard }) {
+export async function makeBridge({ tools, link, logger, gate, imagesSupported, attachments, toolText, naming, guard, markerKey }) {
   const mod = await bound(SUBJECT.entry, 'F-FACADE "Owns" packages/core/src/bridge/')
   assert.equal(typeof mod[SUBJECT.factory], 'function', `packages/core/src/bridge/index.js exports no ${SUBJECT.factory}()`)
   const bridge = mod[SUBJECT.factory]({
@@ -58,6 +58,8 @@ export async function makeBridge({ tools, link, logger, gate, imagesSupported, a
     ...(toolText === undefined ? {} : { toolText }),
     ...(naming === undefined ? {} : { naming }),
     ...(guard === undefined ? {} : { guard }),
+    // Prompt-cache stability: the per-install key of the tool block markers, passed only when a case sets it.
+    ...(markerKey === undefined ? {} : { markerKey }),
   })
   assert.equal(typeof bridge?.mount, 'function', `${SUBJECT.factory}() returned no mount()`)
   let dispose = bridge.mount(tools)

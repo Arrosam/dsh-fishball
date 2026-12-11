@@ -94,5 +94,12 @@ export const IDENTITY_STORE = Object.freeze({
   table: 'identity',
   version: 1,
   key: 'generated-id',
+  /**
+   * The per-install key of the façades' tool block markers (bridge/constants.js `MARKER`): generated at the first
+   * start, kept here, never sent anywhere. Removing the record rotates every marker at the next start.
+   */
+  markerKey: 'tool-marker-key',
+  markerKeyBytes: 32,
+  markerKeyEncoding: 'base64url',
   malformed: 'fishball-core: malformed generated id record',
 })

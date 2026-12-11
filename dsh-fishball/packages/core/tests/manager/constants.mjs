@@ -268,6 +268,13 @@ export const GENERATED = Object.freeze({
   namespace: 'fishball-core',
   /** The stored id's domain, table and key (R1 wording; the unit rows open it through openGeneratedId). */
   store: Object.freeze({ domain: 'fishball_core_main', table: 'identity', key: 'generated-id' }),
+  /**
+   * Prompt-cache stability (1): the per-install tool-marker key openGeneratedId also answers, 32 random bytes as
+   * base64url (unpadded: 43 characters), kept in the same table under its own key.
+   */
+  markerKey: Object.freeze({ storeKey: 'tool-marker-key', pattern: /^[A-Za-z0-9_-]{43}$/, bytes: 32, encoding: 'base64url' }),
+  /** The JSON backend's domain documents (`tables[table][key]`), read to find where the key was kept. */
+  jsonFile: /\.json$/,
   /** The one mutate op of a save. */
   op: 'set',
   /** core's main row module and the two exported helpers (packages/core/src/main/identity.js). */

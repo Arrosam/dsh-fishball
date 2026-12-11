@@ -56,10 +56,17 @@ export class FacadeWorld {
   /** Overridden by worlds that run a DSH. */
   async boot() {}
   async afterBridge() {}
-  /** A recording tools registry: the façade's ToolDefinitions, while mounted. */
+  /** A recording tools registry: the façade's ToolDefinitions, while mounted, and how often it registered and withdrew one. */
   toolsService() {
     this.registered = new Set()
-    return { register: (definition) => { this.registered.add(definition); return () => this.registered.delete(definition) } }
+    this.churn = { registered: 0, withdrawn: 0 }
+    return {
+      register: (definition) => {
+        this.registered.add(definition)
+        this.churn.registered += 1
+        return () => { this.churn.withdrawn += 1; this.registered.delete(definition) }
+      },
+    }
   }
   /** A logger recording every line of any level. */
   logger() {

@@ -4,6 +4,7 @@ import { registerManagerCases } from './manager/cases.mjs'
 import { registerClearSessionCases } from './manager/clear-session.mjs'
 import { registerGeneratedIdCases } from './manager/generated-id.mjs'
 import { registerManagerSessionCases } from './manager/manager-session.mjs'
+import { registerMcpReadyCases } from './manager/mcp-ready.mjs'
 import { registerPendingIdleCases } from './manager/pending-idle.mjs'
 import { registerPendingNoticeCases } from './manager/pending-notice.mjs'
 import { registerPendingRequestCases } from './manager/pending-requests.mjs'
@@ -43,3 +44,5 @@ registerPendingNoticeCases()
 registerPendingIdleCases()
 // Clear (owner, 2026-12-10): session.clear() and the service's manager.clearSession().
 registerClearSessionCases()
+// Prompt-cache stability (3): the first-turn MCP gate (mcpSettled, and the manager's agent/created hook awaiting it).
+registerMcpReadyCases()
