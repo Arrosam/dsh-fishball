@@ -16,7 +16,7 @@ const request = objectOf({ [QUESTION_CARD.requestFields.sessionId]: string, [QUE
 const question = objectOf({
   id: string, header: string, question: string, [QUESTION_CARD.invalid.detailField]: string, options: arrayOf(option), multi_select: { type: 'boolean' },
   [QUESTION_CARD.requestField]: request, [QUESTION_CARD.aboutField]: request,
-  [QUESTION_CARD.notice.flag]: { type: 'boolean', description: `true for information that needs no reply: omit options; the card shows one fixed confirm option (${QUESTION_CARD.notice.confirmLabel}). No approve or multi_select.` },
+  [QUESTION_CARD.notice.flag]: { type: 'boolean', description: 'true for information that needs no reply: give no options (never invent acknowledgement options); the card shows only Skip. No options, multi_select or request.' },
 }, ['id', 'question'])
 const image = objectOf({ path: string, caption: string }, ['path'])
 
@@ -121,20 +121,16 @@ function approveProblems(path, { options, multi_select, [QUESTION_CARD.requestFi
 }
 
 const NOTICE = QUESTION_CARD.notice
-const isNotice = (item) => item[NOTICE.flag] === true
-/** The one option of a notice, as questionsOf fills it in. */
-const noticeOptions = () => [{ label: NOTICE.confirmLabel }]
-const isNoticeOption = (item) => isRecord(item) && Object.keys(item).length === 1 && item.label === NOTICE.confirmLabel
 /**
- * A notice has exactly its one fixed confirm option: options omitted (questionsOf fills it in) or that one
- * option as given, so a stored notice re-validates; no multi_select and no approved request.
+ * A notice has no option at all (the owner, 2026-12-13): options omitted, or the empty list questionsOf stores
+ * so a stored notice re-validates; no multi_select and no approved request. Its card's only control is Skip.
  */
 function noticeProblems(path, item) {
   if (!optional(item[NOTICE.flag], isBoolean)) return [at(`${path}.${NOTICE.flag}`, RULE.flag)]
-  if (!isNotice(item)) return []
+  if (item[NOTICE.flag] !== true) return []
   const { options } = item
   return [
-    ...(options === undefined || (Array.isArray(options) && options.length === 1 && isNoticeOption(options[0])) ? [] : [at(`${path}.options`, RULE.noticeOptions(NOTICE.confirmLabel))]),
+    ...(options === undefined || (Array.isArray(options) && options.length === 0) ? [] : [at(`${path}.options`, RULE.noticeOptions)]),
     ...['multi_select', QUESTION_CARD.requestField].filter((field) => item[field] !== undefined).map((field) => at(`${path}.${field}`, RULE.noticeOnly)),
   ]
 }
@@ -222,7 +218,8 @@ export function askProblems(input) {
 export function questionsOf(questions) {
   if (questionProblems(questions).length > 0) return undefined
   return questions.map(({ id, header, question, [DETAIL]: detail, options: given, multi_select, [QUESTION_CARD.requestField]: approves, [QUESTION_CARD.aboutField]: about, [NOTICE.flag]: notice }) => {
-    const options = notice === true ? noticeOptions() : given
+    // A notice stores an explicit empty list: the card and the deck read "no options" the same either way.
+    const options = notice === true ? [] : given
     return {
       id, question,
       ...(notice === true ? { [NOTICE.flag]: true } : {}),

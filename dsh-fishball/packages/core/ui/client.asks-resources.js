@@ -27,7 +27,7 @@ window.__ModuleLoader__.load({
         openState: 'open',
         questionKind: 'question',
         approveFlag: 'approve',
-        // A notice question's mark (core QUESTION_CARD.notice.flag): a question with one fixed confirm option.
+        // A notice question's mark (core QUESTION_CARD.notice.flag): a question with no options; only Skip shows.
         noticeFlag: 'notice',
         // A given-back answer's refusal reason (core QUESTION_CARD.refusedReason), and the question field that
         // bounds a typed answer's length (a Task Board review's Send back reason: REVIEW_CARD.answerMaxField).

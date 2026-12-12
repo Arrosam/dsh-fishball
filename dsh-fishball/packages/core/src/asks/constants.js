@@ -50,18 +50,18 @@ export const QUESTION_CARD = Object.freeze({
    */
   aboutField: 'about',
   /**
-   * A notice (the owner, 2026-12-13): a question card with ONE fixed confirm option, otherwise a normal
-   * question. `flag`: the question field marking it; the model omits options and questionsOf fills in
-   * the one option, so the model never invents its own acknowledgement wording. The owner reads Chinese.
+   * A notice (the owner, 2026-12-13, after seeing the first build live): a question card with NO option, whose
+   * only control is the card's default Skip. `flag`: the question field marking it; the model gives no options
+   * (questionsOf stores an empty list), so it never invents acknowledgement wording.
    */
-  notice: Object.freeze({ flag: 'notice', confirmLabel: '收到' }),
+  notice: Object.freeze({ flag: 'notice' }),
   description: 'Show one card in Fishball and return its cardId immediately. Make the card self-contained: the user answers from the card alone, so state what is decided and why, and the facts by name (session, task, file, error, numbers); put each option\'s consequence in its description, recommended option first. '
     + 'Long material goes in context (card-level Markdown) or a question\'s detail (Markdown), not in the question line. Images the user needs (e.g. screenshots) go in images [{path, caption?}] (absolute local file paths: PNG, JPEG, GIF or WebP); place image n in context with ![caption](image:n). Do not wait or poll. Each answer arrives later as its own user message as soon as the user answers or skips one question: '
     + 'readable summary lines, then the envelope {cards: [{cardId, answers}]} naming the card, each answer naming its question id with selected (the chosen option labels) and custom (the user\'s own text); an empty selection without text means skipped. Other questions may still be pending. '
     + 'A user message without that envelope answers no question: it is an ordinary message, and your questions stay pending. To ask the user to approve a high-risk permission request, use one single-choice question with request {sessionId, requestId} (the request\'s approvalId, or a prompt\'s promptId) whose approving option has approve: true; then cite that cardId and question id as userApproval in the allow of that very request.'
     + ' When a question asks the user about a managed session\'s request, set about {sessionId, requestId} (requestId: the request\'s approvalId): that request is then not reminded while the question is open.'
     + ' For a multi-choice question set multi_select: true (snake_case): the user may tick several options, and the answer lists them all.'
-    + ' For information that needs no reply, set notice: true and omit options: the card shows one fixed confirm option (收到); a notice takes no approve or multi_select.',
+    + ' For information that needs no reply, file a notice question: set notice: true and give no options (never invent acknowledgement or OK options); the card shows only Skip. A notice takes no options, multi_select or request.',
   answerPrefix: 'Fishball question card answer: ',
   /** The readable lines above the envelope (questions.js replyText): "Answered: 测试 1 → 能看到". */
   answerSummary: Object.freeze({
@@ -139,8 +139,8 @@ export const QUESTION_CARD = Object.freeze({
       about: 'must be {sessionId, requestId}, both non-empty strings',
       requestNeeded: 'required on a question with an approve option: {sessionId, requestId} of the request it approves',
       approveNeeded: 'needs exactly one option with approve: true',
-      noticeOptions: (label) => `must be omitted on a notice (or exactly [{label: "${label}"}])`,
-      noticeOnly: 'must not be given on a notice: a notice has only its fixed confirm option',
+      noticeOptions: 'must be omitted on a notice: a notice has no options; its card shows only Skip',
+      noticeOnly: 'must not be given on a notice: a notice has no options; its card shows only Skip',
     }),
   }),
   /**
