@@ -4,7 +4,7 @@ import { isWatching, STATUS, WATCH_STATE } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { explicitInstant, extraKey, invalid, isRecord, refusal, revisedTask, taskText } from './input.js'
 import { withNotice, withTask, withTasks } from './tasks.js'
-import { opened } from './procedures.js'
+import { opened, rearmed } from './procedures.js'
 import { DEFAULT_LIMITS } from './limits.js'
 
 export const WATCH_KIND = Object.freeze({ timer: 'timer', time: 'time', taskDone: 'taskDone', poll: 'poll' })
@@ -139,12 +139,15 @@ export function nextPoll(doc, held, armId) {
 
 /**
  * A fire keeps the task watching (the owner, 2026-12-09): its arm records when and why it fired (the wake quotes
- * `evidence`), and its procedure, the reaction, opens.
+ * `evidence`), and its procedure, the reaction, opens. A reaction finished after the re-arm (done, skipped or approved
+ * while it was still in flight then) is reset here as a re-arm resets it, so this fire opens its next run; one still
+ * in flight continues (review 2026-12-12). Like the re-arm's reset, this pure scheduler write stops no session: a
+ * rework binding (no step) attached after the reaction finished stays bound until it is detached or the task closes.
  */
 function fire(task, watch, now, evidence) {
   const text = WATCH.notice(task, watch, evidence)
   const notice = { noticeId: WATCH.noticePrefix + watch.id, taskIds: [task.id], watchId: watch.id, text, owner: true, wake: true }
-  const procedure = task.procedure && opened(task.procedure)
+  const procedure = task.procedure && opened(rearmed(task.procedure))
   return { notice, task: revisedTask(task, { watch: { ...watch, state: WATCH_STATE.fired, firedAt: now, evidence }, ...(procedure ? { procedure } : {}) }, now) }
 }
 

@@ -12,7 +12,8 @@
  */
 import { BLOCKED_REASON, CLOSED_STATUSES, isWatching, SESSION_STATE, STATUS, taskKind } from './constants/statuses.js'
 import { MANUAL_TARGETS, TRANSITION_CODE, TRANSITION_HINT } from './constants/transitions.js'
-import { anyIn, runsProcedure, unitsOf } from './tasks.js'
+import { anyIn, runsProcedure } from './tasks.js'
+import { isIncomplete, unendedSteps } from './procedures.js'
 
 const inState = (sessions, state) => sessions.filter((session) => session.state === state)
 const isOpen = (task) => !CLOSED_STATUSES.includes(task.status)
@@ -50,8 +51,18 @@ export function lockView(task, sessions) {
   return lock && { code: lock.code, hint: TRANSITION_HINT[lock.code] }
 }
 
-/** A running procedure's status follows its steps (the owner, m06870): only dropped is Fishball's; a work procedure task is never set done by hand (Q5). */
-const procedureRefuses = (task, to) => task.procedure !== undefined && (followsSteps(task) ? to !== STATUS.dropped : to === STATUS.done)
+/** The current stage's unfinished steps, as a PROCEDURE_INCOMPLETE refusal names them. */
+const openSteps = (task) => unendedSteps(task.procedure).map(({ id, status }) => ({ id, status }))
+/**
+ * Whether moving to `to` waits for the procedure's last stage: every move but dropped while it runs (the owner, m06870),
+ * and a work task's final review while it is unfinished. An unopened procedure is unfinished too: its task acts as a
+ * plain task for every other move, but its final review would close the procedure unrun (review 2026-12-12). A
+ * watching task is never in review at all: its table refuses that as not allowed.
+ */
+const waitsForSteps = (task, to) => (followsSteps(task) ? to !== STATUS.dropped
+  : to === STATUS.awaitingReview && !isWatching(task) && isIncomplete(task.procedure))
+/** A work procedure task is never set done by hand either (Q5): the owner approves its review. */
+const procedureRefuses = (task, to) => waitsForSteps(task, to) || (task.procedure !== undefined && to === STATUS.done)
 
 export function allowedTargets(task, sessions) {
   const targets = MANUAL_TARGETS[taskKind(task)][task.status] ?? []
@@ -59,21 +70,34 @@ export function allowedTargets(task, sessions) {
 }
 
 function lockedOf(task, to, sessions) {
-  if (followsSteps(task)) return { code: TRANSITION_CODE.procedureIncomplete, steps: unitsOf(task).map(({ id, status }) => ({ id, status })) }
+  if (waitsForSteps(task, to)) return { code: TRANSITION_CODE.procedureIncomplete, steps: openSteps(task) }
   if (to === STATUS.inProgress && !isWatching(task)) return { code: TRANSITION_CODE.inProgressViaRunning }
   return lockOf(task, sessions) ?? { code: TRANSITION_CODE.notAllowed }
 }
 
-export function transitionRefusal({ task, to, sessions }) {
-  // A same-status write is a re-block or a re-arm (its payload replaces the old one), or a no-op. A running
-  // procedure's own status is never set, not even to the one it has (refused, not ignored).
-  if (to === task.status && !followsSteps(task)) return undefined
-  const allowed = allowedTargets(task, sessions)
-  if (allowed.includes(to)) return undefined
-  const { code, sessions: holding, steps } = lockedOf(task, to, sessions)
+/** A status refusal's shape (contract §3.1): `hint` defaults to the code's recovery line for Fishball. */
+function refusalOf(task, to, allowed, { code, sessions: holding, steps }, hint = TRANSITION_HINT[code]) {
   return {
-    ok: false, code, taskId: task.id, from: task.status, to, allowed, hint: TRANSITION_HINT[code],
+    ok: false, code, taskId: task.id, from: task.status, to, allowed, hint,
     ...(holding ? { sessions: holding.map(({ bindingId, sessionId }) => ({ bindingId, sessionId })) } : {}),
     ...(steps ? { steps } : {}),
   }
 }
+
+export function transitionRefusal({ task, to, sessions }) {
+  // A same-status write is a re-block or a re-arm (its payload replaces the old one), or a no-op. A running
+  // procedure's own status is never set, not even to the one it has (refused, not ignored); nor is a final
+  // review re-filed over an unfinished procedure.
+  if (to === task.status && !waitsForSteps(task, to)) return undefined
+  const allowed = allowedTargets(task, sessions)
+  if (allowed.includes(to)) return undefined
+  return refusalOf(task, to, allowed, lockedOf(task, to, sessions))
+}
+
+/**
+ * Why the owner's Approve of `task`'s final review cannot close it: its procedure is unfinished. Filing one is refused
+ * now, but a review stored by an earlier build may still be pending (review 2026-12-12). `to`: the status Approve sets;
+ * `hint`: the owner's line.
+ */
+export const finalApprovalRefusal = (task, to, hint) => (isIncomplete(task.procedure)
+  ? refusalOf(task, to, [], { code: TRANSITION_CODE.procedureIncomplete, steps: openSteps(task) }, hint) : undefined)
