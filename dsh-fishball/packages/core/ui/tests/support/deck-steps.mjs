@@ -1,8 +1,8 @@
 /**
  * Shared steps of the live deck rows (question-deck.test.mjs, approval-card.test.mjs, pile-fit.test.mjs): a browser
  * row, opening the deck, polling the page, sending from DSH's own composer (the owner's native composer requirements
- * R1–R7, 2026-12-11), DSH's draft, the answer route's posts and closing. Harness plumbing over ./deck-live.mjs and
- * the public hooks of ./deck-cards.mjs; no oracle of its own.
+ * R1–R7, 2026-12-11), DSH's draft, the answer route's posts and closing, and the undo / redo gestures on DSH's editor.
+ * Harness plumbing over ./deck-live.mjs and the public hooks of ./deck-cards.mjs; no oracle of its own.
  */
 import assert from 'node:assert/strict'
 import { chromeBinary } from 'fishball-test-helpers/browser'
@@ -189,3 +189,35 @@ export async function closeDeck(d) {
   assert.equal(s.deck, null, 'a click outside the cards closed the window')
   return s
 }
+// ------------------------------------------------------------------ undo / redo gestures on DSH's editor (M1, N-H3)
+/**
+ * Page-side: dispatch one gesture on DSH's editor and answer {prevented, reached}: whether it was default-prevented and
+ * whether it reached the editor itself (a capture-phase stop on the composer card never lets it reach the target).
+ * init.mod stands for the platform's Mod key (Meta on macOS, Control elsewhere).
+ */
+export const GESTURE = String(function gesture(seat, selector, type, init) {
+  const editor = document.getElementById(seat).querySelector(selector)
+  const mod = /Mac|iP(hone|ad|od)/.test(navigator.platform) ? 'metaKey' : 'ctrlKey'
+  const options = { bubbles: true, cancelable: true, composed: true, ...init }
+  if (options.mod) { delete options.mod; options[mod] = true }
+  let reached = false
+  const seen = () => { reached = true }
+  editor.addEventListener(type, seen)
+  const event = type === 'keydown' ? new KeyboardEvent(type, options) : new InputEvent(type, options)
+  editor.dispatchEvent(event)
+  editor.removeEventListener(type, seen)
+  return { prevented: event.defaultPrevented, reached }
+})
+/** The undo and redo gestures [name, type, init], and a plain key that is neither. */
+export const UNDO = Object.freeze([
+  ['Mod+Z', 'keydown', { key: 'z', code: 'KeyZ', mod: true }],
+  ['beforeinput historyUndo', 'beforeinput', { inputType: 'historyUndo' }],
+])
+export const REDO = Object.freeze([
+  ['Mod+Shift+Z', 'keydown', { key: 'Z', code: 'KeyZ', mod: true, shiftKey: true }],
+  ['Ctrl+Y', 'keydown', { key: 'y', code: 'KeyY', ctrlKey: true }],
+  ['beforeinput historyRedo', 'beforeinput', { inputType: 'historyRedo' }],
+])
+export const PLAIN_KEY = Object.freeze([['z', 'keydown', { key: 'z', code: 'KeyZ' }]])
+/** Dispatch one gesture [type, init] on this conversation's editor: answers {prevented, reached}. */
+export const gestureOn = (d, type, init) => d.run('(' + GESTURE + ')(' + [DECK_LIVE.ids.composer, DECK_LIVE.composer.input, type, init].map((v) => JSON.stringify(v)).join(', ') + ')')

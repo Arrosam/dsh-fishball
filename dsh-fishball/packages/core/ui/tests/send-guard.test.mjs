@@ -17,6 +17,10 @@
  * blocks is tolerated; sends stay swallowed even from a locked composer; DSH's editor, focused when the post started, gets
  * the focus back once it settles.
  *
+ * N-M1 (the audit follow-ups, 2026-12-12): serializing a send's attachments and its POST are one guarded transaction (see
+ * the section's comment); SEND-GUARD-NM1-ST-01…03 (serializing → settled / rejected), DT-01 (the composer changed: text /
+ * an attachment added / removed), DT-02 (the card gone: withdrawn / answered elsewhere).
+ *
  * Techniques: ST SEND-GUARD-ST-01…07 (pending → swallowed sends → settled (taken / refused) → normal again; locked;
  * focus), DT SEND-GUARD-DT-01 (where the further send comes from: this composer / another conversation's / this composer
  * showing another session), DT SEND-GUARD-DT-02 (the post's start × how it settles × language → the block's calls), EP
@@ -25,8 +29,8 @@
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { deckLive } from './support/deck-live.mjs'
-import { HOOK, MANAGER, OTHER, WORDS, answerBody, deckFrame, entryKey, freeCards } from './support/deck-cards.mjs'
-import { QUIET_MS, SEND_WAYS, assertPosts, bodiesOf, confirmBy, deckCase, dshSaw, openedWith, show, sleep, until, untilValue } from './support/deck-steps.mjs'
+import { HOOK, MANAGER, OTHER, WORDS, answerBody, deckFrame, entryKey, freeCards, qCard, single } from './support/deck-cards.mjs'
+import { QUIET_MS, SEND_WAYS, assertPosts, bodiesOf, confirmBy, deckCase, dshSaw, frontKey, openedWith, show, sleep, until, untilValue } from './support/deck-steps.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -244,5 +248,123 @@ for (const [settles, reply] of [['taken', TAKEN], ['refused', REFUSED]]) {
     assert.equal(await d.focusInEditor(), false, 'precondition: the focus left the editor')
     await d.release()
     assert.equal(await untilValue(() => d.focusInEditor(), (on) => on), true, 'the focus back in DSH\'s editor')
+  })
+}
+
+
+// ============================================================================ N-M1 serialization and the POST: one guarded transaction
+/**
+ * N-M1 (the lead's audit, 2026-12-12): a send with attachments first has DSH serialize them, then posts; both are one
+ * guarded transaction: from the Enter on the block is raised and every further send is swallowed and an option click
+ * writes nothing, the card stays in front; a rejected serialization, a composer changed meanwhile or the card gone posts
+ * nothing and releases the guard (and the block); a success posts exactly once with what the Enter captured.
+ */
+const NM1 = Object.freeze({
+  labels: Object.freeze(['Lint', 'Docs']),
+  att: Object.freeze({ id: 'fbtest-guard-att', part: Object.freeze({ type: 'image', mediaType: 'image/png', data: 'iVBORw0KGgo=', name: 'fbtest-guard.png' }) }),
+  late: Object.freeze({ id: 'fbtest-guard-late', part: Object.freeze({ type: 'file', receiptId: 'fbtest-guard-receipt' }) }),
+  edited: 'FBTEST-GUARD edited meanwhile', later: 'FBTEST-GUARD a later answer',
+})
+const [LINT, DOCS] = NM1.labels
+/** A single-choice card A (Lint / Docs) and a free card B; DSH's draft "Lint" with an image; serialization held; Enter → answers once DSH was asked to serialize. */
+async function serializing(t, options) {
+  const A = qCard([single('q', 'FBTEST-GUARD which?', NM1.labels)])
+  const [B] = freeCards(1, 'FBTEST-GUARD next')
+  const d = await opened(t, deckFrame([A, B]), options)
+  await d.setAttachmentParts({ [NM1.att.id]: NM1.att.part, [NM1.late.id]: NM1.late.part })
+  await d.setDraft(LINT)
+  await d.setAttachments([NM1.att.id])
+  await d.holdSerialize(true)
+  await d.enter()
+  await untilValue(() => d.attachCalls(), (c) => c.serialized.length === 1)
+  return { d, A, B }
+}
+/** A's answer Lint with the attachment parts 'parts' (none: no attachments field). */
+const lintBody = (A, parts) => answerBody(A, A.questions[0], [LINT], undefined, parts)
+/** The draft and attachment ids now. */
+const contentNow = (d) => d.input().then((i) => [i.draft, i.attachmentIds])
+/** Wait until the block was raised and cleared once each; assert exactly that. */
+async function assertBlockReleased(d, note) {
+  await untilValue(() => d.blocks(), (b) => b.length >= 2)
+  await sleep(QUIET_MS)
+  assert.deepEqual(await d.blocks(), [raised('en'), CLEARED], note + ': the block raised, then cleared')
+}
+deckCase('SEND-GUARD-NM1-ST-01', 'while serializing', 'N-M1: A answered by Enter with "Lint" and an image, DSH\'s serialization held → from the Enter on the block is raised ("Sending your answer…"); Enter and the send button swallowed (no chat message, no POST, no second serialization); a click on the option Docs writes nothing; A stays in front; serialized → exactly one POST', async (t) => {
+  const { d, A } = await serializing(t)
+  assert.deepEqual(await untilValue(() => d.blocks(), (b) => b.length > 0), [raised('en')], 'the block raised from the Enter on')
+  const writes = (await d.setDrafts()).length
+  await assertSwallowed(d, 0, 'serializing')
+  assert.equal((await d.attachCalls()).serialized.length, 1, 'no second serialization')
+  await d.clickOn(HOOK.option(DOCS))
+  await sleep(QUIET_MS)
+  assert.deepEqual((await d.setDrafts()).slice(writes), [], 'an option click writes nothing while serializing')
+  assert.deepEqual(await contentNow(d), [LINT, [NM1.att.id]], 'the draft as sent')
+  assert.equal(await frontKey(d), entryKey(A), 'A stays in front')
+  await d.settleSerialize(true)
+  await sleep(QUIET_MS)
+  await assertPosts(d, [lintBody(A, [NM1.att.part])], 'one POST once serialized')
+})
+deckCase('SEND-GUARD-NM1-ST-02', 'success', 'N-M1: A answered by Enter with "Lint" and an image, the serialization held, the route holding the answer; serialized → exactly one POST with the captured text and the serialized part; the block stays raised until the POST settles, then is cleared', async (t) => {
+  const { d, A } = await serializing(t)
+  await d.reply(TAKEN)
+  await d.settleSerialize(true)
+  await untilValue(() => d.posts(), (p) => p.length > 0)
+  await sleep(QUIET_MS)
+  await assertPosts(d, [lintBody(A, [NM1.att.part])], 'exactly one POST')
+  assert.deepEqual(await d.blocks(), [raised('en')], 'still raised while the POST is pending')
+  await d.release()
+  await assertBlockReleased(d, 'settled')
+})
+deckCase('SEND-GUARD-NM1-ST-03', 'serialization rejects', 'N-M1: A answered by Enter with "Lint" and an image, the serialization held, then rejected → the block cleared, nothing posted, A in front, the draft and the image stay (nothing written, removed or released); a later Enter posts once', async (t) => {
+  const { d, A } = await serializing(t)
+  await d.settleSerialize(false)
+  await assertBlockReleased(d, 'rejected')
+  assert.deepEqual(await bodiesOf(d), [], 'nothing posted')
+  assert.equal(await frontKey(d), entryKey(A), 'A stays in front')
+  assert.deepEqual(await contentNow(d), [LINT, [NM1.att.id]], 'the draft and the image stay')
+  const calls = await d.attachCalls()
+  assert.deepEqual([await d.setDrafts(), calls.removed, calls.released], [[], [], []], 'nothing written, removed or released')
+  await d.holdSerialize(false)
+  await confirmBy(d, () => d.enter())
+  await assertPosts(d, [lintBody(A, [NM1.att.part])], 'a later Enter posts')
+})
+/** N-M1 (c): how the composer changes while serializing (a DSH without blocks lets the owner edit): [row, change, the draft after, A's later body]. */
+const CHANGED = Object.freeze([
+  ['text edited', (d) => d.setDraft(NM1.edited), [NM1.edited, [NM1.att.id]], (A) => answerBody(A, A.questions[0], [], NM1.edited, [NM1.att.part])],
+  ['an attachment added', (d) => d.setAttachments([NM1.att.id, NM1.late.id]), [LINT, [NM1.att.id, NM1.late.id]], (A) => lintBody(A, [NM1.att.part, NM1.late.part])],
+  ['the attachment removed', (d) => d.setAttachments([]), [LINT, []], (A) => lintBody(A)],
+])
+for (const [row, change, after, laterBody] of CHANGED) {
+  deckCase('SEND-GUARD-NM1-DT-01', row, 'N-M1: a DSH without blocks; A answered by Enter with "Lint" and an image, the serialization held; the composer changes (' + row + '); serialized → nothing posted, the draft as edited, A in front; the guard released: a later Enter posts the draft as it is now', async (t) => {
+    const { d, A } = await serializing(t, { noBlocks: true })
+    await change(d)
+    await d.settleSerialize(true)
+    await sleep(QUIET_MS)
+    assert.deepEqual(await bodiesOf(d), [], 'nothing posted')
+    assert.deepEqual(await contentNow(d), after, 'the draft as edited')
+    assert.equal(await frontKey(d), entryKey(A), 'A stays in front')
+    await d.holdSerialize(false)
+    await confirmBy(d, () => d.enter())
+    await assertPosts(d, [laterBody(A)], 'the guard released')
+  })
+}
+/** N-M1 (d): the card leaves the front while serializing: [row, the live frame]. */
+const GONE_WHILE = Object.freeze([
+  ['A withdrawn', (A, B) => deckFrame([B])],
+  ['A answered elsewhere', (A, B) => deckFrame([{ ...A, state: 'answered' }, B])],
+])
+for (const [row, frameOf] of GONE_WHILE) {
+  deckCase('SEND-GUARD-NM1-DT-02', row, 'N-M1: A answered by Enter with "Lint" and an image, the serialization held; ' + row + ' by a live frame, B in front; serialized → nothing posted, the block raised then cleared; the guard released: text typed answers B', async (t) => {
+    const { d, A, B } = await serializing(t)
+    await d.deliver(frameOf(A, B))
+    await until(d, (x) => x.deck?.front?.key === entryKey(B))
+    await d.settleSerialize(true)
+    await sleep(QUIET_MS)
+    assert.deepEqual(await bodiesOf(d), [], 'nothing posted')
+    await assertBlockReleased(d, row)
+    await d.setAttachments([])
+    await d.setDraft(NM1.later)
+    await confirmBy(d, () => d.enter())
+    await assertPosts(d, [answerBody(B, B.questions[0], [], NM1.later)], 'B answered after the guard')
   })
 }

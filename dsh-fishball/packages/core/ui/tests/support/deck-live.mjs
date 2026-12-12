@@ -23,9 +23,17 @@
  *   `select(owner)` matches the current session (recorded so a case can see that none is); dock entries render with
  *   `{sessionId, renderSlot, inputActions, useInput, t}` (DSH's SessionStandardProps input face), and
  *   `renderSlot(key, owner)` renders every entry of the child slot `key` with the owner props;
- * - the session input (DSH's InputState / InputActions) is a scripted model: `{draft, draftRev, phase,
- *   occurrences, attachmentIds, queue}` (attachmentIds: the ids a case attaches); `setDraft(text)` applies the text
- *   as a new revision and records every call (`probe.setDrafts`); a semantic document `{text, references, command?}`
+ * - the session input (DSH's InputState / InputActions) is a scripted model, one per conversation (DSH keeps a draft
+ *   per conversation while another is shown; the composer and the dock show the shown session's, `showSession(id, dock)`
+ *   switches, the dock seat empty when `dock` is false): `{draft, draftRev, phase, occurrences, attachmentIds, queue}`
+ *   (attachmentIds: the ids a case attaches); every composer call of every conversation is logged in order
+ *   (`probe.calls`: setDraft, insertText, addAttachments, removeAttachment and the service's release) and every draft
+ *   a composer came to show (`probe.timeline`); the editor keeps Lexical's undo history (@lexical/history as DSH
+ *   registers it): the user's edits (`probe.setDraft`, chips) and insertText PUSH an undo step and clear the redo
+ *   stack, `setDraft` MERGES (replaces the current entry, both stacks kept), an accepted send of DSH's own clears it;
+ *   with `history: true` Mod+Z / beforeinput historyUndo undo and Mod+Shift+Z / Ctrl+Y / beforeinput historyRedo redo
+ *   when the event reaches the editor's own listener not default-prevented (the stand-in never prevents an undo keydown);
+ *   `setDraft(text)` applies the text as a new revision and records every call (`probe.setDrafts`); a semantic document `{text, references, command?}`
  *   (DSH's DraftSnapshot) is recorded as given and applied as its text, its references as the chips and its command
  *   token as the claim (`claim`: `{name, token}` while a command chip leads the draft), a plain string clears both;
  *   `submit()` (DSH's own Send) only counts its calls; (occurrences: reference chips `{offset, length, …}` a case sets);
@@ -50,7 +58,8 @@
  *   composer menus are;
  * - DSH's conversation service (`ctx.get('conversation')`, dsh-client-ui-conversation) is a stand-in of its draft
  *   attachment part: `serializeDraftAttachments(ids)` answers `{attachments: [the parts a case set for those ids, in id
- *   order]}` (or rejects while a case says so, e.g. a file still uploading) and `releaseDraftAttachment(id)`; every call
+ *   order]}` (or rejects while a case says so, e.g. a file still uploading), or stays pending while a case holds it until
+ *   `settleSerialize(ok)` resolves or rejects it, and `releaseDraftAttachment(id)`; every call
  *   is recorded; its composer blocks face `blocks.set(sessionId, block | undefined)` records every call (`noBlocks: true`:
  *   a DSH without it); `inputActions.removeAttachment(id)` drops the id from the input's attachmentIds and is recorded;
  *   `inputActions.addAttachments(ids)` (DSH's InputActions: append ordered ids, true when accepted) appends the ids not
@@ -194,86 +203,167 @@ async function loadDeck() {
   const tOf = (options) => (options.locale === undefined ? {} : { t: locale.bind(options.locale) })
   const injectedOf = (options, sessionId) => (typeof options.inject === 'function' ? options.inject(sessionId) ?? {} : {})
   const renderSlot = (key, owner = {}) => listOf(key).map(({ options, Component }) => h(Component, { key: options.id, ...tOf(options), ...owner }))
-  // --- the session input (DSH's InputState and InputActions) ---------------------------------------------
-  const input = { draft: '', draftRev: 0, phase: spec.phase.plain, claim: undefined, occurrences: [], attachmentIds: [], queue: [] }
+  // --- the session inputs (DSH's InputState and InputActions, one per conversation) -----------------------------
+  // DSH keeps one draft per conversation, also while another conversation is shown: each session id has its own
+  // input (draft, attachment ids, phase, undo history) and its own stable action face; the composer stand-in and the
+  // dock show the current session's.
   let occurrenceIds = 0
   /** DSH's claim of a leading command chip: its name (the token without the slash and separator) and its token. */
   const claimOf = (token) => (token ? { name: String(token).trim().replace(/^\//, ''), token: String(token) } : undefined)
   /** A semantic document's references as editor chips (each gets a fresh occurrenceId). */
   const chipsOf = (references) => (references ?? []).map((r) => ({ occurrenceId: (occurrenceIds += 1), ...r }))
   probe.captureSkew = 0
-  const inputListeners = new Set()
-  let inputSnapshot = Object.freeze({ ...input })
-  const publish = () => { inputSnapshot = Object.freeze({ ...input }); for (const fn of [...inputListeners]) fn(); composerRoot?.rerender() }
-  const subscribeInput = (fn) => { inputListeners.add(fn); return () => inputListeners.delete(fn) }
-  const useInput = (selector) => R.React.useSyncExternalStore(subscribeInput, () => selector(inputSnapshot))
-  const inputActions = Object.freeze({
-    captureInsertion() { probe.captures += 1; return { start: input.draft.length, end: input.draft.length, draftRev: input.draftRev + probe.captureSkew } },
-    insertText(text, span) {
-      const ok = typeof text === 'string' && !!span && span.draftRev === input.draftRev && input.phase === spec.phase.plain
-        && Number.isInteger(span.start) && Number.isInteger(span.end) && span.start >= 0 && span.start <= span.end && span.end <= input.draft.length
-      probe.inserts.push({ text, span: span ? { start: span.start, end: span.end, draftRev: span.draftRev } : null, draftBefore: input.draft, rev: input.draftRev, phase: input.phase, ok })
-      if (!ok) return false
-      input.draft = input.draft.slice(0, span.start) + text + input.draft.slice(span.end)
-      // Like DSH's reference chips, a chip after the replaced span moves with the text after it.
-      const delta = text.length - (span.end - span.start)
-      input.occurrences = input.occurrences.map((o) => (o.offset >= span.end ? { ...o, offset: o.offset + delta } : o))
-      input.draftRev += 1
+  /** Every composer call in order, whichever session's: {session, op: setDraft | insertText | addAttachments | removeAttachment | release, arg} (release is the conversation service's: session null). */
+  probe.calls = []
+  /** Every draft text a conversation's composer came to show, in order: {session, draft}. */
+  probe.timeline = []
+  const logCall = (session, op, arg) => { probe.calls.push({ session, op, arg: arg === undefined ? null : JSON.parse(JSON.stringify(arg)) }) }
+  /**
+   * Lexical's history (@lexical/history, as DSH's editor runtime registers it): a content update either PUSHES the
+   * current entry onto the undo stack and clears the redo stack (typing, an inserted text), MERGES into the current
+   * entry (replaces it; both stacks kept: setDraft is tagged HISTORY_MERGE) or, after a committed send, clears both.
+   */
+  const HISTORY = Object.freeze({ push: 'push', merge: 'merge', clear: 'clear' })
+  /** One history entry: the editor content the stand-in shows. */
+  const contentOf = (s) => ({ draft: s.draft, occurrences: s.occurrences, claim: s.claim })
+  function makeInput(session) {
+    const state = { draft: '', draftRev: 0, phase: spec.phase.plain, claim: undefined, occurrences: [], attachmentIds: [], queue: [] }
+    const history = { undo: [], current: contentOf(state), redo: [] }
+    const listeners = new Set()
+    let snapshot = Object.freeze({ ...state })
+    let shown = state.draft
+    const publish = () => {
+      snapshot = Object.freeze({ ...state })
+      if (state.draft !== shown) { shown = state.draft; probe.timeline.push({ session, draft: shown }) }
+      for (const fn of [...listeners]) fn()
+      composerRoot?.rerender()
+    }
+    /** A content update (a new revision, as DSH's draftRev moves only with content), entered in the history by `kind`. */
+    const edit = (apply, kind) => {
+      const before = history.current
+      apply()
+      state.draftRev += 1
+      if (kind === HISTORY.push) { history.undo.push(before); history.redo = [] }
+      if (kind === HISTORY.clear) { history.undo = []; history.redo = [] }
+      history.current = contentOf(state)
+      publish()
+    }
+    /** Lexical's UNDO_COMMAND (from 'undo' to 'redo') or REDO_COMMAND: the popped entry becomes the content (a new revision). */
+    const step = (from, to) => {
+      if (!history[from].length) return false
+      history[to].push(history.current)
+      const entry = history[from].pop()
+      Object.assign(state, entry)
+      state.draftRev += 1
+      history.current = entry
       publish()
       return true
-    },
-    insertQuote() { probe.log.errors.push('fbtest: insertQuote called'); return false },
-    setDraft(doc) {
-      const structured = !!doc && typeof doc === 'object'
-      probe.setDrafts.push(structured ? JSON.parse(JSON.stringify(doc)) : doc)
-      input.draft = structured ? String(doc.text) : String(doc)
-      input.occurrences = structured ? chipsOf(doc.references) : []
-      input.claim = structured ? claimOf(doc.command?.token) : undefined
-      input.draftRev += 1
-      publish()
-    },
-    persistDraft() {}, pruneAttachments() {},
-    addAttachments(ids) { probe.attach.added.push([...ids]); input.attachmentIds = [...input.attachmentIds, ...ids.filter((id) => !input.attachmentIds.includes(id))]; publish(); return true },
-    removeAttachment(id) { probe.attach.removed.push(id); input.attachmentIds = input.attachmentIds.filter((x) => x !== id); publish() },
-    // DSH's own Send: the deck must never call it (P3); every call is recorded.
-    submit() { probe.submits += 1 },
-  })
-  probe.input = () => ({ ...input })
-  /** The user edits DSH's composer: the whole draft becomes `text` (a new revision). */
-  probe.setDraft = (text) => { input.draft = String(text); input.draftRev += 1; publish() }
-  probe.setPhase = (phase) => { input.phase = phase; publish() }
+    }
+    const subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn) }
+    const actions = Object.freeze({
+      captureInsertion() { probe.captures += 1; return { start: state.draft.length, end: state.draft.length, draftRev: state.draftRev + probe.captureSkew } },
+      insertText(text, span) {
+        const ok = typeof text === 'string' && !!span && span.draftRev === state.draftRev && state.phase === spec.phase.plain
+          && Number.isInteger(span.start) && Number.isInteger(span.end) && span.start >= 0 && span.start <= span.end && span.end <= state.draft.length
+        probe.inserts.push({ text, span: span ? { start: span.start, end: span.end, draftRev: span.draftRev } : null, draftBefore: state.draft, rev: state.draftRev, phase: state.phase, ok })
+        logCall(session, 'insertText', { text, ok })
+        if (!ok) return false
+        // DSH inserts an asynchronous text as one independent undo step.
+        edit(() => {
+          state.draft = state.draft.slice(0, span.start) + text + state.draft.slice(span.end)
+          // Like DSH's reference chips, a chip after the replaced span moves with the text after it.
+          const delta = text.length - (span.end - span.start)
+          state.occurrences = state.occurrences.map((o) => (o.offset >= span.end ? { ...o, offset: o.offset + delta } : o))
+        }, HISTORY.push)
+        return true
+      },
+      insertQuote() { probe.log.errors.push('fbtest: insertQuote called'); return false },
+      setDraft(doc) {
+        const structured = !!doc && typeof doc === 'object'
+        const given = structured ? JSON.parse(JSON.stringify(doc)) : doc
+        probe.setDrafts.push(given)
+        logCall(session, 'setDraft', given)
+        edit(() => {
+          state.draft = structured ? String(doc.text) : String(doc)
+          state.occurrences = structured ? chipsOf(doc.references) : []
+          state.claim = structured ? claimOf(doc.command?.token) : undefined
+        }, HISTORY.merge)
+      },
+      persistDraft() {}, pruneAttachments() {},
+      addAttachments(ids) { probe.attach.added.push([...ids]); logCall(session, 'addAttachments', [...ids]); state.attachmentIds = [...state.attachmentIds, ...ids.filter((id) => !state.attachmentIds.includes(id))]; publish(); return true },
+      removeAttachment(id) { probe.attach.removed.push(id); logCall(session, 'removeAttachment', id); state.attachmentIds = state.attachmentIds.filter((x) => x !== id); publish() },
+      // DSH's own Send: the deck must never call it (P3); every call is recorded.
+      submit() { probe.submits += 1 },
+    })
+    return { session, state, history, actions, publish, edit, undo: () => step('undo', 'redo'), redo: () => step('redo', 'undo'), useInput: (selector) => R.React.useSyncExternalStore(subscribe, () => selector(snapshot)) }
+  }
+  const inputs = new Map()
+  /** The input of conversation `session` (the shown one by default). */
+  const inputOf = (session = probe.session) => { if (!inputs.has(session)) inputs.set(session, makeInput(session)); return inputs.get(session) }
+  /** The shown conversation's input state. */
+  const shownState = () => inputOf().state
+  probe.input = (session) => ({ ...inputOf(session).state })
+  /** The undo history's drafts: {undo: [oldest … newest], current, redo: [… next redo last]}. */
+  probe.history = (session) => { const h = inputOf(session).history; return { undo: h.undo.map((e) => e.draft), current: h.current.draft, redo: h.redo.map((e) => e.draft) } }
+  /** The user types in DSH's composer: the whole draft becomes `text` (a new revision, an undo step). */
+  probe.setDraft = (text, session) => { const i = inputOf(session); i.edit(() => { i.state.draft = String(text) }, HISTORY.push) }
+  probe.setPhase = (phase, session) => { const i = inputOf(session); i.state.phase = phase; i.publish() }
   /** A command chip leading the draft (its token, e.g. '/goal '), or none (null); a new revision. */
-  probe.setClaim = (token) => { input.claim = claimOf(token); input.draftRev += 1; publish() }
+  probe.setClaim = (token) => { const i = inputOf(); i.edit(() => { i.state.claim = claimOf(token) }, HISTORY.push) }
   /** Reference chips in the draft (a new revision). */
-  probe.setOccurrences = (list) => { input.occurrences = list; input.draftRev += 1; publish() }
-  /** DSH ends a send: back to plain, the draft cleared when accepted, kept when refused. */
-  probe.endSend = (accepted) => { input.phase = spec.phase.plain; if (accepted) { input.draft = ''; input.attachmentIds = []; input.draftRev += 1 } publish() }
-  // DSH's conversation service, its draft attachment part (stand-in): the parts a case set per id; 'reject' rejects.
-  probe.attach = { parts: {}, reject: false, serialized: [], released: [], removed: [], added: [] }
+  probe.setOccurrences = (list) => { const i = inputOf(); i.edit(() => { i.state.occurrences = list }, HISTORY.push) }
+  /** DSH ends a send: back to plain, the draft cleared and its undo history cut when accepted, kept when refused. */
+  probe.endSend = (accepted) => {
+    const i = inputOf()
+    i.state.phase = spec.phase.plain
+    if (!accepted) { i.publish(); return }
+    i.state.attachmentIds = []
+    i.edit(() => { i.state.draft = '' }, HISTORY.clear)
+  }
+  // DSH's conversation service, its draft attachment part (stand-in): the parts a case set per id; 'reject' rejects;
+  // 'hold' keeps each serialization pending until settle(ok).
+  probe.attach = { parts: {}, reject: false, hold: false, settle: null, serialized: [], released: [], removed: [], added: [] }
   ctx.conversation = Object.freeze({
     serializeDraftAttachments(ids) {
       probe.attach.serialized.push([...ids])
+      const answer = () => ({ attachments: ids.map((id) => probe.attach.parts[id]) })
+      if (probe.attach.hold) return new Promise((resolve, reject) => { probe.attach.settle = (ok) => { probe.attach.settle = null; if (ok) resolve(answer()); else reject(new Error('fbtest: an attachment failed to serialize')) } })
       if (probe.attach.reject) return Promise.reject(new Error('fbtest: an attachment is still uploading'))
-      return Promise.resolve({ attachments: ids.map((id) => probe.attach.parts[id]) })
+      return Promise.resolve(answer())
     },
-    releaseDraftAttachment(id) { probe.attach.released.push(id) },
+    releaseDraftAttachment(id) { probe.attach.released.push(id); logCall(null, 'release', id) },
     // DSH's composer blocks (ComposerBlocks.set): every call recorded; `cleared` when the block is undefined.
     ...(spec.noBlocks ? {} : { blocks: Object.freeze({ set(sessionId, block) { probe.blocks.push({ sessionId, cleared: block === undefined, reason: block?.reason ?? null }) } }) }),
   })
   probe.blocks = []
-  /** The user attaches files in DSH's composer: its ordered attachment ids. */
-  probe.setAttachments = (ids) => { input.attachmentIds = [...ids]; publish() }
+  /** The user attaches files in DSH's composer (of `session`, the shown one by default): its ordered attachment ids. */
+  probe.setAttachments = (ids, session) => { const i = inputOf(session); i.state.attachmentIds = [...ids]; i.publish() }
   /** DSH's command menu open or closed (the menu button's aria-expanded). */
-  probe.setMenu = (open) => { probe.menuOpen = !!open; publish() }
+  probe.setMenu = (open) => { probe.menuOpen = !!open; inputOf().publish() }
   /** DSH's editor marks an IME composition (data-composer-composing). */
-  probe.setComposing = (on) => { probe.composing = !!on; publish() }
+  probe.setComposing = (on) => { probe.composing = !!on; inputOf().publish() }
   /** DSH's candidate menu: null (none), or {highlighted}: whether a row is highlighted (aria-activedescendant). */
-  probe.setCandidates = (menu) => { probe.candidates = menu; publish() }
+  probe.setCandidates = (menu) => { probe.candidates = menu; inputOf().publish() }
   /** DSH's composer locked: its editor carries aria-disabled="true". */
-  probe.setLocked = (on) => { probe.locked = !!on; publish() }
+  probe.setLocked = (on) => { probe.locked = !!on; inputOf().publish() }
   /** DSH's send button disabled. */
-  probe.setSendDisabled = (on) => { probe.sendDisabled = !!on; publish() }
-  const inputFace = () => (spec.noInput ? {} : { inputActions, useInput })
+  probe.setSendDisabled = (on) => { probe.sendDisabled = !!on; inputOf().publish() }
+  /** The undo / redo gestures Lexical's root listeners act on (LexicalEvents' isUndo / isRedo; Ctrl+Y on every platform here). */
+  const APPLE = /Mac|iP(hone|ad|od)/.test(navigator.platform)
+  const historyKeyOf = (e) => {
+    const key = String(e.key ?? '').toLowerCase()
+    if (e.altKey) return null
+    if ((APPLE ? e.metaKey : e.ctrlKey) && key === 'z') return e.shiftKey ? 'redo' : 'undo'
+    if (e.ctrlKey && !e.shiftKey && key === 'y') return 'redo'
+    return null
+  }
+  const HISTORY_INPUT = Object.freeze({ historyUndo: 'undo', historyRedo: 'redo' })
+  /**
+   * The editor's own (target) listener applies an undo / redo only when it reaches it and nobody cancelled it; only with
+   * `history: true` (a case that observes the history's outcome; the others observe whether a gesture was stopped).
+   */
+  const applyHistory = (op, e) => { if (spec.history && op && !e.defaultPrevented) inputOf()[op]() }
+  const inputFace = () => (spec.noInput ? {} : { inputActions: inputOf().actions, useInput: inputOf().useInput })
 
   const renderDock = () => {
     if (!probe.dockShown()) return null
@@ -289,7 +379,7 @@ async function loadDeck() {
     return probe.composerHidden ? null : composerCard(probe.dsh, true)
   }
   /** What a recorded gesture carries (enough to tell which gesture DSH saw). */
-  const gestureOf = (kind, e) => ({ kind, key: e.key ?? null, shift: !!e.shiftKey, ctrl: !!e.ctrlKey, meta: !!e.metaKey, alt: !!e.altKey, repeat: !!e.repeat, defaultPrevented: e.defaultPrevented, draft: input.draft })
+  const gestureOf = (kind, e) => ({ kind, key: e.key ?? null, shift: !!e.shiftKey, ctrl: !!e.ctrlKey, meta: !!e.metaKey, alt: !!e.altKey, repeat: !!e.repeat, defaultPrevented: e.defaultPrevented, draft: shownState().draft })
   /**
    * DSH's composer card stand-in (InputBar.tsx's DOM): the editor and its two buttons, DSH's own handlers recording
    * into `record`. `own`: this conversation's composer (the editor shows the session draft); otherwise another one.
@@ -298,15 +388,17 @@ async function loadDeck() {
     h('div', {
       'data-composer-input': '', contentEditable: 'true', role: 'textbox', 'aria-multiline': 'true', tabIndex: 0,
       'data-composer-composing': own && probe.composing ? '' : undefined, 'aria-disabled': own && probe.locked ? 'true' : undefined, style: { minHeight: '24px', whiteSpace: 'pre-wrap' },
-      onBeforeInput: (e) => e.preventDefault(),
-      onKeyDown: (e) => { if (e.key === 'Enter') { record.push(gestureOf('key', e)); e.preventDefault() } },
-    }, own ? input.draft : ''),
+      // DSH's editor takes no typing here (a case edits the draft through the probe); its history gestures are Lexical's.
+      // The stand-in never default-prevents an undo keydown itself, so a case still sees whether the deck did.
+      onBeforeInput: (e) => { if (own) applyHistory(HISTORY_INPUT[e.inputType], e); e.preventDefault() },
+      onKeyDown: (e) => { if (e.key === 'Enter') { record.push(gestureOf('key', e)); e.preventDefault(); return } if (own) applyHistory(historyKeyOf(e), e) },
+    }, own ? shownState().draft : ''),
     // DSH's candidate menu (input-trigger's MenuView): a listbox inside [data-trigger-menu]; a highlighted row is its aria-activedescendant.
     own && probe.candidates ? h('div', { 'data-trigger-menu': '' }, h('div', { role: 'listbox', 'aria-activedescendant': probe.candidates.highlighted ? spec.candidate : undefined },
       h('div', { id: spec.candidate, role: 'option' }, 'fbtest candidate'))) : null,
     h('div', null,
       h('button', { type: 'button', 'aria-haspopup': 'listbox', 'aria-expanded': String(own && probe.menuOpen), 'aria-label': 'fbtest commands', onClick: (e) => record.push(gestureOf('menu', e)) }, '+'),
-      h('button', { type: 'button', 'aria-label': 'fbtest send', 'aria-busy': String(input.phase === spec.phase.sending), disabled: own && probe.sendDisabled, onClick: (e) => record.push(gestureOf('click', e)) }, '↑')))
+      h('button', { type: 'button', 'aria-label': 'fbtest send', 'aria-busy': String(shownState().phase === spec.phase.sending), disabled: own && probe.sendDisabled, onClick: (e) => record.push(gestureOf('click', e)) }, '↑')))
   probe.dockShown = () => !probe.dockHidden
   let composerRoot = null
   const dockRoot = R.createRootOf(dockSeat, renderDock)
@@ -320,6 +412,8 @@ async function loadDeck() {
   }
   const rerender = () => { dockRoot.rerender(); composerRoot.rerender() }
   probe.switchSession = (id) => { probe.session = id; rerender() }
+  /** DSH shows conversation `id`; `dock` false: the dock seat holds no dock entry (the manager's dock unmounted). */
+  probe.showSession = (id, dock = true) => { probe.session = id; probe.dockHidden = !dock; rerender() }
   /** DSH's composer card gone from (or back in) the composer seat. */
   probe.hideComposer = (on) => { probe.composerHidden = !!on; rerender() }
   const slots = {
@@ -500,7 +594,7 @@ const chunkFiles = () => readdirSync(UI.dir).filter((f) => DECK_LIVE.asksChunk.t
 
 /**
  * Start (once per file) the LITE environment; null without Chromium (`open` then throws: guard with chromeBinary()).
- * `open(t, options)` opens a fresh tab: { width, height, viewport, lang, session, rowSlot, noInput, otherComposer, noBlocks, beforeLoad (page source run before the entry) }.
+ * `open(t, options)` opens a fresh tab: { width, height, viewport, lang, session, rowSlot, noInput, otherComposer, noBlocks, history (undo / redo gestures applied), beforeLoad (page source run before the entry) }.
  * LITE's start clears the origin's localStorage on a fresh tab (no case sees another's draft bindings); a reload keeps it.
  */
 export function deckLive() {
@@ -520,7 +614,7 @@ export function deckLive() {
     async open(t, options = {}) {
       const live = await env()
       if (!live) throw new Error('fbtest: no Chromium')
-      const spec = { ...DECK_LIVE, chunks: chunkFiles(), width: options.width ?? DECK_LIVE.width, height: options.height ?? DECK_LIVE.height, session: options.session ?? DECK_LIVE.manager, rowSlot: !!options.rowSlot, noInput: !!options.noInput, otherComposer: !!options.otherComposer, noBlocks: !!options.noBlocks }
+      const spec = { ...DECK_LIVE, chunks: chunkFiles(), width: options.width ?? DECK_LIVE.width, height: options.height ?? DECK_LIVE.height, session: options.session ?? DECK_LIVE.manager, rowSlot: !!options.rowSlot, noInput: !!options.noInput, otherComposer: !!options.otherComposer, noBlocks: !!options.noBlocks, history: !!options.history }
       const tab = await live.openChild()
       tabs.add(tab)
       t.after(() => closeTab(tab))
@@ -608,8 +702,14 @@ export function deckLive() {
           await settle()
         },
         posts: () => run('deckProbe.posts'),
-        /** DSH's session input now: { draft, draftRev, phase }. */
-        input: () => run('deckProbe.input()'),
+        /** DSH's session input now: { draft, draftRev, phase, attachmentIds, … } (of `session`, the shown conversation by default). */
+        input: (session) => run('deckProbe.input(' + (session === undefined ? '' : JSON.stringify(session)) + ')'),
+        /** The undo history's drafts of `session` (the shown one by default): { undo, current, redo }. */
+        history: (session) => run('deckProbe.history(' + (session === undefined ? '' : JSON.stringify(session)) + ')'),
+        /** Every composer call of any conversation, in order: [{ session, op, arg }] (release: session null). */
+        calls: () => run('deckProbe.calls'),
+        /** Every draft text a conversation's composer came to show, in order: [{ session, draft }]. */
+        timeline: () => run('deckProbe.timeline'),
         /** Every insertText call: { text, span, draftBefore, rev, phase, ok }. */
         inserts: () => run('deckProbe.inserts'),
         /** How many times DSH's submit() was called. */
@@ -618,14 +718,18 @@ export function deckLive() {
         async setAttachmentParts(parts) { await run('Object.assign(deckProbe.attach.parts, ' + JSON.stringify(parts) + '), true') },
         /** serializeDraftAttachments rejects from now on (`on`), e.g. while a file is still uploading. */
         async rejectSerialize(on) { await run('deckProbe.attach.reject = ' + JSON.stringify(!!on) + ', true') },
+        /** serializeDraftAttachments stays pending from now on (`on`) until settleSerialize. */
+        async holdSerialize(on) { await run('deckProbe.attach.hold = ' + JSON.stringify(!!on) + ', true') },
+        /** The pending serialization resolves (`ok`) or rejects; answers whether one was pending. */
+        async settleSerialize(ok) { const out = await run('(() => { const s = deckProbe.attach.settle; s?.(' + JSON.stringify(!!ok) + '); return !!s })()'); await settle(); return out },
         /** The recorded attachment calls: { serialized: [ids per call], released: [id], removed: [id], added: [ids per addAttachments call] }. */
         attachCalls: () => run('({ serialized: deckProbe.attach.serialized, released: deckProbe.attach.released, removed: deckProbe.attach.removed, added: deckProbe.attach.added })'),
         /** DSH's composer card gone from the composer seat (`on`), or back. */
         async hideComposer(on) { await run('deckProbe.hideComposer(' + JSON.stringify(!!on) + '), true'); await settle() },
         /** The user attaches files in DSH's composer (attachment ids in the input state). */
-        async setAttachments(ids) { await run('deckProbe.setAttachments(' + JSON.stringify(ids) + '), true'); await settle() },
+        async setAttachments(ids, session) { await run('deckProbe.setAttachments(' + JSON.stringify(ids) + (session === undefined ? '' : ', ' + JSON.stringify(session)) + '), true'); await settle() },
         /** The user edits DSH's composer: the draft becomes `text`. */
-        async setDraft(text) { await run('deckProbe.setDraft(' + JSON.stringify(text) + '), true'); await settle() },
+        async setDraft(text, session) { await run('deckProbe.setDraft(' + JSON.stringify(text) + (session === undefined ? '' : ', ' + JSON.stringify(session)) + '), true'); await settle() },
         /** DSH's submit phase (`sending` while a message is admitted). */
         /** Reference chips in the draft: [{ offset, length }] (filled to DSH's Occurrence shape). */
         async setOccurrences(list) { await run('deckProbe.setOccurrences(' + JSON.stringify(list.map((o, i) => ({ occurrenceId: i + 1, source: 'fbtest', ref: 'fbtest-' + i, label: 'fbtest chip', ...o }))) + '), true'); await settle() },
@@ -639,7 +743,7 @@ export function deckLive() {
         blocks: () => run('deckProbe.blocks'),
         /** A command chip leading DSH's draft (its token), or none (null). */
         async setClaim(token) { await run('deckProbe.setClaim(' + JSON.stringify(token) + '), true'); await settle() },
-        async setPhase(phase) { await run('deckProbe.setPhase(' + JSON.stringify(phase) + '), true'); await settle() },
+        async setPhase(phase, session) { await run('deckProbe.setPhase(' + JSON.stringify(phase) + (session === undefined ? '' : ', ' + JSON.stringify(session)) + '), true'); await settle() },
         /** DSH ends the send: plain again, the draft cleared (accepted) or kept (refused). */
         async endSend(accepted) { await run('deckProbe.endSend(' + JSON.stringify(!!accepted) + '), true'); await settle() },
         /** The user's Send from DSH's composer: sending, then plain with the draft cleared or kept. */
@@ -652,6 +756,8 @@ export function deckLive() {
           await settle()
         },
         async switchSession(id) { await run('deckProbe.switchSession(' + JSON.stringify(id) + '), true'); await settle() },
+        /** DSH shows conversation `id`, its dock seat holding the dock entries (`dock`) or none (the manager's dock unmounted). */
+        async showSession(id, dock = true) { await run('deckProbe.showSession(' + JSON.stringify(id) + ', ' + JSON.stringify(!!dock) + '), true'); await settle() },
         async setLang(id) { await run('deckProbe.setLang(' + JSON.stringify(id) + '), true'); await settle() },
         /** A reload of the tab (sessionStorage and localStorage survive), then the same set-up. */
         async reload() {
