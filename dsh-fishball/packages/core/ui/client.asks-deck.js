@@ -149,7 +149,7 @@ window.__ModuleLoader__.load({
           const key = frontKey()
           const entry = entryOf(key)
           if (store.get().posting !== null || !entry?.answerable) return false
-          store.set({ posting: key, pickWarning: null })
+          store.set({ posting: Object.freeze({ key, sessionId: entry.card.sessionId }), pickWarning: null })
           leave(key, kind)
           const reply = await kit.press(ASKS_UI.answer, answerBodyOf(entry, answerOf(entry.question), attachments))
           // Whether core took it, by the kit's one reading of an answer (no sentence without a refusal).
@@ -228,6 +228,8 @@ window.__ModuleLoader__.load({
           const { chosen } = store.get()
           if (chosen && !holdsChoice(chosen, text)) store.set({ chosen: null })
         }
+        /** Whether an answer sent from `sessionId`'s composer is still being posted (the send guard holds). */
+        const posting = (sessionId) => store.get().posting?.sessionId === sessionId
 
         const open = () => store.set({ open: true, arrived: 0 })
         /**
@@ -277,7 +279,7 @@ window.__ModuleLoader__.load({
         /** The expanded card when it is a question (a contributed review row answers through its own slot). */
         const expandedQuestion = () => { const entry = entryOf(frontKey()); return entry?.answerable ? entry : undefined }
 
-        return Object.freeze({ ctx, stream, store, view, visibleOrder, expandedQuestion, chosenOf, hold, clearHover, rotate, capture, skip, releaseSent, pick, noteDraft, open, close })
+        return Object.freeze({ ctx, stream, store, view, visibleOrder, expandedQuestion, chosenOf, hold, clearHover, rotate, capture, skip, releaseSent, pick, noteDraft, posting, open, close })
       }
 
       const useStore = (deck) => React.useSyncExternalStore(deck.store.subscribe, deck.store.get)
@@ -363,26 +365,32 @@ window.__ModuleLoader__.load({
        * a post is in flight are swallowed and post nothing. Only while a card is expanded (the window is open and
        * its front is a question) and DSH would take a send (its phase plain or claimed); otherwise every event is
        * DSH's own. A host without the input face keeps DSH's sends as they are.
+       *
+       * The send guard (review 2026-12-12): while an answer sent from this conversation's composer is being posted
+       * (`deck.posting`), every send DSH would take there is swallowed, card or no card. The answered card leaves as
+       * its post starts, and the last one leaves no card expanded (the window may even close before core replies),
+       * while the draft stays in the composer until core took it: a second Enter or Send then reached the chat
+       * with that draft. So the interception lives in the dock entry of the conversation (`sessionId`, the seat
+       * `anchor` the pile always draws), not in the window, and the guard is released when the post settles.
        */
-      function useSendIntercept(deck, { inputActions, useInput }, root, active) {
+      function useSendIntercept(deck, { inputActions, useInput }, anchor, sessionId, active) {
         const raw = useInput ? useInput((input) => input.draft) : ''
         const phase = useInput ? useInput((input) => input.phase) : null
         const attachmentIds = (useInput ? useInput((input) => input.attachmentIds) : undefined) ?? NO_ATTACHMENTS
         const latest = React.useRef(null)
         // `editable`: DSH would take a send or an edit now (not while it adjudicates, submits or sends).
-        latest.current = { draft: typeof raw === 'string' ? raw : '', editable: phase === PHASE.plain || phase === PHASE.claimed, attachmentIds, active }
+        latest.current = { draft: typeof raw === 'string' ? raw : '', editable: phase === PHASE.plain || phase === PHASE.claimed, attachmentIds, active, sessionId }
         // The options a pick holds last only while the deck's draft still shows them (deck.noteDraft).
         React.useEffect(() => { if (active) deck.noteDraft(latest.current.draft) }, [latest.current.draft, active])
         React.useEffect(() => {
-          const card = composerCardNear(root.current)
+          const card = composerCardNear(anchor)
           if (!card || !useInput) return undefined
           let composedAt = -Infinity
           // A locked composer's primary button is Stop or nothing.
           const locked = () => lockedEditor(card.querySelector(DSH.editor))
-          const expanded = () => latest.current.active && latest.current.editable && !locked() && deck.expandedQuestion() !== undefined
+          const stop = (event) => { event.preventDefault(); event.stopPropagation() }
           const answer = (event) => {
-            event.preventDefault()
-            event.stopPropagation()
+            stop(event)
             if (event.repeat) return
             const { draft: sent, attachmentIds: ids } = latest.current
             // The owner's draft is cleared only once core took it, and only if it was not changed meanwhile;
@@ -396,12 +404,18 @@ window.__ModuleLoader__.load({
               if (now.editable) deck.releaseSent(ids.filter((id) => now.attachmentIds.includes(id)), inputActions)
             })
           }
+          /** A send DSH would take now: swallowed while this composer's answer posts, an answer while a card is expanded. */
+          const onSend = (event) => {
+            if (!latest.current.editable || locked()) return
+            if (deck.posting(latest.current.sessionId)) stop(event)
+            else if (latest.current.active && deck.expandedQuestion() !== undefined) answer(event)
+          }
           const onComposed = () => { composedAt = Date.now() }
-          const onKey = (event) => { if (isSendKey(event, card, composedAt) && expanded()) answer(event) }
+          const onKey = (event) => { if (isSendKey(event, card, composedAt)) onSend(event) }
           const onClick = (event) => {
             const send = event.target instanceof Element ? event.target.closest(DSH.send) : null
             const now = latest.current
-            if (send && card.contains(send) && !send.disabled && (now.draft.trim() !== '' || now.attachmentIds.length > 0) && expanded()) answer(event)
+            if (send && card.contains(send) && !send.disabled && (now.draft.trim() !== '' || now.attachmentIds.length > 0)) onSend(event)
           }
           card.addEventListener(DSH.compositionEnd, onComposed, true)
           card.addEventListener(DSH.keydown, onKey, true)
@@ -411,34 +425,19 @@ window.__ModuleLoader__.load({
             card.removeEventListener(DSH.keydown, onKey, true)
             card.removeEventListener(DSH.click, onClick, true)
           }
-        }, [])
+        }, [anchor])
         return latest.current
       }
 
       /**
        * The dock (v2 ①, v3 ⑤): closed, the pile line (the waiting count, the front's tag and title, three
-       * mini tabs); open, the answer window over the conversation, which intercepts DSH's sends while a card
-       * is expanded.
+       * mini tabs); open, the answer window over the conversation. In the manager's conversation it always draws
+       * a hidden seat, from which it intercepts DSH's sends (useSendIntercept), open or closed, card or none.
        */
       function makePile(deck) {
         const Window = makeWindow(deck)
-        return function FishballAsks({ sessionId, renderSlot, inputActions, useInput }) {
-          const { lang, copy, frame, health, state, entries, shown } = useDeckView(deck, sessionId)
-          const live = health === kit.HEALTH.live && frame !== NO_FRAME && frame.managerSessionId != null
-          const own = Boolean(sessionId) && sessionId === frame.managerSessionId
-          // A new entry while the deck is closed lights the amber dot until it opens (v2 ①); never the
-          // first frame of a newly shown conversation.
-          const seen = React.useRef(null)
-          const pile = React.useRef(null)
-          React.useEffect(() => {
-            const keys = new Set(entries.map(({ key }) => key))
-            const previous = seen.current
-            seen.current = { sessionId, keys, live }
-            const fresh = previous?.sessionId === sessionId && previous.live && live && [...keys].some((key) => !previous.keys.has(key))
-            if (fresh && !deck.store.get().open) { deck.store.set({ arrived: deck.store.get().arrived + 1 }); kit.motion.pop(pile.current) }
-          })
-          if (!own) return null
-          if (state.open) return h(Window, { sessionId, renderSlot, inputActions, useInput, live })
+        /** The closed pile's line, or null with nothing waiting and no sent note. */
+        function pileLine({ copy, lang, health, state, shown, pile }) {
           if (shown.length === 0 && !state.sentNote) return null
           const front = shown[0]
           return h('div', { className: kit.css.dock, [HOOK.pile]: true, [HOOK.stale]: health === kit.HEALTH.live ? undefined : health },
@@ -455,6 +454,28 @@ window.__ModuleLoader__.load({
             h('span', { className: C.peek }, front.title),
             h('span', { className: C.chevron, 'aria-hidden': true }, h(Chevron, { way: 'up' }))) : null)
         }
+        return function FishballAsks({ sessionId, renderSlot, inputActions, useInput }) {
+          const { lang, copy, frame, health, state, entries, shown } = useDeckView(deck, sessionId)
+          const live = health === kit.HEALTH.live && frame !== NO_FRAME && frame.managerSessionId != null
+          const own = Boolean(sessionId) && sessionId === frame.managerSessionId
+          // A new entry while the deck is closed lights the amber dot until it opens (v2 ①); never the
+          // first frame of a newly shown conversation.
+          const seen = React.useRef(null)
+          const pile = React.useRef(null)
+          const [anchor, setAnchor] = React.useState(null)
+          const composer = useSendIntercept(deck, { inputActions, useInput }, anchor, sessionId, live && own)
+          React.useEffect(() => {
+            const keys = new Set(entries.map(({ key }) => key))
+            const previous = seen.current
+            seen.current = { sessionId, keys, live }
+            const fresh = previous?.sessionId === sessionId && previous.live && live && [...keys].some((key) => !previous.keys.has(key))
+            if (fresh && !deck.store.get().open) { deck.store.set({ arrived: deck.store.get().arrived + 1 }); kit.motion.pop(pile.current) }
+          })
+          if (!own) return null
+          // The same seat whatever is drawn beside it, so the interception's listeners stay where they are.
+          return h(React.Fragment, null, h('span', { ref: setAnchor, hidden: true }),
+            state.open ? h(Window, { sessionId, renderSlot, inputActions, composer }) : pileLine({ copy, lang, health, state, shown, pile }))
+        }
       }
 
       function SentLine({ copy, count }) {
@@ -464,7 +485,8 @@ window.__ModuleLoader__.load({
 
       /** The open window, drawn in the dock above DSH's composer (no takeover: the composer stays visible). */
       function makeWindow(deck) {
-        return function FishballAskDeck({ sessionId, renderSlot, inputActions, useInput, live }) {
+        /** `composer`: DSH's composer draft and whether DSH would take an edit now, as the pile's interception reads them. */
+        return function FishballAskDeck({ sessionId, renderSlot, inputActions, composer }) {
           const { lang, copy, frame, health, state, shown } = useDeckView(deck, sessionId)
           // The manager moved to another conversation (history trim): this window closes; the pile there reopens it.
           React.useEffect(() => { if (frame.managerSessionId != null && frame.managerSessionId !== sessionId) deck.store.set({ open: false }) }, [frame.managerSessionId, sessionId])
@@ -559,7 +581,6 @@ window.__ModuleLoader__.load({
           const front = shown.find((entry) => entry.key === expandedKeyOf(state))
           const frontKey = front?.key
           // DSH's composer draft: the expanded question's answer, what its options show as picked.
-          const composer = useSendIntercept(deck, { inputActions, useInput }, refs.root, live)
           const text = composer.draft
           // A card always opens at its top, message first (v5 ③).
           const markMore = () => {

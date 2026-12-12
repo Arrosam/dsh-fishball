@@ -282,7 +282,8 @@ window.__ModuleLoader__.load({
           sentNote: null,
           pickWarning: null,
           chosen: null,
-          // The question whose answer is being posted (one post at a time), else null.
+          // The answer being posted (one post at a time), {key, sessionId}: its question and the conversation whose
+          // composer sent it, which holds back every further send until it settles (the deck's send guard); else null.
           posting: null,
           refused: Object.freeze({}),
           arrived: 0,
