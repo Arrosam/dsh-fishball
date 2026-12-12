@@ -14,7 +14,7 @@ import { HIGH_RISK } from './high-risk.js'
 import { ASK_LOG, ASK_ROUTE, ASK_TOOL, ASK_TOOL_DEFINITION, CARD_STATE, QUESTION_CARD as Q, QUESTION_IMAGE } from './constants.js'
 import { createImageStore, readImages } from './images.js'
 import { attachmentPartsOf } from './attachments.js'
-import { answersOf, askProblems, isRecord, isSkip, refusal, questionsOf, questionSchema, QUESTION_PARAMETERS, WITHDRAW_PARAMETERS, withdrawalOf } from './question-shape.js'
+import { answersOf, askProblems, isRecord, isSkip, offerProblems, refusal, questionsOf, questionSchema, QUESTION_PARAMETERS, WITHDRAW_PARAMETERS, withdrawalOf } from './question-shape.js'
 
 const { refusal: REFUSAL } = MCP
 const ok = Object.freeze({ ok: true })
@@ -65,6 +65,20 @@ const NO_ATTACHMENTS = Object.freeze({ ok: true, content: Object.freeze([]) })
 const sameAttachments = (blocks, kept) => blocks.length === kept.length
   && blocks.every((block, index) => block?.type === kept[index].type && block.attachment?.attachmentId === kept[index].attachment.attachmentId)
 
+/** One key of several parts (a projected card's source and cardId). */
+const keyOf = (...parts) => JSON.stringify(parts)
+/** A provider's question as core persists it: without its display-only text (liveCards). */
+const persistedQuestion = (question) => {
+  if (!isRecord(question)) return question
+  const { [Q.invalid.detailField]: _shown, ...kept } = question
+  return kept
+}
+/** Whether a projected card can be stored as it is (questionSchema) and offered (offerProblems). */
+function offerable(card) {
+  try { questionSchema.parse(card) } catch { return false }
+  return offerProblems(card.questions).length === 0
+}
+
 /** A listed card's images: the route's url for each, with its pixel size and caption. */
 const listedImages = (cardId, images) => images.map(({ width, height, caption }, index) => ({
   url: ASK_ROUTE.imageUrl(cardId, index + 1), width, height, ...(caption === undefined ? {} : { caption }),
@@ -106,14 +120,29 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
   }
   // Copies of cards that settled or were never stored (a crash between the copy and the table write).
   void run(() => images.prune(new Set(records().filter(({ settled, [QUESTION_IMAGE.field]: kept }) => !settled && kept).map(({ cardId }) => cardId))))
-  // The provider owns the live question; Core stores only its ordinary reply/outbox state.
-  const projected = () => {
+  /**
+   * The providers' live questions, each as `{card, shown}`: `card` is what core persists once it is answered,
+   * `shown` the provider's question as the deck draws it. The provider owns the live question; core stores
+   * only its ordinary reply/outbox state, and never its display text (`detail`): a provider may show more
+   * than an ask_user detail may hold (a Task Board review joins two 2000-character fields with its roster),
+   * while the stored record is checked against ask_user's caps (questionSchema): kept, that text would make
+   * the answer's first write fail. A card whose persisted form could not be stored or offered is not listed
+   * at all (logged), so the deck never shows a card that cannot be answered.
+   */
+  const unoffered = new Set()
+  const liveCards = () => {
     const sessionId = managerSessionId?.()
     if (!sessionId || !ownsSession(sessionId)) return []
-    return (waiting?.()?.questions() ?? []).map(({ cardId, question, askedAt, source }) => ({
-      cardId, sessionId, questions: [question], askedAt, source,
-    }))
+    return (waiting?.()?.questions() ?? []).flatMap(({ cardId, question, askedAt, source }) => {
+      const card = { cardId, sessionId, questions: [persistedQuestion(question)], askedAt, source }
+      if (offerable(card)) return [{ card, shown: question }]
+      // Read on every frame: each card is reported once, not on every read.
+      const reported = keyOf(source, cardId)
+      if (!unoffered.has(reported)) { unoffered.add(reported); logger?.warn(ASK_LOG.projectedRefused, source) }
+      return []
+    })
   }
+  const projected = () => liveCards().map(({ card }) => card)
   function recordOf(cardId, live = projected()) {
     const stored = table.get(cardId)
     if (stored && !stored.source) return stored
@@ -520,9 +549,14 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
   return Object.freeze({
     /** The panel's cards, oldest first: every card of the manager with a pending question. */
     list: () => {
-      return Object.freeze(visibleRecords().flatMap((record) => {
+      const live = liveCards()
+      // A projected question shows as its provider draws it now (its display text, the current roster), never
+      // as core persisted it (liveCards).
+      const display = new Map(live.map(({ card, shown }) => [card.cardId, shown]))
+      const shownOf = (cardId, question) => (display.get(cardId)?.id === question.id ? display.get(cardId) : question)
+      return Object.freeze(visibleRecords(live.map(({ card }) => card)).flatMap((record) => {
         const { sessionId, cardId, askedAt, [Q.invalid.contextField]: context, [QUESTION_IMAGE.field]: kept } = record
-        const pending = pendingOf(record)
+        const pending = pendingOf(record).map((question) => (record.source ? shownOf(cardId, question) : question))
         // Answers DSH did not deliver come back marked; projected feedback can't be skipped.
         const returned = (record.returnedAnswers ?? []).filter(({ id }) => pending.some((question) => question.id === id))
         return pending.length === 0 ? [] : [{

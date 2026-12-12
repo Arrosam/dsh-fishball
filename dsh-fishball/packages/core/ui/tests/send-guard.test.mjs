@@ -1,0 +1,188 @@
+/**
+ * Issue 7 (the lead's review fixes, 2026-12-12): "A second send must not reach chat while the last card's answer is
+ * posting." Black box from the requirements alone, in the live deck page (./support/deck-live.mjs; the answer route is
+ * held with {hold: true} until release()):
+ * - while an answer POST is pending, every further send from THAT conversation's composer (Enter and the send button)
+ *   is swallowed: no chat message (DSH's own handlers never see it), nothing new posted, also after the last card has
+ *   left and the window has closed, and also when the draft was changed meanwhile;
+ * - the guard belongs to the composer of the session that posted (another conversation's composer, or this composer
+ *   showing another session, sends as usual) and is released when the POST settles:
+ *   taken → the draft is cleared if unchanged (kept when changed); refused → the card returns, the draft is kept, and
+ *   from then on a send behaves as the existing rules say (with no card expanded it is DSH's own message; with the card
+ *   expanded it answers it).
+ *
+ * Techniques: ST SEND-GUARD-ST-01…05 (pending → swallowed sends → settled (taken / refused) → normal again), DT
+ * SEND-GUARD-DT-01 (where the further send comes from: this composer / another conversation's / this composer showing
+ * another session), EP of the core frame while pending (the card kept / gone).
+ */
+import assert from 'node:assert/strict'
+import { after } from 'node:test'
+import { deckLive } from './support/deck-live.mjs'
+import { OTHER, answerBody, deckFrame, entryKey, freeCards } from './support/deck-cards.mjs'
+import { QUIET_MS, SEND_WAYS, assertPosts, bodiesOf, confirmBy, deckCase, dshSaw, openedWith, show, sleep, until, untilValue } from './support/deck-steps.mjs'
+
+const live = deckLive()
+after(() => live.stop())
+const opened = openedWith(live)
+
+/** Test data and harness waits: the drafts; how long the last card's exit and the window's close may take (ms). */
+const G = Object.freeze({ words: 'FBTEST-GUARD the answer', changed: 'FBTEST-GUARD changed meanwhile', after: 'FBTEST-GUARD a chat message', closeMs: 5000 })
+const TAKEN = Object.freeze({ hold: true, status: 200, json: { ok: true } })
+const REFUSED = Object.freeze({ hold: true, status: 409, json: { ok: false, code: 'FBTEST_CODE' } })
+
+/** A deck of 'n' free cards, the first expanded, DSH's draft G.words, the route holding 'reply'; Enter sent: answers once the POST is pending. */
+async function pendingWith(t, n, reply, options) {
+  const cards = freeCards(n, 'FBTEST-GUARD')
+  const d = await opened(t, deckFrame(cards), options)
+  await d.setDraft(G.words)
+  await d.reply(reply)
+  await d.enter()
+  await untilValue(() => d.posts(), (p) => p.length === 1)
+  await assertPosts(d, [answerBody(cards[0], cards[0].questions[0], [], G.words)], 'the first send')
+  return { d, cards }
+}
+/** Every further send (Enter, the send button) is swallowed: no new POST, DSH's own handlers saw nothing, no submit(). */
+async function assertSwallowed(d, posts, note) {
+  for (const [, send] of SEND_WAYS) await send(d)
+  await sleep(QUIET_MS)
+  assert.equal((await bodiesOf(d)).length, posts, note + ': a further send was posted')
+  assert.equal(await dshSaw(d, 'key'), 0, note + ': DSH\'s handler saw an Enter (a chat message)')
+  assert.equal(await dshSaw(d, 'click'), 0, note + ': DSH\'s handler saw the send button (a chat message)')
+  assert.equal(await d.submits(), 0, note + ': DSH\'s submit() was called')
+}
+/** A send now is DSH's own (no card expanded): its handlers see Enter and the button, nothing posted. */
+async function assertDshOwn(d, posts, note) {
+  await d.setDraft(G.after)
+  await d.enter()
+  await d.clickSend()
+  await sleep(QUIET_MS)
+  assert.equal(await dshSaw(d, 'key'), 1, note + ': DSH\'s handler saw the Enter')
+  assert.equal(await dshSaw(d, 'click'), 1, note + ': DSH\'s handler saw the send button')
+  assert.equal((await bodiesOf(d)).length, posts, note + ': posted')
+}
+/** Wait until the window has closed (the last card's exit ended). */
+async function closed(d, note) {
+  const s = await until(d, (x) => x.deck === null, G.closeMs)
+  assert.equal(s.deck, null, note + ': precondition: the window closed after the last card left: ' + show(s.deck?.front?.key))
+}
+
+// ============================================================================ one card: the last card's post
+for (const [row, gone] of [['the frame keeps the card', false], ['core\'s frame drops the card meanwhile', true]]) {
+  deckCase('SEND-GUARD-ST-01', 'one card, ' + row, 'Issue 7: one card answered, the POST pending (' + row + '); the card leaves and the window closes; Enter and the send button are then swallowed (no chat message, no second POST); the POST taken (200) → the unchanged draft is cleared; afterwards (no card) a send is DSH\'s own again', async (t) => {
+    const { d } = await pendingWith(t, 1, TAKEN)
+    if (gone) await d.deliver(deckFrame([]))
+    await closed(d, row)
+    await assertSwallowed(d, 1, 'pending, window closed')
+    await d.release()
+    assert.deepEqual(await untilValue(() => d.setDrafts(), (v) => v.length > 0), [''], 'the unchanged draft cleared once taken')
+    if (!gone) await d.deliver(deckFrame([]))
+    await assertDshOwn(d, 1, 'after the POST settled')
+  })
+}
+
+// ============================================================================ several cards
+deckCase('SEND-GUARD-ST-02', 'two cards', 'Issue 7: two cards; the first answered, its POST pending; the second is in front; Enter and the send button again with the same draft → swallowed: the second card is NOT answered with that draft, it stays in front; taken → the draft cleared; then a new draft sent → the second card\'s answer is posted with it', async (t) => {
+  const { d, cards } = await pendingWith(t, 2, TAKEN)
+  const s = await until(d, (x) => x.deck?.front?.key === entryKey(cards[1]))
+  assert.equal(s.deck?.front?.key, entryKey(cards[1]), 'the second card in front')
+  await assertSwallowed(d, 1, 'pending, the second card in front')
+  assert.equal((await d.state()).deck?.front?.key, entryKey(cards[1]), 'the second card stays')
+  await d.release()
+  assert.deepEqual(await untilValue(() => d.setDrafts(), (v) => v.length > 0), [''], 'cleared once taken')
+  await d.deliver(deckFrame([cards[1]]))
+  await d.setDraft('FBTEST-GUARD second')
+  await confirmBy(d, () => d.enter())
+  await assertPosts(d, [answerBody(cards[0], cards[0].questions[0], [], G.words), answerBody(cards[1], cards[1].questions[0], [], 'FBTEST-GUARD second')], 'the second card answered after the guard')
+})
+
+// ============================================================================ refused after the close
+deckCase('SEND-GUARD-ST-03', 'refusal after the close', 'Issue 7: one card; its POST refused only after the closing animation (the window closed); meanwhile Enter and the send button are swallowed; refused → the card returns, the draft kept (nothing cleared), no chat message; from then on a send follows the existing rules: the card expanded → it answers it (the same body again); not expanded → DSH\'s own message, and opened again it answers it', async (t) => {
+  const { d, cards } = await pendingWith(t, 1, REFUSED)
+  const card = cards[0]
+  const body = answerBody(card, card.questions[0], [], G.words)
+  await closed(d, 'refusal')
+  await sleep(QUIET_MS)
+  await assertSwallowed(d, 1, 'pending, window closed')
+  await d.release()
+  const back = await until(d, (x) => x.pile?.count === '1' || x.deck?.front?.key === entryKey(card))
+  assert.ok(back.pile?.count === '1' || back.deck?.front?.key === entryKey(card), 'the card returns: ' + show({ pile: back.pile, front: back.deck?.front?.key }))
+  assert.equal((await d.input()).draft, G.words, 'the draft kept')
+  assert.deepEqual(await d.setDrafts(), [], 'nothing cleared')
+  await d.reply({ status: 200, json: { ok: true } })
+  if (back.deck?.front?.key === entryKey(card)) {
+    await confirmBy(d, () => d.enter())
+    await assertPosts(d, [body, body], 'answered again')
+    assert.equal(await dshSaw(d, 'key'), 0)
+    return
+  }
+  await d.enter()
+  await sleep(QUIET_MS)
+  assert.equal(await dshSaw(d, 'key'), 1, 'no card expanded: DSH\'s own message')
+  assert.equal((await bodiesOf(d)).length, 1)
+  await d.openDeck()
+  await until(d, (x) => x.deck?.front?.key === entryKey(card))
+  await confirmBy(d, () => d.enter())
+  await assertPosts(d, [body, body], 'answered again from the reopened card')
+})
+
+// ============================================================================ a draft changed while pending
+deckCase('SEND-GUARD-ST-04', 'draft changed, one card', 'Issue 7: one card; while its POST is pending DSH\'s draft is changed; Enter and the send button → still swallowed (before and after the window closed); taken → the changed draft is NOT cleared; afterwards (no card) a send is DSH\'s own', async (t) => {
+  const { d } = await pendingWith(t, 1, TAKEN)
+  await d.setDraft(G.changed)
+  await assertSwallowed(d, 1, 'pending, the draft changed')
+  await closed(d, 'draft changed')
+  await assertSwallowed(d, 1, 'pending, the draft changed, window closed')
+  await d.release()
+  await sleep(QUIET_MS)
+  assert.equal((await d.input()).draft, G.changed, 'the changed draft kept')
+  assert.equal((await d.setDrafts()).includes(''), false, 'the changed draft was cleared')
+  await d.deliver(deckFrame([]))
+  await assertDshOwn(d, 1, 'after the POST settled')
+})
+deckCase('SEND-GUARD-ST-05', 'draft changed, two cards', 'Issue 7: two cards; the first\'s POST pending; the draft changed and sent → swallowed (the second card not answered); taken → the changed draft kept; sent again → the second card is answered with it', async (t) => {
+  const { d, cards } = await pendingWith(t, 2, TAKEN)
+  await until(d, (x) => x.deck?.front?.key === entryKey(cards[1]))
+  await d.setDraft(G.changed)
+  await assertSwallowed(d, 1, 'pending, the draft changed')
+  await d.release()
+  await sleep(QUIET_MS)
+  assert.equal((await d.input()).draft, G.changed, 'the changed draft kept')
+  await d.deliver(deckFrame([cards[1]]))
+  await confirmBy(d, () => d.enter())
+  await assertPosts(d, [answerBody(cards[0], cards[0].questions[0], [], G.words), answerBody(cards[1], cards[1].questions[0], [], G.changed)], 'the second card answered with the changed draft')
+})
+
+// ============================================================================ whose composer is guarded
+deckCase('SEND-GUARD-DT-01', 'another conversation\'s composer', 'Issue 7: the POST pending (one card, window closed); another conversation\'s composer sends as usual (its own handlers see Enter and the send button, nothing posted); this conversation\'s composer is still swallowed', async (t) => {
+  const { d } = await pendingWith(t, 1, TAKEN, { otherComposer: true })
+  await closed(d, 'other composer')
+  await d.enter([], true)
+  await d.clickSend(true)
+  await sleep(QUIET_MS)
+  assert.equal(await dshSaw(d, 'key', true), 1, 'the other conversation\'s Enter reached its handler')
+  assert.equal(await dshSaw(d, 'click', true), 1, 'the other conversation\'s send button reached its handler')
+  await assertSwallowed(d, 1, 'this conversation, pending')
+  await d.release()
+})
+deckCase('SEND-GUARD-DT-01', 'this composer showing another session', 'Issue 7: the POST pending (one card, window closed); the page switched to another session → a send from the composer is that session\'s own message (DSH sees it, nothing posted); switched back while still pending → swallowed again; settled → DSH\'s own again', async (t) => {
+  const { d } = await pendingWith(t, 1, TAKEN)
+  await closed(d, 'session switch')
+  await d.switchSession(OTHER)
+  await d.enter()
+  await sleep(QUIET_MS)
+  assert.equal(await dshSaw(d, 'key'), 1, 'the other session\'s send reached DSH')
+  assert.equal((await bodiesOf(d)).length, 1)
+  await d.switchSession(d.spec.manager)
+  await d.enter()
+  await d.clickSend()
+  await sleep(QUIET_MS)
+  assert.equal(await dshSaw(d, 'key'), 1, 'back in the posting session: Enter swallowed')
+  assert.equal(await dshSaw(d, 'click'), 0, 'back in the posting session: the send button swallowed')
+  assert.equal((await bodiesOf(d)).length, 1)
+  await d.release()
+  await untilValue(() => d.setDrafts(), (v) => v.length > 0)
+  await d.deliver(deckFrame([]))
+  await d.enter()
+  await sleep(QUIET_MS)
+  assert.equal(await dshSaw(d, 'key'), 2, 'settled: DSH\'s own again')
+})

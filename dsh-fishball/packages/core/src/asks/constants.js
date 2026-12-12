@@ -115,6 +115,7 @@ export const QUESTION_CARD = Object.freeze({
       bareOption: 'must be an object {label, description?}, not a bare string',
       option: 'must be an object {label, description?, approve?}',
       distinctLabel: (index) => `must be distinct within the question; already used by options[${index}].label`,
+      composerLabel: (index) => `must differ from options[${index}].label by more than outer spaces`,
       flag: 'must be true or false when given',
       misnamed: (field) => `not a field; use ${field}`,
       oneApprove: 'at most one option may have approve: true',
@@ -270,4 +271,6 @@ export const ASK_LOG = Object.freeze({
   commitFailed: 'ask card %s: the answer could not be sent (%s)',
   noticeFailed: 'Fishball notice for new asks failed (%s)',
   imageCleanupFailed: 'ask card images could not be removed (%s)',
+  /** A provider's projected question core could not store or offer (questions.js liveCards): not shown. */
+  projectedRefused: 'projected question from %s is malformed; not shown',
 })
