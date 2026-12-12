@@ -8,6 +8,7 @@ import { registerCardContentCases } from './asks/content.mjs'
 import { registerComposerAnswerCases } from './asks/composer.mjs'
 import { registerAnswerAttachmentCases } from './asks/attachments.mjs'
 import { registerLabelCases } from './asks/labels.mjs'
+import { registerProjectedDetailCases } from './asks/projected-detail.mjs'
 
 registerAskCases()
 registerAskNoticeCases()
@@ -21,3 +22,5 @@ registerComposerAnswerCases()
 registerAnswerAttachmentCases()
 // Issue 1 (the lead's review fixes, 2026-12-12): labels equal after trimming never let a non-approving choice approve.
 registerLabelCases()
+// Issue 6 (2026-12-12): a provider's display detail is not persisted; unpersistable provider cards are not offered.
+registerProjectedDetailCases()

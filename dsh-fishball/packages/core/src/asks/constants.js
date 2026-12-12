@@ -271,4 +271,6 @@ export const ASK_LOG = Object.freeze({
   commitFailed: 'ask card %s: the answer could not be sent (%s)',
   noticeFailed: 'Fishball notice for new asks failed (%s)',
   imageCleanupFailed: 'ask card images could not be removed (%s)',
+  /** A provider's projected question core could not store or offer (questions.js liveCards): not shown. */
+  projectedRefused: 'projected question from %s is malformed; not shown',
 })
