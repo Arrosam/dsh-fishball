@@ -27,6 +27,8 @@ window.__ModuleLoader__.load({
         openState: 'open',
         questionKind: 'question',
         approveFlag: 'approve',
+        // A notice question's mark (core QUESTION_CARD.notice.flag): a question with one fixed confirm option.
+        noticeFlag: 'notice',
         // A given-back answer's refusal reason (core QUESTION_CARD.refusedReason), and the question field that
         // bounds a typed answer's length (a Task Board review's Send back reason: REVIEW_CARD.answerMaxField).
         refusedReason: 'reason',
@@ -86,9 +88,12 @@ window.__ModuleLoader__.load({
         // The same grammar core validates (QUESTION_IMAGE.reference): an image or a plain link, spaces allowed.
         imageMarker: /!?\[([^\]\n]*)\]\(\s*image:(\d+)\s*\)/g,
         imageBase: 1,
-        /** Card kinds (v3 ⑤): the tag word and the colour token of each. */
-        kinds: Object.freeze({ ask: 'ask', approval: 'approval', review: 'review' }),
-        kindInk: Object.freeze({ ask: '--dsw-alias-state-business-primary', approval: '--dsw-alias-state-warn-primary', review: '--dsw-alias-state-done-primary' }),
+        /**
+         * Card kinds (v3 ⑤): the tag word and the colour token of each. The owner, 2026-12-13: questions yellow,
+         * notices blue; an approval is red, being high-risk (its options already carry the shield).
+         */
+        kinds: Object.freeze({ ask: 'ask', notice: 'notice', approval: 'approval', review: 'review' }),
+        kindInk: Object.freeze({ ask: '--dsw-alias-state-warn-primary', notice: '--dsw-alias-state-business-primary', approval: '--dsw-alias-state-error-primary', review: '--dsw-alias-state-done-primary' }),
         timeLocale: Object.freeze({ en: 'en', zh: 'zh-CN' }),
         // Below this container width the deck uses its narrow layout (v4 ①, the mockup's 600px).
         narrowPx: 600,
@@ -201,7 +206,7 @@ window.__ModuleLoader__.load({
         pickClears: PICK_CLEARS,
         notApproving: 'Typed text does not approve. To approve, pick the approving option.',
         tooLong: (max) => 'At most ' + max + ' characters.',
-        'kind.ask': 'Question', 'kind.approval': 'Approval', 'kind.review': 'Review',
+        'kind.ask': 'Question', 'kind.notice': 'Notice', 'kind.approval': 'Approval', 'kind.review': 'Review',
         highRisk: 'High risk',
         approves: 'Approves the high-risk action',
         sent: (count) => 'Sent ' + count + (count === 1 ? ' answer' : ' answers'),
@@ -218,7 +223,7 @@ window.__ModuleLoader__.load({
         pickClears: PICK_CLEARS,
         notApproving: '输入的文字不会批准该请求。要批准，请选择批准选项。',
         tooLong: (max) => '最多 ' + max + ' 字。',
-        'kind.ask': '问题', 'kind.approval': '审批', 'kind.review': '复核',
+        'kind.ask': '问题', 'kind.notice': '通知', 'kind.approval': '审批', 'kind.review': '复核',
         highRisk: '高风险',
         approves: '选择此项即批准该高风险操作',
         sent: (count) => '已发送 ' + count + ' 个回答',

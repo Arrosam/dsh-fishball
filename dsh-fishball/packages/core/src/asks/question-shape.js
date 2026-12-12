@@ -16,6 +16,7 @@ const request = objectOf({ [QUESTION_CARD.requestFields.sessionId]: string, [QUE
 const question = objectOf({
   id: string, header: string, question: string, [QUESTION_CARD.invalid.detailField]: string, options: arrayOf(option), multi_select: { type: 'boolean' },
   [QUESTION_CARD.requestField]: request, [QUESTION_CARD.aboutField]: request,
+  [QUESTION_CARD.notice.flag]: { type: 'boolean', description: `true for information that needs no reply: omit options; the card shows one fixed confirm option (${QUESTION_CARD.notice.confirmLabel}). No approve or multi_select.` },
 }, ['id', 'question'])
 const image = objectOf({ path: string, caption: string }, ['path'])
 
@@ -119,6 +120,25 @@ function approveProblems(path, { options, multi_select, [QUESTION_CARD.requestFi
   return approves === undefined ? [at(field, RULE.requestNeeded)] : []
 }
 
+const NOTICE = QUESTION_CARD.notice
+const isNotice = (item) => item[NOTICE.flag] === true
+/** The one option of a notice, as questionsOf fills it in. */
+const noticeOptions = () => [{ label: NOTICE.confirmLabel }]
+const isNoticeOption = (item) => isRecord(item) && Object.keys(item).length === 1 && item.label === NOTICE.confirmLabel
+/**
+ * A notice has exactly its one fixed confirm option: options omitted (questionsOf fills it in) or that one
+ * option as given, so a stored notice re-validates; no multi_select and no approved request.
+ */
+function noticeProblems(path, item) {
+  if (!optional(item[NOTICE.flag], isBoolean)) return [at(`${path}.${NOTICE.flag}`, RULE.flag)]
+  if (!isNotice(item)) return []
+  const { options } = item
+  return [
+    ...(options === undefined || (Array.isArray(options) && options.length === 1 && isNoticeOption(options[0])) ? [] : [at(`${path}.options`, RULE.noticeOptions(NOTICE.confirmLabel))]),
+    ...['multi_select', QUESTION_CARD.requestField].filter((field) => item[field] !== undefined).map((field) => at(`${path}.${field}`, RULE.noticeOnly)),
+  ]
+}
+
 /**
  * Every problem of an ask_user `questions` argument, each "<path>: <rule>" in the call's own field
  * names (e.g. "questions[1].options[0].label: required, a non-empty string"): each question's
@@ -139,6 +159,7 @@ export function questionProblems(questions, path = QUESTION_CARD.invalid.field) 
       ...(optional(item.multi_select, isBoolean) ? [] : [at(`${here}.multi_select`, RULE.flag)]),
       ...Object.entries(QUESTION_CARD.invalid.misnamed).filter(([wrong]) => Object.hasOwn(item, wrong)).map(([wrong, right]) => at(`${here}.${wrong}`, RULE.misnamed(right))),
       ...approveProblems(here, item),
+      ...noticeProblems(here, item),
       ...(optional(item[QUESTION_CARD.aboutField], isRequest) ? [] : [at(`${here}.${QUESTION_CARD.aboutField}`, RULE.about)]),
     ]
   })
@@ -200,15 +221,19 @@ export function askProblems(input) {
 
 export function questionsOf(questions) {
   if (questionProblems(questions).length > 0) return undefined
-  return questions.map(({ id, header, question, [DETAIL]: detail, options, multi_select, [QUESTION_CARD.requestField]: approves, [QUESTION_CARD.aboutField]: about }) => ({
-    id, question,
-    ...(header === undefined ? {} : { header }),
-    ...(detail === undefined ? {} : { [DETAIL]: detail }),
-    ...(options === undefined ? {} : { options: options.map(({ label, description, [QUESTION_CARD.approveFlag]: approve }) => ({ label, ...(description === undefined ? {} : { description }), ...(approve === true ? { [QUESTION_CARD.approveFlag]: true } : {}) })) }),
-    ...(multi_select === undefined ? {} : { multi_select }),
-    ...(approves === undefined ? {} : { [QUESTION_CARD.requestField]: requestOf(approves) }),
-    ...(about === undefined ? {} : { [QUESTION_CARD.aboutField]: requestOf(about) }),
-  }))
+  return questions.map(({ id, header, question, [DETAIL]: detail, options: given, multi_select, [QUESTION_CARD.requestField]: approves, [QUESTION_CARD.aboutField]: about, [NOTICE.flag]: notice }) => {
+    const options = notice === true ? noticeOptions() : given
+    return {
+      id, question,
+      ...(notice === true ? { [NOTICE.flag]: true } : {}),
+      ...(header === undefined ? {} : { header }),
+      ...(detail === undefined ? {} : { [DETAIL]: detail }),
+      ...(options === undefined ? {} : { options: options.map(({ label, description, [QUESTION_CARD.approveFlag]: approve }) => ({ label, ...(description === undefined ? {} : { description }), ...(approve === true ? { [QUESTION_CARD.approveFlag]: true } : {}) })) }),
+      ...(multi_select === undefined ? {} : { multi_select }),
+      ...(approves === undefined ? {} : { [QUESTION_CARD.requestField]: requestOf(approves) }),
+      ...(about === undefined ? {} : { [QUESTION_CARD.aboutField]: requestOf(about) }),
+    }
+  })
 }
 
 /** A withdrawal's `{cardId, questionIds?}` (duplicates dropped), or undefined when malformed. */

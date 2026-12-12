@@ -21,10 +21,11 @@ window.__ModuleLoader__.load({
       const titleOf = (card) => card.questions.find((question) => question.header?.trim())?.header.trim() ?? card.questions[0]?.question ?? ''
       /**
        * Variants are derived, never declared by the model (ARCH §4.3): a Task Board review question (its
-       * projected card's source) is a review, an approve option makes an approval.
+       * projected card's source) is a review, an approve option makes an approval, core's notice mark a notice.
        */
       const kindOf = (card, question) => {
         if (card.source === ASKS_UI.reviewSource) return K.review
+        if (question[ASKS_UI.noticeFlag] === true) return K.notice
         return (question.options ?? []).some((option) => option[ASKS_UI.approveFlag] === true) ? K.approval : K.ask
       }
       const contributedRows = (rows) => (Array.isArray(rows) ? rows : [])
