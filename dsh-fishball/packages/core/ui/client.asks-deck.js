@@ -634,8 +634,11 @@ window.__ModuleLoader__.load({
        * Keeps DSH's composer bound to the expanded question's draft (M1, the owner, 2026-12-12): whenever another
        * question is expanded (a switch, an answer or skip bringing the next card forward, the window opening on a
        * card) the composer's draft is kept under the card it was typed for and the expanded card's own is loaded
-       * (deck.bindComposer). Only in the manager's conversation, on a live frame (a stale or missing frame does not
-       * say which card is expanded), never while an answer is being posted (its card may come back refused, with its
+       * (deck.bindComposer). Only in the manager's conversation (a missing frame names no manager, so none is the
+       * deck's), on a stale stream too (R3-H2, browser round 3): the expanded card is the deck's own order, not the
+       * frame's, and DSH's composer (its dock props are the session's, not the stream's) stays mounted and editable,
+       * so a switch there that did not rebind left the previous card's draft, and its editing history, in the
+       * composer for the next card to show, take edits into and hand back. Never while an answer is being posted (its card may come back refused, with its
        * draft still in the composer; once taken, the sent draft is cleared first), and only while DSH would take an
        * edit: while DSH holds the draft for a send of its own the swap waits. Meanwhile the composer answers no card
        * (deck.boundTo). While the expanded card holds the composer, each revision it shows, and the attachments
@@ -688,9 +691,11 @@ window.__ModuleLoader__.load({
        *
        * The same listeners hold back an undo or redo that would cross into another card's draft (deck.historyHeld,
        * M1), whether the deck is `active` or not (R3-H2: a stale stream leaves the editor and its history mounted). A
-       * send while a question card stays expanded on a stale stream (`own` but not `active`) is swallowed. While
-       * `active`, they connect this composer to the deck (deck.connect: `note`, its block's placeholder
-       * while an answer posts).
+       * send while a question card stays expanded on a stale stream (`own` but not `active`) is swallowed. This
+       * composer is connected to the deck (deck.connect: `note`, its block's placeholder while an answer posts)
+       * whenever it is the manager's (`own`), live or stale (R3-H2): the draft binding and the undo fence it moves
+       * (writeDraft) are local to DSH's editor and must follow a card switch on a stale stream too; only answering
+       * needs the stream (`active`).
        */
       function useSendIntercept(deck, { inputActions, useInput }, anchor, { sessionId, own, active, note }) {
         const latest = React.useRef(null)
@@ -699,8 +704,8 @@ window.__ModuleLoader__.load({
         // cleanup waiting for DSH to take an edit again (N-H1).
         React.useEffect(() => { deck.noteComposer(latest.current, active) }, [latest.current.draft, latest.current.draftRev, latest.current.editable, active])
         // A layout effect, so the port is there for the draft binding's own layout effect after it.
-        React.useLayoutEffect(() => (active && inputActions && useInput ? deck.connect({ read: () => latest.current, actions: inputActions, note, anchor }) : undefined),
-          [active, inputActions, useInput, note, anchor])
+        React.useLayoutEffect(() => (own && inputActions && useInput ? deck.connect({ read: () => latest.current, actions: inputActions, note, anchor }) : undefined),
+          [own, inputActions, useInput, note, anchor])
         React.useEffect(() => {
           const card = composerCardNear(anchor)
           if (!card || !useInput) return undefined
@@ -789,7 +794,7 @@ window.__ModuleLoader__.load({
           const pile = React.useRef(null)
           const [anchor, setAnchor] = React.useState(null)
           const composer = useSendIntercept(deck, { inputActions, useInput }, anchor, { sessionId, own, active: live && own, note: copy.posting })
-          useDraftBinding(deck, composer, own && live && Boolean(inputActions), state)
+          useDraftBinding(deck, composer, own && Boolean(inputActions), state)
           React.useEffect(() => {
             const keys = new Set(entries.map(({ key }) => key))
             const previous = seen.current

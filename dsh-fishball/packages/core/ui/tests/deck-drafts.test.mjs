@@ -51,7 +51,9 @@
  *     behind the undo fence and the stream then stale or closed (the window open, the editor mounted), an undo crossing
  *     the fence (Mod+Z, beforeinput historyUndo) and a redo while nothing changed since the write (Mod+Shift+Z, Ctrl+Y,
  *     historyRedo) are stopped; B's composer never shows A's content, also after a reconnect; an undo within B's own edits
- *     passes; another conversation's composer history is not held by the manager conversation's fence.
+ *     passes; another conversation's composer history is not held by the manager conversation's fence. Switching cards
+ *     while the stream is stale or closed (the browser-verified repro: Notes / Web) writes the target card's own draft
+ *     (never the previous card's text or its later edit) and raises the fence for that write; Enter stays swallowed.
  * Techniques: ST (switch → back, send in flight → 200 / refusal, skip → frame drop, close → reopen, reload, undo states),
  * DT (R2 composer text × kept draft; R10 phases; R11 how the card went × a kept draft; H1 phase × window × edited;
  * M1 chips × command; M2 stored fields), EP (R4 send ways; M2 malformed stored data), BVA (H1 the same text re-typed:
@@ -61,7 +63,7 @@ import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { DECK_LIVE, deckLive } from './support/deck-live.mjs'
 import { MANAGER, OTHER, RETIRED_STORE, STORE, WORDS, answerBody, contributedRow, deckFrame, entryKey, free, multi, qCard, single } from './support/deck-cards.mjs'
-import { GESTURE, PLAIN_KEY, QUIET_MS, REDO, SEND_WAYS, UNDO, assertDraft, assertPosts, bodiesOf, clickBackTab, closeDeck, confirmBy, deckCase, dshSaw, frontKey, gestureOn, openedWith, pick, pickedLabels, show, sleep, stepNext, switchTo, until, untilValue } from './support/deck-steps.mjs'
+import { GESTURE, PLAIN_KEY, QUIET_MS, REDO, SEND_WAYS, UNDO, assertDraft, assertNoPost, assertPosts, bodiesOf, clickBackTab, closeDeck, confirmBy, deckCase, dshSaw, frontKey, gestureOn, openedWith, pick, pickedLabels, show, sleep, stepNext, switchTo, until, untilValue } from './support/deck-steps.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -1097,6 +1099,113 @@ for (const [drop, act] of [['live (control)', async () => {}], ...DROPS]) {
       assert.equal(await frontKey(d), entryKey(B), 'reconnected: B still in front')
       await assertGestures(d, UNDO, true, 'reconnected: an undo across the fence')
       await assertIsolated(d, m, [], drop)
+    })
+  }
+}
+// ============================================================================ R3-H2 switching cards while the stream is stale
+/**
+ * R3-H2 (browser-verified defect, fix round 3): the per-card drafts and the undo fence do not depend on a live asks stream.
+ * While the stream is stale or closed (the notice shown, the last frame kept, Skip locked, the window still open and DSH's
+ * composer still editable: its props are session-scoped), a switch between cards writes the target card's own draft, never
+ * the previous card's, and raises the fence for that write. Harness limitation: DSH's composer is a stand-in, not Lexical;
+ * it models @lexical/history (typing pushes, setDraft merges), so the history isolation is asserted through the undo fence
+ * (undo / redo gestures stopped right after a stale switch, an undo within the card's own later edit passing) and through
+ * the drafts the composer came to show, not through real Lexical undo stacks.
+ */
+const H2 = Object.freeze({ notes: 'PRINT-ONLY-427', web: 'WEB-ONLY-582', appended: 'w' })
+const H2_WEB_EDITED = H2.web + H2.appended
+/** The drafts the manager's composer may ever show in the owner's repro: each card's own, never a mixture. */
+const H2_OWN_DRAFTS = Object.freeze(['', H2.notes, H2.web, H2_WEB_EDITED])
+/** How the stream stands when the cards are switched: [row, act, whether a send is swallowed (no live frame)]. */
+const H2_STREAMS = Object.freeze([['live (control)', async () => {}, false], ...DROPS.map(([row, act]) => [row, act, true])])
+/** Assert the stream dropped ('drop': the notice it shows) with the window open on 'card', Skip locked, DSH's composer editable. */
+async function assertDroppedOn(d, drop, card, note) {
+  const s = await until(d, (x) => x.deck?.notice === drop)
+  assert.equal(s.deck?.notice, drop, note + ': precondition: the ' + drop + ' notice: ' + show(s.notices))
+  assert.equal(s.deck.front?.key, entryKey(card), note + ': precondition: ' + entryKey(card) + ' still expanded in the open window')
+  assert.equal(s.deck.front.skip?.disabled, true, note + ': precondition: Skip locked')
+  assert.equal(s.dshComposer?.editable, true, note + ': precondition: DSH\'s composer still editable')
+}
+/** Right after a deck write: every undo and redo gesture is stopped and the draft stays 'draft'. */
+async function assertFenced(d, draft, note) {
+  await assertGestures(d, UNDO, true, note + ': an undo right after the switch')
+  await assertGestures(d, REDO, true, note + ': a redo right after the switch')
+  assert.equal((await d.input()).draft, draft, note + ': the draft untouched by the held gestures')
+}
+/** Since timeline mark 'from': the manager's composer showed only drafts of 'allowed'. */
+async function assertShownOnly(d, from, allowed, note) {
+  const shown = (await d.timeline()).slice(from).filter((x) => x.session === MANAGER).map((x) => x.draft)
+  assert.deepEqual(shown.filter((x) => !allowed.includes(x)), [], note + ': the composer showed another card\'s draft: ' + show(shown))
+}
+/**
+ * reconnect(), then the window open again: a click on the closed stream's Reconnect control may close the window (the
+ * control leaves the DOM under the click); reopening it is the owner's next step and changes no draft (R8).
+ */
+async function reconnectOpen(d, frame) {
+  await reconnect(d, frame)
+  await sleep(QUIET_MS)
+  if (!(await d.state()).deck) await d.openDeck()
+}
+for (const [stream, act, swallowed] of H2_STREAMS) {
+  deckCase('DECK-DRAFT-H2-ST-02', stream, 'R3-H2 (the owner\'s browser repro): free cards Notes and Web; live: ' + H2.notes + ' typed on Notes, Web\'s tab, ' + H2.web + ' typed, Notes\' tab → ' + H2.notes + '; then the stream ' + stream + ' (window open) → Web\'s tab shows ' + H2.web + ' (undo and redo held right after the switch); "' + H2.appended + '" appended on Web: its own undo passes and its redo too; Notes\' tab → ' + H2.notes + ' (not ' + H2.notes + H2.appended + '), undo and redo held; Web\'s tab → ' + H2_WEB_EDITED + ', held; ' + (swallowed ? 'Enter swallowed (no POST, no chat message); a reconnect with a fresh frame → ' : '') + 'each card keeps its own draft and Enter answers Web, then Notes, with its own', async (t) => {
+    const [notes, web] = [freeCard('Notes'), freeCard('Web')]
+    const d = await deckOf(t, [notes, web], { history: true })
+    const from = (await d.timeline()).length
+    await d.setDraft(H2.notes)
+    await switchFor(d, web, '')
+    await d.setDraft(H2.web)
+    await switchFor(d, notes, H2.notes)
+    await act(d)
+    if (swallowed) await assertDroppedOn(d, stream, notes, stream)
+    await switchFor(d, web, H2.web)
+    await assertFenced(d, H2.web, stream + ', on Web')
+    await assertOwnStepRedoes(d, H2.web, H2_WEB_EDITED, stream + ', Web\'s own edit')
+    await switchFor(d, notes, H2.notes)
+    await assertFenced(d, H2.notes, stream + ', back on Notes')
+    await switchFor(d, web, H2_WEB_EDITED)
+    await assertFenced(d, H2_WEB_EDITED, stream + ', back on Web')
+    await assertShownOnly(d, from, H2_OWN_DRAFTS, stream)
+    if (swallowed) {
+      await d.enter()
+      await assertNoPost(d, stream + ': Enter on Web')
+      assert.equal(await dshSaw(d, 'key'), 0, stream + ': no chat message (DSH\'s handler never saw the Enter)')
+      assert.equal(await d.submits(), 0, stream + ': no submit()')
+      assert.equal((await d.input()).draft, H2_WEB_EDITED, stream + ': the draft kept')
+      await reconnectOpen(d, deckFrame([notes, web]))
+      assert.equal(await frontKey(d), entryKey(web), 'reconnected: Web still in front')
+      await switchFor(d, notes, H2.notes)
+      await switchFor(d, web, H2_WEB_EDITED)
+    }
+    await confirmBy(d, () => d.enter())
+    const webAnswer = answerBody(web, web.questions[0], [], H2_WEB_EDITED)
+    await assertPosts(d, [webAnswer], stream + ': Web answered with its own draft')
+    await assertDraft(d, H2.notes, stream + ': Notes\' kept draft loaded after Web\'s answer')
+    await confirmBy(d, () => d.enter())
+    await assertPosts(d, [webAnswer, answerBody(notes, notes.questions[0], [], H2.notes)], stream + ': Notes answered with its own draft')
+    await assertShownOnly(d, from, H2_OWN_DRAFTS, stream + ', after the answers')
+  })
+}
+for (const [drop, act] of DROPS) {
+  for (const [stack, undos] of A_STACKS) {
+    deckCase('DECK-DRAFT-H2-ST-03', drop + ', ' + stack, 'R3-H2: the stream live, A typed in three steps (' + stack + '), B never visited; the stream ' + drop + ' (window open on A); B\'s tab → B\'s empty draft, every undo and redo gesture held ' + WALK + ' times, never A\'s text; back on A while still ' + drop + ' → A\'s last text, undo and redo held; B again → empty, held', async (t) => {
+      const [A, B] = [freeCard('A'), freeCard('B')]
+      const d = await deckOf(t, [A, B], { history: true })
+      for (const text of A_TEXTS) await d.setDraft(text)
+      const [, undoType, undoInit] = UNDO[0]
+      for (let i = 0; i < undos; i++) await gestureOn(d, undoType, undoInit)
+      const last = A_TEXTS[A_TEXTS.length - 1 - undos]
+      await act(d)
+      await assertDroppedOn(d, drop, A, drop)
+      const m = await pickMark(d)
+      await switchFor(d, B, '')
+      await assertFenced(d, '', drop + ', on B')
+      await walk(d, [...UNDO, ...REDO], (x) => x === '', drop + ', on B')
+      await assertIsolated(d, m, [''], drop + ', on B')
+      await switchFor(d, A, last)
+      await assertFenced(d, last, drop + ', back on A')
+      await switchFor(d, B, '')
+      await assertFenced(d, '', drop + ', B again')
+      await assertDroppedOn(d, drop, B, drop + ', still')
     })
   }
 }
