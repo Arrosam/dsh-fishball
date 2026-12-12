@@ -124,6 +124,7 @@ const NOTICE = QUESTION_CARD.notice
 /**
  * A notice has no option at all (the owner, 2026-12-13): options omitted, or the empty list questionsOf stores
  * so a stored notice re-validates; no multi_select and no approved request. Its card's only control is Skip.
+ * A question-level `approve` is refused too (otherwise an unknown field, dropped): a notice never approves anything.
  */
 function noticeProblems(path, item) {
   if (!optional(item[NOTICE.flag], isBoolean)) return [at(`${path}.${NOTICE.flag}`, RULE.flag)]
@@ -131,7 +132,7 @@ function noticeProblems(path, item) {
   const { options } = item
   return [
     ...(options === undefined || (Array.isArray(options) && options.length === 0) ? [] : [at(`${path}.options`, RULE.noticeOptions)]),
-    ...['multi_select', QUESTION_CARD.requestField].filter((field) => item[field] !== undefined).map((field) => at(`${path}.${field}`, RULE.noticeOnly)),
+    ...['multi_select', QUESTION_CARD.requestField, QUESTION_CARD.approveFlag].filter((field) => item[field] !== undefined).map((field) => at(`${path}.${field}`, RULE.noticeOnly)),
   ]
 }
 
