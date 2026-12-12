@@ -12,11 +12,17 @@
  */
 import { untilAborted } from './abort.js'
 import { DURING, JUDGE, JUDGE_DATA, JUDGE_FAILURE, LOG, MS_PER_SECOND, VERDICT } from './constants.js'
-import { clip, jsonLine } from './text.js'
+import { clip, jsonLine, trimmed } from './text.js'
 import { isJudgeFailure, judgeFailure, PATROL_VERDICTS, PERMISSION_VERDICTS, readable } from './verdict.js'
 
 const PASS = Object.freeze({ verdict: VERDICT.pass })
 const FIELD = JUDGE_DATA.field
+
+/**
+ * The brief's approvable scope; '' when it has none. A whitespace-only scope (such as one in a
+ * hand-edited briefs file) is none, so the prompt and the decision boundary read it alike.
+ */
+const scopeOf = (brief) => trimmed(brief.scope)
 
 /** The fenced data block (JUDGE_DATA): its markers on lines of their own around one JSON line. */
 const dataBlock = (data) => [JUDGE_DATA.begin, jsonLine(data), JUDGE_DATA.end].join('\n')
@@ -44,7 +50,7 @@ class JudgementHelper {
   async check(lease, fresh, signal, request) {
     const { brief } = lease
     const data = { [FIELD.messages]: fresh.messages, [FIELD.omitted]: fresh.omitted, ...(request === undefined ? {} : { [FIELD.permission]: request }) }
-    const prompt = [JUDGE.intro, JUDGE.purpose(brief.purpose), JUDGE.scope(brief.scope), JUDGE.dataGuide(request !== undefined), dataBlock(data), this.rules].join('\n\n')
+    const prompt = [JUDGE.intro, JUDGE.purpose(brief.purpose), JUDGE.scope(scopeOf(brief)), JUDGE.dataGuide(request !== undefined), dataBlock(data), this.rules].join('\n\n')
     return { answer: await this.ports.judge.judge(brief, prompt, signal), watermark: fresh.watermark }
   }
 
@@ -100,6 +106,12 @@ export class PermissionCheck extends JudgementHelper {
       this.ports.defer(() => { void this.ports.drift(lease, DURING.permission, reason) })
       return Object.freeze({ verdict: VERDICT.reject, reason })
     }
+    // An allow decides the call for the manager (host-services/sessions.d.ts), so it needs a scope the
+    // manager granted: a brief without one (every session_start while Watchdog supervises new
+    // sessions, a brief given without one, a scope refined away) never approves, whatever the judge answered
+    // despite JUDGE.scope's "You may not allow any request". The request then goes to the manager
+    // undecided; the judge's reason is dropped because it argues for an approval nobody granted.
+    if (verdict === VERDICT.allow && scopeOf(lease.brief) === '') return PASS
     return verdict === VERDICT.pass && reason === '' ? PASS : Object.freeze({ verdict, reason })
   }
 }

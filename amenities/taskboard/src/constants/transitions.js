@@ -39,7 +39,7 @@ export const TRANSITION_CODE = Object.freeze({
   initialRequired: 'INITIAL_STATUS_REQUIRED',
   initialNotAllowed: 'INITIAL_STATUS_NOT_ALLOWED',
   taskKindWatching: 'TASK_KIND_WATCHING',
-  /** A running procedure's task status follows its steps; a complete one is never set done by hand. */
+  /** A running procedure's task status follows its steps, and a final review waits for its last stage (unopened too); a complete one is never set done by hand. */
   procedureIncomplete: 'PROCEDURE_INCOMPLETE',
 })
 const CREATE_HINT = `Create a task ${STATUS.inProgress} only when you staff it in this turn (attach a session), else ${STATUS.blocked} with block {reason, hook}: "dependency" for order, "time" to revisit, "userFeedback" when the owner decides, or a dependency on a watching task for an outside event. There is no backlog status.`
@@ -53,7 +53,7 @@ export const TRANSITION_HINT = Object.freeze({
   [TRANSITION_CODE.initialRequired]: 'Give each new task a status. ' + CREATE_HINT,
   [TRANSITION_CODE.initialNotAllowed]: `A new task starts ${STATUS.inProgress} or ${STATUS.blocked}. ` + CREATE_HINT,
   [TRANSITION_CODE.taskKindWatching]: `A watching task is created only by taskboard_write_watch_hook {instruction, task}: a subagent writes its hook and the host creates the armed task in the same commit. It is watching or dropped; it is never blocked, in review or done.`,
-  [TRANSITION_CODE.procedureIncomplete]: 'This task follows a procedure: its status follows its current steps until the last stage ends. Change a step instead with taskboard_attach (stepId) or taskboard_step (done, skip, redo, block); the last done may carry the review that moves it to awaiting_review. A procedure task is never set done by hand: the owner approves its review. You can always set dropped.',
+  [TRANSITION_CODE.procedureIncomplete]: 'This task follows a procedure: its status follows its current steps until the last stage ends, and its final review waits for that end, even before the procedure opens. Change a step instead with taskboard_attach (stepId; attaching to a first-stage step opens an unopened procedure) or taskboard_step (done, skip, redo, block); the last done may carry the review that moves it to awaiting_review. A procedure task is never set done by hand: the owner approves its review. You can always set dropped.',
 })
 /** Statuses removed in v4, refused invalid-input on `status` with the replacement named. */
 export const REMOVED_STATUS_HINT = Object.freeze({

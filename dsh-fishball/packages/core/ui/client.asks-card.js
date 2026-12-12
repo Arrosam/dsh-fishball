@@ -101,13 +101,14 @@ window.__ModuleLoader__.load({
 
       /**
        * The answer block (v5 ②③; the owner, 2026-12-11: only the question, its options and Skip): `text` is DSH's
-       * composer draft, which a pick writes and whose send answers this card. `tip`: the pending pick
+       * composer draft, which a pick writes and whose send answers this card; `chosen`: the options the last pick
+       * wrote into it (client.asks-model.js selectionOf). `tip`: the pending pick
        * ({index, until}) whose tooltip shows; `refused`: why the last post of this answer was refused.
        */
-      function AnswerBlock({ entry, copy, text, locked, tip, refused, onPick, onSkip }) {
+      function AnswerBlock({ entry, copy, text, chosen, locked, tip, refused, onPick, onSkip }) {
         const { question, card } = entry
         const multi = question.multi_select === true
-        const picked = pickedOf(question, text)
+        const picked = pickedOf(question, text, chosen)
         // A refusal of this page's own post is newer than any reason core keeps on the card.
         const reason = refused ?? refusalOf(entry)
         const limit = overLimitOf(question, text)
@@ -142,14 +143,14 @@ window.__ModuleLoader__.load({
        * The front card. `scroll` is its scroll area's ref (the window marks "more below" and resets it
        * to the top on every switch, v5 ③); `renderRow` draws a contributed row's own decision UI.
        */
-      function FrontCard({ entry, copy, lang, text, locked, tip, refused, scroll, onScroll, onPick, onSkip, onZoom, renderRow }) {
+      function FrontCard({ entry, copy, lang, text, chosen, locked, tip, refused, scroll, onScroll, onPick, onSkip, onZoom, renderRow }) {
         return h('article', { className: C.layer + ' ' + C.front, 'data-key': entry.key, [A.kind]: entry.kind, [A.side]: LAYOUT.side.left, [HOOK.card]: entry.key, [HOOK.front]: true },
           h(Tab, { entry, copy, title: entry.title }),
           h('div', { className: C.body },
             h('div', { className: C.scrollWrap },
               h('div', { ref: scroll, className: C.scroll, onScroll, [ASKS_UI.scrollHook]: true },
                 h(Message, { entry, copy, lang, onZoom }, entry.row ? renderRow(entry.row) : null),
-                entry.answerable ? h(AnswerBlock, { entry, copy, text, locked, tip, refused, onPick, onSkip }) : null))))
+                entry.answerable ? h(AnswerBlock, { entry, copy, text, chosen, locked, tip, refused, onPick, onSkip }) : null))))
       }
 
       /**

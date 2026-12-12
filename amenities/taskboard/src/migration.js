@@ -9,12 +9,13 @@ import path from 'node:path'
 import { HOST } from './constants/host.js'
 import { ID, LIMITS, MIGRATION, STORE } from './constants/persistence.js'
 import { ACTIVITY } from './constants/presentation.js'
-import { STATUS, TASK_KIND } from './constants/statuses.js'
+import { STATUS, TASK_KIND, WATCH_STATE } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { isRecord, refusal } from './input.js'
 import { isActive, withActivity } from './tasks.js'
 import { BLOCK, HOOK } from './blocks.js'
 import { rearmed } from './procedures.js'
+import { WATCH_KIND } from './watches.js'
 const { todo: TODO, watching: WATCHING } = MIGRATION.legacy
 
 /** A v3.2 procedure without todo: every todo step is in_progress (run, note and workers kept). */
@@ -30,6 +31,8 @@ function withoutTodo(procedure, count) {
 const keptArm = ({ attemptId: _attempt, ...watch }) => watch
 /** A title bounded like any task title (code points), for the split's new watching task. */
 const bounded = (text, max) => [...text].slice(0, max).join('')
+/** The task an armed taskDone watch waits to see done. */
+const awaitedDone = ({ watch }) => (watch?.state === WATCH_STATE.armed && watch.kind === WATCH_KIND.taskDone ? watch.taskId : undefined)
 
 /**
  * The v4 document built from a v3.2 one, and a report of what changed per row. Pure: `at` and `newId` come from the caller.
@@ -37,7 +40,9 @@ const bounded = (text, max) => [...text].slice(0, max).join('')
  */
 export function migrateV32(old, at, newId) {
   const report = { todo: 0, steps: 0, watching: 0, split: 0, fired: 0, unchanged: 0 }
-  const live = new Set(old.bindings.filter(isActive).map((binding) => binding.taskId))
+  // A v3.2 watching task keeps its work ID (the split below) while a session works on it, or while another task's
+  // taskDone watch waits for it: a watching task is never done, so that watch could never fire (review 2026-12-12).
+  const keepsWork = new Set([...old.bindings.filter(isActive).map((binding) => binding.taskId), ...old.tasks.map(awaitedDone).filter(Boolean)])
   const arms = new Map()
   const lines = []
   const tasks = []
@@ -48,14 +53,15 @@ export function migrateV32(old, at, newId) {
       report.todo += 1
       tasks.push({ ...task, status: STATUS.inProgress, migratedFrom: TODO })
       lines.push([task.id, TODO, STATUS.inProgress])
-    } else if (original.status === WATCHING && !live.has(original.id)) {
-      // No live session: it becomes the watching task, with the same arm (pending watch notices keep their identity).
+    } else if (original.status === WATCHING && !keepsWork.has(original.id)) {
+      // No live session and no watch waiting for it to be done: it becomes the watching task, with the same arm (pending watch notices keep their identity).
       report.watching += 1
       // Its procedure, the reaction, is made ready for the next fire as a re-arm makes it.
       tasks.push({ ...task, kind: TASK_KIND.watching, ...(task.procedure ? { procedure: rearmed(task.procedure) } : {}), ...(watch ? { watch: keptArm(watch) } : {}) })
       lines.push([task.id, WATCHING, TASK_KIND.watching + ' task'])
     } else if (original.status === WATCHING) {
-      // A live session: the work stays here, blocked on a new watching task that takes over the arm.
+      // A live session or an awaiting taskDone watch: the work stays here, blocked on a new watching task that takes over
+      // the arm. Its arm firing unblocks this work; only this work's own done fires that taskDone watch.
       report.split += 1
       const watcher = {
         id: newId(ID.task), kind: TASK_KIND.watching, project_id: task.project_id,

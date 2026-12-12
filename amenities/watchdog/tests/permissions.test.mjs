@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DRIFT_EVENT, JUDGE, JUDGE_FAILURE, TEXT, TOOL, VERDICT } from '../src/constants.js'
-import { ALLOW, CONFIG, failsWith, flush, HANGS, MS, msgs, observe, PASS, Q, ROOT, UNREADABLE, watchdogWorld } from './world.mjs'
+import { ALLOW, CONFIG, failsWith, flush, HANGS, MS, msgs, observe, PASS, Q, ROOT, SCOPE, UNREADABLE, watchdogWorld } from './world.mjs'
 
 const coded = (code) => Object.assign(new Error(code), { code })
 const { allow, reject, pass, ok, drifted } = VERDICT
@@ -53,7 +53,7 @@ const ANSWERS = Object.freeze([
 ])
 test('EP/DT: a judged verdict decides (a pass keeps its reason, else bare); a failed or unreadable one rejects with its JUDGE_FAILURE code and is logged; neither stops nor emits', async (t) => {
   const w = await watchdogWorld(t, { verdicts: ANSWERS.map(([answer]) => answer) })
-  await w.brief()
+  await w.brief({ scope: SCOPE })
   for (const [answer, expected] of ANSWERS) {
     const label = String(answer?.message ?? JSON.stringify(answer) ?? 'unreadable')
     const logged = w.logs.length
@@ -68,7 +68,7 @@ test('BVA: checkTimeoutSeconds bounds only the judge call — an answer before i
   const deadlines = []
   t.mock.method(AbortSignal, 'timeout', (ms) => { const c = new AbortController(); deadlines.push({ ms, c }); return c.signal })
   const w = await watchdogWorld(t, { verdicts: [ALLOW, HANGS] })
-  await w.brief()
+  await w.brief({ scope: SCOPE })
   assert.deepEqual(await w.decide(), ALLOW)
   const late = w.decide()
   await flush()
@@ -150,7 +150,7 @@ const LEASE_CHANGES = Object.freeze([
 test('DT (lease): pause, a manager change or a new manager\'s brief while judged → bare pass, no watermark, nothing logged; a sideSessionId update leaves the judgement current', async (t) => {
   for (const [label, change, verdicts, result, watermark, aborted] of LEASE_CHANGES) {
     const w = await watchdogWorld(t, { messages: msgs(1, 3), verdicts })
-    await w.brief()
+    await w.brief({ scope: SCOPE })
     const pending = w.decide()
     await flush()
     await change(w)
@@ -189,7 +189,7 @@ test('ST (stale lease): close while the read is pending → decide answers a bar
 
 test('ST (lease guard): another judgement of the same brief advancing the watermark does not invalidate a pending one', async (t) => {
   const w = await watchdogWorld(t, { messages: msgs(1, 3) })
-  await w.brief()
+  await w.brief({ scope: SCOPE })
   const first = w.decide()
   await flush()
   w.state.messages.push(...msgs(4, 6))

@@ -25,5 +25,6 @@ export const APPROVE = Object.freeze({
   hint: Object.freeze({
     notAwaiting: 'This task is no longer awaiting review, so it was not approved. Check its current status on the board.',
     stepNotInReview: 'This step is no longer awaiting review, so it was not approved. Check the task on the board.',
+    procedureIncomplete: 'This task\'s procedure has unfinished steps, so its final review cannot be approved yet. Send it back, or drop the task.',
   }),
 })

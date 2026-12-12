@@ -75,6 +75,22 @@ function optionProblems(path, options) {
   return [...problems, ...repeats(labels).map(([index, first]) => at(`${path}[${index}].label`, RULE.distinctLabel(first)))]
 }
 
+/**
+ * Labels that differ only in outer spaces (" Proceed " beside "Proceed"). The deck writes a pick into DSH's
+ * composer trimmed (client.asks-model.js textOf), so such options read as one text there and a click on
+ * one could be taken for the other, an approving one included. Checked on what is offered (a new ask, a
+ * provider's card; offerProblems), never on a stored record: a card an earlier build filed must still
+ * load, and the deck then keeps the clicked option's identity and sends ambiguous typed text as custom.
+ * Exact repeats are left to optionProblems' own refusal.
+ */
+function composerLabelProblems(path, options) {
+  if (!Array.isArray(options)) return []
+  const labels = options.map((item) => (isRecord(item) && nonBlank(item.label) ? item.label : undefined))
+  return repeats(labels.map((label) => label?.trim()))
+    .filter(([index, first]) => labels[index] !== labels[first])
+    .map(([index, first]) => at(`${path}[${index}].label`, RULE.composerLabel(first)))
+}
+
 /** Whether `value` is a well-formed `{sessionId, requestId}`. */
 const isRequest = (value) => isRecord(value) && Object.values(QUESTION_CARD.requestFields).every((field) => nonBlank(value[field]))
 /** A well-formed `{sessionId, requestId}` with only its own fields. */
@@ -128,6 +144,17 @@ export function questionProblems(questions, path = QUESTION_CARD.invalid.field) 
 }
 
 /**
+ * Every problem of questions about to be offered to the user (an ask_user call, a provider's projected
+ * card): questionProblems, then the labels the composer could not tell apart (composerLabelProblems).
+ */
+export function offerProblems(questions, path = QUESTION_CARD.invalid.field) {
+  const composer = Array.isArray(questions)
+    ? questions.flatMap((item, index) => (isRecord(item) ? composerLabelProblems(`${path}[${index}].options`, item.options) : []))
+    : []
+  return [...questionProblems(questions, path), ...composer]
+}
+
+/**
  * The shape problems of ask_user's `images`, before any file is read (images.js reads them): at
  * most `maxImages` objects {path, caption?}, each path absolute and each caption one line.
  */
@@ -161,7 +188,7 @@ function referenceProblems(context, images) {
 export function askProblems(input) {
   const { questions, [CONTEXT]: context, [QUESTION_IMAGE.field]: images } = isRecord(input) ? input : {}
   return [
-    ...questionProblems(questions),
+    ...offerProblems(questions),
     ...textProblems(CONTEXT, context, LIMIT.contextChars),
     ...referenceProblems(context, images),
     ...imageProblems(images),

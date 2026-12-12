@@ -43,6 +43,28 @@ code, and the view keeps one case per control and flow.
 | (R3-P2-updater) | — | removed with the note-append request (J §0); the request is TBJ-UC-01, the privacy note TBJ-V-01 |
 | R3-P3 | view/owner-action-cases | the Reopen line is bounded in code points (499 / 500 astral intact, 501 refused) |
 
+## Code review regressions (code review 2026-12-12 (staging vs v1.2.0-alpha.1), issues 3/5/8; TBRR-*)
+
+Failing-first rows from the lead's requirements, over the board's own services (v4-support.mjs). "Stored" is a board document a previous build wrote, opened by a new world. Issue 3 → [A], issue 5 → [B], issue 8 → [C].
+
+| id | file | case |
+|---|---|---|
+| TBRR-A-DT-01 | review-regressions | a final review on an incomplete procedure is PROCEDURE_INCOMPLETE listing the unfinished current-stage steps [{id, status}], nothing written: unopened (blocked on a future time hook / an open dependency / either hook resolved in place, no session), running (stage 1 open; parallel stage with one step done; one step left) |
+| TBRR-A-DT-02 | review-regressions | re-filing counts as a submission: awaiting_review by a review step, a stored final review on an unopened procedure, and a stored in_progress task with an unopened procedure → PROCEDURE_INCOMPLETE |
+| TBRR-A-DT-03 | review-regressions | still accepted: no procedure, the last step done (no review), the last step skipped → awaiting_review with the review (kind final) |
+| TBRR-A-ST-01 | review-regressions | the last step done with a review → awaiting_review (kind final); an earlier stage's done files none |
+| TBRR-A-ST-02 | review-regressions | the owner's Approve of a stored final review on an unopened / running / one-step-left procedure → PROCEDURE_INCOMPLETE, nothing written, never done; its dependent stays blocked and pending (a later evaluation may re-derive a running procedure's status: existing behaviour) |
+| TBRR-A-ST-03 | review-regressions | Send back of such a stored final review → in_progress, review closed; the dependent stays blocked |
+| TBRR-A-ST-04 | review-regressions | a final review filed by the last step done is approved as before: done, the dependent released |
+| TBRR-A-ST-05 | review-regressions | a review step is still approved (step done, the procedure advances) or sent back (in_progress) while the procedure is incomplete |
+| TBRR-A-DT-04 | review-regressions | dropping by Fishball and by the owner stays allowed: unopened, running, a stored final review |
+| TBRR-B-DT-01 | review-regressions-migration | migrateV32 (taskDone-referenced × staffed): referenced unstaffed → split (work ID kept, blocked on a new watching task holding the arm); unreferenced unstaffed → watching; staffed → split; both → split once; the referencing arm still names the work ID; report split 3, watching 3, unchanged 1 |
+| TBRR-B-ST-01 | review-regressions-migration | after migration A's timer fire unlocks A only: B stays armed, no watch notice, C pending |
+| TBRR-B-ST-02 | review-regressions-migration | marking A done (before or after its timer fired) fires B once ("task A was marked done", one notice delivered once) and releases C (dependency, taskId B, fired) |
+| TBRR-C-DT-01 | review-regressions-reaction | re-armed (taskboard_update watching + watch / taskboard_write_watch_hook {taskId}) while the reaction is in flight (kept), then finished by step done / skip / the owner's Approve of a review step: the next fire reopens the first stage at run 2 and a first-stage attach is accepted |
+| TBRR-C-ST-01 | review-regressions-reaction | finished before the re-arm, then fired → run 2 (the already-working path) |
+| TBRR-C-ST-02 | review-regressions-reaction | a reaction still in flight at the fire is preserved (run 1, its session bound); finished and fired after the next re-arm → run 2 |
+
 ## UI wave (the owner's requirements of 2026-12-06, relayed by the lead)
 
 Oracle values in view/constants.mjs `ZONE`, `DIR`, `TIP`, `MOTION`, `DISCLOSE` and `BAR`; the shared readers (tip, disclosure,
