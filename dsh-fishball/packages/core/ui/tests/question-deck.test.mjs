@@ -13,6 +13,10 @@
  * its back tab, the window closed by a click outside the cards: support/deck-steps.mjs clickBackTab / stepNext /
  * closeDeck), and the window is at most 720px tall (UI-4, DECK-HEIGHT-BVA-03/04, -ST-07); the window's own rows are
  * deck-window.test.mjs, the composer's attachments deck-attachments.test.mjs.
+ * The owner's rework (2026-12-12): per-card drafts (item 1: a skip keeps the skipped card's draft and the next card
+ * gets its own, DECK-FLASH-ST-03 and DECK-FOCUS-ST-01; the rows of R1–R11 are deck-drafts.test.mjs), the cap raised to
+ * 1080px (item 2), and the front card 6px wider on each side to reach under DSH's composer (item 3, DECK-GEOM-BVA-01; its
+ * own rows are deck-under.test.mjs).
  * Black-box rows written from the requirements alone (client.asks*.js is not read: hooks and words come from the
  * requirements and the earlier rows), in a real Chromium page (./support/deck-live.mjs) on DSH's page styles, with
  * trusted pointer and keyboard input, a stand-in of DSH's composer card (its editor, command-menu and send buttons,
@@ -33,7 +37,7 @@ import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { removedPermissionCard } from './support/ask-card.mjs'
 import { DECK_LIVE, deckLive } from './support/deck-live.mjs'
-import { HOOK, LIST_SEPARATOR, MANAGER, MAX_SHEET_PX, OTHER, REVIEW, WORDS, answerBody, contributedRow, deckFrame, entryKey, free, freeCards, multi, projectedCard, qCard, reviewCard, single } from './support/deck-cards.mjs'
+import { HOOK, LIST_SEPARATOR, MANAGER, MAX_SHEET_PX, OLD_MAX_SHEET_PX, OTHER, REVIEW, STORE, WORDS, answerBody, contributedRow, deckFrame, entryKey, free, freeCards, multi, projectedCard, qCard, reviewCard, single } from './support/deck-cards.mjs'
 import { QUIET_MS, SEND_WAYS, answer, assertDraft, assertNoPost, assertPosts, bodiesOf, clickBackTab, closeDeck, confirmBy, deckCase, dshSaw, frontKey, openedWith, order, outsideSpot, pick, pickedLabels, show, sleep, stepNext, switchTo, tabSpot, until, untilValue } from './support/deck-steps.mjs'
 
 const live = deckLive()
@@ -45,6 +49,8 @@ const opened = openedWith(live)
 const GEOM = Object.freeze({
   pairContent: 440, sidePad: 16, narrowPad: 8, narrowBelow: 600, wideBehind: 4, singleBehind: 3,
   lift: -6, liftSeconds: '0.18s', liftSettleMs: 320, epsilon: 1, edge: 3, room: 6,
+  /** Rework item 3 (2026-12-12): the card stack reaches this far beyond the sheet's content box on each side. */
+  outset: 6,
   imageMax: Object.freeze({ wide: 260, narrow: 200 }), wide: 760, narrow: 520, singleColumn: 440,
   /** The sent note shows "briefly": a row waits this long at most for it to go. */
   sentGoneMs: 8000, far: Object.freeze({ x: 1150, y: 880 }),
@@ -837,7 +843,7 @@ for (const [way, press] of SEND_WAYS) {
   })
 }
 
-deckCase('DECK-FLASH-ST-03', 'Skip slides at once', 'R6: Skip on the front → no flash anywhere; its drop copy starts at once; the next card surfaces; the skip is posted at once as {id, selected: []}; DSH\'s draft is untouched', async (t) => {
+deckCase('DECK-FLASH-ST-03', 'Skip slides at once', 'R6: Skip on the front → no flash anywhere; its drop copy starts at once; the next card surfaces; the skip is posted at once as {id, selected: []}; rework R7 (2026-12-12): the skip does not consume the draft: the next card gets its own (none: setDraft(\'\')), the skipped card\'s text kept under it', async (t) => {
   const cards = freeCards(2, 'FBTEST-SK')
   const [c0, c1] = cards
   const d = await flashDeck(t, deckFrame(cards))
@@ -854,8 +860,9 @@ deckCase('DECK-FLASH-ST-03', 'Skip slides at once', 'R6: Skip on the front → n
   assert.deepEqual(removed, [])
   assert.equal(samples.at(-1).front, entryKey(c1))
   await assertPosts(d, [answerBody(c0, c0.questions[0], [])], 'skip')
-  assert.equal((await d.input()).draft, 'FBTEST my own words', 'a skip leaves DSH\'s draft alone')
-  assert.deepEqual(await d.setDrafts(), [], 'a skip writes no draft')
+  assert.equal((await d.input()).draft, '', 'the next card has its own (empty) draft')
+  assert.deepEqual(await d.setDrafts(), [''], 'the next card\'s draft written once: setDraft(\'\')')
+  assert.equal(JSON.parse(await d.stored(STORE.drafts) ?? '{}')[entryKey(c0)], 'FBTEST my own words', 'the skipped card\'s text kept under it')
 })
 
 for (const [row, act] of [['an answer', async (d) => { await d.setDraft('FBTEST reduced'); await d.enter() }], ['a Skip', (d) => d.clickOn(HOOK.skip)]]) {
@@ -895,7 +902,7 @@ const geometry = (d) => d.run('(' + GEOMETRY + ')()')
 // (width − 2·side) ≥ 440 with side = 8px below 600px and 16px from 600px. Boundaries: 455/456 (narrow, 439/440),
 // 471/472 (the old 16px reading's edge, both paired now), 599/600 (narrow/wide).
 for (const width of [GEOM.singleColumn, 455, 456, 471, 472, 599, 600, GEOM.wide]) {
-  deckCase('DECK-GEOM-BVA-01', 'width ' + width, 'R5: at a ' + width + 'px column the window pairs two tabs per row iff (its width − 2·side) ≥ 440 with side 8px below 600px and 16px from 600px, is marked narrow iff its width < 600, and keeps the front card that side padding from its sides', async (t) => {
+  deckCase('DECK-GEOM-BVA-01', 'width ' + width, 'R5: at a ' + width + 'px column the window pairs two tabs per row iff (its width − 2·side) ≥ 440 with side 8px below 600px and 16px from 600px, is marked narrow iff its width < 600; rework item 3 (2026-12-12): the front card sits that side padding minus the 6px outset from its sides (10px wide, 2px narrow)', async (t) => {
     const d = await opened(t, deckFrame(freeCards(6, 'FBTEST-W')), { width })
     const s = await d.state()
     const g = await geometry(d)
@@ -904,8 +911,9 @@ for (const width of [GEOM.singleColumn, 455, 456, 471, 472, 599, 600, GEOM.wide]
     const pad = w < GEOM.narrowBelow ? GEOM.narrowPad : GEOM.sidePad
     assert.equal(s.deck.pair, w - 2 * pad >= GEOM.pairContent, 'pairing at ' + w + 'px (content ' + (w - 2 * pad) + 'px)')
     assert.equal(s.deck.narrow, w < GEOM.narrowBelow, 'narrow at ' + w + 'px')
-    assert.ok(Math.abs(g.front.box.left - g.root.left - pad) <= GEOM.epsilon, 'left side padding ' + (g.front.box.left - g.root.left) + ' ≠ ' + pad)
-    assert.ok(Math.abs(g.root.right - g.front.box.right - pad) <= GEOM.epsilon, 'right side padding ' + (g.root.right - g.front.box.right) + ' ≠ ' + pad)
+    const inset = pad - GEOM.outset
+    assert.ok(Math.abs(g.front.box.left - g.root.left - inset) <= GEOM.epsilon, 'left inset ' + (g.front.box.left - g.root.left) + ' ≠ ' + inset)
+    assert.ok(Math.abs(g.root.right - g.front.box.right - inset) <= GEOM.epsilon, 'right inset ' + (g.root.right - g.front.box.right) + ' ≠ ' + inset)
     assert.equal(s.deck.backs.length, s.deck.pair ? GEOM.wideBehind : GEOM.singleBehind, 'cards behind with 6 entries')
   })
 }
@@ -929,12 +937,17 @@ deckCase('DECK-GEOM-01', 'sheet height', 'R5: section.fb-deck-sheet is as tall a
 })
 
 // ============================================================================ R5 the window height (design v5 ①, v4 ④)
-// Contract: while open, the <section> sheet's inline height is min(720, max(0, round(root.top − scrollArea.top))) px
-// (UI-4, the owner 2026-12-11: never more than LAYOUT.maxSheetPx = 720 CSS px), the
+// Contract: while open, the <section> sheet's inline height is min(1080, max(0, round(root.top − scrollArea.top))) px
+// (UI-4, the owner 2026-12-11: a cap of 720 CSS px, raised by 50% to 1080 by the rework item 2, 2026-12-12), the
 // scroll area being the root's closest [data-conversation-scroll] ancestor (reference top 0 without one).
 // Measured on mount; re-measured on a root resize, a scroll-area resize, window 'resize' and a scroll event on
 // the scroll area (the seat can move without any size change: DSH clamps scrollTop after the window opened).
 // After the window closes, scroll events on the scroll area reach nothing.
+// Since the rework item 3 (2026-12-12) the deck also observes DSH's composer card and the card stack (the frame under
+// the composer follows them), so a move of the seat alone may itself re-measure: DECK-HEIGHT-ST-02 no longer requires the
+// height to stay stale after the move (it records whether it did) and keeps its oracle: after the trigger the height is
+// the contract's, changed from before the move. The probe makes the seat relative before the window opens, so that a
+// move is an offset change only (not a change of the containing block of the window's absolute parts).
 /** The rows' own numbers (CSS px / ms). */
 const HEIGHT = Object.freeze({
   /** A move of the seat that changes no size. */
@@ -962,6 +975,9 @@ const HEIGHT_PROBE = String(function installHeightProbe(spec, hooks, step, cap) 
   const area = document.getElementById(spec.ids.scroll)
   // The deck (open window included) is drawn by the dock entry (approach D): the seat that moves is the dock's.
   const seat = document.getElementById(spec.ids.dock)
+  // Relative from the start (top 0: no visual change), so that a move later is an offset change only: switching the
+  // seat to position: relative while open would change the containing block of the window's absolute parts.
+  seat.style.position = 'relative'
   const listeners = []
   const capture = (o) => (typeof o === 'boolean' ? o : !!o?.capture)
   const drop = (fn, c) => { const i = listeners.findIndex((r) => r.fn === fn && r.capture === c); if (i >= 0) listeners.splice(i, 1) }
@@ -1061,12 +1077,14 @@ const TRIGGERS = Object.freeze([
   ['root resize', 'rootResize'],
 ])
 for (const [row, trigger] of TRIGGERS) {
-  deckCase('DECK-HEIGHT-ST-02', row, 'R5 height: the seat moves up ' + HEIGHT.move + 'px without a size change → the height stays stale; then a ' + row + ' → re-measured', async (t) => {
+  deckCase('DECK-HEIGHT-ST-02', row, 'R5 height: the seat moves up ' + HEIGHT.move + 'px without a size change (since the rework item 3 this alone may already re-measure: the deck observes DSH\'s composer card and the stack too); then a ' + row + ' → the contract height, changed from before the move', async (t) => {
     const d = await heightDeck(t)
     const before = await assertMeasured(d, 'on open')
     await place(d, before.raw - HEIGHT.move)
-    const stale = await assertStays(d, before.inline, 'a move alone does not re-measure')
-    assert.notEqual(stale.expected, before.inline, 'precondition: the move changed the contract height: ' + show(stale))
+    await sleep(HEIGHT.quietMs)
+    const moved = await measure(d)
+    assert.notEqual(moved.expected, before.inline, 'precondition: the move changed the contract height: ' + show(moved))
+    t.diagnostic('after the move alone: ' + (moved.inline === before.inline ? 'stale' : 're-measured') + ' ' + show(moved))
     await fire(d, trigger)
     const after = await assertMeasured(d, 'after the ' + row)
     assert.notEqual(after.inline, before.inline, 'the height changed')
@@ -1128,7 +1146,7 @@ deckCase('DECK-HEIGHT-ST-04', 'real scroll', 'R5 height: in an overflowing conve
   assert.notEqual(after.inline, before.inline, 'the seat moved down and the height followed: ' + show({ before, after }))
 })
 
-deckCase('DECK-HEIGHT-ST-05', 'field reopen', 'R5 height (the field defect): open → close (a click outside) → a draft in DSH\'s composer, the seat ' + HEIGHT.raise + 'px higher → reopen: measured there; the seat moves back down without a size change and a scroll event arrives → corrected to the first height', async (t) => {
+deckCase('DECK-HEIGHT-ST-05', 'field reopen', 'R5 height (the field defect): open → close (a click outside) → a draft in DSH\'s composer, the seat ' + HEIGHT.raise + 'px higher → reopen: measured there; the seat moves back down without a size change (which since the rework item 3 may already re-measure: recorded) and a scroll event arrives → corrected to the first height', async (t) => {
   const d = await heightDeck(t)
   const first = await assertMeasured(d, 'first open')
   assert.ok(first.raw > HEIGHT.raise, 'precondition: room for the raise: ' + show(first))
@@ -1140,7 +1158,10 @@ deckCase('DECK-HEIGHT-ST-05', 'field reopen', 'R5 height (the field defect): ope
   assert.notEqual(reopened.inline, first.inline, 'measured anew on reopen, not the first height')
   await d.run('heightProbe.shift(' + HEIGHT.raise + '), true')
   await d.settle()
-  await assertStays(d, reopened.inline, 'the move down alone changes nothing')
+  // Since the rework item 3 (2026-12-12) a move of the seat may re-measure by itself (see the contract above): recorded only.
+  await sleep(HEIGHT.quietMs)
+  const moved = await measure(d)
+  t.diagnostic('after the move down alone: ' + (moved.inline === reopened.inline ? 'stale' : 're-measured') + ' ' + show(moved))
   await fire(d, 'scroll')
   const corrected = await assertMeasured(d, 'after the scroll event')
   assert.equal(corrected.inline, first.inline, 'back to the first height')
@@ -1161,13 +1182,14 @@ deckCase('DECK-HEIGHT-ST-06', 'unmount', 'R5 height: open adds a scroll listener
   assert.deepEqual(await d.errors(), [])
 })
 
-// ============================================================================ UI-4 the window's height cap (the owner, 2026-12-11)
-// The sheet's height is the measured distance (above) but never more than MAX_SHEET_PX (720 CSS px). BVA of the measured
-// distance 719 / 720 / 721 / 2400 → 719 / 720 / 720 / 720 (the seat placed, then a scroll event re-measures); a column
-// taller than the cap on open; a long card still scrolls inside the capped window.
-/** A column taller than the cap (CSS px): the measured distance on open is far above 720. */
-const TALL = Object.freeze({ column: 1400 })
-for (const [distance, px] of [[MAX_SHEET_PX - 1, MAX_SHEET_PX - 1], [MAX_SHEET_PX, MAX_SHEET_PX], [MAX_SHEET_PX + 1, MAX_SHEET_PX], [2400, MAX_SHEET_PX]]) {
+// ============================================================================ UI-4 the window's height cap (the owner, 2026-12-11; rework item 2, 2026-12-12)
+// The sheet's height is the measured distance (above) but never more than MAX_SHEET_PX (1080 CSS px since the rework;
+// 720 before). BVA of the measured distance 721 (the old cap + 1, no longer clamped) / 1079 / 1080 / 1081 / 2400 →
+// 721 / 1079 / 1080 / 1080 / 1080 (the seat placed, then a scroll event re-measures); a column taller than the cap on
+// open; a long card still scrolls inside the capped window.
+/** A column taller than the cap (CSS px): the measured distance on open is far above 1080. */
+const TALL = Object.freeze({ column: 2000 })
+for (const [distance, px] of [[OLD_MAX_SHEET_PX + 1, OLD_MAX_SHEET_PX + 1], [MAX_SHEET_PX - 1, MAX_SHEET_PX - 1], [MAX_SHEET_PX, MAX_SHEET_PX], [MAX_SHEET_PX + 1, MAX_SHEET_PX], [2400, MAX_SHEET_PX]]) {
   deckCase('DECK-HEIGHT-BVA-03', 'measured ' + distance, 'UI-4: root.top − scroll area top = ' + distance + 'px, then a scroll event → the sheet is ' + px + 'px tall (inline height and its box; never more than ' + MAX_SHEET_PX + 'px)', async (t) => {
     const d = await heightDeck(t, { height: TALL.column, scriptOpen: true })
     await assertMeasured(d, 'on open')
@@ -1554,8 +1576,10 @@ for (const [row, draft, attachments, outcome] of CLICKS) {
 
 /**
  * DT of R2's condition "a card expanded" (window open × answerable front × the manager's own session × a live frame ×
- * the deck's own conversation's composer): only all together intercept. Each row: the set-up after the deck opened
- * with DSH's draft non-blank, then a plain Enter (in the other conversation's editor for the last row).
+ * the deck's own conversation's composer): only all together intercept. Each row: the set-up after the deck opened,
+ * then DSH's draft made non-blank and a plain Enter (in the other conversation's editor for the last row). The draft is
+ * typed after the set-up: since the rework (2026-12-12, R3) walking to the row through another question card swaps
+ * the composer's draft to that card's.
  */
 const EXPANDED = Object.freeze([
   ['all hold (control)', async () => {}, true],
@@ -1575,8 +1599,9 @@ for (const [row, setUp, intercepts, other = false] of EXPANDED) {
     const cards = freeCards(2, 'FBTEST-COND')
     const frame = deckFrame(cards, [contributedRow('fbtest-cond-row', 'FBTEST-COND row')])
     const d = await opened(t, frame, { rowSlot: true, otherComposer: true, width: GEOM.wide })
-    await d.setDraft(DRAFT.words)
     await setUp(d)
+    await d.setDraft(DRAFT.words)
+    const written = (await d.setDrafts()).length
     await d.enter([], other)
     if (intercepts) {
       await assertPosts(d, [answerBody(cards[0], cards[0].questions[0], [], DRAFT.words)], row)
@@ -1586,7 +1611,7 @@ for (const [row, setUp, intercepts, other = false] of EXPANDED) {
     assert.equal(await dshSaw(d, 'key', other), 1, 'DSH\'s handler saw it')
     await assertNoPost(d, row)
     assert.equal((await d.input()).draft, DRAFT.words, 'DSH\'s draft untouched')
-    assert.deepEqual(await d.setDrafts(), [], 'no draft written')
+    assert.deepEqual((await d.setDrafts()).slice(written), [], 'no draft written by the Enter')
   })
 }
 deckCase('DECK-SEND-ST-04', 'never opened', 'R2: the pile closed (never opened) → a plain Enter and a click on DSH\'s send button behave as normal (DSH\'s handlers run, nothing posted)', async (t) => {
@@ -1901,7 +1926,7 @@ for (const phase of Object.values(DECK_LIVE.phase)) {
 }
 
 // ------------------------------------------------------------------ R4 focus stays in DSH's composer
-deckCase('DECK-FOCUS-ST-01', 'option and Skip keep the focus', 'R4/R2 (after review): the focus in DSH\'s editor; a click on an option writes it and the focus stays in the editor, so the next Enter there (no refocus) answers with it; then text in the draft and a click on Skip → skipped, the focus still in the editor, and the next Enter there answers the next card with that text', async (t) => {
+deckCase('DECK-FOCUS-ST-01', 'option and Skip keep the focus', 'R4/R2 (after review): the focus in DSH\'s editor; a click on an option writes it and the focus stays in the editor, so the next Enter there (no refocus) answers with it; then text in the draft and a click on Skip → skipped, the focus still in the editor; rework R7 (2026-12-12): the next card has its own (empty) draft, so an Enter there now is swallowed (never the skipped card\'s text); text typed for it and the next Enter there (no refocus) answers it', async (t) => {
   const pickCard = qCard([single('q', 'FBTEST-FOCUS which?', CHOICE.labels)])
   const skipCard = qCard([free('q', 'FBTEST-FOCUS skip me?')])
   const last = qCard([free('q', 'FBTEST-FOCUS last?')])
@@ -1914,9 +1939,16 @@ deckCase('DECK-FOCUS-ST-01', 'option and Skip keep the focus', 'R4/R2 (after rev
   await d.setDraft('FBTEST typed on')
   await confirmBy(d, () => d.clickOn(HOOK.skip))
   assert.equal(await d.focusInEditor(), true, 'the Skip click kept the focus in DSH\'s editor')
+  await assertDraft(d, '', 'the next card\'s own draft (none) in the composer')
+  await d.enterHere()
+  await sleep(QUIET_MS)
+  assert.equal((await bodiesOf(d)).length, 2, 'the blank Enter after the Skip posted nothing: ' + show(await bodiesOf(d)))
+  assert.equal(await frontKey(d), entryKey(last), 'the last card stays in front')
+  assert.equal(await d.focusInEditor(), true, 'the focus still in DSH\'s editor')
+  await d.setDraft('FBTEST for the last')
   await confirmBy(d, () => d.enterHere())
-  await assertPosts(d, [answerBody(pickCard, pickCard.questions[0], [LINT]), answerBody(skipCard, skipCard.questions[0], []), answerBody(last, last.questions[0], [], 'FBTEST typed on')])
-  assert.equal(await dshSaw(d, 'key'), 0, 'every Enter was a captured send')
+  await assertPosts(d, [answerBody(pickCard, pickCard.questions[0], [LINT]), answerBody(skipCard, skipCard.questions[0], []), answerBody(last, last.questions[0], [], 'FBTEST for the last')])
+  assert.equal(await dshSaw(d, 'key'), 0, 'every Enter was a captured send or swallowed')
 })
 
 // ------------------------------------------------------------------ UI-6 an option click moves the focus into DSH's composer

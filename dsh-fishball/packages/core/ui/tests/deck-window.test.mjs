@@ -29,8 +29,11 @@ const opened = openedWith(live)
 /** The rows' own numbers (CSS px / ms) and words. */
 const WIN = Object.freeze({
   wide: 760, narrow: 520, cards: 5,
-  /** A column so tall that the transcript shows above the capped (720px) window, the pile line still in the viewport. */
-  tall: 880,
+  /**
+   * A column so tall that the transcript shows above the capped window (1080px since the rework item 2, 2026-12-12), in a
+   * viewport tall enough that the pile line still takes the opening click.
+   */
+  tall: 1300, tallViewport: Object.freeze({ width: 1200, height: 1400 }),
   /** How long a row watches that a window stays open (past the close motion and the head's sent note). */
   stayMs: 800, idleMs: 3200,
   title: Object.freeze({ en: 'Waiting for you', zh: '等你处理' }),
@@ -198,7 +201,7 @@ const TARGETS = Object.freeze([
   ['the page sidebar', true, (d) => ownSpot(d, PAGE.sidebar)],
   ['a page header action (elsewhere in the app root)', true, (d) => ownSpot(d, PAGE.header)],
   ['the page sidebar, stopping propagation', true, async (d) => { await d.run('(' + STOPPER + ')(' + JSON.stringify(PAGE.sidebar) + ')'); return ownSpot(d, PAGE.sidebar) }],
-  ['the transcript above the capped window', true, (d) => ownSpot(d, PAGE.transcript), { height: WIN.tall }],
+  ['the transcript above the capped window', true, (d) => ownSpot(d, PAGE.transcript), { height: WIN.tall, viewport: WIN.tallViewport }],
 ])
 /** Assert the window closed as UI-3 says (gone, the pile line back, open not stored). */
 async function assertClosed(d, note) {

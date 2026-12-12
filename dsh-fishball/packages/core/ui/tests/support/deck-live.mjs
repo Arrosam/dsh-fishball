@@ -49,7 +49,11 @@
  * - DSH's conversation service (`ctx.get('conversation')`, dsh-client-ui-conversation) is a stand-in of its draft
  *   attachment part: `serializeDraftAttachments(ids)` answers `{attachments: [the parts a case set for those ids, in id
  *   order]}` (or rejects while a case says so, e.g. a file still uploading) and `releaseDraftAttachment(id)`; every call
- *   is recorded; `inputActions.removeAttachment(id)` drops the id from the input's attachmentIds and is recorded.
+ *   is recorded; `inputActions.removeAttachment(id)` drops the id from the input's attachmentIds and is recorded;
+ *   `inputActions.addAttachments(ids)` (DSH's InputActions: append ordered ids, true when accepted) appends the ids not
+ *   already attached and records every call's list;
+ * - `hideComposer` drops DSH's composer card from the composer seat (a host state without one) until shown again;
+ * - `viewport` ({width, height}) overrides the tab's viewport (a tall column whose pile still takes a pointer).
  * Pointer input is DevTools Input (trusted); geometry is Chromium's own layout.
  */
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
@@ -212,7 +216,8 @@ async function loadDeck() {
     },
     insertQuote() { probe.log.errors.push('fbtest: insertQuote called'); return false },
     setDraft(text) { probe.setDrafts.push(text); input.draft = String(text); input.draftRev += 1; publish() },
-    persistDraft() {}, addAttachments: () => false, pruneAttachments() {},
+    persistDraft() {}, pruneAttachments() {},
+    addAttachments(ids) { probe.attach.added.push([...ids]); input.attachmentIds = [...input.attachmentIds, ...ids.filter((id) => !input.attachmentIds.includes(id))]; publish(); return true },
     removeAttachment(id) { probe.attach.removed.push(id); input.attachmentIds = input.attachmentIds.filter((x) => x !== id); publish() },
     // DSH's own Send: the deck must never call it (P3); every call is recorded.
     submit() { probe.submits += 1 },
@@ -226,7 +231,7 @@ async function loadDeck() {
   /** DSH ends a send: back to plain, the draft cleared when accepted, kept when refused. */
   probe.endSend = (accepted) => { input.phase = spec.phase.plain; if (accepted) { input.draft = ''; input.attachmentIds = []; input.draftRev += 1 } publish() }
   // DSH's conversation service, its draft attachment part (stand-in): the parts a case set per id; 'reject' rejects.
-  probe.attach = { parts: {}, reject: false, serialized: [], released: [], removed: [] }
+  probe.attach = { parts: {}, reject: false, serialized: [], released: [], removed: [], added: [] }
   ctx.conversation = Object.freeze({
     serializeDraftAttachments(ids) {
       probe.attach.serialized.push([...ids])
@@ -260,7 +265,7 @@ async function loadDeck() {
       const matched = typeof options.select === 'function' ? options.select(owner) : owner
       if (matched) return h(Component, { key: options.id, ...tOf(options), ...owner, matched, renderSlot })
     }
-    return composerCard(probe.dsh, true)
+    return probe.composerHidden ? null : composerCard(probe.dsh, true)
   }
   /** What a recorded gesture carries (enough to tell which gesture DSH saw). */
   const gestureOf = (kind, e) => ({ kind, key: e.key ?? null, shift: !!e.shiftKey, ctrl: !!e.ctrlKey, meta: !!e.metaKey, alt: !!e.altKey, repeat: !!e.repeat, defaultPrevented: e.defaultPrevented, draft: input.draft })
@@ -294,6 +299,8 @@ async function loadDeck() {
   }
   const rerender = () => { dockRoot.rerender(); composerRoot.rerender() }
   probe.switchSession = (id) => { probe.session = id; rerender() }
+  /** DSH's composer card gone from (or back in) the composer seat. */
+  probe.hideComposer = (on) => { probe.composerHidden = !!on; rerender() }
   const slots = {
     register(options, Component) {
       const record = { options, Component }
@@ -460,7 +467,7 @@ function deckState() {
     dshComposer: (() => { const c = q('[data-fbtest-default-composer]'); const e = c && q('[data-composer-input]', c); const b = c && q('button[aria-busy]', c); return c ? { editable: e?.getAttribute('contenteditable') === 'true' && !e.hasAttribute('aria-disabled') && !e.hasAttribute('inert'), sendDisabled: !!b?.disabled, inert: !!c.closest('[inert]') } : null })(),
     alerts: qa('[role="alert"]').map(text),
     notices: qa('[data-fishball-stream-notice]').map((el) => el.getAttribute('data-fishball-stream-notice')),
-    storage: Object.fromEntries(['open', 'order', 'answers', 'drafts', 'returned'].map((k) => { try { return [k, window.sessionStorage?.getItem('fishball-asks:' + k) ?? null] } catch { return [k, null] } })),
+    storage: Object.fromEntries(['open', 'order', 'answers', 'drafts', 'draft-key', 'returned'].map((k) => { try { return [k, window.sessionStorage?.getItem('fishball-asks:' + k) ?? null] } catch { return [k, null] } })),
     posts: window.deckProbe.posts.length,
     errors: window.deckProbe.log.errors,
   }
@@ -472,7 +479,7 @@ const chunkFiles = () => readdirSync(UI.dir).filter((f) => DECK_LIVE.asksChunk.t
 
 /**
  * Start (once per file) the LITE environment; null without Chromium (`open` then throws: guard with chromeBinary()).
- * `open(t, options)` opens a fresh tab: { width, height, lang, session, rowSlot, noInput, otherComposer, beforeLoad (page source run before the entry) }.
+ * `open(t, options)` opens a fresh tab: { width, height, viewport, lang, session, rowSlot, noInput, otherComposer, beforeLoad (page source run before the entry) }.
  */
 export function deckLive() {
   let started
@@ -495,7 +502,8 @@ export function deckLive() {
       const tab = await live.openChild()
       tabs.add(tab)
       t.after(() => closeTab(tab))
-      await tab.resize(DECK_LIVE.viewport.width, DECK_LIVE.viewport.height)
+      const viewport = options.viewport ?? DECK_LIVE.viewport
+      await tab.resize(viewport.width, viewport.height)
       const run = (expression) => tab.evaluate(expression)
       const wait = async (expression, budget = DECK_LIVE.budgetMs) => run('(async()=>{ const end=performance.now()+' + budget + '; while(!(' + expression + ') && performance.now()<end) await new Promise(r=>setTimeout(r,' + DECK_LIVE.pollMs + ')); return !!(' + expression + ') })()')
       const boot = async () => {
@@ -588,8 +596,10 @@ export function deckLive() {
         async setAttachmentParts(parts) { await run('Object.assign(deckProbe.attach.parts, ' + JSON.stringify(parts) + '), true') },
         /** serializeDraftAttachments rejects from now on (`on`), e.g. while a file is still uploading. */
         async rejectSerialize(on) { await run('deckProbe.attach.reject = ' + JSON.stringify(!!on) + ', true') },
-        /** The recorded attachment calls: { serialized: [ids per call], released: [id], removed: [id] }. */
-        attachCalls: () => run('({ serialized: deckProbe.attach.serialized, released: deckProbe.attach.released, removed: deckProbe.attach.removed })'),
+        /** The recorded attachment calls: { serialized: [ids per call], released: [id], removed: [id], added: [ids per addAttachments call] }. */
+        attachCalls: () => run('({ serialized: deckProbe.attach.serialized, released: deckProbe.attach.released, removed: deckProbe.attach.removed, added: deckProbe.attach.added })'),
+        /** DSH's composer card gone from the composer seat (`on`), or back. */
+        async hideComposer(on) { await run('deckProbe.hideComposer(' + JSON.stringify(!!on) + '), true'); await settle() },
         /** The user attaches files in DSH's composer (attachment ids in the input state). */
         async setAttachments(ids) { await run('deckProbe.setAttachments(' + JSON.stringify(ids) + '), true'); await settle() },
         /** The user edits DSH's composer: the draft becomes `text`. */

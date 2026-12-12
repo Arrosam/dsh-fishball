@@ -19,15 +19,17 @@ window.__ModuleLoader__.load({
         answer: 'fb-deck-answer', qLine: 'fb-deck-q-line', qText: 'fb-deck-q-text', qHint: 'fb-deck-q-hint', options: 'fb-deck-options',
         optSeat: 'fb-deck-opt-seat', option: 'fb-deck-option', mark: 'fb-deck-mark', optBody: 'fb-deck-opt-body', approves: 'fb-deck-approves', foot: 'fb-deck-foot',
         warn: 'fb-deck-warn', tip: 'fb-deck-tip', ghostBtn: 'fb-deck-ghost-btn', ghost: 'fb-deck-ghost', flash: 'fb-deck-flash',
-        ghosts: 'fb-deck-ghosts', viewer: 'fb-deck-viewer',
+        ghosts: 'fb-deck-ghosts', viewer: 'fb-deck-viewer', under: 'fb-deck-under',
       })
       // Attributes the CSS reads (state, not styling): the window's layout and the stack's pairing,
       // a card's side and depth, the lifted card (v9 ①), a picked option, a stale/locked deck.
       const A = Object.freeze({
         narrow: 'data-fishball-deck-narrow', pair: 'data-fishball-deck-pair', side: 'data-fishball-deck-side', depth: 'data-fishball-deck-depth',
         kind: 'data-fishball-deck-kind', hover: 'data-fishball-deck-hover', more: 'data-fishball-deck-more', picked: 'data-fishball-deck-picked',
-        multi: 'data-fishball-deck-multi', arrived: 'data-fishball-deck-arrived',
+        multi: 'data-fishball-deck-multi', arrived: 'data-fishball-deck-arrived', under: 'data-fishball-deck-under',
       })
+      // A card's edge: its kind's colour mixed into the base edge (a layer's and its frame under the composer).
+      const KIND_EDGE = 'color-mix(in srgb,var(--fb-kind) 42%,var(--fb-edge-base))'
       const kindRules = Object.entries(ASKS_UI.kindInk).map(([kind, ink]) => `[${A.kind}="${kind}"]{--fb-kind:var(${ink})}`)
       const backSurfaces = LAYOUT.backSurfacePercent.map((share, index) => `.${C.back}[${A.depth}="${index + 1}"]{--fb-surf:color-mix(in srgb,var(--fb-card) ${share}%,var(--fb-sheet))}`)
       const css = [
@@ -59,7 +61,7 @@ window.__ModuleLoader__.load({
         // The open dock: the window lies OVER the conversation above DSH's composer (v4 ②, v5 ①).
         `.${C.seat}{position:relative;container-type:inline-size;display:flex;flex-direction:column}`,
         `.${C.sheet}{position:absolute;left:0;right:0;bottom:100%;z-index:1;display:flex;flex-direction:column;padding:0 var(--fb-side) 8px;background:var(--fb-sheet);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13)}`,
-        `.${C.seat}{--fb-side:${LAYOUT.wide.side}px}`,
+        `.${C.seat}{--fb-side:${LAYOUT.wide.side}px;--fb-under-out:${LAYOUT.underFrame.outsetPx}px}`,
         // The window's content keeps the composer card's width (DSH's shared width axis), so the card lines up
         // with DSH's composer below it, on any column width.
         `.${C.sheet}>*:not(.${C.viewer}){width:100%;max-width:var(--dsh-composer-card-max-width,100%);margin-inline:auto}`,
@@ -75,7 +77,7 @@ window.__ModuleLoader__.load({
         // its tab, so its empty band beside the tab must not catch the pointer (pointer-events:none). Only
         // the card itself, its tab and its body, is hoverable and clickable; the rest of the layer box lets
         // the pointer through to whatever is really drawn there.
-        `.${C.layer}{--fb-surf:var(--fb-card);--fb-edge:color-mix(in srgb,var(--fb-kind) 42%,var(--fb-edge-base));display:flex;flex-direction:column;min-height:0;pointer-events:none}`,
+        `.${C.layer}{--fb-surf:var(--fb-card);--fb-edge:${KIND_EDGE};display:flex;flex-direction:column;min-height:0;pointer-events:none}`,
         `.${C.layer}>.${C.tab},.${C.layer}>.${C.body}{pointer-events:auto}`,
         `.${C.tab}{position:relative;z-index:1;flex:none;align-self:flex-start;display:flex;align-items:center;gap:8px;max-width:calc(100% - 48px);min-height:30px;margin-bottom:-2px;padding:4px 14px 6px 6px;border:1px solid var(--fb-edge);border-bottom:0;border-radius:11px 11px 0 0;background:color-mix(in srgb,var(--fb-kind) 13%,var(--fb-surf));box-shadow:0 -5px 12px -8px var(--fb-lift)}`,
         `.${C.tag}{flex:none;height:20px;padding:0 8px;border-radius:6px;background:var(--fb-kind);color:var(--dsw-alias-bg-base);font-size:10.5px;font-weight:700;line-height:20px;letter-spacing:.04em;text-transform:uppercase}`,
@@ -167,6 +169,16 @@ window.__ModuleLoader__.load({
         // the owner, 2026-12-11). An outline ring, so it adds to whatever shadow the element has.
         `.${C.flash}{outline:3px solid transparent;outline-offset:0}`,
         `.${C.front}>.${C.body}{--fb-flash:var(--fb-ok)}`,
+        // The expanded question card runs on under DSH's composer (the owner, 2026-12-12): the window keeps no gap
+        // under the card, the card is wider than the composer card by the frame's outset on each side (centred, so it
+        // overflows the sheet's padding evenly), its body stays open at the bottom, and the frame (`under`, drawn in
+        // the seat before the composer) carries its side edges on around the composer and closes below it.
+        `.${C.sheet}[${A.under}]{padding-bottom:0}`,
+        `.${C.sheet}[${A.under}]>.${C.stack}{width:calc(100% + 2 * var(--fb-under-out));max-width:calc(var(--dsh-composer-card-max-width,100%) + 2 * var(--fb-under-out));margin-inline:0;align-self:center}`,
+        `.${C.sheet}[${A.under}] .${C.front}>.${C.body}{border-bottom:0;border-radius:0 14px 0 0;box-shadow:0 -8px 16px -10px var(--fb-lift)}`,
+        `.${C.sheet}[${A.under}] .${C.front} .${C.answer}{border-radius:0}`,
+        `.${C.under}{--fb-edge:${KIND_EDGE};position:absolute;top:0;border:1px solid var(--fb-edge);border-top:0;border-radius:0 0 14px 14px;pointer-events:none;animation:fb-deck-under-in ${MOTION.open.ms}ms var(--fb-ease) both}`,
+        '@keyframes fb-deck-under-in{from{opacity:0}}',
         `@media (prefers-reduced-motion:reduce){.${C.seat} *,.${C.pile} *{transition-duration:0ms !important;animation:none !important}}`,
       ].join('')
       return { DECK_CSS: C, DECK_ATTR: A, deckCss: css }

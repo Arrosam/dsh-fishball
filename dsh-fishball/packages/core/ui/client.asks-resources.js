@@ -40,8 +40,14 @@ window.__ModuleLoader__.load({
         // (SubmitAttachment), which DSH's conversation service (`conversation`) serializes from the draft's ids.
         attachmentsField: 'attachments',
         conversation: 'conversation',
-        /** sessionStorage keys: the deck's open state and order (together they say which card is expanded), adopted returns. */
-        storage: Object.freeze({ open: 'fishball-asks:open', openValue: '1', order: 'fishball-asks:order', adopted: 'fishball-asks:returned' }),
+        /**
+         * sessionStorage keys: the deck's open state and order (together they say which card is expanded), adopted
+         * returns, the card DSH's composer draft is bound to and the other cards' kept draft texts (M1, 2026-12-12).
+         */
+        storage: Object.freeze({
+          open: 'fishball-asks:open', openValue: '1', order: 'fishball-asks:order', adopted: 'fishball-asks:returned',
+          draftKey: 'fishball-asks:draft-key', drafts: 'fishball-asks:drafts',
+        }),
         /**
          * DSH's native composer (dsh-client-ui-conversation InputBar, keymap.ts), read only to intercept a send
          * while a card is expanded (the owner, 2026-12-11: the user types into DSH's composer; a send then answers
@@ -115,8 +121,15 @@ window.__ModuleLoader__.load({
         // The fill of each card behind, as a share of the card colour mixed into the window's (v3 ⑥), by depth.
         backSurfacePercent: Object.freeze([82, 60, 40]),
         // The window's height cap (the owner, 2026-12-11: on a 4K or portrait screen a full-height deck is hard to
-        // read): at most a comfortable reading height; a longer card scrolls inside it.
-        maxSheetPx: 720,
+        // read): at most a comfortable reading height; a longer card scrolls inside it. The owner, 2026-12-12: the
+        // card's maximum height was too low, raise it by 50% (720px × 1.5).
+        maxSheetPx: 1080,
+        /**
+         * The expanded question card's frame runs on under DSH's composer (the owner, 2026-12-12: the composer reads
+         * as part of the card): the card is this much wider than the composer card on each side, and the frame
+         * closes this far below the composer card's bottom edge.
+         */
+        underFrame: Object.freeze({ outsetPx: 6 }),
       })
 
       // The pick tooltip's two timings, and the two moments derived from them once for the CSS and the deck alike:

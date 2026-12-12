@@ -236,6 +236,20 @@ window.__ModuleLoader__.load({
       const strings = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string') : [])
       const without = (map, keys) => Object.fromEntries(Object.entries(map).filter(([key]) => !keys.includes(key)))
       const S = ASKS_UI.storage
+      const NO_IDS = Object.freeze([])
+      const EMPTY_DRAFT = Object.freeze({ text: '', attachmentIds: NO_IDS })
+      const draftOf = (text, attachmentIds = NO_IDS) => Object.freeze({ text, attachmentIds: Object.freeze([...attachmentIds]) })
+      const isEmptyDraft = (draft) => draft.text === '' && draft.attachmentIds.length === 0
+      /**
+       * The kept drafts as stored: their texts only. Attachment ids name browser objects of this page, which a
+       * reload does not keep (DSH prunes them), so a draft comes back from storage with its text alone.
+       */
+      function readDrafts() {
+        const stored = readJson(S.drafts, {})
+        if (stored === null || typeof stored !== 'object' || Array.isArray(stored)) return Object.freeze({})
+        return Object.freeze(Object.fromEntries(Object.entries(stored).filter(([, text]) => typeof text === 'string').map(([slot, text]) => [slot, draftOf(text)])))
+      }
+      const storedDrafts = (drafts) => (Object.keys(drafts).length ? JSON.stringify(Object.fromEntries(Object.entries(drafts).map(([slot, draft]) => [slot, draft.text]))) : null)
 
       /**
        * The deck's browser-local state (one owner for it, shared by the closed pile and the open window):
@@ -243,8 +257,14 @@ window.__ModuleLoader__.load({
        * them), the one post in flight (`posting`), the head's sent note, the option whose overwrite awaits its second click (`pickWarning`,
        * {key, index, until}: the tooltip's end, epoch ms), core's refusal of the last post per key
        * (`refused`, its reply), the arrival dot and `motion`, the last change's animation for the window (consumed
-       * once, by sequence). A question's text is not kept here: it is DSH's composer draft (the owner,
-       * 2026-12-11: the user types into DSH's own composer).
+       * once, by sequence). The text being typed is not kept here: it is DSH's composer draft (the owner,
+       * 2026-12-11: the user types into DSH's own composer). But DSH has ONE composer and the deck many cards, so
+       * the composer's draft belongs to one card at a time (`draftKey`: the question card it was typed for, or null
+       * while it belongs to none: before any card was expanded, or once its card's answer was taken), and every
+       * other card's draft is kept in `drafts` (its text and attachment ids) until that card is expanded again (the
+       * owner, 2026-12-12, M1: a pick on card A then Enter on card B answered B with A's options; each card has its
+       * own draft, a send answers only the card its draft is bound to). Closing the window binds nothing: the
+       * composer keeps the last card's draft, so reopening on the same card finds it as it was.
        */
       function deckStore() {
         let state = Object.freeze({
@@ -259,6 +279,10 @@ window.__ModuleLoader__.load({
           refused: Object.freeze({}),
           arrived: 0,
           motion: null,
+          // Kept across reloads with `order` and `open`: DSH keeps its composer draft, so after a reload the
+          // composer still holds the draft of the slot it was bound to.
+          draftKey: readRaw(S.draftKey),
+          drafts: readDrafts(),
         })
         const listeners = new Set()
         let motionSeq = 0
@@ -266,6 +290,8 @@ window.__ModuleLoader__.load({
           const next = Object.freeze({ ...state, ...patch })
           if (next.open !== state.open) write(S.open, next.open ? S.openValue : null)
           if (next.order !== state.order) write(S.order, next.order.length ? JSON.stringify(next.order) : null)
+          if (next.draftKey !== state.draftKey) write(S.draftKey, next.draftKey)
+          if (next.drafts !== state.drafts) write(S.drafts, storedDrafts(next.drafts))
           state = next
           for (const listener of [...listeners]) listener()
         }
@@ -289,7 +315,11 @@ window.__ModuleLoader__.load({
               refused: Object.freeze({ ...state.refused, [key]: refusal }),
             })
           },
-          /** Follows a live frame: the order keeps its places; sent keys and refusals of gone entries go. */
+          /**
+           * Follows a live frame: the order keeps its places; sent keys, refusals and kept drafts of gone entries go.
+           * Returns the attachment ids of the drafts that went, for the caller to release (their card is answered or
+           * withdrawn: an answer carried its attachments already serialized).
+           */
           follow(entries) {
             const order = reconcileOrder(state.order, entries)
             const live = new Set(order)
@@ -298,8 +328,45 @@ window.__ModuleLoader__.load({
             if (state.sending.some((key) => !live.has(key))) patch.sending = Object.freeze(state.sending.filter((key) => live.has(key)))
             const gone = Object.keys(state.refused).filter((key) => !live.has(key))
             if (gone.length) patch.refused = Object.freeze(without(state.refused, gone))
+            const goneDrafts = Object.keys(state.drafts).filter((key) => !live.has(key))
+            // Read before `set` replaces the state that still holds them.
+            const goneIds = goneDrafts.flatMap((key) => state.drafts[key].attachmentIds)
+            if (goneDrafts.length) patch.drafts = Object.freeze(without(state.drafts, goneDrafts))
             if (Object.keys(patch).length) set(patch)
+            return goneIds
           },
+          /**
+           * Binds DSH's composer to card `key`'s draft (M1, 2026-12-12), the composer holding `current`
+           * ({text, attachmentIds}). Returns null when it is bound to `key` already, else `{load, dropped}`:
+           * `load`, the draft to write into the composer (null: leave the composer as it is), and `dropped`, the
+           * attachment ids of a draft that goes for good (the caller releases them).
+           * - Bound to another card still in the deck: its draft is kept under that card, `key`'s own is loaded
+           *   (an empty one when it has none).
+           * - Bound to a card that has gone (answered elsewhere, withdrawn): that draft goes with it.
+           * - Bound to no card: the composer's draft becomes `key`'s, unless it is empty and `key` has one kept,
+           *   which is then loaded. Text the owner can see is never replaced silently: when both hold something,
+           *   the composer's wins and the kept one goes.
+           */
+          rebind(key, current) {
+            const from = state.draftKey
+            if (from === key) return null
+            const stored = state.drafts[key]
+            const kept = draftOf(current.text, current.attachmentIds)
+            const drafts = without(state.drafts, [key])
+            let swap
+            if (from === null) {
+              const loadStored = stored !== undefined && isEmptyDraft(kept)
+              swap = { load: loadStored ? stored : null, dropped: loadStored ? NO_IDS : stored?.attachmentIds ?? NO_IDS }
+            } else {
+              const keep = state.order.includes(from)
+              if (keep && !isEmptyDraft(kept)) drafts[from] = kept
+              swap = { load: stored ?? EMPTY_DRAFT, dropped: keep ? NO_IDS : kept.attachmentIds }
+            }
+            set({ draftKey: key, drafts: Object.freeze(drafts) })
+            return Object.freeze(swap)
+          },
+          /** Card `key`'s answer was taken: the composer, if bound to it, belongs to no card any more. */
+          unbind(key) { if (state.draftKey === key) set({ draftKey: null }) },
           /**
            * Answers core gave back (its provider refused them, or DSH did not deliver them) show their card
            * again, each return once (its returnedAt); the card then shows why (refusalOf).

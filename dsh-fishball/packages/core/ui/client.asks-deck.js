@@ -14,6 +14,10 @@
  *   posted to core's answer route as that question's answer; it never becomes a chat message. With
  *   no card expanded every send is DSH's own. The composer's images and files ride with the answer. An
  *   option click writes its label into DSH's composer.
+ * - One draft per card (the owner, 2026-12-12, M1): DSH's composer draft is bound to one card; expanding another
+ *   keeps the composer's draft, text and attachments, under the card it was typed for and loads the new card's
+ *   own (`useDraftBinding`). A send or a pick acts only when the composer is bound to the card it would answer,
+ *   so card B never takes card A's draft.
  *
  * A part of client.asks.js.
  */
@@ -145,7 +149,7 @@ window.__ModuleLoader__.load({
          * card that waited for the reply would vanish with that frame, unanimated. A refusal brings it back to
          * the front with the reply shown on it (`store.posted`). One post at a time; resolves whether core took it.
          */
-        async function post(kind, answerOf, attachments = NO_ATTACHMENTS) {
+        async function post(kind, answerOf, attachments = NO_ATTACHMENTS, onTaken = undefined) {
           const key = frontKey()
           const entry = entryOf(key)
           if (store.get().posting !== null || !entry?.answerable) return false
@@ -155,6 +159,8 @@ window.__ModuleLoader__.load({
           // Whether core took it, by the kit's one reading of an answer (no sentence without a refusal).
           const taken = kit.refusalText(reply) === null
           if (!taken) { clearTimeout(sentTimer); store.set({ sentNote: null }) }
+          // Before the post ends (`posted`): the composer is rebound only once no post is in flight.
+          else onTaken?.()
           store.posted(key, taken ? null : reply)
           return taken
         }
@@ -174,24 +180,57 @@ window.__ModuleLoader__.load({
          * (`ids`; the owner, 2026-12-11: the native composer experience, images included): never blank, never over
          * the question's bound (the card shows the bound; its provider would refuse it anyway). Serializing takes a
          * moment, so the answer goes only to the card it was typed for: if another card came to the front
-         * meanwhile, nothing is posted.
+         * meanwhile, nothing is posted. Only a composer bound to the expanded card answers it (M1). Once core took
+         * the answer, `settle` clears what was sent from the composer, which then belongs to no card.
          */
-        async function capture(text, ids = NO_ATTACHMENTS) {
+        async function capture(text, ids = NO_ATTACHMENTS, settle = undefined) {
           const key = frontKey()
           const question = entryOf(key)?.question
-          if (!question || text.trim() === '' || overLimitOf(question, text) > 0) return false
+          if (!question || !boundTo(key) || text.trim() === '' || overLimitOf(question, text) > 0) return false
           const attachments = await attachmentsOf(ids)
-          if (attachments === undefined || frontKey() !== key) return false
-          return post(EXIT.answer, (asked) => wireAnswerOf(asked, text), attachments)
+          if (attachments === undefined || frontKey() !== key || !boundTo(key)) return false
+          return post(EXIT.answer, (asked) => wireAnswerOf(asked, text), attachments, () => { settle?.(); store.unbind(key) })
         }
         const skip = () => post(EXIT.skip, skipAnswerOf)
+
+        /**
+         * Whether DSH's composer holds the draft of card `key` (M1, 2026-12-12): the one check before the composer's
+         * text answers a card or a pick rewrites it. A composer still bound to another card (the switch has not
+         * rebound it yet: DSH held the draft for a send of its own, or a post is in flight) answers nothing.
+         */
+        const boundTo = (key) => key != null && store.get().draftKey === key
+        /** The card whose draft DSH's composer should hold now: the expanded question, else none (null). */
+        const draftSlot = () => expandedQuestion()?.key ?? null
+        /** Drafts whose card is gone leave for good: the conversation service releases their attachments' browser objects. */
+        function releaseAttachments(ids) {
+          const conversation = ctx.get(ASKS_UI.conversation)
+          for (const id of ids) conversation?.releaseDraftAttachment(id)
+        }
         /**
          * The sent attachments `ids` leave DSH's draft the way DSH's own composer removes one: through the input
          * face, then the conversation service releases its browser objects (the slot's face does not release).
          */
         function releaseSent(ids, inputActions) {
-          const conversation = ctx.get(ASKS_UI.conversation)
-          for (const id of ids) { inputActions?.removeAttachment(id); conversation?.releaseDraftAttachment(id) }
+          for (const id of ids) inputActions?.removeAttachment(id)
+          releaseAttachments(ids)
+        }
+        /**
+         * Binds DSH's composer to the expanded question's draft (`store.rebind`, M1): the composer's draft
+         * (`composer`: its text and attachment ids) is kept under the card it was typed for, and the expanded card's
+         * own draft is written in through DSH's public input face, the attachments taken out and put back the way
+         * DSH's composer moves them (removeAttachment keeps the browser objects; only a gone card's are released).
+         */
+        function bindComposer(composer, inputActions) {
+          const key = draftSlot()
+          if (key === null) return
+          const swap = store.rebind(key, { text: composer.draft, attachmentIds: composer.attachmentIds })
+          if (swap === null) return
+          // Out of the composer first (a dropped draft may be the composer's own), then released.
+          if (swap.load !== null) for (const id of composer.attachmentIds) inputActions.removeAttachment(id)
+          releaseAttachments(swap.dropped)
+          if (swap.load === null) return
+          inputActions.setDraft(swap.load.text)
+          if (swap.load.attachmentIds.length) inputActions.addAttachments(swap.load.attachmentIds)
         }
 
         /**
@@ -203,7 +242,7 @@ window.__ModuleLoader__.load({
           const key = frontKey()
           const entry = entryOf(key)
           const state = store.get()
-          if (!entry?.answerable || state.posting !== null) return
+          if (!entry?.answerable || state.posting !== null || !boundTo(key)) return
           const tip = state.pickWarning
           const confirmed = tip?.key === key && tip.index === index && Date.now() < tip.until
           if (!confirmed && clearsTyping(entry.question, text)) {
@@ -240,7 +279,7 @@ window.__ModuleLoader__.load({
           const { frame, health } = stream.get()
           lastEntries = entriesOf(frame, frame.managerSessionId)
           if (health !== kit.HEALTH.live || frame === NO_FRAME || frame.managerSessionId == null) return
-          store.follow(lastEntries)
+          releaseAttachments(store.follow(lastEntries))
           store.adopt(lastEntries)
           const state = store.get()
           // Nothing left to answer here (answered elsewhere, withdrawn): the window closes.
@@ -265,7 +304,7 @@ window.__ModuleLoader__.load({
         /** The expanded card when it is a question (a contributed review row answers through its own slot). */
         const expandedQuestion = () => { const entry = entryOf(frontKey()); return entry?.answerable ? entry : undefined }
 
-        return Object.freeze({ ctx, stream, store, view, visibleOrder, expandedQuestion, hold, clearHover, rotate, capture, skip, releaseSent, pick, open, close })
+        return Object.freeze({ ctx, stream, store, view, visibleOrder, expandedQuestion, hold, clearHover, rotate, capture, skip, releaseSent, boundTo, draftSlot, bindComposer, pick, open, close })
       }
 
       const useStore = (deck) => React.useSyncExternalStore(deck.store.subscribe, deck.store.get)
@@ -339,26 +378,54 @@ window.__ModuleLoader__.load({
       }
 
       /**
+       * DSH's composer as the deck reads it through DSH's public input face (`useInput`): its draft text, its
+       * attachment ids, and `editable`: whether DSH would take a send or an edit now (not while it adjudicates,
+       * submits or sends). A host without the input face reads as an empty composer that takes no edit.
+       */
+      function useComposerState(useInput) {
+        const raw = useInput ? useInput((input) => input.draft) : ''
+        const phase = useInput ? useInput((input) => input.phase) : null
+        const attachmentIds = (useInput ? useInput((input) => input.attachmentIds) : undefined) ?? NO_ATTACHMENTS
+        return { draft: typeof raw === 'string' ? raw : '', editable: phase === PHASE.plain || phase === PHASE.claimed, attachmentIds }
+      }
+      /**
+       * Keeps DSH's composer bound to the expanded question's draft (M1, the owner, 2026-12-12): whenever another
+       * question is expanded (a switch, an answer or skip bringing the next card forward, the window opening on a
+       * card) the composer's draft is kept under the card it was typed for and the expanded card's own is loaded
+       * (deck.bindComposer). Only in the manager's conversation, on a live frame (a stale or missing frame does not
+       * say which card is expanded), never while an answer is being posted (its card may come back refused, with its
+       * draft still in the composer; once taken, the sent draft is cleared first), and only while DSH would take an
+       * edit: while DSH holds the draft for a send of its own the swap waits. Meanwhile the composer answers no card
+       * (deck.boundTo).
+       */
+      function useDraftBinding(deck, { inputActions, useInput }, enabled, posting) {
+        const composer = useComposerState(useInput)
+        const slot = enabled && inputActions && useInput ? deck.draftSlot() : null
+        const ready = slot !== null && composer.editable && posting === null
+        React.useLayoutEffect(() => { if (ready) deck.bindComposer(composer, inputActions) }, [slot, ready])
+      }
+
+      /**
        * THE send interception (the owner, 2026-12-11: while a card is expanded, a send from DSH's own composer is
        * captured as that card's answer and is not delivered as a chat message; with no card expanded the message
        * behaves exactly as normal; slash-command lines are captured too, so commands do not run while a card is expanded).
        * DSH has no public hook before its own send, so the window listens on DSH's composer card in the capture
        * phase: an Enter that DSH would send, or a click on its Send button with something to send, is stopped
        * there, before DSH's editor and button see it, and the draft (`useInput`, DSH's public input face) is posted
-       * as the expanded card's answer with the draft's attachments; once core took it, DSH's composer text is cleared
-       * through `inputActions.setDraft` unless the owner changed it meanwhile, and the sent attachments leave the
-       * draft the way DSH's own composer removes one (its input face, then the conversation service's release). A blank or over-long draft, a held-down Enter and a send while
+       * as the expanded card's answer with the draft's attachments, only if the composer is bound to that card's draft
+       * (deck.capture). The composer stays bound to the answered card while its post is in flight: once core took it,
+       * DSH's composer text is cleared through `inputActions.setDraft` unless the owner changed it meanwhile, the sent
+       * attachments leave the draft the way DSH's own composer removes one (its input face, then the conversation
+       * service's release), and the composer belongs to no card until the next one is bound (`useDraftBinding`); a
+       * refused card comes back with its draft still in the composer. A blank or over-long draft, a held-down Enter
+       * and a send while
        * a post is in flight are swallowed and post nothing. Only while a card is expanded (the window is open and
        * its front is a question) and DSH would take a send (its phase plain or claimed); otherwise every event is
        * DSH's own. A host without the input face keeps DSH's sends as they are.
        */
       function useSendIntercept(deck, { inputActions, useInput }, root, active) {
-        const raw = useInput ? useInput((input) => input.draft) : ''
-        const phase = useInput ? useInput((input) => input.phase) : null
-        const attachmentIds = (useInput ? useInput((input) => input.attachmentIds) : undefined) ?? NO_ATTACHMENTS
         const latest = React.useRef(null)
-        // `editable`: DSH would take a send or an edit now (not while it adjudicates, submits or sends).
-        latest.current = { draft: typeof raw === 'string' ? raw : '', editable: phase === PHASE.plain || phase === PHASE.claimed, attachmentIds, active }
+        latest.current = { ...useComposerState(useInput), active }
         React.useEffect(() => {
           const card = composerCardNear(root.current)
           if (!card || !useInput) return undefined
@@ -371,10 +438,9 @@ window.__ModuleLoader__.load({
             event.stopPropagation()
             if (event.repeat) return
             const { draft: sent, attachmentIds: ids } = latest.current
-            // The owner's draft is cleared only once core took it, and only if it was not changed meanwhile;
+            // Once core took it, the sent draft leaves the composer, only if the owner did not change it meanwhile;
             // attachments added after the send stay.
-            void deck.capture(sent, ids).then((taken) => {
-              if (!taken) return
+            void deck.capture(sent, ids, () => {
               const now = latest.current
               if (now.draft === sent) inputActions?.setDraft('')
               // Only ids still in an editable draft: DSH refuses a removal while it holds the draft for a send of
@@ -412,6 +478,7 @@ window.__ModuleLoader__.load({
           const { lang, copy, frame, health, state, entries, shown } = useDeckView(deck, sessionId)
           const live = health === kit.HEALTH.live && frame !== NO_FRAME && frame.managerSessionId != null
           const own = Boolean(sessionId) && sessionId === frame.managerSessionId
+          useDraftBinding(deck, { inputActions, useInput }, own && live, state.posting)
           // A new entry while the deck is closed lights the amber dot until it opens (v2 ①); never the
           // first frame of a newly shown conversation.
           const seen = React.useRef(null)
@@ -443,6 +510,33 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const NO_SIZE = Object.freeze({ width: 0, height: 0, under: null })
+      const sameSize = (a, b) => a.width === b.width && a.height === b.height && JSON.stringify(a.under) === JSON.stringify(b.under)
+      /**
+       * Where the expanded card's frame runs on under DSH's composer (item 3, the owner, 2026-12-12: the composer
+       * reads as part of the card), in the seat's px: from the window's bottom edge (the seat's top, where the card's
+       * body ends) down past the composer card's bottom edge, as wide as the card stack. Offsets, not client rects,
+       * for the stack: the window slides open by a transform, which must not move the frame. Null without a composer card.
+       * It never reaches past the conversation scroll area's visible bottom edge (`scroller`): beyond it the frame would
+       * add to the scroll area's overflow, so its own height could show or hide a scrollbar, resize what the window
+       * measures, and measure again within one frame.
+       */
+      function underFrameOf(root, sheet, stack, composerCard, scroller) {
+        if (!composerCard || !sheet || !stack) return null
+        const visibleBottom = scroller ? scroller.getBoundingClientRect().top + scroller.clientTop + scroller.clientHeight : Infinity
+        const bottom = Math.min(composerCard.getBoundingClientRect().bottom + LAYOUT.underFrame.outsetPx, visibleBottom)
+        return Object.freeze({ left: sheet.offsetLeft + stack.offsetLeft, width: stack.offsetWidth, height: Math.max(0, Math.round(bottom - root.getBoundingClientRect().top)) })
+      }
+      /**
+       * The frame itself: the card's side edges and a rounded bottom edge, drawn in the seat BEFORE DSH's composer in
+       * the page, so the composer card (positioned) paints over it. Its inside stays clear: a fill would also cover
+       * what DSH draws there unpositioned (its composer notices, its status line), which positioned boxes paint over.
+       */
+      const UnderFrame = ({ kind, frame }) => h('div', {
+        className: C.under, [A.kind]: kind, 'aria-hidden': true,
+        style: { left: frame.left + 'px', width: frame.width + 'px', height: frame.height + 'px' },
+      })
+
       function SentLine({ copy, count }) {
         return h('div', { className: C.sentLine, role: 'status', [HOOK.sent]: count },
           h('span', { className: C.tick, 'aria-hidden': true }, ASKS_UI.tick), h('span', null, copy.sent(count)), h('span', { className: C.wait }, copy.waitingForFishball))
@@ -457,7 +551,8 @@ window.__ModuleLoader__.load({
           const stale = health !== kit.HEALTH.live
           const locked = stale
           const refs = { root: React.useRef(null), sheet: React.useRef(null), stack: React.useRef(null), ghosts: React.useRef(null), scroll: React.useRef(null) }
-          const [size, setSize] = React.useState({ width: 0, height: 0 })
+          const [size, setSize] = React.useState(NO_SIZE)
+          const remeasure = React.useRef(null)
           const [zoom, setZoom] = React.useState(null)
           const narrow = size.width > 0 && size.width < ASKS_UI.narrowPx
           const geometry = stackGeometry(size.width, narrow, LAYOUT)
@@ -474,14 +569,34 @@ window.__ModuleLoader__.load({
           React.useLayoutEffect(() => {
             const root = refs.root.current
             const scroller = root?.closest(ASKS_UI.scrollBody)
-            const measure = () => {
-              const top = scroller ? scroller.getBoundingClientRect().top : 0
-              const next = { width: root.clientWidth, height: Math.min(LAYOUT.maxSheetPx, Math.max(0, Math.round(root.getBoundingClientRect().top - top))) }
-              // Unchanged: keep the state, so scrolling under the open window does not re-render it.
-              setSize((now) => (now.width === next.width && now.height === next.height ? now : next))
+            // The frame under the composer follows DSH's composer card (it grows with the draft), found again on every
+            // measure: DSH may replace or remove it while the window is open, and with none there is no frame.
+            let composerCard = null
+            const followComposer = () => {
+              const card = composerCardNear(root)
+              if (card === composerCard) return
+              if (composerCard) observer?.unobserve(composerCard)
+              if (card) observer?.observe(card)
+              composerCard = card
             }
+            const measure = () => {
+              followComposer()
+              const top = scroller ? scroller.getBoundingClientRect().top : 0
+              const next = {
+                width: root.clientWidth, height: Math.min(LAYOUT.maxSheetPx, Math.max(0, Math.round(root.getBoundingClientRect().top - top))),
+                under: underFrameOf(root, refs.sheet.current, refs.stack.current, composerCard, scroller),
+              }
+              // Unchanged: keep the state, so scrolling under the open window does not re-render it.
+              setSize((now) => (sameSize(now, next) ? now : next))
+            }
+            // A size change measures one task later, never inside the observer's own delivery: a measure resizes the
+            // window and the frame under the composer, and in a scroll area without a stable gutter the frame's old
+            // height after a pure move can show or hide a scrollbar, so a write inside the delivery would resize what
+            // is observed again within the same frame (a ResizeObserver loop).
+            let pending
+            const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { clearTimeout(pending); pending = setTimeout(measure) }) : null
+            remeasure.current = measure
             measure()
-            const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null
             observer?.observe(root)
             if (scroller) observer?.observe(scroller)
             // Approach D: DSH's composer below the dock grows with the answers' block, which lifts the dock
@@ -490,7 +605,7 @@ window.__ModuleLoader__.load({
             for (let box = root.parentElement; box && box !== scroller; box = box.parentElement) observer?.observe(box)
             scroller?.addEventListener('scroll', measure, { passive: true })
             addEventListener('resize', measure)
-            return () => { observer?.disconnect(); scroller?.removeEventListener('scroll', measure); removeEventListener('resize', measure) }
+            return () => { observer?.disconnect(); clearTimeout(pending); scroller?.removeEventListener('scroll', measure); removeEventListener('resize', measure); remeasure.current = null }
           }, [])
           React.useLayoutEffect(() => {
             Object.assign(deck.view, { root: refs.root.current, sheet: refs.sheet.current, stack: refs.stack.current, ghosts: refs.ghosts.current })
@@ -546,7 +661,8 @@ window.__ModuleLoader__.load({
           const frontKey = front?.key
           // DSH's composer draft: the expanded question's answer, what its options show as picked.
           const composer = useSendIntercept(deck, { inputActions, useInput }, refs.root, live)
-          const text = composer.draft
+          // Only the draft bound to this card is its answer (M1): until the composer is rebound, the card reads no text.
+          const text = deck.boundTo(frontKey) ? composer.draft : ''
           // A card always opens at its top, message first (v5 ③).
           const markMore = () => {
             const scroll = refs.scroll.current
@@ -576,8 +692,16 @@ window.__ModuleLoader__.load({
 
           const backs = shown.filter((entry) => entry !== front).slice(0, geometry.max)
           const renderRow = (row) => renderSlot?.(ASKS_UI.rowSlot, { row, stale, expanded: true, refresh: deck.stream.refresh }, { only: row.source })
+          // The expanded question's frame runs on under DSH's composer, which answers it (a contributed row answers
+          // in its own slot: DSH's composer is not part of it).
+          const under = front?.answerable && size.under ? size.under : null
+          // Drawing the frame widens the stack (and removing it narrows it), which moves the frame's edges: measured
+          // again once that layout is in. Not by observing the stack: the sheet's height (each measure's own result)
+          // resizes it too, and a measure inside that observation would loop within one frame.
+          React.useLayoutEffect(() => { remeasure.current?.() }, [under !== null])
           return h('div', { ref: refs.root, className: C.seat, [A.narrow]: narrow || undefined, [HOOK.deck]: true, [HOOK.stale]: stale ? health : undefined },
-            h('section', { ref: refs.sheet, className: C.sheet, style: { height: size.height + 'px' }, 'aria-label': copy.waiting },
+            under ? h(UnderFrame, { kind: front.kind, frame: under }) : null,
+            h('section', { ref: refs.sheet, className: C.sheet, [A.under]: under ? true : undefined, style: { height: size.height + 'px' }, 'aria-label': copy.waiting },
               h('div', { className: C.head },
                 state.sentNote ? h(SentLine, { copy, count: state.sentNote }) : h('span', { className: C.hello }, copy.waiting)),
               h(kit.StreamNotice, { health, lang }),

@@ -79,7 +79,7 @@ for (const [row, make, shown] of KINDS) {
 }
 
 for (const lang of ['en', 'zh']) {
-  deckCase('DECK-APPROVE-ST-01', 'the line follows the draft ' + lang, 'P2/R5 (' + lang + '): an approval card then a question card: free text in DSH\'s draft → the line; the approving label → gone; words added → back; the approving option clicked twice (the tooltip, then overwritten) → gone; the other option clicked → still absent; the question card\'s back tab clicked → none there; the approval card\'s back tab clicked with free text again → back', async (t) => {
+  deckCase('DECK-APPROVE-ST-01', 'the line follows the draft ' + lang, 'P2/R5 (' + lang + '): an approval card then a question card: free text in DSH\'s draft → the line; the approving label → gone; words added → back; the approving option clicked twice (the tooltip, then overwritten) → gone; the other option clicked → still absent; the question card\'s back tab clicked → none there (free text typed there); the approval card\'s back tab clicked → its own draft back (rework R3, 2026-12-12: the other label, no line); free text typed again → back', async (t) => {
     const card = approvalCard()
     const other = qCard([single('q', 'FBTEST-AP other?', LABEL.plain)])
     const d = await opened(t, deckFrame([card, other]), { lang })
@@ -97,10 +97,12 @@ for (const lang of ['en', 'zh']) {
     let s = await stepNext(d)
     assert.equal(s.deck.front.key, entryKey(other))
     assertLine(await draftLine(d, 'FBTEST free again', false), false, lang, 'a question card')
-    await stepNext(d)
-    s = await until(d, (x) => lineOf(x).length === 1)
+    s = await stepNext(d)
     assert.equal(s.deck.front.key, entryKey(card))
-    assertLine(s, true, lang, 'back on the approval card')
+    s = await until(d, (x) => x.draft === LABEL.decline)
+    assert.equal(s.draft, LABEL.decline, 'back on the approval card: its own draft restored (R3)')
+    assertLine(s, false, lang, 'back on the approval card with its own draft (an option label)')
+    assertLine(await draftLine(d, 'FBTEST free again', true), true, lang, 'free text on the approval card again')
   })
 }
 

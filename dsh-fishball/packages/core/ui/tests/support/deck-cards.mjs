@@ -61,11 +61,17 @@ export const HOOK = Object.freeze({
   retry: '[data-fishball-stream-retry]',
 })
 
-/** sessionStorage keys (interface facts; A7: open and order together say which card is expanded). */
-export const STORE = Object.freeze({ open: 'fishball-asks:open', order: 'fishball-asks:order' })
+/**
+ * sessionStorage keys (interface facts; A7: open and order together say which card is expanded). The owner's rework
+ * item 1 (2026-12-12, R1): `draftKey` holds the entry key of the card DSH's composer draft is bound to, `drafts` the
+ * other cards' kept draft texts as a JSON object {entryKey: text}.
+ */
+export const STORE = Object.freeze({ open: 'fishball-asks:open', order: 'fishball-asks:order', draftKey: 'fishball-asks:draft-key', drafts: 'fishball-asks:drafts' })
 
-/** UI-4 (the owner, 2026-12-11): the window's height cap (CSS px; LAYOUT.maxSheetPx). */
-export const MAX_SHEET_PX = 720
+/** The window's height cap (CSS px): UI-4 (2026-12-11) set 720; the owner's rework item 2 (2026-12-12) raised it by 50%. */
+export const MAX_SHEET_PX = 1080
+/** The cap before the rework (CSS px): a distance just above it is no longer clamped. */
+export const OLD_MAX_SHEET_PX = 720
 
 const AT = Date.UTC(2026, 11, 1, 9, 30)
 let made = 0
