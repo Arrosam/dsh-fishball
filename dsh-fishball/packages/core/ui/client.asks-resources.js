@@ -48,6 +48,10 @@ window.__ModuleLoader__.load({
         storage: Object.freeze({
           open: 'fishball-asks:open', openValue: '1', order: 'fishball-asks:order', adopted: 'fishball-asks:returned',
           draftsOf: (sessionId) => 'fishball-asks:drafts.' + sessionId,
+          // How a stored draft's command chip token must be spelled (DSH's stored-draft check, draft.ts snapshotSchema).
+          command: /^\/\S/u,
+          // The appearances DSH's stored-draft check allows a reference chip (draft.ts referenceSchema).
+          appearances: Object.freeze(['session', 'file', 'folder']),
         }),
         /**
          * DSH's native composer (dsh-client-ui-conversation InputBar, keymap.ts), read only to intercept a send

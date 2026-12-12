@@ -50,6 +50,10 @@ window.__ModuleLoader__.load({
 
       const SEPARATOR = ASKS_UI.choiceSeparator
       const trimmed = (text) => text.trim()
+      /** A list index or text offset: a whole number from 0. */
+      const isPosition = (value) => Number.isSafeInteger(value) && value >= 0
+      /** Distinct option indexes (a pick list as pickChoice writes it, whatever question it is checked against). */
+      const isPickList = (value) => Array.isArray(value) && value.every((at, place) => isPosition(at) && value.indexOf(at) === place)
       /**
        * An option as the composer writes it: its label trimmed. Core accepts a label with outer spaces
        * (" Red"), but the composer text is trimmed when captured, so the label is matched trimmed and
@@ -110,11 +114,23 @@ window.__ModuleLoader__.load({
        */
       function selectionOf(question, text, chosen) {
         const typed = trimmed(text)
-        if (chosen !== undefined && chosen.text === typed) return { picks: chosen.picks, rest: [] }
+        if (isChoiceOf(question, chosen, typed)) return { picks: chosen.picks, rest: [] }
         const options = question.options ?? []
         if (question.multi_select !== true) return singleOf(options, typed)
         const reading = listOf(options, typed)
         return reading.ambiguous ? { picks: [], rest: [typed] } : reading
+      }
+      /**
+       * Whether `chosen` (pickChoice's, or none) is a pick of `question` that wrote the composer's trimmed text `typed`
+       * (N-M2): picks may come back from storage or outlive a change of the question's options, so only distinct
+       * option indexes of this question (one for a single-select one) that spell exactly that text, the way
+       * pickChoice wrote it, count as the options clicked; anything else is read as the text alone.
+       */
+      function isChoiceOf(question, chosen, typed) {
+        const options = question.options ?? []
+        const picks = chosen?.picks
+        if (chosen?.text !== typed || !isPickList(picks) || (question.multi_select !== true && picks.length !== 1)) return false
+        return picks.every((at) => at < options.length) && picks.map((at) => textOf(options[at])).join(SEPARATOR) === typed
       }
       /** Whether `chosen` (pickChoice's) still describes the composer `text`: the draft was not changed since. */
       const holdsChoice = (chosen, text) => chosen?.text === trimmed(text)
@@ -296,18 +312,42 @@ window.__ModuleLoader__.load({
         : Object.freeze({ text: draft.text, references: draft.references, ...(draft.command === null ? {} : { command: Object.freeze({ token: draft.command }) }) }))
 
       // A stored draft's fields, checked as read back (storage is the page's, anything may be there).
-      const isIndex = Number.isSafeInteger
-      const isReference = (item) => isRecord(item) && ['source', 'ref', 'label', 'clipboardText'].every((field) => typeof item[field] === 'string') && isIndex(item.offset) && isIndex(item.length)
+      const isReference = (item) => isRecord(item) && ['source', 'ref', 'label', 'clipboardText'].every((field) => typeof item[field] === 'string')
+        && isPosition(item.offset) && isPosition(item.length) && item.length > 0
+        && (item.appearance === undefined || S.appearances.includes(item.appearance)) && (item.invalid === undefined || typeof item.invalid === 'boolean')
+      /** A stored reference with DSH's fields only (DSH's copyReference: nothing else reaches its setDraft). */
+      const referenceOf = ({ source, ref, offset, length, label, appearance, clipboardText, invalid }) => Object.freeze({
+        source, ref, offset, length, label, clipboardText, ...(appearance === undefined ? {} : { appearance }), ...(invalid === undefined ? {} : { invalid }),
+      })
+      /**
+       * A stored draft's chips (`references`, `command`) as DSH's own check of a stored draft takes them (N-M2;
+       * dsh-client-ui-conversation draft.ts snapshotSchema, restated): a command token spelled as one (S.command)
+       * that opens the text, then references in order, each spelling its clipboard text at its offset, none
+       * overlapping the one before or reaching past the text. Anything else is no chip at all: the text alone.
+       */
+      function storedChipsOf(text, references, command) {
+        const none = { references: NO_LIST, command: null }
+        const spelling = command === undefined || command === null ? null : typeof command === 'string' ? command.trimEnd() : undefined
+        if (spelling === undefined || (spelling !== null && (!S.command.test(spelling) || !text.startsWith(spelling)))) return none
+        if (references !== undefined && !(Array.isArray(references) && references.every(isReference))) return none
+        let end = spelling?.length ?? 0
+        for (const reference of references ?? NO_LIST) {
+          if (reference.offset < end || reference.length !== reference.clipboardText.length) return none
+          end = reference.offset + reference.length
+          if (text.slice(reference.offset, end) !== reference.clipboardText) return none
+        }
+        return { references: references ? references.map(referenceOf) : NO_LIST, command }
+      }
       /**
        * A stored draft, or undefined: no attachments (their ids name browser objects of the page that stored them,
-       * which a reload does not keep; DSH prunes them from its own draft as well), a malformed chip list or pick
-       * list read as none.
+       * which a reload does not keep; DSH prunes them from its own draft as well), malformed chips read as none
+       * (storedChipsOf), a malformed pick list as none; picks that are no pick of the question by then are read as
+       * none where they are used (isChoiceOf).
        */
       function storedDraftOf(value) {
         if (!isRecord(value) || typeof value.text !== 'string') return undefined
-        const references = Array.isArray(value.references) && value.references.every(isReference) ? value.references : NO_LIST
-        const picks = Array.isArray(value.picks) && value.picks.every(isIndex) ? value.picks : null
-        return draftOf({ text: value.text, references, command: typeof value.command === 'string' ? value.command : null, picks })
+        const picks = isPickList(value.picks) ? value.picks : null
+        return draftOf({ text: value.text, ...storedChipsOf(value.text, value.references, value.command), picks })
       }
       const NO_BINDING = Object.freeze({ draftKey: null, drafts: Object.freeze({}) })
       /**
@@ -469,6 +509,14 @@ window.__ModuleLoader__.load({
            */
           unbind(key) { if (state.draftKey === key) set({ draftKey: null }) },
           /**
+           * The stored binding of conversation `scope`, one the store no longer describes (another conversation's became
+           * the manager's), belongs to no card any more if it was bound to `key` (the deck's dropped cleanup, N-H1).
+           */
+          release(scope, key) {
+            const stored = readBinding(scope)
+            if (scope !== state.draftScope && stored.draftKey === key) writeBinding(scope, { ...stored, draftKey: null })
+          },
+          /**
            * Answers core gave back (its provider refused them, or DSH did not deliver them) show their card
            * again, each return once (its returnedAt); the card then shows why (refusalOf).
            */
@@ -487,7 +535,7 @@ window.__ModuleLoader__.load({
 
       return {
         entriesOf, pickedOf, pickText, pickChoice, holdsChoice, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, refusalOf, overLimitOf, visibleOrderOf, expandedKeyOf,
-        reconcileOrder, rotated, stackGeometry, contextPieces, deckStore, composerDraftOf, documentOf, EMPTY_DRAFT,
+        reconcileOrder, rotated, stackGeometry, contextPieces, deckStore, draftOf, composerDraftOf, documentOf, EMPTY_DRAFT,
       }
     }
     return { part }
