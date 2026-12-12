@@ -320,7 +320,7 @@ window.__ModuleLoader__.load({
          */
         function writeDraft(draft) {
           const now = port.read()
-          const same = now?.draft === draft.text && now.occurrences.length === 0 && !now.claim && documentOf(draft) === draft.text
+          const same = now.draft === draft.text && now.occurrences.length === 0 && !now.claim && documentOf(draft) === draft.text
           fence = { sessionId: now.sessionId, text: draft.text, rev: same ? now.draftRev : null }
           port.actions.setDraft(documentOf(draft))
         }
@@ -587,7 +587,9 @@ window.__ModuleLoader__.load({
        * DSH's primary composer action (Send, or Stop) in composer `card`, or null (R3-H1): the last button of InputBar's
        * control row, the card's last element child, which never holds the editor, and carrying DSH.send.mark. Found by
        * its place, never by the mark alone (an image preview carries it too) nor by its label (translated). A button
-       * a slot draws in the row comes before the primary, so it is never the last.
+       * a slot draws in the row comes before the primary, so it is never the last while DSH shows its primary. When DSH
+       * hides the primary (a prompt it refuses: InputBar's promptDenied) a slot's last button carrying the mark would be
+       * taken for it; then DSH itself takes no send, so a click there is at most swallowed as one (onSend).
        */
       function primaryActionOf(card) {
         const row = card.lastElementChild
