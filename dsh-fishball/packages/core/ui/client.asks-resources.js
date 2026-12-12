@@ -58,9 +58,11 @@ window.__ModuleLoader__.load({
          * while a card is expanded (the owner, 2026-12-11: the user types into DSH's composer; a send then answers
          * the expanded card and is never a chat message). DSH offers no public send hook, so the deck listens on
          * the composer card in the capture phase, before DSH's editor (Lexical) and Send button see the event.
-         * `card`/`editor`: InputBar's data attributes; `send`: the primary button, the only one with aria-busy (it
-         * shows Stop instead only while the draft is empty or DSH's composer is locked, and neither is taken as a
-         * send); `locked`/`lockedValue`: the editor's mark while DSH's composer is locked; `menuPick`: DSH's
+         * `card`/`editor`: InputBar's data attributes; `send`: how the primary action is found (R3-H1): by its place,
+         * the last `button` of InputBar's control row (the composer card's last element child, after the editor),
+         * which also carries `mark` (aria-busy). The mark alone is no identity: DSH's image previews in the composer
+         * (ComposerAttachments) carry aria-busy too, and a click on one is never a send. The primary shows Stop instead
+         * only while the draft is empty or DSH's composer is locked, and neither is taken as a send; `locked`/`lockedValue`: the editor's mark while DSH's composer is locked; `menuPick`: DSH's
          * candidate menu with a highlighted row (input-trigger MenuView), where Enter picks that row and does not
          * send; `composing`: the editor's IME mark, and `imeGraceMs` DSH's window after a composition ends in
          * which Safari's late closing Enter still belongs to the IME (keymap.ts). `history`: the undo and redo
@@ -68,7 +70,7 @@ window.__ModuleLoader__.load({
          * Edit menu sends), which the deck holds back where they would cross into another card's draft (M1).
          */
         composer: Object.freeze({
-          card: '[data-composer-card]', editor: '[data-composer-input]', send: 'button[aria-busy]',
+          card: '[data-composer-card]', editor: '[data-composer-input]', send: Object.freeze({ button: 'button', mark: 'aria-busy' }),
           locked: 'aria-disabled', lockedValue: 'true',
           menuPick: '[data-trigger-menu] [role="listbox"][aria-activedescendant]', composing: 'data-composer-composing', imeGraceMs: 10,
           enter: 'Enter', altGraph: 'AltGraph', keydown: 'keydown', click: 'click', compositionEnd: 'compositionend',

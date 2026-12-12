@@ -569,6 +569,19 @@ window.__ModuleLoader__.load({
           selection?.collapseToEnd()
         })
       }
+      /**
+       * DSH's primary composer action (Send, or Stop) in composer `card`, or null (R3-H1): the last button of InputBar's
+       * control row, the card's last element child, which never holds the editor, and carrying DSH.send.mark. Found by
+       * its place, never by the mark alone (an image preview carries it too) nor by its label (translated). A button
+       * a slot draws in the row comes before the primary, so it is never the last.
+       */
+      function primaryActionOf(card) {
+        const row = card.lastElementChild
+        if (!row || row.matches(DSH.editor) || row.querySelector(DSH.editor)) return null
+        const buttons = row.querySelectorAll(DSH.send.button)
+        const last = buttons[buttons.length - 1]
+        return last?.hasAttribute(DSH.send.mark) ? last : null
+      }
       /** Whether DSH's composer editor is locked (blocked, removed, no session): no send exists to take, no focus to give. */
       const lockedEditor = (editor) => editor?.getAttribute(DSH.locked) === DSH.lockedValue
       /** The page's own tree the deck sits in: its ancestor right under the body (portaled layers are its siblings). */
@@ -700,9 +713,9 @@ window.__ModuleLoader__.load({
           }
           const onKey = (event) => { if (isSendKey(event, card, composedAt)) onSend(event); else onHistory(event) }
           const onClick = (event) => {
-            const send = event.target instanceof Element ? event.target.closest(DSH.send) : null
+            const send = primaryActionOf(card)
             const now = latest.current
-            if (send && card.contains(send) && !send.disabled && (now.draft.trim() !== '' || now.attachmentIds.length > 0)) onSend(event)
+            if (send && event.target instanceof Node && send.contains(event.target) && !send.disabled && (now.draft.trim() !== '' || now.attachmentIds.length > 0)) onSend(event)
           }
           card.addEventListener(DSH.compositionEnd, onComposed, true)
           card.addEventListener(DSH.keydown, onKey, true)
