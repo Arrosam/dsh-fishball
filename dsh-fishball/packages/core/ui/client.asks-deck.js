@@ -295,10 +295,13 @@ window.__ModuleLoader__.load({
          * The undo fence (M1): DSH's editor keeps one undo history, and DSH's setDraft merges a whole-draft write into
          * its last step (keeping the redo steps there), so after the deck writes a card's draft into the composer an
          * undo brought back the draft of the card before (and a redo one undone there). DSH offers no public way to
-         * cut that history, so the deck holds those gestures back at the boundary (historyHeld): `text`, what the
-         * deck wrote last; `rev`, the composer's revision once it shows it (noteComposer). Every whole-draft write of
-         * the deck goes through writeDraft (a card's draft, a pick, a cleared answer: N-H3), so the fence always
-         * stands at the last one.
+         * cut that history, so the deck holds those gestures back at the boundary (historyHeld): `sessionId`, the
+         * conversation whose composer it was written to; `text`, what the deck wrote last; `rev`, the composer's
+         * revision once it shows it (noteComposer). Every whole-draft write of the deck goes through writeDraft (a
+         * card's draft, a pick, a cleared answer: N-H3), so the fence always stands at the last one. The fence belongs
+         * to that conversation's editor, not to the deck's live actions (R3-H2): it is read and learns its revision
+         * from the composer as the dock entry reads it, connected or not, so a stale stream (the port disconnected,
+         * the editor and its history still mounted) does not open the previous card's undo or redo steps.
          */
         let fence = null
         /**
@@ -309,7 +312,7 @@ window.__ModuleLoader__.load({
         function writeDraft(draft) {
           const now = port.read()
           const same = now?.draft === draft.text && now.occurrences.length === 0 && !now.claim && documentOf(draft) === draft.text
-          fence = { text: draft.text, rev: same ? now.draftRev : null }
+          fence = { sessionId: now.sessionId, text: draft.text, rev: same ? now.draftRev : null }
           port.actions.setDraft(documentOf(draft))
         }
         /**
@@ -317,10 +320,10 @@ window.__ModuleLoader__.load({
          * exactly what the deck wrote (its next step back is the previous card's), a redo while nothing changed since
          * the write (its steps are the previous card's). An undo inside the card's own edits passes; one back to a
          * text typed equal to the written one is held too, which costs an undo step and never shows another card's.
+         * `now`: the composer the gesture is in (useSendIntercept's reading); another conversation's is never held.
          */
-        function historyHeld(redo) {
-          const now = port?.read()
-          if (!fence || !now) return false
+        function historyHeld(redo, now) {
+          if (fence === null || now?.sessionId !== fence.sessionId) return false
           return redo ? fence.rev === null || now.draftRev === fence.rev : now.draft === fence.text
         }
         /** Drafts whose card is gone leave for good: the conversation service releases their attachments' browser objects. */
@@ -447,14 +450,16 @@ window.__ModuleLoader__.load({
           writeDraft(draftOf({ text: next.text }))
         }
         /**
-         * DSH's composer now shows `draft` at revision `draftRev`: a pick it no longer shows is forgotten (edited text
-         * is read on its own), the undo fence learns the revision of the draft the deck wrote, and a cleanup waiting
-         * for DSH to take an edit again runs once it does (N-H1).
+         * DSH's composer of conversation `sessionId` now shows `draft` at revision `draftRev`: the undo fence learns
+         * the revision of the draft the deck wrote there, whether the deck is `live` or not (R3-H2). While live, a pick
+         * it no longer shows is forgotten (edited text is read on its own) and a cleanup waiting for DSH to take an
+         * edit again runs once it does (N-H1).
          */
-        function noteComposer({ draft, draftRev }) {
+        function noteComposer({ sessionId, draft, draftRev }, live) {
+          if (fence?.rev === null && fence.sessionId === sessionId && fence.text === draft) fence.rev = draftRev
+          if (!live) return
           const { chosen } = store.get()
           if (chosen && !holdsChoice(chosen, draft)) store.set({ chosen: null })
-          if (fence?.rev === null && fence.text === draft) fence.rev = draftRev
           settleCleanup()
         }
         /** Whether an answer sent from `sessionId`'s composer is still being posted (the send guard holds). */
@@ -671,15 +676,17 @@ window.__ModuleLoader__.load({
        * `anchor` the pile always draws), not in the window, and the guard is released when the post settles.
        *
        * The same listeners hold back an undo or redo that would cross into another card's draft (deck.historyHeld,
-       * M1), and, while `active`, connect this composer to the deck (deck.connect: `note`, its block's placeholder
+       * M1), whether the deck is `active` or not (R3-H2: a stale stream leaves the editor and its history mounted). A
+       * send while a question card stays expanded on a stale stream (`own` but not `active`) is swallowed. While
+       * `active`, they connect this composer to the deck (deck.connect: `note`, its block's placeholder
        * while an answer posts).
        */
-      function useSendIntercept(deck, { inputActions, useInput }, anchor, { sessionId, active, note }) {
+      function useSendIntercept(deck, { inputActions, useInput }, anchor, { sessionId, own, active, note }) {
         const latest = React.useRef(null)
-        latest.current = { ...useComposerState(useInput), active, sessionId }
+        latest.current = { ...useComposerState(useInput), own, active, sessionId }
         // The options a pick holds last only while the deck's draft still shows them, the undo fence's revision, and a
         // cleanup waiting for DSH to take an edit again (N-H1).
-        React.useEffect(() => { if (active) deck.noteComposer(latest.current) }, [latest.current.draft, latest.current.draftRev, latest.current.editable, active])
+        React.useEffect(() => { deck.noteComposer(latest.current, active) }, [latest.current.draft, latest.current.draftRev, latest.current.editable, active])
         // A layout effect, so the port is there for the draft binding's own layout effect after it.
         React.useLayoutEffect(() => (active && inputActions && useInput ? deck.connect({ read: () => latest.current, actions: inputActions, note, anchor }) : undefined),
           [active, inputActions, useInput, note, anchor])
@@ -698,18 +705,23 @@ window.__ModuleLoader__.load({
           /**
            * A send: swallowed while this composer's answer posts, even from a locked composer (the deck blocks it then,
            * H2, and DSH's primary button may show Stop: a click meant as a second send must neither send nor stop);
-           * else, one DSH would take, an answer while a card is expanded.
+           * else, one DSH would take while a question card is expanded in this (the manager's) conversation: its answer
+           * while the deck is live, else swallowed (R3-H2: on a stale stream the expanded card stays shown, locked, and
+           * a send there was meant for it; it must not reach the chat instead).
            */
           const onSend = (event) => {
-            if (deck.posting(latest.current.sessionId)) stop(event)
-            else if (latest.current.editable && !locked() && latest.current.active && deck.expandedQuestion() !== undefined) answer(event)
+            const now = latest.current
+            if (deck.posting(now.sessionId)) stop(event)
+            else if (!now.editable || locked() || !now.own || deck.expandedQuestion() === undefined) return
+            else if (now.active) answer(event)
+            else stop(event)
           }
           const onComposed = () => { composedAt = Date.now() }
           /** An undo or redo in DSH's editor: held where it would cross into another card's draft (the undo fence). */
           const onHistory = (event) => {
             const step = historyStepOf(event)
             const editor = event.target instanceof Element ? event.target.closest(DSH.editor) : null
-            if (step !== null && editor && card.contains(editor) && deck.historyHeld(step === HISTORY.redoInput)) stop(event)
+            if (step !== null && editor && card.contains(editor) && deck.historyHeld(step === HISTORY.redoInput, latest.current)) stop(event)
           }
           const onKey = (event) => { if (isSendKey(event, card, composedAt)) onSend(event); else onHistory(event) }
           const onClick = (event) => {
@@ -765,7 +777,7 @@ window.__ModuleLoader__.load({
           const seen = React.useRef(null)
           const pile = React.useRef(null)
           const [anchor, setAnchor] = React.useState(null)
-          const composer = useSendIntercept(deck, { inputActions, useInput }, anchor, { sessionId, active: live && own, note: copy.posting })
+          const composer = useSendIntercept(deck, { inputActions, useInput }, anchor, { sessionId, own, active: live && own, note: copy.posting })
           useDraftBinding(deck, composer, own && live && Boolean(inputActions), state)
           React.useEffect(() => {
             const keys = new Set(entries.map(({ key }) => key))
