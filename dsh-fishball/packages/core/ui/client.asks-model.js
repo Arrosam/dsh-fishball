@@ -57,56 +57,88 @@ window.__ModuleLoader__.load({
       const textOf = (option) => trimmed(option.label)
       /** Where the next item starts at or after `at`: past any white space. */
       const itemStart = (text, at) => text.length - text.slice(at).trimStart().length
+      const sameReading = (left, right) => keyOf(left.picks, left.rest) === keyOf(right.picks, right.rest)
       /**
        * A multi-select composer text read as its list (v2 ④): `picks`, the indexes of the options it
        * names, in order, and `rest`, its free-text items. The text is matched against the KNOWN labels,
        * never split first: a label may itself contain the separator ("Yes, ship it"). An item is a
        * label followed by the separator or the end; anything else runs to the next separator as free
-       * text. Of all readings the one with the fewest free items wins (the first by option order on a
-       * tie), so a text that pickText built always reads back as options only, never as free text.
-       * Only labels that are themselves lists of other labels ("A, B" beside "A" and "B") stay ambiguous.
+       * text. Of all readings the one with the fewest free items wins, so a text that pickText built always
+       * reads back as options only, never as free text. Two different readings with as few free items make
+       * the text `ambiguous` (a label that is a list of others, "A, B" beside "A" and "B", or two labels
+       * equal once trimmed): no reading is preferred, as picking one by option order substituted two choices
+       * for one (review 2026-12-12).
        */
       function listOf(options, text) {
         const known = options.map((option, index) => ({ index, text: textOf(option) })).filter((item) => item.text)
         const best = new Map()
         const readFrom = (at) => {
           const start = itemStart(text, at)
-          if (start >= text.length) return { picks: [], rest: [] }
+          if (start >= text.length) return { picks: [], rest: [], ambiguous: false }
           if (best.has(start)) return best.get(start)
           const nextSeparator = text.indexOf(SEPARATOR, start)
           const freeEnd = nextSeparator < 0 ? text.length : nextSeparator
           const tail = readFrom(nextSeparator < 0 ? text.length : nextSeparator + SEPARATOR.length)
-          let reading = { picks: tail.picks, rest: [trimmed(text.slice(start, freeEnd)), ...tail.rest] }
+          let reading = { picks: tail.picks, rest: [trimmed(text.slice(start, freeEnd)), ...tail.rest], ambiguous: tail.ambiguous }
           for (const { index, text: label } of known) {
             if (!text.startsWith(label, start)) continue
             const after = itemStart(text, start + label.length)
             if (after < text.length && !text.startsWith(SEPARATOR, after)) continue
             const next = readFrom(after < text.length ? after + SEPARATOR.length : after)
-            if (next.rest.length < reading.rest.length) reading = { picks: [index, ...next.picks], rest: next.rest }
+            const candidate = { picks: [index, ...next.picks], rest: next.rest, ambiguous: next.ambiguous }
+            if (candidate.rest.length < reading.rest.length) reading = candidate
+            else if (candidate.rest.length === reading.rest.length && !sameReading(candidate, reading)) reading = { ...reading, ambiguous: true }
           }
           best.set(start, reading)
           return reading
         }
         return readFrom(0)
       }
+      /** A single-select text: the one option it IS, else free text (none, or several equal once trimmed). */
+      function singleOf(options, text) {
+        const matches = options.flatMap((option, index) => (textOf(option) === text ? [index] : []))
+        return matches.length === 1 ? { picks: matches, rest: [] } : { picks: [], rest: [text] }
+      }
+      /**
+       * What the composer `text` answers `question` with: `picks` (option indexes) and `rest` (free-text
+       * items). `chosen` is the pick that wrote the draft (`{text, picks}`, pickChoice): while the draft is still
+       * exactly its text, the options clicked are the answer, whatever else that text could read as (two
+       * selections, or two labels equal once trimmed, can write the same text; review 2026-12-12). Text the
+       * owner typed or edited is read on its own; when it could name different options it is free text, so an
+       * ambiguous text never picks one, and never approves.
+       */
+      function selectionOf(question, text, chosen) {
+        const typed = trimmed(text)
+        if (chosen !== undefined && chosen.text === typed) return { picks: chosen.picks, rest: [] }
+        const options = question.options ?? []
+        if (question.multi_select !== true) return singleOf(options, typed)
+        const reading = listOf(options, typed)
+        return reading.ambiguous ? { picks: [], rest: [typed] } : reading
+      }
+      /** Whether `chosen` (pickChoice's) still describes the composer `text`: the draft was not changed since. */
+      const holdsChoice = (chosen, text) => chosen?.text === trimmed(text)
       /**
        * Which options show as picked for the composer `text` (v2 ④): an option is picked only while
        * the text still IS that option (single) or lists it (multi). An edited "Approve, but …" is free
        * text, never an approval by accident.
        */
-      function pickedOf(question, text) {
-        const options = question.options ?? []
-        if (question.multi_select === true) { const { picks } = listOf(options, text); return options.map((_, index) => picks.includes(index)) }
-        return options.map((option) => trimmed(text) === textOf(option))
+      function pickedOf(question, text, chosen) {
+        const { picks } = selectionOf(question, text, chosen)
+        return (question.options ?? []).map((_, index) => picks.includes(index))
       }
-      /** The composer text after picking option `index` (v2 ④): single replaces it, multi toggles that label. */
-      function pickText(question, text, index) {
+      /**
+       * The pick of option `index` over the composer `text` (v2 ④): `{text, picks}`, the composer's new text and
+       * the options it holds (in option order). Single replaces the text, multi toggles that option.
+       */
+      function pickChoice(question, text, index, chosen) {
         const options = question.options ?? []
-        if (question.multi_select !== true) return textOf(options[index])
-        const picked = pickedOf(question, text)
-        picked[index] = !picked[index]
-        return options.filter((_, at) => picked[at]).map(textOf).join(SEPARATOR)
+        const held = selectionOf(question, text, chosen).picks
+        const picks = question.multi_select !== true ? [index]
+          : options.map((_, at) => at).filter((at) => (at === index) !== held.includes(at))
+        return Object.freeze({ text: picks.map((at) => textOf(options[at])).join(SEPARATOR), picks: Object.freeze(picks) })
       }
+      /** The composer text after picking option `index` (pickChoice's text). */
+      const pickText = (question, text, index, chosen) => pickChoice(question, text, index, chosen).text
       /**
        * Whether picking an option would clear text the user typed in DSH's composer (the owner, 2026-12-11:
        * the first click only shows a fading tooltip, a second click on the same option while it shows
@@ -115,24 +147,18 @@ window.__ModuleLoader__.load({
        * free items, or a single-select text that is not exactly one option's label. The owner reported
        * (2026-12-11) that a single-select pick replaced typed text silently: v9 asked only multi-select.
        */
-      function clearsTyping(question, text) {
-        if (question.multi_select === true) return listOf(question.options ?? [], text).rest.some(Boolean)
-        return trimmed(text) !== '' && !pickedOf(question, text).some(Boolean)
+      function clearsTyping(question, text, chosen) {
+        return selectionOf(question, text, chosen).rest.some(Boolean)
       }
       /**
-       * The wire answer (core's `{id, selected, custom?}`) of the composer `text` sent for `question`: option
-       * labels (trimmed, as a pick writes them) become `selected` with each label exactly as core gave it, so
-       * an approving option still approves; anything else is `custom`, which never approves. A multi-select
-       * text lists its labels, its free items joined as one custom text.
+       * The wire answer (core's `{id, selected, custom?}`) of the composer `text` sent for `question`
+       * (`chosen`: as selectionOf): the options it picks become `selected` with each label exactly as core gave
+       * it, so an approving option still approves; anything else is `custom`, which never approves. A
+       * multi-select text lists its labels, its free items joined as one custom text.
        */
-      function wireAnswerOf(question, text) {
+      function wireAnswerOf(question, text, chosen) {
         const options = question.options ?? []
-        const typed = trimmed(text)
-        if (question.multi_select !== true) {
-          const option = options.find((item) => textOf(item) === typed)
-          return option ? { id: question.id, selected: [option.label] } : { id: question.id, selected: [], custom: typed }
-        }
-        const { picks, rest } = listOf(options, typed)
+        const { picks, rest } = selectionOf(question, text, chosen)
         const selected = [...new Set(picks)].map((index) => options[index].label)
         const custom = [...new Set(rest.filter(Boolean))].join(SEPARATOR)
         return { id: question.id, selected, ...(custom ? { custom } : {}) }
@@ -241,7 +267,8 @@ window.__ModuleLoader__.load({
        * The deck's browser-local state (one owner for it, shared by the closed pile and the open window):
        * open and order (both kept across reloads), the keys whose answer was posted (until core drops
        * them), the one post in flight (`posting`), the head's sent note, the option whose overwrite awaits its second click (`pickWarning`,
-       * {key, index, until}: the tooltip's end, epoch ms), core's refusal of the last post per key
+       * {key, index, until}: the tooltip's end, epoch ms), the options the last pick wrote into the draft (`chosen`,
+       * {key, text, picks}: kept while the draft is unchanged; pickChoice), core's refusal of the last post per key
        * (`refused`, its reply), the arrival dot and `motion`, the last change's animation for the window (consumed
        * once, by sequence). A question's text is not kept here: it is DSH's composer draft (the owner,
        * 2026-12-11: the user types into DSH's own composer).
@@ -254,6 +281,7 @@ window.__ModuleLoader__.load({
           sending: Object.freeze([]),
           sentNote: null,
           pickWarning: null,
+          chosen: null,
           // The question whose answer is being posted (one post at a time), else null.
           posting: null,
           refused: Object.freeze({}),
@@ -318,7 +346,7 @@ window.__ModuleLoader__.load({
       }
 
       return {
-        entriesOf, pickedOf, pickText, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, refusalOf, overLimitOf, visibleOrderOf, expandedKeyOf,
+        entriesOf, pickedOf, pickText, pickChoice, holdsChoice, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, refusalOf, overLimitOf, visibleOrderOf, expandedKeyOf,
         reconcileOrder, rotated, stackGeometry, contextPieces, deckStore,
       }
     }

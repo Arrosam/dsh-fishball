@@ -23,7 +23,7 @@ window.__ModuleLoader__.load({
   factory() {
     function part(kit) {
       const { React, h, ASKS_UI, LAYOUT, MOTION, COPY, DECK_CSS: C, DECK_ATTR: A, motion: M } = kit
-      const { entriesOf, pickText, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, overLimitOf, visibleOrderOf, expandedKeyOf, rotated, stackGeometry, BackLayer, FrontCard, ImageViewer, tabTitle } = kit
+      const { entriesOf, pickChoice, holdsChoice, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, overLimitOf, visibleOrderOf, expandedKeyOf, rotated, stackGeometry, BackLayer, FrontCard, ImageViewer, tabTitle } = kit
       const PHASE = ASKS_UI.inputPhase
       const DSH = ASKS_UI.composer
 
@@ -182,7 +182,8 @@ window.__ModuleLoader__.load({
           if (!question || text.trim() === '' || overLimitOf(question, text) > 0) return false
           const attachments = await attachmentsOf(ids)
           if (attachments === undefined || frontKey() !== key) return false
-          return post(EXIT.answer, (asked) => wireAnswerOf(asked, text), attachments)
+          const chosen = chosenOf(key)
+          return post(EXIT.answer, (asked) => wireAnswerOf(asked, text, chosen), attachments)
         }
         const skip = () => post(EXIT.skip, skipAnswerOf)
         /**
@@ -194,10 +195,13 @@ window.__ModuleLoader__.load({
           for (const id of ids) { inputActions?.removeAttachment(id); conversation?.releaseDraftAttachment(id) }
         }
 
+        /** The options the last pick wrote for question `key` (store `chosen`), or undefined. */
+        const chosenOf = (key) => { const { chosen } = store.get(); return chosen?.key === key ? chosen : undefined }
         /**
          * An option click over DSH's composer `text` (the owner, 2026-12-11): a pick that would drop typed text
          * first only shows the tooltip by that option; a second click on the same option while it is still
-         * visible writes the pick. Any other pick is written at once, through DSH's public setDraft.
+         * visible writes the pick. Any other pick is written at once, through DSH's public setDraft, and the
+         * options it holds are kept (`chosen`) so the send answers with the ones clicked (pickChoice).
          */
         function pick(index, text, inputActions) {
           const key = frontKey()
@@ -206,15 +210,23 @@ window.__ModuleLoader__.load({
           if (!entry?.answerable || state.posting !== null) return
           const tip = state.pickWarning
           const confirmed = tip?.key === key && tip.index === index && Date.now() < tip.until
-          if (!confirmed && clearsTyping(entry.question, text)) {
+          const chosen = chosenOf(key)
+          if (!confirmed && clearsTyping(entry.question, text, chosen)) {
             const until = Date.now() + MOTION.tip.visibleMs
             store.set({ pickWarning: Object.freeze({ key, index, until }) })
             clearTimeout(tipTimer)
             tipTimer = setTimeout(() => { if (store.get().pickWarning?.until === until) store.set({ pickWarning: null }) }, MOTION.tip.visibleMs)
             return
           }
-          store.set({ pickWarning: null })
-          inputActions?.setDraft(pickText(entry.question, text, index))
+          const next = pickChoice(entry.question, text, index, chosen)
+          // Kept before the draft changes, so the draft's change already finds it (noteDraft).
+          store.set({ pickWarning: null, chosen: Object.freeze({ key, ...next }) })
+          inputActions?.setDraft(next.text)
+        }
+        /** The composer draft is now `text`: a pick it no longer shows is forgotten (edited text is read on its own). */
+        function noteDraft(text) {
+          const { chosen } = store.get()
+          if (chosen && !holdsChoice(chosen, text)) store.set({ chosen: null })
         }
 
         const open = () => store.set({ open: true, arrived: 0 })
@@ -265,7 +277,7 @@ window.__ModuleLoader__.load({
         /** The expanded card when it is a question (a contributed review row answers through its own slot). */
         const expandedQuestion = () => { const entry = entryOf(frontKey()); return entry?.answerable ? entry : undefined }
 
-        return Object.freeze({ ctx, stream, store, view, visibleOrder, expandedQuestion, hold, clearHover, rotate, capture, skip, releaseSent, pick, open, close })
+        return Object.freeze({ ctx, stream, store, view, visibleOrder, expandedQuestion, chosenOf, hold, clearHover, rotate, capture, skip, releaseSent, pick, noteDraft, open, close })
       }
 
       const useStore = (deck) => React.useSyncExternalStore(deck.store.subscribe, deck.store.get)
@@ -359,6 +371,8 @@ window.__ModuleLoader__.load({
         const latest = React.useRef(null)
         // `editable`: DSH would take a send or an edit now (not while it adjudicates, submits or sends).
         latest.current = { draft: typeof raw === 'string' ? raw : '', editable: phase === PHASE.plain || phase === PHASE.claimed, attachmentIds, active }
+        // The options a pick holds last only while the deck's draft still shows them (deck.noteDraft).
+        React.useEffect(() => { if (active) deck.noteDraft(latest.current.draft) }, [latest.current.draft, active])
         React.useEffect(() => {
           const card = composerCardNear(root.current)
           if (!card || !useInput) return undefined
@@ -588,7 +602,7 @@ window.__ModuleLoader__.load({
                   return h(BackLayer, { key: entry.key, entry, depth, geometry, copy, on: hoverOn })
                 }),
                 front ? h(FrontCard, {
-                  key: front.key, entry: front, copy, lang, text, locked: locked || state.posting !== null,
+                  key: front.key, entry: front, copy, lang, text, chosen: deck.chosenOf(front.key), locked: locked || state.posting !== null,
                   tip: state.pickWarning?.key === front.key ? state.pickWarning : null,
                   refused: state.refused[front.key] ? kit.refusalText(state.refused[front.key], lang) : undefined, scroll: refs.scroll, onScroll: markMore,
                   // A pick rewrites DSH's draft, so never while DSH holds it for a send (it restores it on a failure).
