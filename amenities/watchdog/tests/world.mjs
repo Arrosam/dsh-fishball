@@ -17,6 +17,8 @@ export const [P, Q, ROOT, CHILD, PURPOSE] = ['principal-p', 'principal-q', 'root
 export const CONFIG = Object.freeze({ minCheckIntervalSeconds: 60, readMaxMessages: 8, readMaxBytes: 8192, checkTimeoutSeconds: 30, judgeReasonMaxChars: 1000 })
 export const MS = 1000
 export const PASS = Object.freeze({ verdict: VERDICT.pass })
+/** An approvable scope: a judged allow decides only under one (with no scope it passes to the manager). */
+export const SCOPE = 'Running the test suite'
 export const ALLOW = Object.freeze({ verdict: VERDICT.allow, reason: 'in scope' })
 export const DRIFT = Object.freeze({ verdict: VERDICT.drifted, reason: 'off purpose' })
 /** Scripted judge answers: resolve undefined (unreadable); reject only once the signal aborts. */
