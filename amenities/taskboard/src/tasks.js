@@ -10,7 +10,7 @@ import { CODE } from './constants/transitions.js'
 import { forcedBlocked, forcedInProgress, waitEnded } from './rules.js'
 import { refusal, revisedTask } from './input.js'
 import { firedWatch, recordWatchEvents } from './watches.js'
-import { advanced, changedStep, claimStep, currentSteps, isComplete, isEnded, isUnopened, opened, resetSteps, runOf, stepReviews, withStep } from './procedures.js'
+import { advanced, changedStep, claimStep, currentSteps, isComplete, isUnopened, opened, resetSteps, runOf, stepReviews, unendedSteps, withStep } from './procedures.js'
 
 export const isActive = (binding) => binding.endedAt === null
 export const activeBindings = (doc, taskId) => doc.bindings.filter((binding) => isActive(binding) && (taskId === undefined || binding.taskId === taskId))
@@ -24,7 +24,7 @@ export const anyIn = (sessions, state) => sessions.some((session) => session.sta
  */
 export const runsProcedure = (task) => task.procedure !== undefined && !isComplete(task.procedure) && !isUnopened(task.procedure) && !CLOSED_STATUSES.includes(task.status)
 /** What the status rules, hooks and wakes act on (m06860: a step is a task): a running procedure's unfinished steps, else the task. */
-export const unitsOf = (task) => (runsProcedure(task) ? currentSteps(task.procedure).filter((step) => !isEnded(step)) : [task])
+export const unitsOf = (task) => (runsProcedure(task) ? unendedSteps(task.procedure) : [task])
 export const unitOf = (task, unitId) => (unitId === undefined || unitId === task.id ? task : unitsOf(task).find((step) => step.id === unitId))
 /** A unit's own sessions: a step's, else every session of its task. */
 export const unitSessions = (task, unit, sessions) => (unit === task ? sessions : sessions.filter((session) => session.stepId === unit.id))

@@ -142,7 +142,9 @@ export const currentSteps = (procedure) => procedure.stages[procedure.stage]?.st
 export const isEnded = (step) => ENDED.includes(step.status)
 /** A procedure held before its first stage (every current step pending): its task acts as a plain task until it opens. */
 export const isUnopened = (procedure) => !isComplete(procedure) && currentSteps(procedure).every((step) => step.status === PENDING)
-const isIncomplete = (procedure) => procedure !== undefined && !isComplete(procedure)
+export const isIncomplete = (procedure) => procedure !== undefined && !isComplete(procedure)
+/** The current stage's steps not yet done or skipped. */
+export const unendedSteps = (procedure) => currentSteps(procedure).filter((step) => !isEnded(step))
 function locate(procedure, stepId) {
   if (typeof stepId !== 'string') invalid('stepId')
   for (const [stage, { steps }] of procedure.stages.entries()) {

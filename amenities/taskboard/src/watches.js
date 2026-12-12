@@ -141,7 +141,8 @@ export function nextPoll(doc, held, armId) {
  * A fire keeps the task watching (the owner, 2026-12-09): its arm records when and why it fired (the wake quotes
  * `evidence`), and its procedure, the reaction, opens. A reaction finished after the re-arm (done, skipped or approved
  * while it was still in flight then) is reset here as a re-arm resets it, so this fire opens its next run; one still
- * in flight continues (review 2026-12-12).
+ * in flight continues (review 2026-12-12). Like the re-arm's reset, this pure scheduler write stops no session: a
+ * rework binding (no step) attached after the reaction finished stays bound until it is detached or the task closes.
  */
 function fire(task, watch, now, evidence) {
   const text = WATCH.notice(task, watch, evidence)

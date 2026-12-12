@@ -65,7 +65,7 @@ const OWNER_CLOSE_KIND = Object.freeze({
   }),
 })
 
-/** One owner close at the version the owner saw; variants override only `target`, `apply`, `selector` and `settledNotice`. */
+/** One owner close at the version the owner saw; variants override only `target`, `apply`, `selector`, `decisionBlock` and `settledNotice`. */
 class VersionedClose {
   constructor(parts) { this.parts = parts }
   /** Only the owner's task Approve marks its commit, so the sidebar does not announce it back (store.js). */
@@ -113,7 +113,7 @@ class TaskApproval extends TaskClose {
   get ownerApproval() { return true }
   /** A final review closes the task only after its procedure's last stage, even one filed before that was checked (step reviews are StepApproval's). */
   decisionBlock(task) {
-    const refused = finalApprovalRefusal(task, this.parts.procedureHint)
+    const refused = finalApprovalRefusal(task, this.parts.to[0], this.parts.procedureHint)
     return refused && transitionError(refused)
   }
   settledNotice(closed) { return closeNotice(closed) }

@@ -36,7 +36,7 @@ These answers to the open questions are final. Where the sections below still sa
   ```
 - **Fired display.** The card's chip reads **Fired** (accent tone) instead of **Watching** (business blue), next to the eye **Watch** badge. Its watch line reads "Fired ‹time› · ‹what it watches for›" (armed: "‹what it watches for› · next ‹time›"), and the note (the reaction) is shown as on any card.
 - **Dependencies.** A dependency hook on a watching task resolves when its watch fires. Blocking on a watching task whose watch has fired and not been re-armed is refused like blocking on a done task.
-- **Migration of `watching`.** Per the build order: a `watching` task with an active session is split into the work task (`blocked` on a dependency on the new watching task) and a watching task that takes over the arm; one without a session becomes a watching task with the same arm (its procedure, if any, kept).
+- **Migration of `watching`.** Per the build order: a `watching` task with an active session, or one another task's armed `taskDone` watch waits for (a watching task is never done, so that watch could never fire; code review 2026-12-12), is split into the work task (`blocked` on a dependency on the new watching task) and a watching task that takes over the arm; one without a session becomes a watching task with the same arm (its procedure, if any, kept).
 - **`sourceTaskId`** (the source of a `taskDone` hook) is a top-level argument of `taskboard_write_watch_hook`, so it serves both a new task and a re-arm by `taskId`.
 
 This supersedes two earlier owner rules: "a todo task never wakes Fishball" (2026-12-02) and "Todo is passive context only" ([selective v2 restoration](../../../dsh-fishball/DESIGN.md#task-board-selective-v2-restoration)).
@@ -288,8 +288,8 @@ Steps are task-like units ([contract §9](../../../dsh-fishball/docs/plugins/fis
 | `todo` with a standing owner instruction (Reopen or Send back) | `in_progress`, `wakes[unit].owner` kept | The instruction keeps repeating as in §5.2 |
 | Procedure task `todo` with stage-1 steps `todo` | Task `in_progress`, steps `in_progress` with no session | Each step wakes as "Needs a session" |
 | Any step `todo` (sent back, redone, next stage) | Step `in_progress` | `run`, `note` and `workers` kept |
-| `watching` with **no** active binding and no procedure | **Watching task**: `kind: "watching"`, `status: blocked`, the **same arm** (id, hookId, dueAt; a poll `attemptId` is cleared) | Title and note kept. Pending `watch:<armId>` notices keep their identity |
-| `watching` **with** active (idle) bindings or a procedure | Split: the work task becomes `blocked` with `{reason: "Waits for watch ‹hook title› (v4 migration)", hook: dependency → new watching task}`. A new watching task "Watch: ‹hook title›" in the same Project takes over the arm. | Bindings stay on the work task |
+| `watching` with **no** active binding, no procedure and no armed `taskDone` watch of another task naming it | **Watching task**: `kind: "watching"`, `status: blocked`, the **same arm** (id, hookId, dueAt; a poll `attemptId` is cleared) | Title and note kept. Pending `watch:<armId>` notices keep their identity |
+| `watching` **with** active (idle) bindings or a procedure, or named by another task's armed `taskDone` watch | Split: the work task becomes `blocked` with `{reason: "Waits for watch ‹hook title› (v4 migration)", hook: dependency → new watching task}`. A new watching task "Watch: ‹hook title›" in the same Project takes over the arm. | Bindings stay on the work task |
 | `in_progress` with a **fired** `watch` | `in_progress`; `watch` removed | The fire stays in activity |
 | `blocked`, `awaiting_review`, `done`, `dropped` | Unchanged, `kind: "work"` | |
 | Projects, procedures library, memos, bindings, reviews, blocks, watch hooks, outbox, receipts, settings | Unchanged | Wake `streak`s reset; `lastAt` and `owner` kept |

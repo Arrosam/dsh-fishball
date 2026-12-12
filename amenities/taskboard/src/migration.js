@@ -42,7 +42,7 @@ export function migrateV32(old, at, newId) {
   const report = { todo: 0, steps: 0, watching: 0, split: 0, fired: 0, unchanged: 0 }
   // A v3.2 watching task keeps its work ID (the split below) while a session works on it, or while another task's
   // taskDone watch waits for it: a watching task is never done, so that watch could never fire (review 2026-12-12).
-  const keepsWork = new Set([...old.bindings.filter(isActive).map((binding) => binding.taskId), ...old.tasks.map(awaitedDone)])
+  const keepsWork = new Set([...old.bindings.filter(isActive).map((binding) => binding.taskId), ...old.tasks.map(awaitedDone).filter(Boolean)])
   const arms = new Map()
   const lines = []
   const tasks = []
