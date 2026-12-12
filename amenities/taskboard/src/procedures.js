@@ -178,8 +178,9 @@ const ended = (procedure, stepId, status, at, extra) => withStep(procedure, step
 export const opened = (procedure) => (isUnopened(procedure) ? mapSteps(procedure, (step, index) => (index === procedure.stage ? reopened(step) : step)) : procedure)
 
 /**
- * A watching task's procedure (its reaction) made ready for the next fire on a re-arm: a finished or unopened one
- * is unopened again from its first stage (an unopened one already is); one still in flight continues (the owner, 2026-12-09; design README).
+ * A watching task's procedure (its reaction) made ready for the next fire on a re-arm, and again at the fire (one that
+ * finished after the re-arm, watches.js fire): a finished or unopened one is unopened again from its first stage (an
+ * unopened one already is); one still in flight continues (the owner, 2026-12-09; design README).
  */
 export const rearmed = (procedure) => (procedure !== undefined && isComplete(procedure)
   ? { ...mapSteps(procedure, (step) => changedStep(rewound(step), { status: PENDING })), stage: 0 } : procedure)
