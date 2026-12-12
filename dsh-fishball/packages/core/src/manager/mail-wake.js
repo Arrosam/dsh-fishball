@@ -54,7 +54,11 @@ function observe(state, event) {
   }
 }
 
-export function createMailWake({ ctx, flush, persistStop, mayRun, hasMailGuard, isOwnerMessage, closed, warn }) {
+/**
+ * @param deps.persistStop - `(record) → Promise`: appends the Stop to the durable journal; rejects when it is refused
+ * @param deps.stopJournal - `() → boolean`: whether that journal is in use; false while start-up refused it (service.js)
+ */
+export function createMailWake({ ctx, flush, persistStop, stopJournal, mayRun, hasMailGuard, isOwnerMessage, closed, warn }) {
   let policy
   let state
   let stop
@@ -85,6 +89,14 @@ export function createMailWake({ ctx, flush, persistStop, mayRun, hasMailGuard, 
     })
     return stopSave
   }
+  /**
+   * The Stop write that restoring a session and following its events need. While the journal is
+   * refused there is nowhere to write it (and the refused file must stay untouched), so restoring
+   * the session and removing its parked mail go ahead without it: the replayed Stop stays in memory
+   * only, which holds every mail wake (`allows` needs a durable Stop) until a restart with a usable
+   * journal persists it. An explicit owner resume still awaits saveStop and is refused.
+   */
+  const followStop = () => (stopJournal() ? saveStop() : Promise.resolve())
   async function resumeAfterStop() {
     if (closed()) throw new Error(MAIL_WAKE.unavailable)
     if (stop?.locked) stop = { ...stop, locked: false }
@@ -138,7 +150,7 @@ export function createMailWake({ ctx, flush, persistStop, mayRun, hasMailGuard, 
     return true
   }
   function prepare(live) {
-    if (state?.live === live) return saveStop()
+    if (state?.live === live) return followStop()
     const session = live.session
     const current = { live, loading: true, createdAt: session.header?.createdAt ?? null,
       inbox: { [TARGET.turn]: [], [TARGET.step]: [] }, evidence: new Map(), claims: new Set(), unarmed: new Set(), awaitingFlush: new Set() }
@@ -156,7 +168,7 @@ export function createMailWake({ ctx, flush, persistStop, mayRun, hasMailGuard, 
       unarm(live, message.id)
       stripped = true
     }
-    return Promise.all([saveStop(), ...(stripped ? [flush()] : [])])
+    return Promise.all([followStop(), ...(stripped ? [flush()] : [])])
   }
 
   function onEvent(session, event) {
@@ -164,7 +176,7 @@ export function createMailWake({ ctx, flush, persistStop, mayRun, hasMailGuard, 
     if (closed() || session !== current?.live.session) return
     observe(current, event)
     nextStop(current, event)
-    if (stop !== durableStop) void saveStop().catch(() => warn(MAIL_WAKE.unavailable))
+    if (stop !== durableStop) void followStop().catch(() => warn(MAIL_WAKE.unavailable))
     const attempt = current.attempt
     if (event.type === HOST.userMessage && isMailNoticeMessage(event.data)) {
       current.awaitingFlush.add(event.data.id)
