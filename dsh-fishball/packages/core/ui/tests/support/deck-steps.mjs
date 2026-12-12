@@ -137,27 +137,20 @@ export async function switchTo(d, key, n = 8) {
   assert.equal(s.deck?.front?.key, key, 'precondition: ' + key + ' is the front: ' + show(s.deck && [s.deck.front?.key, ...s.deck.backs.map((b) => b.key)]))
   return s
 }
-/**
- * Page-side: a point of the open window that is outside the folder stack (UI-3: the head or the empty sheet around the
- * cards; no tab, card body, control or viewer under it), scanning the sheet from its top; null when none.
- */
+/** Only the bare sheet counts here: the head is inside, and a click through to the transcript is not a sheet hit. */
 export const OUTSIDE_SPOT = String(function outsideSpot() {
-  const root = document.querySelector('[data-fishball-deck]')
-  const sheet = root?.querySelector('section.fb-deck-sheet') ?? root
+  const sheet = document.querySelector('[data-fishball-deck] section.fb-deck-sheet')
   if (!sheet) return null
   const r = sheet.getBoundingClientRect()
-  const inside = '.fb-deck-tab, .fb-deck-body, [data-fishball-deck-front], [data-fishball-deck-viewer], .fb-deck-ghost, button, a, [role="button"], [data-composer-card]'
   for (let y = Math.max(r.top, 0) + 2; y < Math.min(r.bottom, innerHeight); y += 4) {
     for (let x = r.left + 2; x < r.right; x += 8) {
-      const el = document.elementFromPoint(x, y)
-      if (el && root.contains(el) && !el.closest(inside)) return { x, y }
+      if (document.elementFromPoint(x, y) === sheet) return { x, y }
     }
   }
   return null
 })
 /**
- * Page-side: the centre of the window head's title text ("Waiting for you" / "等你处理", any of `words`) when the top
- * element there is in the window, outside the folder stack; null otherwise.
+ * Page-side: the centre of matching head text (title, stream notice or retry), when that text is reachable.
  */
 export const HEAD_SPOT = String(function headSpot(words) {
   const root = document.querySelector('[data-fishball-deck]')
@@ -171,7 +164,7 @@ export const HEAD_SPOT = String(function headSpot(words) {
     if (!r.width || !r.height) continue
     const p = { x: r.left + r.width / 2, y: r.top + r.height / 2 }
     const el = document.elementFromPoint(p.x, p.y)
-    if (el && root.contains(el) && !el.closest('.fb-deck-stack')) return p
+    if (el && n.parentElement.contains(el)) return p
   }
   return null
 })

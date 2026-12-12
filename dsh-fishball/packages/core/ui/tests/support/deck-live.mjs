@@ -683,6 +683,8 @@ export function deckLive() {
         async click(x, y) { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await tab.click(x, y); await settle() },
         /** Half a click: the left button pressed at (x, y) and held. */
         async press(x, y) { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 }); await settle() },
+        /** Cross a hit boundary with the primary button still down, as in a text-selection drag. */
+        async dragTo(x, y) { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'left', buttons: 1 }); await settle() },
         /** The other half: the left button released at (x, y). */
         async releaseAt(x, y) { await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }); await settle() },
         /** The centre of the first element matching `selector` (null when none or not laid out). */
@@ -800,6 +802,9 @@ export function deckLive() {
           await handle.clickOn('[data-fishball-asks-toggle]')
           if (!await wait('document.querySelector("[data-fishball-deck-front], [data-fishball-deck]")')) throw new Error('fbtest: the deck did not open: ' + JSON.stringify(await handle.state()))
           await settle()
+          // The sheet is stationary while its contents slide; don't aim a pointer at a moving card.
+          const arrived = 'document.querySelector(".fb-deck-sheet:not([data-fishball-deck-opening])")'
+          if (!await wait(arrived)) throw new Error('fbtest: the deck did not finish opening')
         },
         async switchSession(id) { await run('deckProbe.switchSession(' + JSON.stringify(id) + '), true'); await settle() },
         /** DSH shows conversation `id`, its dock seat holding the dock entries (`dock`) or none (the manager's dock unmounted). */
