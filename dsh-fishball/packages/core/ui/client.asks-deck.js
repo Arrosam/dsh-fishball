@@ -959,14 +959,26 @@ window.__ModuleLoader__.load({
           // that stops the click cannot keep the window open, and the click that opened it (already past the
           // document) never closes it. Only clicks in the page's own tree count: a floating layer DSH portals to the
           // body (a composer menu, a tooltip) belongs to the control that opened it, not to "outside".
+          // The press and the release count too (the owner, 2026-12-13): a drag between two places fires its click on
+          // their common ancestor, outside even when one end is in a card (a text selection released past the card, a
+          // press beside it released on it), so a click closes only when its press and its release were both outside
+          // as well. A click with no pointer before it (one from the keyboard) is judged by its own target.
           React.useEffect(() => {
             const page = appRootOf(refs.root.current)
+            const outside = (target) => target instanceof Element && page?.contains(target) && target.closest(INSIDE) === null
+            // Whether the last press and release were outside; null: none since the last click.
+            const ends = { press: null, release: null }
+            const onPress = (event) => { ends.press = outside(event.target); ends.release = null }
+            const onRelease = (event) => { ends.release = outside(event.target) }
             const onClick = (event) => {
-              const target = event.target
-              if (target instanceof Element && page?.contains(target) && target.closest(INSIDE) === null) deck.close()
+              const close = ends.press !== false && ends.release !== false && outside(event.target)
+              ends.press = null
+              ends.release = null
+              if (close) deck.close()
             }
-            document.addEventListener(DSH.click, onClick, true)
-            return () => document.removeEventListener(DSH.click, onClick, true)
+            const listeners = [[DSH.pointerDown, onPress], [DSH.pointerUp, onRelease], [DSH.click, onClick]]
+            listeners.forEach(([type, listener]) => document.addEventListener(type, listener, true))
+            return () => listeners.forEach(([type, listener]) => document.removeEventListener(type, listener, true))
           }, [])
 
           // Motion of the last change (consumed once): FLIP of the layers, drops; arrivals float in.
@@ -1035,9 +1047,19 @@ window.__ModuleLoader__.load({
           // The expanded question's frame runs on under DSH's composer, which answers it (a contributed row answers
           // in its own slot: DSH's composer is not part of it).
           const under = front?.answerable && size.under ? size.under : null
-          // Crossing the narrow breakpoint changes the sheet's side padding, where the stack's measured inset starts,
-          // while no observed box resizes (M4): measured again once that layout is in.
-          React.useLayoutEffect(() => { remeasure.current?.() }, [narrow])
+          // A new size is measured again as soon as its own layout is in, before the paint: drawing it can move the
+          // page under the window while no observed box resizes, or resizes it only for the observers' next task (a
+          // frame under the composer as wide as the column can add a scroll bar that lifts the seat: 718 → 713px on
+          // the first frames, tester 2026-12-13; crossing the narrow breakpoint changes the sheet's side padding,
+          // where the stack's measured inset starts, M4). An unchanged measure keeps the state, so it settles at once;
+          // LAYOUT.settleMeasures bounds it within one task.
+          const settles = React.useRef(0)
+          React.useLayoutEffect(() => {
+            if (size === NO_SIZE) return
+            if (settles.current === 0) setTimeout(() => { settles.current = 0 })
+            settles.current += 1
+            if (settles.current <= LAYOUT.settleMeasures) remeasure.current?.()
+          }, [size])
           return h('div', { ref: refs.root, className: C.seat, [A.narrow]: narrow || undefined, [HOOK.deck]: true, [HOOK.stale]: stale ? health : undefined },
             under ? h(UnderFrame, { kind: front.kind, frame: under }) : null,
             h('section', { ref: refs.sheet, className: C.sheet, [A.under]: under ? true : undefined, style: { height: size.height + 'px' }, 'aria-label': copy.waiting },

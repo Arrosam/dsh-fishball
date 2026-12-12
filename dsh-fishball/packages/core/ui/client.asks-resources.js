@@ -77,7 +77,7 @@ window.__ModuleLoader__.load({
           card: '[data-composer-card]', editor: '[data-composer-input]', send: Object.freeze({ button: 'button', mark: 'aria-busy' }),
           locked: 'aria-disabled', lockedValue: 'true',
           menuPick: '[data-trigger-menu] [role="listbox"][aria-activedescendant]', composing: 'data-composer-composing', imeGraceMs: 10,
-          enter: 'Enter', altGraph: 'AltGraph', keydown: 'keydown', click: 'click', compositionEnd: 'compositionend',
+          enter: 'Enter', altGraph: 'AltGraph', keydown: 'keydown', click: 'click', pointerDown: 'pointerdown', pointerUp: 'pointerup', compositionEnd: 'compositionend',
           history: Object.freeze({ undoKey: 'z', redoKey: 'y', beforeInput: 'beforeinput', undoInput: 'historyUndo', redoInput: 'historyRedo' }),
         }),
         // DSH's composer submit phases (InputState.phase) in which DSH itself would take a send.
@@ -116,6 +116,8 @@ window.__ModuleLoader__.load({
           card: 'data-fishball-deck-card', front: 'data-fishball-deck-front', context: 'data-fishball-deck-context', detail: 'data-fishball-deck-detail',
           option: 'data-fishball-deck-option', skip: 'data-fishball-deck-skip', viewer: 'data-fishball-deck-viewer',
           pickWarning: 'data-fishball-deck-pick-warning',
+          // On the sheet while it slides open (its contents move inside it, client.asks-motion.js slideOpen).
+          opening: 'data-fishball-deck-opening',
           notApproving: 'data-fishball-deck-not-approving', refused: 'data-fishball-deck-refused', tooLong: 'data-fishball-deck-too-long',
         }),
         // Overflow below this many px is rounding, not "more below" (the fade at the card's lower edge).
@@ -141,6 +143,10 @@ window.__ModuleLoader__.load({
         // read): at most a comfortable reading height; a longer card scrolls inside it. The owner, 2026-12-12: the
         // card's maximum height was too low, raise it by 50% (720px × 1.5).
         maxSheetPx: 1080,
+        // How many times in a row, within one task, the window measures again before the paint because its own last
+        // measure changed the page's layout (client.asks-deck.js): it settles in one; the cap only stops a layout that
+        // flips back and forth from looping (the observers then measure one task later, as before).
+        settleMeasures: 3,
         /**
          * The expanded question card's frame runs on under DSH's composer (the owner, 2026-12-12: the composer reads
          * as part of the card): the card is this much wider than the composer card on each side, and the frame
@@ -157,7 +163,7 @@ window.__ModuleLoader__.load({
       const TIP = Object.freeze({ ...TIP_TIMES, outAtMs: TIP_TIMES.fadeMs + TIP_TIMES.holdMs, visibleMs: 2 * TIP_TIMES.fadeMs + TIP_TIMES.holdMs })
       /** Motion (mockup MOTION, v8 timings). Springs are damped oscillators. */
       const MOTION = Object.freeze({
-        open: Object.freeze({ ms: 760, zeta: 0.72, hz: 2.0, past: 16 }),
+        open: Object.freeze({ ms: 760, zeta: 0.72, hz: 2.0, past: 16, clip: 'clip' }),
         close: Object.freeze({ ms: 260 }),
         push: Object.freeze({ ms: 640, zeta: 0.58, hz: 2.7 }),
         cross: Object.freeze({ ms: 640, zeta: 0.86, hz: 2.4 }),

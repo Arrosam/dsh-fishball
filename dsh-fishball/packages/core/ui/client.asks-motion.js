@@ -144,10 +144,21 @@ window.__ModuleLoader__.load({
         if (scroll) scroll.scrollTop = scrollTop || 0
       }
 
-      /** v3 ④: the whole window slides out of the composer seat on a spring; closing drops it back. */
+      /**
+       * v3 ④: the whole window slides out of the composer seat on a spring; closing drops it back. Opening travels
+       * the window's full height, so its contents move, not the sheet: the sheet stays where it ends and clips them
+       * at its bottom edge (vertically only: a card under DSH's composer is wider than the sheet). A sheet moved
+       * that far would hang below the conversation's scroll area and add to its overflow; in a scroll area without
+       * a stable gutter that showed a scroll bar that narrowed the window while it measured (tester 2026-12-13: no
+       * paired tabs at a 456px column).
+       */
       function slideOpen(sheet) {
         const height = sheet.offsetHeight + MOTION.open.past
-        return springTo(MOTION.open, (left) => { sheet.style.transform = 'translateY(' + height * left + 'px)' }, () => { sheet.style.transform = '' })
+        const parts = [...sheet.children]
+        sheet.style.overflowY = MOTION.open.clip
+        sheet.setAttribute(ASKS_UI.hook.opening, '')
+        return springTo(MOTION.open, (left) => { parts.forEach((part) => { part.style.transform = 'translateY(' + height * left + 'px)' }) },
+          () => { parts.forEach((part) => { part.style.transform = '' }); sheet.style.overflowY = ''; sheet.removeAttribute(ASKS_UI.hook.opening) })
       }
       function slideClose(sheet, done) {
         const height = sheet.offsetHeight + MOTION.open.past
