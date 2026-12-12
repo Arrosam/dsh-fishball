@@ -134,6 +134,8 @@ window.__ModuleLoader__.load({
          * closes this far below the composer card's bottom edge.
          */
         underFrame: Object.freeze({ outsetPx: 6 }),
+        // A card body's corner radius (mockup), the frame under the composer included.
+        cardRadiusPx: 14,
       })
 
       // The pick tooltip's two timings, and the two moments derived from them once for the CSS and the deck alike:

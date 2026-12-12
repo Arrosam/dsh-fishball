@@ -16,7 +16,7 @@
  * The owner's rework (2026-12-12): per-card drafts (item 1: a skip keeps the skipped card's draft and the next card
  * gets its own, DECK-FLASH-ST-03 and DECK-FOCUS-ST-01; the rows of R1–R11 are deck-drafts.test.mjs), the cap raised to
  * 1080px (item 2), and the front card 6px wider on each side to reach under DSH's composer (item 3, DECK-GEOM-BVA-01; its
- * own rows are deck-under.test.mjs).
+ * own rows are deck-under.test.mjs; since M3 of the audit fixes the 6px are measured from DSH's composer card).
  * Black-box rows written from the requirements alone (client.asks*.js is not read: hooks and words come from the
  * requirements and the earlier rows), in a real Chromium page (./support/deck-live.mjs) on DSH's page styles, with
  * trusted pointer and keyboard input, a stand-in of DSH's composer card (its editor, command-menu and send buttons,
@@ -902,7 +902,7 @@ const geometry = (d) => d.run('(' + GEOMETRY + ')()')
 // (width − 2·side) ≥ 440 with side = 8px below 600px and 16px from 600px. Boundaries: 455/456 (narrow, 439/440),
 // 471/472 (the old 16px reading's edge, both paired now), 599/600 (narrow/wide).
 for (const width of [GEOM.singleColumn, 455, 456, 471, 472, 599, 600, GEOM.wide]) {
-  deckCase('DECK-GEOM-BVA-01', 'width ' + width, 'R5: at a ' + width + 'px column the window pairs two tabs per row iff (its width − 2·side) ≥ 440 with side 8px below 600px and 16px from 600px, is marked narrow iff its width < 600; rework item 3 (2026-12-12): the front card sits that side padding minus the 6px outset from its sides (10px wide, 2px narrow)', async (t) => {
+  deckCase('DECK-GEOM-BVA-01', 'width ' + width, 'R5: at a ' + width + 'px column the window pairs two tabs per row iff (its width − 2·side) ≥ 440 with side 8px below 600px and 16px from 600px, is marked narrow iff its width < 600; rework item 3 as measured since M3 (the audit fixes, 2026-12-12): the front card\'s left edge = DSH\'s composer card\'s left − 6px (here the composer card spans the column)', async (t) => {
     const d = await opened(t, deckFrame(freeCards(6, 'FBTEST-W')), { width })
     const s = await d.state()
     const g = await geometry(d)
@@ -911,9 +911,8 @@ for (const width of [GEOM.singleColumn, 455, 456, 471, 472, 599, 600, GEOM.wide]
     const pad = w < GEOM.narrowBelow ? GEOM.narrowPad : GEOM.sidePad
     assert.equal(s.deck.pair, w - 2 * pad >= GEOM.pairContent, 'pairing at ' + w + 'px (content ' + (w - 2 * pad) + 'px)')
     assert.equal(s.deck.narrow, w < GEOM.narrowBelow, 'narrow at ' + w + 'px')
-    const inset = pad - GEOM.outset
-    assert.ok(Math.abs(g.front.box.left - g.root.left - inset) <= GEOM.epsilon, 'left inset ' + (g.front.box.left - g.root.left) + ' ≠ ' + inset)
-    assert.ok(Math.abs(g.root.right - g.front.box.right - inset) <= GEOM.epsilon, 'right inset ' + (g.root.right - g.front.box.right) + ' ≠ ' + inset)
+    const composerLeft = await d.run('document.querySelector(' + show('#' + DECK_LIVE.ids.composer + ' ' + DECK_LIVE.composer.card) + ').getBoundingClientRect().left')
+    assert.ok(Math.abs(g.front.box.left - (composerLeft - GEOM.outset)) <= GEOM.epsilon, 'the front card\'s left ' + g.front.box.left + ' ≠ the composer card\'s left − ' + GEOM.outset + ' (' + (composerLeft - GEOM.outset) + ')')
     assert.equal(s.deck.backs.length, s.deck.pair ? GEOM.wideBehind : GEOM.singleBehind, 'cards behind with 6 entries')
   })
 }

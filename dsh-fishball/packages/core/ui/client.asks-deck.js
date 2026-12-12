@@ -677,27 +677,43 @@ window.__ModuleLoader__.load({
       }
 
       const NO_SIZE = Object.freeze({ width: 0, height: 0, under: null })
-      const sameSize = (a, b) => a.width === b.width && a.height === b.height && JSON.stringify(a.under) === JSON.stringify(b.under)
+      const UNDER_FIELDS = Object.freeze(['left', 'inset', 'width', 'height'])
+      const sameUnder = (a, b) => a === b || (a !== null && b !== null && UNDER_FIELDS.every((field) => a[field] === b[field]))
+      const sameSize = (a, b) => a.width === b.width && a.height === b.height && sameUnder(a.under, b.under)
       /**
        * Where the expanded card's frame runs on under DSH's composer (item 3, the owner, 2026-12-12: the composer
-       * reads as part of the card), in the seat's px: from the window's bottom edge (the seat's top, where the card's
-       * body ends) down past the composer card's bottom edge, as wide as the card stack. Offsets, not client rects,
-       * for the stack: the window slides open by a transform, which must not move the frame. Null without a composer card.
-       * It never reaches past the conversation scroll area's visible bottom edge (`scroller`): beyond it the frame would
-       * add to the scroll area's overflow, so its own height could show or hide a scrollbar, resize what the window
-       * measures, and measure again within one frame.
+       * reads as part of the card), in px: from the window's bottom edge (the seat's top, where the card's body ends)
+       * down past the composer card's bottom edge, the composer card's own width plus the outset on each side,
+       * measured from the composer card itself (M3: DSH's composer may be narrower than the window's content, or off
+       * its centre, at any width). `left`, its left edge in the seat; `inset`, the same edge from the sheet's
+       * content box, where the card stack takes it (so the card's edges and the frame's are one line); `width`;
+       * `height`. Only horizontal client rects of the sheet are read: the window slides open by a vertical
+       * transform. Null without a composer card. It never reaches past the conversation scroll area's visible bottom
+       * edge (`scroller`): beyond it the frame would add to the scroll area's overflow, so its own height could show
+       * or hide a scrollbar, resize what the window measures, and measure again within one frame.
        */
-      function underFrameOf(root, sheet, stack, composerCard, scroller) {
-        if (!composerCard || !sheet || !stack) return null
+      function underFrameOf(root, sheet, composerCard, scroller) {
+        if (!composerCard || !sheet) return null
+        const outset = LAYOUT.underFrame.outsetPx
+        const seat = root.getBoundingClientRect()
+        const card = composerCard.getBoundingClientRect()
         const visibleBottom = scroller ? scroller.getBoundingClientRect().top + scroller.clientTop + scroller.clientHeight : Infinity
-        const bottom = Math.min(composerCard.getBoundingClientRect().bottom + LAYOUT.underFrame.outsetPx, visibleBottom)
-        return Object.freeze({ left: sheet.offsetLeft + stack.offsetLeft, width: stack.offsetWidth, height: Math.max(0, Math.round(bottom - root.getBoundingClientRect().top)) })
+        const bottom = Math.min(card.bottom + outset, visibleBottom)
+        // The sheet's padding is the layout's side, which the narrow breakpoint changes (measured again then: M4).
+        const content = sheet.getBoundingClientRect().left + sheet.clientLeft + (parseFloat(getComputedStyle(sheet).paddingLeft) || 0)
+        const edge = card.left - outset
+        return Object.freeze({
+          left: Math.round(edge - seat.left), inset: Math.round(edge - content), width: Math.round(card.width + 2 * outset),
+          height: Math.max(0, Math.round(bottom - seat.top)),
+        })
       }
       /**
        * The frame itself: the card's side edges and a rounded bottom edge, drawn in the seat BEFORE DSH's composer in
        * the page, so the composer card (positioned) paints over it. Its inside stays clear: a fill would also cover
        * what DSH draws there unpositioned (its composer notices, its status line), which positioned boxes paint over.
        */
+      /** The stack's own box: its tab band (v4 ④), and over the frame under the composer, the frame's edges (M3). */
+      const stackStyle = (geometry, under) => ({ paddingTop: geometry.reserve + 'px', ...(under ? { width: under.width + 'px', marginLeft: under.inset + 'px' } : {}) })
       const UnderFrame = ({ kind, frame }) => h('div', {
         className: C.under, [A.kind]: kind, 'aria-hidden': true,
         style: { left: frame.left + 'px', width: frame.width + 'px', height: frame.height + 'px' },
@@ -751,7 +767,7 @@ window.__ModuleLoader__.load({
               const top = scroller ? scroller.getBoundingClientRect().top : 0
               const next = {
                 width: root.clientWidth, height: Math.min(LAYOUT.maxSheetPx, Math.max(0, Math.round(root.getBoundingClientRect().top - top))),
-                under: underFrameOf(root, refs.sheet.current, refs.stack.current, composerCard, scroller),
+                under: underFrameOf(root, refs.sheet.current, composerCard, scroller),
               }
               // Unchanged: keep the state, so scrolling under the open window does not re-render it.
               setSize((now) => (sameSize(now, next) ? now : next))
@@ -861,10 +877,9 @@ window.__ModuleLoader__.load({
           // The expanded question's frame runs on under DSH's composer, which answers it (a contributed row answers
           // in its own slot: DSH's composer is not part of it).
           const under = front?.answerable && size.under ? size.under : null
-          // Drawing the frame widens the stack (and removing it narrows it), which moves the frame's edges: measured
-          // again once that layout is in. Not by observing the stack: the sheet's height (each measure's own result)
-          // resizes it too, and a measure inside that observation would loop within one frame.
-          React.useLayoutEffect(() => { remeasure.current?.() }, [under !== null])
+          // Crossing the narrow breakpoint changes the sheet's side padding, where the stack's measured inset starts,
+          // while no observed box resizes (M4): measured again once that layout is in.
+          React.useLayoutEffect(() => { remeasure.current?.() }, [narrow])
           return h('div', { ref: refs.root, className: C.seat, [A.narrow]: narrow || undefined, [HOOK.deck]: true, [HOOK.stale]: stale ? health : undefined },
             under ? h(UnderFrame, { kind: front.kind, frame: under }) : null,
             h('section', { ref: refs.sheet, className: C.sheet, [A.under]: under ? true : undefined, style: { height: size.height + 'px' }, 'aria-label': copy.waiting },
@@ -872,7 +887,7 @@ window.__ModuleLoader__.load({
                 state.sentNote ? h(SentLine, { copy, count: state.sentNote }) : h('span', { className: C.hello }, copy.waiting)),
               h(kit.StreamNotice, { health, lang }),
               // The band for the tabs is reserved for the most cards this width shows (v4 ④): the front card's top never moves.
-              h('div', { ref: refs.stack, className: C.stack, [A.pair]: geometry.pair || undefined, style: { paddingTop: geometry.reserve + 'px' } },
+              h('div', { ref: refs.stack, className: C.stack, [A.pair]: geometry.pair || undefined, style: stackStyle(geometry, under) },
                 [...backs].reverse().map((entry) => {
                   const depth = backs.indexOf(entry) + 1
                   return h(BackLayer, { key: entry.key, entry, depth, geometry, copy, on: hoverOn })

@@ -30,6 +30,8 @@ window.__ModuleLoader__.load({
       })
       // A card's edge: its kind's colour mixed into the base edge (a layer's and its frame under the composer).
       const KIND_EDGE = 'color-mix(in srgb,var(--fb-kind) 42%,var(--fb-edge-base))'
+      // The front card's upper shadow (mockup): its own, and its body's while it runs on under DSH's composer.
+      const FRONT_LIFT = '0 -8px 16px -10px var(--fb-lift)'
       const kindRules = Object.entries(ASKS_UI.kindInk).map(([kind, ink]) => `[${A.kind}="${kind}"]{--fb-kind:var(${ink})}`)
       const backSurfaces = LAYOUT.backSurfacePercent.map((share, index) => `.${C.back}[${A.depth}="${index + 1}"]{--fb-surf:color-mix(in srgb,var(--fb-card) ${share}%,var(--fb-sheet))}`)
       const css = [
@@ -61,7 +63,7 @@ window.__ModuleLoader__.load({
         // The open dock: the window lies OVER the conversation above DSH's composer (v4 ②, v5 ①).
         `.${C.seat}{position:relative;container-type:inline-size;display:flex;flex-direction:column}`,
         `.${C.sheet}{position:absolute;left:0;right:0;bottom:100%;z-index:1;display:flex;flex-direction:column;padding:0 var(--fb-side) 8px;background:var(--fb-sheet);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13)}`,
-        `.${C.seat}{--fb-side:${LAYOUT.wide.side}px;--fb-under-out:${LAYOUT.underFrame.outsetPx}px}`,
+        `.${C.seat}{--fb-side:${LAYOUT.wide.side}px;--fb-radius:${LAYOUT.cardRadiusPx}px}`,
         // The window's content keeps the composer card's width (DSH's shared width axis), so the card lines up
         // with DSH's composer below it, on any column width.
         `.${C.sheet}>*:not(.${C.viewer}){width:100%;max-width:var(--dsh-composer-card-max-width,100%);margin-inline:auto}`,
@@ -82,12 +84,12 @@ window.__ModuleLoader__.load({
         `.${C.tab}{position:relative;z-index:1;flex:none;align-self:flex-start;display:flex;align-items:center;gap:8px;max-width:calc(100% - 48px);min-height:30px;margin-bottom:-2px;padding:4px 14px 6px 6px;border:1px solid var(--fb-edge);border-bottom:0;border-radius:11px 11px 0 0;background:color-mix(in srgb,var(--fb-kind) 13%,var(--fb-surf));box-shadow:0 -5px 12px -8px var(--fb-lift)}`,
         `.${C.tag}{flex:none;height:20px;padding:0 8px;border-radius:6px;background:var(--fb-kind);color:var(--dsw-alias-bg-base);font-size:10.5px;font-weight:700;line-height:20px;letter-spacing:.04em;text-transform:uppercase}`,
         `.${C.title}{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-strong-13)}`,
-        `.${C.body}{position:relative;flex:1 1 auto;min-height:0;display:flex;flex-direction:column;border:1px solid var(--fb-edge);border-top:3px solid var(--fb-kind);border-radius:0 14px 14px 14px;background:var(--fb-surf);box-shadow:0 -7px 14px -9px var(--fb-lift)}`,
+        `.${C.body}{position:relative;flex:1 1 auto;min-height:0;display:flex;flex-direction:column;border:1px solid var(--fb-edge);border-top:3px solid var(--fb-kind);border-radius:0 var(--fb-radius) var(--fb-radius) var(--fb-radius);background:var(--fb-surf);box-shadow:0 -7px 14px -9px var(--fb-lift)}`,
         `.${C.back}{position:absolute;bottom:0;cursor:pointer}`,
         `.${C.stack}:not([${A.pair}]) .${C.back} .${C.tab}{margin-left:calc(var(--fb-d) * var(--fb-stagger))}`,
         `.${C.stack}[${A.pair}] .${C.tab}{max-width:calc(50% - 5px)}`,
         `.${C.layer}[${A.side}="${LAYOUT.side.right}"]>.${C.tab}{align-self:flex-end}`,
-        `.${C.layer}[${A.side}="${LAYOUT.side.right}"]>.${C.body}{border-radius:14px 0 14px 14px}`,
+        `.${C.layer}[${A.side}="${LAYOUT.side.right}"]>.${C.body}{border-radius:var(--fb-radius) 0 var(--fb-radius) var(--fb-radius)}`,
         ...backSurfaces,
         // v9 ①: the lifted card moves as ONE piece (tab and body), straight up; `translate` composes with
         // the deck's inline `transform` animations, so a hover never fights a push, drop or float.
@@ -101,7 +103,7 @@ window.__ModuleLoader__.load({
         `.${C.stack}:not([${A.pair}]) .${C.front}>.${C.tab}{max-width:calc(100% - 24px)}`,
         `.${C.front}>.${C.tab}{padding:5px 14px 7px 7px}`,
         `.${C.front} .${C.title}{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;color:var(--dsw-alias-label-primary);font:var(--dsw-font-s-strong-14)}`,
-        `.${C.front}>.${C.body}{box-shadow:0 -8px 16px -10px var(--fb-lift),0 12px 30px -12px var(--fb-lift)}`,
+        `.${C.front}>.${C.body}{box-shadow:${FRONT_LIFT},0 12px 30px -12px var(--fb-lift)}`,
         // v5 ②③: ONE scroll area holds the message and then the answer block. The message's auto margin
         // puts a short card's whole content, every description with the question, together at the bottom
         // (blank top; the owner, 2026-12-11: descriptions split top and bottom read as separate). A long
@@ -170,14 +172,15 @@ window.__ModuleLoader__.load({
         `.${C.flash}{outline:3px solid transparent;outline-offset:0}`,
         `.${C.front}>.${C.body}{--fb-flash:var(--fb-ok)}`,
         // The expanded question card runs on under DSH's composer (the owner, 2026-12-12): the window keeps no gap
-        // under the card, the card is wider than the composer card by the frame's outset on each side (centred, so it
-        // overflows the sheet's padding evenly), its body stays open at the bottom, and the frame (`under`, drawn in
-        // the seat before the composer) carries its side edges on around the composer and closes below it.
+        // under the card, the card is wider than the composer card by the frame's outset on each side (its width and
+        // place measured from the composer card itself, set on the stack: M3), its body stays open at the bottom, and
+        // the frame (`under`, drawn in the seat before the composer) carries its side edges on around the composer
+        // and closes below it.
         `.${C.sheet}[${A.under}]{padding-bottom:0}`,
-        `.${C.sheet}[${A.under}]>.${C.stack}{width:calc(100% + 2 * var(--fb-under-out));max-width:calc(var(--dsh-composer-card-max-width,100%) + 2 * var(--fb-under-out));margin-inline:0;align-self:center}`,
-        `.${C.sheet}[${A.under}] .${C.front}>.${C.body}{border-bottom:0;border-radius:0 14px 0 0;box-shadow:0 -8px 16px -10px var(--fb-lift)}`,
+        `.${C.sheet}[${A.under}]>.${C.stack}{max-width:none;margin-inline:0;align-self:flex-start}`,
+        `.${C.sheet}[${A.under}] .${C.front}>.${C.body}{border-bottom:0;border-radius:0 var(--fb-radius) 0 0;box-shadow:${FRONT_LIFT}}`,
         `.${C.sheet}[${A.under}] .${C.front} .${C.answer}{border-radius:0}`,
-        `.${C.under}{--fb-edge:${KIND_EDGE};position:absolute;top:0;border:1px solid var(--fb-edge);border-top:0;border-radius:0 0 14px 14px;pointer-events:none;animation:fb-deck-under-in ${MOTION.open.ms}ms var(--fb-ease) both}`,
+        `.${C.under}{--fb-edge:${KIND_EDGE};position:absolute;top:0;border:1px solid var(--fb-edge);border-top:0;border-radius:0 0 var(--fb-radius) var(--fb-radius);pointer-events:none;animation:fb-deck-under-in ${MOTION.open.ms}ms var(--fb-ease) both}`,
         '@keyframes fb-deck-under-in{from{opacity:0}}',
         `@media (prefers-reduced-motion:reduce){.${C.seat} *,.${C.pile} *{transition-duration:0ms !important;animation:none !important}}`,
       ].join('')
