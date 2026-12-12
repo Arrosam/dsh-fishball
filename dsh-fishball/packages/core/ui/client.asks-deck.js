@@ -45,10 +45,12 @@ window.__ModuleLoader__.load({
       /**
        * What a click may land on without closing the open window (the owner, 2026-12-11: a click outside the tab
        * strip collapses it): a card (its tab or body; the layer's empty band takes no pointer, so a click there
-       * lands on the stack, outside), the image viewer a card opened, and DSH's composer, where the answer is typed
-       * and sent.
+       * lands on the stack, outside), the image viewer a card opened, DSH's composer, where the answer is typed
+       * and sent, and the sheet's head: every child of the sheet above the stack (its title or sent note, and the
+       * stream notice with its Reconnect button: a click there acted and also closed the window, browser round 3).
+       * The sheet's own box around the card stays outside.
        */
-      const INSIDE = ['.' + C.layer, '[' + HOOK.viewer + ']', DSH.card].join(',')
+      const INSIDE = ['.' + C.layer, '[' + HOOK.viewer + ']', DSH.card, '.' + C.sheet + '>:not(.' + C.stack + ')'].join(',')
       const NO_ATTACHMENTS = Object.freeze([])
       const NO_FRAME = Object.freeze({ managerSessionId: null, cards: Object.freeze([]) })
       /**
@@ -810,6 +812,18 @@ window.__ModuleLoader__.load({
       }
 
       const NO_SIZE = Object.freeze({ width: 0, height: 0, under: null })
+      /**
+       * Brings the scroll area's scroll position within its content now, as the browser itself does only later
+       * (browser round 3: Chromium clamps it in the next frame's lifecycle, not in a forced layout). Opening the
+       * window swaps the pile line for the window's out-of-flow sheet, so the content shrinks; DSH's composer seat
+       * is sticky to the scroll area's floor, but with the stale, too-large position it sits that much higher, and
+       * the window measured from it then (660px) grew one frame later (713px). Written only past the end, so a scroll
+       * in progress elsewhere is never touched; the write fires a scroll event, which measures again (no change).
+       */
+      function settleScroll(scroller) {
+        const end = scroller ? scroller.scrollHeight - scroller.clientHeight : 0
+        if (scroller && scroller.scrollTop > end) scroller.scrollTop = end
+      }
       const UNDER_FIELDS = Object.freeze(['left', 'inset', 'width', 'height'])
       const sameUnder = (a, b) => a === b || (a !== null && b !== null && UNDER_FIELDS.every((field) => a[field] === b[field]))
       const sameSize = (a, b) => a.width === b.width && a.height === b.height && sameUnder(a.under, b.under)
@@ -881,7 +895,8 @@ window.__ModuleLoader__.load({
           // scroll area clamps its scrollTop to the shorter content only after this effect has measured
           // (seen in the lab: the root sat 63px high here, more with a tall draft). The seat then lands lower
           // with no size change, so a window measured before that stayed too short with the transcript
-          // showing above it. The clamp, like any scroll of the scroll area, fires a scroll event there.
+          // showing above it. The clamp, like any scroll of the scroll area, fires a scroll event there. Each measure
+          // applies that clamp itself first (settleScroll), so the first one, before the first paint, is already final.
           React.useLayoutEffect(() => {
             const root = refs.root.current
             const scroller = root?.closest(ASKS_UI.scrollBody)
@@ -897,13 +912,15 @@ window.__ModuleLoader__.load({
             }
             const measure = () => {
               followComposer()
+              settleScroll(scroller)
               const top = scroller ? scroller.getBoundingClientRect().top : 0
               const next = {
                 width: root.clientWidth, height: Math.min(LAYOUT.maxSheetPx, Math.max(0, Math.round(root.getBoundingClientRect().top - top))),
                 under: underFrameOf(root, refs.sheet.current, composerCard, scroller),
               }
-              // Unchanged: keep the state, so scrolling under the open window does not re-render it.
-              setSize((now) => (sameSize(now, next) ? now : next))
+              // Unchanged: keep the state, so scrolling under the open window does not re-render it. The first measure
+              // always replaces NO_SIZE, which means "not measured yet" (the slide-open waits for it).
+              setSize((now) => (now !== NO_SIZE && sameSize(now, next) ? now : next))
             }
             // A size change measures one task later, never inside the observer's own delivery: a measure resizes the
             // window and the frame under the composer, and in a scroll area without a stable gutter the frame's old
@@ -927,8 +944,16 @@ window.__ModuleLoader__.load({
             Object.assign(deck.view, { root: refs.root.current, sheet: refs.sheet.current, stack: refs.stack.current, ghosts: refs.ghosts.current })
           })
           React.useEffect(() => () => { Object.keys(deck.view).forEach((key) => { deck.view[key] = null }) }, [])
-          // v3 ④: opening slides the whole window up out of the composer seat.
-          React.useLayoutEffect(() => { if (refs.sheet.current) M.slideOpen(refs.sheet.current) }, [])
+          // v3 ④: opening slides the whole window up out of the composer seat, once it has its measured height (the
+          // mount renders it at NO_SIZE, height 0, and measures in a layout effect: a slide started then ran its
+          // distance from that 0 height, a 24px nudge). Still before the first paint: the measure's state update
+          // re-renders synchronously, so this runs in that commit's layout effects.
+          const slid = React.useRef(false)
+          React.useLayoutEffect(() => {
+            if (slid.current || size === NO_SIZE || !refs.sheet.current) return
+            slid.current = true
+            M.slideOpen(refs.sheet.current)
+          }, [size])
           // A click outside the cards, the image viewer and DSH's composer closes the window (INSIDE; the owner,
           // 2026-12-11, replacing the collapse button). Listened in the capture phase on the document, so a handler
           // that stops the click cannot keep the window open, and the click that opened it (already past the

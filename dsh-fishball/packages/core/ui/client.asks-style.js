@@ -35,9 +35,10 @@ window.__ModuleLoader__.load({
       const kindRules = Object.entries(ASKS_UI.kindInk).map(([kind, ink]) => `[${A.kind}="${kind}"]{--fb-kind:var(${ink})}`)
       const backSurfaces = LAYOUT.backSurfacePercent.map((share, index) => `.${C.back}[${A.depth}="${index + 1}"]{--fb-surf:color-mix(in srgb,var(--fb-card) ${share}%,var(--fb-sheet))}`)
       const css = [
-        // Surfaces (v3 ①): the window is the page itself (the owner, 2026-12-11: its own backdrop wall behind the
-        // tabs was redundant; it keeps the page colour only so the transcript under it stays hidden), cards one
-        // step lighter, and an edge that differs from both, mixed from DSH's own tokens so both themes follow.
+        // Surfaces (v3 ①): the cards are one step lighter than the page, and an edge differs from both, mixed from
+        // DSH's own tokens so both themes follow. `--fb-sheet` is the page colour the cards behind mix into; the
+        // window (sheet) itself draws no background (the owner, 2026-12-13: the card is a floating layer over the
+        // conversation, not a panel on a plate), so the transcript shows around the cards, which stay opaque.
         `.${C.seat},.${C.pile}{--fb-sheet:var(--dsw-alias-bg-base);--fb-card:var(--dsw-specific-input-major);--fb-edge-base:color-mix(in srgb,var(--dsw-alias-bg-base) 80%,var(--dsw-alias-label-primary));--fb-lift:var(--dsw-alias-bg-mask-1);--fb-ease:cubic-bezier(.2,0,0,1);--fb-t:180ms;--fb-ok:var(--dsw-alias-state-success-primary);--fb-hover-lift:${HOVER.lift}px;--fb-hover-ms:${HOVER.ms}ms;--fb-img-max:${IMAGE.maxH.wide}px}`,
         `.${C.seat} *,.${C.seat} *::before,.${C.seat} *::after,.${C.pile} *{box-sizing:border-box}`,
         ...kindRules,
@@ -62,7 +63,7 @@ window.__ModuleLoader__.load({
         '@keyframes fb-deck-pulse{50%{opacity:.25}}',
         // The open dock: the window lies OVER the conversation above DSH's composer (v4 ②, v5 ①).
         `.${C.seat}{position:relative;container-type:inline-size;display:flex;flex-direction:column}`,
-        `.${C.sheet}{position:absolute;left:0;right:0;bottom:100%;z-index:1;display:flex;flex-direction:column;padding:0 var(--fb-side) 8px;background:var(--fb-sheet);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13)}`,
+        `.${C.sheet}{position:absolute;left:0;right:0;bottom:100%;z-index:1;display:flex;flex-direction:column;padding:0 var(--fb-side) 8px;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13)}`,
         `.${C.seat}{--fb-side:${LAYOUT.wide.side}px;--fb-radius:${LAYOUT.cardRadiusPx}px}`,
         // The window's content keeps the composer card's width (DSH's shared width axis), so the card lines up
         // with DSH's composer below it, on any column width.
