@@ -180,7 +180,8 @@ window.__ModuleLoader__.load({
          * card never left, and the guard is released with nothing posted. So is a body built against a question that
          * a frame refreshed meanwhile in a way that changes what its answer means (answersAlike, R3-M1: same ids, other
          * options, selection mode, bound or approved request; a display-only refresh passes). The guard is released
-         * however the transaction ends (a throw included), so the deck never stays posting.
+         * however the transaction ends (a throw included, the block's own acquisition too: R3-L1), so the deck never
+         * stays posting.
          */
         async function post(kind, prepare, onTaken = undefined) {
           const key = frontKey()
@@ -188,10 +189,11 @@ window.__ModuleLoader__.load({
           if (store.get().posting !== null || !entry?.answerable) return false
           const { sessionId } = entry.card
           store.set({ posting: Object.freeze({ key, sessionId }), pickWarning: null })
-          holdComposer(sessionId, true)
           let reply = null
           let taken = false
           try {
+            // Inside the transaction (R3-L1): a block that throws as it is taken still releases the guard below.
+            holdComposer(sessionId, true)
             const body = await prepare(entry)
             if (body === undefined || frontKey() !== key || !answersAlike(entry, entryOf(key))) return false
             leave(key, kind)
