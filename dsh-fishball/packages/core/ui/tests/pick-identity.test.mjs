@@ -21,8 +21,12 @@
  *
  * Techniques: DT PICKID-MODEL-DT-01…03 (question kind × draft × chosen → picked / wire answer), ST PICKID-MODEL-ST-01
  * (pick → pick → toggle off), DT DECK-PICKID-DT-01 (option order × the clicked option × the send way), DT
- * DECK-PICKID-DT-02 (typed text), ST DECK-PICKID-ST-01…03 (re-render, switches, edits, another card), DT / ST
- * DECK-MULTIID-* (Issue 9).
+ * DECK-PICKID-DT-02 (typed text), ST DECK-PICKID-ST-01…05 (re-render, switches, edits, another card, switch and back,
+ * edited before a switch), DT / ST DECK-MULTIID-* (Issue 9).
+ * H3 (the audit fixes, 2026-12-12): the picks an option click wrote travel with their card's draft: switched away while
+ * the draft still shows the last pick and back → the draft and its picks return (a send answers the options clicked);
+ * another card never inherits them (its own draft, '' when none; text typed there is read on its own); a kept draft
+ * edited after the pick keeps no picks.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -30,7 +34,7 @@ import { after } from 'node:test'
 import vm from 'node:vm'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { deckLive } from './support/deck-live.mjs'
-import { answerBody, deckFrame, free, multi, qCard, single } from './support/deck-cards.mjs'
+import { answerBody, deckFrame, entryKey, free, multi, qCard, single } from './support/deck-cards.mjs'
 import { QUIET_MS, SEND_WAYS, assertPosts, bodiesOf, clickBackTab, confirmBy, deckCase, show, sleep, until, untilValue } from './support/deck-steps.mjs'
 import { UI } from './support/ui-page.mjs'
 
@@ -180,6 +184,13 @@ async function sendAndPost(d, way, card, q, selected, custom, note) {
   await assertPosts(d, [answerBody(card, q, selected, custom)], note)
 }
 const [ENTER, BUTTON] = SEND_WAYS
+/** Bring 'card' to the front by its back tab. */
+const tabTo = (d, card) => clickBackTab(d, entryKey(card))
+/** Two cards of the same question shape ('make(id)'), the deck opened on the first. */
+async function twinCards(t, make) {
+  const [first, second] = [qCard([make('q')]), qCard([make('q')])]
+  return { d: await deckOf(t, [first, second]), first, second }
+}
 
 // ---------------------------------------------------------------------------- Issue 1c
 for (const approveFirst of [true, false]) {
@@ -238,17 +249,47 @@ deckCase('DECK-PICKID-ST-02', 'edited away and back', 'Issue 1c (ST): click " Pr
   await assertPicked(d, P.plain, [false, false], 'edited back')
   await sendAndPost(d, ENTER[1], card, q, [], P.plain, 'edited back')
 })
-deckCase('DECK-PICKID-ST-03', 'another card', 'Issue 1c (ST): two cards with the "Proceed" / " Proceed " options; " Proceed " clicked on the first (draft "Proceed"); the second brought to the front by its back tab → nothing highlighted there (the first card\'s pick is not the second\'s); sent → the second card\'s answer is custom "Proceed", selected []', async (t) => {
-  const q1 = proceedQuestion(false, 'q')
-  const q2 = proceedQuestion(false, 'q')
-  const first = qCard([q1])
-  const second = qCard([q2])
-  const d = await deckOf(t, [first, second])
+deckCase('DECK-PICKID-ST-03', 'another card', 'Issue 1c / H3 (ST): two cards with the "Proceed" / " Proceed " options; " Proceed " clicked on the first (draft "Proceed"); the second brought to the front by its back tab → its own draft (\'\': none kept) and nothing highlighted; "Proceed" typed there by hand → still nothing highlighted; sent → the second card\'s answer is custom "Proceed", selected []', async (t) => {
+  const { d, first, second } = await twinCards(t, (id) => proceedQuestion(false, id))
+  const q1 = first.questions[0]
   await clickOption(d, indexes(q1).other)
   await assertPicked(d, P.plain, flags(2, [indexes(q1).other]), 'clicked on the first card')
-  await clickBackTab(d, JSON.stringify([second.cardId, q2.id]))
-  await assertPicked(d, P.plain, [false, false], 'the second card')
-  await sendAndPost(d, ENTER[1], second, q2, [], P.plain, 'the second card')
+  await tabTo(d, second)
+  await assertPicked(d, '', [false, false], 'the second card\'s own (empty) draft')
+  await d.setDraft(P.plain)
+  await sleep(QUIET_MS)
+  await assertPicked(d, P.plain, [false, false], 'typed by hand on the second card')
+  await sendAndPost(d, ENTER[1], second, second.questions[0], [], P.plain, 'the second card')
+})
+for (const approveFirst of [true, false]) {
+  const order = approveFirst ? 'approving first' : 'approving second'
+  deckCase('DECK-PICKID-ST-04', 'switch and back, ' + order, 'H3 (ST, ' + order + '): " Proceed " clicked on the first card; the second\'s tab → \'\', nothing highlighted; the first\'s tab → its draft "Proceed" back with only " Proceed " highlighted; Enter → selected [" Proceed "] exactly', async (t) => {
+    const { d, first, second } = await twinCards(t, (id) => proceedQuestion(approveFirst, id))
+    const q1 = first.questions[0]
+    const other = indexes(q1).other
+    await clickOption(d, other)
+    await assertPicked(d, P.plain, flags(2, [other]), 'clicked')
+    await tabTo(d, second)
+    await assertPicked(d, '', [false, false], 'the second card')
+    await tabTo(d, first)
+    await assertPicked(d, P.plain, flags(2, [other]), 'back on the first card')
+    await sendAndPost(d, ENTER[1], first, q1, [P.spaced], undefined, 'the pick travelled with its draft')
+  })
+}
+deckCase('DECK-PICKID-ST-05', 'edited before a switch', 'H3 (ST): " Proceed " clicked on the first card; its draft edited to "Proceed please" and back to "Proceed" (nothing highlighted); the second\'s tab and back → "Proceed" returns with nothing highlighted (the kept draft keeps no picks); sent → custom "Proceed", selected []', async (t) => {
+  const { d, first, second } = await twinCards(t, (id) => proceedQuestion(true, id))
+  const q1 = first.questions[0]
+  await clickOption(d, indexes(q1).other)
+  await assertPicked(d, P.plain, flags(2, [indexes(q1).other]), 'clicked')
+  await d.setDraft(P.plain + ' please')
+  await sleep(QUIET_MS)
+  await d.setDraft(P.plain)
+  await assertPicked(d, P.plain, [false, false], 'edited back')
+  await tabTo(d, second)
+  await assertPicked(d, '', [false, false], 'the second card')
+  await tabTo(d, first)
+  await assertPicked(d, P.plain, [false, false], 'back on the first card: no picks kept')
+  await sendAndPost(d, ENTER[1], first, q1, [], P.plain, 'edited before the switch')
 })
 
 // ---------------------------------------------------------------------------- Issue 9
@@ -311,6 +352,17 @@ deckCase('DECK-MULTIID-ST-01', 'edited away and back', 'Issue 9 (ST): the middle
   await sleep(QUIET_MS)
   await assertPicked(d, L.ab, [false, false, false], 'edited back')
   await sendAndPost(d, BUTTON[1], card, q, [], L.ab, 'edited back')
+})
+deckCase('DECK-MULTIID-ST-03', 'switch and back', 'Issue 9 / H3 (ST): two cards with the multi options A, "A, B", B; A then B clicked on the first (draft "A, B", A and B highlighted); the second\'s tab → its own empty draft, nothing highlighted; the first\'s tab → "A, B" with A and B highlighted (not the middle); sent with the send button → selected A and B', async (t) => {
+  const { d, first, second } = await twinCards(t, listQuestion)
+  await clickOption(d, 0)
+  await clickOption(d, 2)
+  await assertPicked(d, L.ab, [true, false, true], 'clicked')
+  await tabTo(d, second)
+  await assertPicked(d, '', [false, false, false], 'the second card')
+  await tabTo(d, first)
+  await assertPicked(d, L.ab, [true, false, true], 'back on the first card')
+  await sendAndPost(d, BUTTON[1], first, first.questions[0], [L.a, L.b], undefined, 'the picks travelled with the draft')
 })
 deckCase('DECK-MULTIID-ST-02', 'identity across a re-render', 'Issue 9 (ST): A then B clicked (A and B highlighted, draft "A, B"); the same frame delivered again → still A and B, not the middle; sent → selected A and B', async (t) => {
   const q = listQuestion()

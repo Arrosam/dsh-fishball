@@ -33,6 +33,8 @@ export const WORDS = Object.freeze({
   /** R2: a question's maxLength exceeded by the draft's trimmed text (code points). */
   tooLong: Object.freeze({ en: (n) => 'At most ' + n + ' characters.', zh: (n) => '最多 ' + n + ' 字。' }),
   /** R5 / R2: an unknown refusal code is shown as-is after fishball-ui's conflict sentence (client.js's shared refusal words). */
+  /** H2 (the audit fixes, 2026-12-12): the reason of DSH's composer block while an answer posts. */
+  posting: Object.freeze({ en: 'Sending your answer…', zh: '正在发送回答…' }),
   refusedCode: Object.freeze({ en: (code) => 'Fishball refused that. (' + code + ')', zh: (code) => 'Fishball 拒绝了此操作。（' + code + '）' }),
 })
 
@@ -62,11 +64,14 @@ export const HOOK = Object.freeze({
 })
 
 /**
- * sessionStorage keys (interface facts; A7: open and order together say which card is expanded). The owner's rework
- * item 1 (2026-12-12, R1): `draftKey` holds the entry key of the card DSH's composer draft is bound to, `drafts` the
- * other cards' kept draft texts as a JSON object {entryKey: text}.
+ * Storage keys (interface facts). sessionStorage: `open` and `order` (A7: together they say which card is expanded).
+ * localStorage (the audit fix M2, 2026-12-12: the storage DSH keeps its composer draft in): `drafts(sessionId)` holds
+ * the manager conversation's draft binding as JSON {draftKey: the bound card's entry key or null, drafts: {entryKey:
+ * {text, references, command, picks}}}.
  */
-export const STORE = Object.freeze({ open: 'fishball-asks:open', order: 'fishball-asks:order', draftKey: 'fishball-asks:draft-key', drafts: 'fishball-asks:drafts' })
+export const STORE = Object.freeze({ open: 'fishball-asks:open', order: 'fishball-asks:order', drafts: (sessionId) => 'fishball-asks:drafts.' + sessionId })
+/** The draft binding's sessionStorage keys before M2 (2026-12-12): nothing may be written there any more. */
+export const RETIRED_STORE = Object.freeze(['fishball-asks:draft-key', 'fishball-asks:drafts'])
 
 /** The window's height cap (CSS px): UI-4 (2026-12-11) set 720; the owner's rework item 2 (2026-12-12) raised it by 50%. */
 export const MAX_SHEET_PX = 1080

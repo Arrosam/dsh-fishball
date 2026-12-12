@@ -862,7 +862,7 @@ deckCase('DECK-FLASH-ST-03', 'Skip slides at once', 'R6: Skip on the front → n
   await assertPosts(d, [answerBody(c0, c0.questions[0], [])], 'skip')
   assert.equal((await d.input()).draft, '', 'the next card has its own (empty) draft')
   assert.deepEqual(await d.setDrafts(), [''], 'the next card\'s draft written once: setDraft(\'\')')
-  assert.equal(JSON.parse(await d.stored(STORE.drafts) ?? '{}')[entryKey(c0)], 'FBTEST my own words', 'the skipped card\'s text kept under it')
+  assert.equal(JSON.parse(await d.local(STORE.drafts(MANAGER)) ?? '{}').drafts?.[entryKey(c0)]?.text, 'FBTEST my own words', 'the skipped card\'s text kept under it (M2: localStorage, per manager session)')
 })
 
 for (const [row, act] of [['an answer', async (d) => { await d.setDraft('FBTEST reduced'); await d.enter() }], ['a Skip', (d) => d.clickOn(HOOK.skip)]]) {

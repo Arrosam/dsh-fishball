@@ -25,8 +25,10 @@
  *   `renderSlot(key, owner)` renders every entry of the child slot `key` with the owner props;
  * - the session input (DSH's InputState / InputActions) is a scripted model: `{draft, draftRev, phase,
  *   occurrences, attachmentIds, queue}` (attachmentIds: the ids a case attaches); `setDraft(text)` applies the text
- *   as a new revision and records every call (`probe.setDrafts`); `submit()` (DSH's own Send) only counts its
- *   calls; (occurrences: reference chips `{offset, length, …}` a case sets);
+ *   as a new revision and records every call (`probe.setDrafts`); a semantic document `{text, references, command?}`
+ *   (DSH's DraftSnapshot) is recorded as given and applied as its text, its references as the chips and its command
+ *   token as the claim (`claim`: `{name, token}` while a command chip leads the draft), a plain string clears both;
+ *   `submit()` (DSH's own Send) only counts its calls; (occurrences: reference chips `{offset, length, …}` a case sets);
  *   `useInput(selector)` subscribes with useSyncExternalStore; `captureInsertion()` answers
  *   `{start, end, draftRev}` (the caret at the draft's end; a case may skew its draftRev so that only a
  *   write using the rendered draftRev passes the guard);
@@ -49,7 +51,8 @@
  * - DSH's conversation service (`ctx.get('conversation')`, dsh-client-ui-conversation) is a stand-in of its draft
  *   attachment part: `serializeDraftAttachments(ids)` answers `{attachments: [the parts a case set for those ids, in id
  *   order]}` (or rejects while a case says so, e.g. a file still uploading) and `releaseDraftAttachment(id)`; every call
- *   is recorded; `inputActions.removeAttachment(id)` drops the id from the input's attachmentIds and is recorded;
+ *   is recorded; its composer blocks face `blocks.set(sessionId, block | undefined)` records every call (`noBlocks: true`:
+ *   a DSH without it); `inputActions.removeAttachment(id)` drops the id from the input's attachmentIds and is recorded;
  *   `inputActions.addAttachments(ids)` (DSH's InputActions: append ordered ids, true when accepted) appends the ids not
  *   already attached and records every call's list;
  * - `hideComposer` drops DSH's composer card from the composer seat (a host state without one) until shown again;
@@ -192,7 +195,12 @@ async function loadDeck() {
   const injectedOf = (options, sessionId) => (typeof options.inject === 'function' ? options.inject(sessionId) ?? {} : {})
   const renderSlot = (key, owner = {}) => listOf(key).map(({ options, Component }) => h(Component, { key: options.id, ...tOf(options), ...owner }))
   // --- the session input (DSH's InputState and InputActions) ---------------------------------------------
-  const input = { draft: '', draftRev: 0, phase: spec.phase.plain, occurrences: [], attachmentIds: [], queue: [] }
+  const input = { draft: '', draftRev: 0, phase: spec.phase.plain, claim: undefined, occurrences: [], attachmentIds: [], queue: [] }
+  let occurrenceIds = 0
+  /** DSH's claim of a leading command chip: its name (the token without the slash and separator) and its token. */
+  const claimOf = (token) => (token ? { name: String(token).trim().replace(/^\//, ''), token: String(token) } : undefined)
+  /** A semantic document's references as editor chips (each gets a fresh occurrenceId). */
+  const chipsOf = (references) => (references ?? []).map((r) => ({ occurrenceId: (occurrenceIds += 1), ...r }))
   probe.captureSkew = 0
   const inputListeners = new Set()
   let inputSnapshot = Object.freeze({ ...input })
@@ -215,7 +223,15 @@ async function loadDeck() {
       return true
     },
     insertQuote() { probe.log.errors.push('fbtest: insertQuote called'); return false },
-    setDraft(text) { probe.setDrafts.push(text); input.draft = String(text); input.draftRev += 1; publish() },
+    setDraft(doc) {
+      const structured = !!doc && typeof doc === 'object'
+      probe.setDrafts.push(structured ? JSON.parse(JSON.stringify(doc)) : doc)
+      input.draft = structured ? String(doc.text) : String(doc)
+      input.occurrences = structured ? chipsOf(doc.references) : []
+      input.claim = structured ? claimOf(doc.command?.token) : undefined
+      input.draftRev += 1
+      publish()
+    },
     persistDraft() {}, pruneAttachments() {},
     addAttachments(ids) { probe.attach.added.push([...ids]); input.attachmentIds = [...input.attachmentIds, ...ids.filter((id) => !input.attachmentIds.includes(id))]; publish(); return true },
     removeAttachment(id) { probe.attach.removed.push(id); input.attachmentIds = input.attachmentIds.filter((x) => x !== id); publish() },
@@ -226,6 +242,8 @@ async function loadDeck() {
   /** The user edits DSH's composer: the whole draft becomes `text` (a new revision). */
   probe.setDraft = (text) => { input.draft = String(text); input.draftRev += 1; publish() }
   probe.setPhase = (phase) => { input.phase = phase; publish() }
+  /** A command chip leading the draft (its token, e.g. '/goal '), or none (null); a new revision. */
+  probe.setClaim = (token) => { input.claim = claimOf(token); input.draftRev += 1; publish() }
   /** Reference chips in the draft (a new revision). */
   probe.setOccurrences = (list) => { input.occurrences = list; input.draftRev += 1; publish() }
   /** DSH ends a send: back to plain, the draft cleared when accepted, kept when refused. */
@@ -239,7 +257,10 @@ async function loadDeck() {
       return Promise.resolve({ attachments: ids.map((id) => probe.attach.parts[id]) })
     },
     releaseDraftAttachment(id) { probe.attach.released.push(id) },
+    // DSH's composer blocks (ComposerBlocks.set): every call recorded; `cleared` when the block is undefined.
+    ...(spec.noBlocks ? {} : { blocks: Object.freeze({ set(sessionId, block) { probe.blocks.push({ sessionId, cleared: block === undefined, reason: block?.reason ?? null }) } }) }),
   })
+  probe.blocks = []
   /** The user attaches files in DSH's composer: its ordered attachment ids. */
   probe.setAttachments = (ids) => { input.attachmentIds = [...ids]; publish() }
   /** DSH's command menu open or closed (the menu button's aria-expanded). */
@@ -467,7 +488,7 @@ function deckState() {
     dshComposer: (() => { const c = q('[data-fbtest-default-composer]'); const e = c && q('[data-composer-input]', c); const b = c && q('button[aria-busy]', c); return c ? { editable: e?.getAttribute('contenteditable') === 'true' && !e.hasAttribute('aria-disabled') && !e.hasAttribute('inert'), sendDisabled: !!b?.disabled, inert: !!c.closest('[inert]') } : null })(),
     alerts: qa('[role="alert"]').map(text),
     notices: qa('[data-fishball-stream-notice]').map((el) => el.getAttribute('data-fishball-stream-notice')),
-    storage: Object.fromEntries(['open', 'order', 'answers', 'drafts', 'draft-key', 'returned'].map((k) => { try { return [k, window.sessionStorage?.getItem('fishball-asks:' + k) ?? null] } catch { return [k, null] } })),
+    storage: Object.fromEntries(['open', 'order', 'answers', 'returned'].map((k) => { try { return [k, window.sessionStorage?.getItem('fishball-asks:' + k) ?? null] } catch { return [k, null] } })),
     posts: window.deckProbe.posts.length,
     errors: window.deckProbe.log.errors,
   }
@@ -479,7 +500,8 @@ const chunkFiles = () => readdirSync(UI.dir).filter((f) => DECK_LIVE.asksChunk.t
 
 /**
  * Start (once per file) the LITE environment; null without Chromium (`open` then throws: guard with chromeBinary()).
- * `open(t, options)` opens a fresh tab: { width, height, viewport, lang, session, rowSlot, noInput, otherComposer, beforeLoad (page source run before the entry) }.
+ * `open(t, options)` opens a fresh tab: { width, height, viewport, lang, session, rowSlot, noInput, otherComposer, noBlocks, beforeLoad (page source run before the entry) }.
+ * LITE's start clears the origin's localStorage on a fresh tab (no case sees another's draft bindings); a reload keeps it.
  */
 export function deckLive() {
   let started
@@ -498,7 +520,7 @@ export function deckLive() {
     async open(t, options = {}) {
       const live = await env()
       if (!live) throw new Error('fbtest: no Chromium')
-      const spec = { ...DECK_LIVE, chunks: chunkFiles(), width: options.width ?? DECK_LIVE.width, height: options.height ?? DECK_LIVE.height, session: options.session ?? DECK_LIVE.manager, rowSlot: !!options.rowSlot, noInput: !!options.noInput, otherComposer: !!options.otherComposer }
+      const spec = { ...DECK_LIVE, chunks: chunkFiles(), width: options.width ?? DECK_LIVE.width, height: options.height ?? DECK_LIVE.height, session: options.session ?? DECK_LIVE.manager, rowSlot: !!options.rowSlot, noInput: !!options.noInput, otherComposer: !!options.otherComposer, noBlocks: !!options.noBlocks }
       const tab = await live.openChild()
       tabs.add(tab)
       t.after(() => closeTab(tab))
@@ -506,8 +528,8 @@ export function deckLive() {
       await tab.resize(viewport.width, viewport.height)
       const run = (expression) => tab.evaluate(expression)
       const wait = async (expression, budget = DECK_LIVE.budgetMs) => run('(async()=>{ const end=performance.now()+' + budget + '; while(!(' + expression + ') && performance.now()<end) await new Promise(r=>setTimeout(r,' + DECK_LIVE.pollMs + ')); return !!(' + expression + ') })()')
-      const boot = async () => {
-        await run('__lite.start(' + JSON.stringify({ dicts: liteDictionaries(), locale: options.lang ?? 'en', restoredSession: spec.session, session: { sessionId: spec.session } }) + ', seams=>(' + prepareDeck + ')(seams,' + JSON.stringify(spec) + '))')
+      const boot = async (keepStorage = false) => {
+        await run('__lite.start(' + JSON.stringify({ dicts: liteDictionaries(), locale: options.lang ?? 'en', restoredSession: spec.session, session: { sessionId: spec.session }, keepStorage }) + ', seams=>(' + prepareDeck + ')(seams,' + JSON.stringify(spec) + '))')
         if (options.beforeLoad) await run('(' + options.beforeLoad + ')()')
         await run('(' + loadDeck + ')()')
         await run('window.deckState = ' + deckState)
@@ -611,6 +633,12 @@ export function deckLive() {
         skewCapture: (skew) => run('deckProbe.captureSkew = ' + Number(skew) + ', true'),
         /** One sessionStorage item (null when absent or unreadable). */
         stored: (key) => run('(() => { try { return sessionStorage.getItem(' + JSON.stringify(key) + ') } catch { return null } })()'),
+        /** One localStorage item (null when absent or unreadable). */
+        local: (key) => run('(() => { try { return localStorage.getItem(' + JSON.stringify(key) + ') } catch { return null } })()'),
+        /** Every composer blocks.set call: [{ sessionId, cleared, reason }]. */
+        blocks: () => run('deckProbe.blocks'),
+        /** A command chip leading DSH's draft (its token), or none (null). */
+        async setClaim(token) { await run('deckProbe.setClaim(' + JSON.stringify(token) + '), true'); await settle() },
         async setPhase(phase) { await run('deckProbe.setPhase(' + JSON.stringify(phase) + '), true'); await settle() },
         /** DSH ends the send: plain again, the draft cleared (accepted) or kept (refused). */
         async endSend(accepted) { await run('deckProbe.endSend(' + JSON.stringify(!!accepted) + '), true'); await settle() },
@@ -625,13 +653,13 @@ export function deckLive() {
         },
         async switchSession(id) { await run('deckProbe.switchSession(' + JSON.stringify(id) + '), true'); await settle() },
         async setLang(id) { await run('deckProbe.setLang(' + JSON.stringify(id) + '), true'); await settle() },
-        /** A reload of the tab (sessionStorage survives), then the same set-up. */
+        /** A reload of the tab (sessionStorage and localStorage survive), then the same set-up. */
         async reload() {
           await run('location.reload(), true').catch(() => {})
           await new Promise((resolve) => setTimeout(resolve, 200))
           const end = Date.now() + BROWSER.loadBudgetMs
           while (Date.now() < end && !await run('document.readyState === "complete" && typeof window.__lite === "object" && !window.deckProbe').catch(() => false)) await new Promise((resolve) => setTimeout(resolve, DECK_LIVE.pollMs))
-          await boot()
+          await boot(true)
         },
         errors: () => run('deckProbe.log.errors'),
         log: () => run('({ errors: deckProbe.log.errors, requires: deckProbe.log.requires, primitives: [...new Set(deckProbe.log.primitives)] })'),

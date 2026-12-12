@@ -41,12 +41,13 @@ window.__ModuleLoader__.load({
         attachmentsField: 'attachments',
         conversation: 'conversation',
         /**
-         * sessionStorage keys: the deck's open state and order (together they say which card is expanded), adopted
-         * returns, the card DSH's composer draft is bound to and the other cards' kept draft texts (M1, 2026-12-12).
+         * Storage keys. sessionStorage: the deck's open state and order (together they say which card is expanded),
+         * adopted returns. localStorage, per conversation like DSH's own composer draft (`dsh.conversation.<id>`, M2):
+         * the card that conversation's composer draft is bound to and the other cards' kept drafts (M1, 2026-12-12).
          */
         storage: Object.freeze({
           open: 'fishball-asks:open', openValue: '1', order: 'fishball-asks:order', adopted: 'fishball-asks:returned',
-          draftKey: 'fishball-asks:draft-key', drafts: 'fishball-asks:drafts',
+          draftsOf: (sessionId) => 'fishball-asks:drafts.' + sessionId,
         }),
         /**
          * DSH's native composer (dsh-client-ui-conversation InputBar, keymap.ts), read only to intercept a send
@@ -58,13 +59,16 @@ window.__ModuleLoader__.load({
          * send); `locked`/`lockedValue`: the editor's mark while DSH's composer is locked; `menuPick`: DSH's
          * candidate menu with a highlighted row (input-trigger MenuView), where Enter picks that row and does not
          * send; `composing`: the editor's IME mark, and `imeGraceMs` DSH's window after a composition ends in
-         * which Safari's late closing Enter still belongs to the IME (keymap.ts).
+         * which Safari's late closing Enter still belongs to the IME (keymap.ts). `history`: the undo and redo
+         * gestures DSH's editor (Lexical's history: Mod+Z, Mod+Shift+Z, Ctrl+Y, and the beforeinput history types the
+         * Edit menu sends), which the deck holds back where they would cross into another card's draft (M1).
          */
         composer: Object.freeze({
           card: '[data-composer-card]', editor: '[data-composer-input]', send: 'button[aria-busy]',
           locked: 'aria-disabled', lockedValue: 'true',
           menuPick: '[data-trigger-menu] [role="listbox"][aria-activedescendant]', composing: 'data-composer-composing', imeGraceMs: 10,
           enter: 'Enter', altGraph: 'AltGraph', keydown: 'keydown', click: 'click', compositionEnd: 'compositionend',
+          history: Object.freeze({ undoKey: 'z', redoKey: 'y', beforeInput: 'beforeinput', undoInput: 'historyUndo', redoInput: 'historyRedo' }),
         }),
         // DSH's composer submit phases (InputState.phase) in which DSH itself would take a send.
         inputPhase: Object.freeze({ plain: 'plain', claimed: 'claimed' }),
@@ -193,6 +197,8 @@ window.__ModuleLoader__.load({
         sent: (count) => 'Sent ' + count + (count === 1 ? ' answer' : ' answers'),
         waitingForFishball: 'waiting for Fishball',
         review: 'Task review',
+        // DSH's composer placeholder while an answer sent from it is posted (its block reason; H2).
+        posting: 'Sending your answer…',
       }
       const zh = {
         waiting: '等你处理',
@@ -208,6 +214,7 @@ window.__ModuleLoader__.load({
         sent: (count) => '已发送 ' + count + ' 个回答',
         waitingForFishball: '等待 Fishball 读取',
         review: '任务复核',
+        posting: '正在发送回答…',
       }
       return { ASKS_UI, LAYOUT, MOTION, HOVER, IMAGE, COPY: Object.freeze({ en, zh }) }
     }

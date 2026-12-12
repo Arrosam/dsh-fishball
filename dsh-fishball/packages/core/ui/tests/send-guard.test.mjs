@@ -11,14 +11,21 @@
  *   from then on a send behaves as the existing rules say (with no card expanded it is DSH's own message; with the card
  *   expanded it answers it).
  *
- * Techniques: ST SEND-GUARD-ST-01…05 (pending → swallowed sends → settled (taken / refused) → normal again), DT
- * SEND-GUARD-DT-01 (where the further send comes from: this composer / another conversation's / this composer showing
- * another session), EP of the core frame while pending (the card kept / gone).
+ * H2 (the audit fixes, 2026-12-12): from the moment an answer (or skip) post starts until it settles, the deck raises DSH's
+ * composer block for that conversation (conversation.blocks.set(sessionId, {reason: 'Sending your answer…' / '正在发送回答…'}))
+ * and clears it (set(sessionId, undefined)) when the post settles (taken, refused, or the request failing); a DSH without
+ * blocks is tolerated; sends stay swallowed even from a locked composer; DSH's editor, focused when the post started, gets
+ * the focus back once it settles.
+ *
+ * Techniques: ST SEND-GUARD-ST-01…07 (pending → swallowed sends → settled (taken / refused) → normal again; locked;
+ * focus), DT SEND-GUARD-DT-01 (where the further send comes from: this composer / another conversation's / this composer
+ * showing another session), DT SEND-GUARD-DT-02 (the post's start × how it settles × language → the block's calls), EP
+ * of the core frame while pending (the card kept / gone) and of the host (SEND-GUARD-EP-01: no blocks face).
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { deckLive } from './support/deck-live.mjs'
-import { OTHER, answerBody, deckFrame, entryKey, freeCards } from './support/deck-cards.mjs'
+import { HOOK, MANAGER, OTHER, WORDS, answerBody, deckFrame, entryKey, freeCards } from './support/deck-cards.mjs'
 import { QUIET_MS, SEND_WAYS, assertPosts, bodiesOf, confirmBy, deckCase, dshSaw, openedWith, show, sleep, until, untilValue } from './support/deck-steps.mjs'
 
 const live = deckLive()
@@ -29,16 +36,24 @@ const opened = openedWith(live)
 const G = Object.freeze({ words: 'FBTEST-GUARD the answer', changed: 'FBTEST-GUARD changed meanwhile', after: 'FBTEST-GUARD a chat message', closeMs: 5000 })
 const TAKEN = Object.freeze({ hold: true, status: 200, json: { ok: true } })
 const REFUSED = Object.freeze({ hold: true, status: 409, json: { ok: false, code: 'FBTEST_CODE' } })
+const FAILED = Object.freeze({ hold: true, network: true })
+/** The ways a post starts: [name, act, the posted body for the first card]. */
+const STARTS = Object.freeze([
+  ['Enter', (d) => d.enter(), (card) => answerBody(card, card.questions[0], [], G.words)],
+  ['the send button', (d) => d.clickSend(), (card) => answerBody(card, card.questions[0], [], G.words)],
+  ['Skip', (d) => d.clickOn(HOOK.skip), (card) => answerBody(card, card.questions[0], [])],
+])
+const [BY_ENTER] = STARTS
 
-/** A deck of 'n' free cards, the first expanded, DSH's draft G.words, the route holding 'reply'; Enter sent: answers once the POST is pending. */
-async function pendingWith(t, n, reply, options) {
+/** A deck of 'n' free cards, the first expanded, DSH's draft G.words, the route holding 'reply'; sent by 'start' (Enter): answers once the POST is pending. */
+async function pendingWith(t, n, reply, options, [, act, bodyOf] = BY_ENTER) {
   const cards = freeCards(n, 'FBTEST-GUARD')
   const d = await opened(t, deckFrame(cards), options)
   await d.setDraft(G.words)
   await d.reply(reply)
-  await d.enter()
+  await act(d)
   await untilValue(() => d.posts(), (p) => p.length === 1)
-  await assertPosts(d, [answerBody(cards[0], cards[0].questions[0], [], G.words)], 'the first send')
+  await assertPosts(d, [bodyOf(cards[0])], 'the first send')
   return { d, cards }
 }
 /** Every further send (Enter, the send button) is swallowed: no new POST, DSH's own handlers saw nothing, no submit(). */
@@ -186,3 +201,48 @@ deckCase('SEND-GUARD-DT-01', 'this composer showing another session', 'Issue 7: 
   await sleep(QUIET_MS)
   assert.equal(await dshSaw(d, 'key'), 2, 'settled: DSH\'s own again')
 })
+// ============================================================================ H2 DSH's composer block while posting
+/** The block's recorded calls: raised with the copy of 'lang', then cleared. */
+const raised = (lang) => ({ sessionId: MANAGER, cleared: false, reason: WORDS.posting[lang] })
+const CLEARED = Object.freeze({ sessionId: MANAGER, cleared: true, reason: null })
+const BLOCK_ROWS = Object.freeze([
+  ...STARTS.map((start) => [start, TAKEN, 'taken', 'en']),
+  [BY_ENTER, REFUSED, 'refused', 'en'],
+  [BY_ENTER, FAILED, 'the request failing', 'en'],
+  [BY_ENTER, TAKEN, 'taken', 'zh'],
+])
+for (const [start, reply, settles, lang] of BLOCK_ROWS) {
+  deckCase('SEND-GUARD-DT-02', start[0] + ', ' + settles + ', ' + lang, 'H2: two cards; a post started by ' + start[0] + ' (' + lang + ') → while it is pending exactly one blocks.set(manager, {reason: ' + show(WORDS.posting[lang]) + '}); the post settles (' + settles + ') → blocks.set(manager, undefined), nothing more', async (t) => {
+    const { d } = await pendingWith(t, 2, reply, { lang }, start)
+    assert.deepEqual(await untilValue(() => d.blocks(), (b) => b.length > 0), [raised(lang)], 'raised while pending')
+    await d.release()
+    await untilValue(() => d.blocks(), (b) => b.length > 1)
+    await sleep(QUIET_MS)
+    assert.deepEqual(await d.blocks(), [raised(lang), CLEARED], 'cleared once settled')
+  })
+}
+deckCase('SEND-GUARD-EP-01', 'no blocks face', 'H2: a DSH conversation service without blocks; two cards, the first answered and held → further sends swallowed; taken → the draft cleared; the second card then answered as usual', async (t) => {
+  const { d, cards } = await pendingWith(t, 2, TAKEN, { noBlocks: true })
+  await assertSwallowed(d, 1, 'pending without blocks')
+  await d.release()
+  assert.deepEqual(await untilValue(() => d.setDrafts(), (v) => v.length > 0), [''], 'cleared once taken')
+  await d.setDraft(G.after)
+  await confirmBy(d, () => d.enter())
+  await assertPosts(d, [answerBody(cards[0], cards[0].questions[0], [], G.words), answerBody(cards[1], cards[1].questions[0], [], G.after)], 'the second card answered')
+})
+deckCase('SEND-GUARD-ST-06', 'locked composer', 'H2: two cards; the first\'s POST pending and DSH\'s editor locked (aria-disabled) → Enter and the send button are still swallowed (no chat message, no POST)', async (t) => {
+  const { d } = await pendingWith(t, 2, TAKEN)
+  await d.setLocked(true)
+  await assertSwallowed(d, 1, 'pending, locked')
+  await d.setLocked(false)
+  await d.release()
+})
+for (const [settles, reply] of [['taken', TAKEN], ['refused', REFUSED]]) {
+  deckCase('SEND-GUARD-ST-07', 'focus back, ' + settles, 'H2: two cards; Enter in DSH\'s focused editor starts the POST; the focus leaves the editor while it is pending; the POST ' + settles + ' → DSH\'s editor has the focus again', async (t) => {
+    const { d } = await pendingWith(t, 2, reply)
+    await d.run('(document.activeElement?.blur(), true)')
+    assert.equal(await d.focusInEditor(), false, 'precondition: the focus left the editor')
+    await d.release()
+    assert.equal(await untilValue(() => d.focusInEditor(), (on) => on), true, 'the focus back in DSH\'s editor')
+  })
+}

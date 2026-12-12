@@ -27,9 +27,10 @@ window.__ModuleLoader__.load({
   factory() {
     function part(kit) {
       const { React, h, ASKS_UI, LAYOUT, MOTION, COPY, DECK_CSS: C, DECK_ATTR: A, motion: M } = kit
-      const { entriesOf, pickChoice, holdsChoice, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, overLimitOf, visibleOrderOf, expandedKeyOf, rotated, stackGeometry, BackLayer, FrontCard, ImageViewer, tabTitle } = kit
+      const { entriesOf, pickChoice, holdsChoice, composerDraftOf, documentOf, EMPTY_DRAFT, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, overLimitOf, visibleOrderOf, expandedKeyOf, rotated, stackGeometry, BackLayer, FrontCard, ImageViewer, tabTitle } = kit
       const PHASE = ASKS_UI.inputPhase
       const DSH = ASKS_UI.composer
+      const HISTORY = DSH.history
 
       const { seconds } = M
       const ICON = ASKS_UI.icon
@@ -153,16 +154,39 @@ window.__ModuleLoader__.load({
           const key = frontKey()
           const entry = entryOf(key)
           if (store.get().posting !== null || !entry?.answerable) return false
-          store.set({ posting: Object.freeze({ key, sessionId: entry.card.sessionId }), pickWarning: null })
+          const { sessionId } = entry.card
+          store.set({ posting: Object.freeze({ key, sessionId }), pickWarning: null })
+          holdComposer(sessionId, true)
           leave(key, kind)
-          const reply = await kit.press(ASKS_UI.answer, answerBodyOf(entry, answerOf(entry.question), attachments))
+          let reply
+          try { reply = await kit.press(ASKS_UI.answer, answerBodyOf(entry, answerOf(entry.question), attachments)) } finally { holdComposer(sessionId, false) }
           // Whether core took it, by the kit's one reading of an answer (no sentence without a refusal).
           const taken = kit.refusalText(reply) === null
           if (!taken) { clearTimeout(sentTimer); store.set({ sentNote: null }) }
           // Before the post ends (`posted`): the composer is rebound only once no post is in flight.
           else onTaken?.()
           store.posted(key, taken ? null : reply)
+          // A binding whose card left while its post was in flight was held for the post's settlement (retireGone).
+          retireGone()
           return taken
+        }
+
+        /**
+         * DSH's composer of conversation `sessionId` takes no edit while an answer posts (H2, review 2026-12-12): the
+         * composer stays bound to the posted card until the post settles (a taken answer clears what was sent, a
+         * refused card comes back with its draft), while the next card is already in front; an edit made then
+         * belonged to neither, and the next card adopted it in place of its own saved draft. DSH's public composer
+         * block (`conversation.blocks`, the way a plugin makes a session's input inert with its own reason) holds every
+         * edit, typed, pasted or attached, for that time; `port.note` is its placeholder. A DSH without blocks keeps
+         * the composer editable (the send guard still holds every send back). A blocked editor loses the keyboard,
+         * so one that had it gets it back once the post settles (focusComposer), ready for the next card's answer.
+         */
+        let refocus = false
+        function holdComposer(sessionId, on) {
+          const editor = composerCardNear(port?.anchor)?.querySelector(DSH.editor)
+          if (on) refocus = editor?.contains(editor.ownerDocument.activeElement) === true
+          ctx.get(ASKS_UI.conversation)?.blocks?.set(sessionId, on ? Object.freeze({ reason: port?.note ?? '' }) : undefined)
+          if (!on && refocus) focusComposer(port?.anchor)
         }
 
         /**
@@ -181,16 +205,16 @@ window.__ModuleLoader__.load({
          * the question's bound (the card shows the bound; its provider would refuse it anyway). Serializing takes a
          * moment, so the answer goes only to the card it was typed for: if another card came to the front
          * meanwhile, nothing is posted. Only a composer bound to the expanded card answers it (M1). Once core took
-         * the answer, `settle` clears what was sent from the composer, which then belongs to no card.
+         * the answer, what was sent leaves the composer (clearComposer), which then belongs to no card.
          */
-        async function capture(text, ids = NO_ATTACHMENTS, settle = undefined) {
+        async function capture(text, ids = NO_ATTACHMENTS) {
           const key = frontKey()
           const question = entryOf(key)?.question
           if (!question || !boundTo(key) || text.trim() === '' || overLimitOf(question, text) > 0) return false
           const attachments = await attachmentsOf(ids)
           if (attachments === undefined || frontKey() !== key || !boundTo(key)) return false
           const chosen = chosenOf(key)
-          return post(EXIT.answer, (asked) => wireAnswerOf(asked, text, chosen), attachments, () => { settle?.(); store.unbind(key) })
+          return post(EXIT.answer, (asked) => wireAnswerOf(asked, text, chosen), attachments, () => { clearComposer(text, ids); store.unbind(key) })
         }
         const skip = () => post(EXIT.skip, skipAnswerOf)
 
@@ -202,36 +226,108 @@ window.__ModuleLoader__.load({
         const boundTo = (key) => key != null && store.get().draftKey === key
         /** The card whose draft DSH's composer should hold now: the expanded question, else none (null). */
         const draftSlot = () => expandedQuestion()?.key ?? null
+        /**
+         * DSH's composer of the manager's conversation as the deck reaches it outside a render (H1, H2): `read()`, its
+         * latest state (useComposerState), `actions`, DSH's public input face, `note`, the placeholder of its block
+         * while an answer posts, and `anchor`, the dock entry's seat beside it (composerCardNear). Connected by the
+         * dock entry (useSendIntercept); null without one.
+         */
+        let port = null
+        const connect = (next) => { port = next; return () => { if (port === next) port = null } }
+        /**
+         * The composer revision the bound card last saw (H1): DSH's draftRev while the composer was bound to `key` and
+         * that card was expanded, so the content at that revision is the card's draft. What is typed with the card
+         * off screen (the window closed) is not the card's to discard.
+         */
+        let owned = null
+        const own = (key, rev) => { owned = Object.freeze({ key, rev }) }
+        /**
+         * The undo fence (M1): DSH's editor keeps one undo history, and DSH's setDraft merges a whole-draft write into
+         * its last step, so after the deck writes a card's draft into the composer an undo brought back the draft of
+         * the card before (and a redo one undone there). DSH offers no public way to cut that history, so the deck
+         * holds those gestures back at the boundary (historyHeld): `text`, what the deck wrote; `rev`, the composer's
+         * revision once it shows it (noteComposer).
+         */
+        let fence = null
+        /** Writes `draft` (draftOf) as DSH's whole composer draft, its chips as chips (documentOf), behind the undo fence. */
+        function writeDraft(draft) {
+          fence = { text: draft.text, rev: null }
+          port.actions.setDraft(documentOf(draft))
+        }
+        /**
+         * Whether the undo (`redo` false) or redo gesture would cross the fence: an undo while the composer shows
+         * exactly what the deck wrote (its next step back is the previous card's), a redo while nothing changed since
+         * the write (its steps are the previous card's). An undo inside the card's own edits passes; one back to a
+         * text typed equal to the written one is held too, which costs an undo step and never shows another card's.
+         */
+        function historyHeld(redo) {
+          const now = port?.read()
+          if (!fence || !now) return false
+          return redo ? fence.rev === null || now.draftRev === fence.rev : now.draft === fence.text
+        }
         /** Drafts whose card is gone leave for good: the conversation service releases their attachments' browser objects. */
         function releaseAttachments(ids) {
           const conversation = ctx.get(ASKS_UI.conversation)
           for (const id of ids) conversation?.releaseDraftAttachment(id)
         }
+        /** Attachments `ids` leave DSH's draft through its input face, which keeps their browser objects. */
+        const takeOut = (ids) => { for (const id of ids) port?.actions.removeAttachment(id) }
         /**
          * The sent attachments `ids` leave DSH's draft the way DSH's own composer removes one: through the input
          * face, then the conversation service releases its browser objects (the slot's face does not release).
          */
-        function releaseSent(ids, inputActions) {
-          for (const id of ids) inputActions?.removeAttachment(id)
+        function releaseSent(ids) {
+          takeOut(ids)
           releaseAttachments(ids)
         }
         /**
-         * Binds DSH's composer to the expanded question's draft (`store.rebind`, M1): the composer's draft
-         * (`composer`: its text and attachment ids) is kept under the card it was typed for, and the expanded card's
-         * own draft is written in through DSH's public input face, the attachments taken out and put back the way
-         * DSH's composer moves them (removeAttachment keeps the browser objects; only a gone card's are released).
+         * A draft DSH's composer is done with leaves it (L4: the one cleanup of a taken answer and of a gone card's
+         * draft): its `text` only while the composer still shows exactly it (an edit made meanwhile stays), and its
+         * attachments `ids` only those still in an editable draft (DSH refuses a removal while it holds the draft for
+         * a send of its own, which may be serializing them, and releasing those would pull them from under that
+         * send); attachments added since stay.
          */
-        function bindComposer(composer, inputActions) {
+        function clearComposer(text, ids) {
+          const now = port?.read()
+          if (!now) return
+          if (now.draft === text) writeDraft(EMPTY_DRAFT)
+          if (now.editable) releaseSent(ids.filter((id) => now.attachmentIds.includes(id)))
+        }
+        /**
+         * Binds DSH's composer to the expanded question's draft (`store.rebind`, M1): the composer's draft
+         * (`composer`: useComposerState, chips and attachments included) is kept under the card it was typed for, and
+         * the expanded card's own draft is written in through DSH's public input face, the attachments taken out and
+         * put back the way DSH's composer moves them (removeAttachment keeps the browser objects; only a gone card's
+         * are released).
+         */
+        function bindComposer(composer) {
           const key = draftSlot()
-          if (key === null) return
-          const swap = store.rebind(key, { text: composer.draft, attachmentIds: composer.attachmentIds })
+          if (key === null || port === null) return
+          const swap = store.rebind(key, composerDraftOf(composer))
           if (swap === null) return
           // Out of the composer first (a dropped draft may be the composer's own), then released.
-          if (swap.load !== null) for (const id of composer.attachmentIds) inputActions.removeAttachment(id)
+          if (swap.load !== null) takeOut(composer.attachmentIds)
           releaseAttachments(swap.dropped)
           if (swap.load === null) return
-          inputActions.setDraft(swap.load.text)
-          if (swap.load.attachmentIds.length) inputActions.addAttachments(swap.load.attachmentIds)
+          writeDraft(swap.load)
+          if (swap.load.attachmentIds.length) port.actions.addAttachments(swap.load.attachmentIds)
+        }
+        /**
+         * Retires the binding of a card that left the deck (H1: answered elsewhere, withdrawn) at once, not at the
+         * next expansion: the composer then belongs to no card, so no later expansion discards what it holds by then.
+         * The card's draft leaves the composer with it (clearComposer) only while the composer still holds that
+         * draft as its card last saw it (`owned`, the same revision) and DSH would take an edit; anything typed since
+         * with the card off screen stays. Held while that card's own answer is posting: the post's settlement
+         * decides (a taken answer clears what was sent, a refused card comes back with its draft), then retires.
+         */
+        function retireGone() {
+          const { draftKey, order, posting } = store.get()
+          if (draftKey === null || order.includes(draftKey) || posting?.key === draftKey) return
+          const now = port?.read()
+          const mine = now !== undefined && owned?.key === draftKey && owned.rev === now.draftRev && now.editable
+          owned = null
+          store.unbind(draftKey)
+          if (mine) clearComposer(now.draft, now.attachmentIds)
         }
 
         /** The options the last pick wrote for question `key` (store `chosen`), or undefined. */
@@ -258,14 +354,18 @@ window.__ModuleLoader__.load({
             return
           }
           const next = pickChoice(entry.question, text, index, chosen)
-          // Kept before the draft changes, so the draft's change already finds it (noteDraft).
+          // Kept before the draft changes, so the draft's change already finds it (noteComposer).
           store.set({ pickWarning: null, chosen: Object.freeze({ key, ...next }) })
           inputActions?.setDraft(next.text)
         }
-        /** The composer draft is now `text`: a pick it no longer shows is forgotten (edited text is read on its own). */
-        function noteDraft(text) {
+        /**
+         * DSH's composer now shows `draft` at revision `draftRev`: a pick it no longer shows is forgotten (edited text
+         * is read on its own), and the undo fence learns the revision of the draft the deck wrote.
+         */
+        function noteComposer({ draft, draftRev }) {
           const { chosen } = store.get()
-          if (chosen && !holdsChoice(chosen, text)) store.set({ chosen: null })
+          if (chosen && !holdsChoice(chosen, draft)) store.set({ chosen: null })
+          if (fence?.rev === null && fence.text === draft) fence.rev = draftRev
         }
         /** Whether an answer sent from `sessionId`'s composer is still being posted (the send guard holds). */
         const posting = (sessionId) => store.get().posting?.sessionId === sessionId
@@ -293,7 +393,9 @@ window.__ModuleLoader__.load({
           const { frame, health } = stream.get()
           lastEntries = entriesOf(frame, frame.managerSessionId)
           if (health !== kit.HEALTH.live || frame === NO_FRAME || frame.managerSessionId == null) return
+          releaseAttachments(store.scope(frame.managerSessionId))
           releaseAttachments(store.follow(lastEntries))
+          retireGone()
           store.adopt(lastEntries)
           const state = store.get()
           // Nothing left to answer here (answered elsewhere, withdrawn): the window closes.
@@ -319,8 +421,8 @@ window.__ModuleLoader__.load({
         const expandedQuestion = () => { const entry = entryOf(frontKey()); return entry?.answerable ? entry : undefined }
 
         return Object.freeze({
-          ctx, stream, store, view, visibleOrder, expandedQuestion, chosenOf, hold, clearHover, rotate, capture, skip, releaseSent, boundTo, draftSlot, bindComposer,
-          pick, noteDraft, posting, open, close,
+          ctx, stream, store, view, visibleOrder, expandedQuestion, chosenOf, hold, clearHover, rotate, capture, skip, boundTo, draftSlot, bindComposer,
+          connect, own, historyHeld, pick, noteComposer, posting, open, close,
         })
       }
 
@@ -403,7 +505,11 @@ window.__ModuleLoader__.load({
         const raw = useInput ? useInput((input) => input.draft) : ''
         const phase = useInput ? useInput((input) => input.phase) : null
         const attachmentIds = (useInput ? useInput((input) => input.attachmentIds) : undefined) ?? NO_ATTACHMENTS
-        return { draft: typeof raw === 'string' ? raw : '', editable: phase === PHASE.plain || phase === PHASE.claimed, attachmentIds }
+        // The draft's structure (M1: a card's draft keeps its chips) and its revision (H1: whose edit it is).
+        const occurrences = (useInput ? useInput((input) => input.occurrences) : undefined) ?? NO_ATTACHMENTS
+        const claim = useInput ? useInput((input) => input.claim) : undefined
+        const draftRev = (useInput ? useInput((input) => input.draftRev) : undefined) ?? 0
+        return { draft: typeof raw === 'string' ? raw : '', editable: phase === PHASE.plain || phase === PHASE.claimed, attachmentIds, occurrences, claim, draftRev }
       }
       /**
        * Keeps DSH's composer bound to the expanded question's draft (M1, the owner, 2026-12-12): whenever another
@@ -413,12 +519,25 @@ window.__ModuleLoader__.load({
        * say which card is expanded), never while an answer is being posted (its card may come back refused, with its
        * draft still in the composer; once taken, the sent draft is cleared first), and only while DSH would take an
        * edit: while DSH holds the draft for a send of its own the swap waits. Meanwhile the composer answers no card
-       * (deck.boundTo).
+       * (deck.boundTo). While the expanded card holds the composer, each revision it shows is that card's (deck.own,
+       * H1).
        */
-      function useDraftBinding(deck, composer, inputActions, enabled, posting) {
-        const slot = enabled && inputActions ? deck.draftSlot() : null
+      function useDraftBinding(deck, composer, enabled, posting) {
+        const slot = enabled ? deck.draftSlot() : null
         const ready = slot !== null && composer.editable && posting === null
-        React.useLayoutEffect(() => { if (ready) deck.bindComposer(composer, inputActions) }, [slot, ready])
+        React.useLayoutEffect(() => { if (ready) deck.bindComposer(composer) }, [slot, ready])
+        React.useEffect(() => { if (slot !== null && deck.boundTo(slot)) deck.own(slot, composer.draftRev) })
+      }
+      /**
+       * The undo or redo a composer `event` asks for (HISTORY.undoInput / redoInput), or null: a beforeinput
+       * history type, or a key DSH's editor (Lexical) takes as one: Mod+Z, Mod+Shift+Z, Ctrl+Y.
+       */
+      function historyStepOf(event) {
+        if (event.type === HISTORY.beforeInput) return [HISTORY.undoInput, HISTORY.redoInput].includes(event.inputType) ? event.inputType : null
+        if (event.altKey || !(event.metaKey || event.ctrlKey)) return null
+        const key = typeof event.key === 'string' ? event.key.toLowerCase() : ''
+        if (key === HISTORY.undoKey) return event.shiftKey ? HISTORY.redoInput : HISTORY.undoInput
+        return key === HISTORY.redoKey && event.ctrlKey && !event.shiftKey ? HISTORY.redoInput : null
       }
 
       /**
@@ -445,12 +564,19 @@ window.__ModuleLoader__.load({
        * while the draft stays in the composer until core took it: a second Enter or Send then reached the chat
        * with that draft. So the interception lives in the dock entry of the conversation (`sessionId`, the seat
        * `anchor` the pile always draws), not in the window, and the guard is released when the post settles.
+       *
+       * The same listeners hold back an undo or redo that would cross into another card's draft (deck.historyHeld,
+       * M1), and, while `active`, connect this composer to the deck (deck.connect: `note`, its block's placeholder
+       * while an answer posts).
        */
-      function useSendIntercept(deck, { inputActions, useInput }, anchor, sessionId, active) {
+      function useSendIntercept(deck, { inputActions, useInput }, anchor, { sessionId, active, note }) {
         const latest = React.useRef(null)
         latest.current = { ...useComposerState(useInput), active, sessionId }
-        // The options a pick holds last only while the deck's draft still shows them (deck.noteDraft).
-        React.useEffect(() => { if (active) deck.noteDraft(latest.current.draft) }, [latest.current.draft, active])
+        // The options a pick holds last only while the deck's draft still shows them, and the undo fence's revision.
+        React.useEffect(() => { if (active) deck.noteComposer(latest.current) }, [latest.current.draft, latest.current.draftRev, active])
+        // A layout effect, so the port is there for the draft binding's own layout effect after it.
+        React.useLayoutEffect(() => (active && inputActions && useInput ? deck.connect({ read: () => latest.current, actions: inputActions, note, anchor }) : undefined),
+          [active, inputActions, useInput, note, anchor])
         React.useEffect(() => {
           const card = composerCardNear(anchor)
           if (!card || !useInput) return undefined
@@ -462,24 +588,25 @@ window.__ModuleLoader__.load({
             stop(event)
             if (event.repeat) return
             const { draft: sent, attachmentIds: ids } = latest.current
-            // Once core took it, the sent draft leaves the composer, only if the owner did not change it meanwhile;
-            // attachments added after the send stay.
-            void deck.capture(sent, ids, () => {
-              const now = latest.current
-              if (now.draft === sent) inputActions?.setDraft('')
-              // Only ids still in an editable draft: DSH refuses a removal while it holds the draft for a send of
-              // its own (it may be serializing them), and releasing those would pull them from under that send.
-              if (now.editable) deck.releaseSent(ids.filter((id) => now.attachmentIds.includes(id)), inputActions)
-            })
+            void deck.capture(sent, ids)
           }
-          /** A send DSH would take now: swallowed while this composer's answer posts, an answer while a card is expanded. */
+          /**
+           * A send: swallowed while this composer's answer posts, even from a locked composer (the deck blocks it then,
+           * H2, and DSH's primary button may show Stop: a click meant as a second send must neither send nor stop);
+           * else, one DSH would take, an answer while a card is expanded.
+           */
           const onSend = (event) => {
-            if (!latest.current.editable || locked()) return
             if (deck.posting(latest.current.sessionId)) stop(event)
-            else if (latest.current.active && deck.expandedQuestion() !== undefined) answer(event)
+            else if (latest.current.editable && !locked() && latest.current.active && deck.expandedQuestion() !== undefined) answer(event)
           }
           const onComposed = () => { composedAt = Date.now() }
-          const onKey = (event) => { if (isSendKey(event, card, composedAt)) onSend(event) }
+          /** An undo or redo in DSH's editor: held where it would cross into another card's draft (the undo fence). */
+          const onHistory = (event) => {
+            const step = historyStepOf(event)
+            const editor = event.target instanceof Element ? event.target.closest(DSH.editor) : null
+            if (step !== null && editor && card.contains(editor) && deck.historyHeld(step === HISTORY.redoInput)) stop(event)
+          }
+          const onKey = (event) => { if (isSendKey(event, card, composedAt)) onSend(event); else onHistory(event) }
           const onClick = (event) => {
             const send = event.target instanceof Element ? event.target.closest(DSH.send) : null
             const now = latest.current
@@ -488,10 +615,12 @@ window.__ModuleLoader__.load({
           card.addEventListener(DSH.compositionEnd, onComposed, true)
           card.addEventListener(DSH.keydown, onKey, true)
           card.addEventListener(DSH.click, onClick, true)
+          card.addEventListener(HISTORY.beforeInput, onHistory, true)
           return () => {
             card.removeEventListener(DSH.compositionEnd, onComposed, true)
             card.removeEventListener(DSH.keydown, onKey, true)
             card.removeEventListener(DSH.click, onClick, true)
+            card.removeEventListener(HISTORY.beforeInput, onHistory, true)
           }
         }, [anchor])
         return latest.current
@@ -531,8 +660,8 @@ window.__ModuleLoader__.load({
           const seen = React.useRef(null)
           const pile = React.useRef(null)
           const [anchor, setAnchor] = React.useState(null)
-          const composer = useSendIntercept(deck, { inputActions, useInput }, anchor, sessionId, live && own)
-          useDraftBinding(deck, composer, inputActions, own && live, state.posting)
+          const composer = useSendIntercept(deck, { inputActions, useInput }, anchor, { sessionId, active: live && own, note: copy.posting })
+          useDraftBinding(deck, composer, own && live && Boolean(inputActions), state.posting)
           React.useEffect(() => {
             const keys = new Set(entries.map(({ key }) => key))
             const previous = seen.current
