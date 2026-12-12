@@ -27,7 +27,7 @@ window.__ModuleLoader__.load({
   factory() {
     function part(kit) {
       const { React, h, ASKS_UI, LAYOUT, MOTION, COPY, DECK_CSS: C, DECK_ATTR: A, motion: M } = kit
-      const { entriesOf, pickChoice, holdsChoice, composerDraftOf, documentOf, draftOf, EMPTY_DRAFT, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, overLimitOf, visibleOrderOf, expandedKeyOf, rotated, stackGeometry, BackLayer, FrontCard, ImageViewer, tabTitle } = kit
+      const { entriesOf, pickChoice, holdsChoice, composerDraftOf, documentOf, draftOf, EMPTY_DRAFT, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, answersAlike, overLimitOf, visibleOrderOf, expandedKeyOf, rotated, stackGeometry, BackLayer, FrontCard, ImageViewer, tabTitle } = kit
       const PHASE = ASKS_UI.inputPhase
       const DSH = ASKS_UI.composer
       const HISTORY = DSH.history
@@ -177,8 +177,10 @@ window.__ModuleLoader__.load({
          * DSH's composer block) is taken before the first await, so nothing typed, attached or sent while `prepare`
          * serializes the draft's attachments slips between the capture and the post. `prepare(entry)` resolves the
          * POST body, or undefined to post nothing: then, as when the card is no longer the expanded one by then, the
-         * card never left, and the guard is released with nothing posted. The guard is released however the
-         * transaction ends (a throw included), so the deck never stays posting.
+         * card never left, and the guard is released with nothing posted. So is a body built against a question that
+         * a frame refreshed meanwhile in a way that changes what its answer means (answersAlike, R3-M1: same ids, other
+         * options, selection mode, bound or approved request; a display-only refresh passes). The guard is released
+         * however the transaction ends (a throw included), so the deck never stays posting.
          */
         async function post(kind, prepare, onTaken = undefined) {
           const key = frontKey()
@@ -191,7 +193,7 @@ window.__ModuleLoader__.load({
           let taken = false
           try {
             const body = await prepare(entry)
-            if (body === undefined || frontKey() !== key) return false
+            if (body === undefined || frontKey() !== key || !answersAlike(entry, entryOf(key))) return false
             leave(key, kind)
             reply = await kit.press(ASKS_UI.answer, body)
             // Whether core took it, by the kit's one reading of an answer (no sentence without a refusal).

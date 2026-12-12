@@ -31,6 +31,8 @@ window.__ModuleLoader__.load({
         // bounds a typed answer's length (a Task Board review's Send back reason: REVIEW_CARD.answerMaxField).
         refusedReason: 'reason',
         answerMaxField: 'maxLength',
+        // The request a question's approve option authorises (core QUESTION_CARD.requestField).
+        requestField: 'request',
         // Core's published answer route (ASK_ROUTE.answer, page-relative) and its body field: one POST per
         // captured answer, `{cards: [{cardId, answers: [{id, selected, custom?}]}]}`, one card, one question.
         answer: 'api/fishball/asks/answer',

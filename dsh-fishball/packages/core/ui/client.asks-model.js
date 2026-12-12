@@ -180,6 +180,22 @@ window.__ModuleLoader__.load({
         const custom = [...new Set(rest.filter(Boolean))].join(SEPARATOR)
         return { id: question.id, selected, ...(custom ? { custom } : {}) }
       }
+      /**
+       * What of `question` an answer is built against (R3-M1), as one comparable value: its id, single or multi
+       * choice, its typed-answer bound, the request its approve option authorises, and each option's label and
+       * approve mark. Display-only fields (the question's text, header and detail, option descriptions) are not:
+       * a refresh of those leaves an answer captured before it valid.
+       */
+      const answerShapeOf = (question) => JSON.stringify([
+        question.id, question.multi_select === true, question[ASKS_UI.answerMaxField] ?? null, question[ASKS_UI.requestField] ?? null,
+        (question.options ?? []).map((option) => [option.label, option[ASKS_UI.approveFlag] === true]),
+      ])
+      /**
+       * Whether entry `now` (or undefined: gone) still takes an answer built against entry `then` (R3-M1): still
+       * answerable, the same card in the same conversation, the question's answer shape (answerShapeOf) unchanged.
+       */
+      const answersAlike = (then, now) => now?.answerable === true && now.card.cardId === then.card.cardId
+        && now.card.sessionId === then.card.sessionId && answerShapeOf(now.question) === answerShapeOf(then.question)
       /** A skip on the wire: no selection, no text. */
       const skipAnswerOf = (question) => ({ id: question.id, selected: [] })
       /**
@@ -534,7 +550,7 @@ window.__ModuleLoader__.load({
       }
 
       return {
-        entriesOf, pickedOf, pickText, pickChoice, holdsChoice, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, refusalOf, overLimitOf, visibleOrderOf, expandedKeyOf,
+        entriesOf, pickedOf, pickText, pickChoice, holdsChoice, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, answersAlike, refusalOf, overLimitOf, visibleOrderOf, expandedKeyOf,
         reconcileOrder, rotated, stackGeometry, contextPieces, deckStore, draftOf, composerDraftOf, documentOf, EMPTY_DRAFT,
       }
     }
