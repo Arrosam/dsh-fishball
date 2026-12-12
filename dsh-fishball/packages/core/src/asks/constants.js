@@ -115,6 +115,7 @@ export const QUESTION_CARD = Object.freeze({
       bareOption: 'must be an object {label, description?}, not a bare string',
       option: 'must be an object {label, description?, approve?}',
       distinctLabel: (index) => `must be distinct within the question; already used by options[${index}].label`,
+      composerLabel: (index) => `must differ from options[${index}].label by more than outer spaces`,
       flag: 'must be true or false when given',
       misnamed: (field) => `not a field; use ${field}`,
       oneApprove: 'at most one option may have approve: true',

@@ -7,6 +7,7 @@ import { registerHighRiskCases } from './asks/high-risk.mjs'
 import { registerCardContentCases } from './asks/content.mjs'
 import { registerComposerAnswerCases } from './asks/composer.mjs'
 import { registerAnswerAttachmentCases } from './asks/attachments.mjs'
+import { registerLabelCases } from './asks/labels.mjs'
 
 registerAskCases()
 registerAskNoticeCases()
@@ -18,3 +19,5 @@ registerCardContentCases()
 registerComposerAnswerCases()
 // CORE-1…5 (the owner's send-back, 2026-12-11): the composer's images and files ride with a card answer.
 registerAnswerAttachmentCases()
+// Issue 1 (the lead's review fixes, 2026-12-12): labels equal after trimming never let a non-approving choice approve.
+registerLabelCases()
