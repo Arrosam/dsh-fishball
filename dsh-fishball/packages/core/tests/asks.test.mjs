@@ -3,6 +3,7 @@
 // (MULTI-ASK, RFIX-F12, NODIRECT, ASK-*) were removed with it (NO-DIRECT-TO-USER part 2).
 import { registerAskCases } from './asks/cases.mjs'
 import { registerAskNoticeCases } from './asks/notices.mjs'
+import { registerNoticeCardCases } from './asks/notice-card.mjs'
 import { registerHighRiskCases } from './asks/high-risk.mjs'
 import { registerCardContentCases } from './asks/content.mjs'
 import { registerComposerAnswerCases } from './asks/composer.mjs'
@@ -13,6 +14,7 @@ import { registerReservedLabelCases } from './asks/reserved-labels.mjs'
 
 registerAskCases()
 registerAskNoticeCases()
+registerNoticeCardCases()
 // H3 (the user, 2026-11-30): the high-risk approval gate on Fishball's own question cards.
 registerHighRiskCases()
 // C1 / C3 (2026-12-10): a card's context, a question's detail and the card's images.
