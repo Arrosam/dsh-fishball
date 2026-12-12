@@ -36,6 +36,13 @@ export const QUESTION_CARD = Object.freeze({
   requestField: 'request',
   requestFields: Object.freeze({ sessionId: 'sessionId', requestId: 'requestId' }),
   /**
+   * Characters DSH's composer strips from every text written into it (dsh-client-ui-conversation editor runtime.ts
+   * REFERENCE_PLACEHOLDER_RE: its chip placeholders), restated. An option label holding one would be written into the
+   * composer as a pick without it, so the deck could no longer tell the pick, or its own write, from typed text
+   * (R3-M2): such a label is refused on offer (question-shape.js composerLabelProblems).
+   */
+  composerStripped: /[\uE100-\uE11D\uFFFC]/u,
+  /**
    * The question field naming the managed-session request it asks the user about (design
    * wake-prompt-optimization D2): `{sessionId, requestId}` as `request`. Optional on any question;
    * an approve question's `request` counts as its `about`. While such a question is pending the
@@ -116,6 +123,7 @@ export const QUESTION_CARD = Object.freeze({
       option: 'must be an object {label, description?, approve?}',
       distinctLabel: (index) => `must be distinct within the question; already used by options[${index}].label`,
       composerLabel: (index) => `must differ from options[${index}].label by more than outer spaces`,
+      composerCharacter: 'must not contain U+FFFC or U+E100-U+E11D (characters DSH\'s composer removes from text it is given)',
       flag: 'must be true or false when given',
       misnamed: (field) => `not a field; use ${field}`,
       oneApprove: 'at most one option may have approve: true',

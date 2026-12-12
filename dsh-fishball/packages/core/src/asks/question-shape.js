@@ -76,19 +76,22 @@ function optionProblems(path, options) {
 }
 
 /**
- * Labels that differ only in outer spaces (" Proceed " beside "Proceed"). The deck writes a pick into DSH's
- * composer trimmed (client.asks-model.js textOf), so such options read as one text there and a click on
- * one could be taken for the other, an approving one included. Checked on what is offered (a new ask, a
- * provider's card; offerProblems), never on a stored record: a card an earlier build filed must still
- * load, and the deck then keeps the clicked option's identity and sends ambiguous typed text as custom.
- * Exact repeats are left to optionProblems' own refusal.
+ * Labels the deck could not write into DSH's composer as they are. Labels that differ only in outer spaces
+ * (" Proceed " beside "Proceed"): the deck writes a pick into DSH's composer trimmed (client.asks-model.js
+ * textOf), so such options read as one text there and a click on one could be taken for the other, an
+ * approving one included. Labels holding a character DSH's composer strips (QUESTION_CARD.composerStripped,
+ * R3-M2): the composer would show the pick without it, so neither the pick's identity nor the deck's undo fence
+ * would recognise the text. Checked on what is offered (a new ask, a provider's card; offerProblems), never on
+ * a stored record: a card an earlier build filed must still load, and the deck then keeps the clicked option's
+ * identity and sends ambiguous typed text as custom. Exact repeats are left to optionProblems' own refusal.
  */
 function composerLabelProblems(path, options) {
   if (!Array.isArray(options)) return []
   const labels = options.map((item) => (isRecord(item) && nonBlank(item.label) ? item.label : undefined))
-  return repeats(labels.map((label) => label?.trim()))
+  const stripped = labels.flatMap((label, index) => (label !== undefined && QUESTION_CARD.composerStripped.test(label) ? [at(`${path}[${index}].label`, RULE.composerCharacter)] : []))
+  return [...stripped, ...repeats(labels.map((label) => label?.trim()))
     .filter(([index, first]) => labels[index] !== labels[first])
-    .map(([index, first]) => at(`${path}[${index}].label`, RULE.composerLabel(first)))
+    .map(([index, first]) => at(`${path}[${index}].label`, RULE.composerLabel(first)))]
 }
 
 /** Whether `value` is a well-formed `{sessionId, requestId}`. */
