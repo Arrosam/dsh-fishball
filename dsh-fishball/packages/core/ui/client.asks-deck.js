@@ -221,9 +221,14 @@ window.__ModuleLoader__.load({
          * composer stays bound to the posted card until the post settles (a taken answer clears what was sent, a
          * refused card comes back with its draft), while the next card is already in front; an edit made then
          * belonged to neither, and the next card adopted it in place of its own saved draft. DSH's public composer
-         * block (`conversation.blocks`, the way a plugin makes a session's input inert with its own reason) holds every
-         * edit, typed, pasted or attached, for that time; `port.note` is its placeholder. A DSH without blocks keeps
-         * the composer editable (the send guard still holds every send back). A blocked editor loses the keyboard,
+         * block (`conversation.blocks`, the way a plugin makes a session's input inert with its own reason) is raised
+         * for that time; `port.note` is its placeholder. The block is an affordance, not the guarantee: it makes DSH's
+         * editor inert, but it is no guarantee that no draft change lands meanwhile (a DSH host limitation, accepted with
+         * this note in the round-3 browser test), and a DSH without blocks keeps the composer editable. The correctness boundary is the snapshot check (holdsDraft, in capture): the answer is
+         * posted only while the composer still holds exactly the captured draft, and the send guard holds every send
+         * back. That check ends where the POST starts: a change made after it, an attachment removed included, cannot
+         * retract the payload already sent, and a taken answer's cleanup then leaves only what is still there
+         * (clearComposer). A blocked editor loses the keyboard,
          * so one that had it gets it back once the post settles (focusComposer), ready for the next card's answer.
          */
         let refocus = false
@@ -250,8 +255,8 @@ window.__ModuleLoader__.load({
          * experience, images included): never blank, never over the question's bound (the card shows the bound; its
          * provider would refuse it anyway). Only a composer bound to the expanded card answers it (M1). Serializing
          * takes a moment (inside the post's guard, N-M1), so the answer goes only as captured: to the card it was
-         * typed for, from a composer still bound to it and still holding exactly the captured draft (DSH's block
-         * holds every edit, but a DSH without blocks takes them); else nothing is posted. Once core took the answer,
+         * typed for, from a composer still bound to it and still holding exactly the captured draft (the one check
+         * that holds: DSH's block does not hold every change, see holdComposer); else nothing is posted. Once core took the answer,
          * what was sent leaves the composer (`CLEANUP.sent`), which then belongs to no card.
          */
         async function capture(composer) {
