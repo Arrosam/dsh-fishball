@@ -9,6 +9,7 @@ import { PROCEDURE } from './constants/procedures.js'
 import { SCHEDULE } from './constants/scheduling.js'
 import { isWatching, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { CODE, TRANSITION_CODE } from './constants/transitions.js'
+import { finalApprovalRefusal } from './rules.js'
 import { checkVersion, codePoints, invalid, isRecord, refusalValue, revisedTask, taskText, transitionError } from './input.js'
 import { activeBindings, sessionsOf, settleProcedure, withActivity, withChange, withNotice, withStatus, withTask } from './tasks.js'
 import { closeNotice, isClosed, stepCloseNotice } from './close.js'
@@ -55,7 +56,7 @@ const OWNER_CLOSE_KIND = Object.freeze({
   // Approve decides a review, so it is checked like Send back (a running or waiting worker refuses it) plus the version.
   approve: Object.freeze({
     reason: APPROVE.reason, endReason: END_REASON.closed, from: (task) => task.status === STATUS.awaitingReview, to: ALLOWED.approve, hint: APPROVE.hint.notAwaiting,
-    activity: OWNER_TEXT.approveActivity, overtaken: OWNER_TEXT.approveOvertaken,
+    procedureHint: APPROVE.hint.procedureIncomplete, activity: OWNER_TEXT.approveActivity, overtaken: OWNER_TEXT.approveOvertaken,
   }),
   // A step review's Approve (the owner, Q8): the same route and checks, but it ends the step, not the task.
   approveStep: Object.freeze({
@@ -81,6 +82,8 @@ class VersionedClose {
     return this.apply(doc, task, target, at)
   }
   selector() { return undefined }
+  /** Why this decision cannot apply to `task` beyond the review's own rule (reviews.js decisionRefusal); checked before any stop and in the commit. */
+  decisionBlock() { return undefined }
   record(doc, taskId, { results, overtaken, at }) {
     return overtaken ? doc : withActivity(doc, taskId, ACTIVITY.owner, this.parts.activity(results), at)
   }
@@ -108,6 +111,11 @@ class Drop extends TaskClose {
 /** Fishball hears of an approved task only for a session that could not be stopped or released. */
 class TaskApproval extends TaskClose {
   get ownerApproval() { return true }
+  /** A final review closes the task only after its procedure's last stage, even one filed before that was checked (step reviews are StepApproval's). */
+  decisionBlock(task) {
+    const refused = finalApprovalRefusal(task, this.parts.procedureHint)
+    return refused && transitionError(refused)
+  }
   settledNotice(closed) { return closeNotice(closed) }
 }
 
@@ -165,12 +173,15 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
         if (!decision) return close.check(doc, args)
         await verifyDecision(args)
         // The board may have changed during the refresh: check the version against the current one.
-        return close.check(board.read(), args)
+        const task = close.check(board.read(), args)
+        const blocked = close.decisionBlock(task)
+        if (blocked) throw blocked
+        return task
       },
       change: (doc, at) => {
         // The stops may take time. Recheck this task in the writer, not the board revision.
         const task = taskIn(doc, args.taskId)
-        refused = decision && decisionRefusal(task, args.reviewId, [])
+        refused = decision && (decisionRefusal(task, args.reviewId, []) || close.decisionBlock(task))
         if (refused) return undefined
         try {
           const next = close.change(doc, task, args, at)

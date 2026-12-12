@@ -19,7 +19,8 @@ export const anyIn = (sessions, state) => sessions.some((session) => session.sta
 
 /**
  * A task working through its procedure's steps (the owner, m06870): an open task with an opened, incomplete procedure.
- * A work task's status follows them (rules.js followsSteps); an unopened one is held and the task acts as a plain task.
+ * A work task's status follows them (rules.js followsSteps); an unopened one is held and the task acts as a plain task,
+ * except that its final review still waits for the last stage (rules.js waitsForSteps).
  */
 export const runsProcedure = (task) => task.procedure !== undefined && !isComplete(task.procedure) && !isUnopened(task.procedure) && !CLOSED_STATUSES.includes(task.status)
 /** What the status rules, hooks and wakes act on (m06860: a step is a task): a running procedure's unfinished steps, else the task. */
