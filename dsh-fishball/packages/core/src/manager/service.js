@@ -132,7 +132,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
   let refused = false
   const mail = createMailWake({ ctx, flush, hasMailGuard, isOwnerMessage, closed: () => closed,
     mayRun: () => ready, warn: (code) => logger?.warn('%s', code),
-    persistStop: (record) => exclusive(() => append(record)),
+    persistStop: (record) => exclusive(() => append(record)), stopJournal: () => !refused,
   })
 
   function exclusive(fn) {
@@ -566,7 +566,13 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
   }
   const manager = Object.freeze({
     sessionId: () => session?.sessionId(), directReply: () => session?.directReply?.(), ensureSession, clearSession, registerSetup, notify, userTexts,
-    registerMailWakePolicy: mail.register, refreshMailWakePolicy: mail.refresh, mailWakeStatus, resumeMailWakeAfterOwnerStop: mail.resumeAfterStop, mailWakeStopped: () => {
+    registerMailWakePolicy: mail.register, refreshMailWakePolicy: mail.refresh, mailWakeStatus,
+    // Refused whether or not a Stop is held: with the journal refused, a resume could not be made durable.
+    resumeMailWakeAfterOwnerStop: async () => {
+      requireJournal()
+      return mail.resumeAfterStop()
+    },
+    mailWakeStopped: () => {
       // A refused journal never loaded the durable Stop, so "not stopped" would be a guess: refuse instead.
       requireJournal()
       return mail.stopped()

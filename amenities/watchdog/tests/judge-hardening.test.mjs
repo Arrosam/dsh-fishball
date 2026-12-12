@@ -13,7 +13,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { VERDICT } from '../src/constants.js'
-import { ALLOW, judgeWorld, ROOT, watchdogWorld } from './world.mjs'
+import { ALLOW, judgeWorld, ROOT, SCOPE, watchdogWorld } from './world.mjs'
 
 // ASSUMED: the block is `<begin>` JSON `<end>`; the JSON is one document holding the controlled strings.
 export const DATA_BLOCK = Object.freeze({ begin: '<<<WATCHDOG_DATA_BEGIN>>>', end: '<<<WATCHDOG_DATA_END>>>' })
@@ -143,7 +143,7 @@ test('R3 BVA: a judged reason of 999 / 1000 characters passes unchanged; 1001 an
     for (const [n, isClipped] of BOUNDS) {
       const reason = text(n)
       const w = await watchdogWorld(t, { verdicts: [{ verdict, reason }] })
-      await w.brief()
+      await w.brief({ scope: SCOPE })
       const got = await w.decide()
       assert.equal(got.verdict, verdict, verdict + ' ' + n)
       if (isClipped) assert.ok(clipped(got.reason, reason) && got.reason.length > LIMIT / 2, `${verdict} ${n}: clipped to ≤${LIMIT}, keeps its start`)
