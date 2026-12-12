@@ -47,6 +47,11 @@
  *     history: typing pushes, setDraft merges); option writes go only through setDraft.
  * N-M2 stored kept drafts are validated on load: malformed picks are dropped (the text read on its own, one post, not
  *     posting after), malformed chips load the text as plain text, malformed JSON or wrong types keep nothing.
+ * R3-H2 (fix round 3, 2026-12-12) undo isolation does not depend on the asks stream being live: with B's draft written
+ *     behind the undo fence and the stream then stale or closed (the window open, the editor mounted), an undo crossing
+ *     the fence (Mod+Z, beforeinput historyUndo) and a redo while nothing changed since the write (Mod+Shift+Z, Ctrl+Y,
+ *     historyRedo) are stopped; B's composer never shows A's content, also after a reconnect; an undo within B's own edits
+ *     passes; another conversation's composer history is not held by the manager conversation's fence.
  * Techniques: ST (switch → back, send in flight → 200 / refusal, skip → frame drop, close → reopen, reload, undo states),
  * DT (R2 composer text × kept draft; R10 phases; R11 how the card went × a kept draft; H1 phase × window × edited;
  * M1 chips × command; M2 stored fields), EP (R4 send ways; M2 malformed stored data), BVA (H1 the same text re-typed:
@@ -56,7 +61,7 @@ import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { DECK_LIVE, deckLive } from './support/deck-live.mjs'
 import { MANAGER, OTHER, RETIRED_STORE, STORE, WORDS, answerBody, contributedRow, deckFrame, entryKey, free, multi, qCard, single } from './support/deck-cards.mjs'
-import { PLAIN_KEY, QUIET_MS, REDO, SEND_WAYS, UNDO, assertDraft, assertPosts, bodiesOf, clickBackTab, closeDeck, confirmBy, deckCase, dshSaw, frontKey, gestureOn, openedWith, pick, pickedLabels, show, sleep, stepNext, switchTo, until, untilValue } from './support/deck-steps.mjs'
+import { GESTURE, PLAIN_KEY, QUIET_MS, REDO, SEND_WAYS, UNDO, assertDraft, assertPosts, bodiesOf, clickBackTab, closeDeck, confirmBy, deckCase, dshSaw, frontKey, gestureOn, openedWith, pick, pickedLabels, show, sleep, stepNext, switchTo, until, untilValue } from './support/deck-steps.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -1020,6 +1025,81 @@ deckCase('DECK-DRAFT-NH3-ST-07', 'same-text bind', 'N-H3 (the undo fence, a same
   await assertIsolated(d, m, [], 'after the bind')
 })
 
+// ============================================================================ R3-H2 the undo fence without a live stream
+/** How the asks stream drops while the window stays open: [row, act]. */
+const DROPS = Object.freeze([['stale', (d) => d.fail(false)], ['closed', (d) => d.fail(true)]])
+/** Where A's typed states sit when B's draft is written: [row, undos on A before the switch]. */
+const A_STACKS = Object.freeze([['A\'s states on the undo stack', 0], ['A\'s states on the redo stack too', 2]])
+/** The drop happened with B still expanded in the open window and the editor mounted. */
+async function assertStillOnB(d, B, note) {
+  const s = await d.state()
+  assert.equal(s.deck?.front?.key, entryKey(B), note + ': precondition: B still expanded in the open window')
+  assert.equal(await d.run('!!document.querySelector(' + JSON.stringify(HOOK_EDITOR) + ')'), true, note + ': precondition: the editor mounted')
+}
+const HOOK_EDITOR = '#' + DECK_LIVE.ids.composer + ' ' + DECK_LIVE.composer.input
+/** The page stream back (the deck's own reconnect; a closed stream through its retry control when it shows one), then 'frame'. */
+async function reconnect(d, frame) {
+  if (await untilValue(() => d.streams(), (n) => n > 0) === 0 && await d.centre('[data-fishball-stream-retry]')) await d.clickOn('[data-fishball-stream-retry]')
+  assert.ok(await untilValue(() => d.streams(), (n) => n > 0) > 0, 'precondition: the page stream reconnected')
+  await d.deliver(frame)
+}
+/** Another conversation's composer: its history is its own while the manager's fence holds (the stream dropped). */
+for (const [drop, act] of DROPS) {
+  deckCase('DECK-DRAFT-H2-EP-01', drop, 'R3-H2: A typed in three steps, B\'s tab (the fence raised in the manager\'s conversation); the stream ' + drop + '; DSH shows another conversation whose composer holds two typed steps → its undo and redo gestures pass and step its own history; the other conversation\'s composer card outside the column also passes every gesture', async (t) => {
+    const [A, B] = [freeCard('A'), freeCard('B')]
+    const d = await deckOf(t, [A, B], { history: true, otherComposer: true })
+    for (const text of A_TEXTS) await d.setDraft(text)
+    await switchFor(d, B, '')
+    await act(d)
+    const [o1, o2] = ['FBTEST o1', 'FBTEST o2']
+    await d.setDraft(o1, OTHER)
+    await d.setDraft(o2, OTHER)
+    await d.showSession(OTHER)
+    for (const [name, type, init] of UNDO) {
+      const got = await gestureOn(d, type, init)
+      assert.equal(got.reached, true, drop + ': ' + name + ' in the other conversation passes: ' + show(got))
+      assert.equal((await d.input(OTHER)).draft, o1, drop + ': ' + name + ' undid the other conversation\'s step')
+      await d.setDraft(o2, OTHER)
+    }
+    const [, undoType, undoInit] = UNDO[0]
+    for (const [name, type, init] of REDO) {
+      await gestureOn(d, undoType, undoInit)
+      const got = await gestureOn(d, type, init)
+      assert.equal(got.reached, true, drop + ': ' + name + ' in the other conversation passes: ' + show(got))
+      assert.equal((await d.input(OTHER)).draft, o2, drop + ': ' + name + ' redid the other conversation\'s step')
+    }
+    for (const [name, type, init] of [...UNDO, ...REDO]) {
+      const got = await d.run('(' + GESTURE + ')(' + [DECK_LIVE.ids.other, DECK_LIVE.composer.input, type, init].map((v) => JSON.stringify(v)).join(', ') + ')')
+      assert.equal(got.reached, true, drop + ': ' + name + ' on the other composer card passes: ' + show(got))
+      if (type === 'keydown') assert.equal(got.prevented, false, drop + ': ' + name + ' on the other composer card not default-prevented')
+    }
+    assert.equal((await d.input(MANAGER)).draft, '', drop + ': the manager\'s B draft untouched')
+  })
+}
+for (const [drop, act] of [['live (control)', async () => {}], ...DROPS]) {
+  for (const [stack, undos] of A_STACKS) {
+    deckCase('DECK-DRAFT-H2-ST-01', drop + ', ' + stack, 'R3-H2: the stream live, A typed in three steps (' + stack + '); B\'s tab (the deck writes B\'s empty draft behind the fence); then the stream: ' + drop + ' (window open) → every undo (Mod+Z, historyUndo) and redo (Mod+Shift+Z, Ctrl+Y, historyRedo) gesture is stopped and the draft stays empty; the owner types on B → one undo passes (back to empty), a further undo is stopped; a fresh frame (reconnect) → still stopped; B\'s composer never showed A\'s text', async (t) => {
+      const { d, A, B } = await typedOnA(t, freeCard, { undos })
+      const m = await pickMark(d)
+      await act(d)
+      await assertStillOnB(d, B, drop)
+      await assertGestures(d, UNDO, true, drop + ': an undo across the fence')
+      await assertGestures(d, REDO, true, drop + ': a redo with nothing changed since the write')
+      assert.equal((await d.input()).draft, '', drop + ': B\'s draft untouched')
+      const own = 'FBTEST b own'
+      await d.setDraft(own)
+      const [undoName, undoType, undoInit] = UNDO[0]
+      const passed = await gestureOn(d, undoType, undoInit)
+      assert.equal(passed.reached, true, drop + ': ' + undoName + ' within B\'s own edit passes: ' + show(passed))
+      await assertDraft(d, '', drop + ': B\'s own edit undone')
+      await assertGestures(d, UNDO, true, drop + ': back at the written draft, a further undo')
+      await reconnect(d, deckFrame([A, B]))
+      assert.equal(await frontKey(d), entryKey(B), 'reconnected: B still in front')
+      await assertGestures(d, UNDO, true, 'reconnected: an undo across the fence')
+      await assertIsolated(d, m, [], drop)
+    })
+  }
+}
 // ============================================================================ N-M2 stored kept drafts validated on load
 /** A stored binding (localStorage, M2 shape) keeping 'kept' for A and bound to no card. */
 const storedFor = (A, kept) => JSON.stringify({ draftKey: null, drafts: { [entryKey(A)]: kept } })

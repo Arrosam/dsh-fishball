@@ -9,6 +9,7 @@ import { registerComposerAnswerCases } from './asks/composer.mjs'
 import { registerAnswerAttachmentCases } from './asks/attachments.mjs'
 import { registerLabelCases } from './asks/labels.mjs'
 import { registerProjectedDetailCases } from './asks/projected-detail.mjs'
+import { registerReservedLabelCases } from './asks/reserved-labels.mjs'
 
 registerAskCases()
 registerAskNoticeCases()
@@ -24,3 +25,5 @@ registerAnswerAttachmentCases()
 registerLabelCases()
 // Issue 6 (2026-12-12): a provider's display detail is not persisted; unpersistable provider cards are not offered.
 registerProjectedDetailCases()
+// R3-M2 (fix round 3, 2026-12-12): option labels holding a character DSH's composer strips are refused; stored ones load.
+registerReservedLabelCases()

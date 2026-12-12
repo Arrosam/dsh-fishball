@@ -21,6 +21,21 @@
  * the section's comment); SEND-GUARD-NM1-ST-01…03 (serializing → settled / rejected), DT-01 (the composer changed: text /
  * an attachment added / removed), DT-02 (the card gone: withdrawn / answered elsewhere).
  *
+ * Fix round 3 (the lead, 2026-12-12):
+ * R3-H1 only DSH's primary Send button (the last button of the composer card's control row, aria-busy) and Enter send: a
+ *       click on a composer image preview (aria-busy "false" ready / "true" uploading, in the attachments area) or on a
+ *       plugin slot's aria-busy button that is not the row's last is no send (no serialization, no POST) and still
+ *       reaches its own handler (SEND-GUARD-H1-DT-01, -EP-01);
+ * R3-H2 (the stale send policy) while the asks stream is stale (or closed) and an expanded question card is still shown in
+ *       the open window of the manager's conversation, a send (Enter, the Send button) is swallowed: no POST and no DSH
+ *       chat message; with the window closed sends stay DSH's own even when stale (SEND-GUARD-STALE-DT-01, -ST-01);
+ * R3-M1 a frame refreshing the same card / question ids while the send's attachments serialize: an answer-relevant change
+ *       (options' labels or approve flag, multi_select, maxLength, the approve request, the card's session, the card no
+ *       longer answerable) posts nothing and keeps the card and the draft; a display-only change (question text, header,
+ *       detail, an option's description, the card's context) still posts (SEND-GUARD-M1-DT-01, -DT-02);
+ * R3-L1 blocks.set throwing synchronously at a post's start leaves no stuck post: a later valid send answers, the guard
+ *       released (SEND-GUARD-L1-ST-01).
+ *
  * Techniques: ST SEND-GUARD-ST-01…07 (pending → swallowed sends → settled (taken / refused) → normal again; locked;
  * focus), DT SEND-GUARD-DT-01 (where the further send comes from: this composer / another conversation's / this composer
  * showing another session), DT SEND-GUARD-DT-02 (the post's start × how it settles × language → the block's calls), EP
@@ -30,7 +45,7 @@ import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { deckLive } from './support/deck-live.mjs'
 import { HOOK, MANAGER, OTHER, WORDS, answerBody, deckFrame, entryKey, freeCards, qCard, single } from './support/deck-cards.mjs'
-import { QUIET_MS, SEND_WAYS, assertPosts, bodiesOf, confirmBy, deckCase, dshSaw, frontKey, openedWith, show, sleep, until, untilValue } from './support/deck-steps.mjs'
+import { QUIET_MS, SEND_WAYS, assertNoPost, assertPosts, bodiesOf, closeDeck, confirmBy, deckCase, dshSaw, frontKey, openedWith, show, sleep, until, untilValue } from './support/deck-steps.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -366,5 +381,211 @@ for (const [row, frameOf] of GONE_WHILE) {
     await d.setDraft(NM1.later)
     await confirmBy(d, () => d.enter())
     await assertPosts(d, [answerBody(B, B.questions[0], [], NM1.later)], 'B answered after the guard')
+  })
+}
+
+// ============================================================================ R3-H1 which composer button is Send
+/**
+ * R3-H1 (fix round 3): DSH's composer card holds image previews (<button aria-busy="false|true"> with an <img>, in the
+ * attachments area before the editor) and, in its control row, plugin slot content before the primary Send button (the
+ * row's last button, aria-busy). Only Enter and that last button send.
+ */
+const H1 = Object.freeze({
+  words: 'FBTEST-H1 the answer',
+  att: Object.freeze({ id: 'fbtest-h1-img', part: Object.freeze({ type: 'image', mediaType: 'image/png', data: 'iVBORw0KGgo=', name: 'fbtest-h1.png' }) }),
+})
+/** Two free cards, the first expanded; DSH's draft H1.words (bound to it) and one image preview, uploading per 'uploading'. */
+async function previewed(t, uploading, options) {
+  const cards = freeCards(2, 'FBTEST-H1')
+  const d = await opened(t, deckFrame(cards), options)
+  await d.setAttachmentParts({ [H1.att.id]: H1.att.part })
+  await d.setDraft(H1.words)
+  await d.setAttachments([H1.att.id])
+  await d.setUploading(uploading ? [H1.att.id] : [])
+  const busy = await d.run('document.querySelector(' + JSON.stringify('#' + d.spec.ids.composer + ' [data-fbtest-preview="' + H1.att.id + '"]') + ')?.getAttribute("aria-busy")')
+  assert.equal(busy, String(uploading), 'precondition: the preview carries aria-busy="' + uploading + '"')
+  return { d, card: cards[0] }
+}
+/** No send happened: no serialization, no POST, no chat message, the card still in front, the draft and image kept. */
+async function assertNoSend(d, card, note) {
+  await sleep(QUIET_MS)
+  assert.deepEqual((await d.attachCalls()).serialized, [], note + ': serializeDraftAttachments called')
+  assert.deepEqual(await bodiesOf(d), [], note + ': posted to the answer route')
+  assert.equal(await dshSaw(d, 'click'), 0, note + ': DSH\'s Send handler ran')
+  assert.equal(await frontKey(d), entryKey(card), note + ': the card stays in front')
+  const input = await d.input()
+  assert.deepEqual([input.draft, input.attachmentIds], [H1.words, [H1.att.id]], note + ': the draft and the image kept')
+}
+const h1Body = (card) => answerBody(card, card.questions[0], [], H1.words, [H1.att.part])
+for (const [state, uploading] of [['ready (aria-busy="false")', false], ['uploading (aria-busy="true")', true]]) {
+  for (const [way, press] of SEND_WAYS) {
+    deckCase('SEND-GUARD-H1-DT-01', 'preview ' + state + ', then ' + way, 'R3-H1: a card expanded, its draft in DSH\'s composer with an image ' + state + '; a click on the image preview → no serialization, no POST, the preview\'s own handler gets the click; the card stays; then ' + way + ' → ONE POST answering the card with the text and the image', async (t) => {
+      const { d, card } = await previewed(t, uploading)
+      await d.clickPreview(H1.att.id)
+      await assertNoSend(d, card, 'the preview click')
+      assert.deepEqual(await d.previews(), [H1.att.id], 'the preview got the click (not swallowed)')
+      await d.setUploading([])
+      await confirmBy(d, () => press(d))
+      await assertPosts(d, [h1Body(card)], way + ' after the preview click')
+    })
+  }
+}
+deckCase('SEND-GUARD-H1-EP-01', 'a plugin\'s aria-busy button in the row', 'R3-H1: a card expanded, its draft and an image in DSH\'s composer; a plugin slot renders its own aria-busy button in the control row before the Send button → a click on it is no send (no serialization, no POST), its own handler runs; the real Send button (the row\'s last) then answers the card', async (t) => {
+  const { d, card } = await previewed(t, false, { slotBusy: true })
+  await d.clickSlotBusy()
+  await assertNoSend(d, card, 'the slot button click')
+  assert.deepEqual(await d.slotClicks(), [true], 'the slot button got the click')
+  await confirmBy(d, () => d.clickSend())
+  await assertPosts(d, [h1Body(card)], 'the Send button')
+})
+
+// ============================================================================ R3-H2 the stale send policy
+/** How the asks stream drops: [row, act]. */
+const DROPS = Object.freeze([['stale', (d) => d.fail(false)], ['closed', (d) => d.fail(true)]])
+const STALE = Object.freeze({ words: 'FBTEST-STALE the draft' })
+/** Two free cards, the first expanded, DSH's draft STALE.words; then the stream drops ('drop'). */
+async function droppedWith(t, drop) {
+  const cards = freeCards(2, 'FBTEST-STALE')
+  const d = await opened(t, deckFrame(cards))
+  await d.setDraft(STALE.words)
+  await drop(d)
+  return { d, cards }
+}
+for (const [row, drop] of DROPS) {
+  deckCase('SEND-GUARD-STALE-DT-01', row + ', window open', 'R3-H2: the asks stream ' + row + ' while a question card is expanded in the open window of the manager\'s conversation → Enter and the Send button are swallowed: no POST, no chat message (DSH\'s handlers see nothing, no submit), the card still shown, the draft kept', async (t) => {
+    const { d, cards } = await droppedWith(t, drop)
+    assert.equal(await frontKey(d), entryKey(cards[0]), 'precondition: the card still expanded in the open window')
+    await assertSwallowed(d, 0, row)
+    assert.equal(await frontKey(d), entryKey(cards[0]), 'the card still shown')
+    assert.equal((await d.input()).draft, STALE.words, 'the draft kept')
+  })
+  deckCase('SEND-GUARD-STALE-DT-01', row + ', window closed', 'R3-H2: the asks stream ' + row + ', the window closed by a click outside (no card expanded) → Enter and the Send button are DSH\'s own (its handlers see each, nothing posted)', async (t) => {
+    const { d } = await droppedWith(t, drop)
+    await closeDeck(d)
+    await d.enter()
+    await d.clickSend()
+    await sleep(QUIET_MS)
+    assert.equal(await dshSaw(d, 'key'), 1, 'DSH\'s handler saw the Enter')
+    assert.equal(await dshSaw(d, 'click'), 1, 'DSH\'s handler saw the Send button')
+    await assertNoPost(d, row + ', closed window')
+  })
+}
+deckCase('SEND-GUARD-STALE-ST-01', 'stale → fresh', 'R3-H2 (ST): the stream stale with the card expanded → Enter swallowed; the window closed → Enter is DSH\'s own; reopened (still stale) → swallowed again; a fresh frame → Enter answers the card (one POST with the draft)', async (t) => {
+  const { d, cards } = await droppedWith(t, DROPS[0][1])
+  await assertSwallowed(d, 0, 'stale, open')
+  await closeDeck(d)
+  await d.enter()
+  await sleep(QUIET_MS)
+  assert.equal(await dshSaw(d, 'key'), 1, 'stale, closed: DSH\'s own')
+  await d.openDeck()
+  assert.equal(await frontKey(d), entryKey(cards[0]), 'precondition: reopened on the card')
+  await d.enter()
+  await sleep(QUIET_MS)
+  assert.equal(await dshSaw(d, 'key'), 1, 'stale, reopened: swallowed again')
+  assert.deepEqual(await bodiesOf(d), [], 'stale, reopened: nothing posted')
+  await d.deliver(deckFrame(cards))
+  await confirmBy(d, () => d.enter())
+  await assertPosts(d, [answerBody(cards[0], cards[0].questions[0], [], STALE.words)], 'fresh: answered')
+})
+
+// ============================================================================ R3-M1 a refresh while the attachments serialize
+/**
+ * R3-M1: A (single choice Lint / Docs, extra fields per row) answered by Enter with "Lint" and an image, the
+ * serialization held; a live frame refreshes A with the same card and question ids; then the serialization resolves.
+ */
+const M1 = Object.freeze({
+  request: Object.freeze({ sessionId: 'fbtest-m1-session', requestId: 'apr_' + '1'.repeat(32) }),
+  other: Object.freeze({ sessionId: 'fbtest-m1-session', requestId: 'apr_' + '2'.repeat(32) }),
+  maxLength: 100,
+})
+const opt = (label, extra = {}) => ({ label, ...extra })
+/** A's question 'q' and card fields as filed, then refreshed: [row, the question as filed, the refresh (card → card)]. */
+const withQ = (card, change) => ({ ...card, questions: [change(card.questions[0])] })
+const RELEVANT = Object.freeze([
+  ['an option relabelled', {}, (A) => withQ(A, (q) => ({ ...q, options: [opt(LINT), opt(DOCS + ' v2')] }))],
+  ['an option added', {}, (A) => withQ(A, (q) => ({ ...q, options: [...q.options, opt('FBTEST-M1 Extra')] }))],
+  ['the approve flag set on the picked option', { request: M1.request }, (A) => withQ(A, (q) => ({ ...q, options: [opt(LINT, { approve: true }), opt(DOCS)] }))],
+  ['the approve flag moved to the other option', { approveOn: LINT, request: M1.request }, (A) => withQ(A, (q) => ({ ...q, options: [opt(LINT), opt(DOCS, { approve: true })] }))],
+  ['multi_select turned on', {}, (A) => withQ(A, (q) => ({ ...q, multi_select: true }))],
+  ['maxLength lowered by one', { maxLength: M1.maxLength }, (A) => withQ(A, (q) => ({ ...q, maxLength: M1.maxLength - 1 }))],
+  ['maxLength set', {}, (A) => withQ(A, (q) => ({ ...q, maxLength: M1.maxLength }))],
+  ['the approve request changed', { approveOn: LINT, request: M1.request }, (A) => withQ(A, (q) => ({ ...q, request: M1.other }))],
+])
+const LEAVES = Object.freeze([
+  ['the card\'s session changed', (A) => ({ ...A, sessionId: OTHER })],
+  ['the card closed (no longer answerable)', (A) => ({ ...A, state: 'closed' })],
+])
+const DISPLAY = Object.freeze([
+  ['the question text', (A) => withQ(A, (q) => ({ ...q, question: q.question + ' FBTEST-M1 reworded' }))],
+  ['the header', (A) => withQ(A, (q) => ({ ...q, header: 'FBTEST-M1 header' }))],
+  ['the detail', (A) => withQ(A, (q) => ({ ...q, detail: 'FBTEST-M1 detail' }))],
+  ['an option\'s description', (A) => withQ(A, (q) => ({ ...q, options: q.options.map((o) => (o.label === LINT ? { ...o, description: 'FBTEST-M1 what Lint does' } : o)) }))],
+  ['the card\'s context', (A) => ({ ...A, context: 'FBTEST-M1 context' })],
+])
+/** A filed with 'extra' ({approveOn, request, maxLength}); answered by Enter with "Lint" and the image, serialization held. */
+async function serializingA(t, { approveOn, request, maxLength } = {}) {
+  const options = NM1.labels.map((l) => opt(l, l === approveOn ? { approve: true } : {}))
+  const A = qCard([single('q', 'FBTEST-M1 which?', options, { ...(request ? { request } : {}), ...(maxLength ? { maxLength } : {}) })])
+  const [B] = freeCards(1, 'FBTEST-M1 next')
+  const d = await opened(t, deckFrame([A, B]))
+  await d.setAttachmentParts({ [NM1.att.id]: NM1.att.part })
+  await d.setDraft(LINT)
+  await d.setAttachments([NM1.att.id])
+  await d.holdSerialize(true)
+  await d.enter()
+  await untilValue(() => d.attachCalls(), (c) => c.serialized.length === 1)
+  assert.equal((await d.attachCalls()).serialized.length, 1, 'precondition: the serialization started')
+  return { d, A, B }
+}
+/** Refresh A by 'change' while serializing, then let the serialization resolve. */
+async function refreshedWhileSerializing(d, A, B, change) {
+  await d.deliver(deckFrame([change(A), B]))
+  await d.settleSerialize(true)
+  await sleep(QUIET_MS)
+}
+for (const [row, extra, change] of RELEVANT) {
+  deckCase('SEND-GUARD-M1-DT-01', row, 'R3-M1: A answered by Enter with "Lint" and an image, serialization held; a frame refreshes A (same ids) with ' + row + '; serialized → nothing posted, A stays in front, the draft and the image kept', async (t) => {
+    const { d, A, B } = await serializingA(t, extra)
+    await refreshedWhileSerializing(d, A, B, change)
+    assert.deepEqual(await bodiesOf(d), [], row + ': nothing posted')
+    assert.equal(await frontKey(d), entryKey(A), row + ': A stays in front')
+    assert.deepEqual(await contentNow(d), [LINT, [NM1.att.id]], row + ': the draft and the image kept')
+  })
+}
+for (const [row, change] of LEAVES) {
+  deckCase('SEND-GUARD-M1-DT-01', row, 'R3-M1: A answered by Enter with "Lint" and an image, serialization held; a frame refreshes A (same ids) with ' + row + ' (A leaves the deck); serialized → nothing posted (what happens to the draft of a card gone from the deck is the existing retire rule, deck-drafts R11/H1)', async (t) => {
+    const { d, A, B } = await serializingA(t)
+    await refreshedWhileSerializing(d, A, B, change)
+    assert.deepEqual(await bodiesOf(d), [], row + ': nothing posted')
+  })
+}
+for (const [row, change] of DISPLAY) {
+  deckCase('SEND-GUARD-M1-DT-02', row, 'R3-M1: A answered by Enter with "Lint" and an image, serialization held; a frame refreshes A (same ids) changing only ' + row + ' (display only); serialized → exactly one POST answering A with "Lint" and the image', async (t) => {
+    const { d, A, B } = await serializingA(t)
+    await refreshedWhileSerializing(d, A, B, change)
+    await assertPosts(d, [lintBody(A, [NM1.att.part])], row)
+  })
+}
+
+// ============================================================================ R3-L1 a throwing composer block
+for (const [way, press] of SEND_WAYS) {
+  deckCase('SEND-GUARD-L1-ST-01', way, 'R3-L1: two free cards, the first expanded; DSH\'s blocks.set throws synchronously once as a post starts (' + way + ') → no stuck post: a later send with a new draft answers the card then in front (one more POST, the new text), not swallowed and not a chat message', async (t) => {
+    const cards = freeCards(2, 'FBTEST-L1')
+    const d = await opened(t, deckFrame(cards))
+    await d.throwBlocks(1)
+    await d.setDraft('FBTEST-L1 first')
+    await press(d)
+    await untilValue(() => d.blocksThrown(), (n) => n > 0)
+    assert.equal(await d.blocksThrown(), 1, 'precondition: blocks.set threw at the post\'s start')
+    await sleep(QUIET_MS)
+    const before = (await bodiesOf(d)).length
+    const front = await frontKey(d)
+    const card = cards.find((c) => entryKey(c) === front)
+    assert.ok(card, 'precondition: a card in front: ' + show(front))
+    await d.setDraft('FBTEST-L1 later')
+    await d.enter()
+    const bodies = await untilValue(() => bodiesOf(d), (b) => b.length > before)
+    assert.deepEqual(bodies.slice(before), [answerBody(card, card.questions[0], [], 'FBTEST-L1 later')], 'the later send answered ' + front)
+    assert.equal(await dshSaw(d, 'key'), 0, 'no chat message')
   })
 }

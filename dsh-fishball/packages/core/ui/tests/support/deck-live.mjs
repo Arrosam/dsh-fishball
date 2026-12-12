@@ -64,6 +64,12 @@
  *   a DSH without it); `inputActions.removeAttachment(id)` drops the id from the input's attachmentIds and is recorded;
  *   `inputActions.addAttachments(ids)` (DSH's InputActions: append ordered ids, true when accepted) appends the ids not
  *   already attached and records every call's list;
+ * - the composer card's children follow DSH 0.2.2's InputBar order: the overlay ([data-composer-overlay]), the accessory,
+ *   the attachments slot (each attachment id an image preview <button aria-busy={uploading}> holding an <img>, its own
+ *   click recorded in `probe.previews`, plus a remove button), the editor, and LAST the control row (the left tools with
+ *   the command menu "+", then the trailing part: `slotBusy` adds a plugin's own aria-busy button there, and LAST the
+ *   primary Send button with aria-busy): the send hook is the last button of the control row;
+ * - `throwBlocks(n)` makes the next n composer blocks.set calls throw synchronously;
  * - `hideComposer` drops DSH's composer card from the composer seat (a host state without one) until shown again;
  * - `viewport` ({width, height}) overrides the tab's viewport (a tall column whose pile still takes a pointer).
  * Pointer input is DevTools Input (trusted); geometry is Chromium's own layout.
@@ -88,20 +94,30 @@ export const DECK_LIVE = Object.freeze({
   stream: 'api/fishball/page/events', topic: 'asks', answerRoute: 'api/fishball/asks/answer',
   ids: Object.freeze({ app: 'root', scroll: 'fbtest-conversation', dock: 'fbtest-dock-seat', composer: 'fbtest-composer-seat', transcript: 'fbtest-transcript', other: 'fbtest-other-conversation' }),
   /** DSH's composer DOM (InputBar.tsx): the hooks the stand-in carries and the deck reads. */
-  composer: Object.freeze({ card: '[data-composer-card]', input: '[data-composer-input]', menu: '[data-composer-card] button[aria-haspopup="listbox"]', send: '[data-composer-card] button[aria-busy]', composing: 'data-composer-composing' }),
+  composer: Object.freeze({
+    card: '[data-composer-card]', input: '[data-composer-input]', menu: '[data-composer-card] button[aria-haspopup="listbox"]',
+    // DSH's primary action (Send / Continue): the LAST button of the card's last element child (the control row), with
+    // aria-busy. Image previews carry aria-busy too, but sit in the attachments area before the editor.
+    send: '[data-composer-card] > :last-child button[aria-busy]:last-child',
+    composing: 'data-composer-composing',
+    /** An image preview of the attachments area (by attachment id) and its <img>. */
+    preview: (id) => '[data-composer-card] [data-fbtest-preview="' + id + '"]',
+  }),
   /** The column's default box (CSS px) and the tab's viewport. */
   width: 760, height: 720, viewport: Object.freeze({ width: 1200, height: 900 }),
   budgetMs: 3000, pollMs: 15,
   rowProbe: 'fbtest-row-probe',
   /** The id of the stand-in candidate menu's row. */
   candidate: 'fbtest-candidate-1',
+  /** An image preview's picture (a 1×1 PNG). */
+  previewImage: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
 })
 
 /** Runs in the child realm (stringified): keeps the seams for probe.load. */
 function prepareDeck(seams, spec) {
   // The page's own slot occupants are not subjects here.
   seams.ctx.slots.register = () => () => {}
-  window.deckProbe = { seams, spec, log: { errors: [], requires: [], primitives: [] }, posts: [], rowProps: {}, composers: [], inserts: [], captures: 0, submits: 0, setDrafts: [], dsh: [], otherDsh: [], menuOpen: false, composing: false, candidates: null, locked: false, sendDisabled: false }
+  window.deckProbe = { seams, spec, log: { errors: [], requires: [], primitives: [] }, posts: [], uploading: [], previews: [], slotClicks: [], blockThrows: 0, blocksThrown: 0, rowProps: {}, composers: [], inserts: [], captures: 0, submits: 0, setDrafts: [], dsh: [], otherDsh: [], menuOpen: false, composing: false, candidates: null, locked: false, sendDisabled: false }
 }
 
 /** Runs in the child realm: builds the conversation column and loads fishball-ui's entry. */
@@ -333,7 +349,11 @@ async function loadDeck() {
     },
     releaseDraftAttachment(id) { probe.attach.released.push(id); logCall(null, 'release', id) },
     // DSH's composer blocks (ComposerBlocks.set): every call recorded; `cleared` when the block is undefined.
-    ...(spec.noBlocks ? {} : { blocks: Object.freeze({ set(sessionId, block) { probe.blocks.push({ sessionId, cleared: block === undefined, reason: block?.reason ?? null }) } }) }),
+    ...(spec.noBlocks ? {} : { blocks: Object.freeze({ set(sessionId, block) {
+      // `throwBlocks(n)`: the next n calls throw synchronously (counted in blocksThrown, not recorded in blocks).
+      if (probe.blockThrows > 0) { probe.blockThrows -= 1; probe.blocksThrown += 1; throw new Error('fbtest: blocks.set threw') }
+      probe.blocks.push({ sessionId, cleared: block === undefined, reason: block?.reason ?? null })
+    } }) }),
   })
   probe.blocks = []
   /** The user attaches files in DSH's composer (of `session`, the shown one by default): its ordered attachment ids. */
@@ -385,6 +405,15 @@ async function loadDeck() {
    * into `record`. `own`: this conversation's composer (the editor shows the session draft); otherwise another one.
    */
   const composerCard = (record, own) => h('div', { 'data-composer-card': '', 'data-fbtest-default-composer': own ? '' : undefined, tabIndex: -1, style: { border: '1px solid #888', padding: '4px' } },
+    // DSH's InputBar children in order: the overlay, the accessory, the attachments slot, the editor, the control row (last).
+    h('div', { 'data-composer-overlay': '' }),
+    h('div', null),
+    // ComposerAttachments: each image preview a <button aria-busy={uploading} onClick=openPreview> holding an <img>, and
+    // its remove button (aria-label); a click on a preview is recorded in probe.previews.
+    own && shownState().attachmentIds.length ? h('div', null, ...shownState().attachmentIds.map((id) => h('span', { key: id },
+      h('button', { type: 'button', title: id, 'data-fbtest-preview': id, 'aria-busy': String(probe.uploading.includes(id)), onClick: () => probe.previews.push(id) },
+        h('img', { alt: id, width: 24, height: 24, src: spec.previewImage })),
+      h('button', { type: 'button', 'aria-label': 'fbtest remove ' + id }, '×')))) : null,
     h('div', {
       'data-composer-input': '', contentEditable: 'true', role: 'textbox', 'aria-multiline': 'true', tabIndex: 0,
       'data-composer-composing': own && probe.composing ? '' : undefined, 'aria-disabled': own && probe.locked ? 'true' : undefined, style: { minHeight: '24px', whiteSpace: 'pre-wrap' },
@@ -396,9 +425,13 @@ async function loadDeck() {
     // DSH's candidate menu (input-trigger's MenuView): a listbox inside [data-trigger-menu]; a highlighted row is its aria-activedescendant.
     own && probe.candidates ? h('div', { 'data-trigger-menu': '' }, h('div', { role: 'listbox', 'aria-activedescendant': probe.candidates.highlighted ? spec.candidate : undefined },
       h('div', { id: spec.candidate, role: 'option' }, 'fbtest candidate'))) : null,
+    // The control row (the card's last child): the left tools (the "+" command menu), then the trailing part: plugin slot
+    // content (`slotBusy`: a plugin's own aria-busy button, recorded in probe.slotClicks) and LAST the primary action.
     h('div', null,
-      h('button', { type: 'button', 'aria-haspopup': 'listbox', 'aria-expanded': String(own && probe.menuOpen), 'aria-label': 'fbtest commands', onClick: (e) => record.push(gestureOf('menu', e)) }, '+'),
-      h('button', { type: 'button', 'aria-label': 'fbtest send', 'aria-busy': String(shownState().phase === spec.phase.sending), disabled: own && probe.sendDisabled, onClick: (e) => record.push(gestureOf('click', e)) }, '↑')))
+      h('div', null, h('button', { type: 'button', 'aria-haspopup': 'listbox', 'aria-expanded': String(own && probe.menuOpen), 'aria-label': 'fbtest commands', onClick: (e) => record.push(gestureOf('menu', e)) }, '+')),
+      h('div', null,
+        spec.slotBusy ? h('button', { type: 'button', 'data-fbtest-slot-busy': '', 'aria-busy': 'false', onClick: () => probe.slotClicks.push(own) }, 'fbtest slot') : null,
+        h('button', { type: 'button', 'aria-label': 'fbtest send', 'aria-busy': String(shownState().phase === spec.phase.sending), 'data-sending': shownState().phase === spec.phase.sending ? '' : undefined, disabled: own && probe.sendDisabled, onClick: (e) => record.push(gestureOf('click', e)) }, '↑'))))
   probe.dockShown = () => !probe.dockHidden
   let composerRoot = null
   const dockRoot = R.createRootOf(dockSeat, renderDock)
@@ -579,7 +612,7 @@ function deckState() {
     defaultComposer: !!q('[data-fbtest-default-composer]'),
     draft: window.deckProbe.input().draft,
     // DSH's own composer as the deck leaves it (R1: never disabled or blocked).
-    dshComposer: (() => { const c = q('[data-fbtest-default-composer]'); const e = c && q('[data-composer-input]', c); const b = c && q('button[aria-busy]', c); return c ? { editable: e?.getAttribute('contenteditable') === 'true' && !e.hasAttribute('aria-disabled') && !e.hasAttribute('inert'), sendDisabled: !!b?.disabled, inert: !!c.closest('[inert]') } : null })(),
+    dshComposer: (() => { const c = q('[data-fbtest-default-composer]'); const e = c && q('[data-composer-input]', c); const b = c && q(window.deckProbe.spec.composer.send, c); return c ? { editable: e?.getAttribute('contenteditable') === 'true' && !e.hasAttribute('aria-disabled') && !e.hasAttribute('inert'), sendDisabled: !!b?.disabled, inert: !!c.closest('[inert]') } : null })(),
     alerts: qa('[role="alert"]').map(text),
     notices: qa('[data-fishball-stream-notice]').map((el) => el.getAttribute('data-fishball-stream-notice')),
     storage: Object.fromEntries(['open', 'order', 'answers', 'returned'].map((k) => { try { return [k, window.sessionStorage?.getItem('fishball-asks:' + k) ?? null] } catch { return [k, null] } })),
@@ -614,7 +647,7 @@ export function deckLive() {
     async open(t, options = {}) {
       const live = await env()
       if (!live) throw new Error('fbtest: no Chromium')
-      const spec = { ...DECK_LIVE, chunks: chunkFiles(), width: options.width ?? DECK_LIVE.width, height: options.height ?? DECK_LIVE.height, session: options.session ?? DECK_LIVE.manager, rowSlot: !!options.rowSlot, noInput: !!options.noInput, otherComposer: !!options.otherComposer, noBlocks: !!options.noBlocks, history: !!options.history }
+      const spec = { ...DECK_LIVE, chunks: chunkFiles(), width: options.width ?? DECK_LIVE.width, height: options.height ?? DECK_LIVE.height, session: options.session ?? DECK_LIVE.manager, rowSlot: !!options.rowSlot, noInput: !!options.noInput, otherComposer: !!options.otherComposer, noBlocks: !!options.noBlocks, history: !!options.history, slotBusy: !!options.slotBusy }
       const tab = await live.openChild()
       tabs.add(tab)
       t.after(() => closeTab(tab))
@@ -722,6 +755,19 @@ export function deckLive() {
         async holdSerialize(on) { await run('deckProbe.attach.hold = ' + JSON.stringify(!!on) + ', true') },
         /** The pending serialization resolves (`ok`) or rejects; answers whether one was pending. */
         async settleSerialize(ok) { const out = await run('(() => { const s = deckProbe.attach.settle; s?.(' + JSON.stringify(!!ok) + '); return !!s })()'); await settle(); return out },
+        /** Image previews `ids` show as uploading (aria-busy="true"); the others ready. */
+        async setUploading(ids) { await run('deckProbe.uploading = ' + JSON.stringify(ids) + ', deckProbe.setAttachments(deckProbe.input().attachmentIds), true'); await settle() },
+        /** A trusted click on the <img> of image preview `id` in this conversation's composer. */
+        clickPreview: (id) => handle.clickOn('#' + DECK_LIVE.ids.composer + ' ' + DECK_LIVE.composer.preview(id) + ' img'),
+        /** The preview ids whose own click handler ran (DSH's openPreview stand-in). */
+        previews: () => run('deckProbe.previews'),
+        /** A trusted click on the plugin slot's aria-busy button (`slotBusy`); its own handler's runs: probe.slotClicks. */
+        clickSlotBusy: () => handle.clickOn('#' + DECK_LIVE.ids.composer + ' [data-fbtest-slot-busy]'),
+        slotClicks: () => run('deckProbe.slotClicks'),
+        /** The next `n` composer blocks.set calls throw synchronously. */
+        throwBlocks: (n) => run('deckProbe.blockThrows = ' + Number(n) + ', true'),
+        /** How many blocks.set calls threw. */
+        blocksThrown: () => run('deckProbe.blocksThrown'),
         /** The recorded attachment calls: { serialized: [ids per call], released: [id], removed: [id], added: [ids per addAttachments call] }. */
         attachCalls: () => run('({ serialized: deckProbe.attach.serialized, released: deckProbe.attach.released, removed: deckProbe.attach.removed, added: deckProbe.attach.added })'),
         /** DSH's composer card gone from the composer seat (`on`), or back. */

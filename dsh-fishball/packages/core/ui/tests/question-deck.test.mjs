@@ -1580,21 +1580,28 @@ for (const [row, draft, attachments, outcome] of CLICKS) {
  * typed after the set-up: since the rework (2026-12-12, R3) walking to the row through another question card swaps
  * the composer's draft to that card's.
  */
+/** What a plain Enter does: answers the expanded question; DSH's own; swallowed (R3-H2: stale with a card still expanded). */
+const ENTER = Object.freeze({ answers: 'answers', dsh: 'dsh', swallowed: 'swallowed' })
+const ENTER_DOES = Object.freeze({
+  [ENTER.answers]: 'is captured as the expanded question\'s answer',
+  [ENTER.dsh]: 'behaves exactly as normal: DSH\'s handler sees it, nothing posted, no card affected',
+  [ENTER.swallowed]: 'is swallowed (R3-H2, fix round 3: the stream stale while the card is still expanded in the open window): no POST, DSH\'s handler never sees it, the draft untouched',
+})
 const EXPANDED = Object.freeze([
-  ['all hold (control)', async () => {}, true],
-  ['the window closed by a click outside', (d) => closeDeck(d), false],
+  ['all hold (control)', async () => {}, ENTER.answers],
+  ['the window closed by a click outside', (d) => closeDeck(d), ENTER.dsh],
   ['a contributed (non-answerable) row in front', async (d) => {
     let s = await d.state()
     for (let i = 0; i < 4 && !s.deck?.front?.rows.length; i++) s = await stepNext(d)
     assert.equal(s.deck?.front?.rows.length, 1, 'precondition: the row is in front: ' + show(s.deck?.front))
-  }, false],
-  ['another session', (d) => d.switchSession(OTHER), false],
-  ['a stale stream (no live frame)', (d) => d.fail(false), false],
-  ['a closed stream (no live frame)', (d) => d.fail(true), false],
-  ['the other conversation\'s composer', async () => {}, false, true],
+  }, ENTER.dsh],
+  ['another session', (d) => d.switchSession(OTHER), ENTER.dsh],
+  ['a stale stream (no live frame)', (d) => d.fail(false), ENTER.swallowed],
+  ['a closed stream (no live frame)', (d) => d.fail(true), ENTER.swallowed],
+  ['the other conversation\'s composer', async () => {}, ENTER.dsh, true],
 ])
-for (const [row, setUp, intercepts, other = false] of EXPANDED) {
-  deckCase('DECK-SEND-DT-04', row, 'R2: ' + row + ' → a plain Enter ' + (intercepts ? 'is captured as the expanded question\'s answer' : 'behaves exactly as normal: DSH\'s handler sees it, nothing posted, no card affected'), async (t) => {
+for (const [row, setUp, outcome, other = false] of EXPANDED) {
+  deckCase('DECK-SEND-DT-04', row, 'R2: ' + row + ' → a plain Enter ' + ENTER_DOES[outcome], async (t) => {
     const cards = freeCards(2, 'FBTEST-COND')
     const frame = deckFrame(cards, [contributedRow('fbtest-cond-row', 'FBTEST-COND row')])
     const d = await opened(t, frame, { rowSlot: true, otherComposer: true, width: GEOM.wide })
@@ -1602,12 +1609,12 @@ for (const [row, setUp, intercepts, other = false] of EXPANDED) {
     await d.setDraft(DRAFT.words)
     const written = (await d.setDrafts()).length
     await d.enter([], other)
-    if (intercepts) {
+    if (outcome === ENTER.answers) {
       await assertPosts(d, [answerBody(cards[0], cards[0].questions[0], [], DRAFT.words)], row)
       assert.equal(await dshSaw(d, 'key'), 0, 'DSH saw a captured send')
       return
     }
-    assert.equal(await dshSaw(d, 'key', other), 1, 'DSH\'s handler saw it')
+    assert.equal(await dshSaw(d, 'key', other), outcome === ENTER.dsh ? 1 : 0, outcome === ENTER.dsh ? 'DSH\'s handler saw it' : 'DSH\'s handler saw a swallowed send')
     await assertNoPost(d, row)
     assert.equal((await d.input()).draft, DRAFT.words, 'DSH\'s draft untouched')
     assert.deepEqual((await d.setDrafts()).slice(written), [], 'no draft written by the Enter')
@@ -2240,7 +2247,7 @@ deckCase('DECK-CLOSE-ST-01', 'double close', 'R13 / UI-3: two clicks outside the
 
 
 // ============================================================================ staleness, storage faults, a host without the input face
-deckCase('DECK-STALE-ST-01', 'stale locks', 'a stale stream locks the options and Skip and shows the stale notice (a send then reaches DSH: no live frame); a fresh frame unlocks them', async (t) => {
+deckCase('DECK-STALE-ST-01', 'stale locks', 'a stale stream locks the options and Skip and shows the stale notice (a send while the card stays expanded is swallowed: send-guard\'s SEND-GUARD-STALE rows); a fresh frame unlocks them', async (t) => {
   const card = qCard([single('q1', 'FBTEST-STALE a?', ['Yes', 'No']), single('q2', 'FBTEST-STALE b?', ['Yes', 'No'])])
   const d = await opened(t, deckFrame([card]))
   await d.fail(false)
