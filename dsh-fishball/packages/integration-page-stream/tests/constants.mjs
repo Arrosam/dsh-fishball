@@ -49,10 +49,14 @@ export const TASKBOARD = Object.freeze({
   zoneParam: 'tz',
   /**
    * The board is read-only to the owner since e3c8ceaa (no POST board): a task is added by Fishball's
-   * own tool (docs/plugins/fishball-taskboard.md §3, taskboard_add {tasks:[{title}]}).
+   * own tool (docs/plugins/fishball-taskboard.md §3, taskboard_add {tasks:[{title, status, block?}]}).
+   * Since Task Board v4 (9cd23c91) a new task needs a creation status, in_progress or blocked. The task
+   * is blocked on a time hook far in the future: an in_progress task without a session wakes Fishball
+   * after every turn, and each wake rewrites the board's activity, so the board would never settle on
+   * one view for the frame-equals-GET check.
    */
   addTool: 'taskboard_add',
-  addArgs: (title) => ({ tasks: [{ title }] }),
+  addArgs: (title) => ({ tasks: [{ title, status: 'blocked', block: { reason: 'fbtest-ps waits', hook: { kind: 'time', at: '2099-01-01T00:00:00Z' } } }] }),
   title: 'fbtest-ps task',
   /** A board view field that is the host's clock at the read, so two reads never agree on it. */
   clock: 'now',
@@ -105,12 +109,15 @@ export const TB_PAGE = Object.freeze({
       }],
       // The Home scope's counts (every task on the board), as GET board answers them.
       home: TB_PAGE.counts(titles.length),
-      tasks: titles.map((title, i) => ({ id: 't_00000000-0000-4000-8000-00000000000' + i, project_id: TB_PAGE.project.id, project_path: TB_PAGE.project.name, title, note: '', status: 'todo', version: 1, createdAt: 1, updatedAt: 1 })),
+      tasks: titles.map((title, i) => ({ id: 't_00000000-0000-4000-8000-00000000000' + i, project_id: TB_PAGE.project.id, project_path: TB_PAGE.project.name, title, note: '', status: 'in_progress', version: 1, createdAt: 1, updatedAt: 1 })),
     },
   }),
-  /** Task board v3: the reserved Default Project, its folder-row hook, and a todo-only count of every status. */
+  /**
+   * Task board v3: the reserved Default Project, its folder-row hook, and a count of every status. Task Board
+   * v4 (9cd23c91) has no todo: the fixture's tasks are in_progress, the status a new work task starts in.
+   */
   project: Object.freeze({ id: 'p_default', name: 'Default Project', hook: 'data-fishball-project' }),
-  counts: (todo) => ({ in_progress: 0, blocked: 0, awaiting_review: 0, watching: 0, todo, done: 0, dropped: 0 }),
+  counts: (inProgress) => ({ in_progress: inProgress, blocked: 0, awaiting_review: 0, watching: 0, done: 0, dropped: 0 }),
   titles: Object.freeze({ first: 'fbtest-conn task first', second: 'fbtest-conn task second', hidden: 'fbtest-conn task while hidden' }),
   invalid: Object.freeze([['null', null], ['a string', 'fbtest-not-a-board']]),
 })
