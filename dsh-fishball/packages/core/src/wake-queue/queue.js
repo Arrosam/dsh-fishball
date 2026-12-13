@@ -1,0 +1,363 @@
+/**
+ * The one wake queue (owner-approved design docs/design/wake-queue, decisions D1-D6; ARCH "One
+ * rule", "The only driver", "Persistence and failure boundaries"): the durable ordered set of
+ * pending wake records of one manager instance, its single resettable deadline, the synchronous
+ * take of the whole eligible set and the one-update settlement of its members. It decides nothing
+ * about idleness, activation or sending: the driver asks `dueAt` and `take`; the host observations
+ * call `settle`, `restore` and `applied`.
+ *
+ * Record lifecycle: `enqueue` (durable) -> pending -> `take` (in memory only: the record stays
+ * durable and pending, hidden from later takes) -> `settle` (durable: removed from pending, a
+ * terminal outcome recorded) -> `applied` (durable: the outcome's domain projections are done).
+ * `restore` returns handed members to pending; `discard` withdraws unhanded ones. A registered
+ * source view (`registerSource`) vets its records' currency and receives their outcomes. A crash before
+ * settlement replays the members at the next start (ARCH "Atomicity limit").
+ *
+ * Deterministic: the only clock is the injected `now`, sampled on the storage writer when a
+ * record is added (ARCH "Input contract"); no timer lives here.
+ */
+import { createHash } from 'node:crypto'
+import { WAKE_CLASS, WAKE_ORIGIN, WAKE_ORIGIN_RULE, WAKE_REFUSAL, WAKE_RELEASE, wakeClassOf } from 'fishball-shared/wake-source'
+import { WAKE_QUEUE } from '../../contracts/constants.js'
+import { journalLimits } from '../manager/journal-limits.js'
+import { WAKE_STORE, wakeRefusal } from './store.js'
+
+const plain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
+const text = (value) => typeof value === 'string' && value !== ''
+const invalid = () => { throw wakeRefusal(WAKE_REFUSAL.invalid) }
+const plainPrototype = (value) => [Object.prototype, null].includes(Object.getPrototypeOf(value))
+
+/**
+ * A deep, frozen copy of JSON data with object keys sorted, so equal data has one serialization
+ * (the conflict check compares occurrences by it); anything else is refused `wake-invalid`.
+ * Taken synchronously, so the caller's later mutation cannot change what is stored.
+ */
+function jsonSnapshot(value) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
+  if (typeof value === 'number') return Number.isFinite(value) ? value : invalid()
+  if (Array.isArray(value)) return Object.freeze(value.map(jsonSnapshot))
+  if (!plain(value) || !plainPrototype(value)) invalid()
+  return Object.freeze(Object.fromEntries(Object.keys(value).sort().map((key) => [key, jsonSnapshot(value[key])])))
+}
+
+const digest = (value) => createHash(WAKE_STORE.messageIdDigest).update(value).digest(WAKE_STORE.messageIdDigestEncoding)
+const identityOf = (record) => JSON.stringify([record.source, record.key])
+const seqSet = (records) => new Set(records.map((record) => record.seq))
+
+/**
+ * One validated, snapshotted occurrence (`CoreWakeInput`): its class derived from its origin's rule
+ * (`wakeClassOf`), and `print`, the digest of what makes it this occurrence (origin, class,
+ * summary, payloadRef): the same identity with another print is a conflicting reuse.
+ * Authenticating the origin is the caller's (the public `enqueueWake` derives it; ruling b).
+ */
+function inputOf(raw) {
+  if (!plain(raw) || !text(raw.source) || !text(raw.key) || typeof raw.summary !== 'string') invalid()
+  const kind = wakeClassOf(raw.origin, raw.wake)
+  if (kind === undefined || !(raw.payloadRef === undefined || plain(raw.payloadRef))) invalid()
+  const payloadRef = raw.payloadRef === undefined ? undefined : jsonSnapshot(raw.payloadRef)
+  const print = digest(JSON.stringify([raw.origin, kind, raw.summary, payloadRef ?? null]))
+  return Object.freeze({ origin: raw.origin, class: kind, source: raw.source, key: raw.key, summary: raw.summary, ...(payloadRef ? { payloadRef } : {}), print })
+}
+
+/** The inputs of one `enqueue` call, validated and snapshotted before any await. */
+export const inputsOf = (events) => Object.freeze((Array.isArray(events) ? events : [events]).map(inputOf))
+
+/**
+ * The composite message id of a handoff: `WAKE_STORE.messageIdPrefix` plus a digest of its member
+ * sequence numbers. The same members give the same id (a retry of an unadmitted handoff, as the
+ * legacy batches were redelivered under their id); other members another id.
+ * @param {readonly number[]} seqs - in `seq` order.
+ */
+export const messageIdOf = (seqs) => WAKE_STORE.messageIdPrefix + digest(seqs.join(',')).slice(0, WAKE_STORE.messageIdDigestChars)
+
+/** Whether `id` is a composite wake message's id (a restored inbox copy core may own). */
+export const isWakeMessageId = (id) => typeof id === 'string' && id.startsWith(WAKE_STORE.messageIdPrefix)
+
+/**
+ * Adds `inputs` to `state` in order, all or none (the pure reducer of `enqueue` and of the
+ * import): each new identity gets the next `seq`, `timeMs` and, when ordinary, `dueAtMs`. An
+ * identity already pending (handed included) or retained as terminal with the same print is an
+ * idempotent replay; with another print the whole call is refused `wake-conflict`.
+ * @returns {{state: object, value: readonly object[]}} the added records (`state` unchanged when none).
+ */
+export function appendTo(state, inputs, { timeMs, dueAtMs }) {
+  const known = new Map([...state.terminal, ...state.pending].map((entry) => [identityOf(entry), entry.print]))
+  const added = []
+  let seq = state.nextSeq
+  for (const input of inputs) {
+    const print = known.get(identityOf(input))
+    if (print === input.print) continue
+    if (print !== undefined) throw wakeRefusal(WAKE_REFUSAL.conflict)
+    known.set(identityOf(input), input.print)
+    added.push(Object.freeze({ seq: seq++, ...input, timeMs, ...(input.class === WAKE_CLASS.ordinary ? { dueAtMs } : {}) }))
+  }
+  if (added.length === 0) return { state, value: Object.freeze([]) }
+  return { state: { ...state, nextSeq: seq, pending: [...state.pending, ...added] }, value: Object.freeze(added) }
+}
+
+const deckOf = (record) => record.payloadRef?.[WAKE_STORE.deckField]
+const heldUntilClose = (record) => WAKE_ORIGIN_RULE[record.origin].release === WAKE_RELEASE.onDeckClose
+
+/**
+ * The eligible records among `available` (in order) and the ones among them that trigger a wake:
+ * - a card answer is eligible only beside a pending close of its round (D6); a close that releases
+ *   no answer is control metadata only and triggers nothing (no empty turn: ARCH "Close boundary");
+ * - context never triggers; immediate and ordinary records do (`dueAt` says when).
+ */
+function eligibility(available) {
+  const closed = new Set(available.filter((record) => record.origin === WAKE_ORIGIN.deckClose).map(deckOf).filter((deck) => deck !== undefined))
+  const eligible = available.filter((record) => !heldUntilClose(record) || closed.has(deckOf(record)))
+  const released = new Set(eligible.filter(heldUntilClose).map(deckOf))
+  const triggers = eligible.filter((record) => record.class !== WAKE_CLASS.context
+    && (record.origin !== WAKE_ORIGIN.deckClose || released.has(deckOf(record))))
+  return { eligible, triggers }
+}
+
+/** The delay setting (whole seconds) as milliseconds; outside its range it reads as the default (WAKE_QUEUE.delay). */
+function delayMsOf(seconds) {
+  const D = WAKE_QUEUE.delay
+  const valid = Number.isSafeInteger(seconds) && seconds >= D.minSeconds && seconds <= D.maxSeconds
+  return (valid ? seconds : D.defaultSeconds) * D.msPerSecond
+}
+
+/**
+ * Drops the oldest terminal identities past the notice journal's dedupe retention (journal-limits.js:
+ * trimmed back to `keys` once they pass `keys` plus the slack), never one whose outcome still waits
+ * for its domain projections (ARCH: retain terminal keys until those projections are durable).
+ */
+function retain(state, limits) {
+  if (state.terminal.length <= limits.compactAbove) return state
+  const unapplied = new Set(state.settled.map((entry) => entry.messageId))
+  let excess = state.terminal.length - limits.keys
+  const terminal = []
+  for (const entry of state.terminal) {
+    if (excess > 0 && !unapplied.has(entry.messageId)) excess -= 1
+    else terminal.push(entry)
+  }
+  return { ...state, terminal }
+}
+
+const terminalOf = (outcome, messageId) => (record) => Object.freeze({ source: record.source, key: record.key, print: record.print, outcome, messageId })
+
+/** Removes `records` from pending and retains their terminal identities (`settled`: the outcome awaiting projections, if any). */
+function closeOut(state, records, outcome, messageId, settled) {
+  const gone = seqSet(records)
+  return {
+    ...state,
+    pending: state.pending.filter((record) => !gone.has(record.seq)),
+    settled: settled === undefined ? state.settled : [...state.settled, settled],
+    terminal: [...state.terminal, ...records.map(terminalOf(outcome, messageId))],
+  }
+}
+
+/**
+ * The queue over an open store (store.js `openWakeStore`).
+ * @param options.store - the open store.
+ * @param options.now - `() => number`: the injected clock, milliseconds.
+ * @param options.delaySeconds - `() => unknown`: the `wake.quietWindowSeconds` setting now; a save
+ *   applies from the next ordinary record (its deadline is stored with it).
+ * @param options.retention - `() => unknown`: the `noticeJournal` settings whose `keys` bound the
+ *   retained terminal identities (journal-limits.js); default its defaults.
+ * @param options.warn - `(error) => void`: a source view's failed outcome projection (retried by `replayOutcomes`).
+ */
+export function createWakeQueue({ store, now, delaySeconds, retention = () => undefined, warn = () => {} }) {
+  /** In-memory handoffs: message id -> its members (records) in `seq` order. Never persisted. */
+  const handoffs = new Map()
+  const handed = new Set()
+  const listeners = new Set()
+  /** Registered source views by origin (`registerSource`). */
+  const views = new Map()
+  let closed = false
+
+  function emit() {
+    for (const listener of listeners) { try { listener() } catch { /* a listener never fails the queue */ } }
+  }
+  /** Commits `reduce(state, clock)` (clock sampled on the writer) and notifies listeners when it changed the state. */
+  async function update(reduce) {
+    let changed = false
+    const value = await store.commit((state) => {
+      const result = reduce(state, { nowMs: now(), delayMs: delayMsOf(delaySeconds()) })
+      changed = result.state !== state
+      return changed ? { ...result, state: retain(result.state, journalLimits(retention())) } : result
+    })
+    if (changed) emit()
+    return value
+  }
+  /** Keeps only the members of `messageId`'s handoff outside `gone`, and unhides `gone`. */
+  function release(messageId, gone) {
+    for (const seq of gone) handed.delete(seq)
+    const kept = (handoffs.get(messageId) ?? []).filter((record) => !gone.has(record.seq))
+    if (kept.length === 0) handoffs.delete(messageId)
+    else handoffs.set(messageId, Object.freeze(kept))
+  }
+  const available = () => (closed ? [] : store.read().pending.filter((record) => !handed.has(record.seq)))
+  /** Whether a record's source view (if any) still holds it current; a throwing view fails closed. */
+  function current(record) {
+    const view = views.get(record.origin)
+    try { return view === undefined || view.isCurrent(record) === true } catch (error) { warn(error); return false }
+  }
+  const selected = (include) => eligibility(available().filter((record) => current(record) && include(record)))
+  const all = () => true
+
+  function applied(messageId) {
+    return update((state) => {
+      const settled = state.settled.filter((entry) => entry.messageId !== messageId)
+      return { state: settled.length === state.settled.length ? state : { ...state, settled }, value: undefined }
+    })
+  }
+  /**
+   * Applies one settled outcome to the registered source views of its members (outside the writer,
+   * ARCH "Settle"), then records it applied. A failed view leaves it unapplied for `replayOutcomes`.
+   * Members of an origin with no view have no projection here.
+   */
+  async function project(entry) {
+    let complete = true
+    for (const member of entry.members) {
+      const view = views.get(member.origin)
+      if (view === undefined) continue
+      try { await view.settle(member, entry.outcome) } catch (error) { complete = false; warn(error) }
+    }
+    if (complete) await applied(entry.messageId)
+  }
+
+  return Object.freeze({
+    /**
+     * Durably records one occurrence or an array of them (one storage update, all or none, in order).
+     * Resolves once recorded or already known; rejects with a `WAKE_REFUSAL` code.
+     * @param {object|readonly object[]} events - `CoreWakeInput`s.
+     */
+    async enqueue(events) {
+      const inputs = inputsOf(events)
+      await update((state, { nowMs, delayMs }) => appendTo(state, inputs, { timeMs: nowMs, dueAtMs: nowMs + delayMs }))
+    },
+    /**
+     * Withdraws pending, unhanded records by identity (`{source, key}`), recording them as terminal
+     * `discarded` (a later replay of the same key stays a duplicate); a handed record is never
+     * rewritten. Resolves to the discarded records.
+     */
+    discard(identities) {
+      const wanted = new Set(identities.map(identityOf))
+      return update((state) => {
+        const gone = state.pending.filter((record) => wanted.has(identityOf(record)) && !handed.has(record.seq))
+        if (gone.length === 0) return { state, value: Object.freeze([]) }
+        return { state: closeOut(state, gone, WAKE_STORE.outcome.discarded, null), value: Object.freeze(gone) }
+      })
+    },
+    /** The pending records not handed, in `seq` order (read-only). */
+    pending: () => Object.freeze(available()),
+    /**
+     * When the eligible set is due, in clock milliseconds, or null when nothing triggers (empty,
+     * context only, or answers of open decks): the earliest arrival of an immediate record (D1, D3,
+     * D6: it ends the delay), else the highest-seq ordinary record's stored deadline (ARCH "The only
+     * driver"; a changed setting moves no stored deadline).
+     * @param include - `(record) => boolean`: the driver's source eligibility (holds, safety); an
+     *   excluded record keeps its durable deadline outside the runnable set.
+     */
+    dueAt(include = all) {
+      const { triggers } = selected(include)
+      let due = null
+      for (const record of triggers) if (record.class === WAKE_CLASS.immediate && (due === null || record.timeMs < due)) due = record.timeMs
+      if (due !== null || triggers.length === 0) return due
+      return triggers[triggers.length - 1].dueAtMs
+    },
+    /**
+     * Synchronously detaches every eligible record `include` accepts into one handoff and returns
+     * `{messageId, members}`, or null when none is eligible. With the `messageId` of a handoff still
+     * tracked it extends that handoff (a direct step already carrying a queue message). Records
+     * committed later belong to the next take. No I/O: the driver calls it on its synchronous
+     * linearization path; whether the set is due is the driver's question (`dueAt`).
+     */
+    take({ include = all, messageId } = {}) {
+      const { eligible } = selected(include)
+      if (eligible.length === 0) return null
+      const id = messageId !== undefined && handoffs.has(messageId) ? messageId : messageIdOf(eligible.map((record) => record.seq))
+      const members = Object.freeze([...(handoffs.get(id) ?? []), ...eligible].sort((a, b) => a.seq - b.seq))
+      handoffs.set(id, members)
+      for (const record of eligible) handed.add(record.seq)
+      emit()
+      return Object.freeze({ messageId: id, members })
+    },
+    /** The members a handoff still tracks, or an empty list. */
+    members: (messageId) => handoffs.get(messageId) ?? Object.freeze([]),
+    /**
+     * Returns a handoff's members (those of `seqs`, default all) to pending with their stored
+     * deadlines, not a fresh debounce: no admission happened. Returns the restored records.
+     */
+    restore(messageId, seqs) {
+      const tracked = handoffs.get(messageId) ?? []
+      const chosen = seqs === undefined ? undefined : new Set(seqs)
+      const restored = tracked.filter((record) => chosen === undefined || chosen.has(record.seq))
+      if (restored.length === 0) return Object.freeze([])
+      release(messageId, seqSet(restored))
+      emit()
+      return Object.freeze(restored)
+    },
+    /**
+     * Settles members of a message in ONE durable update: removes them from pending, records their
+     * terminal identities and the outcome awaiting its domain projections (`unapplied`). Members:
+     * the tracked handoff's (those of `seqs`, default all); for a message this process does not
+     * track (a copy restored from before a restart) the pending, unhanded records of `seqs`.
+     * Members no longer pending are skipped. Resolves to the settled entry, or null when none was.
+     * @param {string} outcome - a `WAKE_STORE.outcome` value.
+     */
+    async settle(messageId, outcome, seqs) {
+      if (!text(messageId) || !Object.values(WAKE_STORE.outcome).includes(outcome)) invalid()
+      const tracked = handoffs.get(messageId)
+      if (tracked === undefined && seqs === undefined) return null
+      const chosen = new Set(seqs ?? tracked.map((record) => record.seq))
+      const ours = tracked === undefined ? undefined : seqSet(tracked)
+      const owns = (record) => chosen.has(record.seq) && (ours === undefined ? !handed.has(record.seq) : ours.has(record.seq))
+      const entry = await update((state) => {
+        const members = state.pending.filter(owns)
+        if (members.length === 0) return { state, value: null }
+        const settled = Object.freeze({ messageId, outcome, members: Object.freeze(members) })
+        return { state: closeOut(state, members, outcome, messageId, settled), value: settled }
+      })
+      if (entry !== null && tracked !== undefined) release(messageId, seqSet(entry.members))
+      if (entry !== null) project(entry).catch(warn)
+      return entry
+    },
+    /** Settled outcomes whose domain projections are not yet recorded as applied, oldest first (replayed after a restart). */
+    unapplied: () => Object.freeze([...store.read().settled]),
+    /**
+     * Records that a message's outcome projections are durable (those no source view applies); its
+     * terminal identities may then be compacted.
+     */
+    applied,
+    /**
+     * Registers a core-internal source view `{origin, isCurrent(record), settle(record, outcome)}`:
+     * `isCurrent` (synchronous, no I/O) keeps an obsolete record out of `dueAt` and `take` while it
+     * stays durable (the source may `discard` it); `settle` (idempotent) is called once per settled
+     * member of its origin, and again by `replayOutcomes` for an outcome not yet applied. One view per
+     * origin. Returns the unregister.
+     */
+    registerSource(view) {
+      if (!Object.hasOwn(WAKE_ORIGIN_RULE, view?.origin) || typeof view.isCurrent !== 'function' || typeof view.settle !== 'function' || views.has(view.origin)) invalid()
+      views.set(view.origin, view)
+      emit()
+      return () => { if (views.get(view.origin) === view) views.delete(view.origin) }
+    },
+    /**
+     * Applies every outcome settled but not yet applied, oldest first (ARCH "Restart": replay
+     * unapplied outcomes before reconstructing pending work). Register the source views first.
+     */
+    async replayOutcomes() {
+      for (const entry of store.read().settled) await project(entry)
+    },
+    /**
+     * Runs a reducer `(state, {nowMs, delayMs}) => {state, value}` on the writer: the one-time
+     * import's port (migration.js), never a producer's.
+     */
+    update,
+    /** Calls `listener()` after every change of the pending or handed set; returns the unsubscribe. */
+    onChange(listener) { listeners.add(listener); return () => listeners.delete(listener) },
+    /** Fences the queue: no handoff survives, later takes find nothing and writes are refused `wake-closed`. */
+    close() {
+      closed = true
+      handoffs.clear()
+      handed.clear()
+      listeners.clear()
+      return store.close()
+    },
+  })
+}
