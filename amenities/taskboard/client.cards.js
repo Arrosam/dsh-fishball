@@ -61,18 +61,17 @@ window.__ModuleLoader__.load({
           long ? disclosure({ className: S.link, open, onClick: () => view.flip(BOARD.flip.note + id) }, view.t(open ? 'showLess' : 'showMore')) : null)
       }
 
-      /** What keeps a task going: its running sessions, else the wake line; "Waiting for you" (a waiting session blocks the task) and an unconfirmed delivery stay beside running work. */
+      /** What keeps a task going: its running sessions, else the wake line; "Waiting for you" stays beside running work. */
       const BESIDE_RUNNING = Object.freeze([BOARD.wakeState.waitingForOwner])
       /** A task's or a procedure step's wake line (`text`: its wake's copy, if any). */
       const WakeLine = ({ wake, text }) => (text ? h('span', { [HOOK.wake]: wake.state }, text) : null)
       function WakeMeta({ t, task, clock }) {
         const running = runningOf(task)
         const wake = running === 0 || BESIDE_RUNNING.includes(task.wake?.state) ? wakeText(t, task.wake, clock) : null
-        if (running === 0 && !wake && !task.wake?.delivery) return null
+        if (running === 0 && !wake) return null
         return h('div', { className: S.meta },
           running > 0 ? h('span', { className: S.running, [HOOK.running]: running }, plural(t, 'running', running)) : null,
-          h(WakeLine, { wake: task.wake, text: wake }),
-          task.wake?.delivery ? h('span', { [HOOK.delivery]: task.wake.delivery }, t('deliveryUnconfirmed')) : null)
+          h(WakeLine, { wake: task.wake, text: wake }))
       }
 
       /** The quote the board puts in Fishball's composer: one JSON object, the full id and the title as shown. */
@@ -227,7 +226,7 @@ window.__ModuleLoader__.load({
           steps.length > 0 ? h('ul', { className: S.cardSteps }, steps.map((step) => h('li', { key: step.id, className: S.cardStep, [HOOK.step]: step.id, [HOOK.stepState]: step.status },
             h('div', { className: S.cardStepHead },
               h('span', { className: S.stepName }, step.name), step.review ? h(LoopMark, { t }) : null, h(StepBadge, { t, state: step.status }),
-              // Each step is woken like a task (the owner, m06860): its own wake line.
+              // Each step keeps its own wake line even when the task has a single follow-up.
               step.wake ? h(WakeLine, { wake: step.wake, text: wakeText(t, step.wake, view.clock) }) : null,
               isStepReview(step) ? h(Approve, { view, decision: REVIEW_DECISION.step(view, task, step) }) : null),
             h(StepSessions, { t, sessions: sessionsOfStep(task, step), step })))) : null)

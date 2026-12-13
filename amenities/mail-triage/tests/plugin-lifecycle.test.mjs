@@ -102,7 +102,7 @@ for (const [id, label, changes, field] of [
 
 // TS-15: saved ON, a bound row needs the core's hand-off API; without it the row does not start.
 for (const [id, label, manager, starts] of [
-  ['TS-15', 'a manager without notify', { notify: undefined }, false],
+  ['TS-15', 'a manager without enqueueWake', { enqueueWake: undefined }, false],
   ['TS-15', 'a manager without registerMailWakePolicy', { registerMailWakePolicy: undefined }, false],
   ['TS-15 control', 'a complete manager', {}, true],
 ]) {
@@ -114,15 +114,14 @@ for (const [id, label, manager, starts] of [
   })
 }
 
-test('TS-04 PUSH switched ON with a model and no consent field, mail announced by the transport is read at once (no timer fired) and reaches the manager once through its policy: sender, subject and reason, never the body', CASE, async (t) => {
+test('TS-04 PUSH switched ON with a model and no consent field, mail announced by the transport is read at once (no timer fired) and reaches the manager once through its policy: sender, subject and reason at guarded ingress, never the body', CASE, async (t) => {
   const notices = []
   let policy
   const r = await scriptedRow(t, { manager: {
     registerMailWakePolicy(callback) { policy = callback; return () => { policy = undefined } },
-    async notify(message) {
-      const allowed = policy?.({ dedupeKey: message.dedupeKey })
-      notices.push({ ...message, allowed })
-      return allowed ? { status: 'queued', delivery: 'admitted' } : { status: 'held', delivery: 'pending' }
+    async enqueueWake(message) {
+      const allowed = policy?.({ dedupeKey: message.key })
+      notices.push({ message, allowed })
     },
   } })
   const { http, sdk } = r.row
@@ -138,11 +137,13 @@ test('TS-04 PUSH switched ON with a model and no consent field, mail announced b
   assert.ok(await until(() => sdk.calls.streams.length > 0, WATCH_MS), 'the announced mail is read and classified with no timer fired')
   for (let step = 0; step < MAX_STEPS && !notices.length; step++) await r.nextTimer()
   assert.equal(notices.length, 1)
-  const [{ dedupeKey, pluginId, text, wake, allowed }] = notices
-  assert.deepEqual([pluginId, wake, allowed], [PLUGIN_ID, true, true], 'manager policy approves the actual durable outbox key at handoff')
-  assert.ok(dedupeKey.startsWith(PLUGIN_ID + ':'))
-  for (const shown of [SUBJECT, MAIL.sender, IMPORTANT_REASON]) assert.ok(text.includes(shown), shown)
-  assert.ok(!text.includes(MAIL.body))
+  const [{ message, allowed }] = notices
+  assert.deepEqual([message.source, message.wake, allowed], [PLUGIN_ID, true, true], 'the live policy recognizes the queued head')
+  assert.ok(message.key.startsWith(PLUGIN_ID + ':'))
+  for (const shown of [SUBJECT, MAIL.sender, IMPORTANT_REASON]) assert.ok(message.summary.includes(shown))
+  assert.ok(!JSON.stringify(message).includes(MAIL.body))
+  assert.equal(policy({ dedupeKey: message.key, phase: 'admission' }), true)
+  assert.equal(policy({ dedupeKey: message.key + '-not-head', phase: 'admission' }), false)
   assert.deepEqual(sdk.calls.streams.map(({ provider, model }) => ({ provider, model })), [PRIMARY])
   assert.deepEqual(r.row.logs, [], 'no lifecycle errors')
   await r.row.stop()

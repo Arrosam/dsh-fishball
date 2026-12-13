@@ -135,6 +135,9 @@ async function executeNative(ctx, request, policy, stillCurrent) {
       return result
     } }
   } })
+  // This isolated batch deliberately has no log: DSH appends neither tool calls nor results
+  // to the manager turn. workingDirectory.ensure serializes access per session. The active
+  // agent supplies policy and cancellation scope, not a requirement to wait between turns.
   const batch = await executeToolBatch(request, pipeline, () => 1)
   // Around or post policy may veto an actual match, but never manufacture one from a failure.
   return verified ? batch : undefined
