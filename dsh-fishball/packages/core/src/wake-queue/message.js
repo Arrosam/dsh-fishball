@@ -11,6 +11,7 @@
  */
 import { freezeMessage } from '@deepseek-ai/dsh-llm'
 import { decodeWakeSource, wakeSource, WAKE_SOURCE } from 'fishball-shared/wake-source'
+import { assembleWake } from './notices.js'
 
 /** `role`: the composite's role (ARCH: a role-`user` message, never owner-sourced: its source is `WAKE_SOURCE.kind`). */
 export const WAKE_MESSAGE = Object.freeze({ role: 'user' })
@@ -25,6 +26,15 @@ export const WAKE_MESSAGE = Object.freeze({ role: 'user' })
 export function freezeWakeMessage(messageId, { content, items }) {
   return freezeMessage({ id: messageId, role: WAKE_MESSAGE.role, content, source: wakeSource(items) })
 }
+
+/**
+ * The frozen composite message of a handoff's members: card E's `assembleWake(records, present)`
+ * frozen under `messageId` (`freezeWakeMessage`).
+ * @param {string} messageId - the handoff's id.
+ * @param {readonly object[]} records - its members (queue records), in `seq` order.
+ * @param {(record: object) => object[]|undefined} present - a source's own blocks for a member, or undefined for its summary.
+ */
+export const buildWakeMessage = (messageId, records, present) => freezeWakeMessage(messageId, assembleWake(records, present))
 
 /** Whether `message` is a composite wake message (by its source kind; the id prefix alone is queue.js `isWakeMessageId`). */
 export const isWakeMessage = (message) => message?.source?.kind === WAKE_SOURCE.kind

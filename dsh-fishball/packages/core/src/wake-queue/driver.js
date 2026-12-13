@@ -34,7 +34,7 @@ import { HOST } from '../events/constants.js'
 import { codeOf } from '../events/diagnostics.js'
 import { createHandover } from '../events/handover.js'
 import { CONNECTOR_WAKE } from '../events/wake.js'
-import { freezeWakeMessage, verifyAdmission } from './message.js'
+import { buildWakeMessage, verifyAdmission } from './message.js'
 import { isWakeMessageId } from './queue.js'
 import { WAKE_STORE } from './store.js'
 
@@ -81,15 +81,13 @@ export function connectorSourceView(source) {
 
 /**
  * @param options.queue - the open queue (queue.js `createWakeQueue`).
- * @param options.assemble - `(records, present) => {content, items}`: card E's pure `assembleWake`
- *   (wake-queue/notices.js), injected so this module does not fix its owner's file.
  * @param options.activate - `() => Promise<agent>`: the session owner's background activation
  *   (manager/session.js `activate`); its publication calls `bind`.
  * @param options.now - `() => number`: the clock, milliseconds (the queue's).
  * @param options.timers - `{setTimeout, clearTimeout}`; default the global ones.
  * @param options.logger - `{warn}` background log.
  */
-export function createWakeDriver({ queue, assemble, activate, now, timers = globalThis, logger }) {
+export function createWakeDriver({ queue, activate, now, timers = globalThis, logger }) {
   let ready = false
   let closed = false
   /** The current published manager's binding `{agent}`: a new object per publication, so an old gate never matches. */
@@ -216,7 +214,7 @@ export function createWakeDriver({ queue, assemble, activate, now, timers = glob
     if (handoff === null) return undefined
     disarm()
     try {
-      const message = freezeWakeMessage(handoff.messageId, assemble(handoff.members, present))
+      const message = buildWakeMessage(handoff.messageId, handoff.members, present)
       frozen.set(handoff.messageId, message)
       return message
     } catch (error) {
