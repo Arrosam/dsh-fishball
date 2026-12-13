@@ -39,6 +39,12 @@
  *   stays queued, with no callback. A restart enqueues every pending occurrence again under the same
  *   key (an idempotent replay), and the queue replays outcomes it could not apply (the tool's
  *   "Delivery can repeat after a crash");
+ * - gated startup (card O cutover, defect O-02): with `deferStart` nothing is dispatched until
+ *   `start(migration)`. `start` first imports the store's pending occurrences through the queue's
+ *   import coordinator (wake-queue/migration.js), so legacy occurrences share the persisted upgrade
+ *   window instead of being replayed with an ordinary delay, and only then enables the dispatch loop;
+ * - `wakeSource.ownsOccurrence` tells the inbox restore check which occurrence ids this producer
+ *   still holds pending for a session;
  * - the agent gets `schedule_create`, `schedule_list`, `schedule_update` and `schedule_delete`
  *   with the schedule tool's names and parameters, so the persona and the model's habits carry
  *   over from the main DSH. They are registered only into the scope the caller passes to
@@ -164,6 +170,18 @@ const LOG = Object.freeze({
   malformed: '%d stored reminder(s) were ignored as malformed',
   dispatchStopped: 'the reminder dispatch stopped (%s)',
   noSpace: '%d due reminder(s) wait for space in the reminder store (%s)',
+  importSkipped: 'the reminder store is unavailable; its occurrences were not imported into the wake queue',
+})
+
+/**
+ * The deferred start (card O cutover). `source` is this producer's stable name in the queue's
+ * migration record (wake-queue/migration.js importSource), beside 'notice-journal' and 'mail-wakes'.
+ */
+const MIGRATION = Object.freeze({ source: 'schedule-occurrences' })
+const START_ERROR = Object.freeze({
+  notDeferred: 'fishball-native-reminders: start() applies only to reminders created with deferStart',
+  closed: 'fishball-native-reminders: the reminders were closed before start()',
+  noMigration: 'fishball-native-reminders: start() needs a migration coordinator with importSource()',
 })
 
 /** Fields a reminder view keeps; target ids and Host bookkeeping never leave this module. */
@@ -406,8 +424,12 @@ async function readBounded(file, maxBytes) {
  *   does not own (a target it delegates to `next()` with an `undefined` answer: no live Agent).
  * @param {(event: object) => Promise<void>} [options.enqueueWake] - core's own wake-queue port
  *   (`CoreWakeInput`; resolves once durably recorded). Without it no occurrence can be delivered.
+ * @param {boolean} [options.deferStart=false] - suppress all dispatch until `start(migration)`
+ *   (card O cutover). False keeps today's behavior: dispatch starts once the store loaded.
  * @returns {{ registerTools: (tools: {register(definition: object): () => void}) => () => void,
- *   wakeSource: {origin: string, ready: Promise<void>, isCurrent(item: object): boolean, settle(item: object, outcome: string): Promise<void>},
+ *   wakeSource: {origin: string, ready: Promise<void>, isCurrent(item: object): boolean, settle(item: object, outcome: string): Promise<void>,
+ *     ownsOccurrence(sessionId: string, occurrenceId: string): boolean},
+ *   start: (migration: {importSource: Function}) => Promise<void>,
  *   close: () => void }}
  *   `registerTools` registers the four schedule tools into the given DSH `tools` service (an agent
  *   scope's) and returns one disposer that removes all four; `wakeSource` is this producer's view for
@@ -418,12 +440,15 @@ export function createReminders(ctx, options = {}) {
   if (!ctx || typeof ctx.get !== 'function' || typeof ctx.on !== 'function') {
     throw new TypeError('fishball-native-reminders: a Cordis context with get() and on() is required')
   }
-  const { resolveAgent, enqueueWake } = options ?? {}
+  const { resolveAgent, enqueueWake, deferStart = false } = options ?? {}
   if (resolveAgent !== undefined && typeof resolveAgent !== 'function') {
     throw new TypeError('fishball-native-reminders: resolveAgent must be a function')
   }
   if (enqueueWake !== undefined && typeof enqueueWake !== 'function') {
     throw new TypeError('fishball-native-reminders: enqueueWake must be a function')
+  }
+  if (typeof deferStart !== 'boolean') {
+    throw new TypeError('fishball-native-reminders: deferStart must be a boolean')
   }
   const profile = ctx.get('profileContext')
   if (typeof profile?.home !== 'string' || !path.isAbsolute(profile.home)) {
@@ -446,6 +471,11 @@ export function createReminders(ctx, options = {}) {
   // The occurrence ids the queue durably recorded in this process; a restart starts empty, so every
   // pending occurrence is enqueued again under its same key (an idempotent replay, module header).
   const queued = new Set()
+  // The dispatch gate: open from the outset unless `deferStart`, then opened once by `start`.
+  // While shut, a drive request is only remembered (`requested`), so nothing is marked or enqueued.
+  let started = !deferStart
+  // The in-flight or fulfilled `start`; cleared when it rejects, so the cutover may retry it.
+  let starting
 
   const ready = load()
 
@@ -611,6 +641,14 @@ export function createReminders(ctx, options = {}) {
     payloadRef: REMINDER_WAKE.ref(task.record.id, task.pending.messageId),
   })
 
+  /**
+   * The tasks with a pending occurrence that `accept` keeps, oldest occurrence first. The sort is
+   * stable, so equal instants keep the store's persisted order: the same order on every call.
+   */
+  const pendingOldestFirst = (accept) => tasks
+    .filter((task) => task.pending !== undefined && accept(task))
+    .sort((left, right) => Date.parse(left.pending.occurrenceAt) - Date.parse(right.pending.occurrenceAt))
+
   /** The task whose pending occurrence a queue record names, by its key and payloadRef (undefined: no longer current). */
   const taskOfItem = (record) => tasks.find((task) => task.record.id === record?.payloadRef?.reminderId
     && task.pending?.messageId === record.payloadRef.occurrenceId && REMINDER_WAKE.key(task.sessionId, task.pending.messageId) === record.key)
@@ -624,9 +662,7 @@ export function createReminders(ctx, options = {}) {
    * an occurrence (through that writer) while this waits for its storage.
    */
   async function enqueuePending() {
-    const waiting = tasks
-      .filter((task) => task.pending !== undefined && !queued.has(task.pending.messageId) && !failed.has(task.record.id))
-      .sort((left, right) => Date.parse(left.pending.occurrenceAt) - Date.parse(right.pending.occurrenceAt))
+    const waiting = pendingOldestFirst((task) => !queued.has(task.pending.messageId) && !failed.has(task.record.id))
     for (const task of waiting) {
       if (closed) return
       try {
@@ -732,7 +768,7 @@ export function createReminders(ctx, options = {}) {
   function requestDrive() {
     if (closed) return
     requested = true
-    if (driving) return
+    if (!started || driving) return
     driving = true
     void (async () => {
       try {
@@ -750,6 +786,52 @@ export function createReminders(ctx, options = {}) {
         scheduleNext()
       }
     })()
+  }
+
+  /**
+   * The deferred start (`deferStart`; card O cutover, defect O-02). One-shot: a call while one is in
+   * flight, or after one succeeded, answers that same promise and imports nothing again. A rejected
+   * start leaves the gate shut and may be called again; the coordinator records a source once, so a
+   * retry never imports twice.
+   *
+   * Pre-existing cutoff: an occurrence is pre-existing exactly when it is recorded as its task's
+   * `pending` occurrence in the store when `start` collects (after the load). While the gate is shut
+   * no occurrence becomes pending (only the dispatch loop marks one), so this is the set the load
+   * found, less any settled, retimed or deleted since. Those are imported, oldest first, through the
+   * coordinator's one upgrade window, then marked as queued so the ordinary loop never enqueues them
+   * again (`cleanup` runs at every start, also when the source was recorded by an earlier process).
+   * Everything without a pending occurrence (a task due at load or falling due before `start`, one
+   * created or retimed between load and `start`) is left to the ordinary loop, which marks it and
+   * enqueues it with the ordinary delay. The two sets are disjoint, so no occurrence takes both paths.
+   *
+   * A store that could not be read is not imported (an empty import would be recorded for good and
+   * its occurrences never imported once it is fixed); the store stays untouched and closed, and
+   * `start` opens the gate over it, which delivers nothing.
+   */
+  function start(migration) {
+    starting ??= openGate(migration).catch((error) => {
+      starting = undefined
+      throw error
+    })
+    return starting
+  }
+
+  async function openGate(migration) {
+    if (!deferStart) throw new Error(START_ERROR.notDeferred)
+    if (typeof migration?.importSource !== 'function') throw new TypeError(START_ERROR.noMigration)
+    await ready
+    if (closed) throw new Error(START_ERROR.closed)
+    if (storeClosed) logger?.warn(LOG.importSkipped)
+    else {
+      await migration.importSource({
+        name: MIGRATION.source,
+        collect: () => ({ events: pendingOldestFirst(() => true).map((task) => ({ legacyId: task.pending.messageId, event: wakeOf(task) })) }),
+        cleanup: ({ mapping }) => { for (const { legacyId } of mapping) queued.add(legacyId) },
+      })
+    }
+    if (closed) throw new Error(START_ERROR.closed)
+    started = true
+    requestDrive()
   }
 
   function close() {
@@ -925,7 +1007,11 @@ export function createReminders(ctx, options = {}) {
     ready,
     isCurrent: (item) => !closed && taskOfItem(item) !== undefined,
     settle,
+    // The inbox restore check: true while `occurrenceId` is the pending occurrence of a task of
+    // `sessionId` in the loaded store (false before the load, after close, or once it settled).
+    ownsOccurrence: (sessionId, occurrenceId) => !closed
+      && tasks.some((task) => task.sessionId === sessionId && task.pending?.messageId === occurrenceId),
   })
 
-  return Object.freeze({ registerTools, wakeSource, close })
+  return Object.freeze({ registerTools, wakeSource, start, close })
 }
