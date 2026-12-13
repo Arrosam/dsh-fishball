@@ -314,7 +314,9 @@ window.__ModuleLoader__.load({
         function writeDraft(draft, now = port.read(), actions = port.actions) {
           const same = now.draft === draft.text && now.occurrences.length === 0 && !now.claim && documentOf(draft) === draft.text
           fence = { sessionId: now.sessionId, text: draft.text, rev: same ? now.draftRev : null }
-          actions.setDraft(documentOf(draft))
+          // Even a blank-to-blank handoff needs a history boundary. Do not manufacture an
+          // editor write just to stop Undo from recovering text erased by the previous owner.
+          if (!same || draft.text !== '') actions.setDraft(documentOf(draft))
         }
         /**
          * Whether the undo (`redo` false) or redo gesture would cross the fence: an undo while the composer shows
