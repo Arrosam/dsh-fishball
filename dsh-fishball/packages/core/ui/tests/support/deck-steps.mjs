@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { chromeBinary } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { BROWSER, DECK_LIVE } from './deck-live.mjs'
-import { HOOK } from './deck-cards.mjs'
+import { HOOK, WORDS } from './deck-cards.mjs'
 
 /** How long a step polls the page, and how often (ms). */
 const POLL = Object.freeze({ budgetMs: 3000, everyMs: 30 })
@@ -52,12 +52,18 @@ export const pickedLabels = (s) => s.deck.front.options.filter((o) => o.checked 
 /** Click each option label in turn on the front card. */
 export async function pick(d, clicks) { for (const label of clicks) await d.clickOn(HOOK.option(label)) }
 /**
- * Skip over typed text (the owner's confirmed decision, 2026-12-13): the first click only shows "click again to skip";
- * the second click while it shows skips (and discards the draft once taken).
+ * Skip over typed text (the owner's confirmed decision, 2026-12-13): the first click only asks. Asserted before the
+ * second click: exactly the Skip confirmation tooltip shows, the same card is still in front and nothing more was posted
+ * (each a failure, never a timed-out poll's last state). Then the second click, while it shows, skips.
  */
 export async function skipWithText(d) {
+  const front = await frontKey(d)
+  const posts = (await d.posts()).length
   await d.clickOn(HOOK.skip)
-  await until(d, (s) => s.tooltips.length > 0)
+  const s = await until(d, (x) => x.tooltips.length > 0)
+  assert.deepEqual(s.tooltips.map((tip) => tip.text), [WORDS.skipTooltip], 'the first Skip click shows its confirmation: ' + show(s.tooltips))
+  assert.equal(s.deck?.front?.key ?? null, front, 'the first Skip click leaves the same card in front')
+  assert.equal((await d.posts()).length, posts, 'the first Skip click posts nothing')
   await d.clickOn(HOOK.skip)
 }
 /** Act by 'press' and wait until the deck has moved on: the front is another card or the window is gone. */

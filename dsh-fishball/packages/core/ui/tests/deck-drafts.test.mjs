@@ -67,8 +67,8 @@
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { DECK_LIVE, deckLive } from './support/deck-live.mjs'
-import { MANAGER, OTHER, RETIRED_STORE, STORE, WORDS, answerBody, contributedRow, deckFrame, entryKey, free, multi, qCard, single } from './support/deck-cards.mjs'
-import { GESTURE, PLAIN_KEY, QUIET_MS, REDO, SEND_WAYS, UNDO, assertDraft, assertNoPost, assertPosts, bodiesOf, clickBackTab, closeDeck, confirmBy, deckCase, dshSaw, frontKey, gestureOn, openedWith, pick, pickedLabels, show, sleep, stepNext, switchTo, until, untilValue } from './support/deck-steps.mjs'
+import { HOOK, MANAGER, OTHER, RETIRED_STORE, STORE, WORDS, answerBody, contributedRow, deckFrame, entryKey, free, multi, qCard, single } from './support/deck-cards.mjs'
+import { GESTURE, PLAIN_KEY, QUIET_MS, REDO, SEND_WAYS, UNDO, assertDraft, assertNoPost, assertPosts, bodiesOf, clickBackTab, closeDeck, confirmBy, deckCase, dshSaw, frontKey, gestureOn, openedWith, outsideSpot, pick, pickedLabels, show, skipWithText, sleep, stepNext, switchTo, until, untilValue } from './support/deck-steps.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -344,19 +344,18 @@ deckCase('DECK-DRAFT-ST-09', 'pick on an unbound card', 'R5/R6: two single-choic
 })
 
 // ============================================================================ R7 Skip with text asks first, then discards the draft
-const SKIP = '[data-fishball-deck-front] [data-fishball-deck-skip]'
 for (const [row, kept] of [['B without a kept draft', false], ['B with a kept draft', true]]) {
   deckCase('DECK-DRAFT-ST-05', row, 'R7 (confirmed decision): text and an image on A; Skip on A → only the "click again to skip" tooltip: nothing posted, no composer call, A still in front; Skip again while it shows → {id, selected: []} posted; once taken A\'s draft is discarded (setDraft(\'\'), its image removed then released, nothing kept under A), then B\'s own draft (' + (kept ? 'its kept text loaded and its image added' : 'nothing more written') + '); Enter on B never answers it with A\'s text', async (t) => {
     const { d, A, B } = kept ? await keptOnB(t) : await twoCards(t)
     await compose(d, DR.a, [ID.a1])
     const m = await mark(d)
-    await d.clickOn(SKIP)
+    await d.clickOn(HOOK.skip)
     const tip = await until(d, (x) => x.tooltips.length > 0)
-    assert.equal(tip.tooltips.length, 1, 'the skip confirmation tooltip')
+    assert.deepEqual(tip.tooltips.map((x) => x.text), [WORDS.skipTooltip], 'the skip confirmation tooltip')
     assert.equal(tip.deck.front.key, entryKey(A), 'A still in front')
     assert.deepEqual(await bodiesOf(d), [], 'the first click posts nothing')
     assert.deepEqual(await since(d, m), { setDrafts: [], removed: [], released: [], added: [] }, 'the first click touches no draft')
-    await confirmBy(d, () => d.clickOn(SKIP))
+    await confirmBy(d, () => d.clickOn(HOOK.skip))
     await assertPosts(d, [answerBody(A, A.questions[0], [])], 'the confirmed skip')
     const want = kept ? DR.bKept : ''
     await assertDraft(d, want, 'B\'s own draft in the composer')
@@ -370,6 +369,38 @@ for (const [row, kept] of [['B without a kept draft', false], ['B with a kept dr
     const bodies = await bodiesOf(d)
     assert.ok(!bodies.some((b) => b.cards?.[0]?.cardId === B.cardId && b.cards[0].answers[0].custom === DR.a), 'B answered with A\'s text: ' + show(bodies))
     if (!kept) assert.equal(bodies.length, 1, 'the blank Enter on B posted nothing')
+  })
+}
+
+/** A held confirmed Skip settles: [row, the route's answer, whether core took it]. */
+const HELD_SKIP = Object.freeze([
+  ['taken', Object.freeze({ status: 200, json: Object.freeze({ ok: true }) }), true],
+  ['refused', DR.refused, false],
+])
+for (const [row, reply, taken] of HELD_SKIP) {
+  deckCase('DECK-DRAFT-ST-16', row, 'R7 (the skip discards only on acceptance): text and an image on A, B behind; Skip confirmed (two clicks) with the route holding the skip → while it is pending A\'s text and image stay in the composer: no setDraft, nothing removed or released; ' + (taken ? 'taken → only then setDraft(\'\'), the image removed then released, nothing kept under A' : 'refused → A back in front with the refusal, its text and image still in the composer: nothing cleared, removed or released'), async (t) => {
+    const { d, A } = await twoCards(t)
+    await compose(d, DR.a, [ID.a1])
+    await d.reply({ hold: true, ...reply })
+    const m = await mark(d)
+    await skipWithText(d)
+    await untilValue(() => d.posts(), (p) => p.length === 1)
+    await assertUntouched(d, m, 'the confirmed skip pending')
+    assert.deepEqual(await d.input().then((i) => [i.draft, i.attachmentIds]), [DR.a, [ID.a1]], 'the text and image intact while the skip is pending')
+    await d.release()
+    if (taken) {
+      await untilValue(() => since(d, m), (c) => c.released.length > 0)
+      await sleep(QUIET_MS)
+      assert.deepEqual(await since(d, m), { setDrafts: [''], removed: [ID.a1], released: [ID.a1], added: [] }, 'discarded only once taken')
+      assert.deepEqual(await d.input().then((i) => [i.draft, i.attachmentIds]), ['', []])
+      assert.equal(Object.hasOwn(await keptTexts(d), entryKey(A)), false, 'nothing kept under A')
+    } else {
+      const s = await until(d, (x) => x.deck?.front?.key === entryKey(A) && (x.deck.front.refused ?? []).length > 0)
+      assert.equal(s.deck?.front?.key, entryKey(A), 'A back in front with the refusal')
+      await assertUntouched(d, m, 'the skip refused')
+      assert.deepEqual(await d.input().then((i) => [i.draft, i.attachmentIds]), [DR.a, [ID.a1]], 'the text and image intact after the refusal')
+    }
+    await assertPosts(d, [answerBody(A, A.questions[0], [])], 'the one skip')
   })
 }
 
@@ -404,6 +435,26 @@ deckCase('DECK-DRAFT-ST-06', 'close and reopen', 'R8 (confirmed decision: closin
   await assertDraft(d, DR.a, 'A\'s draft back again')
   await confirmBy(d, () => d.enter())
   await assertPosts(d, [answerBody(A, A.questions[0], [], DR.a, [DR.att.a1])])
+})
+
+/** NEW-3 (the fix owner's review, 2026-12-14): when DSH's Send is clicked after the closing click (ms), and the bound under which that click still falls inside the closing. */
+const CLOSING_SEND = Object.freeze({ atMs: 120, withinMs: 300 })
+deckCase('DECK-DRAFT-ST-17', 'native Send while closing', 'R8 / NEW-3: text on A; the window closed by a click outside and DSH\'s Send button clicked ' + CLOSING_SEND.atMs + 'ms into the closing → DSH\'s own Send handler sees the click (a chat send), no question answer is posted, the window does not reopen and stays closed', async (t) => {
+  const { d } = await twoCards(t)
+  await d.setDraft(DR.a)
+  const p = await outsideSpot(d)
+  const start = Date.now()
+  await d.click(p.x, p.y)
+  await sleep(Math.max(0, CLOSING_SEND.atMs - (Date.now() - start)))
+  const at = Date.now() - start
+  await d.clickSend()
+  assert.ok(at < CLOSING_SEND.withinMs, 'precondition: Send clicked during the closing (' + at + 'ms after the closing click)')
+  const s = await until(d, (x) => x.deck === null)
+  assert.equal(s.deck, null, 'the window closed')
+  await sleep(QUIET_MS)
+  assert.equal(await dshSaw(d, 'click'), 1, 'DSH\'s own Send handler saw the click')
+  assert.deepEqual(await bodiesOf(d), [], 'no question answer posted')
+  assert.equal((await d.state()).deck, null, 'the window stays closed')
 })
 
 // ============================================================================ R9 a contributed row in front
@@ -701,9 +752,11 @@ async function assertGestures(d, list, stopped, note) {
     if (type === 'keydown') assert.equal(got.prevented, stopped, note + ': ' + name + ' default-prevented')
   }
 }
-deckCase('DECK-DRAFT-ST-15', 'undo isolation', 'M1 (ST): opened on A, nothing written by the deck → undo and redo pass; B given a kept text, back on A (the deck wrote \'\') → undo stopped; B\'s tab (the deck wrote its kept text) → undo and redo stopped; the owner types → both pass; the owner\'s text back to exactly the written one (another revision) → undo stopped, redo passes; Enter answers B (200, setDraft(\'\')) → undo stopped while still empty; the owner types → undo passes; a plain "z" always passes', async (t) => {
+deckCase('DECK-DRAFT-ST-15', 'undo isolation', 'M1 (ST): opened on A (an ownership change with nothing to write: NEW-1, every ownership change fences history) → undo and redo held, a plain "z" passes; B given a kept text, back on A (the deck wrote \'\') → undo stopped; B\'s tab (the deck wrote its kept text) → undo and redo stopped; the owner types → both pass; the owner\'s text back to exactly the written one (another revision) → undo stopped, redo passes; Enter answers B (200, setDraft(\'\')) → undo stopped while still empty; the owner types → undo passes; a plain "z" always passes', async (t) => {
   const { d, A, B } = await twoCards(t)
-  await assertGestures(d, [...UNDO, ...REDO, ...PLAIN_KEY], false, 'no deck write yet')
+  await assertGestures(d, [...UNDO, ...REDO], true, 'opened on A: the initial empty ownership fences history without a write')
+  await assertGestures(d, PLAIN_KEY, false, 'opened on A')
+  assert.deepEqual(await d.setDrafts(), [], 'precondition: nothing written by the deck')
   await switchFor(d, B, '')
   await compose(d, DR.bKept)
   await switchFor(d, A, '')
@@ -1098,7 +1151,7 @@ deckCase('DECK-DRAFT-NH3-ST-06', 'same-text rewrite', 'N-H3 (the undo fence, a s
   await walk(d, REDO, (x) => x === typed, 'redo of the owner\'s own edit')
   await assertIsolated(d, m, [LINT], 'after the rewrite')
 })
-deckCase('DECK-DRAFT-NH3-ST-07', 'same-text bind', 'N-H3 (the undo fence, a same-text bind): A typed in three steps and then emptied by the owner; B (no kept draft) by its tab (\'\' written into the empty composer); the owner types "b1" → for each redo gesture: one undo back to \'\', the redo passes ("b1" back); then every undo gesture ' + WALK + ' times held at \'\' and every redo brings back only "b1"; never A\'s text', async (t) => {
+deckCase('DECK-DRAFT-NH3-ST-07', 'same-text bind', 'N-H3 (the undo fence, a same-text bind): A typed in three steps and then emptied by the owner; B (no kept draft) by its tab (an ownership change: nothing written into the empty composer, history fenced); the owner types "b1" → for each redo gesture: one undo back to \'\', the redo passes ("b1" back); then every undo gesture ' + WALK + ' times held at \'\' and every redo brings back only "b1"; never A\'s text', async (t) => {
   const { d } = await typedOnA(t, freeCard, { cleared: true })
   const m = await pickMark(d)
   const typed = 'b1'
@@ -1107,6 +1160,77 @@ deckCase('DECK-DRAFT-NH3-ST-07', 'same-text bind', 'N-H3 (the undo fence, a same
   await walk(d, REDO, (x) => x === typed, 'redo of the owner\'s own edit')
   await assertIsolated(d, m, [], 'after the bind')
 })
+// ---------------------------------------------------------------------------- NEW-1: ownership changes fence history without a write (A/B/C)
+deckCase('DECK-DRAFT-NH3-ST-08', 'empty Skip', 'NEW-1 (A): A typed in three steps, then emptied by the owner; Skip on A (an empty draft: one click, no confirmation) taken → B (no kept draft) in front, nothing written; every undo and redo gesture ' + WALK + ' times held at \'\', never A\'s text; the owner types on B → its own undo step passes and its redo too', async (t) => {
+  const [A, B] = [freeCard('A'), freeCard('B')]
+  const d = await deckOf(t, [A, B], { history: true })
+  for (const text of A_TEXTS) await d.setDraft(text)
+  await d.setDraft('')
+  const m = await pickMark(d)
+  await confirmBy(d, () => d.clickOn(HOOK.skip))
+  await assertPosts(d, [answerBody(A, A.questions[0], [])], 'the empty skip, no confirmation')
+  assert.equal(await frontKey(d), entryKey(B), 'B in front')
+  await walk(d, [...UNDO, ...REDO], (x) => x === '', 'B after the empty skip')
+  await assertIsolated(d, m, [], 'after the empty skip')
+  await assertOwnStepRedoes(d, '', 'b1', 'B\'s own edit')
+})
+deckCase('DECK-DRAFT-NH3-ST-09', 'post-settlement unbound history', 'NEW-1 (B): A typed in three steps and sent (the route holding it); the owner types a late edit meanwhile; taken → the late edit stays, unbound; the owner empties the composer → B (no kept draft) owns it, nothing written; every undo and redo gesture ' + WALK + ' times held at \'\', never A\'s text nor the late edit', async (t) => {
+  const [A, B] = [freeCard('A'), freeCard('B')]
+  const d = await deckOf(t, [A, B], { history: true })
+  for (const text of A_TEXTS) await d.setDraft(text)
+  await d.reply({ hold: true, status: 200, json: { ok: true } })
+  await d.enter()
+  await untilValue(() => d.posts(), (p) => p.length === 1)
+  await d.setDraft(DR.meanwhile)
+  const m = await pickMark(d)
+  await d.release()
+  await until(d, (x) => x.deck?.front?.key === entryKey(B))
+  await sleep(QUIET_MS)
+  assert.equal((await d.input()).draft, DR.meanwhile, 'the late edit stays')
+  assert.equal(await boundKey(d), null, 'bound to no card')
+  await d.setDraft('')
+  assert.equal(await untilValue(() => boundKey(d), (key) => key === entryKey(B)), entryKey(B), 'B owns the emptied composer')
+  await walk(d, [...UNDO, ...REDO], (x) => x === '', 'B after the settlement')
+  await assertIsolated(d, m, [], 'after the settlement')
+})
+deckCase('DECK-DRAFT-NH3-ST-10', 'empty chat entering a question', 'NEW-1 (C): on a fresh page the owner types chat in three steps, then empties it; the window opened on A (no kept draft: nothing saved, nothing written) → every undo and redo gesture ' + WALK + ' times held at \'\', never the chat text; the owner types on A → its own undo step passes and its redo too', async (t) => {
+  const [A, B] = [freeCard('A'), freeCard('B')]
+  const d = await live.open(t, { history: true })
+  await d.deliver(deckFrame([A, B]))
+  for (const text of A_TEXTS) await d.setDraft(text)
+  await d.setDraft('')
+  const m = await pickMark(d)
+  await d.openDeck()
+  assert.equal(await frontKey(d), entryKey(A), 'opened on A')
+  assert.equal(await untilValue(() => boundKey(d), (key) => key === entryKey(A)), entryKey(A), 'A owns the composer')
+  // walk() names its guard texts "A's"; here they are the owner's earlier chat steps.
+  await walk(d, [...UNDO, ...REDO], (x) => x === '', 'A after the empty chat')
+  await assertIsolated(d, m, [], 'entering A')
+  await assertOwnStepRedoes(d, '', 'a1 own', 'A\'s own edit')
+})
+/** How A's submission is sent before the late edit: [row, the send (the route holds the post)]. */
+const LATE_AFTER = Object.freeze([
+  ['an accepted answer', (d) => d.enter()],
+  ['an accepted Skip', skipWithText],
+])
+for (const [row, send] of LATE_AFTER) {
+  deckCase('DECK-DRAFT-NH3-ST-11', row, 'NEW-1 (the transition into unbound): A typed in three steps; ' + row + ' sent with the route holding it; the owner types a late edit meanwhile; taken → the late edit stays, bound to no card; before it is erased every undo gesture ' + WALK + ' times is held: the late edit preserved, never the submitted text nor A\'s earlier steps', async (t) => {
+    const [A, B] = [freeCard('A'), freeCard('B')]
+    const d = await deckOf(t, [A, B], { history: true })
+    for (const text of A_TEXTS) await d.setDraft(text)
+    await d.reply({ hold: true, status: 200, json: { ok: true } })
+    await send(d)
+    await untilValue(() => d.posts(), (p) => p.length === 1)
+    await d.setDraft(DR.meanwhile)
+    await d.release()
+    await until(d, (x) => x.deck?.front?.key === entryKey(B))
+    await sleep(QUIET_MS)
+    assert.equal((await d.input()).draft, DR.meanwhile, 'precondition: the late edit stays')
+    assert.equal(await boundKey(d), null, 'precondition: bound to no card')
+    await walk(d, UNDO, (x) => x === DR.meanwhile, 'undo over the retained late edit')
+    assert.equal((await d.input()).draft, DR.meanwhile, 'the late edit preserved')
+  })
+}
 
 // ============================================================================ R3-H2 the undo fence without a live stream
 /** How the asks stream drops while the window stays open: [row, act]. */
