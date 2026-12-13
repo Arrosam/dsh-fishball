@@ -26,7 +26,10 @@ export interface FishballQuestion {
 export interface FishballQuestionCard {
   readonly kind: 'question'
   readonly cardId: string
+  readonly version: string
   readonly handle: string
+  readonly requiresAnswer?: true
+  readonly source?: string
   readonly sessionId: string
   readonly questions: readonly FishballQuestion[]
   readonly askedAt: number
@@ -36,7 +39,7 @@ export interface FishballQuestionCard {
    * pending again and the panel marks them with these answers. `returnedAt` (epoch ms) names the
    * return, so the panel marks it and the notices announce it once.
    */
-  readonly returnedAnswers?: readonly { readonly id: string; readonly selected: readonly string[]; readonly custom?: string; readonly returnedAt: number }[]
+  readonly returnedAnswers?: readonly { readonly id: string; readonly selected: readonly string[]; readonly custom?: string; readonly returnedAt: number; readonly reason?: string }[]
 }
 
 /**
@@ -45,20 +48,38 @@ export interface FishballQuestionCard {
  */
 export interface FishballQuestionReply {
   readonly cardId: string
+  /** Echo the offered card version, including the provider's question binding. */
+  readonly version: string
   readonly answers: readonly { readonly id: string; readonly selected: readonly string[]; readonly custom?: string }[]
 }
 
-/**
- * POST one send of the pile (the user, 2026-11-30): every own card answered in it, distinct cardIds,
- * all or nothing, delivered to Fishball as ONE message. A bare `FishballQuestionReply` body is
- * still accepted as a send of that one card.
- */
-export interface FishballQuestionSend {
-  readonly cards: readonly FishballQuestionReply[]
+/** POST deck-close. Only the current manager's live round can release answers. */
+export interface FishballDeckClose {
+  readonly sessionId: string
+  readonly deckId: string
 }
+
+/** POST answer. Retry the identical body, including the same submissionId, on uncertain acceptance. */
+export interface FishballQuestionSend extends FishballDeckClose {
+  readonly submissionId: string
+  readonly cards: readonly FishballQuestionReply[]
+  readonly attachments?: readonly (
+    | { readonly type: 'file'; readonly receiptId: string }
+    | { readonly type: 'image'; readonly mediaType: string; readonly data: string; readonly name?: string }
+  )[]
+}
+
+/** Durable acceptance, never a model-delivery receipt. Empty dismissal returns closed: false. */
+type DeckRefusal = { readonly ok: false; readonly code: string }
+type DeckAccepted = { readonly ok: true; readonly closed: boolean }
+export type FishballDeckResult = DeckAccepted | DeckRefusal
+export type FishballAnswerResult = (DeckAccepted & { readonly queued: true }) | DeckRefusal
 
 /** Snapshot on the asks-only SSE route and the shared page stream's asks topic. */
 export interface AskCardFrame {
   readonly managerSessionId: string | null
+  readonly deckId: string | null
+  /** Answers and skips held in the current round, not including previously closed rounds. */
+  readonly queuedCount: number
   readonly cards: readonly FishballQuestionCard[]
 }
