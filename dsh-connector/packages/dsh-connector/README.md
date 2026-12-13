@@ -1,5 +1,49 @@
 # dsh-agent-connector
 
+**Let other agents and your phone drive this DeepSeek Harness (DSH).** Any MCP client (Claude Code, your own scripts, another DSH) connects with its own token to start sessions, read them and answer their permission requests, questions and plan reviews. Fishball itself is in [`dsh-fishball-bundle`](../../../README.md).
+
+## What it does for you
+
+- **Connect any MCP agent with one token.** One `dsht_...` token per agent, over MCP with OAuth 2.1 (client credentials for scripts, a browser approval page for interactive clients).
+- **Pair a phone by QR code.** Create a token, choose **Connect a phone: Tunnel**, and scan the QR; the connector runs a Cloudflare Quick Tunnel with no account or configuration.
+- **Hand over and take back.** Every session menu gets **Hand over to <agent>**; a managed session shows **Managed by <agent>** and **Take back**.
+- **A Watchdog that stays in scope.** The bundled `dsh-connector-watchdog` checks supervised sessions against their goal with its own model and approves only permission requests that fall within the allowed scope.
+- **Sign this DSH in to other DSHs.** The bundled `dsh-connector-adapter` lets this DSH's agent use another DSH's connector.
+
+## Install
+
+1. Quit DSH, then run `dsh plugin --profile web add dsh-agent-connector` (replace `web` with your profile). It brings the Watchdog and the adapter with it.
+2. Start DSH and open **Plugins → Fishball connector → Access tokens → New token**. Name it after the agent, click **Create** and copy the `dsht_...` value.
+3. Give the token to your agent with this DSH's MCP endpoint, `http://127.0.0.1:<port>/api/agent/mcp`, or choose **Tunnel** under the token to pair a phone.
+
+## Safety
+
+- A token is shown once. Switch it off or delete it to cut its agent off at once; its sessions return to you.
+- An agent reaches only the sessions it started or that you handed over.
+- Plain HTTP is accepted only on loopback addresses; anything else needs HTTPS.
+- The phone tunnel runs only while a switched-on token has chosen it, and stops with DSH. TLS ends at Cloudflare's edge, so Cloudflare can see that traffic.
+
+## Which package do I need?
+
+| You want | Install |
+| --- | --- |
+| Fishball on the DSH you work in (most people) | [`dsh-fishball-bundle`](../../../README.md) only (catalog entry `dsh-fishball`). It already contains this connector, so do not add it again. |
+| Other agents or a phone to drive this DSH, without Fishball | **dsh-agent-connector** only |
+| Fishball in its own DSH that manages other DSHs (advanced) | [`fishball-core`](../../../dsh-fishball/packages/core/README.md) on the dedicated DSH, plus **dsh-agent-connector** on each managed DSH |
+
+## Screenshots
+
+![Screenshot: a new token's phone pairing panel with the QR code, the token and the tunnel hostname blurred](assets/screenshots/c1-phone-pairing.png)
+![Screenshot: the Access tokens list with three agents: Fishball (hosted), Claude Code and Phone](assets/screenshots/c2-tokens.png)
+![Screenshot: the Handover to menu listing Fishball and Claude Code, beside a session managed by Fishball](assets/screenshots/c3-hand-over.png)
+![Screenshot: Watchdog settings with a judge model chosen and Supervise new sessions switched on](assets/screenshots/c4-watchdog.png)
+![Screenshot: the OAuth approval page asking for a token to authorize Claude Code](assets/screenshots/c5-approval-page.png)
+![Screenshot: a terminal where a small MCP client starts a session on this DSH and reads its result](assets/screenshots/c6-external-agent.png)
+
+---
+
+## Reference
+
 A DeepSeek Harness (DSH) plugin that lets external agents manage this DSH's sessions. It serves a
 generic MCP endpoint with its own OAuth 2.1 authorization server. An agent with a token can start
 sessions, message them, read them, and answer their permission requests, questions and plan
