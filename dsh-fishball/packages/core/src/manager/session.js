@@ -211,6 +211,12 @@ function composePresentation(agentCtx, live, ptc, logger, options) {
  *   in the agent's own scope, after the persona, on create and on every resume.
  * @param {(live: object) => Promise<void>} options.published - awaited once the session is opened
  *   and composed; recovery that may drive the agent belongs here, never in setup.
+ * @param {(live: object) => void} [options.prepareWake] - the wake queue driver's restored-input
+ *   housekeeping (wake-queue/driver.js `prepare`), run in the agent-created hook before DSH releases
+ *   queued input, so a composite copy an earlier process left is never admitted on its own.
+ * @param {(live: object) => void} [options.unpublished] - told synchronously that `live` stops being
+ *   the manager, before a clear stops its turn and archives it and on close (the wake driver's
+ *   `unbind`), so nothing is handed to a session that is being archived.
  * @param {() => ({provider: string, model: string, reasoningEffort?: string}|undefined)} options.model
  *   - core's own Fishball model setting, or undefined when unset.
  * @param {() => (boolean|undefined)} [options.ptc] - Fishball's stored PTC setting.
@@ -224,7 +230,7 @@ function composePresentation(agentCtx, live, ptc, logger, options) {
  */
 export function createManagerSession(ctx, options) {
   if (!ctx || typeof ctx.get !== 'function') throw usage(MANAGER_SESSION.message.context)
-  const { setup, published, prepareMailWake, model, ptc = () => MANAGER_PTC.default } = options ?? {}
+  const { setup, published, prepareMailWake, prepareWake, unpublished, model, ptc = () => MANAGER_PTC.default } = options ?? {}
   if (typeof setup !== 'function' || typeof published !== 'function' || typeof model !== 'function') {
     throw usage(MANAGER_SESSION.message.options)
   }
@@ -671,6 +677,11 @@ export function createManagerSession(ctx, options) {
     return live
   }
 
+  /** Tells `unpublished` that the published agent stops being the manager. */
+  function unpublish() {
+    if (agent !== undefined) unpublished?.(agent)
+  }
+
   /** One preparation owner: concurrent activations share it. */
   function prepare() {
     if (switching !== undefined) return switching.then(prepare, prepare)
@@ -767,6 +778,8 @@ export function createManagerSession(ctx, options) {
     const registry = requireRegistry(MANAGER_SESSION.registryArchive)
     const old = sessionId
     if (closed) unavailable()
+    // Fence the old binding first (ARCH "Restart": on session clear fence it before stop/archive).
+    unpublish()
     await stopTurn(old)
     if (closed) unavailable()
     unborn = newSessionId()
@@ -846,6 +859,8 @@ export function createManagerSession(ctx, options) {
     // just the persona. Recovery can wake the agent and must stay outside factory maintenance.
     stopWatchingAgents = ctx.on?.(MANAGER_SESSION.agentCreated, async ({ agent: live, signal }) => {
       if (closed || live.id !== sessionId) return
+      // Remove restored composite wake copies (their members are still queued) before DSH releases them.
+      prepareWake?.(live)
       // Reconcile restored mail before DSH can admit queued work, including native opens.
       await prepareMailWake?.(live)
       // DSH admits no queued input until this hook settles, whatever wakes the manager (page, notice, reminder,
@@ -864,6 +879,7 @@ export function createManagerSession(ctx, options) {
   function close() {
     if (closed) return
     closed = true
+    unpublish()
     lifetime.abort()
     stopWatchingAgents?.()
     listeners.clear()
