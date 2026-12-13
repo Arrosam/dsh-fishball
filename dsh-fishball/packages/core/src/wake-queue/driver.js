@@ -1,0 +1,430 @@
+/**
+ * The wake queue's driver (owner-approved design docs/design/wake-queue, card C; ARCH "The only
+ * driver", "Linearization point", "Direct-message drain"): the ONE place that decides when Fishball
+ * is idle and starts an automatic turn. Producers only enqueue (queue.js); nothing else sends.
+ *
+ * - Binding: it follows only the current published manager agent (`bind` from the session's
+ *   publication, `unbind` before a clear stops it). Callbacks of an older binding change nothing
+ *   but the outcome of their own messages.
+ * - Check: posted off the publication stack (one coalesced microtask) on every queue change,
+ *   publication, start, timer expiry, idle edge and turn end. Not due: one unref'd timer for the
+ *   stored deadline. Due with no live manager: activate it through the session owner, then start
+ *   over from current facts. Due but busy (a turn, or someone else's maintenance): one coalesced
+ *   `whenIdle` continuation, never a spinning timer.
+ * - Gate: `runMaintenance` takes the agent exclusively or refuses synchronously. Inside its
+ *   synchronous job the binding and the deadline are read again, the whole eligible set is taken
+ *   (queue.js `take`), frozen into one message (message.js) and handed with `followup` on the same
+ *   call stack: no await, promise hop or callback between the last check and the insertion.
+ * - Direct step: a step that carries a direct input (the owner's typed message, or a direct message
+ *   from another channel: DSH's `user` source) takes every eligible member into that same step
+ *   (D1, D3), ahead of the input, so the input supplies the turn and no second one is sent.
+ * - Outcome: an admission (`user/message` with the id) settles the members message.js verifies; a
+ *   member stripped or changed goes back to pending. A claim the user removed or Stopped, or whose
+ *   turn ended in error, is dismissed; one torn down with its owner goes back to pending with its
+ *   stored deadline (handover.js `claimVerdict`). DSH's checkpoint before a model request
+ *   (`session/flush`) waits for those settlement writes.
+ * - Turn facts: every turn end of the bound session is published once to `onTurnEnd` listeners,
+ *   off the publication stack; a turn end this binding did not see is never invented (ruling c).
+ *
+ * Deterministic: the clock (`now`) and timers are injected; host times come from session events.
+ */
+import { decodeWakeSource, turnOutcomeOf } from 'fishball-shared/wake-source'
+import { REASON, WAKE_QUEUE } from '../../contracts/constants.js'
+import { HOST } from '../events/constants.js'
+import { codeOf } from '../events/diagnostics.js'
+import { createHandover } from '../events/handover.js'
+import { CONNECTOR_WAKE } from '../events/wake.js'
+import { freezeWakeMessage, verifyAdmission } from './message.js'
+import { isWakeMessageId } from './queue.js'
+import { WAKE_STORE } from './store.js'
+
+/**
+ * - `retryMs`: a failed activation or hand-over is checked again after this long (and at any
+ *   earlier progress): the interval core's reminders retry with (manager/reminders.js
+ *   `TIMER.retryMs`), which ARCH "No admission" names for the queue too;
+ * - `log`: background log lines (printf format); never a message, a payload or a summary.
+ */
+export const WAKE_DRIVER = Object.freeze({
+  retryMs: 5_000,
+  log: Object.freeze({
+    name: 'fishball-core-wake',
+    activateFailed: 'the wake queue could not activate Fishball (%s); it checks again later',
+    notBound: 'the wake queue has due work but no published manager to hand it to; it checks again later',
+    handOverFailed: 'wake %s could not be handed over (%s); its members wait again',
+    settleFailed: 'wake %s: its outcome could not be recorded (%s)',
+    listenerFailed: 'a turn-end listener failed (%s)',
+  }),
+})
+
+const { outcome: OUTCOME } = WAKE_STORE
+
+/** A step input that is a direct message (D1, D3): the owner's, or another channel's (a principal). Never core's composite, a schedule or injected context. */
+const isDirectInput = (message) => message?.source?.kind === HOST.userSource
+
+/**
+ * The connector's items as a source view of the driver (`registerSource`), from card D's
+ * `wakeSource` (`{origin, eligible(ref), render(ref), settle(refs, outcome, reason?)}`, events/
+ * interception.js): the queue's outcomes map to the connector's (`CONNECTOR_WAKE.outcome`); a
+ * dismissal keeps the REASON its claim ended with, a restored member is `returned` (pending again).
+ */
+export function connectorSourceView(source) {
+  const C = CONNECTOR_WAKE.outcome
+  const outcomeOf = Object.freeze({ [OUTCOME.admitted]: C.admitted, [OUTCOME.dismissed]: C.discarded, [OUTCOME.discarded]: C.withdrawn })
+  return Object.freeze({
+    origin: source.origin,
+    isCurrent: (record) => source.eligible(record.payloadRef),
+    present: (record) => source.render(record.payloadRef),
+    settle: (record, outcome, reason = REASON.userStopped) => source.settle([record.payloadRef], outcomeOf[outcome], reason),
+    restored: (record) => source.settle([record.payloadRef], C.returned),
+  })
+}
+
+/**
+ * @param options.queue - the open queue (queue.js `createWakeQueue`).
+ * @param options.assemble - `(records, present) => {content, items}`: card E's pure `assembleWake`
+ *   (wake-queue/notices.js), injected so this module does not fix its owner's file.
+ * @param options.activate - `() => Promise<agent>`: the session owner's background activation
+ *   (manager/session.js `activate`); its publication calls `bind`.
+ * @param options.now - `() => number`: the clock, milliseconds (the queue's).
+ * @param options.timers - `{setTimeout, clearTimeout}`; default the global ones.
+ * @param options.logger - `{warn}` background log.
+ */
+export function createWakeDriver({ queue, assemble, activate, now, timers = globalThis, logger }) {
+  let ready = false
+  let closed = false
+  /** The current published manager's binding `{agent}`: a new object per publication, so an old gate never matches. */
+  let bound
+  /** Until when a failed activation or hand-over waits before the next attempt (`retryLater`). */
+  let backoffUntilMs = 0
+  let timer
+  let posted = false
+  let waiting = false
+  let activating = false
+  /** The bound agent's open turn: `{turn, startedAtMs, admitted}`. */
+  let turn
+  /** messageId → the frozen message of a handoff this process made and has not seen end. */
+  const frozen = new Map()
+  /** member seq → the REASON its claim ended with, read by its source view's settle. */
+  const reasons = new Map()
+  /** origin → registered view (`present`, `restored`). */
+  const views = new Map()
+  /** Settlement writes in flight; DSH's checkpoint waits for them. */
+  const writes = new Set()
+  const listeners = new Set()
+  const followed = new WeakSet()
+
+  const warn = (line, ...args) => logger?.warn(line, ...args)
+
+  function track(promise) {
+    const write = Promise.resolve(promise).catch((error) => warn(WAKE_DRIVER.log.settleFailed, '-', codeOf(error)))
+    writes.add(write)
+    void write.finally(() => writes.delete(write))
+    return promise
+  }
+
+  // ------------------------------------------------------------------ timer and posted checks
+
+  function disarm() {
+    if (timer !== undefined) timers.clearTimeout(timer.handle)
+    timer = undefined
+  }
+
+  /** One timer for `atMs`; capped at Node's timer ceiling, re-armed by the check it posts. */
+  function arm(atMs) {
+    if (timer?.atMs === atMs) return
+    disarm()
+    const delayMs = Math.min(Math.max(atMs - now(), 0), WAKE_QUEUE.delay.timerMaxMs)
+    const handle = timers.setTimeout(() => { timer = undefined; post() }, delayMs)
+    handle?.unref?.()
+    timer = { handle, atMs }
+  }
+
+  /** A failure waits `retryMs`: a giving back or a queue change posts at once, and must not retry in a tight loop. */
+  function retryLater() {
+    backoffUntilMs = now() + WAKE_DRIVER.retryMs
+    arm(backoffUntilMs)
+  }
+
+  /** Posts one check off the current stack; redundant posts coalesce (events never do: they are in the queue). */
+  function post() {
+    if (posted || closed) return
+    posted = true
+    queueMicrotask(() => {
+      posted = false
+      void check().catch((error) => warn(WAKE_DRIVER.log.handOverFailed, '-', codeOf(error)))
+    })
+  }
+
+  /** One coalesced continuation once the agent is idle again (a turn, or maintenance without a status edge). */
+  function afterIdle(agent) {
+    if (waiting) return
+    waiting = true
+    void agent.whenIdle().catch(() => {}).finally(() => { waiting = false; post() })
+  }
+
+  // ------------------------------------------------------------------ the gate
+
+  async function check() {
+    if (!ready || closed) return
+    const dueAt = queue.dueAt()
+    if (dueAt === null) return disarm()
+    if (dueAt > now()) return arm(dueAt)
+    if (backoffUntilMs > now()) return arm(backoffUntilMs)
+    disarm()
+    const agent = bound?.agent
+    if (agent === undefined) return wake()
+    if (agent.status !== HOST.idle) return afterIdle(agent)
+    handOver(agent)
+  }
+
+  /** A cold manager is not a busy one: activate it outside the store writer; its publication binds and posts. */
+  async function wake() {
+    if (activating) return
+    activating = true
+    try {
+      await activate()
+    } catch (error) {
+      warn(WAKE_DRIVER.log.activateFailed, codeOf(error))
+      return retryLater()
+    } finally {
+      activating = false
+    }
+    if (bound === undefined) {
+      warn(WAKE_DRIVER.log.notBound)
+      return retryLater()
+    }
+    post()
+  }
+
+  /** Members of a handoff back to pending (all, or `seqs`), each told to its source view; then a fresh check. */
+  function giveBack(messageId, seqs) {
+    for (const record of queue.restore(messageId, seqs)) {
+      try { views.get(record.origin)?.restored?.(record) } catch (error) { warn(WAKE_DRIVER.log.handOverFailed, messageId, codeOf(error)) }
+    }
+    if (queue.members(messageId).length === 0) frozen.delete(messageId)
+    post()
+  }
+
+  const present = (record) => views.get(record.origin)?.present?.(record)
+
+  /**
+   * Synchronously takes every eligible member (into `messageId`'s handoff when given) and freezes
+   * the message; undefined when none is eligible. A failure to build gives the members back.
+   */
+  function takeFrozen(messageId) {
+    const handoff = queue.take(messageId === undefined ? {} : { messageId })
+    if (handoff === null) return undefined
+    disarm()
+    try {
+      const message = freezeWakeMessage(handoff.messageId, assemble(handoff.members, present))
+      frozen.set(handoff.messageId, message)
+      return message
+    } catch (error) {
+      // Back off before the giving back posts its check, so a build that keeps failing cannot loop.
+      retryLater()
+      giveBack(handoff.messageId)
+      throw error
+    }
+  }
+
+  /** The linearization point (module header). A synchronous refusal means busy. */
+  function handOver(agent) {
+    const gate = bound
+    let message
+    let sent = false
+    let job
+    try {
+      job = agent.runMaintenance((signal) => {
+        if (closed || bound !== gate || signal.aborted) return
+        const dueAt = queue.dueAt()
+        if (dueAt === null || dueAt > now()) return
+        message = takeFrozen()
+        if (message === undefined) return
+        // A copy of the same members an earlier binding left pending is ours to replace.
+        handover.removeCopy(agent, message.id)
+        agent.followup(message)
+        sent = true
+        backoffUntilMs = 0
+      })
+    } catch {
+      return afterIdle(agent)
+    }
+    void job.catch((error) => {
+      warn(WAKE_DRIVER.log.handOverFailed, message?.id ?? '-', codeOf(error))
+      if (message !== undefined && !sent) giveBack(message.id)
+      retryLater()
+    })
+  }
+
+  // ------------------------------------------------------------------ the direct step
+
+  /**
+   * `agent/pre-step`: after the downstream decision, a step carrying a direct input gets every
+   * eligible member in one message in front of it, synchronously; a step already carrying our
+   * message has that message extended instead of a second one. Never blocks the input: a build
+   * failure leaves the step as it was.
+   */
+  async function preStep(agent, _payload, next) {
+    const decision = await next()
+    if (decision?.kind !== HOST.enter || !ready || closed || bound?.agent !== agent) return decision
+    if (!decision.messages.some(isDirectInput)) return decision
+    const carried = decision.messages.find((message) => frozen.has(message.id))
+    let message
+    try { message = takeFrozen(carried?.id) } catch (error) {
+      warn(WAKE_DRIVER.log.handOverFailed, carried?.id ?? '-', codeOf(error))
+      return decision
+    }
+    if (message === undefined) return decision
+    if (carried !== undefined) return { ...decision, messages: decision.messages.map((entry) => (entry.id === message.id ? message : entry)) }
+    handover.claim(agent, message.id)
+    return { ...decision, messages: [message, ...decision.messages] }
+  }
+
+  // ------------------------------------------------------------------ outcomes
+
+  function admitted(messageId, admittedMessage) {
+    const message = frozen.get(messageId)
+    if (message === undefined) {
+      // A copy this process did not freeze (restored from an earlier run): its members by the items it carries.
+      const seqs = decodeWakeSource(admittedMessage).filter((item) => !item.legacy).map((item) => item.seq)
+      if (seqs.length > 0) track(queue.settle(messageId, OUTCOME.admitted, seqs))
+      return
+    }
+    const { verified, unverified } = verifyAdmission(message, admittedMessage)
+    if (unverified.length > 0) giveBack(messageId, unverified)
+    if (verified.length > 0) track(queue.settle(messageId, OUTCOME.admitted, verified))
+    frozen.delete(messageId)
+  }
+
+  function dropped(messageId, reason) {
+    const seqs = queue.members(messageId).map((record) => record.seq)
+    frozen.delete(messageId)
+    if (seqs.length === 0) return
+    for (const seq of seqs) reasons.set(seq, reason)
+    const forget = () => { for (const seq of seqs) reasons.delete(seq) }
+    track(queue.settle(messageId, OUTCOME.dismissed)).then(forget, forget)
+    post()
+  }
+
+  const handover = createHandover({
+    isMine: (messageId) => frozen.has(messageId) || isWakeMessageId(messageId),
+    admitted,
+    dropped,
+    redeliver: (messageId) => giveBack(messageId),
+    closed: () => closed,
+    flush: () => Promise.all([...writes]),
+    preStep,
+  })
+
+  // ------------------------------------------------------------------ turn facts
+
+  function publish(fact) {
+    queueMicrotask(() => {
+      for (const listener of listeners) {
+        try { listener(fact) } catch (error) { warn(WAKE_DRIVER.log.listenerFailed, codeOf(error)) }
+      }
+    })
+  }
+
+  /** Folds the bound agent's session events into its open turn and publishes each end. */
+  function fold(agent, event) {
+    if (closed || bound?.agent !== agent) return
+    if (event.type === HOST.turnStart) {
+      // A turn start cancels a pending wake attempt; its events and deadlines stay (ARCH).
+      turn = { turn: event.data?.turn, startedAtMs: event.time, admitted: [] }
+      disarm()
+    } else if (event.type === HOST.userMessage) {
+      turn ??= { turn: undefined, startedAtMs: null, admitted: [] }
+      turn.admitted.push(...decodeWakeSource(event.data))
+    } else if (event.type === HOST.turnEnd) {
+      publish(Object.freeze({
+        sessionId: agent.id,
+        turn: event.data?.turn ?? turn?.turn,
+        seq: event.seq,
+        startedAtMs: turn?.startedAtMs ?? null,
+        endedAtMs: event.time,
+        outcome: turnOutcomeOf(event.data?.reason),
+        admitted: Object.freeze([...(turn?.admitted ?? [])]),
+      }))
+      turn = undefined
+      post()
+    }
+  }
+
+  function follow(agent) {
+    if (followed.has(agent)) return
+    followed.add(agent)
+    agent.ctx.on(HOST.sessionEvent, (session, event) => { if (session === agent.session) fold(agent, event) })
+    agent.ctx.on(HOST.agentStatus, ({ status }) => { if (status === HOST.idle && bound?.agent === agent) post() })
+  }
+
+  const stopChange = queue.onChange(post)
+
+  return Object.freeze({
+    /**
+     * Registers a source view `{origin, isCurrent(record), settle(record, outcome, reason?),
+     * present?(record), restored?(record)}` with the queue (queue.js `registerSource`): `present`
+     * gives a member's own blocks while its message is built (undefined: its summary), `restored`
+     * hears a member go back to pending unadmitted, `settle` gets the dismissal REASON when there is
+     * one. Register before `start` so restart replays reach it. Returns the unregister.
+     */
+    registerSource(view) {
+      const unregister = queue.registerSource({
+        origin: view.origin,
+        isCurrent: view.isCurrent,
+        settle: (record, outcome) => track(view.settle(record, outcome, reasons.get(record.seq))),
+      })
+      views.set(view.origin, view)
+      return () => { unregister(); if (views.get(view.origin) === view) views.delete(view.origin) }
+    },
+    /** Replays settled outcomes not yet applied, then enables hand-overs (ARCH "Restart"). */
+    async start() {
+      await queue.replayOutcomes()
+      if (closed) return
+      ready = true
+      post()
+    },
+    /**
+     * The session's `agent/created` hook, before DSH releases restored input: every composite copy
+     * left in the inbox is removed as core's housekeeping (its members are still durable and pending,
+     * so the next take carries them; one this process handed is given back first).
+     */
+    prepare(agent) {
+      for (const message of [...(agent.inbox?.nextTurn ?? []), ...(agent.inbox?.nextStep ?? [])]) {
+        if (!isWakeMessageId(message.id)) continue
+        handover.removeCopy(agent, message.id)
+        if (frozen.has(message.id)) giveBack(message.id)
+      }
+    },
+    /** The session published `agent` as the manager: follow it from now on and check. */
+    bind(agent) {
+      if (closed) return
+      bound = Object.freeze({ agent })
+      turn = undefined
+      handover.watch(agent)
+      follow(agent)
+      post()
+    },
+    /** `agent` stops being the manager (a clear, before its turn is stopped): nothing more is handed to it. */
+    unbind(agent) {
+      if (bound?.agent !== agent) return
+      bound = undefined
+      turn = undefined
+      disarm()
+    },
+    /** Calls `listener(ManagerTurnEnd)` off the publication stack for every turn end of the bound session. Returns the unsubscribe. */
+    onTurnEnd(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    /** Stops checking, handing over and observing (close it before the queue). */
+    close() {
+      closed = true
+      ready = false
+      bound = undefined
+      disarm()
+      stopChange()
+      listeners.clear()
+    },
+  })
+}
