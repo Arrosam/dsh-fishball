@@ -120,7 +120,10 @@ window.__ModuleLoader__.load({
             const O = MOTION.slideOut
             const gap = seconds(MOTION.dropChain.stagger)
             drops.forEach((_, index) => { enter[goneRound[index]] = index * gap + seconds(O.ms) * MOTION.surface.afterOut })
-            if (steps >= MOTION.dropChain.minSteps) enter[target] = (drops.length - 1) * gap + seconds(O.ms) * MOTION.dropChain.targetAfter
+            // Surface in the front slot even on a one-step switch. Sliding the new front tab across
+            // from the back covers the returning tab just when the owner can switch back to it.
+            const after = steps >= MOTION.dropChain.minSteps ? MOTION.dropChain.targetAfter : MOTION.surface.afterOut
+            enter[target] = (drops.length - 1) * gap + seconds(O.ms) * after
           }
           move({ pickWarning: null, order: Object.freeze([...rotated(order, steps), ...state.sending]), sending: Object.freeze([...state.sending, ...sent]) },
             { kind: MOTION.kind.rotate, before, drops, enter, surface: drops.length > 0 })

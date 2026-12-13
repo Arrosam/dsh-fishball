@@ -169,16 +169,17 @@ window.__ModuleLoader__.load({
         `.${C.flash}{outline:3px solid transparent;outline-offset:0}`,
         `.${C.front}>.${C.body}{--fb-flash:var(--fb-ok)}`,
         // Keep the actual pile in flow: removing it would shift a vertically centred composer by half its height.
-        // Isolate the negative ranks above previous siblings (DSH's hero), below the later dock flex items.
+        // Keep the sleeve above the backs, but below the pile text and front card. Negative ranks put
+        // visible tabs behind the transparent sheet for hit testing. Isolate these ranks from DSH's docks.
         `.${C.seat}{isolation:isolate}`,
         `[data-slot="${ASKS_UI.dock.slot}"]>.${C.seat}~*,[data-slot="${ASKS_UI.dock.slot}"]:has(>.${C.seat})~[data-slot]>*{z-index:0}`,
-        `.${C.origin}{display:grid;position:relative;opacity:var(--fb-pile-text,0);pointer-events:none}`,
+        `.${C.origin}{display:grid;position:relative;z-index:2;opacity:var(--fb-pile-text,0);pointer-events:none}`,
         `.${C.origin} .${C.pile}{border-color:transparent;box-shadow:none;background:none}`,
         `.${C.origin} .${C.miniTabs} i:first-child{visibility:hidden}`,
         `.${C.sheet}[${A.under}]{padding-bottom:0}`,
         `.${C.sheet}[${A.under}]>.${C.stack}{max-width:none;margin-inline:0;align-self:flex-start}`,
-        `.${C.under}{position:absolute;top:100%;overflow:visible;z-index:-1;pointer-events:none;fill:var(--fb-card);stroke:color-mix(in srgb,${KIND_EDGE} calc(var(--fb-morph)*100%),var(--fb-edge-base));stroke-width:${LAYOUT.edgePx}px;stroke-linejoin:round}`,
-        `.${C.sheet}[${A.under}] .${C.back}{z-index:-2;opacity:var(--fb-tab-text)}`,
+        `.${C.under}{position:absolute;top:100%;overflow:visible;z-index:1;pointer-events:none;fill:var(--fb-card);stroke:color-mix(in srgb,${KIND_EDGE} calc(var(--fb-morph)*100%),var(--fb-edge-base));stroke-width:${LAYOUT.edgePx}px;stroke-linejoin:round}`,
+        `.${C.sheet}[${A.under}] .${C.back}{opacity:var(--fb-tab-text)}`,
         `.${C.sheet}[${ASKS_UI.hook.opening}] .${C.back}{translate:0 var(--fb-rise);transition:none}`,
         `${LIVE_FRONT}{translate:0 var(--fb-rise)}`,
         `${LIVE_FRONT}>.${C.tab}{border-color:transparent;box-shadow:none;opacity:var(--fb-tab-text);background-clip:padding-box}`,
