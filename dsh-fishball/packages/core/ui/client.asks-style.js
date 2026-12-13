@@ -187,7 +187,10 @@ window.__ModuleLoader__.load({
         // Only the contents move through the seat, never the sheet or SVG (which would add scroll overflow).
         `.${C.sheet}[${ASKS_UI.hook.opening}]{overflow-y:clip}`,
         `.${C.sheet}[${ASKS_UI.hook.opening}] .${C.front}{pointer-events:none;clip-path:inset(0 var(--fb-side-clip) var(--fb-bottom-clip) round 0 0 var(--fb-corner) var(--fb-corner))}`,
-        `.${C.sheet}[${ASKS_UI.hook.opening}] .${C.layer}>*{pointer-events:none}`,
+        // Let the painted Sleeve shield only the parts it actually covers. Back tabs and bodies
+        // keep native rounded, translated and clipped hit regions throughout the motion.
+        `.${C.seat}:has(>.${C.sheet}[${ASKS_UI.hook.opening}])>.${C.under}>path{pointer-events:visiblePainted}`,
+        `.${C.sheet}[${ASKS_UI.hook.opening}] .${C.front}>*{pointer-events:none}`,
         `@media (prefers-reduced-motion:reduce){.${C.seat} *,.${C.pile} *{transition-duration:0ms !important;animation:none !important}}`,
       ].join('')
       return { DECK_CSS: C, DECK_ATTR: A, deckCss: css }

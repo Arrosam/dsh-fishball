@@ -1027,7 +1027,11 @@ window.__ModuleLoader__.load({
               if (event.relatedTarget && layer.contains(event.relatedTarget)) return
               layer.removeAttribute(A.hover)
             },
-            select: (depth) => deck.rotate(depth),
+            select(depth) {
+              // A visible back tab can sit outside the front path, including on the way down.
+              if (deck.store.get().closing) deck.open()
+              deck.rotate(depth)
+            },
           }), [])
 
           const backs = shown.filter((entry) => entry !== front).slice(0, geometry.max)
