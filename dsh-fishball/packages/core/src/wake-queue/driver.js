@@ -28,13 +28,13 @@
  *
  * Deterministic: the clock (`now`) and timers are injected; host times come from session events.
  */
-import { decodeWakeSource, turnOutcomeOf } from 'fishball-shared/wake-source'
+import { decodeWakeSource, turnOutcomeOf, WAKE_ORIGIN } from 'fishball-shared/wake-source'
 import { REASON, WAKE_QUEUE } from '../../contracts/constants.js'
 import { HOST } from '../events/constants.js'
 import { codeOf } from '../events/diagnostics.js'
 import { createHandover } from '../events/handover.js'
 import { CONNECTOR_WAKE } from '../events/wake.js'
-import { buildWakeMessage, verifyAdmission } from './message.js'
+import { buildWakeMessage, freezeWakeMessage, verifyAdmission } from './message.js'
 import { isWakeMessageId } from './queue.js'
 import { WAKE_STORE } from './store.js'
 
@@ -46,6 +46,8 @@ import { WAKE_STORE } from './store.js'
  */
 export const WAKE_DRIVER = Object.freeze({
   retryMs: 5_000,
+  reject: Object.freeze({ kind: 'reject' }),
+  runtimeContext: 'runtime-context',
   log: Object.freeze({
     name: 'fishball-core-wake',
     activateFailed: 'the wake queue could not activate Fishball (%s); it checks again later',
@@ -57,6 +59,10 @@ export const WAKE_DRIVER = Object.freeze({
 })
 
 const { outcome: OUTCOME } = WAKE_STORE
+const isMail = (record) => record.origin === WAKE_ORIGIN.mail
+const withoutMail = (record) => !isMail(record)
+const isolatesMail = ({ origin }) => origin === WAKE_ORIGIN.owner || origin === WAKE_ORIGIN.channel || origin === WAKE_ORIGIN.deckClose
+const hasInput = (message) => message.source?.kind !== WAKE_DRIVER.runtimeContext
 
 /** A step input that is a direct message (D1, D3): the owner's, or another channel's (a principal). Never core's composite, a schedule or injected context. */
 const isDirectInput = (message) => message?.source?.kind === HOST.userSource
@@ -162,9 +168,14 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
 
   // ------------------------------------------------------------------ the gate
 
+  // An unavailable guard cannot authorize even a restored record. A closed deck or direct
+  // channel takes the other work first; the held mail keeps its original deadline.
+  const mail = () => views.get(WAKE_ORIGIN.mail)
+  const automatic = () => (!mail() || queue.pending().some(isolatesMail) ? withoutMail : undefined)
+
   async function check() {
     if (!ready || closed) return
-    const dueAt = queue.dueAt()
+    const dueAt = queue.dueAt(automatic())
     if (dueAt === null) return disarm()
     if (dueAt > now()) return arm(dueAt)
     if (backoffUntilMs > now()) return arm(backoffUntilMs)
@@ -209,8 +220,8 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
    * Synchronously takes every eligible member (into `messageId`'s handoff when given) and freezes
    * the message; undefined when none is eligible. A failure to build gives the members back.
    */
-  function takeFrozen(messageId) {
-    const handoff = queue.take(messageId === undefined ? {} : { messageId })
+  function takeFrozen(include, messageId) {
+    const handoff = queue.take({ include, messageId })
     if (handoff === null) return undefined
     disarm()
     try {
@@ -231,15 +242,22 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     let message
     let sent = false
     let job
+    let release
     try {
       job = agent.runMaintenance((signal) => {
+        if (closed || bound !== gate) return
+        release = mail()?.maintenance(agent, signal)
         if (closed || bound !== gate || signal.aborted) return
-        const dueAt = queue.dueAt()
+        const include = agent.inbox?.nextTurn?.length || agent.inbox?.nextStep?.length ? withoutMail : automatic()
+        const dueAt = queue.dueAt(include)
         if (dueAt === null || dueAt > now()) return
-        message = takeFrozen()
+        message = takeFrozen(include)
         if (message === undefined) return
         // A copy of the same members an earlier binding left pending is ours to replace.
         handover.removeCopy(agent, message.id)
+        if (signal.aborted || closed || bound !== gate) return giveBack(message.id)
+        const guarded = queue.members(message.id).find(isMail)
+        if (guarded) mail().presented(agent, message.id, guarded)
         agent.followup(message)
         sent = true
         backoffUntilMs = 0
@@ -247,7 +265,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     } catch {
       return afterIdle(agent)
     }
-    void job.catch((error) => {
+    void job.finally(() => release?.()).catch((error) => {
       warn(WAKE_DRIVER.log.handOverFailed, message?.id ?? '-', codeOf(error))
       if (message !== undefined && !sent) giveBack(message.id)
       retryLater()
@@ -262,13 +280,15 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
    * message has that message extended instead of a second one. Never blocks the input: a build
    * failure leaves the step as it was.
    */
-  async function preStep(agent, _payload, next) {
-    const decision = await next()
-    if (decision?.kind !== HOST.enter || !ready || closed || bound?.agent !== agent) return decision
-    if (!decision.messages.some(isDirectInput)) return decision
+  async function preStep(agent, payload, next) {
+    let decision = await next()
+    if (decision?.kind !== HOST.enter) return decision
+    const current = ready && !closed && bound?.agent === agent
+    decision = filterMail(agent, payload.messages, decision, current)
+    if (!current || decision.kind !== HOST.enter || !decision.messages.some(isDirectInput)) return decision
     const carried = decision.messages.find((message) => frozen.has(message.id))
     let message
-    try { message = takeFrozen(carried?.id) } catch (error) {
+    try { message = takeFrozen(withoutMail, carried?.id) } catch (error) {
       warn(WAKE_DRIVER.log.handOverFailed, carried?.id ?? '-', codeOf(error))
       return decision
     }
@@ -276,6 +296,43 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     if (carried !== undefined) return { ...decision, messages: decision.messages.map((entry) => (entry.id === message.id ? message : entry)) }
     handover.claim(agent, message.id)
     return { ...decision, messages: [message, ...decision.messages] }
+  }
+
+  // The host can claim our automatic message beside a steer. Never cancel that joint claim.
+  // Strip the guarded member and its references together, preserving the other frozen ranges.
+  function filterMail(agent, claimed, decision, current) {
+    const messages = []
+    for (const message of decision.messages) {
+      const original = frozen.get(message.id)
+      const items = decodeWakeSource(original ?? message)
+      const guarded = items.filter(isMail)
+      if (!guarded.length) { messages.push(message); continue }
+      const alone = claimed?.length === 1 && claimed[0].id === message.id && decision.messages.filter(hasInput).length === 1
+      const unchanged = original && JSON.stringify(original.content) === JSON.stringify(message.content) &&
+        JSON.stringify(original.source) === JSON.stringify(message.source)
+      const restore = () => { handover.forget(message.id); giveBack(message.id) }
+      if (current && alone && unchanged && mail()?.admit(agent, message.id, restore)) {
+        messages.push(message)
+        continue
+      }
+      if (!original) continue
+      mail()?.unarm(agent, message.id)
+      const retained = items.filter(withoutMail)
+      if (!retained.length || !unchanged) { restore(); continue }
+      giveBack(message.id, guarded.map(({ seq }) => seq))
+      const content = []
+      const kept = retained.map(({ legacy, blocks, ...item }) => {
+        if (!blocks) return item
+        const start = content.length
+        for (const block of original.content.slice(...blocks)) content.push(block)
+        return { ...item, blocks: [start, content.length] }
+      })
+      const filtered = freezeWakeMessage(message.id, { content, items: kept })
+      frozen.set(message.id, filtered)
+      messages.push(filtered)
+    }
+    if (messages.length === decision.messages.length && messages.every((message, i) => message === decision.messages[i])) return decision
+    return messages.some(hasInput) ? { ...decision, messages } : WAKE_DRIVER.reject
   }
 
   // ------------------------------------------------------------------ outcomes
@@ -290,7 +347,10 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     }
     const { verified, unverified } = verifyAdmission(message, admittedMessage)
     if (unverified.length > 0) giveBack(messageId, unverified)
-    if (verified.length > 0) track(queue.settle(messageId, OUTCOME.admitted, verified))
+    if (verified.length > 0) {
+      const write = track(queue.settle(messageId, OUTCOME.admitted, verified))
+      mail()?.admission(messageId, write)
+    }
     frozen.delete(messageId)
   }
 
@@ -359,6 +419,8 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   const stopChange = queue.onChange(post)
 
   return Object.freeze({
+    /** A source's policy changed without a queue write (e.g. consent or a durable Stop). */
+    recheck: post,
     /**
      * Registers a source view `{origin, isCurrent(record), settle(record, outcome, reason?),
      * present?(record), restored?(record)}` with the queue (queue.js `registerSource`): `present`
@@ -390,6 +452,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     prepare(agent) {
       for (const message of [...(agent.inbox?.nextTurn ?? []), ...(agent.inbox?.nextStep ?? [])]) {
         if (!isWakeMessageId(message.id)) continue
+        if (decodeWakeSource(message).some(isMail)) mail()?.unarm(agent, message.id)
         handover.removeCopy(agent, message.id)
         if (frozen.has(message.id)) giveBack(message.id)
       }
