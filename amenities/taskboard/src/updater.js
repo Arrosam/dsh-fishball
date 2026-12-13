@@ -15,7 +15,7 @@ import { STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { JUDGE, UPDATE_LIMIT, WHY } from './updater-constants.js'
 import { codePoints, extraKey, isRecord } from './input.js'
-import { activeBindings, isActive, runsProcedure, withActivity, withTask } from './tasks.js'
+import { activeBindings, isActive, runsProcedure, withActivity, withNotice, withTask } from './tasks.js'
 import { currentSteps, redoesReview, runOf, withStep } from './procedures.js'
 
 const KEY = Object.freeze({ algorithm: 'sha256', encoding: 'hex' })
@@ -109,10 +109,10 @@ export function createReturns({ store, sessions, scheduler, model, judgeStep, in
       const taskIds = taskIdsOf(bindings)
       const notice = { noticeId: SCHEDULE.notice.report + receipt, taskIds: [], text: TEXT.report(event.payload.sessionId, taskIds, report.outcome, lastReport.text), wake: false }
       const next = {
-        ...doc, receipts: [...doc.receipts, receipt].slice(-LIMITS.receipts), outbox: [...doc.outbox, notice],
+        ...doc, receipts: [...doc.receipts, receipt].slice(-LIMITS.receipts),
         bindings: doc.bindings.map((binding) => ids.has(binding.bindingId) ? { ...binding, lastReport } : binding),
       }
-      return { doc: log(next, taskIds, ACTIVITY.return, lastReport.text, at) }
+      return { doc: withNotice(log(next, taskIds, ACTIVITY.return, lastReport.text, at), notice) }
     })
   }
 
