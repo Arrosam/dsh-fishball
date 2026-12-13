@@ -6,7 +6,8 @@
  * - Closed: one pile line in DSH's `conversation.input.dock` above the composer (`Pile`).
  * - Open: the same dock draws the answer window OVER the conversation area above the composer
  *   (v4 ②, v5 ①): a fixed height measured from the page, never from the card (v4 ④), capped at a reading
- *   height (LAYOUT.maxSheetPx), a head (its title only) and the folder stack. DSH's composer stays visible
+ *   height (LAYOUT.maxSheetPx), holding the folder stack only: no head row (the owner, 2026-12-13: a title line
+ *   over the transcript is unreadable where it overlaps chat bubbles). DSH's composer stays visible
  *   and usable below it. A click outside the cards and DSH's composer closes it (the owner, 2026-12-11:
  *   no pager, no collapse button); a click on a card's tab brings that card to the front.
  * - One card, one answer, at once (the owner, 2026-12-11): while a card is expanded, a send from DSH's
@@ -46,8 +47,8 @@ window.__ModuleLoader__.load({
        * What a click may land on without closing the open window (the owner, 2026-12-11: a click outside the tab
        * strip collapses it): a card (its tab or body; the layer's empty band takes no pointer, so a click there
        * lands on the stack, outside), the image viewer a card opened, DSH's composer, where the answer is typed
-       * and sent, and the sheet's head: every child of the sheet above the stack (its title or sent note, and the
-       * stream notice with its Reconnect button: a click there acted and also closed the window, browser round 3).
+       * and sent, and every child of the sheet above the stack (the stream notice with its Reconnect button: a click
+       * there acted and also closed the window, browser round 3).
        * The sheet's own box around the card stays outside.
        */
       const INSIDE = ['.' + C.layer, '[' + HOOK.viewer + ']', DSH.card, '.' + C.sheet + '>:not(.' + C.stack + ')'].join(',')
@@ -1063,8 +1064,6 @@ window.__ModuleLoader__.load({
           return h('div', { ref: refs.root, className: C.seat, [A.narrow]: narrow || undefined, [HOOK.deck]: true, [HOOK.stale]: stale ? health : undefined },
             under ? h(UnderFrame, { kind: front.kind, frame: under }) : null,
             h('section', { ref: refs.sheet, className: C.sheet, [A.under]: under ? true : undefined, style: { height: size.height + 'px' }, 'aria-label': copy.waiting },
-              h('div', { className: C.head },
-                state.sentNote ? h(SentLine, { copy, count: state.sentNote }) : h('span', { className: C.hello }, copy.waiting)),
               h(kit.StreamNotice, { health, lang }),
               // The band for the tabs is reserved for the most cards this width shows (v4 ④): the front card's top never moves.
               h('div', { ref: refs.stack, className: C.stack, [A.pair]: geometry.pair || undefined, style: stackStyle(geometry, under) },

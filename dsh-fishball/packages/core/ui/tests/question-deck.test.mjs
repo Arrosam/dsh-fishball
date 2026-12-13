@@ -52,8 +52,7 @@ const GEOM = Object.freeze({
   /** Rework item 3 (2026-12-12): the card stack reaches this far beyond the sheet's content box on each side. */
   outset: 6,
   imageMax: Object.freeze({ wide: 260, narrow: 200 }), wide: 760, narrow: 520, singleColumn: 440,
-  /** The sent note shows "briefly": a row waits this long at most for it to go. */
-  sentGoneMs: 8000, far: Object.freeze({ x: 1150, y: 880 }),
+  far: Object.freeze({ x: 1150, y: 880 }),
 })
 /** An SVG data URL of a w×h image of one colour. */
 const svg = (w, h, fill) => 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"><rect width="' + w + '" height="' + h + '" fill="' + fill + '"/></svg>')
@@ -148,7 +147,7 @@ deckCase('DECK-MGR-ST-01', 'registrations', 'R1 (approach D): only the dock entr
   assert.equal(await d.run('!!document.getElementById(' + show(DECK_LIVE.ids.dock) + ').querySelector(' + show(HOOK.deck) + ')'), true, 'the window is drawn by the dock component')
   assert.ok(s.pile === null || s.pile.visible === false, 'open: the pile line is not shown: ' + show(s.pile))
   assert.equal(s.storage.open, '1')
-  assert.ok(s.deck.text.includes(WORDS.waiting), 'head: ' + s.deck.text)
+  assert.equal(s.deck.text.includes(WORDS.waiting), false, 'no head title: ' + s.deck.text)
   const closed = await closeDeck(d)
   assert.deepEqual(await d.run('deckProbe.composerEntries()'), [])
   assert.equal(closed.defaultComposer, true)
@@ -292,11 +291,11 @@ deckCase('DECK-PILE-ST-04', 'no answered count', 'R3: 3 entries; one answered fr
 
 
 // ============================================================================ R4 the open window
-deckCase('DECK-WIN-ST-01', 'switching by back tabs', 'R4 / UI-2 (the owner, 2026-12-11): head "Waiting for you", no pager; a click on the tab right behind → that card in front, the old front behind; a click on the tab of the first card (now at depth 2) → it is in front again; the window stays open throughout', async (t) => {
+deckCase('DECK-WIN-ST-01', 'switching by back tabs', 'R4 / UI-2 (the owner, 2026-12-11, 2026-12-13): no head title, no pager; a click on the tab right behind → that card in front, the old front behind; a click on the tab of the first card (now at depth 2) → it is in front again; the window stays open throughout', async (t) => {
   const cards = freeCards(3, 'FBTEST-STEP')
   const d = await opened(t, deckFrame(cards))
   let s = await d.state()
-  assert.ok(s.deck.text.includes(WORDS.waiting))
+  assert.equal(s.deck.text.includes(WORDS.waiting), false, 'no head title')
   assert.equal(s.pager, 0, 'no pager hooks')
   s = await clickBackTab(d, entryKey(cards[1]))
   assert.equal(s.deck.front.key, entryKey(cards[1]))
@@ -1632,7 +1631,7 @@ deckCase('DECK-SEND-ST-04', 'never opened', 'R2: the pile closed (never opened) 
 })
 
 // ------------------------------------------------------------------ R2 what a captured send does (ST)
-deckCase('DECK-SEND-ST-01', 'accepted', 'R2: three cards, the first expanded; a slash-command line "/goal x" sent with Enter → it is the answer (one POST {cards: [{cardId, answers: [{id, selected: [], custom: "/goal x"}]}]} to the page-relative api/fishball/asks/answer), not a command and not a message (DSH\'s handler never sees it); on 200 {ok: true}: setDraft(\'\'), the card leaves (two cards left), the next card in front, the head shows the sent note briefly; no answered mark', async (t) => {
+deckCase('DECK-SEND-ST-01', 'accepted', 'R2: three cards, the first expanded; a slash-command line "/goal x" sent with Enter → it is the answer (one POST {cards: [{cardId, answers: [{id, selected: [], custom: "/goal x"}]}]} to the page-relative api/fishball/asks/answer), not a command and not a message (DSH\'s handler never sees it); on 200 {ok: true}: setDraft(\'\'), the card leaves (two cards left), the next card in front, no sent note in the open window (no head row); no answered mark', async (t) => {
   const cards = freeCards(3, 'FBTEST-OK')
   const [c0, c1] = cards
   const d = await opened(t, deckFrame(cards))
@@ -1646,10 +1645,7 @@ deckCase('DECK-SEND-ST-01', 'accepted', 'R2: three cards, the first expanded; a 
   assert.equal(entries(s), 2, 'the answered card left')
   assert.equal(order(s).includes(entryKey(c0)), false)
   assertNoAnsweredMarks(s, 'after the answer')
-  const noted = await until(d, (x) => x.sent.length > 0)
-  assert.ok(noted.sent.length > 0, 'the head shows the sent note')
-  const gone = await until(d, (x) => x.sent.length === 0, GEOM.sentGoneMs)
-  assert.deepEqual(gone.sent, [], 'the sent note goes again (briefly shown)')
+  assert.deepEqual(s.sent, [], 'no sent note in the open window')
 })
 
 /** EP of the route's refusals (R2/R5): [row, reply, the refusal line (en) or null when only its presence is given]. */
@@ -1662,20 +1658,20 @@ const REFUSALS = Object.freeze([
 ])
 /**
  * The optimistic leave (after review, the lead 2026-12-11): the route holds the answer; Enter → the card leaves at once
- * with the sent note, while the post is in flight; then the route answers 'reply'. Answers the state once the card is
+ * while the post is in flight (no sent note in the open window: no head row, the owner 2026-12-13); then the route answers 'reply'. Answers the state once the card is
  * back with its refusal line.
  */
 async function refusedAfterLeave(x, reply) {
   await x.d.reply({ hold: true, ...reply })
   await x.d.enter()
-  const gone = await until(x.d, (y) => y.deck?.front?.key !== entryKey(x.card) && y.sent.length > 0)
+  const gone = await until(x.d, (y) => y.deck?.front?.key !== entryKey(x.card))
   assert.notEqual(gone.deck?.front?.key, entryKey(x.card), 'the card leaves as soon as the post starts')
-  assert.ok(gone.sent.length > 0, 'the head shows the sent note while the post is in flight')
+  assert.deepEqual(gone.sent, [], 'no sent note in the open window while the post is in flight')
   await x.d.release()
   return until(x.d, (y) => y.deck?.front?.key === entryKey(x.card) && (y.deck?.front?.refused ?? []).length > 0)
 }
 for (const [row, reply, line] of REFUSALS) {
-  deckCase('DECK-SEND-ST-02', row, 'R2/R5: the card leaves as the post starts (the sent note shows); the route refuses (' + row + ') → the card comes back as the expanded front with the refusal' + (line ? ' "' + line + '"' : '') + ' on its face, the sent note goes, nothing cleared (no setDraft, the draft kept), nothing reaches DSH; sent again after the route accepts → the same body again, the card leaves and the line is gone', async (t) => {
+  deckCase('DECK-SEND-ST-02', row, 'R2/R5: the card leaves as the post starts (no sent note in the open window); the route refuses (' + row + ') → the card comes back as the expanded front with the refusal' + (line ? ' "' + line + '"' : '') + ' on its face, still no sent note, nothing cleared (no setDraft, the draft kept), nothing reaches DSH; sent again after the route accepts → the same body again, the card leaves and the line is gone', async (t) => {
     const x = await expandedWith(t)
     const s = await refusedAfterLeave(x, reply)
     const body = answerBody(x.card, x.q, [], DRAFT.words)
@@ -1684,7 +1680,7 @@ for (const [row, reply, line] of REFUSALS) {
     assert.equal(s.deck.front.refused.length, 1, 'one refusal line: ' + show(s.deck.front.refused))
     if (line) assert.equal(s.deck.front.refused[0], line)
     else assert.ok(s.deck.front.refused[0].length > 0, 'a refusal sentence')
-    assert.deepEqual((await until(x.d, (y) => y.sent.length === 0)).sent, [], 'the sent note goes')
+    assert.deepEqual(s.sent, [], 'no sent note in the open window')
     assert.equal((await x.d.input()).draft, DRAFT.words, 'DSH\'s draft kept')
     assert.deepEqual(await x.d.setDrafts(), [], 'nothing cleared')
     assert.equal(await dshSaw(x.d, 'key'), 0, 'not delivered as a message')

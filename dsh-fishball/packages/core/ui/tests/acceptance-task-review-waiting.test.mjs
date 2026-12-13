@@ -29,7 +29,7 @@ caseTest('TBPICK-PANEL-ST', 'review beside questions', 'a pending review is a Re
   assert.equal((await d.state()).pile.count, '2')
   await d.openDeck()
   let s = await d.state()
-  assert.ok(s.deck.text.includes(WORDS.waiting))
+  assert.equal(s.deck.text.includes(WORDS.waiting), false, 'no head title')
   assert.equal(s.deck.front.key, entryKey(question))
   const back = s.deck.backs.find((b) => b.tab.includes(UI.title))
   assert.ok(back && back.tab.startsWith(WORDS.tag.review), 'the review is behind the question: ' + JSON.stringify(s.deck.backs))

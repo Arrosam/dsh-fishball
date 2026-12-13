@@ -11,7 +11,7 @@ window.__ModuleLoader__.load({
       const C = Object.freeze({
         id: 'fishball-asks-style', pile: 'fb-deck-pile', miniTabs: 'fb-deck-mini-tabs', dot: 'fb-deck-dot', count: 'fb-deck-count',
         peek: 'fb-deck-peek', chevron: 'fb-deck-chevron', sentLine: 'fb-deck-sent', tick: 'fb-deck-tick', wait: 'fb-deck-wait',
-        label: 'fb-deck-label', seat: 'fb-deck-seat', sheet: 'fb-deck-sheet', head: 'fb-deck-head', hello: 'fb-deck-hello',
+        label: 'fb-deck-label', seat: 'fb-deck-seat', sheet: 'fb-deck-sheet',
         stack: 'fb-deck-stack', layer: 'fb-deck-layer', back: 'fb-deck-back', front: 'fb-deck-front',
         tab: 'fb-deck-tab', tag: 'fb-deck-tag', title: 'fb-deck-title', body: 'fb-deck-body', scrollWrap: 'fb-deck-scrollwrap',
         scroll: 'fb-deck-scroll', message: 'fb-deck-message', meta: 'fb-deck-meta', chips: 'fb-deck-chips', chip: 'fb-deck-chip',
@@ -69,10 +69,6 @@ window.__ModuleLoader__.load({
         // with DSH's composer below it, on any column width.
         `.${C.sheet}>*:not(.${C.viewer}){width:100%;max-width:var(--dsh-composer-card-max-width,100%);margin-inline:auto}`,
         `.${C.seat}[${A.narrow}]{--fb-side:${LAYOUT.narrow.side}px;--fb-img-max:${IMAGE.maxH.narrow}px}`,
-        `.${C.head}{flex:none;display:flex;align-items:center;gap:8px;height:44px;padding:0 2px 0 6px;font:var(--dsw-font-xs-strong-13)}`,
-        `.${C.hello}{display:inline-flex;align-items:center;gap:8px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}`,
-        `.${C.hello}::before{content:'';flex:none;width:8px;height:8px;border-radius:50%;background:var(--dsw-alias-state-business-primary);box-shadow:0 0 0 3px color-mix(in srgb,var(--dsw-alias-state-business-primary) 22%,transparent);animation:fb-deck-breathe 2.4s ease-in-out infinite}`,
-        '@keyframes fb-deck-breathe{50%{box-shadow:0 0 0 6px transparent}}',
         `.${C.option}:focus-visible,.${C.ghostBtn}:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-alias-state-business-primary);outline-offset:1px}`,
         // The folder stack (v3 ⑥, v4 ①). Back layers take NO z-index, so they paint deepest-first by DOM order.
         `.${C.stack}{position:relative;flex:1 1 auto;display:flex;flex-direction:column;min-height:0}`,

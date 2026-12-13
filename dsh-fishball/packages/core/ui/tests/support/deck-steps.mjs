@@ -137,20 +137,26 @@ export async function switchTo(d, key, n = 8) {
   assert.equal(s.deck?.front?.key, key, 'precondition: ' + key + ' is the front: ' + show(s.deck && [s.deck.front?.key, ...s.deck.backs.map((b) => b.key)]))
   return s
 }
-/** Only the bare sheet counts here: the head is inside, and a click through to the transcript is not a sheet hit. */
+/**
+ * Only the window's own bare boxes count here: the sheet, or the stack's empty tab band (the sheet has no head row
+ * since the owner's 2026-12-13 review, so the stack can cover the whole sheet). A click through to the transcript is
+ * not a window hit.
+ */
 export const OUTSIDE_SPOT = String(function outsideSpot() {
   const sheet = document.querySelector('[data-fishball-deck] section.fb-deck-sheet')
   if (!sheet) return null
+  const stack = sheet.querySelector(':scope>.fb-deck-stack')
   const r = sheet.getBoundingClientRect()
   for (let y = Math.max(r.top, 0) + 2; y < Math.min(r.bottom, innerHeight); y += 4) {
     for (let x = r.left + 2; x < r.right; x += 8) {
-      if (document.elementFromPoint(x, y) === sheet) return { x, y }
+      const hit = document.elementFromPoint(x, y)
+      if (hit === sheet || hit === stack) return { x, y }
     }
   }
   return null
 })
 /**
- * Page-side: the centre of matching head text (title, stream notice or retry), when that text is reachable.
+ * Page-side: the centre of matching text above the cards (the stream notice or its retry), when that text is reachable.
  */
 export const HEAD_SPOT = String(function headSpot(words) {
   const root = document.querySelector('[data-fishball-deck]')

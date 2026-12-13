@@ -97,10 +97,10 @@ window.__ModuleLoader__.load({
         timeLocale: Object.freeze({ en: 'en', zh: 'zh-CN' }),
         // Below this container width the deck uses its narrow layout (v4 ①, the mockup's 600px).
         narrowPx: 600,
-        // The head's sent note stays this long (v4 ④: it replaces the head's title instead of adding a row).
+        // The sent note (above the closed pile) stays this long.
         sentNoteMs: 2600,
         badgeMax: 99,
-        // The sent note's mark in the head.
+        // The sent note's mark.
         tick: '✓',
         // How an entry left the front: answered (its border flashes as it slides) or skipped (it only slides).
         exit: Object.freeze({ answer: 'answer', skip: 'skip' }),
