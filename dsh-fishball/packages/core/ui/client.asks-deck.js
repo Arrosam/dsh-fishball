@@ -176,7 +176,7 @@ window.__ModuleLoader__.load({
          * however the transaction ends (a throw included, the block's own acquisition too: R3-L1), so the deck never
          * stays posting.
          */
-        async function post(kind, prepare) {
+        async function post(kind, sent, prepare) {
           const key = frontKey()
           const entry = entryOf(key)
           if (store.get().posting !== null || !entry?.answerable) return false
@@ -194,7 +194,10 @@ window.__ModuleLoader__.load({
             // Whether core took it, by the kit's one reading of an answer (no sentence without a refusal).
             taken = kit.refusalText(reply) === null
             // Before the post ends (`posted`): the composer is rebound only once no post is in flight.
-            if (taken && sessionId === store.get().draftScope) store.unbind(key)
+            if (taken) {
+              accepted.set(sessionId, sent)
+              store.unbind(sessionId, key)
+            }
           } finally {
             try { holdComposer(sessionId, false) } finally {
               if (reply === null) store.set({ posting: null })
@@ -256,7 +259,7 @@ window.__ModuleLoader__.load({
           if (!question || !boundTo(key) || text.trim() === '' || overLimitOf(question, text) > 0) return false
           const sent = snapshotOf(composer)
           const chosen = chosenOf(key)
-          return post(EXIT.answer, async (entry) => {
+          return post(EXIT.answer, sent, async (entry) => {
             const attachments = await attachmentsOf(sent.attachmentIds)
             if (attachments === undefined || !boundTo(key) || !holdsDraft(port?.read(), sent)) return undefined
             return answerBodyOf(entry, wireAnswerOf(entry.question, text, chosen), attachments)
@@ -265,8 +268,9 @@ window.__ModuleLoader__.load({
         function skip() {
           const key = frontKey()
           if (!boundTo(key) || !port) return false
-          if (port.read().draft !== '' && !confirmed(key, ASKS_UI.skipIndex)) return false
-          return post(EXIT.skip, (entry) => answerBodyOf(entry, skipAnswerOf(entry.question)))
+          const sent = snapshotOf(port.read())
+          if (sent.draft !== '' && !confirmed(key, ASKS_UI.skipIndex)) return false
+          return post(EXIT.skip, sent, (entry) => answerBodyOf(entry, skipAnswerOf(entry.question)))
         }
 
         /**
@@ -332,14 +336,32 @@ window.__ModuleLoader__.load({
           writeDraft(load, composer, actions)
           if (load.attachmentIds.length) actions.addAttachments(load.attachmentIds)
         }
+        // Settlement can outlive the dock, its editable phase, or even a manager change. Only remove
+        // ids still present and the original text revision. A later edit belongs to no question.
+        const accepted = new Map()
+        function settle(composer, actions) {
+          const sent = accepted.get(composer.sessionId)
+          if (!sent) return false
+          accepted.delete(composer.sessionId)
+          const clear = composer.draft === sent.draft && composer.draftRev === sent.draftRev
+          if (clear && sent.draft !== '') writeDraft(kit.EMPTY_DRAFT, composer, actions)
+          const removed = composer.attachmentIds.filter((id) => sent.attachmentIds.includes(id))
+          for (const id of removed) actions.removeAttachment(id)
+          releaseAttachments(removed)
+          // Do not reuse the render's pre-cleanup value for a swap. An empty editor admits the
+          // saved destination draft on the next render; while anything remains it stays unbound.
+          return composer.draft !== '' || composer.attachmentIds.length > 0
+        }
         function bindComposer(composer) {
           const { draftScope, posting } = store.get()
-          if (!port || posting || composer.sessionId !== draftScope) return
+          if (!port || posting || composer.sessionId !== draftScope || !composer.editable) return
+          if (settle(composer, port.actions)) return
           const swap = store.rebind(draftSlot(), composerDraftOf(composer))
           if (swap) swapDraft(composer, port.actions, swap)
         }
         function restoreHome(composer, actions) {
-          const load = store.restoreHome(composer.sessionId)
+          if (settle(composer, actions)) return
+          const load = store.restoreHome(composer.sessionId, composerDraftOf(composer))
           if (load) swapDraft(composer, actions, { load, dropped: composer.attachmentIds })
         }
 
@@ -544,11 +566,12 @@ window.__ModuleLoader__.load({
       function useDraftBinding(deck, composer, actions, { posting, draftKey, draftScope }) {
         const slot = composer.own ? deck.draftSlot() : ASKS_UI.home
         const ready = Boolean(actions) && composer.editable && posting === null && draftScope !== null
+        const empty = composer.draft === '' && composer.attachmentIds.length === 0
         React.useLayoutEffect(() => {
           if (!ready) return
           if (composer.own) deck.bindComposer(composer)
           else deck.restoreHome(composer, actions)
-        }, [slot, ready, draftKey, draftScope, composer.sessionId, composer.own])
+        }, [slot, ready, draftKey, draftScope, composer.sessionId, composer.own, empty])
       }
       /**
        * The undo or redo a composer `event` asks for (HISTORY.undoInput / redoInput), or null: a beforeinput
