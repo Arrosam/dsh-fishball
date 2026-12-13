@@ -120,7 +120,7 @@ window.__ModuleLoader__.load({
           opening: 'data-fishball-deck-opening',
           notApproving: 'data-fishball-deck-not-approving', refused: 'data-fishball-deck-refused', tooLong: 'data-fishball-deck-too-long',
         }),
-        // Overflow below this many px is rounding, not "more below" (the fade at the card's lower edge).
+        // Overflow beyond this many px is rounding, not "more above/below" (the fades at the card's edges).
         moreEpsilonPx: 2,
         // An IME confirms a candidate with an Enter whose keyCode is 229 (DSH keymap.ts's guard too).
         imeKeyCode: 229,

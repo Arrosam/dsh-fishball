@@ -25,13 +25,24 @@ window.__ModuleLoader__.load({
       // a card's side and depth, the lifted card (v9 ①), a picked option, a stale/locked deck.
       const A = Object.freeze({
         narrow: 'data-fishball-deck-narrow', pair: 'data-fishball-deck-pair', side: 'data-fishball-deck-side', depth: 'data-fishball-deck-depth',
-        kind: 'data-fishball-deck-kind', hover: 'data-fishball-deck-hover', more: 'data-fishball-deck-more', picked: 'data-fishball-deck-picked',
+        kind: 'data-fishball-deck-kind', hover: 'data-fishball-deck-hover', more: 'data-fishball-deck-more', moreAbove: 'data-fishball-deck-more-above', picked: 'data-fishball-deck-picked',
         multi: 'data-fishball-deck-multi', arrived: 'data-fishball-deck-arrived', under: 'data-fishball-deck-under',
       })
       // A card's edge: its kind's colour mixed into the base edge (a layer's and its frame under the composer).
       const KIND_EDGE = 'color-mix(in srgb,var(--fb-kind) 42%,var(--fb-edge-base))'
       // The front card's upper shadow (mockup): its own, and its body's while it runs on under DSH's composer.
       const FRONT_LIFT = '0 -8px 16px -10px var(--fb-lift)'
+      // The front card's scroll area fades at each edge with content hidden beyond it (the owner, 2026-12-14: the top
+      // like the bottom). One fade, drawn per edge: its pseudo-element, the side it sits on and fades towards, and
+      // the attribute the deck sets while content is hidden there (client.asks-deck.js markMore).
+      const FADE_EDGES = Object.freeze([
+        Object.freeze({ attr: A.moreAbove, pseudo: 'before', side: 'top' }),
+        Object.freeze({ attr: A.more, pseudo: 'after', side: 'bottom' }),
+      ])
+      const fadeRules = FADE_EDGES.flatMap(({ attr, pseudo, side }) => [
+        `.${C.scrollWrap}::${pseudo}{${side}:0;--fb-fade-to:${side}}`,
+        `.${C.scrollWrap}[${attr}]::${pseudo}{opacity:1}`,
+      ])
       const kindRules = Object.entries(ASKS_UI.kindInk).map(([kind, ink]) => `[${A.kind}="${kind}"]{--fb-kind:var(${ink})}`)
       const backSurfaces = LAYOUT.backSurfacePercent.map((share, index) => `.${C.back}[${A.depth}="${index + 1}"]{--fb-surf:color-mix(in srgb,var(--fb-card) ${share}%,var(--fb-sheet))}`)
       const css = [
@@ -106,8 +117,8 @@ window.__ModuleLoader__.load({
         // (blank top; the owner, 2026-12-11: descriptions split top and bottom read as separate). A long
         // card has no free space, so the margin is 0 and the area scrolls from the top.
         `.${C.scrollWrap}{position:relative;flex:1 1 auto;min-height:0;display:flex;flex-direction:column}`,
-        `.${C.scrollWrap}::after{content:'';position:absolute;left:1px;right:10px;bottom:0;height:30px;pointer-events:none;background:linear-gradient(transparent,var(--fb-surf));opacity:0;transition:opacity 160ms}`,
-        `.${C.scrollWrap}[${A.more}]::after{opacity:1}`,
+        `.${C.scrollWrap}::before,.${C.scrollWrap}::after{content:'';position:absolute;left:1px;right:10px;height:30px;pointer-events:none;background:linear-gradient(to var(--fb-fade-to),transparent,var(--fb-surf));opacity:0;transition:opacity 160ms}`,
+        ...fadeRules,
         `.${C.scroll}{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;scrollbar-width:thin}`,
         `.${C.scroll}>*{flex-shrink:0}`,
         `.${C.message}{margin-top:auto;display:flex;flex-direction:column;gap:10px;padding:12px 16px}`,

@@ -1016,11 +1016,15 @@ window.__ModuleLoader__.load({
           // DSH's composer draft: the expanded question's answer, what its options show as picked.
           // Only the draft bound to this card is its answer (M1): until the composer is rebound, the card reads no text.
           const text = deck.boundTo(frontKey) ? composer.draft : ''
-          // A card always opens at its top, message first (v5 ③).
+          // Marks the edges with content hidden beyond them, so each shows its fade (style part, FADE_EDGES): above
+          // only once scrolled down, so a card at its top shows its first line unfaded; below until its end.
           const markMore = () => {
             const scroll = refs.scroll.current
-            scroll?.parentElement.toggleAttribute(A.more, scroll.scrollTop + scroll.clientHeight < scroll.scrollHeight - ASKS_UI.moreEpsilonPx)
+            if (!scroll) return
+            scroll.parentElement.toggleAttribute(A.moreAbove, scroll.scrollTop > ASKS_UI.moreEpsilonPx)
+            scroll.parentElement.toggleAttribute(A.more, scroll.scrollTop + scroll.clientHeight < scroll.scrollHeight - ASKS_UI.moreEpsilonPx)
           }
+          // A card always opens at its top, message first (v5 ③).
           React.useLayoutEffect(() => {
             if (refs.scroll.current) refs.scroll.current.scrollTop = 0
             markMore()
