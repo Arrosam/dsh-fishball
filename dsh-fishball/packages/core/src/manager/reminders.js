@@ -9,8 +9,8 @@
  * - the service and tool contracts differ between rc.3/rc.5 (`list`/`update`/`delete`) and
  *   0.2.2-rc.1 (`list`/`view`/`edit`). A stub service would have to shadow a Web-owned DSH
  *   service and branch on the installed version in the tools.
- * Instead this module keeps its own durable tasks under the profile home and delivers them through
- * the caller's activation owner (`resolveAgent`):
+ * Instead this module keeps its own durable tasks under the profile home and delivers them as
+ * ordinary events of core's wake queue (docs/design/wake-queue, card F):
  * - `reminder-schedule.js` owns the timing rules and the store schema (after / at / every /
  *   daily / weekly / cron), so the delivered task's shape and the schedule tool's semantics stay
  *   the same on every supported DSH version;
@@ -24,13 +24,21 @@
  *   tools have filled (R-FIX-CORE-2; the extreme cases are the README's known limits);
  * - a reminder whose last occurrence was delivered is removed at once, so ended reminders never
  *   pile up (the user's decision 2026-11-18, "响过立刻删");
- * - delivery (R-FIX F08) uses the hand-over the events use (events/handover.js): a due occurrence
- *   is first recorded durably as the task's `pending` occurrence with a fixed message id, then
- *   handed to the manager inside `runMaintenance` (true idle, as its own turn), one at a time. It
- *   counts as delivered only when the session admits that message. A user Stop of the turn that
- *   claimed it, or any removal of the queued message, drops the occurrence (the user's decision
- *   2026-11-18: "如果被停止了就丢掉"); owner teardown of that turn, and a restart with the
- *   occurrence still pending, hand it over again (the tool's "Delivery can repeat after a crash");
+ * - delivery (R-FIX F08; ARCH "Source contracts"): every due occurrence, of every task, is first
+ *   recorded durably as its task's `pending` occurrence with a fixed id, then enqueued (`enqueueWake`,
+ *   `REMINDER_WAKE`) as an ordinary wake keyed by its session and that id. The queue alone decides
+ *   when Fishball sees it and mixes it with other work; nothing here reads idleness or sends to DSH.
+ *   The calendar still collapses missed occurrences, and a task has at most one occurrence pending,
+ *   so its next one is armed only once that one settled. The queue hands each occurrence back
+ *   (`wakeSource`): `isCurrent` before rendering it (an occurrence of a deleted or retimed reminder
+ *   is no longer current and is not presented; a message already handed over is not retracted), and
+ *   `settle` with its outcome, the existing rule applied to that occurrence only: admitted by the
+ *   session records the delivery; dropped (a user Stop of the turn that claimed it, or a removal) does
+ *   not (the user's decision 2026-11-18: "如果被停止了就丢掉"); either way a one-shot reminder is
+ *   removed and a recurring one moves on. A retryable end (owner teardown) is the queue's: the event
+ *   stays queued, with no callback. A restart enqueues every pending occurrence again under the same
+ *   key (an idempotent replay), and the queue replays outcomes it could not apply (the tool's
+ *   "Delivery can repeat after a crash");
  * - the agent gets `schedule_create`, `schedule_list`, `schedule_update` and `schedule_delete`
  *   with the schedule tool's names and parameters, so the persona and the model's habits carry
  *   over from the main DSH. They are registered only into the scope the caller passes to
@@ -39,11 +47,10 @@
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { mkdir, open, rename, writeFile } from 'node:fs/promises'
-import { freezeMessage } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { createHandover } from '../events/handover.js'
+import { WAKE_REFUSAL } from 'fishball-shared/wake-source'
 import { renderJson } from '../tool-output.js'
-import { REMINDER_OCCURRENCE, TOOL } from './reminder-tools.js'
+import { REMINDER_OCCURRENCE, REMINDER_WAKE, TOOL } from './reminder-tools.js'
 import {
   advance,
   decodeRecord,
@@ -80,8 +87,8 @@ const MESSAGE = Object.freeze({
   toolFailed: 'The schedule operation failed.',
   subagent: 'A delegated subagent cannot use scheduled tasks.',
   // Log-only (a delivery's failure code is the error's name).
-  noOwner: 'no activation owner is configured',
-  noAgent: 'no live Agent owns the reminder target',
+  noQueue: 'no wake queue is configured',
+  outcome: 'a reminder occurrence settles only as admitted or dropped',
   toolSelector: 'the tool selector is malformed.',
   id: 'the reminder id must be a non-empty trimmed string.',
   createSelector: 'schedule_create accepts exactly one of after_seconds, at, every_seconds, daily, weekly, or cron.',
@@ -126,14 +133,14 @@ const EDIT_LIMIT_BYTES = STORE.maxBytes * STORE.editShare
 
 /**
  * Node timers clamp above `maxDelayMs`; a longer wait is re-armed when the timer fires.
- * `retryMs`: a step of delivery that failed (the manager could not be activated yet, a store write
- * failed) is tried again this long after, besides the manager's next idle edge, so a transient
- * failure never leaves a due occurrence waiting for an unrelated event (R-FIX F08; the user,
- * 2026-11-18: an occurrence is dropped only by a Stop or by deleting its reminder).
+ * `retryMs`: a step of delivery that failed (the queue refused or could not record it, a store write
+ * failed) is tried again this long after, so a transient failure never leaves a due occurrence
+ * waiting for an unrelated event (R-FIX F08; the user, 2026-11-18: an occurrence is dropped only by
+ * a Stop or by deleting its reminder).
  */
 const TIMER = Object.freeze({ maxDelayMs: 2_147_483_647, retryMs: 5_000 })
 
-/** The model-facing frame the schedule service uses; the chat shows `schedule` as "Reminder". */
+/** The model-facing frame the schedule service uses: the queue event's summary. */
 const DELIVERY = Object.freeze({
   mode: 'host',
   heading: '[SCHEDULE REMINDER]',
@@ -141,9 +148,6 @@ const DELIVERY = Object.freeze({
   idField: 'schedule_id_json',
   occurrenceField: 'occurrence_at',
   promptField: 'reminder_prompt_json',
-  /** The delivered message: a user-role message with core's own id, stored with its occurrence. */
-  role: 'user',
-  blockType: 'text',
 })
 
 /** Background log lines of the store and delivery (printf format); never a prompt or a title. */
@@ -155,7 +159,7 @@ const LOG = Object.freeze({
   ended: '%d ended reminder(s) were removed from the store',
   notDelivered: 'reminder %s was not delivered (%s)',
   settleFailed: 'reminder %s: its delivery could not be recorded (%s)',
-  handOverFailed: 'reminder %s could not be handed to its agent (%s)',
+  notQueued: 'reminder %s could not be queued (%s)',
   malformed: '%d stored reminder(s) were ignored as malformed',
   dispatchStopped: 'the reminder dispatch stopped (%s)',
   noSpace: '%d due reminder(s) wait for space in the reminder store (%s)',
@@ -345,7 +349,7 @@ function decodeTask(value) {
 
 const isInstantText = (value) => typeof value === 'string' && Number.isFinite(Date.parse(value))
 
-/** The occurrence a task was handed over for and not yet admitted, `{messageId, occurrenceAt, nextScheduledAt?}`. */
+/** The occurrence a task has queued and not yet settled, `{messageId, occurrenceAt, nextScheduledAt?}`. */
 function decodePending(value) {
   if (!isRecord(value) || typeof value.messageId !== 'string' || value.messageId === '' || !isInstantText(value.occurrenceAt)) return undefined
   if (value.nextScheduledAt !== undefined && !isInstantText(value.nextScheduledAt)) return undefined
@@ -397,22 +401,28 @@ async function readBounded(file, maxBytes) {
  *   with the row.
  * @param {object} [options]
  * @param {(sessionId: string, next: () => Promise<object|undefined>) => Promise<object|undefined>}
- *   [options.resolveAgent] - the caller's activation owner. Delivery resumes the reminder's target
- *   Session through it; a target it does not own is asked to `next()` and an `undefined` answer
- *   means no live Agent, so the reminder cannot be delivered. `schedule_create` uses the same
- *   answer to refuse a Session it does not own.
- * @returns {{ registerTools: (tools: {register(definition: object): () => void}) => () => void, close: () => void }}
+ *   [options.resolveAgent] - the caller's activation owner. `schedule_create` refuses a Session it
+ *   does not own (a target it delegates to `next()` with an `undefined` answer: no live Agent).
+ * @param {(event: object) => Promise<void>} [options.enqueueWake] - core's own wake-queue port
+ *   (`CoreWakeInput`; resolves once durably recorded). Without it no occurrence can be delivered.
+ * @returns {{ registerTools: (tools: {register(definition: object): () => void}) => () => void,
+ *   wakeSource: {origin: string, ready: Promise<void>, isCurrent(item: object): boolean, settle(item: object, outcome: string): Promise<void>},
+ *   close: () => void }}
  *   `registerTools` registers the four schedule tools into the given DSH `tools` service (an agent
- *   scope's) and returns one disposer that removes all four; `close` stops delivery and the timer
+ *   scope's) and returns one disposer that removes all four; `wakeSource` is this producer's view for
+ *   the queue (the module header; `REMINDER_WAKE.outcome`); `close` stops delivery and the timer
  *   (idempotent; the row's effect calls it too).
  */
 export function createReminders(ctx, options = {}) {
   if (!ctx || typeof ctx.get !== 'function' || typeof ctx.on !== 'function') {
     throw new TypeError('fishball-native-reminders: a Cordis context with get() and on() is required')
   }
-  const { resolveAgent } = options ?? {}
+  const { resolveAgent, enqueueWake } = options ?? {}
   if (resolveAgent !== undefined && typeof resolveAgent !== 'function') {
     throw new TypeError('fishball-native-reminders: resolveAgent must be a function')
+  }
+  if (enqueueWake !== undefined && typeof enqueueWake !== 'function') {
+    throw new TypeError('fishball-native-reminders: enqueueWake must be a function')
   }
   const profile = ctx.get('profileContext')
   if (typeof profile?.home !== 'string' || !path.isAbsolute(profile.home)) {
@@ -432,13 +442,9 @@ export function createReminders(ctx, options = {}) {
   let driving = false
   let requested = false
   let failed = new Set()
-  // Delivery in this process (module header): message id → reminder id of each occurrence handed
-  // over and not settled; the occurrences handed over again after an owner teardown; and those
-  // not to be handed over again in this process (their settlement could not be written, or a
-  // second teardown), which wait for the next start.
-  const handed = new Map()
-  const redelivered = new Set()
-  const unsettled = new Set()
+  // The occurrence ids the queue durably recorded in this process; a restart starts empty, so every
+  // pending occurrence is enqueued again under its same key (an idempotent replay, module header).
+  const queued = new Set()
 
   const ready = load()
 
@@ -550,8 +556,9 @@ export function createReminders(ctx, options = {}) {
       if (patch.timing !== undefined) {
         record = recordFor({ id, title, prompt, timing: patch.timing, now })
         status = TASK_STATUS.active
-        // The pending occurrence belonged to the old timing: a message already handed over stays
-        // queued (as on delete), and its admission no longer moves this reminder.
+        // The pending occurrence belonged to the old timing: it is no longer current, so the queue
+        // does not present it; one already handed over is not retracted (as on delete), and its
+        // outcome no longer moves this reminder.
         base = withoutPending(current)
       } else if (patch.title !== undefined || patch.prompt !== undefined) {
         record = Object.freeze({ ...record, title: normalizeTitle(title), prompt: normalizePrompt(prompt) })
@@ -578,7 +585,7 @@ export function createReminders(ctx, options = {}) {
 
   const isDue = (task, now) => task.status === TASK_STATUS.active && task.pending === undefined && Date.parse(task.record.scheduledAt) <= now
 
-  /** Records the due occurrence of `task` as pending, with the message id it is delivered under. */
+  /** Records the due occurrence of `task` as pending, with the occurrence id it is queued under. */
   async function markPending(task, now) {
     const occurrence = advance(task.record, now)
     const pending = Object.freeze({
@@ -593,70 +600,60 @@ export function createReminders(ctx, options = {}) {
     await commit(next)
   }
 
-  /** The message of a task's pending occurrence; the same id every time it is handed over. */
-  function messageOf(task) {
-    return freezeMessage({
-      id: task.pending.messageId,
-      role: DELIVERY.role,
-      content: [{ type: DELIVERY.blockType, text: renderFraming(task.record, task.pending.occurrenceAt) }],
-      source: REMINDER_OCCURRENCE.source(task.pending.messageId),
-    })
-  }
-
-  /**
-   * The live half of the hand-over (events/handover.js, shared with the event delivery): an
-   * admission settles the occurrence as delivered; a Stop of its claiming turn, or any removal of
-   * the queued message but core's own, drops it; owner teardown of the claiming turn hands it over
-   * again, once per occurrence in this process (a second teardown leaves it pending for the next
-   * start, so a host that keeps tearing the turn down cannot make it loop).
-   */
-  const handover = createHandover({
-    isMine: (messageId) => handed.has(messageId),
-    admitted: (messageId) => settle(messageId, true),
-    dropped: (messageId) => settle(messageId, false),
-    redeliver(messageId) {
-      handed.delete(messageId)
-      if (redelivered.has(messageId)) unsettled.add(messageId)
-      else redelivered.add(messageId)
-      requestDrive()
-    },
-    idle: () => requestDrive(),
-    closed: () => closed,
+  /** A task's pending occurrence as a queue event (`REMINDER_WAKE`): the same key and text every time it is enqueued. */
+  const wakeOf = (task) => Object.freeze({
+    origin: REMINDER_WAKE.origin,
+    source: REMINDER_WAKE.source,
+    key: REMINDER_WAKE.key(task.sessionId, task.pending.messageId),
+    wake: true,
+    summary: renderFraming(task.record, task.pending.occurrenceAt),
+    payloadRef: REMINDER_WAKE.ref(task.record.id, task.pending.messageId),
   })
 
+  /** The task whose pending occurrence a queue item names, by its key and ref (undefined: no longer current). */
+  const taskOfItem = (item) => tasks.find((task) => task.record.id === item?.ref?.reminderId
+    && task.pending?.messageId === item.ref.occurrenceId && REMINDER_WAKE.key(task.sessionId, task.pending.messageId) === item.key)
+
   /**
-   * Hands one pending occurrence to its agent as its own turn (`handover.handOver`: true idle, a
-   * stale copy removed first). An agent that is not idle refuses; its next idle edge drives again.
-   * A refusal of the activation throws.
+   * Enqueues each pending occurrence the queue has not recorded in this process, oldest first, one
+   * at a time so one refusal cannot block another task's occurrence. A `wake-conflict` means its key
+   * is already recorded with the text it had then (a title or prompt edited since, before a
+   * restart): the record stands. Any other failure is transient: the task is left out of the rest of
+   * this pass and retried after `TIMER.retryMs`. Runs outside the store writer: the queue may settle
+   * an occurrence (through that writer) while this waits for its storage.
    */
-  async function handOver(task) {
-    if (typeof resolveAgent !== 'function') throw new Error(MESSAGE.noOwner)
-    const agent = await resolveAgent(task.sessionId, async () => undefined)
-    if (agent === undefined) throw new Error(MESSAGE.noAgent)
-    if (closed) return
-    const message = messageOf(task)
-    const job = handover.handOver(agent, message)
-    if (job === undefined) return
-    handed.set(message.id, task.record.id)
-    job.catch((error) => {
-      logger?.warn(LOG.handOverFailed, task.record.id, codeOf(error))
-      if (handed.delete(message.id)) requestDrive()
-    })
+  async function enqueuePending() {
+    const waiting = tasks
+      .filter((task) => task.pending !== undefined && !queued.has(task.pending.messageId) && !failed.has(task.record.id))
+      .sort((left, right) => Date.parse(left.pending.occurrenceAt) - Date.parse(right.pending.occurrenceAt))
+    for (const task of waiting) {
+      if (closed) return
+      try {
+        if (typeof enqueueWake !== 'function') throw new Error(MESSAGE.noQueue)
+        await enqueueWake(wakeOf(task)).catch((error) => { if (error?.code !== WAKE_REFUSAL.conflict) throw error })
+        queued.add(task.pending.messageId)
+      } catch (error) {
+        failed.add(task.record.id)
+        logger?.warn(LOG.notQueued, task.record.id, codeOf(error))
+      }
+    }
   }
 
   /**
-   * The end of one handed-over occurrence: admitted (`delivered`) records its receipt, dropped (a
-   * Stop) does not; either way a one-shot reminder is removed and a recurring one moves on to its
-   * next occurrence. A reminder changed or deleted meanwhile (another pending id) is left alone.
+   * The queue's outcome of one occurrence (`REMINDER_WAKE.outcome`): admitted records its receipt,
+   * dropped does not; either way a one-shot reminder is removed and a recurring one moves on to its
+   * next occurrence. Idempotent: an occurrence no longer pending (settled before, or its reminder
+   * changed or deleted meanwhile) is left alone. Rejects when the store could not record it, so the
+   * queue keeps the outcome and replays it.
    */
-  function settle(messageId, delivered) {
-    const reminderId = handed.get(messageId)
-    handed.delete(messageId)
-    void mutate(async () => {
-      if (closed) return
-      const index = tasks.findIndex((task) => task.record.id === reminderId && task.pending?.messageId === messageId)
-      if (index === -1) return
-      const task = tasks[index]
+  function settle(item, outcome) {
+    if (!Object.values(REMINDER_WAKE.outcome).includes(outcome)) return Promise.reject(new TypeError(MESSAGE.outcome))
+    return mutate(async () => {
+      // A replayed outcome can come before the store loaded: read it first, never settle against an empty list.
+      await ready
+      const task = taskOfItem(item)
+      if (closed || task === undefined) return
+      const index = tasks.indexOf(task)
       const { pending } = task
       const settledAt = new Date().toISOString()
       const next = [...tasks]
@@ -665,28 +662,26 @@ export function createReminders(ctx, options = {}) {
         next[index] = Object.freeze({
           ...withoutPending(task),
           record: Object.freeze({ ...task.record, scheduledAt: pending.nextScheduledAt }),
-          ...(delivered ? { lastDelivery: { scheduledAt: pending.occurrenceAt, deliveredAt: settledAt } } : {}),
+          ...(outcome === REMINDER_WAKE.outcome.admitted ? { lastDelivery: { scheduledAt: pending.occurrenceAt, deliveredAt: settledAt } } : {}),
           updatedAt: settledAt,
         })
       }
       try { await commit(next) } catch (error) {
-        unsettled.add(messageId)
-        logger?.warn(LOG.settleFailed, reminderId, codeOf(error))
+        logger?.warn(LOG.settleFailed, task.record.id, codeOf(error))
+        throw error
       }
-    }).catch((error) => logger?.warn(LOG.settleFailed, reminderId, codeOf(error))).finally(() => requestDrive())
+      queued.delete(pending.messageId)
+    }).finally(() => requestDrive())
   }
 
   /**
-   * Every due task becomes a pending occurrence, durably; then, while no occurrence is handed over,
-   * the oldest pending one is handed over. A failed step is transient: the occurrence stays as it
-   * is (due, or pending in the store), the task is left out of the rest of this pass only, so one
-   * unreachable target cannot spin the loop, and `scheduleNext` tries again after `TIMER.retryMs`
-   * (or at the manager's next idle edge, whichever comes first). A store with no room left for a
-   * pending occurrence leaves every remaining due task for the next pass, with one log line:
-   * trying each would serialise the whole store once per task for the same refusal.
+   * Every due task becomes a pending occurrence, durably. A failed step is transient: the task stays
+   * due, it is left out of the rest of this pass only, and `scheduleNext` tries again after
+   * `TIMER.retryMs`. A store with no room left for a pending occurrence leaves every remaining due
+   * task for the next pass, with one log line: trying each would serialise the whole store once per
+   * task for the same refusal.
    */
-  async function deliverDue() {
-    failed = new Set()
+  async function markDue() {
     const due = tasks
       .filter((task) => isDue(task, Date.now()))
       .sort((left, right) => Date.parse(left.record.scheduledAt) - Date.parse(right.record.scheduledAt))
@@ -702,15 +697,6 @@ export function createReminders(ctx, options = {}) {
         failed.add(task.record.id)
         logger?.warn(LOG.notDelivered, task.record.id, codeOf(error))
       }
-    }
-    if (closed || handed.size > 0) return
-    const next = tasks
-      .filter((task) => task.pending !== undefined && !unsettled.has(task.pending.messageId) && !failed.has(task.record.id))
-      .sort((left, right) => Date.parse(left.pending.occurrenceAt) - Date.parse(right.pending.occurrenceAt))[0]
-    if (next === undefined) return
-    try { await handOver(next) } catch (error) {
-      failed.add(next.record.id)
-      logger?.warn(LOG.notDelivered, next.record.id, codeOf(error))
     }
   }
 
@@ -729,7 +715,7 @@ export function createReminders(ctx, options = {}) {
       const at = Date.parse(task.record.scheduledAt)
       if (next === undefined || at < next) next = at
     }
-    // A failed step of this pass is retried after the backoff (see deliverDue).
+    // A failed step of this pass is retried after the backoff (see markDue and enqueuePending).
     if (failed.size > 0) next = Math.min(next ?? Infinity, Date.now() + TIMER.retryMs)
     if (next === undefined) return
     timer = setTimeout(() => {
@@ -750,7 +736,9 @@ export function createReminders(ctx, options = {}) {
         await ready
         while (requested && !closed) {
           requested = false
-          await mutate(deliverDue)
+          failed = new Set()
+          await mutate(markDue)
+          await enqueuePending()
         }
       } catch (error) {
         logger?.warn(LOG.dispatchStopped, codeOf(error))
@@ -923,5 +911,17 @@ export function createReminders(ctx, options = {}) {
 
   void ready.then(() => requestDrive())
 
-  return Object.freeze({ registerTools, close })
+  /**
+   * This producer's view for the queue (module header). `isCurrent` is synchronous (no read, no
+   * await) and reads the loaded store: before `ready` settles it answers false for every item, so
+   * the queue awaits `ready` (it never rejects) before it may treat an item as no longer current.
+   */
+  const wakeSource = Object.freeze({
+    origin: REMINDER_WAKE.origin,
+    ready,
+    isCurrent: (item) => !closed && taskOfItem(item) !== undefined,
+    settle,
+  })
+
+  return Object.freeze({ registerTools, wakeSource, close })
 }

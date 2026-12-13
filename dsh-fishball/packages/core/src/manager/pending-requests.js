@@ -2,18 +2,18 @@
  * The turn-end reminder of undecided managed-session requests (the user, 2026-11-30: "if Fishball's
  * turn ends while any managed session still has an undecided question, plan review or permission
  * request, Fishball must be reminded"). Only Fishball asks the user, so nothing here reaches the
- * user: the reminder is one message to Fishball (`manager.notify`, source `fishball-notice` with
- * `PENDING_REQUESTS.pluginId`), which fishball-page hides from the chat (client.js HIDDEN_INPUT).
+ * user: the reminder is one ordinary event in core's wake queue (docs/design/wake-queue, card F;
+ * origin `pending-request`, producer id `PENDING_REQUESTS.pluginId` from fishball-shared
+ * `WAKE_PRODUCER`), which fishball-page hides from the chat.
  *
- * - When: at the end of a manager turn that admitted work: a message whose source is one of
- *   `PENDING_REQUESTS.workSources` (the user's words, which include a question-card answer; a
- *   connector event batch; a scheduled reminder), the list fishball-heartbeat's turns.js uses
- *   minus plugin notices. It is a positive list because DSH itself appends `user/message` context
- *   (time, runtime, compaction checkpoints, skill catalog…) to quiet turns too. A turn woken only by
- *   plugin notices (this reminder, fishball-heartbeat, the task board) sends none, so one idle
- *   period gets at most one reminder: the reminder's own turn cannot start another, and a heartbeat
- *   turn never sends one. A turn the owner stopped, or one ended by teardown, sends none: a Stop is
- *   the owner's decision.
+ * - When: at the end of a manager turn that admitted work, read from core's turn fact
+ *   (`manager.onTurnEnd`, ARCH "Board repeats"): an admitted item `isWorkItem` tells work (the
+ *   owner's or a direct channel's words, a question-card answer, a waking connector event, a
+ *   scheduled reminder; a legacy event batch counts as work, manager ruling (d)). A turn whose
+ *   items are only notices (this reminder, fishball-heartbeat, the task board) sends none, so the
+ *   reminder's own turn never starts another (ARCH: "Do not create a new reminder just because the
+ *   previous reminder was admitted"). A turn the owner stopped, or one ended by teardown, sends none
+ *   and makes any read still in flight obsolete: a Stop is the owner's decision.
  * - What: every live request Fishball holds, by the connector itself (`sessions_list`, then
  *   `approvals_list` per session, on every connected target): no copy is kept here, so an answer
  *   given anywhere (here or in the session's own card) is never reminded again. One page of
@@ -22,41 +22,38 @@
  *   target is logged and skipped: the reminder is only a nudge, and the next turn end reads again.
  * - Which are left out (design wake-prompt-optimization D1, D2; the coordinator, 2026-12-08), so a
  *   reminder never repeats what Fishball has just handled:
- *   1. a request that arrived during the turn that just ended: its offer rode in an event batch that
- *      turn admitted (clock-free), or its `at` is at or after that turn's start. `at` is the
- *      connector host's clock and the start is this one's; a skewed clock only moves a request to the
- *      next reminder (ahead) or lists it once more (behind), never loses it, so no margin is applied;
+ *   1. a request that arrived during the turn that just ended: its offer rode in a connector item
+ *      that turn admitted (clock-free), or its `at` is at or after that turn's start (unknown when
+ *      core bound mid-turn: then only the offers decide). `at` is the connector host's clock and the
+ *      start is this one's; a skewed clock only moves a request to the next reminder (ahead) or lists
+ *      it once more (behind), never loses it, so no margin is applied;
  *   2. a request one of Fishball's own cards still asks the user about (a pending question whose
  *      `about`, or approve `request`, names it): it is named on one "already asked" line only. Its
  *      answer or withdrawal makes it remindable again at the next work turn end.
- *   When nothing is left to list, no reminder is sent at all.
+ *   When nothing is left to list, no reminder is enqueued at all.
  * - How it reads (fishball-shared/wake-notice): why now, what clears it, one item per request with
  *   its age (the descriptor's `at`: there is no timer, so the age is Fishball's only measure of an
  *   unresponsive owner), how often it was reminded, every id the answer needs and the callable,
  *   target-qualified answer tool, then the options valid for the kinds listed, and the quiet exit.
  *   Untrusted titles, prompts and questions are JSON-quoted. The repeat counts are in memory only: a
- *   restart starts them again, and the age still comes from the request itself.
- * - How it is sent: `wake: true`, one per work turn end (`dedupeKey` names the session and the
- *   `turn/end` seq), so Fishball handles it as its own turn. It is a persistent wake, so it is timed
- *   by fishball-shared's idle wake like every other (the owner, 2026-12-09; docs/design/wake-unified):
- *   it goes as soon as Fishball is idle after that turn, with no fixed wait (the owner, 2026-12-10;
- *   docs/design/wake-idle-trigger): the manager agent reads `idle`, or its next idle edge. A turn
- *   that starts first (a board wake, the owner's message) postpones it until Fishball is idle after
- *   that turn; a newer work turn end replaces it; the owner's Stop withdraws it. If a turn starts while a
- *   check is still reading, the check sends nothing and waits for that turn's end; if another work
- *   turn ends meanwhile, only the newer check may send.
+ *   restart starts them again, and the age still comes from the request itself. A count advances
+ *   once its reminder is durably queued (a refused enqueue counts nothing).
+ * - How it is queued: one ordinary wake per work turn end, keyed by the manager session and that
+ *   turn end's sequence (ARCH "Source contracts"), so a replay of the same end is idempotent. The
+ *   queue alone decides when Fishball sees it; nothing here reads idleness. The reads run off the
+ *   publication stack; their result is obsolete, and dropped, once a newer work turn end, an owner
+ *   Stop or teardown, or the end of this binding (the manager agent's scope) came in meanwhile.
+ *   Turn ends missed during a crash are not invented (manager ruling (c)): the next one reads again.
  */
-import { agentIdle, createIdleWake, onAgentIdle } from 'fishball-shared/idle-wake'
+import { isWorkItem, WAKE_ORIGIN, WAKE_PRODUCER, TURN_OUTCOME } from 'fishball-shared/wake-source'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { WAKE_NOTICE, ageText, wakeNotice } from 'fishball-shared/wake-notice'
-import { MCP, MESSAGE } from '../../contracts/constants.js'
+import { MCP } from '../../contracts/constants.js'
 import { ASK_TOOL, QUESTION_CARD } from '../asks/constants.js'
 import { aboutOf } from '../asks/question-shape.js'
 import { codeOf } from '../events/diagnostics.js'
-import { HOST } from '../events/constants.js'
 import { TARGET_SESSIONS } from '../targets/constants.js'
 import { isPluginNoticeFrom, PLUGIN_NOTICE_SOURCE } from './notice-source.js'
-import { REMINDER_SOURCE } from './reminder-tools.js'
 
 const T = MCP.tools
 const ABOUT = QUESTION_CARD.requestFields
@@ -81,11 +78,28 @@ const KIND = Object.freeze({
   }),
 })
 
+/** What an ended turn's work was, in the order the reminder names it (`PENDING_REQUESTS.text.handled`). */
+const HANDLED = Object.freeze({ owner: 'owner', events: 'events', schedule: 'schedule' })
+const O = WAKE_ORIGIN
+
 export const PENDING_REQUESTS = Object.freeze({
-  /** The notice's `pluginId` (its source): fishball-page's HIDDEN_INPUT restates it. Change both together. */
-  pluginId: 'fishball-core-pending-requests',
-  /** The message sources that make a turn a work turn (see the header). */
-  workSources: Object.freeze([HOST.userSource, MESSAGE.sourceKind, REMINDER_SOURCE]),
+  /**
+   * The reminder's producer id: fishball-shared's `WAKE_PRODUCER` entry of the `pending-request`
+   * origin (manager ruling (e): read, not restated). fishball-page's HIDDEN_INPUT restates it.
+   */
+  pluginId: Object.keys(WAKE_PRODUCER).find((id) => WAKE_PRODUCER[id] === O.pendingRequest),
+  origin: O.pendingRequest,
+  /**
+   * The kind of work each work origin counts as in the reminder's "why". The owner's words, a direct
+   * channel's and a card answer all read as the owner's message, as when they shared DSH's user
+   * source (the owner's decision for card F: no new wording).
+   */
+  handledOf: Object.freeze({
+    [O.owner]: HANDLED.owner, [O.channel]: HANDLED.owner, [O.cardAnswer]: HANDLED.owner,
+    [O.connector]: HANDLED.events, [O.schedule]: HANDLED.schedule,
+  }),
+  /** A turn end whose outcome lets a reminder go: every end but the owner's Stop and teardown (see the header). */
+  silencedBy: Object.freeze([TURN_OUTCOME.stopped, TURN_OUTCOME.teardown]),
   /** A live request's descriptor kind of a permission (K1 `APPROVAL_KIND.approval`). */
   approvalKind: 'approval',
   /** A question's intent kind that makes it a plan review (K1 `PLAN_REVIEW`, the `questionItem` intent). */
@@ -93,11 +107,11 @@ export const PENDING_REQUESTS = Object.freeze({
   kind: KIND,
   text: Object.freeze({
     headline: (count, repeat, oldest) => `Undecided managed-session requests: ${count} (reminder ${repeat} for this set; oldest waiting ${oldest}).`,
-    /** What the ended turn handled, by work source; the event count is the batches' events. */
+    /** What the ended turn handled, by `HANDLED` kind in this order; the event count is its connector work items. */
     handled: Object.freeze({
-      [HOST.userSource]: () => "the owner's message",
-      [MESSAGE.sourceKind]: (events) => plural(events, 'connector event'),
-      [REMINDER_SOURCE]: () => 'a scheduled reminder',
+      [HANDLED.owner]: () => "the owner's message",
+      [HANDLED.events]: (events) => plural(events, 'connector event'),
+      [HANDLED.schedule]: () => 'a scheduled reminder',
     }),
     handledJoin: ' and ',
     why: (handled) => `your turn that handled ${handled} ended while these requests are still undecided.`,
@@ -123,8 +137,9 @@ export const PENDING_REQUESTS = Object.freeze({
     }),
     quiet: 'end this turn with no message and no tool call; nothing here changes until a request settles or new work arrives.',
   }),
-  dedupeKey: (sessionId, turnEndSeq) => `fishball-core-pending-requests:${sessionId}:${turnEndSeq}`,
-  log: Object.freeze({ readFailed: 'undecided-request reminder: a target could not be read (%s)', notifyFailed: 'undecided-request reminder not sent (%s)' }),
+  /** The occurrence key, unique within the producer: the manager session and the work turn end's sequence (ARCH "Source contracts"). */
+  key: (sessionId, turnEndSeq) => `${sessionId}:${turnEndSeq}`,
+  log: Object.freeze({ ports: 'undecided-request reminder: onTurnEnd and enqueueWake are required', readFailed: 'undecided-request reminder: a target could not be read (%s)', enqueueFailed: 'undecided-request reminder not queued (%s)' }),
 })
 
 const P = PENDING_REQUESTS
@@ -136,8 +151,6 @@ export const pendingRequestNoticeSource = () => REPLY_SOURCE
 export const isPendingRequestReplyNotice = (message) => isPluginNoticeFrom(message, P.pluginId)
   && message.source.fishballPendingRequestReply === REPLY_SOURCE.fishballPendingRequestReply
 
-/** Whether the turn's end lets a reminder go: not a Stop of the owner, not a teardown (events/handover.js claimVerdict). */
-const remindable = (reason) => reason?.kind !== HOST.aborted || (reason.reason?.kind !== HOST.causeUser && reason.reason?.kind !== HOST.causeDisposed)
 
 /** The kind a live request's descriptor names (K1 `descriptor`: a question with a plan-review intent is a plan review). */
 const kindOf = (descriptor) => (descriptor?.kind === P.approvalKind ? KIND.permission
@@ -179,9 +192,25 @@ function askedRequests(cards) {
   return asked
 }
 
-/** What the ended turn handled, in words (the work sources it admitted, in `workSources` order). */
-const handledText = (turn) => P.workSources.filter((source) => turn.sources.has(source))
-  .map((source) => P.text.handled[source](turn.events)).join(P.text.handledJoin)
+/**
+ * What one ended turn admitted, for the reminder: its work by `HANDLED` kind (with the connector
+ * work count), the offers its connector items carried (a legacy batch reference and a connector
+ * item's ref both name `offerId`), and its start (null when core bound mid-turn).
+ */
+function admittedOf(fact) {
+  const work = new Map()
+  const offers = new Set()
+  for (const item of fact.admitted) {
+    if (item.origin === O.connector && typeof item.ref?.offerId === 'string') offers.add(item.ref.offerId)
+    const kind = isWorkItem(item) ? P.handledOf[item.origin] : undefined
+    if (kind !== undefined) work.set(kind, (work.get(kind) ?? 0) + 1)
+  }
+  return { work, offers, startedAt: fact.startedAtMs }
+}
+
+/** What the ended turn handled, in words (`HANDLED` order). */
+const handledText = ({ work }) => Object.values(HANDLED).filter((kind) => work.has(kind))
+  .map((kind) => P.text.handled[kind](work.get(kind))).join(P.text.handledJoin)
 
 /** The lines of one listed request: the item, its detail and the answer call. */
 function requestLines(request, index, { now, reminded, toolName }) {
@@ -212,36 +241,38 @@ function optionsFor(kinds, hasCards) {
 }
 
 /**
- * Follows one live manager agent (an X2 setup: `agentCtx.on` ends with it).
+ * Follows one live manager agent (an X2 setup: the subscription ends with `agentCtx`).
  * @param {object} options
  * @param {object} options.agentCtx the manager agent's scope
- * @param {{session: object, status: string}} options.agent the live manager agent
+ * @param {{session: {id: string}}} options.agent the live manager agent
  * @param {{list(): {targets: object[]}|undefined, callTool(source: object, name: string, args: object): Promise<object>, toolName?(source: object, rawName: string): string|undefined}} options.targets
  *   `toolName`: the model-facing name the target's façade offers for a connector tool now (undefined: show the raw name)
  * @param {() => readonly object[]} [options.cards] Fishball's open question cards (asks/questions.js `list`)
- * @param {(input: object) => Promise<unknown>} options.notify X10 `manager.notify`
+ * @param {(listener: (fact: object) => void) => () => void} options.onTurnEnd core's turn facts (`manager.onTurnEnd`)
+ * @param {(event: object) => Promise<void>} options.enqueueWake core's own wake-queue port (`CoreWakeInput`)
  * @param {() => number} [options.now] the clock (ms) the ages are measured on
  * @param {{warn: Function}} [options.logger]
  */
-export function watchPendingRequests({ agentCtx, agent, targets, cards = () => [], notify, now = Date.now, logger }) {
+export function watchPendingRequests({ agentCtx, agent, targets, cards = () => [], onTurnEnd, enqueueWake, now = Date.now, logger }) {
+  if (typeof onTurnEnd !== 'function' || typeof enqueueWake !== 'function') throw new TypeError(P.log.ports)
   const { session } = agent
   const toolName = (view, rawName) => targets.toolName?.(view, rawName)
-  // What the turn in progress admitted (see the header): its work sources, the events and offers of its batches.
-  const newTurn = (startedAt) => ({ startedAt, sources: new Set(), events: 0, offers: new Set() })
-  let turn = newTurn(undefined)
+  // The latest work turn end still owed a reminder (an object, so each end is its own token); a
+  // Stop, a teardown or the binding's end clears it, which makes a read in flight obsolete.
   let latestWorkEnd
+  let bound = true
+  // The last turn end read: a repeated fact (listeners are idempotent by session and seq) changes nothing.
+  let lastSeq = -1
   // In memory (see the header): each listed request's reminder count, and the last reminder's set and its repeat.
   let reminded = new Map()
   let lastSet
   let setRepeat = 0
 
-  async function remind({ payload, still, again }) {
-    const { turnEndSeq, ended } = payload
+  async function remind(end) {
+    const { fact, ended } = end
     const connected = (targets.list()?.targets ?? []).filter((view) => view.state === SEAM_TARGETS.state.connected)
     const live = (await Promise.all(connected.map((view) => undecidedOn(view, targets.callTool, logger)))).flat()
-    if (turnEndSeq !== latestWorkEnd) return
-    // A turn started during the reads: Fishball is no longer idle, so ask again after that turn (unless withdrawn).
-    if (!still()) return again()
+    if (!bound || end !== latestWorkEnd) return
     const open = cards()
     const asked = askedRequests(open)
     const arrived = ({ descriptor }) => ended.offers.has(descriptor.offerId) || (Number.isFinite(ended.startedAt) && descriptor.at >= ended.startedAt)
@@ -251,7 +282,7 @@ export function watchPendingRequests({ agentCtx, agent, targets, cards = () => [
     // A request gone from the live list (settled, or its target unreadable this time) starts again at 1 if it comes back.
     reminded = new Map(live.map(requestKey).filter((key) => reminded.has(key)).map((key) => [key, reminded.get(key)]))
     if (listed.length === 0) return
-    // The counts this reminder shows; kept only once it was sent, so a failed send counts nothing.
+    // The counts this reminder shows; kept only once it is queued, so a refused enqueue counts nothing.
     const counts = new Map(listed.map(requestKey).map((key) => [key, (reminded.get(key) ?? 0) + 1]))
     const set = JSON.stringify([...counts.keys()].sort())
     const repeat = set === lastSet ? setRepeat + 1 : 1
@@ -272,41 +303,34 @@ export function watchPendingRequests({ agentCtx, agent, targets, cards = () => [
       options: optionsFor(new Set(listed.map(({ descriptor }) => kindOf(descriptor))), open.some((card) => !card.requiresAnswer)),
       quiet: P.text.quiet,
     })
-    // The reads await nothing after this check, so the notice goes while Fishball is still idle.
-    await notify({ pluginId: P.pluginId, dedupeKey: P.dedupeKey(session.id, turnEndSeq), text, wake: true })
+    // Only a durable record counts: a refusal leaves the counts as they were.
+    await enqueueWake({ origin: P.origin, source: P.pluginId, key: P.key(fact.sessionId, fact.seq), wake: true, summary: text })
     for (const [key, count] of counts) reminded.set(key, count)
     lastSet = set
     setRepeat = repeat
   }
 
-  // Idle is the agent's own reading: DSH still reads it running at turn/end, so its idle edge pokes.
-  const wake = createIdleWake({ now, isIdle: () => agentIdle(agent), onDue: (due) => void remind(due).catch((error) => logger?.warn(P.log.notifyFailed, codeOf(error))) })
-  agentCtx.effect(() => () => wake.dispose())
-  onAgentIdle(agentCtx, agent, () => wake.poke())
+  /** One turn fact (called off the publication stack): a Stop or teardown silences, a work end reads. */
+  function turnEnded(fact) {
+    if (!bound || fact.sessionId !== session.id || fact.seq <= lastSeq) return
+    lastSeq = fact.seq
+    if (P.silencedBy.includes(fact.outcome)) {
+      latestWorkEnd = undefined
+      return
+    }
+    const ended = admittedOf(fact)
+    if (ended.work.size === 0) return
+    const end = { fact, ended }
+    latestWorkEnd = end
+    void remind(end).catch((error) => logger?.warn(P.log.enqueueFailed, codeOf(error)))
+  }
 
-  agentCtx.on(HOST.sessionEvent, (subject, event) => {
-    if (subject !== session) return
-    if (event.type === HOST.turnStart) {
-      turn = newTurn(event.time)
-      wake.turnStarted()
-    } else if (event.type === HOST.userMessage && P.workSources.includes(event.data?.source?.kind)) {
-      const { source } = event.data
-      turn.sources.add(source.kind)
-      // A batch names every event it carries; an answerable one also its offer (events/delivery.js referenceOf).
-      if (source.kind === MESSAGE.sourceKind && Array.isArray(source.events)) {
-        turn.events += source.events.length
-        for (const reference of source.events) if (typeof reference?.offerId === 'string') turn.offers.add(reference.offerId)
-      }
-    } else if (event.type === HOST.turnEnd) {
-      const ended = turn
-      turn = newTurn(undefined)
-      // Every turn end arms the idle trigger again; only a work turn end asks for a reminder.
-      wake.turnEnded(event.time)
-      if (!remindable(event.data?.reason)) return wake.cancel()
-      if (ended.sources.size === 0) return
-      latestWorkEnd = event.seq
-      // Never on the publication path: the timer runs the reads and the notice after it.
-      wake.request({ turnEndSeq: event.seq, ended })
+  agentCtx.effect(() => {
+    const off = onTurnEnd(turnEnded)
+    return () => {
+      bound = false
+      latestWorkEnd = undefined
+      off()
     }
   })
 }
