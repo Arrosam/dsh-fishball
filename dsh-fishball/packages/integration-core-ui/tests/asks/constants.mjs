@@ -1,18 +1,22 @@
 /**
  * Values of the ask-card rows: core's question-card contract (ask-card.d.ts FishballQuestionCard /
- * AskCardFrame), fishball-ui's dock as its README and the user's decisions describe it (DSH's slot, a
- * row titled "Fishball · <header or question>", Confirm and Skip), the chunk's DSH module loader global.
+ * AskCardFrame), fishball-ui's question deck (docs/design/question-card-redesign v9, approved by the owner
+ * 2026-12-10) as its closed pile draws it in DSH's slot (the waiting count, the front card's kind tag and
+ * its title: the header, else the question), the chunk's DSH module loader global.
  * Since fe73df66 (the user, 2026-11-30: "Only Fishball may ask the user") the dock holds Fishball's own
  * question cards only; the target permission AskCard (arguments, reason, Allow / Reject) is removed, and
  * a frame that still carries its shape draws nothing. Card data is test data.
  */
 export const ASK = Object.freeze({
   slot: 'conversation.input.dock', clientExport: './client', pageMark: 'data-fishball-page', mountKey: 'fbtest-cu-ask-dock-', button: 'button',
-  /** A row's public hook (client.asks.js `data-fishball-ask`) and the pile's fold toggle. */
-  row: 'data-fishball-ask', pileToggle: 'data-fishball-asks-toggle', expanded: 'aria-expanded',
-  /** fishball-ui's row title: the own session's label, the separator, then the header or the question. */
-  ownSession: 'Fishball', titleSeparator: ' · ',
-  label: Object.freeze({ confirm: /^confirm$/i, skip: /^skip$/i, allow: /^allow\b/i, reject: /^reject\b/i }),
+  /**
+   * The closed pile's stable test hooks (client.asks-resources.js ASKS_UI.hook): the pile line, its button and
+   * its waiting count (the hook's value is the count).
+   */
+  pile: 'data-fishball-asks', pileToggle: 'data-fishball-asks-toggle', pileCount: 'data-fishball-asks-count',
+  /** The pile's kind tag of a question card in English (the deck's copy 'kind.ask'). */
+  questionTag: 'Question',
+  label: Object.freeze({ allow: /^allow\b/i, reject: /^reject\b/i }),
   /** Inert custom tag names, one per field: no dock draws them, so any element of these names was created from markup. */
   markupTags: Object.freeze(['fbtest-markup-q', 'fbtest-markup-h', 'fbtest-markup-o']),
   kind: 'question',

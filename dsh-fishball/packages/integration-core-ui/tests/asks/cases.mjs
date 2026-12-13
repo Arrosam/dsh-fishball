@@ -6,12 +6,15 @@
  *
  * ASK-UI-01 followed the target permission AskCard (arguments, reason, Allow / Reject) until fe73df66
  * removed it (the user, 2026-11-30: "Only Fishball may ask the user"; managed sessions' requests never
- * reach the user directly). The rows now check what the pile draws instead: an own question card (title
- * "Fishball · <header or question>", the question, its options, Confirm and Skip), markup as text, and
- * nothing for a card still in the removed permission shape, whatever its arguments' status.
+ * reach the user directly). Since the question deck (docs/design/question-card-redesign v9) the rows check
+ * the closed pile (the owner, 2026-12-13): the waiting count, the front card's kind tag and title (its
+ * header, else its question), markup as text, and nothing for a card still in the removed permission shape,
+ * whatever its arguments' status. The open deck (the question, its options and Skip) measures its layout in
+ * a browser, so fishball-ui's own browser tests cover it, not this scripted page.
  *
- * Techniques: EP (an own card with / without header; markup in the question, header and an option; the
- * removed shape with arguments complete / truncated / unavailable, alone and beside an own card).
+ * Techniques: EP (an own card with / without header; markup in a header and in a question used as the title;
+ * the removed shape with arguments complete / truncated / unavailable, alone and beside an own card); BVA on
+ * the count (1 and 2 cards; 0 when only a removed card).
  * Level: component (fishball-test-helpers/scripted-page with fishball-ui's client found by name; one
  * EventSource stand-in for the page stream), plus the chunk's registration read in a node:vm sandbox.
  * The card data is test data in the contract's shape: core's filing of it is core's own tests.
@@ -67,73 +70,72 @@ async function cardPage(t) {
   for (const [i, entry] of docks.entries()) await page.mount(ASK.mountKey + i, () => w.renderEntry(entry, { sessionId: F.manager }))
   const tree = () => docks.flatMap((_e, i) => w.shim.treeOf(ASK.mountKey + i))
   const nodes = () => findAll(tree(), () => true)
-  const toggle = () => nodes().find((x) => x.props?.[ASK.pileToggle] !== undefined)
+  const hooked = (hook) => nodes().filter((x) => x.props?.[hook] !== undefined)
   return {
-    /** One asks frame; the pile (folded on a fresh page) is unfolded so its rows are drawn open. */
+    /** One asks frame; the deck stays closed (a fresh page draws only the pile line). */
     async show(cards) {
       const streams = sources.opened.filter((s) => !s.closed && new URL(s.url, w.base).pathname === SEAM_PAGE_STREAM.route)
       assert.ok(streams.length > 0, 'the page opened no page stream: ' + show(sources.opened.map((s) => s.url)))
       for (const s of streams) s.deliver({ [SEAM_PAGE_STREAM.field.topic]: SEAM_PAGE_STREAM.topic.asks, [SEAM_PAGE_STREAM.field.frame]: { managerSessionId: F.manager, cards } })
       await page.settled()
-      if (String(toggle()?.props[ASK.expanded]) === 'false') { unfold(toggle()); await page.settled() }
     },
     text: () => tree().map(textOf).join(' '),
     tags: () => nodes().map((x) => x.tag),
-    rows: () => nodes().filter((x) => x.props?.[ASK.row] !== undefined).map((x) => String(x.props[ASK.row])),
+    /** Whether the pile line and its button are drawn. */
+    pile: () => hooked(ASK.pile).length > 0 && hooked(ASK.pileToggle).length > 0,
+    /** The waiting counts the pile shows (one per drawn pile line). */
+    counts: () => hooked(ASK.pileCount).map((x) => x.props[ASK.pileCount]),
+    /** The pile button's text pieces: its kind tag, the waiting label and count, the front card's title. */
+    pileStrings: () => hooked(ASK.pileToggle).flatMap((b) => findAll([b], () => true)).flatMap((x) => (x.children ?? []).filter((s) => typeof s === 'string')),
     buttons: () => nodes().filter((x) => x.tag === ASK.button).map((x) => textOf(x).trim()),
-    /** The rows' titles as fishball-ui gives them (each row's request line carries it in `title`). */
-    titles: () => nodes().map((x) => x.props?.title).filter((v) => typeof v === 'string'),
-    strings: () => nodes().flatMap((x) => (x.children ?? []).filter((c) => typeof c === 'string')),
   }
 }
-/** A click on the pile's toggle; the dock focuses the pressed element, so it carries the focus methods. */
-function unfold(node) {
-  const element = { ...node, focus() {}, blur() {} }
-  node.props.onClick({ preventDefault() {}, stopPropagation() {}, currentTarget: element, target: element })
-}
 const has = (buttons, label) => buttons.some((b) => label.test(b))
-const answerable = (buttons) => has(buttons, ASK.label.confirm) && has(buttons, ASK.label.skip)
 const noPermission = (buttons) => !has(buttons, ASK.label.allow) && !has(buttons, ASK.label.reject)
-const titleOf = (text) => ASK.ownSession + ASK.titleSeparator + text
+/** The closed pile shows `count` waiting, a question card's kind tag and `title` as the front card's title. */
+function assertPile(p, count, title) {
+  assert.ok(p.pile(), 'no pile line')
+  assert.deepEqual(p.counts(), [count])
+  const strings = p.pileStrings()
+  assert.ok(strings.includes(ASK.questionTag), 'no kind tag: ' + show(strings))
+  assert.ok(strings.includes(title), 'title not shown as text: ' + show(title) + ' in ' + show(strings))
+}
 /** The elements the card markup would create: every tag named by the markup's inert tag names. */
 export const markupElements = (tags) => tags.filter((tag) => ASK.markupTags.includes(tag))
 
 export function registerAskCardCases() {
-  caseTest('ASK-UI-01', 'own question', 'an own question card with a header shows "Fishball · <header>", the question, its options, and Confirm and Skip (no Allow or Reject)', async (t) => {
+  caseTest('ASK-UI-01', 'own question', 'an own question card with a header: the closed pile shows 1 waiting, the Question tag and the header as its title; a second card makes it 2; no Allow or Reject', async (t) => {
     const p = await cardPage(t)
-    const c = questionCard({ header: F.header })
-    await p.show([c])
-    assert.deepEqual(p.rows(), [c.cardId])
-    assert.ok(p.titles().includes(titleOf(F.header)), show(p.titles()))
-    const text = p.text()
-    for (const shown of [ASK.ownSession, F.header, c.questions[0].question, ...F.options]) assert.ok(text.includes(shown), `not shown: ${show(shown)}`)
-    assert.ok(answerable(p.buttons()), show(p.buttons()))
+    await p.show([questionCard({ header: F.header })])
+    assertPile(p, 1, F.header)
     assert.ok(noPermission(p.buttons()), show(p.buttons()))
+    await p.show([questionCard({ header: F.header }), questionCard({ header: F.header })])
+    assert.deepEqual(p.counts(), [2])
   })
-  caseTest('ASK-UI-01', 'no header', 'an own question card without a header is titled by its question: "Fishball · <question>"', async (t) => {
+  caseTest('ASK-UI-01', 'no header', 'an own question card without a header: the closed pile titles it by its question', async (t) => {
     const p = await cardPage(t)
     const c = questionCard()
     await p.show([c])
-    assert.ok(p.titles().includes(titleOf(c.questions[0].question)), show(p.titles()))
-    assert.ok(answerable(p.buttons()), show(p.buttons()))
+    assertPile(p, 1, c.questions[0].question)
   })
-  caseTest('ASK-UI-01', 'markup is text', 'markup in the question, the header and an option label is shown as plain text: the exact strings appear, and no element they name is created', async (t) => {
+  caseTest('ASK-UI-01', 'markup is text', 'markup in a header, and in a question that titles a card without one, is shown as plain text in the pile: the exact strings appear, and no element they name is created', async (t) => {
     const p = await cardPage(t)
     await p.show([questionCard({ question: F.markupQuestion, header: F.markupHeader, options: [F.markupOption] })])
-    const strings = p.strings().join('\n')
-    for (const value of [F.markupQuestion, F.markupHeader, F.markupOption]) assert.ok(strings.includes(value), value + ' in ' + strings)
+    assertPile(p, 1, F.markupHeader)
+    await p.show([questionCard({ question: F.markupQuestion, options: [F.markupOption] })])
+    assertPile(p, 1, F.markupQuestion)
     assert.deepEqual(markupElements(p.tags()), [])
   })
   for (const status of F.removed.argumentsStatus) {
-    caseTest('ASK-UI-01', 'removed permission card ' + status, `a card in the removed permission shape (arguments ${status}) draws no row and no Allow or Reject, alone or beside an own question card`, async (t) => {
+    caseTest('ASK-UI-01', 'removed permission card ' + status, `a card in the removed permission shape (arguments ${status}) draws nothing (no pile line) and no Allow or Reject, alone; beside an own question card the pile counts only the own card`, async (t) => {
       const p = await cardPage(t)
       const removed = removedCard(status)
       await p.show([removed])
-      assert.deepEqual(p.rows(), [], 'the removed card has a row')
+      assert.equal(p.pile(), false, 'the removed card drew a pile line')
       assert.ok(noPermission(p.buttons()), show(p.buttons()))
       const own = questionCard()
       await p.show([removed, own])
-      assert.deepEqual(p.rows(), [own.cardId])
+      assertPile(p, 1, own.questions[0].question)
       assert.ok(noPermission(p.buttons()), show(p.buttons()))
       assert.equal(p.text().includes(F.removed.reason) || p.text().includes(removed.question), false, 'the removed card is drawn: ' + p.text())
     })
