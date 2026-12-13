@@ -19,10 +19,12 @@
  *   that turn, unless that turn was stopped by the owner;
  * - the module registers its disposer through agentCtx.effect; disposed, nothing more is sent.
  *
- * - (static) the reminder routes through fishball-shared/idle-wake: its module imports createIdleWake and the
- *   shared agent-idle helpers (agentIdle, onAgentIdle) and defines no gap of its own.
+ * - (static) the reminder module defines no gap of its own. Its former half, "the reminder routes through
+ *   fishball-shared/idle-wake (createIdleWake, agentIdle, onAgentIdle)", is retired: the wake queue's core
+ *   driver is the one place that decides when Fishball is idle (card C; the reminder became a queue producer,
+ *   card F; the idle-wake utility is deleted at cutover, cards A and O).
  *
- * Techniques: UC (-UC-01 the shared trigger), BVA (-BVA-01 0 ms after the turn end, not synchronously; -BVA-02 a 50 s turn: none mid-turn),
+ * Techniques: UC (-UC-01 no gap of its own), BVA (-BVA-01 0 ms after the turn end, not synchronously; -BVA-02 a 50 s turn: none mid-turn),
  * DT (-DT-01 how an intervening turn ended; -DT-02 the agent's status at turn/end × the 'agent/status' event),
  * ST (-ST-01 postponed, -ST-02 replaced, -ST-03 a turn during the reads, -ST-04 an owner Stop during the
  * reads, -ST-05 teardown).
@@ -52,18 +54,13 @@ async function after(w, ms) {
 const fresh = () => watched([A], onePlan())
 const keyOf = (w, seq) => assert.ok(w.notified[0].dedupeKey.includes(String(seq)), 'dedupeKey ' + w.notified[0].dedupeKey)
 
-/** The shared trigger every persistent wake uses, and what the reminder takes from it. */
-const SHARED = Object.freeze({ module: 'fishball-shared/idle-wake', names: Object.freeze(['createIdleWake', 'agentIdle', 'onAgentIdle']) })
 const stripComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1')
 /** A wait of its own: a *gapMs / *GapMs name or the retired 30 s literal. */
 const OWN_GAP = /\b\w*[gG]apMs\b|\b30_?000\b/
 
 export function registerPendingIdleCases() {
-  row('PEND-IDLE-UC-01', 'shared trigger', '(new, wake idle trigger) the reminder module imports createIdleWake, agentIdle and onAgentIdle from \'fishball-shared/idle-wake\' and names no gap of its own (no *gapMs, no 30 000 ms)', () => {
+  row('PEND-IDLE-UC-01', 'no gap of its own', '(updated, wake queue) the reminder module names no gap of its own (no *gapMs, no 30 000 ms)', () => {
     const code = stripComments(readFileSync(R.entry, 'utf8'))
-    for (const name of SHARED.names) {
-      assert.ok(new RegExp('import\\s*\\{[^}]*\\b' + name + '\\b[^}]*\\}\\s*from\\s*[\'"]' + SHARED.module + '[\'"]').test(code), name + ' is not imported from ' + SHARED.module)
-    }
     assert.equal(code.match(OWN_GAP)?.[0] ?? null, null, 'a gap of its own')
   })
 
