@@ -15,7 +15,7 @@
  *   case the compaction seam (`tokenMeter`, `agentPresets.serviceFor(agent, 'compaction')`, a
  *   host-plane `compaction`). The fake core (`fishballInstance`, apiVersion 2 unless the case says
  *   otherwise) is provided by its own fiber; its X2 `manager.registerSetup(pluginId, fn)` runs fn as a
- *   fiber of the manager agent's context with a fiber-owned `tools.register`, and `manager.notify`
+ *   fiber of the manager agent's context with a fiber-owned `tools.register`, and `manager.enqueueWake`
  *   records each call and answers queued, rejects, or is held until `w.refuseHeld()`; with `autoTurn`
  *   it then runs the heartbeat turn real core starts. `w.load(config)` mounts index.js as one Loader
  *   row (fishball-test-helpers/bind rowModule), so a config change is a real Loader update.
@@ -290,7 +290,7 @@ async function openWorld(modules, home, options) {
   const notices = []
   /** The settle functions of notify calls left pending (NOTIFY_MODE.held), oldest first. */
   const heldSends = []
-  const logOf = (session) => new SessionLog(session, { createUserMessage, appendPluginRecord }, () => notices.at(-1)?.text ?? HEARTBEAT.name)
+  const logOf = (session) => new SessionLog(session, { createUserMessage, appendPluginRecord }, () => notices.at(-1)?.summary ?? HEARTBEAT.name)
   const seam = compactionSeam(ctx, options, logOf)
 
   const readyListeners = new Set()
@@ -357,13 +357,13 @@ async function openWorld(modules, home, options) {
           registration.fibers.clear()
         }
       },
-      async notify(input) {
+      async enqueueWake(input) {
         notices.push({ ...structuredClone(input), at: Date.now(), generation: gen })
         if (notify === NOTIFY_MODE.reject) throw new Error(FIXTURE.rejectMessage)
         if (notify === NOTIFY_MODE.held) return new Promise((resolve, reject) => heldSends.push({ resolve, reject }))
         // Real core appends the notice as a user/message and starts a turn; here, after the answer.
         if (autoTurn) Promise.resolve().then(() => manager.log.turn([SOURCE.heartbeat]))
-        return { status: NOTIFY_MODE.queued }
+        return
       },
     },
   })
