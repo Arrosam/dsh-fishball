@@ -51,6 +51,15 @@ export const order = (s) => [s.deck.front.key, ...s.deck.backs.map((b) => b.key)
 export const pickedLabels = (s) => s.deck.front.options.filter((o) => o.checked === 'true').map((o) => o.label)
 /** Click each option label in turn on the front card. */
 export async function pick(d, clicks) { for (const label of clicks) await d.clickOn(HOOK.option(label)) }
+/**
+ * Skip over typed text (the owner's confirmed decision, 2026-12-13): the first click only shows "click again to skip";
+ * the second click while it shows skips (and discards the draft once taken).
+ */
+export async function skipWithText(d) {
+  await d.clickOn(HOOK.skip)
+  await until(d, (s) => s.tooltips.length > 0)
+  await d.clickOn(HOOK.skip)
+}
 /** Act by 'press' and wait until the deck has moved on: the front is another card or the window is gone. */
 export async function confirmBy(d, press) {
   const before = await frontKey(d)

@@ -45,14 +45,14 @@ import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { deckLive } from './support/deck-live.mjs'
 import { HOOK, MANAGER, OTHER, WORDS, answerBody, deckFrame, entryKey, freeCards, qCard, single } from './support/deck-cards.mjs'
-import { QUIET_MS, SEND_WAYS, assertNoPost, assertPosts, bodiesOf, closeDeck, confirmBy, deckCase, dshSaw, frontKey, openedWith, show, sleep, until, untilValue } from './support/deck-steps.mjs'
+import { QUIET_MS, SEND_WAYS, assertDraft, assertNoPost, assertPosts, bodiesOf, closeDeck, confirmBy, deckCase, dshSaw, frontKey, openedWith, show, skipWithText, sleep, until, untilValue } from './support/deck-steps.mjs'
 
 const live = deckLive()
 after(() => live.stop())
 const opened = openedWith(live)
 
 /** Test data and harness waits: the drafts; how long the last card's exit and the window's close may take (ms). */
-const G = Object.freeze({ words: 'FBTEST-GUARD the answer', changed: 'FBTEST-GUARD changed meanwhile', after: 'FBTEST-GUARD a chat message', closeMs: 5000 })
+const G = Object.freeze({ words: 'FBTEST-GUARD the answer', changed: 'FBTEST-GUARD changed meanwhile', after: 'FBTEST-GUARD a chat message', own: 'FBTEST-GUARD the second card\'s own', closeMs: 5000 })
 const TAKEN = Object.freeze({ hold: true, status: 200, json: { ok: true } })
 const REFUSED = Object.freeze({ hold: true, status: 409, json: { ok: false, code: 'FBTEST_CODE' } })
 const FAILED = Object.freeze({ hold: true, network: true })
@@ -60,7 +60,8 @@ const FAILED = Object.freeze({ hold: true, network: true })
 const STARTS = Object.freeze([
   ['Enter', (d) => d.enter(), (card) => answerBody(card, card.questions[0], [], G.words)],
   ['the send button', (d) => d.clickSend(), (card) => answerBody(card, card.questions[0], [], G.words)],
-  ['Skip', (d) => d.clickOn(HOOK.skip), (card) => answerBody(card, card.questions[0], [])],
+  // The draft holds text, so Skip asks first (the owner's confirmed decision): the confirmed second click starts the post.
+  ['Skip', skipWithText, (card) => answerBody(card, card.questions[0], [])],
 ])
 const [BY_ENTER] = STARTS
 
@@ -130,7 +131,7 @@ deckCase('SEND-GUARD-ST-02', 'two cards', 'Issue 7: two cards; the first answere
 })
 
 // ============================================================================ refused after the close
-deckCase('SEND-GUARD-ST-03', 'refusal after the close', 'Issue 7: one card; its POST refused only after the closing animation (the window closed); meanwhile Enter and the send button are swallowed; refused → the card returns, the draft kept (nothing cleared), no chat message; from then on a send follows the existing rules: the card expanded → it answers it (the same body again); not expanded → DSH\'s own message, and opened again it answers it', async (t) => {
+deckCase('SEND-GUARD-ST-03', 'refusal after the close', 'Issue 7: one card; its POST refused only after the closing animation (the window closed); meanwhile Enter and the send button are swallowed; refused → the card returns, its draft never lost, no chat message; from then on a send follows the existing rules: the card expanded → its draft still in the composer (nothing cleared) and it answers it (the same body again); not expanded → the owner\'s chat draft in the composer (R8), a send is DSH\'s own message, and opened again the card\'s draft comes back and answers it', async (t) => {
   const { d, cards } = await pendingWith(t, 1, REFUSED)
   const card = cards[0]
   const body = answerBody(card, card.questions[0], [], G.words)
@@ -140,21 +141,25 @@ deckCase('SEND-GUARD-ST-03', 'refusal after the close', 'Issue 7: one card; its 
   await d.release()
   const back = await until(d, (x) => x.pile?.count === '1' || x.deck?.front?.key === entryKey(card))
   assert.ok(back.pile?.count === '1' || back.deck?.front?.key === entryKey(card), 'the card returns: ' + show({ pile: back.pile, front: back.deck?.front?.key }))
-  assert.equal((await d.input()).draft, G.words, 'the draft kept')
-  assert.deepEqual(await d.setDrafts(), [], 'nothing cleared')
   await d.reply({ status: 200, json: { ok: true } })
   if (back.deck?.front?.key === entryKey(card)) {
+    assert.equal((await d.input()).draft, G.words, 'the draft kept')
+    assert.deepEqual(await d.setDrafts(), [], 'nothing cleared')
     await confirmBy(d, () => d.enter())
     await assertPosts(d, [body, body], 'answered again')
     assert.equal(await dshSaw(d, 'key'), 0)
     return
   }
+  // The window closed (R8, the owner's confirmed decision): the composer holds the owner's chat draft (empty); the refused
+  // card's draft is kept under the card, never lost, and comes back when it is expanded again.
+  await assertDraft(d, '', 'the owner\'s (empty) chat draft while the window is closed')
   await d.enter()
   await sleep(QUIET_MS)
   assert.equal(await dshSaw(d, 'key'), 1, 'no card expanded: DSH\'s own message')
   assert.equal((await bodiesOf(d)).length, 1)
   await d.openDeck()
   await until(d, (x) => x.deck?.front?.key === entryKey(card))
+  await assertDraft(d, G.words, 'the refused card\'s draft back on reopening')
   await confirmBy(d, () => d.enter())
   await assertPosts(d, [body, body], 'answered again from the reopened card')
 })
@@ -173,7 +178,7 @@ deckCase('SEND-GUARD-ST-04', 'draft changed, one card', 'Issue 7: one card; whil
   await d.deliver(deckFrame([]))
   await assertDshOwn(d, 1, 'after the POST settled')
 })
-deckCase('SEND-GUARD-ST-05', 'draft changed, two cards', 'Issue 7: two cards; the first\'s POST pending; the draft changed and sent → swallowed (the second card not answered); taken → the changed draft kept; sent again → the second card is answered with it', async (t) => {
+deckCase('SEND-GUARD-ST-05', 'draft changed, two cards', 'Issue 7 / late edits stay unbound (the owner\'s confirmed decision): two cards; the first\'s POST pending; the draft changed and sent → swallowed (the second card not answered); taken → the changed draft kept, visible and bound to no card: sent again → still nothing posted, never the second card\'s answer; the owner empties the composer and types for the second card → it is answered with that', async (t) => {
   const { d, cards } = await pendingWith(t, 2, TAKEN)
   await until(d, (x) => x.deck?.front?.key === entryKey(cards[1]))
   await d.setDraft(G.changed)
@@ -182,8 +187,16 @@ deckCase('SEND-GUARD-ST-05', 'draft changed, two cards', 'Issue 7: two cards; th
   await sleep(QUIET_MS)
   assert.equal((await d.input()).draft, G.changed, 'the changed draft kept')
   await d.deliver(deckFrame([cards[1]]))
+  await d.reply({ status: 200, json: { ok: true } })
+  await d.enter()
+  await sleep(QUIET_MS)
+  assert.equal((await bodiesOf(d)).length, 1, 'the late edit never answers the second card: ' + show(await bodiesOf(d)))
+  assert.equal((await d.input()).draft, G.changed, 'the late edit still visible')
+  await d.setDraft('')
+  await sleep(QUIET_MS)
+  await d.setDraft(G.own)
   await confirmBy(d, () => d.enter())
-  await assertPosts(d, [answerBody(cards[0], cards[0].questions[0], [], G.words), answerBody(cards[1], cards[1].questions[0], [], G.changed)], 'the second card answered with the changed draft')
+  await assertPosts(d, [answerBody(cards[0], cards[0].questions[0], [], G.words), answerBody(cards[1], cards[1].questions[0], [], G.own)], 'the second card answered with its own draft')
 })
 
 // ============================================================================ whose composer is guarded
