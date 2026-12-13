@@ -13,7 +13,7 @@ const TEST = Object.freeze({ timeout: C.budget.boot + C.budget.call * 4 })
 function assertOffered(request, extra) {
   assert.ok(request, 'the scripted model did not receive the probe turn')
   const nonCore = request.tools.filter((name) => !C.coreTools.includes(name) && !C.privateSkill.test(name)).sort()
-  assert.deepEqual(nonCore, [...C.baseTools, ...extra].sort())
+  assert.deepEqual(nonCore, [...C.baseTools, ...C.memberTools, ...extra].sort())
 }
 
 export function registerGuardAdmissionCases() {

@@ -5,6 +5,7 @@
  * the frozen contracts (../support/targets-oracle.mjs), never from the implementation.
  */
 import path from 'node:path'
+import { CONSULTANT } from 'fishball-core/contracts'
 import { FAKE } from 'fishball-test-helpers/fake-llm'
 
 export const C = Object.freeze({
@@ -22,6 +23,11 @@ export const C = Object.freeze({
   coreTools: ['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete', 'ask_user', 'ask_user_withdraw', 'message_user'],
   privateSkill: /^private_skill_/,
   baseTools: ['read', 'read_image', 'working_directory'],
+  /**
+   * Tools a member core bundles registers on the manager's scope (docs/design/packaging-bundle): fishball-consultant's
+   * consultant_ask (fishballInstance.manager.registerSetup), which the persona tells the manager to ask first.
+   */
+  memberTools: [CONSULTANT.tools.ask],
   /**
    * SHELVE-BOARD: fishball-board is shelved, not in 1.0.0-alpha.1. The user, 2026-11-18:
    * "fishball-board先从这次release中移除，我要改的地方太多了。先封存，留到下一批再说。所以不要预留在子实例的Fishball内。"

@@ -12,8 +12,8 @@ const NOTICE = Object.freeze({ source: 'fishball-notice', guard: /guards are ove
 const OBSERVE_MS = 1000
 const TEST = Object.freeze({ timeout: C.budget.boot + C.budget.call * 4 })
 const CASES = Object.freeze([
-  { label: 'one extra tool', readImage: true, write: true, offered: [...C.baseTools, 'write'] },
-  { label: 'one missing tool', readImage: false, write: false, offered: C.baseTools.filter((name) => name !== 'read_image') },
+  { label: 'one extra tool', readImage: true, write: true, offered: [...C.baseTools, 'write', ...C.memberTools] },
+  { label: 'one missing tool', readImage: false, write: false, offered: [...C.baseTools.filter((name) => name !== 'read_image'), ...C.memberTools] },
 ])
 
 /** GUARD-SILENT (one boot per override) and GUARD-UPGRADE (registered by the entry). */
