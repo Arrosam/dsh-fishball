@@ -517,8 +517,9 @@ window.__ModuleLoader__.load({
               chosen: load.picks === null ? null : Object.freeze({ key, text: trimmed(load.text), picks: load.picks }),
               pickWarning: null,
             })
-            // A binding change alone must not introduce a blank write or an undo fence.
-            if (isEmptyDraft(current) && isEmptyDraft(load)) return null
+            // Entering from empty chat needs no blank write; settlement already fenced the
+            // submitted revision. Leaving a question still fences history even if emptied.
+            if ((from === HOME || from === null) && isEmptyDraft(current) && isEmptyDraft(load)) return null
             return Object.freeze({ load, dropped: keep ? NO_LIST : current.attachmentIds })
           },
           unbind(sessionId, key) {
