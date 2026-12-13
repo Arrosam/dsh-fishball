@@ -1,12 +1,52 @@
 # fishball-core
 
+**The Fishball coordinator for a dedicated DSH.** One long-lived Fishball manager session watches the DeepSeek Harness (DSH) instances you link to it and brings you only what needs you.
+
+> **Do not install this on the DSH you work in.** fishball-core turns its whole DSH into Fishball: it switches off that DSH's other agent presets and its session-creating rows. For Fishball on your own DSH, install [`dsh-fishball-bundle`](../../../README.md) (catalog entry `dsh-fishball`) instead; it runs fishball-core for you in a private child DSH.
+
+## What it does for you
+
+- **Coordinates many DSHs from one place.** Link each DSH by its MCP endpoint; Fishball sees their sessions side by side, named after each DSH.
+- **Asks you only when it must.** Managed sessions' permission requests, questions and plan reviews come to Fishball first. What it cannot settle within your words reaches you as question cards above the composer of Fishball's chat.
+- **Keeps a Task Board.** Work and watching tasks in Projects, with the sessions attached to them.
+- **Remembers how you like it.** A persona, reminders and private Skills.
+- **Stays outside your files.** It reaches a managed DSH only through that DSH's public MCP endpoint (`dsh-agent-connector`), never through its files.
+
+## Install (Standalone edition)
+
+1. On a DSH profile set aside for Fishball, quit DSH, then run `dsh plugin --profile fishball add fishball-core` (replace `fishball` with that profile's name). It brings fishball-heartbeat, fishball-taskboard and fishball-consultant with it.
+2. On each DSH you want managed, install `dsh-agent-connector` and create a token: **Plugins → Fishball connector → Access tokens → New token**. Copy the `dsht_...` value; it is shown once.
+3. Back on the Fishball DSH, open **Plugins → fishball-core → Connections**, click **Add DSH**, enter that DSH's MCP URL (for example `http://127.0.0.1:<port>/api/agent/mcp`), paste the token and click **Save**.
+
+Plain HTTP is accepted only on loopback addresses; a remote DSH needs HTTPS.
+
+## Which package do I need?
+
+| You want | Install |
+| --- | --- |
+| Fishball on the DSH you work in (most people) | [`dsh-fishball-bundle`](../../../README.md) only (catalog entry `dsh-fishball`) |
+| Other agents or a phone to drive a DSH, without Fishball | [`dsh-agent-connector`](../../../dsh-connector/packages/dsh-connector/README.md) only (catalog entry `dsh-fishball#dsh-connector`) |
+| Fishball in its own DSH that manages other DSHs (advanced) | **fishball-core** on the dedicated DSH, plus `dsh-agent-connector` on each managed DSH |
+
+## Screenshots
+
+![Screenshot: Fishball's chat with one report covering two linked DSHs, laptop-DSH and build-server-DSH](assets/screenshots/b1-coordinator-chat.png)
+![Screenshot: Fishball's own question deck with a red high-risk approval card in front and the Task Board beside it](assets/screenshots/b2-question-deck.png)
+![Screenshot: the Task Board with the shop-api release and docs Projects and a blocked task](assets/screenshots/b3-task-board.png)
+![Screenshot: fishball-core's Connections settings with two connected DSH targets](assets/screenshots/b4-targets.png)
+![Screenshot: Fishball confirming a recurring watch, a weekday 09:00 reminder and a persona note](assets/screenshots/b5-persona-reminders.png)
+
+---
+
+## Reference
+
 The backend of the Fishball plugin set (`fishball-core`, `fishball-ui`), on the Fishball side. It turns a
 DSH into Fishball: one long-lived manager session that reaches each DSH it manages only through that DSH's
 `dsh-connector` MCP endpoint, as any agent does. It imports nothing from the DSH-side packages; its copy of
 the connector's public MCP surface is its own (`contracts/constants.js`, `MCP` and `LINK`), checked
 against the connector's published contract by its contract tests.
 
-Version `1.0.0-alpha.1`. Requires DSH `>=0.2.2-rc.3 <0.2.3-0`. In hosted mode `dsh-instance` (the
+Version `1.3.0`. Requires DSH `>=0.2.2-rc.3 <0.2.3-0`. In hosted mode `dsh-instance` (the
 [hosted instance component](../../../dsh-fishball-instance/README.md)) places it in Fishball's child, last, so its guard patch reaches every
 row; in a standalone DSH you install it yourself, last (see the [Fishball installation guide](<../../README.md>)).
 [fishball-ui](<ui/README.md>) is its own package in `./ui/`, shipped inside this package's tarball.
