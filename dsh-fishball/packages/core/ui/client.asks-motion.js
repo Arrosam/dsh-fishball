@@ -182,8 +182,8 @@ window.__ModuleLoader__.load({
       }
 
       // A single clockwise contour, including the tab. While the sleeve is travelling, its lower edge
-      // detours UP around the composer, never through it. Once the tips meet below, that detour becomes
-      // the interior seal, free to fade without ever erasing part of the outside stroke.
+      // detours UP around the whole native dock stack. Once the tips meet below, that detour
+      // becomes the interior seal, free to fade without erasing part of the outside stroke.
       function sleeveShape({ bar, mini, tab, top, frame }, pose) {
         const { edgePx, cardRadiusPx, barRadiusPx, tabRadiusPx, miniRadiusPx } = LAYOUT
         const inset = edgePx / 2
@@ -218,7 +218,7 @@ window.__ModuleLoader__.load({
             'H', hole + r, ...arc(r, hole, crown + r, 0), 'V', bottom)
         }
         path.push('H', left + tip, ...arc(tip, left, bottom - tip), 'Z')
-        // The moving edge beside the composer is NOT the floor above which content may paint.
+        // The moving edge beside the native stack is NOT the floor above which content may paint.
         // Until joined, clip at the inner return so the scroll fade and answer cannot erase it.
         const floor = wrapping ? crown : bottom
         return { path: path.join(' '), joined, dy: y - inset - top, left, floor, radius }

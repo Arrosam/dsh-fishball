@@ -30,10 +30,11 @@ window.__ModuleLoader__.load({
        * by pointer only: answering the front card brings the next one forward (the owner accepted this gap).
        */
       function BackLayer({ entry, depth, geometry, copy, on }) {
+        const inset = depth * geometry.inset + 'px'
         return h('div', {
           className: C.layer + ' ' + C.back, 'data-key': entry.key, [A.kind]: entry.kind, [A.depth]: depth, [A.side]: geometry.sideOf(depth),
           [HOOK.card]: entry.key, 'aria-hidden': true,
-          style: { '--fb-d': depth, '--fb-stagger': geometry.stagger + 'px', top: (geometry.reserve - depth * geometry.step) + 'px', left: depth * geometry.inset + 'px', right: depth * geometry.inset + 'px' },
+          style: { '--fb-d': depth, '--fb-stagger': geometry.stagger + 'px', top: (geometry.reserve - depth * geometry.step) + 'px', '--fb-inset': inset, left: inset, right: inset },
           onPointerOver: on.over, onPointerOut: on.out, onClick: () => on.select(depth),
         }, h(Tab, { entry, copy, title: tabTitle(entry, true) }), h('div', { className: C.body }))
       }

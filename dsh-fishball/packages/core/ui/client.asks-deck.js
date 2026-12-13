@@ -176,7 +176,7 @@ window.__ModuleLoader__.load({
          * however the transaction ends (a throw included, the block's own acquisition too: R3-L1), so the deck never
          * stays posting.
          */
-        async function post(kind, prepare) {
+        async function post(kind, sent, prepare) {
           const key = frontKey()
           const entry = entryOf(key)
           if (store.get().posting !== null || !entry?.answerable) return false
@@ -194,7 +194,12 @@ window.__ModuleLoader__.load({
             // Whether core took it, by the kit's one reading of an answer (no sentence without a refusal).
             taken = kit.refusalText(reply) === null
             // Before the post ends (`posted`): the composer is rebound only once no post is in flight.
-            if (taken && sessionId === store.get().draftScope) store.unbind(key)
+            // A refused card normally returns with its draft. If withdrawn during the post,
+            // retire its captured content without also discarding later edits.
+            if (sent && (taken || !store.get().order.includes(key))) {
+              retiring.set(sessionId, sent)
+              store.unbind(sessionId, key)
+            }
           } finally {
             try { holdComposer(sessionId, false) } finally {
               if (reply === null) store.set({ posting: null })
@@ -256,7 +261,7 @@ window.__ModuleLoader__.load({
           if (!question || !boundTo(key) || text.trim() === '' || overLimitOf(question, text) > 0) return false
           const sent = snapshotOf(composer)
           const chosen = chosenOf(key)
-          return post(EXIT.answer, async (entry) => {
+          return post(EXIT.answer, sent, async (entry) => {
             const attachments = await attachmentsOf(sent.attachmentIds)
             if (attachments === undefined || !boundTo(key) || !holdsDraft(port?.read(), sent)) return undefined
             return answerBodyOf(entry, wireAnswerOf(entry.question, text, chosen), attachments)
@@ -264,9 +269,11 @@ window.__ModuleLoader__.load({
         }
         function skip() {
           const key = frontKey()
-          if (!boundTo(key) || !port) return false
-          if (port.read().draft !== '' && !confirmed(key, ASKS_UI.skipIndex)) return false
-          return post(EXIT.skip, (entry) => answerBodyOf(entry, skipAnswerOf(entry.question)))
+          // A host without the input face still supports Skip, but has no draft to retire.
+          if (port && !boundTo(key)) return false
+          const sent = port ? snapshotOf(port.read()) : null
+          if (sent && sent.draft !== '' && !confirmed(key, ASKS_UI.skipIndex)) return false
+          return post(EXIT.skip, sent, (entry) => answerBodyOf(entry, skipAnswerOf(entry.question)))
         }
 
         /**
@@ -299,6 +306,9 @@ window.__ModuleLoader__.load({
          * the editor and its history still mounted) does not open the previous card's undo or redo steps.
          */
         let fence = null
+        function fenceHistory(now, text = now.draft, rev = now.draftRev) {
+          fence = { sessionId: now.sessionId, text, rev }
+        }
         /**
          * Writes `draft` (draftOf) as DSH's whole composer draft, its chips as chips (documentOf), behind the undo fence.
          * A plain text the composer already shows without chips changes no content, so DSH's revision will not move
@@ -306,8 +316,10 @@ window.__ModuleLoader__.load({
          */
         function writeDraft(draft, now = port.read(), actions = port.actions) {
           const same = now.draft === draft.text && now.occurrences.length === 0 && !now.claim && documentOf(draft) === draft.text
-          fence = { sessionId: now.sessionId, text: draft.text, rev: same ? now.draftRev : null }
-          actions.setDraft(documentOf(draft))
+          fenceHistory(now, draft.text, same ? now.draftRev : null)
+          // Even a blank-to-blank handoff needs a history boundary. Do not manufacture an
+          // editor write just to stop Undo from recovering text erased by the previous owner.
+          if (!same || draft.text !== '') actions.setDraft(documentOf(draft))
         }
         /**
          * Whether the undo (`redo` false) or redo gesture would cross the fence: an undo while the composer shows
@@ -316,9 +328,46 @@ window.__ModuleLoader__.load({
          * text typed equal to the written one is held too, which costs an undo step and never shows another card's.
          * `now`: the composer the gesture is in (useSendIntercept's reading); another conversation's is never held.
          */
-        function historyHeld(redo, now) {
+        function historyHeld(redo, now, actions) {
           if (fence === null || now?.sessionId !== fence.sessionId) return false
+          if (fence.retained) {
+            if (now.editable && actions) fence.retained.step(redo, actions)
+            return true
+          }
           return redo ? fence.rev === null || now.draftRev === fence.rev : now.draft === fence.text
+        }
+        // A retained edit isn't a DSH write. Lexical can merge the next keystrokes into
+        // that edit and undo straight past it. InputActions has no clearHistory, so only
+        // during this unbound interval replay documents recorded since settlement. Never
+        // replay attachments. The next ownership change drops this history with the fence.
+        function retainedHistory(composer) {
+          const document = (now) => documentOf(composerDraftOf(now))
+          let current = document(composer)
+          const undo = []
+          const redo = []
+          let lastTyping = null
+          return {
+            observe(now) {
+              const next = document(now)
+              if (next === current || (typeof next !== 'string' && JSON.stringify(next) === JSON.stringify(current))) return
+              const time = Date.now()
+              // Match DSH's typing interval, but never merge the first edit into the baseline.
+              const typing = typeof next === 'string' && typeof current === 'string' && next.length === current.length + 1 && next.startsWith(current)
+              if (!typing || lastTyping === null || time - lastTyping >= HISTORY.mergeMs) undo.push(current)
+              lastTyping = typing ? time : null
+              redo.length = 0
+              current = next
+            },
+            step(forward, actions) {
+              const from = forward ? redo : undo
+              if (!from.length) return
+              const to = forward ? undo : redo
+              to.push(current)
+              current = from.pop()
+              lastTyping = null
+              actions.setDraft(current)
+            },
+          }
         }
         /** Drafts whose card is gone leave for good: the conversation service releases their attachments' browser objects. */
         function releaseAttachments(ids) {
@@ -332,14 +381,38 @@ window.__ModuleLoader__.load({
           writeDraft(load, composer, actions)
           if (load.attachmentIds.length) actions.addAttachments(load.attachmentIds)
         }
+        // Settlement can outlive the dock, its editable phase, or even a manager change. Only remove
+        // ids still present and the original text revision. A later edit belongs to no question.
+        const retiring = new Map()
+        function settle(composer, actions) {
+          const sent = retiring.get(composer.sessionId)
+          if (!sent) return false
+          retiring.delete(composer.sessionId)
+          const clear = composer.draft === sent.draft && composer.draftRev === sent.draftRev
+          if (clear && sent.draft !== '') writeDraft(kit.EMPTY_DRAFT, composer, actions)
+          // The retained revision now belongs to no question. Undo must not recover the
+          // answer underneath it even before the owner empties this unbound input.
+          else {
+            fenceHistory(composer)
+            fence.retained = retainedHistory(composer)
+          }
+          const removed = composer.attachmentIds.filter((id) => sent.attachmentIds.includes(id))
+          for (const id of removed) actions.removeAttachment(id)
+          releaseAttachments(removed)
+          // Do not reuse the render's pre-cleanup value for a swap. An empty editor admits the
+          // saved destination draft on the next render; while anything remains it stays unbound.
+          return composer.draft !== '' || composer.attachmentIds.length > 0
+        }
         function bindComposer(composer) {
           const { draftScope, posting } = store.get()
-          if (!port || posting || composer.sessionId !== draftScope) return
+          if (!port || posting || composer.sessionId !== draftScope || !composer.editable) return
+          if (settle(composer, port.actions)) return
           const swap = store.rebind(draftSlot(), composerDraftOf(composer))
           if (swap) swapDraft(composer, port.actions, swap)
         }
         function restoreHome(composer, actions) {
-          const load = store.restoreHome(composer.sessionId)
+          if (settle(composer, actions)) return
+          const load = store.restoreHome(composer.sessionId, composerDraftOf(composer))
           if (load) swapDraft(composer, actions, { load, dropped: composer.attachmentIds })
         }
 
@@ -380,7 +453,9 @@ window.__ModuleLoader__.load({
          * the revision of the draft the deck wrote there, whether the deck is `live` or not (R3-H2). While live, a pick
          * it no longer shows is forgotten (edited text is read on its own).
          */
-        function noteComposer({ sessionId, draft, draftRev }, live) {
+        function noteComposer(composer, live) {
+          const { sessionId, draft, draftRev } = composer
+          if (fence?.sessionId === sessionId) fence.retained?.observe(composer)
           if (fence?.rev === null && fence.sessionId === sessionId && fence.text === draft) fence.rev = draftRev
           if (!live) return
           const { chosen } = store.get()
@@ -544,11 +619,12 @@ window.__ModuleLoader__.load({
       function useDraftBinding(deck, composer, actions, { posting, draftKey, draftScope }) {
         const slot = composer.own ? deck.draftSlot() : ASKS_UI.home
         const ready = Boolean(actions) && composer.editable && posting === null && draftScope !== null
+        const empty = composer.draft === '' && composer.attachmentIds.length === 0
         React.useLayoutEffect(() => {
           if (!ready) return
           if (composer.own) deck.bindComposer(composer)
           else deck.restoreHome(composer, actions)
-        }, [slot, ready, draftKey, draftScope, composer.sessionId, composer.own])
+        }, [slot, ready, draftKey, draftScope, composer.sessionId, composer.own, empty])
       }
       /**
        * The undo or redo a composer `event` asks for (HISTORY.undoInput / redoInput), or null: a beforeinput
@@ -600,7 +676,7 @@ window.__ModuleLoader__.load({
         const latest = React.useRef(null)
         latest.current = { ...useComposerState(useInput), own, active, sessionId }
         // Track picked options and the undo fence even across composer remounts.
-        React.useEffect(() => { deck.noteComposer(latest.current, active) }, [latest.current.draft, latest.current.draftRev, latest.current.editable, active])
+        React.useLayoutEffect(() => { deck.noteComposer(latest.current, active) }, [latest.current.draft, latest.current.draftRev, latest.current.editable, active])
         // A layout effect, so the port is there for the draft binding's own layout effect after it.
         React.useLayoutEffect(() => (own && inputActions && useInput ? deck.connect({ read: () => latest.current, actions: inputActions, note, anchor }) : undefined),
           [own, inputActions, useInput, note, anchor])
@@ -635,7 +711,7 @@ window.__ModuleLoader__.load({
           const onHistory = (event) => {
             const step = historyStepOf(event)
             const editor = event.target instanceof Element ? event.target.closest(DSH.editor) : null
-            if (step !== null && editor && card.contains(editor) && deck.historyHeld(step === HISTORY.redoInput, latest.current)) stop(event)
+            if (step !== null && editor && card.contains(editor) && deck.historyHeld(step === HISTORY.redoInput, latest.current, inputActions)) stop(event)
           }
           const onKey = (event) => { if (isSendKey(event, card, composedAt)) onSend(event); else onHistory(event) }
           const onClick = (event) => {
@@ -653,7 +729,7 @@ window.__ModuleLoader__.load({
             card.removeEventListener(DSH.click, onClick, true)
             card.removeEventListener(HISTORY.beforeInput, onHistory, true)
           }
-        }, [anchor])
+        }, [anchor, inputActions])
         return latest.current
       }
 
@@ -670,7 +746,8 @@ window.__ModuleLoader__.load({
           const front = shown[0]
           return h('div', { className: kit.css.dock, [HOOK.pile]: true, [HOOK.stale]: health === kit.HEALTH.live ? undefined : health },
             state.sentNote ? h(SentLine, { copy, count: state.sentNote }) : null,
-            h(kit.StreamNotice, { health, lang }),
+            // While expanded the sheet owns the live retry control, not this inert origin.
+            state.open ? null : h(kit.StreamNotice, { health, lang }),
             front ? h('button', {
               ref: pile, type: 'button', className: C.pile, [A.kind]: front.kind, 'aria-label': copy.open, [HOOK.toggle]: true,
               [A.arrived]: state.arrived ? true : undefined, onClick: deck.open,
@@ -739,6 +816,13 @@ window.__ModuleLoader__.load({
         const outset = LAYOUT.underFrame.outsetPx
         const seat = root.getBoundingClientRect()
         const card = composerCard.getBoundingClientRect()
+        // DSH may insert several filled docks (Todo, queue, etc.) in separate display:contents
+        // slots. Measure the intervening boxes, not a particular plugin or a fixed stack gap.
+        const docks = root.ownerDocument.createRange()
+        docks.setStartAfter(root)
+        docks.setEndBefore(composerCard)
+        const panels = docks.getBoundingClientRect()
+        const crown = panels.height ? Math.min(card.top, Math.max(seat.bottom, panels.top)) : card.top
         const visibleBottom = scroller ? scroller.getBoundingClientRect().top + scroller.clientTop + scroller.clientHeight : Infinity
         const bottom = Math.min(card.bottom + outset, visibleBottom)
         // The sheet's padding is the layout's side, which the narrow breakpoint changes (measured again then: M4).
@@ -747,7 +831,9 @@ window.__ModuleLoader__.load({
         return Object.freeze({
           left: Math.round(edge - seat.left), inset: Math.round(edge - content), width: Math.round(card.width + 2 * outset),
           height: Math.max(0, Math.round(bottom - seat.bottom)),
-          crown: card.top - seat.bottom, base: card.bottom - seat.bottom, radius: parseFloat(getComputedStyle(composerCard).borderRadius) || 0,
+          crown: crown - seat.bottom, base: card.bottom - seat.bottom,
+          // A dock need not share the composer's corner rounding. Keep the returns outside its box.
+          radius: crown < card.top ? 0 : parseFloat(getComputedStyle(composerCard).borderRadius) || 0,
         })
       }
       /** The stack's own box: its tab band (v4 ④), and over the frame under the composer, the frame's edges (M3). */
@@ -762,13 +848,14 @@ window.__ModuleLoader__.load({
             height: frame.base - frame.crown + edge, rx: frame.radius + edge / 2, fill: 'none' }))
       }
 
-      // The path is below native docks and never captures their pointer. Test the actual paint, including
-      // the curved rim, instead of extending a rectangular DOM target across the composer or the tab band.
-      function inSleeve(path, event) {
+      // While the returns travel around DSH, the seal already describes the native stack,
+      // including the gaps between panels. Count it only for dismissal, never for selection.
+      function inSleeve(refs, event) {
+        const path = refs.outline.current
         if (!path || (event.type === DSH.click && event.detail === 0)) return false
         const box = path.ownerSVGElement.getBoundingClientRect()
         const point = new DOMPoint(event.clientX - box.left, event.clientY - box.top)
-        return path.isPointInFill(point) || path.isPointInStroke(point)
+        return path.isPointInFill(point) || path.isPointInStroke(point) || refs.seal.current.isPointInFill(point)
       }
 
       function measureSleeve(refs, frame) {
@@ -795,7 +882,8 @@ window.__ModuleLoader__.load({
         style.setProperty('--fb-content', pose.content)
         style.setProperty('--fb-rise', px(shape.dy))
         // Slide the pile out from behind the opaque front instead of fading its strokes and labels
-        // against the transcript. Its tabs share neither the overshoot nor the front's side clip.
+        // against the transcript. Keep the upper band open for tabs; the backs already have
+        // their own depth inset, so CSS clips only the excess beyond the moving sides.
         const backs = Math.max(0, shape.dy) + geometry.band * (1 - pose.label)
         const bottomClip = (offset) => px(Math.max(0, offset - shape.floor + LAYOUT.edgePx))
         style.setProperty('--fb-backs', px(backs))
@@ -920,7 +1008,7 @@ window.__ModuleLoader__.load({
           React.useEffect(() => {
             const page = appRootOf(refs.root.current)
             const outside = (event) => event.target instanceof Element && page?.contains(event.target)
-              && event.target.closest(INSIDE) === null && !inSleeve(refs.outline.current, event)
+              && event.target.closest(INSIDE) === null && !inSleeve(refs, event)
             // Whether the last press and release were outside; null: none since the last click.
             const ends = { press: null, release: null }
             const onPress = (event) => { ends.press = outside(event); ends.release = null }
@@ -930,7 +1018,9 @@ window.__ModuleLoader__.load({
               ends.press = null
               ends.release = null
               if (close) deck.close()
-              else if (deck.store.get().closing && inSleeve(refs.outline.current, event)) deck.open()
+              // Only a hit on the moving path reverses the clock. Native Send already owns
+              // the restored chat draft and must never reopen a question during capture.
+              else if (deck.store.get().closing && event.target === refs.outline.current) deck.open()
             }
             const listeners = [[DSH.pointerDown, onPress], [DSH.pointerUp, onRelease], [DSH.click, onClick]]
             listeners.forEach(([type, listener]) => document.addEventListener(type, listener, true))
@@ -995,7 +1085,11 @@ window.__ModuleLoader__.load({
               if (event.relatedTarget && layer.contains(event.relatedTarget)) return
               layer.removeAttribute(A.hover)
             },
-            select: (depth) => deck.rotate(depth),
+            select(depth) {
+              // A visible back tab can sit outside the front path, including on the way down.
+              if (deck.store.get().closing) deck.open()
+              deck.rotate(depth)
+            },
           }), [])
 
           const backs = shown.filter((entry) => entry !== front).slice(0, geometry.max)

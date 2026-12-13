@@ -31,6 +31,9 @@
  *   a composer came to show (`probe.timeline`); the editor keeps Lexical's undo history (@lexical/history as DSH
  *   registers it): the user's edits (`probe.setDraft`, chips) and insertText PUSH an undo step and clear the redo
  *   stack, `setDraft` MERGES (replaces the current entry, both stacks kept), an accepted send of DSH's own clears it;
+ *   with `mergeTyping: true` the user's typing also follows Lexical's merge rule (see makeInput's typing run): an edit of
+ *   the same typing kind as the update before it, less than `lexical.mergeMs` after it on the editor's clock, MERGES into
+ *   the current entry instead of pushing (`holdEditorClock` / `advanceEditorClock` make that clock a case's);
  *   with `history: true` Mod+Z / beforeinput historyUndo undo and Mod+Shift+Z / Ctrl+Y / beforeinput historyRedo redo
  *   when the event reaches the editor's own listener not default-prevented (the stand-in never prevents an undo keydown);
  *   `setDraft(text)` applies the text as a new revision and records every call (`probe.setDrafts`); a semantic document `{text, references, command?}`
@@ -103,6 +106,12 @@ export const DECK_LIVE = Object.freeze({
     /** An image preview of the attachments area (by attachment id) and its <img>. */
     preview: (id) => '[data-composer-card] [data-fbtest-preview="' + id + '"]',
   }),
+  /**
+   * DSH's editor history as shipped (dsh-client-ui-conversation 0.2.2-rc.5: registerHistory(editor, createEmptyHistoryState(),
+   * HISTORY_MERGE_DELAY_MS = 1000), the window `mergeTyping` models: consecutive typing of one kind merges into one undo entry
+   * while each update comes less than mergeMs after the previous one.
+   */
+  lexical: Object.freeze({ mergeMs: 1000 }),
   /** The column's default box (CSS px) and the tab's viewport. */
   width: 760, height: 720, viewport: Object.freeze({ width: 1200, height: 900 }),
   budgetMs: 3000, pollMs: 15,
@@ -240,11 +249,38 @@ async function loadDeck() {
    * entry (replaces it; both stacks kept: setDraft is tagged HISTORY_MERGE) or, after a committed send, clears both.
    */
   const HISTORY = Object.freeze({ push: 'push', merge: 'merge', clear: 'clear' })
+  /**
+   * Lexical's change types as its merge rule reads them (@lexical/history getChangeType): inserting or deleting characters
+   * at a collapsed caret (typing), or anything else (a whole-draft rewrite that rebuilds the root, an inserted text, a chip).
+   */
+  const CHANGE = Object.freeze({ other: 'other', insert: 'insert', delete: 'delete' })
+  /**
+   * A user's edit (probe.setDraft) is one typing burst from `from` to `to`: [the type it may merge as, the type it leaves
+   * for the next update]. Appending is an insert run, cutting the tail a delete run; any other change replaces a selection
+   * (Lexical pushes it) and its last keystrokes insert. Lexical's own first-character entry of such a burst is folded into
+   * the push: the burst is one probe step.
+   */
+  const typingOf = (from, to) => {
+    if (to.length > from.length && to.startsWith(from)) return [CHANGE.insert, CHANGE.insert]
+    if (to.length < from.length && from.startsWith(to)) return [CHANGE.delete, CHANGE.delete]
+    return [CHANGE.other, to === from ? CHANGE.other : CHANGE.insert]
+  }
+  /** The editor's clock (Lexical's `now`): real time unless a case holds it, then moved only by advanceEditorClock. */
+  probe.clock = { held: null }
+  const editorNow = () => probe.clock.held ?? Date.now()
+  probe.holdClock = () => { probe.clock.held = Date.now() }
+  probe.advanceClock = (ms) => { if (probe.clock.held === null) throw new Error('fbtest: hold the editor clock first'); probe.clock.held += ms }
   /** One history entry: the editor content the stand-in shows. */
   const contentOf = (s) => ({ draft: s.draft, occurrences: s.occurrences, claim: s.claim })
   function makeInput(session) {
     const state = { draft: '', draftRev: 0, phase: spec.phase.plain, claim: undefined, occurrences: [], attachmentIds: [], queue: [] }
     const history = { undo: [], current: contentOf(state), redo: [] }
+    /**
+     * The typing run Lexical's merge getter keeps per editor: the change type and time of the last update. Every update
+     * records its own (also a merged one, the deck's history-merge setDraft as OTHER and an undo / redo, Lexical's
+     * 'historic', as OTHER), so only typing that directly continues typing of the same kind can merge.
+     */
+    const run = { type: CHANGE.other, at: -Infinity }
     const listeners = new Set()
     let snapshot = Object.freeze({ ...state })
     let shown = state.draft
@@ -254,13 +290,21 @@ async function loadDeck() {
       for (const fn of [...listeners]) fn()
       composerRoot?.rerender()
     }
-    /** A content update (a new revision, as DSH's draftRev moves only with content), entered in the history by `kind`. */
-    const edit = (apply, kind) => {
+    /**
+     * A content update (a new revision, as DSH's draftRev moves only with content), entered in the history by `kind`;
+     * `change` / `leaves`: its typing type (typingOf). With mergeTyping a push MERGES instead (Lexical's rule, its strict
+     * `now < previous + delay`) when its type is typing, equals the run's and comes inside the window; a merge keeps both stacks.
+     */
+    const edit = (apply, kind, change = CHANGE.other, leaves = change) => {
       const before = history.current
       apply()
       state.draftRev += 1
-      if (kind === HISTORY.push) { history.undo.push(before); history.redo = [] }
-      if (kind === HISTORY.clear) { history.undo = []; history.redo = [] }
+      const at = editorNow()
+      const merges = spec.mergeTyping && kind === HISTORY.push && change !== CHANGE.other && change === run.type && at < run.at + spec.lexical.mergeMs
+      const entered = merges ? HISTORY.merge : kind
+      if (entered === HISTORY.push) { history.undo.push(before); history.redo = [] }
+      if (entered === HISTORY.clear) { history.undo = []; history.redo = [] }
+      Object.assign(run, { type: leaves, at })
       history.current = contentOf(state)
       publish()
     }
@@ -271,6 +315,7 @@ async function loadDeck() {
       const entry = history[from].pop()
       Object.assign(state, entry)
       state.draftRev += 1
+      Object.assign(run, { type: CHANGE.other, at: editorNow() })
       history.current = entry
       publish()
       return true
@@ -321,8 +366,12 @@ async function loadDeck() {
   probe.input = (session) => ({ ...inputOf(session).state })
   /** The undo history's drafts: {undo: [oldest … newest], current, redo: [… next redo last]}. */
   probe.history = (session) => { const h = inputOf(session).history; return { undo: h.undo.map((e) => e.draft), current: h.current.draft, redo: h.redo.map((e) => e.draft) } }
-  /** The user types in DSH's composer: the whole draft becomes `text` (a new revision, an undo step). */
-  probe.setDraft = (text, session) => { const i = inputOf(session); i.edit(() => { i.state.draft = String(text) }, HISTORY.push) }
+  /** The user types in DSH's composer: the whole draft becomes `text` (a new revision, an undo step; with mergeTyping one typing burst). */
+  probe.setDraft = (text, session) => {
+    const i = inputOf(session)
+    const next = String(text)
+    i.edit(() => { i.state.draft = next }, HISTORY.push, ...typingOf(i.state.draft, next))
+  }
   probe.setPhase = (phase, session) => { const i = inputOf(session); i.state.phase = phase; i.publish() }
   /** A command chip leading the draft (its token, e.g. '/goal '), or none (null); a new revision. */
   probe.setClaim = (token) => { const i = inputOf(); i.edit(() => { i.state.claim = claimOf(token) }, HISTORY.push) }
@@ -627,7 +676,7 @@ const chunkFiles = () => readdirSync(UI.dir).filter((f) => DECK_LIVE.asksChunk.t
 
 /**
  * Start (once per file) the LITE environment; null without Chromium (`open` then throws: guard with chromeBinary()).
- * `open(t, options)` opens a fresh tab: { width, height, viewport, lang, session, rowSlot, noInput, otherComposer, noBlocks, history (undo / redo gestures applied), beforeLoad (page source run before the entry) }.
+ * `open(t, options)` opens a fresh tab: { width, height, viewport, lang, session, rowSlot, noInput, otherComposer, noBlocks, history (undo / redo gestures applied), mergeTyping (the user's typing merges as DSH's Lexical merges it), beforeLoad (page source run before the entry) }.
  * LITE's start clears the origin's localStorage on a fresh tab (no case sees another's draft bindings); a reload keeps it.
  */
 export function deckLive() {
@@ -647,7 +696,7 @@ export function deckLive() {
     async open(t, options = {}) {
       const live = await env()
       if (!live) throw new Error('fbtest: no Chromium')
-      const spec = { ...DECK_LIVE, chunks: chunkFiles(), width: options.width ?? DECK_LIVE.width, height: options.height ?? DECK_LIVE.height, session: options.session ?? DECK_LIVE.manager, rowSlot: !!options.rowSlot, noInput: !!options.noInput, otherComposer: !!options.otherComposer, noBlocks: !!options.noBlocks, history: !!options.history, slotBusy: !!options.slotBusy }
+      const spec = { ...DECK_LIVE, chunks: chunkFiles(), width: options.width ?? DECK_LIVE.width, height: options.height ?? DECK_LIVE.height, session: options.session ?? DECK_LIVE.manager, rowSlot: !!options.rowSlot, noInput: !!options.noInput, otherComposer: !!options.otherComposer, noBlocks: !!options.noBlocks, history: !!options.history, mergeTyping: !!options.mergeTyping, slotBusy: !!options.slotBusy }
       const tab = await live.openChild()
       tabs.add(tab)
       t.after(() => closeTab(tab))
@@ -778,6 +827,10 @@ export function deckLive() {
         async setAttachments(ids, session) { await run('deckProbe.setAttachments(' + JSON.stringify(ids) + (session === undefined ? '' : ', ' + JSON.stringify(session)) + '), true'); await settle() },
         /** The user edits DSH's composer: the draft becomes `text`. */
         async setDraft(text, session) { await run('deckProbe.setDraft(' + JSON.stringify(text) + (session === undefined ? '' : ', ' + JSON.stringify(session)) + '), true'); await settle() },
+        /** The editor's clock stops now (mergeTyping): the merge window then depends on advanceEditorClock only, not on the machine's speed. */
+        holdEditorClock: () => run('deckProbe.holdClock(), true'),
+        /** The held editor clock moves `ms` on. */
+        advanceEditorClock: (ms) => run('deckProbe.advanceClock(' + Number(ms) + '), true'),
         /** DSH's submit phase (`sending` while a message is admitted). */
         /** Reference chips in the draft: [{ offset, length }] (filled to DSH's Occurrence shape). */
         async setOccurrences(list) { await run('deckProbe.setOccurrences(' + JSON.stringify(list.map((o, i) => ({ occurrenceId: i + 1, source: 'fbtest', ref: 'fbtest-' + i, label: 'fbtest chip', ...o }))) + '), true'); await settle() },

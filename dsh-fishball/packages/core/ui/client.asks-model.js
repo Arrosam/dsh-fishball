@@ -424,8 +424,7 @@ window.__ModuleLoader__.load({
         let motionSeq = 0
         // The manager may move before the previous conversation's input remounts. Its HOME files still belong to it.
         const parked = new Map()
-        function binding(scope) {
-          const saved = readBinding(scope)
+        function binding(scope, saved = readBinding(scope)) {
           const home = parked.get(scope) ?? saved.home
           parked.delete(scope)
           return { ...saved, home }
@@ -494,17 +493,19 @@ window.__ModuleLoader__.load({
             return left
           },
           /** A conversation that lost the manager can no longer display or answer its old card. */
-          restoreHome(sessionId) {
+          restoreHome(sessionId, current) {
             if (sessionId === state.draftScope) return null
-            const saved = binding(sessionId)
-            if (saved.draftKey === HOME) return null
+            const saved = readBinding(sessionId)
+            if (saved.draftKey === HOME || (saved.draftKey === null && !isEmptyDraft(current))) return null
             writeBinding(sessionId, NO_BINDING)
-            return saved.home ?? EMPTY_DRAFT
+            return binding(sessionId, saved).home ?? EMPTY_DRAFT
           },
           /** Move the editor to another slot. A departed card owns even its latest edits: never adopt them into chat. */
           rebind(key, current) {
             const from = state.draftKey
-            if (from === key) return null
+            // A null binding protects unsent changes, including across remounts. Do not consume
+            // the target slot (or allow a send on its behalf) until the owner empties the input.
+            if (from === key || (from === null && !isEmptyDraft(current))) return null
             const load = (key === HOME ? state.home : state.drafts[key]) ?? EMPTY_DRAFT
             const held = state.chosen?.key === from && holdsChoice(state.chosen, current.text) ? state.chosen.picks : null
             const keep = from === HOME || state.order.includes(from)
@@ -518,7 +519,14 @@ window.__ModuleLoader__.load({
             })
             return Object.freeze({ load, dropped: keep ? NO_LIST : current.attachmentIds })
           },
-          unbind(key) { if (state.draftKey === key) set({ draftKey: null }) },
+          unbind(sessionId, key) {
+            if (sessionId === state.draftScope) {
+              if (state.draftKey === key) set({ draftKey: null, chosen: null })
+            } else {
+              const saved = readBinding(sessionId)
+              if (saved.draftKey === key) writeBinding(sessionId, { ...saved, draftKey: null })
+            }
+          },
           /**
            * Answers core gave back (its provider refused them, or DSH did not deliver them) show their card
            * again, each return once (its returnedAt); the card then shows why (refusalOf).

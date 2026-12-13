@@ -13,8 +13,8 @@
  * its back tab, the window closed by a click outside the cards: support/deck-steps.mjs clickBackTab / stepNext /
  * closeDeck), and the window is at most 720px tall (UI-4, DECK-HEIGHT-BVA-03/04, -ST-07); the window's own rows are
  * deck-window.test.mjs, the composer's attachments deck-attachments.test.mjs.
- * The owner's rework (2026-12-12): per-card drafts (item 1: a skip keeps the skipped card's draft and the next card
- * gets its own, DECK-FLASH-ST-03 and DECK-FOCUS-ST-01; the rows of R1–R11 are deck-drafts.test.mjs), the cap raised to
+ * The owner's rework (2026-12-12): per-card drafts (item 1, revised by the owner's confirmed decisions 2026-12-13: a skip
+ * over text asks first and discards the skipped card's draft, the next card gets its own, DECK-FLASH-ST-03 and DECK-FOCUS-ST-01; the rows of R1–R11 are deck-drafts.test.mjs), the cap raised to
  * 1080px (item 2), and the front card 6px wider on each side to reach under DSH's composer (item 3, DECK-GEOM-BVA-01; its
  * own rows are deck-under.test.mjs; since M3 of the audit fixes the 6px are measured from DSH's composer card).
  * Black-box rows written from the requirements alone (client.asks*.js is not read: hooks and words come from the
@@ -38,7 +38,7 @@ import { after } from 'node:test'
 import { removedPermissionCard } from './support/ask-card.mjs'
 import { DECK_LIVE, deckLive } from './support/deck-live.mjs'
 import { HOOK, LIST_SEPARATOR, MANAGER, MAX_SHEET_PX, OLD_MAX_SHEET_PX, OTHER, REVIEW, STORE, WORDS, answerBody, contributedRow, deckFrame, entryKey, free, freeCards, multi, projectedCard, qCard, reviewCard, single } from './support/deck-cards.mjs'
-import { QUIET_MS, SEND_WAYS, answer, assertDraft, assertNoPost, assertPosts, bodiesOf, clickBackTab, closeDeck, confirmBy, deckCase, dshSaw, frontKey, openedWith, order, outsideSpot, pick, pickedLabels, show, sleep, stepNext, switchTo, tabSpot, until, untilValue } from './support/deck-steps.mjs'
+import { QUIET_MS, SEND_WAYS, answer, assertDraft, assertNoPost, assertPosts, bodiesOf, clickBackTab, closeDeck, confirmBy, deckCase, dshSaw, frontKey, openedWith, order, outsideSpot, pick, pickedLabels, show, skipWithText, sleep, stepNext, switchTo, tabSpot, until, untilValue } from './support/deck-steps.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -842,15 +842,16 @@ for (const [way, press] of SEND_WAYS) {
   })
 }
 
-deckCase('DECK-FLASH-ST-03', 'Skip slides at once', 'R6: Skip on the front → no flash anywhere; its drop copy starts at once; the next card surfaces; the skip is posted at once as {id, selected: []}; rework R7 (2026-12-12): the skip does not consume the draft: the next card gets its own (none: setDraft(\'\')), the skipped card\'s text kept under it', async (t) => {
+deckCase('DECK-FLASH-ST-03', 'Skip slides at once', 'R6: Skip on the front (with text: confirmed by the second click while "click again to skip" shows, the owner\'s confirmed decision) → no flash anywhere; its drop copy starts at once; the next card surfaces; the skip is posted at once as {id, selected: []}; once taken the skipped card\'s draft is discarded (setDraft(\'\') once, nothing kept under it) and the next card has its own (empty) draft', async (t) => {
   const cards = freeCards(2, 'FBTEST-SK')
   const [c0, c1] = cards
   const d = await flashDeck(t, deckFrame(cards))
   await d.setDraft('FBTEST my own words')
-  await d.clickOn(HOOK.skip)
+  await skipWithText(d)
   await sleep(FLASH.watchMs)
   const { samples, acts, ghosts, removed } = await flashRead(d)
-  const at = acts.find((a) => a.kind === 'skip')?.t
+  // The confirming (last) Skip click starts the skip; the first only asked.
+  const at = acts.filter((a) => a.kind === 'skip').at(-1)?.t
   assert.ok(at !== undefined, 'precondition: the Skip was seen')
   assert.deepEqual(samples.filter((s) => s.anyFlash && s.t >= at).slice(0, 2), [], 'no flash on a Skip')
   const drops = ghosts.filter((g) => g.key === entryKey(c0))
@@ -860,8 +861,8 @@ deckCase('DECK-FLASH-ST-03', 'Skip slides at once', 'R6: Skip on the front → n
   assert.equal(samples.at(-1).front, entryKey(c1))
   await assertPosts(d, [answerBody(c0, c0.questions[0], [])], 'skip')
   assert.equal((await d.input()).draft, '', 'the next card has its own (empty) draft')
-  assert.deepEqual(await d.setDrafts(), [''], 'the next card\'s draft written once: setDraft(\'\')')
-  assert.equal(JSON.parse(await d.local(STORE.drafts(MANAGER)) ?? '{}').drafts?.[entryKey(c0)]?.text, 'FBTEST my own words', 'the skipped card\'s text kept under it (M2: localStorage, per manager session)')
+  assert.deepEqual(await d.setDrafts(), [''], 'the skipped card\'s draft discarded once: setDraft(\'\')')
+  assert.equal(JSON.parse(await d.local(STORE.drafts(MANAGER)) ?? '{}').drafts?.[entryKey(c0)], undefined, 'nothing kept under the skipped card (M2: localStorage, per manager session)')
 })
 
 for (const [row, act] of [['an answer', async (d) => { await d.setDraft('FBTEST reduced'); await d.enter() }], ['a Skip', (d) => d.clickOn(HOOK.skip)]]) {
@@ -1928,7 +1929,7 @@ for (const phase of Object.values(DECK_LIVE.phase)) {
 }
 
 // ------------------------------------------------------------------ R4 focus stays in DSH's composer
-deckCase('DECK-FOCUS-ST-01', 'option and Skip keep the focus', 'R4/R2 (after review): the focus in DSH\'s editor; a click on an option writes it and the focus stays in the editor, so the next Enter there (no refocus) answers with it; then text in the draft and a click on Skip → skipped, the focus still in the editor; rework R7 (2026-12-12): the next card has its own (empty) draft, so an Enter there now is swallowed (never the skipped card\'s text); text typed for it and the next Enter there (no refocus) answers it', async (t) => {
+deckCase('DECK-FOCUS-ST-01', 'option and Skip keep the focus', 'R4/R2 (after review): the focus in DSH\'s editor; a click on an option writes it and the focus stays in the editor, so the next Enter there (no refocus) answers with it; then text in the draft and Skip confirmed (two clicks, the owner\'s confirmed decision) → skipped, the focus still in the editor; the skipped draft discarded and the next card has its own (empty) draft, so an Enter there now is swallowed (never the skipped card\'s text); text typed for it and the next Enter there (no refocus) answers it', async (t) => {
   const pickCard = qCard([single('q', 'FBTEST-FOCUS which?', CHOICE.labels)])
   const skipCard = qCard([free('q', 'FBTEST-FOCUS skip me?')])
   const last = qCard([free('q', 'FBTEST-FOCUS last?')])
@@ -1939,7 +1940,7 @@ deckCase('DECK-FOCUS-ST-01', 'option and Skip keep the focus', 'R4/R2 (after rev
   assert.equal(await d.focusInEditor(), true, 'the option click kept the focus in DSH\'s editor')
   await confirmBy(d, () => d.enterHere())
   await d.setDraft('FBTEST typed on')
-  await confirmBy(d, () => d.clickOn(HOOK.skip))
+  await confirmBy(d, () => skipWithText(d))
   assert.equal(await d.focusInEditor(), true, 'the Skip click kept the focus in DSH\'s editor')
   await assertDraft(d, '', 'the next card\'s own draft (none) in the composer')
   await d.enterHere()

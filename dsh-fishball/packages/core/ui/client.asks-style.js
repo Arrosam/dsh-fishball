@@ -179,7 +179,7 @@ window.__ModuleLoader__.load({
         `.${C.sheet}[${A.under}]{padding-bottom:0}`,
         `.${C.sheet}[${A.under}]>.${C.stack}{max-width:none;margin-inline:0;align-self:flex-start}`,
         `.${C.under}{position:absolute;top:100%;overflow:visible;z-index:1;pointer-events:none;fill:var(--fb-card);stroke:color-mix(in srgb,${KIND_EDGE} calc(var(--fb-morph)*100%),var(--fb-edge-base));stroke-width:${LAYOUT.edgePx}px;stroke-linejoin:round}`,
-        `.${C.sheet}[${ASKS_UI.hook.opening}] .${C.back}{translate:0 var(--fb-backs);clip-path:inset(0 0 var(--fb-back-clip));transition:none}`,
+        `.${C.sheet}[${ASKS_UI.hook.opening}] .${C.back}{translate:0 var(--fb-backs);clip-path:inset(0 max(0px,var(--fb-side-clip) - var(--fb-inset)) var(--fb-back-clip) round 0 0 var(--fb-corner) var(--fb-corner));transition:none}`,
         `${LIVE_FRONT}{translate:0 var(--fb-rise)}`,
         `${LIVE_FRONT}>.${C.tab}{border-color:transparent;box-shadow:none;opacity:var(--fb-tab-text);background-clip:padding-box}`,
         `${LIVE_FRONT}>.${C.body}{border-inline-color:transparent;border-bottom:0;border-radius:0 var(--fb-radius) 0 0;background:none;box-shadow:none;opacity:var(--fb-content)}`,
@@ -187,7 +187,10 @@ window.__ModuleLoader__.load({
         // Only the contents move through the seat, never the sheet or SVG (which would add scroll overflow).
         `.${C.sheet}[${ASKS_UI.hook.opening}]{overflow-y:clip}`,
         `.${C.sheet}[${ASKS_UI.hook.opening}] .${C.front}{pointer-events:none;clip-path:inset(0 var(--fb-side-clip) var(--fb-bottom-clip) round 0 0 var(--fb-corner) var(--fb-corner))}`,
-        `.${C.sheet}[${ASKS_UI.hook.opening}] .${C.layer}>*{pointer-events:none}`,
+        // Let the painted Sleeve shield only the parts it actually covers. Back tabs and bodies
+        // keep native rounded, translated and clipped hit regions throughout the motion.
+        `.${C.seat}:has(>.${C.sheet}[${ASKS_UI.hook.opening}])>.${C.under}>path{pointer-events:visiblePainted}`,
+        `.${C.sheet}[${ASKS_UI.hook.opening}] .${C.front}>*{pointer-events:none}`,
         `@media (prefers-reduced-motion:reduce){.${C.seat} *,.${C.pile} *{transition-duration:0ms !important;animation:none !important}}`,
       ].join('')
       return { DECK_CSS: C, DECK_ATTR: A, deckCss: css }
