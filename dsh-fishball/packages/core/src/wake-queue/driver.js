@@ -61,7 +61,6 @@ export const WAKE_DRIVER = Object.freeze({
 const { outcome: OUTCOME } = WAKE_STORE
 const isMail = (record) => record.origin === WAKE_ORIGIN.mail
 const withoutMail = (record) => !isMail(record)
-const isolatesMail = ({ origin }) => origin === WAKE_ORIGIN.owner || origin === WAKE_ORIGIN.channel || origin === WAKE_ORIGIN.deckClose
 const hasInput = (message) => message.source?.kind !== WAKE_DRIVER.runtimeContext
 
 /** A step input that is a direct message (D1, D3): the owner's, or another channel's (a principal). Never core's composite, a schedule or injected context. */
@@ -171,6 +170,10 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   // An unavailable guard cannot authorize even a restored record. A closed deck or direct
   // channel takes the other work first; the held mail keeps its original deadline.
   const mail = () => views.get(WAKE_ORIGIN.mail)
+  // Pending includes retired sessions. Their markers cannot release any answers here and
+  // must not leave the current manager's guarded mail permanently deferred.
+  const isolatesMail = (record) => record.origin === WAKE_ORIGIN.owner || record.origin === WAKE_ORIGIN.channel
+    || (record.origin === WAKE_ORIGIN.deckClose && views.get(record.origin)?.isCurrent(record) === true)
   const automatic = () => (!mail() || queue.pending().some(isolatesMail) ? withoutMail : undefined)
 
   async function check() {
