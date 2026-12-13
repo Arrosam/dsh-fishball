@@ -386,18 +386,13 @@ window.__ModuleLoader__.load({
         /** Whether an answer sent from `sessionId`'s composer is still being posted (the send guard holds). */
         const posting = (sessionId) => store.get().posting?.sessionId === sessionId
 
-        const open = () => store.set({ open: true, arrived: 0 })
-        /**
-         * Slides the window away (v3 ④), then unmounts it. Drops play inside the window's sheet, so one still
-         * in flight slides away with it (`closeAfter` waits for them before an automatic close).
-         */
-        let closing = false
+        const open = () => store.set({ open: true, closing: false, arrived: 0 })
+        const finish = () => store.set({ open: false, closing: false })
         function close() {
-          if (!store.get().open || closing) return
-          closing = true
-          const unmount = () => { closing = false; store.set({ open: false }) }
-          if (view.sheet) M.slideClose(view.sheet, unmount)
-          else unmount()
+          if (!store.get().open || store.get().closing) return
+          // Release the editor immediately, keeping the current front mounted for the return to the pile.
+          if (view.sheet && visibleOrder().length) store.set({ closing: true, pickWarning: null })
+          else finish()
         }
 
         /**
@@ -414,7 +409,7 @@ window.__ModuleLoader__.load({
           store.adopt(lastEntries)
           const state = store.get()
           // Nothing left to answer here (answered elsewhere, withdrawn): the window closes.
-          if (state.open && visibleOrder(state).length === 0 && !state.sentNote) store.set({ open: false })
+          if (state.open && visibleOrder(state).length === 0 && !state.sentNote) finish()
         }
         /**
          * The controller owns the frame → store sync for both slot trees, but only while one of them is
@@ -433,11 +428,11 @@ window.__ModuleLoader__.load({
         }
 
         /** The expanded card when it is a question (a contributed review row answers through its own slot). */
-        const expandedQuestion = () => { const entry = entryOf(frontKey()); return entry?.answerable ? entry : undefined }
+        const expandedQuestion = () => { const entry = entryOf(frontKey()); return !store.get().closing && entry?.answerable ? entry : undefined }
 
         return Object.freeze({
           ctx, stream, store, view, visibleOrder, expandedQuestion, chosenOf, hold, clearHover, rotate, capture, skip, boundTo, draftSlot, bindComposer,
-          connect, restoreHome, historyHeld, pick, noteComposer, posting, open, close,
+          connect, restoreHome, historyHeld, pick, noteComposer, posting, open, close, finish,
         })
       }
 
@@ -545,7 +540,7 @@ window.__ModuleLoader__.load({
       // Stream health gates answering only: local draft swaps must still work while disconnected.
       function useDraftBinding(deck, composer, actions, { posting, draftKey, draftScope }) {
         const slot = composer.own ? deck.draftSlot() : ASKS_UI.home
-        const ready = actions && composer.editable && posting === null && draftScope !== null
+        const ready = Boolean(actions) && composer.editable && posting === null && draftScope !== null
         React.useLayoutEffect(() => {
           if (!ready) return
           if (composer.own) deck.bindComposer(composer)
@@ -705,15 +700,14 @@ window.__ModuleLoader__.load({
           if (!own) return null
           // The same seat whatever is drawn beside it, so the interception's listeners stay where they are.
           return h(React.Fragment, null, h('span', { ref: setAnchor, hidden: true }),
-            state.open ? h(Window, { sessionId, renderSlot, composer }) : pileLine({ copy, lang, health, state, shown, pile }))
+            state.open ? h(Window, { sessionId, renderSlot, composer, pileLine }) : pileLine({ copy, lang, health, state, shown, pile }))
         }
       }
 
       const NO_SIZE = Object.freeze({ width: 0, height: 0, under: null })
       /**
        * Brings the scroll area's scroll position within its content now, as the browser itself does only later
-       * (browser round 3: Chromium clamps it in the next frame's lifecycle, not in a forced layout). Opening the
-       * window swaps the pile line for the window's out-of-flow sheet, so the content shrinks; DSH's composer seat
+       * (Chromium clamps it in the next frame's lifecycle, not in a forced layout). When content shrinks DSH's composer seat
        * is sticky to the scroll area's floor, but with the stale, too-large position it sits that much higher, and
        * the window measured from it then (660px) grew one frame later (713px). Written only past the end, so a scroll
        * in progress elsewhere is never touched; the write fires a scroll event, which measures again (no change).
@@ -722,12 +716,12 @@ window.__ModuleLoader__.load({
         const end = scroller ? scroller.scrollHeight - scroller.clientHeight : 0
         if (scroller && scroller.scrollTop > end) scroller.scrollTop = end
       }
-      const UNDER_FIELDS = Object.freeze(['left', 'inset', 'width', 'height'])
+      const UNDER_FIELDS = Object.freeze(['left', 'inset', 'width', 'height', 'crown', 'base', 'radius'])
       const sameUnder = (a, b) => a === b || (a !== null && b !== null && UNDER_FIELDS.every((field) => a[field] === b[field]))
       const sameSize = (a, b) => a.width === b.width && a.height === b.height && sameUnder(a.under, b.under)
       /**
        * Where the expanded card's frame runs on under DSH's composer (item 3, the owner, 2026-12-12: the composer
-       * reads as part of the card), in px: from the window's bottom edge (the seat's top, where the card's body ends)
+       * reads as part of the card), in px: from the window's bottom edge (the seat's base, where the card's body ends)
        * down past the composer card's bottom edge, the composer card's own width plus the outset on each side,
        * measured from the composer card itself (M3: DSH's composer may be narrower than the window's content, or off
        * its centre, at any width). `left`, its left edge in the seat; `inset`, the same edge from the sheet's
@@ -749,20 +743,83 @@ window.__ModuleLoader__.load({
         const edge = card.left - outset
         return Object.freeze({
           left: Math.round(edge - seat.left), inset: Math.round(edge - content), width: Math.round(card.width + 2 * outset),
-          height: Math.max(0, Math.round(bottom - seat.top)),
+          height: Math.max(0, Math.round(bottom - seat.bottom)),
+          crown: card.top - seat.bottom, base: card.bottom - seat.bottom, radius: parseFloat(getComputedStyle(composerCard).borderRadius) || 0,
         })
       }
-      /**
-       * The frame itself: the card's side edges and a rounded bottom edge, drawn in the seat BEFORE DSH's composer in
-       * the page, so the composer card (positioned) paints over it. Its inside stays clear: a fill would also cover
-       * what DSH draws there unpositioned (its composer notices, its status line), which positioned boxes paint over.
-       */
       /** The stack's own box: its tab band (v4 ④), and over the frame under the composer, the frame's edges (M3). */
       const stackStyle = (geometry, under) => ({ paddingTop: geometry.reserve + 'px', ...(under ? { width: under.width + 'px', marginLeft: under.inset + 'px' } : {}) })
-      const UnderFrame = ({ kind, frame }) => h('div', {
-        className: C.under, [A.kind]: kind, 'aria-hidden': true,
-        style: { left: frame.left + 'px', width: frame.width + 'px', height: frame.height + 'px' },
-      })
+      function Sleeve({ frame, kind, refs }) {
+        const edge = LAYOUT.edgePx
+        const x = LAYOUT.underFrame.outsetPx - edge / 2
+        return h('svg', { className: C.under, [A.kind]: kind, 'aria-hidden': true,
+          style: { left: frame.left + 'px', width: frame.width + 'px', height: frame.height + 'px' } },
+          h('path', { ref: refs.outline }),
+          h('rect', { ref: refs.seal, x, y: frame.crown - edge / 2, width: frame.width - 2 * x,
+            height: frame.base - frame.crown + edge, rx: frame.radius + edge / 2, fill: 'none' }))
+      }
+
+      // The path is below native docks and never captures their pointer. Test the actual paint, including
+      // the curved rim, instead of extending a rectangular DOM target across the composer or the tab band.
+      function inSleeve(path, event) {
+        if (!path || (event.type === DSH.click && event.detail === 0)) return false
+        const box = path.ownerSVGElement.getBoundingClientRect()
+        const point = new DOMPoint(event.clientX - box.left, event.clientY - box.top)
+        return path.isPointInFill(point) || path.isPointInStroke(point)
+      }
+
+      function measureSleeve(refs, frame) {
+        const origin = refs.outline.current.ownerSVGElement
+        const pile = refs.pile.current
+        const front = refs.stack.current.querySelector('.' + C.front + ':not(.' + C.ghost + ')')
+        // Layout coordinates stay fixed while the clock translates the contents inside the outline.
+        const stack = M.rel(refs.stack.current, origin)
+        const tab = front.querySelector(TAB)
+        const top = stack.top + front.offsetTop + front.querySelector('.' + C.body).offsetTop
+        return { frame, top, tab: { top: stack.top + front.offsetTop, width: tab.offsetWidth },
+          bar: M.rel(pile, origin), mini: M.rel(pile.querySelector('.' + C.miniTabs + ' i'), origin) }
+      }
+
+      function paintSleeve(refs, geometry, pose) {
+        const shape = M.sleeveShape(geometry, pose)
+        refs.outline.current.setAttribute('d', shape.path)
+        refs.seal.current.style.opacity = shape.joined ? String(1 - pose.seal) : 0
+        const style = refs.root.current.style
+        const px = (value) => value + 'px'
+        style.setProperty('--fb-morph', pose.morph)
+        style.setProperty('--fb-pile-text', pose.text)
+        style.setProperty('--fb-tab-text', pose.label)
+        style.setProperty('--fb-content', pose.content)
+        style.setProperty('--fb-rise', px(shape.dy))
+        style.setProperty('--fb-side-clip', px(shape.left + LAYOUT.edgePx))
+        style.setProperty('--fb-corner', px(shape.radius))
+        style.setProperty('--fb-bottom-clip', px(Math.max(0, shape.dy - shape.bottom + LAYOUT.edgePx)))
+      }
+
+      // One clock owns every moving edge. Resize updates only the endpoints; a reversal starts at the last pose.
+      function useSleeve(refs, frame, closing, finish) {
+        const geometry = React.useRef(null)
+        const pose = React.useRef()
+        React.useLayoutEffect(() => {
+          if (!frame) return
+          geometry.current = measureSleeve(refs, frame)
+          if (pose.current) paintSleeve(refs, geometry.current, pose.current)
+        })
+        React.useLayoutEffect(() => {
+          if (!frame) { if (closing) finish(); return }
+          const from = pose.current
+          const sheet = refs.sheet.current
+          const motion = closing ? MOTION.close : MOTION.open
+          sheet.setAttribute(HOOK.opening, '')
+          return M.run(motion.ms, (t) => {
+            pose.current = M.sleevePose(!closing, t * MOTION.msPerSecond, from)
+            paintSleeve(refs, geometry.current, pose.current)
+          }, () => {
+            sheet.removeAttribute(HOOK.opening)
+            if (closing) finish()
+          })
+        }, [Boolean(frame), closing])
+      }
 
       function SentLine({ copy, count }) {
         return h('div', { className: C.sentLine, role: 'status', [HOOK.sent]: count },
@@ -772,13 +829,14 @@ window.__ModuleLoader__.load({
       /** The open window, drawn in the dock above DSH's composer (no takeover: the composer stays visible). */
       function makeWindow(deck) {
         /** `composer`: DSH's composer draft and whether DSH would take an edit now, as the pile's interception reads them. */
-        return function FishballAskDeck({ sessionId, renderSlot, composer }) {
+        return function FishballAskDeck({ sessionId, renderSlot, composer, pileLine }) {
           const { lang, copy, frame, health, state, shown } = useDeckView(deck, sessionId)
           // The manager moved to another conversation (history trim): this window closes; the pile there reopens it.
           React.useEffect(() => { if (frame.managerSessionId != null && frame.managerSessionId !== sessionId) deck.store.set({ open: false }) }, [frame.managerSessionId, sessionId])
           const stale = health !== kit.HEALTH.live
-          const locked = stale
-          const refs = { root: React.useRef(null), sheet: React.useRef(null), stack: React.useRef(null), ghosts: React.useRef(null), scroll: React.useRef(null) }
+          const locked = stale || state.closing
+          const refs = { root: React.useRef(null), sheet: React.useRef(null), stack: React.useRef(null), ghosts: React.useRef(null), scroll: React.useRef(null),
+            pile: React.useRef(null), outline: React.useRef(null), seal: React.useRef(null) }
           const [size, setSize] = React.useState(NO_SIZE)
           const remeasure = React.useRef(null)
           const [zoom, setZoom] = React.useState(null)
@@ -788,8 +846,7 @@ window.__ModuleLoader__.load({
           // v5 ①: the window reaches from the top of the conversation's scroll area (the page header's
           // bottom) down to the dock: measured from the page, never from the card (v4 ④), but never taller
           // than a reading height (LAYOUT.maxSheetPx): above it the conversation shows as it is.
-          // The dock also MOVES without resizing, so sizes alone are not enough: opening swaps the pile line
-          // for this window's in-flow part and DSH's composer below grows with its draft, and the
+          // The dock also MOVES without resizing, so sizes alone are not enough: DSH's composer grows with its draft, and the
           // scroll area clamps its scrollTop to the shorter content only after this effect has measured
           // (seen in the lab: the root sat 63px high here, more with a tall draft). The seat then lands lower
           // with no size change, so a window measured before that stayed too short with the transcript
@@ -813,7 +870,7 @@ window.__ModuleLoader__.load({
               settleScroll(scroller)
               const top = scroller ? scroller.getBoundingClientRect().top : 0
               const next = {
-                width: root.clientWidth, height: Math.min(LAYOUT.maxSheetPx, Math.max(0, Math.round(root.getBoundingClientRect().top - top))),
+                width: root.clientWidth, height: Math.min(LAYOUT.maxSheetPx, Math.max(0, Math.round(root.getBoundingClientRect().bottom - top))),
                 under: underFrameOf(root, refs.sheet.current, composerCard, scroller),
               }
               // Unchanged: keep the state, so scrolling under the open window does not re-render it. The first measure
@@ -842,16 +899,6 @@ window.__ModuleLoader__.load({
             Object.assign(deck.view, { root: refs.root.current, sheet: refs.sheet.current, stack: refs.stack.current, ghosts: refs.ghosts.current })
           })
           React.useEffect(() => () => { Object.keys(deck.view).forEach((key) => { deck.view[key] = null }) }, [])
-          // v3 ④: opening slides the whole window up out of the composer seat, once it has its measured height (the
-          // mount renders it at NO_SIZE, height 0, and measures in a layout effect: a slide started then ran its
-          // distance from that 0 height, a 24px nudge). Still before the first paint: the measure's state update
-          // re-renders synchronously, so this runs in that commit's layout effects.
-          const slid = React.useRef(false)
-          React.useLayoutEffect(() => {
-            if (slid.current || size === NO_SIZE || !refs.sheet.current) return
-            slid.current = true
-            M.slideOpen(refs.sheet.current)
-          }, [size])
           // A click outside the cards, the image viewer and DSH's composer closes the window (INSIDE; the owner,
           // 2026-12-11, replacing the collapse button). Listened in the capture phase on the document, so a handler
           // that stops the click cannot keep the window open, and the click that opened it (already past the
@@ -863,16 +910,18 @@ window.__ModuleLoader__.load({
           // as well. A click with no pointer before it (one from the keyboard) is judged by its own target.
           React.useEffect(() => {
             const page = appRootOf(refs.root.current)
-            const outside = (target) => target instanceof Element && page?.contains(target) && target.closest(INSIDE) === null
+            const outside = (event) => event.target instanceof Element && page?.contains(event.target)
+              && event.target.closest(INSIDE) === null && !inSleeve(refs.outline.current, event)
             // Whether the last press and release were outside; null: none since the last click.
             const ends = { press: null, release: null }
-            const onPress = (event) => { ends.press = outside(event.target); ends.release = null }
-            const onRelease = (event) => { ends.release = outside(event.target) }
+            const onPress = (event) => { ends.press = outside(event); ends.release = null }
+            const onRelease = (event) => { ends.release = outside(event) }
             const onClick = (event) => {
-              const close = ends.press !== false && ends.release !== false && outside(event.target)
+              const close = ends.press !== false && ends.release !== false && outside(event)
               ends.press = null
               ends.release = null
               if (close) deck.close()
+              else if (deck.store.get().closing && inSleeve(refs.outline.current, event)) deck.open()
             }
             const listeners = [[DSH.pointerDown, onPress], [DSH.pointerUp, onRelease], [DSH.click, onClick]]
             listeners.forEach(([type, listener]) => document.addEventListener(type, listener, true))
@@ -942,9 +991,8 @@ window.__ModuleLoader__.load({
 
           const backs = shown.filter((entry) => entry !== front).slice(0, geometry.max)
           const renderRow = (row) => renderSlot?.(ASKS_UI.rowSlot, { row, stale, expanded: true, refresh: deck.stream.refresh }, { only: row.source })
-          // The expanded question's frame runs on under DSH's composer, which answers it (a contributed row answers
-          // in its own slot: DSH's composer is not part of it).
-          const under = front?.answerable && size.under ? size.under : null
+          const under = front ? size.under : null
+          useSleeve(refs, under, state.closing, deck.finish)
           // A new size is measured again as soon as its own layout is in, before the paint: drawing it can move the
           // page under the window while no observed box resizes, or resizes it only for the observers' next task (a
           // frame under the composer as wide as the column can add a scroll bar that lifts the seat: 718 → 713px on
@@ -959,7 +1007,9 @@ window.__ModuleLoader__.load({
             if (settles.current <= LAYOUT.settleMeasures) remeasure.current?.()
           }, [size])
           return h('div', { ref: refs.root, className: C.seat, [A.narrow]: narrow || undefined, [HOOK.deck]: true, [HOOK.stale]: stale ? health : undefined },
-            under ? h(UnderFrame, { kind: front.kind, frame: under }) : null,
+            front ? h('div', { className: C.origin, 'aria-hidden': true, inert: true },
+              pileLine({ copy, lang, health, state, shown, pile: refs.pile })) : null,
+            under ? h(Sleeve, { kind: front.kind, frame: under, refs }) : null,
             h('section', { ref: refs.sheet, className: C.sheet, [A.under]: under ? true : undefined, style: { height: size.height + 'px' }, 'aria-label': copy.waiting },
               h(kit.StreamNotice, { health, lang }),
               // The band for the tabs is reserved for the most cards this width shows (v4 ④): the front card's top never moves.
