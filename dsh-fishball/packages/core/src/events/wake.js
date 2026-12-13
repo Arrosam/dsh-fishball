@@ -1,32 +1,62 @@
 /**
- * The wake settings as core's delivery list reads them (WAKE, `contracts/constants.js`; the user's
- * design 2026-11-21). The caller passes the raw values (core's row: its live volatile settings, so a
- * change applies from the next event on, with no restart); they are checked here, at the boundary,
- * and anything out of bounds reads as its default, the same rule the row's schema applies to a bad
- * stored value. Pure: no clock, no timer.
+ * The connector's wake rules (owner-approved design docs/design/wake-queue, card D): how one
+ * accepted ledger record becomes an occurrence of Fishball's one wake queue. Data and pure
+ * functions only: no clock, no timer, no settings. The class is never configurable (D2): a
+ * delivered connector event wakes as an ordinary event unless its type is one of
+ * `WAKE_QUEUE.connectorContextTypes` (settlement, retirement, legacy state), which ride along as
+ * non-waking context. Contributed and unknown types wake (PLAN "Connector events").
  */
-import { WAKE } from '../../contracts/constants.js'
-
-const CLASS_WORDS = new Set(Object.values(WAKE.class))
-const isWhole = (value, min) => Number.isSafeInteger(value) && value >= min
-const isObject = (value) => value !== null && typeof value === 'object'
+import { WAKE_ORIGIN } from 'fishball-shared/wake-source'
+import { TEXT, WAKE_QUEUE } from '../../contracts/constants.js'
 
 /**
- * @param {{quietWindowSeconds?: unknown, maxBatch?: unknown, classes?: unknown} | undefined} raw
- * @returns {Readonly<{windowMs: number, maxBatch: number, classes: Readonly<Record<string, string>>}>}
- *   the quiet window in milliseconds, the max batch (wake events), and every listed type's class:
- *   the defaults overlaid with each stored entry whose value is a class word.
+ * - `origin`: the origin core states for its connector producer (`CoreWakeInput.origin`);
+ * - `source`: the producer namespace of every connector occurrence; with the ledger key (which
+ *   already holds target, endpoint epoch and event id, ledger.js `recordKeyOf`) it is the queue
+ *   identity, so a replay of the same event is idempotent and two targets' equal ids are two events;
+ * - `outcome`: what the queue's driver tells `settle` about items it took or dropped:
+ *   `admitted` (the session admitted the message carrying them), `discarded` (its claim ended
+ *   unadmitted, with a REASON), `returned` (handed back unadmitted and pending again, e.g. owner
+ *   teardown or a failed hand-over), `withdrawn` (dropped as no longer eligible, never shown).
  */
-export function wakeSettings(raw) {
-  const seconds = isWhole(raw?.quietWindowSeconds, WAKE.bounds.quietWindowSeconds) ? raw.quietWindowSeconds : WAKE.defaults.quietWindowSeconds
-  const maxBatch = isWhole(raw?.maxBatch, WAKE.bounds.maxBatch) ? raw.maxBatch : WAKE.defaults.maxBatch
-  const stored = isObject(raw?.classes) ? Object.entries(raw.classes).filter(([, word]) => CLASS_WORDS.has(word)) : []
-  return Object.freeze({
-    windowMs: seconds * WAKE.msPerSecond,
-    maxBatch,
-    classes: Object.freeze({ ...WAKE.defaults.classes, ...Object.fromEntries(stored) }),
-  })
+export const CONNECTOR_WAKE = Object.freeze({
+  origin: WAKE_ORIGIN.connector,
+  source: 'fishball-core-connector',
+  outcome: Object.freeze({ admitted: 'admitted', discarded: 'discarded', returned: 'returned', withdrawn: 'withdrawn' }),
+})
+
+const CONTEXT_TYPES = new Set(WAKE_QUEUE.connectorContextTypes)
+
+/** Whether a delivered event of `type` wakes Fishball (ordinary) or is non-waking context (D2). */
+export const wakes = (type) => !CONTEXT_TYPES.has(type)
+
+/**
+ * The durable reference a queue item carries for one record, a superset of the legacy batch
+ * reference the decoder also reads (fishball-shared/wake-source `legacyBatch`): its ledger key
+ * settles it, and it names its target epoch. An answerable event names its request and offer too
+ * (PLAN: "with epoch, request and offer identity"), so the undecided-request reminder can tell a
+ * request a turn was handed.
+ */
+export function referenceOf(record) {
+  const { event } = record
+  const answerable = typeof event.offer?.offerId === 'string'
+  return {
+    key: record.key, eventId: record.eventId, type: event.type, targetId: event.source.targetId, endpointEpoch: event.source.endpointEpoch,
+    ...(answerable ? { offerId: event.offer.offerId } : {}),
+    ...(answerable && typeof event.payload?.approvalId === 'string' ? { approvalId: event.payload.approvalId } : {}),
+  }
 }
 
-/** An event type's class; a type the settings do not list (another contributed event) wakes. */
-export const classOf = (settings, type) => (Object.hasOwn(settings.classes, type) ? settings.classes[type] : WAKE.class.wake)
+/**
+ * The `CoreWakeInput` of one accepted record. The summary is the safe caption that names the
+ * event by type, id and local target id only, never its payload; the model-facing content is
+ * rendered from the ledger when the message is built (delivery.js `render`).
+ */
+export const wakeInputOf = (record) => ({
+  origin: CONNECTOR_WAKE.origin,
+  source: CONNECTOR_WAKE.source,
+  key: record.key,
+  wake: wakes(record.event.type),
+  summary: TEXT.silentLine(record.event),
+  payloadRef: referenceOf(record),
+})
