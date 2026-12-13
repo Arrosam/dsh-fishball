@@ -5,7 +5,7 @@
   "icon": "./assets/adapter-icon.svg",
   "license": "MIT",
   "publishConfig": {
-    "tag": "alpha"
+    "tag": "latest"
   },
   "type": "module",
   "engines": {

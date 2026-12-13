@@ -13,7 +13,7 @@
     "directory": "amenities/heartbeat"
   },
   "publishConfig": {
-    "tag": "alpha"
+    "tag": "latest"
   },
   "type": "module",
   "main": "./index.js",

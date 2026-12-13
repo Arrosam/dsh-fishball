@@ -10,7 +10,7 @@
     "directory": "dsh-fishball-instance/packages/dsh-instance"
   },
   "publishConfig": {
-    "tag": "alpha"
+    "tag": "latest"
   },
   "type": "module",
   "main": "./host.js",

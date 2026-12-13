@@ -12,7 +12,7 @@
     "directory": "dsh-connector/packages/dsh-connector"
   },
   "publishConfig": {
-    "tag": "alpha"
+    "tag": "latest"
   },
   "type": "module",
   "scripts": {

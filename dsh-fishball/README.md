@@ -29,7 +29,7 @@ preview is archived at tag `archive/df-preview-2026-10-23`.
 `fishball-heartbeat`, `fishball-taskboard`, `fishball-consultant`, `fishball-core`)
 into `dsh-fishball/.runtime/release/1.3.0/`, with `SHA256SUMS`, an offline pnpm store, `INSTALL.md`
 (install and uninstall, from npm or offline) and `PUBLISH.md` (the publish commands). When published,
-packages go to npm under the `alpha` tag by the maintainer only. The connector's npm name is
+packages go to npm under the `latest` tag by the maintainer only. The connector's npm name is
 **`dsh-agent-connector`** (`dsh-connector` is taken on npm); its folder, plugin row id and settings
 stay `dsh-connector`.
 
@@ -315,4 +315,4 @@ supported DSH version. See [Testing](../TESTING.md) and [docs/testing/README.md]
 
 [MIT](../LICENSE). Each package carries its own `LICENSE` and, where it has third-party code,
 `THIRD_PARTY_NOTICES.md`. The repository is public on GitHub, and the packages are on npm under the
-`alpha` tag.
+`latest` tag (earlier prereleases under `alpha`).

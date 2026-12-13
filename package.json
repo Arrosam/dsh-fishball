@@ -9,7 +9,7 @@
     "url": "git+https://github.com/Arrosam/dsh-fishball.git"
   },
   "publishConfig": {
-    "tag": "alpha",
+    "tag": "latest",
     "access": "public"
   },
   "type": "module",

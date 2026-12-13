@@ -100,7 +100,7 @@ eachSdk((sdk) => {
       url: 'git+https://github.com/Arrosam/dsh-fishball.git',
       directory: 'dsh-fishball-instance/packages/dsh-instance',
     })
-    assert.equal(m.publishConfig?.tag, 'alpha')
+    assert.equal(m.publishConfig?.tag, 'latest')
     assert.notEqual(m.private, true)
     for (const [name, range] of Object.entries(m.peerDependencies ?? {})) if (name.startsWith(SDK.scope)) assert.equal(range, '*', name)
   }, { skip })

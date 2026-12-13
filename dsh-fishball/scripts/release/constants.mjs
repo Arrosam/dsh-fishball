@@ -12,8 +12,8 @@ export const WORKSPACE_ROOT = path.dirname(REPO)
 /** The one release version every package carries (requirements Q-G10; the user, REL-PACK item 1). */
 export const VERSION = '1.3.0'
 
-/** The npm dist-tag every publish uses (the user, 2026-11-17: "the publish tag `alpha`"). */
-export const DIST_TAG = 'alpha'
+/** The npm dist-tag every publish uses (the owner, 2026-12-13: 1.3.0 is published under `latest`; it was `alpha` before). */
+export const DIST_TAG = 'latest'
 
 /** The registry every registry-touching command names (the user's environment rule). */
 export const REGISTRY = 'https://registry.npmjs.org'

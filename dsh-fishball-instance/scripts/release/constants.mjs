@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 
 export const REPO = fileURLToPath(new URL('../../', import.meta.url))
 export const VERSION = '1.3.0'
-export const DIST_TAG = 'alpha'
+export const DIST_TAG = 'latest'
 export const REGISTRY = 'https://registry.npmjs.org'
 const releaseDir = (component) => path.join(component, '.runtime', 'release', VERSION)
 export const RELEASE_DIR = releaseDir(REPO)

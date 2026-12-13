@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 
 export const REPO = fileURLToPath(new URL('../../', import.meta.url))
 export const MONOREPO = path.dirname(path.resolve(REPO))
-export const DIST_TAG = 'alpha'
+export const DIST_TAG = 'latest'
 export const REGISTRY = 'https://registry.npmjs.org'
 export const RELEASE_ROOT = path.join(REPO, '.runtime', 'release')
 

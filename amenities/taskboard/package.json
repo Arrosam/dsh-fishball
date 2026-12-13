@@ -13,7 +13,7 @@
     "directory": "amenities/taskboard"
   },
   "publishConfig": {
-    "tag": "alpha"
+    "tag": "latest"
   },
   "type": "module",
   "main": "./index.js",

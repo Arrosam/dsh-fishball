@@ -13,7 +13,7 @@
     "directory": "dsh-fishball/packages/shared"
   },
   "publishConfig": {
-    "tag": "alpha"
+    "tag": "latest"
   },
   "type": "module",
   "exports": {

@@ -10,7 +10,7 @@
     "directory": "dsh-connector/packages/dsh-connector-shared"
   },
   "publishConfig": {
-    "tag": "alpha"
+    "tag": "latest"
   },
   "type": "module",
   "scripts": {
