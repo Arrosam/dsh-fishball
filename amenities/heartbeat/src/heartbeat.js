@@ -1,6 +1,5 @@
-import { createIdleWake, idleDueAt } from 'fishball-shared/idle-wake'
 import { wakeNotice } from 'fishball-shared/wake-notice'
-import { LOG, NAMESPACE, SESSION, TEXT, TIME, dedupeKey, reasonOf } from './constants.js'
+import { HOST, LOG, NAMESPACE, SESSION, TEXT, TIME, dedupeKey, reasonOf } from './constants.js'
 import { createCompactor } from './compactor.js'
 import { foldTurn, initialTurns } from './turns.js'
 
@@ -19,43 +18,14 @@ export function heartbeatText({ position, limit, idleSeconds, focus }) {
 /**
  * One manager agent's heartbeat timer, for the life of one X2 setup fiber.
  *
- * Rules (the user's requirements):
- * - every turn resets the timer: it is cleared at turn/start and armed at turn/end for
- *   `intervalSeconds` after that turn ended, so a heartbeat never lands inside an open turn;
- * - heartbeat turns in a row are counted (turns.js); at `maxConsecutive` no timer is armed and the
- *   cache cools until a real turn ends, which resets the count;
- * - a setup (restart, resume, row reload) rebuilds the state from the session log. A gap whose
- *   heartbeat is already overdue is not caught up: the provider cache measured from that turn has
- *   presumably expired, so a late heartbeat would pay a cold write for nothing. The next real turn
- *   re-arms it;
- * - a failed send is logged and not retried: the next turn re-arms it. Retrying on a timer would be
- *   a second schedule the user did not set;
- * - a timer that fires more than TIME.lateToleranceMs late (the machine slept) is dropped, the same
- *   rule as an overdue gap at restart.
+ * Only the keep-warm interval belongs here. Anchor it at the last stepped turn's end, including
+ * after restart. A tick is an immediate queue event (D3): it cuts short an ordinary delay, but
+ * only core decides when to hand over the combined message. Starting a turn or disposing the
+ * setup closes the gap, including any focus read or pending event. Only admission counts.
  *
- * Cooling (the user's requirement, 2026-11-21): each point where the heartbeat gives up warming the
- * cache (the limit reached, an overdue gap, a late timer, a failed send) checks Fishball's context
- * and compacts it once if it is longer than `compactThresholdTokens` (compactor.js). Once per
- * cooling: the attempt is recorded in the turn state (`compacted`), which only a real turn clears,
- * so a later cooling point before that turn (a heartbeat turn that still ran, a restart) does not
- * compact again. A turn that starts first supersedes the cooling (the generation moves on). The
- * compaction appends no turn, so it changes neither the count nor the anchor; nor does what it
- * makes other plugins queue (fishball-taskboard's compaction reminder), which turns.js keeps
- * from counting as work when a later turn admits it (the user's requirement, 2026-11-22).
- *
- * Wake batching (core, DESIGN §29): connector events reach Fishball as one turn per batch, after a
- * quiet window, or inside the step of the user's own message. Each such turn is still a turn here
- * (turn/start clears, turn/end re-arms), so batching only means fewer resets. Events still waiting
- * in core's quiet window are not a turn: the heartbeat may fire meanwhile, and the batch then
- * follows as its own real turn, or shares the heartbeat's turn and makes it real (turns.js).
- *
- * Known race: core's notify cannot be withdrawn. A turn the user starts between this timer firing
- * and core's followup leaves the heartbeat queued behind it, so it runs right after that turn.
- *
- * The timer is fishball-shared's idle wake, the one every persistent wake uses (the owner, 2026-12-09;
- * docs/design/wake-unified). The others fire as soon as Fishball is idle (the owner, 2026-12-10); the
- * heartbeat alone passes a gap, because its wait is the owner's own setting (keep the provider cache warm
- * `intervalSeconds` after a turn), not a fixed brake: the interval, its anchor the turn `lastEnd` names.
+ * At the consecutive limit, on an overdue gap at setup, a late timer or a failed enqueue, give
+ * up until another turn. Do not catch up or retry. Cooling may compact once (compactor.js);
+ * only a real work turn clears that attempt (turns.js).
  *
  * @param {object} options
  * @param {object} options.agentCtx - the X2 scope (`on`, `effect`); its disposal stops everything.
@@ -63,41 +33,47 @@ export function heartbeatText({ position, limit, idleSeconds, focus }) {
  *   (`id`, `snapshotEvents()`) is the one this heartbeat follows, and it is what is compacted.
  * @param {{intervalSeconds: number, maxConsecutive: number, compactThresholdTokens: number}} options.config
  *   - the user's settings.
- * @param {(input: object) => Promise<unknown>} options.notify - X10 `manager.notify`.
+ * @param {(input: object) => Promise<void>} options.enqueueWake - durable acceptance, not delivery.
  * @param {() => Promise<string>} options.readFocus - the saved focus ('' for none).
  * @param {{info: Function, warn: Function}} options.logger
  * @param {() => number} options.now - epoch milliseconds; the session stamps events with Date.now.
  */
-export function startHeartbeat({ agentCtx, agent, config, notify, readFocus, logger, now }) {
+export function startHeartbeat({ agentCtx, agent, config, enqueueWake, readFocus, logger, now }) {
   const { session } = agent
   const intervalMs = config.intervalSeconds * TIME.millisecondsPerSecond
   let state = session.snapshotEvents().reduce(foldTurn, initialTurns())
-  let disposed = false
-  // Bumped whenever the timer is cleared, so a send whose focus read outlived its gap is dropped,
-  // and a cooling whose gap a turn has since closed compacts nothing.
-  let generation = 0
   const disposal = new AbortController()
   const compactOnce = createCompactor({ agentCtx, agent, thresholdTokens: config.compactThresholdTokens, logger, signal: disposal.signal })
-  const wake = createIdleWake({ gapMs: intervalMs, now, onDue: ({ payload: { gap, end }, dueAt }) => void fire(gap, end, dueAt) })
+  // Object identity fences even a re-arm at the same anchor (a turn that entered no step).
+  let active
 
-  /**
-   * The heartbeat gives up on gap `gap` (the generation it was armed in): compact once (compactor.js)
-   * unless a turn or an attempt came first. The gap is always the caller's own, never read here: a
-   * send that fails after a later turn started must not cool that turn's gap.
-   */
+  // Core checks pending ticks at dueAt/take, never a detached tick in the turn it started.
+  // Matching history alone cannot authorize a previous setup's tick on restart or re-enable.
+  const view = Object.freeze({
+    isCurrent(record) {
+      const tick = active?.tick
+      return tick !== undefined && record?.source === NAMESPACE && record.key === tick.key
+        && record.payloadRef?.sessionId === session.id && record.payloadRef.turnEndSeq === active.end.seq
+        && record.summary === tick.summary
+    },
+  })
+  agentCtx.on(HOST.heartbeatView, (live) => live === agent ? view : undefined)
+
   function cool(gap) {
     void compactOnce({
-      current: () => !disposed && gap === generation && !state.compacted,
+      current: () => active === gap && !state.compacted,
       claim: () => { state = { ...state, compacted: true } },
     })
   }
 
-  const clear = () => {
-    generation += 1
-    wake.cancel()
+  function clear() {
+    if (active?.timer !== undefined) clearTimeout(active.timer)
+    active = undefined
   }
 
-  async function fire(gap, end, dueAt) {
+  async function fire(gap) {
+    if (active !== gap) return
+    const { end, dueAt } = gap
     const late = now() - dueAt
     if (late > TIME.lateToleranceMs) {
       logger.warn(LOG.lateDropped, late)
@@ -105,13 +81,19 @@ export function startHeartbeat({ agentCtx, agent, config, notify, readFocus, log
     }
     let focus = ''
     try { focus = await readFocus() } catch (error) { logger.warn(LOG.focusUnreadable, reasonOf(error)) }
-    if (disposed || gap !== generation) return
+    if (active !== gap) return
     const idleSeconds = Math.round((now() - end.time) / TIME.millisecondsPerSecond)
-    const text = heartbeatText({ position: state.consecutive + 1, limit: config.maxConsecutive, idleSeconds, focus })
+    // The queue can check currency before enqueue resolves. A late result only affects its own gap.
+    gap.tick = {
+      source: NAMESPACE, key: dedupeKey(session.id, end.seq), wake: true,
+      summary: heartbeatText({ position: state.consecutive + 1, limit: config.maxConsecutive, idleSeconds, focus }),
+      payloadRef: { sessionId: session.id, turnEndSeq: end.seq },
+    }
     try {
-      await notify({ pluginId: NAMESPACE, dedupeKey: dedupeKey(session.id, end.seq), text, wake: true })
+      await enqueueWake(gap.tick)
     } catch (error) {
-      logger.warn(LOG.notifyFailed, reasonOf(error))
+      gap.tick = undefined
+      logger.warn(LOG.enqueueFailed, reasonOf(error))
       cool(gap)
     }
   }
@@ -119,23 +101,23 @@ export function startHeartbeat({ agentCtx, agent, config, notify, readFocus, log
   function arm() {
     clear()
     const end = state.lastEnd
-    const gap = generation
     // No ended turn yet: nothing is cached to keep warm (and nothing to cool).
-    if (disposed || state.open || end === undefined) return
-    if (state.consecutive >= config.maxConsecutive) return cool(gap)
-    if (idleDueAt(end.time, intervalMs) <= now()) return cool(gap)
-    wake.turnEnded(end.time)
-    wake.request({ gap, end })
+    if (disposal.signal.aborted || state.open || end === undefined) return
+    const gap = { end, dueAt: end.time + intervalMs }
+    active = gap
+    const at = now()
+    if (state.consecutive >= config.maxConsecutive || gap.dueAt <= at) return cool(gap)
+    // A clock set back must not exceed Node's timeout ceiling. The configured interval fits.
+    gap.timer = setTimeout(() => void fire(gap), Math.min(intervalMs, gap.dueAt - at))
+    gap.timer?.unref?.()
   }
 
   agentCtx.on(SESSION.event, (subject, event) => {
     if (subject !== session) return
     state = foldTurn(state, event)
-    if (event.type === SESSION.turnStart) {
-      clear()
-      wake.turnStarted()
-    } else if (event.type === SESSION.turnEnd) arm()
+    if (event.type === SESSION.turnStart) clear()
+    else if (event.type === SESSION.turnEnd) arm()
   })
-  agentCtx.effect(() => () => { disposed = true; clear(); wake.dispose(); disposal.abort() })
+  agentCtx.effect(() => () => { clear(); disposal.abort() })
   arm()
 }
