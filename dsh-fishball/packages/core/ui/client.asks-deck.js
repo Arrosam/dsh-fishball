@@ -970,7 +970,9 @@ window.__ModuleLoader__.load({
               ends.press = null
               ends.release = null
               if (close) deck.close()
-              else if (deck.store.get().closing && inSleeve(refs, event)) deck.open()
+              // Only a hit on the moving path reverses the clock. Native Send already owns
+              // the restored chat draft and must never reopen a question during capture.
+              else if (deck.store.get().closing && event.target === refs.outline.current) deck.open()
             }
             const listeners = [[DSH.pointerDown, onPress], [DSH.pointerUp, onRelease], [DSH.click, onClick]]
             listeners.forEach(([type, listener]) => document.addEventListener(type, listener, true))
