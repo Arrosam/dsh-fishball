@@ -1,0 +1,14 @@
+<svg width="256" height="256" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- dsh-agent-connector: catalog icon source, rendered to the 256 x 256 PNG beside the package icon (docs/design/install-page/ASSETS.md).
+       The connector opens this DSH to other agents: the fish with a teal wrench badge (the connector icon glyph).
+       The dshmarket dialog crops the icon to a 16 px circle, so every mark stays inside the inscribed circle (r 12); the tile is full-bleed because a
+       screenshot-rendered PNG has no transparent corners
+       and the fish is the shared FishMark of the package SVG icons (Arrosam/fishball Surfaces.kt, MIT, same author). -->
+  <rect width="24" height="24" fill="#101010"/>
+  <g transform="translate(10.6 11.2) scale(0.86) translate(-10.5 -13.5)"><path d="M7.4 16.6 L7.4 9.9 L11.3 5.6 L18.4 5.6 L18.4 12.7 L14.1 16.6 Z M7.4 16.6 L2.6 21.4 L7.4 21.4 Z" fill="#F2F2EE"/><path d="M14.6 7.4 h2 v2 h-2 Z" fill="#EC0A6E"/></g>
+  <circle cx="16.4" cy="16.4" r="6" fill="#101010"/>
+  <circle cx="16.4" cy="16.4" r="4.9" fill="#0F9F8F"/>
+  <g transform="translate(12.4 12.4) scale(0.5)" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M14.24 6.24A3.5 3.5 0 1 1 9.76 1.76"/><path d="M9.53 6.47L3 13"/>
+  </g>
+</svg>
