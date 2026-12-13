@@ -137,7 +137,12 @@ function retain(state, limits) {
   return { ...state, terminal }
 }
 
-const terminalOf = (outcome, messageId) => (record) => Object.freeze({ source: record.source, key: record.key, print: record.print, outcome, messageId })
+// Edited card answers are dismissed in the SAME commit as their admitted siblings. Both the
+// terminal identity and replay must use the member's outcome, not just the message default.
+const outcomeOf = (member, outcome) => member.dismissed === true ? WAKE_STORE.outcome.dismissed : outcome
+const terminalOf = (outcome, messageId) => (record) => Object.freeze({
+  source: record.source, key: record.key, print: record.print, outcome: outcomeOf(record, outcome), messageId,
+})
 
 /** Removes `records` from pending and retains their terminal identities (`settled`: the outcome awaiting projections, if any). */
 function closeOut(state, records, outcome, messageId, settled) {
@@ -215,7 +220,7 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
     for (const member of entry.members) {
       const view = views.get(member.origin)
       if (view === undefined) continue
-      try { await view.settle(member, entry.outcome) } catch (error) { complete = false; warn(error) }
+      try { await view.settle(member, outcomeOf(member, entry.outcome)) } catch (error) { complete = false; warn(error) }
     }
     if (complete) await applied(entry.messageId)
   }
@@ -299,16 +304,19 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
      * track (a copy restored from before a restart) the pending, unhanded records of `seqs`.
      * Members no longer pending are skipped. Resolves to the settled entry, or null when none was.
      * @param {string} outcome - a `WAKE_STORE.outcome` value.
+     * @param {readonly number[]} dismissed - subset of seqs to return for correction on admission.
      */
-    async settle(messageId, outcome, seqs) {
+    async settle(messageId, outcome, seqs, dismissed = []) {
       if (!text(messageId) || !Object.values(WAKE_STORE.outcome).includes(outcome)) invalid()
       const tracked = handoffs.get(messageId)
       if (tracked === undefined && seqs === undefined) return null
       const chosen = new Set(seqs ?? tracked.map((record) => record.seq))
+      const returned = new Set(dismissed)
       const ours = tracked === undefined ? undefined : seqSet(tracked)
       const owns = (record) => chosen.has(record.seq) && (ours === undefined ? !handed.has(record.seq) : ours.has(record.seq))
       const entry = await update((state) => {
-        const members = state.pending.filter(owns)
+        const members = state.pending.filter(owns).map((record) => returned.has(record.seq)
+          ? Object.freeze({ ...record, dismissed: true }) : record)
         if (members.length === 0) return { state, value: null }
         const settled = Object.freeze({ messageId, outcome, members: Object.freeze(members) })
         return { state: closeOut(state, members, outcome, messageId, settled), value: settled }

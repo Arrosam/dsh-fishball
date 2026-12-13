@@ -35,7 +35,7 @@ import { codeOf } from '../events/diagnostics.js'
 import { createHandover } from '../events/handover.js'
 import { CONNECTOR_WAKE } from '../events/wake.js'
 import { buildWakeMessage, freezeWakeMessage, verifyAdmission } from './message.js'
-import { isWakeMessageId } from './queue.js'
+import { isWakeMessageId, messageIdOf } from './queue.js'
 import { WAKE_STORE } from './store.js'
 
 /**
@@ -338,17 +338,25 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   // ------------------------------------------------------------------ outcomes
 
   function admitted(messageId, admittedMessage) {
-    const message = frozen.get(messageId)
+    let message = frozen.get(messageId)
     if (message === undefined) {
-      // A copy this process did not freeze (restored from an earlier run): its members by the items it carries.
-      const seqs = decodeWakeSource(admittedMessage).filter((item) => !item.legacy).map((item) => item.seq)
-      if (seqs.length > 0) track(queue.settle(messageId, OUTCOME.admitted, seqs))
-      return
+      // Restored input has no in-memory handoff. A claimed seq alone proves nothing: reconstruct
+      // from the durable members, and require the id core assigned to that set before settling it.
+      const seqs = new Set(decodeWakeSource(admittedMessage).filter((item) => !item.legacy).map((item) => item.seq))
+      const members = queue.pending().filter((record) => seqs.has(record.seq))
+      if (!members.length || messageIdOf(members.map(({ seq }) => seq)) !== messageId) return
+      message = buildWakeMessage(messageId, members, present)
     }
     const { verified, unverified } = verifyAdmission(message, admittedMessage)
-    if (unverified.length > 0) giveBack(messageId, unverified)
-    if (verified.length > 0) {
-      const write = track(queue.settle(messageId, OUTCOME.admitted, verified))
+    // Restoring an edited answer alone would strand it without its marker. Return it for
+    // correction instead; retryable failures BEFORE admission still restore the whole handoff.
+    const deck = new Set(decodeWakeSource(message).filter(({ origin }) =>
+      origin === WAKE_ORIGIN.cardAnswer || origin === WAKE_ORIGIN.deckClose).map(({ seq }) => seq))
+    const dismissed = unverified.filter((seq) => deck.has(seq))
+    const retry = unverified.filter((seq) => !deck.has(seq))
+    if (retry.length) giveBack(messageId, retry)
+    if (verified.length || dismissed.length) {
+      const write = track(queue.settle(messageId, OUTCOME.admitted, [...verified, ...dismissed], dismissed))
       mail()?.admission(messageId, write)
     }
     frozen.delete(messageId)

@@ -9,6 +9,7 @@
  * grant approval; PLAN: a pre-step filter that strips a member settles only the retained ones).
  * Pure: no clock, no I/O.
  */
+import { isDeepStrictEqual } from 'node:util'
 import { freezeMessage } from '@deepseek-ai/dsh-llm'
 import { decodeWakeSource, wakeSource, WAKE_SOURCE } from 'fishball-shared/wake-source'
 import { assembleWake } from './notices.js'
@@ -39,12 +40,11 @@ export const buildWakeMessage = (messageId, records, present) => freezeWakeMessa
 /** Whether `message` is a composite wake message (by its source kind; the id prefix alone is queue.js `isWakeMessageId`). */
 export const isWakeMessage = (message) => message?.source?.kind === WAKE_SOURCE.kind
 
-const identity = (item) => JSON.stringify([item.seq, item.source, item.key])
-const blocksOf = (message, item) => JSON.stringify(item.blocks === undefined ? null : message.content.slice(item.blocks[0], item.blocks[1]))
+const blocksOf = (message, item) => item.blocks && message.content.slice(...item.blocks)
 
 /**
  * Splits the members of a frozen message by what the session admitted under its id: a member is
- * verified when the admitted message still carries its item (same seq, source and key) and the
+ * verified when the admitted message still carries its entire item (including origin, ref and range) and the
  * exact content of its block range (text, selections and attachment blocks alike); any other
  * member (stripped by a pre-step filter, or changed) is unverified and must not settle as admitted.
  * @param {object} frozen - `freezeWakeMessage`'s message.
@@ -52,12 +52,18 @@ const blocksOf = (message, item) => JSON.stringify(item.blocks === undefined ? n
  * @returns {{verified: number[], unverified: number[]}} member `seq`s, in order.
  */
 export function verifyAdmission(frozen, admitted) {
-  const carried = new Map(decodeWakeSource(admitted).filter((item) => !item.legacy).map((item) => [identity(item), item]))
+  const carried = new Map()
+  if (admitted?.id === frozen.id && Array.isArray(admitted.content)) {
+    for (const item of decodeWakeSource(admitted)) {
+      // An ambiguous duplicate cannot stand in for a single admitted answer.
+      if (!item.legacy) carried.set(item.seq, carried.has(item.seq) ? undefined : item)
+    }
+  }
   const verified = []
   const unverified = []
   for (const item of decodeWakeSource(frozen)) {
-    const kept = carried.get(identity(item))
-    const same = kept !== undefined && Array.isArray(admitted?.content) && blocksOf(frozen, item) === blocksOf(admitted, kept)
+    const same = isDeepStrictEqual(item, carried.get(item.seq))
+      && isDeepStrictEqual(blocksOf(frozen, item), blocksOf(admitted, item))
     ;(same ? verified : unverified).push(item.seq)
   }
   return { verified, unverified }
