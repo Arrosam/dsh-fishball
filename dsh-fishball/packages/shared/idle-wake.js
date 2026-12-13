@@ -19,6 +19,10 @@
  * it notifies, and `again()`, which asks for the same wake once more (when Fishball is next idle)
  * unless it was withdrawn or replaced since.
  *
+ * Superseded by the one wake queue (docs/design/wake-queue; `fishball-shared/wake-source`): no producer
+ * decides when Fishball is idle there. This module and its export stay unchanged until every user has
+ * migrated, and are removed at the coordinated cutover (card O), never before.
+ *
  * The timer is the platform's setTimeout (`ctx.timeout` needs a timer service no row can require of
  * every DSH it loads in), unref'd so a pending wake never keeps a stopping process alive.
  */
