@@ -328,9 +328,46 @@ window.__ModuleLoader__.load({
          * text typed equal to the written one is held too, which costs an undo step and never shows another card's.
          * `now`: the composer the gesture is in (useSendIntercept's reading); another conversation's is never held.
          */
-        function historyHeld(redo, now) {
+        function historyHeld(redo, now, actions) {
           if (fence === null || now?.sessionId !== fence.sessionId) return false
+          if (fence.retained) {
+            if (now.editable && actions) fence.retained.step(redo, actions)
+            return true
+          }
           return redo ? fence.rev === null || now.draftRev === fence.rev : now.draft === fence.text
+        }
+        // A retained edit isn't a DSH write. Lexical can merge the next keystrokes into
+        // that edit and undo straight past it. InputActions has no clearHistory, so only
+        // during this unbound interval replay documents recorded since settlement. Never
+        // replay attachments. The next ownership change drops this history with the fence.
+        function retainedHistory(composer) {
+          const document = (now) => documentOf(composerDraftOf(now))
+          let current = document(composer)
+          const undo = []
+          const redo = []
+          let lastTyping = null
+          return {
+            observe(now) {
+              const next = document(now)
+              if (next === current || (typeof next !== 'string' && JSON.stringify(next) === JSON.stringify(current))) return
+              const time = Date.now()
+              // Match DSH's typing interval, but never merge the first edit into the baseline.
+              const typing = typeof next === 'string' && typeof current === 'string' && next.length === current.length + 1 && next.startsWith(current)
+              if (!typing || lastTyping === null || time - lastTyping >= HISTORY.mergeMs) undo.push(current)
+              lastTyping = typing ? time : null
+              redo.length = 0
+              current = next
+            },
+            step(forward, actions) {
+              const from = forward ? redo : undo
+              if (!from.length) return
+              const to = forward ? undo : redo
+              to.push(current)
+              current = from.pop()
+              lastTyping = null
+              actions.setDraft(current)
+            },
+          }
         }
         /** Drafts whose card is gone leave for good: the conversation service releases their attachments' browser objects. */
         function releaseAttachments(ids) {
@@ -355,7 +392,10 @@ window.__ModuleLoader__.load({
           if (clear && sent.draft !== '') writeDraft(kit.EMPTY_DRAFT, composer, actions)
           // The retained revision now belongs to no question. Undo must not recover the
           // answer underneath it even before the owner empties this unbound input.
-          else fenceHistory(composer)
+          else {
+            fenceHistory(composer)
+            fence.retained = retainedHistory(composer)
+          }
           const removed = composer.attachmentIds.filter((id) => sent.attachmentIds.includes(id))
           for (const id of removed) actions.removeAttachment(id)
           releaseAttachments(removed)
@@ -413,7 +453,9 @@ window.__ModuleLoader__.load({
          * the revision of the draft the deck wrote there, whether the deck is `live` or not (R3-H2). While live, a pick
          * it no longer shows is forgotten (edited text is read on its own).
          */
-        function noteComposer({ sessionId, draft, draftRev }, live) {
+        function noteComposer(composer, live) {
+          const { sessionId, draft, draftRev } = composer
+          if (fence?.sessionId === sessionId) fence.retained?.observe(composer)
           if (fence?.rev === null && fence.sessionId === sessionId && fence.text === draft) fence.rev = draftRev
           if (!live) return
           const { chosen } = store.get()
@@ -634,7 +676,7 @@ window.__ModuleLoader__.load({
         const latest = React.useRef(null)
         latest.current = { ...useComposerState(useInput), own, active, sessionId }
         // Track picked options and the undo fence even across composer remounts.
-        React.useEffect(() => { deck.noteComposer(latest.current, active) }, [latest.current.draft, latest.current.draftRev, latest.current.editable, active])
+        React.useLayoutEffect(() => { deck.noteComposer(latest.current, active) }, [latest.current.draft, latest.current.draftRev, latest.current.editable, active])
         // A layout effect, so the port is there for the draft binding's own layout effect after it.
         React.useLayoutEffect(() => (own && inputActions && useInput ? deck.connect({ read: () => latest.current, actions: inputActions, note, anchor }) : undefined),
           [own, inputActions, useInput, note, anchor])
@@ -669,7 +711,7 @@ window.__ModuleLoader__.load({
           const onHistory = (event) => {
             const step = historyStepOf(event)
             const editor = event.target instanceof Element ? event.target.closest(DSH.editor) : null
-            if (step !== null && editor && card.contains(editor) && deck.historyHeld(step === HISTORY.redoInput, latest.current)) stop(event)
+            if (step !== null && editor && card.contains(editor) && deck.historyHeld(step === HISTORY.redoInput, latest.current, inputActions)) stop(event)
           }
           const onKey = (event) => { if (isSendKey(event, card, composedAt)) onSend(event); else onHistory(event) }
           const onClick = (event) => {
@@ -687,7 +729,7 @@ window.__ModuleLoader__.load({
             card.removeEventListener(DSH.click, onClick, true)
             card.removeEventListener(HISTORY.beforeInput, onHistory, true)
           }
-        }, [anchor])
+        }, [anchor, inputActions])
         return latest.current
       }
 
