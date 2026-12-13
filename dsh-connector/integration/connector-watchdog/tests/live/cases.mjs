@@ -166,19 +166,25 @@ export function registerWatchdogLiveCases(sdk) {
   row(sdk, 'WD-L12', 'ST (contrast: the built-in session_start, then watchdog_brief — the known window)', 'with "Supervise new sessions" off (the built-in session_start exposed), a session started with session_start asks before any brief: its first request is a normal offer to the manager with no delegate field; a watchdog_brief afterwards succeeds but the waiting request stays with the manager (the judge is not asked for it)', async (t) => {
     const { w, p } = await enabledWd(t, sdk)
     await setSuperviseAll(w, p, false)
-    const s = await startedFirstAsking(w, p, { judge: WD.answer.allow('should not be asked') })
-    const { purpose, scope, ...coreArgs } = s.args
-    const started = await okCall(p.client, TOOL.sessionStart, coreArgs)
-    // Deterministic order: the brief is sent only once the first request already reached the manager.
-    const offer = await offerFor(p, s.text)
-    assert.equal(offer.sourceSessionId, started.sessionId)
-    assert.equal('delegate' in offer.payload, false, 'a request asked before the brief carries a delegate: ' + JSON.stringify(offer.payload))
-    const b = await wd(p, WD.tool.brief, { sessionId: started.sessionId, purpose, scope })
-    assert.equal(b.ok, true, JSON.stringify(b))
-    await quiet()
-    assert.equal(await judgeLeft(w, s.judgeMarker), 1, 'the judge was asked for a request made before the brief')
-    assert.equal(ofType(await pending(p.client), EVENT_TYPE.settlement).filter((x) => x.sourceSessionId === started.sessionId && x.payload.by === SETTLED_BY.delegate).length, 0)
-    await free(w, started.sessionId)
+    // The rows share one scenario world: switch "Supervise new sessions" back on (its default) even
+    // when this row fails, so later rows (WD-L16) start from the default.
+    try {
+      const s = await startedFirstAsking(w, p, { judge: WD.answer.allow('should not be asked') })
+      const { purpose, scope, ...coreArgs } = s.args
+      const started = await okCall(p.client, TOOL.sessionStart, coreArgs)
+      // Deterministic order: the brief is sent only once the first request already reached the manager.
+      const offer = await offerFor(p, s.text)
+      assert.equal(offer.sourceSessionId, started.sessionId)
+      assert.equal('delegate' in offer.payload, false, 'a request asked before the brief carries a delegate: ' + JSON.stringify(offer.payload))
+      const b = await wd(p, WD.tool.brief, { sessionId: started.sessionId, purpose, scope })
+      assert.equal(b.ok, true, JSON.stringify(b))
+      await quiet()
+      assert.equal(await judgeLeft(w, s.judgeMarker), 1, 'the judge was asked for a request made before the brief')
+      assert.equal(ofType(await pending(p.client), EVENT_TYPE.settlement).filter((x) => x.sourceSessionId === started.sessionId && x.payload.by === SETTLED_BY.delegate).length, 0)
+      await free(w, started.sessionId)
+    } finally {
+      await setSuperviseAll(w, p, true)
+    }
   })
 
   // DT over session_start's refusal → watchdog_session_start's refusal over MCP (a declared or K2 shared code is kept, any other → operation-failed).
