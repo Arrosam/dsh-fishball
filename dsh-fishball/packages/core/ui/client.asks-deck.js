@@ -762,6 +762,13 @@ window.__ModuleLoader__.load({
         const outset = LAYOUT.underFrame.outsetPx
         const seat = root.getBoundingClientRect()
         const card = composerCard.getBoundingClientRect()
+        // DSH may insert several filled docks (Todo, queue, etc.) in separate display:contents
+        // slots. Measure the intervening boxes, not a particular plugin or a fixed stack gap.
+        const docks = root.ownerDocument.createRange()
+        docks.setStartAfter(root)
+        docks.setEndBefore(composerCard)
+        const panels = docks.getBoundingClientRect()
+        const crown = panels.height ? Math.min(card.top, Math.max(seat.bottom, panels.top)) : card.top
         const visibleBottom = scroller ? scroller.getBoundingClientRect().top + scroller.clientTop + scroller.clientHeight : Infinity
         const bottom = Math.min(card.bottom + outset, visibleBottom)
         // The sheet's padding is the layout's side, which the narrow breakpoint changes (measured again then: M4).
@@ -770,7 +777,9 @@ window.__ModuleLoader__.load({
         return Object.freeze({
           left: Math.round(edge - seat.left), inset: Math.round(edge - content), width: Math.round(card.width + 2 * outset),
           height: Math.max(0, Math.round(bottom - seat.bottom)),
-          crown: card.top - seat.bottom, base: card.bottom - seat.bottom, radius: parseFloat(getComputedStyle(composerCard).borderRadius) || 0,
+          crown: crown - seat.bottom, base: card.bottom - seat.bottom,
+          // A dock need not share the composer's corner rounding. Keep the returns outside its box.
+          radius: crown < card.top ? 0 : parseFloat(getComputedStyle(composerCard).borderRadius) || 0,
         })
       }
       /** The stack's own box: its tab band (v4 ④), and over the frame under the composer, the frame's edges (M3). */
