@@ -306,6 +306,9 @@ window.__ModuleLoader__.load({
          * the editor and its history still mounted) does not open the previous card's undo or redo steps.
          */
         let fence = null
+        function fenceHistory(now, text = now.draft, rev = now.draftRev) {
+          fence = { sessionId: now.sessionId, text, rev }
+        }
         /**
          * Writes `draft` (draftOf) as DSH's whole composer draft, its chips as chips (documentOf), behind the undo fence.
          * A plain text the composer already shows without chips changes no content, so DSH's revision will not move
@@ -313,7 +316,7 @@ window.__ModuleLoader__.load({
          */
         function writeDraft(draft, now = port.read(), actions = port.actions) {
           const same = now.draft === draft.text && now.occurrences.length === 0 && !now.claim && documentOf(draft) === draft.text
-          fence = { sessionId: now.sessionId, text: draft.text, rev: same ? now.draftRev : null }
+          fenceHistory(now, draft.text, same ? now.draftRev : null)
           // Even a blank-to-blank handoff needs a history boundary. Do not manufacture an
           // editor write just to stop Undo from recovering text erased by the previous owner.
           if (!same || draft.text !== '') actions.setDraft(documentOf(draft))
@@ -350,6 +353,9 @@ window.__ModuleLoader__.load({
           retiring.delete(composer.sessionId)
           const clear = composer.draft === sent.draft && composer.draftRev === sent.draftRev
           if (clear && sent.draft !== '') writeDraft(kit.EMPTY_DRAFT, composer, actions)
+          // The retained revision now belongs to no question. Undo must not recover the
+          // answer underneath it even before the owner empties this unbound input.
+          else fenceHistory(composer)
           const removed = composer.attachmentIds.filter((id) => sent.attachmentIds.includes(id))
           for (const id of removed) actions.removeAttachment(id)
           releaseAttachments(removed)
