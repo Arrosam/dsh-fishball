@@ -53,7 +53,8 @@ const MANAGER_SERVICE = Object.freeze({
   boundsMessage: 'userTexts requires nonnegative integer bounds',
   listenerMessage: 'onTurnEnd requires a listener function',
   turnEndLabel: 'fishball-core-manager: turn-end listener',
-  quarantined: 'legacy notice %s of %s stays in the journal: it is not a valid wake (%s)',
+  /** The notice journal's name in the queue's migration record (migration.js importSource). */
+  migrationSource: 'notice-journal',
   tooLarge: 'notice journal %s is %s bytes, over its %s-byte start-up bound (noticeJournal.maxMiB); notices are unavailable until a restart with a smaller file or a higher noticeJournal.maxMiB',
 })
 
@@ -95,6 +96,8 @@ function createSerial() {
  *   (S/wake-queue/queue.js): records contracts CoreWakeInput occurrences durably, an array in one
  *   all-or-none update, and rejects with a WAKE_REFUSAL `code`. Without it every wake is refused
  *   `wake-unavailable`.
+ * @param {{importSource: Function}} [options.migration] the queue's import coordinator
+ *   (S/wake-queue/migration.js createMigration) for the one-time journal conversion (importLegacy).
  * @param {{onTurnEnd(listener: Function): () => void}} [options.turns] the driver's turn facts
  *   (S/wake-queue/driver.js); without it `onTurnEnd` is refused `wake-unavailable`.
  * @returns {{manager: Readonly<object>, setup(agentCtx: object, live: object): Promise<void>,
@@ -104,7 +107,7 @@ function createSerial() {
  *   setup and published are the manager session's options of the same names; bind takes that
  *   session (src/manager/session.js) before anything activates it.
  */
-export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerMessage = trustedOwnerMessage, journal = () => undefined, queue, turns } = {}) {
+export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerMessage = trustedOwnerMessage, journal = () => undefined, queue, turns, migration } = {}) {
   const { state: STATE, receipt: RECEIPT, code: CODE, member: MEMBER } = MANAGER_SERVICE
   const filename = path.join(ctx.get(MANAGER_SERVICE.services.profileContext).home, MANAGER_SERVICE.file)
   const logger = ctx.logger?.(MANAGER_SERVICE.logger)
@@ -457,7 +460,9 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     const entry = await writer(async () => {
       const known = notices.get(input.dedupeKey)
       if (known !== undefined) return known
-      const fresh = { ...input, notificationId: randomUUID(), state: STATE.pending }
+      // Only the notice's own fields: a caller's extra field never reaches the journal.
+      const { pluginId, dedupeKey, text, wake, record } = input
+      const fresh = { pluginId, dedupeKey, text, wake, ...(record !== undefined ? { record } : {}), notificationId: randomUUID(), state: STATE.pending }
       await saveNow(fresh)
       return fresh
     })
@@ -519,32 +524,46 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     return Promise.race([work, release.promise]).finally(() => { releases.delete(retire) })
   }
   /**
-   * Journal conversion (PLAN cutover step 4; notices.js journalImports): hand the queue, once, every
-   * non-mail notice it does not hold yet: pending ones (journaled, never queued: a crash between the
-   * two writes, or a pre-queue journal) with their own wake bit, held ones as context, and accepted
-   * waking ones whose ids `parked` names (proven still parked, unadmitted, in the restored host
-   * inbox). All valid imports go in one all-or-none queue update, then are marked accepted; a notice
-   * the new rules refuse (a non-waking heartbeat, say) is logged and left untouched in the journal
-   * for review, never imported or dropped. Resolves to the ids of the imported parked copies, which
-   * the caller must remove before the host releases restored work. Idempotent: a repeat imports
-   * nothing new, and the queue deduplicates by identity.
+   * The one-time journal conversion (PLAN cutover step 4), through the queue's import coordinator
+   * (S/wake-queue/migration.js: one durable update under the shared upgrade window, recorded once by
+   * source name): the pre-queue notices of notices.js journalImports, each identified by its
+   * notification id. A notice the new rules refuse (a non-waking heartbeat, say) is quarantined
+   * there for review and stays untouched here. Cleanup, repeated at every later call, marks the
+   * imported notices accepted. Call it before the host releases a restored manager session, with
+   * `parked` the notification ids proven still parked, unadmitted, in its inbox; without a recorded
+   * session nothing can be parked, so resumePending runs it then. Resolves to the imported parked
+   * ids, whose copies the caller removes before the release.
    * @param {{parked?: ReadonlySet<string>}} [options]
    */
-  async function importLegacy({ parked } = {}) {
+  async function importLegacy({ parked = new Set() } = {}) {
     requireJournal()
-    const { imported, remove } = journalImports([...notices.values()], { parked, isMail, pending: STATE.pending, accepted: STATE.accepted })
-    const valid = []
-    const inputs = []
-    for (const entry of imported) {
-      try {
-        inputs.push(noticeInputOf(entry, { caller: null, member: MEMBER.importLegacy }))
-        valid.push(entry)
-      } catch (error) { logger?.warn(MANAGER_SERVICE.quarantined, entry.dedupeKey, entry.pluginId, error?.code) }
+    if (closed) throw new WakeRefusal(WAKE_REFUSAL.closed, MEMBER.importLegacy)
+    if (typeof migration?.importSource !== 'function') throw new WakeRefusal(WAKE_REFUSAL.unavailable, MEMBER.importLegacy)
+    const entry = await migration.importSource({ name: MANAGER_SERVICE.migrationSource, collect: () => collectLegacy(parked), cleanup: cleanupLegacy })
+    return entry.mapping.map(({ legacyId }) => legacyId).filter((id) => parked.has(id))
+  }
+  function collectLegacy(parked) {
+    const events = []
+    const quarantined = []
+    for (const entry of journalImports(notices.values(), { parked, isMail, pending: STATE.pending, accepted: STATE.accepted })) {
+      try { events.push({ legacyId: entry.notificationId, event: noticeInputOf(entry, { caller: null, member: MEMBER.importLegacy }) }) }
+      catch (error) { quarantined.push({ legacyId: entry.notificationId, reason: error.code }) }
     }
-    if (inputs.length > 0) await enqueue(inputs, MEMBER.importLegacy)
-    await markAccepted(valid)
-    const ids = new Set(valid.map((entry) => entry.notificationId))
-    return remove.filter((id) => ids.has(id))
+    return { events, quarantined }
+  }
+  async function cleanupLegacy({ mapping }) {
+    const ids = new Set(mapping.map(({ legacyId }) => legacyId))
+    await markAccepted([...notices.values()].filter((entry) => !isMail(entry) && ids.has(entry.notificationId) && (entry.state !== STATE.accepted || entry.holding)))
+  }
+  /**
+   * Notices written since the queue whose queue write a crash cut off (pending, no pre-queue
+   * message): replayed as the same occurrences, an idempotent re-enqueue, then marked accepted.
+   */
+  async function recoverUnqueued() {
+    const unqueued = [...notices.values()].filter((entry) => !isMail(entry) && !entry.retired && entry.state === STATE.pending && entry.message === undefined)
+    if (unqueued.length === 0) return
+    await enqueue(unqueued.map((entry) => noticeInputOf(entry, { caller: null, member: MEMBER.importLegacy })), MEMBER.importLegacy)
+    await markAccepted(unqueued)
   }
 
   /**
@@ -612,11 +631,14 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     /** Wire to this generation's appReady.onReady only; inert once closed (or repeated). */
     markReady() { if (!closed) { ready = true; readiness.resolve() } },
     /**
-     * At app ready: import unqueued notices into the queue (its driver activates the manager when
-     * work is due), and, for mail's hand-off, resume a recorded manager with unresolved mail.
+     * At app ready: replay notices a crash kept from the queue, convert a pre-queue journal when no
+     * manager session is recorded (else the restore hook converts it, with its parked copies), and,
+     * for mail's hand-off, resume a recorded manager with unresolved mail. The queue's driver, not
+     * this, activates the manager when work is due.
      */
     async resumePending() {
-      await importLegacy()
+      await recoverUnqueued()
+      if (!session.recordedId?.()) await importLegacy()
       if (session.recordedId?.() && [...notices.values()].some((entry) => isMail(entry) && !entry.delivery)) await session.activate()
     },
     bind(port) { session = port },

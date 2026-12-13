@@ -162,28 +162,23 @@ export function noticeRecord(item) {
 // ------------------------------------------------------------------- journal conversion
 
 /**
- * What the legacy notice journal hands the queue (PLAN cutover step 4), from its entries folded by
- * key (the journal's in-memory map; mail entries excluded, they keep their own stronger evidence):
- * - a pending notice (written, never queued): imported with its own wake bit;
- * - a held notice (accepted without a wake, not yet injected): imported as context (D2);
- * - an accepted waking notice whose notification id (its legacy message id) is in `parked` (positively identified by the caller
- *   as still parked, unadmitted, in the restored host inbox): imported once, and its id returned in
- *   `remove` so that owned copy is taken out before the host releases restored work.
- * An accepted notice is never replayed merely because it has a wake bit. Returns the entries
- * imported (to mark accepted once the queue holds them), their inputs in journal order, and `remove`.
- * @param {Iterable<object>} entries
+ * The notices of a pre-queue journal the one-time migration hands the queue (PLAN cutover step 4).
+ * A pre-queue entry still carries the message notify built for it (`message`); an entry written
+ * since carries only its notification id, and a crash before its queue write is replayed by plain
+ * re-enqueue, not by this migration. Mail entries are excluded (they keep their own stronger
+ * evidence) and so are retired ones. Of the rest:
+ * - a pending notice (written, never handed to the session): its own wake bit;
+ * - a held notice (accepted without a wake, not yet injected): context (D2);
+ * - an accepted waking notice whose notification id (its message id) is in `parked` (positively
+ *   identified by the caller as still parked, unadmitted, in the restored host inbox).
+ * An accepted notice is never replayed merely because it has a wake bit.
+ * @param {Iterable<object>} entries the journal's entries, folded by key
  * @param {{parked?: ReadonlySet<string>, isMail: (entry: object) => boolean, pending: string, accepted: string}} options
+ * @returns {object[]} the entries to import, in journal order
  */
 export function journalImports(entries, { parked = new Set(), isMail, pending, accepted }) {
-  const imported = []
-  const remove = []
-  for (const entry of entries) {
-    if (isMail(entry) || entry.retired) continue
-    const parkedCopy = entry.state === accepted && entry.wake === true && !entry.holding && parked.has(entry.notificationId)
-    if (entry.state === pending || (entry.state === accepted && entry.holding) || parkedCopy) imported.push(entry)
-    if (parkedCopy) remove.push(entry.notificationId)
-  }
-  return { imported, remove }
+  return [...entries].filter((entry) => entry.message !== undefined && !isMail(entry) && !entry.retired && (
+    entry.state === pending || (entry.state === accepted && (entry.holding === true || (entry.wake === true && parked.has(entry.notificationId))))))
 }
 
 // ------------------------------------------------------------------- the combined message's content
