@@ -103,6 +103,8 @@ export function guardScenarios() {
         const h = await boot({ packages: install([CORE, FIXTURE.instance]), overlay: HMR_OFF })
         f.reorder1 = await waitReorder(h)
         f.bundles1 = await h.call('bundles')
+        // The generated id's settings save (after app ready) reconciles the profile: wait for the instance's guard.
+        await waitRow(h, FIXTURE.instance, true)
         f.rows1 = await h.call('rows', { ids: [FIXTURE.instance] })
         f.manifest1 = await h.call('manifestStat')
       },

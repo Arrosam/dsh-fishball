@@ -32,11 +32,14 @@ export function registerReorderCases({ native, nohmr, last, shaped }) {
     const installed = [FIXTURE.instance, FIXTURE.other]
     assert.deepEqual(f.bundles1.filter((b) => installed.includes(b)), installed)
   })
-  t('PLAT-DT-04', '3b', 'standalone, HMR off, core first: core moves itself last; the instance stays on until the next start', async () => {
+  // The owner, 2026-12-09 (89457f04, DESIGN "Generated identity.id"): the first start saves the generated id into
+  // identity.id, and a settings save reconciles the profile at once, so the moved order (and the instance's guard)
+  // applies in that first start, earlier than R-FB-12's "from the next start" with HMR off: an accepted cost.
+  t('PLAT-DT-04', '3b', 'standalone, HMR off, core first: core moves itself last; the first start\'s save of the generated id reconciles at once, so the instance is off in that start already (accepted cost, 2026-12-09)', async () => {
     const f = await nohmr()
     assert.equal(f.reorder1.outcome, G.reorderRecord.moved)
     assert.equal(f.bundles1.at(-1), CORE, show(f.bundles1))
-    assertRows(f.rows1, [FIXTURE.instance], ROW_STATE.on)
+    assertRows(f.rows1, [FIXTURE.instance], ROW_STATE.off)
   })
   t('PLAT-DT-04', '3b next', 'from the next start the instance is off and no stand-in ever ran in that DSH; HMR off: that start writes nothing (UIM-DT-01 10b)', async () => {
     const f = await nohmr()
