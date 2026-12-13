@@ -51,7 +51,7 @@ window.__ModuleLoader__.load({
        * there acted and also closed the window, browser round 3).
        * The sheet's own box around the card stays outside.
        */
-      const INSIDE = ['.' + C.layer, '[' + HOOK.viewer + ']', DSH.card, '.' + C.sheet + '>:not(.' + C.stack + ')'].join(',')
+      const INSIDE = [DSH.overlay, '.' + C.layer, '[' + HOOK.viewer + ']', DSH.card, '.' + C.sheet + '>:not(.' + C.stack + ')'].join(',')
       const NO_ATTACHMENTS = Object.freeze([])
       const NO_FRAME = Object.freeze({ managerSessionId: null, cards: Object.freeze([]) })
       /**
@@ -84,7 +84,6 @@ window.__ModuleLoader__.load({
         const store = kit.deckStore()
         /** The window's DOM, while open (the controller animates through it). */
         const view = { root: null, sheet: null, stack: null, ghosts: null }
-        let sentTimer
         let tipTimer
         let lastEntries = []
 
@@ -127,7 +126,10 @@ window.__ModuleLoader__.load({
             copy: M.ghost(element, C.ghost), box: M.rel(element, view.stack),
             scrollTop: element.querySelector(SCROLL)?.scrollTop, flash: flash && sent.includes(element.dataset.key),
           }))
-          const target = rotated(order, steps)[0]
+          // Rotation is a temporary selection, not a reorder of the pending queue.
+          // After an answer the remaining questions resume core's arrival order.
+          const next = sent.length ? lastEntries.map(({ key }) => key) : [...rotated(order, steps), ...state.sending]
+          const target = next.find((key) => !sent.includes(key) && !state.sending.includes(key))
           const enter = {}
           if (drops.length) {
             const O = MOTION.slideOut
@@ -135,7 +137,7 @@ window.__ModuleLoader__.load({
             drops.forEach((_, index) => { enter[goneRound[index]] = index * gap + seconds(O.ms) * MOTION.surface.afterOut })
             if (steps >= MOTION.dropChain.minSteps) enter[target] = (drops.length - 1) * gap + seconds(O.ms) * MOTION.dropChain.targetAfter
           }
-          move({ pickWarning: null, order: Object.freeze([...rotated(order, steps), ...state.sending]), sending: Object.freeze([...state.sending, ...sent]) },
+          move({ pickWarning: null, order: Object.freeze(next), sending: Object.freeze([...state.sending, ...sent]) },
             { kind: MOTION.kind.rotate, before, drops, enter, surface: drops.length > 0 })
         }
 
@@ -151,72 +153,97 @@ window.__ModuleLoader__.load({
           store.move(patch, motion)
         }
         /** The window slides away shortly after the drops in flight end (v3 ④), if the deck is still empty then. */
-        const closeAfter = () => setTimeout(() => { if (visibleOrder().length === 0) close() },
+        const closeAfter = () => setTimeout(() => { if (!store.get().posting && !visibleOrder().length) hide() },
           Math.max(0, exitsEnd - Date.now()) + MOTION.closeAfterLast)
 
-        /**
-         * The expanded card `key` leaves by the tab switch (the owner, 2026-12-11: 「卡片边框先轻微闪一下绿光；再用现有
-         * 的切换标签动画，把这张问题卡片滑下去」, and later the same day: the flash and the slide start TOGETHER): an
-         * answer's drop copy flashes its border as it starts to fall (the window plays both on the copy at once:
-         * the live card is gone with this change). A skip, and everything under reduced motion, only drops. The
-         * last card drops with nothing surfacing, and the window closes once the drop has played.
-         */
-        function leave(key, kind) {
-          rotate(1, [key], kind === EXIT.answer && !M.reduced())
-          store.set({ sentNote: (store.get().sentNote ?? 0) + 1 })
-          clearTimeout(sentTimer)
-          sentTimer = setTimeout(() => store.set({ sentNote: null }), ASKS_UI.sentNoteMs)
-          if (visibleOrder().length === 0) closeAfter()
+        // Never infer acceptance from an optimistic drop or from a missing card. Core can
+        // publish the next round before the answer response reaches this tab.
+        const liveRound = () => {
+          const { health, frame } = stream.get()
+          return health === kit.HEALTH.live && frame.managerSessionId === store.get().draftScope
+            && frame.deckId && frame.deckId !== store.get().closedDeck ? frame : null
+        }
+        const accepted = (reply) => reply?.status === ASKS_UI.http.ok && reply.body?.ok === true && typeof reply.body.closed === 'boolean'
+        const refused = (reply) => reply?.body?.ok === false && (reply.status === ASKS_UI.http.ok || ASKS_UI.http.refusals.includes(reply.status))
+        const closeIntent = ({ sessionId, deckId }) => ({ sessionId, deckId, close: true })
+
+        // Only an explicit dismissal creates a close intent. The body must be replayed
+        // first if the answer response was lost, even when its card has disappeared.
+        async function finish() {
+          const { pending, posting, finishing } = store.get()
+          const round = liveRound()
+          if (!pending?.close || pending.body || posting || finishing || !round) return false
+          const { sessionId, deckId } = pending
+          if (round.deckId !== deckId) {
+            store.set({ pending: null })
+            return true
+          }
+          store.set({ finishing: true })
+          const reply = await kit.press(ASKS_UI.deckClose, { sessionId, deckId })
+          if (store.get().pending !== pending) return accepted(reply)
+          const done = accepted(reply)
+          store.set({ finishing: false, pending: done ? null : pending,
+            closedDeck: done && reply.body.closed ? deckId : store.get().closedDeck })
+          return done
         }
 
-        /**
-         * Posts the expanded question's answer at once (the owner, 2026-12-11: per answer, through core's answer
-         * route; Fishball gets the readable summary and the card/question ids in its envelope). The card leaves
-         * as the post starts: core publishes the frame that drops the question BEFORE it answers the post, so a
-         * card that waited for the reply would vanish with that frame, unanimated. A refusal brings it back to
-         * the front with the reply shown on it (`store.posted`). One post at a time; resolves whether core took it.
-         *
-         * Preparing the body and posting it are one guarded transaction (N-M1): the guard (`posting`: the send guard,
-         * DSH's composer block) is taken before the first await, so nothing typed, attached or sent while `prepare`
-         * serializes the draft's attachments slips between the capture and the post. `prepare(entry)` resolves the
-         * POST body, or undefined to post nothing: then, as when the card is no longer the expanded one by then, the
-         * card never left, and the guard is released with nothing posted. So is a body built against a question that
-         * a frame refreshed meanwhile in a way that changes what its answer means (answersAlike, R3-M1: same ids, other
-         * options, selection mode, bound or approved request; a display-only refresh passes). The guard is released
-         * however the transaction ends (a throw included, the block's own acquisition too: R3-L1), so the deck never
-         * stays posting.
-         */
-        async function post(kind, prepare, onTaken = undefined) {
-          const key = frontKey()
+        /** One send guard spans attachment capture, optimistic removal and durable acceptance.
+         * Replays bypass capture: a new attachment receipt or even a changed option label
+         * would no longer have the original request hash. */
+        async function post(kind, prepare, draft = null, retry = null) {
+          const key = retry?.key ?? frontKey()
           const entry = entryOf(key)
-          if (store.get().posting !== null || !entry?.answerable) return false
-          const { sessionId } = entry.card
-          store.set({ posting: Object.freeze({ key, sessionId }), pickWarning: null })
-          let reply = null
+          const round = liveRound()
+          const state = store.get()
+          if (!round || state.posting || state.pending !== retry || state.finishing) return false
+          if (!retry && (!entry?.answerable || !entry.card.version || entry.deckId !== round.deckId
+            || (kind === EXIT.skip && entry.card.requiresAnswer))) return false
+          const { sessionId, deckId } = retry ?? { sessionId: round.managerSessionId, deckId: round.deckId }
+          const posting = Object.freeze({ key, sessionId, deckId })
+          store.set({ posting, pickWarning: null })
           let taken = false
+          let reply
           try {
-            // Inside the transaction (R3-L1): a block that throws as it is taken still releases the guard below.
             holdComposer(sessionId, true)
-            const body = await prepare(entry)
-            if (body === undefined || frontKey() !== key || !answersAlike(entry, entryOf(key))) return false
-            leave(key, kind)
-            reply = await kit.press(ASKS_UI.answer, body)
-            // Whether core took it, by the kit's one reading of an answer (no sentence without a refusal).
-            taken = kit.refusalText(reply) === null
-            // Before the post ends (`posted`): the composer is rebound only once no post is in flight.
-            if (taken) onTaken?.()
+            if (retry && entry && entry.deckId === deckId && entry.card.version === retry.body.cards[0].version) {
+              store.set({ sending: Object.freeze([...state.sending, key]) })
+            } else if (!retry) {
+              const body = await prepare(entry)
+              if (!body || store.get().posting !== posting || liveRound()?.deckId !== deckId
+                || frontKey() !== key || !answersAlike(entry, entryOf(key))) return false
+              store.set({ pending: { sessionId, deckId, key, draft, body, close: Boolean(store.get().pending?.close) } })
+              rotate(1, [key], kind === EXIT.answer && !M.reduced())
+            }
+            reply = await kit.press(ASKS_UI.answer, store.get().pending.body)
+            if (store.get().posting !== posting) return false
+            taken = accepted(reply) && reply.body.queued === true
+            if (taken || refused(reply)) {
+              const pending = store.get().pending
+              const closed = taken && reply.body.closed
+              store.set({ pending: !closed && pending.close ? closeIntent(pending) : null,
+                closedDeck: closed ? deckId : store.get().closedDeck })
+              if (taken && draft && boundTo(key)) cleanUp(CLEANUP.sent, key, draft)
+              if (closed && pending.close) hide()
+            }
           } finally {
             try { holdComposer(sessionId, false) } finally {
-              if (reply === null) store.set({ posting: null })
-              else {
-                if (!taken) { clearTimeout(sentTimer); store.set({ sentNote: null }) }
-                store.posted(key, taken ? null : reply)
+              if (store.get().posting === posting) {
+                if (reply) store.posted(key, taken ? null : reply)
+                else store.set({ posting: null })
+                retireGone()
+                const pending = store.get().pending
+                if (pending?.close) {
+                  hide()
+                  if (!pending.body) await finish()
+                } else if (taken && !visibleOrder().length) closeAfter()
               }
-              // A binding whose card left while its post was in flight was held for the post's settlement (retireGone).
-              retireGone()
             }
           }
           return taken
+        }
+        const retry = () => {
+          const { pending } = store.get()
+          return pending?.body ? post(null, null, pending.draft, pending) : finish()
         }
 
         /**
@@ -273,7 +300,7 @@ window.__ModuleLoader__.load({
             const attachments = await attachmentsOf(sent.attachmentIds)
             if (attachments === undefined || !boundTo(key) || !holdsDraft(port?.read(), sent)) return undefined
             return answerBodyOf(entry, wireAnswerOf(entry.question, text, chosen), attachments)
-          }, () => cleanUp(CLEANUP.sent, key, sent))
+          }, sent)
         }
         const skip = () => post(EXIT.skip, (entry) => answerBodyOf(entry, skipAnswerOf(entry.question)))
 
@@ -424,8 +451,8 @@ window.__ModuleLoader__.load({
          */
         function retireGone() {
           if (!settleCleanup()) return
-          const { draftKey, order, posting } = store.get()
-          if (draftKey === null || order.includes(draftKey) || posting?.key === draftKey) return
+          const { draftKey, order, posting, pending } = store.get()
+          if (draftKey === null || order.includes(draftKey) || posting?.key === draftKey || pending?.key === draftKey) return
           const draft = owned?.key === draftKey ? owned : null
           owned = null
           if (draft === null) store.unbind(draftKey)
@@ -445,7 +472,7 @@ window.__ModuleLoader__.load({
           const key = frontKey()
           const entry = entryOf(key)
           const state = store.get()
-          if (!entry?.answerable || state.posting !== null || !boundTo(key) || port === null) return
+          if (!entry?.answerable || state.posting || state.pending || !boundTo(key) || port === null) return
           const tip = state.pickWarning
           const confirmed = tip?.key === key && tip.index === index && Date.now() < tip.until
           const chosen = chosenOf(key)
@@ -483,14 +510,34 @@ window.__ModuleLoader__.load({
          * in flight slides away with it (`closeAfter` waits for them before an automatic close).
          */
         let closing = false
-        function close() {
+        function hide() {
           if (!store.get().open || closing) return
           closing = true
-          const unmount = () => { closing = false; store.set({ open: false }) }
+          const anchor = port?.anchor
+          const unmount = () => {
+            closing = false
+            store.set({ open: false })
+            if (anchor && anchor === port?.anchor) focusComposer(anchor)
+          }
           if (view.sheet) M.slideClose(view.sheet, unmount)
           else unmount()
         }
 
+        // Visual teardown is never a queue operation. Only owner gestures (including
+        // Finish on a restored pile) enter here. Keep the expanded card during capture.
+        function close() {
+          const { posting, pending, finishing, open } = store.get()
+          const round = liveRound()
+          if (closing || finishing || (!open && !pending && !round?.queuedCount)) return
+          if (!round) { hide(); return }
+          if (!pending?.close) store.set({ pending: pending ? { ...pending, close: true }
+            : closeIntent(posting ?? { sessionId: round.managerSessionId, deckId: round.deckId }) })
+          if (posting) return
+          hide()
+          return retry()
+        }
+
+        let connected = false
         /**
          * Follows the frame for the manager's conversation. Pruning, adopting returns and closing an emptied
          * window are judged on live frames only (a stale one, none yet, or one without a manager may omit a
@@ -498,15 +545,27 @@ window.__ModuleLoader__.load({
          */
         function follow() {
           const { frame, health } = stream.get()
+          const usable = health === kit.HEALTH.live && frame.managerSessionId != null && Boolean(frame.deckId)
+          const switched = store.get().draftScope !== frame.managerSessionId
+          const recover = !connected || switched
+          connected = usable
+          if (!usable) return
           lastEntries = entriesOf(frame, frame.managerSessionId)
-          if (health !== kit.HEALTH.live || frame === NO_FRAME || frame.managerSessionId == null) return
+          if (switched && store.get().draftScope !== null) {
+            owned = null
+            store.set({ open: false })
+          }
           releaseAttachments(store.scope(frame.managerSessionId))
           releaseAttachments(store.follow(lastEntries))
           retireGone()
           store.adopt(lastEntries)
           const state = store.get()
-          // Nothing left to answer here (answered elsewhere, withdrawn): the window closes.
-          if (state.open && visibleOrder(state).length === 0 && !state.sentNote) store.set({ open: false })
+          if (state.open && !visibleOrder(state).length && !state.posting) store.set({ open: false })
+          if (!state.pending || state.posting) return
+          // A second tab can end the round before this tab's close response arrives.
+          // Do not block the new round on that response or close it by accident.
+          if (!state.pending.body && state.pending.deckId !== frame.deckId) store.set({ pending: null, finishing: false })
+          else if (recover && state.pending.close && !state.finishing) void retry()
         }
         /**
          * The controller owns the frame → store sync for both slot trees, but only while one of them is
@@ -520,7 +579,7 @@ window.__ModuleLoader__.load({
           if (readers === 1) { release = stream.subscribe(follow); follow() }
           return () => {
             readers -= 1
-            if (readers === 0) { release?.(); release = null }
+            if (readers === 0) { release?.(); release = null; connected = false }
           }
         }
 
@@ -529,7 +588,7 @@ window.__ModuleLoader__.load({
 
         return Object.freeze({
           ctx, stream, store, view, visibleOrder, expandedQuestion, chosenOf, hold, clearHover, rotate, capture, skip, boundTo, draftSlot, bindComposer,
-          connect, own, historyHeld, pick, noteComposer, posting, open, close,
+          connect, own, historyHeld, pick, noteComposer, posting, open, close, retry,
         })
       }
 
@@ -648,9 +707,9 @@ window.__ModuleLoader__.load({
        * with it, are that card's (deck.own, H1, N-H2). A binding released later (a waiting cleanup ran, N-H1)
        * binds the expanded card then (`draftKey`).
        */
-      function useDraftBinding(deck, composer, enabled, { posting, draftKey }) {
+      function useDraftBinding(deck, composer, enabled, { posting, pending, draftKey }) {
         const slot = enabled ? deck.draftSlot() : null
-        const ready = slot !== null && composer.editable && posting === null
+        const ready = slot !== null && composer.editable && posting === null && !pending?.body
         React.useLayoutEffect(() => { if (ready) deck.bindComposer(composer) }, [slot, ready, draftKey])
         React.useEffect(() => { if (slot !== null && deck.boundTo(slot)) deck.own(slot, composer) })
       }
@@ -770,11 +829,12 @@ window.__ModuleLoader__.load({
       function makePile(deck) {
         const Window = makeWindow(deck)
         /** The closed pile's line, or null with nothing waiting and no sent note. */
-        function pileLine({ copy, lang, health, state, shown, pile }) {
-          if (shown.length === 0 && !state.sentNote) return null
+        function pileLine({ copy, lang, health, state, frame, shown, pile }) {
+          const status = queueLine(deck, { copy, frame, state, health })
+          if (!shown.length && !status) return null
           const front = shown[0]
           return h('div', { className: kit.css.dock, [HOOK.pile]: true, [HOOK.stale]: health === kit.HEALTH.live ? undefined : health },
-            state.sentNote ? h(SentLine, { copy, count: state.sentNote }) : null,
+            status,
             h(kit.StreamNotice, { health, lang }),
             front ? h('button', {
               ref: pile, type: 'button', className: C.pile, [A.kind]: front.kind, 'aria-label': copy.open, [HOOK.toggle]: true,
@@ -789,7 +849,7 @@ window.__ModuleLoader__.load({
         }
         return function FishballAsks({ sessionId, renderSlot, inputActions, useInput }) {
           const { lang, copy, frame, health, state, entries, shown } = useDeckView(deck, sessionId)
-          const live = health === kit.HEALTH.live && frame !== NO_FRAME && frame.managerSessionId != null
+          const live = health === kit.HEALTH.live && Boolean(frame.deckId) && frame.deckId !== state.closedDeck
           const own = Boolean(sessionId) && sessionId === frame.managerSessionId
           // A new entry while the deck is closed lights the amber dot until it opens (v2 ①); never the
           // first frame of a newly shown conversation.
@@ -808,7 +868,7 @@ window.__ModuleLoader__.load({
           if (!own) return null
           // The same seat whatever is drawn beside it, so the interception's listeners stay where they are.
           return h(React.Fragment, null, h('span', { ref: setAnchor, hidden: true }),
-            state.open ? h(Window, { sessionId, renderSlot, composer }) : pileLine({ copy, lang, health, state, shown, pile }))
+            state.open ? h(Window, { sessionId, renderSlot, composer }) : pileLine({ copy, lang, health, state, frame, shown, pile }))
         }
       }
 
@@ -867,9 +927,22 @@ window.__ModuleLoader__.load({
         style: { left: frame.left + 'px', width: frame.width + 'px', height: frame.height + 'px' },
       })
 
-      function SentLine({ copy, count }) {
-        return h('div', { className: C.sentLine, role: 'status', [HOOK.sent]: count },
-          h('span', { className: C.tick, 'aria-hidden': true }, ASKS_UI.tick), h('span', null, copy.sent(count)), h('span', { className: C.wait }, copy.waitingForFishball))
+      // Only core's live frame counts accepted answers. A retry stays reachable even
+      // when the last card has already left the frame or only passive rows remain.
+      function queueLine(deck, { copy, frame, state, health }) {
+        const { pending, posting, finishing, closedDeck } = state
+        const count = frame.queuedCount
+        const failed = pending && !posting && !finishing
+        const refresh = !frame.deckId && health === kit.HEALTH.live
+        if (!count && !failed && !finishing && !refresh) return null
+        const note = refresh ? copy.refresh : finishing ? copy.closing : failed ? (pending.body ? copy.uncertain : copy.closeFailed) : null
+        return h('div', { className: C.sentLine, role: 'status', [HOOK.queued]: count },
+          count ? h('span', null, copy.queued(count)) : null,
+          note ? h('span', null, note) : null,
+          !finishing && !posting && !refresh && frame.deckId !== closedDeck ? h(kit.ui.Button, {
+            type: 'button', size: 'sm', variant: 'outline', disabled: health !== kit.HEALTH.live,
+            [failed ? HOOK.retry : HOOK.finish]: true, onClick: failed ? deck.retry : deck.close,
+          }, failed ? copy.retry : copy.finish) : null)
       }
 
       /** The open window, drawn in the dock above DSH's composer (no takeover: the composer stays visible). */
@@ -880,7 +953,8 @@ window.__ModuleLoader__.load({
           // The manager moved to another conversation (history trim): this window closes; the pile there reopens it.
           React.useEffect(() => { if (frame.managerSessionId != null && frame.managerSessionId !== sessionId) deck.store.set({ open: false }) }, [frame.managerSessionId, sessionId])
           const stale = health !== kit.HEALTH.live
-          const locked = stale
+          const locked = stale || !frame.deckId || frame.deckId === state.closedDeck || state.pending !== null || state.finishing
+          const status = queueLine(deck, { copy, frame, state, health })
           const refs = { root: React.useRef(null), sheet: React.useRef(null), stack: React.useRef(null), ghosts: React.useRef(null), scroll: React.useRef(null) }
           const [size, setSize] = React.useState(NO_SIZE)
           const remeasure = React.useRef(null)
@@ -972,14 +1046,34 @@ window.__ModuleLoader__.load({
             const onPress = (event) => { ends.press = outside(event.target); ends.release = null }
             const onRelease = (event) => { ends.release = outside(event.target) }
             const onClick = (event) => {
-              const close = ends.press !== false && ends.release !== false && outside(event.target)
+              const pointerOutside = ends.press === true && ends.release === true
+              const close = (event.detail === 0 || pointerOutside) && outside(event.target)
               ends.press = null
               ends.release = null
               if (close) deck.close()
             }
-            const listeners = [[DSH.pointerDown, onPress], [DSH.pointerUp, onRelease], [DSH.click, onClick]]
+            // Bubble after DSH and the viewer. Snapshot overlays on capture as a menu
+            // can disappear synchronously while consuming this very Escape.
+            let reserved = null
+            const reserve = (event) => {
+              if (event.key === DSH.escape && (
+                document.querySelector(DSH.overlay) || refs.sheet.current?.querySelector('[' + HOOK.viewer + ']')
+                || event.target?.closest?.(DSH.control) || event.target?.hasAttribute?.(DSH.composing))) reserved = event
+            }
+            const onKey = (event) => {
+              if (event.key !== DSH.escape || event === reserved || event.defaultPrevented || event.repeat
+                || event.isComposing || event.keyCode === ASKS_UI.imeKeyCode) return
+              if (event.target !== document.body && event.target !== document && !page?.contains(event.target)) return
+              event.preventDefault()
+              deck.close()
+            }
+            const listeners = [[DSH.pointerDown, onPress], [DSH.pointerUp, onRelease], [DSH.click, onClick], [DSH.keydown, reserve]]
             listeners.forEach(([type, listener]) => document.addEventListener(type, listener, true))
-            return () => listeners.forEach(([type, listener]) => document.removeEventListener(type, listener, true))
+            document.addEventListener(DSH.keydown, onKey)
+            return () => {
+              listeners.forEach(([type, listener]) => document.removeEventListener(type, listener, true))
+              document.removeEventListener(DSH.keydown, onKey)
+            }
           }, [])
 
           // Motion of the last change (consumed once): FLIP of the layers, drops; arrivals float in.
@@ -1065,6 +1159,7 @@ window.__ModuleLoader__.load({
             under ? h(UnderFrame, { kind: front.kind, frame: under }) : null,
             h('section', { ref: refs.sheet, className: C.sheet, [A.under]: under ? true : undefined, style: { height: size.height + 'px' }, 'aria-label': copy.waiting },
               h(kit.StreamNotice, { health, lang }),
+              front ? null : status,
               // The band for the tabs is reserved for the most cards this width shows (v4 ④): the front card's top never moves.
               h('div', { ref: refs.stack, className: C.stack, [A.pair]: geometry.pair || undefined, style: stackStyle(geometry, under) },
                 [...backs].reverse().map((entry) => {
@@ -1072,7 +1167,7 @@ window.__ModuleLoader__.load({
                   return h(BackLayer, { key: entry.key, entry, depth, geometry, copy, on: hoverOn })
                 }),
                 front ? h(FrontCard, {
-                  key: front.key, entry: front, copy, lang, text, chosen: deck.chosenOf(front.key), locked: locked || state.posting !== null,
+                  key: front.key, entry: front, copy, lang, status, text, chosen: deck.chosenOf(front.key), locked: locked || state.posting !== null,
                   tip: state.pickWarning?.key === front.key ? state.pickWarning : null,
                   refused: state.refused[front.key] ? kit.refusalText(state.refused[front.key], lang) : undefined, scroll: refs.scroll, onScroll: markMore,
                   // A pick rewrites DSH's draft, so never while DSH holds it for a send (it restores it on a failure).
