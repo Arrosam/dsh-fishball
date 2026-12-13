@@ -196,7 +196,7 @@ window.__ModuleLoader__.load({
             // Before the post ends (`posted`): the composer is rebound only once no post is in flight.
             // A refused card normally returns with its draft. If withdrawn during the post,
             // retire its captured content without also discarding later edits.
-            if (taken || !store.get().order.includes(key)) {
+            if (sent && (taken || !store.get().order.includes(key))) {
               retiring.set(sessionId, sent)
               store.unbind(sessionId, key)
             }
@@ -269,9 +269,10 @@ window.__ModuleLoader__.load({
         }
         function skip() {
           const key = frontKey()
-          if (!boundTo(key) || !port) return false
-          const sent = snapshotOf(port.read())
-          if (sent.draft !== '' && !confirmed(key, ASKS_UI.skipIndex)) return false
+          // A host without the input face still supports Skip, but has no draft to retire.
+          if (port && !boundTo(key)) return false
+          const sent = port ? snapshotOf(port.read()) : null
+          if (sent && sent.draft !== '' && !confirmed(key, ASKS_UI.skipIndex)) return false
           return post(EXIT.skip, sent, (entry) => answerBodyOf(entry, skipAnswerOf(entry.question)))
         }
 
