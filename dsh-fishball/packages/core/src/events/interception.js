@@ -383,6 +383,7 @@ export function createInterception({ ledger, registry, delivery, link, logger })
   return Object.freeze({
     service,
     intake,
+    importLegacy: delivery.importLegacy,
     recover,
     /**
      * MULTI-1 (PLAN-MULTI §3.1, §5): a target epoch was retired. Its events still waiting for

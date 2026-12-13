@@ -8,7 +8,7 @@
  *
  * Wake-unified (the owner's rule of 2026-12-09) and the wake idle trigger (the owner, 2026-12-10:
  * "不应该是回合结束 30s 后这种固定的机制…只要会话是 idle 状态就发出"), relayed by the lead: the reminder is fired
- * by fishball-shared/idle-wake (no gap) as soon as the manager agent is idle after its latest turn: the
+ * through the queue, with core deciding when the manager agent is idle after its latest turn: the
  * agent reads `status === 'idle'`, and the agentCtx event 'agent/status' {agent, status: 'idle'} of that
  * same agent is its idle edge. The fake agent therefore has a `status`: begin() makes it 'running',
  * end() 'idle' with an 'agent/status' event (unless end(…, {status: 'running'}) keeps it running, as DSH

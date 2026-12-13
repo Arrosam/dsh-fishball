@@ -5,7 +5,27 @@
  * use it and are separate packages since the amenities split (the user, 2026-11-21). It reads only the
  * data-only ui-seam beside it, so each member that bundles the library has everything it needs.
  */
+import { types } from 'node:util'
 import { SEAM_PAGE_STREAM, UI_INSTANCE } from './ui-seam.js'
+
+const TRACE = Object.freeze({
+  tracker: Symbol.for('cordis.tracker'), original: Symbol.for('cordis.original'),
+  missing: 'Tracked fishballInstance proxy has no Cordis original',
+})
+
+// A provider's raw instance also has the tracker. Only a traced proxy must supply an original.
+function unwrap(instance) {
+  if (!types.isProxy(instance) || !instance[TRACE.tracker]) return instance
+  const original = instance[TRACE.original]
+  if (!original || original === instance) throw new TypeError(TRACE.missing)
+  return original
+}
+
+/** Cordis creates a new proxy on each get. Compare identities only; keep the caller's traced
+ * instance for every service call so manager methods can identify the submitting plugin. */
+export function sameInstance(left, right) {
+  return unwrap(left) === unwrap(right)
+}
 
 /**
  * The host contract of core's current `fishballInstance` (MULTI-0, apiVersion 2): the one copy every
@@ -90,7 +110,7 @@ export function followInstance(ctx, host, attach, onError = logBindFailure(ctx, 
     const instance = ctx.get(host.service)
     // While attach runs, only another instance (or none) is a change: attach may provide a service
     // and re-enter for the same one.
-    if (instance === (attempt ?? bound)) return
+    if (sameInstance(instance, attempt ?? bound)) return
     // Never keep contributions in a replaced or removed instance.
     release()
     if (instance?.apiVersion !== host.apiVersion) return

@@ -28,12 +28,9 @@ fishball-core's `contracts/constants.js`) is an integration row. The users' own 
 reminders, asks and sidebar list; the amenities' bindings; taskboard's notices and session state) is
 observed in their suites.
 
-**Retired: idle-wake (IW-\*).** The `./idle-wake` suite was removed ahead of the wake-queue cutover
-(card O), which deletes the module and its export (card A: "retire idle export at coordinated
-cutover"; the wake-queue PLAN deletes the idle-wake utility and every per-source idle check, never
-wraps them). No producer decides when Fishball is idle any more, so its API (`createIdleWake`,
-`idleDueAt`, `IDLE_WAKE`, `agentIdle`, `onAgentIdle`, `poke` / `still` / `again` / `quiet`) has no
-successor to test. Its rules live on in the new owners' suites: the one idle gate (no wake inside a
+**Retired: shared timer (IW-\*).** The wake-queue cutover removed the shared timer and its
+export. Producers no longer decide when Fishball is idle. The rules live on in the new owners'
+suites: the one idle gate (no wake inside a
 turn or maintenance, the idle continuation, zero delay meaning next idle) in fishball-core's
 `wake-queue.test.mjs` (card C); the heartbeat's own interval in fishball-heartbeat's
 `wake-route.test.mjs` (card K); board repeats after each turn in fishball-taskboard's wake suites

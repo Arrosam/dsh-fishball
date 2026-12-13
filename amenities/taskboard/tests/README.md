@@ -40,7 +40,7 @@ Waits are harness timing only (`WAIT`); no oracle depends on them. There is no w
 the wake idle trigger (the owner, 2026-12-10) evaluates a stop as soon as Fishball is idle after its latest turn, so
 `tb.ownerTurn` is the turn and its quiet spell (the wake rows in USE-CASES.md); `OLD_GAP_MS` (the retired 30 s gap) is
 only a bound proving no fixed wait is left, and `TEST_INTERVAL_MS` only spaces stops on a fake clock. The trigger's
-timing is fishball-core's wake-queue driver rows (card C; the idle-wake IW-* rows are retired); the scheduler seam has no gap of its own
+timing is fishball-core's wake-queue driver rows (card C; the shared timer IW-* rows are retired); the scheduler seam has no gap of its own
 ([unit/scheduler.mjs](<unit/scheduler.mjs>), wake-persist). Not covered: the composer's own quote serialization,
 native keyboard activation in the scripted page, concurrent overlapping deletes and crash recovery mid-delete (no
 harness hook to crash between a stop and its release). A crash between a close's commit and its releases is

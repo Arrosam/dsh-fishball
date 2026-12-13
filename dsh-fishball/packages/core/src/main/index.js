@@ -9,7 +9,7 @@
  * Composition, in order:
  * 1. the durable tables (identity records, acceptance ledger, question cards, target records and
  *    tool bindings), each closed with the row;
- * 2. the one manager session (src/manager/), before anything that reads its model;
+ * 2. the durable wake queue, driver and one manager session, before anything that reads its model;
  * 3. the interception service (F-INTERCEPT) and Fishball's own question cards, once for every target;
  * 4. the target collection (src/targets/, MULTI-1): one link with its credentials, Connect, pairing,
  *    façade and poll pipeline per target epoch (PLAN-MULTI D01), the web callback (Q-A3 B) shared
@@ -21,16 +21,20 @@
  * 6. the routes (the target routes, the web callback, the question cards, the Quick access URL Test); the
  *    session route is its own row.
  *
- * Start order (K3 events.d.ts, F-ASKCARD): each link starts at once; `events.recover()` runs once at
- * app ready, when the plugins of this DSH have registered, and polled pages wait for it before any
- * intake. A change of the client metadata URL or `identity.id` reconnects every link;
+ * Start order (K3 events.d.ts, F-ASKCARD): links start at once. At app ready, replay outcomes,
+ * import the legacy ledger, then import pending reminders before opening their dispatch loop.
+ * Polled pages wait for events.recover() to succeed before intake. A change of the client metadata
+ * URL or `identity.id` reconnects every link;
  * a change of `identity.name` asks every pairing to send it (R-NAME-03); a change of the instance's
  * target reconnects the parent; a change of `model` is applied to the live manager; a change of the
  * quick access URL is offered to every target, the parent included (targets/offer.js).
  */
 import path from 'node:path'
+import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
+import { sameInstance } from 'fishball-shared/instance-follower'
 import { SEAM_PAGE_STREAM, SEAM_TARGETS, UI_SEAM } from 'fishball-shared/ui-seam'
+import { decodeWakeSource, WAKE_ORIGIN, WAKE_REFUSAL, WAKE_SOURCE } from 'fishball-shared/wake-source'
 import { QUESTION_CARD, QUESTION_IMAGE } from '../asks/constants.js'
 import { createQuestionCards, openQuestionCards } from '../asks/questions.js'
 import { createAnswerAttachments } from '../asks/attachments.js'
@@ -42,16 +46,19 @@ import { LOG as BRIDGE_LOG } from '../bridge/constants.js'
 // The Fishball branch's content of one event, the same for every target's.
 import { presentEvent as presentOf } from '../bridge/index.js'
 import { codeOf } from '../events/diagnostics.js'
-import { LOG as EVENTS_LOG } from '../events/constants.js'
-import { createEvents, openLedger } from '../events/index.js'
+import { HOST, LOG as EVENTS_LOG } from '../events/constants.js'
+import { createEvents, messageIdOf, openLedger } from '../events/index.js'
 import { acceptId, openRecords } from '../identity/index.js'
 import { createWebCallback } from '../link/web-callback.js'
 import { hasManagerMailGuard } from '../manager/mail-guard.js'
+import { MAIL_WAKE } from '../manager/mail-wake.js'
+import { isPluginNoticeFrom } from '../manager/notice-source.js'
 import { registerMessageTools } from '../manager/message-user.js'
+import { REMINDER_OCCURRENCE, REMINDER_WAKE } from '../manager/reminder-tools.js'
 import { createReminders } from '../manager/reminders.js'
 import { createManagerService } from '../manager/service.js'
 import { createManagerSession } from '../manager/session.js'
-import { watchPendingRequests } from '../manager/pending-requests.js'
+import { PENDING_REQUESTS, watchPendingRequests } from '../manager/pending-requests.js'
 import { attachPrivateSkills } from '../manager/skills.js'
 import { createPageStream } from '../page/stream.js'
 import { STATUS_MODEL, createStatus } from '../status/index.js'
@@ -61,6 +68,11 @@ import { registerTargetRoutes } from '../targets/routes.js'
 import { openTargets } from '../targets/store.js'
 import { EXPOSURE } from '../exposure/constants.js'
 import { registerExposureRoutes } from '../exposure/routes.js'
+import { connectorSourceView, createWakeDriver, WAKE_DRIVER } from '../wake-queue/driver.js'
+import { createMigration } from '../wake-queue/migration.js'
+import { NOTICES, noticeRecord } from '../wake-queue/notices.js'
+import { createWakeQueue } from '../wake-queue/queue.js'
+import { openWakeStore, WAKE_STORE, wakeRefusal } from '../wake-queue/store.js'
 import { Config, valueAt } from './config.js'
 import { openGeneratedId, saveGeneratedId } from './identity.js'
 import { MAIN } from './constants.js'
@@ -70,6 +82,10 @@ export const inject = MAIN.inject
 export { Config }
 
 const storageDomain = Object.freeze({ defineDomain, domainTable })
+const WAKE = Object.freeze({
+  boardImport: 'fishball/board-import', boardChanged: 'fishball/board-source-changed', heartbeatView: 'fishball/heartbeat-view',
+  persistence: 'sessionPersistence', read: 'read', recovery: 'recovering the wake queue', projection: 'applying a wake outcome',
+})
 
 /**
  * The row's storage handles, closed with the row. The closer is registered before the first open,
@@ -110,14 +126,51 @@ export async function apply(ctx, config) {
   ])
   const clientId = idInForce(() => setting('id'), generated.id, logger)
 
-  // 2. The manager service and its one session (before the façades: their image gate reads the model).
-  const service = createManagerService(ctx, { hasMailGuard: hasManagerMailGuard, journal: () => settings('noticeJournal') })
+  // 2. One queue per row, not per target or session. Its close owns the storage domain.
+  const now = Date.now
+  const journal = () => settings('noticeJournal')
+  const queue = await own(async (ctx, storage) => createWakeQueue({
+    store: await openWakeStore(ctx, storage), now, delaySeconds: () => settings('wake').quietWindowSeconds,
+    retention: journal, warn: warn(WAKE.projection),
+  }))
+  const migration = createMigration({ queue })
+  const driver = createWakeDriver({ queue, now, activate: () => session.activate(), logger: ctx.logger(WAKE_DRIVER.log.name) })
+  const service = createManagerService(ctx, { queue, turns: driver, migration, hasMailGuard: hasManagerMailGuard, journal })
+  let published
   const session = createManagerSession(ctx, {
-    setup: service.setup, published: service.published, prepareMailWake: service.prepareMailWake, model: () => setting('model'), ptc: () => setting('ptc'),
+    setup: service.setup, model: () => setting('model'), ptc: () => setting('ptc'),
+    prepareWake(live) {
+      driver.prepare(live)
+      questions.prepare(live)
+      removeLegacyCopies(live, ledger, reminders.wakeSource)
+    },
+    async prepareMailWake(live) {
+      await service.prepareMailWake(live)
+      if (!legacy?.length) return
+      // This hook is awaited before the host releases either restored inbox, even on a native open.
+      const parked = parkedNotices(legacy, restoredMessages(live), live.session.snapshotEvents())
+      const imported = await service.importLegacy({ parked })
+      for (const id of imported) live.inbox.remove(id)
+      if (imported.length) await ctx.get(WAKE.persistence).flush()
+    },
+    async published(live) {
+      await service.published(live)
+      if (!session.ownsSession(live.id)) return
+      published = live
+      driver.bind(live)
+      if (queue.unapplied().some(({ members }) => members.some((record) => noticeRecord(record)))) {
+        await queue.replayOutcomes()
+      }
+    },
+    unpublished(live) {
+      if (published === live) published = undefined
+      driver.unbind(live)
+    },
   })
   service.bind(session)
+  ctx.effect(() => () => { driver.close(); session.close(); service.close() })
   await service.start()
-  ctx.effect(() => () => { service.close(); session.close() })
+  const legacy = service.legacyJournal()
 
   // 3–4. interception and the question cards (once), over the target collection's ports (bound below).
   // Intake waits for the ledger's recovery (K3 events.d.ts: recover() before intake), which runs at
@@ -153,11 +206,9 @@ export async function apply(ctx, config) {
     }),
   })
   questions = createQuestionCards({
-    table: questionTable, ownsSession: session.ownsSession,
+    table: questionTable, queue, ownsSession: session.ownsSession,
     resolveAgent: (id) => session.resolveAgent(id, () => undefined),
-    flush: (log) => ctx.get(QUESTION_CARD.services.sessions).flush(log),
-    watchSession: (fn) => ctx.on(QUESTION_CARD.event.session, fn), logger,
-    waiting: () => waiting, managerSessionId: session.sessionId,
+    logger, waiting: () => waiting, managerSessionId: session.sessionId,
     // Core's private directory under the profile home, as reminders.js keeps its store: it survives a restart.
     imageDirectory: path.join(ctx.get(QUESTION_IMAGE.profileService).home, ...QUESTION_IMAGE.directory),
     // The composer's images and files an answer carries (DSH's attachment and upload services, read on use).
@@ -182,10 +233,8 @@ export async function apply(ctx, config) {
   const events = createEvents({
     table: ledger,
     link: ports,
-    fishball: { activate: () => session.activate(), present: (event) => presentOf(event) },
+    fishball: { enqueueWake: queue.enqueue, present: presentOf },
     logger: ctx.logger(EVENTS_LOG.name),
-    // Read at each event (volatile fields), so a save applies to the next one (WAKE).
-    batching: () => settings('wake'),
   })
   ctx.effect(() => () => events.close())
   // The page's one live connection (SEAM_PAGE_STREAM), before the targets: their running sessions
@@ -198,7 +247,7 @@ export async function apply(ctx, config) {
     logger: ctx.logger(TARGET_LOG.name),
   })
   // 5. Contributions. Each is one X2 registration: only the manager's scope receives it.
-  const reminders = createReminders(ctx, { resolveAgent: (id, next) => session.resolveAgent(id, next) })
+  const reminders = createReminders(ctx, { deferStart: true, resolveAgent: session.resolveAgent, enqueueWake: queue.enqueue })
   ctx.effect(() => () => reminders.close())
   // A tool registered through the agent's own `tools` goes with the X2 fiber (dsh-tools traces the
   // caller); every target's façade re-registers on its `tools/list`, so the mount's disposer is an
@@ -215,10 +264,56 @@ export async function apply(ctx, config) {
   // names each target's callable answer tool, and leaves out requests an open card asks about.
   ctx.effect(() => service.manager.registerSetup(MAIN.setupId.pendingRequests, (agentCtx, live) => {
     watchPendingRequests({
-      agentCtx, agent: live, cards: () => questions.list(), notify: service.manager.notify, logger,
+      agentCtx, agent: live, cards: () => questions.list(), onTurnEnd: driver.onTurnEnd, enqueueWake: queue.enqueue, logger,
       targets: { list: () => targets?.service.list(), callTool: ports.callTool, toolName: (source, rawName) => targets?.toolName(source, rawName) },
     })
   }))
+
+  // Install all settlement handlers before even native session creation can request a replay.
+  await reminders.wakeSource.ready
+  driver.registerSource(service.mailWakeSource)
+  driver.registerSource(pluginNotices(ctx, () => published))
+  driver.registerSource(connectorSourceView(events.wakeSource))
+  for (const source of questions.wakeSources) driver.registerSource(source)
+  driver.registerSource({
+    ...reminders.wakeSource,
+    isCurrent: (record) => record.key === REMINDER_WAKE.key(session.recordedId(), record.payloadRef?.occurrenceId)
+      && reminders.wakeSource.isCurrent(record),
+  })
+  driver.registerSource({
+    origin: WAKE_ORIGIN.pendingRequest,
+    isCurrent: (record) => record.key.startsWith(PENDING_REQUESTS.key(session.recordedId(), '')),
+    settle() {},
+  })
+  driver.registerSource({
+    origin: WAKE_ORIGIN.heartbeat,
+    isCurrent(record) {
+      const live = published
+      return live !== undefined && live.ctx.bail(WAKE.heartbeatView, live)?.isCurrent(record) === true
+    },
+    settle() {},
+  })
+
+  // Cordis traces the caller through both levels. Accessors let it wrap nested services
+  // without violating the proxy invariant for a frozen data property.
+  const instance = Object.freeze({
+    [NOTICES.tracker]: NOTICES.trackerOptions,
+    apiVersion: MAIN.apiVersion,
+    get manager() { return service.manager },
+    get events() { return events.service },
+    waiting: Object.freeze({ register: waiting.register }),
+    bridge: targets.targetBound.bridge,
+    attention: targets.targetBound.attention,
+    // Additive in apiVersion 2: the page stream's topic registry (SEAM_PAGE_STREAM.member).
+    [SEAM_PAGE_STREAM.member]: Object.freeze({ register: page.register }),
+    [UI_SEAM.member]: Object.freeze({
+      managerSessionId: () => session.sessionId(),
+      [SEAM_TARGETS.member]: targets.service,
+    }),
+  })
+  // Board migration needs journal ownership (including terminal keys), not just queue membership.
+  const journalReady = Promise.withResolvers()
+  bindBoard(ctx, { instance, driver, queue, migration, imported: journalReady.promise, journal: service.journal, warn: warn(WAKE.projection) })
 
   // Install the native resume hook as soon as its contributions are registered. Waiting for
   // target convergence first could allow a native resume to run without the mail guard.
@@ -236,7 +331,7 @@ export async function apply(ctx, config) {
   ctx.effect(() => registerExposureRoutes(ctx, { clientModules: () => ctx.get(EXPOSURE.probe.clientModules) }))
   const frame = () => {
     const rows = waiting.list()
-    return { managerSessionId: session.sessionId() ?? null, cards: questions.list(), ...(rows.length > 0 ? { rows } : {}) }
+    return { managerSessionId: session.sessionId() ?? null, ...questions.deck(), cards: questions.list(), ...(rows.length > 0 ? { rows } : {}) }
   }
   const onChange = (fn) => {
     const offCards = questions.onChange(fn)
@@ -247,32 +342,53 @@ export async function apply(ctx, config) {
   ctx.effect(() => page.register(SEAM_PAGE_STREAM.topic.asks, { frame, onChange }))
 
   // The two services (K3 index.d.ts, MULTI-0 apiVersion 2; F-STATUS).
-  ctx.provide(MAIN.service, Object.freeze({
-    apiVersion: MAIN.apiVersion,
-    manager: service.manager,
-    events: events.service,
-    waiting: Object.freeze({ register: waiting.register }),
-    bridge: targets.targetBound.bridge,
-    attention: targets.targetBound.attention,
-    // Additive in apiVersion 2: the page stream's topic registry (SEAM_PAGE_STREAM.member).
-    [SEAM_PAGE_STREAM.member]: Object.freeze({ register: page.register }),
-    [UI_SEAM.member]: Object.freeze({
-      managerSessionId: () => session.sessionId(),
-      [SEAM_TARGETS.member]: targets.service,
-    }),
-  }))
+  ctx.provide(MAIN.service, instance)
   ctx.provide(STATUS_MODEL.serviceName, status)
 
   followSettings(ctx, { targets, session, setting, clientId, warn })
 
-  const ready = () => {
+  // The instance must be discoverable for plugins to register. Publication to the driver is
+  // separate: do not dispatch while the ledger, journal or legacy answer claims are restoring.
+  async function recover() {
+    await targets.settled()
+    await queue.replayOutcomes()
+    // Only pre-upgrade work shares the persisted window; new arrivals use queue.enqueue.
+    await events.importLegacy(migration)
+    await reminders.start(migration)
+    await events.recover()
+    recovery.resolve()
+    // Refusal isolates the journal: the board sees unknown ownership and quarantines its copies.
+    if (legacy !== null) {
+      const id = session.recordedId()
+      if (id && legacy.length) {
+        const parked = await coldParkedNotices(ctx.get(WAKE.persistence), id, legacy)
+        await service.importLegacy({ parked })
+      }
+      // Without a recorded session, resumePending itself imports the journal with no parked ids.
+      await service.resumePending()
+    }
+    journalReady.resolve()
+    await questions.recover((id) => ctx.get(QUESTION_CARD.services.agents)?.get(id))
+    if (closed) return
+    await driver.start()
     service.markReady()
-    // recover() never rejects (its failure is logged and its barrier settles), so intake always opens.
-    // After the parent follows the instance (review m13): its open records are re-offered only
-    // while its epoch is live, so recovery must not run before its runtime exists.
-    void targets.settled().then(() => events.recover()).catch(warn(MAIN.text.recover)).finally(() => recovery.resolve())
-    void service.resumePending().catch(warn(MAIN.text.resume))
-    void questions.recover((id) => ctx.get(QUESTION_CARD.services.agents)?.get(id)).catch(warn(MAIN.text.questionRecovery))
+  }
+  // Recovery is idempotent. Keep a single retry until publication succeeds or this row retires.
+  let started = false, closed = false, retry
+  ctx.effect(() => () => { closed = true; clearTimeout(retry) })
+  function attempt() {
+    if (closed) return
+    void recover().catch((error) => {
+      if (closed) return
+      warn(WAKE.recovery)(error)
+      retry = setTimeout(attempt, WAKE_DRIVER.retryMs)
+      retry.unref?.()
+    })
+  }
+  const ready = () => {
+    if (started || closed) return
+    started = true
+    attempt()
     // The settings page shows the id in force: an empty `identity.id` gets the generated one (identity.js).
     void saveGeneratedId(ctx, () => setting('id'), generated.id).catch(warn(MAIN.text.saveId))
   }
@@ -281,6 +397,105 @@ export async function apply(ctx, config) {
   const appReady = ctx.get(STATUS_MODEL.services.appReady)
   if (typeof appReady?.onReady === 'function') ctx.effect(() => appReady.onReady(ready))
   else ready()
+}
+
+/** A missing view must defer board work, not authorize it or acknowledge its outcomes. */
+function bindBoard(ctx, { instance, driver, queue, migration, journal, imported, warn }) {
+  const ours = (owner) => sameInstance(owner, instance)
+  const board = (record) => record.origin === WAKE_ORIGIN.board
+  const pendingOwned = (dedupeKey) => queue.pending().some((record) => board(record) && record.key === dedupeKey)
+  ctx.on(WAKE.boardImport, (owner) => {
+    if (ours(owner)) return imported.then(() => ({ migration, journal, pendingOwned }))
+  })
+  let view
+  driver.registerSource({
+    origin: WAKE_ORIGIN.board,
+    isCurrent: (record) => view?.isCurrent(record) === true,
+    present: (record) => view.present(record),
+    settle(record, outcome) {
+      if (!view) throw wakeRefusal(WAKE_REFUSAL.unavailable)
+      return view.settle(record, outcome)
+    },
+  })
+  ctx.on(WAKE.boardChanged, (owner, next) => {
+    if (!ours(owner)) return
+    const attached = next && next !== view
+    view = next
+    driver.recheck()
+    if (!view) return
+    if (attached && queue.unapplied().some(({ members }) => members.some(board))) void queue.replayOutcomes().catch(warn)
+    // Holds can lift without a new occurrence. Only a withdrawn fact loses its old deadline.
+    const obsolete = queue.pending().filter((record) => board(record) && view.isObsolete(record))
+    if (obsolete.length) void queue.discard(obsolete).catch(warn)
+  })
+}
+
+const restoredMessages = (live) => [...(live.inbox?.nextTurn ?? []), ...(live.inbox?.nextStep ?? [])]
+
+/** Neither a journal wake bit nor a matching id alone proves the old message is still parked. */
+function parkedNotices(legacy, messages, events) {
+  const owners = new Map(legacy.map(({ notificationId, pluginId }) => [notificationId, pluginId]))
+  const parked = new Set()
+  for (const message of messages) {
+    const pluginId = owners.get(message.id)
+    if (pluginId && isPluginNoticeFrom(message, pluginId)) parked.add(message.id)
+  }
+  for (const event of events) if (event.type === HOST.userMessage) parked.delete(event.data.id)
+  return parked
+}
+
+/** Inspect the recorded session without creating or waking it. Replay both inboxes: a later
+ * removal or admission beats an earlier insertion. A failed read must not commit an empty import. */
+async function coldParkedNotices(persistence, id, legacy) {
+  if (!await persistence.stat(id)) return new Set()
+  const handle = await persistence.open(id, WAKE.read)
+  try {
+    const { events } = await handle.read()
+    const inbox = { [MAIL_WAKE.target.turn]: [], [MAIL_WAKE.target.step]: [] }
+    for (const { type, data } of events) {
+      if (type !== MAIL_WAKE.event.splice) continue
+      inbox[data.target].splice(data.start, data.removedCount ?? 0, ...data.inserted)
+    }
+    return parkedNotices(legacy, Object.values(inbox).flat(), events)
+  } finally { await handle.close() }
+}
+
+/** Old connector batches used the first key for the id, but the ledger must own every member.
+ * A Fishball schedule occurrence has a private stamp, unlike native DSH schedules. */
+function removeLegacyCopies(live, ledger, reminders) {
+  for (const message of restoredMessages(live)) {
+    if (REMINDER_OCCURRENCE.matches(message) && reminders.ownsOccurrence(live.id, message.id)) live.inbox.remove(message.id)
+    if (message.source?.kind !== WAKE_SOURCE.legacy.eventBatch) continue
+    const items = decodeWakeSource(message)
+    if (items.length && items.length === message.source.events?.length && message.id === messageIdOf(items[0].key)
+      && items.every(({ key }) => ledger.get(key)?.key === key)) live.inbox.remove(message.id)
+  }
+}
+
+/** X10 plugin records are a projection of verified admission, never an enqueue receipt.
+ * Reapply only to the log that admitted the notice; replay can follow a session clear. */
+function pluginNotices(ctx, current) {
+  return {
+    origin: WAKE_ORIGIN.plugin,
+    isCurrent: () => true,
+    async settle(record, outcome) {
+      const entry = noticeRecord(record)
+      if (!entry || outcome !== WAKE_STORE.outcome.admitted) return
+      const log = current()?.session
+      if (!log) throw wakeRefusal(WAKE_REFUSAL.unavailable)
+      let admitted = false
+      let recorded = false
+      for (const event of log.snapshotEvents()) {
+        if (event.type === entry.type && pluginRecordOf(event)?.data?.notificationId === entry.data.notificationId) recorded = true
+        if (event.type === HOST.userMessage && decodeWakeSource(event.data).some((item) => !item.legacy
+          && item.seq === record.seq && item.source === record.source && item.key === record.key)) admitted = true
+      }
+      if (!admitted) throw wakeRefusal(WAKE_REFUSAL.unavailable)
+      if (!recorded) appendPluginRecord(log, entry.type, entry.data)
+      // The driver tracks this projection at session/flush. Never reenter that same barrier.
+      await ctx.get(WAKE.persistence).flush()
+    },
+  }
 }
 
 /**

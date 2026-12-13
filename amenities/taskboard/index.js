@@ -5,7 +5,7 @@
  */
 import { defineDomain } from '@deepseek-ai/dsh-storage-domain'
 import { decodeWakeSource, WAKE_ORIGIN } from 'fishball-shared/wake-source'
-import { followInstance, reportCoreMissing } from 'fishball-shared/instance-follower'
+import { followInstance, reportCoreMissing, sameInstance } from 'fishball-shared/instance-follower'
 import { END_REASON } from './src/constants/closes.js'
 import { HOST, NAMESPACE } from './src/constants/host.js'
 import { LOG } from './src/constants/presentation.js'
@@ -83,7 +83,7 @@ export async function apply(ctx, config) {
   if (!ready) return
   const binding = followInstance(ctx, HOST, (instance) => {
     let disposed = false
-    const current = () => (!disposed && ctx.get(HOST.service) === instance ? instance : undefined)
+    const current = () => (!disposed && sameInstance(ctx.get(HOST.service), instance) ? instance : undefined)
     const disposers = []
     const dispose = () => {
       disposed = true

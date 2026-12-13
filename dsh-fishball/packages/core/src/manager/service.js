@@ -101,6 +101,7 @@ function createSerial() {
  * @returns {{manager: Readonly<object>, setup(agentCtx: object, live: object): Promise<void>,
  *   published(live: object): Promise<void>, start(): Promise<void>, close(): void,
  *   markReady(): void, resumePending(): Promise<void>, importLegacy(options?: {parked?: ReadonlySet<string>}): Promise<string[]>,
+ *   journal(key: string): boolean|null, legacyJournal(): readonly Readonly<{notificationId: string, pluginId: string}>[]|null,
  *   bind(session: {activate: Function, activateAttached: Function, clear: Function, sessionId: Function}): void}}
  *   setup and published are the manager session's options of the same names; bind takes that
  *   session (src/manager/session.js) before anything activates it.
@@ -681,6 +682,17 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
   })
   return {
     manager, start, setup, close, prepareMailWake, mailWakeSource: mail.wakeSource, importLegacy,
+    // Composition only: even terminal dedupe receipts own their key. A refused journal is
+    // unknown, not empty; the board must quarantine rather than send those notices again.
+    journal(key) { return refused ? null : notices.has(key) },
+    // Snapshot just the identities needed to recognize pre-queue inbox copies. Never expose
+    // journal entries, notice text, or the mail source's separately guarded evidence.
+    legacyJournal() {
+      if (refused) return null
+      return Object.freeze([...notices.values()]
+        .filter((entry) => entry.message && !entry.retired && !isMail(entry))
+        .map(({ notificationId, pluginId }) => Object.freeze({ notificationId, pluginId })))
+    },
     published: prepareMailWake,
     /** Wire to this generation's appReady.onReady only; inert once closed (or repeated). */
     markReady() { if (!closed) { ready = true; readiness.resolve(); mail.refresh() } },

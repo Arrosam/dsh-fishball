@@ -20,9 +20,9 @@
  * - the module registers its disposer through agentCtx.effect; disposed, nothing more is sent.
  *
  * - (static) the reminder module defines no gap of its own. Its former half, "the reminder routes through
- *   fishball-shared/idle-wake (createIdleWake, agentIdle, onAgentIdle)", is retired: the wake queue's core
+ *   the shared timer", is retired: the wake queue's core
  *   driver is the one place that decides when Fishball is idle (card C; the reminder became a queue producer,
- *   card F; the idle-wake utility is deleted at cutover, cards A and O).
+ *   card F).
  *
  * Techniques: UC (-UC-01 no gap of its own), BVA (-BVA-01 0 ms after the turn end, not synchronously; -BVA-02 a 50 s turn: none mid-turn),
  * DT (-DT-01 how an intervening turn ended; -DT-02 the agent's status at turn/end × the 'agent/status' event),

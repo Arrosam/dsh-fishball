@@ -1,6 +1,6 @@
 # One wake timer for every persistent wake
 
-Status: implemented on `fix/wake-unified-scheduler`, awaiting the owner's review.
+Status: Historical. The [wake queue](<../../../dsh-fishball/DESIGN.md#29-one-wake-queue-per-manager-2026-12-14>) supersedes this design.
 
 ## The owner's rule (2026-12-09)
 
@@ -44,7 +44,7 @@ repeats):
 
 ## The shared rule
 
-`fishball-shared/idle-wake` (`createIdleWake`, `idleDueAt`, `IDLE_WAKE`) is the one implementation:
+A single shared timer implemented the rule:
 
 - a wake is **requested** by its owner (the board at a stop, the reminder at a work turn end, the
   heartbeat at a stepped turn end); a new request replaces the old one;
@@ -60,7 +60,7 @@ repeats):
 - `quiet()` tells whether Fishball is truly idle now; the board hands off a wake it reserved at a stop
   only while it holds, so one left over when a turn started (even a failed one) waits for that turn's gap.
 
-Gaps: `IDLE_WAKE.gapMs` (30 s, the owner's board gap of 2026-12-05) for the board and the
+Gaps: the default (30 s, the owner's board gap of 2026-12-05) for the board and the
 undecided-request reminder; the heartbeat passes the owner's `intervalSeconds` setting as its gap.
 
 ## Changes per path
@@ -84,7 +84,7 @@ undecided-request reminder; the heartbeat passes the owner's `intervalSeconds` s
   the 30 s gap from the same turn end; the heartbeat's interval may coincide) each check `still()` before
   they notify, but core's `notify` cannot be withdrawn: if both notify before the first wake's
   `turn/start` arrives, core queues the second behind the first turn and it starts right after it. Closing
-  that fully needs one idle-wake per manager owned by core and offered on the `fishballInstance` contract
+  that fully needs one wake timer per manager owned by core and offered on the `fishballInstance` contract
   (an API change of the v2 host contract), or core dropping a queued `wake: true` notice once a turn has
   started since it was sent. Not done here; say which you want.
 - The reminder is not persisted: a restart inside its 30 s wait loses it until the next work turn ends

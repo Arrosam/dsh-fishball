@@ -6,8 +6,8 @@
 // fishball-shared IW-* rows held them before), a stop withdrawn by a turn while its evaluation is in flight is R3-P2-stop (wake-delivery). OLD_GAP_MS
 // (the retired 30 s) is only the bound that proves no fixed wait is left.
 // TBWI-UC-01 (updated, wake queue): the board defines no gap of its own. Its former half, "every wake path routes
-// through fishball-shared/idle-wake", is retired: the wake queue's core driver is the one place that decides when
-// Fishball is idle (card C; the idle-wake utility is deleted at cutover, cards A and O), and the board only publishes
+// through the shared timer", is retired: the wake queue's core driver is the one place that decides when
+// Fishball is idle (card C), and the board only publishes
 // facts (cards G-I).
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'

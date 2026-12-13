@@ -1,6 +1,6 @@
 // Wake delivery (C §5; PW, the owner, 2026-12-05): standing work wakes after every completed turn, one notice per stop
 // naming every eligible task; held and dropped stops. The wake idle trigger (the owner, 2026-12-10): a stop is evaluated
-// as soon as Fishball is idle after its LATEST turn, with no fixed wait (fishball-shared idle-wake; over a real host:
+// when Fishball is idle after its LATEST turn, with no separate board delay (over a real host:
 // wake-idle); a turn start withdraws it.
 import assert from 'node:assert/strict'
 import { PLUGIN_ID, SESSION_STATE, STATUS, TURN_END, WAKE_ENTRY } from './system/constants.mjs'
