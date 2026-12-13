@@ -159,7 +159,9 @@ window.__ModuleLoader__.load({
           const settle = easeBoth(segment(o.riseMs, o.settleMs))
           const sleeve = easeBoth(segment(o.riseMs, o.sleeveMs))
           return {
-            morph: toward('morph', easeOut(segment(0, o.morphMs))), rise: toward('rise', up),
+            // Change width and tab shape only between labels: neither the full bar nor the card's
+            // title fits a halfway tab. Travel runs independently for the whole rise and return.
+            morph: toward('morph', easeOut(segment(o.textMs, o.tabFromMs))), rise: toward('rise', up),
             apex: lerp(from.apex, o.apexPx, up) * (1 - settle),
             release: from.release * (1 - up), lift: lerp(from.lift, o.liftPx, up) * (1 - sleeve), wrap: toward('wrap', sleeve),
             seal: toward('seal', segment(o.sealFromMs, o.ms)), text: lerp(from.text, 0, segment(0, o.textMs)),
@@ -171,7 +173,8 @@ window.__ModuleLoader__.load({
         const release = easeBoth(segment(c.sleeveFromMs, c.slideMs))
         return {
           release: lerp(from.release, from.wrap, release) * (1 - back),
-          morph: toward('morph', back), rise: toward('rise', back), apex: toward('apex', back), lift: toward('lift', back),
+          morph: toward('morph', easeBoth(segment(c.tabMs, c.textFromMs))), rise: toward('rise', back),
+          apex: toward('apex', back), lift: toward('lift', back),
           wrap: toward('wrap', release), seal: toward('seal', segment(0, c.sealMs)),
           text: lerp(from.text, 1, segment(c.textFromMs, c.ms)), label: toward('label', segment(c.contentFromMs, c.tabMs)),
           content: toward('content', segment(c.contentFromMs, c.contentMs)),
@@ -201,7 +204,9 @@ window.__ModuleLoader__.load({
         const crown = frame.crown - inset
         const joined = bottom >= frame.base + inset
         const wrapping = !joined && bottom > crown
-        const tip = wrapping ? Math.max(0, Math.min(radius, (hole - left) / 2)) : radius
+        // Keep the full width of the narrow returns, even on a fractional frame: rounding their
+        // outer corners pinches the stroke into a hairline at the turn.
+        const tip = wrapping ? 0 : radius
         const arc = (r, x, end, sweep = 1) => ['A', r, r, 0, 0, sweep, x, end]
         const path = ['M', left, y + tl, ...arc(tl, left + tl, y), 'H', tabX, 'V', tabY + rt,
           ...arc(rt, tabX + rt, tabY), 'H', tabEnd - rt, ...arc(rt, tabEnd, tabY + rt), 'V', y,
@@ -213,7 +218,10 @@ window.__ModuleLoader__.load({
             'H', hole + r, ...arc(r, hole, crown + r, 0), 'V', bottom)
         }
         path.push('H', left + tip, ...arc(tip, left, bottom - tip), 'Z')
-        return { path: path.join(' '), joined, dy: y - inset - top, left, bottom, radius }
+        // The moving edge beside the composer is NOT the floor above which content may paint.
+        // Until joined, clip at the inner return so the scroll fade and answer cannot erase it.
+        const floor = wrapping ? crown : bottom
+        return { path: path.join(' '), joined, dy: y - inset - top, left, floor, radius }
       }
       /** A small drop-in for the count or the pile line (an arrival). */
       function pop(element) {

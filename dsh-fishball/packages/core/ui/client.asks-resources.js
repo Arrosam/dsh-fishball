@@ -166,10 +166,10 @@ window.__ModuleLoader__.load({
       /** Motion (mockup MOTION, v8 timings). Springs are damped oscillators. */
       const MOTION = Object.freeze({
         // Sleeve (question-card-wrap v3). All milestones are absolute offsets from the gesture.
-        open: Object.freeze({ ms: 500, morphMs: 240, riseMs: 200, settleMs: 400, sleeveMs: 460, apexPx: 18, liftPx: 10,
-          sealFromMs: 440, textMs: 70, tabFromMs: 110, tabMs: 250, contentFromMs: 60, contentMs: 260 }),
+        open: Object.freeze({ ms: 500, riseMs: 200, settleMs: 400, sleeveMs: 460, apexPx: 18, liftPx: 10,
+          sealFromMs: 440, textMs: 70, tabFromMs: 200, tabMs: 250, contentFromMs: 60, contentMs: 260 }),
         close: Object.freeze({ ms: 380, sealMs: 40, sleeveFromMs: 20, slideMs: 170, contentFromMs: 180,
-          contentMs: 300, tabMs: 280, textFromMs: 290 }),
+          contentMs: 300, tabMs: 220, textFromMs: 290 }),
         push: Object.freeze({ ms: 640, zeta: 0.58, hz: 2.7 }),
         cross: Object.freeze({ ms: 640, zeta: 0.86, hz: 2.4 }),
         enter: Object.freeze({ ms: 640, zeta: 0.84, hz: 2.1, dy: 26, fadeFor: 0.24, afterOut: 0.55 }),

@@ -779,7 +779,7 @@ window.__ModuleLoader__.load({
         const stack = M.rel(refs.stack.current, origin)
         const tab = front.querySelector(TAB)
         const top = stack.top + front.offsetTop + front.querySelector('.' + C.body).offsetTop
-        return { frame, top, tab: { top: stack.top + front.offsetTop, width: tab.offsetWidth },
+        return { frame, top, band: top - stack.top, tab: { top: stack.top + front.offsetTop, width: tab.offsetWidth },
           bar: M.rel(pile, origin), mini: M.rel(pile.querySelector('.' + C.miniTabs + ' i'), origin) }
       }
 
@@ -794,9 +794,15 @@ window.__ModuleLoader__.load({
         style.setProperty('--fb-tab-text', pose.label)
         style.setProperty('--fb-content', pose.content)
         style.setProperty('--fb-rise', px(shape.dy))
+        // Slide the pile out from behind the opaque front instead of fading its strokes and labels
+        // against the transcript. Its tabs share neither the overshoot nor the front's side clip.
+        const backs = Math.max(0, shape.dy) + geometry.band * (1 - pose.label)
+        const bottomClip = (offset) => px(Math.max(0, offset - shape.floor + LAYOUT.edgePx))
+        style.setProperty('--fb-backs', px(backs))
+        style.setProperty('--fb-back-clip', bottomClip(backs))
         style.setProperty('--fb-side-clip', px(shape.left + LAYOUT.edgePx))
         style.setProperty('--fb-corner', px(shape.radius))
-        style.setProperty('--fb-bottom-clip', px(Math.max(0, shape.dy - shape.bottom + LAYOUT.edgePx)))
+        style.setProperty('--fb-bottom-clip', bottomClip(shape.dy))
       }
 
       // One clock owns every moving edge. Resize updates only the endpoints; a reversal starts at the last pose.
