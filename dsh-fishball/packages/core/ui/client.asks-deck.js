@@ -194,8 +194,10 @@ window.__ModuleLoader__.load({
             // Whether core took it, by the kit's one reading of an answer (no sentence without a refusal).
             taken = kit.refusalText(reply) === null
             // Before the post ends (`posted`): the composer is rebound only once no post is in flight.
-            if (taken) {
-              accepted.set(sessionId, sent)
+            // A refused card normally returns with its draft. If withdrawn during the post,
+            // retire its captured content without also discarding later edits.
+            if (taken || !store.get().order.includes(key)) {
+              retiring.set(sessionId, sent)
               store.unbind(sessionId, key)
             }
           } finally {
@@ -338,11 +340,11 @@ window.__ModuleLoader__.load({
         }
         // Settlement can outlive the dock, its editable phase, or even a manager change. Only remove
         // ids still present and the original text revision. A later edit belongs to no question.
-        const accepted = new Map()
+        const retiring = new Map()
         function settle(composer, actions) {
-          const sent = accepted.get(composer.sessionId)
+          const sent = retiring.get(composer.sessionId)
           if (!sent) return false
-          accepted.delete(composer.sessionId)
+          retiring.delete(composer.sessionId)
           const clear = composer.draft === sent.draft && composer.draftRev === sent.draftRev
           if (clear && sent.draft !== '') writeDraft(kit.EMPTY_DRAFT, composer, actions)
           const removed = composer.attachmentIds.filter((id) => sent.attachmentIds.includes(id))
