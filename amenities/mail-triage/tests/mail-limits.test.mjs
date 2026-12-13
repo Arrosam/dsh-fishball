@@ -4,11 +4,12 @@
 import assert from 'node:assert/strict'
 import { stat } from 'node:fs/promises'
 import { test } from 'node:test'
-import { normalizeConfig } from '../src/config-values.js'
-import { createModel } from '../src/model.js'
+import { source } from './support/source.mjs'
 import { attachedWorld, HANDOFF, MAIL, ownerSettings, storeFile, VERDICT } from './fixtures.mjs'
 import { fakeLlm, fakeOwnerConnection } from './host.mjs'
-import { mountSettings } from '../src/settings.js'
+const { normalizeConfig } = await source('src/config-values.js')
+const { createModel } = await source('src/model.js')
+const { mountSettings } = await source('src/settings.js')
 
 /** ASSUMPTION: config field names. */
 const CFG = Object.freeze({ bodyTokens: 'bodyTokens', maxRetries: 'heldRetries', freshCalls: 'dailyCalls', retryCalls: 'dailyRetryCalls' })

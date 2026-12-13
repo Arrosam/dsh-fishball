@@ -11,7 +11,8 @@ const { normalizeConfig } = await source('src/config-values.js')
 const { createModel } = await source('src/model.js')
 
 const execFile = promisify(execFileCallback)
-const STATUS_CLI = fileURLToPath(new URL('../status.js', import.meta.url))
+// status.js through an entry that binds its DSH imports (support/status-cli.mjs).
+const STATUS_CLI = fileURLToPath(new URL('./support/status-cli.mjs', import.meta.url))
 const DEBOUNCE = 15_000
 const CAP = Object.freeze({ senderBytes: 254, subjectCodePoints: 160, reasonCodePoints: 100, batchBytes: 8 * 1024 })
 const FIRST = 1
