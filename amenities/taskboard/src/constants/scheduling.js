@@ -1,24 +1,18 @@
-/** The wake scheduler's timing, notice kinds and delivery states. */
-import { NAMESPACE } from './host.js'
-
-/** Why a reserved wake is still in the outbox after a failed send (proposal: "delivery unconfirmed"). */
-export const DELIVERY = Object.freeze({ unconfirmed: 'unconfirmed' })
-
+/** Board facts, domain deadlines and worker observations. Core alone times wake handoff. */
 export const PAUSE_REASON = Object.freeze({ ownerStop: 'owner-stop' })
 
-/**
- * The scheduler's timing. `maxTimerMs`: a distant boundary is re-armed in steps (setTimeout's limit;
- * a woken machine re-checks the clock).
- */
+/** Internal Cordis hooks: core supplies the import coordinator and follows the current source view. */
+export const BOARD_QUEUE = Object.freeze({
+  import: 'fishball/board-import', changed: 'fishball/board-source-changed',
+})
+
 export const SCHEDULE = Object.freeze({
-  maxTimerMs: 3_600_000, notifyKeyPrefix: NAMESPACE + ':',
-  /** The kinds of reserved notice; the prefix keeps them apart in core's dedupe keys. */
+  /** Recheck a distant deadline in steps so a woken machine sees clock changes. */
+  maxTimerMs: 3_600_000,
   notice: Object.freeze({ wake: 'wake:', report: 'return:', owner: 'owner:', close: 'close:' }),
-  /** The re-read of attached targets (a session that starts by itself sends no event); core's own sidebar interval. */
+  /** Re-read attached targets: a session that starts by itself sends no event. */
   pollMs: 15000,
-  /**
-   * A failed notify's retry delay (the owner, 2026-12-06): doubles per failing flush up to `maxMs`, with
-   * no attempt limit (one would silence an unattended board), and resets after a flush with no failure.
-   */
+  /** Only for failed durable publication of source facts, never for delivery. */
   notifyRetry: Object.freeze({ firstMs: 5_000, maxMs: 300_000, factor: 2 }),
+  factFailed: 'Task Board could not persist or publish a source fact (%s)',
 })
