@@ -1,8 +1,19 @@
 /** What the board services share: new IDs, the Store interface, and the task lookups and answer shapes. */
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
+import { TURN_OUTCOME, WAKE_ORIGIN, WAKE_PRODUCER } from 'fishball-shared/wake-source'
+import { WAKE_NOTICE } from 'fishball-shared/wake-notice'
+import { ID } from './constants/persistence.js'
+import { PAUSE_REASON, SCHEDULE } from './constants/scheduling.js'
+import { isClosed, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { checkVersion, invalid, refusal } from './input.js'
-import { isClosed } from './close.js'
+import { claimOf } from './projects.js'
+import { runOf } from './procedures.js'
+import { followsSteps } from './rules.js'
+import { anyIn, sessionsOf, unitOf, unitSessions, withWakeActivity } from './tasks.js'
+import { awaitsFishball, boardNotice, canRemind, isEligible, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
+import { watchNoticeCurrent } from './watches.js'
 
 export const newId = (prefix) => prefix + randomUUID()
 export const taskIn = (doc, taskId) => {
@@ -43,3 +54,310 @@ export function boardStore({ store, scheduler, now }) {
 
 /** The owner's resume (a message of theirs, or the settings route) lifts the Stop latch; nothing when not paused. */
 export const unpaused = (doc) => (doc.paused ? { doc: { ...doc, paused: null } } : {})
+
+/** Stable data only. The board never chooses a wake class, delivery time or message id. */
+const FACT = Object.freeze({
+  source: Object.keys(WAKE_PRODUCER).find((id) => WAKE_PRODUCER[id] === WAKE_ORIGIN.board),
+  end: ({ sessionId, seq }) => JSON.stringify([sessionId, seq]),
+  repeat: (turn, taskId) => JSON.stringify([turn, taskId]),
+  followUp: (id) => 'Task board: follow up on task ' + id + '.',
+  journalKey: (id) => FACT.source + ':' + id,
+  admitted: 'admitted', text: 'text', oneTask: 1,
+})
+
+/** The pre-queue journal used this namespace in addition to the plugin id. */
+export const boardEventKey = FACT.journalKey
+
+/** A safe, stable caption for a reference; only present() reads the task as it is now. */
+export function boardEvent({ noticeId, text, wake, ...payloadRef }) {
+  const [taskId] = payloadRef.taskIds
+  return { source: FACT.source, key: noticeId, wake, summary: text ?? FACT.followUp(taskId), payloadRef }
+}
+
+/** A worker taking the work answers an instruction. Losing sight of it only defers it. */
+export const answered = (sessions) => anyIn(sessions, SESSION_STATE.running) || anyIn(sessions, SESSION_STATE.waiting)
+const taskUnits = (task) => followsSteps(task) ? [...wokenUnits(task), task] : wokenUnits(task)
+const eligible = (task, unit, sessions, owner) => (unit === task && followsSteps(task)
+  ? owner && awaitsFishball(task, unit) && canRemind(unit, sessions)
+  : isEligible({ task, unit, sessions }))
+
+/**
+ * Fold eligibility into the domain snapshot. An edge is the identity of a continuous need, not
+ * a presentation: after acceptance only the edge remains. A new run of the same step is new work.
+ * A hold suspends an existing edge; releasing it cannot restart the queue's clock.
+ */
+function derive(doc, { stateOf, held, newId }, turn) {
+  const wakes = { ...doc.wakes }
+  const facts = { ...doc.facts }
+  const current = new Set()
+  const holds = held(doc)
+  for (const task of doc.tasks) {
+    const sessions = sessionsOf(doc, task.id, stateOf)
+    const due = []
+    for (const unit of taskUnits(task)) {
+      const id = unit.id
+      current.add(id)
+      const own = unitSessions(task, unit, sessions)
+      const wake = { ...wakes[id] }
+      const run = unit === task ? undefined : runOf(unit)
+      const blocked = holds.has(task.id) || holds.has(id)
+      const moved = wake.run !== undefined && wake.run !== run
+      if (task.status !== STATUS.done) delete wake.approval
+      if (!awaitsFishball(task, unit) || answered(own) || moved) {
+        delete wake.edge
+        delete wake.owner
+        delete wake.streak
+        delete wake.run
+      }
+      if (wake.dependency?.pending && wake.dependency.id === unit.block?.id && unit.block.unlockedAt == null) {
+        const noticeId = newId(SCHEDULE.notice.wake)
+        facts[noticeId] = { noticeId, taskIds: [task.id], wake: false, blockId: unit.block.id,
+          units: [{ id }], text: WAKE_TEXT.dependencyChanged }
+        wake.dependency = { ...wake.dependency, pending: false }
+      }
+      if (!blocked && eligible(task, unit, own, wake.owner)) {
+        if (!wake.edge) {
+          const noticeId = newId(SCHEDULE.notice.wake)
+          wake.edge = noticeId
+          // A newly observed need at turn end is covered by that task's one follow-up.
+          if (!turn) facts[noticeId] = { noticeId, taskIds: [task.id], wake: true, units: [{ id, edge: noticeId }] }
+        }
+        due.push({ id, edge: wake.edge })
+      } else if (unit === task && followsSteps(task) && !wake.owner) delete wake.edge
+      if (wake.edge && run !== undefined) wake.run = run
+      if (Object.keys(wake).length) wakes[id] = wake
+      else delete wakes[id]
+    }
+    if (turn && due.length) {
+      const noticeId = FACT.repeat(turn, task.id)
+      facts[noticeId] = { noticeId, taskIds: [task.id], wake: true, turn, units: due }
+    }
+  }
+  for (const id of Object.keys(wakes)) if (id.startsWith(ID.step) && !current.has(id)) delete wakes[id]
+  return isDeepStrictEqual(wakes, doc.wakes) && isDeepStrictEqual(facts, doc.facts) ? doc : { ...doc, wakes, facts }
+}
+
+/**
+ * Project only live causes. A missing edge is obsolete; a hold or unknown worker may pass, so
+ * keep that member pending with its original deadline. All reads here are from the published
+ * snapshot: the final check and presentation do not call the session service or storage.
+ */
+function projection(doc, { stateOf, held }, available) {
+  const holds = held(doc)
+  const tasks = new Map(doc.tasks.map((task) => [task.id, { task, sessions: sessionsOf(doc, task.id, stateOf) }]))
+  function resolve(key, ref) {
+    const [taskId] = ref.taskIds ?? []
+    if (!taskId) return { ref, ready: true }
+    const current = tasks.get(taskId)
+    if (!current) return undefined
+    const { task, sessions } = current
+    const open = !holds.has(taskId)
+    const wake = doc.wakes[ref.stepId ?? taskId]
+    if (ref.closed) return task.status === STATUS.done && wake?.approval === key ? { ref, ready: open } : undefined
+    if (ref.instruction) {
+      const unit = unitOf(task, ref.stepId)
+      if (!unit || wake?.owner?.noticeId !== key || !awaitsFishball(task, unit)) return undefined
+      const own = unitSessions(task, unit, sessions)
+      if (answered(own)) return undefined
+      return { ref, ready: open && !holds.has(unit.id) && canRemind(unit, own) }
+    }
+    if (ref.watchId && !watchNoticeCurrent(ref, task)) return undefined
+    if (!ref.units) return { ref, ready: open && !holds.has(ref.stepId) }
+    const units = []
+    let valid = false
+    for (const { id, edge } of ref.units) {
+      const unit = unitOf(task, id)
+      if (!unit) continue
+      const own = unitSessions(task, unit, sessions)
+      const prior = doc.wakes[id]
+      if (ref.blockId) {
+        if (unit.block?.id !== ref.blockId || unit.block.unlockedAt != null) continue
+      } else if (!edge || prior?.edge !== edge || answered(own)) continue
+      valid = true
+      if (holds.has(id) || !canRemind(unit, own)) continue
+      if (ref.blockId || eligible(task, unit, own, prior.owner)) units.push(unit)
+    }
+    return valid ? { ref, task, sessions, units, ready: open && Boolean(units.length) } : undefined
+  }
+  const members = ({ key, payloadRef }) => doc.legacy?.[key] ?? [payloadRef ?? {}]
+  const live = (record) => members(record).map((ref) => resolve(record.key, ref)).filter(Boolean)
+  const runnable = (record) => live(record).filter(({ ready }) => ready)
+  // A legacy merged wake cannot be kept alive by a context-only cause.
+  const stands = (record, list) => doc.legacy?.[record.key]?.some((cause) => cause.wake)
+    ? list.some(({ ref }) => ref.wake) : Boolean(list.length)
+  return {
+    isCurrent: (record) => available() && !doc.paused && stands(record, runnable(record)),
+    isObsolete: (record) => available() && !stands(record, live(record)),
+    present(record, at) {
+      const entries = runnable(record).map(({ ref, task, sessions, units }) => {
+        if (!units) return ref.text ?? record.summary
+        const lines = []
+        for (const unit of units) {
+          const owner = doc.wakes[unit.id]?.owner
+          const step = task === unit ? null : unit
+          if (step || !followsSteps(task)) lines.push(wakeEntry({ task, step, sessions, now: at, instruction: ref.blockId ? WAKE_TEXT.dependencyChanged : undefined }))
+          if (owner && ref.turn) lines.push(owner.text)
+        }
+        return ref.blockId ? lines.join(WAKE_NOTICE.lineSeparator) : boardNotice(lines, { tasks: FACT.oneTask, now: at })
+      })
+      return [{ type: FACT.text, text: entries.join(WAKE_NOTICE.lineSeparator) }]
+    },
+  }
+}
+
+/** Only a confirmed admission changes presentation history. A replay cannot move it backwards. */
+function settleFact(doc, { key, seq, payloadRef }, outcome, at) {
+  const refs = doc.legacy?.[key] ?? [payloadRef ?? {}]
+  let next = doc
+  if (doc.legacy?.[key]) {
+    const { [key]: _done, ...legacy } = doc.legacy
+    next = { ...doc, legacy }
+  }
+  for (const ref of refs) for (const taskId of ref.taskIds ?? []) {
+    const prior = next.wakes[taskId]
+    if (prior?.approval === key) {
+      const { approval: _approval, ...rest } = prior
+      next = { ...next, wakes: { ...next.wakes, [taskId]: rest } }
+    }
+    if (outcome !== FACT.admitted || ref.wake === false || ref.blockId || !doc.tasks.some((task) => task.id === taskId)) continue
+    const ids = new Set([taskId, ...(ref.units ?? []).map(({ id }) => id)])
+    if (ref.stepId) ids.add(ref.stepId)
+    for (const id of ids) {
+      const wake = next.wakes[id]
+      if (wake?.lastSeq >= seq || (id !== taskId && !wake)) continue
+      next = { ...next, wakes: { ...next.wakes, [id]: { ...wake, lastAt: at, lastSeq: seq } } }
+      if (id === taskId) next = withWakeActivity(next, taskId, key, at)
+    }
+  }
+  return { doc: next }
+}
+
+/**
+ * Publish outside the board writer. Only siblings of one completed end share an atomic call.
+ * In-flight suppression is per occurrence, never a gate on another call. Failures back off on
+ * one persistence timer; a hung call consumes neither that timer nor any other fact's chance.
+ */
+function publisher({ store, manager, warn, setTimer, clearTimer }) {
+  const busy = new Set()
+  const failed = new Set()
+  const retry = SCHEDULE.notifyRetry
+  let delay = retry.firstMs
+  let timer
+  let closed = false
+
+  function retryFailed() {
+    timer = undefined
+    failed.clear()
+    publish(store.read())
+  }
+  async function send(group) {
+    const ids = group.map(({ noticeId }) => noticeId)
+    try {
+      const events = group.map(boardEvent)
+      await manager.enqueueWake(group[0].turn ? events : events[0])
+      if (!closed) await store.change((doc) => {
+        if (closed) return {}
+        const facts = { ...doc.facts }
+        for (const id of ids) delete facts[id]
+        return { doc: { ...doc, facts } }
+      })
+    } catch (error) {
+      if (closed) return
+      for (const id of ids) failed.add(id)
+      if (!timer && store.canWrite()) {
+        timer = setTimer(retryFailed, delay)
+        timer.unref?.()
+        delay = Math.min(retry.maxMs, delay * retry.factor)
+      }
+      warn(error)
+    } finally {
+      for (const id of ids) busy.delete(id)
+      if (!busy.size && !failed.size) delay = retry.firstMs
+    }
+  }
+  function publish(doc) {
+    if (closed) return
+    const groups = new Map()
+    for (const item of Object.values(doc.facts)) {
+      if (busy.has(item.noticeId) || failed.has(item.noticeId)) continue
+      busy.add(item.noticeId)
+      const id = item.turn ?? item.noticeId
+      if (!groups.has(id)) groups.set(id, [])
+      groups.get(id).push(item)
+    }
+    for (const group of groups.values()) void send(group)
+  }
+  return { publish, close() { closed = true; clearTimer(timer) } }
+}
+
+/**
+ * Bind after importBoardFacts. H calls evaluate() on bootstrap, hook/hold or worker changes,
+ * and evaluate(fact) for each manager end. It waits for the board write only. O registers
+ * wakeSource before dispatch and uses changed(view) to recheck, discarding obsolete (not held)
+ * pending records. No manager lifecycle, idle or delivery operation belongs to this binding.
+ */
+export function createBoardFacts({ store, manager, stateOf, held = () => new Set(), now, newId: issue = newId,
+  changed = () => {}, warn = () => {}, setTimer = setTimeout, clearTimer = clearTimeout }) {
+  let closed = false
+  let view
+  const seen = new Set()
+  function holds(doc) {
+    const ids = new Set([...held(doc), ...(claimOf(doc)?.tasks ?? [])])
+    if (doc.closing) ids.add(doc.closing.taskId)
+    return ids
+  }
+  const options = { stateOf, newId: issue, held: holds }
+  let pendingStop = false
+  const available = () => !closed && !pendingStop && store.canWrite()
+  const publications = publisher({ store, manager, warn, setTimer, clearTimer })
+  const wakeSource = Object.freeze({
+    origin: WAKE_ORIGIN.board,
+    isCurrent: (record) => view?.isCurrent(record) ?? false,
+    isObsolete: (record) => view?.isObsolete(record) ?? false,
+    present: (record) => view.present(record, now()),
+    settle: (record, outcome) => store.change((doc) => {
+      if (closed) throw refusal(CODE.unavailable)
+      return settleFact(doc, record, outcome, now())
+    }),
+  })
+  function refresh(doc) {
+    if (closed) return
+    view = projection(doc, options, available)
+    queueMicrotask(() => {
+      if (closed) return
+      publications.publish(store.read())
+      try { changed(wakeSource) } catch (error) { warn(error) }
+    })
+  }
+  const unbind = store.bindFacts((doc) => derive(doc, options))
+  const unwatch = store.onChange(refresh)
+  refresh(store.read())
+
+  async function evaluate(fact) {
+    if (closed) return
+    const end = fact && FACT.end(fact)
+    if (end && seen.has(end)) return
+    if (end) seen.add(end)
+    // Fence handoff synchronously, even if the Stop write has to wait behind another commit.
+    const stopping = fact?.outcome === TURN_OUTCOME.stopped
+    if (stopping) pendingStop = true
+    const { before, after } = await store.change((doc) => {
+      if (closed) return {}
+      if (stopping) {
+        return { doc: { ...doc, paused: { reason: PAUSE_REASON.ownerStop, at: now() } } }
+      }
+      const repeat = !doc.paused && fact?.outcome === TURN_OUTCOME.completed
+      return { doc: derive(doc, options, repeat ? end : undefined) }
+    })
+    if (stopping) pendingStop = false
+    // A changed hold or worker observation need not have changed the document.
+    if (after === before) refresh(store.read())
+  }
+  function dispose() {
+    closed = true
+    unwatch()
+    unbind()
+    publications.close()
+  }
+  return Object.freeze({ evaluate, wakeSource, dispose })
+}

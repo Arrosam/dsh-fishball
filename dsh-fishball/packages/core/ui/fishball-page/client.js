@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { Button, Tooltip, StateDot, FishLogo, FISH_LOGO_PATH, FISH_LOGO_VIEWBOX, IconSettingsOutlineRegular, IconRefreshOutlineRegular, MarkdownText } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const { Button, Tooltip, StateDot, FishLogo, FISH_LOGO_PATH, FISH_LOGO_VIEWBOX, IconSettingsOutlineRegular, IconRefreshOutlineRegular, MarkdownText, DisclosureRow } = require('@deepseek-ai/dsh-client-ui-primitives')
     const PAGE = Object.freeze({
       name: 'fishball-page', route: 'api/fishball/session', read: 'GET', ensure: 'POST',
       requestFailed: 'FISHBALL_SESSION_REQUEST_FAILED', invalidSession: 'FISHBALL_SESSION_INVALID',
@@ -173,7 +173,7 @@ window.__ModuleLoader__.load({
       directKey: seq => `reply:${seq}`, sendKey: seq => `send:${seq}`, final: 'data-fishball-final-step', cutoverVersion: 1,
       // DSH ui-conversation's conversationContextKey(kind, id) and assistant-step's turn:step ID.
       nativeStepKey: (kind, turn, step) => `${kind.length}:${kind}${turn}:${step}`,
-      append: 'append', textBlock: 'text', phase: Object.freeze({ legacy: 'legacy', sent: 'sent', direct: 'direct', unknown: 'unknown' }),
+      append: 'append', textBlock: 'text', paragraph: '\n\n', phase: Object.freeze({ legacy: 'legacy', sent: 'sent', direct: 'direct', unknown: 'unknown' }),
       role: Object.freeze({ start: 'start', update: 'update' }),
       unknownTool: 'UNKNOWN_TOOL', slot: 'conversation.chat.node', locale: 'chat',
       bubble: 'data-fishball-message', sent: 'data-fishball-sent', textInteractionSource: 'data-text-interaction-source',
@@ -182,6 +182,17 @@ window.__ModuleLoader__.load({
       // synthetic rows the same way (ui-chat CHAT_SYNTHETIC_SEQ_OFFSETS, at most ±0.9).
       anchorOffset: 0.01,
       labels: Object.freeze({ copy: 'copy', copied: 'copied', code: 'codeBlock.title', wrap: 'codeBlock.wrap', unwrap: 'codeBlock.unwrap', footnotes: 'markdown.footnotes' }),
+    })
+    // Classic page scripts cannot import fishball-shared/wake-source. Mirror only the v1
+    // projection vocabulary and assembleWake's model-only context header (wake-queue/notices.js).
+    const WAKE_INPUT = Object.freeze({
+      source: 'fishball-wake', version: 1, kind: 'fishball-wake-input', groupTree: 'input',
+      answer: 'card-answer', schedule: 'schedule', plugin: 'plugin', ordinary: 'ordinary', context: 'context',
+      header: 'Fishball notice: the next item was recorded without waking you (no action is needed for it by itself):',
+      beforeFirstSeq: -1, rangeLength: 2, blockSeparator: '',
+      image: 'image', file: 'file', userContent: 'conversation.chat.user.content',
+      scheduleLabel: 'message.trigger.schedule', pluginLabel: 'message.trigger.plugin',
+      answerRow: 'data-fishball-answer', noticeBody: 'data-fishball-wake-text',
     })
     /**
      * The machine envelope at the end of a question-card answer (fishball-core src/asks/questions.js
@@ -421,6 +432,8 @@ window.__ModuleLoader__.load({
           `${root} ${PAGE.buttonTag}:has(${PAGE.brandName}):not([${PAGE.brandControl}]){display:none!important}`,
           ...barRules(root),
         ] : []),
+        `${root} [${WAKE_INPUT.answerRow}]{display:flex;flex-direction:column;align-items:flex-end}`,
+        `${root} [${WAKE_INPUT.noticeBody}]{white-space:pre-wrap;overflow-wrap:anywhere}`,
         // Fishball's messages (MESSAGE): the theme's mark (AVATAR) and the name above Fishball's bubble,
         // the user's own bubble left as DSH draws it, with its thin stroke. A folded reply that the user
         // expands keeps DSH's plain look, so only a message reads as Fishball speaking.
@@ -680,6 +693,9 @@ window.__ModuleLoader__.load({
       return turn <= cutover.lastLegacyTurn ? MESSAGE.phase.legacy : MESSAGE.phase.direct
     }
 
+    const blockTexts = blocks => blocks.filter(block => block?.type === MESSAGE.textBlock && typeof block.text === 'string')
+      .map(block => block.text)
+
     function messageNode(context, { text, visibility, turn, phase, seq, step }) {
       if (text === null || context.start === undefined) return null
       const location = context.start.location
@@ -753,8 +769,7 @@ window.__ModuleLoader__.load({
           if (state.phase !== MESSAGE.phase.direct) return messageNode(context, state)
           const blocks = context.start?.event.data.message?.content
           if (!Array.isArray(blocks)) return null
-          const text = blocks.filter(block => block.type === MESSAGE.textBlock && typeof block.text === 'string')
-            .map(block => block.text).join('\n\n')
+          const text = blockTexts(blocks).join(MESSAGE.paragraph)
           return text.trim() === '' ? null : messageNode(context, { ...state, text, visibility: MESSAGE.visibility.visible })
         },
       }
@@ -790,11 +805,13 @@ window.__ModuleLoader__.load({
           .map(pluginId => Object.freeze({ kind: 'fishball-notice', pluginId })),
         Object.freeze({ kind: 'fishball-notice', form: 'plugin', pluginId: 'fishball-mail-triage' }),
       ]),
-      // The Definition keeps no data: it exists only to claim the message.
+      // A legacy hidden input has no presentation state.
       state: Object.freeze({}),
     })
 
     const isHiddenSource = (source) => HIDDEN_INPUT.sources.some((pattern) => Object.entries(pattern).every(([key, value]) => source?.[key] === value))
+
+    const claimInput = data => ({ id: String(data.id), role: MESSAGE.role.start, exclusive: true })
 
     /**
      * Claims each hidden message on the chat target (`exclusive`, ui-conversation
@@ -811,12 +828,109 @@ window.__ModuleLoader__.load({
         target: MESSAGE.target,
         match: {
           [HIDDEN_INPUT.event]: (event) => isHiddenSource(event.data?.source)
-            ? { id: String(event.data.id), role: MESSAGE.role.start, exclusive: true }
+            ? claimInput(event.data)
             : null,
         },
         start: () => HIDDEN_INPUT.state,
         buildViewNode: () => null,
       }
+    }
+
+    // Claims are exclusive even for a newer or unreadable version: the host's generic input
+    // and fallback rows would otherwise display the entire payload, including guarded mail.
+    function wakeInputDefinition() {
+      return {
+        kind: WAKE_INPUT.kind,
+        target: MESSAGE.target,
+        match: {
+          [HIDDEN_INPUT.event]: ({ data, surfaceOp }) => surfaceOp === MESSAGE.append && data?.source?.kind === WAKE_INPUT.source
+            ? claimInput(data) : null,
+        },
+        start: (_context, { event }) => projectWake(event.data),
+        buildViewNode({ key, id, start, state }) {
+          if (!state?.rows?.length) return null
+          return {
+            key, id, kind: WAKE_INPUT.kind, target: MESSAGE.target, anchorSeq: start.event.seq,
+            location: start.location, visibility: MESSAGE.visibility.visible, groupTree: WAKE_INPUT.groupTree, data: state,
+          }
+        },
+      }
+    }
+
+    function visibleWakeItem(item) {
+      if (item.ref !== undefined && (!item.ref || typeof item.ref !== 'object' || Array.isArray(item.ref))) return false
+      if (HIDDEN_INPUT.sources.some(pattern => pattern.pluginId === item.source)) return false
+      switch (item.origin) {
+        case WAKE_INPUT.answer: return item.class === WAKE_INPUT.context
+        case WAKE_INPUT.schedule: return item.class === WAKE_INPUT.ordinary
+        case WAKE_INPUT.plugin: return item.class === WAKE_INPUT.ordinary || item.class === WAKE_INPUT.context
+        default: return false
+      }
+    }
+
+    // Only copied display fields reach the Node (including its JSON fallback). Check every
+    // half-open range in order: even a hidden item's blocks must not overlap a public one.
+    function projectWake({ source, content }) {
+      if (source.version !== WAKE_INPUT.version || !Array.isArray(source.items) || !Array.isArray(content)) return HIDDEN_INPUT.state
+      const rows = []
+      const summaries = []
+      let previousSeq = WAKE_INPUT.beforeFirstSeq
+      let end = 0
+      let answers
+      for (const item of source.items) {
+        if (!Number.isSafeInteger(item?.seq) || item.seq <= previousSeq || typeof item.source !== 'string' || !item.source
+          || typeof item.key !== 'string' || !item.key) return HIDDEN_INPUT.state
+        previousSeq = item.seq
+        if (item.blocks === undefined) continue
+        if (!Array.isArray(item.blocks) || item.blocks.length !== WAKE_INPUT.rangeLength) return HIDDEN_INPUT.state
+        const [start, next] = item.blocks
+        if (!Number.isSafeInteger(start) || !Number.isSafeInteger(next) || start < end || next < start || next > content.length) return HIDDEN_INPUT.state
+        end = next
+        if (!visibleWakeItem(item)) continue
+        const blocks = content.slice(start, end)
+        if (item.class === WAKE_INPUT.context && blocks[0]?.text === WAKE_INPUT.header) blocks.shift()
+        const texts = blockTexts(blocks)
+        if (item.origin === WAKE_INPUT.answer) {
+          if (!answers) {
+            answers = { seq: item.seq, origin: item.origin, attachments: [] }
+            rows.push(answers)
+          }
+          // Remove each machine envelope before grouping, not just the last one.
+          for (const summary of texts.map(answerSummary)) if (summary.trim()) summaries.push(summary)
+          appendAttachments(answers.attachments, blocks)
+        } else {
+          const text = texts.join(WAKE_INPUT.blockSeparator)
+          if (text.trim()) rows.push({ seq: item.seq, origin: item.origin, text })
+        }
+      }
+      if (answers) answers.text = summaries.join(MESSAGE.paragraph)
+      return { rows: rows.filter(row => row.text || row.attachments?.length) }
+    }
+
+    // DSH's UserContent factory needs only the answer's own admitted attachments.
+    function appendAttachments(attachments, blocks) {
+      for (const block of blocks) {
+        if (block?.type === WAKE_INPUT.image && block.attachment) {
+          attachments.push({ type: block.type, image: { attachment: block.attachment } })
+        } else if (block?.type === WAKE_INPUT.file && block.attachment) {
+          attachments.push({ type: block.type, file: block.attachment })
+        }
+      }
+    }
+
+    function WakeNotice({ row, t }) {
+      const [open, setOpen] = React.useState(false)
+      const label = row.origin === WAKE_INPUT.schedule ? WAKE_INPUT.scheduleLabel : WAKE_INPUT.pluginLabel
+      return h(DisclosureRow, { title: t(label), open, expandable: true, expandOnRowClick: true, onToggle: () => setOpen(value => !value) },
+        h('div', { [WAKE_INPUT.noticeBody]: '' }, row.text))
+    }
+
+    function WakeInputView({ node, t, renderFactorySlot, loadImage }) {
+      return node.data.rows.map(row => row.origin === WAKE_INPUT.answer
+        ? h('div', { key: row.seq, [WAKE_INPUT.answerRow]: '' }, renderFactorySlot(WAKE_INPUT.userContent, {
+          content: { text: row.text, attachments: row.attachments, extraBlocks: [] }, facts: {}, interactive: true, loadImage,
+        }))
+        : h(WakeNotice, { key: row.seq, row, t }))
     }
 
     /** One message Node: Fishball's bubble around DSH's own Markdown, with the chat's labels. */
@@ -997,12 +1111,22 @@ window.__ModuleLoader__.load({
       } catch { return false }
     }
 
+    const envelopeStart = text => text.lastIndexOf(ANSWER_ENVELOPE.separator + ANSWER_ENVELOPE.prefix)
+
+    // The typed member is known to be an answer. Never publish even a damaged envelope;
+    // the legacy rule below also sees ordinary user text and must verify its JSON instead.
+    function answerSummary(text) {
+      const start = envelopeStart(text)
+      if (start >= 0) return text.slice(0, start)
+      return text.startsWith(ANSWER_ENVELOPE.prefix) ? ANSWER_ENVELOPE.hiddenDisplay : text
+    }
+
     /** The user-text rule that hides a trailing answer envelope (ANSWER_ENVELOPE). */
     const answerEnvelopeRule = Object.freeze({
       id: ANSWER_ENVELOPE.id,
       order: ANSWER_ENVELOPE.order,
       match(text, from) {
-        const start = text.lastIndexOf(ANSWER_ENVELOPE.separator + ANSWER_ENVELOPE.prefix)
+        const start = envelopeStart(text)
         if (start < from) return undefined
         const body = text.slice(start + ANSWER_ENVELOPE.separator.length + ANSWER_ENVELOPE.prefix.length)
         if (!isAnswerEnvelope(body)) return undefined
@@ -1505,7 +1629,10 @@ window.__ModuleLoader__.load({
         const manager = createCell(null)
         own(cutover.clear)
         own(ctx.uiConversation.events.register(messageDefinition()))
+        own(ctx.slots.inject(MESSAGE.slot, () => ctx.slots.register({ name: MESSAGE.slot, key: WAKE_INPUT.kind,
+          locale: MESSAGE.locale }, WakeInputView)))
         own(ctx.uiConversation.events.register(hiddenInputDefinition()))
+        own(ctx.uiConversation.events.register(wakeInputDefinition()))
         function ManagerMessage(props) {
           const sessionId = useCell(manager)
           const boundary = useCell(cutover)
