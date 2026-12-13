@@ -52,10 +52,10 @@ export function registerCompositionCases(facts) {
     for (const key of SYS.members) assert.ok(shape.shape[key], key)
     for (const key of SYS.uiMembers) assert.ok(shape.shape.ui[key], 'ui.' + key)
   })
-  t('WIRE-SYS', 'ui+core tools', `the manager's model tools are exactly the preset's (${SYS.managerTools.join(', ')}) plus core's own`, async () => {
+  t('WIRE-SYS', 'ui+core tools', `the manager's model tools are exactly the preset's (${SYS.managerTools.join(', ')}) plus core's own and its bundled members' (${SYS.memberTools.join(', ')})`, async () => {
     const { tools } = await facts('tools')
     const own = (n) => SYS.coreTools.includes(n) || SYS.privateSkill.test(n)
     for (const name of SYS.coreTools) assert.ok(tools.includes(name), name)
-    assert.deepEqual(tools.filter((n) => !own(n)).sort(), [...SYS.managerTools].sort())
+    assert.deepEqual(tools.filter((n) => !own(n)).sort(), [...SYS.managerTools, ...SYS.memberTools].sort())
   })
 }

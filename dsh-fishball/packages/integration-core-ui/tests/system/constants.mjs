@@ -3,6 +3,7 @@
  * the old suites' requirement values (model-dialog FRAME keys, MULTI-0 / F-WIRE members), DSH's page
  * markup. Harness budgets are marked.
  */
+import { CONSULTANT } from 'fishball-core/contracts'
 import { NATIVE_MANAGER_TOOLS } from '../support/names.mjs'
 
 export const SYS = Object.freeze({
@@ -26,6 +27,8 @@ export const SYS = Object.freeze({
   coreTools: Object.freeze(['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete', 'ask_user', 'ask_user_withdraw', 'message_user']),
   privateSkill: /^private_skill_/,
   managerTools: NATIVE_MANAGER_TOOLS,
+  /** The bundled fishball-consultant's tool on the manager's scope (packaging-bundle; the persona asks it first). */
+  memberTools: Object.freeze([CONSULTANT.tools.ask]),
   bootGraph: /(?:globalThis\["__DSH_BOOT__"\]|window\.__DSH_BOOT__)\s*=\s*(\{.*?\});?\s*<\/script>/s,
   dshScope: '@deepseek-ai/',
   // Harness waits only.
