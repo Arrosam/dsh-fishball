@@ -35,6 +35,12 @@
  * for Fishball but whose enqueue failed stays `fishball` in the ledger: it is enqueued again before
  * the next record and at every recovery, and the queue's identity makes any repeat idempotent
  * (ARCH: "Reconcile a missing queue write from durable Fishball ownership").
+ *
+ * The one-time upgrade (PLAN cutover step 3; wake-queue defect O-02): `importLegacy(migration)`
+ * imports the ledger's live, eligible work through the queue's import coordinator, so it shares the
+ * persisted upgrade window instead of being enqueued by `recover` as if it were new. Never called
+ * here: the cutover's composition calls it explicitly, after the targets settled and before
+ * `recover`; without it, `recover` enqueues every live `fishball` record as before.
  */
 import { REASON, STATE, TEXT } from '../../contracts/constants.js'
 import { LOG } from './constants.js'
@@ -42,6 +48,11 @@ import { codeOf } from './diagnostics.js'
 import { CONNECTOR_WAKE, wakes, wakeInputOf } from './wake.js'
 
 const OUTCOME = CONNECTOR_WAKE.outcome
+/**
+ * `source`: the ledger's name in the queue's migration record (wake-queue/migration.js
+ * `importSource`); each import's legacy id is the record's ledger key (ledger.js `recordKeyOf`).
+ */
+const LEGACY_IMPORT = Object.freeze({ source: 'connector-ledger' })
 
 /**
  * An answerable record's request key (the header's "one request, one wake"): its target epoch and
@@ -176,24 +187,57 @@ export function createDelivery({ ledger, enqueueWake, present, live = () => true
     }
   }
 
+  /** Tracks one record as published by this run and holds it as an unadmitted offer revision. */
+  function claim(record) {
+    published.add(record.key)
+    holdOffer(record, false)
+  }
+
   /** Accepts one record as Fishball's and tracks it; false when it is a duplicate or already known. */
   function accept(record) {
     if (published.has(record.key) || dedupeOffer(record)) return false
-    published.add(record.key)
-    holdOffer(record, false)
+    claim(record)
     return true
   }
 
+  /** An earlier run's admissions count as held offers, so a late copy stays a duplicate. */
+  function holdAdmitted() {
+    for (const record of ledger.inOrder([STATE.admitted])) holdOffer(record, true)
+  }
+
   const ofRef = (ref) => (typeof ref?.key === 'string' ? ledger.get(ref.key) : undefined)
+
+  /** `eligible` of one ledger record (undefined: not eligible). */
+  const eligibleRecord = (record) => record?.state === STATE.fishball && !superseded.has(record.key) && live(record.event.source)
 
   /**
    * Durable facts only (the ledger and the target epochs), never this run's memory but the
    * superseded offers, so a queue item restored from an earlier run is judged the same. Meaningful
    * once `recover` resolved: before that a target epoch may not be live yet.
    */
-  function eligible(ref) {
-    const record = ofRef(ref)
-    return record?.state === STATE.fishball && !superseded.has(record.key) && live(record.event.source)
+  const eligible = (ref) => eligibleRecord(ofRef(ref))
+
+  /**
+   * The live, eligible legacy work, read without changing the ledger (the coordinator's `collect`).
+   * The cutoff is the ledger as this call reads it: every record then in state `fishball` (accepted
+   * for Fishball, not yet admitted or discarded) whose target epoch is live and that this run has
+   * neither published nor superseded. Admitted, discarded, closed and interceptor-held records
+   * (offered, open, committing) and retired epochs' records are not imported (PLAN cutover step 3).
+   * Arrival (ledger sequence) order. Each is claimed here, with no await between the read and the
+   * claim, so a record is imported OR goes the ordinary way (`publish`, `recover`), never both;
+   * a record accepted after this read is new work for the ordinary path. Records imported together
+   * are not matched against each other as offers, as in `recover`.
+   * @param claimed - receives the records claimed here, so a failed import can release them.
+   */
+  function collectLegacy(claimed) {
+    const events = []
+    for (const record of ledger.inOrder([STATE.fishball])) {
+      if (published.has(record.key) || !eligibleRecord(record)) continue
+      claim(record)
+      claimed.push(record)
+      events.push({ legacyId: record.key, event: wakeInputOf(record) })
+    }
+    return { events }
   }
 
   function render(ref) {
@@ -240,15 +284,46 @@ export function createDelivery({ ledger, enqueueWake, present, live = () => true
      * not matched against each other (each is queued once, as before).
      */
     async recover() {
-      for (const record of ledger.inOrder([STATE.admitted])) holdOffer(record, true)
+      holdAdmitted()
       const keys = []
       for (const record of ledger.inOrder([STATE.fishball])) {
         if (!live(record.event.source) || published.has(record.key)) continue
-        published.add(record.key)
-        holdOffer(record, false)
+        claim(record)
         keys.push(record.key)
       }
       await flush(keys)
+    },
+    /**
+     * The one-time upgrade import (the header; `collectLegacy` states the live-eligible cutoff).
+     * Call it once the target epochs settled and before `recover`, never implicitly. The records
+     * it claims (and, on a later start, the still-eligible ones the coordinator already recorded)
+     * count as published, so `recover` and `publish` never enqueue them again; their ledger state
+     * stays `fishball` until the queue settles them, as for any other connector item. Admitted
+     * offers are held first, so offer dedup sees the same history as after `recover`. A failure
+     * (the coordinator's read, validation or queue write) is rethrown for the cutover's recovery
+     * after releasing this call's claims, so a retry or `recover` still reaches those records.
+     * After `close` it imports nothing.
+     * @param {{importSource: Function}} migration - wake-queue/migration.js `createMigration`.
+     * @returns {Promise<object|undefined>} the recorded import entry `{version, atMs, mapping, quarantined}`.
+     */
+    async importLegacy(migration) {
+      if (closed) return undefined
+      holdAdmitted()
+      const claimed = []
+      let entry
+      try {
+        // The ledger is the authority on delivery (decision 4.A), so the import leaves no source
+        // marker to clean up: an imported record settles through the queue like any other.
+        entry = await migration.importSource({ name: LEGACY_IMPORT.source, collect: () => collectLegacy(claimed), cleanup() {} })
+      } catch (error) {
+        for (const record of claimed) forget(record)
+        throw error
+      }
+      for (const { legacyId } of entry.mapping) {
+        const record = ledger.get(legacyId)
+        if (!published.has(legacyId) && eligibleRecord(record)) claim(record)
+      }
+      return entry
     },
     eligible,
     render,
