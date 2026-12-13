@@ -3,27 +3,39 @@
  * src/slim/child/extensions.js). Only the manager member lives here: the main row composes the
  * service object (apiVersion, events, ui, bridge) around it. Transport adapters own MCP names,
  * authentication and routing.
+ *
+ * Wake queue (owner-approved design docs/design/wake-queue, card E): only the one queue starts an
+ * automatic manager turn. This service is its extension ingress: `enqueueWake` validates an
+ * extension's occurrences and hands them to the queue port, `onTurnEnd` forwards the driver's turn
+ * facts, and `notify` is the legacy adapter onto the same port (waking notices become ordinary or
+ * immediate wakes by origin, non-waking ones context, D2). Neither acceptance path activates the
+ * session, sends to it, flushes it or reads its inbox: storage (the notice journal's writer) and
+ * session waits (activation, clear, mail's hand-off) are separate serial sections, so a stuck session
+ * never holds a producer. The mail branch of notify keeps its own hand-off until card L converts it.
  */
 import path from 'node:path'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { open, rename, writeFile } from 'node:fs/promises'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { appendPluginRecord } from '@deepseek-ai/dsh-session'
+import { WAKE_REFUSAL } from 'fishball-shared/wake-source'
+import { NOTICES, WakeRefusal, journalImports, noticeInputOf, producerOf, wakeInputOf } from '../wake-queue/notices.js'
 import { journalLimits } from './journal-limits.js'
 import { createMailWake, MAIL_WAKE, trustedOwnerMessage } from './mail-wake.js'
 import { PLUGIN_NOTICE_SOURCE } from './notice-source.js'
-import { PENDING_REQUESTS, pendingRequestNoticeSource } from './pending-requests.js'
 
 const MANAGER_SERVICE = Object.freeze({
   logger: 'fishballInstance',
   file: 'notify-keys.jsonl', fileMode: 0o600, encoding: 'utf8', tempSuffix: '.tmp', missingFile: 'ENOENT',
   services: Object.freeze({ profileContext: 'profileContext', persistence: 'sessionPersistence' }),
-  /** A notice's durable states, and the receipts notify() resolves to. */
+  /**
+   * A notice's durable states (pending: journaled, not yet in the queue; accepted: the queue holds it),
+   * and the legacy receipts notify() resolves to: queued (stored as a wake), held (stored as context)
+   * and duplicate (already known). None is a DSH receipt (ARCH "Input contract").
+   */
   state: Object.freeze({ pending: 'pending', accepted: 'accepted' }),
   receipt: Object.freeze({ queued: 'queued', held: 'held', duplicate: 'duplicate' }),
-  /** DSH session events this service folds; `running` is the agent status of a turn in flight. */
-  event: Object.freeze({ userMessage: 'user/message', inboxSplice: 'agent/inbox/spliced', turnStart: 'turn/start', sessionEvent: 'session/event' }),
-  running: 'running',
+  /** The DSH session event userTexts reads. */
+  event: Object.freeze({ userMessage: 'user/message' }),
   userSourceKind: 'user',
   textBlock: 'text',
   retiredGuardedNoticePlugin: 'fishball-taskboard',
@@ -33,12 +45,15 @@ const MANAGER_SERVICE = Object.freeze({
     key: /^fishball-status:(?:guards:[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}|manager-tools:[\da-f]{64})$/,
   }),
   /** ExtensionError codes and members. */
-  code: Object.freeze({
-    queueUnavailable: 'durable-queue-unavailable', wakeUnsupported: 'pending-wake-unsupported',
-    notReady: 'manager-not-ready', closed: 'closed',
+  code: Object.freeze({ queueUnavailable: 'durable-queue-unavailable', notReady: 'manager-not-ready', closed: 'closed' }),
+  member: Object.freeze({
+    setup: 'manager.registerSetup', notify: 'manager.notify', ensure: 'manager.ensureSession', clear: 'manager.clearSession',
+    enqueue: 'manager.enqueueWake', turnEnd: 'manager.onTurnEnd', importLegacy: 'service.importLegacy',
   }),
-  member: Object.freeze({ setup: 'manager.registerSetup', notify: 'manager.notify', ensure: 'manager.ensureSession', clear: 'manager.clearSession' }),
   boundsMessage: 'userTexts requires nonnegative integer bounds',
+  listenerMessage: 'onTurnEnd requires a listener function',
+  turnEndLabel: 'fishball-core-manager: turn-end listener',
+  quarantined: 'legacy notice %s of %s stays in the journal: it is not a valid wake (%s)',
   tooLarge: 'notice journal %s is %s bytes, over its %s-byte start-up bound (noticeJournal.maxMiB); notices are unavailable until a restart with a smaller file or a higher noticeJournal.maxMiB',
 })
 
@@ -51,15 +66,23 @@ export class ExtensionError extends Error {
   }
 }
 
-/** Any insertion is acceptance, including an already consumed/discarded message. */
-function observeAcceptance(index, event) {
-  const { event: EVENT } = MANAGER_SERVICE
-  if (event.type === EVENT.inboxSplice) for (const message of event.data.inserted ?? []) index.ids.add(message.id)
-  if (event.type === EVENT.userMessage) index.ids.add(event.data.id)
-  if (event.data?.notificationId) {
-    let ids = index.records.get(event.type)
-    if (!ids) index.records.set(event.type, ids = new Set())
-    ids.add(event.data.notificationId)
+/**
+ * The real plugin id of a manager method's caller: null when the call was not traced (`this` is not
+ * a Cordis-traced view of the manager; the interim trust of MANAGER RULING b until card O traces
+ * fishballInstance), else its package (`producerOf`), undefined when that cannot be identified.
+ */
+function callerOf(self) {
+  const ctx = self?.[NOTICES.trackerOptions.property]
+  return ctx === undefined ? null : producerOf(ctx)
+}
+
+/** A serial section: each `fn` starts after the previous one settled; a failure never poisons the next. */
+function createSerial() {
+  let tail = Promise.resolve()
+  return (fn) => {
+    const result = tail.then(fn)
+    tail = result.catch(() => {})
+    return result
   }
 }
 
@@ -67,14 +90,21 @@ function observeAcceptance(index, event) {
  * Create the manager service over one row context.
  *
  * @param {object} ctx - the owning row's Cordis context (`get`, `on`, optional `logger`).
+ * @param {object} [options]
+ * @param {{enqueue(events: object|object[]): Promise<void>}} [options.queue] the wake queue's port
+ *   (S/wake-queue/queue.js): records contracts CoreWakeInput occurrences durably, an array in one
+ *   all-or-none update, and rejects with a WAKE_REFUSAL `code`. Without it every wake is refused
+ *   `wake-unavailable`.
+ * @param {{onTurnEnd(listener: Function): () => void}} [options.turns] the driver's turn facts
+ *   (S/wake-queue/driver.js); without it `onTurnEnd` is refused `wake-unavailable`.
  * @returns {{manager: Readonly<object>, setup(agentCtx: object, live: object): Promise<void>,
  *   published(live: object): Promise<void>, start(): Promise<void>, close(): void,
- *   markReady(): void, resumePending(): Promise<void>,
+ *   markReady(): void, resumePending(): Promise<void>, importLegacy(options?: {parked?: ReadonlySet<string>}): Promise<string[]>,
  *   bind(session: {activate: Function, activateAttached: Function, clear: Function, sessionId: Function}): void}}
  *   setup and published are the manager session's options of the same names; bind takes that
  *   session (src/manager/session.js) before anything activates it.
  */
-export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerMessage = trustedOwnerMessage, journal = () => undefined } = {}) {
+export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerMessage = trustedOwnerMessage, journal = () => undefined, queue, turns } = {}) {
   const { state: STATE, receipt: RECEIPT, code: CODE, member: MEMBER } = MANAGER_SERVICE
   const filename = path.join(ctx.get(MANAGER_SERVICE.services.profileContext).home, MANAGER_SERVICE.file)
   const logger = ctx.logger?.(MANAGER_SERVICE.logger)
@@ -83,28 +113,12 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
   const warned = new Set()
   const notices = new Map()
   const evictable = new Set()
-  const held = new Set()
-  const releasing = new Set()
-  // Seed once per Session object, then fold its synchronous publication stream.
-  // Consumed/discarded identities still count as accepted; retain them for the
-  // live Session rather than rescanning its growing history for each receipt.
-  const acceptance = new WeakMap()
-  function indexFor(live) {
-    let index = acceptance.get(live.session)
-    if (!index) {
-      index = { ids: new Set(), records: new Map() }
-      for (const event of live.session.snapshotEvents()) observeAcceptance(index, event)
-      acceptance.set(live.session, index)
-    }
-    return index
-  }
+  /** Only an entry the queue holds may evict: a pending or still-held one must stay to be imported. */
   function remember(entry) {
     notices.delete(entry.dedupeKey)
     notices.set(entry.dedupeKey, entry)
     evictable.delete(entry.dedupeKey)
-    held.delete(entry.dedupeKey)
     if (isMail(entry)) return
-    if (entry.holding) held.add(entry.dedupeKey)
     if (entry.state === STATE.accepted && !entry.holding) evictable.add(entry.dedupeKey)
   }
   let session
@@ -120,7 +134,11 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
   // No timer: a signal that never fires leaves page-open ensures honestly pending.
   const readiness = Promise.withResolvers()
   const releases = new Set()
-  let serial = Promise.resolve()
+  // Two serial sections (ARCH "Persistence": storage-only writer, no host work on its chain):
+  // `writer` orders the journal's file writes and nothing else; `fence` orders the session-bound
+  // work (mail's checks and hand-off, a clear's switch). A session wait never holds the writer.
+  const writer = createSerial()
+  const fence = createSerial()
   let dirty = false
   let linked = false
   let closed = false
@@ -132,14 +150,9 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
   let refused = false
   const mail = createMailWake({ ctx, flush, hasMailGuard, isOwnerMessage, closed: () => closed,
     mayRun: () => ready, warn: (code) => logger?.warn('%s', code),
-    persistStop: (record) => exclusive(() => append(record)), stopJournal: () => !refused,
+    persistStop: (record) => writer(() => append(record)), stopJournal: () => !refused,
   })
 
-  function exclusive(fn) {
-    const result = serial.then(fn)
-    serial = result.catch(() => {})
-    return result
-  }
   function persistence() {
     const service = ctx.get(MANAGER_SERVICE.services.persistence)
     if (typeof service?.flush !== 'function') throw new ExtensionError(CODE.queueUnavailable, MEMBER.notify)
@@ -207,7 +220,8 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
    * so counting keys alone would let the file grow without a rewrite. With both rules the file stays
    * within its live entries plus the slack, and each rewrite is paid for by at least `slack` appends.
    */
-  async function save(entry) {
+  function save(entry) { return writer(() => saveNow(entry)) }
+  async function saveNow(entry) {
     await append(entry)
     const limits = journalLimits(journal())
     const trimmed = trim(limits)
@@ -258,13 +272,15 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
       if (entry.pluginId === MANAGER_SERVICE.retiredGuardedNoticePlugin && entry.wake === true && entry.guarded === true && entry.state === STATE.pending) {
         remember({ ...entry, state: STATE.accepted, holding: false, wake: false, retired: true })
         dirty = true
-      } else remember(entry)
+      } else remember(isMail(entry) ? entry : withNotificationId(entry))
     }
     mail.hydrateStop(stopRecord)
     // `records` now counts the file's lines, so the first save applies the compaction rules to it; start-up
     // itself rewrites only when it must (as before), never during a live reload for size alone.
     if (dirty) await compact()
   }
+  /** A pre-queue entry's stable notification id was its message's id; a new entry has its own. */
+  const withNotificationId = (entry) => (entry.notificationId !== undefined ? entry : { ...entry, notificationId: entry.message?.id })
   function warn(pluginId) {
     if (warned.has(pluginId)) return
     warned.add(pluginId)
@@ -329,9 +345,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     // publication; driving the unpublished agent would violate the factory contract.
     if (current && !current.published) throw new ExtensionError(CODE.notReady, MEMBER.notify)
   }
-  function pendingMessage(live, id) {
-    return [...live.inbox.nextTurn, ...live.inbox.nextStep].some((message) => message.id === id)
-  }
+  /** Mail's hand-off (card L converts it) still needs the live session's queue and persistence. */
   function requireQueue(live) {
     requireJournal()
     persistence()
@@ -339,25 +353,15 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
       throw new ExtensionError(CODE.queueUnavailable, MEMBER.notify)
     }
   }
-  async function accept(live, entry) {
-    requireQueue(live)
-    if (entry.wake) {
-      if (!indexFor(live).ids.has(entry.message.id)) await live.followup(entry.message)
-      else if (pendingMessage(live, entry.message.id) && live.status !== MANAGER_SERVICE.running) {
-        // No public wake-existing primitive: replaying followup inserts the same
-        // identity twice. Keep pending, expose the gap, and never fake acceptance.
-        throw new ExtensionError(CODE.wakeUnsupported, MEMBER.notify)
-      }
-      if (!indexFor(live).ids.has(entry.message.id)) throw new ExtensionError(CODE.queueUnavailable, MEMBER.notify)
-      await flush()
-    }
-    if (entry.record && !indexFor(live).records.get(entry.record.type)?.has(entry.message.id)) {
-      appendPluginRecord(live.session, entry.record.type, { ...entry.record.data, notificationId: entry.message.id })
-      await flush()
-    }
-    // A notice without a wake is held: injectHeld below admits it at the next turn's start.
-    await save({ ...entry, state: STATE.accepted, holding: !entry.wake })
-    return { status: entry.wake ? RECEIPT.queued : RECEIPT.held }
+  /** Hand `events` (one CoreWakeInput or an array) to the queue port; resolves once durably recorded. */
+  async function enqueue(events, member) {
+    if (closed) throw new WakeRefusal(WAKE_REFUSAL.closed, member)
+    if (typeof queue?.enqueue !== 'function') throw new WakeRefusal(WAKE_REFUSAL.unavailable, member)
+    await queue.enqueue(events)
+  }
+  /** The queue holds `entries` now: mark them accepted, so a repeat is a duplicate and evicts normally. */
+  async function markAccepted(entries) {
+    for (const entry of entries) await save({ ...entry, state: STATE.accepted, holding: false })
   }
   const mailKey = (key) => typeof key === 'string' && key.startsWith(MAIL_WAKE.prefix) && key.slice(MAIL_WAKE.prefix.length).trim() !== ''
   const invalidMail = () => new ExtensionError(MAIL_WAKE.invalid, MEMBER.notify)
@@ -376,7 +380,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
   async function mailWakeStatus(key) {
     if (!mailKey(key)) throw invalidMail()
     requireJournal()
-    return exclusive(async () => {
+    return fence(async () => {
       const entry = notices.get(key)
       if (isMail(entry)) return reconcileMail(entry)
     })
@@ -392,11 +396,10 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
       if (delivery !== pending) return { status: terminalMail(delivery) ? RECEIPT.duplicate : RECEIPT.held, delivery }
       if (!mail.allows(dedupeKey, MAIL_WAKE.phase.handoff)) return { status: RECEIPT.held, delivery }
     }
-    const held = await exclusive(check)
+    const held = await fence(check)
     if (held) return held
-    // Activation can join setup/recovery, so do not hold the journal writer across it.
+    // Activation can join setup/recovery, so do not hold the session fence across it.
     return onManager(async (live) => {
-      if (dirty) await compact()
       const held = await check()
       if (held) return held
       requireQueue(live)
@@ -409,8 +412,8 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     }, mail.prepare)
   }
   /**
-   * Run `work(live)` in the serial section with the manager as it is there. A clear switches the
-   * manager inside this section (clearSession), so a manager activated before the switch is no longer
+   * Run `work(live)` in the session fence with the manager as it is there (mail's hand-off only). A
+   * clear switches the manager inside this fence (clearSession), so a manager activated before the switch is no longer
    * the owner's here; activation is then repeated (it waits for the switch), and nothing is accepted
    * into the old Session after the record moved. Activation stays outside the section: it can join
    * setup and recovery, which take the section themselves. `prepare` runs on each activated manager
@@ -420,35 +423,48 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     for (;;) {
       const live = await session.activate()
       await prepare(live)
-      const done = await exclusive(async () => (session.ownsSession(live.id) ? { result: await work(live) } : undefined))
+      const done = await fence(async () => (session.ownsSession(live.id) ? { result: await work(live) } : undefined))
       if (done !== undefined) return done.result
     }
   }
+  /** A mail notice's own message (mail's hand-off; card L replaces it with a queue reference). */
   function noticeMessage(input) {
-    const source = input.pluginId === PENDING_REQUESTS.pluginId ? pendingRequestNoticeSource()
-      : { ...PLUGIN_NOTICE_SOURCE, pluginId: input.pluginId }
-    return createUserMessage({ content: [{ type: MANAGER_SERVICE.textBlock, text: input.text }], source })
+    return createUserMessage({ content: [{ type: MANAGER_SERVICE.textBlock, text: input.text }], source: { ...PLUGIN_NOTICE_SOURCE, pluginId: input.pluginId } })
   }
+  /**
+   * `manager.notify`, the legacy ingress adapter (ARCH "Input contract"): a notice becomes its
+   * plugin's wake (`notices.js` noticeInputOf: waking by origin, non-waking as context, D2) through
+   * the same queue port as enqueueWake, keyed by its plugin id and dedupe key. The journal keeps the
+   * bounded dedupe and the stable notification id: written pending before the queue write and marked
+   * accepted after it, so a crash between the two is imported again (importLegacy), never lost. The
+   * first text of a key wins, as before. A traced caller must be the plugin it names (RULING b).
+   * Resolves to a legacy receipt: queued, held or duplicate, none of them delivery.
+   */
   async function notify(input) {
-    requirePublished()
-    // Before activation: a refused journal must not create or resume the manager session for nothing.
+    const caller = callerOf(this)
+    if (closed) throw new ExtensionError(CODE.closed, MEMBER.notify)
     requireJournal()
     input = JSON.parse(JSON.stringify(input))
-    if (isMail(input)) return notifyMail(input)
+    if (caller !== null && caller !== input?.pluginId) throw new WakeRefusal(WAKE_REFUSAL.invalid, MEMBER.notify)
+    if (isMail(input)) {
+      // Mail keeps its hand-off, which activates the manager: refused during an unpublished setup.
+      requirePublished()
+      return notifyMail(input)
+    }
     if (typeof input.dedupeKey === 'string' && input.dedupeKey.startsWith(MAIL_WAKE.prefix)) throw invalidMail()
-    return onManager(async (live) => {
-      requireQueue(live)
-      let entry = notices.get(input.dedupeKey)
-      if (dirty) await compact()
-      if (entry?.state === STATE.accepted) return { status: RECEIPT.duplicate }
-      if (!entry) {
-        const message = noticeMessage(input)
-        // Snapshot caller-owned data before the first disk await.
-        entry = JSON.parse(JSON.stringify({ ...input, message, state: STATE.pending }))
-        await save(entry)
-      }
-      return accept(live, entry)
+    // Checked before the first await, on the snapshot; the caller is already verified above.
+    noticeInputOf(input, { caller: null, member: MEMBER.notify })
+    const entry = await writer(async () => {
+      const known = notices.get(input.dedupeKey)
+      if (known !== undefined) return known
+      const fresh = { ...input, notificationId: randomUUID(), state: STATE.pending }
+      await saveNow(fresh)
+      return fresh
     })
+    if (entry.state === STATE.accepted) return { status: RECEIPT.duplicate }
+    await enqueue(noticeInputOf(entry, { caller: null, member: MEMBER.notify }), MEMBER.notify)
+    await markAccepted([entry])
+    return { status: entry.wake === true ? RECEIPT.queued : RECEIPT.held }
   }
   /**
    * Create or resume THE manager session without a turn (user decision 7.A, 2026-11-09: the
@@ -481,7 +497,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
    * outside core, such as the QQ plugin, which then follows manager.sessionId() as before.
    */
   function clearSession() {
-    return afterReady(MEMBER.clear, () => session.clear({ around: exclusive }))
+    return afterReady(MEMBER.clear, () => session.clear({ around: fence }))
   }
   /** ensureSession's gate: wait for appReady, run `activation`, resolve to its session id; refuse once retired. */
   async function afterReady(member, activation) {
@@ -502,60 +518,64 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     releases.add(retire)
     return Promise.race([work, release.promise]).finally(() => { releases.delete(retire) })
   }
-  async function recover(live) {
-    return exclusive(async () => {
-      for (const entry of [...notices.values()]) {
-        if (entry.state !== STATE.pending || isMail(entry)) continue
-        try { await accept(live, entry) }
-        catch (error) { logger?.warn('notification recovery remains pending (%s)', error?.code ?? error?.name) }
-      }
-      // Accepted means durable queue acceptance, not completed model work. Detect
-      // the restart cut even when the accepted marker itself survived.
-      for (const entry of notices.values()) {
-        if (!isMail(entry) && entry.wake && entry.state === STATE.accepted && live.status !== MANAGER_SERVICE.running && live.inbox && pendingMessage(live, entry.message.id)) {
-          logger?.warn('notification recovery requires host wake-existing support (%s)', CODE.wakeUnsupported)
-        }
-      }
-    })
+  /**
+   * Journal conversion (PLAN cutover step 4; notices.js journalImports): hand the queue, once, every
+   * non-mail notice it does not hold yet: pending ones (journaled, never queued: a crash between the
+   * two writes, or a pre-queue journal) with their own wake bit, held ones as context, and accepted
+   * waking ones whose ids `parked` names (proven still parked, unadmitted, in the restored host
+   * inbox). All valid imports go in one all-or-none queue update, then are marked accepted; a notice
+   * the new rules refuse (a non-waking heartbeat, say) is logged and left untouched in the journal
+   * for review, never imported or dropped. Resolves to the ids of the imported parked copies, which
+   * the caller must remove before the host releases restored work. Idempotent: a repeat imports
+   * nothing new, and the queue deduplicates by identity.
+   * @param {{parked?: ReadonlySet<string>}} [options]
+   */
+  async function importLegacy({ parked } = {}) {
+    requireJournal()
+    const { imported, remove } = journalImports([...notices.values()], { parked, isMail, pending: STATE.pending, accepted: STATE.accepted })
+    const valid = []
+    const inputs = []
+    for (const entry of imported) {
+      try {
+        inputs.push(noticeInputOf(entry, { caller: null, member: MEMBER.importLegacy }))
+        valid.push(entry)
+      } catch (error) { logger?.warn(MANAGER_SERVICE.quarantined, entry.dedupeKey, entry.pluginId, error?.code) }
+    }
+    if (inputs.length > 0) await enqueue(inputs, MEMBER.importLegacy)
+    await markAccepted(valid)
+    const ids = new Set(valid.map((entry) => entry.notificationId))
+    return remove.filter((id) => ids.has(id))
   }
 
-  // Admit held notices into the turn that is starting. Do not merge them into a new followup
-  // identity: a crash between mapping and insertion would otherwise leave no recoverable copy.
-  function injectHeld(live) {
-    const ids = indexFor(live).ids
-    for (const key of held) {
-      const entry = notices.get(key)
-      if (releasing.has(entry.message.id) || (entry.deliveryId && ids.has(entry.deliveryId))) continue
-      if (!ids.has(entry.message.id)) live.inject(entry.message)
-      releasing.add(entry.message.id)
-      void exclusive(async () => {
-        await flush()
-        await save({ ...entry, holding: false })
-      }).catch(() => { logger?.warn('held notification acceptance could not be persisted') })
-        .finally(() => { releasing.delete(entry.message.id) })
-    }
+  /**
+   * `manager.enqueueWake` (contracts FishballWakeManager): an extension's occurrences, checked at
+   * this boundary before any await (notices.js wakeInputOf: shape, derived origin, the traced caller
+   * is the producer it names, RULING b), then recorded by the queue port. Resolves once durably
+   * recorded; rejects with a WAKE_REFUSAL `code`.
+   */
+  async function enqueueWake(events) {
+    const options = { caller: callerOf(this), member: MEMBER.enqueue }
+    const inputs = Array.isArray(events) ? events.map((event) => wakeInputOf(event, options)) : wakeInputOf(events, options)
+    await enqueue(inputs, MEMBER.enqueue)
   }
-  // Session publication forbids reentrant appends. Defer only the injection to
-  // the microtask boundary: the first claim may already have happened, so the SDK
-  // admits this context on its next step in the same turn, without another wake.
-  // Do not put injection behind disk I/O in the serial queue: the turn could end.
-  const offTurn = ctx.on(MANAGER_SERVICE.event.sessionEvent, (eventSession, event) => {
-    const index = acceptance.get(eventSession)
-    if (index) observeAcceptance(index, event)
-    const live = current?.live
-    if (closed || eventSession !== live?.session || event.type !== MANAGER_SERVICE.event.turnStart || !held.size) return
-    queueMicrotask(() => {
-      if (closed || current?.live !== live) return
-      try { injectHeld(live) }
-      catch { logger?.warn('held notification injection failed') }
-    })
-  })
+  /**
+   * `manager.onTurnEnd` (contracts FishballWakeManager): the driver's turn facts. A traced caller's
+   * subscription also ends with that plugin's context, so an unloaded plugin leaves no listener.
+   */
+  function onTurnEnd(listener) {
+    if (typeof listener !== 'function') throw new TypeError(MANAGER_SERVICE.listenerMessage)
+    if (closed) throw new WakeRefusal(WAKE_REFUSAL.closed, MEMBER.turnEnd)
+    if (typeof turns?.onTurnEnd !== 'function') throw new WakeRefusal(WAKE_REFUSAL.unavailable, MEMBER.turnEnd)
+    const off = turns.onTurnEnd(listener)
+    let unbind
+    try { unbind = this?.[NOTICES.trackerOptions.property]?.effect(() => off, MANAGER_SERVICE.turnEndLabel) } catch { unbind = undefined }
+    return () => { off(); unbind?.() }
+  }
 
   function close() {
     closed = true
     for (const retire of releases) retire()
     releases.clear()
-    offTurn()
     mail.close()
     for (const registration of registrations) {
       registration.disposed = true
@@ -564,8 +584,12 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     registrations.clear()
     current = undefined
   }
+  // Traced (NOTICES.tracker): reached through a traced fishballInstance, `this.ctx` in its methods is
+  // the caller's context, which tells enqueueWake and notify the calling plugin (RULING b).
   const manager = Object.freeze({
+    [NOTICES.tracker]: NOTICES.trackerOptions,
     sessionId: () => session?.sessionId(), directReply: () => session?.directReply?.(), ensureSession, clearSession, registerSetup, notify, userTexts,
+    enqueueWake, onTurnEnd,
     registerMailWakePolicy: mail.register, refreshMailWakePolicy: mail.refresh, mailWakeStatus,
     // Refused whether or not a Stop is held: with the journal refused, a resume could not be made durable.
     resumeMailWakeAfterOwnerStop: async () => {
@@ -579,17 +603,21 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     },
   })
   return {
-    manager, start, setup, close, prepareMailWake: mail.prepare,
+    manager, start, setup, close, prepareMailWake: mail.prepare, importLegacy,
+    // Publication no longer replays notices into the session: the queue's driver owns every send.
     async published(live) {
       await mail.prepare(live)
       if (current?.live === live) current.published = true
-      await recover(live)
     },
     /** Wire to this generation's appReady.onReady only; inert once closed (or repeated). */
     markReady() { if (!closed) { ready = true; readiness.resolve() } },
+    /**
+     * At app ready: import unqueued notices into the queue (its driver activates the manager when
+     * work is due), and, for mail's hand-off, resume a recorded manager with unresolved mail.
+     */
     async resumePending() {
-      if ([...notices.values()].some((entry) => !isMail(entry) && (entry.state === STATE.pending || entry.wake))) await session.activate()
-      else if (session.recordedId?.() && [...notices.values()].some((entry) => isMail(entry) && !entry.delivery)) await session.activate()
+      await importLegacy()
+      if (session.recordedId?.() && [...notices.values()].some((entry) => isMail(entry) && !entry.delivery)) await session.activate()
     },
     bind(port) { session = port },
   }
