@@ -797,13 +797,14 @@ window.__ModuleLoader__.load({
             height: frame.base - frame.crown + edge, rx: frame.radius + edge / 2, fill: 'none' }))
       }
 
-      // The path is below native docks and never captures their pointer. Test the actual paint, including
-      // the curved rim, instead of extending a rectangular DOM target across the composer or the tab band.
-      function inSleeve(path, event) {
+      // While the returns travel around DSH, the seal already describes the native stack,
+      // including the gaps between panels. Count it only for dismissal, never for selection.
+      function inSleeve(refs, event) {
+        const path = refs.outline.current
         if (!path || (event.type === DSH.click && event.detail === 0)) return false
         const box = path.ownerSVGElement.getBoundingClientRect()
         const point = new DOMPoint(event.clientX - box.left, event.clientY - box.top)
-        return path.isPointInFill(point) || path.isPointInStroke(point)
+        return path.isPointInFill(point) || path.isPointInStroke(point) || refs.seal.current.isPointInFill(point)
       }
 
       function measureSleeve(refs, frame) {
@@ -956,7 +957,7 @@ window.__ModuleLoader__.load({
           React.useEffect(() => {
             const page = appRootOf(refs.root.current)
             const outside = (event) => event.target instanceof Element && page?.contains(event.target)
-              && event.target.closest(INSIDE) === null && !inSleeve(refs.outline.current, event)
+              && event.target.closest(INSIDE) === null && !inSleeve(refs, event)
             // Whether the last press and release were outside; null: none since the last click.
             const ends = { press: null, release: null }
             const onPress = (event) => { ends.press = outside(event); ends.release = null }
@@ -966,7 +967,7 @@ window.__ModuleLoader__.load({
               ends.press = null
               ends.release = null
               if (close) deck.close()
-              else if (deck.store.get().closing && inSleeve(refs.outline.current, event)) deck.open()
+              else if (deck.store.get().closing && inSleeve(refs, event)) deck.open()
             }
             const listeners = [[DSH.pointerDown, onPress], [DSH.pointerUp, onRelease], [DSH.click, onClick]]
             listeners.forEach(([type, listener]) => document.addEventListener(type, listener, true))
