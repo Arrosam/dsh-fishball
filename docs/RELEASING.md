@@ -78,8 +78,8 @@ leaked token) can no longer publish. Publishing from your terminal then needs yo
 2. Tag that commit `v<version>` and push the tag:
 
    ```bash
-   git tag v1.2.0-alpha.1
-   git push origin v1.2.0-alpha.1
+   git tag v1.3.0
+   git push origin v1.3.0
    ```
 
 3. **Actions → Publish to npm**: the `pack` job packs the 11 tarballs with the repository's packers

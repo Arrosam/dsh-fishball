@@ -1,20 +1,20 @@
 {
   "name": "fishball-integration-release",
-  "version": "1.0.0-alpha.1",
+  "version": "1.3.0",
   "private": true,
   "type": "module",
   "description": "Integration tests: the package boundaries across every Fishball package (imports, manifests, the shared library, what each package ships) and the release folder scripts/pack-v3.mjs writes (tarballs, SHA256SUMS, its checker, INSTALL.md run as written, offline installs with DSH's CLI). Never shipped.",
   "dependencies": {
-    "fishball-core": "1.1.0-alpha.1",
-    "fishball-ui": "1.0.0-alpha.1",
-    "fishball-shared": "1.1.0-alpha.1",
-    "fishball-heartbeat": "1.1.0-alpha.1",
-    "fishball-taskboard": "1.1.0-alpha.1",
-    "fishball-consultant": "1.1.0-alpha.1",
-    "fishball-mail-triage": "1.1.0-alpha.1"
+    "fishball-core": "1.3.0",
+    "fishball-ui": "1.3.0",
+    "fishball-shared": "1.3.0",
+    "fishball-heartbeat": "1.3.0",
+    "fishball-taskboard": "1.3.0",
+    "fishball-consultant": "1.3.0",
+    "fishball-mail-triage": "1.3.0"
   },
   "devDependencies": {
-    "fishball-test-helpers": "1.0.0-alpha.1"
+    "fishball-test-helpers": "1.3.0"
   },
   "scripts": {
     "test": "node ../../scripts/test.mjs fishball-integration-release"

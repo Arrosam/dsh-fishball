@@ -13,7 +13,7 @@
 import path from 'node:path'
 import { REPO } from 'fishball-test-helpers/packages'
 
-export const VERSION = '1.1.0-alpha.1'
+export const VERSION = '1.3.0'
 
 /** The Fishball packages (all of this repository's packages under test) and their roles. */
 export const FISHBALL = Object.freeze({

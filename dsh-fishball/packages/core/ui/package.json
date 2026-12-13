@@ -3,7 +3,7 @@
   "scripts": {
     "test": "node ../../../scripts/test.mjs fishball-ui"
   },
-  "version": "1.0.0-alpha.1",
+  "version": "1.3.0",
   "private": true,
   "type": "module",
   "files": [
@@ -34,10 +34,10 @@
     "./package.json": "./package.json"
   },
   "devDependencies": {
-    "fishball-page": "1.0.0-alpha.1",
-    "fishball-recommend-plugins": "1.0.0-alpha.1",
-    "fishball-shared": "1.1.0-alpha.1",
-    "fishball-test-helpers": "1.0.0-alpha.1"
+    "fishball-page": "1.3.0",
+    "fishball-recommend-plugins": "1.3.0",
+    "fishball-shared": "1.3.0",
+    "fishball-test-helpers": "1.3.0"
   },
   "dsh": {
     "client": {

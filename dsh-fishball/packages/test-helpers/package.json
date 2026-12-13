@@ -1,6 +1,6 @@
 {
   "name": "fishball-test-helpers",
-  "version": "1.0.0-alpha.1",
+  "version": "1.3.0",
   "private": true,
   "type": "module",
   "description": "Shared test tools for the Fishball packages: the current DSH and the release matrix, the SDK-bound importer, case names, waits, the package catalogue, DSH worlds, fake peers, scripted pages and a headless browser. Never shipped; no package under test imports it.",
@@ -42,7 +42,7 @@
     "test": "node ../../scripts/test.mjs fishball-test-helpers"
   },
   "devDependencies": {
-    "dsh-test-support": "1.0.0-alpha.1"
+    "dsh-test-support": "1.3.0"
   },
   "engines": {
     "node": ">=22.14"
