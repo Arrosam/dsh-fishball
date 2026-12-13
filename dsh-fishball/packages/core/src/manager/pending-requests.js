@@ -144,10 +144,10 @@ export const PENDING_REQUESTS = Object.freeze({
 
 const P = PENDING_REQUESTS
 
-// Older reminders were intentionally private. Stamp only new notices so cold reconciliation
-// never promotes their old prose or has to guess from text or wall-clock time.
+// Older reminders were intentionally private; notice-era ones carried this stamp so cold
+// reconciliation never promotes their old prose or guesses from text or wall-clock time. Queue-era
+// reminders are composite items of the `pending-request` origin; this reads the legacy history.
 const REPLY_SOURCE = Object.freeze({ ...PLUGIN_NOTICE_SOURCE, pluginId: P.pluginId, fishballPendingRequestReply: true })
-export const pendingRequestNoticeSource = () => REPLY_SOURCE
 export const isPendingRequestReplyNotice = (message) => isPluginNoticeFrom(message, P.pluginId)
   && message.source.fishballPendingRequestReply === REPLY_SOURCE.fishballPendingRequestReply
 
