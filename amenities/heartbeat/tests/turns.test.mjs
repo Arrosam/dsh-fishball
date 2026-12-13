@@ -249,7 +249,7 @@ row(ID.st02, 7, 'X2 create after the row loaded (resume): the count and anchor a
   assert.ok(s.w.tool(), 'the tool arrives with the manager')
   await s.expectFire(HALF_MS, 'remaining time from the rebuilt anchor')
 })
-row(ID.st02, 8, 'a config reload inside the interval re-arms the same gap with the same dedupeKey', async (t) => {
+row(ID.st02, 8, 'a config reload inside the interval re-arms the same gap with the same key', async (t) => {
   const s = await HeartbeatScenarioHelper.open(t, config(ROOMY))
   const reference = s.w
   await reference.turn(TURN.real)
@@ -260,5 +260,5 @@ row(ID.st02, 8, 'a config reload inside the interval re-arms the same gap with t
   await s.advance(HALF_MS)
   assert.equal(reference.notices.length, ONE, 'the reference fired once')
   assert.equal(reloaded.notices.length, ONE, 'the reloaded row fired once, at the same moment')
-  assert.equal(reloaded.notices[0].dedupeKey, reference.notices[0].dedupeKey, 'same gap → same dedupeKey')
+  assert.equal(reloaded.notices[0].key, reference.notices[0].key, 'same gap → same key')
 })

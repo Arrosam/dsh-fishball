@@ -1,30 +1,26 @@
-/**
- * HB-WAKE-UC-01 (wake-unified, the owner 2026-12-09: "所有的持续唤醒功能应该都走同一套逻辑，复用一样的代码"; the wake idle
- * trigger 2026-12-10 left the heartbeat's own wait, its interval, as the shared trigger's caller gap): the heartbeat
- * fires through fishball-shared/idle-wake. Static, over this package's own source files (index.js and src/**).
- */
-import assert from 'node:assert/strict'
-import { readdirSync, readFileSync } from 'node:fs'
-import path from 'node:path'
 import test from 'node:test'
+import assert from 'node:assert/strict'
+import { TURN } from './support/constants.mjs'
+import { config, HeartbeatScenarioHelper, ONE } from './support/scenario.mjs'
 
-const PACKAGE = path.join(import.meta.dirname, '..')
-const SHARED = Object.freeze({ module: 'fishball-shared/idle-wake', name: 'createIdleWake' })
-
-function sources() {
-  const out = [path.join(PACKAGE, 'index.js')]
-  const walk = (dir) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name)
-      if (entry.isDirectory()) walk(full)
-      else if (entry.name.endsWith('.js')) out.push(full)
-    }
-  }
-  walk(path.join(PACKAGE, 'src'))
-  return out.map((file) => readFileSync(file, 'utf8'))
-}
-
-test('HB-WAKE-UC-01: the heartbeat imports createIdleWake from \'fishball-shared/idle-wake\' (the one trigger of every persistent wake)', () => {
-  const pattern = new RegExp('import\\s*\\{[^}]*\\b' + SHARED.name + '\\b[^}]*\\}\\s*from\\s*[\'"]' + SHARED.module + '[\'"]')
-  assert.ok(sources().some((code) => pattern.test(code)), SHARED.name + ' is not imported from ' + SHARED.module)
+// A gap timer is not a second idle gate. Only core may wait on whenIdle().
+test('D3: publish at the interval even when idle notification is stuck', async (t) => {
+  const s = await HeartbeatScenarioHelper.open(t, config(ONE))
+  s.w.holdIdle()
+  await s.w.turn(TURN.real)
+  const tick = await s.expectFire()
+  assert.ok(tick.key.includes(s.w.session.id))
+  await s.w.releaseIdle()
+  await s.expectSilent('no repeated submission for this gap')
 })
+
+for (const [origin, work] of [['board', false], ['schedule', true], ['card-answer', true]]) {
+  test('D3: mixed heartbeat with ' + origin + ' at the count cap', async (t) => {
+    const s = await HeartbeatScenarioHelper.open(t, config(ONE))
+    const items = [['heartbeat', 'immediate'], [origin, origin === 'card-answer' ? 'context' : 'ordinary']]
+      .map(([type, kind], index) => ({ seq: index + 1, key: type, origin: type, class: kind, source: 'fishball-' + type, legacy: false }))
+    await s.w.turn([{ kind: 'fishball-wake', version: 1, items }])
+    if (work) await s.expectFire()
+    else await s.expectSilent('board work did not reset the consecutive count')
+  })
+}

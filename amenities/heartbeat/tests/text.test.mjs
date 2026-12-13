@@ -28,7 +28,7 @@ async function firstText(t, focus) {
   await s.w.turn(TURN.real)
   const notice = await s.expectFire(INTERVAL_MS, 'the first heartbeat')
   assertNoticeShape(notice)
-  return notice.text.split('\n')
+  return notice.summary.split('\n')
 }
 
 for (const [part, label, focus] of [[1, 'no focus set', undefined], [2, 'a focus set', FIXTURE.focus]]) {
