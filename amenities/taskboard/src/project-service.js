@@ -8,7 +8,7 @@ import { STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { checkFields, invalid, isRecord, refusal, revisedTask } from './input.js'
 import { newId, taskIn } from './board-context.js'
-import { withActivity, withStatus } from './tasks.js'
+import { withActivity, withNotice, withStatus } from './tasks.js'
 import { sessionOut } from './close.js'
 import { OWNER_TEXT } from './wake.js'
 import { createProject, deletionScope, projectArgs, projection, renameProject } from './projects.js'
@@ -37,18 +37,19 @@ function finalizeDeletion(doc, at) {
     task_ids: claim.task_ids, destination: projection(doc).ref(PROJECT.defaultId), sessions: claim.sessions,
   }
   const told = claim.caller === PROJECT.caller.owner || claim.sessions.some(({ outcome }) => outcome !== SESSION_OUTCOME.released)
-  const notice = { noticeId: newId(SCHEDULE.notice.close), taskIds: [], text: OWNER_TEXT.deleteNotice(deleted), wake: false }
+  const next = {
+    ...doc,
+    tasks: doc.tasks.map((task) => (tasks.has(task.id) ? revisedTask(task, { project_id: PROJECT.defaultId }, at) : task)),
+    projects: doc.projects.filter((item) => !removed.has(item.id)),
+    procedures: doc.procedures.filter((item) => !removed.has(item.project_id)),
+    deletion: null,
+    deletions: [...doc.deletions, { token: claim.token, deleted }].slice(-LIMITS.deletionReceipts),
+  }
   return {
     operationId: claim.operation_id,
-    doc: {
-      ...doc,
-      tasks: doc.tasks.map((task) => (tasks.has(task.id) ? revisedTask(task, { project_id: PROJECT.defaultId }, at) : task)),
-      projects: doc.projects.filter((item) => !removed.has(item.id)),
-      procedures: doc.procedures.filter((item) => !removed.has(item.project_id)),
-      deletion: null,
-      deletions: [...doc.deletions, { token: claim.token, deleted }].slice(-LIMITS.deletionReceipts),
-      outbox: told ? [...doc.outbox, notice] : doc.outbox,
-    },
+    doc: told ? withNotice(next, {
+      noticeId: SCHEDULE.notice.close + claim.operation_id, taskIds: [], text: OWNER_TEXT.deleteNotice(deleted), wake: false,
+    }) : next,
   }
 }
 

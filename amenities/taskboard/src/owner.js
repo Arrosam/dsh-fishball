@@ -108,7 +108,7 @@ class Drop extends TaskClose {
   settledNotice({ before, results }) { return this.parts.notice(before, results) }
 }
 
-/** Fishball hears of an approved task only for a session that could not be stopped or released. */
+/** The decision wakes Fishball; only a cleanup exception needs separate context. */
 class TaskApproval extends TaskClose {
   get ownerApproval() { return true }
   /** A final review closes the task only after its procedure's last stage, even one filed before that was checked (step reviews are StepApproval's). */
@@ -153,13 +153,13 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
     if (refused) throw refused
   }
 
-  /** Reserve the decision's stable coordinator message in the same commit as the status (`wake`: a flag, or a rule on the decided task). */
-  function recordDecision(doc, { taskId, reviewId }, { action, detail, feedback, closed, instruction, stepId, wake = true }, at) {
+  /** The review identifies one decision. Commit its fact with the status, even while the manager is busy. */
+  function recordDecision(doc, { taskId, reviewId }, { action, detail, feedback, wake = true, ...cause }, at) {
     const task = taskIn(doc, taskId)
     const next = withActivity(doc, taskId, ACTIVITY.review, feedback === undefined ? action : action + ': ' + feedback, at)
     return withNotice(next, {
-      noticeId: SCHEDULE.notice.owner + reviewId, taskIds: [taskId], ...(stepId ? { stepId } : {}),
-      text: REVIEW.notice(task, action, detail, feedback), wake: typeof wake === 'function' ? wake(task) : wake, owner: true, ...(closed ? { closed: true } : {}), ...(instruction ? { instruction: true } : {}),
+      noticeId: SCHEDULE.notice.owner + reviewId, taskIds: [taskId], reviewId, ...cause,
+      text: REVIEW.notice(task, action, detail, feedback), wake,
     })
   }
 
@@ -212,7 +212,7 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
     const feedback = args.feedback === undefined ? undefined : taskText(args.feedback, REVIEW.feedback, 'feedback')
     const step = stepReviewOf(board.read().tasks.find((task) => task.id === args.taskId), args.reviewId)
     // Not a task close: Fishball hears it once, as information; the gate or completion wakes it.
-    if (step) return ownerClose(OWNER_CLOSE.approveStep, args, { action: REVIEW.step.approved, detail: REVIEW.step.approvedDetail(step), feedback, wake: false })
+    if (step) return ownerClose(OWNER_CLOSE.approveStep, args, { action: REVIEW.step.approved, detail: REVIEW.step.approvedDetail(step), stepId: step.id, feedback, wake: false })
     return ownerClose(OWNER_CLOSE.approve, args, { action: REVIEW.approved, detail: REVIEW.approvedDetail, feedback, closed: true })
   }
 
@@ -250,7 +250,7 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
       const reopened = next.tasks[doc.tasks.indexOf(task)]
       next = withActivity(next, task.id, ACTIVITY.owner, OWNER_TEXT.reopenActivity(instruction), at)
       const text = OWNER_TEXT.reopenNotice(wakeEntry({ task: reopened, sessions: sessionsOf(next, task.id, stateOf) }), instruction)
-      return { doc: withNotice(next, { noticeId: newId(SCHEDULE.notice.wake), taskIds: [task.id], text, wake: true, owner: true, instruction: true }) }
+      return { doc: withNotice(next, { noticeId: newId(SCHEDULE.notice.wake), taskIds: [task.id], text, wake: true, instruction: true }) }
     })
     return { ...done, task: taskOut(args.taskId) }
   }

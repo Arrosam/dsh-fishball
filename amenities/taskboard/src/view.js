@@ -1,6 +1,5 @@
 /** The board as the read tool, the owner's routes and the page stream show it (contract §3–§4). Pure. */
 import { PROJECT } from './constants/projects.js'
-import { DELIVERY } from './constants/scheduling.js'
 import { SESSION_STATE, taskKind } from './constants/statuses.js'
 import { unfinishedCount } from './board.js'
 import { reviewOf } from './reviews.js'
@@ -25,10 +24,8 @@ function wakeOf(doc, task, sessions, step) {
   const wake = doc.wakes[unit.id]
   const lastAt = wake?.lastAt ?? wake?.issued?.at(-1)
   const own = step ? unitSessions(task, step, sessions) : sessions
-  const unconfirmed = doc.outbox.some((item) => item.unconfirmed && item.taskIds?.includes(task.id))
   const at = (state, nextAt) => ({
     state, reason: state, ...(nextAt === undefined ? {} : { nextAt }), ...(lastAt === undefined ? {} : { lastAt }),
-    ...(unconfirmed ? { delivery: DELIVERY.unconfirmed } : {}),
   })
   const ownerWaits = ownerStands(doc, task, unit)
   const due = dueUnits({ task, sessions }).filter((item) => !step || item.id === step.id)

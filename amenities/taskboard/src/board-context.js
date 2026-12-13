@@ -1,7 +1,7 @@
 /** What the board services share: new IDs, the Store interface, and the task lookups and answer shapes. */
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { TURN_OUTCOME, WAKE_ORIGIN, WAKE_PRODUCER } from 'fishball-shared/wake-source'
+import { TURN_OUTCOME, WAKE_CLASS, WAKE_ORIGIN, WAKE_PRODUCER } from 'fishball-shared/wake-source'
 import { WAKE_NOTICE } from 'fishball-shared/wake-notice'
 import { ID } from './constants/persistence.js'
 import { PAUSE_REASON, SCHEDULE } from './constants/scheduling.js'
@@ -206,12 +206,16 @@ function projection(doc, { stateOf, held }, available) {
 }
 
 /** Only a confirmed admission changes presentation history. A replay cannot move it backwards. */
-function settleFact(doc, { key, seq, payloadRef }, outcome, at) {
-  const refs = doc.legacy?.[key] ?? [payloadRef ?? {}]
+function settleFact(doc, { key, seq, payloadRef, class: wakeClass, wake }, outcome, at) {
+  // Only merged legacy records carry a wake bit per cause. New queue records store the
+  // derived class; a context such as step approval may still name its task.
+  const legacy = doc.legacy?.[key]
+  const refs = legacy ?? [payloadRef ?? {}]
+  const context = wakeClass === WAKE_CLASS.context || wake === false
   let next = doc
-  if (doc.legacy?.[key]) {
-    const { [key]: _done, ...legacy } = doc.legacy
-    next = { ...doc, legacy }
+  if (legacy) {
+    const { [key]: _done, ...remaining } = doc.legacy
+    next = { ...doc, legacy: remaining }
   }
   for (const ref of refs) for (const taskId of ref.taskIds ?? []) {
     const prior = next.wakes[taskId]
@@ -219,7 +223,7 @@ function settleFact(doc, { key, seq, payloadRef }, outcome, at) {
       const { approval: _approval, ...rest } = prior
       next = { ...next, wakes: { ...next.wakes, [taskId]: rest } }
     }
-    if (outcome !== FACT.admitted || ref.wake === false || ref.blockId || !doc.tasks.some((task) => task.id === taskId)) continue
+    if (outcome !== FACT.admitted || (legacy ? ref.wake === false : context) || ref.blockId || !doc.tasks.some((task) => task.id === taskId)) continue
     const ids = new Set([taskId, ...(ref.units ?? []).map(({ id }) => id)])
     if (ref.stepId) ids.add(ref.stepId)
     for (const id of ids) {
