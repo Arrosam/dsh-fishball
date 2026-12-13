@@ -695,7 +695,8 @@ window.__ModuleLoader__.load({
           const front = shown[0]
           return h('div', { className: kit.css.dock, [HOOK.pile]: true, [HOOK.stale]: health === kit.HEALTH.live ? undefined : health },
             state.sentNote ? h(SentLine, { copy, count: state.sentNote }) : null,
-            h(kit.StreamNotice, { health, lang }),
+            // While expanded the sheet owns the live retry control, not this inert origin.
+            state.open ? null : h(kit.StreamNotice, { health, lang }),
             front ? h('button', {
               ref: pile, type: 'button', className: C.pile, [A.kind]: front.kind, 'aria-label': copy.open, [HOOK.toggle]: true,
               [A.arrived]: state.arrived ? true : undefined, onClick: deck.open,
