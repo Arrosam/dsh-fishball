@@ -185,10 +185,10 @@ export function registerWatchdogLiveCases(sdk) {
   const START_REFUSALS = [
     ['an empty purpose (Watchdog\'s own check, before any start)', () => ({ purpose: ' ' }), WD.code.emptyPurpose, null],
     ['an unknown model → invalid-decision (declared)', () => ({ model: 'fbtest-no-such-model' }), REFUSAL.invalidDecision, REFUSAL.invalidDecision],
-    ['a relative folder → forbidden (shared)', () => ({ folder: 'relative/fbwd-folder' }), REFUSAL.forbidden, REFUSAL.forbidden],
-    ['a missing absolute folder → unknown-session (shared)', (f) => ({ folder: f + '-fbwd-missing' }), REFUSAL.unknownSession, REFUSAL.unknownSession],
+    ['a relative folder → forbidden (shared), with the folder advice', () => ({ folder: 'relative/fbwd-folder' }), REFUSAL.forbidden, REFUSAL.forbidden, WD.folderAdvice],
+    ['a missing absolute folder → unknown-session (shared), with the folder advice', (f) => ({ folder: f + '-fbwd-missing' }), REFUSAL.unknownSession, REFUSAL.unknownSession, WD.folderAdvice],
     ['an invisible title → limit-exceeded (shared)', () => ({ title: '\u200b' }), REFUSAL.limitExceeded, REFUSAL.limitExceeded],
-    ['an empty folder → invalid-arguments, not answerable → operation-failed', () => ({ folder: '' }), WD.code.operationFailed, REFUSAL.invalidArguments, WD.emptyFolderRefusal],
+    ['an empty folder → invalid-arguments, not answerable → operation-failed', () => ({ folder: '' }), WD.code.operationFailed, REFUSAL.invalidArguments, WD.emptyFolderRefusal + ' ' + WD.folderAdvice],
   ]
   row(sdk, 'WD-L13', 'DT (watchdog_session_start refusals over MCP)', 'empty purpose → empty-purpose; a start refusal keeps a declared or shared code and its message "session_start refused: <code>"; invalid-arguments (a K2 call code) → operation-failed with the K1 code in its message; nothing is created; every code is declared, shared or operation-failed', async (t) => {
     const { w, p } = await enabledWd(t, sdk)

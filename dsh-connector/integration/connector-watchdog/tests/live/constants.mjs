@@ -47,9 +47,14 @@ export const WD = Object.freeze({
   startRefused: (code, detail) => `session_start refused: ${code}${detail === undefined ? '' : ` (${detail})`}`,
   /**
    * dshConnectorSessions.start's refusal of an empty folder (the connector's shared argument wording,
-   * mcp-schema README "Refusals name the fields"). The folder advice is the MCP tool's only, not the service's.
+   * mcp-schema README "Refusals name the fields"), which the folder advice follows after a space.
    */
   emptyFolderRefusal: 'Invalid arguments: folder: expected a non-empty string',
+  /**
+   * session_start's folder advice, which dshConnectorSessions.start also gives for a placement refusal
+   * since b09540a60 (review M-1: a stand-in refuses a bad folder in the built-in's words).
+   */
+  folderAdvice: 'Set folder to a registered workspace ID or an absolute path to an existing directory. For workspace placement, use that workspace’s ID or its registered directory, not its display name.',
   driftType: 'contributed:dsh-connector-watchdog.drift',
   delegate: 'watchdog',
   code: Object.freeze({ forbidden: 'forbidden', conflict: 'conflict', notBriefed: 'not-briefed', emptyPurpose: 'empty-purpose', operationFailed: 'operation-failed' }),
