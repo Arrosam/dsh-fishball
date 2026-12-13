@@ -827,7 +827,8 @@ window.__ModuleLoader__.load({
         style.setProperty('--fb-content', pose.content)
         style.setProperty('--fb-rise', px(shape.dy))
         // Slide the pile out from behind the opaque front instead of fading its strokes and labels
-        // against the transcript. Its tabs share neither the overshoot nor the front's side clip.
+        // against the transcript. Keep the upper band open for tabs; the backs already have
+        // their own depth inset, so CSS clips only the excess beyond the moving sides.
         const backs = Math.max(0, shape.dy) + geometry.band * (1 - pose.label)
         const bottomClip = (offset) => px(Math.max(0, offset - shape.floor + LAYOUT.edgePx))
         style.setProperty('--fb-backs', px(backs))
