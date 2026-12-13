@@ -153,7 +153,7 @@ window.__ModuleLoader__.load({
         `.${C.optBody} .${C.approves}{display:inline-flex;align-items:center;gap:4px;color:var(--dsw-alias-state-warn-label);font-weight:600}`,
         `.${C.warn}{margin:6px 0 0;overflow-wrap:anywhere;color:var(--dsw-alias-state-warn-primary);font:var(--dsw-font-xxs-12)}`,
         // Skip sits at the block's end edge.
-        `.${C.foot}{display:flex;align-items:center;justify-content:flex-end;gap:8px;min-height:26px}`,
+        `.${C.foot}{position:relative;display:flex;align-items:center;justify-content:flex-end;gap:8px;min-height:26px}`,
         // The pick tooltip (the owner, 2026-12-11): above its option's end edge, fading in and out over the SAME
         // duration (MOTION.tip.fadeMs serves both), the fade-out starting after the hold; it never takes the pointer.
         `.${C.tip}{position:absolute;right:8px;bottom:calc(100% + 4px);z-index:3;max-width:calc(100% - 16px);padding:4px 8px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-label-primary);box-shadow:var(--dsw-shadow-lv2);color:var(--dsw-alias-bg-base);font:var(--dsw-font-xxs-12);pointer-events:none;animation:fb-deck-tip-in ${MOTION.tip.fadeMs}ms var(--fb-ease) both,fb-deck-tip-out ${MOTION.tip.fadeMs}ms var(--fb-ease) ${MOTION.tip.outAtMs}ms forwards}`,

@@ -9,6 +9,8 @@ window.__ModuleLoader__.load({
   factory() {
     function part() {
       const ASKS_UI = Object.freeze({
+        // Entry keys are JSON arrays; the empty string cannot be a card.
+        home: '', skipIndex: null,
         locale: 'fishball-asks',
         // The closed pile: DSH's session-scoped dock above the composer, before DSH's own docks there
         // (todo 0, goal 10, queue 20, both SDKs).
@@ -204,12 +206,13 @@ window.__ModuleLoader__.load({
 
       // The pick tooltip's words, the owner's literal string in every language (2026-12-11).
       const PICK_CLEARS = '再次点击以覆盖已输入文本'
+      const SKIP_CLEARS = 'click again to skip'
       const en = {
         waiting: 'Waiting for you',
         open: 'Open the questions',
         skip: 'Skip',
         pickAny: 'Pick any',
-        pickClears: PICK_CLEARS,
+        pickClears: PICK_CLEARS, skipClears: SKIP_CLEARS,
         notApproving: 'Typed text does not approve. To approve, pick the approving option.',
         tooLong: (max) => 'At most ' + max + ' characters.',
         'kind.ask': 'Question', 'kind.notice': 'Notice', 'kind.approval': 'Approval', 'kind.review': 'Review',
@@ -226,7 +229,7 @@ window.__ModuleLoader__.load({
         open: '打开问题',
         skip: '跳过',
         pickAny: '多选',
-        pickClears: PICK_CLEARS,
+        pickClears: PICK_CLEARS, skipClears: SKIP_CLEARS,
         notApproving: '输入的文字不会批准该请求。要批准，请选择批准选项。',
         tooLong: (max) => '最多 ' + max + ' 字。',
         'kind.ask': '问题', 'kind.notice': '通知', 'kind.approval': '审批', 'kind.review': '复核',
