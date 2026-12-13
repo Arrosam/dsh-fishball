@@ -927,16 +927,19 @@ for (const [mode, width, n, behind] of [['paired', GEOM.wide, 1, 0], ['paired', 
   })
 }
 
-deckCase('DECK-GEOM-01', 'sheet height', 'R5: section.fb-deck-sheet is as tall as the distance from the closest [data-conversation-scroll] ancestor\'s top to the seat\'s top', async (t) => {
+deckCase('DECK-GEOM-01', 'sheet height', 'R5: section.fb-deck-sheet is as tall as the distance from the closest [data-conversation-scroll] ancestor\'s top to the seat\'s base (the deck root\'s bottom)', async (t) => {
   const d = await opened(t, deckFrame(freeCards(3, 'FBTEST-SHEET')))
   const g = await geometry(d)
   assert.ok(g.sheet && g.scroll, 'sheet and scroll ancestor: ' + show(g))
-  const expected = g.root.top - g.scroll.top
+  const expected = g.root.bottom - g.scroll.top
   assert.ok(Math.abs(g.sheet.height - expected) <= GEOM.epsilon, 'sheet ' + g.sheet.height + ' vs ' + expected)
 })
 
 // ============================================================================ R5 the window height (design v5 ①, v4 ④)
-// Contract: while open, the <section> sheet's inline height is min(1080, max(0, round(root.top − scrollArea.top))) px
+// Contract: while open, the <section> sheet's inline height is min(1080, max(0, round(root.bottom − scrollArea.top))) px
+// (the seat's base: while open the deck root keeps only the Sleeve's hidden origin bar in flow (3f4bc8f27, DESIGN "Show
+// the deck": the real bar grows into the card), so the window reaches down past it to where DSH's composer stack begins;
+// before the Sleeve the open root held nothing in flow, and its top and bottom were one line)
 // (UI-4, the owner 2026-12-11: a cap of 720 CSS px, raised by 50% to 1080 by the rework item 2, 2026-12-12), the
 // scroll area being the root's closest [data-conversation-scroll] ancestor (reference top 0 without one).
 // Measured on mount; re-measured on a root resize, a scroll-area resize, window 'resize' and a scroll event on
@@ -994,14 +997,14 @@ const HEIGHT_PROBE = String(function installHeightProbe(spec, hooks, step, cap) 
     const r = root()
     if (!r) return null
     const ref = r.closest('[data-conversation-scroll]')
-    const raw = r.getBoundingClientRect().top - (ref ? ref.getBoundingClientRect().top : 0)
+    const raw = r.getBoundingClientRect().bottom - (ref ? ref.getBoundingClientRect().top : 0)
     return { inline: r.querySelector(hooks.sheet)?.style.height ?? null, raw, expected: Math.min(cap, Math.max(0, Math.round(raw))) + 'px', box: r.querySelector(hooks.sheet)?.getBoundingClientRect().height ?? null }
   }
   const grow = (el, prop) => { el.style[prop] = (el.getBoundingClientRect().height + step) + 'px' }
   window.heightProbe = {
     measure,
     listeners: () => listeners.length,
-    /** Move the seat (no size change, no event) so that root.top − reference top = distance; answers the new distance. */
+    /** Move the seat (no size change, no event) so that root.bottom − reference top = distance; answers the new distance. */
     place(distance) {
       const now = measure().raw
       seat.style.position = 'relative'
@@ -1061,7 +1064,7 @@ async function assertStays(d, inline, note) {
   return m
 }
 
-deckCase('DECK-HEIGHT-ST-01', 'open', 'R5 height: on open the sheet\'s inline height is round(root.top − scroll area top) px', async (t) => {
+deckCase('DECK-HEIGHT-ST-01', 'open', 'R5 height: on open the sheet\'s inline height is round(root.bottom − scroll area top) px', async (t) => {
   const d = await heightDeck(t)
   const m = await assertMeasured(d, 'measured on mount')
   assert.ok(m.raw > 0, 'precondition: the seat is below the scroll area top: ' + show(m))
@@ -1102,7 +1105,7 @@ deckCase('DECK-HEIGHT-ST-03', 'no move', 'R5 height: a scroll event without any 
 // BVA of the distance around the clamp at 0 and the rounding: distance → px.
 const DISTANCES = Object.freeze([[-HEIGHT.move, 0], [-1, 0], [-0.25, 0], [0, 0], [0.25, 0], [0.75, 1], [1, 1], [HEIGHT.move + 0.25, HEIGHT.move], [HEIGHT.move + 0.75, HEIGHT.move + 1]])
 for (const [distance, px] of DISTANCES) {
-  deckCase('DECK-HEIGHT-BVA-01', 'distance ' + distance, 'R5 height: root.top − scroll area top = ' + distance + 'px, then a scroll event → ' + px + 'px (rounded, never negative)', async (t) => {
+  deckCase('DECK-HEIGHT-BVA-01', 'distance ' + distance, 'R5 height: root.bottom − scroll area top = ' + distance + 'px, then a scroll event → ' + px + 'px (rounded, never negative)', async (t) => {
     const d = await heightDeck(t)
     await assertMeasured(d, 'on open')
     const raw = await place(d, distance)
@@ -1127,7 +1130,7 @@ for (const [row, ancestor] of [['scroll ancestor', true], ['no scroll ancestor',
   deckCase('DECK-HEIGHT-DT-01', row, 'R5 height: with the column ' + HEIGHT.pageOffset + 'px down the page and ' + (ancestor ? 'a' : 'no') + ' [data-conversation-scroll] ancestor, the reference top is ' + (ancestor ? 'that ancestor\'s top' : '0'), async (t) => {
     const d = await heightDeck(t, { before: (x) => x.run('(() => { document.body.style.paddingTop = ' + show(HEIGHT.pageOffset + 'px') + '; ' + (ancestor ? '' : 'document.querySelector("[data-conversation-scroll]").removeAttribute("data-conversation-scroll"); ') + 'return true })()') })
     const m = await assertMeasured(d, 'on open')
-    const top = await d.run('document.querySelector(' + show(HOOK.deck) + ').getBoundingClientRect().top')
+    const top = await d.run('document.querySelector(' + show(HOOK.deck) + ').getBoundingClientRect().bottom')
     const scrollTop = await d.run('document.getElementById(' + show(d.spec.ids.scroll) + ').getBoundingClientRect().top')
     assert.equal(scrollTop, HEIGHT.pageOffset, 'precondition: the column starts ' + HEIGHT.pageOffset + 'px down')
     assert.equal(m.inline, Math.max(0, Math.round(ancestor ? top - scrollTop : top)) + 'px')
@@ -1189,7 +1192,7 @@ deckCase('DECK-HEIGHT-ST-06', 'unmount', 'R5 height: open adds a scroll listener
 /** A column taller than the cap (CSS px): the measured distance on open is far above 1080. */
 const TALL = Object.freeze({ column: 2000 })
 for (const [distance, px] of [[OLD_MAX_SHEET_PX + 1, OLD_MAX_SHEET_PX + 1], [MAX_SHEET_PX - 1, MAX_SHEET_PX - 1], [MAX_SHEET_PX, MAX_SHEET_PX], [MAX_SHEET_PX + 1, MAX_SHEET_PX], [2400, MAX_SHEET_PX]]) {
-  deckCase('DECK-HEIGHT-BVA-03', 'measured ' + distance, 'UI-4: root.top − scroll area top = ' + distance + 'px, then a scroll event → the sheet is ' + px + 'px tall (inline height and its box; never more than ' + MAX_SHEET_PX + 'px)', async (t) => {
+  deckCase('DECK-HEIGHT-BVA-03', 'measured ' + distance, 'UI-4: root.bottom − scroll area top = ' + distance + 'px, then a scroll event → the sheet is ' + px + 'px tall (inline height and its box; never more than ' + MAX_SHEET_PX + 'px)', async (t) => {
     const d = await heightDeck(t, { height: TALL.column, scriptOpen: true })
     await assertMeasured(d, 'on open')
     const raw = await place(d, distance)

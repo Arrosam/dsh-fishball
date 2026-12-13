@@ -604,8 +604,16 @@ async function loadDeck() {
 function deckState() {
   const q = (s, r = document) => r.querySelector(s)
   const qa = (s, r = document) => [...r.querySelectorAll(s)]
-  const text = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : null)
-  const shown = (el) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'
+  // Inert content is neither perceivable nor interactive: while the window is open the Sleeve keeps the closed bar mounted
+  // as its origin (aria-hidden, inert, transparent) for the close motion, and that bar, its text and its sent note are not
+  // shown (DESIGN "Show the deck": the bar's text hands over to the tab label).
+  const text = (el) => {
+    if (!el) return null
+    const copy = el.cloneNode(true)
+    for (const hidden of copy.querySelectorAll('[inert]')) hidden.remove()
+    return copy.textContent.replace(/\s+/g, ' ').trim()
+  }
+  const shown = (el) => !!el && !el.closest('[inert]') && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'
   const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } }
   const pileEl = q('[data-fishball-asks]')
   const toggle = pileEl && q('[data-fishball-asks-toggle]', pileEl)
