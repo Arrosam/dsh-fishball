@@ -968,9 +968,9 @@ window.__ModuleLoader__.load({
           // The expanded card (expandedKeyOf), never a front of the window's own reckoning.
           const front = shown.find((entry) => entry.key === expandedKeyOf(state))
           const frontKey = front?.key
-          // DSH's composer draft: the expanded question's answer, what its options show as picked.
-          // Only the draft bound to this card is its answer (M1): until the composer is rebound, the card reads no text.
-          const text = deck.boundTo(frontKey) ? composer.draft : ''
+          // A projected review owns a question slot; a contributed review uses the owner's chat.
+          // Until the composer is rebound, never show the previous slot's draft on the new front.
+          const text = deck.boundTo(front?.row ? ASKS_UI.home : frontKey) ? composer.draft : ''
           // A card always opens at its top, message first (v5 ③).
           const markMore = () => {
             const scroll = refs.scroll.current

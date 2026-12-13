@@ -151,7 +151,9 @@ window.__ModuleLoader__.load({
           h('div', { className: C.body },
             h('div', { className: C.scrollWrap },
               h('div', { ref: scroll, className: C.scroll, onScroll, [ASKS_UI.scrollHook]: true },
-                h(Message, { entry, copy, lang, onZoom }, entry.row ? renderRow(entry.row) : null),
+                h(Message, { entry, copy, lang, onZoom },
+                  entry.row ? renderRow(entry.row) : null,
+                  entry.kind === ASKS_UI.kinds.review && text ? h('p', { className: C.detail, style: { whiteSpace: 'pre-wrap' } }, text) : null),
                 entry.answerable ? h(AnswerBlock, { entry, copy, text, chosen, locked, tip, refused, onPick, onSkip }) : null))))
       }
 
