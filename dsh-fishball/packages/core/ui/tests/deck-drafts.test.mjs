@@ -59,10 +59,14 @@
  *     passes; another conversation's composer history is not held by the manager conversation's fence. Switching cards
  *     while the stream is stale or closed (the browser-verified repro: Notes / Web) writes the target card's own draft
  *     (never the previous card's text or its later edit) and raises the fence for that write; Enter stays swallowed.
+ * NEW-1 residual (the final re-review, 2026-12-14) DSH's Lexical merges consecutive typing of one kind inside its
+ *     1,000 ms window into one undo entry: typing after an accepted answer or Skip that continues the retained late edit
+ *     inside the window never lets an undo or redo bring back the submitted / discarded text; the next card's own ordinary
+ *     edit keeps its undo and redo (deck-live `mergeTyping`, the editor clock held by the case).
  * Techniques: ST (switch → back, send in flight → 200 / refusal, skip → frame drop, close → reopen, reload, undo states),
  * DT (R2 composer text × kept draft; R10 phases; R11 how the card went × a kept draft; H1 phase × window × edited;
  * M1 chips × command; M2 stored fields), EP (R4 send ways; M2 malformed stored data), BVA (H1 the same text re-typed:
- * another draftRev; M1 undo back to exactly the written text).
+ * another draftRev; M1 undo back to exactly the written text; the merge window's end).
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
@@ -1042,14 +1046,14 @@ async function typedOnA(t, make, { undos = 0, cleared = false } = {}) {
 }
 /** The marks before a pick: setDraft calls and the drafts shown so far. */
 const pickMark = async (d) => ({ setDrafts: (await d.setDrafts()).length, timeline: (await d.timeline()).length })
-/** Every gesture of 'list', WALK times each: after each the draft satisfies 'ok' and is never one of A's texts. */
-async function walk(d, list, ok, note) {
+/** Every gesture of 'list', WALK times each: after each the draft satisfies 'ok' and is never one of A's texts (or 'banned'). */
+async function walk(d, list, ok, note, banned = A_TEXTS) {
   for (const [name, type, init] of list) {
     for (let i = 1; i <= WALK; i++) {
       await gestureOn(d, type, init)
       await d.settle()
       const draft = (await d.input()).draft
-      assert.ok(!A_TEXTS.includes(draft), note + ': ' + name + ' #' + i + ' brought back A\'s text ' + show(draft))
+      assert.ok(!banned.includes(draft), note + ': ' + name + ' #' + i + ' brought back a previous owner\'s text ' + show(draft))
       assert.ok(ok(draft), note + ': ' + name + ' #' + i + ': ' + show(draft))
     }
   }
@@ -1126,9 +1130,14 @@ deckCase('DECK-DRAFT-NH3-ST-05', 'confirmed overwrite', 'N-H3: A typed in three 
   await assertIsolated(d, m, [LINT], 'after the overwrite')
 })
 
-/** The owner's own step after a deck write: types 'typed'; for each redo gesture one undo returns to 'base', the gesture redoes 'typed'. */
-async function assertOwnStepRedoes(d, base, typed, note) {
-  await d.setDraft(typed)
+/**
+ * The owner's own step after a deck write: types 'typed' (or each of its drafts in turn: one burst when they merge); for each
+ * redo gesture one undo returns to 'base', the gesture redoes the last typed draft.
+ */
+async function assertOwnStepRedoes(d, base, burst, note) {
+  const steps = [burst].flat()
+  for (const step of steps) await d.setDraft(step)
+  const typed = steps.at(-1)
   const [undoName, undoType, undoInit] = UNDO[0]
   for (const [name, type, init] of REDO) {
     await gestureOn(d, undoType, undoInit)
@@ -1229,6 +1238,88 @@ for (const [row, send] of LATE_AFTER) {
     assert.equal(await boundKey(d), null, 'precondition: bound to no card')
     await walk(d, UNDO, (x) => x === DR.meanwhile, 'undo over the retained late edit')
     assert.equal((await d.input()).draft, DR.meanwhile, 'the late edit preserved')
+  })
+}
+
+// ---------------------------------------------------------------------------- NEW-1 residual: DSH's Lexical merges continued typing
+/**
+ * The final re-review's residual of NEW-1 (2026-12-14): DSH's editor (0.2.2-rc.5, registerHistory with
+ * HISTORY_MERGE_DELAY_MS) merges consecutive typing of one kind into ONE undo entry while each keystroke comes less than
+ * that window after the previous update. Typing after a settlement inside the window continues the late edit's entry, so
+ * one undo would step past the late edit to the submitted (or discarded) text unless the deck holds it. These cases open
+ * the page with `mergeTyping` (deck-live models that rule) and hold the editor's clock, so "inside the window" is the
+ * case's `advanceEditorClock`, never the machine's speed.
+ */
+const MERGE = Object.freeze({
+  submitted: 'FBTEST A submitted', late: 'FBTEST A late', more: Object.freeze(['x', 'y']),
+  /** The owner's ordinary typing on the next card, in two keystroke runs that merge into one entry. */
+  own: Object.freeze(['FBTEST b1', 'FBTEST b1 b2']),
+  /**
+   * How long after the late edit the owner goes on typing (BVA on Lexical's strict `now < previous + delay`): the repro's
+   * 155ms, the last merging moment and the window's end (a new undo entry, the committed model's case).
+   */
+  gaps: Object.freeze([['155ms later', 155], ['1ms inside the window', DECK_LIVE.lexical.mergeMs - 1], ['at the window\'s end', DECK_LIVE.lexical.mergeMs]]),
+})
+/** The drafts the owner typed by appending MERGE.more to 'base', one keystroke run each: [base + 'x', base + 'xy']. */
+const appended = (base) => MERGE.more.map((_, i) => base + MERGE.more.slice(0, i + 1).join(''))
+/** A and B free cards on a page whose typing merges as DSH's does, the editor clock held; A's text typed as MERGE.submitted. */
+async function mergingOnA(t) {
+  const [A, B] = [freeCard('A'), freeCard('B')]
+  const d = await deckOf(t, [A, B], { history: true, mergeTyping: true })
+  await d.holdEditorClock()
+  await d.setDraft(MERGE.submitted)
+  return { d, A, B }
+}
+deckCase('DECK-DRAFT-MERGE-BVA-01', 'the harness merge model', 'deck-live mergeTyping (the model the NEW-1 residual rows stand on, on A with nothing written by the deck): appending text right after typing, and 1ms inside the window, merges into the same undo entry; at the window\'s end a new entry; deleting after inserting a new entry, more deleting merges; an undo ends the run (the next typing pushes and clears the redo stack)', async (t) => {
+  const { d } = await mergingOnA(t)
+  const steps = [
+    ['typing appended at once merges', 0, MERGE.submitted + ' 1', [''], []],
+    ['1ms inside the window merges', DECK_LIVE.lexical.mergeMs - 1, MERGE.submitted + ' 12', [''], []],
+    ['at the window\'s end pushes', DECK_LIVE.lexical.mergeMs, MERGE.submitted + ' 123', ['', MERGE.submitted + ' 12'], []],
+    ['a delete after inserting pushes', 0, MERGE.submitted + ' 12', ['', MERGE.submitted + ' 12', MERGE.submitted + ' 123'], []],
+    ['a further delete merges', 0, MERGE.submitted + ' 1', ['', MERGE.submitted + ' 12', MERGE.submitted + ' 123'], []],
+  ]
+  for (const [note, gap, text, undo, redo] of steps) {
+    await d.advanceEditorClock(gap)
+    await d.setDraft(text)
+    assert.deepEqual(await d.history(), { undo, current: text, redo }, note)
+  }
+  const [, type, init] = UNDO[0]
+  assert.equal((await gestureOn(d, type, init)).reached, true, 'precondition: an undo on A\'s own typing reaches the editor')
+  assert.deepEqual(await d.history(), { undo: ['', MERGE.submitted + ' 12'], current: MERGE.submitted + ' 123', redo: [MERGE.submitted + ' 1'] }, 'the undo')
+  await d.setDraft(MERGE.submitted + ' 1234')
+  assert.deepEqual(await d.history(), { undo: ['', MERGE.submitted + ' 12', MERGE.submitted + ' 123'], current: MERGE.submitted + ' 1234', redo: [] }, 'typing after an undo pushes')
+})
+for (const [row, send] of LATE_AFTER) {
+  for (const [gap, gapMs] of MERGE.gaps) {
+    deckCase('DECK-DRAFT-NH3-ST-12', row + ', ' + gap, 'NEW-1 residual (continued typing across settlement): typing merges as DSH\'s Lexical does; A\'s text typed; ' + row + ' sent with the route holding it; the owner edits it to a late text; taken → the late edit stays, unbound; the owner appends "x" ' + gap + ', then "y" → every undo and redo gesture ' + WALK + ' times never shows the submitted text: it shows the late edit or the owner\'s later typing (an undo of that independent edit, or held)', async (t) => {
+      const { d, B } = await mergingOnA(t)
+      await d.reply({ hold: true, status: 200, json: { ok: true } })
+      await send(d)
+      await untilValue(() => d.posts(), (p) => p.length === 1)
+      await d.setDraft(MERGE.late)
+      await d.release()
+      await until(d, (x) => x.deck?.front?.key === entryKey(B))
+      await sleep(QUIET_MS)
+      assert.equal((await d.input()).draft, MERGE.late, 'precondition: the late edit stays')
+      assert.equal(await boundKey(d), null, 'precondition: bound to no card')
+      await d.advanceEditorClock(gapMs)
+      const later = appended(MERGE.late)
+      for (const text of later) await d.setDraft(text)
+      const own = [MERGE.late, ...later]
+      await walk(d, [...UNDO, ...REDO], (x) => own.includes(x), 'after the continued typing', [MERGE.submitted])
+    })
+  }
+  deckCase('DECK-DRAFT-NH3-ST-13', row, 'NEW-1 residual (the new owner\'s own history): typing merges as DSH\'s Lexical does; A\'s text typed; ' + row + ' taken → B in front owning the emptied composer; the owner types on B at once in two keystroke runs (one merged entry) → for each redo gesture one undo returns to \'\' and the redo brings B\'s text back; further undos held at \'\', redos bring back only B\'s text; never the submitted text', async (t) => {
+    const { d, B } = await mergingOnA(t)
+    await confirmBy(d, () => send(d))
+    assert.equal(await frontKey(d), entryKey(B), 'precondition: B in front')
+    await assertDraft(d, '', 'precondition: the submitted text cleared')
+    assert.equal(await untilValue(() => boundKey(d), (key) => key === entryKey(B)), entryKey(B), 'precondition: B owns the composer')
+    const typed = MERGE.own.at(-1)
+    await assertOwnStepRedoes(d, '', MERGE.own, 'B\'s own edit')
+    await walk(d, UNDO, (x) => x === '', 'further undos', [MERGE.submitted])
+    await walk(d, REDO, (x) => x === typed, 'redo of B\'s own edit', [MERGE.submitted])
   })
 }
 
