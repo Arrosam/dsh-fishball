@@ -30,11 +30,11 @@
  *   when Fishball sees it and mixes it with other work; nothing here reads idleness or sends to DSH.
  *   The calendar still collapses missed occurrences, and a task has at most one occurrence pending,
  *   so its next one is armed only once that one settled. The queue hands each occurrence back
- *   (`wakeSource`): `isCurrent` before rendering it (an occurrence of a deleted or retimed reminder
+ *   (`wakeSource`, its `registerSource` view): `isCurrent` before rendering it (an occurrence of a deleted or retimed reminder
  *   is no longer current and is not presented; a message already handed over is not retracted), and
  *   `settle` with its outcome, the existing rule applied to that occurrence only: admitted by the
- *   session records the delivery; dropped (a user Stop of the turn that claimed it, or a removal) does
- *   not (the user's decision 2026-11-18: "如果被停止了就丢掉"); either way a one-shot reminder is
+ *   session records the delivery; dismissed (a user Stop of the turn that claimed it, or a removal)
+ *   or discarded does not (the user's decision 2026-11-18: "如果被停止了就丢掉"); either way a one-shot reminder is
  *   removed and a recurring one moves on. A retryable end (owner teardown) is the queue's: the event
  *   stays queued, with no callback. A restart enqueues every pending occurrence again under the same
  *   key (an idempotent replay), and the queue replays outcomes it could not apply (the tool's
@@ -50,6 +50,7 @@ import { mkdir, open, rename, writeFile } from 'node:fs/promises'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { WAKE_REFUSAL } from 'fishball-shared/wake-source'
 import { renderJson } from '../tool-output.js'
+import { WAKE_STORE } from '../wake-queue/store.js'
 import { REMINDER_OCCURRENCE, REMINDER_WAKE, TOOL } from './reminder-tools.js'
 import {
   advance,
@@ -88,7 +89,7 @@ const MESSAGE = Object.freeze({
   subagent: 'A delegated subagent cannot use scheduled tasks.',
   // Log-only (a delivery's failure code is the error's name).
   noQueue: 'no wake queue is configured',
-  outcome: 'a reminder occurrence settles only as admitted or dropped',
+  outcome: 'a reminder occurrence settles only with a wake-queue outcome',
   toolSelector: 'the tool selector is malformed.',
   id: 'the reminder id must be a non-empty trimmed string.',
   createSelector: 'schedule_create accepts exactly one of after_seconds, at, every_seconds, daily, weekly, or cron.',
@@ -410,7 +411,7 @@ async function readBounded(file, maxBytes) {
  *   close: () => void }}
  *   `registerTools` registers the four schedule tools into the given DSH `tools` service (an agent
  *   scope's) and returns one disposer that removes all four; `wakeSource` is this producer's view for
- *   the queue (the module header; `REMINDER_WAKE.outcome`); `close` stops delivery and the timer
+ *   the queue (the module header; `WAKE_STORE.outcome`); `close` stops delivery and the timer
  *   (idempotent; the row's effect calls it too).
  */
 export function createReminders(ctx, options = {}) {
@@ -610,9 +611,9 @@ export function createReminders(ctx, options = {}) {
     payloadRef: REMINDER_WAKE.ref(task.record.id, task.pending.messageId),
   })
 
-  /** The task whose pending occurrence a queue item names, by its key and ref (undefined: no longer current). */
-  const taskOfItem = (item) => tasks.find((task) => task.record.id === item?.ref?.reminderId
-    && task.pending?.messageId === item.ref.occurrenceId && REMINDER_WAKE.key(task.sessionId, task.pending.messageId) === item.key)
+  /** The task whose pending occurrence a queue record names, by its key and payloadRef (undefined: no longer current). */
+  const taskOfItem = (record) => tasks.find((task) => task.record.id === record?.payloadRef?.reminderId
+    && task.pending?.messageId === record.payloadRef.occurrenceId && REMINDER_WAKE.key(task.sessionId, task.pending.messageId) === record.key)
 
   /**
    * Enqueues each pending occurrence the queue has not recorded in this process, oldest first, one
@@ -640,14 +641,16 @@ export function createReminders(ctx, options = {}) {
   }
 
   /**
-   * The queue's outcome of one occurrence (`REMINDER_WAKE.outcome`): admitted records its receipt,
-   * dropped does not; either way a one-shot reminder is removed and a recurring one moves on to its
-   * next occurrence. Idempotent: an occurrence no longer pending (settled before, or its reminder
+   * The queue's outcome of one occurrence (wake-queue/store.js `WAKE_STORE.outcome`): admitted
+   * records its receipt; dismissed (a Stop of its claiming turn, a removal) and discarded (withdrawn
+   * or obsolete before handoff) do not; either way a one-shot reminder is removed and a recurring one
+   * moves on to its next occurrence, since the queue holds a settled key as terminal and would never
+   * hand it over again. Idempotent: an occurrence no longer pending (settled before, or its reminder
    * changed or deleted meanwhile) is left alone. Rejects when the store could not record it, so the
    * queue keeps the outcome and replays it.
    */
   function settle(item, outcome) {
-    if (!Object.values(REMINDER_WAKE.outcome).includes(outcome)) return Promise.reject(new TypeError(MESSAGE.outcome))
+    if (!Object.values(WAKE_STORE.outcome).includes(outcome)) return Promise.reject(new TypeError(MESSAGE.outcome))
     return mutate(async () => {
       // A replayed outcome can come before the store loaded: read it first, never settle against an empty list.
       await ready
@@ -662,7 +665,7 @@ export function createReminders(ctx, options = {}) {
         next[index] = Object.freeze({
           ...withoutPending(task),
           record: Object.freeze({ ...task.record, scheduledAt: pending.nextScheduledAt }),
-          ...(outcome === REMINDER_WAKE.outcome.admitted ? { lastDelivery: { scheduledAt: pending.occurrenceAt, deliveredAt: settledAt } } : {}),
+          ...(outcome === WAKE_STORE.outcome.admitted ? { lastDelivery: { scheduledAt: pending.occurrenceAt, deliveredAt: settledAt } } : {}),
           updatedAt: settledAt,
         })
       }
@@ -912,9 +915,10 @@ export function createReminders(ctx, options = {}) {
   void ready.then(() => requestDrive())
 
   /**
-   * This producer's view for the queue (module header). `isCurrent` is synchronous (no read, no
-   * await) and reads the loaded store: before `ready` settles it answers false for every item, so
-   * the queue awaits `ready` (it never rejects) before it may treat an item as no longer current.
+   * This producer's view for the queue (wake-queue/queue.js `registerSource`; module header).
+   * `isCurrent` is synchronous (no read, no await) and reads the loaded store: before `ready` settles
+   * it answers false for every record, which only holds them back, so the composition awaits `ready`
+   * (it never rejects) before it registers the view and replays outcomes.
    */
   const wakeSource = Object.freeze({
     origin: REMINDER_WAKE.origin,

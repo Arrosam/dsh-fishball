@@ -38,6 +38,4 @@ export const REMINDER_WAKE = Object.freeze({
   source: REMINDER_SOURCE,
   key: (sessionId, occurrenceId) => `${sessionId}:${occurrenceId}`,
   ref: (reminderId, occurrenceId) => Object.freeze({ reminderId, occurrenceId }),
-  /** How a settled occurrence ended: admitted by the session (delivered), or dropped (an owner Stop of its claiming turn, a removal). */
-  outcome: Object.freeze({ admitted: 'admitted', dropped: 'dropped' }),
 })
