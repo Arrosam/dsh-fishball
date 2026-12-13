@@ -16,9 +16,9 @@
 </p>
 
 <p>
-  <a href="https://www.npmjs.com/package/dsh-fishball-bundle"><img alt="npm alpha" src="https://img.shields.io/npm/v/dsh-fishball-bundle/alpha?label=npm%20alpha&color=22d3ee&labelColor=0c1219"></a>
+  <a href="https://www.npmjs.com/package/dsh-fishball-bundle"><img alt="npm" src="https://img.shields.io/npm/v/dsh-fishball-bundle?label=npm&color=22d3ee&labelColor=0c1219"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-5eead4?labelColor=0c1219"></a>
-  <img alt="DSH" src="https://img.shields.io/badge/DSH-0.2.1--rc.5%20%7C%200.2.2--rc.1-a78bfa?labelColor=0c1219">
+  <img alt="DSH" src="https://img.shields.io/badge/DSH-%E2%89%A5%200.2.2--rc.3%20(0.2.2%20line)-a78bfa?labelColor=0c1219">
   <br>
   <img alt="Protocol" src="https://img.shields.io/badge/protocol-MCP%20%2B%20OAuth%202.1-38bdf8?labelColor=0c1219">
   <img alt="Node" src="https://img.shields.io/badge/node-%E2%89%A5%2024.9-3c873a?logo=nodedotjs&logoColor=white&labelColor=0c1219">
@@ -26,6 +26,49 @@
 </p>
 
 </div>
+
+---
+
+## At a glance
+
+Fishball is a personal agent for DeepSeek Harness (DSH). It looks after your other DSH sessions so that you only step in when a session really needs you.
+
+- **Fewer interruptions.** Hand a session to Fishball and it settles routine permission requests, questions and plan reviews within what you asked for.
+- **One place to answer.** Whatever needs you arrives as question cards above the composer of Fishball's chat: questions are yellow, notices blue, approvals red. Pick an option or type your answer.
+- **A Task Board.** Fishball keeps work and watching tasks in Projects, together with the sessions working on them, so you see what is running, blocked or waiting for you.
+- **A Watchdog.** The bundled Watchdog checks supervised sessions against their goal with its own model and approves permission requests that fall within scope.
+- **Reach it from other agents and your phone.** Claude Code, your own scripts or another DSH connect over MCP with OAuth 2.1, and a phone pairs by scanning a QR code.
+
+**Install in three steps**
+
+1. Quit DSH, then add the bundle: `dsh plugin --profile web add dsh-fishball-bundle` (or **Plugins → Add plugin** in DSH).
+2. Start DSH and click **Fishball** in the sidebar.
+3. Pick Fishball's model in the first-run wizard, then hand a session over from its menu (**Hand over to Fishball**).
+
+**Safety**
+
+- **Local first:** Fishball runs in a private child DSH on your own machine. Your data stays there unless you connect a remote target.
+- **No direct file edits:** Fishball reads and passes on information. Its only writes are its own private Skills.
+- **Scoped access:** an agent reaches only the sessions it started or that you handed over, and you can take a session back at any time.
+- **Secure transport:** plain HTTP is accepted only on loopback addresses, and each access token is shown once.
+
+### Which package do I need?
+
+| You want | Install | Catalog entry |
+| --- | --- | --- |
+| Fishball on the DSH you work in (most people) | [`dsh-fishball-bundle`](https://www.npmjs.com/package/dsh-fishball-bundle) only. It already contains the connector and places `fishball-core` in its child DSH, so do not install those two as well. | `dsh-fishball` |
+| Other agents (Claude Code, scripts, a phone, another DSH) to drive this DSH, without Fishball | [`dsh-agent-connector`](dsh-connector/packages/dsh-connector/README.md) only | `dsh-fishball#dsh-connector` |
+| Fishball in its own dedicated DSH that manages one or more other DSHs (advanced) | [`fishball-core`](dsh-fishball/packages/core/README.md) on the dedicated DSH, and `dsh-agent-connector` on each managed DSH. Never install `fishball-core` on the DSH you work in. | `dsh-fishball#core` |
+
+### Screenshots
+
+![Screenshot: Fishball's question deck above the composer, with a yellow question card open in front of two red approval cards and a blue notice](assets/screenshots/a1-question-deck.png)
+![Screenshot: Fishball's wrap-up of the sessions it looked after, and the two things that still need you](assets/screenshots/a2-fishball-chat.png)
+![Screenshot: the Task Board home with its four counts and the shop-api release and docs Projects](assets/screenshots/a3-task-board.png)
+![Screenshot: a session menu open on Hand over to Fishball or Claude Code, beside a session managed by Fishball with Take back](assets/screenshots/a4-hand-over.png)
+![Screenshot: the first-run wizard on the Fishball model step](assets/screenshots/a5-first-run.png)
+![Screenshot: diagram of what dsh-fishball-bundle installs: dsh-agent-connector and dsh-instance, with fishball-core in the child DSH](assets/screenshots/a6-packages.png)
+![Screenshot: the question deck in dark theme](assets/screenshots/a7-question-deck-dark.png)
 
 ---
 
@@ -254,7 +297,7 @@ Any MCP-compatible agent can manage sessions on a DSH running `dsh-agent-connect
 
 ## Status
 
-Fishball is in **alpha**. Expect changes between releases. Please report problems on [GitHub](https://github.com/Arrosam/dsh-fishball).
+Fishball 1.3.0 is the first release published without a prerelease tag. Expect changes between releases. Please report problems on [GitHub](https://github.com/Arrosam/dsh-fishball).
 
 ## Repository
 
