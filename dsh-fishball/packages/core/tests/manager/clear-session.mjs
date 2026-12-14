@@ -505,6 +505,33 @@ function registerServiceClear() {
     assert.deepEqual(mounts, [fresh])
   })
 
+  test(name('CLR-SVC-ST-04', 'held attach', 'private reset waits for authenticated workspace attachment and preserves the fresh id'), T, async (t) => {
+    const { w, fake } = await clearWorld(t, {}, { service: true })
+    const manager = await publicManager(w, CLEAR.adapter)
+    const hold = gate()
+    const attach = fake.workspace.attachSession
+    let first
+    fake.workspace.attachSession = async (id) => {
+      first ??= id
+      if (id === first) await hold.wait()
+      return attach(id)
+    }
+    const ensuring = manager.ensureSession().then((id) => ({ id, current: manager.sessionId(), owned: w.manager.ownsSession(id) }))
+    assert.ok(await eventually(() => first !== undefined))
+    const clearing = w.service.clearSession()
+    await sleep(INPROC.wait.quietMs)
+    const whileHeld = await recordedId(w.root)
+    hold.open()
+    const [result, fresh] = await Promise.all([ensuring, clearing])
+    assert.deepEqual(result, { id: first, current: first, owned: true }, 'ensure must complete before retirement')
+    assert.equal(whileHeld, first)
+    assert.notEqual(fresh, first)
+    assert.equal(manager.sessionId(), fresh)
+    assert.equal(await recordedId(w.root), fresh)
+    assert.deepEqual(fake.attached(), [first, fresh])
+    assert.equal(await manager.ensureSession(), fresh)
+  })
+
   test(name('CLR-SVC-ST-02', 'notify switched away', 'a notice queued while clear stops the old manager reaches the NEW session, never the old one'), T, async (t) => {
     const { w, fake } = await clearWorld(t, { members: CLEAR.members }, { service: true })
     const N = CLEAR.service.notice

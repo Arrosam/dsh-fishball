@@ -249,9 +249,9 @@ export function createManagerSession(ctx, options) {
   // attach: notices refuse an unpublished manager (manager-not-ready), and background work must
   // not stop on a workspace problem (Fishball's decision, 2026-11-11).
   let agent
-  // The live agent whose workspace attach finished, and the one attempt in flight (attach()).
+  // Native opens need only preparation; a requested activation also owns attachment.
   let attached
-  let attaching
+  let preparation
   let activation
   // The sessionId() value listeners last heard, so they hear each change exactly once.
   let announced
@@ -550,6 +550,7 @@ export function createManagerSession(ctx, options) {
     } else {
       await workspace.attachSession(live.id)
     }
+    requireCurrent(live)
     attached = live
     announce()
   }
@@ -569,14 +570,8 @@ export function createManagerSession(ctx, options) {
     return registry.create(cwd)
   }
 
-  /** One attach attempt per live agent at a time: concurrent activations share it. */
-  function attach(live) {
-    if (attached === live) return Promise.resolve()
-    if (attaching?.live !== live) {
-      const attempt = { live, promise: attachWorkspace(live).finally(() => { if (attaching === attempt) attaching = undefined }) }
-      attaching = attempt
-    }
-    return attaching.promise
+  function requireCurrent(live) {
+    if (closed || liveAgent() !== live) unavailable()
   }
 
   function attachFailed(live, error) {
@@ -687,9 +682,19 @@ export function createManagerSession(ctx, options) {
     if (switching !== undefined) return switching.then(prepare, prepare)
     const live = liveAgent()
     if (live !== undefined) return Promise.resolve(live)
-    if (activation === undefined) {
-      activation = open().finally(() => { activation = undefined })
-    }
+    preparation ??= open().finally(() => { preparation = undefined })
+    return preparation
+  }
+
+  /** Claim both steps before yielding, even when the agent is already prepared.
+   * A caller arriving during clear must not join the outgoing activation. */
+  function joinWorkspace() {
+    if (switching !== undefined) return switching.then(joinWorkspace, joinWorkspace)
+    activation ??= prepare().then(async (live) => {
+      const joined = await tryAttach(live)
+      requireCurrent(live)
+      return { live, joined }
+    }).finally(() => { activation = undefined })
     return activation
   }
 
@@ -701,13 +706,12 @@ export function createManagerSession(ctx, options) {
   async function tryAttach(live) {
     let joined = true
     try {
-      await attach(live)
+      if (attached !== live) await attachWorkspace(live)
     } catch (error) {
-      if (closed) unavailable()
+      requireCurrent(live)
       attachFailed(live, error)
       joined = false
     }
-    if (closed) unavailable()
     return joined
   }
 
@@ -718,9 +722,7 @@ export function createManagerSession(ctx, options) {
    * page's next open retries through activateAttached.
    */
   async function activate() {
-    const live = await prepare()
-    await tryAttach(live)
-    return live
+    return (await joinWorkspace()).live
   }
 
   /**
@@ -731,8 +733,8 @@ export function createManagerSession(ctx, options) {
    * callers differ in failure policy only, and the steps are shared through tryAttach.
    */
   async function activateAttached() {
-    const live = await prepare()
-    if (!await tryAttach(live)) sessionFailed()
+    const { live, joined } = await joinWorkspace()
+    if (!joined) sessionFailed()
     return live
   }
 
@@ -805,7 +807,7 @@ export function createManagerSession(ctx, options) {
     if (closed) unavailable()
     clearing ??= (async () => {
       switching = (async () => {
-        while (activation !== undefined) await activation.catch(() => {})
+        while (activation || preparation) await (activation ?? preparation).catch(() => {})
         await around(switchSession)
       })().finally(() => { switching = undefined })
       await switching
@@ -822,7 +824,7 @@ export function createManagerSession(ctx, options) {
     if (liveAgent() === undefined) {
       // No live manager to apply to. An open in flight read the setting before this change: a
       // newer read makes it apply the newest setting (`open`). Without one nothing is read.
-      if (activation !== undefined) await latestSelection()
+      if (preparation !== undefined) await latestSelection()
       return
     }
     const { selection } = await latestSelection()
