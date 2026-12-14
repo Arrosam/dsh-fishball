@@ -24,8 +24,9 @@
  * Start order (K3 events.d.ts, F-ASKCARD): links start at once. At app ready, in this order:
  * queue.replayOutcomes(), events.importLegacy(migration), reminders.start(migration), then
  * events.recover(). Their failure guarantees differ:
- * - the three migration steps are mandatory: a failure rejects recovery before anything later runs,
- *   is logged, and the whole recovery is retried (`attempt`); intake stays behind the barrier;
+ * - recovery awaits all three steps before connector recovery and intake. A rejection is logged
+ *   and retried (`attempt`); failed projections remain pending, and an unreadable reminder store
+ *   skips its import without rejecting startup;
  * - connector recovery (events.recover) is best effort: it logs its own failure and still resolves
  *   its barrier, leaving the records it did not reach for the next start (interception.js), so polled
  *   pages proceed to intake after it settled, not only after it succeeded.
@@ -367,8 +368,8 @@ export async function apply(ctx, config) {
   async function recover() {
     await targets.settled()
     await queue.replayOutcomes()
-    // Only pre-upgrade work shares the persisted window; new arrivals use queue.enqueue. These three
-    // are mandatory: a failure rejects here and the whole recovery is retried (module header).
+    // Only pre-upgrade work shares the persisted window; new arrivals use queue.enqueue.
+    // Retry on rejection, not on retained projections or a skipped reminder import (module header).
     await events.importLegacy(migration)
     await reminders.start(migration)
     // Best effort, never rejects (interception.js recover). Interceptors registered on attach, before
