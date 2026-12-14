@@ -47,7 +47,7 @@ async function batchWorld(t, { config = WAKE_CONTRACT.config(), clock = fakeCloc
 const json = (v) => JSON.stringify(v)
 const holds = (delivery, event) => json(delivery.data).includes(event.marker)
 const ackCount = (world, event) => world.link.state().acked[event.eventId] ?? 0
-/** Core has taken the event (recorded and acked; delivery.add runs before the ack). */
+/** Core has taken the event (recorded and acked; delivery.publish runs before the ack). */
 const taken = (world, events) => eventually(() => events.every((e) => world.link.acked(e.eventId)), 'core took every published event')
 async function publish(world, ...events) {
   world.link.publishAll(events)
@@ -137,16 +137,17 @@ export function registerBatchEventCases() {
   })
 
   // ====================================================================== BVA: max batch (item 3; one system row, every value: batch-unit.mjs)
-  row(ID.maxBatch, '21, system', '21 wake events: the first 20 flushed at once with the warning; the 21st starts a new buffer, delivered alone after the window, with no warning', async (t) => {
+  row(ID.maxBatch, '21, system', '21 events stay together through the full quiet window; no early flush, warning or later turn', async (t) => {
     const { world, clock } = await batchWorld(t)
     const events = Array.from({ length: R.maxBatch + 1 }, () => nextEvent(EVENT_TYPE.message))
-    const last = events.at(-1)
     await publish(world, ...events)
-    const first = await assertOneDelivery(world, 0, events.slice(0, -1), [last])
-    assert.ok(warns(first, R.maxBatch), 'no batch-limit warning on the full batch')
+    clock.advance(WINDOW_MS - 1)
+    await assertNoDelivery(world, 0, 'count bypassed the deadline')
+    clock.advance(1)
+    const first = await assertOneDelivery(world, 0, events)
+    assert.equal(warns(first, R.maxBatch), false, 'obsolete batch-limit warning')
     clock.advance(WINDOW_MS)
-    const second = await assertOneDelivery(world, 1, [last], events.slice(0, -1))
-    assert.equal(warns(second, R.maxBatch), false, 'the 21st carries the warning')
+    await assertNoDelivery(world, 1, 'the 21st event woke twice')
   })
   // ====================================================================== DT: the user's message (item 5)
   /** The user writes to Fishball; one turn and one model step must hold the user text and `events`. */

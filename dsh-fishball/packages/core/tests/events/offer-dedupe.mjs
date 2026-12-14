@@ -40,7 +40,7 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { ANSWERABLE_TYPES, OFFER_ID, formatOfferId } from 'fishball-test-helpers/connector-contract/mcp-schema'
-import { REASON, STATE } from '../../contracts/constants.js'
+import { REASON, STATE, TEXT } from '../../contracts/constants.js'
 import { CLAIM_END_REASON, DSH, EVENT_TYPE, SOURCE, WAIT, WAKE_CONTRACT, WAKE_REQUIRED as R, wakeMs } from './constants.mjs'
 import { busyGate, deliveries, eventually, fakeClock, ledgerRecord, makeEvent, startBusy, turns, worldFor } from './world.mjs'
 import { eventIdsOf, eventKey, memoryTable, openDelivery, settle } from './unit-fakes.mjs'
@@ -55,6 +55,7 @@ const WINDOW_MS = wakeMs(R.quietWindowSeconds)
 
 /** Fixture data, not product values. */
 const FIXTURE = Object.freeze({
+  textBlock: 'text',
   /** Request ids (`payload.approvalId`), in the offer id's request alphabet. */
   request: Object.freeze({ a: 'fbtest-request-a', b: 'fbtest-request-b' }),
   /** A `payload.approvalId` that is not a string. */
@@ -62,7 +63,7 @@ const FIXTURE = Object.freeze({
   /** The empty string: still a string (R1's boundary). */
   emptyApprovalId: '',
   fault: 'fbtest: injected presentation failure',
-  /** drain(): rounds of (release backoffs, idle, one quiet window), so a batch one round frees is handed by the next. */
+  /** drain(): rounds of (idle, one quiet window), so a batch one round frees is handed by the next. */
   drainRounds: 2,
   /** The first event serial of this file (makeEvent markers stay apart from the other rows'). */
   firstSerial: 9100,
@@ -107,13 +108,11 @@ function assertDiscarded(record, reason, what) {
 
 /**
  * Core's delivery list on a fake clock with the required wake defaults (a quiet window), a
- * presenter that fails the first attempt of an event a row names, and a backoff that waits for
- * `drain()`. `table` is its ledger's KvTable (a restart passes the earlier run's).
+ * presenter that fails the first attempt of an event a row names, and the production fallback notice. `table` is its ledger's KvTable (a restart passes the earlier run's).
  */
 async function dedupeWorld({ table = memoryTable() } = {}) {
-  const clock = fakeClock()
+  const clock = table.clock ??= fakeClock()
   const failing = new Set()
-  const backoffs = []
   /** Ledger writes a row holds in flight; `drain()` lets them land. */
   const heldWrites = []
   const h = await openDelivery({
@@ -123,7 +122,6 @@ async function dedupeWorld({ table = memoryTable() } = {}) {
       if (failing.delete(event.eventId)) throw new Error(FIXTURE.fault)
       return base(event)
     },
-    delay: () => new Promise((resolve) => backoffs.push(resolve)),
     table,
   })
   const w = {
@@ -134,7 +132,7 @@ async function dedupeWorld({ table = memoryTable() } = {}) {
     /** Records `event` for Fishball from `source` and adds it to the delivery list. */
     async add(event, source = SOURCE.a) {
       const record = await h.record(event, source)
-      h.delivery.add(record)
+      await h.delivery.publish(record)
       await settle()
       return record
     },
@@ -143,11 +141,10 @@ async function dedupeWorld({ table = memoryTable() } = {}) {
     /** The eventIds of every message handed over so far, one list per message, in order. */
     handed: () => h.agent.followups.map(eventIdsOf),
     lastHanded: () => h.agent.followups.at(-1),
-    /** Ends every wait: held ledger writes landed, presentation backoffs released, the agent idle, the quiet window passed. */
+    /** Ends every wait: held ledger writes landed, the agent idle, the quiet window passed. */
     async drain() {
       for (const release of heldWrites.splice(0)) release()
       for (let round = 0; round < FIXTURE.drainRounds; round += 1) {
-        for (const resolve of backoffs.splice(0)) resolve()
         await settle()
         h.agent.becomeIdle()
         await w.advance()
@@ -196,7 +193,7 @@ async function userStep(w) {
   w.h.agent.claim(message)
   const decision = await w.h.agent.step([message])
   await settle()
-  return decision.messages.filter((m) => m.source?.kind === DSH.eventSource).flatMap(eventIdsOf)
+  return decision.messages.flatMap(eventIdsOf)
 }
 
 /**
@@ -204,6 +201,7 @@ async function userStep(w) {
  * agent and runs `recover()`. Resolves the new run's world.
  */
 async function restart(w) {
+  await w.h.driver.close()
   w.h.delivery.close()
   const next = await dedupeWorld({ table: w.table })
   await next.h.delivery.recover()
@@ -238,12 +236,13 @@ const HELD = Object.freeze([
     },
   },
   {
-    name: 'backing off', title: 'backing off after a failed presentation', held: true, waiting: true, handedBefore: 0, state: STATE.fishball,
+    name: 'safe fallback', title: 'handed with the safe notice after a failed presentation', held: true, waiting: false, handedBefore: 1, state: STATE.fishball,
     async hold(w, old) {
       w.failFirstPresentation(old)
       await w.add(old)
       await w.advance()
-      assert.deepEqual(w.handed(), [], 'harness: handed over although its presentation failed')
+      assert.deepEqual(w.handed(), [[old.eventId]], 'a failed presenter must not cause a retry turn')
+      assert.deepEqual(w.lastHanded().content, [{ type: FIXTURE.textBlock, text: TEXT.presentGivenUp(old.eventId, old.type) }])
       assert.equal(times(w.h.presented, old.eventId), 0, 'harness: presented although its presentation failed')
     },
   },

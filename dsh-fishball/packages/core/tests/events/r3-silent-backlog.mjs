@@ -13,7 +13,7 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { WAKE } from '../../contracts/constants.js'
 import { EVENT_TYPE, SOURCE } from './constants.mjs'
 import { makeEvent } from './world.mjs'
-import { openDelivery, settle } from './unit-fakes.mjs'
+import { eventIdsOf, openDelivery, settle } from './unit-fakes.mjs'
 
 const ID = 'R3-CORE-EVT-SILENT-BVA-01'
 const BACKLOG = 150_000
@@ -36,8 +36,9 @@ export function registerR3SilentBacklogCases() {
     for (let i = 0; i < BACKLOG; i += 1) silent.push(await h.record(makeEvent(EVENT_TYPE.state, FIRST_SILENT + i), SOURCE.a))
     // The wake event's batch is sealed on arrival (0 s window); the silent events arrive right
     // after it, in the same tick, while the agent is still busy.
-    h.delivery.add(wake)
-    for (const record of silent) h.delivery.add(record)
+    await h.delivery.publish(wake)
+    // Import the existing backlog together, not as 150,000 full store rewrites.
+    await h.delivery.importLegacy(h.driver.migration)
     await settle()
     assert.equal(h.agent.followups.length, 0, 'harness: handed over while the agent was busy')
     h.agent.becomeIdle()
@@ -46,7 +47,7 @@ export function registerR3SilentBacklogCases() {
     assert.equal(h.agent.followups.length, 1, 'not exactly one message was handed over at idle')
     const [message] = h.agent.followups
     const expected = [wake.eventId, ...silent.map((record) => record.eventId)]
-    const carried = message.source.events.map((ref) => ref.eventId)
+    const carried = eventIdsOf(message)
     assert.equal(carried.length, expected.length, 'not every event rode along')
     assert.deepEqual(carried, expected, 'the events are not in arrival order')
     const text = JSON.stringify(message.content)
