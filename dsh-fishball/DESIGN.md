@@ -49,6 +49,23 @@ rc.5's expanded sheet and rc.1's open drawer show the brand row.
 
 the only exception to §7's "never writes local files". Fishball keeps its own skills (lessons about the user's preferences and ways of working) in `<child DSH home>/skills/<name>/SKILL.md`, and writes them, new or updated, on its own or when asked, with no approval. Six manager-only tools (`private_skill_list/read/create/update/remove/reload`) and one native skill provider are registered through `fishballInstance.manager.registerSetup` in the manager's own agent scope, so no worker, preset or main DSH sees them; workers get skill text in Fishball's messages. The provider is the public native `FileSystemSkillProvider` over that single root, with the host watcher off and a confined reader that refuses links (and multiply linked files) before reading; writes go through a trusted storage service (name grammar first, native-format validation, serialized, complete publication by same-directory rename, typed `committed` outcomes including committed-but-refresh-failed). Ordinary write/edit/shell stay read-only, and the standard child skill provider no longer lists `<child home>/skills`. Refresh affects later loads and the next model catalog only; no slash-menu refresh is claimed. See [SK-SEAM](<docs/history/planning/v2-sk-seam.md>), [T-SK cases](<docs/history/test-design/private-skills.md>) and fishball-core's `src/manager/skills.js` and `src/manager/skills-store.js`.
 
+## Standard skills: shipped and read-only, beside the private ones (SK, 2026-12-15)
+
+Fishball also ships standard skills inside fishball-core. They are Fishball's own procedures: version controlled with the package and never written at runtime. The first is `fishball-task-dispatch`. Its procedure lives in its own document, `dsh-fishball/packages/core/src/skills/fishball-task-dispatch/SKILL.md`, and is not restated here.
+
+| | Private skills (above) | Standard skills |
+|---|---|---|
+| Content | Fishball's lessons about the user's preferences and ways of working | Fishball's shipped procedures |
+| Root | `<child DSH home>/skills/` | A trusted path inside the installed fishball-core package |
+| Writes | The only writable store: Fishball, through the six `private_skill_*` tools | None at runtime; a change ships in a fishball-core release |
+| Names | Checked by the private name grammar; never a shipped name | `fishball-*`; description begins `Fishball standard (read-only).` |
+| Provider | Native `FileSystemSkillProvider` over the private root | `fishball-standard`, in the same native catalog and read by the same `skill` tool |
+
+- **On demand.** Before a step the model sees only names and descriptions. Calling the `skill` tool delivers the instruction body. On demand defers delivery of instructions, not disk access: the shipped files are still read and confined when the catalog is built, because their names and descriptions come from them.
+- **Read-only.** No runtime path writes the shipped root, so the procedure Fishball follows is the one that shipped. The private tools address only the private root, and ordinary write, edit and shell stay read-only (above).
+- **Trust.** The shipped root is a trusted in-package path. Its files are read through the confined reader, which refuses links and multiply linked files. The private store's confinement is unchanged.
+- **Collision.** Shipped names are reserved. A private document may never shadow, overwrite or delete a shipped skill: a private create, update or remove that names one is refused, and a private file that carries the name never replaces it in the catalog. Registration and the persona rule both read the name from one declaration, `dsh-fishball/packages/core/src/skills/constants.js`, so the persona always points at the shipped document.
+
 ## 7. Requirement 4 (as amended): processes information, does no work, never writes local files
 
 *Kept from the V2 design for Fishball's role and the persona's bold rule (fishball-core `src/persona.js`
