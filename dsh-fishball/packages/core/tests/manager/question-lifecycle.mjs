@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { caseTest } from 'fishball-test-helpers/cases'
 import {
   CODE, FORM, LONG, WITHDRAW_TOOL, arrived, answerMessages, batch, batchAnswers, busy, call, cardIdOf, expectPending, expectRefused,
-  expectUserAnswer, freeAnswers, freeBatch, holdUntilAbort, ids, options, refuseSteer, report, textOf, userInputs, userMessages, withWorld, withdraw,
+  expectUserAnswer, freeAnswers, freeBatch, holdUntilAbort, ids, options, report, textOf, userInputs, userMessages, withWorld, withdraw,
 } from './question-fixture.mjs'
 
 const id = 'MGR-QUESTION'
@@ -159,19 +159,17 @@ export function registerQuestionLifecycleCases() {
     })
   }))
 
-  // The final delivery rule (the user, 2026-11-30, R4): the answer is steered like the composer; a steer DSH refuses
-  // refuses the POST (409 operation-failed) and leaves the question pending, so a sibling still answers.
-  caseTest(id, '', 'a refused steer leaves that question pending (409 operation-failed) when a sibling is answered', options, (t) => withWorld(t, async ({ boot }) => {
-    await boot(async ({ manager, answer, snapshot }) => {
+  caseTest(id, '', 'a refused queue write leaves that question pending (409 operation-failed) when a sibling is answered', options, (t) => withWorld(t, async ({ boot }) => {
+    await boot(async ({ manager, answer, snapshot, refuseWrite }) => {
       const cardId = cardIdOf(await call(manager, FORM.ask, { questions: batch }))
       const [first, second] = batchAnswers
-      const steer = refuseSteer(t, manager)
+      const write = refuseWrite()
       try {
-        await expectRefused(await answer(cardId, [first]), CODE.failed, 'the refused steer')
-        assert.ok(steer.mock.callCount() >= 1, 'the valid answer must have reached the steer')
-      } finally { steer.mock.restore() }
+        await expectRefused(await answer(cardId, [first]), CODE.failed, 'the refused queue write')
+        assert.ok(write.mock.callCount() >= 1, 'the valid answer must have reached the queue write')
+      } finally { write.mock.restore() }
       expectPending(await snapshot(), manager.id, [{ cardId, questions: batch }])
-      assert.deepEqual(userMessages(manager), [], 'the refused steer did not admit a message')
+      assert.deepEqual(userMessages(manager), [], 'the refused queue write did not admit a message')
 
       const response = await answer(cardId, [second])
       assert.ok(response.ok, 'sibling should still be sent: HTTP ' + response.status + ' ' + await response.text())
@@ -185,7 +183,7 @@ export function registerQuestionLifecycleCases() {
       await arrived(manager, 2, answerMessages)
       assert.equal(userMessages(manager).length, 2)
       expectUserAnswer(userMessages(manager)[1], { cardId, answers: [first] }, batch)
-    })
+    }, { faultQueue: true })
   }))
 
   // ===================================================== ask_user_withdraw (the user, 2026-11-28)

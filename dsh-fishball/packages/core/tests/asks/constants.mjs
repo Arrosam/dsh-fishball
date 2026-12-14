@@ -121,7 +121,9 @@ export const ANSWER_PROSE = Object.freeze({
   /** The envelope {cards: [{cardId, answers}]}. */
   envelope: Object.freeze([/\bcards\b/, /\bcardId\b/, /\banswers\b/]),
   userMessage: /\buser messages?\b/i,
-  oneQuestion: /\b(?:each|every|one)\b[^.]*\b(?:send|message|answer)\b[^.]*\bone question\b|\bone question\b[^.]*\b(?:per|each|every|at a time)\b/i,
+  grouped: /arrive together in one wake/i,
+  deferred: /held until .*finish.*dismiss.*deck/i,
+  identity: /each answer.*question id/i,
   stillPending: /\b(?:still|remain\w*|stay\w*)\b[^.]*\bpending\b|\bpending\b[^.]*\b(?:still|later|remain\w*)\b/i,
   emptySkip: /\bempty\b[^.]*\bskip\w*\b|\bskip\w*\b[^.]*\bempty\b/i,
   answersNothing: /\bwithout (?:that|the|this|an?) envelope\b[^.]*\b(?:answers|settles) (?:nothing|none|no question)|\b(?:answers|settles) (?:nothing|no question)\b[^.]*\bwithout (?:that|the|this|an?) envelope\b/i,

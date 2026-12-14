@@ -168,7 +168,7 @@ export async function worldFor(t, { agent, cards = {}, wrapTable = (table) => ta
   }
   await open()
   Object.assign(world, {
-    async restart() { await closeAll(); await open() },
+    async restart(nextAgent = agent) { await closeAll(); agent = nextAgent; await open() },
     /** Fishball's own ask_user call with the whole input (context, images…); resolves its result or rejects. */
     file: (input) => world.questions.toolFor(FIXTURE.managerSession).execute(structuredClone(input)),
     /** Fishball's own ask_user call; answers its cardId. */

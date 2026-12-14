@@ -69,7 +69,7 @@ export class QuestionWorld extends ManagerHostWorld {
     return { ...super.hostOptions(options), registerFetch }
   }
 
-  async mount({ ctx }, { ptc = false, modelHook = () => {}, autoOpen = true }, { routes }) {
+  async mount({ ctx }, { ptc = false, modelHook = () => {}, autoOpen = true, faultQueue = false, observeWarnings = false }, { routes }) {
     const requests = []
     await mountModel({ ctx, sdk: this.sdk }, HOST.model, async function* (request) {
       requests.push(request)
@@ -77,10 +77,33 @@ export class QuestionWorld extends ManagerHostWorld {
       yield* replyOf({ type: 'text', text: HOST.reply })
     })
     await installLoader(ctx)
-    let row, caller
+    const warnings = []
+    const plugin = observeWarnings ? { ...this.main, apply: (scope, config) => {
+      const logger = scope.logger.bind(scope)
+      this.t.mock.method(scope, 'logger', (...args) => {
+        const instance = logger(...args)
+        if (args[0] === 'fishball-core-wake') {
+          const warn = instance.warn.bind(instance)
+          this.t.mock.method(instance, 'warn', (...data) => { warnings.push(data); warn(...data) })
+        }
+        return instance
+      })
+      return this.main.apply(scope, config)
+    } } : this.main
+    let row, caller, queueGlobal
+    if (faultQueue) {
+      const service = ctx.storage.domain
+      const open = service.open.bind(service)
+      this.t.mock.method(service, 'open', async (...args) => {
+        const domain = await open(...args)
+        if (args[0].name === 'fishball_core_wake_queue') queueGlobal = domain.global
+        return domain
+      })
+    }
+    const refuseWrite = () => this.t.mock.method(queueGlobal, 'set', async () => { throw new Error('fbtest: queue write refused') })
     const mount = async () => {
       await row?.dispose()
-      row = ctx.plugin(this.main, { ptc })
+      row = ctx.plugin(plugin, { ptc })
       await row.await()
       caller ??= await loadCaller(ctx, HOST.model.provider)
     }
@@ -121,7 +144,11 @@ export class QuestionWorld extends ManagerHostWorld {
     }
     let lastSend
     // A turn may be stopped between claim and admission. Return the receipt first.
-    const submitCards = async (cards, frame) => {
+    const closeDeck = async ({ sessionId, deckId }) => {
+      const close = await request(HOST.post, ROUTE.deckClose, { sessionId, deckId })
+      assert.deepEqual(await close.json(), { ok: true, closed: true })
+    }
+    const queueCards = async (cards, frame) => {
       frame ??= await snapshot()
       const body = submission({ ...frame, cards: [...versions.values()] }, cards)
       lastSend = body
@@ -130,11 +157,11 @@ export class QuestionWorld extends ManagerHostWorld {
       const receipt = await response.clone().json()
       assert.equal(typeof receipt.closed, 'boolean')
       assert.deepEqual(receipt, { ...accepted, closed: receipt.closed })
-      if (!receipt.closed) {
-        const { sessionId, deckId } = body
-        const close = await request(HOST.post, ROUTE.deckClose, { sessionId, deckId })
-        assert.deepEqual(await close.json(), { ok: true, closed: true })
-      }
+      return response
+    }
+    const submitCards = async (cards, frame) => {
+      const response = await queueCards(cards, frame)
+      if (response.ok && !(await response.clone().json()).closed) await closeDeck(lastSend)
       return response
     }
     const answerCards = async (cards) => {
@@ -148,10 +175,10 @@ export class QuestionWorld extends ManagerHostWorld {
     }
     await mount()
     return {
-      ctx, requests, withAsksStream, post,
+      ctx, requests, withAsksStream, post, refuseWrite, warnings,
       manager: autoOpen ? await ensure() : undefined,
       reload: async () => { await mount(); return ensure() },
-      snapshot, submitCards, answerCards, retry: () => post(lastSend),
+      snapshot, queueCards, closeDeck, submitCards, answerCards, retry: () => post(lastSend),
       answer: (cardId, answers) => answerCards([{ cardId, answers }]),
     }
   }
@@ -261,7 +288,12 @@ export const holdUntilAbort = async ({ signal }) => { if (!signal.aborted) await
 export function firstHeld() {
   const gate = Promise.withResolvers()
   let held = false
-  return { hook: async () => { if (!held) { held = true; await gate.promise } }, release: () => gate.resolve() }
+  return { hook: async ({ signal }) => {
+    if (held || signal.aborted) return
+    held = true
+    signal.addEventListener('abort', gate.resolve, { once: true })
+    try { await gate.promise } finally { signal.removeEventListener('abort', gate.resolve) }
+  }, release: () => gate.resolve() }
 }
 /**
  * A non-owner caller's source (a principal present): its message keeps the manager busy without
