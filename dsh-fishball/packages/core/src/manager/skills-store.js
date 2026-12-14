@@ -1,7 +1,7 @@
 /**
- * Fishball's private Skills: the trusted storage service and the confined reader (SK, final scope
+ * Fishball's private Skills: the trusted storage service (SK, final scope
  * §4; SK-SEAM decisions 1 and 4; docs/planning/v2-sk-seam.md §5.2). Lives in core's manager
- * folder since V3 F-WIRE (the user's decision 2026-11-16), unchanged.
+ * folder since V3 F-WIRE.
  *
  * The library is `<DSH home>/skills/<name>/SKILL.md`. Every operation takes a skill NAME,
  * never a path: the name passes DSH's own grammar before any path is built, so absolute paths,
@@ -23,21 +23,16 @@
  * its guarantee. Power-loss durability is not promised (the file is synced, the directory is not).
  */
 import { constants } from 'node:fs'
-import { lstat, mkdir, open, readdir, realpath, rename, rmdir, unlink } from 'node:fs/promises'
+import { mkdir, open, realpath, rename, rmdir, unlink } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { isModelInvocable, isSkillName } from '@deepseek-ai/dsh-skill'
 import { FileSystemSkillProvider } from '@deepseek-ai/dsh-skill-filesystem'
+import {
+  createConfinedSkillReader, ENTRY, ERRNO, FS_SERVICE, FS_TYPE, SKILL_FILE, UNSAFE_ROOT_CODE, UNVERSIONED,
+} from '../skills/confined-reader.js'
 
-/**
- * Whether `file` is `root` or below it, by path only (no link is resolved). It was fishball-shared's
- * `./files` until REMOVE-V2b; this store is its one Fishball-side user, so R-ARCH-08 strict (a
- * library module needs two importers on its side; Fishball, 2026-11-16) puts it here.
- */
-const inside = (root, file) => {
-  const relative = path.relative(root, file)
-  return relative === '' || (!relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative))
-}
+export { FS_SERVICE }
 
 export const SKILL_STORE = Object.freeze({
   rootDirectory: 'skills',
@@ -47,8 +42,7 @@ export const SKILL_STORE = Object.freeze({
   /** The temporary sibling lives inside the skill directory, where native discovery never looks. */
   tempPrefix: '.SKILL.md.',
   tempSuffix: '.tmp',
-  encoding: 'utf-8',
-  singleLink: 1,
+  ...SKILL_FILE,
 })
 
 /** Refusal and failure codes; each means nothing was committed. */
@@ -68,19 +62,6 @@ export const SKILL_FIELD = Object.freeze({
   disableModel: 'disable-model-invocation',
 })
 
-/** Error codes the native provider reads as "absent" or "not text"; anything else is a failure. */
-const NATIVE_FS_CODE = Object.freeze({ notFound: 'FS_NOT_FOUND', notText: 'FS_NOT_TEXT' })
-/** The store's own failure for a library root that is not a real directory (mapped to unsafe-entry). */
-const UNSAFE_ROOT_CODE = 'SKILLS_ROOT_UNSAFE'
-/** Node errno codes the store branches on. */
-const ERRNO = Object.freeze({ absent: 'ENOENT', notDirectory: 'ENOTDIR', exists: 'EEXIST' })
-/** The service name the native provider reads its filesystem from. */
-export const FS_SERVICE = 'fs'
-const FS_TYPE = Object.freeze({ file: 'file', directory: 'directory', other: 'other' })
-/** The stat `version` of an entry with no inode of its own to describe (the virtual draft, the root). */
-const UNVERSIONED = ''
-const ENTRY = Object.freeze({ absent: 'absent', link: 'link', directory: 'directory', file: 'file', other: 'other' })
-
 export class SkillError extends Error {
   /**
    * Every SkillError is a before-commit outcome: nothing was written. Post-commit outcomes are
@@ -94,10 +75,6 @@ export class SkillError extends Error {
     this.code = code
     this.field = field
   }
-}
-
-function fsError(code, message) {
-  return Object.assign(new Error(message), { code })
 }
 
 const refuse = (code, field) => { throw new SkillError(code, { field }) }
@@ -192,37 +169,15 @@ export async function validateDocument(name, document) {
   return { description: parsed.description, body: parsed.content }
 }
 
-const absentCode = (error) => error?.code === ERRNO.absent || error?.code === ERRNO.notDirectory
-/** A regular file with exactly one name: a hardlink could alias a file outside the root. */
-const isSingleLinkFile = (info) => info.isFile() && info.nlink === SKILL_STORE.singleLink
-
-async function lstatOrAbsent(file) {
-  try { return await lstat(file) } catch (error) { if (absentCode(error)) return undefined; throw error }
-}
-
-function kindOf(info) {
-  if (info === undefined) return ENTRY.absent
-  if (info.isSymbolicLink()) return ENTRY.link
-  if (info.isDirectory()) return ENTRY.directory
-  if (info.isFile()) return ENTRY.file
-  return ENTRY.other
-}
-
 /**
  * The trusted store for one child home.
  * @param {{home: string}} options - the child's own DSH home (profileContext.home).
  */
 export function createSkillStore({ home }) {
   if (typeof home !== 'string' || !path.isAbsolute(home)) throw new TypeError('private skills: an absolute child home is required')
-  let anchored
+  // Canonicalize only the home. A symlink at <home>/skills must still fail the shared walk.
+  const { root, fileSystem, walk } = createConfinedSkillReader(async () => path.join(await realpath(home), SKILL_STORE.rootDirectory))
   let serial = Promise.resolve()
-
-  /** The canonical root, anchored once: links above the home are resolved, never below it. */
-  function root() {
-    // A failed canonicalization is not remembered, so a later call can still succeed.
-    anchored ??= realpath(home).then((real) => path.join(real, SKILL_STORE.rootDirectory), (error) => { anchored = undefined; throw error })
-    return anchored
-  }
 
   /**
    * One cooperating writer at a time, so validate-then-publish never interleaves (Q5). The chain
@@ -234,82 +189,6 @@ export function createSkillStore({ home }) {
     serial = result.catch(() => {})
     return result
   }
-
-  /**
-   * Walk `file` from the root with lstat. The root must be a real directory; any component that
-   * is a link stops the walk as ENTRY.link, so nothing behind it is touched.
-   * @returns {Promise<{kind: string, info?: import('node:fs').Stats}>}
-   */
-  async function walk(file) {
-    const base = await root()
-    if (!inside(base, file)) return { kind: ENTRY.absent }
-    const rootKind = kindOf(await lstatOrAbsent(base))
-    if (rootKind === ENTRY.absent) return { kind: ENTRY.absent }
-    if (rootKind !== ENTRY.directory) throw fsError(UNSAFE_ROOT_CODE, 'the private skills root is not a real directory')
-    let current = base
-    let info
-    for (const segment of path.relative(base, file).split(path.sep).filter(Boolean)) {
-      if (info !== undefined && !info.isDirectory()) return { kind: ENTRY.absent }
-      current = path.join(current, segment)
-      info = await lstatOrAbsent(current)
-      const kind = kindOf(info)
-      if (kind === ENTRY.absent || kind === ENTRY.link) return { kind }
-    }
-    return { kind: info === undefined ? ENTRY.directory : kindOf(info), info }
-  }
-
-  const target = (file) => Object.freeze({ targetKey: file, displayPath: file })
-  const safeFile = (walked) => walked.kind === ENTRY.file && isSingleLinkFile(walked.info)
-
-  /** Read one confined regular file without following a final link; the open must be the walked inode. */
-  async function readConfined(file, signal) {
-    signal?.throwIfAborted()
-    const walked = await walk(file)
-    if (!safeFile(walked)) throw fsError(NATIVE_FS_CODE.notFound, 'not a confined skill file')
-    // O_NONBLOCK: a FIFO swapped in after the walk must not block the open; the inode check refuses it.
-    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
-    try {
-      const info = await handle.stat()
-      if (!isSingleLinkFile(info) || info.ino !== walked.info.ino) throw fsError(NATIVE_FS_CODE.notFound, 'the skill file changed while it was opened')
-      const bytes = await handle.readFile({ signal })
-      try { return new TextDecoder(SKILL_STORE.encoding, { fatal: true }).decode(bytes) }
-      catch { throw fsError(NATIVE_FS_CODE.notText, 'the skill file is not UTF-8 text') }
-    } finally { await handle.close() }
-  }
-
-  /** The restricted reader the native provider uses instead of the stock Node reader. */
-  const fileSystem = Object.freeze({
-    async resolve(file) {
-      const resolved = path.resolve(file)
-      if (!inside(await root(), resolved)) throw fsError(NATIVE_FS_CODE.notFound, 'outside the private skills root')
-      return target(resolved)
-    },
-    processPath: (resolved) => resolved.displayPath,
-    async stat(resolved, signal) {
-      signal?.throwIfAborted()
-      const walked = await walk(resolved.displayPath)
-      if (walked.kind === ENTRY.absent) return undefined
-      const type = walked.kind === ENTRY.directory ? FS_TYPE.directory : safeFile(walked) ? FS_TYPE.file : FS_TYPE.other
-      return { type, version: walked.info ? `${walked.info.ino}:${walked.info.mtimeMs}:${walked.info.size}` : UNVERSIONED, size: walked.info?.size }
-    },
-    readText: (resolved, signal) => readConfined(resolved.displayPath, signal),
-    async listDir(resolved, signal) {
-      signal?.throwIfAborted()
-      const walked = await walk(resolved.displayPath)
-      if (walked.kind !== ENTRY.directory) throw fsError(NATIVE_FS_CODE.notFound, 'not a confined directory')
-      // Dirents describe the entry itself, never a link target: a link lists as "other" and
-      // native discovery skips it without opening it. At the root only directories count: the
-      // library is `<name>/SKILL.md` (S5), so a stray flat `*.md` there is never a skill that
-      // update and remove could not address. Order is left to native discovery, which sorts.
-      const atRoot = resolved.displayPath === await root()
-      const entries = await readdir(resolved.displayPath, { withFileTypes: true })
-      return entries.map((entry) => ({
-        name: entry.name,
-        type: entry.isDirectory() ? FS_TYPE.directory : entry.isFile() && !atRoot ? FS_TYPE.file : FS_TYPE.other,
-        target: target(path.join(resolved.displayPath, entry.name)),
-      }))
-    },
-  })
 
   async function locate(name) {
     const base = await root()
