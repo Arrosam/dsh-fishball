@@ -75,3 +75,26 @@ test('IDENT-EP-03 absent operands compare as values, never as proxies', () => {
   assert.equal(sameInstance(undefined, undefined), true)
   assert.equal(sameInstance(undefined, raw()), false)
 })
+
+test('M5 distinct originals are bounded without relying on a cycle', () => {
+  // A runaway implementation must fail the assertion, not exhaust the test process.
+  const fuse = 256
+  let reads = 0
+  const next = () => traced(raw(), () => {
+    if (++reads >= fuse) throw new Error('test fuse')
+    return next()
+  })
+  assert.throws(() => sameInstance(next(), raw()), TypeError)
+  assert.ok(reads > 1 && reads < fuse)
+})
+
+test('M5 caller-controlled metadata errors never escape as the caller’s exception', () => {
+  const error = new Error('caller trap')
+  for (const symbol of [TRACKER, ORIGINAL]) {
+    const proxy = new Proxy(raw(), { get(target, key) {
+      if (key === symbol) throw error
+      return Reflect.get(target, key)
+    } })
+    assert.throws(() => sameInstance(raw(), proxy), (caught) => caught instanceof TypeError && caught !== error)
+  }
+})

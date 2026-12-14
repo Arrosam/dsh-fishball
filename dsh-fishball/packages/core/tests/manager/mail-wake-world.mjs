@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { open } from 'node:fs/promises'
 import path from 'node:path'
 import { decodeWakeSource } from 'fishball-shared/wake-source'
@@ -5,6 +6,7 @@ import { FakeAdapter } from 'fishball-test-helpers/fake-llm'
 import { CORE_WORLD } from '../support/core-world-names.mjs'
 import { ops as coreOps, prepare, ready } from '../support/core-world-ext.mjs'
 
+import { loadCaller } from './traced-receiver.mjs'
 import { MAIL_WORLD } from './mail-wake-fixture.mjs'
 
 export { prepare, ready }
@@ -20,6 +22,15 @@ function noticeViews(message) {
 export function ops(input) {
   const { ctx, model, world } = input
   const manager = () => ctx.get(CORE_WORLD.services.instance).manager
+  // Owner worlds already install the notifier row. Other mail fixtures need a
+  // real row as well; never use the world's root for policy changes or Resume.
+  let row
+  const mailManager = async () => {
+    const entry = [...ctx.get('loader', false).entries()].find(({ options }) => options.name === F.pluginId)
+    if (entry?.fiber) return entry.fiber.ctx.get(CORE_WORLD.services.instance).manager
+    row ??= loadCaller(ctx.root, F.pluginId)
+    return (await row).instance.manager
+  }
   let removePolicy
   let mode
   let allowedKey
@@ -27,24 +38,28 @@ export function ops(input) {
   let preparation
   return {
     ...coreOps(input),
-    mailPolicy({ value, dedupeKey } = {}) {
+    async mailPolicy({ value, dedupeKey } = {}) {
       mode = value
       allowedKey = dedupeKey
       if (value === undefined) {
         removePolicy?.()
         removePolicy = undefined
       } else if (!removePolicy) {
-        removePolicy = manager().registerMailWakePolicy((request) => {
+        const policy = (request) => {
           decisions.push(request)
           if (mode === F.modes.throws) throw new Error('synthetic policy failure')
           if (allowedKey !== undefined && request.dedupeKey !== allowedKey) return false
           return mode === F.modes.allow || (mode === F.modes.handoffOnly && request.phase === 'handoff')
-        })
+        }
+        // Historical control: this same callback used to be registered by the
+        // unauthenticated world root, not by the loader's mail producer.
+        assert.throws(() => manager().registerMailWakePolicy(policy), { code: 'wake-invalid' })
+        removePolicy = (await mailManager()).registerMailWakePolicy(policy)
       }
       return true
     },
     mailDecisions: () => decisions,
-    refreshMailPolicy: () => manager().refreshMailWakePolicy(),
+    refreshMailPolicy: async () => (await mailManager()).refreshMailWakePolicy(),
     holdNextMailPrepare() {
       // Arm the synthetic adapter, not the agent guard: native DSH awaits this after pre-step
       // has claimed the input, but before it commits user/message or calls the stream.
@@ -61,7 +76,7 @@ export function ops(input) {
     mailPrepareHeld: () => preparation?.entered === true,
     releaseMailPrepare: () => preparation?.release(),
     mailDelivery: ({ dedupeKey }) => manager().mailWakeStatus(dedupeKey),
-    resumeMailAfterOwnerStop: () => manager().resumeMailWakeAfterOwnerStop(),
+    resumeMailAfterOwnerStop: async () => (await mailManager()).resumeMailWakeAfterOwnerStop(),
     async mailSnapshot({ sessionId }) {
       const agent = await world.agentOf(sessionId)
       const events = await world.logEvents(sessionId)
