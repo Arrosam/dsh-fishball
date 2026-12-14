@@ -48,6 +48,7 @@ const MANAGER_SERVICE = Object.freeze({
   member: Object.freeze({
     setup: 'manager.registerSetup', notify: 'manager.notify', ensure: 'manager.ensureSession', clear: 'manager.clearSession',
     enqueue: 'manager.enqueueWake', turnEnd: 'manager.onTurnEnd', importLegacy: 'service.importLegacy',
+    resumeMail: 'manager.resumeMailWakeAfterOwnerStop',
   }),
   boundsMessage: 'userTexts requires nonnegative integer bounds',
   listenerMessage: 'onTurnEnd requires a listener function',
@@ -694,8 +695,11 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     sessionId: () => session?.sessionId(), directReply: () => session?.directReply?.(), ensureSession, clearSession, registerSetup, notify, userTexts,
     enqueueWake, onTurnEnd,
     registerMailWakePolicy: mail.register, refreshMailWakePolicy: mail.refresh, mailWakeStatus,
-    // Refused whether or not a Stop is held: with the journal refused, a resume could not be made durable.
-    resumeMailWakeAfterOwnerStop: async () => {
+    // Only the mail amenity handles the owner's explicit Resume action. The journal must
+    // still be available even when no Stop is held: a resume must be durable.
+    async resumeMailWakeAfterOwnerStop() {
+      const { caller } = callerOf(ctx, manager, this, MEMBER.resumeMail)
+      if (caller !== MAIL_WAKE.pluginId) throw new WakeRefusal(WAKE_REFUSAL.invalid, MEMBER.resumeMail)
       requireJournal()
       return mail.resumeAfterStop()
     },
