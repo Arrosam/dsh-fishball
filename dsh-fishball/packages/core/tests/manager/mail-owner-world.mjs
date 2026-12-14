@@ -8,7 +8,7 @@ export { prepare, ready }
 export function ops(input) {
   const { ctx, world } = input
   const base = mailOps(input)
-  const managerNotify = ctx.get(MAIL_WORLD.legacyId) ?? base.managerNotify
+  const managerNotify = (notice) => ctx.get(notice.pluginId === MAIL_WORLD.pluginId ? MAIL_WORLD.pluginId : MAIL_WORLD.legacyId)(notice)
   return {
     ...base, managerNotify,
     /** Where the notify journal lives (a path the parent may read and seed, never write while DSH runs). */

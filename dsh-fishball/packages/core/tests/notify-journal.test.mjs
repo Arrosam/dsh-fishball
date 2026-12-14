@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 import { newHome, removeHome } from 'fishball-test-helpers/dsh-world'
+import { noticeProducers } from './manager/notice-producers.mjs'
 import { MAIL_WORLD as F } from './manager/mail-wake-fixture.mjs'
 import { bootCore, NATIVE_MANAGER } from './support/core-world.mjs'
 
@@ -44,8 +45,7 @@ async function fixture(t) {
   const boot = async () => {
     child = await bootCore(home, {
       extension: path.join(import.meta.dirname, 'manager', 'mail-owner-world.mjs'), profileConfig: NATIVE_MANAGER,
-      packages: [{ dir: path.join(import.meta.dirname, 'manager', F.legacyId), selected: false }],
-      overlay: [{ insert: [{ id: F.legacyId, name: F.legacyId }] }],
+      ...noticeProducers(F.legacyId),
     })
     await child.call('ensure')
   }
