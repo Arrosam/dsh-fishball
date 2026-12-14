@@ -124,7 +124,11 @@ for (const mode of ['handoff', 'reject'])
       events = [],
       live = new Map()
     let lock
-    add((ctx, x) => {
+    const release = () => {
+      lock = null
+      events.push('released')
+    }
+    const acquire = (ctx, x) => {
       events.push(lock ? 'collision' : 'take')
       if (lock) throw Error('busy')
       lock = x.id
@@ -132,10 +136,10 @@ for (const mode of ['handoff', 'reject'])
         events.push('disposing')
         await g.wait()
         if (mode === 'reject') throw Error('still held')
-        lock = null
-        events.push('released')
+        release()
       }
-    })
+    }
+    add(acquire)
     for (const k of ['a', 'b'])
       add((ctx, x) => {
         live.set(k, () => [x.id, ctx.fiber.uid != null])
@@ -168,6 +172,14 @@ for (const mode of ['handoff', 'reject'])
     a.equal(live.size, 2)
     for (const f of live.values()) a.deepEqual(f(), [fresh, true])
     g.open()
+    if (mode === 'reject') {
+      // Only the owner can confirm release after a rejected disposer.
+      await new Promise(setImmediate)
+      a.deepEqual(events, ['take', 'disposing'])
+      a.equal(lock, old.id)
+      release()
+      add(acquire)
+    }
     await eventually(() => events.length >= 3)
     await delay(40)
     a.deepEqual(events, ['take', 'disposing', 'released', 'take'])
