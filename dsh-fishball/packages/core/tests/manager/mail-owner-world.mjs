@@ -8,8 +8,9 @@ export { prepare, ready }
 export function ops(input) {
   const { ctx, world } = input
   const base = mailOps(input)
+  const managerNotify = ctx.get(MAIL_WORLD.legacyId) ?? base.managerNotify
   return {
-    ...base,
+    ...base, managerNotify,
     /** Where the notify journal lives (a path the parent may read and seed, never write while DSH runs). */
     journalFile: () => path.join(ctx.get('profileContext').home, MAIL_WORLD.journal),
     /** A user/message with an explicit `source` (the principal shape under test), as one turn. */
@@ -31,7 +32,7 @@ export function ops(input) {
     /** Many notices in one round trip: their receipts in order. */
     async notifyBatch({ notices }) {
       const receipts = []
-      for (const notice of notices) receipts.push(await base.managerNotify(notice))
+      for (const notice of notices) receipts.push(await managerNotify(notice))
       return receipts
     },
   }

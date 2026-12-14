@@ -42,7 +42,11 @@ async function fixture(t) {
   let child
   t.after(async () => { try { await child?.stop() } finally { removeHome(home, NOTIFY.home) } })
   const boot = async () => {
-    child = await bootCore(home, { extension: path.join(import.meta.dirname, 'manager', 'mail-owner-world.mjs'), profileConfig: NATIVE_MANAGER })
+    child = await bootCore(home, {
+      extension: path.join(import.meta.dirname, 'manager', 'mail-owner-world.mjs'), profileConfig: NATIVE_MANAGER,
+      packages: [{ dir: path.join(import.meta.dirname, 'manager', F.legacyId), selected: false }],
+      overlay: [{ insert: [{ id: F.legacyId, name: F.legacyId }] }],
+    })
     await child.call('ensure')
   }
   await boot()
