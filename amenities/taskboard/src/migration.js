@@ -6,7 +6,6 @@
 import { copyFile, readFile, stat } from 'node:fs/promises'
 import { constants as fsConstants } from 'node:fs'
 import path from 'node:path'
-import { WAKE_ORIGIN } from 'fishball-shared/wake-source'
 import { HOST } from './constants/host.js'
 import { ID, LIMITS, MIGRATION, STORE } from './constants/persistence.js'
 import { ACTIVITY } from './constants/presentation.js'
@@ -125,7 +124,6 @@ export async function migrateBoard(ctx, store, now, newId) {
 }
 
 const LEGACY = Object.freeze({
-  name: STORE.domain,
   member: (key, index) => JSON.stringify([key, index]),
   uncertain: 'board-notice-ownership-unknown',
 })
@@ -182,7 +180,8 @@ export async function importBoardFacts(store, { migration, journal, pendingOwned
         continue
       }
       for (const cause of causes) if (standing(original, cause, stateOf)) {
-        events.push({ legacyId: key, event: { ...boardEvent(cause), origin: WAKE_ORIGIN.board } })
+        // The board's own input: core derives its origin and records the import under its own name.
+        events.push({ legacyId: key, event: boardEvent(cause) })
       }
     }
     return { events, quarantined }
@@ -212,5 +211,5 @@ export async function importBoardFacts(store, { migration, journal, pendingOwned
       return { doc }
     })
   }
-  return migration.importSource({ name: LEGACY.name, collect, cleanup })
+  return migration.importSource({ collect, cleanup })
 }

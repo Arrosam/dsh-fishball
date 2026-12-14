@@ -17,7 +17,7 @@ import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { open, rename, writeFile } from 'node:fs/promises'
 import { WAKE_ORIGIN, WAKE_REFUSAL } from 'fishball-shared/wake-source'
-import { NOTICES, WakeRefusal, journalImports, noticeEventOf, noticeInputOf, producerOf, wakeInputOf } from '../wake-queue/notices.js'
+import { NOTICES, WakeRefusal, callerOf, journalImports, noticeEventOf, noticeInputOf, wakeInputOf } from '../wake-queue/notices.js'
 import { journalLimits } from './journal-limits.js'
 import { createMailWake, MAIL_WAKE, trustedOwnerMessage } from './mail-wake.js'
 
@@ -63,18 +63,6 @@ export class ExtensionError extends Error {
     this.code = code
     this.member = member
   }
-}
-
-/**
- * The real plugin id of a public manager method's caller (`producerOf` of the Cordis context its
- * traced receiver carries), or undefined when there is none to identify: an untraced, missing or
- * detached receiver (with `noShadow` a call that loses its receiver also loses its context) or a
- * context whose package cannot be identified. Undefined is never trusted (MANAGER RULING b: the
- * producer id is verified for every public call); core's own submissions use its private port.
- */
-function callerOf(self) {
-  const ctx = self?.[NOTICES.trackerOptions.property]
-  return ctx === undefined ? undefined : producerOf(ctx)
 }
 
 /** A serial section: each `fn` starts after the previous one settled; a failure never poisons the next. */

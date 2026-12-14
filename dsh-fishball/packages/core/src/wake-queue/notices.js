@@ -103,6 +103,21 @@ export function producerOf(ctx) {
   }
 }
 
+/**
+ * The real plugin id of a public method's caller on a traced core service (`producerOf` of the
+ * Cordis context its traced receiver carries), or undefined when there is none to identify: an
+ * untraced, missing or detached receiver (with `noShadow` a call that loses its receiver also loses
+ * its context) or a context whose package cannot be identified. Undefined is never trusted (MANAGER
+ * RULING b: the producer id is verified for every public call); core's own submissions use its
+ * private port.
+ * @param {object|undefined} self the method's `this`
+ * @returns {string|undefined}
+ */
+export function callerOf(self) {
+  const ctx = self?.[NOTICES.trackerOptions.property]
+  return ctx === undefined ? undefined : producerOf(ctx)
+}
+
 // ------------------------------------------------------------------- extension and notice inputs
 
 /**

@@ -119,13 +119,14 @@ export async function apply(ctx, config) {
     })
     const stateOf = (item) => sessions.stateOf(item.targetId, item.endpointEpoch, item.sessionId)
     // No writers, publication or recovery before the old notices have durable queue identities.
-    const ports = await ctx.bail(BOARD_QUEUE.import, instance)
+    // Core authenticates this call as the board producer; the traced instance carries our context.
+    const ports = await instance[BOARD_QUEUE.member]?.open?.()
     if (!current()) return
     if (!ports) throw refusal(CODE.unavailable)
     await importBoardFacts(store, { ...ports, stateOf })
     if (!current()) return
 
-    const sourceChanged = (view) => ctx.emit(BOARD_QUEUE.changed, instance, view)
+    const sourceChanged = (view) => instance[BOARD_QUEUE.member].setSource(view)
     const scheduler = createScheduler({
       store, stateOf, manager, changed: sourceChanged, now, newId, logger,
       runPoll: createWatchRunner({ newId, context: managerScope }),

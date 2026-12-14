@@ -32,7 +32,6 @@
 import path from 'node:path'
 import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
-import { sameInstance } from 'fishball-shared/instance-follower'
 import { SEAM_PAGE_STREAM, SEAM_TARGETS, UI_SEAM } from 'fishball-shared/ui-seam'
 import { decodeWakeSource, WAKE_ORIGIN, WAKE_REFUSAL, WAKE_SOURCE } from 'fishball-shared/wake-source'
 import { QUESTION_CARD, QUESTION_IMAGE } from '../asks/constants.js'
@@ -69,6 +68,8 @@ import { openTargets } from '../targets/store.js'
 import { EXPOSURE } from '../exposure/constants.js'
 import { registerExposureRoutes } from '../exposure/routes.js'
 import { connectorSourceView, createWakeDriver, WAKE_DRIVER } from '../wake-queue/driver.js'
+import { BOARD_QUEUE, createBoardQueue } from '../wake-queue/board.js'
+import { createDirectChannels, DIRECT_CHANNELS } from '../wake-queue/channels.js'
 import { createMigration } from '../wake-queue/migration.js'
 import { NOTICES, noticeRecord } from '../wake-queue/notices.js'
 import { createWakeQueue } from '../wake-queue/queue.js'
@@ -83,9 +84,10 @@ export { Config }
 
 const storageDomain = Object.freeze({ defineDomain, domainTable })
 const WAKE = Object.freeze({
-  boardImport: 'fishball/board-import', boardChanged: 'fishball/board-source-changed', heartbeatView: 'fishball/heartbeat-view',
+  heartbeatView: 'fishball/heartbeat-view',
   persistence: 'sessionPersistence', read: 'read', recovery: 'recovering the wake queue', projection: 'applying a wake outcome',
 })
+
 
 /**
  * The row's storage handles, closed with the row. The closer is registered before the first open,
@@ -134,7 +136,10 @@ export async function apply(ctx, config) {
     retention: journal, warn: warn(WAKE.projection),
   }))
   const migration = createMigration({ queue })
-  const driver = createWakeDriver({ queue, now, activate: () => session.activate(), logger: ctx.logger(WAKE_DRIVER.log.name) })
+  // Which step inputs are direct (native owner input, or a registered adapter's) is the registry's
+  // decision (wake-queue/channels.js). `isDirectInput` is the driver's classification port.
+  const channels = createDirectChannels()
+  const driver = createWakeDriver({ queue, now, activate: () => session.activate(), logger: ctx.logger(WAKE_DRIVER.log.name), isDirectInput: channels.isDirect })
   const service = createManagerService(ctx, { queue, turns: driver, migration, hasMailGuard: hasManagerMailGuard, journal })
   let published
   const session = createManagerSession(ctx, {
@@ -294,6 +299,10 @@ export async function apply(ctx, config) {
     settle() {},
   })
 
+  // Board migration needs journal ownership (including terminal keys), not just queue membership.
+  const journalReady = Promise.withResolvers()
+  const boardQueue = createBoardQueue({ driver, queue, migration, imported: journalReady.promise, journal: service.journal, warn: warn(WAKE.projection) })
+
   // Cordis traces the caller through both levels. Accessors let it wrap nested services
   // without violating the proxy invariant for a frozen data property.
   const instance = Object.freeze({
@@ -301,6 +310,8 @@ export async function apply(ctx, config) {
     apiVersion: MAIN.apiVersion,
     get manager() { return service.manager },
     get events() { return events.service },
+    get [BOARD_QUEUE.member]() { return boardQueue },
+    get [DIRECT_CHANNELS.member]() { return channels.service },
     waiting: Object.freeze({ register: waiting.register }),
     bridge: targets.targetBound.bridge,
     attention: targets.targetBound.attention,
@@ -311,10 +322,6 @@ export async function apply(ctx, config) {
       [SEAM_TARGETS.member]: targets.service,
     }),
   })
-  // Board migration needs journal ownership (including terminal keys), not just queue membership.
-  const journalReady = Promise.withResolvers()
-  bindBoard(ctx, { instance, driver, queue, migration, imported: journalReady.promise, journal: service.journal, warn: warn(WAKE.projection) })
-
   // Install the native resume hook as soon as its contributions are registered. Waiting for
   // target convergence first could allow a native resume to run without the mail guard.
   await session.start()
@@ -397,37 +404,6 @@ export async function apply(ctx, config) {
   const appReady = ctx.get(STATUS_MODEL.services.appReady)
   if (typeof appReady?.onReady === 'function') ctx.effect(() => appReady.onReady(ready))
   else ready()
-}
-
-/** A missing view must defer board work, not authorize it or acknowledge its outcomes. */
-function bindBoard(ctx, { instance, driver, queue, migration, journal, imported, warn }) {
-  const ours = (owner) => sameInstance(owner, instance)
-  const board = (record) => record.origin === WAKE_ORIGIN.board
-  const pendingOwned = (dedupeKey) => queue.pending().some((record) => board(record) && record.key === dedupeKey)
-  ctx.on(WAKE.boardImport, (owner) => {
-    if (ours(owner)) return imported.then(() => ({ migration, journal, pendingOwned }))
-  })
-  let view
-  driver.registerSource({
-    origin: WAKE_ORIGIN.board,
-    isCurrent: (record) => view?.isCurrent(record) === true,
-    present: (record) => view.present(record),
-    settle(record, outcome) {
-      if (!view) throw wakeRefusal(WAKE_REFUSAL.unavailable)
-      return view.settle(record, outcome)
-    },
-  })
-  ctx.on(WAKE.boardChanged, (owner, next) => {
-    if (!ours(owner)) return
-    const attached = next && next !== view
-    view = next
-    driver.recheck()
-    if (!view) return
-    if (attached && queue.unapplied().some(({ members }) => members.some(board))) void queue.replayOutcomes().catch(warn)
-    // Holds can lift without a new occurrence. Only a withdrawn fact loses its old deadline.
-    const obsolete = queue.pending().filter((record) => board(record) && view.isObsolete(record))
-    if (obsolete.length) void queue.discard(obsolete).catch(warn)
-  })
 }
 
 const restoredMessages = (live) => [...(live.inbox?.nextTurn ?? []), ...(live.inbox?.nextStep ?? [])]
