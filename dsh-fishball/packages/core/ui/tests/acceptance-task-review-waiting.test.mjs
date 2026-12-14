@@ -35,7 +35,7 @@ caseTest('TBPICK-PANEL-ST', 'review beside questions', 'a pending review is a Re
   assert.ok(back && back.tab.startsWith(WORDS.tag.review), 'the review is behind the question: ' + JSON.stringify(s.deck.backs))
   s = await clickBackTab(d, entryKey(review))
   assert.equal(s.deck.front.key, entryKey(review))
-  assert.deepEqual(s.deck.front.options.map((o) => o.label), [REVIEW.option.final], 'the review answers like a question card (its Chinese option, item C)')
+  assert.deepEqual(s.deck.front.options.map((o) => o.label), [REVIEW.option.final, REVIEW.option.sendBack], 'the review answers like a question card (its Chinese option, item C)')
   assert.equal(s.deck.front.skip, null, 'no Skip on a review')
   assert.equal(s.deck.front.fields, 0, 'no answer field on the card (R1)')
   await d.deliver(deckFrame([question]))

@@ -1,0 +1,228 @@
+/**
+ * The unified card reply (the owner's review-card-reply v2, 2026-12-15), black box in the live deck page
+ * (./support/deck-live.mjs), from the requirements alone:
+ * U1 a click on an option of a single-choice card (review, approval, question alike) only SELECTS it: no request, the
+ *    composer's visible text unchanged; the selection rides as an invisible mark (U+2060 WORD JOINER) in DSH's draft.
+ * U2 only a send (Enter or DSH's Send button) posts, exactly ONE answer: the selected option plus the text (if any).
+ * U3 the mark never reaches the posted answer, nor a chat message; pasted or copied text never carries it in or out.
+ * U4 text with no option on a choiceRequired question is held back with "Choose A or B" / "选择A或B"; a needsNote option
+ *    without text with "“A” needs text" / "「A」需填写文字"; nothing posted, the text kept.
+ * U5 over the question's maxLength the send is held (the mark does not count); a double send posts once; a refused post
+ *    brings the card back with its selection and text.
+ * U6 deleting the mark clears the selection; an IME composition is never written into (the click selects nothing then).
+ * Techniques: ST (select → type → send), DT (send way × draft), BVA (maxLength 500/501), EP (paste, copy, IME).
+ */
+import assert from 'node:assert/strict'
+import { after } from 'node:test'
+import { deckLive } from './support/deck-live.mjs'
+import { REVIEW, WORDS, answerBody, deckFrame, entryKey, free, qCard, reviewCard, single } from './support/deck-cards.mjs'
+import { QUIET_MS, SEND_WAYS, assertNoPost, assertPosts, bodiesOf, closeDeck, confirmBy, deckCase, dshSaw, openedWith, pick, pickedLabels, show, sleep, until, untilValue } from './support/deck-steps.mjs'
+
+const live = deckLive()
+after(() => live.stop())
+const opened = openedWith(live)
+
+/** Test data. */
+const MARK = WORDS.mark
+const NOTE = 'FBTEST 版本号用 3.2.0'
+const [ACCEPT, BACK] = [REVIEW.option.final, REVIEW.option.sendBack]
+const MAX = 500
+/** A Task Board review card as projected (two options, choiceRequired, 退回 needsNote) with the note's bound. */
+function review(id = 'fbtest-rcr') {
+  const card = reviewCard(id, 'FBTEST-RCR task')
+  return { ...card, questions: [{ ...card.questions[0], maxLength: MAX }] }
+}
+const nextCard = () => qCard([free('q', 'FBTEST-RCR next?')])
+const visible = (draft) => draft.split(MARK).join('')
+const marks = (draft) => draft.split(MARK).length - 1
+/** Every posted body holds no mark (U3). */
+async function assertNoMarkPosted(d, note) {
+  const text = JSON.stringify(await bodiesOf(d))
+  assert.equal(text.includes(MARK) || text.includes('\\u2060'), false, note + ': the mark reached a posted answer: ' + text)
+}
+/** Click 'label' and wait until it alone is selected. */
+async function select(d, label) {
+  await pick(d, [label])
+  return until(d, (s) => show(pickedLabels(s)) === show([label]))
+}
+const front = (d, card) => until(d, (s) => s.deck?.front?.key === entryKey(card))
+
+for (const [way, send] of SEND_WAYS) {
+  deckCase('RCR-ST-01', 'accept with a note, ' + way, 'U1/U2/U3: a review card; ' + ACCEPT + ' clicked → no request, the draft empty to the eye (one mark); the note typed; sent by ' + way + ' → ONE POST {selected: [' + ACCEPT + '], custom: the note} without the mark; DSH\'s own handler never ran', async (t) => {
+    const card = review()
+    const d = await opened(t, deckFrame([card, nextCard()]), { lang: 'zh' })
+    let s = await select(d, ACCEPT)
+    assert.deepEqual([visible(s.draft), marks(s.draft)], ['', 1], 'selected: nothing visible, one mark')
+    await assertNoPost(d, 'the click')
+    await d.setDraft(s.draft + NOTE)
+    s = await until(d, (x) => x.draft.endsWith(NOTE))
+    assert.deepEqual(pickedLabels(s), [ACCEPT], 'typing never changes the selection')
+    await confirmBy(d, () => send(d))
+    await assertPosts(d, [answerBody(card, card.questions[0], [ACCEPT], NOTE)], way)
+    await assertNoMarkPosted(d, way)
+    assert.equal(await dshSaw(d, 'key') + await dshSaw(d, 'click'), 0, 'DSH\'s own handler ran')
+    assert.equal(await d.submits(), 0)
+  })
+  deckCase('RCR-DT-01', 'send back needs a note, ' + way, 'U4: a review card; ' + BACK + ' clicked, no text → the line "「' + BACK + '」需填写文字"; sent by ' + way + ' → nothing posted, the card stays; text typed → the line gone; sent → ONE POST {selected: [' + BACK + '], custom}', async (t) => {
+    const card = review()
+    const d = await opened(t, deckFrame([card, nextCard()]), { lang: 'zh' })
+    let s = await select(d, BACK)
+    s = await until(d, (x) => (x.deck.front.noteNeeded ?? []).length === 1)
+    assert.deepEqual(s.deck.front.noteNeeded, [WORDS.noteNeeded.zh(BACK)])
+    await send(d)
+    await assertNoPost(d, BACK + ' without text')
+    s = await d.state()
+    assert.equal(s.deck.front.key, entryKey(card), 'the card stays')
+    assert.deepEqual(pickedLabels(s), [BACK], 'still selected')
+    await d.setDraft(s.draft + NOTE)
+    s = await until(d, (x) => (x.deck.front.noteNeeded ?? []).length === 0)
+    assert.deepEqual(s.deck.front.noteNeeded, [])
+    await confirmBy(d, () => send(d))
+    await assertPosts(d, [answerBody(card, card.questions[0], [BACK], NOTE)], way)
+    await assertNoMarkPosted(d, way)
+  })
+  deckCase('RCR-DT-02', 'text without an option, ' + way, 'U4: a review card; text typed, nothing clicked → the line "选择' + ACCEPT + '或' + BACK + '"; sent by ' + way + ' → nothing posted, the card stays, the text kept; an option clicked → the line gone, the text still there', async (t) => {
+    const card = review()
+    const d = await opened(t, deckFrame([card, nextCard()]), { lang: 'zh' })
+    await d.setDraft(NOTE)
+    let s = await until(d, (x) => (x.deck.front.choiceNeeded ?? []).length === 1)
+    assert.deepEqual(s.deck.front.choiceNeeded, [WORDS.choiceNeeded.zh([ACCEPT, BACK])])
+    await send(d)
+    await assertNoPost(d, 'text alone')
+    s = await d.state()
+    assert.deepEqual([s.deck.front.key, s.draft], [entryKey(card), NOTE], 'the card stays, the text kept')
+    assert.equal(await dshSaw(d, 'key') + await dshSaw(d, 'click'), 0, 'not a chat message')
+    s = await select(d, ACCEPT)
+    assert.deepEqual([s.deck.front.choiceNeeded, visible(s.draft)], [[], NOTE])
+  })
+}
+
+/** BVA of the note's bound: [row, the note's length, posted?]. The mark is not counted. */
+for (const [row, length, ok] of [['500 characters', MAX, true], ['501 characters', MAX + 1, false]]) {
+  deckCase('RCR-BVA-01', row, 'U5: a review card (maxLength ' + MAX + '); ' + ACCEPT + ' clicked and a note of ' + row + ' (plus the mark) → ' + (ok ? 'posted' : 'the "最多 500 字。" line, nothing posted; the text and the selection kept'), async (t) => {
+    const card = review('fbtest-rcr-' + length)
+    const d = await opened(t, deckFrame([card, nextCard()]), { lang: 'zh' })
+    const s0 = await select(d, ACCEPT)
+    const note = 'x'.repeat(length)
+    await d.setDraft(s0.draft + note)
+    if (ok) {
+      await confirmBy(d, () => d.enter())
+      await assertPosts(d, [answerBody(card, card.questions[0], [ACCEPT], note)], row)
+      return
+    }
+    const s = await until(d, (x) => (x.deck.front.tooLong ?? []).length === 1)
+    assert.deepEqual(s.deck.front.tooLong, [WORDS.tooLong.zh(MAX)])
+    await d.enter()
+    await assertNoPost(d, row)
+    const after_ = await d.state()
+    assert.deepEqual([pickedLabels(after_), visible(after_.draft)], [[ACCEPT], note])
+  })
+}
+
+deckCase('RCR-ST-02', 'double send posts once', 'U5: a review card, ' + ACCEPT + ' clicked; the route holds the post; the Send button clicked twice and Enter pressed twice → exactly one POST; released → the card gone', async (t) => {
+  const card = review()
+  const d = await opened(t, deckFrame([card, nextCard()]))
+  await select(d, ACCEPT)
+  await d.reply({ hold: true, status: 200, json: { ok: true } })
+  await d.clickSend()
+  await d.clickSend()
+  await d.enter()
+  await d.enter()
+  await untilValue(() => d.posts(), (p) => p.length > 0)
+  await sleep(QUIET_MS)
+  assert.equal((await d.posts()).length, 1, 'one POST')
+  await d.release()
+  await assertPosts(d, [answerBody(card, card.questions[0], [ACCEPT])], 'one answer')
+  assert.equal(await dshSaw(d, 'key') + await dshSaw(d, 'click'), 0, 'no chat message')
+})
+
+deckCase('RCR-ST-03', 'refused: selection and text back', 'U5: a review card, ' + BACK + ' clicked with a reason; the route refuses (409) → the card back in front with ' + BACK + ' still selected and the reason in the draft; sent again after the route accepts → the same body again', async (t) => {
+  const card = review()
+  const d = await opened(t, deckFrame([card, nextCard()]))
+  const s0 = await select(d, BACK)
+  await d.setDraft(s0.draft + NOTE)
+  await until(d, (x) => x.draft.endsWith(NOTE))
+  await d.reply({ hold: true, status: 409, json: { ok: false, code: 'FBTEST_CODE' } })
+  await d.enter()
+  await until(d, (x) => x.deck?.front?.key !== entryKey(card))
+  await d.release()
+  const s = await until(d, (x) => x.deck?.front?.key === entryKey(card) && (x.deck.front.refused ?? []).length > 0)
+  assert.deepEqual([pickedLabels(s), visible(s.draft), marks(s.draft)], [[BACK], NOTE, 1], 'the selection and the text are back')
+  await d.reply({ status: 200, json: { ok: true } })
+  await confirmBy(d, () => d.enter())
+  const body = answerBody(card, card.questions[0], [BACK], NOTE)
+  await assertPosts(d, [body, body], 'resent')
+})
+
+deckCase('RCR-ST-04', 'the mark deleted', 'U6: a review card, ' + ACCEPT + ' clicked, a note typed; the mark deleted from the draft (the note alone) → nothing selected and the choice line; Enter → nothing posted', async (t) => {
+  const card = review()
+  const d = await opened(t, deckFrame([card, nextCard()]), { lang: 'zh' })
+  await select(d, ACCEPT)
+  await d.setDraft(NOTE)
+  const s = await until(d, (x) => pickedLabels(x).length === 0)
+  assert.deepEqual([pickedLabels(s), s.deck.front.choiceNeeded], [[], [WORDS.choiceNeeded.zh([ACCEPT, BACK])]])
+  await d.enter()
+  await assertNoPost(d, 'no selection')
+})
+
+deckCase('RCR-EP-01', 'IME composition', 'U6: a review card; DSH\'s editor composing (IME) → a click on ' + ACCEPT + ' inserts nothing and selects nothing; the composition ended → the click selects it with one mark', async (t) => {
+  const card = review()
+  const d = await opened(t, deckFrame([card, nextCard()]))
+  await d.setComposing(true)
+  await pick(d, [ACCEPT])
+  await sleep(QUIET_MS)
+  let s = await d.state()
+  assert.deepEqual([pickedLabels(s), s.draft, await d.inserts()], [[], '', []], 'nothing written into the composition')
+  await d.setComposing(false)
+  s = await select(d, ACCEPT)
+  assert.equal(marks(s.draft), 1)
+})
+
+/** Page-side: dispatch a paste of 'text' (text/plain) on DSH's editor; answers whether it was default-prevented. */
+const PASTE = String(function paste(text) {
+  const editor = document.querySelector('[data-composer-input]')
+  const data = new DataTransfer()
+  data.setData('text/plain', text)
+  const event = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
+  editor.dispatchEvent(event)
+  return event.defaultPrevented
+})
+deckCase('RCR-EP-02', 'paste carries no mark', 'U3/U6: a review card, ' + ACCEPT + ' clicked; text holding two marks pasted into DSH\'s editor → the paste is taken over: the text arrives without them through insertText, the draft still holds exactly one mark, ' + ACCEPT + ' still selected; a paste without a mark stays DSH\'s own', async (t) => {
+  const card = review()
+  const d = await opened(t, deckFrame([card, nextCard()]))
+  await select(d, ACCEPT)
+  assert.equal(await d.run('(' + PASTE + ')(' + JSON.stringify(MARK + 'FBTEST pasted' + MARK) + ')'), true, 'the marked paste was taken over')
+  const s = await until(d, (x) => visible(x.draft) === 'FBTEST pasted')
+  assert.deepEqual([marks(s.draft), pickedLabels(s)], [1, [ACCEPT]], show(s.draft))
+  assert.deepEqual((await d.inserts()).map((i) => i.text), [MARK, 'FBTEST pasted'], 'the mark, then the clean paste')
+  assert.equal(await d.run('(' + PASTE + ')("FBTEST plain")'), false, 'a paste without a mark is DSH\'s own')
+})
+
+/** Page-side: a copy from DSH's editor, its clipboard written by the editor (as DSH's does) with 'text'; answers what the clipboard holds after. */
+const COPY = String(function copy(text) {
+  const editor = document.querySelector('[data-composer-input]')
+  const data = new DataTransfer()
+  const write = (event) => { event.clipboardData.setData('text/plain', text); event.clipboardData.setData('text/html', '<p>' + text + '</p>'); event.preventDefault() }
+  editor.addEventListener('copy', write, { once: true })
+  editor.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true }))
+  return [data.getData('text/plain'), data.getData('text/html')]
+})
+deckCase('RCR-EP-03', 'copy carries no mark', 'U3: a copy out of DSH\'s editor whose clipboard the editor wrote with the mark → the clipboard holds the text without it (plain and HTML)', async (t) => {
+  const d = await opened(t, deckFrame([review(), nextCard()]))
+  await select(d, ACCEPT)
+  const [plain, html] = await d.run('(' + COPY + ')(' + JSON.stringify(MARK + 'FBTEST copied') + ')')
+  assert.deepEqual([plain, html], ['FBTEST copied', '<p>FBTEST copied</p>'])
+})
+
+deckCase('RCR-ST-05', 'chat send strips a left mark', 'U3: the deck closed; the owner\'s chat draft holds a mark (left from a card) → Enter is held once and the mark taken out (DSH never saw that Enter); the next Enter is DSH\'s own with the text alone', async (t) => {
+  const d = await opened(t, deckFrame([qCard([single('q', 'FBTEST-RCR which?', ['A', 'B'])])]))
+  await closeDeck(d)
+  await d.setDraft('FBTEST chat' + MARK)
+  await d.enter()
+  const s = await until(d, (x) => x.draft === 'FBTEST chat')
+  assert.equal(s.draft, 'FBTEST chat', 'the mark taken out')
+  assert.equal(await dshSaw(d, 'key'), 0, 'the marked send never reached DSH')
+  await d.enter()
+  assert.equal(await untilValue(() => dshSaw(d, 'key'), (n) => n === 1), 1, 'the clean send is DSH\'s own')
+  assert.deepEqual(await bodiesOf(d), [], 'no answer posted')
+})

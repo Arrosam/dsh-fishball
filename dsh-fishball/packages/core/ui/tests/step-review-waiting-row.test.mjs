@@ -30,5 +30,5 @@ caseTest('TBPS-R-11', 'the front step review shows "' + LABEL + '"', 'a step rev
   assert.ok(front.title.includes(UI.title), 'the tab: ' + front.tab)
   assert.ok(front.text.includes(LABEL), 'the stage: ' + front.text)
   assert.ok(front.text.includes(WORDS.taskReview.en), 'the chip: ' + front.text)
-  assert.deepEqual(front.options.map((o) => o.label), [REVIEW.option.step])
+  assert.deepEqual(front.options.map((o) => o.label), [REVIEW.option.step, REVIEW.option.sendBack])
 })
