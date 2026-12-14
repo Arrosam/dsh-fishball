@@ -503,12 +503,89 @@ function registerServiceClear() {
           effects.add(token)
           return () => { effects.delete(token) }
         })
-        return setup?.()
+        return setup?.(ctx)
       })
     }
     const fail = () => assert.rejects(w.service.clearSession(), { code: CLEAR.record.blocked })
     const check = (...labels) => assert.deepEqual([...effects].map(e => e.label), labels)
-    return { w, add, ensure, id, effects, calls, fail, check, retired, temp }
+    const reset = () => { fs.rmdirSync(temp); return w.service.clearSession() }
+    return { w, reset, add, ensure, id, effects, calls, fail, check, retired, temp }
+  }
+
+  for (const success of [false, true]) {
+    test(name('CLR-GEN', 'R6-01', success ? 'I1 exclusive handoff' : 'I0 failed write leaves ownership untouched'), T, async t => {
+      const { w, add, id, ensure, fail, reset, effects, calls } = await generations(t)
+      const hold = gate()
+      w.defer(hold.open)
+      const log = []
+      let locked = false
+      add('exclusive', ctx => {
+        ctx.effect(() => {
+          if (locked) throw failure(CLEAR.otherFailure)
+          locked = true
+          log.push('acquire')
+          return async () => {
+            log.push('disposing')
+            await hold.wait()
+            locked = false
+            log.push('release')
+          }
+        })
+      })
+      add('other')
+      assert.ok(await eventually(() => locked && effects.size === 2))
+      const original = [...effects]
+      if (!success) {
+        await fail()
+        assert.equal(w.manager.sessionId(), id)
+        assert.equal(await ensure(), id)
+        assert.deepEqual(log, ['acquire'])
+        assert.equal(locked, true)
+        assert.deepEqual(calls, ['exclusive', 'other'])
+        assert.ok(original.every(token => effects.has(token)))
+        return
+      }
+      const next = await reset()
+      assert.deepEqual(log, ['acquire', 'disposing'])
+      assert.deepEqual(calls, ['exclusive', 'other', 'other'])
+      hold.open()
+      assert.ok(await eventually(() => effects.size === 2))
+      assert.deepEqual(log, ['acquire', 'disposing', 'release', 'acquire'])
+      assert.equal(locked, true)
+      assert.notEqual(await w.service.clearSession(), next)
+    })
+  }
+
+  for (const withdraw of [true, false]) {
+    test(name('CLR-GEN', 'R6-02', withdraw ? 'I2 withdrawal releases activation' : 'I2 retirement releases activation'), T, async t => {
+      const { w } = await clearWorld(t, {}, { service: true })
+      const manager = await publicManager(w, CLEAR.adapter)
+      const hold = gate()
+      w.defer(hold.open)
+      let cleaned = 0
+      let started = false
+      let active = 0
+      const remove = manager.registerSetup(CLEAR.adapter, async ctx => {
+        if (started) return
+        started = true
+        ctx.effect(() => { active++; return () => { active-- } })
+        await hold.wait()
+        return () => { cleaned++ }
+      })
+      const others = []
+      manager.registerSetup(CLEAR.adapter, (_, live) => { others.push(idOf(live)) })
+      const opening = manager.ensureSession()
+      assert.ok(await eventually(() => started))
+      const outcome = withdraw ? (remove(), opening) : Promise.all([assert.rejects(opening), w.service.clearSession()]).then(([, id]) => id)
+      const id = await Promise.race([outcome, sleep(INPROC.wait.quietMs)])
+      assert.ok(id)
+      assert.deepEqual(others, [id])
+      const next = await w.service.clearSession()
+      assert.deepEqual(others, [id, next])
+      hold.open()
+      assert.ok(await eventually(() => cleaned === 1))
+      assert.equal(active, 0)
+    })
   }
 
   test(name('CLR-GEN', 'R4-01', 'post-rejection registration stays live exactly once'), T, async t => {
@@ -524,7 +601,7 @@ function registerServiceClear() {
 
   for (const release of ['unpublish', 'published', 'second failure']) {
     test(name('CLR-GEN', release, 'R5-01 suspended setup loses only its retired effect'), T, async t => {
-      const { w, add, ensure, fail, check, retired, effects, calls } = await generations(t)
+      const { w, add, ensure, fail, reset, check, retired, effects, calls } = await generations(t)
       const hold = gate()
       w.defer(hold.open)
       let cleaned = false
@@ -537,15 +614,16 @@ function registerServiceClear() {
       })
       assert.ok(await eventually(() => effects.size === 2))
       const old = [...effects]
-      const failing = fail()
+      await fail()
+      if (release === 'second failure') await fail()
+      await ensure()
+      assert.ok(old.every(token => effects.has(token)))
+      assert.deepEqual(calls, ['stable', 'held'])
+      assert.equal(cleaned, false)
+      const switching = reset()
       await retired.wait()
       if (release === 'unpublish') hold.open()
-      await failing
-      await ensure()
-      if (release === 'second failure') {
-        await fail()
-        await ensure()
-      }
+      await switching
       hold.open()
       check('stable', 'held')
       assert.ok(old.every(token => !effects.has(token)))
@@ -555,7 +633,7 @@ function registerServiceClear() {
   }
 
   test(name('CLR-GEN', 'R5-02', 'reentrant addition runs once in order; withdrawn setup never reruns'), T, async t => {
-    const { add, ensure, fail, check, calls } = await generations(t)
+    const { add, reset, fail, check, calls } = await generations(t)
     let withdraw
     add('first', () => {
       if (calls.length > 1) {
@@ -567,24 +645,27 @@ function registerServiceClear() {
     withdraw = add('removed')
     assert.ok(await eventually(() => calls.length === 3))
     await fail()
-    await ensure()
+    check('first', 'middle', 'removed')
+    await reset()
     assert.deepEqual(calls, ['first', 'middle', 'removed', 'first', 'middle', 'last'])
     check('first', 'middle', 'last')
   })
 
   test(name('CLR-GEN', 'fan-in', 'concurrent ensures share one composition then success retires it'), T, async t => {
-    const { w, id, add, ensure, fail, check, calls, effects, temp } = await generations(t)
+    const { w, id, add, ensure, fail, check, calls, effects, reset } = await generations(t)
     add('one')
     add('two')
     assert.ok(await eventually(() => effects.size === 2))
     await fail()
     const ids = await Promise.all(Array.from({ length: CLEAR.record.retries }, ensure))
     assert.deepEqual(ids, ids.map(() => id))
+    assert.equal(w.setupScopes.length, 1)
+    assert.deepEqual(calls, ['one', 'two'])
+    check('one', 'two')
+    const next = await reset()
     assert.equal(w.setupScopes.length, 2)
     assert.deepEqual(calls, ['one', 'two', 'one', 'two'])
     check('one', 'two')
-    fs.rmdirSync(temp)
-    const next = await w.service.clearSession()
     assert.notEqual(next, id)
     check('one', 'two')
     assert.deepEqual([...effects].map(e => e.id), [next, next])
@@ -592,7 +673,7 @@ function registerServiceClear() {
 
   for (const action of ['throw', 'close']) {
     test(name('CLR-GEN', action, 'a failed contribution is isolated; shutdown aborts publication'), T, async t => {
-      const { w, add, ensure, fail, check, calls, id } = await generations(t)
+      const { w, add, ensure, fail, reset, check, calls, id } = await generations(t)
       add('first', () => {
         if (calls.length === 1) return
         if (action === 'throw') throw failure(CLEAR.otherFailure)
@@ -602,12 +683,14 @@ function registerServiceClear() {
       add('second')
       assert.ok(await eventually(() => calls.length === 2))
       await fail()
+      assert.equal(await ensure(), id)
+      check('first', 'second')
       if (action === 'close') {
-        await assert.rejects(ensure())
+        await assert.rejects(reset())
         check()
         assert.equal(w.manager.sessionId(), undefined)
       } else {
-        assert.equal(await ensure(), id)
+        assert.equal(await reset(), await ensure())
         check('second')
         assert.ok(w.logs.some(l => l.type === CLEAR.warn && l.text.includes(CLEAR.adapter)))
       }
@@ -615,8 +698,9 @@ function registerServiceClear() {
   }
 
   test(name('CLR-GEN', 'reentrant fiber', 'registration during scope creation has one live mount'), T, async t => {
-    const { w, retired, add, fail, ensure, check, calls } = await generations(t)
-    const failing = fail()
+    const { w, retired, add, reset, fail, ensure, check, calls } = await generations(t)
+    await fail()
+    const switching = reset()
     await retired.wait()
     add('pending')
     // Reenter synchronously at fiber creation, before the first setup callback can run.
@@ -627,7 +711,7 @@ function registerServiceClear() {
       add('nested')
     }, { global: true })
     w.defer(off)
-    await failing
+    await switching
     await ensure()
     assert.deepEqual(calls, ['pending', 'nested'])
     check('pending', 'nested')
