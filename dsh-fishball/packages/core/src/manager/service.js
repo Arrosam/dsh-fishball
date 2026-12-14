@@ -289,23 +289,47 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     warned.add(pluginId)
     logger?.warn('extension callback failed (%s, %s)', pluginId, MEMBER.setup)
   }
-  async function apply(registration, state) {
+  // I1: a pending handoff follows the registration across any number of resets.
+  // Never put it on the shared setup path. Only the latest generation may resume.
+  function mount(registration, state) {
+    if (state.mounts.has(registration)) return
+    if (registration.disposing) {
+      registration.resume = state
+      return
+    }
+    const cancelled = Promise.withResolvers()
+    const slot = { cancel: cancelled.resolve }
+    state.mounts.set(registration, slot)
+    // I2: releasing the loop does not abandon the late-cleanup continuation.
+    return Promise.race([apply(registration, state, slot), cancelled.promise])
+  }
+  function dispose(registration, slot) {
+    slot.cancel()
+    if (!slot.fiber) return registration.disposing
+    const fiber = slot.fiber
+    slot.fiber = undefined
+    registration.disposing = Promise.try(() => fiber.dispose())
+      .catch(() => warn(registration.pluginId))
+      .then(() => {
+        registration.disposing = undefined
+        const state = registration.resume
+        registration.resume = undefined
+        if (state && current === state && !registration.disposed) mountLate(registration)
+      })
+    return registration.disposing
+  }
+  async function apply(registration, state, slot) {
     const { ctx: agentCtx, live } = state
     // Initial setup precedes publication and workspace attachment. Check the
     // composition itself and the session authority, not public sessionId().
     const active = () => !closed && current === state && agentCtx.fiber.uid != null && session?.ownsSession?.(live.id) !== false
       && !registration.disposed && (!registration.owner || registration.owner.isLive())
-    // State identity is the generation token, not live.id (a failed switch keeps it).
-    // Claim before plugin creation can re-enter. Even a failed attempt consumes its slot.
-    if (!active() || state.mounts.has(registration)) return
-    state.mounts.set(registration, undefined)
-    let fiber
+    if (!active()) return
     let failed = false
     try {
       // Cordis defers disposal of a LOADING fiber until apply settles. Start the
       // scope first so owner unload can withdraw its effects even if fn never settles.
-      fiber = agentCtx.plugin({ apply() {} })
-      state.mounts.set(registration, fiber)
+      const fiber = slot.fiber = agentCtx.plugin({ apply() {} })
       const { ctx: scope } = await fiber
       const mounted = () => active() && scope.fiber.uid != null
       if (!mounted()) return
@@ -316,10 +340,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
       else scope.effect(() => cleanup, MANAGER_SERVICE.setupLabel)
     } catch { failed = true; warn(registration.pluginId) }
     finally {
-      if (fiber && (failed || !active())) {
-        await fiber.dispose()
-        if (active()) state.mounts.set(registration, undefined)
-      }
+      if (failed || !active()) dispose(registration, slot)
     }
   }
   function registerSetup(pluginId, fn) {
@@ -340,16 +361,16 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     return () => removeSetup(registration)
   }
   function mountLate(registration) {
-    void apply(registration, current).catch(() => { warn(registration.pluginId) })
+    void mount(registration, current)?.catch(() => { warn(registration.pluginId) })
   }
   function removeSetup(registration) {
     if (!registrations.delete(registration)) return registration.disposing
     registration.disposed = true
     registration.unwatch?.()
-    const fiber = current?.mounts.get(registration)
+    registration.resume = undefined
+    const slot = current?.mounts.get(registration)
     current?.mounts.delete(registration)
-    registration.disposing = fiber?.dispose()
-    return registration.disposing
+    return slot ? dispose(registration, slot) : registration.disposing
   }
   async function setup(agentCtx, live) {
     if (closed) throw new WakeRefusal(WAKE_REFUSAL.closed, MEMBER.setup)
@@ -359,7 +380,10 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     const state = { ctx: agentCtx, live, mounts: new Map(), settingUp: true }
     current = state
     try {
-      for (const registration of registrations) await apply(registration, state)
+      for (const registration of registrations) {
+        if (current !== state) break
+        await mount(registration, state)
+      }
       if (closed || current !== state) throw new WakeRefusal(WAKE_REFUSAL.closed, MEMBER.setup)
     } finally { state.settingUp = false }
   }
@@ -368,7 +392,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     const state = current
     current = undefined
     if (!state) return
-    for (const fiber of state.mounts.values()) void fiber?.dispose()
+    for (const [registration, slot] of state.mounts) dispose(registration, slot)
     state.mounts.clear()
   }
   function userTexts({ limit, maxChars }) {
