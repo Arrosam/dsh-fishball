@@ -71,6 +71,15 @@ export function registerChoiceNoteCases() {
     const { questionSchema } = await shape()
     assert.doesNotThrow(() => questionSchema.parse({ cardId: 'fbtest-old', sessionId: FIXTURE.managerSession, askedAt: 1, questions: [approval()] }))
   })
+  row('CHOICE-EP-01', 'stored approval reads as choiceRequired (R5, upgrade)', 'questionSchema.parse reads a stored approval question without choiceRequired as choiceRequired: true (so the card holds typed text back and answersOf refuses a note alone), leaves a stored plain question without it, and offerProblems still refuses the same question offered without the flag', async () => {
+    const { questionSchema, answersOf, offerProblems } = await shape()
+    const read = questionSchema.parse({ cardId: 'fbtest-old', sessionId: FIXTURE.managerSession, askedAt: 1, questions: [approval(), plain()] })
+    assert.equal(read.questions[0].choiceRequired, true, json(read.questions[0]))
+    assert.equal('choiceRequired' in read.questions[1], false, json(read.questions[1]))
+    assert.equal(answersOf(read.questions, [{ id: approval().id, selected: [], custom: NOTE }]), undefined)
+    assert.deepEqual(answersOf(read.questions, [{ id: approval().id, selected: [LABEL.approve], custom: NOTE }]), [{ id: approval().id, selected: [LABEL.approve], custom: NOTE }])
+    assert.ok(offerProblems([approval()]).some((p) => p.startsWith(RULE.approveChoice)))
+  })
   row('CHOICE-EP-01', 'choiceRequired needs options (R5)', 'questionProblems refuses choiceRequired: true on a question without options (absent or empty)', async () => {
     const { questionProblems } = await shape()
     for (const options of [undefined, []]) {

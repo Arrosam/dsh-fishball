@@ -146,9 +146,10 @@ export function registerLabelCases() {
       else assert.deepEqual({ ok: result.ok, code: result.code }, { ok: false, code: LABELS.notGiven })
     })
   }
-  row('LABEL-DT-01', 'custom "Proceed"', 'Issue 1c/1d: the stored ambiguous card answered with custom text "Proceed" (selected [], as the deck sends hand-typed ambiguous text) → no approval saved; useApproval refuses ' + LABELS.notGiven, async (t) => {
+  row('LABEL-DT-01', 'custom "Proceed"', 'Issue 1c/1d: the stored ambiguous card answered with custom text "Proceed" (selected [], as the deck sends hand-typed ambiguous text) → refused invalid-arguments (a stored approval reads as choiceRequired, upgrade defect 1), the question still pending; no approval saved; useApproval refuses ' + LABELS.notGiven, async (t) => {
     const w = await storedAmbiguous(t, 'plain', 'first')
-    await w.send([cardOf(w.cardId, wire(w.q.id, [], TEXT.plain))])
+    assert.deepEqual(await w.questions.answer([cardOf(w.cardId, wire(w.q.id, [], TEXT.plain))]), { ok: false, code: 'invalid-arguments' })
+    assert.deepEqual(w.pending(w.cardId), [w.q.id], 'the question stays pending')
     assert.equal((w.table().get(w.cardId)?.approvedIds ?? []).includes(w.q.id), false)
     const result = await w.questions.useApproval({ cardId: w.cardId, questionId: w.q.id }, REQUEST)
     assert.deepEqual({ ok: result.ok, code: result.code }, { ok: false, code: LABELS.notGiven })
@@ -164,7 +165,8 @@ async function storedAmbiguous(t, approver, place) {
   let current
   // The older build's write: the marker label is stored as the twin of the approving label.
   const twin = approver === 'plain' ? TEXT.spaced : TEXT.plain
-  // An older build also kept no choiceRequired (the flag is new, 2026-12-15): its stored approval took custom text alone.
+  // An older build also kept no choiceRequired (the flag is new, 2026-12-15); this build reads such a stored approval as
+  // choiceRequired (question-shape.js storedQuestions), so custom text alone is refused as on a new approval card.
   const rewrite = (record) => JSON.parse(JSON.stringify(record).replaceAll(JSON.stringify(TEXT.marker), JSON.stringify(twin)).replaceAll(',"choiceRequired":true', ''))
   const wrapTable = (table) => {
     current = table

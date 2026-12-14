@@ -134,6 +134,15 @@ const approves = ({ options }) => Array.isArray(options) && options.some((item) 
  * offered (offerProblems), never on a stored record: an approval card an earlier build filed must still load.
  */
 const approveChoiceProblems = (path, item) => (approves(item) && item[CHOICE] !== true ? [at(`${path}.${CHOICE}`, RULE.approveChoice)] : [])
+/**
+ * A stored card's questions as this build reads them: an approval question requires a choice even when an earlier
+ * build filed it without the flag (the rule above is checked only on offer, so such a record still loads). Read this
+ * way, an old approval card takes the one path every card takes: the deck holds typed text back with its Choose line
+ * and core refuses a note without an option, instead of the card showing no warning at all (upgrade defect 1).
+ */
+const storedQuestions = (record) => (isRecord(record) && Array.isArray(record.questions)
+  ? { ...record, questions: record.questions.map((item) => (isRecord(item) && approves(item) && item[CHOICE] !== true ? { ...item, [CHOICE]: true } : item)) }
+  : record)
 /** A question that requires a choice must offer one (a notice is refused for the flag itself, noticeProblems). */
 function choiceProblems(path, { options, [CHOICE]: required, [QUESTION_CARD.notice.flag]: notice }) {
   if (required !== true || notice === true) return []
@@ -316,7 +325,8 @@ const storedImages = (images) => Array.isArray(images) && images.every((item) =>
   && IMAGE_TYPES.has(item.type) && isSize(item.width) && isSize(item.height) && optional(item.caption, isString))
 
 export const questionSchema = Object.freeze({
-  parse(value) {
+  parse(stored) {
+    const value = storedQuestions(stored)
     if (!isRecord(value) || !nonBlank(value.cardId) || !nonBlank(value.sessionId)) throw new TypeError(QUESTION_CARD.malformed)
     // A settled stub keeps only the id lists ask_user_withdraw reports from (absent on older stubs).
     if (value.settled === true && value.reply === undefined && value.outbox === undefined) {
