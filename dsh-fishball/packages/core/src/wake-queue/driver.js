@@ -203,8 +203,14 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     || (record.origin === WAKE_ORIGIN.deckClose && views.get(record.origin)?.isCurrent(record) === true)
   const automatic = () => (!mail() || queue.pending().some(isolatesMail) ? withoutMail : undefined)
 
+  // Cold scheduling may start without a binding. Admission must still match
+  // both the agent and the publication captured before maintenance.
+  function canDispatch(agent = bound?.agent, gate = bound) {
+    return ready && !closed && !dispatchPaused && bound === gate && bound?.agent === agent
+  }
+
   async function check() {
-    if (!ready || closed || dispatchPaused) return
+    if (!canDispatch()) return
     const dueAt = queue.dueAt(automatic())
     if (dueAt === null) return disarm()
     if (dueAt > now()) return arm(dueAt)
@@ -302,9 +308,9 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     let release
     try {
       job = agent.runMaintenance((signal) => {
-        if (dispatchPaused || closed || bound !== gate) return
+        if (!canDispatch(agent, gate)) return
         release = mail()?.maintenance(agent, signal)
-        if (dispatchPaused || closed || bound !== gate || signal.aborted) return
+        if (!canDispatch(agent, gate) || signal.aborted) return
         const include = agent.inbox?.nextTurn?.length || agent.inbox?.nextStep?.length ? withoutMail : automatic()
         const dueAt = queue.dueAt(include)
         if (dueAt === null || dueAt > now()) return
@@ -317,7 +323,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
           retryLater()
           return giveBack(message.id)
         }
-        if (signal.aborted || dispatchPaused || closed || bound !== gate) return giveBack(message.id)
+        if (signal.aborted || !canDispatch(agent, gate)) return giveBack(message.id)
         const guarded = queue.members(message.id).find(isMail)
         if (guarded) mail().presented(agent, message.id, guarded)
         agent.followup(message)
@@ -345,7 +351,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   async function preStep(agent, payload, next) {
     let decision = await next()
     if (decision?.kind !== HOST.enter) return decision
-    const current = ready && !closed && bound?.agent === agent
+    const current = canDispatch(agent)
     decision = filterMail(agent, payload.messages, decision, current)
     if (!current || decision.kind !== HOST.enter || !decision.messages.some(isDirectInput)) return decision
     const carried = decision.messages.find((message) => frozen.has(message.id))

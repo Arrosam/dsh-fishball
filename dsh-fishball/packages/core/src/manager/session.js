@@ -405,7 +405,7 @@ export function createManagerSession(ctx, options) {
       logger?.warn(MANAGER_SESSION.log.recordNoSession)
       return
     }
-    sessionId = parsed.sessionId
+    return parsed.sessionId
   }
 
   /**
@@ -804,7 +804,13 @@ export function createManagerSession(ctx, options) {
     if (closed || old !== sessionId) unavailable()
     // I0: no mutation of the old publication or ledger until rename succeeds.
     const next = newSessionId()
-    await record(next)
+    let writeFailure
+    try { await record(next) } catch (error) {
+      // A lost rename acknowledgement is still a commit. Only a confirmed
+      // new id permits retirement; preserve the reported error for the caller.
+      if (await readRecord() !== next) throw error
+      writeFailure = error
+    }
     sessionId = unborn = next
     unpublish()
     announce()
@@ -812,6 +818,7 @@ export function createManagerSession(ctx, options) {
     for (const id of new Set([old, ...workspace.sessionIds])) {
       if (id !== undefined && id !== sessionId) await archive(registry, id)
     }
+    if (writeFailure) throw writeFailure
   }
 
   /**
@@ -890,8 +897,9 @@ export function createManagerSession(ctx, options) {
 
   async function start() {
     if (started) return
-    await readRecord()
+    const saved = await readRecord()
     if (closed || started) return
+    if (saved !== undefined) sessionId = saved
     // DSH releases queued work after this hook, so mount every Fishball contribution here, not
     // just the persona. Recovery can wake the agent and must stay outside factory maintenance.
     stopWatchingAgents = ctx.on?.(MANAGER_SESSION.agentCreated, async ({ agent: live, signal }) => {

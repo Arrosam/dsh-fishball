@@ -54,6 +54,7 @@ const MANAGER_SERVICE = Object.freeze({
   boundsMessage: 'userTexts requires nonnegative integer bounds',
   listenerMessage: 'onTurnEnd requires a listener function',
   setupLabel: 'fishball-core-manager: setup',
+  releaseFailed: 'manager setup disposal rejected (%s); registration withdrawn',
   turnEndLabel: 'fishball-core-manager: turn-end listener',
   mailPolicyLabel: 'fishball-core-manager: mail wake policy',
   /** The notice journal's name in the queue's migration record (migration.js importSource). */
@@ -303,18 +304,25 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     // I2: releasing the loop does not abandon the late-cleanup continuation.
     return Promise.race([apply(registration, state, slot), cancelled.promise])
   }
+  // Only the owner can confirm release and register again after a rejection.
+  function releaseFailed(registration) {
+    removeSetup(registration)
+    logger?.warn(MANAGER_SERVICE.releaseFailed, registration.pluginId)
+  }
   function dispose(registration, slot) {
     slot.cancel()
     if (!slot.fiber) return registration.disposing
     const fiber = slot.fiber
     slot.fiber = undefined
     registration.disposing = Promise.try(() => fiber.dispose())
-      .catch(() => warn(registration.pluginId))
       .then(() => {
         registration.disposing = undefined
         const state = registration.resume
         registration.resume = undefined
         if (state && current === state && !registration.disposed) mountLate(registration)
+      }, () => {
+        registration.disposing = undefined
+        releaseFailed(registration)
       })
     return registration.disposing
   }
@@ -337,7 +345,11 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
       if (cleanup == null) return
       // A disposer handed back after withdrawal no longer has a scope to own it.
       if (!mounted()) await cleanup()
-      else scope.effect(() => cleanup, MANAGER_SERVICE.setupLabel)
+      else {
+        // Cordis logs effect errors but can still fulfill fiber.dispose().
+        const release = () => Promise.try(cleanup).catch(() => releaseFailed(registration))
+        scope.effect(() => release, MANAGER_SERVICE.setupLabel)
+      }
     } catch { failed = true; warn(registration.pluginId) }
     finally {
       if (failed || !active()) dispose(registration, slot)
