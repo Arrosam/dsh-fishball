@@ -147,7 +147,7 @@ export async function apply(ctx, config) {
   const migration = createMigration({ queue })
   // Which step inputs are direct (native owner input, or a registered adapter's) is the registry's
   // decision (wake-queue/channels.js). `isDirectInput` is the driver's classification port.
-  const channels = createDirectChannels()
+  const channels = createDirectChannels(ctx)
   const driver = createWakeDriver({ queue, now, activate: () => session.activate(), logger: ctx.logger(WAKE_DRIVER.log.name), isDirectInput: channels.isDirect })
   const service = createManagerService(ctx, { queue, turns: driver, migration, hasMailGuard: hasManagerMailGuard, journal })
   let published
@@ -310,7 +310,7 @@ export async function apply(ctx, config) {
 
   // Board migration needs journal ownership (including terminal keys), not just queue membership.
   const journalReady = Promise.withResolvers()
-  const boardQueue = createBoardQueue({ driver, queue, migration, imported: journalReady.promise, journal: service.journal, warn: warn(WAKE.projection) })
+  const boardQueue = createBoardQueue({ ctx, driver, queue, migration, imported: journalReady.promise, journal: service.journal, warn: warn(WAKE.projection) })
 
   // Cordis traces the caller through both levels. Accessors let it wrap nested services
   // without violating the proxy invariant for a frozen data property.
