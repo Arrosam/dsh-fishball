@@ -31,7 +31,7 @@ window.__ModuleLoader__.load({
   factory() {
     function part(kit) {
       const { React, h, ASKS_UI, LAYOUT, MOTION, COPY, DECK_CSS: C, DECK_ATTR: A, motion: M } = kit
-      const { entriesOf, pickChoice, holdsChoice, composerDraftOf, documentOf, draftOf, markFree, plainOf, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, answersAlike, heldOf, visibleOrderOf, expandedKeyOf, rotated, stackGeometry, BackLayer, FrontCard, ImageViewer, tabTitle } = kit
+      const { entriesOf, pickChoice, lapsedChoice, composerDraftOf, documentOf, draftOf, markFree, plainOf, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, answersAlike, heldOf, visibleOrderOf, expandedKeyOf, rotated, stackGeometry, BackLayer, FrontCard, ImageViewer, tabTitle } = kit
       const MARK = ASKS_UI.choiceMark
       const PHASE = ASKS_UI.inputPhase
       const DSH = ASKS_UI.composer
@@ -485,7 +485,7 @@ window.__ModuleLoader__.load({
         /**
          * DSH's composer of conversation `sessionId` now shows `draft` at revision `draftRev`: the undo fence learns
          * the revision of the draft the deck wrote there, whether the deck is `live` or not (R3-H2). While live, a pick
-         * it no longer shows is forgotten (edited text is read on its own).
+         * that lapsed is forgotten (lapsedChoice: edited text is read on its own; a single-choice pick stays with its mark).
          */
         function noteComposer(composer, live) {
           const { sessionId, draft, draftRev } = composer
@@ -493,7 +493,7 @@ window.__ModuleLoader__.load({
           if (fence?.rev === null && fence.sessionId === sessionId && fence.text === draft) fence.rev = draftRev
           if (!live) return
           const { chosen } = store.get()
-          if (chosen && !holdsChoice(chosen, draft)) store.set({ chosen: null })
+          if (lapsedChoice(entryOf(chosen?.key)?.question, chosen, draft)) store.set({ chosen: null })
         }
         /** Whether an answer sent from `sessionId`'s composer is still being posted (the send guard holds). */
         const posting = (sessionId) => store.get().posting?.sessionId === sessionId

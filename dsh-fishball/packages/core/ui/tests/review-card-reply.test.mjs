@@ -10,14 +10,15 @@
  * U5 over the question's maxLength the send is held (the mark does not count); a double send posts once; a refused post
  *    brings the card back with its selection and text.
  * U6 deleting the mark clears the selection; an IME composition is never written into (the click selects nothing then).
- * U7 while the mark is in the draft the selection holds: after a reload that restores the draft with its mark.
+ * U7 while the mark is in the draft the selection holds: after a reload that restores the draft with its mark, and after
+ *    an undo that brings a deleted mark back (a redo that deletes it again clears it again); mark and selection go together.
  * Techniques: ST (select → type → send), DT (send way × draft), BVA (maxLength 500/501), EP (paste, copy, IME).
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { deckLive } from './support/deck-live.mjs'
 import { REVIEW, WORDS, answerBody, deckFrame, entryKey, free, qCard, reviewCard, single } from './support/deck-cards.mjs'
-import { QUIET_MS, SEND_WAYS, assertNoPost, assertPosts, bodiesOf, closeDeck, confirmBy, deckCase, dshSaw, openedWith, pick, pickedLabels, show, sleep, until, untilValue } from './support/deck-steps.mjs'
+import { QUIET_MS, REDO, SEND_WAYS, UNDO, assertNoPost, assertPosts, bodiesOf, closeDeck, confirmBy, deckCase, dshSaw, gestureOn, openedWith, pick, pickedLabels, show, sleep, until, untilValue } from './support/deck-steps.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -251,4 +252,28 @@ deckCase('RCR-ST-06', 'reload keeps the selection', 'U7: a plain single-choice c
   await confirmBy(d, () => d.enter())
   await assertPosts(d, [answerBody(card, card.questions[0], [OPT_B], NOTE)], 'after the reload')
   await assertNoMarkPosted(d, 'after the reload')
+})
+
+deckCase('RCR-ST-07', 'undo restores mark and selection', 'U7: a plain single-choice card (history kept); ' + OPT_A + ' clicked, a note typed; the mark deleted → nothing selected; undo → the mark AND ' + OPT_A + ' back; redo → both gone again; undo once more and Enter → ONE POST {selected: [' + OPT_A + '], custom: the note}', async (t) => {
+  const card = plainCard()
+  const d = await opened(t, deckFrame([card, nextCard()]), { history: true })
+  const s0 = await select(d, OPT_A)
+  await d.setDraft(s0.draft + NOTE)
+  const typed = (await until(d, (x) => x.draft.endsWith(NOTE))).draft
+  await d.setDraft(NOTE)
+  let s = await until(d, (x) => x.draft === NOTE && pickedLabels(x).length === 0)
+  assert.deepEqual(pickedLabels(s), [], 'the mark deleted: nothing selected')
+  const [, undoType, undoInit] = UNDO[0]
+  const [, redoType, redoInit] = REDO[0]
+  await gestureOn(d, undoType, undoInit)
+  s = await until(d, (x) => x.draft === typed)
+  s = await until(d, (x) => pickedLabels(x).length > 0)
+  assert.deepEqual([s.draft, pickedLabels(s)], [typed, [OPT_A]], 'the undo brought back the mark and the selection together')
+  await gestureOn(d, redoType, redoInit)
+  s = await until(d, (x) => x.draft === NOTE && pickedLabels(x).length === 0)
+  assert.deepEqual([s.draft, pickedLabels(s)], [NOTE, []], 'the redo took both away again')
+  await gestureOn(d, undoType, undoInit)
+  await until(d, (x) => x.draft === typed && pickedLabels(x).length > 0)
+  await confirmBy(d, () => d.enter())
+  await assertPosts(d, [answerBody(card, card.questions[0], [OPT_A], NOTE)], 'after the undo')
 })

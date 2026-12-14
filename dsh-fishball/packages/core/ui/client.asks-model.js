@@ -150,6 +150,13 @@ window.__ModuleLoader__.load({
        */
       const holdsChoice = (chosen, text) => Boolean(chosen) && (text.includes(MARK) || chosen.text === trimmed(plainOf(text)))
       /**
+       * Whether the deck forgets `chosen` for good once the composer shows `text` (`question`: the pick's, or undefined when
+       * gone): a multi-choice pick the draft no longer spells (edited text is read on its own). A single-choice pick is
+       * kept: its mark alone decides whether it holds (singleSelectionOf), so an undo that brings a deleted mark back brings
+       * the selection back with it; the mark and the selection come and go together.
+       */
+      const lapsedChoice = (question, chosen, text) => !(question && isSingle(question)) && Boolean(chosen) && !holdsChoice(chosen, text)
+      /**
        * Which options show as picked for the composer `text` (v2 ④): an option is picked only while
        * the text still IS that option (single) or lists it (multi). An edited "Approve, but …" is free
        * text, never an approval by accident.
@@ -603,7 +610,7 @@ window.__ModuleLoader__.load({
       }
 
       return {
-        entriesOf, pickedOf, pickChoice, holdsChoice, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, answersAlike, refusalOf, heldOf, plainOf, visibleOrderOf, expandedKeyOf,
+        entriesOf, pickedOf, pickChoice, holdsChoice, lapsedChoice, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, answersAlike, refusalOf, heldOf, plainOf, visibleOrderOf, expandedKeyOf,
         reconcileOrder, rotated, stackGeometry, contextPieces, deckStore, draftOf, composerDraftOf, documentOf, markFree, EMPTY_DRAFT,
       }
     }
