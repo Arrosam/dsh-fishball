@@ -789,7 +789,7 @@ export function createManagerSession(ctx, options) {
   }
 
   /**
-   * Commit the new id, fence the outgoing composition, then stop and archive.
+   * Stop and await idle, commit the new id, fence the outgoing composition, then archive.
    * The record moves before the archive: a crash in between leaves the record on the new id and the
    * old Session unarchived in the manager's workspace (the next clear archives it), never a record
    * that names an archived Session. "Every earlier session" is the old record's Session plus every
@@ -800,14 +800,14 @@ export function createManagerSession(ctx, options) {
     const registry = requireRegistry(MANAGER_SESSION.registryArchive)
     const old = sessionId
     if (closed) unavailable()
+    await stopTurn(old)
+    if (closed || old !== sessionId) unavailable()
     // I0: no mutation of the old publication or ledger until rename succeeds.
     const next = newSessionId()
     await record(next)
     sessionId = unborn = next
     unpublish()
     announce()
-    await stopTurn(old)
-    if (closed) unavailable()
     const workspace = await managerWorkspace(registry)
     for (const id of new Set([old, ...workspace.sessionIds])) {
       if (id !== undefined && id !== sessionId) await archive(registry, id)
@@ -818,8 +818,7 @@ export function createManagerSession(ctx, options) {
    * Clear (owner, 2026-12-10): Fishball starts over in a fresh Session, opened the way the page
    * opens it (activateAttached), and resolves to it. `switching` is claimed at once, so no
    * activation starts on the old Session; an existing attach finishes first, but setup is cancellable.
-   * The service wraps the switch
-   * to settle cold mail. Unpublishing fences the old wake driver binding before stop;
+   * The service wraps the switch to settle cold mail. The old binding is fenced at commit;
    * new notices queue independently. A clear in flight, open included, is
    * joined rather than repeated: requests at once give one fresh Session.
    * @param {{around?: (work: () => Promise<void>) => Promise<void>}} [options]
@@ -834,7 +833,15 @@ export function createManagerSession(ctx, options) {
         while (!composing && (activation || preparation)) {
           await Promise.race([activation ?? preparation, setupStarted.promise]).catch(() => {})
         }
-        await around(switchSession)
+        // The wrapper receives a single-use writer for this reset generation only.
+        let writable = true
+        try {
+          await around(async () => {
+            if (!writable) unavailable()
+            writable = false
+            await switchSession()
+          })
+        } finally { writable = false }
         await (activation ?? preparation)?.catch(() => {})
       })().finally(() => { switching = undefined })
       await switching
