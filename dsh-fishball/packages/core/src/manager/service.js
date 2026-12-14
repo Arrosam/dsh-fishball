@@ -48,11 +48,13 @@ const MANAGER_SERVICE = Object.freeze({
   member: Object.freeze({
     setup: 'manager.registerSetup', notify: 'manager.notify', ensure: 'manager.ensureSession', clear: 'manager.clearSession',
     enqueue: 'manager.enqueueWake', turnEnd: 'manager.onTurnEnd', importLegacy: 'service.importLegacy',
+    registerMail: 'manager.registerMailWakePolicy', refreshMail: 'manager.refreshMailWakePolicy',
     resumeMail: 'manager.resumeMailWakeAfterOwnerStop',
   }),
   boundsMessage: 'userTexts requires nonnegative integer bounds',
   listenerMessage: 'onTurnEnd requires a listener function',
   turnEndLabel: 'fishball-core-manager: turn-end listener',
+  mailPolicyLabel: 'fishball-core-manager: mail wake policy',
   /** The notice journal's name in the queue's migration record (migration.js importSource). */
   migrationSource: 'notice-journal',
   /** Why a pre-queue pending-request reminder is quarantined: its historical key is malformed or names another session. */
@@ -688,18 +690,43 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     registrations.clear()
     current = undefined
   }
+  function mailCaller(self, member) {
+    const owner = callerOf(ctx, manager, self, member)
+    if (owner.caller !== MAIL_WAKE.pluginId) throw new WakeRefusal(WAKE_REFUSAL.invalid, member)
+    return owner
+  }
   // Bind wake methods to this service and host, not to a receiver-supplied plugin name.
   // Core's own producers and recovery use the private queue port, never this object.
   const manager = Object.freeze({
     [NOTICES.tracker]: NOTICES.trackerOptions,
     sessionId: () => session?.sessionId(), directReply: () => session?.directReply?.(), ensureSession, clearSession, registerSetup, notify, userTexts,
     enqueueWake, onTurnEnd,
-    registerMailWakePolicy: mail.register, refreshMailWakePolicy: mail.refresh, mailWakeStatus,
+    mailWakeStatus,
+    registerMailWakePolicy(canWake) {
+      const owner = mailCaller(this, MEMBER.registerMail)
+      if (typeof canWake !== 'function') throw new TypeError(MAIL_WAKE.invalid)
+      // Registration immediately projects pending mail, so install cleanup before the first
+      // callback. A callback can itself unload the plugin before register returns.
+      let release
+      const unbind = owner.onDispose(() => release?.(), MANAGER_SERVICE.mailPolicyLabel)
+      try {
+        release = mail.register((request) => owner.isLive() && canWake(request) === true && owner.isLive())
+        owner.assertLive()
+      } catch (error) {
+        release?.()
+        unbind()
+        throw error
+      }
+      return () => unbind()
+    },
+    refreshMailWakePolicy() {
+      mailCaller(this, MEMBER.refreshMail)
+      mail.refresh()
+    },
     // Only the mail amenity handles the owner's explicit Resume action. The journal must
     // still be available even when no Stop is held: a resume must be durable.
     async resumeMailWakeAfterOwnerStop() {
-      const { caller } = callerOf(ctx, manager, this, MEMBER.resumeMail)
-      if (caller !== MAIL_WAKE.pluginId) throw new WakeRefusal(WAKE_REFUSAL.invalid, MEMBER.resumeMail)
+      mailCaller(this, MEMBER.resumeMail)
       requireJournal()
       return mail.resumeAfterStop()
     },

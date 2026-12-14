@@ -137,7 +137,7 @@ export function applyWith(ctx, value, overrides) {
       }
       const wake = {
         submit: ({ dedupeKey, text }) => manager.enqueueWake({ source: name, key: dedupeKey, wake: true, summary: text }),
-        status: manager.mailWakeStatus, stopped: wakeStopped, refresh: manager.refreshMailWakePolicy,
+        status: manager.mailWakeStatus, stopped: wakeStopped, refresh: () => manager.refreshMailWakePolicy(),
       }
       shadow = ports.createShadow({ config, store, mail, model, now, wake })
       lifetime.register(manager.registerMailWakePolicy(request => !stopped && shadow.allowWake(request)))
