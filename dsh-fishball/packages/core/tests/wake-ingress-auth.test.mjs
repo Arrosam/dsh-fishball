@@ -23,7 +23,7 @@ const OTHER = 'another-plugin'
 const heartbeat = Object.freeze({ source: 'fishball-heartbeat', key: 'tick-1', wake: true, summary: 'tick' })
 const notice = Object.freeze({ pluginId: 'example-plugin', dedupeKey: 'n-1', text: 'hello', wake: true })
 
-async function world(t, seed) {
+async function world(t, seed, ready = true) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'wq-ingress-'))
   t.after(() => rm(home, { recursive: true, force: true }))
   const enqueued = []
@@ -38,7 +38,7 @@ async function world(t, seed) {
   const service = createManagerService(host.ctx, { queue, turns })
   host.publish({ manager: service.manager })
   await service.start()
-  service.markReady()
+  if (ready) service.markReady()
   t.after(() => service.close())
   const producer = async (name) => (await host.load(name)).instance.manager
   return { host, service, manager: service.manager, producer, enqueued, queue, journal, recheck, listeners }
@@ -281,6 +281,32 @@ test('ING registerSetup contains callback failure and lets a live caller withdra
   await removed.promise
   await service.setup(host.ctx, {})
   assert.equal(cleanup.mock.callCount(), 2)
+})
+
+test('ING ensureSession accepts any live plugin, refuses invalid receivers before activation', async (t) => {
+  const { host, service, producer, manager } = await world(t)
+  const activateAttached = t.mock.fn(async () => ({ id: OTHER }))
+  service.bind({ activateAttached })
+  const calls = await rejectedCalls(t, host, OTHER, 'manager', manager, 'ensureSession')
+  for (const [label, call] of Object.entries(calls)) await assert.rejects(call(), { code: INVALID }, label)
+  assert.equal(activateAttached.mock.callCount(), 0)
+  for (const id of [OTHER, notice.pluginId]) assert.equal(await (await producer(id)).ensureSession(), OTHER)
+  assert.equal(activateAttached.mock.callCount(), 2)
+})
+
+for (const ready of [false, true]) test('ING ensureSession drops an unloaded waiter: ready=' + ready, async (t) => {
+  const { host, service } = await world(t, undefined, ready)
+  const row = await host.load(OTHER)
+  const started = Promise.withResolvers(), attached = Promise.withResolvers()
+  const activateAttached = t.mock.fn(() => { started.resolve(); return attached.promise })
+  service.bind({ activateAttached })
+  const rejected = refused(row.instance.manager.ensureSession())
+  if (ready) await started.promise
+  await row.unload()
+  await rejected
+  service.markReady()
+  attached.resolve({ id: OTHER })
+  assert.equal(activateAttached.mock.callCount(), Number(ready))
 })
 
 test('ING arrays cannot suppress validation with map or an empty iterator', async (t) => {

@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import { SEAM_PAGE_STREAM } from 'fishball-shared/ui-seam'
 import { FORM, batch, batchAnswers, freeAnswers, freeBatch } from 'fishball-test-helpers/manager-question-cards'
 import { sleep, until } from 'fishball-test-helpers/wait'
+import { installLoader, loadCaller } from './traced-receiver.mjs'
 import { ManagerHostWorld, executeTool, mountModel, replyOf, sdkMissing } from './ptc-host.mjs'
 
 export { FORM, batch, batchAnswers, freeAnswers, freeBatch }
@@ -72,14 +73,16 @@ export class QuestionWorld extends ManagerHostWorld {
       await modelHook(request)
       yield* replyOf({ type: 'text', text: HOST.reply })
     })
-    let row
+    await installLoader(ctx)
+    let row, caller
     const mount = async () => {
       await row?.dispose()
       row = ctx.plugin(this.main, { ptc })
       await row.await()
+      caller ??= await loadCaller(ctx, HOST.model.provider)
     }
     const ensure = async () => {
-      const manager = ctx.agents.get(await ctx.get(HOST.service).manager.ensureSession())
+      const manager = ctx.agents.get(await caller.ctx.get(HOST.service).manager.ensureSession())
       assert.ok(manager, 'Fishball must open its manager session')
       return manager
     }

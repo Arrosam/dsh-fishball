@@ -23,6 +23,7 @@ import { until } from 'fishball-test-helpers/wait'
 import { CORE_WORLD } from './core-world-names.mjs'
 
 const N = CORE_WORLD
+const SESSION_ROUTE = 'fishball-core/session-route'
 
 // Before DSH starts: the home patch the parent asked for (see the module comment).
 const homePatchFile = path.join(fs.realpathSync(process.env.DSH_HOME), N.patchFile)
@@ -54,7 +55,11 @@ export function ready({ ctx }) {
 export function ops({ ctx, model, world }) {
   const instance = () => ctx.get(N.services.instance)
   const managerId = () => instance()?.manager?.sessionId() ?? null
-  async function ensure() { await instance().manager.ensureSession(); return managerId() }
+  async function ensure() {
+    const route = [...ctx.loader.entries()].find(({ options }) => options.name === SESSION_ROUTE)
+    await route.fiber.ctx.get(N.services.instance).manager.ensureSession()
+    return managerId()
+  }
   const managerAgent = (sessionId) => ctx.agents.get(sessionId)
   /** One manager turn; answers the raw request digests of that turn (tools with descriptions). */
   async function managerRequests(scripts = []) {

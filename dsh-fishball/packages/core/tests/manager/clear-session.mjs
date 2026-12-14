@@ -540,9 +540,9 @@ function registerServiceClear() {
     assert.equal(port.calls.clear, 0)
   })
   test(name('CLR-SVC-DT-01', 'pending before ready', 'close while clearSession and ensureSession wait for ready: each is rejected closed naming its own member'), T, async (t) => {
-    const { service, port } = await serviceWorld(t)
+    const { service, port, manager } = await serviceWorld(t)
     const clearing = service.clearSession()
-    const ensuring = service.manager.ensureSession()
+    const ensuring = manager.ensureSession()
     await sleep(INPROC.wait.quietMs)
     service.close()
     await assert.rejects(clearing, closedAs(CLEAR.service.clear))

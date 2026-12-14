@@ -488,12 +488,11 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
   /**
    * Create or resume THE manager session without a turn (user decision 7.A, 2026-11-09: the
    * native page needs a real Session before its composer is editable). It joins the session's
-   * single activation. Its caller is the page route, never a setup callback, so joining the
-   * in-flight activation cannot deadlock. READY
+   * single activation. Any live loader plugin can request this, including the page route.
+   * Do not await it from setup or plugin boot: activation and readiness may depend on them. READY
    * (final scope §4): activation waits for this generation's actual appReady signal, so a call
    * before it stays pending and a call after it proceeds without another signal or timer.
-   * Waiting here, at request time, never blocks boot or plugin apply, which must settle before
-   * appReady can fire. Concurrent waiters are released together and join the session's single
+   * Concurrent waiters are released together and join the session's single
    * activation. Disposal refuses pending and in-flight calls at once (route: 503); the
    * activation itself is not cancelled, since the session owns it and other callers may share
    * it. After each wait `closed` is checked again, so a stale generation never starts an
@@ -504,8 +503,9 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
    * rejects here (route 503) and is retried on the next call. Resolves to the live session id;
    * the route validates it rather than coercing it.
    */
-  function ensureSession() {
-    return afterReady(MEMBER.ensure, () => session.activateAttached())
+  async function ensureSession() {
+    const owner = callerOf(ctx, manager, this, MEMBER.ensure)
+    return afterReady(MEMBER.ensure, () => session.activateAttached(), owner)
   }
   /** Only the bound session authority may attest exclusive ownership of a reset target.
    * The current shared manager records only an id and can mix sources, so it supplies no
@@ -541,23 +541,30 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     })
   }
   /** ensureSession's gate: wait for appReady, run `activation`, resolve to its session id; refuse once retired. */
-  async function afterReady(member, activation) {
+  async function afterReady(member, activation, owner) {
     refuseClosed(member)
-    await untilRetired(readiness.promise, member)
-    refuseClosed(member)
-    const live = await untilRetired(activation(), member)
-    refuseClosed(member)
-    return live.id
+    const release = Promise.withResolvers()
+    const retire = () => release.reject(new ExtensionError(CODE.closed, member))
+    // Retire only this caller's wait, never the shared session activation.
+    const unbind = owner?.onDispose(release.resolve, member)
+    releases.add(retire)
+    function check() {
+      refuseClosed(member)
+      owner?.assertLive()
+    }
+    try {
+      await Promise.race([readiness.promise, release.promise])
+      check()
+      const live = await Promise.race([activation(), release.promise])
+      check()
+      return live.id
+    } finally {
+      releases.delete(retire)
+      unbind?.()
+    }
   }
   function refuseClosed(member) {
     if (closed) throw new ExtensionError(CODE.closed, member)
-  }
-  /** Settle like `work`, unless this generation is retired first; then refuse as `member`. */
-  function untilRetired(work, member) {
-    const release = Promise.withResolvers()
-    const retire = () => release.reject(new ExtensionError(CODE.closed, member))
-    releases.add(retire)
-    return Promise.race([work, release.promise]).finally(() => { releases.delete(retire) })
   }
   /**
    * The one-time journal conversion (PLAN cutover step 4), through the queue's import coordinator
