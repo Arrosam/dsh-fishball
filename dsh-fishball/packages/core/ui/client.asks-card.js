@@ -30,10 +30,11 @@ window.__ModuleLoader__.load({
        * by pointer only: answering the front card brings the next one forward (the owner accepted this gap).
        */
       function BackLayer({ entry, depth, geometry, copy, on }) {
+        const inset = depth * geometry.inset + 'px'
         return h('div', {
           className: C.layer + ' ' + C.back, 'data-key': entry.key, [A.kind]: entry.kind, [A.depth]: depth, [A.side]: geometry.sideOf(depth),
           [HOOK.card]: entry.key, 'aria-hidden': true,
-          style: { '--fb-d': depth, '--fb-stagger': geometry.stagger + 'px', top: (geometry.reserve - depth * geometry.step) + 'px', left: depth * geometry.inset + 'px', right: depth * geometry.inset + 'px' },
+          style: { '--fb-d': depth, '--fb-stagger': geometry.stagger + 'px', top: (geometry.reserve - depth * geometry.step) + 'px', '--fb-inset': inset, left: inset, right: inset },
           onPointerOver: on.over, onPointerOut: on.out, onClick: () => on.select(depth),
         }, h(Tab, { entry, copy, title: tabTitle(entry, true) }), h('div', { className: C.body }))
       }
@@ -97,7 +98,8 @@ window.__ModuleLoader__.load({
        * DSH's composer, it fades in and out (client.asks-style.js, equal fades) and says a second click overwrites.
        * Keyed by its end (the caller), so a new first click restarts its fade.
        */
-      const PickTip = ({ copy }) => h('span', { className: C.tip, role: 'status', [HOOK.pickWarning]: true }, copy.pickClears)
+      const confirmation = (tip, index, message) => tip?.index === index
+        ? h('span', { key: tip.until, className: C.tip, role: 'status', [HOOK.pickWarning]: true }, message) : null
 
       /**
        * The answer block (v5 ②③; the owner, 2026-12-11: only the question, its options and Skip): `text` is DSH's
@@ -129,14 +131,15 @@ window.__ModuleLoader__.load({
                 // The user must see that this choice authorises a high-risk request (the user, 2026-11-30).
                 option[ASKS_UI.approveFlag] === true ? h('span', { className: C.approves }, h(Shield), copy.approves) : null,
                 option.description ? h('span', null, option.description) : null)),
-              tip?.index === index ? h(PickTip, { key: tip.until, copy }) : null))) : null,
+              confirmation(tip, index, copy.pickClears)))) : null,
           notApproving(entry, picked, text) ? h(WarnLine, { hook: HOOK.notApproving, text: copy.notApproving }) : null,
           // Why the card is back: the reason its provider refused the last answer with (a worker still running…).
           reason ? h(WarnLine, { hook: HOOK.refused, text: reason }) : null,
           // Over the question's bound the answer is held back (its provider would refuse it anyway).
           limit ? h(WarnLine, { hook: HOOK.tooLong, text: copy.tooLong(limit) }) : null,
           card.requiresAnswer ? null : h('footer', { className: C.foot },
-            h('button', { type: 'button', className: C.ghostBtn, disabled: locked, onMouseDown: keepFocus, onClick: onSkip, [HOOK.skip]: true }, copy.skip)))
+            h('button', { type: 'button', className: C.ghostBtn, disabled: locked, onMouseDown: keepFocus, onClick: onSkip, [HOOK.skip]: true }, copy.skip),
+              confirmation(tip, ASKS_UI.skipIndex, copy.skipClears)))
       }
 
       /**
@@ -149,7 +152,9 @@ window.__ModuleLoader__.load({
           h('div', { className: C.body },
             h('div', { className: C.scrollWrap },
               h('div', { ref: scroll, className: C.scroll, onScroll, [ASKS_UI.scrollHook]: true },
-                h(Message, { entry, copy, lang, onZoom }, entry.row ? renderRow(entry.row) : null),
+                h(Message, { entry, copy, lang, onZoom },
+                  entry.row ? renderRow(entry.row) : null,
+                  entry.kind === ASKS_UI.kinds.review && text ? h('p', { className: C.detail, style: { whiteSpace: 'pre-wrap' } }, text) : null),
                 entry.answerable ? h(AnswerBlock, { entry, copy, text, chosen, locked, tip, refused, onPick, onSkip }) : null))))
       }
 

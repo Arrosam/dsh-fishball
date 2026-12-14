@@ -28,6 +28,8 @@ export const WORDS = Object.freeze({
   cap: '99+',
   /** R4: the pick tooltip, the same Chinese words on en and zh pages. */
   pickTooltip: '再次点击以覆盖已输入文本',
+  /** R7 (the owner's confirmed decision, 2026-12-13): Skip over typed text first asks; the same words on en and zh pages. */
+  skipTooltip: 'click again to skip',
   /** P2 (the owner, 2026-12-11): an approval card's field holds free text that picks no option. */
   notApproving: Object.freeze({ en: 'Typed text does not approve. To approve, pick the approving option.', zh: '输入的文字不会批准该请求。要批准，请选择批准选项。' }),
   /** R2: a question's maxLength exceeded by the draft's trimmed text (code points). */

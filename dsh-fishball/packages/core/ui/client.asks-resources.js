@@ -9,6 +9,8 @@ window.__ModuleLoader__.load({
   factory() {
     function part() {
       const ASKS_UI = Object.freeze({
+        // Entry keys are JSON arrays; the empty string cannot be a card.
+        home: '', skipIndex: null,
         locale: 'fishball-asks',
         // The closed pile: DSH's session-scoped dock above the composer, before DSH's own docks there
         // (todo 0, goal 10, queue 20, both SDKs).
@@ -78,7 +80,7 @@ window.__ModuleLoader__.load({
           locked: 'aria-disabled', lockedValue: 'true',
           menuPick: '[data-trigger-menu] [role="listbox"][aria-activedescendant]', composing: 'data-composer-composing', imeGraceMs: 10,
           enter: 'Enter', altGraph: 'AltGraph', keydown: 'keydown', click: 'click', pointerDown: 'pointerdown', pointerUp: 'pointerup', compositionEnd: 'compositionend',
-          history: Object.freeze({ undoKey: 'z', redoKey: 'y', beforeInput: 'beforeinput', undoInput: 'historyUndo', redoInput: 'historyRedo' }),
+          history: Object.freeze({ mergeMs: 1000, undoKey: 'z', redoKey: 'y', beforeInput: 'beforeinput', undoInput: 'historyUndo', redoInput: 'historyRedo' }),
         }),
         // DSH's composer submit phases (InputState.phase) in which DSH itself would take a send.
         inputPhase: Object.freeze({ plain: 'plain', claimed: 'claimed' }),
@@ -153,8 +155,8 @@ window.__ModuleLoader__.load({
          * closes this far below the composer card's bottom edge.
          */
         underFrame: Object.freeze({ outsetPx: 6 }),
-        // A card body's corner radius (mockup), the frame under the composer included.
-        cardRadiusPx: 14,
+        // Shared with the real pile, tab and the SVG path that grows between them.
+        cardRadiusPx: 14, tabRadiusPx: 11, barRadiusPx: 12, miniRadiusPx: 5, edgePx: 1,
       })
 
       // The pick tooltip's two timings, and the two moments derived from them once for the CSS and the deck alike:
@@ -163,8 +165,11 @@ window.__ModuleLoader__.load({
       const TIP = Object.freeze({ ...TIP_TIMES, outAtMs: TIP_TIMES.fadeMs + TIP_TIMES.holdMs, visibleMs: 2 * TIP_TIMES.fadeMs + TIP_TIMES.holdMs })
       /** Motion (mockup MOTION, v8 timings). Springs are damped oscillators. */
       const MOTION = Object.freeze({
-        open: Object.freeze({ ms: 760, zeta: 0.72, hz: 2.0, past: 16, clip: 'clip' }),
-        close: Object.freeze({ ms: 260 }),
+        // Sleeve (question-card-wrap v3). All milestones are absolute offsets from the gesture.
+        open: Object.freeze({ ms: 500, riseMs: 200, settleMs: 400, sleeveMs: 460, apexPx: 18, liftPx: 10,
+          sealFromMs: 440, textMs: 70, tabFromMs: 200, tabMs: 250, contentFromMs: 60, contentMs: 260 }),
+        close: Object.freeze({ ms: 380, sealMs: 40, sleeveFromMs: 20, slideMs: 170, contentFromMs: 180,
+          contentMs: 300, tabMs: 220, textFromMs: 290 }),
         push: Object.freeze({ ms: 640, zeta: 0.58, hz: 2.7 }),
         cross: Object.freeze({ ms: 640, zeta: 0.86, hz: 2.4 }),
         enter: Object.freeze({ ms: 640, zeta: 0.84, hz: 2.1, dy: 26, fadeFor: 0.24, afterOut: 0.55 }),
@@ -204,12 +209,13 @@ window.__ModuleLoader__.load({
 
       // The pick tooltip's words, the owner's literal string in every language (2026-12-11).
       const PICK_CLEARS = '再次点击以覆盖已输入文本'
+      const SKIP_CLEARS = 'click again to skip'
       const en = {
         waiting: 'Waiting for you',
         open: 'Open the questions',
         skip: 'Skip',
         pickAny: 'Pick any',
-        pickClears: PICK_CLEARS,
+        pickClears: PICK_CLEARS, skipClears: SKIP_CLEARS,
         notApproving: 'Typed text does not approve. To approve, pick the approving option.',
         tooLong: (max) => 'At most ' + max + ' characters.',
         'kind.ask': 'Question', 'kind.notice': 'Notice', 'kind.approval': 'Approval', 'kind.review': 'Review',
@@ -226,7 +232,7 @@ window.__ModuleLoader__.load({
         open: '打开问题',
         skip: '跳过',
         pickAny: '多选',
-        pickClears: PICK_CLEARS,
+        pickClears: PICK_CLEARS, skipClears: SKIP_CLEARS,
         notApproving: '输入的文字不会批准该请求。要批准，请选择批准选项。',
         tooLong: (max) => '最多 ' + max + ' 字。',
         'kind.ask': '问题', 'kind.notice': '通知', 'kind.approval': '审批', 'kind.review': '复核',

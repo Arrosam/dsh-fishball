@@ -100,9 +100,12 @@ for (const [way, press, kind] of [['Enter', (d) => d.keydown(), 'key'], ['the se
     })
   }
 }
-deckCase('DECK-ATTACH-EP-01', 'no card expanded', 'UI-5: the window closed (a click outside), text and an image in DSH\'s composer, Enter and the send button → DSH\'s own: its handlers see both, nothing serialized by the deck, nothing posted, nothing removed or released', async (t) => {
-  const x = await attachedWith(t)
+deckCase('DECK-ATTACH-EP-01', 'no card expanded', 'UI-5: the window closed (a click outside; the owner\'s empty chat draft in the composer), then chat text and an image in DSH\'s composer, Enter and the send button → DSH\'s own: its handlers see both, nothing serialized by the deck, nothing posted, nothing removed or released', async (t) => {
+  // Chat and question drafts are separate (the owner's confirmed decision): the chat draft is composed after the close.
+  const x = await attachedWith(t, { draft: '', list: [] })
   await closeDeck(x.d)
+  await x.d.setDraft(ATT.words)
+  await x.d.setAttachments([ATT.png.id])
   await x.d.enter()
   await x.d.clickSend()
   assert.equal(await dshSaw(x.d, 'key'), 1)

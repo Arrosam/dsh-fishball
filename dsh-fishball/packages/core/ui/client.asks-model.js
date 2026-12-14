@@ -366,7 +366,8 @@ window.__ModuleLoader__.load({
         const picks = isPickList(value.picks) ? value.picks : null
         return draftOf({ text: value.text, ...storedChipsOf(value.text, value.references, value.command), picks })
       }
-      const NO_BINDING = Object.freeze({ draftKey: null, drafts: Object.freeze({}) })
+      const HOME = ASKS_UI.home
+      const NO_BINDING = Object.freeze({ draftKey: HOME, drafts: Object.freeze({}), home: null })
       /**
        * The draft binding of conversation `scope` (M2): kept per conversation in localStorage, the scope DSH keeps
        * that conversation's composer draft in (dsh-client-ui-conversation stores.ts), so the binding and the draft
@@ -376,12 +377,16 @@ window.__ModuleLoader__.load({
         const stored = readJson(S.draftsOf(scope), null, draftArea)
         if (!isRecord(stored)) return NO_BINDING
         const drafts = isRecord(stored.drafts) ? Object.entries(stored.drafts).map(([key, value]) => [key, storedDraftOf(value)]).filter(([, draft]) => draft) : []
-        return Object.freeze({ draftKey: typeof stored.draftKey === 'string' ? stored.draftKey : null, drafts: Object.freeze(Object.fromEntries(drafts)) })
+        // Legacy null meant ordinary chat. Only a new binding can be between a taken answer and its next slot.
+        const draftKey = typeof stored.draftKey === 'string' || (stored.draftKey === null && 'home' in stored) ? stored.draftKey : HOME
+        return Object.freeze({ draftKey, drafts: Object.freeze(Object.fromEntries(drafts)), home: storedDraftOf(stored.home) ?? null })
       }
-      function writeBinding(scope, { draftKey, drafts }) {
-        const keys = Object.keys(drafts)
-        const stored = keys.map((key) => { const { attachmentIds, ...kept } = drafts[key]; return [key, kept] })
-        write(S.draftsOf(scope), draftKey === null && keys.length === 0 ? null : JSON.stringify({ draftKey, drafts: Object.fromEntries(stored) }), draftArea)
+      // Like DSH's own stored draft, never persist browser object ids.
+      const persistent = ({ attachmentIds, ...kept }) => kept
+      function writeBinding(scope, { draftKey, drafts, home }) {
+        const stored = Object.entries(drafts).map(([key, draft]) => [key, persistent(draft)])
+        write(S.draftsOf(scope), draftKey === HOME && !stored.length ? null
+          : JSON.stringify({ draftKey, drafts: Object.fromEntries(stored), home: home && persistent(home) }), draftArea)
       }
 
       /**
@@ -393,13 +398,8 @@ window.__ModuleLoader__.load({
        * (`refused`, its reply), the arrival dot and `motion`, the last change's animation for the window (consumed
        * once, by sequence). The text being typed is not kept here: it is DSH's composer draft (the owner,
        * 2026-12-11: the user types into DSH's own composer). But DSH has ONE composer and the deck many cards, so
-       * the composer's draft belongs to one card at a time (`draftKey`: the question card it was typed for, or null
-       * while it belongs to none: before any card was expanded, once its card's answer was taken, or once its card
-       * left the deck), and every other card's draft is kept in `drafts` (draftOf) until that card is expanded again
-       * (the owner, 2026-12-12, M1: a pick on card A then Enter on card B answered B with A's options; each card has
-       * its own draft, a send answers only the card its draft is bound to). Closing the window binds nothing: the
-       * composer keeps the last card's draft, so reopening on the same card finds it as it was. The binding belongs
-       * to one conversation's composer (`draftScope`, the manager's session id; `scope`) and is stored with it (M2).
+       * draftKey identifies the active question, HOME (closed or a contributed row), or null after submission.
+       * DSH owns that slot's current draft. Only inactive drafts live here, scoped to the same conversation.
        */
       function deckStore() {
         let state = Object.freeze({
@@ -422,6 +422,13 @@ window.__ModuleLoader__.load({
         })
         const listeners = new Set()
         let motionSeq = 0
+        // The manager may move before the previous conversation's input remounts. Its HOME files still belong to it.
+        const parked = new Map()
+        function binding(scope, saved = readBinding(scope)) {
+          const home = parked.get(scope) ?? saved.home
+          parked.delete(scope)
+          return { ...saved, home }
+        }
         function set(patch) {
           const next = Object.freeze({ ...state, ...patch })
           if (next.open !== state.open) write(S.open, next.open ? S.openValue : null)
@@ -481,57 +488,44 @@ window.__ModuleLoader__.load({
           scope(sessionId) {
             if (sessionId === state.draftScope) return NO_LIST
             const left = Object.values(state.drafts).flatMap((draft) => draft.attachmentIds)
-            set({ draftScope: sessionId, ...readBinding(sessionId) })
+            if (state.home?.attachmentIds.length) parked.set(state.draftScope, state.home)
+            set({ draftScope: sessionId, chosen: null, ...binding(sessionId) })
             return left
           },
-          /**
-           * Binds DSH's composer to card `key`'s draft (M1, 2026-12-12), the composer holding `current` (draftOf;
-           * composerDraftOf). Returns null when it is bound to `key` already, else `{load, dropped}`: `load`, the draft
-           * to write into the composer (null: leave the composer as it is), and `dropped`, the attachment ids of a
-           * draft that goes for good (the caller releases them).
-           * - Bound to another card still in the deck: its draft is kept under that card, `key`'s own is loaded
-           *   (an empty one when it has none).
-           * - Bound to a card that has gone (answered elsewhere, withdrawn) and not retired yet: that draft goes.
-           * - Bound to no card: the composer's draft becomes `key`'s, unless it is empty and `key` has one kept,
-           *   which is then loaded. Text the owner can see is never replaced silently: when both hold something,
-           *   the composer's wins and the kept one goes.
-           * The options a pick wrote (`chosen`) travel with their draft (H3): a draft kept while its text still shows
-           * them keeps them (`picks`), and a loaded draft brings its own back, so its send answers with the options
-           * clicked, not a reading of their text; a loaded draft without picks leaves none chosen.
-           */
+          /** A conversation that lost the manager can no longer display or answer its old card. */
+          restoreHome(sessionId, current) {
+            if (sessionId === state.draftScope) return null
+            const saved = readBinding(sessionId)
+            if (saved.draftKey === HOME || (saved.draftKey === null && !isEmptyDraft(current))) return null
+            writeBinding(sessionId, NO_BINDING)
+            return binding(sessionId, saved).home ?? EMPTY_DRAFT
+          },
+          /** Move the editor to another slot. A departed card owns even its latest edits: never adopt them into chat. */
           rebind(key, current) {
             const from = state.draftKey
-            if (from === key) return null
-            const stored = state.drafts[key]
+            // A null binding protects unsent changes, including across remounts. Do not consume
+            // the target slot (or allow a send on its behalf) until the owner empties the input.
+            if (from === key || (from === null && !isEmptyDraft(current))) return null
+            const load = (key === HOME ? state.home : state.drafts[key]) ?? EMPTY_DRAFT
             const held = state.chosen?.key === from && holdsChoice(state.chosen, current.text) ? state.chosen.picks : null
-            const kept = draftOf({ ...current, picks: held })
+            const keep = from === HOME || state.order.includes(from)
+            const kept = keep && !isEmptyDraft(current) ? draftOf({ ...current, picks: held }) : null
             const drafts = without(state.drafts, [key])
-            let swap
-            if (from === null) {
-              const loadStored = stored !== undefined && isEmptyDraft(kept)
-              swap = { load: loadStored ? stored : null, dropped: loadStored ? NO_LIST : stored?.attachmentIds ?? NO_LIST }
-            } else {
-              const keep = state.order.includes(from)
-              if (keep && !isEmptyDraft(kept)) drafts[from] = kept
-              swap = { load: stored ?? EMPTY_DRAFT, dropped: keep ? NO_LIST : kept.attachmentIds }
-            }
-            const patch = { draftKey: key, drafts: Object.freeze(drafts) }
-            if (swap.load !== null) patch.chosen = swap.load.picks === null ? null : Object.freeze({ key, text: trimmed(swap.load.text), picks: swap.load.picks })
-            set(patch)
-            return Object.freeze(swap)
+            if (from !== HOME && kept) drafts[from] = kept
+            set({
+              draftKey: key, drafts: Object.freeze(drafts), home: key === HOME ? null : from === HOME ? kept : state.home,
+              chosen: load.picks === null ? null : Object.freeze({ key, text: trimmed(load.text), picks: load.picks }),
+              pickWarning: null,
+            })
+            return Object.freeze({ load, dropped: keep ? NO_LIST : current.attachmentIds })
           },
-          /**
-           * The composer belongs to no card any more if it was bound to `key`: its answer was taken, or the card left
-           * the deck (the caller retires the binding and judges what the composer still holds).
-           */
-          unbind(key) { if (state.draftKey === key) set({ draftKey: null }) },
-          /**
-           * The stored binding of conversation `scope`, one the store no longer describes (another conversation's became
-           * the manager's), belongs to no card any more if it was bound to `key` (the deck's dropped cleanup, N-H1).
-           */
-          release(scope, key) {
-            const stored = readBinding(scope)
-            if (scope !== state.draftScope && stored.draftKey === key) writeBinding(scope, { ...stored, draftKey: null })
+          unbind(sessionId, key) {
+            if (sessionId === state.draftScope) {
+              if (state.draftKey === key) set({ draftKey: null, chosen: null })
+            } else {
+              const saved = readBinding(sessionId)
+              if (saved.draftKey === key) writeBinding(sessionId, { ...saved, draftKey: null })
+            }
           },
           /**
            * Answers core gave back (its provider refused them, or DSH did not deliver them) show their card

@@ -48,8 +48,11 @@ const READ = String(function read() {
     return { opacity: c.opacity, height: c.height, left: c.left, right: c.right, top: c.top, bottom: c.bottom, image: c.backgroundImage, pointer: c.pointerEvents, transition: c.transition, content: c.content }
   }
   const hit = (y) => { const el = document.elementFromPoint(r.left + r.width / 2, y); return !!el && area.contains(el) }
+  // The card surface the fades blend into. Since the deck-motion Sleeve (3f4bc8f27) the live front card's body draws no
+  // background: its surface is the fill of the Sleeve's contour (.fb-deck-under) painted behind it. Without one, the body's.
+  const sleeve = document.querySelector('.fb-deck-under path')
   return {
-    top: look('before'), bottom: look('after'), surface: getComputedStyle(body).backgroundColor,
+    top: look('before'), bottom: look('after'), surface: sleeve ? getComputedStyle(sleeve).fill : getComputedStyle(body).backgroundColor,
     scrollTop: area.scrollTop, max: area.scrollHeight - area.clientHeight,
     hits: { top: hit(r.top + 10), bottom: hit(r.bottom - 10) },
   }

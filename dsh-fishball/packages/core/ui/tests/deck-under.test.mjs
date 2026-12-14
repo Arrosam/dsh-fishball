@@ -11,13 +11,15 @@
  *   re-measures: the relation holds after the crossing in both directions;
  * - the front card's body has no bottom border and square bottom corners;
  * - .fb-deck-under (aria-hidden, pointer-events none, data-fishball-deck-kind = the front card's kind) is drawn in the
- *   deck seat ([data-fishball-deck]) before the sheet: position absolute, top 0 of the seat, the stack's left and width,
+ *   deck seat ([data-fishball-deck]) before the sheet: position absolute, at the seat's base (the deck root's bottom:
+ *   while open the root keeps only the Sleeve's hidden origin bar in flow), the stack's left and width,
  *   as tall as DSH's composer card's bottom edge + 6px, but never past the conversation scroll area's visible bottom
  *   (its top + clientTop + clientHeight; the lead's refinement, 2026-12-12: a frame reaching past it added scroll overflow);
- *   1px side and bottom borders in the card's kind-tinted edge colour,
- *   no top border, 14px bottom radii, transparent; DSH's composer card paints over it; it follows the composer card's
+ *   since the Sleeve (3f4bc8f27, DESIGN "Show the deck") one closed SVG contour: a 1px outline in the card's kind-tinted
+ *   edge colour, filled with the card's surface; DSH's composer card paints over it; it follows the composer card's
  *   growth;
- * - not drawn with a contributed (non-answerable) row in front, without a composer card, or with the window closed.
+ * - drawn too with a contributed (non-answerable) row in front (the contour encloses the composer even under contributed
+ *   review rows); not drawn without a composer card, or with the window closed.
  * Techniques: EP (wide / narrow layout; where the composer card sits: centred under DSH's cap, offset left / right,
  * narrower / wider than the sheet's content; card kinds; the not-drawn states), BVA (a centred composer card at the
  * sheet's content width − 1 / ± 0 / + 1; the cap variable far below the composer card; the room below the composer
@@ -38,7 +40,7 @@ const opened = openedWith(live)
 
 /** The requirement's numbers (CSS px) and the rows' tolerances. */
 const UNDER = Object.freeze({
-  outset: 6, below: 6, radius: '14px', border: '1px', sidePad: Object.freeze({ wide: 16, narrow: 8 }),
+  outset: 6, below: 6, border: '1px', sidePad: Object.freeze({ wide: 16, narrow: 8 }),
   width: Object.freeze({ wide: 760, narrow: 520 }), epsilon: 1, quietMs: 300,
   /** M4: the narrow breakpoint's last narrow and first wide column width. */
   breakpoint: Object.freeze({ narrow: 599, wide: 600 }),
@@ -73,18 +75,24 @@ const MEASURE = String(function measure(p) {
   const area = root.closest('[data-conversation-scroll]')
   const visibleBottom = area ? area.getBoundingClientRect().top + area.clientTop + area.clientHeight : null
   const at = cardBox && document.elementFromPoint(cardBox.left + cardBox.width / 2, cardBox.top + cardBox.height / 2)
+  // One colour notation for comparing (computed colours may be rgb() or color-mix results): its canvas RGBA.
+  const ctx = document.createElement('canvas').getContext('2d')
+  const rgba = (colour) => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = colour; ctx.fillRect(0, 0, 1, 1); return [...ctx.getImageData(0, 0, 1, 1).data].join(',') }
+  // The front card's own kind edge and surface (its --fb-edge / --fb-surf), resolved in its context.
+  const resolved = (variable) => { if (!front) return null; const el = document.createElement('i'); el.style.color = 'var(' + variable + ')'; front.append(el); const c = getComputedStyle(el).color; el.remove(); return rgba(c) }
+  const outline = under?.querySelector('path')
+  const os = outline && getComputedStyle(outline)
   return {
     root: rect(root), sheet: { box: sheetBox, under: sheet.hasAttribute('data-fishball-deck-under'), paddingBottom: ss.paddingBottom, padL, padR, content },
     stack: rect(root.querySelector(p.stack)),
     front: front && { box: rect(front), kind: front.getAttribute('data-fishball-deck-kind'), rows: front.querySelectorAll('[data-fbtest-row]').length },
-    body: bs && { bottomWidth: bs.borderBottomStyle === 'none' ? '0px' : bs.borderBottomWidth, bottomLeft: bs.borderBottomLeftRadius, bottomRight: bs.borderBottomRightRadius, edge: bs.borderLeftColor },
+    body: bs && { bottomWidth: bs.borderBottomStyle === 'none' ? '0px' : bs.borderBottomWidth, bottomLeft: bs.borderBottomLeftRadius, bottomRight: bs.borderBottomRightRadius },
     under: under && {
       box: rect(under), parentIsRoot: under.parentElement === root, beforeSheet: !!(under.compareDocumentPosition(sheet) & Node.DOCUMENT_POSITION_FOLLOWING),
       ariaHidden: under.getAttribute('aria-hidden'), kind: under.getAttribute('data-fishball-deck-kind'),
-      position: us.position, pointerEvents: us.pointerEvents, background: us.backgroundColor,
-      borders: { top: us.borderTopStyle === 'none' ? '0px' : us.borderTopWidth, left: us.borderLeftWidth, right: us.borderRightWidth, bottom: us.borderBottomWidth },
-      colours: { left: us.borderLeftColor, right: us.borderRightColor, bottom: us.borderBottomColor },
-      radii: { bottomLeft: us.borderBottomLeftRadius, bottomRight: us.borderBottomRightRadius },
+      position: us.position, pointerEvents: us.pointerEvents, tag: under.tagName.toLowerCase(),
+      outline: os && { stroke: rgba(os.stroke), strokeWidth: os.strokeWidth, fill: rgba(os.fill) },
+      edge: resolved('--fb-edge'), surface: resolved('--fb-surf'),
     },
     card: cardBox, cardOnTop: !!(at && card.contains(at)), visibleBottom,
   }
@@ -131,13 +139,17 @@ function assertUnder(m, note) {
   assert.equal(u.pointerEvents, 'none')
   assert.equal(u.position, 'absolute')
   assert.equal(u.kind, m.front.kind, note + ': its kind is the front card\'s')
-  assert.ok(near(u.box.top, m.root.top), note + ': top 0 of the seat: ' + show({ under: u.box, root: m.root }))
+  assert.ok(near(u.box.top, m.root.bottom), note + ': at the seat\'s base: ' + show({ under: u.box, root: m.root }))
   assert.ok(near(u.box.left, m.stack.left) && near(u.box.width, m.stack.width), note + ': the stack\'s left and width: ' + show({ under: u.box, stack: m.stack }))
   assert.ok(near(u.box.bottom, frameBottom(m)), note + ': its bottom is min(DSH\'s composer card\'s bottom + ' + UNDER.below + 'px, the scroll area\'s visible bottom): ' + show({ under: u.box, card: m.card, visibleBottom: m.visibleBottom }))
-  assert.deepEqual(u.borders, { top: '0px', left: UNDER.border, right: UNDER.border, bottom: UNDER.border }, note + ': 1px side and bottom borders, no top border')
-  assert.deepEqual(u.colours, { left: m.body.edge, right: m.body.edge, bottom: m.body.edge }, note + ': the card\'s kind-tinted edge colour')
-  assert.deepEqual(u.radii, { bottomLeft: UNDER.radius, bottomRight: UNDER.radius })
-  assert.ok(/rgba\(0, 0, 0, 0\)|transparent/.test(u.background), note + ': a transparent background: ' + u.background)
+  // The Sleeve (3f4bc8f27, DESIGN "Show the deck"): one closed SVG contour, not a lines-only box. At rest its outline is
+  // drawn 1px in the card's kind-tinted edge colour and filled with the card's surface, so the card reads as one shape
+  // around DSH's composer (which still paints over it, below).
+  assert.equal(u.tag, 'svg', note + ': the frame is the Sleeve\'s SVG contour')
+  assert.ok(u.outline, note + ': the contour has an outline path')
+  assert.equal(u.outline.strokeWidth, UNDER.border, note + ': a 1px outline')
+  assert.equal(u.outline.stroke, u.edge, note + ': the card\'s kind-tinted edge colour: ' + show(u))
+  assert.equal(u.outline.fill, u.surface, note + ': filled with the card\'s surface: ' + show(u))
   assert.equal(m.cardOnTop, true, note + ': DSH\'s composer card paints over the frame')
 }
 
@@ -229,13 +241,15 @@ for (const [row, make] of KINDS) {
 }
 
 // ============================================================================ EP / ST not drawn
-deckCase('DECK-UNDER-EP-03', 'a row in front', 'Item 3: a contributed (non-answerable) row brought to the front → no frame under DSH\'s composer; a question card back in front → drawn again', async (t) => {
+deckCase('DECK-UNDER-EP-03', 'a row in front', 'Sleeve (DESIGN "Show the deck": the contour encloses the composer even under contributed review rows): a contributed (non-answerable) row brought to the front → the frame under DSH\'s composer stays drawn, with the row\'s kind, at the seat\'s base; a question card back in front → drawn as required', async (t) => {
   const d = await opened(t, deckFrame(freeCards(1, 'FBTEST-UNDER-ROW'), [contributedRow('fbtest-under-row', 'FBTEST-UNDER row')]), { width: UNDER.width.wide, rowSlot: true })
   assert.ok((await steady(d)).under, 'precondition: drawn for the question card')
   let s = await stepNext(d)
   assert.equal(s.deck.front.rows.length, 1, 'precondition: the row in front: ' + show(s.deck.front))
   const m = await steady(d)
-  assert.equal(m.under, null, 'no frame under with the row in front: ' + show(m.under))
+  assert.ok(m.under, 'the frame under stays drawn with the row in front')
+  assert.equal(m.under.kind, m.front.kind, 'its kind is the row\'s: ' + show({ under: m.under.kind, front: m.front.kind }))
+  assert.ok(near(m.under.box.top, m.root.bottom), 'at the seat\'s base: ' + show({ under: m.under.box, root: m.root }))
   s = await stepNext(d)
   assert.equal(s.deck.front.rows.length, 0)
   assertUnder(await steady(d), 'the question card again')
@@ -282,12 +296,12 @@ deckCase('DECK-UNDER-ST-04', 'composer grows', 'Item 3: DSH\'s composer card gro
   const first = await steady(d)
   assertUnder(first, 'on open')
   await d.setDraft(UNDER.tallDraft)
-  const grown = await untilValue(() => measure(d), (m) => m.card.height > first.card.height + UNDER.epsilon && near(m.under.box.bottom, frameBottom(m)) && near(m.under.box.top, m.root.top))
+  const grown = await untilValue(() => measure(d), (m) => m.card.height > first.card.height + UNDER.epsilon && near(m.under.box.bottom, frameBottom(m)) && near(m.under.box.top, m.root.bottom))
   assert.ok(grown.card.height > first.card.height, 'precondition: the composer card grew: ' + show({ first: first.card, grown: grown.card }))
   assertUnder(grown, 'grown')
   assert.ok(grown.under.box.bottom - grown.card.top > first.under.box.bottom - first.card.top, 'the frame reaches further down the grown card: ' + show({ first: [first.under.box, first.card], grown: [grown.under.box, grown.card] }))
   await d.setDraft('')
-  const shrunk = await untilValue(() => measure(d), (m) => near(m.card.height, first.card.height) && near(m.under.box.bottom, frameBottom(m)) && near(m.under.box.top, m.root.top))
+  const shrunk = await untilValue(() => measure(d), (m) => near(m.card.height, first.card.height) && near(m.under.box.bottom, frameBottom(m)) && near(m.under.box.top, m.root.bottom))
   assertUnder(shrunk, 'shrunk back')
 })
 // ============================================================================ ST across the narrow breakpoint (M4)
