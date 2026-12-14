@@ -80,7 +80,7 @@ import { connectorSourceView, createWakeDriver, restoredMessages, WAKE_DRIVER } 
 import { BOARD_QUEUE, createBoardQueue } from '../wake-queue/board.js'
 import { createDirectChannels, DIRECT_CHANNELS } from '../wake-queue/channels.js'
 import { createMigration } from '../wake-queue/migration.js'
-import { NOTICES, NO_LEGACY_EVIDENCE, noticeRecord } from '../wake-queue/notices.js'
+import { NOTICES, observeProducers, NO_LEGACY_EVIDENCE, noticeRecord } from '../wake-queue/notices.js'
 import { createWakeQueue } from '../wake-queue/queue.js'
 import { openWakeStore, WAKE_STORE, wakeRefusal } from '../wake-queue/store.js'
 import { Config, valueAt } from './config.js'
@@ -123,6 +123,7 @@ function ownedHandles(ctx, drainTargets) {
 }
 
 export async function apply(ctx, config) {
+  observeProducers(ctx)
   const logger = ctx.logger(MAIN.logger)
   const warn = (what) => (error) => logger.warn(MAIN.text.failed, what, codeOf(error))
   const setting = (key) => valueAt(config, MAIN.setting[key])

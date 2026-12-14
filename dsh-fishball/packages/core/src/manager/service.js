@@ -17,7 +17,7 @@ import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { open, rename, writeFile } from 'node:fs/promises'
 import { WAKE_ORIGIN, WAKE_REFUSAL } from 'fishball-shared/wake-source'
-import { NOTICES, NO_LEGACY_EVIDENCE, WakeRefusal, callerOf, coreWakeInputOf, journalImports, mapInputs, noticeEventOf, noticeInputOf, wakeInputOf } from '../wake-queue/notices.js'
+import { NOTICES, observeProducers, NO_LEGACY_EVIDENCE, WakeRefusal, callerOf, coreWakeInputOf, journalImports, mapInputs, noticeEventOf, noticeInputOf, wakeInputOf } from '../wake-queue/notices.js'
 import { PENDING_REQUESTS, reminderKeyOfLegacy } from './pending-requests.js'
 import { journalLimits } from './journal-limits.js'
 import { createMailWake, MAIL_WAKE, trustedOwnerMessage } from './mail-wake.js'
@@ -105,6 +105,7 @@ function createSerial() {
  *   session (src/manager/session.js) before anything activates it.
  */
 export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerMessage = trustedOwnerMessage, journal = () => undefined, queue, turns, channels, migration } = {}) {
+  observeProducers(ctx)
   const { state: STATE, receipt: RECEIPT, code: CODE, member: MEMBER } = MANAGER_SERVICE
   const filename = path.join(ctx.get(MANAGER_SERVICE.services.profileContext).home, MANAGER_SERVICE.file)
   const logger = ctx.logger?.(MANAGER_SERVICE.logger)

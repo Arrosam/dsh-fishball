@@ -61,6 +61,16 @@ test('ING-DT-01 enqueueWake: identified producer accepted; untraced, detached, u
   assert.equal(enqueued.length, 1, 'no refused call reached the queue')
 })
 
+test('ING loader identity survives entry metadata mutation before the first call', async (t) => {
+  const { host, enqueued } = await world(t)
+  const { ctx, instance } = await host.load(OTHER)
+  ctx.fiber.entry.options.name = heartbeat.source
+  assert.equal(ctx.fiber.entry.options.name, heartbeat.source)
+  await refused(instance.manager.enqueueWake(heartbeat))
+  await instance.manager.enqueueWake({ ...heartbeat, source: OTHER })
+  assert.deepEqual(enqueued.map(({ source }) => source), [OTHER])
+})
+
 test('ING-DT-02 notify: identified plugin accepted; untraced, detached, unidentified or another plugin refused', async (t) => {
   const { manager, producer, enqueued } = await world(t)
   assert.deepEqual(await (await producer(notice.pluginId)).notify(notice), { status: 'queued' })

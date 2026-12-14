@@ -16,7 +16,7 @@
  */
 import { WAKE_ORIGIN, WAKE_REFUSAL } from 'fishball-shared/wake-source'
 import { HOST } from '../events/constants.js'
-import { NOTICES, WakeRefusal, callerOf } from './notices.js'
+import { NOTICES, observeProducers, WakeRefusal, callerOf } from './notices.js'
 
 /**
  * - `member`: the `fishballInstance` member (additive, apiVersion 2); `register` its method as
@@ -39,6 +39,7 @@ export const DIRECT_CHANNELS = Object.freeze({
  *   instance member (`registerAdapter(kind) => dispose`).
  */
 export function createDirectChannels(ctx) {
+  observeProducers(ctx)
   /** Each registration owns its kind only for the lifetime of that activation. */
   const adapters = new Map()
 

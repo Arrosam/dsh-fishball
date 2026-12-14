@@ -22,7 +22,7 @@ export const NOTICES = Object.freeze({
    */
   tracker: Symbol.for('cordis.tracker'),
   original: Symbol.for('cordis.original'), caller: Symbol.for('cordis.caller'),
-  loader: 'loader',
+  loader: 'loader', registration: 'internal/plugin',
   liveStates: Object.freeze([1, 2]), // Cordis FiberState.LOADING (apply) and ACTIVE.
   trackerOptions: Object.freeze({ property: 'ctx', noShadow: true }),
   /** The fields an extension's wake may carry (contracts WakeEventInput); anything else is refused. */
@@ -91,7 +91,7 @@ function namedManifestFrom(file) {
  * @param {object|undefined} ctx the loader-owned context
  * @returns {string|undefined}
  */
-export function producerOf(ctx) {
+function producerOf(ctx) {
   try {
     const entry = ctx?.fiber?.entry
     const specifier = entry?.options?.name
@@ -105,6 +105,23 @@ export function producerOf(ctx) {
     // A context that is not a Cordis context, or an unreadable manifest, identifies no plugin.
     return undefined
   }
+}
+
+// Cordis emits internal/plugin after the loader assigns the entry and before apply.
+// Snapshot even an unresolved name: mutable row options must never grant an identity later.
+// Services on the same core activation share one observer; a restarted activation needs a new one.
+const producers = new WeakMap()
+const observing = new WeakSet()
+export function observeProducers(host) {
+  const activation = host?.fiber?.committed
+  if (!activation || observing.has(activation)) return
+  function capture(fiber) {
+    if (fiber?.uid != null && fiber.entry && !producers.has(fiber)) producers.set(fiber, producerOf(fiber.ctx))
+  }
+  host.on(NOTICES.registration, capture, { global: true })
+  observing.add(activation)
+  // Rows already registered when core starts are captured before service publication.
+  for (const entry of host.get(NOTICES.loader, false)?.entries() ?? []) capture(entry.fiber?.ctx.fiber)
 }
 
 /**
@@ -137,7 +154,7 @@ export function callerOf(host, service, self, member) {
     }
   } catch { /* A revoked proxy or throwing trap identifies no caller. */ }
   const invalid = () => new WakeRefusal(WAKE_REFUSAL.invalid, member)
-  const caller = fiber && producerOf(fiber.ctx)
+  const caller = fiber && producers.get(fiber)
   if (!text(caller)) throw invalid()
   const { ctx, committed } = fiber
   const isLive = () => fiber.committed === committed && liveFiber(host, ctx) === fiber

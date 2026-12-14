@@ -4,7 +4,7 @@
  * `manager.enqueueWake`: its one-time import of pre-queue board notices and its source view.
  */
 import { WAKE_ORIGIN, WAKE_PRODUCER, WAKE_REFUSAL } from 'fishball-shared/wake-source'
-import { NOTICES, WakeRefusal, callerOf, mapInputs, wakeInputOf } from './notices.js'
+import { NOTICES, observeProducers, WakeRefusal, callerOf, mapInputs, wakeInputOf } from './notices.js'
 import { wakeRefusal } from './store.js'
 
 /**
@@ -41,6 +41,7 @@ export const BOARD_QUEUE = Object.freeze({
  * A missing view must defer board work, not authorize it or acknowledge its outcomes.
  */
 export function createBoardQueue({ ctx, driver, queue, migration, journal, imported, warn }) {
+  observeProducers(ctx)
   const board = (record) => record.origin === WAKE_ORIGIN.board
   const pendingOwned = (dedupeKey) => queue.pending().some((record) => board(record) && record.key === dedupeKey)
   function boardCaller(self, member) {
