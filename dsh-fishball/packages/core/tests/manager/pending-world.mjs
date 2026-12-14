@@ -26,6 +26,7 @@ import test from 'node:test'
 import { importBound } from 'fishball-test-helpers/bind'
 import { caseName } from 'fishball-test-helpers/cases'
 import { deferred, settle as drain, settleFor, spin } from 'fishball-test-helpers/wait'
+import { decodeWakeSource, turnOutcomeOf } from 'fishball-shared/wake-source'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { TOOL } from 'fishball-test-helpers/connector-contract/mcp-schema'
 
@@ -174,7 +175,20 @@ export function worldOf(views, plan = {}) {
   const world = {
     calls, notified, warnings, notifyState, listeners, statusListeners, managerSession, clock, cards: [], disposers,
     agentCtx, agent, targets,
-    async notify(input) {
+    onTurnEnd(listener) {
+      let turn
+      return agentCtx.on(R.sessionEvent, (subject, event) => {
+        if (subject !== managerSession) return
+        const { type, data, time, seq } = event
+        if (type === R.type.turnStart) turn = { startedAtMs: time, admitted: [] }
+        if (type === R.type.userMessage) turn.admitted.push(...decodeWakeSource(data))
+        if (type === R.type.turnEnd) {
+          const fact = { ...turn, sessionId: subject.id, seq, endedAtMs: time, outcome: turnOutcomeOf(data.reason) }
+          queueMicrotask(() => listener(fact))
+        }
+      })
+    },
+    async enqueueWake(input) {
       notified.push(structuredClone(input))
       if (notifyState.failures > 0) { notifyState.failures -= 1; throw new Error(R.fault) }
       return { ok: true }
@@ -250,7 +264,7 @@ export async function watched(views, plan, ports = {}) {
   const w = worldOf(views, plan)
   const targets = ports.toolName ? { ...w.targets, toolName: ports.toolName } : w.targets
   mod.watchPendingRequests({
-    agentCtx: w.agentCtx, agent: w.agent, targets, notify: w.notify, logger: w.logger,
+    agentCtx: w.agentCtx, agent: w.agent, targets, onTurnEnd: w.onTurnEnd, enqueueWake: w.enqueueWake, logger: w.logger,
     ...(ports.cards ? { cards: () => w.cards } : {}),
     ...(ports.now ? { now: () => w.clock.now } : {}),
   })

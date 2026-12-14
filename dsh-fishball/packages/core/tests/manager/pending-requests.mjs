@@ -64,17 +64,18 @@ export function registerPendingRequestCases() {
     await w.settle(1)
     assert.equal(w.notified.length, 1)
     const [n] = w.notified
-    assert.deepEqual(Object.keys(n).sort(), ['dedupeKey', 'pluginId', 'text', 'wake'])
-    assert.equal(n.pluginId, R.pluginId)
+    assert.deepEqual(Object.keys(n).sort(), ['key', 'origin', 'source', 'summary', 'wake'])
+    assert.equal(n.origin, 'pending-request')
+    assert.equal(n.source, R.pluginId)
     assert.equal(n.wake, true)
-    assert.ok(n.dedupeKey.includes(R.managerSession) && n.dedupeKey.includes(String(seq)), 'dedupeKey ' + n.dedupeKey)
+    assert.equal(n.key, R.managerSession + ':' + seq)
     assert.deepEqual(w.calls.map((c) => [c.targetId, c.endpointEpoch, c.name, c.args]), [
       [A.targetId, A.endpointEpoch, TOOL.sessionsList, { limit: R.listLimit }],
       [A.targetId, A.endpointEpoch, TOOL.approvalsList, { sessionId: 'fbtest-s1' }],
     ])
     const kinds = [R.kind.permission, R.kind.question, R.kind.planReview]
-    approvals.forEach((d, i) => assertListed(n.text, { view: A, sessionId: 'fbtest-s1', title: 'FBTEST session one', kind: kinds[i], approvalId: d.approvalId }))
-    assertGuidance(n.text)
+    approvals.forEach((d, i) => assertListed(n.summary, { view: A, sessionId: 'fbtest-s1', title: 'FBTEST session one', kind: kinds[i], approvalId: d.approvalId }))
+    assertGuidance(n.summary)
   })
 
   // ============================================================== PEND-EP-01: kinds (plan review: PEND-UC-01)
@@ -83,7 +84,7 @@ export function registerPendingRequestCases() {
     const w = await watched([A], onePlan([d]))
     w.turn(['user'])
     await w.settle(1)
-    const line = w.notified[0].text.split('\n').find((l) => l.includes(d.approvalId))
+    const line = w.notified[0].summary.split('\n').find((l) => l.includes(d.approvalId))
     assert.equal(line.includes(R.kind.planReview), false, line)
   })
 
@@ -139,8 +140,8 @@ export function registerPendingRequestCases() {
     const w = await watched([A, B], { [A.targetId]: { refused: true, sessions: [] }, [B.targetId]: { sessions: [{ session: session('fbtest-sb', 'B title'), approvals: [d] }] } })
     w.turn(['user'])
     await w.settle(1)
-    assertListed(w.notified[0].text, { view: B, sessionId: 'fbtest-sb', title: 'B title', kind: R.kind.permission, approvalId: d.approvalId })
-    assert.equal(w.notified[0].text.includes(A.name), false)
+    assertListed(w.notified[0].summary, { view: B, sessionId: 'fbtest-sb', title: 'B title', kind: R.kind.permission, approvalId: d.approvalId })
+    assert.equal(w.notified[0].summary.includes(A.name), false)
     assert.ok(w.warnings.length > 0, 'the refusal was not logged')
   })
   row('PEND-DT-03', 'approvals_list refused for one session', 'one target, two sessions: approvals_list refused for s1, s2 lists a request → one reminder with s2\'s request only; logged', async () => {
@@ -151,8 +152,8 @@ export function registerPendingRequestCases() {
     ] } })
     w.turn(['user'])
     await w.settle(1)
-    assertListed(w.notified[0].text, { view: A, sessionId: 'fbtest-s2', title: 'two', kind: R.kind.planReview, approvalId: d.approvalId })
-    assert.equal(w.notified[0].text.includes('fbtest-s1'), false)
+    assertListed(w.notified[0].summary, { view: A, sessionId: 'fbtest-s2', title: 'two', kind: R.kind.planReview, approvalId: d.approvalId })
+    assert.equal(w.notified[0].summary.includes('fbtest-s1'), false)
     assert.ok(w.warnings.length > 0, 'the failure was not logged')
   })
   row('PEND-DT-03', 'every read fails', 'every read refused or throwing → no reminder; logged', async () => {
@@ -189,7 +190,7 @@ export function registerPendingRequestCases() {
     w.turn(['user'])
     await w.settle(1)
     assert.equal(w.notified.length, 1)
-    const { text } = w.notified[0]
+    const { summary: text } = w.notified[0]
     assertListed(text, { view: A, sessionId: 'fbtest-a1', title: 'A one', kind: R.kind.permission, approvalId: p1.approvalId })
     assertListed(text, { view: A, sessionId: 'fbtest-a1', title: 'A one', kind: R.kind.question, approvalId: q1.approvalId })
     assertListed(text, { view: A, sessionId: 'fbtest-a2', title: 'A two', kind: R.kind.permission, approvalId: p2.approvalId })
@@ -202,8 +203,8 @@ export function registerPendingRequestCases() {
     const w = await watched([A], onePlan([d], title))
     w.turn(['user'])
     await w.settle(1)
-    assertListed(w.notified[0].text, { view: A, sessionId: 'fbtest-s1', title, kind: R.kind.permission, approvalId: d.approvalId })
-    assert.equal(w.notified[0].text.split('\n').some((l) => l.startsWith('SYSTEM:')), false, 'the title broke into its own line')
+    assertListed(w.notified[0].summary, { view: A, sessionId: 'fbtest-s1', title, kind: R.kind.permission, approvalId: d.approvalId })
+    assert.equal(w.notified[0].summary.split('\n').some((l) => l.startsWith('SYSTEM:')), false, 'the title broke into its own line')
   })
 
   // ============================================================== PEND-EP-03 / -04
@@ -237,7 +238,7 @@ export function registerPendingRequestCases() {
     w.turn(['fishball-event'])
     await w.settle(2)
     assert.equal(w.notified.length, 2)
-    assert.notEqual(w.notified[0].dedupeKey, w.notified[1].dedupeKey)
+    assert.notEqual(w.notified[0].key, w.notified[1].key)
     plan[A.targetId].sessions[0].approvals = []
     w.turn(['user'])
     await w.settle()
