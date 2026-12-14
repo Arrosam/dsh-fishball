@@ -16,7 +16,7 @@
  *   (queue.js `take`), frozen into one message (message.js) and handed with `followup` on the same
  *   call stack: no await, promise hop or callback between the last check and the insertion.
  * - Direct step: a step that carries a direct input (the owner's typed message, or a direct message
- *   from another channel: DSH's `user` source) takes every eligible member into that same step
+ *   from a registered channel) takes every eligible member into that same step
  *   (D1, D3), ahead of the input, so the input supplies the turn and no second one is sent.
  * - Outcome: an admission (`user/message` with the id) settles the members message.js verifies; a
  *   member stripped or changed goes back to pending. A claim the user removed or Stopped, or whose
@@ -74,9 +74,6 @@ const isMail = (record) => record.origin === WAKE_ORIGIN.mail
 const withoutMail = (record) => !isMail(record)
 const hasInput = (message) => message.source?.kind !== WAKE_DRIVER.runtimeContext
 
-/** A step input that is a direct message (D1, D3): the owner's, or another channel's (a principal). Never core's composite, a schedule or injected context. */
-const isDirectInput = (message) => message?.source?.kind === HOST.userSource
-
 /**
  * The connector's items as a source view of the driver (`registerSource`), from card D's
  * `wakeSource` (`{origin, eligible(ref), render(ref), settle(refs, outcome, reason?)}`, events/
@@ -102,8 +99,10 @@ export function connectorSourceView(source) {
  * @param options.now - `() => number`: the clock, milliseconds (the queue's).
  * @param options.timers - `{setTimeout, clearTimeout}`; default the global ones.
  * @param options.logger - `{warn}` background log.
+ * @param options.isDirectInput - `(message) => boolean`: the registry's owner or registered-channel
+ *   check. Without a registry no input may drain the queue.
  */
-export function createWakeDriver({ queue, activate, now, timers = globalThis, logger }) {
+export function createWakeDriver({ queue, activate, now, timers = globalThis, logger, isDirectInput = () => false }) {
   let ready = false
   let closed = false
   /** The current published manager's binding `{agent}`: a new object per publication, so an old gate never matches. */

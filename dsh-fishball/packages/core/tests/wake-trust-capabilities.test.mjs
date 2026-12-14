@@ -9,6 +9,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import path from 'node:path'
+import { receiverOf } from './manager/traced-receiver.mjs'
 import { coreModule } from './manager/inproc.mjs'
 
 const load = (file) => coreModule(path.resolve(import.meta.dirname, '../src', file))
@@ -19,15 +20,6 @@ const INVALID = 'wake-invalid'
 const CONFLICT = 'wake-conflict'
 const BOARD = 'fishball-taskboard'
 
-/** A traced receiver as Cordis hands it: `ctx` names the calling package and owns effects. */
-function receiverOf(pkg) {
-  const effects = new Set()
-  const ctx = {
-    fiber: { entry: { options: { name: pkg } } },
-    effect(fn) { const cleanup = fn(); effects.add(cleanup); return () => { if (effects.delete(cleanup)) cleanup() } },
-  }
-  return { ctx, unload: () => { for (const cleanup of [...effects]) { effects.delete(cleanup); cleanup() } } }
-}
 const refusedWith = (code) => (error) => error.code === code
 
 function boardWorld() {

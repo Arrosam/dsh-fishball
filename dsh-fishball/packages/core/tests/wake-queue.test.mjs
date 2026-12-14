@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import path from 'node:path'
+import { receiverOf } from './manager/traced-receiver.mjs'
 import { setImmediate } from 'node:timers/promises'
 import { coreModule, openInproc, INPROC } from './manager/inproc.mjs'
 import { keys, event, observations, blockedFlush, START, EDGE, SECOND, WINDOW } from './manager/wake-world.mjs'
@@ -35,7 +36,9 @@ async function host(t) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: START })
   const { queue, disk } = await storage(t)
   const { createWakeDriver } = await load('driver')
-  const driver = createWakeDriver({ queue, activate: world.activate, now: () => Date.now(), logger: console })
+  const { createDirectChannels } = await load('channels')
+  const channels = createDirectChannels()
+  const driver = createWakeDriver({ queue, activate: world.activate, now: () => Date.now(), logger: console, isDirectInput: channels.isDirect })
   t.after(() => driver.close())
   await driver.prepare(live)
   await driver.bind(live)
@@ -46,7 +49,7 @@ async function host(t) {
   const enqueue = (events) => queue.enqueue([events].flat().map((e) => ({ origin: 'plugin', ...e })))
   return {
     ...observations(t, live, requests, world.p[INPROC.llm].createUserMessage),
-    manager: live, driver, queue, disk, enqueue, requests, control, t, ctx: world.ctx,
+    directChannels: channels.service, manager: live, driver, queue, disk, enqueue, requests, control, t, ctx: world.ctx,
   }
 }
 
@@ -108,7 +111,8 @@ scenario('namespace, caller snapshot and conflict: refused arrays cannot leak a 
 }, 1)
 
 for (const [channel, at, method] of [[null, WINDOW - EDGE], [null, WINDOW], [null, EDGE, 'steer'], ['QQ', EDGE], ['Matrix', EDGE]]) {
-  scenario('D1/D3: ' + (channel ?? 'owner') + ' drains in place at ' + at + ' ms', async ({ enqueue, direct, inputs, tick, turns, t }) => {
+  scenario('D1/D3: ' + (channel ?? 'owner') + ' drains in place at ' + at + ' ms', async ({ enqueue, direct, directChannels, inputs, tick, turns, t }) => {
+    if (channel) t.after(directChannels.registerAdapter.call(receiverOf(channel), channel))
     await enqueue([event('context', false), event('pending')])
     // At equality, the direct insertion wins before the timer callback runs.
     t.mock.timers.setTime(Date.now() + at)

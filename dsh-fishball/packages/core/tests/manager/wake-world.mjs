@@ -26,7 +26,7 @@ export function observations(t, manager, requests, createUserMessage) {
   const wakes = () => inputs().filter(composite)
   const direct = (channel, method = 'followup') => {
     const source = { kind: HOST.user }
-    if (channel) source.principal = { kind: 'agent', id: channel }
+    if (channel) source.principal = { kind: channel, id: channel }
     const input = createUserMessage({ source, content: [{ type: 'text', text: 'Direct from ' + (channel ?? 'owner') }] })
     manager[method](input)
     return input
