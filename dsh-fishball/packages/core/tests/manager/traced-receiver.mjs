@@ -54,12 +54,13 @@ export async function callerHost(t) {
   t.after(() => ctx.fiber.dispose())
   await installLoader(ctx)
   const load = (name) => loadCaller(ctx, name)
-  function publish(services) {
-    const instance = { [Symbol.for('cordis.tracker')]: { property: 'ctx', noShadow: true } }
-    for (const [key, service] of Object.entries(services)) Object.defineProperty(instance, key, { get: () => service })
-    ctx.provide(INSTANCE, Object.freeze(instance))
-  }
-  return { ctx, publish, load }
+  return { ctx, publish: (services) => publishInstance(ctx, services), load }
+}
+
+export function publishInstance(ctx, services) {
+  const instance = { [Symbol.for('cordis.tracker')]: { property: 'ctx', noShadow: true } }
+  for (const [key, service] of Object.entries(services)) Object.defineProperty(instance, key, { get: () => service })
+  ctx.provide(INSTANCE, Object.freeze(instance))
 }
 
 /** Keep the service and input fixed; only the caller varies. Use the very same

@@ -14,7 +14,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { INPROC, coreModule, eventually, gate, openInproc } from './inproc.mjs'
-import { callerHost, rejectedCalls } from './traced-receiver.mjs'
+import { callerHost, loadCaller, publishInstance, rejectedCalls } from './traced-receiver.mjs'
 import { MAIL_WORLD } from './mail-wake-fixture.mjs'
 import { T, busyOn, name, userTurn } from './reminder-fixture.mjs'
 
@@ -479,36 +479,36 @@ function registerServiceClear() {
     assert.equal(await delivery(), succeeds ? 'unresolved' : 'pending')
   })
 
-  test(name('CLR-SVC-ST-02', 'notify switched away', 'a notify() that activated the old manager but enters the notice queue\'s serial section after clearSession switched it re-activates and is accepted into the NEW session, never the old one'), T, async (t) => {
-    const { w } = await clearWorld(t, { members: CLEAR.members }, { service: true })
+  test(name('CLR-SVC-ST-02', 'notify switched away', 'a notice queued while clear stops the old manager reaches the NEW session, never the old one'), T, async (t) => {
+    const { w, fake } = await clearWorld(t, { members: CLEAR.members }, { service: true })
     const N = CLEAR.service.notice
-    const notice = (row, wake) => ({ pluginId: N.pluginId, dedupeKey: N.key + row, text: N.text + row, wake })
+    publishInstance(w.ctx, { manager: w.service.manager })
+    const { instance: { manager } } = await loadCaller(w.ctx, N.pluginId)
+    const notify = (row) => manager.notify({ pluginId: N.pluginId, dedupeKey: N.key + row, text: N.text + row, wake: true })
     const old = await w.manager.activateAttached()
-    // Hold the serial section with a first notice: its durable flush waits on a gate.
-    const persistence = w.ctx.get(INPROC.sessionPersistenceService)
-    const baseFlush = persistence.flush.bind(persistence)
+    // Notify queues, it no longer activates or holds a session flush. Hold the actual
+    // stop/idle barrier after the driver unbinds and before the session record moves.
+    const busy = busyOn(N.text + N.first)
+    w.state.onRequest = busy.onRequest
+    w.defer(() => busy.release())
+    await notify(N.first)
+    await busy.reached
+    assert.ok(holds(old, N.text + N.first))
     const hold = gate()
-    const flush = { held: false }
-    persistence.flush = async (...args) => {
-      if (!flush.held) { flush.held = true; await hold.wait() }
-      return baseFlush(...args)
-    }
-    // A waking notice: its acceptance flushes inside the section (a non-waking one is only held).
-    const first = w.service.manager.notify(notice(N.first, true))
-    await eventually(() => flush.held)
+    w.defer(hold.open)
+    const cancels = spyAgent(fake, old, hold.wait())
     let cleared = false
     const clearing = w.service.clearSession().finally(() => { cleared = true })
-    await sleep(INPROC.wait.quietMs)
-    assert.equal(cleared, false, 'harness: clearSession did not wait for the notice holding the serial section')
-    assert.equal(w.manager.sessionId(), idOf(old), 'harness: the manager switched while the serial section was held')
-    // This notice activates the old manager now, then queues behind the clear.
-    const raced = w.service.manager.notify(notice(N.raced, true))
-    await sleep(INPROC.wait.quietMs)
+    assert.ok(await eventually(() => cancels.length))
+    assert.equal(cleared, false, 'harness: clearSession did not wait for the turn started by the first notice')
+    assert.equal(w.manager.sessionId(), idOf(old), 'harness: the manager switched while its idle barrier was held')
+    const raced = notify(N.raced)
+    assert.deepEqual(await raced, { status: 'queued' })
+    assert.equal(cleared, false)
+    assert.equal(holds(old, N.text + N.raced), false)
     hold.open()
-    await first
     const newId = await clearing
     assert.notEqual(newId, idOf(old))
-    await raced
     const fresh = await w.manager.activate()
     assert.equal(idOf(fresh), newId)
     assert.ok(await eventually(() => holds(fresh, N.text + N.raced)), 'the raced notice did not reach the new session')
