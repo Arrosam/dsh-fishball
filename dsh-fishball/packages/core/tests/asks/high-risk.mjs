@@ -148,7 +148,8 @@ export function registerHighRiskCases() {
     const w = await worldFor(t)
     const cardId = await w.ask({ ...APPROVE_Q, options: [{ label: 'Approve', approve: true }, { label: 'Decline', approve: false }] })
     const [card] = w.questions.list().filter((c) => c.cardId === cardId)
-    assert.deepEqual(card.questions[0].options, [{ label: 'Approve', approve: true }, { label: 'Decline' }])
+    // The owner's second ruling (2026-12-15): core reads the non-approving option as needsNote (a rejection needs text).
+    assert.deepEqual(card.questions[0].options, [{ label: 'Approve', approve: true }, { label: 'Decline', needsNote: true }])
     // B1: the request is kept with only its two fields.
     assert.deepEqual(card.questions[0].request, APPROVE_Q.request)
   })
@@ -192,7 +193,8 @@ export function registerHighRiskCases() {
   for (const [label, answer, admit, approved] of [
     ['Approve picked, admitted', { selected: ['Approve'] }, true, true],
     ['Approve picked, not admitted yet', { selected: ['Approve'] }, false, false],
-    ['the other option', { selected: ['Decline'] }, true, false],
+    // The owner's second ruling (2026-12-15): a rejection always carries text (core reads Decline as needsNote).
+    ['the other option', { selected: ['Decline'], custom: 'FBTEST not now' }, true, false],
   ]) {
     row('HR-APPROVE-DT-01', label, `a reply (${label}) → useApproval ${approved ? 'ok' : HR.code.notGiven}`, async (t) => {
       const w = await cardWorld(t)
@@ -244,7 +246,8 @@ export function registerHighRiskCases() {
     row('HR-GATE-EP-01', tool + ' unknown card / not given', `ON: userApproval naming no card → ${HR.code.unknown}; a card whose question was declined → ${HR.code.notGiven}; nothing is sent`, async (t) => {
       const w = await cardWorld(t)
       const cardId = await w.ask(approveQ(tool))
-      await w.send([{ cardId, answers: [{ id: APPROVE_Q.id, selected: ['Decline'] }] }])
+      // A rejection carries text (the owner's second ruling, 2026-12-15).
+      await w.send([{ cardId, answers: [{ id: APPROVE_Q.id, selected: ['Decline'], custom: 'FBTEST not now' }] }])
       const g = await w.gate()
       for (const [ref, code] of [[{ cardId: FIXTURE.unknownCard, questionId: APPROVE_Q.id }, HR.code.unknown], [{ cardId, questionId: APPROVE_Q.id }, HR.code.notGiven]]) {
         assert.deepEqual(refusalOf(await g.call(tool, argsOf(tool, { decision: D.allow, risk: D.high, ref }))), { ok: false, code })
@@ -461,7 +464,8 @@ export function registerHighRiskCases() {
   row('HR-NEST-EP-03', 'nested refusals', 'P1 ON: inside answer, a ref naming no card → ' + HR.code.unknown + '; a declined card → ' + HR.code.notGiven + '; an approval of another request → ' + HR.code2.otherRequest + '; nothing is sent', async (t) => {
     const w = await cardWorld(t)
     const declined = await w.ask(approveQ(AA))
-    await w.send([{ cardId: declined, answers: [{ id: APPROVE_Q.id, selected: ['Decline'] }] }])
+    // A rejection carries text (the owner's second ruling, 2026-12-15).
+    await w.send([{ cardId: declined, answers: [{ id: APPROVE_Q.id, selected: ['Decline'], custom: 'FBTEST not now' }] }])
     const elsewhere = await approvedCard(w, TOOL.promptAnswer)
     const g = await w.gate()
     for (const [ref, code] of [

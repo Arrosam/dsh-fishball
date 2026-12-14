@@ -104,16 +104,35 @@ window.__ModuleLoader__.load({
         }
         return readFrom(0)
       }
+      /** Whether option `index` of `question` needs text beside it (core's needsNote: a rejection such as Send back). */
+      const needsNote = (question, index) => question.options?.[index]?.[ASKS_UI.needsNoteFlag] === true
       /**
-       * A single-choice answer (the owner, 2026-12-15, review-card-reply v2): clicking an option only selects it, and the
-       * composer text is the note. The selection is the pick (`chosen`) while DSH's composer still holds the mark the pick
-       * put there (ASKS_UI.choiceMark), one option of this question; `typed`, the text without the mark, is the note
-       * whatever it says (a typed label is a note too, never a pick: typing never changes the selection).
+       * The option a single-choice send WITHOUT the mark answers with (the owner, 2026-12-15, second ruling: any send
+       * lacking the mark is a rejection), as an index, or -1: on a question that requires a choice, its one option that
+       * needs a note (a review's Send back, an approval's rejecting option as core reads it). Elsewhere, or with several
+       * such options, text alone stays text (a plain question's note) or is held back for a choice (heldOf). General
+       * flags only, never the card's kind.
+       */
+      function rejectionOf(question) {
+        if (!isSingle(question) || question[ASKS_UI.choiceRequiredFlag] !== true) return -1
+        const needing = (question.options ?? []).flatMap((_, index) => (needsNote(question, index) ? [index] : []))
+        return needing.length === 1 ? needing[0] : -1
+      }
+      /**
+       * A single-choice answer (the owner, 2026-12-15, review-card-reply v2 and its second ruling): clicking an option only
+       * selects it, and the composer text is the note. The mark (ASKS_UI.choiceMark) stands for accepting: a pick (`chosen`)
+       * of an option that needs no note holds while DSH's composer holds the mark it put there; a pick of an option that
+       * needs a note puts none and holds while there is none (a mark back there is an accepting pick's: then neither
+       * holds). With no pick holding, text without the mark is the question's rejection (rejectionOf). `typed`, the text
+       * without the mark, is the note whatever it says (a typed label is a note too: typing never picks an option).
        */
       function singleSelectionOf(question, text, typed, chosen) {
         const picks = chosen?.picks
-        const held = holdsChoice(chosen, text) && text.includes(MARK) && isPickList(picks) && picks.length === 1 && picks[0] < (question.options ?? []).length
-        return { picks: held ? picks : [], rest: typed ? [typed] : [] }
+        const marked = text.includes(MARK)
+        const pick = isPickList(picks) && picks.length === 1 && picks[0] < (question.options ?? []).length ? picks[0] : -1
+        const held = pick >= 0 && needsNote(question, pick) !== marked
+        const at = held ? pick : !marked && typed ? rejectionOf(question) : -1
+        return { picks: at >= 0 ? [at] : [], rest: typed ? [typed] : [] }
       }
       /**
        * What the composer `text` answers `question` with: `picks` (option indexes) and `rest` (free-text
@@ -166,14 +185,20 @@ window.__ModuleLoader__.load({
         return (question.options ?? []).map((_, index) => picks.includes(index))
       }
       /**
-       * The pick of option `index` over the composer `text`: `{text, picks, mark}`, the options it holds (in option order)
-       * and how it changes DSH's composer. Single selects that option and leaves the text as it is (the owner,
-       * 2026-12-15: nothing is sent and nothing typed is changed by a click): `text` null, and `mark` the selection mark
-       * to insert when the draft does not hold one yet (else '': a different option keeps the one mark). Multi toggles
-       * that option and writes the labels as the new `text` (v2 ④), with no `mark`.
+       * The pick of option `index` over the composer `text`: `{text, picks, mark, unmark}`, the options it holds (in option
+       * order) and how it changes DSH's composer. Single selects that option and leaves the typed text as it is (the owner,
+       * 2026-12-15: nothing is sent and nothing typed is changed by a click): `text` null; an option that needs no note
+       * (accepting) has `mark`, the selection mark to insert when the draft does not hold one yet (else '': a different
+       * option keeps the one mark); an option that needs a note (rejecting) inserts none and has `unmark: true` (only then) when
+       * the draft holds one, to take out (the owner's second ruling: rejecting never enables DSH's Send by itself). Multi
+       * toggles that option and writes the labels as the new `text` (v2 ④), with neither.
        */
       function pickChoice(question, text, index, chosen) {
-        if (isSingle(question)) return Object.freeze({ text: null, picks: Object.freeze([index]), mark: text.includes(MARK) ? '' : MARK })
+        if (isSingle(question)) {
+          const marked = text.includes(MARK)
+          const rejecting = needsNote(question, index)
+          return Object.freeze({ text: null, picks: Object.freeze([index]), mark: rejecting || marked ? '' : MARK, ...(rejecting && marked ? { unmark: true } : {}) })
+        }
         const options = question.options ?? []
         const held = selectionOf(question, text, chosen).picks
         const picks = options.map((_, at) => at).filter((at) => (at === index) !== held.includes(at))

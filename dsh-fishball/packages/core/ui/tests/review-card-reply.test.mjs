@@ -5,11 +5,12 @@
  *    composer's visible text unchanged; the selection rides as an invisible mark (U+2060 WORD JOINER) in DSH's draft.
  * U2 only a send (Enter or DSH's Send button) posts, exactly ONE answer: the selected option plus the text (if any).
  * U3 the mark never reaches the posted answer, nor a chat message; pasted or copied text never carries it in or out.
- * U4 text with no option on a choiceRequired question is held back with "Choose A or B" / "选择A或B"; a needsNote option
- *    without text with "“A” needs text" / "「A」需填写文字"; nothing posted, the text kept.
+ * U4 a needsNote option without text is held back with "“A” needs text" / "「A」需填写文字"; nothing posted. Text with no
+ *    option on a review card is its Send back (the owner's second ruling, 2026-12-15: a send without the mark is the
+ *    rejection; accept-only-mark.test.mjs covers it for both card kinds).
  * U5 over the question's maxLength the send is held (the mark does not count); a double send posts once; a refused post
  *    brings the card back with its selection and text.
- * U6 deleting the mark clears the selection; an IME composition is never written into (the click selects nothing then).
+ * U6 deleting the mark clears the accepting selection (over text the send is then the rejection); an IME composition is never written into (the click selects nothing then).
  * U7 while the mark is in the draft the selection holds: after a reload that restores the draft with its mark, and after
  *    an undo that brings a deleted mark back (a redo that deletes it again clears it again); mark and selection go together.
  * U8 the mark is no typed content: Skip over a draft holding only the mark skips at once, without its confirmation.
@@ -84,19 +85,15 @@ for (const [way, send] of SEND_WAYS) {
     await assertPosts(d, [answerBody(card, card.questions[0], [BACK], NOTE)], way)
     await assertNoMarkPosted(d, way)
   })
-  deckCase('RCR-DT-02', 'text without an option, ' + way, 'U4: a review card; text typed, nothing clicked → the line "选择' + ACCEPT + '或' + BACK + '"; sent by ' + way + ' → nothing posted, the card stays, the text kept; an option clicked → the line gone, the text still there', async (t) => {
+  deckCase('RCR-DT-02', 'text without an option, ' + way, 'U4 (the owner\'s second ruling, 2026-12-15): a review card; text typed, nothing clicked → no choice line, ' + BACK + ' shows selected; sent by ' + way + ' → ONE POST {selected: [' + BACK + '], custom: the text}, never a chat message', async (t) => {
     const card = review()
     const d = await opened(t, deckFrame([card, nextCard()]), { lang: 'zh' })
     await d.setDraft(NOTE)
-    let s = await until(d, (x) => (x.deck.front.choiceNeeded ?? []).length === 1)
-    assert.deepEqual(s.deck.front.choiceNeeded, [WORDS.choiceNeeded.zh([ACCEPT, BACK])])
-    await send(d)
-    await assertNoPost(d, 'text alone')
-    s = await d.state()
-    assert.deepEqual([s.deck.front.key, s.draft], [entryKey(card), NOTE], 'the card stays, the text kept')
+    const s = await until(d, (x) => pickedLabels(x).length === 1)
+    assert.deepEqual([s.deck.front.choiceNeeded, pickedLabels(s)], [[], [BACK]])
+    await confirmBy(d, () => send(d))
+    await assertPosts(d, [answerBody(card, card.questions[0], [BACK], NOTE)], way)
     assert.equal(await dshSaw(d, 'key') + await dshSaw(d, 'click'), 0, 'not a chat message')
-    s = await select(d, ACCEPT)
-    assert.deepEqual([s.deck.front.choiceNeeded, visible(s.draft)], [[], NOTE])
   })
 }
 
@@ -150,22 +147,23 @@ deckCase('RCR-ST-03', 'refused: selection and text back', 'U5: a review card, ' 
   await until(d, (x) => x.deck?.front?.key !== entryKey(card))
   await d.release()
   const s = await until(d, (x) => x.deck?.front?.key === entryKey(card) && (x.deck.front.refused ?? []).length > 0)
-  assert.deepEqual([pickedLabels(s), visible(s.draft), marks(s.draft)], [[BACK], NOTE, 1], 'the selection and the text are back')
+  // Send back carries no mark (the owner's second ruling, 2026-12-15): only an accepting pick puts one in the draft.
+  assert.deepEqual([pickedLabels(s), visible(s.draft), marks(s.draft)], [[BACK], NOTE, 0], 'the selection and the text are back')
   await d.reply({ status: 200, json: { ok: true } })
   await confirmBy(d, () => d.enter())
   const body = answerBody(card, card.questions[0], [BACK], NOTE)
   await assertPosts(d, [body, body], 'resent')
 })
 
-deckCase('RCR-ST-04', 'the mark deleted', 'U6: a review card, ' + ACCEPT + ' clicked, a note typed; the mark deleted from the draft (the note alone) → nothing selected and the choice line; Enter → nothing posted', async (t) => {
+deckCase('RCR-ST-04', 'the mark deleted', 'U6 (the owner\'s second ruling, 2026-12-15): a review card, ' + ACCEPT + ' clicked, a note typed; the mark deleted from the draft (the note alone) → ' + ACCEPT + ' no longer selected, ' + BACK + ' shows selected, no choice line; Enter → ONE POST {selected: [' + BACK + '], custom: the note}', async (t) => {
   const card = review()
   const d = await opened(t, deckFrame([card, nextCard()]), { lang: 'zh' })
   await select(d, ACCEPT)
   await d.setDraft(NOTE)
-  const s = await until(d, (x) => pickedLabels(x).length === 0)
-  assert.deepEqual([pickedLabels(s), s.deck.front.choiceNeeded], [[], [WORDS.choiceNeeded.zh([ACCEPT, BACK])]])
-  await d.enter()
-  await assertNoPost(d, 'no selection')
+  const s = await until(d, (x) => show(pickedLabels(x)) === show([BACK]))
+  assert.deepEqual([pickedLabels(s), s.deck.front.choiceNeeded], [[BACK], []])
+  await confirmBy(d, () => d.enter())
+  await assertPosts(d, [answerBody(card, card.questions[0], [BACK], NOTE)], 'the note alone is the Send back')
 })
 
 deckCase('RCR-EP-01', 'IME composition', 'U6: a review card; DSH\'s editor composing (IME) → a click on ' + ACCEPT + ' inserts nothing and selects nothing; the composition ended → the click selects it with one mark', async (t) => {

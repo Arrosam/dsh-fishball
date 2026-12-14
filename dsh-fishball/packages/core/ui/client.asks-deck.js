@@ -15,8 +15,10 @@
  *   posted to core's answer route as that question's answer; it never becomes a chat message. With
  *   no card expanded every send is DSH's own. The composer's images and files ride with the answer. A
  *   single-choice option click only selects it (the owner, 2026-12-15): nothing is sent, the typed text stays, and an
- *   invisible mark (ASKS_UI.choiceMark) in DSH's composer carries the selection, so DSH's own Send button takes an
- *   answer that is only a choice; one send posts the option and the text as its note. A multi-choice click writes
+ *   invisible mark (ASKS_UI.choiceMark) in DSH's composer carries an accepting selection, so DSH's own Send button
+ *   takes an answer that is only a choice; a rejecting option (needsNote) carries none, so it needs typed text, and a
+ *   send without the mark is that rejection (the owner's second ruling, the same day). One send posts the option and
+ *   the text as its note. A multi-choice click writes
  *   the option labels into DSH's composer.
  * - One draft per card (the owner, 2026-12-12, M1): DSH's composer draft is bound to one card; expanding another
  *   keeps the composer's draft, text and attachments, under the card it was typed for and loads the new card's
@@ -437,8 +439,9 @@ window.__ModuleLoader__.load({
         const chosenOf = (key) => { const { chosen } = store.get(); return chosen?.key === key ? chosen : undefined }
         /**
          * An option click over DSH's composer `text` (pickChoice). A single-choice click selects the option and posts
-         * nothing (the owner, 2026-12-15): it puts the selection mark in the draft when none is there (insertMark) and
-         * leaves the text as it is. A multi-choice click that would drop typed text first only shows the tooltip by that
+         * nothing (the owner, 2026-12-15): an accepting option puts the selection mark in the draft when none is there
+         * (insertMark), a rejecting one (needsNote) takes a mark out (removeMarks: the owner's second ruling, only accepting
+         * carries the mark); either leaves the typed text as it is. A multi-choice click that would drop typed text first only shows the tooltip by that
          * option (the owner, 2026-12-11); a second click on the same option while it is still visible writes the pick.
          * Any other multi pick is written at once, as every whole-draft write of the deck (writeDraft: behind the undo
          * fence, N-H3). The options picked are kept (`chosen`) so the send answers with the ones clicked.
@@ -455,6 +458,7 @@ window.__ModuleLoader__.load({
           store.set({ pickWarning: null, chosen: Object.freeze({ key, ...next }) })
           if (next.text !== null) writeDraft(draftOf({ text: next.text }))
           else if (next.mark && !insertMark(next.mark)) store.set({ chosen: state.chosen })
+          else if (next.unmark) removeMarks(port.read())
         }
         /**
          * Puts the selection `mark` at the caret of DSH's composer through its own insertText (one undo step: an undo takes
@@ -480,9 +484,11 @@ window.__ModuleLoader__.load({
          */
         function unmarkChat(composer) {
           if (port === null || !composer.draft.includes(MARK)) return false
-          writeDraft(markFree(composerDraftOf(composer)), composer)
+          removeMarks(composer)
           return true
         }
+        /** Writes DSH's `composer` draft back without its selection marks (markFree: chips kept, behind the undo fence). */
+        const removeMarks = (composer) => writeDraft(markFree(composerDraftOf(composer)), composer)
         /**
          * DSH's composer of conversation `sessionId` now shows `draft` at revision `draftRev`: the undo fence learns
          * the revision of the draft the deck wrote there, whether the deck is `live` or not (R3-H2). While live, a pick

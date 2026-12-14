@@ -148,11 +148,13 @@ window.__ModuleLoader__.load({
         `.${C.qHint}{flex:none;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums}`,
         `.${C.options}{display:grid;gap:6px}`,
         `.${C.optSeat}{position:relative;min-width:0}`,
-        `.${C.option}{display:flex;gap:10px;align-items:flex-start;width:100%;min-height:40px;padding:8px 12px;border:0;border-radius:var(--dsw-radius-sm);background:var(--fb-card);box-shadow:inset 0 0 0 1px var(--dsw-alias-border-l3);text-align:start;color:var(--dsw-alias-label-primary);font:inherit;cursor:pointer;transition:background var(--fb-t),box-shadow var(--fb-t),transform 120ms var(--fb-ease)}`,
+        // An option's content (its selection mark beside its text) sits centred in the button both ways, for a one-line
+        // and a wrapped label alike (the owner, 2026-12-15: off-centre options are a defect; option-centre.test.mjs).
+        `.${C.option}{display:flex;gap:10px;align-items:center;justify-content:center;width:100%;min-height:40px;padding:8px 12px;border:0;border-radius:var(--dsw-radius-sm);background:var(--fb-card);box-shadow:inset 0 0 0 1px var(--dsw-alias-border-l3);text-align:start;color:var(--dsw-alias-label-primary);font:inherit;cursor:pointer;transition:background var(--fb-t),box-shadow var(--fb-t),transform 120ms var(--fb-ease)}`,
         `.${C.option}:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-solid);box-shadow:inset 0 0 0 1px var(--dsw-alias-border-l4)}`,
         `.${C.option}:active:not(:disabled){transform:scale(.985)}`,
         `.${C.option}:disabled{cursor:default;opacity:.6}`,
-        `.${C.mark}{flex:none;width:16px;height:16px;margin-top:1px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--dsw-alias-border-l4);transition:box-shadow var(--fb-t),background var(--fb-t)}`,
+        `.${C.mark}{flex:none;width:16px;height:16px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--dsw-alias-border-l4);transition:box-shadow var(--fb-t),background var(--fb-t)}`,
         `.${C.option}[${A.multi}] .${C.mark}{border-radius:4px}`,
         `.${C.option}[aria-checked=true]{background:color-mix(in srgb,var(--fb-kind) 10%,var(--fb-card));box-shadow:inset 0 0 0 1.5px var(--fb-kind)}`,
         `.${C.option}[aria-checked=true] .${C.mark}{box-shadow:inset 0 0 0 5px var(--fb-kind)}`,

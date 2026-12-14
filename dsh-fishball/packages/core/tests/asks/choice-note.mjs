@@ -11,6 +11,9 @@
  *     questions[i].choiceRequired; a record stored before the rule still loads. choiceRequired needs options.
  *  R6 the flags are booleans; questionsOf keeps each only when true.
  *  R7 an approval answered with its approving option plus a note approves, and Fishball's message carries both.
+ *  R8 (the owner, 2026-12-15: only accepting is a bare choice; rejecting needs text) an approval question is read with
+ *     every option other than its approving one as needsNote: a rejection alone is refused, a rejection with text is
+ *     taken and approves nothing. Answers stored under the earlier rule (a rejection alone, queued) still load.
  * Techniques: DT CHOICE-DT-01 (flags × answer → taken / refused), EP CHOICE-EP-01 (offer shapes), BVA (blank and
  * mark-only notes), ST CHOICE-ST-01 (filed → answered with a note → admitted → approved).
  */
@@ -80,6 +83,25 @@ export function registerChoiceNoteCases() {
     assert.deepEqual(answersOf(read.questions, [{ id: approval().id, selected: [LABEL.approve], custom: NOTE }]), [{ id: approval().id, selected: [LABEL.approve], custom: NOTE }])
     assert.ok(offerProblems([approval()]).some((p) => p.startsWith(RULE.approveChoice)))
   })
+  row('CHOICE-EP-02', 'stored approval rejects need text (R8)', 'questionSchema.parse reads a stored approval question with each non-approving option as needsNote and the approving one without; a plain question is left as stored; answersOf then refuses the rejection alone (also with a blank or mark-only note) and takes it with text', async () => {
+    const { questionSchema, answersOf } = await shape()
+    const read = questionSchema.parse({ cardId: 'fbtest-old', sessionId: FIXTURE.managerSession, askedAt: 1, questions: [approval({ choiceRequired: true }), plain()] })
+    assert.deepEqual(read.questions[0].options, [{ label: LABEL.approve, approve: true }, { label: LABEL.deny, needsNote: true }])
+    assert.deepEqual(read.questions[1].options, plain().options)
+    for (const custom of [undefined, '  ', MARK]) {
+      assert.equal(answersOf(read.questions, [{ id: approval().id, selected: [LABEL.deny], ...(custom === undefined ? {} : { custom }) }]), undefined, json(custom))
+    }
+    assert.deepEqual(answersOf(read.questions, [{ id: approval().id, selected: [LABEL.deny], custom: NOTE }]), [{ id: approval().id, selected: [LABEL.deny], custom: NOTE }])
+    assert.deepEqual(answersOf(read.questions, [{ id: approval().id, selected: [LABEL.approve] }]), [{ id: approval().id, selected: [LABEL.approve] }])
+  })
+  row('CHOICE-EP-02', 'queued bare rejection still loads (R8, upgrade)', 'questionSchema.parse accepts a stored approval record whose outbox and returned answers hold a rejection without text (admitted before the rule), and still reads the question with the rule', async () => {
+    const { questionSchema } = await shape()
+    const bare = { id: approval().id, selected: [LABEL.deny] }
+    const stored = { cardId: 'fbtest-old', sessionId: FIXTURE.managerSession, askedAt: 1, questions: [approval({ choiceRequired: true })] }
+    const queued = questionSchema.parse({ ...stored, outbox: [{ messageId: 'fbtest-m1', answers: [bare] }] })
+    assert.equal(queued.questions[0].options[1].needsNote, true)
+    assert.doesNotThrow(() => questionSchema.parse({ ...stored, returnedAnswers: [{ ...bare, returnedAt: 2 }] }))
+  })
   row('CHOICE-EP-01', 'choiceRequired needs options (R5)', 'questionProblems refuses choiceRequired: true on a question without options (absent or empty)', async () => {
     const { questionProblems } = await shape()
     for (const options of [undefined, []]) {
@@ -113,6 +135,17 @@ export function registerChoiceNoteCases() {
     assert.equal(text.includes(MARK) || text.includes('\\u2060'), false, 'the mark reached the message: ' + text)
     assert.deepEqual(w.pending(cardId), [])
     assert.deepEqual(await w.questions.useApproval({ cardId, questionId: q.id }, REQUEST), { ok: true })
+  })
+  row('CHOICE-ST-01', 'approval rejection needs text (R8)', 'an approval filed by ask_user with a plain rejecting option, answered through the route with that option alone → invalid-arguments, still pending; with text → taken, the message carries the text, nothing approved', async (t) => {
+    const w = await answerWorld(t)
+    const q = approval({ choiceRequired: true })
+    const cardId = await w.ask(q)
+    assert.deepEqual(await w.questions.answer([cardOf(cardId, wire(q.id, [LABEL.deny]))]), { ok: false, code: 'invalid-arguments' })
+    assert.deepEqual(w.pending(cardId), [q.id])
+    const message = await w.send([cardOf(cardId, wire(q.id, [LABEL.deny], MARK + 'FBTEST not on Friday'))])
+    const text = json(message.content)
+    assert.ok(text.includes(LABEL.deny) && text.includes('FBTEST not on Friday') && !text.includes(MARK), text)
+    assert.equal((await w.questions.useApproval({ cardId, questionId: q.id }, REQUEST)).ok, false)
   })
   row('CHOICE-ST-01', 'approval note alone refused (R2)', 'the same approval answered with a note and no option → answer() refuses invalid-arguments; the question stays pending and nothing is approved', async (t) => {
     const w = await answerWorld(t)
