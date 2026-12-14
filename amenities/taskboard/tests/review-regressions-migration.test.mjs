@@ -107,7 +107,7 @@ async function migratedWorld(t) {
  * reserved wake as a cause carrying the arm; one fire is one text however it is carried).
  */
 function causesOf(w, armId) {
-  const texts = w.commits.flatMap((d) => d.outbox).flatMap((item) => [
+  const texts = w.commits.flatMap((d) => Object.values(d.facts)).flatMap((item) => [
     ...(item.noticeId === WATCH_CAUSE(armId) ? [item.text] : []),
     ...(item.causes ?? []).filter((c) => c.watchId === armId).map((c) => c.text),
   ])

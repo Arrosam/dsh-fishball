@@ -31,7 +31,7 @@ function assertFiredWithDependents(w, { watchId, dependent, bystander, armId }, 
  * cause carrying the arm), and its own text reaches Fishball in exactly one delivered wake.
  */
 function assertOneCause(w, armId) {
-  const items = w.commits.flatMap((d) => d.outbox)
+  const items = w.commits.flatMap((d) => Object.values(d.facts))
   const carries = (item) => item.noticeId === WATCH_CAUSE(armId) || (item.causes ?? []).some((c) => c.watchId === armId)
   const own = items.find(carries)
   assert.ok(own, 'the fire reserved ' + WATCH_CAUSE(armId) + ': ' + json(items.map((i) => i.noticeId)))

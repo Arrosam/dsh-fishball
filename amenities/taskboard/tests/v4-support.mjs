@@ -15,7 +15,7 @@ import { createService } from '../src/service.js'
 import { emptyDoc, openStore } from '../src/store.js'
 import { saveWatch } from '../src/watches.js'
 import { refusalValue } from '../src/input.js'
-import { START, ids } from './unit/scheduler.mjs'
+import { START, ids, completed, importFacts, wakeHost } from './unit/scheduler.mjs'
 
 export { START }
 export const json = (value) => JSON.stringify(value)
@@ -144,17 +144,16 @@ export async function v4World(t, { limits = {}, states = {}, runPoll = async () 
   const newId = ids()
   const caps = Object.freeze({ openTasks: 500, closedTasks: 500, watchHooks: 500, ...limits })
   const store = await memoryBoardStore(doc, () => caps)
-  /** Every committed board, in order (what one commit wrote together). */
+  const notices = []
+  const host = wakeHost(notices)
+  const stateOf = (binding) => states[binding.sessionId] ?? SESSION_STATE.idle
+  await importFacts(store, stateOf, host.manager)
   const commits = []
   store.onChange((after) => commits.push(after))
-  const notices = []
   let at = START
   let stops = 0
-  const stateOf = (binding) => states[binding.sessionId] ?? SESSION_STATE.idle
   const scheduler = createScheduler({
-    // settled: the shared idle wake's quiet(); stop() below stands for a stop once Fishball is idle (the wake idle trigger).
-    store, now: () => at, newId, stateOf, deliverable: () => true, settled: () => true, logger: { warn: () => {} }, runPoll,
-    notify: async (notice) => { notices.push(notice); return { ok: true } },
+    store, now: () => at, newId, stateOf, ...host, logger: { warn: () => {} }, runPoll,
   })
   t.after(() => scheduler.dispose())
   const sessions = {
@@ -173,7 +172,7 @@ export async function v4World(t, { limits = {}, states = {}, runPoll = async () 
     /** One settled Fishball stop (a new stop key) TEST_INTERVAL_MS later, then the host's draining evaluation. */
     async stop() {
       at += TEST_INTERVAL_MS
-      await scheduler.evaluate('fbtest-stop-' + ++stops)
+      await scheduler.evaluate(completed(++stops))
       await setImmediate()
       await scheduler.evaluate()
       await setImmediate()
@@ -187,6 +186,8 @@ export async function v4World(t, { limits = {}, states = {}, runPoll = async () 
     async addOne(title, extra = { status: STATUS.inProgress }) {
       const out = await w.add([{ title, ...extra }])
       assert.equal(out.ok, true, 'precondition: add ' + title + ': ' + json(out))
+      // Publication and admission write asynchronously after the add commit.
+      await setImmediate()
       return out.created[0].id
     },
     update: (args) => answer(() => service.update(args)),
