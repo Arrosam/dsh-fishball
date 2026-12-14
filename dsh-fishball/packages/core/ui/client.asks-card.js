@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
   factory() {
     const VIEWER_CLOSE_KEY = 'Escape'
     const SHIELD = 'M8 1.5l5.5 2v4.2c0 3.3-2.3 5.7-5.5 6.8C4.8 13.4 2.5 11 2.5 7.7V3.5z'
-    function part({ React, h, ui, ASKS_UI, LAYOUT, DECK_CSS: C, DECK_ATTR: A, pickedOf, refusalOf, overLimitOf, contextPieces }) {
+    function part({ React, h, ui, ASKS_UI, LAYOUT, DECK_CSS: C, DECK_ATTR: A, pickedOf, refusalOf, heldOf, contextPieces }) {
       const { MarkdownText } = ui
       const HOOK = ASKS_UI.hook
       const Shield = () => h('svg', { width: ASKS_UI.icon.shieldSize, height: ASKS_UI.icon.shieldSize, viewBox: '0 0 16 16', 'aria-hidden': true }, h('path', { d: SHIELD, fill: 'currentColor' }))
@@ -83,15 +83,23 @@ window.__ModuleLoader__.load({
        * would toggle the pick back off). After an option click the deck then puts the keyboard in DSH's composer.
        */
       const keepFocus = (event) => event.preventDefault()
-      /** A one-line notice under the options (text that does not approve, a refusal, a length bound). */
+      /** A one-line notice under the options (a refusal, why a send is held back). */
       const WarnLine = ({ hook, text }) => h('p', { className: C.warn, role: 'status', [hook]: true }, text)
+      const HELD = ASKS_UI.held
       /**
-       * Whether the composer's text is free text on an approval card (it picks no option): only the option marked `approve` approves
-       * (core's rule: free text never does, high-risk.js), so typed text on an approval card is a reply
-       * to Fishball, never a yes. The card says so instead of letting the owner believe it approved (lab,
-       * 2026-12-11: "可以，只允许这一次" was sent, refused as unapproved, and Fishball asked again).
+       * The line saying why a send is held back (client.asks-model.js heldOf), by reason: its hook and its words. One
+       * table for every card kind: the reasons come from the question's own general flags, never from its kind. A blank
+       * draft has none (nothing to say).
        */
-      const notApproving = (entry, picked, text) => entry.kind === ASKS_UI.kinds.approval && text.trim() !== '' && !picked.some(Boolean)
+      const HELD_LINES = Object.freeze({
+        [HELD.tooLong]: Object.freeze({ hook: HOOK.tooLong, words: (copy, held) => copy.tooLong(held.max) }),
+        [HELD.choice]: Object.freeze({ hook: HOOK.choiceNeeded, words: (copy, held) => copy.chooseOne(held.labels) }),
+        [HELD.note]: Object.freeze({ hook: HOOK.noteNeeded, words: (copy, held) => copy.needsNote(held.label) }),
+      })
+      function HeldLine({ held, copy }) {
+        const line = held ? HELD_LINES[held.reason] : undefined
+        return line ? h(WarnLine, { hook: line.hook, text: line.words(copy, held) }) : null
+      }
 
       /**
        * The pick tooltip (the owner, 2026-12-11): beside the option whose click would overwrite the text typed in
@@ -103,8 +111,8 @@ window.__ModuleLoader__.load({
 
       /**
        * The answer block (v5 ②③; the owner, 2026-12-11: only the question, its options and Skip): `text` is DSH's
-       * composer draft, which a pick writes and whose send answers this card; `chosen`: the options the last pick
-       * wrote into it (client.asks-model.js selectionOf). `tip`: the pending pick
+       * composer draft, whose send answers this card with the selected option and the text; `chosen`: the options the
+       * last pick selected (client.asks-model.js selectionOf). `tip`: the pending pick
        * ({index, until}) whose tooltip shows; `refused`: why the last post of this answer was refused.
        */
       function AnswerBlock({ entry, copy, text, chosen, locked, tip, refused, onPick, onSkip }) {
@@ -113,7 +121,6 @@ window.__ModuleLoader__.load({
         const picked = pickedOf(question, text, chosen)
         // A refusal of this page's own post is newer than any reason core keeps on the card.
         const reason = refused ?? refusalOf(entry)
-        const limit = overLimitOf(question, text)
         return h('div', { className: C.answer },
           h('div', { className: C.qLine },
             h('p', { className: C.qText }, question.question),
@@ -132,11 +139,10 @@ window.__ModuleLoader__.load({
                 option[ASKS_UI.approveFlag] === true ? h('span', { className: C.approves }, h(Shield), copy.approves) : null,
                 option.description ? h('span', null, option.description) : null)),
               confirmation(tip, index, copy.pickClears)))) : null,
-          notApproving(entry, picked, text) ? h(WarnLine, { hook: HOOK.notApproving, text: copy.notApproving }) : null,
           // Why the card is back: the reason its provider refused the last answer with (a worker still running…).
           reason ? h(WarnLine, { hook: HOOK.refused, text: reason }) : null,
-          // Over the question's bound the answer is held back (its provider would refuse it anyway).
-          limit ? h(WarnLine, { hook: HOOK.tooLong, text: copy.tooLong(limit) }) : null,
+          // Why a send is held back now (over the bound, a choice required, a note needed): core would refuse it anyway.
+          h(HeldLine, { held: heldOf(question, text, chosen), copy }),
           card.requiresAnswer ? null : h('footer', { className: C.foot },
             h('button', { type: 'button', className: C.ghostBtn, disabled: locked, onMouseDown: keepFocus, onClick: onSkip, [HOOK.skip]: true }, copy.skip),
               confirmation(tip, ASKS_UI.skipIndex, copy.skipClears)))
@@ -152,9 +158,7 @@ window.__ModuleLoader__.load({
           h('div', { className: C.body },
             h('div', { className: C.scrollWrap },
               h('div', { ref: scroll, className: C.scroll, onScroll, [ASKS_UI.scrollHook]: true },
-                h(Message, { entry, copy, lang, onZoom },
-                  entry.row ? renderRow(entry.row) : null,
-                  entry.kind === ASKS_UI.kinds.review && text ? h('p', { className: C.detail, style: { whiteSpace: 'pre-wrap' } }, text) : null),
+                h(Message, { entry, copy, lang, onZoom }, entry.row ? renderRow(entry.row) : null),
                 entry.answerable ? h(AnswerBlock, { entry, copy, text, chosen, locked, tip, refused, onPick, onSkip }) : null))))
       }
 

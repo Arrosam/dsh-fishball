@@ -13,8 +13,11 @@
  * - One card, one answer, at once (the owner, 2026-12-11): while a card is expanded, a send from DSH's
  *   composer (Enter or its Send button, slash lines included) is intercepted (`useSendIntercept`) and
  *   posted to core's answer route as that question's answer; it never becomes a chat message. With
- *   no card expanded every send is DSH's own. The composer's images and files ride with the answer. An
- *   option click writes its label into DSH's composer.
+ *   no card expanded every send is DSH's own. The composer's images and files ride with the answer. A
+ *   single-choice option click only selects it (the owner, 2026-12-15): nothing is sent, the typed text stays, and an
+ *   invisible mark (ASKS_UI.choiceMark) in DSH's composer carries the selection, so DSH's own Send button takes an
+ *   answer that is only a choice; one send posts the option and the text as its note. A multi-choice click writes
+ *   the option labels into DSH's composer.
  * - One draft per card (the owner, 2026-12-12, M1): DSH's composer draft is bound to one card; expanding another
  *   keeps the composer's draft, text and attachments, under the card it was typed for and loads the new card's
  *   own (`useDraftBinding`). A send or a pick acts only when the composer is bound to the card it would answer,
@@ -28,7 +31,8 @@ window.__ModuleLoader__.load({
   factory() {
     function part(kit) {
       const { React, h, ASKS_UI, LAYOUT, MOTION, COPY, DECK_CSS: C, DECK_ATTR: A, motion: M } = kit
-      const { entriesOf, pickChoice, holdsChoice, composerDraftOf, documentOf, draftOf, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, answersAlike, overLimitOf, visibleOrderOf, expandedKeyOf, rotated, stackGeometry, BackLayer, FrontCard, ImageViewer, tabTitle } = kit
+      const { entriesOf, pickChoice, holdsChoice, composerDraftOf, documentOf, draftOf, markFree, plainOf, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, answersAlike, heldOf, visibleOrderOf, expandedKeyOf, rotated, stackGeometry, BackLayer, FrontCard, ImageViewer, tabTitle } = kit
+      const MARK = ASKS_UI.choiceMark
       const PHASE = ASKS_UI.inputPhase
       const DSH = ASKS_UI.composer
       const HISTORY = DSH.history
@@ -247,8 +251,9 @@ window.__ModuleLoader__.load({
         /**
          * The draft sent from DSH's `composer` (useComposerState, as the send interception read it) while a card is
          * expanded, as its answer, with the composer's attachments (the owner, 2026-12-11: the native composer
-         * experience, images included): never blank, never over the question's bound (the card shows the bound; its
-         * provider would refuse it anyway). Only a composer bound to the expanded card answers it (M1). Serializing
+         * experience, images included): the selected option and the text as one answer, never one heldOf holds back
+         * (blank, over the question's bound, text without the choice the question requires, a needsNote option without
+         * text; the card shows why and the draft stays). Only a composer bound to the expanded card answers it (M1). Serializing
          * takes a moment (inside the post's guard, N-M1), so the answer goes only as captured: to the card it was
          * typed for, from a composer still bound to it and still holding exactly the captured draft (the one check
          * that holds: DSH's block does not hold every change, see holdComposer); else nothing is posted. Once core took the answer,
@@ -258,9 +263,9 @@ window.__ModuleLoader__.load({
           const key = frontKey()
           const question = entryOf(key)?.question
           const text = composer.draft
-          if (!question || !boundTo(key) || text.trim() === '' || overLimitOf(question, text) > 0) return false
-          const sent = snapshotOf(composer)
           const chosen = chosenOf(key)
+          if (!question || !boundTo(key) || heldOf(question, text, chosen) !== null) return false
+          const sent = snapshotOf(composer)
           return post(EXIT.answer, sent, async (entry) => {
             const attachments = await attachmentsOf(sent.attachmentIds)
             if (attachments === undefined || !boundTo(key) || !holdsDraft(port?.read(), sent)) return undefined
@@ -430,11 +435,12 @@ window.__ModuleLoader__.load({
         /** The options the last pick wrote for question `key` (store `chosen`), or undefined. */
         const chosenOf = (key) => { const { chosen } = store.get(); return chosen?.key === key ? chosen : undefined }
         /**
-         * An option click over DSH's composer `text` (the owner, 2026-12-11): a pick that would drop typed text
-         * first only shows the tooltip by that option; a second click on the same option while it is still
-         * visible writes the pick. Any other pick is written at once, as every whole-draft write of the deck
-         * (writeDraft: behind the undo fence, N-H3), and the options it holds are kept (`chosen`) so the send
-         * answers with the ones clicked (pickChoice).
+         * An option click over DSH's composer `text` (pickChoice). A single-choice click selects the option and posts
+         * nothing (the owner, 2026-12-15): it puts the selection mark in the draft when none is there (insertMark) and
+         * leaves the text as it is. A multi-choice click that would drop typed text first only shows the tooltip by that
+         * option (the owner, 2026-12-11); a second click on the same option while it is still visible writes the pick.
+         * Any other multi pick is written at once, as every whole-draft write of the deck (writeDraft: behind the undo
+         * fence, N-H3). The options picked are kept (`chosen`) so the send answers with the ones clicked.
          */
         function pick(index, text) {
           const key = frontKey()
@@ -446,7 +452,35 @@ window.__ModuleLoader__.load({
           const next = pickChoice(entry.question, text, index, chosen)
           // Kept before the draft changes, so the draft's change already finds it (noteComposer).
           store.set({ pickWarning: null, chosen: Object.freeze({ key, ...next }) })
-          writeDraft(draftOf({ text: next.text }))
+          if (next.text !== null) writeDraft(draftOf({ text: next.text }))
+          else if (next.mark && !insertMark(next.mark)) store.set({ chosen: state.chosen })
+        }
+        /**
+         * Puts the selection `mark` at the caret of DSH's composer through its own insertText (one undo step: an undo takes
+         * the mark out and so clears the selection; chips and attachments stay), else after the draft's text by a whole-draft
+         * write; false when it cannot now. Never into
+         * an IME composition (DSH's editor marks it, ASKS_UI.composer.composing): a write there would split or lose it, so
+         * the click selects nothing until the composition ends.
+         */
+        function insertMark(mark) {
+          const editor = composerCardNear(port.anchor)?.querySelector(DSH.editor)
+          if (editor?.hasAttribute(DSH.composing)) return false
+          if (port.actions.insertText(mark, port.actions.captureInsertion()) === true) return true
+          // DSH takes no insertion now (a claimed command chip leads the draft): the whole draft is written with the mark
+          // after its text (writeDraft: chips kept as chips, their offsets unchanged, behind the undo fence).
+          const now = port.read()
+          writeDraft(draftOf({ ...composerDraftOf(now), text: now.draft + mark }), now)
+          return true
+        }
+        /**
+         * A chat send from DSH's `composer` (no card expanded) whose draft still holds a selection mark (a draft no card
+         * holds any more: an edit kept while its answer posted, say): the mark is taken out (markFree) and this send is
+         * held, so the next one sends the text without it. Whether it held the send. The mark never reaches a message.
+         */
+        function unmarkChat(composer) {
+          if (port === null || !composer.draft.includes(MARK)) return false
+          writeDraft(markFree(composerDraftOf(composer)), composer)
+          return true
         }
         /**
          * DSH's composer of conversation `sessionId` now shows `draft` at revision `draftRev`: the undo fence learns
@@ -510,7 +544,7 @@ window.__ModuleLoader__.load({
 
         return Object.freeze({
           ctx, stream, store, view, visibleOrder, expandedQuestion, chosenOf, hold, clearHover, rotate, capture, skip, boundTo, draftSlot, bindComposer,
-          connect, restoreHome, historyHeld, pick, noteComposer, posting, open, close, finish,
+          connect, restoreHome, historyHeld, pick, unmarkChat, noteComposer, posting, open, close, finish,
         })
       }
 
@@ -702,9 +736,37 @@ window.__ModuleLoader__.load({
           const onSend = (event) => {
             const now = latest.current
             if (deck.posting(now.sessionId)) stop(event)
-            else if (!now.editable || locked() || !now.own || deck.expandedQuestion() === undefined) return
+            else if (!now.editable || locked() || !now.own) return
+            // A chat send: DSH's own, unless a selection mark is left in its draft (deck.unmarkChat).
+            else if (deck.expandedQuestion() === undefined) { if (deck.unmarkChat(now)) stop(event) }
             else if (now.active) answer(event)
             else stop(event)
+          }
+          const inEditor = (event) => {
+            const editor = event.target instanceof Element ? event.target.closest(DSH.editor) : null
+            return editor !== null && card.contains(editor)
+          }
+          /**
+           * The selection mark stays in this composer (ASKS_UI.choiceMark): text pasted into it arrives without any (no
+           * second mark, no orphan one: only a pick puts it there), through DSH's own insertText at the selection; and
+           * what is copied or cut out of it leaves without it, after DSH's editor wrote the clipboard (bubble phase).
+           * A paste carrying files is DSH's own.
+           */
+          const onPaste = (event) => {
+            const data = event.clipboardData
+            const text = data?.getData(DSH.plainText) ?? ''
+            if (!inEditor(event) || !inputActions || !text.includes(MARK) || data.files.length > 0) return
+            stop(event)
+            const clean = plainOf(text)
+            if (clean !== '') inputActions.insertText(clean, inputActions.captureInsertion())
+          }
+          const onCopy = (event) => {
+            const data = event.clipboardData
+            if (!data || !inEditor(event) || !event.defaultPrevented) return
+            for (const type of data.types) {
+              const value = data.getData(type)
+              if (value.includes(MARK)) data.setData(type, plainOf(value))
+            }
           }
           const onComposed = () => { composedAt = Date.now() }
           /** An undo or redo in DSH's editor: held where it would cross into another card's draft (the undo fence). */
@@ -723,11 +785,15 @@ window.__ModuleLoader__.load({
           card.addEventListener(DSH.keydown, onKey, true)
           card.addEventListener(DSH.click, onClick, true)
           card.addEventListener(HISTORY.beforeInput, onHistory, true)
+          card.addEventListener(DSH.paste, onPaste, true)
+          for (const type of DSH.clipboardOut) card.addEventListener(type, onCopy)
           return () => {
             card.removeEventListener(DSH.compositionEnd, onComposed, true)
             card.removeEventListener(DSH.keydown, onKey, true)
             card.removeEventListener(DSH.click, onClick, true)
             card.removeEventListener(HISTORY.beforeInput, onHistory, true)
+            card.removeEventListener(DSH.paste, onPaste, true)
+            for (const type of DSH.clipboardOut) card.removeEventListener(type, onCopy)
           }
         }, [anchor, inputActions])
         return latest.current
