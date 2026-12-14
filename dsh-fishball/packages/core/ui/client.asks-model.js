@@ -414,7 +414,7 @@ window.__ModuleLoader__.load({
         return draftOf({ text: value.text, ...storedChipsOf(value.text, value.references, value.command), picks })
       }
       const HOME = ASKS_UI.home
-      const NO_BINDING = Object.freeze({ draftKey: HOME, drafts: Object.freeze({}), home: null })
+      const NO_BINDING = Object.freeze({ draftKey: HOME, drafts: Object.freeze({}), home: null, chosen: null })
       /**
        * The draft binding of conversation `scope` (M2): kept per conversation in localStorage, the scope DSH keeps
        * that conversation's composer draft in (dsh-client-ui-conversation stores.ts), so the binding and the draft
@@ -426,14 +426,24 @@ window.__ModuleLoader__.load({
         const drafts = isRecord(stored.drafts) ? Object.entries(stored.drafts).map(([key, value]) => [key, storedDraftOf(value)]).filter(([, draft]) => draft) : []
         // Legacy null meant ordinary chat. Only a new binding can be between a taken answer and its next slot.
         const draftKey = typeof stored.draftKey === 'string' || (stored.draftKey === null && 'home' in stored) ? stored.draftKey : HOME
-        return Object.freeze({ draftKey, drafts: Object.freeze(Object.fromEntries(drafts)), home: storedDraftOf(stored.home) ?? null })
+        return Object.freeze({ draftKey, drafts: Object.freeze(Object.fromEntries(drafts)), home: storedDraftOf(stored.home) ?? null, chosen: storedChosenOf(draftKey, stored.chosen) })
       }
+      /**
+       * The active slot's pick as stored with its binding (`{text, picks}`, its key the binding's draftKey), or null. DSH
+       * restores the active slot's draft on a reload, mark included; this restores the pick beside it, so a restored
+       * mark still means its option is selected (the owner: 「只要这个字符在就生效」). Read back only as a pick list:
+       * whether it still describes the restored draft is judged where it is used (holdsChoice, isChoiceOf).
+       */
+      const storedChosenOf = (key, value) => (typeof key === 'string' && isRecord(value) && isPickList(value.picks) && (value.text === null || typeof value.text === 'string')
+        ? Object.freeze({ key, text: value.text, picks: Object.freeze([...value.picks]) }) : null)
       // Like DSH's own stored draft, never persist browser object ids.
       const persistent = ({ attachmentIds, ...kept }) => kept
-      function writeBinding(scope, { draftKey, drafts, home }) {
+      function writeBinding(scope, { draftKey, drafts, home, chosen = null }) {
         const stored = Object.entries(drafts).map(([key, draft]) => [key, persistent(draft)])
-        write(S.draftsOf(scope), draftKey === HOME && !stored.length ? null
-          : JSON.stringify({ draftKey, drafts: Object.fromEntries(stored), home: home && persistent(home) }), draftArea)
+        // Only the active slot's pick is kept (an inactive slot keeps its own with its draft, rebind).
+        const active = chosen?.key === draftKey ? { chosen: { text: chosen.text, picks: chosen.picks } } : {}
+        write(S.draftsOf(scope), draftKey === HOME && !stored.length && !active.chosen ? null
+          : JSON.stringify({ draftKey, drafts: Object.fromEntries(stored), home: home && persistent(home), ...active }), draftArea)
       }
 
       /**
@@ -481,7 +491,7 @@ window.__ModuleLoader__.load({
           if (next.open !== state.open) write(S.open, next.open ? S.openValue : null)
           if (next.order !== state.order) write(S.order, next.order.length ? JSON.stringify(next.order) : null)
           // A binding read for a new scope (`scope`) is stored already; a change within one is written to it.
-          const rebound = next.draftKey !== state.draftKey || next.drafts !== state.drafts
+          const rebound = next.draftKey !== state.draftKey || next.drafts !== state.drafts || next.chosen !== state.chosen
           if (rebound && next.draftScope !== null && next.draftScope === state.draftScope) writeBinding(next.draftScope, next)
           state = next
           for (const listener of [...listeners]) listener()
@@ -536,7 +546,8 @@ window.__ModuleLoader__.load({
             if (sessionId === state.draftScope) return NO_LIST
             const left = Object.values(state.drafts).flatMap((draft) => draft.attachmentIds)
             if (state.home?.attachmentIds.length) parked.set(state.draftScope, state.home)
-            set({ draftScope: sessionId, chosen: null, ...binding(sessionId) })
+            // The binding brings back its active slot's pick (readBinding), so a reload keeps the selection its mark shows.
+            set({ draftScope: sessionId, ...binding(sessionId) })
             return left
           },
           /** A conversation that lost the manager can no longer display or answer its old card. */

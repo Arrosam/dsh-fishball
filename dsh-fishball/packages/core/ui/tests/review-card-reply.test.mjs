@@ -10,6 +10,7 @@
  * U5 over the question's maxLength the send is held (the mark does not count); a double send posts once; a refused post
  *    brings the card back with its selection and text.
  * U6 deleting the mark clears the selection; an IME composition is never written into (the click selects nothing then).
+ * U7 while the mark is in the draft the selection holds: after a reload that restores the draft with its mark.
  * Techniques: ST (select → type → send), DT (send way × draft), BVA (maxLength 500/501), EP (paste, copy, IME).
  */
 import assert from 'node:assert/strict'
@@ -225,4 +226,29 @@ deckCase('RCR-ST-05', 'chat send strips a left mark', 'U3: the deck closed; the 
   await d.enter()
   assert.equal(await untilValue(() => dshSaw(d, 'key'), (n) => n === 1), 1, 'the clean send is DSH\'s own')
   assert.deepEqual(await bodiesOf(d), [], 'no answer posted')
+})
+
+/** A plain single-choice question (no choiceRequired): the case where a lost selection would post the note alone. */
+const plainCard = () => qCard([single('q', 'FBTEST-RCR which?', ['FBTEST A', 'FBTEST B'])])
+const [OPT_A, OPT_B] = ['FBTEST A', 'FBTEST B']
+
+deckCase('RCR-ST-06', 'reload keeps the selection', 'U7: a plain single-choice card; ' + OPT_B + ' clicked and a note typed; the page reloads and DSH restores the same draft (mark included) → ' + OPT_B + ' shows selected again; Enter → ONE POST {selected: [' + OPT_B + '], custom: the note}, never the note alone', async (t) => {
+  const card = plainCard()
+  const frame = deckFrame([card, nextCard()])
+  const d = await opened(t, frame)
+  const s0 = await select(d, OPT_B)
+  await d.setDraft(s0.draft + NOTE)
+  const typed = (await until(d, (x) => x.draft.endsWith(NOTE))).draft
+  assert.equal(marks(typed), 1)
+  await d.reload()
+  await d.deliver(frame)
+  if (!(await d.state()).deck) await d.openDeck()
+  await front(d, card)
+  // DSH restores its own composer draft of the conversation (the mark with it).
+  await d.setDraft(typed)
+  const s = await until(d, (x) => x.draft === typed && pickedLabels(x).length > 0)
+  assert.deepEqual(pickedLabels(s), [OPT_B], 'the restored mark holds its selection')
+  await confirmBy(d, () => d.enter())
+  await assertPosts(d, [answerBody(card, card.questions[0], [OPT_B], NOTE)], 'after the reload')
+  await assertNoMarkPosted(d, 'after the reload')
 })
