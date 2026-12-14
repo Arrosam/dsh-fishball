@@ -17,7 +17,7 @@ import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { open, rename, writeFile } from 'node:fs/promises'
 import { WAKE_ORIGIN, WAKE_REFUSAL } from 'fishball-shared/wake-source'
-import { NOTICES, NO_LEGACY_EVIDENCE, WakeRefusal, callerOf, coreWakeInputOf, journalImports, noticeEventOf, noticeInputOf, wakeInputOf } from '../wake-queue/notices.js'
+import { NOTICES, NO_LEGACY_EVIDENCE, WakeRefusal, callerOf, coreWakeInputOf, journalImports, mapInputs, noticeEventOf, noticeInputOf, wakeInputOf } from '../wake-queue/notices.js'
 import { PENDING_REQUESTS, reminderKeyOfLegacy } from './pending-requests.js'
 import { journalLimits } from './journal-limits.js'
 import { createMailWake, MAIL_WAKE, trustedOwnerMessage } from './mail-wake.js'
@@ -381,8 +381,9 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
   }
   // Both entry points use this same authorization. Do not accept caller-selected references:
   // neither arbitrary metadata nor quoted headers belong in the queue or the history source.
-  async function reserveMail({ key: dedupeKey, summary: text, wake, payloadRef }, member) {
+  async function reserveMail({ key: dedupeKey, summary: text, wake, payloadRef }, { member, assertLive }) {
     requireJournal()
+    assertLive()
     const legacy = member === MEMBER.notify
     const refuse = (code) => { throw legacy ? invalidMail() : new WakeRefusal(code, member) }
     if (!mailKey(dedupeKey) || wake !== true || typeof text !== 'string' || !text.trim() || payloadRef !== undefined) refuse(WAKE_REFUSAL.invalid)
@@ -402,6 +403,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     }
     if (existing) return existing
     return writer(async () => {
+      assertLive()
       const entry = validate(notices.get(dedupeKey))
       if (entry) return entry
       if (closed || clearing || id !== sessionId()) refuse(WAKE_REFUSAL.unavailable)
@@ -409,9 +411,10 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
       return fresh
     })
   }
-  async function notifyMail({ dedupeKey, text, wake, record }) {
+  async function notifyMail({ dedupeKey, text, wake, record }, options) {
     if (record !== undefined) throw invalidMail()
-    const entry = await reserveMail({ key: dedupeKey, summary: text, wake }, MEMBER.notify)
+    const entry = await reserveMail({ key: dedupeKey, summary: text, wake }, options)
+    options.assertLive()
     if (!entry) return { status: RECEIPT.held }
     if (entry.delivery || entry.state === STATE.accepted) return { status: RECEIPT.duplicate }
     await enqueueMail([entry], [mailInput(entry)], MEMBER.notify)
@@ -431,7 +434,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
 
   /**
    * `manager.notify`, the legacy ingress adapter (ARCH "Input contract"): a notice becomes its
-   * plugin's wake (`notices.js` noticeInputOf: waking by origin, non-waking as context, D2) through
+   * plugin's wake (`notices.js` wakeInputOf: waking by origin, non-waking as context, D2) through
    * the same queue port as enqueueWake, keyed by its plugin id and dedupe key. The journal keeps the
    * bounded dedupe and the stable notification id: written pending before the queue write and marked
    * accepted after it, so a crash between the two is imported again (importLegacy), never lost. The
@@ -440,16 +443,17 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
    * Resolves to a legacy receipt: queued, held or duplicate, none of them delivery.
    */
   async function notify(input) {
-    const caller = callerOf(this)
+    const options = callerOf(ctx, manager, this, MEMBER.notify)
     if (closed) throw new ExtensionError(CODE.closed, MEMBER.notify)
     requireJournal()
     input = JSON.parse(JSON.stringify(input))
-    if (caller === undefined || caller !== input?.pluginId) throw new WakeRefusal(WAKE_REFUSAL.invalid, MEMBER.notify)
-    if (isMail(input)) return notifyMail(input)
+    if (options.caller !== input?.pluginId) throw new WakeRefusal(WAKE_REFUSAL.invalid, MEMBER.notify)
+    if (isMail(input)) return notifyMail(input, options)
     if (typeof input.dedupeKey === 'string' && input.dedupeKey.startsWith(MAIL_WAKE.prefix)) throw invalidMail()
     // Checked and authenticated before the first await, on the snapshot.
-    wakeInputOf(noticeEventOf(input), { caller, member: MEMBER.notify })
+    wakeInputOf(noticeEventOf(input), options)
     const entry = await writer(async () => {
+      options.assertLive()
       const known = notices.get(input.dedupeKey)
       if (known !== undefined) return known
       // Only the notice's own fields: a caller's extra field never reaches the journal.
@@ -458,9 +462,11 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
       await saveNow(fresh)
       return fresh
     })
+    // A legacy key is global, not authority to submit a different producer's pending row.
+    options.assertLive()
+    if (entry.pluginId !== options.caller) throw new WakeRefusal(WAKE_REFUSAL.invalid, MEMBER.notify)
     if (entry.state === STATE.accepted) return { status: RECEIPT.duplicate }
-    // The journal's entry (possibly an earlier caller's, same key) goes through core's private port.
-    await enqueue(noticeInputOf(entry, MEMBER.notify), MEMBER.notify)
+    await enqueue(wakeInputOf(noticeEventOf(entry), options), MEMBER.notify)
     await markAccepted([entry])
     return { status: entry.wake === true ? RECEIPT.queued : RECEIPT.held }
   }
@@ -637,15 +643,17 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
    * WAKE_REFUSAL `code`.
    */
   async function enqueueWake(raw) {
-    const options = { caller: callerOf(this), member: MEMBER.enqueue }
-    const inputs = Array.isArray(raw) ? raw.map((event) => wakeInputOf(event, options)) : wakeInputOf(raw, options)
+    const options = callerOf(ctx, manager, this, MEMBER.enqueue)
+    const inputs = Array.isArray(raw) ? mapInputs(raw, MEMBER.enqueue, (event) => wakeInputOf(event, options)) : wakeInputOf(raw, options)
+    options.assertLive()
     const list = Array.isArray(inputs) ? inputs : [inputs]
     if (!list.some((input) => input.origin === WAKE_ORIGIN.mail)) return enqueue(inputs, MEMBER.enqueue)
     const entries = []
     const events = []
     for (const input of list) {
       if (input.origin !== WAKE_ORIGIN.mail) { events.push(input); continue }
-      const entry = await reserveMail(input, MEMBER.enqueue)
+      const entry = await reserveMail(input, options)
+      options.assertLive()
       if (!entry.delivery) {
         entries.push(entry)
         events.push(mailInput(entry))
@@ -679,10 +687,8 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     registrations.clear()
     current = undefined
   }
-  // Traced (NOTICES.tracker): reached through a traced fishballInstance, `this.ctx` in its methods is
-  // the caller's context, which tells enqueueWake and notify the calling plugin (RULING b). Both refuse
-  // a call without one. Core's own producers never use this object: they hold the queue port by
-  // injection, and the journal's conversions go through the private `enqueue` below.
+  // Bind wake methods to this service and host, not to a receiver-supplied plugin name.
+  // Core's own producers and recovery use the private queue port, never this object.
   const manager = Object.freeze({
     [NOTICES.tracker]: NOTICES.trackerOptions,
     sessionId: () => session?.sessionId(), directReply: () => session?.directReply?.(), ensureSession, clearSession, registerSetup, notify, userTexts,

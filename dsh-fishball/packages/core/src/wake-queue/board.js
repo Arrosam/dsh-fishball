@@ -4,7 +4,7 @@
  * `manager.enqueueWake`: its one-time import of pre-queue board notices and its source view.
  */
 import { WAKE_ORIGIN, WAKE_PRODUCER, WAKE_REFUSAL } from 'fishball-shared/wake-source'
-import { NOTICES, WakeRefusal, callerOf, wakeInputOf } from './notices.js'
+import { NOTICES, WakeRefusal, callerOf, mapInputs, wakeInputOf } from './notices.js'
 import { wakeRefusal } from './store.js'
 
 /**
@@ -40,13 +40,13 @@ export const BOARD_QUEUE = Object.freeze({
  *   registered view is also withdrawn when the registering plugin's context goes away.
  * A missing view must defer board work, not authorize it or acknowledge its outcomes.
  */
-export function createBoardQueue({ driver, queue, migration, journal, imported, warn }) {
+export function createBoardQueue({ ctx, driver, queue, migration, journal, imported, warn }) {
   const board = (record) => record.origin === WAKE_ORIGIN.board
   const pendingOwned = (dedupeKey) => queue.pending().some((record) => board(record) && record.key === dedupeKey)
-  /** The caller's context when it is the board producer; else a refusal. */
   function boardCaller(self, member) {
-    if (callerOf(self) !== BOARD_QUEUE.producer) throw new WakeRefusal(WAKE_REFUSAL.invalid, member)
-    return self[NOTICES.trackerOptions.property]
+    const options = callerOf(ctx, service, self, member)
+    if (options.caller !== BOARD_QUEUE.producer) throw new WakeRefusal(WAKE_REFUSAL.invalid, member)
+    return options
   }
   /** A collected board source with each occurrence checked as the board's own input; the coordinator checks the rest. */
   function boardOnly(collected, caller) {
@@ -55,8 +55,9 @@ export function createBoardQueue({ driver, queue, migration, journal, imported, 
       if (!board(input)) throw new WakeRefusal(WAKE_REFUSAL.invalid, BOARD_QUEUE.open)
       return input
     }
-    const events = Array.isArray(collected?.events) ? collected.events.map((item) => ({ legacyId: item?.legacyId, event: inputOf(item?.event) })) : collected?.events
-    return { events, quarantined: collected?.quarantined }
+    const { events, quarantined } = collected ?? {}
+    if (!Array.isArray(events)) throw new WakeRefusal(WAKE_REFUSAL.invalid, BOARD_QUEUE.open)
+    return { events: mapInputs(events, BOARD_QUEUE.open, (item) => ({ legacyId: item?.legacyId, event: inputOf(item?.event) })), quarantined }
   }
   let view
   let registration
@@ -79,7 +80,7 @@ export function createBoardQueue({ driver, queue, migration, journal, imported, 
     const obsolete = queue.pending().filter((record) => board(record) && view.isObsolete(record))
     if (obsolete.length) void queue.discard(obsolete).catch(warn)
   }
-  return Object.freeze({
+  const service = Object.freeze({
     [NOTICES.tracker]: NOTICES.trackerOptions,
     async open() {
       boardCaller(this, BOARD_QUEUE.open)
@@ -90,7 +91,7 @@ export function createBoardQueue({ driver, queue, migration, journal, imported, 
       return Object.freeze({ migration: Object.freeze({ importSource }), journal, pendingOwned })
     },
     setSource(next) {
-      const ctx = boardCaller(this, BOARD_QUEUE.setSource)
+      const { ctx } = boardCaller(this, BOARD_QUEUE.setSource)
       if (next !== undefined && !BOARD_QUEUE.viewMethods.every((name) => typeof next?.[name] === 'function')) {
         throw new WakeRefusal(WAKE_REFUSAL.invalid, BOARD_QUEUE.setSource)
       }
@@ -111,4 +112,5 @@ export function createBoardQueue({ driver, queue, migration, journal, imported, 
       changed(next)
     },
   })
+  return service
 }

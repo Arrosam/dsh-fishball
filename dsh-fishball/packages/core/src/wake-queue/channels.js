@@ -38,7 +38,7 @@ export const DIRECT_CHANNELS = Object.freeze({
  *   adapter's input, undefined otherwise; `isDirect`: whether it is either; `service`: the traced
  *   instance member (`registerAdapter(kind) => dispose`).
  */
-export function createDirectChannels() {
+export function createDirectChannels(ctx) {
   /** principal kind → its registration `{producer}` (a fresh object per registration). */
   const adapters = new Map()
 
@@ -60,8 +60,8 @@ export function createDirectChannels() {
      * @returns {() => void}
      */
     registerAdapter(kind) {
-      const producer = callerOf(this)
-      if (producer === undefined || typeof kind !== 'string' || kind === '' || kind === DIRECT_CHANNELS.ownerKind) {
+      const { caller: producer, ctx: owner } = callerOf(ctx, service, this, DIRECT_CHANNELS.register)
+      if (typeof kind !== 'string' || kind === '' || kind === DIRECT_CHANNELS.ownerKind) {
         throw new WakeRefusal(WAKE_REFUSAL.invalid, DIRECT_CHANNELS.register)
       }
       if (adapters.has(kind)) throw new WakeRefusal(WAKE_REFUSAL.conflict, DIRECT_CHANNELS.register)
@@ -69,7 +69,7 @@ export function createDirectChannels() {
       adapters.set(kind, registration)
       const release = () => { if (adapters.get(kind) === registration) adapters.delete(kind) }
       let unbind
-      try { unbind = this[NOTICES.trackerOptions.property].effect(() => release, DIRECT_CHANNELS.label) } catch { unbind = undefined }
+      try { unbind = owner.effect(() => release, DIRECT_CHANNELS.label) } catch { unbind = undefined }
       return () => { release(); unbind?.() }
     },
   })
