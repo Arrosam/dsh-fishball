@@ -55,7 +55,17 @@
  * - the locale service keeps the dictionaries a part registers and answers in LITE's active language;
  * - `fetch` of the answer route is answered by the case (`reply`: {status, json}; {hold: true} until `release()`;
  *   {network: true}: the fetch rejects, no answer at all), and every call is recorded with the URL as the page
- *   wrote it.
+ *   wrote it;
+ * - core's question round (core/contracts/ask-card.d.ts, core/src/asks/questions.js) is simulated per manager
+ *   session: a delivered frame that carries no `deckId` of its own gets the session's current round id and its
+ *   `queuedCount` (the replies held in that round; none without a manager: deckId null). A plain acceptance
+ *   (`{ok: true}` with no `queued`) is completed as core answers it, `{ok: true, queued: true, closed}`: the reply
+ *   is held, and `closed` is true when it leaves no open question of the round's last frame unanswered. The
+ *   deck-close route answers `{ok: true, closed}` (closed only with a reply held) and, when it closes, publishes the
+ *   next round as core does (the last frame without the held questions); every other frame core would publish is the
+ *   case's to deliver. A closed round is the only
+ *   transition: the next frame carries the next round id and a zero count. `posts()` answers each body with its
+ *   round and submission id checked and replaced by `DECK_LIVE.wire` (left as written when the check fails).
  * - the page's app root is DSH's `#root` (dsh-web-frontend's index.html): the conversation column and LITE's frame
  *   (sidebar, header, overlay) live in it; a case may portal a floating layer to document.body outside it, as DSH's
  *   composer menus are;
@@ -94,7 +104,14 @@ export const DECK_LIVE = Object.freeze({
   manager: 'fbtest-deck-manager', other: 'fbtest-deck-other',
   slot: Object.freeze({ dock: 'conversation.input.dock', composer: 'conversation.composer', row: 'fishball.waiting.row' }),
   phase: Object.freeze({ plain: 'plain', claimed: 'claimed', sending: 'sending', submitting: 'submitting', adjudicating: 'adjudicating', inert: 'inert' }),
-  stream: 'api/fishball/page/events', topic: 'asks', answerRoute: 'api/fishball/asks/answer',
+  stream: 'api/fishball/page/events', topic: 'asks', answerRoute: 'api/fishball/asks/answer', closeRoute: 'api/fishball/asks/deck-close',
+  /** The simulated round ids (`<prefix><session>.<n>`, n from 1) and core's reply to a closing request. */
+  round: Object.freeze({ prefix: 'fbtest-round-', separator: '.', first: 1 }),
+  /**
+   * What `posts()` puts in a body's place once checked: the round id the deck echoed (the round current when it posted)
+   * and its submission id (a non-blank string). answerBody (deck-cards.mjs) expects these.
+   */
+  wire: Object.freeze({ round: '<the live round>', submission: '<a submission id>' }),
   ids: Object.freeze({ app: 'root', scroll: 'fbtest-conversation', dock: 'fbtest-dock-seat', composer: 'fbtest-composer-seat', transcript: 'fbtest-transcript', other: 'fbtest-other-conversation' }),
   /** DSH's composer DOM (InputBar.tsx): the hooks the stand-in carries and the deck reads. */
   composer: Object.freeze({
@@ -520,20 +537,77 @@ async function loadDeck() {
     slots.register({ name: spec.slot.row, id: spec.rowProbe }, RowProbe)
   }
 
-  // --- the answer route ---------------------------------------------------------------------------
+  // --- core's question round (simulated; see the header) ---------------------------------------------
+  const rounds = new Map()
+  const roundOf = (session) => { if (!rounds.has(session)) rounds.set(session, { n: spec.round.first, held: [], live: null }); return rounds.get(session) }
+  const roundIdOf = (session) => spec.round.prefix + session + spec.round.separator + roundOf(session).n
+  const questionKey = (cardId, questionId) => JSON.stringify([cardId, questionId])
+  /** The open questions of a frame core would wait on: its manager's open question cards (contributed rows are no questions). */
+  const openKeys = (frame) => (Array.isArray(frame?.cards) ? frame.cards : [])
+    .filter((card) => card?.sessionId === frame.managerSessionId && (card.state ?? 'open') === 'open' && Array.isArray(card.questions))
+    .flatMap((card) => card.questions.map((q) => questionKey(card.cardId, q?.id)))
+  /** Core's round fields on a frame that has none of its own (a case's explicit deckId, even null, is kept). */
+  probe.stamp = (frame) => {
+    if (!frame || typeof frame !== 'object' || Array.isArray(frame) || Object.hasOwn(frame, 'deckId')) return frame
+    const session = frame.managerSessionId
+    if (session == null) return { ...frame, deckId: null, queuedCount: 0 }
+    const round = roundOf(session)
+    const stamped = { ...frame, deckId: roundIdOf(session), queuedCount: round.held.length }
+    round.live = stamped
+    return stamped
+  }
+  /** `frame` as core lists it once `held` replies are queued (pendingOf): those questions gone, a card with none left gone; no round fields. */
+  const withoutHeld = (frame, held) => {
+    const { deckId: _deck, queuedCount: _count, ...rest } = frame
+    const cards = (frame.cards ?? []).map((card) => ({ ...card, questions: (card.questions ?? []).filter((q) => !held.includes(questionKey(card.cardId, q?.id))) })).filter((card) => card.questions.length > 0)
+    return { ...rest, cards }
+  }
+  /** The round ends (core's rememberClose): its held replies leave with it, the next frame names the next round. */
+  const closeRound = (session) => { const round = roundOf(session); round.n += 1; round.held = []; round.live = null }
+  /** Core's answer to an accepted send: the replies held, and `closed` when the round has nothing open left. */
+  const acceptAnswer = (body) => {
+    const session = body?.sessionId
+    const round = roundOf(session)
+    for (const card of body?.cards ?? []) for (const answer of card?.answers ?? []) round.held.push(questionKey(card.cardId, answer?.id))
+    const closed = openKeys(round.live).every((key) => round.held.includes(key))
+    if (closed) closeRound(session)
+    return { queued: true, closed }
+  }
+  probe.closes = []
+
+  // --- the answer and deck-close routes -------------------------------------------------------------
   probe.reply = { status: 200, json: { ok: true } }
   const pageFetch = window.fetch
+  const bodyOf = (init) => { try { return JSON.parse(String(init.body)) } catch { return String(init.body) } }
+  const json = (status, value) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } })
   window.fetch = async (input, init = {}) => {
     const url = new URL(String(input), document.baseURI)
     if (url.pathname.endsWith('/' + spec.answerRoute)) {
-      let body = null
-      try { body = JSON.parse(String(init.body)) } catch { body = String(init.body) }
-      probe.posts.push({ written: String(input), method: String(init.method ?? 'GET').toUpperCase(), body })
+      const body = bodyOf(init)
+      // The round current when the deck posted: the one its deckId must echo (checked by posts()).
+      probe.posts.push({ written: String(input), method: String(init.method ?? 'GET').toUpperCase(), body, round: typeof body?.sessionId === 'string' ? roundIdOf(body.sessionId) : null })
       const reply = probe.reply
+      // A case's plain acceptance is completed as core answers it, when core answers (a held reply on release()).
+      const settled = () => (reply.status === 200 && reply.json?.ok === true && !Object.hasOwn(reply.json, 'queued') ? { ...reply.json, ...acceptAnswer(body) } : reply.json)
       // {network: true}: no answer at all (the fetch rejects), at once or on release() when held.
-      const respond = () => (reply.network ? Promise.reject(new TypeError('fbtest: no answer (network)')) : new Response(JSON.stringify(reply.json), { status: reply.status, headers: { 'content-type': 'application/json' } }))
+      const respond = () => (reply.network ? Promise.reject(new TypeError('fbtest: no answer (network)')) : json(reply.status, settled()))
       if (reply.hold) return new Promise((resolve) => { probe.release = () => resolve(respond()) })
       return respond()
+    }
+    if (url.pathname.endsWith('/' + spec.closeRoute)) {
+      const body = bodyOf(init)
+      probe.closes.push(body)
+      const session = body?.sessionId
+      // Core's closeDeck: only the current round with a reply held closes (an empty dismissal answers closed: false).
+      const round = typeof session === 'string' ? roundOf(session) : null
+      const closed = round !== null && body.deckId === roundIdOf(session) && round.held.length > 0
+      if (closed) {
+        // Core publishes the next round at once (commitRound): the last frame without the held questions.
+        const next = round.live && withoutHeld(round.live, round.held)
+        closeRound(session)
+        if (next) setTimeout(() => probe.deliver(next), 0)
+      }
+      return json(200, { ok: true, closed })
     }
     return pageFetch(input, init)
   }
@@ -542,7 +616,7 @@ async function loadDeck() {
   const { eventSourceClass } = await import(spec.routes.events)
   const sources = eventSourceClass()
   window.EventSource = sources.EventSource
-  probe.deliver = (frame) => { for (const s of sources.live(spec.stream)) s.deliver({ topic: spec.topic, frame }) }
+  probe.deliver = (frame) => { const stamped = probe.stamp(frame); for (const s of sources.live(spec.stream)) s.deliver({ topic: spec.topic, frame: stamped }) }
   probe.deliverRaw = (text) => { for (const s of sources.live(spec.stream)) s.deliverRaw('{"topic":' + JSON.stringify(spec.topic) + ',"frame":' + text + '}') }
   probe.fail = (closed) => { for (const s of sources.live(spec.stream)) s.fail({ closed }) }
   // Open streams: neither closed by the page nor left CLOSED by a terminal error.
@@ -681,6 +755,19 @@ function deckState() {
   }
 }
 
+/**
+ * A post with its round and submission id checked and replaced by DECK_LIVE.wire: the deckId must be the round current
+ * when it was posted, the submissionId a non-blank string. A failed check leaves the value as written, so the
+ * comparison with answerBody shows it.
+ */
+function wireChecked(post) {
+  const body = post.body
+  if (!body || typeof body !== 'object') return post
+  const round = post.round !== null && body.deckId === post.round ? { deckId: DECK_LIVE.wire.round } : {}
+  const submission = typeof body.submissionId === 'string' && body.submissionId.trim() ? { submissionId: DECK_LIVE.wire.submission } : {}
+  return { ...post, body: { ...body, ...round, ...submission } }
+}
+
 /** The DSH page styles and theme the deck is drawn on. */
 const dshCss = () => [...frontendStyles().sheets, ...themeSheets()].join('\n')
 const chunkFiles = () => readdirSync(UI.dir).filter((f) => DECK_LIVE.asksChunk.test(f))
@@ -796,7 +883,9 @@ export function deckLive() {
           await tab.press({ ...keys[name], modifiers })
           await settle()
         },
-        posts: () => run('deckProbe.posts'),
+        posts: async () => (await run('deckProbe.posts')).map(wireChecked),
+        /** Every deck-close body posted, as written. */
+        closes: () => run('deckProbe.closes'),
         /** DSH's session input now: { draft, draftRev, phase, attachmentIds, … } (of `session`, the shown conversation by default). */
         input: (session) => run('deckProbe.input(' + (session === undefined ? '' : JSON.stringify(session)) + ')'),
         /** The undo history's drafts of `session` (the shown one by default): { undo, current, redo }. */
