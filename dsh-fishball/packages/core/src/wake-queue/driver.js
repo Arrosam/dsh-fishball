@@ -31,14 +31,14 @@
  *
  * Deterministic: the clock (`now`) and timers are injected; host times come from session events.
  */
-import { decodeWakeSource, turnOutcomeOf, WAKE_ORIGIN } from 'fishball-shared/wake-source'
+import { decodeWakeSource, turnOutcomeOf, WAKE_ORIGIN, WAKE_ORIGIN_RULE } from 'fishball-shared/wake-source'
 import { REASON, WAKE_QUEUE } from '../../contracts/constants.js'
 import { HOST } from '../events/constants.js'
 import { codeOf } from '../events/diagnostics.js'
 import { createHandover } from '../events/handover.js'
 import { CONNECTOR_WAKE } from '../events/wake.js'
-import { buildWakeMessage, freezeWakeMessage, isWakeMessage, verifyAdmission } from './message.js'
-import { isWakeMessageId, messageIdOf } from './queue.js'
+import { buildWakeMessage, freezeWakeMessage, isWakeMessage, verifyAdmission, WAKE_MESSAGE } from './message.js'
+import { isWakeMessageId } from './queue.js'
 import { WAKE_STORE } from './store.js'
 
 /**
@@ -73,6 +73,15 @@ const { outcome: OUTCOME } = WAKE_STORE
 const isMail = (record) => record.origin === WAKE_ORIGIN.mail
 const withoutMail = (record) => !isMail(record)
 const hasInput = (message) => message.source?.kind !== WAKE_DRIVER.runtimeContext
+export const restoredMessages = (agent) => [...(agent.inbox?.nextTurn ?? []), ...(agent.inbox?.nextStep ?? [])]
+
+// A direct step can change the ordered membership without changing the host's claimed id.
+// Carry its original digest input, not references to stripped members or their content.
+function underOriginalId(message, original) {
+  if (!original) return message
+  const idSeqs = original.source.idSeqs ?? Object.freeze(original.source.items.map(({ seq }) => seq))
+  return Object.freeze({ ...message, source: Object.freeze({ ...message.source, idSeqs }) })
+}
 
 /**
  * The connector's items as a source view of the driver (`registerSource`), from card D's
@@ -245,7 +254,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     if (handoff === null) return undefined
     disarm()
     try {
-      const message = buildWakeMessage(handoff.messageId, handoff.members, present)
+      const message = underOriginalId(buildWakeMessage(handoff.messageId, handoff.members, present), frozen.get(messageId))
       frozen.set(handoff.messageId, message)
       return message
     } catch (error) {
@@ -254,6 +263,33 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       giveBack(handoff.messageId)
       throw error
     }
+  }
+
+  // The history decoder is deliberately tolerant. Destructive housekeeping and untracked
+  // admission need the entire composite, not a valid subset of a malformed source.
+  function ownedItems(message) {
+    if (!isWakeMessage(message) || message.role !== WAKE_MESSAGE.role || !Array.isArray(message.content)) return
+    const items = decodeWakeSource(message)
+    if (!items.length || items.length !== message.source.items.length) return
+    let end = 0
+    for (const { origin, blocks } of items) {
+      if (WAKE_ORIGIN_RULE[origin].rendered !== Boolean(blocks)) return
+      if (!blocks) continue
+      if (blocks[0] !== end) return
+      end = blocks[1]
+    }
+    if (end === message.content.length && queue.ownsCopy(message.id, items, message.source.idSeqs)) return items
+  }
+
+  function removeOwnedCopy(agent, message) {
+    const items = ownedItems(message)
+    if (!items) {
+      warn(WAKE_DRIVER.log.restoredKept, message.id)
+      return false
+    }
+    if (items.some(isMail)) mail()?.unarm(agent, message.id)
+    handover.removeCopy(agent, message.id)
+    return true
   }
 
   /** The linearization point (module header). A synchronous refusal means busy. */
@@ -273,8 +309,13 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
         if (dueAt === null || dueAt > now()) return
         message = takeFrozen(include)
         if (message === undefined) return
-        // A copy of the same members an earlier binding left pending is ours to replace.
-        handover.removeCopy(agent, message.id)
+        const collision = restoredMessages(agent).find((copy) => copy.id === message.id)
+        if (collision && !removeOwnedCopy(agent, collision)) {
+          // DSH rejects duplicate pending ids. Leave the foreign input alone and keep the
+          // queue's original deadlines without spinning on the still-due batch.
+          retryLater()
+          return giveBack(message.id)
+        }
         if (signal.aborted || closed || bound !== gate) return giveBack(message.id)
         const guarded = queue.members(message.id).find(isMail)
         if (guarded) mail().presented(agent, message.id, guarded)
@@ -307,6 +348,8 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     decision = filterMail(agent, payload.messages, decision, current)
     if (!current || decision.kind !== HOST.enter || !decision.messages.some(isDirectInput)) return decision
     const carried = decision.messages.find((message) => frozen.has(message.id))
+    // Never turn a foreign or edited same-id input back into the frozen message.
+    if (carried && !ownedItems(carried)) return decision
     const claimedBefore = new Set(queue.members(carried?.id).map(({ seq }) => seq))
     let message
     try { message = takeFrozen(withoutMail, carried?.id) } catch (error) {
@@ -316,7 +359,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     if (message === undefined) return decision
     const direct = queue.members(message.id).filter(({ seq }) => !claimedBefore.has(seq)).map(({ seq }) => seq)
     drained.set(message.id, new Set([...(drained.get(message.id) ?? []), ...direct]))
-    if (carried !== undefined) return { ...decision, messages: decision.messages.map((entry) => (entry.id === message.id ? message : entry)) }
+    if (carried !== undefined) return { ...decision, messages: decision.messages.map((entry) => (entry === carried ? message : entry)) }
     handover.claim(agent, message.id)
     return { ...decision, messages: [message, ...decision.messages] }
   }
@@ -350,7 +393,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
         for (const block of original.content.slice(...blocks)) content.push(block)
         return { ...item, blocks: [start, content.length] }
       })
-      const filtered = freezeWakeMessage(message.id, { content, items: kept })
+      const filtered = underOriginalId(freezeWakeMessage(message.id, { content, items: kept }), original)
       frozen.set(message.id, filtered)
       messages.push(filtered)
     }
@@ -363,11 +406,11 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   function admitted(messageId, admittedMessage) {
     let message = frozen.get(messageId)
     if (message === undefined) {
-      // Restored input has no in-memory handoff. A claimed seq alone proves nothing: reconstruct
-      // from the durable members, and require the id core assigned to that set before settling it.
-      const seqs = new Set(decodeWakeSource(admittedMessage).filter((item) => !item.legacy).map((item) => item.seq))
+      const items = ownedItems(admittedMessage)
+      if (!items) return
+      const seqs = new Set(items.map(({ seq }) => seq))
       const members = queue.pending().filter((record) => seqs.has(record.seq))
-      if (!members.length || messageIdOf(members.map(({ seq }) => seq)) !== messageId) return
+      if (!members.length) return
       message = buildWakeMessage(messageId, members, present)
     }
     const { verified, unverified } = verifyAdmission(message, admittedMessage)
@@ -487,20 +530,11 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
      * The session's `agent/created` hook, before DSH releases restored input: every composite copy
      * left in the inbox that the queue provably owns is removed as core's housekeeping (its members
      * are still durable, so the next take carries the pending ones; one this process handed is given
-     * back first). Proof needs both the composite source (a `fishball-wake` source of typed items
-     * whose seqs give this id) and the durable queue state (queue.js `ownsCopy`); a message with
-     * only the id prefix is left in place, never deleted (ARCH "Restart").
+     * back first). Use the same proof as replacement at maintenance, never just the id.
      */
     prepare(agent) {
-      for (const message of [...(agent.inbox?.nextTurn ?? []), ...(agent.inbox?.nextStep ?? [])]) {
-        if (!isWakeMessageId(message.id)) continue
-        const items = isWakeMessage(message) ? decodeWakeSource(message) : []
-        if (items.some(({ legacy }) => legacy) || !queue.ownsCopy(message.id, items)) {
-          warn(WAKE_DRIVER.log.restoredKept, message.id)
-          continue
-        }
-        if (items.some(isMail)) mail()?.unarm(agent, message.id)
-        handover.removeCopy(agent, message.id)
+      for (const message of restoredMessages(agent)) {
+        if (!isWakeMessageId(message.id) || !removeOwnedCopy(agent, message)) continue
         if (frozen.has(message.id)) giveBack(message.id)
       }
     },

@@ -17,6 +17,7 @@
  * record is added (ARCH "Input contract"); no timer lives here.
  */
 import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { WAKE_CLASS, WAKE_ORIGIN, WAKE_ORIGIN_RULE, WAKE_REFUSAL, WAKE_RELEASE, wakeClassOf } from 'fishball-shared/wake-source'
 import { WAKE_QUEUE } from '../../contracts/constants.js'
 import { journalLimits } from '../manager/journal-limits.js'
@@ -40,7 +41,11 @@ function jsonSnapshot(value) {
   return Object.freeze(Object.fromEntries(Object.keys(value).sort().map((key) => [key, jsonSnapshot(value[key])])))
 }
 
-const digest = (value) => createHash(WAKE_STORE.messageIdDigest).update(value).digest(WAKE_STORE.messageIdDigestEncoding)
+const newHash = () => createHash(WAKE_STORE.messageIdDigest)
+const digest = (value) => newHash().update(value).digest(WAKE_STORE.messageIdDigestEncoding)
+// Bind each compact receipt to its exact member without retaining the payload itself.
+const bindingOf = ({ seq, origin, class: kind, source, key }, ref) =>
+  digest(JSON.stringify([seq, origin, kind, source, key, jsonSnapshot(ref ?? null)]))
 const identityOf = (record) => JSON.stringify([record.source, record.key])
 const seqSet = (records) => new Set(records.map((record) => record.seq))
 /** One settled entry's identity: its message and member seqs (a member settles once, so no two entries share one). */
@@ -64,13 +69,30 @@ function inputOf(raw) {
 /** The inputs of one `enqueue` call, validated and snapshotted before any await. */
 export const inputsOf = (events) => Object.freeze((Array.isArray(events) ? events : [events]).map(inputOf))
 
+const SEQUENCE_SEPARATOR = ','
+const idFromDigest = (hash) => WAKE_STORE.messageIdPrefix + hash.slice(0, WAKE_STORE.messageIdDigestChars)
+const ordered = (seqs) => seqs.every((seq, i) => Number.isSafeInteger(seq) && seq >= WAKE_STORE.firstSeq && (!i || seq > seqs[i - 1]))
+
 /**
  * The composite message id of a handoff: `WAKE_STORE.messageIdPrefix` plus a digest of its member
  * sequence numbers. The same members give the same id (a retry of an unadmitted handoff, as the
  * legacy batches were redelivered under their id); other members another id.
  * @param {readonly number[]} seqs - in `seq` order.
  */
-export const messageIdOf = (seqs) => WAKE_STORE.messageIdPrefix + digest(seqs.join(',')).slice(0, WAKE_STORE.messageIdDigestChars)
+export const messageIdOf = (seqs) => idFromDigest(digest(seqs.join(SEQUENCE_SEPARATOR)))
+
+// Before explicit idSeqs, later arrivals extended the original ordered prefix. Check only
+// prefixes (never arbitrary subsets), incrementally so a large batch stays linear.
+function matchesOriginalId(id, seqs) {
+  if (messageIdOf(seqs) === id) return true
+  const hash = newHash()
+  for (const seq of seqs.slice(0, -1)) {
+    hash.update(String(seq))
+    if (idFromDigest(hash.copy().digest(WAKE_STORE.messageIdDigestEncoding)) === id) return true
+    hash.update(SEQUENCE_SEPARATOR)
+  }
+  return false
+}
 
 /** Whether `id` is a composite wake message's id (a restored inbox copy core may own). */
 export const isWakeMessageId = (id) => typeof id === 'string' && id.startsWith(WAKE_STORE.messageIdPrefix)
@@ -144,6 +166,7 @@ function retain(state, limits) {
 const outcomeOf = (member, outcome) => member.dismissed === true ? WAKE_STORE.outcome.dismissed : outcome
 const terminalOf = (outcome, messageId) => (record) => Object.freeze({
   source: record.source, key: record.key, print: record.print, outcome: outcomeOf(record, outcome), messageId,
+  ...(messageId === null ? {} : { seq: record.seq, binding: bindingOf(record, record.payloadRef) }),
 })
 
 /** Removes `records` from pending and retains their terminal identities (`settled`: the outcome awaiting projections, if any). */
@@ -293,26 +316,29 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
     /** The members a handoff still tracks, or an empty list. */
     members: (messageId) => handoffs.get(messageId) ?? Object.freeze([]),
     /**
-     * Whether durable state proves `messageId` is this queue's composite of exactly `items` (its
-     * decoded non-legacy items, in message order): the id is the one `messageIdOf` gives their seqs,
-     * and every item is a stored record: pending with the same seq, origin, class and identity, or
-     * settled as terminal under this very message id. An id that merely carries the prefix proves
-     * nothing (ARCH "Restart": remove only proven queue-owned restored copies).
-     * @param {string} messageId
-     * @param {readonly {seq: number, origin: string, class: string, source: string, key: string}[]} items
+     * Prove every decoded member against durable state, including terminal members under this id.
+     * Old compact receipts without a sequence binding cannot authorize deletion.
      */
-    ownsCopy(messageId, items) {
-      if (closed || !isWakeMessageId(messageId) || items.length === 0) return false
+    ownsCopy(messageId, items, idSeqs) {
+      if (closed || !isWakeMessageId(messageId) || !items.length) return false
       const seqs = items.map((item) => item.seq)
-      if (new Set(seqs).size !== seqs.length || messageIdOf(seqs) !== messageId) return false
+      if (!ordered(seqs)) return false
       const { pending, terminal } = store.read()
       const stored = new Map(pending.map((record) => [record.seq, record]))
-      const ended = new Set(terminal.filter((entry) => entry.messageId === messageId).map(identityOf))
-      return items.every((item) => {
+      const ended = new Map(terminal.filter((entry) => entry.messageId === messageId).map((entry) => [entry.seq, entry]))
+      if (!items.every((item) => {
         const record = stored.get(item.seq)
-        if (record === undefined) return ended.has(identityOf(item))
-        return record.origin === item.origin && record.class === item.class && identityOf(record) === identityOf(item)
-      })
+        const receipt = record ?? ended.get(item.seq)
+        if (!receipt || identityOf(receipt) !== identityOf(item)) return false
+        if (!record) return receipt.binding === bindingOf(item, item.ref)
+        return record.origin === item.origin && record.class === item.class && isDeepStrictEqual(record.payloadRef, item.ref)
+      })) return false
+      if (idSeqs === undefined) return matchesOriginalId(messageId, seqs)
+      // A direct step can insert a previously held (lower seq) record, or withhold guarded mail.
+      if (!Array.isArray(idSeqs) || !idSeqs.length || !ordered(idSeqs) || messageIdOf(idSeqs) !== messageId) return false
+      const present = new Set(seqs)
+      return idSeqs.some((seq) => present.has(seq))
+        && idSeqs.every((seq) => present.has(seq) || stored.get(seq)?.origin === WAKE_ORIGIN.mail)
     },
     /**
      * Returns a handoff's members (those of `seqs`, default all) to pending with their stored

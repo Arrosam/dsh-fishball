@@ -75,7 +75,7 @@ import { registerTargetRoutes } from '../targets/routes.js'
 import { openTargets } from '../targets/store.js'
 import { EXPOSURE } from '../exposure/constants.js'
 import { registerExposureRoutes } from '../exposure/routes.js'
-import { connectorSourceView, createWakeDriver, WAKE_DRIVER } from '../wake-queue/driver.js'
+import { connectorSourceView, createWakeDriver, restoredMessages, WAKE_DRIVER } from '../wake-queue/driver.js'
 import { BOARD_QUEUE, createBoardQueue } from '../wake-queue/board.js'
 import { createDirectChannels, DIRECT_CHANNELS } from '../wake-queue/channels.js'
 import { createMigration } from '../wake-queue/migration.js'
@@ -416,8 +416,6 @@ export async function apply(ctx, config) {
   if (typeof appReady?.onReady === 'function') ctx.effect(() => appReady.onReady(ready))
   else ready()
 }
-
-const restoredMessages = (live) => [...(live.inbox?.nextTurn ?? []), ...(live.inbox?.nextStep ?? [])]
 
 /**
  * Replay DSH's splices for both native and cold opens. Only explicit cancellation has an
