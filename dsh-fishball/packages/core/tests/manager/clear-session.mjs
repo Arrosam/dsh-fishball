@@ -8,6 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -19,7 +20,7 @@ import { MAIL_WORLD } from './mail-wake-fixture.mjs'
 import { T, busyOn, name, userTurn } from './reminder-fixture.mjs'
 
 const CLEAR = Object.freeze({
-  record: Object.freeze({ dir: 'fishball', file: 'chat.json', tempSuffix: '.tmp', blocked: 'EISDIR', retries: 3, cwd: 'assistant' }),
+  record: Object.freeze({ dir: 'fishball', file: 'chat.json', tempSuffix: '.tmp', blocked: 'EISDIR', retries: 48, cwd: 'assistant' }),
   prefix: 'session-fishball-',
   /** A hook cause (update 2d1ff891): a user cancel would lock the global mail Stop. */
   stop: Object.freeze({ kind: 'hook', reason: 'fishball-clear' }),
@@ -587,6 +588,78 @@ function registerServiceClear() {
       assert.equal(active, 0)
     })
   }
+
+  for (const fails of [true, false]) {
+    test(name('CLR-COMMIT', fails ? 'I0 rejected rename' : 'atomic switch', 'stop before write, destructive steps only after commit'), T, async t => {
+      const retired = []
+      const { w, fake } = await clearWorld(t, {}, { service: true, onUnpublished: () => retired.push(w.manager.sessionId()) })
+      const { old, oldId } = await activated(w)
+      const manager = await publicManager(w, CLEAR.adapter)
+      const acquired = []
+      const disposed = []
+      manager.registerSetup(CLEAR.adapter, (ctx, live) => {
+        ctx.effect(() => {
+          acquired.push(idOf(live))
+          return () => { disposed.push(idOf(live)) }
+        })
+      })
+      assert.ok(await eventually(() => acquired.length))
+      await holdBusy(w, old)
+      const cancels = spyAgent(fake, old)
+      const error = failure(CLEAR.otherFailure)
+      const rename = fs.promises.rename
+      const snapshots = []
+      const snapshot = () => ({ published: w.manager.sessionId(), owned: w.manager.ownsSession(oldId),
+        scopes: w.setupScopes.length, retired: retired.length, disposed: [...disposed], acquired: [...acquired],
+        cancelled: [...cancels], idle: fake.order.some(o => o.step === S.idle), archives: fake.archived().length })
+      const intact = { published: oldId, owned: true, scopes: 1, retired: 0, disposed: [], acquired: [oldId],
+        cancelled: [CLEAR.stop], idle: true, archives: 0 }
+      let second, write
+      const mock = t.mock.method(fs.promises, 'rename', async (from, to) => {
+        if (to !== recordPath(w.root)) return rename(from, to)
+        assert.equal(snapshots.length, 0, 'interleaved record writes')
+        snapshots.push(snapshot())
+        if (fails) throw error
+        await rename(from, to)
+        // Disk has switched, but the rename promise has not yet released its caller.
+        snapshots.push(snapshot())
+        second = w.manager.clear()
+        await assert.rejects(write(), { code: CLEAR.unavailable })
+      })
+      syncBuiltinESMExports()
+      let fresh
+      try {
+        if (fails) await assert.rejects(w.manager.clear(), e => e === error)
+        else fresh = await w.manager.clear({ around(work) { write = work; return work() } })
+      } finally {
+        mock.mock.restore()
+        syncBuiltinESMExports()
+      }
+      assert.deepEqual(snapshots, fails ? [intact] : [intact, intact])
+      if (fails) {
+        assert.equal(await recordedId(w.root), oldId)
+        assert.equal(await w.manager.activateAttached(), old)
+        assert.deepEqual(snapshot(), intact)
+        fresh = await w.manager.clear()
+      } else assert.equal(await second, fresh)
+      await assertSwitched(w, fake, fresh, oldId)
+      assert.equal(retired.length, 1)
+      assert.deepEqual(disposed, [oldId])
+      assert.deepEqual(acquired, [oldId, idOf(fresh)])
+    })
+  }
+
+  test(name('CLR-COMMIT', 'stale writer', 'an outgoing scope cannot reuse its switch at unpublication'), T, async t => {
+    let write, late
+    const { w } = await clearWorld(t, {}, { onUnpublished() {
+      if (!late) late = assert.rejects(write(), { code: CLEAR.unavailable })
+    } })
+    const { oldId } = await activated(w)
+    const fresh = await w.manager.clear({ around(work) { write = work; return work() } })
+    await late
+    assert.notEqual(idOf(fresh), oldId)
+    assert.equal(await recordedId(w.root), idOf(fresh))
+  })
 
   test(name('CLR-GEN', 'R4-01', 'post-rejection registration stays live exactly once'), T, async t => {
     const { fail, ensure, add, check, calls } = await generations(t)
