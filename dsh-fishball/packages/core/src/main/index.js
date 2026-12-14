@@ -144,7 +144,7 @@ export async function apply(ctx, config) {
     store: await openWakeStore(ctx, storage), now, delaySeconds: () => settings('wake').quietWindowSeconds,
     retention: journal, warn: warn(WAKE.projection),
   }))
-  const migration = createMigration({ queue })
+  const migration = createMigration({ queue, logger, legacyKey: (id) => service.legacyKey?.(id) })
   // Which step inputs are direct (native owner input, or a registered adapter's) is the registry's
   // decision (wake-queue/channels.js). `isDirectInput` is the driver's classification port.
   const channels = createDirectChannels(ctx)
