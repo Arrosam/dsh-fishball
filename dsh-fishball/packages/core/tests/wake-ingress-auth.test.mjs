@@ -286,8 +286,9 @@ test('ING registerSetup unload removes current effects and future mounts, even w
   const { service, host } = await world(t)
   const row = await host.load(OTHER)
   const started = Promise.withResolvers(), finish = Promise.withResolvers()
-  const cleanup = t.mock.fn(), late = t.mock.fn()
+  const cleanup = t.mock.fn(), late = t.mock.fn(), listener = t.mock.fn()
   const setup = t.mock.fn(async (scope) => {
+    scope.on(OTHER, listener)
     scope.effect(() => cleanup)
     started.resolve()
     await finish.promise
@@ -296,9 +297,18 @@ test('ING registerSetup unload removes current effects and future mounts, even w
   row.instance.manager.registerSetup(OTHER, setup)
   const mounting = service.setup(host.ctx, {})
   await started.promise
-  await row.unload()
-  finish.resolve()
+  try {
+    host.ctx.emit(OTHER)
+    assert.equal(listener.mock.callCount(), 1)
+    await row.unload()
+    host.ctx.emit(OTHER)
+    assert.equal(listener.mock.callCount(), 1, 'listener withdrawn before callback settles')
+    assert.equal(cleanup.mock.callCount(), 1)
+    assert.equal(late.mock.callCount(), 0)
+  } finally { finish.resolve() }
   await mounting
+  host.ctx.emit(OTHER)
+  assert.equal(listener.mock.callCount(), 1)
   await service.setup(host.ctx, {})
   assert.equal(setup.mock.callCount(), 1)
   assert.equal(cleanup.mock.callCount(), 1)

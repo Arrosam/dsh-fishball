@@ -295,17 +295,18 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     let fiber
     let failed = false
     try {
-      // Await the real Cordis fiber, including thenable callbacks. Providers stay in
-      // this scope: systemPrompt.context is evaluated by DSH on every assembly,
-      // never snapshotted here, and disposal removes tools and dynamic context alike.
-      fiber = agentCtx.plugin({ async apply(scope) {
-        // Fiber creation and callback entry can straddle an owner unload.
-        if (!active()) return
-        try { return await registration.fn(scope, live) }
-        catch { failed = true; warn(registration.pluginId) }
-      } })
+      // Cordis defers disposal of a LOADING fiber until apply settles. Start the
+      // scope first so owner unload can withdraw its effects even if fn never settles.
+      fiber = agentCtx.plugin({ apply() {} })
       registration.fibers.add(fiber)
-      await fiber
+      const { ctx: scope } = await fiber
+      const mounted = () => active() && scope.fiber.uid != null
+      if (!mounted()) return
+      const cleanup = await registration.fn(scope, live)
+      if (cleanup == null) return
+      // A disposer handed back after withdrawal no longer has a scope to own it.
+      if (!mounted()) await cleanup()
+      else scope.effect(() => cleanup, MANAGER_SERVICE.setupLabel)
     } catch { failed = true; warn(registration.pluginId) }
     finally {
       if (fiber && (failed || !active())) {
@@ -322,6 +323,11 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
   }
   function addSetup(pluginId, fn, owner) {
     const registration = { pluginId, fn, owner, fibers: new Set(), disposed: false }
+    // Loader.remove starts disposal synchronously but does not await owner effects.
+    // Start withdrawing the separate manager scope on that same disposal event.
+    if (owner) registration.unwatch = ctx.on(NOTICES.registration, (fiber) => {
+      if (fiber.uid == null && fiber.entry === owner.fiber.entry && !owner.isLive()) return removeSetup(registration)
+    }, { global: true })
     registrations.add(registration)
     if (current && !current.settingUp) {
       void apply(registration, current.ctx, current.live).catch(() => { warn(pluginId) })
@@ -329,10 +335,13 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     return () => removeSetup(registration)
   }
   function removeSetup(registration) {
-    if (!registrations.delete(registration)) return
+    if (!registrations.delete(registration)) return registration.disposing
     registration.disposed = true
-    for (const fiber of registration.fibers) fiber.dispose()
+    registration.unwatch?.()
+    const disposing = Array.from(registration.fibers, (fiber) => fiber.dispose())
     registration.fibers.clear()
+    registration.disposing = Promise.all(disposing)
+    return registration.disposing
   }
   async function setup(agentCtx, live) {
     const state = { ctx: agentCtx, live, settingUp: true }
@@ -705,7 +714,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     const dispose = () => {
       const off = release
       release = undefined
-      off?.()
+      return off?.()
     }
     const unbind = owner.onDispose(dispose, label)
     try {
