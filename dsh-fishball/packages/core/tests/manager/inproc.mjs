@@ -187,6 +187,7 @@ export async function openInproc(t, options = {}) {
     published: async (live) => { await service?.published(live); wake?.driver.bind(live) },
     unpublished(live) {
       service?.unpublished(live)
+      options.onUnpublished?.()
       wake?.driver.unbind(live)
     },
     prepareMailWake: service?.prepareMailWake,

@@ -484,6 +484,136 @@ function registerServiceClear() {
     assert.equal(await delivery(), succeeds ? 'unresolved' : 'pending')
   })
 
+  // Track effect instances, not just ids: the same durable id can span many scopes.
+  async function generations(t) {
+    const retired = gate()
+    const { w } = await clearWorld(t, {}, { service: true, onUnpublished: retired.open })
+    const manager = await publicManager(w, CLEAR.adapter)
+    const ensure = () => manager.ensureSession()
+    const id = await ensure()
+    const temp = recordPath(w.root) + CLEAR.record.tempSuffix
+    fs.mkdirSync(temp)
+    const effects = new Set()
+    const calls = []
+    function add(label, setup) {
+      return manager.registerSetup(CLEAR.adapter, (ctx, live) => {
+        const token = { label, id: idOf(live) }
+        calls.push(label)
+        ctx.effect(() => {
+          effects.add(token)
+          return () => { effects.delete(token) }
+        })
+        return setup?.()
+      })
+    }
+    const fail = () => assert.rejects(w.service.clearSession(), { code: CLEAR.record.blocked })
+    const check = (...labels) => assert.deepEqual([...effects].map(e => e.label), labels)
+    return { w, add, ensure, id, effects, calls, fail, check, retired, temp }
+  }
+
+  test(name('CLR-GEN', 'R4-01', 'post-rejection registration stays live exactly once'), T, async t => {
+    const { fail, ensure, add, check, calls } = await generations(t)
+    await fail()
+    add('late')
+    await ensure()
+    await ensure()
+    assert.ok(await eventually(() => calls.length))
+    check('late')
+    assert.deepEqual(calls, ['late'])
+  })
+
+  for (const release of ['unpublish', 'published', 'second failure']) {
+    test(name('CLR-GEN', release, 'R5-01 suspended setup loses only its retired effect'), T, async t => {
+      const { w, add, ensure, fail, check, retired, effects, calls } = await generations(t)
+      const hold = gate()
+      w.defer(hold.open)
+      let cleaned = false
+      add('stable')
+      add('held', async () => {
+        if (calls.length === 2) {
+          await hold.wait()
+          return () => { cleaned = true }
+        }
+      })
+      assert.ok(await eventually(() => effects.size === 2))
+      const old = [...effects]
+      const failing = fail()
+      await retired.wait()
+      if (release === 'unpublish') hold.open()
+      await failing
+      await ensure()
+      if (release === 'second failure') {
+        await fail()
+        await ensure()
+      }
+      hold.open()
+      check('stable', 'held')
+      assert.ok(old.every(token => !effects.has(token)))
+      assert.ok(await eventually(() => cleaned))
+      check('stable', 'held')
+    })
+  }
+
+  test(name('CLR-GEN', 'R5-02', 'reentrant addition runs once in order; withdrawn setup never reruns'), T, async t => {
+    const { add, ensure, fail, check, calls } = await generations(t)
+    let withdraw
+    add('first', () => {
+      if (calls.length > 1) {
+        add('last')
+        withdraw()
+      }
+    })
+    add('middle')
+    withdraw = add('removed')
+    assert.ok(await eventually(() => calls.length === 3))
+    await fail()
+    await ensure()
+    assert.deepEqual(calls, ['first', 'middle', 'removed', 'first', 'middle', 'last'])
+    check('first', 'middle', 'last')
+  })
+
+  test(name('CLR-GEN', 'fan-in', 'concurrent ensures share one composition then success retires it'), T, async t => {
+    const { w, id, add, ensure, fail, check, calls, effects, temp } = await generations(t)
+    add('one')
+    add('two')
+    assert.ok(await eventually(() => effects.size === 2))
+    await fail()
+    const ids = await Promise.all(Array.from({ length: CLEAR.record.retries }, ensure))
+    assert.deepEqual(ids, ids.map(() => id))
+    assert.equal(w.setupScopes.length, 2)
+    assert.deepEqual(calls, ['one', 'two', 'one', 'two'])
+    check('one', 'two')
+    fs.rmdirSync(temp)
+    const next = await w.service.clearSession()
+    assert.notEqual(next, id)
+    check('one', 'two')
+    assert.deepEqual([...effects].map(e => e.id), [next, next])
+  })
+
+  for (const action of ['throw', 'close']) {
+    test(name('CLR-GEN', action, 'a failed contribution is isolated; shutdown aborts publication'), T, async t => {
+      const { w, add, ensure, fail, check, calls, id } = await generations(t)
+      add('first', () => {
+        if (calls.length === 1) return
+        if (action === 'throw') throw failure(CLEAR.otherFailure)
+        w.service.close()
+        w.manager.close()
+      })
+      add('second')
+      assert.ok(await eventually(() => calls.length === 2))
+      await fail()
+      if (action === 'close') {
+        await assert.rejects(ensure())
+        check()
+        assert.equal(w.manager.sessionId(), undefined)
+      } else {
+        assert.equal(await ensure(), id)
+        check('second')
+        assert.ok(w.logs.some(l => l.type === CLEAR.warn && l.text.includes(CLEAR.adapter)))
+      }
+    })
+  }
+
   test(name('CLR-SVC-ST-05', 'failed record switch', 'a setup registered after rejection mounts once on the survivor and once on the next manager'), T, async (t) => {
     const { w } = await clearWorld(t, {}, { service: true })
     const manager = await publicManager(w, CLEAR.adapter)
