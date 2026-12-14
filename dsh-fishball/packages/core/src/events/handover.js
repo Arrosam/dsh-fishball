@@ -20,6 +20,9 @@ const REDELIVER = Symbol('redeliver')
  * - owner teardown (`aborted` by `disposed`, which is not the user's decision): deliver again;
  * - a user Stop: discard (S2-Q3 A);
  * - an error, a blocked step, a stop by a parent or a hook, or any other end: discard.
+ * The verdict is the claim's; the owner applies it per member (`owner.dropped`): the wake driver
+ * dismisses only the members claimed with the message, and gives back those a direct step drained
+ * into it unless the REASON is its explicit dismissal (wake-queue/driver.js `directDismissals`).
  * @returns {string|symbol} a REASON to discard with, or REDELIVER.
  */
 function claimVerdict(end) {
@@ -41,7 +44,8 @@ function claimVerdict(end) {
  * @param {(messageId: string) => boolean} owner.isMine whether the owner handed this message over
  * @param {(messageId: string, message: object) => void} owner.admitted the session admitted it
  *   (`message`: the admitted `user/message` data, as the session recorded it)
- * @param {(messageId: string, reason: string) => void} owner.dropped it ended unadmitted (a REASON)
+ * @param {(messageId: string, reason: string) => void} owner.dropped it ended unadmitted (a REASON;
+ *   the owner decides what that means for each of the message's members)
  * @param {(messageId: string) => void} owner.redeliver its claiming turn ended by owner teardown
  * @param {() => boolean} owner.closed whether the owner stopped (then nothing is told)
  * @param {(session: object) => unknown} [owner.flush] an optional `session/flush` listener

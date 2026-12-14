@@ -21,8 +21,11 @@
  * - Outcome: an admission (`user/message` with the id) settles the members message.js verifies; a
  *   member stripped or changed goes back to pending. A claim the user removed or Stopped, or whose
  *   turn ended in error, is dismissed; one torn down with its owner goes back to pending with its
- *   stored deadline (handover.js `claimVerdict`). DSH's checkpoint before a model request
- *   (`session/flush`) waits for those settlement writes.
+ *   stored deadline (handover.js `claimVerdict`). A member a direct step drained was never claimed
+ *   on its own: it is dismissed only by an explicit dismissal (`WAKE_DRIVER.directDismissals`);
+ *   any other unadmitted end of that step gives it back with its stored deadline (ARCH "Direct-
+ *   message drain" 4). DSH's checkpoint before a model request (`session/flush`) waits for those
+ *   settlement writes.
  * - Turn facts: every turn end of the bound session is published once to `onTurnEnd` listeners,
  *   off the publication stack; a turn end this binding did not see is never invented (ruling c).
  *
@@ -46,6 +49,13 @@ import { WAKE_STORE } from './store.js'
  */
 export const WAKE_DRIVER = Object.freeze({
   retryMs: 5_000,
+  /**
+   * The claim-end REASONs that also dismiss members a direct step drained: only the user's own Stop
+   * (S2-Q3 A). A blocked step, a hook's or a parent's stop, or an error ends the direct input's
+   * step, not the drained work, which goes back to pending (ARCH "Direct-message drain" 4: a
+   * rejected step removes its trigger, never the other work).
+   */
+  directDismissals: Object.freeze([REASON.userStopped]),
   reject: Object.freeze({ kind: 'reject' }),
   runtimeContext: 'runtime-context',
   log: Object.freeze({
@@ -107,6 +117,13 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   let turn
   /** messageId → the frozen message of a handoff this process made and has not seen end. */
   const frozen = new Map()
+  /** messageId → the seqs a direct step drained into it (`preStep`), as opposed to an automatic claim. */
+  const drained = new Map()
+  /** A handoff this process made has ended: forget its message and how its members were taken. */
+  function forgetMessage(messageId) {
+    frozen.delete(messageId)
+    drained.delete(messageId)
+  }
   /** member seq → the REASON its claim ended with, read by its source view's settle. */
   const reasons = new Map()
   /** origin → registered view (`present`, `restored`). */
@@ -213,7 +230,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     for (const record of queue.restore(messageId, seqs)) {
       try { views.get(record.origin)?.restored?.(record) } catch (error) { warn(WAKE_DRIVER.log.handOverFailed, messageId, codeOf(error)) }
     }
-    if (queue.members(messageId).length === 0) frozen.delete(messageId)
+    if (queue.members(messageId).length === 0) forgetMessage(messageId)
     post()
   }
 
@@ -290,12 +307,15 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     decision = filterMail(agent, payload.messages, decision, current)
     if (!current || decision.kind !== HOST.enter || !decision.messages.some(isDirectInput)) return decision
     const carried = decision.messages.find((message) => frozen.has(message.id))
+    const claimedBefore = new Set(queue.members(carried?.id).map(({ seq }) => seq))
     let message
     try { message = takeFrozen(withoutMail, carried?.id) } catch (error) {
       warn(WAKE_DRIVER.log.handOverFailed, carried?.id ?? '-', codeOf(error))
       return decision
     }
     if (message === undefined) return decision
+    const direct = queue.members(message.id).filter(({ seq }) => !claimedBefore.has(seq)).map(({ seq }) => seq)
+    drained.set(message.id, new Set([...(drained.get(message.id) ?? []), ...direct]))
     if (carried !== undefined) return { ...decision, messages: decision.messages.map((entry) => (entry.id === message.id ? message : entry)) }
     handover.claim(agent, message.id)
     return { ...decision, messages: [message, ...decision.messages] }
@@ -362,16 +382,24 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       const write = track(queue.settle(messageId, OUTCOME.admitted, [...verified, ...dismissed], dismissed))
       mail()?.admission(messageId, write)
     }
-    frozen.delete(messageId)
+    forgetMessage(messageId)
   }
 
+  /**
+   * A claim ended unadmitted with `reason`: its automatically claimed members are dismissed; the
+   * ones a direct step drained go back to pending unless `reason` is a direct dismissal (header).
+   */
   function dropped(messageId, reason) {
-    const seqs = queue.members(messageId).map((record) => record.seq)
-    frozen.delete(messageId)
+    const direct = WAKE_DRIVER.directDismissals.includes(reason) ? new Set() : drained.get(messageId) ?? new Set()
+    const members = queue.members(messageId).map((record) => record.seq)
+    const returned = members.filter((seq) => direct.has(seq))
+    const seqs = members.filter((seq) => !direct.has(seq))
+    forgetMessage(messageId)
+    if (returned.length > 0) giveBack(messageId, returned)
     if (seqs.length === 0) return
     for (const seq of seqs) reasons.set(seq, reason)
     const forget = () => { for (const seq of seqs) reasons.delete(seq) }
-    track(queue.settle(messageId, OUTCOME.dismissed)).then(forget, forget)
+    track(queue.settle(messageId, OUTCOME.dismissed, seqs)).then(forget, forget)
     post()
   }
 
