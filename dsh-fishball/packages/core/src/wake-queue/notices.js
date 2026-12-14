@@ -140,10 +140,18 @@ export function callerOf(host, service, self, member) {
   const caller = fiber && producerOf(fiber.ctx)
   if (!text(caller)) throw invalid()
   const { ctx, committed } = fiber
-  const assertLive = () => {
-    if (fiber.committed !== committed || liveFiber(host, ctx) !== fiber) throw invalid()
+  const isLive = () => fiber.committed === committed && liveFiber(host, ctx) === fiber
+  const assertLive = () => { if (!isLive()) throw invalid() }
+  // Publish nothing until Cordis has actually installed cleanup on the authenticated owner.
+  function onDispose(release, label) {
+    assertLive()
+    let unbind
+    try { unbind = ctx.effect(() => release, label) } catch { throw invalid() }
+    if (typeof unbind !== 'function') throw invalid()
+    assertLive()
+    return unbind
   }
-  return { caller, member, ctx, assertLive }
+  return { caller, member, isLive, assertLive, onDispose }
 }
 
 /** Copy by index: an extension's map, iterator or species must not choose which inputs
