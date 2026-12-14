@@ -71,7 +71,7 @@ import { connectorSourceView, createWakeDriver, WAKE_DRIVER } from '../wake-queu
 import { BOARD_QUEUE, createBoardQueue } from '../wake-queue/board.js'
 import { createDirectChannels, DIRECT_CHANNELS } from '../wake-queue/channels.js'
 import { createMigration } from '../wake-queue/migration.js'
-import { NOTICES, noticeRecord } from '../wake-queue/notices.js'
+import { NOTICES, NO_LEGACY_EVIDENCE, noticeRecord } from '../wake-queue/notices.js'
 import { createWakeQueue } from '../wake-queue/queue.js'
 import { openWakeStore, WAKE_STORE, wakeRefusal } from '../wake-queue/store.js'
 import { Config, valueAt } from './config.js'
@@ -153,8 +153,8 @@ export async function apply(ctx, config) {
       await service.prepareMailWake(live)
       if (!legacy?.length) return
       // This hook is awaited before the host releases either restored inbox, even on a native open.
-      const parked = parkedNotices(legacy, restoredMessages(live), live.session.snapshotEvents())
-      const imported = await service.importLegacy({ parked })
+      const evidence = legacyEvidence(legacy, restoredMessages(live), live.session.snapshotEvents())
+      const imported = await service.importLegacy({ evidence })
       for (const id of imported) live.inbox.remove(id)
       if (imported.length) await ctx.get(WAKE.persistence).flush()
     },
@@ -368,10 +368,10 @@ export async function apply(ctx, config) {
     if (legacy !== null) {
       const id = session.recordedId()
       if (id && legacy.length) {
-        const parked = await coldParkedNotices(ctx.get(WAKE.persistence), id, legacy)
-        await service.importLegacy({ parked })
+        const evidence = await coldLegacyEvidence(ctx.get(WAKE.persistence), id, legacy)
+        await service.importLegacy({ evidence })
       }
-      // Without a recorded session, resumePending itself imports the journal with no parked ids.
+      // Without a recorded session, resumePending itself imports the journal with no evidence.
       await service.resumePending()
     }
     journalReady.resolve()
@@ -408,22 +408,38 @@ export async function apply(ctx, config) {
 
 const restoredMessages = (live) => [...(live.inbox?.nextTurn ?? []), ...(live.inbox?.nextStep ?? [])]
 
-/** Neither a journal wake bit nor a matching id alone proves the old message is still parked. */
-function parkedNotices(legacy, messages, events) {
+/**
+ * What the session's history proves about each pre-queue notice the journal names (notices.js
+ * NO_LEGACY_EVIDENCE), the one reading for a native open (the restored inbox) and a cold start (the
+ * inboxes replayed from the log). Neither a journal wake bit nor a matching id alone proves the old
+ * message is still parked: it must be that plugin's notice, in the inbox now, never admitted. An
+ * admission (`user/message` with its id) is positive evidence whatever the journal says; an id
+ * inserted into an inbox and gone from it, never admitted, was removed.
+ */
+function legacyEvidence(legacy, messages, events) {
   const owners = new Map(legacy.map(({ notificationId, pluginId }) => [notificationId, pluginId]))
+  const admitted = new Set()
+  const inserted = new Set()
+  for (const { type, data } of events) {
+    if (type === HOST.userMessage && owners.has(data?.id)) admitted.add(data.id)
+    if (type === MAIL_WAKE.event.splice) for (const message of data?.inserted ?? []) if (owners.has(message?.id)) inserted.add(message.id)
+  }
+  const present = new Set()
   const parked = new Set()
   for (const message of messages) {
     const pluginId = owners.get(message.id)
-    if (pluginId && isPluginNoticeFrom(message, pluginId)) parked.add(message.id)
+    if (!pluginId) continue
+    present.add(message.id)
+    if (!admitted.has(message.id) && isPluginNoticeFrom(message, pluginId)) parked.add(message.id)
   }
-  for (const event of events) if (event.type === HOST.userMessage) parked.delete(event.data.id)
-  return parked
+  const removed = new Set([...inserted].filter((id) => !present.has(id) && !admitted.has(id)))
+  return Object.freeze({ admitted, parked, removed })
 }
 
 /** Inspect the recorded session without creating or waking it. Replay both inboxes: a later
  * removal or admission beats an earlier insertion. A failed read must not commit an empty import. */
-async function coldParkedNotices(persistence, id, legacy) {
-  if (!await persistence.stat(id)) return new Set()
+async function coldLegacyEvidence(persistence, id, legacy) {
+  if (!await persistence.stat(id)) return NO_LEGACY_EVIDENCE
   const handle = await persistence.open(id, WAKE.read)
   try {
     const { events } = await handle.read()
@@ -432,7 +448,7 @@ async function coldParkedNotices(persistence, id, legacy) {
       if (type !== MAIL_WAKE.event.splice) continue
       inbox[data.target].splice(data.start, data.removedCount ?? 0, ...data.inserted)
     }
-    return parkedNotices(legacy, Object.values(inbox).flat(), events)
+    return legacyEvidence(legacy, Object.values(inbox).flat(), events)
   } finally { await handle.close() }
 }
 

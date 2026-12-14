@@ -200,23 +200,44 @@ export function noticeRecord(item) {
 // ------------------------------------------------------------------- journal conversion
 
 /**
- * The notices of a pre-queue journal the one-time migration hands the queue (PLAN cutover step 4).
- * A pre-queue entry still carries the message notify built for it (`message`); an entry written
- * since carries only its notification id, and a crash before its queue write is replayed by plain
- * re-enqueue, not by this migration. Mail entries are excluded (they keep their own stronger
- * evidence) and so are retired ones. Of the rest:
- * - a pending notice (written, never handed to the session): its own wake bit;
- * - a held notice (accepted without a wake, not yet injected): context (D2);
- * - an accepted waking notice whose notification id (its message id) is in `parked` (positively
- *   identified by the caller as still parked, unadmitted, in the restored host inbox).
+ * What the manager session's own history proves about the pre-queue notices, by notification id
+ * (each its old message's id), from the caller's reading of the session (main/index.js):
+ * - `admitted`: a `user/message` with that id: positive admission evidence;
+ * - `parked`: still in the restored host inbox as its plugin's notice, never admitted;
+ * - `removed`: inserted into an inbox once, gone from it now, never admitted.
+ * Without a recorded session there is no evidence: every set is empty.
+ */
+export const NO_LEGACY_EVIDENCE = Object.freeze({ admitted: new Set(), parked: new Set(), removed: new Set() })
+
+/**
+ * The notices of a pre-queue journal the one-time migration hands the queue (PLAN cutover step 4),
+ * decided against the session's evidence before anything is selected (audit B3). A pre-queue entry
+ * still carries the message notify built for it (`message`); an entry written since carries only its
+ * notification id, and a crash before its queue write is replayed by plain re-enqueue, not by this
+ * migration. Mail entries are excluded (they keep their own stronger evidence) and so are retired
+ * ones. Of the rest, in this order:
+ * - admitted (whatever its journal state: the old producer journaled pending BEFORE submitting and
+ *   accepted AFTER, so a crash can leave a pending entry whose message DSH already admitted): never
+ *   imported; the caller keeps its dedupe ownership;
+ * - removed (inserted, then taken out unadmitted): never imported, as an accepted waking notice
+ *   that is no longer parked never was;
+ * - otherwise a pending notice (written, never handed to the session, or still parked) with its
+ *   own wake bit, a held notice (accepted without a wake, not yet injected) as context (D2), and an
+ *   accepted waking notice only when parked. The caller removes the inbox copy of a parked import.
  * An accepted notice is never replayed merely because it has a wake bit.
  * @param {Iterable<object>} entries the journal's entries, folded by key
- * @param {{parked?: ReadonlySet<string>, isMail: (entry: object) => boolean, pending: string, accepted: string}} options
+ * @param {{evidence?: {admitted: ReadonlySet<string>, parked: ReadonlySet<string>, removed: ReadonlySet<string>}, isMail: (entry: object) => boolean, pending: string, accepted: string}} options
  * @returns {object[]} the entries to import, in journal order
  */
-export function journalImports(entries, { parked = new Set(), isMail, pending, accepted }) {
-  return [...entries].filter((entry) => entry.message !== undefined && !isMail(entry) && !entry.retired && (
-    entry.state === pending || (entry.state === accepted && (entry.holding === true || (entry.wake === true && parked.has(entry.notificationId))))))
+export function journalImports(entries, { evidence = NO_LEGACY_EVIDENCE, isMail, pending, accepted }) {
+  const { admitted, parked, removed } = evidence
+  return [...entries].filter((entry) => {
+    if (entry.message === undefined || isMail(entry) || entry.retired) return false
+    const id = entry.notificationId
+    if (admitted.has(id) || removed.has(id)) return false
+    if (entry.state === pending) return true
+    return entry.state === accepted && (entry.holding === true || (entry.wake === true && parked.has(id)))
+  })
 }
 
 // ------------------------------------------------------------------- the combined message's content

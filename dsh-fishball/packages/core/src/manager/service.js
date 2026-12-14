@@ -17,7 +17,8 @@ import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { open, rename, writeFile } from 'node:fs/promises'
 import { WAKE_ORIGIN, WAKE_REFUSAL } from 'fishball-shared/wake-source'
-import { NOTICES, WakeRefusal, callerOf, journalImports, noticeEventOf, noticeInputOf, wakeInputOf } from '../wake-queue/notices.js'
+import { NOTICES, NO_LEGACY_EVIDENCE, WakeRefusal, callerOf, coreWakeInputOf, journalImports, noticeEventOf, noticeInputOf, wakeInputOf } from '../wake-queue/notices.js'
+import { PENDING_REQUESTS, reminderKeyOfLegacy } from './pending-requests.js'
 import { journalLimits } from './journal-limits.js'
 import { createMailWake, MAIL_WAKE, trustedOwnerMessage } from './mail-wake.js'
 
@@ -53,6 +54,8 @@ const MANAGER_SERVICE = Object.freeze({
   turnEndLabel: 'fishball-core-manager: turn-end listener',
   /** The notice journal's name in the queue's migration record (migration.js importSource). */
   migrationSource: 'notice-journal',
+  /** Why a pre-queue pending-request reminder is quarantined: its historical key is malformed or names another session. */
+  unownedReminder: 'pending-request-key-unowned',
   tooLarge: 'notice journal %s is %s bytes, over its %s-byte start-up bound (noticeJournal.maxMiB); notices are unavailable until a restart with a smaller file or a higher noticeJournal.maxMiB',
 })
 
@@ -90,7 +93,7 @@ function createSerial() {
  *   (S/wake-queue/driver.js); without it `onTurnEnd` is refused `wake-unavailable`.
  * @returns {{manager: Readonly<object>, setup(agentCtx: object, live: object): Promise<void>,
  *   published(live: object): Promise<void>, start(): Promise<void>, close(): void,
- *   markReady(): void, resumePending(): Promise<void>, importLegacy(options?: {parked?: ReadonlySet<string>}): Promise<string[]>,
+ *   markReady(): void, resumePending(): Promise<void>, importLegacy(options?: {evidence?: {admitted, parked, removed}}): Promise<string[]>,
  *   journal(key: string): boolean|null, legacyJournal(): readonly Readonly<{notificationId: string, pluginId: string}>[]|null,
  *   bind(session: {activate: Function, activateAttached: Function, clear: Function, sessionId: Function}): void}}
  *   setup and published are the manager session's options of the same names; bind takes that
@@ -525,31 +528,48 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
    * source name): the pre-queue notices of notices.js journalImports, each identified by its
    * notification id. A notice the new rules refuse (a non-waking heartbeat, say) is quarantined
    * there for review and stays untouched here. Cleanup, repeated at every later call, marks the
-   * imported notices accepted. Call it before the host releases a restored manager session, with
-   * `parked` the notification ids proven still parked, unadmitted, in its inbox; without a recorded
-   * session nothing can be parked, so resumePending runs it then. Resolves to the imported parked
+   * imported notices accepted, and so the positively admitted ones too: they keep their dedupe
+   * ownership and are never imported. Call it before the host releases a restored manager session,
+   * with `evidence` the session's own reading of each notice (notices.js NO_LEGACY_EVIDENCE: admitted,
+   * parked, removed); the native-open and cold-start readings decide alike. Without a recorded
+   * session there is no evidence, so resumePending runs it then. Resolves to the imported parked
    * ids, whose copies the caller removes before the release.
-   * @param {{parked?: ReadonlySet<string>}} [options]
+   * @param {{evidence?: {admitted: ReadonlySet<string>, parked: ReadonlySet<string>, removed: ReadonlySet<string>}}} [options]
    */
-  async function importLegacy({ parked = new Set() } = {}) {
+  async function importLegacy({ evidence = NO_LEGACY_EVIDENCE } = {}) {
     requireJournal()
     if (closed) throw new WakeRefusal(WAKE_REFUSAL.closed, MEMBER.importLegacy)
     if (typeof migration?.importSource !== 'function') throw new WakeRefusal(WAKE_REFUSAL.unavailable, MEMBER.importLegacy)
-    const entry = await migration.importSource({ name: MANAGER_SERVICE.migrationSource, collect: () => collectLegacy(parked), cleanup: cleanupLegacy })
-    return entry.mapping.map(({ legacyId }) => legacyId).filter((id) => parked.has(id))
+    const entry = await migration.importSource({ name: MANAGER_SERVICE.migrationSource, collect: () => collectLegacy(evidence),
+      cleanup: (imported) => cleanupLegacy(imported, evidence.admitted) })
+    return entry.mapping.map(({ legacyId }) => legacyId).filter((id) => evidence.parked.has(id))
   }
-  function collectLegacy(parked) {
+  /**
+   * One pre-queue notice as its queue input. A pending-request reminder was keyed
+   * `<pluginId>:<sessionId>:<turnEndSeq>` before the queue and is keyed `<sessionId>:<turnEndSeq>`
+   * now (audit M4): its historical key is read back and converted only when it names the recorded
+   * manager session; the journal keeps the old key, the migration's mapping records the new one.
+   * Throws a refusal carrying the quarantine reason.
+   */
+  function legacyInputOf(entry) {
+    if (entry.pluginId !== PENDING_REQUESTS.pluginId) return noticeInputOf(entry, MEMBER.importLegacy)
+    const key = reminderKeyOfLegacy(entry.dedupeKey, sessionId())
+    if (key === undefined) throw new WakeRefusal(MANAGER_SERVICE.unownedReminder, MEMBER.importLegacy)
+    return coreWakeInputOf({ ...noticeEventOf(entry), key }, MEMBER.importLegacy)
+  }
+  function collectLegacy(evidence) {
     const events = []
     const quarantined = []
-    for (const entry of journalImports(notices.values(), { parked, isMail, pending: STATE.pending, accepted: STATE.accepted })) {
-      try { events.push({ legacyId: entry.notificationId, event: noticeInputOf(entry, MEMBER.importLegacy) }) }
+    for (const entry of journalImports(notices.values(), { evidence, isMail, pending: STATE.pending, accepted: STATE.accepted })) {
+      try { events.push({ legacyId: entry.notificationId, event: legacyInputOf(entry) }) }
       catch (error) { quarantined.push({ legacyId: entry.notificationId, reason: error.code }) }
     }
     return { events, quarantined }
   }
-  async function cleanupLegacy({ mapping }) {
-    const ids = new Set(mapping.map(({ legacyId }) => legacyId))
-    await markAccepted([...notices.values()].filter((entry) => !isMail(entry) && ids.has(entry.notificationId) && (entry.state !== STATE.accepted || entry.holding)))
+  async function cleanupLegacy({ mapping }, admitted) {
+    const ids = new Set([...mapping.map(({ legacyId }) => legacyId), ...admitted])
+    await markAccepted([...notices.values()].filter((entry) => !isMail(entry) && !entry.retired && entry.message !== undefined
+      && ids.has(entry.notificationId) && (entry.state !== STATE.accepted || entry.holding)))
   }
   /**
    * Notices written since the queue whose queue write a crash cut off (pending, no pre-queue
