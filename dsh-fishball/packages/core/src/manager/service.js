@@ -17,7 +17,7 @@ import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { open, rename, writeFile } from 'node:fs/promises'
 import { WAKE_ORIGIN, WAKE_REFUSAL } from 'fishball-shared/wake-source'
-import { NOTICES, WakeRefusal, journalImports, noticeInputOf, producerOf, wakeInputOf } from '../wake-queue/notices.js'
+import { NOTICES, WakeRefusal, journalImports, noticeEventOf, noticeInputOf, producerOf, wakeInputOf } from '../wake-queue/notices.js'
 import { journalLimits } from './journal-limits.js'
 import { createMailWake, MAIL_WAKE, trustedOwnerMessage } from './mail-wake.js'
 
@@ -66,13 +66,15 @@ export class ExtensionError extends Error {
 }
 
 /**
- * The real plugin id of a manager method's caller: null when the call was not traced (`this` is not
- * a Cordis-traced view of the manager; the interim trust of MANAGER RULING b until card O traces
- * fishballInstance), else its package (`producerOf`), undefined when that cannot be identified.
+ * The real plugin id of a public manager method's caller (`producerOf` of the Cordis context its
+ * traced receiver carries), or undefined when there is none to identify: an untraced, missing or
+ * detached receiver (with `noShadow` a call that loses its receiver also loses its context) or a
+ * context whose package cannot be identified. Undefined is never trusted (MANAGER RULING b: the
+ * producer id is verified for every public call); core's own submissions use its private port.
  */
 function callerOf(self) {
   const ctx = self?.[NOTICES.trackerOptions.property]
-  return ctx === undefined ? null : producerOf(ctx)
+  return ctx === undefined ? undefined : producerOf(ctx)
 }
 
 /** A serial section: each `fn` starts after the previous one settled; a failure never poisons the next. */
@@ -441,7 +443,8 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
    * the same queue port as enqueueWake, keyed by its plugin id and dedupe key. The journal keeps the
    * bounded dedupe and the stable notification id: written pending before the queue write and marked
    * accepted after it, so a crash between the two is imported again (importLegacy), never lost. The
-   * first text of a key wins, as before. A traced caller must be the plugin it names (RULING b).
+   * first text of a key wins, as before. The caller must be an identified Cordis caller and the
+   * plugin it names (RULING b, `callerOf`); anything else is refused `wake-invalid`.
    * Resolves to a legacy receipt: queued, held or duplicate, none of them delivery.
    */
   async function notify(input) {
@@ -449,11 +452,11 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     if (closed) throw new ExtensionError(CODE.closed, MEMBER.notify)
     requireJournal()
     input = JSON.parse(JSON.stringify(input))
-    if (caller !== null && caller !== input?.pluginId) throw new WakeRefusal(WAKE_REFUSAL.invalid, MEMBER.notify)
+    if (caller === undefined || caller !== input?.pluginId) throw new WakeRefusal(WAKE_REFUSAL.invalid, MEMBER.notify)
     if (isMail(input)) return notifyMail(input)
     if (typeof input.dedupeKey === 'string' && input.dedupeKey.startsWith(MAIL_WAKE.prefix)) throw invalidMail()
-    // Checked before the first await, on the snapshot; the caller is already verified above.
-    noticeInputOf(input, { caller: null, member: MEMBER.notify })
+    // Checked and authenticated before the first await, on the snapshot.
+    wakeInputOf(noticeEventOf(input), { caller, member: MEMBER.notify })
     const entry = await writer(async () => {
       const known = notices.get(input.dedupeKey)
       if (known !== undefined) return known
@@ -464,7 +467,8 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
       return fresh
     })
     if (entry.state === STATE.accepted) return { status: RECEIPT.duplicate }
-    await enqueue(noticeInputOf(entry, { caller: null, member: MEMBER.notify }), MEMBER.notify)
+    // The journal's entry (possibly an earlier caller's, same key) goes through core's private port.
+    await enqueue(noticeInputOf(entry, MEMBER.notify), MEMBER.notify)
     await markAccepted([entry])
     return { status: entry.wake === true ? RECEIPT.queued : RECEIPT.held }
   }
@@ -550,7 +554,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     const events = []
     const quarantined = []
     for (const entry of journalImports(notices.values(), { parked, isMail, pending: STATE.pending, accepted: STATE.accepted })) {
-      try { events.push({ legacyId: entry.notificationId, event: noticeInputOf(entry, { caller: null, member: MEMBER.importLegacy }) }) }
+      try { events.push({ legacyId: entry.notificationId, event: noticeInputOf(entry, MEMBER.importLegacy) }) }
       catch (error) { quarantined.push({ legacyId: entry.notificationId, reason: error.code }) }
     }
     return { events, quarantined }
@@ -566,7 +570,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
   async function recoverUnqueued() {
     const unqueued = [...notices.values()].filter((entry) => !isMail(entry) && !entry.retired && entry.state === STATE.pending && entry.message === undefined)
     if (unqueued.length === 0) return
-    await enqueue(unqueued.map((entry) => noticeInputOf(entry, { caller: null, member: MEMBER.importLegacy })), MEMBER.importLegacy)
+    await enqueue(unqueued.map((entry) => noticeInputOf(entry, MEMBER.importLegacy)), MEMBER.importLegacy)
     await markAccepted(unqueued)
   }
 
@@ -615,9 +619,10 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
 
   /**
    * `manager.enqueueWake` (contracts FishballWakeManager): an extension's occurrences, checked at
-   * this boundary before any await (notices.js wakeInputOf: shape, derived origin, the traced caller
-   * is the producer it names, RULING b), then recorded by the queue port. Resolves once durably
-   * recorded; rejects with a WAKE_REFUSAL `code`.
+   * this boundary before any await (notices.js wakeInputOf: shape, derived origin, an identified
+   * Cordis caller that is the producer it names, RULING b; an untraced or detached call is refused
+   * `wake-invalid`), then recorded by the queue port. Resolves once durably recorded; rejects with a
+   * WAKE_REFUSAL `code`.
    */
   async function enqueueWake(raw) {
     const options = { caller: callerOf(this), member: MEMBER.enqueue }
@@ -663,7 +668,9 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     current = undefined
   }
   // Traced (NOTICES.tracker): reached through a traced fishballInstance, `this.ctx` in its methods is
-  // the caller's context, which tells enqueueWake and notify the calling plugin (RULING b).
+  // the caller's context, which tells enqueueWake and notify the calling plugin (RULING b). Both refuse
+  // a call without one. Core's own producers never use this object: they hold the queue port by
+  // injection, and the journal's conversions go through the private `enqueue` below.
   const manager = Object.freeze({
     [NOTICES.tracker]: NOTICES.trackerOptions,
     sessionId: () => session?.sessionId(), directReply: () => session?.directReply?.(), ensureSession, clearSession, registerSetup, notify, userTexts,

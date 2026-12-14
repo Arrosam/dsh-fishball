@@ -106,21 +106,13 @@ export function producerOf(ctx) {
 // ------------------------------------------------------------------- extension and notice inputs
 
 /**
- * The queue input (contracts CoreWakeInput) of one occurrence an extension submits, or a
- * `wake-invalid` refusal. Checked synchronously at the boundary, on a JSON snapshot of the caller's
- * data, before any await:
- * - `caller`: the traced caller's real plugin id (`producerOf`). When the call was traced the
- *   `source` must be that id and its origin's rule must admit extensions (MANAGER RULING b); a
- *   traced call whose package cannot be identified is refused. An untraced call (null) is trusted,
- *   the interim rule until the cutover traces fishballInstance (card O); then only core's own
- *   callers are untraced.
- * - the origin is derived from `source` (`originOfProducer`), never named by the caller; the class
- *   it gets for `wake` must exist (`wakeClassOf`): a non-waking heartbeat, say, is refused.
- * @param {unknown} raw
- * @param {{caller: string|undefined|null, member: string}} options `caller` null: untraced
- * @returns {Readonly<object>} the CoreWakeInput
+ * The CoreWakeInput of one occurrence, or a `wake-invalid` refusal, checked on a JSON snapshot of
+ * the data: shape, the origin derived from `source` (`originOfProducer`, never named by the
+ * caller) and a class for `wake` (`wakeClassOf`: a non-waking heartbeat, say, is refused). It
+ * authenticates nobody: `wakeInputOf` adds the producer check for an extension, and only core's
+ * private port uses this alone (`coreWakeInputOf`).
  */
-export function wakeInputOf(raw, { caller, member }) {
+function checkedInputOf(raw, member) {
   const refuse = () => new WakeRefusal(WAKE_REFUSAL.invalid, member)
   let input
   try { input = JSON.parse(JSON.stringify(raw)) } catch { throw refuse() }
@@ -130,22 +122,53 @@ export function wakeInputOf(raw, { caller, member }) {
   if (payloadRef !== undefined && !plain(payloadRef)) throw refuse()
   const origin = originOfProducer(source)
   if (wakeClassOf(origin, wake) === undefined) throw refuse()
-  if (caller !== null && (caller !== source || !WAKE_ORIGIN_RULE[origin].extension)) throw refuse()
   return Object.freeze({ origin, source, key, wake, summary, ...(payloadRef !== undefined ? { payloadRef } : {}) })
 }
 
 /**
- * A legacy notice's wake input (ARCH "Input contract": notify is only an ingress adapter). Its
- * namespace is its plugin id, its key the notice's dedupe key, its summary the notice text; the
+ * The queue input (contracts CoreWakeInput) of one occurrence an extension submits, or a
+ * `wake-invalid` refusal. Checked synchronously at the boundary, before any await
+ * (`checkedInputOf`), and authenticated (MANAGER RULING b): `caller` must be the real plugin id
+ * of an identified Cordis caller (`producerOf`), the `source` must be that id, and its origin's
+ * rule must admit extensions. A missing caller (an untraced or detached receiver: with
+ * `noShadow` a call that loses its receiver also loses its context) or an unidentified one is
+ * refused like any other invalid input; nothing reaching the public manager is trusted. Core's own
+ * submissions never come through here: they use the private port (`coreWakeInputOf`).
+ * @param {unknown} raw
+ * @param {{caller: string|undefined, member: string}} options
+ * @returns {Readonly<object>} the CoreWakeInput
+ */
+export function wakeInputOf(raw, { caller, member }) {
+  const input = checkedInputOf(raw, member)
+  if (!text(caller) || caller !== input.source || !WAKE_ORIGIN_RULE[input.origin].extension) throw new WakeRefusal(WAKE_REFUSAL.invalid, member)
+  return input
+}
+
+/**
+ * Core's private port: the CoreWakeInput of an occurrence core itself submits, never reachable from
+ * the manager object. Its only users convert records core already holds (a journal entry
+ * `manager.notify` authenticated when it was written, a pre-queue journal row), so it checks their
+ * shape and derives their origin but has no caller to authenticate.
+ * @param {unknown} raw
+ * @param {string} member
+ */
+export const coreWakeInputOf = (raw, member) => checkedInputOf(raw, member)
+
+/**
+ * A legacy notice as a wake occurrence (ARCH "Input contract": notify is only an ingress adapter).
+ * Its namespace is its plugin id, its key the notice's dedupe key, its summary the notice text; the
  * stable notification id and the optional plugin record ride in `payloadRef`, so the record is
  * written when the notice is admitted (`noticeRecord`), not when it is queued.
- * @param {{pluginId: string, dedupeKey: string, text: string, wake: boolean, record?: object, notificationId: string}} entry
+ * @param {{pluginId: string, dedupeKey: string, text: string, wake: boolean, record?: object, notificationId?: string}} entry
  */
-export function noticeInputOf(entry, options) {
+export function noticeEventOf(entry) {
   const { ref: R } = NOTICES
   const payloadRef = { [R.notificationId]: entry.notificationId, ...(entry.record !== undefined ? { [R.record]: entry.record } : {}) }
-  return wakeInputOf({ source: entry.pluginId, key: entry.dedupeKey, wake: entry.wake === true, summary: entry.text, payloadRef }, options)
+  return { source: entry.pluginId, key: entry.dedupeKey, wake: entry.wake === true, summary: entry.text, payloadRef }
 }
+
+/** A journal entry core holds as its queue input, through the private port (`coreWakeInputOf`). */
+export const noticeInputOf = (entry, member) => coreWakeInputOf(noticeEventOf(entry), member)
 
 /**
  * The plugin record a legacy notice asked for, to append when its item is admitted: `{type, data}`

@@ -11,20 +11,40 @@ import { SEAM_PAGE_STREAM, UI_INSTANCE } from './ui-seam.js'
 const TRACE = Object.freeze({
   tracker: Symbol.for('cordis.tracker'), original: Symbol.for('cordis.original'),
   missing: 'Tracked fishballInstance proxy has no Cordis original',
+  untracked: 'fishballInstance is a proxy Cordis did not create',
+  cyclic: 'fishballInstance proxy chain loops back on itself',
 })
 
-// A provider's raw instance also has the tracker. Only a traced proxy must supply an original.
-function unwrap(instance) {
-  if (!types.isProxy(instance) || !instance[TRACE.tracker]) return instance
-  const original = instance[TRACE.original]
-  if (!original || original === instance) throw new TypeError(TRACE.missing)
-  return original
+const isObject = (value) => value !== null && (typeof value === 'object' || typeof value === 'function')
+
+/**
+ * The verified raw identity behind `instance`. Cordis's original symbol names only the immediate
+ * target of one traced proxy, and that target may itself be a traced proxy (a service reached
+ * through another traced view), so the whole chain is followed until a value that is not a proxy.
+ * Every proxy on the way must be one Cordis traced (it carries the tracker) and supply an object
+ * original; a proxy without the tracker, a missing or non-object original, or a chain that comes back
+ * to a proxy already seen is refused, so a proxy can never reach the identity comparison. A value
+ * that is not a proxy (the provider's raw instance, also carrying the tracker; or none) is itself.
+ * @throws {TypeError} for a chain that cannot be verified
+ */
+function rawIdentity(instance) {
+  const seen = new Set()
+  let current = instance
+  while (types.isProxy(current)) {
+    if (seen.has(current)) throw new TypeError(TRACE.cyclic)
+    seen.add(current)
+    if (!current[TRACE.tracker]) throw new TypeError(TRACE.untracked)
+    const original = current[TRACE.original]
+    if (!isObject(original) || original === current) throw new TypeError(TRACE.missing)
+    current = original
+  }
+  return current
 }
 
-/** Cordis creates a new proxy on each get. Compare identities only; keep the caller's traced
- * instance for every service call so manager methods can identify the submitting plugin. */
+/** Cordis creates a new proxy on each get. Compare verified raw identities only; keep the caller's
+ * traced instance for every service call so manager methods can identify the submitting plugin. */
 export function sameInstance(left, right) {
-  return unwrap(left) === unwrap(right)
+  return rawIdentity(left) === rawIdentity(right)
 }
 
 /**
