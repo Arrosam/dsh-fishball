@@ -146,9 +146,9 @@ export async function apply(ctx, config) {
   const migration = createMigration({ queue })
   // Which step inputs are direct (native owner input, or a registered adapter's) is the registry's
   // decision (wake-queue/channels.js). `isDirectInput` is the driver's classification port.
-  const channels = createDirectChannels()
+  const channels = createDirectChannels(ctx)
   const driver = createWakeDriver({ queue, now, activate: () => session.activate(), logger: ctx.logger(WAKE_DRIVER.log.name), isDirectInput: channels.isDirect })
-  const service = createManagerService(ctx, { queue, turns: driver, migration, hasMailGuard: hasManagerMailGuard, journal })
+  const service = createManagerService(ctx, { queue, turns: driver, channels, migration, hasMailGuard: hasManagerMailGuard, journal })
   let published
   const session = createManagerSession(ctx, {
     setup: service.setup, model: () => setting('model'), ptc: () => setting('ptc'),
