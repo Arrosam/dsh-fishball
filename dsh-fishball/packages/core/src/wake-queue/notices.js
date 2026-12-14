@@ -108,7 +108,8 @@ function producerOf(ctx) {
 }
 
 // Cordis emits internal/plugin after the loader assigns the entry and before apply.
-// Snapshot even an unresolved name: mutable row options must never grant an identity later.
+// Capture the name visible on first observation, even if unresolved. For pre-existing
+// rows this is the startup name, not necessarily the original registration name.
 // Services on the same core activation share one observer; a restarted activation needs a new one.
 const producers = new WeakMap()
 const observing = new WeakSet()
@@ -151,7 +152,8 @@ function liveFiber(host, ctx) {
 }
 
 /** Authenticate before inspecting any public arguments. Pin the activation across awaits:
- * Cordis can restart the same fiber with a new committed dependency set. */
+ * Cordis can restart the same fiber with a new committed dependency set. The pin
+ * belongs to this call, not the receiver: a new call checks the new activation. */
 export function callerOf(host, service, self, member) {
   let trace
   try {

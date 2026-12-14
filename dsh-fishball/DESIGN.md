@@ -384,8 +384,13 @@ turn facts off the host stack and returns an unsubscribe function.
 responsible for what they install. Cordis tracing proves which context a service was obtained
 through, not independently which plugin is executing. Code given another live context or its
 traced receiver can act through it. This is not isolation against a hostile in-process plugin.
-Core snapshots the package at loader registration (existing rows at core startup), checks live
-loader and registry membership, and rejects fabricated identities, detached calls and stale activations.
+Core snapshots a loader row's package when it first observes the row. For an existing row this
+means the name visible at core startup, including any earlier rename. Renaming the row after
+capture cannot substitute another package. Child plugins share the row's identity but own their
+registrations on their own Cordis scopes. Core checks live loader and registry membership on each call.
+A same-fiber restart rejects an in-flight activation waiter and withdraws the old setup. It does
+not permanently revoke a saved receiver: once that context is active again it can start fresh
+calls. Removing the loader row rejects subsequent calls through its old receiver.
 
 The guards on `resumeMailWakeAfterOwnerStop`, `registerMailWakePolicy`, `refreshMailWakePolicy` and
 `onTurnEnd` enforce **integrity among trusted plugins**. The first three require the mail context;
