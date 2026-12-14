@@ -24,8 +24,9 @@
  * Start order (K3 events.d.ts, F-ASKCARD): links start at once. At app ready, in this order:
  * queue.replayOutcomes(), events.importLegacy(migration), reminders.start(migration), then
  * events.recover(). Their failure guarantees differ:
- * - the three migration steps are mandatory: a failure rejects recovery before anything later runs,
- *   is logged, and the whole recovery is retried (`attempt`); intake stays behind the barrier;
+ * - recovery awaits all three steps before connector recovery and intake. A rejection is logged
+ *   and retried (`attempt`); failed projections remain pending, and an unreadable reminder store
+ *   skips its import without rejecting startup;
  * - connector recovery (events.recover) is best effort: it logs its own failure and still resolves
  *   its barrier, leaving the records it did not reach for the next start (interception.js), so polled
  *   pages proceed to intake after it settled, not only after it succeeded.
@@ -75,7 +76,7 @@ import { registerTargetRoutes } from '../targets/routes.js'
 import { openTargets } from '../targets/store.js'
 import { EXPOSURE } from '../exposure/constants.js'
 import { registerExposureRoutes } from '../exposure/routes.js'
-import { connectorSourceView, createWakeDriver, WAKE_DRIVER } from '../wake-queue/driver.js'
+import { connectorSourceView, createWakeDriver, restoredMessages, WAKE_DRIVER } from '../wake-queue/driver.js'
 import { BOARD_QUEUE, createBoardQueue } from '../wake-queue/board.js'
 import { createDirectChannels, DIRECT_CHANNELS } from '../wake-queue/channels.js'
 import { createMigration } from '../wake-queue/migration.js'
@@ -143,10 +144,10 @@ export async function apply(ctx, config) {
     store: await openWakeStore(ctx, storage), now, delaySeconds: () => settings('wake').quietWindowSeconds,
     retention: journal, warn: warn(WAKE.projection),
   }))
-  const migration = createMigration({ queue })
+  const migration = createMigration({ queue, logger, legacyKey: (id) => service.legacyKey?.(id) })
   // Which step inputs are direct (native owner input, or a registered adapter's) is the registry's
   // decision (wake-queue/channels.js). `isDirectInput` is the driver's classification port.
-  const channels = createDirectChannels()
+  const channels = createDirectChannels(ctx)
   const driver = createWakeDriver({ queue, now, activate: () => session.activate(), logger: ctx.logger(WAKE_DRIVER.log.name), isDirectInput: channels.isDirect })
   const service = createManagerService(ctx, { queue, turns: driver, migration, hasMailGuard: hasManagerMailGuard, journal })
   let published
@@ -309,7 +310,7 @@ export async function apply(ctx, config) {
 
   // Board migration needs journal ownership (including terminal keys), not just queue membership.
   const journalReady = Promise.withResolvers()
-  const boardQueue = createBoardQueue({ driver, queue, migration, imported: journalReady.promise, journal: service.journal, warn: warn(WAKE.projection) })
+  const boardQueue = createBoardQueue({ ctx, driver, queue, migration, imported: journalReady.promise, journal: service.journal, warn: warn(WAKE.projection) })
 
   // Cordis traces the caller through both levels. Accessors let it wrap nested services
   // without violating the proxy invariant for a frozen data property.
@@ -367,8 +368,8 @@ export async function apply(ctx, config) {
   async function recover() {
     await targets.settled()
     await queue.replayOutcomes()
-    // Only pre-upgrade work shares the persisted window; new arrivals use queue.enqueue. These three
-    // are mandatory: a failure rejects here and the whole recovery is retried (module header).
+    // Only pre-upgrade work shares the persisted window; new arrivals use queue.enqueue.
+    // Retry on rejection, not on retained projections or a skipped reminder import (module header).
     await events.importLegacy(migration)
     await reminders.start(migration)
     // Best effort, never rejects (interception.js recover). Interceptors registered on attach, before
@@ -417,34 +418,37 @@ export async function apply(ctx, config) {
   else ready()
 }
 
-const restoredMessages = (live) => [...(live.inbox?.nextTurn ?? []), ...(live.inbox?.nextStep ?? [])]
-
 /**
- * What the session's history proves about each pre-queue notice the journal names (notices.js
- * NO_LEGACY_EVIDENCE), the one reading for a native open (the restored inbox) and a cold start (the
- * inboxes replayed from the log). Neither a journal wake bit nor a matching id alone proves the old
- * message is still parked: it must be that plugin's notice, in the inbox now, never admitted. An
- * admission (`user/message` with its id) is positive evidence whatever the journal says; an id
- * inserted into an inbox and gone from it, never admitted, was removed.
+ * Replay DSH's splices for both native and cold opens. Only explicit cancellation has an
+ * outcome: claiming removes the input BEFORE user/message, so an interrupted claim must
+ * remain importable. A replacement can reuse the same id; admission always wins.
+ * Use the live inbox when supplied to identify copies safe to remove after import.
  */
-function legacyEvidence(legacy, messages, events) {
+export function legacyEvidence(legacy, messages, events) {
   const owners = new Map(legacy.map(({ notificationId, pluginId }) => [notificationId, pluginId]))
+  const owned = (message) => owners.has(message.id) && isPluginNoticeFrom(message, owners.get(message.id))
+  const inbox = { [MAIL_WAKE.target.turn]: [], [MAIL_WAKE.target.step]: [] }
   const admitted = new Set()
-  const inserted = new Set()
+  const departures = new Map()
   for (const { type, data } of events) {
     if (type === HOST.userMessage && owners.has(data?.id)) admitted.add(data.id)
-    if (type === MAIL_WAKE.event.splice) for (const message of data?.inserted ?? []) if (owners.has(message?.id)) inserted.add(message.id)
+    if (type !== MAIL_WAKE.event.splice) continue
+    const taken = inbox[data.target].splice(data.start, data.removedCount ?? 0, ...data.inserted)
+    for (const message of taken) if (owned(message)) departures.set(message.id, data.outcome)
+    for (const message of data.inserted) if (owned(message)) departures.delete(message.id)
   }
-  const present = new Set()
   const parked = new Set()
-  for (const message of messages) {
-    const pluginId = owners.get(message.id)
-    if (!pluginId) continue
-    present.add(message.id)
-    if (!admitted.has(message.id) && isPluginNoticeFrom(message, pluginId)) parked.add(message.id)
+  for (const message of messages ?? Object.values(inbox).flat()) {
+    if (owned(message) && !admitted.has(message.id)) parked.add(message.id)
   }
-  const removed = new Set([...inserted].filter((id) => !present.has(id) && !admitted.has(id)))
-  return Object.freeze({ admitted, parked, removed })
+  const removed = new Set()
+  const interrupted = new Set()
+  for (const [id, outcome] of departures) {
+    if (admitted.has(id) || parked.has(id)) continue
+    if (outcome === MAIL_WAKE.canceled) removed.add(id)
+    else interrupted.add(id)
+  }
+  return Object.freeze({ admitted, parked, removed, interrupted })
 }
 
 /** Inspect the recorded session without creating or waking it. Replay both inboxes: a later
@@ -454,12 +458,7 @@ async function coldLegacyEvidence(persistence, id, legacy) {
   const handle = await persistence.open(id, WAKE.read)
   try {
     const { events } = await handle.read()
-    const inbox = { [MAIL_WAKE.target.turn]: [], [MAIL_WAKE.target.step]: [] }
-    for (const { type, data } of events) {
-      if (type !== MAIL_WAKE.event.splice) continue
-      inbox[data.target].splice(data.start, data.removedCount ?? 0, ...data.inserted)
-    }
-    return legacyEvidence(legacy, Object.values(inbox).flat(), events)
+    return legacyEvidence(legacy, undefined, events)
   } finally { await handle.close() }
 }
 
