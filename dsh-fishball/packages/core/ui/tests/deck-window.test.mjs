@@ -52,14 +52,23 @@ const BACKDROP = String(function backdrop() {
   const sheet = root?.querySelector('section.fb-deck-sheet')
   if (!sheet) return null
   const ctx = document.createElement('canvas').getContext('2d')
-  const alpha = (el) => {
+  const paintAlpha = (colour) => {
     ctx.clearRect(0, 0, 1, 1)
-    ctx.fillStyle = getComputedStyle(el).backgroundColor
+    ctx.fillStyle = colour
     ctx.fillRect(0, 0, 1, 1)
     return ctx.getImageData(0, 0, 1, 1).data[3]
   }
+  const alpha = (el) => paintAlpha(getComputedStyle(el).backgroundColor)
+  // The Sleeve (3f4bc8f27): the live front card's body draws no background of its own; its surface is the fill of the
+  // Sleeve's contour (.fb-deck-under) behind it, so that is the surface whose opacity counts for the front body.
+  const sleeve = root.querySelector('.fb-deck-under path')
+  const frontBody = root.querySelector('[data-fishball-deck-front] .fb-deck-body')
+  const surface = (layer) => {
+    const body = layer.querySelector('.fb-deck-body')
+    return sleeve && body === frontBody ? paintAlpha(getComputedStyle(sleeve).fill) : alpha(body)
+  }
   const cards = [...sheet.querySelectorAll('.fb-deck-layer')].map((el) => ({
-    body: alpha(el.querySelector('.fb-deck-body')), tab: alpha(el.querySelector('.fb-deck-tab')),
+    body: surface(el), tab: alpha(el.querySelector('.fb-deck-tab')),
   }))
   const paint = (el, pseudo) => { const s = getComputedStyle(el, pseudo); return { content: s.content, background: s.backgroundColor, shadow: s.boxShadow, borderTop: s.borderTopStyle === 'none' ? '0px' : s.borderTopWidth, height: parseFloat(s.height) || 0 } }
   return { cards, alpha: alpha(sheet), image: getComputedStyle(sheet).backgroundImage, sheet: paint(sheet, null), root: paint(root, null), pseudos: [sheet, root].flatMap((el) => ['::before', '::after'].map((p) => ({ on: el === sheet ? 'sheet' : 'root', pseudo: p, ...paint(el, p) }))) }
@@ -93,7 +102,10 @@ const WATCH_SHEET = String(function watchSheet() {
     const sheet = document.querySelector('.fb-deck-sheet')
     if (sheet || frames.length) {
       // offsetHeight excludes slide transforms and their subpixel rounding.
-      frames.push({ height: sheet?.offsetHeight ?? 0, top: sheet?.getBoundingClientRect().top, stack: sheet?.querySelector('.fb-deck-stack')?.getBoundingClientRect().top })
+      frames.push({ height: sheet?.offsetHeight ?? 0, top: sheet?.getBoundingClientRect().top, stack: sheet?.querySelector('.fb-deck-stack')?.getBoundingClientRect().top,
+        front: sheet?.querySelector('[data-fishball-deck-front]')?.getBoundingClientRect().top,
+        body: sheet?.querySelector('[data-fishball-deck-front] .fb-deck-body')?.getBoundingClientRect().top,
+        bar: document.querySelector('[data-fishball-deck] .fb-deck-pile')?.getBoundingClientRect().top })
     }
     requestAnimationFrame(sample)
   }
@@ -120,10 +132,13 @@ deckCase('DECK-OPEN-ST-01', 'pile → open', 'the first measured height is final
 
 deckCase('DECK-OPEN-ST-02', 'pile → open → tab', 'one full slide after measurement, then no sheet movement on a tab switch', async (t) => {
   const { d, cards, frames } = await recordOpen(t)
-  const { height, top, stack } = frames.at(-1)
-  // Measure visible card movement even when the transparent hit surface stays fixed.
-  const travel = frames.map((f) => (f.stack - stack) / height)
-  assert.ok(frames[0].height > 0 && Math.abs(travel[0] - 1) <= WIN.travelTolerance, 'starts measured and about one sheet below: ' + travel[0])
+  const { height, top, stack, front } = frames.at(-1)
+  // Measure visible card movement even when the transparent hit surface stays fixed. Since the Sleeve (3f4bc8f27) the
+  // stack stays in place and the expanded front card itself rises out of the bar (its translate), so that is what travels.
+  const travel = frames.map((f) => (f.front - front) / height)
+  // The Sleeve opens from DSH's real bar (DESIGN "Show the deck"): the card's body starts where the bar is.
+  t.diagnostic(show({ first: frames[0], last: frames.at(-1) }))
+  assert.ok(frames[0].height > 0 && Math.abs(frames[0].body - frames[0].bar) / height <= WIN.travelTolerance, 'starts measured, the card\'s body at the bar: ' + show(frames[0]))
   assert.ok(travel.some((y) => y > WIN.middleStart && y < WIN.middleEnd), 'slides through intermediate positions')
   // A restart goes back down; small rebounds near rest are not another opening.
   let nearest = travel[0]
@@ -146,7 +161,8 @@ const HEAD = String(function head() {
   if (!root) return null
   const stack = root.querySelector('.fb-deck-stack')
   const outside = (el) => !stack || !stack.contains(el)
-  const shown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'
+  // The Sleeve's hidden origin (the closed bar kept mounted while open) is inert: not shown (as deckState's shown).
+  const shown = (el) => !el.closest('[inert]') && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'
   const texts = []
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   for (let n = walk.nextNode(); n; n = walk.nextNode()) if (outside(n.parentElement) && n.textContent.trim() && shown(n.parentElement)) texts.push(n.textContent.trim())

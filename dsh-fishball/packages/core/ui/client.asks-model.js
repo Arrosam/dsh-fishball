@@ -50,7 +50,11 @@ window.__ModuleLoader__.load({
       }
 
       const SEPARATOR = ASKS_UI.choiceSeparator
+      const MARK = ASKS_UI.choiceMark
       const trimmed = (text) => text.trim()
+      /** A composer text without the deck's selection mark: what any answer or note is built from (never the mark). */
+      const plainOf = (text) => text.replaceAll(MARK, '')
+      const isSingle = (question) => question.multi_select !== true
       /** A list index or text offset: a whole number from 0. */
       const isPosition = (value) => Number.isSafeInteger(value) && value >= 0
       /** Distinct option indexes (a pick list as pickChoice writes it, whatever question it is checked against). */
@@ -69,7 +73,7 @@ window.__ModuleLoader__.load({
        * names, in order, and `rest`, its free-text items. The text is matched against the KNOWN labels,
        * never split first: a label may itself contain the separator ("Yes, ship it"). An item is a
        * label followed by the separator or the end; anything else runs to the next separator as free
-       * text. Of all readings the one with the fewest free items wins, so a text that pickText built always
+       * text. Of all readings the one with the fewest free items wins, so a text that pickChoice built always
        * reads back as options only, never as free text. Two different readings with as few free items make
        * the text `ambiguous` (a label that is a list of others, "A, B" beside "A" and "B", or two labels
        * equal once trimmed): no reading is preferred, as picking one by option order substituted two choices
@@ -100,41 +104,58 @@ window.__ModuleLoader__.load({
         }
         return readFrom(0)
       }
-      /** A single-select text: the one option it IS, else free text (none, or several equal once trimmed). */
-      function singleOf(options, text) {
-        const matches = options.flatMap((option, index) => (textOf(option) === text ? [index] : []))
-        return matches.length === 1 ? { picks: matches, rest: [] } : { picks: [], rest: [text] }
+      /**
+       * A single-choice answer (the owner, 2026-12-15, review-card-reply v2): clicking an option only selects it, and the
+       * composer text is the note. The selection is the pick (`chosen`) while DSH's composer still holds the mark the pick
+       * put there (ASKS_UI.choiceMark), one option of this question; `typed`, the text without the mark, is the note
+       * whatever it says (a typed label is a note too, never a pick: typing never changes the selection).
+       */
+      function singleSelectionOf(question, text, typed, chosen) {
+        const picks = chosen?.picks
+        const held = holdsChoice(chosen, text) && text.includes(MARK) && isPickList(picks) && picks.length === 1 && picks[0] < (question.options ?? []).length
+        return { picks: held ? picks : [], rest: typed ? [typed] : [] }
       }
       /**
        * What the composer `text` answers `question` with: `picks` (option indexes) and `rest` (free-text
-       * items). `chosen` is the pick that wrote the draft (`{text, picks}`, pickChoice): while the draft is still
+       * items). A single-choice question: singleSelectionOf. A multi-choice one (below):
+       * `chosen` is the pick that wrote the draft (`{text, picks}`, pickChoice): while the draft is still
        * exactly its text, the options clicked are the answer, whatever else that text could read as (two
        * selections, or two labels equal once trimmed, can write the same text; review 2026-12-12). Text the
        * owner typed or edited is read on its own; when it could name different options it is free text, so an
        * ambiguous text never picks one, and never approves.
        */
       function selectionOf(question, text, chosen) {
-        const typed = trimmed(text)
+        const typed = trimmed(plainOf(text))
+        if (isSingle(question)) return singleSelectionOf(question, text, typed, chosen)
         if (isChoiceOf(question, chosen, typed)) return { picks: chosen.picks, rest: [] }
-        const options = question.options ?? []
-        if (question.multi_select !== true) return singleOf(options, typed)
-        const reading = listOf(options, typed)
+        const reading = listOf(question.options ?? [], typed)
         return reading.ambiguous ? { picks: [], rest: [typed] } : reading
       }
       /**
-       * Whether `chosen` (pickChoice's, or none) is a pick of `question` that wrote the composer's trimmed text `typed`
-       * (N-M2): picks may come back from storage or outlive a change of the question's options, so only distinct
-       * option indexes of this question (one for a single-select one) that spell exactly that text, the way
+       * Whether `chosen` (pickChoice's, or none) is a pick of multi-choice `question` that wrote the composer's trimmed text
+       * `typed` (N-M2): picks may come back from storage or outlive a change of the question's options, so only distinct
+       * option indexes of this question that spell exactly that text, the way
        * pickChoice wrote it, count as the options clicked; anything else is read as the text alone.
        */
       function isChoiceOf(question, chosen, typed) {
         const options = question.options ?? []
         const picks = chosen?.picks
-        if (chosen?.text !== typed || !isPickList(picks) || (question.multi_select !== true && picks.length !== 1)) return false
+        if (chosen?.text !== typed || !isPickList(picks)) return false
         return picks.every((at) => at < options.length) && picks.map((at) => textOf(options[at])).join(SEPARATOR) === typed
       }
-      /** Whether `chosen` (pickChoice's) still describes the composer `text`: the draft was not changed since. */
-      const holdsChoice = (chosen, text) => chosen?.text === trimmed(text)
+      /**
+       * Whether `chosen` (pickChoice's) still describes the composer `text`: a single-choice pick while the text holds its
+       * mark (the owner: 「只要这个字符在就生效」; deleting the mark clears the selection), a multi-choice pick while the draft
+       * was not changed since it wrote its labels.
+       */
+      const holdsChoice = (chosen, text) => Boolean(chosen) && (text.includes(MARK) || chosen.text === trimmed(plainOf(text)))
+      /**
+       * Whether the deck forgets `chosen` for good once the composer shows `text` (`question`: the pick's, or undefined when
+       * gone): a multi-choice pick the draft no longer spells (edited text is read on its own). A single-choice pick is
+       * kept: its mark alone decides whether it holds (singleSelectionOf), so an undo that brings a deleted mark back brings
+       * the selection back with it; the mark and the selection come and go together.
+       */
+      const lapsedChoice = (question, chosen, text) => !(question && isSingle(question)) && Boolean(chosen) && !holdsChoice(chosen, text)
       /**
        * Which options show as picked for the composer `text` (v2 ④): an option is picked only while
        * the text still IS that option (single) or lists it (multi). An edited "Approve, but …" is free
@@ -145,34 +166,35 @@ window.__ModuleLoader__.load({
         return (question.options ?? []).map((_, index) => picks.includes(index))
       }
       /**
-       * The pick of option `index` over the composer `text` (v2 ④): `{text, picks}`, the composer's new text and
-       * the options it holds (in option order). Single replaces the text, multi toggles that option.
+       * The pick of option `index` over the composer `text`: `{text, picks, mark}`, the options it holds (in option order)
+       * and how it changes DSH's composer. Single selects that option and leaves the text as it is (the owner,
+       * 2026-12-15: nothing is sent and nothing typed is changed by a click): `text` null, and `mark` the selection mark
+       * to insert when the draft does not hold one yet (else '': a different option keeps the one mark). Multi toggles
+       * that option and writes the labels as the new `text` (v2 ④), with no `mark`.
        */
       function pickChoice(question, text, index, chosen) {
+        if (isSingle(question)) return Object.freeze({ text: null, picks: Object.freeze([index]), mark: text.includes(MARK) ? '' : MARK })
         const options = question.options ?? []
         const held = selectionOf(question, text, chosen).picks
-        const picks = question.multi_select !== true ? [index]
-          : options.map((_, at) => at).filter((at) => (at === index) !== held.includes(at))
+        const picks = options.map((_, at) => at).filter((at) => (at === index) !== held.includes(at))
         return Object.freeze({ text: picks.map((at) => textOf(options[at])).join(SEPARATOR), picks: Object.freeze(picks) })
       }
-      /** The composer text after picking option `index` (pickChoice's text). */
-      const pickText = (question, text, index, chosen) => pickChoice(question, text, index, chosen).text
       /**
-       * Whether picking an option would clear text the user typed in DSH's composer (the owner, 2026-12-11:
-       * the first click only shows a fading tooltip, a second click on the same option while it shows
-       * overwrites; "丢字二次确认"). A pick
-       * rebuilds the text from option labels, so what it drops is the typed part: a multi-select text's
-       * free items, or a single-select text that is not exactly one option's label. The owner reported
-       * (2026-12-11) that a single-select pick replaced typed text silently: v9 asked only multi-select.
+       * Whether picking an option would clear text the user typed in DSH's composer (the owner, 2026-12-11: the first
+       * click only shows a fading tooltip, a second click on the same option while it shows overwrites; "丢字二次确认").
+       * A multi-select pick rebuilds the text from option labels, so it drops the text's free items; a single-select
+       * pick never changes the text (pickChoice, 2026-12-15), so it clears nothing.
        */
       function clearsTyping(question, text, chosen) {
-        return selectionOf(question, text, chosen).rest.some(Boolean)
+        return !isSingle(question) && selectionOf(question, text, chosen).rest.some(Boolean)
       }
       /**
        * The wire answer (core's `{id, selected, custom?}`) of the composer `text` sent for `question`
        * (`chosen`: as selectionOf): the options it picks become `selected` with each label exactly as core gave
-       * it, so an approving option still approves; anything else is `custom`, which never approves. A
-       * multi-select text lists its labels, its free items joined as one custom text.
+       * it, so an approving option still approves; the text is `custom`, which never approves by itself. A single-choice
+       * answer is the selected option plus the text as its note (one answer, the owner 2026-12-15); a multi-select text
+       * lists its labels, its free items joined as one custom text. Built from the text without the selection mark
+       * (selectionOf reads plainOf), so the mark never reaches an answer.
        */
       function wireAnswerOf(question, text, chosen) {
         const options = question.options ?? []
@@ -183,13 +205,14 @@ window.__ModuleLoader__.load({
       }
       /**
        * What of `question` an answer is built against (R3-M1), as one comparable value: its id, single or multi
-       * choice, its typed-answer bound, the request its approve option authorises, and each option's label and
-       * approve mark. Display-only fields (the question's text, header and detail, option descriptions) are not:
+       * choice, its typed-answer bound, the request its approve option authorises, whether it requires a choice, and
+       * each option's label, approve mark and needsNote mark. Display-only fields (the question's text, header and detail, option descriptions) are not:
        * a refresh of those leaves an answer captured before it valid.
        */
       const answerShapeOf = (question) => JSON.stringify([
         question.id, question.multi_select === true, question[ASKS_UI.answerMaxField] ?? null, question[ASKS_UI.requestField] ?? null,
-        (question.options ?? []).map((option) => [option.label, option[ASKS_UI.approveFlag] === true]),
+        question[ASKS_UI.choiceRequiredFlag] === true,
+        (question.options ?? []).map((option) => [option.label, option[ASKS_UI.approveFlag] === true, option[ASKS_UI.needsNoteFlag] === true]),
       ])
       /**
        * Whether entry `now` (or undefined: gone) still takes an answer built against entry `then` (R3-M1): still
@@ -220,7 +243,28 @@ window.__ModuleLoader__.load({
       /** The bound `text` exceeds (the question's maxLength, in code points as the provider counts), or 0. */
       const overLimitOf = (question, text) => {
         const max = question?.[ASKS_UI.answerMaxField]
-        return Number.isSafeInteger(max) && [...trimmed(text)].length > max ? max : 0
+        return Number.isSafeInteger(max) && [...trimmed(plainOf(text))].length > max ? max : 0
+      }
+      const HELD = ASKS_UI.held
+      /**
+       * Why a send of the composer `text` as `question`'s answer is held back, or null when it may go (the deck posts
+       * nothing then and keeps the draft; the card shows the reason): `{reason: HELD.tooLong, max}` over the question's
+       * bound; `{reason: HELD.blank}` with no option and no text; `{reason: HELD.choice, labels}` text with no option on
+       * a question that requires a choice; `{reason: HELD.note, label}` a selected option that needs text, without any.
+       * The same general rules core enforces (question-shape.js takesAnswer), never a rule of one card kind.
+       */
+      function heldOf(question, text, chosen) {
+        const max = overLimitOf(question, text)
+        if (max) return Object.freeze({ reason: HELD.tooLong, max })
+        const options = question.options ?? []
+        const { picks, rest } = selectionOf(question, text, chosen)
+        const noted = rest.some(Boolean)
+        if (picks.length === 0) {
+          if (!noted) return Object.freeze({ reason: HELD.blank })
+          return question[ASKS_UI.choiceRequiredFlag] === true ? Object.freeze({ reason: HELD.choice, labels: options.map((option) => option.label) }) : null
+        }
+        const needing = noted ? undefined : picks.map((index) => options[index]).find((option) => option[ASKS_UI.needsNoteFlag] === true)
+        return needing ? Object.freeze({ reason: HELD.note, label: needing.label }) : null
       }
       /** The deck's order without the keys already sent (they wait for core to drop them). */
       const visibleOrderOf = (state) => state.order.filter((key) => !state.sending.includes(key))
@@ -319,6 +363,16 @@ window.__ModuleLoader__.load({
         text, references: listOrNone(references), command, attachmentIds: listOrNone(attachmentIds), picks: picks === null ? null : Object.freeze([...picks]),
       })
       const EMPTY_DRAFT = draftOf()
+      /** Occurrences of the selection mark in `text`. */
+      const marksIn = (text) => text.split(MARK).length - 1
+      /**
+       * `draft` (draftOf) without the selection mark, its chips moved back by the marks removed before them: what a chat
+       * send may carry when a mark was left in a draft no card holds (the mark never reaches a message).
+       */
+      const markFree = (draft) => (draft.text.includes(MARK) ? draftOf({
+        ...draft, text: plainOf(draft.text),
+        references: draft.references.map((reference) => Object.freeze({ ...reference, offset: reference.offset - marksIn(draft.text.slice(0, reference.offset)) })),
+      }) : draft)
       // Chips are part of the text, so text and attachments say whether anything is there.
       const isEmptyDraft = (draft) => draft.text === '' && draft.attachmentIds.length === 0
       /** DSH's composer state (InputState: `draft`, `occurrences`, `claim`, `attachmentIds`) as a draft with `picks`. */
@@ -376,13 +430,17 @@ window.__ModuleLoader__.load({
         const options = question.options ?? []
         const indexes = selected.map((label) => options.findIndex((option) => option.label === label))
         if (indexes.some((index) => index < 0)) return null
-        const text = [...selected.map(trimmed), ...(custom ? [custom] : [])].join(SEPARATOR)
+        // A single-choice answer is its option, held by the selection mark (singleSelectionOf), with its note as the
+        // text; the mark goes after the text, where a pick puts it when DSH takes no insertion (insertMark).
+        const single = isSingle(question) && indexes.length > 0
+        const text = single ? (custom ?? '') + MARK : [...selected.map(trimmed), ...(custom ? [custom] : [])].join(SEPARATOR)
         if (!text) return null
-        const picks = custom ? null : indexes
+        const picks = single || !custom ? indexes : null
         const recovered = wireAnswerOf(question, text, { text, picks })
         return keyOf(recovered.selected, recovered.custom) === keyOf(selected, custom) ? draftOf({ text, picks }) : null
       }
-      const NO_BINDING = Object.freeze({ draftKey: null, drafts: Object.freeze({}) })
+      const HOME = ASKS_UI.home
+      const NO_BINDING = Object.freeze({ draftKey: HOME, drafts: Object.freeze({}), home: null, chosen: null })
       /**
        * The draft binding of conversation `scope` (M2): kept per conversation in localStorage, the scope DSH keeps
        * that conversation's composer draft in (dsh-client-ui-conversation stores.ts), so the binding and the draft
@@ -392,12 +450,26 @@ window.__ModuleLoader__.load({
         const stored = readJson(S.draftsOf(scope), null, draftArea)
         if (!isRecord(stored)) return NO_BINDING
         const drafts = isRecord(stored.drafts) ? Object.entries(stored.drafts).map(([key, value]) => [key, storedDraftOf(value)]).filter(([, draft]) => draft) : []
-        return Object.freeze({ draftKey: typeof stored.draftKey === 'string' ? stored.draftKey : null, drafts: Object.freeze(Object.fromEntries(drafts)) })
+        // Legacy null meant ordinary chat. Only a new binding can be between a taken answer and its next slot.
+        const draftKey = typeof stored.draftKey === 'string' || (stored.draftKey === null && 'home' in stored) ? stored.draftKey : HOME
+        return Object.freeze({ draftKey, drafts: Object.freeze(Object.fromEntries(drafts)), home: storedDraftOf(stored.home) ?? null, chosen: storedChosenOf(draftKey, stored.chosen) })
       }
-      function writeBinding(scope, { draftKey, drafts }) {
-        const keys = Object.keys(drafts)
-        const stored = keys.map((key) => { const { attachmentIds, ...kept } = drafts[key]; return [key, kept] })
-        write(S.draftsOf(scope), draftKey === null && keys.length === 0 ? null : JSON.stringify({ draftKey, drafts: Object.fromEntries(stored) }), draftArea)
+      /**
+       * The active slot's pick as stored with its binding (`{text, picks}`, its key the binding's draftKey), or null. DSH
+       * restores the active slot's draft on a reload, mark included; this restores the pick beside it, so a restored
+       * mark still means its option is selected (the owner: 「只要这个字符在就生效」). Read back only as a pick list:
+       * whether it still describes the restored draft is judged where it is used (holdsChoice, isChoiceOf).
+       */
+      const storedChosenOf = (key, value) => (typeof key === 'string' && isRecord(value) && isPickList(value.picks) && (value.text === null || typeof value.text === 'string')
+        ? Object.freeze({ key, text: value.text, picks: Object.freeze([...value.picks]) }) : null)
+      // Like DSH's own stored draft, never persist browser object ids.
+      const persistent = ({ attachmentIds, ...kept }) => kept
+      function writeBinding(scope, { draftKey, drafts, home, chosen = null }) {
+        const stored = Object.entries(drafts).map(([key, draft]) => [key, persistent(draft)])
+        // Only the active slot's pick is kept (an inactive slot keeps its own with its draft, rebind).
+        const active = chosen?.key === draftKey ? { chosen: { text: chosen.text, picks: chosen.picks } } : {}
+        write(S.draftsOf(scope), draftKey === HOME && !stored.length && !active.chosen ? null
+          : JSON.stringify({ draftKey, drafts: Object.fromEntries(stored), home: home && persistent(home), ...active }), draftArea)
       }
 
       // One guarded send per tab. Keep the exact wire body (including serialized attachments)
@@ -424,13 +496,8 @@ window.__ModuleLoader__.load({
        * (`refused`, its reply), the arrival dot and `motion`, the last change's animation for the window (consumed
        * once, by sequence). The text being typed is not kept here: it is DSH's composer draft (the owner,
        * 2026-12-11: the user types into DSH's own composer). But DSH has ONE composer and the deck many cards, so
-       * the composer's draft belongs to one card at a time (`draftKey`: the question card it was typed for, or null
-       * while it belongs to none: before any card was expanded, once its card's answer was taken, or once its card
-       * left the deck), and every other card's draft is kept in `drafts` (draftOf) until that card is expanded again
-       * (the owner, 2026-12-12, M1: a pick on card A then Enter on card B answered B with A's options; each card has
-       * its own draft, a send answers only the card its draft is bound to). Closing the window binds nothing: the
-       * composer keeps the last card's draft, so reopening on the same card finds it as it was. The binding belongs
-       * to one conversation's composer (`draftScope`, the manager's session id; `scope`) and is stored with it (M2).
+       * draftKey identifies the active question, HOME (closed or a contributed row), or null after submission.
+       * DSH owns that slot's current draft. Only inactive drafts live here, scoped to the same conversation.
        */
       function deckStore() {
         let state = Object.freeze({
@@ -455,12 +522,19 @@ window.__ModuleLoader__.load({
         })
         const listeners = new Set()
         let motionSeq = 0
+        // The manager may move before the previous conversation's input remounts. Its HOME files still belong to it.
+        const parked = new Map()
+        function binding(scope, saved = readBinding(scope)) {
+          const home = parked.get(scope) ?? saved.home
+          parked.delete(scope)
+          return { ...saved, home }
+        }
         function set(patch) {
           const next = Object.freeze({ ...state, ...patch })
           if (next.open !== state.open) write(S.open, next.open ? S.openValue : null)
           if (next.order !== state.order) write(S.order, next.order.length ? JSON.stringify(next.order) : null)
           // A binding read for a new scope (`scope`) is stored already; a change within one is written to it.
-          const rebound = next.draftKey !== state.draftKey || next.drafts !== state.drafts
+          const rebound = next.draftKey !== state.draftKey || next.drafts !== state.drafts || next.chosen !== state.chosen
           if (rebound && next.draftScope !== null && next.draftScope === state.draftScope) writeBinding(next.draftScope, next)
           if (next.pending !== state.pending && next.draftScope === state.draftScope && next.draftScope !== null) {
             write(S.pendingOf(next.draftScope), next.pending ? JSON.stringify(next.pending) : null)
@@ -517,58 +591,46 @@ window.__ModuleLoader__.load({
           scope(sessionId) {
             if (sessionId === state.draftScope) return NO_LIST
             const left = Object.values(state.drafts).flatMap((draft) => draft.attachmentIds)
-            set({ draftScope: sessionId, ...readBinding(sessionId), pending: readPending(sessionId),
-              closedDeck: null, finishing: false, posting: null, chosen: null, refused: Object.freeze({}), sending: NO_LIST })
+            if (state.home?.attachmentIds.length) parked.set(state.draftScope, state.home)
+            // The binding brings back its active slot's pick (readBinding), so a reload keeps the selection its mark shows.
+            set({ draftScope: sessionId, ...binding(sessionId), pending: readPending(sessionId),
+              closedDeck: null, finishing: false, posting: null, refused: Object.freeze({}), sending: NO_LIST })
             return left
           },
-          /**
-           * Binds DSH's composer to card `key`'s draft (M1, 2026-12-12), the composer holding `current` (draftOf;
-           * composerDraftOf). Returns null when it is bound to `key` already, else `{load, dropped}`: `load`, the draft
-           * to write into the composer (null: leave the composer as it is), and `dropped`, the attachment ids of a
-           * draft that goes for good (the caller releases them).
-           * - Bound to another card still in the deck: its draft is kept under that card, `key`'s own is loaded
-           *   (an empty one when it has none).
-           * - Bound to a card that has gone (answered elsewhere, withdrawn) and not retired yet: that draft goes.
-           * - Bound to no card: the composer's draft becomes `key`'s, unless it is empty and `key` has one kept,
-           *   which is then loaded. Text the owner can see is never replaced silently: when both hold something,
-           *   the composer's wins and the kept one goes.
-           * The options a pick wrote (`chosen`) travel with their draft (H3): a draft kept while its text still shows
-           * them keeps them (`picks`), and a loaded draft brings its own back, so its send answers with the options
-           * clicked, not a reading of their text; a loaded draft without picks leaves none chosen.
-           */
+          /** A conversation that lost the manager can no longer display or answer its old card. */
+          restoreHome(sessionId, current) {
+            if (sessionId === state.draftScope) return null
+            const saved = readBinding(sessionId)
+            if (saved.draftKey === HOME || (saved.draftKey === null && !isEmptyDraft(current))) return null
+            writeBinding(sessionId, NO_BINDING)
+            return binding(sessionId, saved).home ?? EMPTY_DRAFT
+          },
+          /** Move the editor to another slot. A departed card owns even its latest edits: never adopt them into chat. */
           rebind(key, current) {
             const from = state.draftKey
-            if (from === key) return null
-            const stored = state.drafts[key]
+            // A null binding protects unsent changes, including across remounts. Do not consume
+            // the target slot (or allow a send on its behalf) until the owner empties the input.
+            if (from === key || (from === null && !isEmptyDraft(current))) return null
+            const load = (key === HOME ? state.home : state.drafts[key]) ?? EMPTY_DRAFT
             const held = state.chosen?.key === from && holdsChoice(state.chosen, current.text) ? state.chosen.picks : null
-            const kept = draftOf({ ...current, picks: held })
+            const keep = from === HOME || state.order.includes(from)
+            const kept = keep && !isEmptyDraft(current) ? draftOf({ ...current, picks: held }) : null
             const drafts = without(state.drafts, [key])
-            let swap
-            if (from === null) {
-              const loadStored = stored !== undefined && isEmptyDraft(kept)
-              swap = { load: loadStored ? stored : null, dropped: loadStored ? NO_LIST : stored?.attachmentIds ?? NO_LIST }
-            } else {
-              const keep = state.order.includes(from)
-              if (keep && !isEmptyDraft(kept)) drafts[from] = kept
-              swap = { load: stored ?? EMPTY_DRAFT, dropped: keep ? NO_LIST : kept.attachmentIds }
-            }
-            const patch = { draftKey: key, drafts: Object.freeze(drafts) }
-            if (swap.load !== null) patch.chosen = swap.load.picks === null ? null : Object.freeze({ key, text: trimmed(swap.load.text), picks: swap.load.picks })
-            set(patch)
-            return Object.freeze(swap)
+            if (from !== HOME && kept) drafts[from] = kept
+            set({
+              draftKey: key, drafts: Object.freeze(drafts), home: key === HOME ? null : from === HOME ? kept : state.home,
+              chosen: load.picks === null ? null : Object.freeze({ key, text: trimmed(load.text), picks: load.picks }),
+              pickWarning: null,
+            })
+            return Object.freeze({ load, dropped: keep ? NO_LIST : current.attachmentIds })
           },
-          /**
-           * The composer belongs to no card any more if it was bound to `key`: its answer was taken, or the card left
-           * the deck (the caller retires the binding and judges what the composer still holds).
-           */
-          unbind(key) { if (state.draftKey === key) set({ draftKey: null }) },
-          /**
-           * The stored binding of conversation `scope`, one the store no longer describes (another conversation's became
-           * the manager's), belongs to no card any more if it was bound to `key` (the deck's dropped cleanup, N-H1).
-           */
-          release(scope, key) {
-            const stored = readBinding(scope)
-            if (scope !== state.draftScope && stored.draftKey === key) writeBinding(scope, { ...stored, draftKey: null })
+          unbind(sessionId, key) {
+            if (sessionId === state.draftScope) {
+              if (state.draftKey === key) set({ draftKey: null, chosen: null })
+            } else {
+              const saved = readBinding(sessionId)
+              if (saved.draftKey === key) writeBinding(sessionId, { ...saved, draftKey: null })
+            }
           },
           /**
            * Answers core gave back (its provider refused them, or DSH did not deliver them) show their card
@@ -594,8 +656,8 @@ window.__ModuleLoader__.load({
       }
 
       return {
-        entriesOf, pickedOf, pickText, pickChoice, holdsChoice, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, answersAlike, refusalOf, overLimitOf, visibleOrderOf, expandedKeyOf,
-        reconcileOrder, rotated, stackGeometry, contextPieces, deckStore, draftOf, composerDraftOf, documentOf, EMPTY_DRAFT,
+        entriesOf, pickedOf, pickChoice, holdsChoice, lapsedChoice, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, answersAlike, refusalOf, heldOf, plainOf, visibleOrderOf, expandedKeyOf,
+        reconcileOrder, rotated, stackGeometry, contextPieces, deckStore, draftOf, composerDraftOf, documentOf, markFree, EMPTY_DRAFT,
       }
     }
     return { part }

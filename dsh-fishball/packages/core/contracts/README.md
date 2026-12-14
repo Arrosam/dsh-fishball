@@ -253,8 +253,11 @@ refuses the whole send). The older `{cardId, answers}` body is a send of one car
 send queues ONE ordinary user-role message for all its cards (the user, 2026-11-30), whose envelope
 is `{cards: [{cardId, answers: [{id, selected, custom?}]}]}`, cards in send order and answers in question order. A skip has no selection or custom text. Unanswered rows remain pending. The send is steered to the manager as an ordinary user message;
 one DSH does not deliver returns its questions with the answers (`returnedAnswers` on the card). There is no connector RPC, remote offer, or target epoch for this flow.
+One answer may carry an option and the user's note (`custom`) together; a single-choice answer
+selects at most one option. A question may set `choiceRequired: true` (text with no option is refused,
+a skip stays a skip) and an option `needsNote: true` (refused without `custom`).
 An option may carry `approve: true` (at most one, single-choice questions only; the question then
-needs `request: {sessionId, requestId}`, the one request it approves): a delivered answer
+needs `request: {sessionId, requestId}`, the one request it approves, and `choiceRequired: true`): a delivered answer
 picking it records the question in the card's `approvedIds` (`approvedRequests` on a settled stub); core's high-risk gate spends it once
 (`usedApprovalIds`, kept on settled stubs too) when an allow with risk `high` cites it as
 `userApproval: {cardId, questionId}` (DESIGN, high-risk row).

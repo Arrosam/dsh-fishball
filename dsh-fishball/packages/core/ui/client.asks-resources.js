@@ -9,6 +9,8 @@ window.__ModuleLoader__.load({
   factory() {
     function part() {
       const ASKS_UI = Object.freeze({
+        // Entry keys are JSON arrays; the empty string cannot be a card.
+        home: '', skipIndex: null,
         locale: 'fishball-asks',
         // The closed pile: DSH's session-scoped dock above the composer, before DSH's own docks there
         // (todo 0, goal 10, queue 20, both SDKs).
@@ -27,6 +29,22 @@ window.__ModuleLoader__.load({
         openState: 'open',
         questionKind: 'question',
         approveFlag: 'approve',
+        // Core's two general answer rules (QUESTION_CARD.choiceRequiredFlag / needsNoteFlag): a question whose answer
+        // must pick an option (text alone is held back), an option that is sent only with text beside it.
+        choiceRequiredFlag: 'choiceRequired',
+        needsNoteFlag: 'needsNote',
+        /**
+         * The invisible mark a single-choice pick puts in DSH's composer (the owner, 2026-12-15: 「单选选项会给消息框注入一个
+         * 不可见 0 宽字符，通过这个字符来判断选项，只要这个字符在就生效」), core QUESTION_CARD.composerMark restated. It makes the
+         * draft non-blank, so DSH's own Send button takes an answer that is only a choice; while it is in the draft the
+         * option stays selected, and deleting it clears the selection. U+2060 WORD JOINER, not U+200B: DSH's editor
+         * (Lexical) uses U+200B as its IME composition sentinel on Chromium and strips a trailing one when a composition
+         * ends, which would drop or fake a selection. JS trim() keeps it, as DSH's blank check does. Every answer and
+         * every send to the chat is built from the draft without it (client.asks-model.js plainOf).
+         */
+        choiceMark: '\u2060',
+        // Why a send is held back (client.asks-model.js heldOf): the card says so, the draft stays.
+        held: Object.freeze({ tooLong: 'tooLong', blank: 'blank', choice: 'choice', note: 'note' }),
         // A notice question's mark (core QUESTION_CARD.notice.flag): a question with no options; only Skip shows.
         noticeFlag: 'notice',
         // A given-back answer's refusal reason (core QUESTION_CARD.refusedReason), and the question field that
@@ -78,13 +96,13 @@ window.__ModuleLoader__.load({
          * Edit menu sends), which the deck holds back where they would cross into another card's draft (M1).
          */
         composer: Object.freeze({
-          card: '[data-composer-card]', editor: '[data-composer-input]', send: Object.freeze({ button: 'button', mark: 'aria-busy' }),
+          card: '[data-composer-card]', paste: 'paste', clipboardOut: Object.freeze(['copy', 'cut']), plainText: 'text/plain', editor: '[data-composer-input]', send: Object.freeze({ button: 'button', mark: 'aria-busy' }),
           locked: 'aria-disabled', lockedValue: 'true',
           menuPick: '[data-trigger-menu] [role="listbox"][aria-activedescendant]', composing: 'data-composer-composing', imeGraceMs: 10,
           enter: 'Enter', altGraph: 'AltGraph', keydown: 'keydown', click: 'click', pointerDown: 'pointerdown', pointerUp: 'pointerup', compositionEnd: 'compositionend',
           control: 'select,input,textarea,[aria-expanded="true"]',
           escape: 'Escape', overlay: '[data-trigger-menu],[role="menu"],[role="listbox"],[role="dialog"][aria-modal="true"],dialog[open]',
-          history: Object.freeze({ undoKey: 'z', redoKey: 'y', beforeInput: 'beforeinput', undoInput: 'historyUndo', redoInput: 'historyRedo' }),
+          history: Object.freeze({ mergeMs: 1000, undoKey: 'z', redoKey: 'y', beforeInput: 'beforeinput', undoInput: 'historyUndo', redoInput: 'historyRedo' }),
         }),
         // DSH's composer submit phases (InputState.phase) in which DSH itself would take a send.
         inputPhase: Object.freeze({ plain: 'plain', claimed: 'claimed' }),
@@ -120,9 +138,11 @@ window.__ModuleLoader__.load({
           pickWarning: 'data-fishball-deck-pick-warning',
           // On the sheet while it slides open (its contents move inside it, client.asks-motion.js slideOpen).
           opening: 'data-fishball-deck-opening',
-          notApproving: 'data-fishball-deck-not-approving', refused: 'data-fishball-deck-refused', tooLong: 'data-fishball-deck-too-long',
+          refused: 'data-fishball-deck-refused', tooLong: 'data-fishball-deck-too-long',
+          // Why a send is held back: text with no option on a choiceRequired question, a needsNote option without text.
+          choiceNeeded: 'data-fishball-deck-choice-needed', noteNeeded: 'data-fishball-deck-note-needed',
         }),
-        // Overflow below this many px is rounding, not "more below" (the fade at the card's lower edge).
+        // Overflow beyond this many px is rounding, not "more above/below" (the fades at the card's edges).
         moreEpsilonPx: 2,
         // An IME confirms a candidate with an Enter whose keyCode is 229 (DSH keymap.ts's guard too).
         imeKeyCode: 229,
@@ -155,8 +175,8 @@ window.__ModuleLoader__.load({
          * closes this far below the composer card's bottom edge.
          */
         underFrame: Object.freeze({ outsetPx: 6 }),
-        // A card body's corner radius (mockup), the frame under the composer included.
-        cardRadiusPx: 14,
+        // Shared with the real pile, tab and the SVG path that grows between them.
+        cardRadiusPx: 14, tabRadiusPx: 11, barRadiusPx: 12, miniRadiusPx: 5, edgePx: 1,
       })
 
       // The pick tooltip's two timings, and the two moments derived from them once for the CSS and the deck alike:
@@ -165,8 +185,11 @@ window.__ModuleLoader__.load({
       const TIP = Object.freeze({ ...TIP_TIMES, outAtMs: TIP_TIMES.fadeMs + TIP_TIMES.holdMs, visibleMs: 2 * TIP_TIMES.fadeMs + TIP_TIMES.holdMs })
       /** Motion (mockup MOTION, v8 timings). Springs are damped oscillators. */
       const MOTION = Object.freeze({
-        open: Object.freeze({ ms: 760, zeta: 0.72, hz: 2.0, past: 16, clip: 'clip' }),
-        close: Object.freeze({ ms: 260 }),
+        // Sleeve (question-card-wrap v3). All milestones are absolute offsets from the gesture.
+        open: Object.freeze({ ms: 500, riseMs: 200, settleMs: 400, sleeveMs: 460, apexPx: 18, liftPx: 10,
+          sealFromMs: 440, textMs: 70, tabFromMs: 200, tabMs: 250, contentFromMs: 60, contentMs: 260 }),
+        close: Object.freeze({ ms: 380, sealMs: 40, sleeveFromMs: 20, slideMs: 170, contentFromMs: 180,
+          contentMs: 300, tabMs: 220, textFromMs: 290 }),
         push: Object.freeze({ ms: 640, zeta: 0.58, hz: 2.7 }),
         cross: Object.freeze({ ms: 640, zeta: 0.86, hz: 2.4 }),
         enter: Object.freeze({ ms: 640, zeta: 0.84, hz: 2.1, dy: 26, fadeFor: 0.24, afterOut: 0.55 }),
@@ -212,13 +235,15 @@ window.__ModuleLoader__.load({
         uncertain: 'Answer not confirmed.', closeFailed: 'Round not closed.',
         refresh: 'Refresh to answer these questions.',
       })
+      const SKIP_CLEARS = 'click again to skip'
       const en = {
         waiting: 'Waiting for you',
         open: 'Open the questions',
         skip: 'Skip',
         pickAny: 'Pick any',
-        pickClears: PICK_CLEARS,
-        notApproving: 'Typed text does not approve. To approve, pick the approving option.',
+        pickClears: PICK_CLEARS, skipClears: SKIP_CLEARS,
+        chooseOne: (labels) => 'Choose ' + labels.join(' or '),
+        needsNote: (label) => '“' + label + '” needs text',
         tooLong: (max) => 'At most ' + max + ' characters.',
         'kind.ask': 'Question', 'kind.notice': 'Notice', 'kind.approval': 'Approval', 'kind.review': 'Review',
         highRisk: 'High risk',
@@ -233,8 +258,9 @@ window.__ModuleLoader__.load({
         open: '打开问题',
         skip: '跳过',
         pickAny: '多选',
-        pickClears: PICK_CLEARS,
-        notApproving: '输入的文字不会批准该请求。要批准，请选择批准选项。',
+        pickClears: PICK_CLEARS, skipClears: SKIP_CLEARS,
+        chooseOne: (labels) => '选择' + labels.join('或'),
+        needsNote: (label) => '「' + label + '」需填写文字',
         tooLong: (max) => '最多 ' + max + ' 字。',
         'kind.ask': '问题', 'kind.notice': '通知', 'kind.approval': '审批', 'kind.review': '复核',
         highRisk: '高风险',

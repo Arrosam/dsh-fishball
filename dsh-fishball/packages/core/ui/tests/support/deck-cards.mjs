@@ -28,8 +28,19 @@ export const WORDS = Object.freeze({
   cap: '99+',
   /** R4: the pick tooltip, the same Chinese words on en and zh pages. */
   pickTooltip: '再次点击以覆盖已输入文本',
+  /** R7 (the owner's confirmed decision, 2026-12-13): Skip over typed text first asks; the same words on en and zh pages. */
+  skipTooltip: 'click again to skip',
   /** P2 (the owner, 2026-12-11): an approval card's field holds free text that picks no option. */
   notApproving: Object.freeze({ en: 'Typed text does not approve. To approve, pick the approving option.', zh: '输入的文字不会批准该请求。要批准，请选择批准选项。' }),
+  /**
+   * v2 (the owner, 2026-12-15, review-card-reply): why a send is held back. choiceNeeded: text with no option on a
+   * question with choiceRequired ("选择" + the option labels joined by "或"); noteNeeded: an option marked needsNote
+   * selected without text.
+   */
+  choiceNeeded: Object.freeze({ en: (labels) => 'Choose ' + labels.join(' or '), zh: (labels) => '选择' + labels.join('或') }),
+  noteNeeded: Object.freeze({ en: (label) => '“' + label + '” needs text', zh: (label) => '「' + label + '」需填写文字' }),
+  /** v2: the invisible mark a single-choice click puts in DSH's draft (U+2060 WORD JOINER) instead of the label. */
+  mark: '\u2060',
   /** R2: a question's maxLength exceeded by the draft's trimmed text (code points). */
   tooLong: Object.freeze({ en: (n) => 'At most ' + n + ' characters.', zh: (n) => '最多 ' + n + ' 字。' }),
   /** R5 / R2: an unknown refusal code is shown as-is after fishball-ui's conflict sentence (client.js's shared refusal words). */
@@ -100,18 +111,19 @@ export const REVIEW_SOURCE = 'fishball-taskboard:review'
  * language — the final review's question and option, a step review's question (stage n/N and the step) and option.
  */
 export const REVIEW = Object.freeze({
-  option: Object.freeze({ final: '接受', step: '批准' }),
+  option: Object.freeze({ final: '接受', step: '批准', sendBack: '退回' }),
   question: Object.freeze({
-    final: '接受此任务？或填写退回理由',
-    step: (stage, stages, name) => '复核第 ' + stage + '/' + stages + ' 阶段：' + name + '。批准此步骤？或填写退回理由',
+    final: '接受此任务？',
+    step: (stage, stages, name) => '复核第 ' + stage + '/' + stages + ' 阶段：' + name + '。批准此步骤？',
   }),
 })
 /**
- * A Task Board review as core projects it (fishball-taskboard src/panels.js): one question whose id is the
- * review id, the task title as its header, one option (接受 / 批准), requiresAnswer and the source.
+ * A Task Board review as core projects it (fishball-taskboard src/panels.js; v2, the owner 2026-12-15): one question
+ * whose id is the review id, the task title as its header, two options (接受 / 批准, then 退回 marked needsNote),
+ * choiceRequired, requiresAnswer and the source.
  */
 export const reviewCard = (id, title, { question = REVIEW.question.final, option = REVIEW.option.final, ...extra } = {}) =>
-  qCard([single(id, question, [option], { header: title })], { cardId: id, requiresAnswer: true, source: REVIEW_SOURCE, ...extra })
+  qCard([single(id, question, [option, { label: REVIEW.option.sendBack, needsNote: true }], { header: title, choiceRequired: true })], { cardId: id, requiresAnswer: true, source: REVIEW_SOURCE, ...extra })
 /** Another amenity's projected card (any other source). */
 export const projectedCard = (questions, source, extra = {}) => qCard(questions, { requiresAnswer: true, source, ...extra })
 /** An amenity's contributed (non-answerable) row of the frame's `rows`, drawn by the fishball.waiting.row slot. */

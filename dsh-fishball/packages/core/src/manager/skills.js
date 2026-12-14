@@ -6,11 +6,8 @@
  * writes them on its own or when asked, with no approval, and only Fishball uses them.
  *
  * Composition, all through public SDK seams and only in the manager's own agent scope:
- * - One native FileSystemSkillProvider is registered with `agentCtx.skills.registerProvider`
- *   during manager setup (coreSetup.registerSetup), so the private catalog joins
- *   the manager's native `skill` tool and model catalog but no other scope. The provider has the
- *   private root as its only root, no default or bundled roots, the host watcher off, and the
- *   confined reader of skills-store.js as its `fs`, so an escaping link is refused before a read.
+ * - Each manager generation gets two native providers, each with one confined root, no defaults
+ *   and no watcher. Only the private library has a writable store.
  * - Six dedicated tools, PRIVATE_SKILL_TOOL, also registered only in that scope. Each checks that
  *   the calling agent is this generation's live manager. Writes go through the trusted store,
  *   never the agent's sandboxed `ctx.fs`, so ordinary write/edit/shell stay read-only.
@@ -28,6 +25,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { FileSystemSkillProvider } from '@deepseek-ai/dsh-skill-filesystem'
 import { createSkillStore, assertSkillName, SkillError, SKILL_ERROR, FS_SERVICE } from './skills-store.js'
+import { isStandardSkill, standardLibrary } from './standard-skills.js'
 import { renderJson } from '../tool-output.js'
 
 /** Composition names: the registerSetup plugin id, the provider name in the manager's skill layer, services. */
@@ -185,6 +183,7 @@ function definitions({ store, registry, provider, invalidate, lookup, caller, lo
    * show the skill as present or absent.
    */
   const mutation = (commit, present) => async (args, signal) => {
+    if (isStandardSkill(args.name)) return failure(SKILL_RESULT.conflict)
     await commit(args, signal)
     return confirm(args.name, present, signal)
   }
@@ -230,74 +229,89 @@ function mountPrivateSkills(agentCtx, live, { manager, store }) {
   let active = true
   // Disposal of this generation (resume, restart, row disable) fences every stale call.
   agentCtx.effect(() => () => { active = false })
-  // The provider sees only the confined reader and a logger; the manager's own ctx.fs is never
-  // replaced, so ordinary tools keep their sandbox (SK-SEAM §5.2.3).
-  const providerCtx = Object.freeze({ get: (service) => (service === FS_SERVICE ? store.fileSystem : undefined), logger })
-  // registerProvider calls its factory synchronously (SK-SEAM §3.1), so both are bound before
-  // the tools below capture them.
-  let control
-  let provider
-  registry.registerProvider((given) => {
-    control = given
-    provider = new LazyRootProvider(providerCtx, given, store)
-    return provider
-  })
+  registerLibrary(registry, logger, standardLibrary())
+  const { provider, invalidate } = registerLibrary(registry, logger, { name: PRIVATE_SKILLS.provider, reader: store }, PrivateProvider)
   // The manager's own view: its scope chain selects the private layer. No cwd: the private
   // provider has no project roots, and the child's other providers have default roots off.
   const lookup = (signal) => ({ signal, scope: live })
   // Identity comes from the live receiving agent, never from names or model arguments.
   const caller = (exec) => active && exec?.agent === live && manager.sessionId() === live.id
-  for (const definition of definitions({ store, registry, provider, invalidate: control.invalidate, lookup, caller, logger })) {
+  for (const definition of definitions({ store, registry, provider, invalidate, lookup, caller, logger })) {
     agentCtx.tools.register(definition)
   }
   const prompt = agentCtx.get(PRIVATE_SKILLS.promptService)
   prompt.section({ name: PRIVATE_SKILLS.sectionName, order: prompt.getSectionOrder(PRIVATE_SKILLS.sectionAnchor) + PRIVATE_SKILLS.sectionOffset, text: TEXT.section })
 }
 
-/**
- * The native provider over the private root. The root is canonicalized asynchronously, after
- * registration (which must be synchronous), so the native provider is built on the first list.
- * It is still the public FileSystemSkillProvider doing all discovery and parsing.
- */
+// DSH invokes the factory synchronously and owns disposal through control.signal.
+function registerLibrary(registry, logger, { name, reader }, Provider = StandardProvider) {
+  let registration
+  registry.registerProvider((control) => {
+    const provider = new Provider(name, reader, logger, control)
+    registration = { provider, invalidate: control.invalidate }
+    return provider
+  })
+  return registration
+}
+
+/** Registration is synchronous, but resolving a confined root requires async I/O. */
 class LazyRootProvider {
-  name = PRIVATE_SKILLS.provider
+  #ctx
+  #control
+  #root
+  #native
+  constructor(name, { root, fileSystem }, logger, control) {
+    this.name = name
+    this.#root = root
+    this.#ctx = Object.freeze({ get: (service) => (service === FS_SERVICE ? fileSystem : undefined), logger })
+    this.#control = control
+  }
+  /** A home that cannot be canonicalized fails this lookup (an incomplete catalog) and is retried next time. */
+  async #provider() {
+    const root = await this.#root()
+    // Assigned after the await, so concurrent first lookups share one provider. dshHome and
+    // agentsHome stay at their defaults: with includeDefaultRoots false they are never read.
+    this.#native ??= new FileSystemSkillProvider(this.#ctx, this.#control, {
+      providerName: this.name, includeDefaultRoots: false, customSkillDirs: [root], watch: false,
+    })
+    return this.#native
+  }
+  async list(options) { return (await this.#provider()).list(options) }
+  async get(candidate, options) { return (await this.#provider()).get(candidate, options) }
+}
+
+// DSH invalidates all providers together. Private reloads must not rescan the immutable
+// package. Cache only successful discovery for this generation, never instruction loads.
+class StandardProvider extends LazyRootProvider {
+  #catalog
+  async list(options) {
+    if (this.#catalog) return this.#catalog
+    const listed = await super.list(options)
+    if (Array.isArray(listed) || listed.complete) this.#catalog = listed
+    return listed
+  }
+}
+
+// Filter parsed names on every discovery, before DSH resolves duplicates by rank and order.
+// A colliding document stays on disk but can never become the fallback for a shipped skill.
+class PrivateProvider extends LazyRootProvider {
   /**
    * Whether this provider's own latest discovery completed (CATALOG_CAUSE attribution). One flag
    * for all lookups: overlapping lookups may attribute each other's cause. That affects only the
    * informational `cause`, never `ok` or `committed`.
    */
   complete = true
-  #ctx
-  #control
-  #store
-  #native
-  // The native provider disposes itself on control.signal; nothing else is owned here.
-  constructor(ctx, control, store) {
-    this.#ctx = ctx
-    this.#control = control
-    this.#store = store
-  }
-  /** A home that cannot be canonicalized fails this lookup (an incomplete catalog) and is retried next time. */
-  async #provider() {
-    const root = await this.#store.root()
-    // Assigned after the await, so concurrent first lookups share one provider. dshHome and
-    // agentsHome stay at their defaults: with includeDefaultRoots false they are never read.
-    this.#native ??= new FileSystemSkillProvider(this.#ctx, this.#control, {
-      providerName: PRIVATE_SKILLS.provider, includeDefaultRoots: false, customSkillDirs: [root], watch: false,
-    })
-    return this.#native
-  }
   async list(options) {
     try {
-      const listed = await (await this.#provider()).list(options)
-      this.complete = Array.isArray(listed) || listed.complete
-      return listed
+      const listed = await super.list(options)
+      const { candidates, complete } = Array.isArray(listed) ? { candidates: listed, complete: true } : listed
+      this.complete = complete
+      return { candidates: candidates.filter(({ name }) => !isStandardSkill(name)), complete }
     } catch (error) {
       this.complete = false
       throw error
     }
   }
-  async get(candidate, options) { return (await this.#provider()).get(candidate, options) }
 }
 
 /**

@@ -33,6 +33,23 @@ export const QUESTION_CARD = Object.freeze({
   /** The option field that marks a question's approving choice (src/asks/high-risk.js). */
   approveFlag: 'approve',
   /**
+   * Two general answer rules, set by whoever asks (the owner, 2026-12-15, review-card-reply design v2): one
+   * option plus an optional note is a valid single-choice answer. `choiceRequired` (question): an answer with
+   * text but no option is refused (a skip stays a skip); every approval question sets it. `needsNote`
+   * (option): that option is refused without text (a Task Board review's Send back).
+   */
+  choiceRequiredFlag: 'choiceRequired',
+  needsNoteFlag: 'needsNote',
+  /**
+   * The invisible mark fishball-ui's deck puts in DSH's composer while a single-choice option is selected (the
+   * owner's ruling, 2026-12-15): it makes the draft non-blank, so DSH's own Send button takes an answer with no
+   * text. U+2060 WORD JOINER, not U+200B: DSH's editor (Lexical) uses U+200B itself as its IME composition
+   * sentinel on Chromium and strips a trailing one when a composition ends. The deck strips the mark before it
+   * builds an answer; core strips it from a note too, so it never reaches Fishball's message even from a client
+   * that did not.
+   */
+  composerMark: '\u2060',
+  /**
    * The question field naming the one request its approve option authorises (the user, 2026-11-30:
    * an approval is bound to that exact request): `{sessionId, requestId}`, the request id being the
    * permission's approvalId (approval_answer) or the prompt's promptId (prompt_answer).
@@ -62,9 +79,10 @@ export const QUESTION_CARD = Object.freeze({
   description: 'Show one card in Fishball and return its cardId immediately. Make the card self-contained: the user answers from the card alone, so state what is decided and why, and the facts by name (session, task, file, error, numbers); put each option\'s consequence in its description, recommended option first. '
     + 'Long material goes in context (card-level Markdown) or a question\'s detail (Markdown), not in the question line. Images the user needs (e.g. screenshots) go in images [{path, caption?}] (absolute local file paths: PNG, JPEG, GIF or WebP); place image n in context with ![caption](image:n). Do not wait or poll. Answers and skips are held until the user finishes or dismisses the deck, then arrive together in one wake alongside other work: '
     + 'each readable summary is followed by the envelope {cards: [{cardId, answers}]} naming the card, each answer naming its question id with selected (the chosen option labels) and custom (the user\'s own text); an empty selection without text means skipped. Other questions may still be pending. '
-    + 'A user message without that envelope answers no question: it is an ordinary message, and your questions stay pending. To ask the user to approve a high-risk permission request, use one single-choice question with request {sessionId, requestId} (the request\'s approvalId, or a prompt\'s promptId) whose approving option has approve: true; then cite that cardId and question id as userApproval in the allow of that very request.'
+    + 'A user message without that envelope answers no question: it is an ordinary message, and your questions stay pending. To ask the user to approve a high-risk permission request, use one single-choice question with request {sessionId, requestId} (the request\'s approvalId, or a prompt\'s promptId) and choiceRequired: true, whose approving option has approve: true; then cite that cardId and question id as userApproval in the allow of that very request.'
     + ' When a question asks the user about a managed session\'s request, set about {sessionId, requestId} (requestId: the request\'s approvalId): that request is then not reminded while the question is open.'
     + ' For a multi-choice question set multi_select: true (snake_case): the user may tick several options, and the answer lists them all.'
+    + ' An answer may carry a chosen option and the user\'s note (custom) together. Set choiceRequired: true when the user must pick an option (text alone is then not an answer); set needsNote: true on an option that needs the user\'s text with it.'
     + ' For information that needs no reply, file a notice question: set notice: true and give no options (never invent acknowledgement or OK options); the card shows only Skip. A notice takes no options, multi_select or request.',
   answerPrefix: 'Fishball question card answer: ',
   /** The readable lines above the envelope (questions.js replyText): "Answered: 测试 1 → 能看到". */
@@ -143,6 +161,8 @@ export const QUESTION_CARD = Object.freeze({
       about: 'must be {sessionId, requestId}, both non-empty strings',
       requestNeeded: 'required on a question with an approve option: {sessionId, requestId} of the request it approves',
       approveNeeded: 'needs exactly one option with approve: true',
+      approveChoice: 'must be true on a question with an approve option: typed text alone never approves, so the card asks for a choice',
+      choiceOptions: 'needs options to choose from',
       noticeOptions: 'must be omitted on a notice: a notice has no options; its card shows only Skip',
       noticeOnly: 'must not be given on a notice: a notice has no options; its card shows only Skip',
     }),

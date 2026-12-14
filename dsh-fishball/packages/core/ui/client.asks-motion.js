@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
   id: 'fishball-ui',
   chunk: 'client.asks-motion.js',
   factory() {
-    function part({ MOTION, ASKS_UI }) {
+    function part({ MOTION, ASKS_UI, LAYOUT }) {
       const scrollHook = ASKS_UI.scrollHook
       const reduced = () => globalThis.matchMedia?.(MOTION.reducedQuery).matches === true
       const seconds = (ms) => ms / MOTION.msPerSecond
@@ -144,25 +144,84 @@ window.__ModuleLoader__.load({
         if (scroll) scroll.scrollTop = scrollTop || 0
       }
 
-      /**
-       * v3 ④: the whole window slides out of the composer seat on a spring; closing drops it back. Opening travels
-       * the window's full height, so its contents move, not the sheet: the sheet stays where it ends and clips them
-       * at its bottom edge (vertically only: a card under DSH's composer is wider than the sheet). A sheet moved
-       * that far would hang below the conversation's scroll area and add to its overflow; in a scroll area without
-       * a stable gutter that showed a scroll bar that narrowed the window while it measured (tester 2026-12-13: no
-       * paired tabs at a 456px column).
-       */
-      function slideOpen(sheet) {
-        const height = sheet.offsetHeight + MOTION.open.past
-        const parts = [...sheet.children]
-        sheet.style.overflowY = MOTION.open.clip
-        sheet.setAttribute(ASKS_UI.hook.opening, '')
-        return springTo(MOTION.open, (left) => { parts.forEach((part) => { part.style.transform = 'translateY(' + height * left + 'px)' }) },
-          () => { parts.forEach((part) => { part.style.transform = '' }); sheet.style.overflowY = ''; sheet.removeAttribute(ASKS_UI.hook.opening) })
+      const lerp = (a, b, p) => a + (b - a) * p
+      const easeOut = (p) => 1 - easeIn(1 - p)
+      const easeBoth = (p) => p < 0.5 ? easeIn(2 * p) / 2 : 1 - easeIn(2 * (1 - p)) / 2
+      const closed = Object.freeze({ morph: 0, rise: 0, apex: 0, lift: 0, release: 0, wrap: 0, seal: 0, text: 1, label: 0, content: 0 })
+
+      // Unitless travel and a fixed pixel overshoot: resizing or growing a draft doesn't restart the clock.
+      function sleevePose(opening, ms, from = closed) {
+        const segment = (start, end) => clamp01((ms - start) / (end - start))
+        const toward = (key, progress) => lerp(from[key], opening ? 1 : 0, progress)
+        if (opening) {
+          const o = MOTION.open
+          const up = easeOut(segment(0, o.riseMs))
+          const settle = easeBoth(segment(o.riseMs, o.settleMs))
+          const sleeve = easeBoth(segment(o.riseMs, o.sleeveMs))
+          return {
+            // Change width and tab shape only between labels: neither the full bar nor the card's
+            // title fits a halfway tab. Travel runs independently for the whole rise and return.
+            morph: toward('morph', easeOut(segment(o.textMs, o.tabFromMs))), rise: toward('rise', up),
+            apex: lerp(from.apex, o.apexPx, up) * (1 - settle),
+            release: from.release * (1 - up), lift: lerp(from.lift, o.liftPx, up) * (1 - sleeve), wrap: toward('wrap', sleeve),
+            seal: toward('seal', segment(o.sealFromMs, o.ms)), text: lerp(from.text, 0, segment(0, o.textMs)),
+            label: toward('label', segment(o.tabFromMs, o.tabMs)), content: toward('content', easeOut(segment(o.contentFromMs, o.contentMs))),
+          }
+        }
+        const c = MOTION.close
+        const back = easeBoth(segment(c.slideMs, c.ms))
+        const release = easeBoth(segment(c.sleeveFromMs, c.slideMs))
+        return {
+          release: lerp(from.release, from.wrap, release) * (1 - back),
+          morph: toward('morph', easeBoth(segment(c.tabMs, c.textFromMs))), rise: toward('rise', back),
+          apex: toward('apex', back), lift: toward('lift', back),
+          wrap: toward('wrap', release), seal: toward('seal', segment(0, c.sealMs)),
+          text: lerp(from.text, 1, segment(c.textFromMs, c.ms)), label: toward('label', segment(c.contentFromMs, c.tabMs)),
+          content: toward('content', segment(c.contentFromMs, c.contentMs)),
+        }
       }
-      function slideClose(sheet, done) {
-        const height = sheet.offsetHeight + MOTION.open.past
-        return run(MOTION.close.ms, (t) => { sheet.style.transform = 'translateY(' + height * easeIn(t * MOTION.msPerSecond / MOTION.close.ms) + 'px)' }, done)
+
+      // A single clockwise contour, including the tab. While the sleeve is travelling, its lower edge
+      // detours UP around the whole native dock stack. Once the tips meet below, that detour
+      // becomes the interior seal, free to fade without erasing part of the outside stroke.
+      function sleeveShape({ bar, mini, tab, top, frame }, pose) {
+        const { edgePx, cardRadiusPx, barRadiusPx, tabRadiusPx, miniRadiusPx } = LAYOUT
+        const inset = edgePx / 2
+        const mix = (a, b) => lerp(a, b, pose.morph)
+        const left = mix(bar.left, 0) + inset
+        const right = mix(bar.left + bar.width, frame.width) - inset
+        const y = lerp(bar.top, top, pose.rise) - pose.apex + inset
+        const tabX = mix(mini.left, 0) + inset
+        const tabEnd = Math.min(right, tabX + mix(mini.width, tab.width) - edgePx)
+        const tabY = y - mix(bar.top - mini.top, top - tab.top)
+        const barBottom = bar.top + bar.height
+        const bottom = Math.max(y + edgePx, lerp(barBottom, frame.height, pose.wrap) + pose.release * (frame.crown - edgePx - barBottom) - pose.lift - inset)
+        const radius = Math.min(mix(barRadiusPx, cardRadiusPx) - inset, (bottom - y) / 2, (right - left) / 2)
+        const tl = Math.min(radius, tabX - left)
+        const tr = Math.min(radius, right - tabEnd)
+        const rt = Math.min(mix(miniRadiusPx, tabRadiusPx) - inset, y - tabY, (tabEnd - tabX) / 2)
+        const hole = LAYOUT.underFrame.outsetPx - inset
+        const crown = frame.crown - inset
+        const joined = bottom >= frame.base + inset
+        const wrapping = !joined && bottom > crown
+        // Keep the full width of the narrow returns, even on a fractional frame: rounding their
+        // outer corners pinches the stroke into a hairline at the turn.
+        const tip = wrapping ? 0 : radius
+        const arc = (r, x, end, sweep = 1) => ['A', r, r, 0, 0, sweep, x, end]
+        const path = ['M', left, y + tl, ...arc(tl, left + tl, y), 'H', tabX, 'V', tabY + rt,
+          ...arc(rt, tabX + rt, tabY), 'H', tabEnd - rt, ...arc(rt, tabEnd, tabY + rt), 'V', y,
+          'H', right - tr, ...arc(tr, right, y + tr), 'V', bottom - tip, ...arc(tip, right - tip, bottom)]
+        if (wrapping) {
+          const r = Math.min(frame.radius + inset, bottom - crown)
+          const inner = frame.width - hole
+          path.push('H', inner, 'V', crown + r, ...arc(r, inner - r, crown, 0),
+            'H', hole + r, ...arc(r, hole, crown + r, 0), 'V', bottom)
+        }
+        path.push('H', left + tip, ...arc(tip, left, bottom - tip), 'Z')
+        // The moving edge beside the native stack is NOT the floor above which content may paint.
+        // Until joined, clip at the inner return so the scroll fade and answer cannot erase it.
+        const floor = wrapping ? crown : bottom
+        return { path: path.join(' '), joined, dy: y - inset - top, left, floor, radius }
       }
       /** A small drop-in for the count or the pile line (an arrival). */
       function pop(element) {
@@ -170,7 +229,7 @@ window.__ModuleLoader__.load({
         springTo(MOTION.pop, (left) => { element.style.transform = 'translateY(' + MOTION.pop.dy * left + 'px)' }, () => { element.style.transform = '' })
       }
 
-      const MOTION_FN = Object.freeze({ reduced, seconds, run, rel, ghost, snapshot, pushLayers, floatIn, flash, slideOut, slideOpen, slideClose, pop })
+      const MOTION_FN = Object.freeze({ reduced, seconds, run, rel, ghost, snapshot, pushLayers, floatIn, flash, slideOut, sleevePose, sleeveShape, pop })
       return { motion: MOTION_FN }
     }
     return { part }

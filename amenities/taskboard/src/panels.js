@@ -87,12 +87,13 @@ function feedbackProvider(store, now) {
 /**
  * The owner's reviews as question cards in core's waiting deck (the owner, 2026-12-11: the Review card
  * behaves exactly like the question card). Each pending review (a task's own, or a procedure step's) is
- * one projected question: its facts and current roster in the detail, one option (Accept for a task's
- * final review, Approve for a step's), and DSH's composer for a Send back reason. Like every question
- * card it is answered in the deck (a send from DSH's composer while it is expanded) and decided only when
- * core's answer reply is admitted (core calls `onAnswer`): the chosen option approves; typed text sends
- * the review back with that text as the owner's instruction. A refusal (a worker running, the review
- * replaced) throws, so core gives the answer back and keeps the card pending.
+ * one projected question: its facts and current roster in the detail, and two options, Accept (a task's final
+ * review; Approve for a step's) and Send back (the owner, 2026-12-15, review-card-reply v2). The question requires a
+ * choice and Send back needs text (core's general flags), so one send from DSH's composer carries the choice and
+ * the text: Accept approves with the text as optional feedback, Send back sends the review back with it as the
+ * owner's instruction. It is decided only when core's answer reply is admitted (core calls `onAnswer`); any other
+ * answer is refused. A refusal (a worker running, the review replaced) throws, so core gives the answer back and
+ * keeps the card pending.
  */
 const REVIEW_SOURCE = NAMESPACE + ':review'
 const reviewDetail = ({ review, sessions }) => {
@@ -125,8 +126,10 @@ const reviewCard = (found) => ({
   question: {
     id: found.review.id, header: found.task.title,
     question: found.step ? REVIEW_CARD.question.step(found.step) : REVIEW_CARD.question.final,
-    detail: reviewDetail(found), options: [{ label: optionOf(found) }],
-    // A Send back reason's bound (REVIEW.feedback): the deck holds a longer one back before it is sent.
+    detail: reviewDetail(found),
+    options: [{ label: optionOf(found) }, { label: REVIEW_CARD.option.sendBack, [REVIEW_CARD.needsNoteField]: true }],
+    [REVIEW_CARD.choiceRequiredField]: true,
+    // The note's bound (REVIEW.feedback, either option's text): the deck holds a longer one back before it is sent.
     [REVIEW_CARD.answerMaxField]: REVIEW.feedback.max,
   },
 })
@@ -144,6 +147,16 @@ function refusedReason(error, found) {
   if (refused.code === CODE.stale) return REFUSED.stale
   // refusalValue files a code the board does not list under board-unavailable; the reason names the code thrown.
   return REFUSED.other(typeof error?.code === 'string' ? error.code : refused.code)
+}
+
+/** Accept (a step's Approve) approves with the note as optional feedback; Send back sends the review back with it as the reason. */
+const approveWith = (service, decision, found, note) => service.approve({ ...decision, expectedVersion: found.task.version, ...(note ? { feedback: note } : {}) })
+const sendBackWith = (service, decision, found, note) => service.sendBack({ ...decision, feedback: note })
+/** The decision of one review answer's `selected` (exactly one option of `found`'s card), or undefined. */
+function decisionOf(found, selected) {
+  if (selected?.length !== 1) return undefined
+  if (selected[0] === optionOf(found)) return approveWith
+  return selected[0] === REVIEW_CARD.option.sendBack ? sendBackWith : undefined
 }
 
 function reviewQuestionProvider({ store, onBoard, stateOf, owner }) {
@@ -169,9 +182,12 @@ function reviewQuestionProvider({ store, onBoard, stateOf, owner }) {
         const service = owner()
         if (!service) throw withReason(Object.assign(new Error(CODE.unavailable), { code: CODE.unavailable }), REFUSED.boardUnavailable)
         const decision = { taskId: found.task.id, reviewId: found.review.id }
+        const note = custom?.trim() || undefined
+        const decide = decisionOf(found, selected)
         try {
-          if (selected?.length === 1 && selected[0] === optionOf(found)) await service.approve({ ...decision, expectedVersion: found.task.version })
-          else if (custom?.trim()) await service.sendBack({ ...decision, feedback: custom.trim() })
+          // Core admits only an answer the card's own rules take (a choice; Send back with a reason); anything else is refused.
+          if (!decide || (decide === sendBackWith && !note)) throw Object.assign(new Error(CODE.invalidInput), { code: CODE.invalidInput })
+          await decide(service, decision, found, note)
         } catch (error) {
           throw withReason(error, refusedReason(error, found))
         }
