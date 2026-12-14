@@ -614,6 +614,25 @@ function registerServiceClear() {
     })
   }
 
+  test(name('CLR-GEN', 'reentrant fiber', 'registration during scope creation has one live mount'), T, async t => {
+    const { w, retired, add, fail, ensure, check, calls } = await generations(t)
+    const failing = fail()
+    await retired.wait()
+    add('pending')
+    // Reenter synchronously at fiber creation, before the first setup callback can run.
+    let armed = true
+    const off = w.ctx.on('internal/plugin', fiber => {
+      if (!armed || fiber.uid == null) return
+      armed = false
+      add('nested')
+    }, { global: true })
+    w.defer(off)
+    await failing
+    await ensure()
+    assert.deepEqual(calls, ['pending', 'nested'])
+    check('pending', 'nested')
+  })
+
   test(name('CLR-SVC-ST-05', 'failed record switch', 'a setup registered after rejection mounts once on the survivor and once on the next manager'), T, async (t) => {
     const { w } = await clearWorld(t, {}, { service: true })
     const manager = await publicManager(w, CLEAR.adapter)
