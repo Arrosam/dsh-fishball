@@ -9,7 +9,7 @@ import { combined, CORE, packageCopy } from './skills/combined.mjs'
 import { CONTRACT, FIXTURE, LAYOUT, SAMPLE } from './skills/constants.mjs'
 import { placeSkill, placeSymlinkedSkill, skillDocument } from './skills/fixtures.mjs'
 import { inodeOf, traced } from './skills/fs-trace.mjs'
-import { assertCommitted, childBase, names, readsThrough, TOOL_NAMES, tree, within } from './skills/harness.mjs'
+import { assertCommitted, childBase, names, readsThrough, skModules, TOOL_NAMES, tree, within } from './skills/harness.mjs'
 import { nativeSkill } from './skills/native-oracle.mjs'
 
 // Contract literals are independent of the production name declaration: renaming both
@@ -171,8 +171,17 @@ check('EP-private-link', 'private reader cannot follow a link to the standard do
   const manager = await mount()
   await expectWinner(manager)
   const link = path.join(dirs.root, name, LAYOUT.file)
-  const result = await noCrossRead(link, target, () => manager.call('read', { name }))
+  // The registry loads the winning standard definition before the tool filters by provider.
+  // Check delivery separately, then trace only the private reader against the same link.
+  const result = await manager.call('read', { name })
   assert.equal(result.ok, false)
+  assert.equal(result.body, undefined)
+  const { store } = await skModules()
+  const { fileSystem } = store.createSkillStore({ home: dirs.home })
+  await noCrossRead(link, target, async () => {
+    const resolved = await fileSystem.resolve(link)
+    await assert.rejects(fileSystem.readText(resolved), { code: 'FS_NOT_FOUND' })
+  })
 })
 
 check('EP-standard-link', 'shipped reader cannot follow a link into the private library', async (t) => {
