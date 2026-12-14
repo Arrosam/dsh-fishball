@@ -90,20 +90,21 @@ function createSerial() {
  *   (S/wake-queue/queue.js): records contracts CoreWakeInput occurrences durably, an array in one
  *   all-or-none update, and rejects with a WAKE_REFUSAL `code`. Without it every wake is refused
  *   `wake-unavailable`.
+ * @param {{owns(kind: string, owner: object): boolean}} [options.channels] private direct-channel registry
  * @param {{importSource: Function}} [options.migration] the queue's import coordinator
  *   (S/wake-queue/migration.js createMigration) for the one-time journal conversion (importLegacy).
  * @param {{onTurnEnd(listener: Function): () => void}} [options.turns] the driver's turn facts
  *   (S/wake-queue/driver.js); without it `onTurnEnd` is refused `wake-unavailable`.
- * @returns {{manager: Readonly<object>, setup(agentCtx: object, live: object): Promise<void>,
+ * @returns {{manager: Readonly<object>, clearSession(): Promise<string>, setup(agentCtx: object, live: object): Promise<void>,
  *   published(live: object): Promise<void>, start(): Promise<void>, close(): void,
  *   markReady(): void, resumePending(): Promise<void>, importLegacy(options?: {evidence?: {admitted, parked, removed, interrupted?}}): Promise<string[]>,
  *   journal(key: string): boolean|null, legacyKey(notificationId: string): string|undefined,
  *   legacyJournal(): readonly Readonly<{notificationId: string, pluginId: string}>[]|null,
- *   bind(session: {activate: Function, activateAttached: Function, clear: Function, sessionId: Function}): void}}
+ *   bind(session: {activate: Function, activateAttached: Function, clear: Function, sessionId: Function, exclusivePrincipalKind?: Function}): void}}
  *   setup and published are the manager session's options of the same names; bind takes that
  *   session (src/manager/session.js) before anything activates it.
  */
-export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerMessage = trustedOwnerMessage, journal = () => undefined, queue, turns, migration } = {}) {
+export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerMessage = trustedOwnerMessage, journal = () => undefined, queue, turns, channels, migration } = {}) {
   const { state: STATE, receipt: RECEIPT, code: CODE, member: MEMBER } = MANAGER_SERVICE
   const filename = path.join(ctx.get(MANAGER_SERVICE.services.profileContext).home, MANAGER_SERVICE.file)
   const logger = ctx.logger?.(MANAGER_SERVICE.logger)
@@ -495,23 +496,38 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
   function ensureSession() {
     return afterReady(MEMBER.ensure, () => session.activateAttached())
   }
-  /**
-   * Clear (owner, 2026-12-10): Fishball starts over in a fresh Session (session.clear: the running
-   * turn is stopped, every earlier session archived). Gated and refused exactly like ensureSession,
-   * whose page-open contract it shares; resolves to the fresh session id. The entry for a caller
-   * outside core, such as the QQ plugin, which then follows manager.sessionId() as before.
-   */
-  function clearSession() {
-    return afterReady(MEMBER.clear, () => session.clear({ around: async (switchSession) => {
-      // Include a cold reference whose journal append was still in progress when clear began.
-      // Never attach it to the replacement manager, even after a crash in the switch.
-      clearing = true
-      try {
-        const pending = await writer(mailEntries)
-        for (const entry of pending) if (!entry.sessionId) await finishMail(entry, MAIL_WAKE.delivery.unresolved)
-        await switchSession()
-      } finally { clearing = false }
-    } }))
+  /** Only the bound session authority may attest exclusive ownership of a reset target.
+   * The current shared manager records only an id and can mix sources, so it supplies no
+   * such proof. Neither a registration nor the first/last message can supply it instead. */
+  async function clearSession() {
+    const owner = callerOf(ctx, manager, this, MEMBER.clear)
+    const target = sessionId()
+    const kind = target && session.exclusivePrincipalKind?.(target)
+    function authorize() {
+      if (!kind || sessionId() !== target || session.exclusivePrincipalKind?.(target) !== kind
+        || channels?.owns(kind, owner) !== true) throw new WakeRefusal(WAKE_REFUSAL.invalid, MEMBER.clear)
+    }
+    authorize()
+    return resetSession(authorize)
+  }
+  // Owner resets enter only through the private composition object. A public caller cannot
+  // supply the guard, and must still own the same target after each wait before switching.
+  function resetSession(authorize) {
+    return afterReady(MEMBER.clear, () => {
+      authorize?.()
+      return session.clear({ around: async (switchSession) => {
+        authorize?.()
+        clearing = true
+        try {
+          // Snapshot pre-switch cold mail, including journal writes already in flight. A
+          // failed switch must leave those rows pending for the original manager.
+          const pending = await writer(mailEntries)
+          authorize?.()
+          await switchSession()
+          for (const entry of pending) if (!entry.sessionId) await finishMail(entry, MAIL_WAKE.delivery.unresolved)
+        } finally { clearing = false }
+      } })
+    })
   }
   /** ensureSession's gate: wait for appReady, run `activation`, resolve to its session id; refuse once retired. */
   async function afterReady(member, activation) {
@@ -743,7 +759,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     },
   })
   return {
-    manager, start, setup, close, prepareMailWake, mailWakeSource: mail.wakeSource, importLegacy,
+    manager, start, setup, close, clearSession: () => resetSession(), prepareMailWake, mailWakeSource: mail.wakeSource, importLegacy,
     // Composition only: even terminal dedupe receipts own their key. A refused journal is
     // unknown, not empty; the board must quarantine rather than send those notices again.
     journal(key) { return refused ? null : notices.has(key) },

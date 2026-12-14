@@ -151,7 +151,7 @@ export function callerOf(host, service, self, member) {
     assertLive()
     return unbind
   }
-  return { caller, member, isLive, assertLive, onDispose }
+  return { caller, member, fiber, isLive, assertLive, onDispose }
 }
 
 /** Copy by index: an extension's map, iterator or species must not choose which inputs

@@ -33,7 +33,7 @@ export const DIRECT_CHANNELS = Object.freeze({
 })
 
 /**
- * @returns {{classify(message: object): string|undefined, isDirect(message: object): boolean, service: Readonly<object>}}
+ * @returns {{classify(message: object): string|undefined, isDirect(message: object): boolean, owns(kind: string, owner: object): boolean, service: Readonly<object>}}
  *   `classify`: `WAKE_ORIGIN.owner` for native owner input, `WAKE_ORIGIN.channel` for a registered
  *   adapter's input, undefined otherwise; `isDirect`: whether it is either; `service`: the traced
  *   instance member (`registerAdapter(kind) => dispose`).
@@ -43,6 +43,12 @@ export function createDirectChannels(ctx) {
   const adapters = new Map()
 
   const registered = (kind) => adapters.get(kind)?.isLive() === true
+
+  // Composition only. Two live rows of the same package do not own each other's registrations.
+  function owns(kind, owner) {
+    const registration = adapters.get(kind)
+    return kind !== DIRECT_CHANNELS.ownerKind && registration?.fiber === owner.fiber && registered(kind) && owner.isLive()
+  }
 
   function classify(message) {
     const source = message?.source
@@ -74,5 +80,5 @@ export function createDirectChannels(ctx) {
     },
   })
 
-  return Object.freeze({ classify, isDirect: (message) => classify(message) !== undefined, service })
+  return Object.freeze({ classify, owns, isDirect: (message) => classify(message) !== undefined, service })
 }
