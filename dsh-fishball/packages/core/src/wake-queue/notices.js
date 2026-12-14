@@ -11,6 +11,7 @@ import fs from 'node:fs'
 import { findPackageJSON } from 'node:module'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { types } from 'node:util'
 import { WAKE_CLASS, WAKE_ORIGIN_RULE, WAKE_REFUSAL, originOfProducer, wakeClassOf } from 'fishball-shared/wake-source'
 
 export const NOTICES = Object.freeze({
@@ -20,6 +21,9 @@ export const NOTICES = Object.freeze({
    * the caller reached it through. `noShadow` keeps that use-site context.
    */
   tracker: Symbol.for('cordis.tracker'),
+  original: Symbol.for('cordis.original'), caller: Symbol.for('cordis.caller'),
+  loader: 'loader',
+  liveStates: Object.freeze([1, 2]), // Cordis FiberState.LOADING (apply) and ACTIVE.
   trackerOptions: Object.freeze({ property: 'ctx', noShadow: true }),
   /** The fields an extension's wake may carry (contracts WakeEventInput); anything else is refused. */
   inputFields: Object.freeze(['source', 'key', 'wake', 'summary', 'payloadRef']),
@@ -80,11 +84,11 @@ function namedManifestFrom(file) {
 }
 
 /**
- * The real plugin id of a traced caller: the package of its context's loader entry, never the name a
+ * Package lookup only, not authentication: use the loader entry, never the name a
  * plugin declares for itself (the connector's contrib/identity.js rule; the sides share no module).
  * A bare specifier is its own package; a path row's package is its nearest named manifest. Undefined
  * when the context cannot be traced to a package (no entry, a `cordis:` builtin, no manifest).
- * @param {object|undefined} ctx the traced use-site context (`this.ctx`)
+ * @param {object|undefined} ctx the loader-owned context
  * @returns {string|undefined}
  */
 export function producerOf(ctx) {
@@ -104,18 +108,60 @@ export function producerOf(ctx) {
 }
 
 /**
- * The real plugin id of a public method's caller on a traced core service (`producerOf` of the
- * Cordis context its traced receiver carries), or undefined when there is none to identify: an
- * untraced, missing or detached receiver (with `noShadow` a call that loses its receiver also loses
- * its context) or a context whose package cannot be identified. Undefined is never trusted (MANAGER
- * RULING b: the producer id is verified for every public call); core's own submissions use its
- * private port.
- * @param {object|undefined} self the method's `this`
- * @returns {string|undefined}
+ * Cordis trace symbols are public. Use them only to select a candidate, never to read its
+ * plugin id or install effects. The row must own this exact context in core's loader and
+ * the fiber must still belong to core's registry. The loader returns a thenable wrapper
+ * around the fiber; its ctx.fiber is the actual registered object. Use non-strict get:
+ * plugins can register during apply, while the loader itself is still waiting for them.
  */
-export function callerOf(self) {
-  const ctx = self?.[NOTICES.trackerOptions.property]
-  return ctx === undefined ? undefined : producerOf(ctx)
+function liveFiber(host, ctx) {
+  try {
+    for (const entry of host.get(NOTICES.loader, false).entries()) {
+      if (entry.fiber?.ctx !== ctx) continue
+      const fiber = entry.fiber.ctx.fiber
+      if (fiber.ctx !== ctx || fiber.entry !== entry || fiber.uid == null || !NOTICES.liveStates.includes(fiber.state)) return
+      const runtime = host.registry.get(fiber.runtime.callback)
+      if (runtime === fiber.runtime && [...runtime.fibers].includes(fiber)) return fiber
+    }
+  } catch { /* The host or its loader may have gone away during an await. */ }
+}
+
+/** Authenticate before inspecting any public arguments. Pin the activation across awaits:
+ * Cordis can restart the same fiber with a new committed dependency set. */
+export function callerOf(host, service, self, member) {
+  let fiber
+  try {
+    if (types.isProxy(self) && self[NOTICES.original] === service) {
+      const ctx = self[NOTICES.trackerOptions.property]
+      if (ctx && self[NOTICES.caller] === ctx) fiber = liveFiber(host, ctx)
+    }
+  } catch { /* A revoked proxy or throwing trap identifies no caller. */ }
+  const invalid = () => new WakeRefusal(WAKE_REFUSAL.invalid, member)
+  const caller = fiber && producerOf(fiber.ctx)
+  if (!text(caller)) throw invalid()
+  const { ctx, committed } = fiber
+  const isLive = () => fiber.committed === committed && liveFiber(host, ctx) === fiber
+  const assertLive = () => { if (!isLive()) throw invalid() }
+  // Publish nothing until Cordis has actually installed cleanup on the authenticated owner.
+  function onDispose(release, label) {
+    assertLive()
+    let unbind
+    try { unbind = ctx.effect(() => release, label) } catch { throw invalid() }
+    if (typeof unbind !== 'function') throw invalid()
+    assertLive()
+    return unbind
+  }
+  return { caller, member, isLive, assertLive, onDispose }
+}
+
+/** Copy by index: an extension's map, iterator or species must not choose which inputs
+ * get validated or substitute an unchecked result. Holes are checked as missing items. */
+export function mapInputs(items, member, validate) {
+  const result = []
+  const length = items.length
+  if (!Number.isSafeInteger(length) || length < 0) throw new WakeRefusal(WAKE_REFUSAL.invalid, member)
+  for (let index = 0; index < length; index++) result.push(validate(items[index]))
+  return result
 }
 
 // ------------------------------------------------------------------- extension and notice inputs
@@ -204,10 +250,11 @@ export function noticeRecord(item) {
  * (each its old message's id), from the caller's reading of the session (main/index.js):
  * - `admitted`: a `user/message` with that id: positive admission evidence;
  * - `parked`: still in the restored host inbox as its plugin's notice, never admitted;
- * - `removed`: inserted into an inbox once, gone from it now, never admitted.
+ * - `removed`: explicitly cancelled by an inbox splice before admission;
+ * - `interrupted`: claimed but never admitted, so it still needs delivery.
  * Without a recorded session there is no evidence: every set is empty.
  */
-export const NO_LEGACY_EVIDENCE = Object.freeze({ admitted: new Set(), parked: new Set(), removed: new Set() })
+export const NO_LEGACY_EVIDENCE = Object.freeze({ admitted: new Set(), parked: new Set(), removed: new Set(), interrupted: new Set() })
 
 /**
  * The notices of a pre-queue journal the one-time migration hands the queue (PLAN cutover step 4),
@@ -219,14 +266,13 @@ export const NO_LEGACY_EVIDENCE = Object.freeze({ admitted: new Set(), parked: n
  * - admitted (whatever its journal state: the old producer journaled pending BEFORE submitting and
  *   accepted AFTER, so a crash can leave a pending entry whose message DSH already admitted): never
  *   imported; the caller keeps its dedupe ownership;
- * - removed (inserted, then taken out unadmitted): never imported, as an accepted waking notice
- *   that is no longer parked never was;
+ * - removed (explicitly cancelled): never imported;
  * - otherwise a pending notice (written, never handed to the session, or still parked) with its
  *   own wake bit, a held notice (accepted without a wake, not yet injected) as context (D2), and an
- *   accepted waking notice only when parked. The caller removes the inbox copy of a parked import.
+ *   accepted waking notice only when parked or interrupted. The caller removes any parked copy.
  * An accepted notice is never replayed merely because it has a wake bit.
  * @param {Iterable<object>} entries the journal's entries, folded by key
- * @param {{evidence?: {admitted: ReadonlySet<string>, parked: ReadonlySet<string>, removed: ReadonlySet<string>}, isMail: (entry: object) => boolean, pending: string, accepted: string}} options
+ * @param {{evidence?: {admitted: ReadonlySet<string>, parked: ReadonlySet<string>, removed: ReadonlySet<string>, interrupted?: ReadonlySet<string>}, isMail: (entry: object) => boolean, pending: string, accepted: string}} options
  * @returns {object[]} the entries to import, in journal order
  */
 export function journalImports(entries, { evidence = NO_LEGACY_EVIDENCE, isMail, pending, accepted }) {
@@ -236,7 +282,7 @@ export function journalImports(entries, { evidence = NO_LEGACY_EVIDENCE, isMail,
     const id = entry.notificationId
     if (admitted.has(id) || removed.has(id)) return false
     if (entry.state === pending) return true
-    return entry.state === accepted && (entry.holding === true || (entry.wake === true && parked.has(id)))
+    return entry.state === accepted && (entry.holding === true || (entry.wake === true && (parked.has(id) || evidence.interrupted?.has(id))))
   })
 }
 

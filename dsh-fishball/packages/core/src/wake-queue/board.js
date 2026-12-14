@@ -4,7 +4,7 @@
  * `manager.enqueueWake`: its one-time import of pre-queue board notices and its source view.
  */
 import { WAKE_ORIGIN, WAKE_PRODUCER, WAKE_REFUSAL } from 'fishball-shared/wake-source'
-import { NOTICES, WakeRefusal, callerOf, wakeInputOf } from './notices.js'
+import { NOTICES, WakeRefusal, callerOf, mapInputs, wakeInputOf } from './notices.js'
 import { wakeRefusal } from './store.js'
 
 /**
@@ -40,13 +40,13 @@ export const BOARD_QUEUE = Object.freeze({
  *   registered view is also withdrawn when the registering plugin's context goes away.
  * A missing view must defer board work, not authorize it or acknowledge its outcomes.
  */
-export function createBoardQueue({ driver, queue, migration, journal, imported, warn }) {
+export function createBoardQueue({ ctx, driver, queue, migration, journal, imported, warn }) {
   const board = (record) => record.origin === WAKE_ORIGIN.board
   const pendingOwned = (dedupeKey) => queue.pending().some((record) => board(record) && record.key === dedupeKey)
-  /** The caller's context when it is the board producer; else a refusal. */
   function boardCaller(self, member) {
-    if (callerOf(self) !== BOARD_QUEUE.producer) throw new WakeRefusal(WAKE_REFUSAL.invalid, member)
-    return self[NOTICES.trackerOptions.property]
+    const options = callerOf(ctx, service, self, member)
+    if (options.caller !== BOARD_QUEUE.producer) throw new WakeRefusal(WAKE_REFUSAL.invalid, member)
+    return options
   }
   /** A collected board source with each occurrence checked as the board's own input; the coordinator checks the rest. */
   function boardOnly(collected, caller) {
@@ -55,60 +55,76 @@ export function createBoardQueue({ driver, queue, migration, journal, imported, 
       if (!board(input)) throw new WakeRefusal(WAKE_REFUSAL.invalid, BOARD_QUEUE.open)
       return input
     }
-    const events = Array.isArray(collected?.events) ? collected.events.map((item) => ({ legacyId: item?.legacyId, event: inputOf(item?.event) })) : collected?.events
-    return { events, quarantined: collected?.quarantined }
+    const { events, quarantined } = collected ?? {}
+    if (!Array.isArray(events)) throw new WakeRefusal(WAKE_REFUSAL.invalid, BOARD_QUEUE.open)
+    return { events: mapInputs(events, BOARD_QUEUE.open, (item) => ({ legacyId: item?.legacyId, event: inputOf(item?.event) })), quarantined }
   }
-  let view
   let registration
+  // A fiber stops being live before Cordis finishes running its disposers.
+  const currentView = () => registration?.isLive() ? registration.view : undefined
   driver.registerSource({
     origin: WAKE_ORIGIN.board,
-    isCurrent: (record) => view?.isCurrent(record) === true,
-    present: (record) => view.present(record),
+    isCurrent: (record) => currentView()?.isCurrent(record) === true,
+    present: (record) => currentView()?.present(record),
     settle(record, outcome) {
+      const view = currentView()
       if (!view) throw wakeRefusal(WAKE_REFUSAL.unavailable)
       return view.settle(record, outcome)
     },
   })
   function changed(next) {
-    const attached = next && next !== view
-    view = next
+    const previous = registration
+    registration = next
+    previous?.unbind()
+    const view = next?.view
+    const attached = view && view !== previous?.view
     driver.recheck()
-    if (!view) return
+    if (!view || registration !== next || !next.isLive()) return
     if (attached && queue.unapplied().some(({ members }) => members.some(board))) void queue.replayOutcomes().catch(warn)
     // Holds can lift without a new occurrence. Only a withdrawn fact loses its old deadline.
     const obsolete = queue.pending().filter((record) => board(record) && view.isObsolete(record))
-    if (obsolete.length) void queue.discard(obsolete).catch(warn)
+    if (obsolete.length && registration === next && next.isLive()) void queue.discard(obsolete).catch(warn)
   }
-  return Object.freeze({
+  const service = Object.freeze({
     [NOTICES.tracker]: NOTICES.trackerOptions,
     async open() {
-      boardCaller(this, BOARD_QUEUE.open)
+      const { caller, assertLive } = boardCaller(this, BOARD_QUEUE.open)
       await imported
-      const importSource = ({ collect, cleanup }) => migration.importSource({
-        name: BOARD_QUEUE.migration, collect: async () => boardOnly(await collect(), BOARD_QUEUE.producer), cleanup,
-      })
-      return Object.freeze({ migration: Object.freeze({ importSource }), journal, pendingOwned })
+      assertLive()
+      const guarded = (fn) => (...args) => { assertLive(); return fn(...args) }
+      // Collection and cleanup run later. Pass the same guard to the coordinator for
+      // the gap between collection and the serialized queue update.
+      const importSource = async ({ collect, cleanup }) => {
+        assertLive()
+        const result = await migration.importSource({
+          name: BOARD_QUEUE.migration, assertLive, cleanup: guarded(cleanup),
+          async collect() {
+            assertLive()
+            const collected = await collect()
+            assertLive()
+            const source = boardOnly(collected, caller)
+            assertLive()
+            return source
+          },
+        })
+        assertLive()
+        return result
+      }
+      return Object.freeze({ migration: Object.freeze({ importSource }), journal: guarded(journal), pendingOwned: guarded(pendingOwned) })
     },
     setSource(next) {
-      const ctx = boardCaller(this, BOARD_QUEUE.setSource)
-      if (next !== undefined && !BOARD_QUEUE.viewMethods.every((name) => typeof next?.[name] === 'function')) {
+      const owner = boardCaller(this, BOARD_QUEUE.setSource)
+      if (next === undefined) return changed(undefined)
+      if (!BOARD_QUEUE.viewMethods.every((name) => typeof next?.[name] === 'function')) {
         throw new WakeRefusal(WAKE_REFUSAL.invalid, BOARD_QUEUE.setSource)
       }
-      // The newest registration owns the view; an older one's disposal finds itself replaced and does nothing.
-      const previous = registration
-      const mine = next === undefined ? undefined : {}
-      registration = mine
-      previous?.unbind?.()
-      if (mine) {
-        try {
-          mine.unbind = ctx.effect(() => () => {
-            if (registration !== mine) return
-            registration = undefined
-            changed(undefined)
-          }, BOARD_QUEUE.viewLabel)
-        } catch { mine.unbind = undefined }
-      }
-      changed(next)
+      // Keep the previous registration intact if installing the new effect fails.
+      const mine = { view: next, isLive: owner.isLive }
+      mine.unbind = owner.onDispose(() => {
+        if (registration === mine) changed(undefined)
+      }, BOARD_QUEUE.viewLabel)
+      changed(mine)
     },
   })
+  return service
 }

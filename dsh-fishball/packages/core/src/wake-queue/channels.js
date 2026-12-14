@@ -38,15 +38,17 @@ export const DIRECT_CHANNELS = Object.freeze({
  *   adapter's input, undefined otherwise; `isDirect`: whether it is either; `service`: the traced
  *   instance member (`registerAdapter(kind) => dispose`).
  */
-export function createDirectChannels() {
-  /** principal kind → its registration `{producer}` (a fresh object per registration). */
+export function createDirectChannels(ctx) {
+  /** Each registration owns its kind only for the lifetime of that activation. */
   const adapters = new Map()
+
+  const registered = (kind) => adapters.get(kind)?.isLive() === true
 
   function classify(message) {
     const source = message?.source
     if (source?.kind !== HOST.userSource) return undefined
     if (source.principal === undefined) return WAKE_ORIGIN.owner
-    return adapters.has(source.principal?.kind) ? WAKE_ORIGIN.channel : undefined
+    return registered(source.principal?.kind) ? WAKE_ORIGIN.channel : undefined
   }
 
   const service = Object.freeze({
@@ -60,17 +62,15 @@ export function createDirectChannels() {
      * @returns {() => void}
      */
     registerAdapter(kind) {
-      const producer = callerOf(this)
-      if (producer === undefined || typeof kind !== 'string' || kind === '' || kind === DIRECT_CHANNELS.ownerKind) {
+      const registration = callerOf(ctx, service, this, DIRECT_CHANNELS.register)
+      if (typeof kind !== 'string' || kind === '' || kind === DIRECT_CHANNELS.ownerKind) {
         throw new WakeRefusal(WAKE_REFUSAL.invalid, DIRECT_CHANNELS.register)
       }
-      if (adapters.has(kind)) throw new WakeRefusal(WAKE_REFUSAL.conflict, DIRECT_CHANNELS.register)
-      const registration = Object.freeze({ producer })
-      adapters.set(kind, registration)
+      if (registered(kind)) throw new WakeRefusal(WAKE_REFUSAL.conflict, DIRECT_CHANNELS.register)
       const release = () => { if (adapters.get(kind) === registration) adapters.delete(kind) }
-      let unbind
-      try { unbind = this[NOTICES.trackerOptions.property].effect(() => release, DIRECT_CHANNELS.label) } catch { unbind = undefined }
-      return () => { release(); unbind?.() }
+      const unbind = registration.onDispose(release, DIRECT_CHANNELS.label)
+      adapters.set(kind, registration)
+      return () => { release(); unbind() }
     },
   })
 

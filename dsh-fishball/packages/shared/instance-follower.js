@@ -11,20 +11,20 @@ import { SEAM_PAGE_STREAM, UI_INSTANCE } from './ui-seam.js'
 const TRACE = Object.freeze({
   tracker: Symbol.for('cordis.tracker'), original: Symbol.for('cordis.original'),
   missing: 'Tracked fishballInstance proxy has no Cordis original',
-  untracked: 'fishballInstance is a proxy Cordis did not create',
+  untracked: 'fishballInstance proxy has no Cordis tracker',
+  unreadable: 'Cannot read fishballInstance proxy metadata',
+  // Cordis adds a layer per traced view. Bound work even if every trap returns a fresh proxy.
+  maxLayers: 32,
+  tooDeep: 'fishballInstance proxy chain exceeds the traversal limit',
   cyclic: 'fishballInstance proxy chain loops back on itself',
 })
 
 const isObject = (value) => value !== null && (typeof value === 'object' || typeof value === 'function')
 
 /**
- * The verified raw identity behind `instance`. Cordis's original symbol names only the immediate
- * target of one traced proxy, and that target may itself be a traced proxy (a service reached
- * through another traced view), so the whole chain is followed until a value that is not a proxy.
- * Every proxy on the way must be one Cordis traced (it carries the tracker) and supply an object
- * original; a proxy without the tracker, a missing or non-object original, or a chain that comes back
- * to a proxy already seen is refused, so a proxy can never reach the identity comparison. A value
- * that is not a proxy (the provider's raw instance, also carrying the tracker; or none) is itself.
+ * Follow the immediate targets of nested Cordis views for instance comparison only. A tracker
+ * and original are public metadata, not proof of a proxy's provenance or its caller's identity.
+ * Raw values (including an absent service) compare as themselves.
  * @throws {TypeError} for a chain that cannot be verified
  */
 function rawIdentity(instance) {
@@ -32,16 +32,21 @@ function rawIdentity(instance) {
   let current = instance
   while (types.isProxy(current)) {
     if (seen.has(current)) throw new TypeError(TRACE.cyclic)
+    if (seen.size >= TRACE.maxLayers) throw new TypeError(TRACE.tooDeep)
     seen.add(current)
-    if (!current[TRACE.tracker]) throw new TypeError(TRACE.untracked)
-    const original = current[TRACE.original]
+    let tracker, original
+    try {
+      tracker = current[TRACE.tracker]
+      if (tracker) original = current[TRACE.original]
+    } catch { throw new TypeError(TRACE.unreadable) }
+    if (!tracker) throw new TypeError(TRACE.untracked)
     if (!isObject(original) || original === current) throw new TypeError(TRACE.missing)
     current = original
   }
   return current
 }
 
-/** Cordis creates a new proxy on each get. Compare verified raw identities only; keep the caller's
+/** Cordis creates a new proxy on each get. Compare raw identities only; keep the caller's
  * traced instance for every service call so manager methods can identify the submitting plugin. */
 export function sameInstance(left, right) {
   return rawIdentity(left) === rawIdentity(right)
