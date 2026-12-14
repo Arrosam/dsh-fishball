@@ -244,7 +244,7 @@ function mountPrivateSkills(agentCtx, live, { manager, store }) {
 }
 
 // DSH invokes the factory synchronously and owns disposal through control.signal.
-function registerLibrary(registry, logger, { name, reader }, Provider = LazyRootProvider) {
+function registerLibrary(registry, logger, { name, reader }, Provider = StandardProvider) {
   let registration
   registry.registerProvider((control) => {
     const provider = new Provider(name, reader, logger, control)
@@ -278,6 +278,18 @@ class LazyRootProvider {
   }
   async list(options) { return (await this.#provider()).list(options) }
   async get(candidate, options) { return (await this.#provider()).get(candidate, options) }
+}
+
+// DSH invalidates all providers together. Private reloads must not rescan the immutable
+// package. Cache only successful discovery for this generation, never instruction loads.
+class StandardProvider extends LazyRootProvider {
+  #catalog
+  async list(options) {
+    if (this.#catalog) return this.#catalog
+    const listed = await super.list(options)
+    if (Array.isArray(listed) || listed.complete) this.#catalog = listed
+    return listed
+  }
 }
 
 // Filter parsed names on every discovery, before DSH resolves duplicates by rank and order.
