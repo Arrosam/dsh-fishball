@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import { ops as coreOps, prepare, ready } from '../support/core-world-ext.mjs'
+import { MAIL_WORLD as F } from './mail-wake-fixture.mjs'
+import { loadCaller } from './traced-receiver.mjs'
+
+export { prepare, ready }
+
+export function ops(input) {
+  const { ctx, world } = input
+  const base = coreOps(input)
+  return {
+    ...base,
+    async publishedCapabilities() {
+      const board = await loadCaller(ctx.root, 'fishball-taskboard')
+      const adapter = await loadCaller(ctx.root, 'dsh-qq-adapter')
+      const { boardQueue, manager } = board.instance
+      // An authenticated control on the very same published instance.
+      await manager.enqueueWake([])
+      const result = {}
+      const checks = {
+        open: async () => { assert.equal(typeof (await boardQueue.open()).migration.importSource, 'function') },
+        setSource: () => boardQueue.setSource(undefined),
+        registerAdapter: () => adapter.instance.directChannels.registerAdapter('qq')(),
+      }
+      for (const [name, call] of Object.entries(checks)) {
+        try { await call(); result[name] = true } catch (error) { result[name] = error.code ?? error.message }
+      }
+      return result
+    },
+    async refusedReset({ sessionId, registration, history }) {
+      const agent = await world.agentOf(sessionId)
+      const { instance, unload } = await loadCaller(ctx.root, 'dsh-qq-adapter')
+      const { manager, directChannels } = instance
+      directChannels.registerAdapter(registration)
+      try {
+        for (const kind of history) {
+          const source = { kind: 'user' }
+          if (kind !== null) source.principal = { kind, id: 'fixture' }
+          await base.steerFrom({ sessionId, source, text: 'origin control' })
+          await world.whenIdle(agent)
+        }
+        const snapshot = () => ({ id: manager.sessionId(), events: agent.session.snapshotEvents().length,
+          state: agent.status, pending: [...agent.inbox.nextStep, ...agent.inbox.nextTurn] })
+        const before = snapshot()
+        assert.equal(before.id, sessionId)
+        await assert.rejects(manager.clearSession(), { code: 'wake-invalid' })
+        assert.deepEqual(snapshot(), before)
+        assert.equal(await world.agentOf(sessionId), agent)
+        return true
+      } finally { await unload() }
+    },
+    async legacyHistory({ sessionId, messages }) {
+      const agent = await world.agentOf(sessionId)
+      const { inbox, session } = agent
+      assert.equal(inbox.hasPending, false)
+      const [canceled, admitted, interrupted] = messages
+      // Only DSH writes the splice records. Both a claim and a cancellation remove
+      // a message, but only the latter carries an explicit cancellation outcome.
+      for (const message of messages) inbox.append(F.inbox, message)
+      assert.equal(inbox.remove(canceled.id), true)
+      const claim = () => inbox.claim(F.inbox, 1)
+      assert.deepEqual(claim().map(({ id }) => id), [admitted.id])
+      session.append(F.event.message, admitted, { surfaceOp: 'append' })
+      assert.deepEqual(claim().map(({ id }) => id), [interrupted.id])
+      await ctx.sessions.flush(session)
+      const events = session.snapshotEvents()
+      const removals = events.filter(({ type, data }) => type === F.event.splice && data.removedCount)
+      assert.deepEqual(removals.map(({ data }) => data.outcome), ['canceled', undefined, undefined])
+      return path.join(ctx.get('profileContext').home, F.journal)
+    },
+  }
+}

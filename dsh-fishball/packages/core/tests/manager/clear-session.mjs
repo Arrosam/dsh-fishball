@@ -3,7 +3,7 @@
  * requirements only (registration-free; manager.test.mjs registers them):
  * - the manager session's clear() (src/manager/session.js) in the in-process DSH of ./inproc.mjs, with a fake of
  *   dsh-workspace's public registry API (create(path) → {sessionIds, attachSession(id)}, archiveSession(id, options));
- * - the service facade's manager.clearSession() (src/manager/service.js) over a bound fake session port.
+ * - the private owner clear and public adapter clear (src/manager/service.js) over a bound fake session port.
  * Requirement facts are restated in CLEAR below, never read from the implementation.
  */
 import assert from 'node:assert/strict'
@@ -14,6 +14,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { INPROC, coreModule, eventually, gate, openInproc } from './inproc.mjs'
+import { callerHost, rejectedCalls } from './traced-receiver.mjs'
 import { MAIL_WORLD } from './mail-wake-fixture.mjs'
 import { T, busyOn, name, userTurn } from './reminder-fixture.mjs'
 
@@ -39,6 +40,7 @@ const CLEAR = Object.freeze({
   membership: Object.freeze({ empty: 'empty', oldOnly: 'old only', oldAndOthers: 'old + others (old twice)' }),
   missing: Object.freeze({ create: 'create', archiveSession: 'archiveSession', both: 'create and archiveSession' }),
   distinctAfterTwo: 3,
+  adapter: 'dsh-qq-adapter', kind: 'qq', invalid: 'wake-invalid',
   service: Object.freeze({
     closed: 'closed', errorName: 'ExtensionError',
     clear: 'manager.clearSession', ensure: 'manager.ensureSession',
@@ -385,8 +387,8 @@ function registerSessionClear() {
 
 // ================================================================== service manager.clearSession()
 const agentOf = (id) => ({ id, session: { id } })
-/** The service over a fake row context and a bound fake session port; `port.clearImpl` is replaceable per case. */
-async function serviceWorld(t) {
+/** The service over an installed loader and a bound session port; `port.clearImpl` is replaceable per case. */
+async function serviceWorld(t, registration = CLEAR.kind) {
   const tmp = await realpath(os.tmpdir())
   const home = await mkdtemp(path.join(tmp, CLEAR.service.home))
   t.after(async () => {
@@ -394,19 +396,36 @@ async function serviceWorld(t) {
     await rm(home, { recursive: true, force: true })
   })
   const { createManagerService } = await coreModule(INPROC.modules.service)
-  const quiet = () => {}
-  const logger = () => ({ warn: quiet, info: quiet, debug: quiet, error: quiet })
-  const ctx = { get: (service) => (service === INPROC.services.profileContext ? { home } : undefined), on: () => quiet, logger }
-  const service = createManagerService(ctx)
+  const { createDirectChannels } = await coreModule(path.resolve(import.meta.dirname, '../../src/wake-queue/channels.js'))
+  const host = await callerHost(t)
+  host.ctx.provide(INPROC.services.profileContext, { home })
+  const channels = createDirectChannels(host.ctx)
+  const discard = t.mock.fn()
+  const service = createManagerService(host.ctx, { channels, queue: { discard } })
+  host.publish({ manager: service.manager, directChannels: channels.service })
+  const row = await host.load(CLEAR.adapter)
+  const manager = row.instance.manager
+  const unregister = row.instance.directChannels.registerAdapter(registration)
+  const mail = { pluginId: MAIL_WORLD.pluginId, dedupeKey: MAIL_WORLD.pluginId + ':cold', text: 'cold', state: MAIL_WORLD.state.pending }
+  const journal = path.join(home, MAIL_WORLD.journal)
+  await fs.promises.writeFile(journal, JSON.stringify(mail) + '\n')
+  await service.start()
   const port = { calls: { clear: 0 }, current: agentOf(CLEAR.service.oldId), clearImpl: async () => agentOf(CLEAR.service.newId) }
   service.bind({
     activate: async () => port.current,
     activateAttached: async () => port.current,
-    clear: async () => { port.calls.clear += 1; port.current = await port.clearImpl(); return port.current },
+    async clear({ around }) {
+      port.calls.clear += 1
+      await around(async () => { port.current = await port.clearImpl() })
+      return port.current
+    },
     sessionId: () => port.current.id,
   })
   t.after(() => service.close())
-  return { service, port }
+  const delivery = () => manager.mailWakeStatus(mail.dedupeKey)
+  const snapshot = async () => ({ id: manager.sessionId(), clears: port.calls.clear, discards: discard.mock.callCount(),
+    delivery: await delivery(), journal: await readFile(journal, CLEAR.encoding) })
+  return { service, manager, host, port, snapshot, delivery, unregister }
 }
 const closedAs = (member) => (e) => e?.name === CLEAR.service.errorName && e?.code === CLEAR.service.closed && e?.member === member
 
@@ -417,6 +436,49 @@ function holds(agent, text) {
 }
 
 function registerServiceClear() {
+  // No originating-kind port exists on the shared manager. A real, registered
+  // adapter still cannot clear it. The owner uses the separate composition port.
+  test('CLR-AUTH public reset cannot invoke the private owner path', async (t) => {
+    const { service, manager, snapshot } = await serviceWorld(t)
+    service.markReady()
+    const before = await snapshot()
+    assert.equal(before.delivery, 'pending')
+    assert.notEqual(service.clearSession, manager.clearSession)
+    await assert.rejects(manager.clearSession(), { code: CLEAR.invalid })
+    await assert.rejects(manager.clearSession({ authorize: () => true }), { code: CLEAR.invalid })
+    assert.deepEqual(await snapshot(), before, 'never entered cancellation/archive or changed mail or queue')
+    assert.equal(await service.clearSession(), CLEAR.service.newId)
+  })
+
+  test('CLR-AUTH caller matrix and registration loss while waiting for readiness', async (t) => {
+    const { host, service, manager, snapshot, unregister } = await serviceWorld(t)
+    const calls = await rejectedCalls(t, host, CLEAR.adapter, 'manager', service.manager, 'clearSession')
+    const other = await host.load(CLEAR.adapter)
+    calls.sibling = () => other.instance.manager.clearSession()
+    const before = await snapshot()
+    const waiting = manager.clearSession()
+    unregister()
+    service.markReady()
+    await assert.rejects(waiting, { code: CLEAR.invalid })
+    for (const [label, call] of Object.entries(calls)) await assert.rejects(call, { code: CLEAR.invalid }, label)
+    assert.deepEqual(await snapshot(), before)
+  })
+
+  for (const succeeds of [false, true]) test('CLR-AUTH cold mail settles only after switch: ' + succeeds, async (t) => {
+    const { service, port, delivery } = await serviceWorld(t)
+    service.markReady()
+    const failure = new Error('switch failed')
+    port.clearImpl = async () => {
+      assert.equal(await delivery(), 'pending', 'mail changed before switching')
+      if (!succeeds) throw failure
+      return agentOf(CLEAR.service.newId)
+    }
+    if (succeeds) assert.equal(await service.clearSession(), CLEAR.service.newId)
+    else await assert.rejects(service.clearSession(), failure)
+    assert.equal(port.calls.clear, 1)
+    assert.equal(await delivery(), succeeds ? 'unresolved' : 'pending')
+  })
+
   test(name('CLR-SVC-ST-02', 'notify switched away', 'a notify() that activated the old manager but enters the notice queue\'s serial section after clearSession switched it re-activates and is accepted into the NEW session, never the old one'), T, async (t) => {
     const { w } = await clearWorld(t, { members: CLEAR.members }, { service: true })
     const N = CLEAR.service.notice
@@ -435,7 +497,7 @@ function registerServiceClear() {
     const first = w.service.manager.notify(notice(N.first, true))
     await eventually(() => flush.held)
     let cleared = false
-    const clearing = w.service.manager.clearSession().finally(() => { cleared = true })
+    const clearing = w.service.clearSession().finally(() => { cleared = true })
     await sleep(INPROC.wait.quietMs)
     assert.equal(cleared, false, 'harness: clearSession did not wait for the notice holding the serial section')
     assert.equal(w.manager.sessionId(), idOf(old), 'harness: the manager switched while the serial section was held')
@@ -456,7 +518,7 @@ function registerServiceClear() {
   test(name('CLR-SVC-ST-01', 'gate', 'clearSession waits for markReady before calling session.clear, then resolves to the fresh live agent id'), T, async (t) => {
     const { service, port } = await serviceWorld(t)
     let settled = false
-    const clearing = service.manager.clearSession().finally(() => { settled = true })
+    const clearing = service.clearSession().finally(() => { settled = true })
     await sleep(INPROC.wait.quietMs)
     assert.equal(port.calls.clear, 0, 'session.clear ran before markReady')
     assert.equal(settled, false, 'clearSession settled before markReady')
@@ -467,19 +529,19 @@ function registerServiceClear() {
   test(name('CLR-SVC-EP-01', 'ready', 'after markReady, clearSession resolves to the id of the live agent session.clear returned'), T, async (t) => {
     const { service, port } = await serviceWorld(t)
     service.markReady()
-    assert.equal(await service.manager.clearSession(), CLEAR.service.newId)
+    assert.equal(await service.clearSession(), CLEAR.service.newId)
     assert.equal(port.calls.clear, 1)
   })
   test(name('CLR-SVC-DT-01', 'closed before', 'after close(), clearSession rejects ExtensionError closed naming manager.clearSession; session.clear never runs'), T, async (t) => {
     const { service, port } = await serviceWorld(t)
     service.markReady()
     service.close()
-    await assert.rejects(service.manager.clearSession(), closedAs(CLEAR.service.clear))
+    await assert.rejects(service.clearSession(), closedAs(CLEAR.service.clear))
     assert.equal(port.calls.clear, 0)
   })
   test(name('CLR-SVC-DT-01', 'pending before ready', 'close while clearSession and ensureSession wait for ready: each is rejected closed naming its own member'), T, async (t) => {
     const { service, port } = await serviceWorld(t)
-    const clearing = service.manager.clearSession()
+    const clearing = service.clearSession()
     const ensuring = service.manager.ensureSession()
     await sleep(INPROC.wait.quietMs)
     service.close()
@@ -492,7 +554,7 @@ function registerServiceClear() {
     const hold = gate()
     port.clearImpl = async () => { await hold.wait(); return agentOf(CLEAR.service.newId) }
     service.markReady()
-    const clearing = service.manager.clearSession()
+    const clearing = service.clearSession()
     await eventually(() => port.calls.clear === 1)
     service.close()
     await assert.rejects(clearing, closedAs(CLEAR.service.clear))

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import path from 'node:path'
-import { receiverOf } from './manager/traced-receiver.mjs'
+import { callerHost, impersonator } from './manager/traced-receiver.mjs'
 import { setImmediate } from 'node:timers/promises'
 import { coreModule, openInproc, INPROC } from './manager/inproc.mjs'
 import { keys, event, observations, blockedFlush, START, EDGE, SECOND, WINDOW } from './manager/wake-world.mjs'
@@ -37,7 +37,9 @@ async function host(t) {
   const { queue, disk } = await storage(t)
   const { createWakeDriver } = await load('driver')
   const { createDirectChannels } = await load('channels')
-  const channels = createDirectChannels()
+  const adapters = await callerHost(t)
+  const channels = createDirectChannels(adapters.ctx)
+  adapters.publish({ directChannels: channels.service })
   const driver = createWakeDriver({ queue, activate: world.activate, now: () => Date.now(), logger: console, isDirectInput: channels.isDirect })
   t.after(() => driver.close())
   await driver.prepare(live)
@@ -49,7 +51,7 @@ async function host(t) {
   const enqueue = (events) => queue.enqueue([events].flat().map((e) => ({ origin: 'plugin', ...e })))
   return {
     ...observations(t, live, requests, world.p[INPROC.llm].createUserMessage),
-    directChannels: channels.service, manager: live, driver, queue, disk, enqueue, requests, control, t, ctx: world.ctx,
+    channels, adapters, manager: live, driver, queue, disk, enqueue, requests, control, t, ctx: world.ctx,
   }
 }
 
@@ -111,8 +113,16 @@ scenario('namespace, caller snapshot and conflict: refused arrays cannot leak a 
 }, 1)
 
 for (const [channel, at, method] of [[null, WINDOW - EDGE], [null, WINDOW], [null, EDGE, 'steer'], ['QQ', EDGE], ['Matrix', EDGE]]) {
-  scenario('D1/D3: ' + (channel ?? 'owner') + ' drains in place at ' + at + ' ms', async ({ enqueue, direct, directChannels, inputs, tick, turns, t }) => {
-    if (channel) t.after(directChannels.registerAdapter.call(receiverOf(channel), channel))
+  scenario('D1/D3: ' + (channel ?? 'owner') + ' drains in place at ' + at + ' ms', async ({ enqueue, direct, channels, adapters, inputs, tick, turns, t }) => {
+    if (channel) {
+      const isDirect = (kind) => channels.isDirect({ source: { kind: 'user', principal: { kind, id: channel } } })
+      assert.throws(() => channels.service.registerAdapter.call(impersonator(channel), channel), { code: 'wake-invalid' })
+      assert.equal(isDirect(channel), false)
+      const { instance } = await adapters.load(channel)
+      t.after(instance.directChannels.registerAdapter(channel))
+      assert.equal(isDirect(channel), true)
+      assert.equal(isDirect(channel.toLowerCase()), false)
+    }
     await enqueue([event('context', false), event('pending')])
     // At equality, the direct insertion wins before the timer callback runs.
     t.mock.timers.setTime(Date.now() + at)

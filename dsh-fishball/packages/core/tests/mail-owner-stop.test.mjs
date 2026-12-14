@@ -55,6 +55,8 @@ async function fixture(t) {
     notify: (notice) => child.call('managerNotify', notice),
     delivery: (notice) => child.call('mailDelivery', { dedupeKey: notice.dedupeKey }),
     snapshot: () => session('mailSnapshot'),
+    resume: () => child.call('resumeMailAfterOwnerStop'),
+    refresh: () => child.call('refreshMailPolicy'),
     idle: () => session('mailWaitIdle'),
     turnAs: (source, text = 'FBTEST message') => session('turnAs', { source, text }),
     async busy() {
@@ -149,6 +151,20 @@ test('MAIL-OWNER-ST: the hold survives a restart and non-owner chat, the owner m
   await f.turnAs(OWNER)
   await f.reboot(true)
   await assertDelivered(f, mail('rb-1'))
+})
+
+test('MAIL-OWNER-ST: explicit mail-row Resume clears a real Stop durably without waking on its own', options, async (t) => {
+  const f = await fixture(t)
+  const notice = mail('explicit-resume')
+  await f.ownerStop()
+  await f.refresh()
+  await assertHeld(f, notice)
+  const before = await f.snapshot()
+  await f.resume()
+  await f.idle()
+  assert.equal((await f.snapshot()).turns, before.turns)
+  await f.reboot(true)
+  await assertDelivered(f, notice)
 })
 
 test('MAIL-OWNER-EP: a turn ended by another cancel reason does not hold mail', options, async (t) => {

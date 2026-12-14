@@ -201,7 +201,7 @@ async function assertRefused(f, before, facts, label) {
   await assert.rejects(f.notify(notice), unavailable, label + ': mail was not refused ' + TEST.unavailable)
   await assert.rejects(f.delivery(notice), label + ': mailWakeStatus answered while the journal is refused')
   await assert.rejects(f.stopped(), label + ': mailWakeStopped answered while the journal is refused')
-  await assert.rejects(f.resumeAfterStop(), label + ': resumeMailWakeAfterOwnerStop answered while the journal is refused')
+  await assert.rejects(f.resumeAfterStop(), unavailable, label + ': resumeMailWakeAfterOwnerStop answered while the journal is refused')
   await f.idle()
   const after = await f.snapshot()
   assert.equal(after.turns, before.turns, label + ': the manager woke while the journal is refused')
