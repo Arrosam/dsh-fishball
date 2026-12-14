@@ -20,6 +20,7 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { importBound } from 'fishball-test-helpers/bind'
+import { queuePorts } from '../support/queue-ports.mjs'
 import { importDsh } from 'fishball-test-helpers/dsh'
 import { sleep, until } from 'fishball-test-helpers/wait'
 
@@ -29,6 +30,7 @@ const SRC = path.join(import.meta.dirname, '..', '..', 'src')
 /** DSH's own package and service names (installed SDK), and the fixture world (test data). */
 export const INPROC = Object.freeze({
   cordis: 'cordis',
+  wake: Object.freeze({ json: 'dsh-storage-json', domain: 'dsh-storage-domain', backend: 'json', dir: 'wake', quietSeconds: 0 }),
   llm: 'dsh-llm',
   persistence: 'dsh-session-persistence-jsonl',
   sessionPersistence: 'dsh-session-persistence',
@@ -171,11 +173,11 @@ export async function openInproc(t, options = {}) {
 
   const sessionMod = await coreModule(INPROC.modules.session)
   const service = options.service ? (await coreModule(INPROC.modules.service)).createManagerService(ctx) : undefined
-  let reminders
+  let reminders, wake
   const setupScopes = []
   const manager = sessionMod.createManagerSession(ctx, {
     setup: async (agentCtx, live) => { setupScopes.push(agentCtx); reminders?.registerTools(agentCtx.tools); await service?.setup(agentCtx, live) },
-    published: async (live) => { await service?.published(live) },
+    published: async (live) => { await service?.published(live); wake?.driver.bind(live) },
     prepareMailWake: service?.prepareMailWake,
     model: options.model ?? (() => undefined),
   })
@@ -189,7 +191,18 @@ export async function openInproc(t, options = {}) {
   service?.markReady()
   if (options.reminders) {
     const remindersMod = await coreModule(INPROC.modules.reminders)
-    reminders = remindersMod.createReminders(ctx, { resolveAgent: (id, next) => manager.resolveAgent(id, next) })
+    const config = INPROC.wake
+    const storage = await importDsh(config.domain)
+    await ctx.plugin(await importDsh(config.json), { root: path.join(root, config.dir) }).await()
+    await ctx.plugin(storage, { backend: config.backend, routes: {} }).await()
+    wake = await queuePorts({ ctx, storage, delaySeconds: () => config.quietSeconds, activate: () => manager.activate() })
+    const { driver, queue, migration } = wake
+    reminders = remindersMod.createReminders(ctx, { resolveAgent: manager.resolveAgent, deferStart: true, enqueueWake: queue.enqueue })
+    await reminders.wakeSource.ready
+    driver.registerSource(reminders.wakeSource)
+    await queue.replayOutcomes()
+    await reminders.start(migration)
+    await driver.start()
   }
 
   let closed = false
@@ -237,6 +250,7 @@ export async function openInproc(t, options = {}) {
     async close() {
       if (closed) return
       closed = true
+      await wake?.close()
       reminders?.close()
       service?.close()
       manager.close()

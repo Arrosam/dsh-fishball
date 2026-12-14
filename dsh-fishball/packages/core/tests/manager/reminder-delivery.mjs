@@ -14,6 +14,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test from 'node:test'
+import { decodeWakeSource } from 'fishball-shared/wake-source'
 import { sleep } from 'fishball-test-helpers/wait'
 import { INPROC, coreModule, eventually, openInproc, recurringClock } from './inproc.mjs'
 import {
@@ -98,7 +99,7 @@ export function registerReminderDeliveryCases() {
     await fillToBound(w)
     await makeOneShotDue(clock, w, title, marker)
     const admission = await admittedOnce(w, marker, (predicate) => clock.eventually(predicate))
-    assert.equal(admission.data.source?.kind, RFIX.source, 'the reminder\'s admission source')
+    assert.deepEqual(decodeWakeSource(admission.data).map(({ origin }) => origin), [RFIX.source], 'the reminder\'s admission source')
     assert.ok(await clock.eventually(async () => !(await listedTitles(w)).includes(title)), 'the delivered one-shot was not removed')
     assert.equal(storeText(w).includes(marker), false, 'the delivered one-shot is still in the store file')
   })
