@@ -139,10 +139,36 @@ export const PENDING_REQUESTS = Object.freeze({
   }),
   /** The occurrence key, unique within the producer: the manager session and the work turn end's sequence (ARCH "Source contracts"). */
   key: (sessionId, turnEndSeq) => `${sessionId}:${turnEndSeq}`,
+  /**
+   * The pre-queue reminder's notice key (its `dedupeKey` before card F), read back only by the
+   * one-time journal migration (`reminderKeyOfLegacy`): `<pluginId>:<sessionId>:<turnEndSeq>`, the
+   * sequence a whole number written in decimal.
+   */
+  legacyKey: Object.freeze({ separator: ':', turnEndSeq: /^(?:0|[1-9]\d*)$/ }),
   log: Object.freeze({ ports: 'undecided-request reminder: onTurnEnd and enqueueWake are required', readFailed: 'undecided-request reminder: a target could not be read (%s)', enqueueFailed: 'undecided-request reminder not queued (%s)' }),
 })
 
 const P = PENDING_REQUESTS
+
+/**
+ * The queue key (`PENDING_REQUESTS.key`) of a pre-queue reminder's notice key
+ * (`PENDING_REQUESTS.legacyKey`), or undefined when that key is malformed or names a session other
+ * than `sessionId`, the recorded manager session: only that session's reminder can still be current.
+ * The same turn end keeps its identity; no turn-end fact is made up.
+ * @param {unknown} dedupeKey
+ * @param {string|undefined} sessionId
+ * @returns {string|undefined}
+ */
+export function reminderKeyOfLegacy(dedupeKey, sessionId) {
+  const { separator, turnEndSeq } = P.legacyKey
+  const prefix = P.pluginId + separator
+  if (typeof dedupeKey !== 'string' || !dedupeKey.startsWith(prefix) || typeof sessionId !== 'string' || sessionId === '') return undefined
+  const rest = dedupeKey.slice(prefix.length)
+  const at = rest.lastIndexOf(separator)
+  const seq = rest.slice(at + 1)
+  if (at < 0 || rest.slice(0, at) !== sessionId || !turnEndSeq.test(seq) || !Number.isSafeInteger(Number(seq))) return undefined
+  return P.key(sessionId, Number(seq))
+}
 
 // Older reminders were intentionally private; notice-era ones carried this stamp so cold
 // reconciliation never promotes their old prose or guesses from text or wall-clock time. Queue-era

@@ -298,7 +298,11 @@ export function createInterception({ ledger, registry, delivery, link, logger })
   /**
    * Startup reconciliation from the durable ledger, before any intake (S2 §2.2). It must run once
    * the plugins of this Fishball DSH have had their chance to register (after app ready), since an
-   * open record goes back to "the same plugin" only if that plugin is registered (R-INT-04).
+   * open record goes back to "the same plugin" only if that plugin is registered (R-INT-04). That is
+   * the registration barrier: a plugin registers its interceptor when it attaches to the published
+   * instance, never behind a later readiness of its own (main/index.js start order).
+   * Best effort, unlike the migration steps before it: a failure is logged and the barrier still
+   * resolves, so intake proceeds; the records it did not reach wait for the next start.
    * - offered: the crash came before `accept` → Fishball once (S2 row 20).
    * - open: offered again to the same plugin under a new attempt, keeping its durable state (it
    *   dedupes by `eventId`; `accept` resolves true, and a handler that just returns closes it), or

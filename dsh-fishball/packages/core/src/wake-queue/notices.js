@@ -103,24 +103,31 @@ export function producerOf(ctx) {
   }
 }
 
+/**
+ * The real plugin id of a public method's caller on a traced core service (`producerOf` of the
+ * Cordis context its traced receiver carries), or undefined when there is none to identify: an
+ * untraced, missing or detached receiver (with `noShadow` a call that loses its receiver also loses
+ * its context) or a context whose package cannot be identified. Undefined is never trusted (MANAGER
+ * RULING b: the producer id is verified for every public call); core's own submissions use its
+ * private port.
+ * @param {object|undefined} self the method's `this`
+ * @returns {string|undefined}
+ */
+export function callerOf(self) {
+  const ctx = self?.[NOTICES.trackerOptions.property]
+  return ctx === undefined ? undefined : producerOf(ctx)
+}
+
 // ------------------------------------------------------------------- extension and notice inputs
 
 /**
- * The queue input (contracts CoreWakeInput) of one occurrence an extension submits, or a
- * `wake-invalid` refusal. Checked synchronously at the boundary, on a JSON snapshot of the caller's
- * data, before any await:
- * - `caller`: the traced caller's real plugin id (`producerOf`). When the call was traced the
- *   `source` must be that id and its origin's rule must admit extensions (MANAGER RULING b); a
- *   traced call whose package cannot be identified is refused. An untraced call (null) is trusted,
- *   the interim rule until the cutover traces fishballInstance (card O); then only core's own
- *   callers are untraced.
- * - the origin is derived from `source` (`originOfProducer`), never named by the caller; the class
- *   it gets for `wake` must exist (`wakeClassOf`): a non-waking heartbeat, say, is refused.
- * @param {unknown} raw
- * @param {{caller: string|undefined|null, member: string}} options `caller` null: untraced
- * @returns {Readonly<object>} the CoreWakeInput
+ * The CoreWakeInput of one occurrence, or a `wake-invalid` refusal, checked on a JSON snapshot of
+ * the data: shape, the origin derived from `source` (`originOfProducer`, never named by the
+ * caller) and a class for `wake` (`wakeClassOf`: a non-waking heartbeat, say, is refused). It
+ * authenticates nobody: `wakeInputOf` adds the producer check for an extension, and only core's
+ * private port uses this alone (`coreWakeInputOf`).
  */
-export function wakeInputOf(raw, { caller, member }) {
+function checkedInputOf(raw, member) {
   const refuse = () => new WakeRefusal(WAKE_REFUSAL.invalid, member)
   let input
   try { input = JSON.parse(JSON.stringify(raw)) } catch { throw refuse() }
@@ -130,22 +137,53 @@ export function wakeInputOf(raw, { caller, member }) {
   if (payloadRef !== undefined && !plain(payloadRef)) throw refuse()
   const origin = originOfProducer(source)
   if (wakeClassOf(origin, wake) === undefined) throw refuse()
-  if (caller !== null && (caller !== source || !WAKE_ORIGIN_RULE[origin].extension)) throw refuse()
   return Object.freeze({ origin, source, key, wake, summary, ...(payloadRef !== undefined ? { payloadRef } : {}) })
 }
 
 /**
- * A legacy notice's wake input (ARCH "Input contract": notify is only an ingress adapter). Its
- * namespace is its plugin id, its key the notice's dedupe key, its summary the notice text; the
+ * The queue input (contracts CoreWakeInput) of one occurrence an extension submits, or a
+ * `wake-invalid` refusal. Checked synchronously at the boundary, before any await
+ * (`checkedInputOf`), and authenticated (MANAGER RULING b): `caller` must be the real plugin id
+ * of an identified Cordis caller (`producerOf`), the `source` must be that id, and its origin's
+ * rule must admit extensions. A missing caller (an untraced or detached receiver: with
+ * `noShadow` a call that loses its receiver also loses its context) or an unidentified one is
+ * refused like any other invalid input; nothing reaching the public manager is trusted. Core's own
+ * submissions never come through here: they use the private port (`coreWakeInputOf`).
+ * @param {unknown} raw
+ * @param {{caller: string|undefined, member: string}} options
+ * @returns {Readonly<object>} the CoreWakeInput
+ */
+export function wakeInputOf(raw, { caller, member }) {
+  const input = checkedInputOf(raw, member)
+  if (!text(caller) || caller !== input.source || !WAKE_ORIGIN_RULE[input.origin].extension) throw new WakeRefusal(WAKE_REFUSAL.invalid, member)
+  return input
+}
+
+/**
+ * Core's private port: the CoreWakeInput of an occurrence core itself submits, never reachable from
+ * the manager object. Its only users convert records core already holds (a journal entry
+ * `manager.notify` authenticated when it was written, a pre-queue journal row), so it checks their
+ * shape and derives their origin but has no caller to authenticate.
+ * @param {unknown} raw
+ * @param {string} member
+ */
+export const coreWakeInputOf = (raw, member) => checkedInputOf(raw, member)
+
+/**
+ * A legacy notice as a wake occurrence (ARCH "Input contract": notify is only an ingress adapter).
+ * Its namespace is its plugin id, its key the notice's dedupe key, its summary the notice text; the
  * stable notification id and the optional plugin record ride in `payloadRef`, so the record is
  * written when the notice is admitted (`noticeRecord`), not when it is queued.
- * @param {{pluginId: string, dedupeKey: string, text: string, wake: boolean, record?: object, notificationId: string}} entry
+ * @param {{pluginId: string, dedupeKey: string, text: string, wake: boolean, record?: object, notificationId?: string}} entry
  */
-export function noticeInputOf(entry, options) {
+export function noticeEventOf(entry) {
   const { ref: R } = NOTICES
   const payloadRef = { [R.notificationId]: entry.notificationId, ...(entry.record !== undefined ? { [R.record]: entry.record } : {}) }
-  return wakeInputOf({ source: entry.pluginId, key: entry.dedupeKey, wake: entry.wake === true, summary: entry.text, payloadRef }, options)
+  return { source: entry.pluginId, key: entry.dedupeKey, wake: entry.wake === true, summary: entry.text, payloadRef }
 }
+
+/** A journal entry core holds as its queue input, through the private port (`coreWakeInputOf`). */
+export const noticeInputOf = (entry, member) => coreWakeInputOf(noticeEventOf(entry), member)
 
 /**
  * The plugin record a legacy notice asked for, to append when its item is admitted: `{type, data}`
@@ -162,23 +200,44 @@ export function noticeRecord(item) {
 // ------------------------------------------------------------------- journal conversion
 
 /**
- * The notices of a pre-queue journal the one-time migration hands the queue (PLAN cutover step 4).
- * A pre-queue entry still carries the message notify built for it (`message`); an entry written
- * since carries only its notification id, and a crash before its queue write is replayed by plain
- * re-enqueue, not by this migration. Mail entries are excluded (they keep their own stronger
- * evidence) and so are retired ones. Of the rest:
- * - a pending notice (written, never handed to the session): its own wake bit;
- * - a held notice (accepted without a wake, not yet injected): context (D2);
- * - an accepted waking notice whose notification id (its message id) is in `parked` (positively
- *   identified by the caller as still parked, unadmitted, in the restored host inbox).
+ * What the manager session's own history proves about the pre-queue notices, by notification id
+ * (each its old message's id), from the caller's reading of the session (main/index.js):
+ * - `admitted`: a `user/message` with that id: positive admission evidence;
+ * - `parked`: still in the restored host inbox as its plugin's notice, never admitted;
+ * - `removed`: inserted into an inbox once, gone from it now, never admitted.
+ * Without a recorded session there is no evidence: every set is empty.
+ */
+export const NO_LEGACY_EVIDENCE = Object.freeze({ admitted: new Set(), parked: new Set(), removed: new Set() })
+
+/**
+ * The notices of a pre-queue journal the one-time migration hands the queue (PLAN cutover step 4),
+ * decided against the session's evidence before anything is selected (audit B3). A pre-queue entry
+ * still carries the message notify built for it (`message`); an entry written since carries only its
+ * notification id, and a crash before its queue write is replayed by plain re-enqueue, not by this
+ * migration. Mail entries are excluded (they keep their own stronger evidence) and so are retired
+ * ones. Of the rest, in this order:
+ * - admitted (whatever its journal state: the old producer journaled pending BEFORE submitting and
+ *   accepted AFTER, so a crash can leave a pending entry whose message DSH already admitted): never
+ *   imported; the caller keeps its dedupe ownership;
+ * - removed (inserted, then taken out unadmitted): never imported, as an accepted waking notice
+ *   that is no longer parked never was;
+ * - otherwise a pending notice (written, never handed to the session, or still parked) with its
+ *   own wake bit, a held notice (accepted without a wake, not yet injected) as context (D2), and an
+ *   accepted waking notice only when parked. The caller removes the inbox copy of a parked import.
  * An accepted notice is never replayed merely because it has a wake bit.
  * @param {Iterable<object>} entries the journal's entries, folded by key
- * @param {{parked?: ReadonlySet<string>, isMail: (entry: object) => boolean, pending: string, accepted: string}} options
+ * @param {{evidence?: {admitted: ReadonlySet<string>, parked: ReadonlySet<string>, removed: ReadonlySet<string>}, isMail: (entry: object) => boolean, pending: string, accepted: string}} options
  * @returns {object[]} the entries to import, in journal order
  */
-export function journalImports(entries, { parked = new Set(), isMail, pending, accepted }) {
-  return [...entries].filter((entry) => entry.message !== undefined && !isMail(entry) && !entry.retired && (
-    entry.state === pending || (entry.state === accepted && (entry.holding === true || (entry.wake === true && parked.has(entry.notificationId))))))
+export function journalImports(entries, { evidence = NO_LEGACY_EVIDENCE, isMail, pending, accepted }) {
+  const { admitted, parked, removed } = evidence
+  return [...entries].filter((entry) => {
+    if (entry.message === undefined || isMail(entry) || entry.retired) return false
+    const id = entry.notificationId
+    if (admitted.has(id) || removed.has(id)) return false
+    if (entry.state === pending) return true
+    return entry.state === accepted && (entry.holding === true || (entry.wake === true && parked.has(id)))
+  })
 }
 
 // ------------------------------------------------------------------- the combined message's content
