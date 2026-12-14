@@ -13,9 +13,14 @@ export interface FishballQuestion {
   readonly id: string
   readonly question: string
   readonly header?: string
-  /** `approve: true` marks the one option that approves a high-risk permission request (src/asks/high-risk.js). */
-  readonly options?: readonly { readonly label: string; readonly description?: string; readonly approve?: true }[]
+  /**
+   * `approve: true` marks the one option that approves a high-risk permission request (src/asks/high-risk.js);
+   * `needsNote: true` an option that is answered only with the user's text (`custom`) beside it.
+   */
+  readonly options?: readonly { readonly label: string; readonly description?: string; readonly approve?: true; readonly needsNote?: true }[]
   readonly multi_select?: boolean
+  /** An answer must pick an option: text alone is refused (a skip stays a skip). Required on a question with an `approve` option. */
+  readonly choiceRequired?: true
   /** Required with an `approve` option: the one request it approves (approvalId, or a prompt's promptId). */
   readonly request?: { readonly sessionId: string; readonly requestId: string }
   /** Optional: the managed-session request this question asks the user about (its approvalId); not reminded while pending. */

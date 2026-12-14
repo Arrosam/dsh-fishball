@@ -10,11 +10,13 @@ const objectOf = (properties, required) => ({ type: 'object', properties, requir
  * allow needs the user's answer). Language-free, so core can tell it apart whatever the label says
  * (src/asks/high-risk.js). At most one per question, and only on a single-choice question.
  */
-const option = objectOf({ label: string, description: string, [QUESTION_CARD.approveFlag]: { type: 'boolean' } }, ['label'])
+const flag = { type: 'boolean' }
+const option = objectOf({ label: string, description: string, [QUESTION_CARD.approveFlag]: flag, [QUESTION_CARD.needsNoteFlag]: flag }, ['label'])
 /** The request an approve option authorises (QUESTION_CARD.requestField), or the one a question is about (aboutField): the same shape. */
 const request = objectOf({ [QUESTION_CARD.requestFields.sessionId]: string, [QUESTION_CARD.requestFields.requestId]: string }, Object.values(QUESTION_CARD.requestFields))
 const question = objectOf({
-  id: string, header: string, question: string, [QUESTION_CARD.invalid.detailField]: string, options: arrayOf(option), multi_select: { type: 'boolean' },
+  id: string, header: string, question: string, [QUESTION_CARD.invalid.detailField]: string, options: arrayOf(option), multi_select: flag,
+  [QUESTION_CARD.choiceRequiredFlag]: flag,
   [QUESTION_CARD.requestField]: request, [QUESTION_CARD.aboutField]: request,
   [QUESTION_CARD.notice.flag]: { type: 'boolean', description: 'true for information that needs no reply: give no options (never invent acknowledgement options); the card shows only Skip. No options, multi_select or request.' },
 }, ['id', 'question'])
@@ -60,6 +62,9 @@ function repeats(values) {
   })
 }
 
+/** Each of `fields` of `item` that is given but not a boolean. */
+const flagProblems = (path, item, fields) => fields.filter((field) => !optional(item[field], isBoolean)).map((field) => at(`${path}.${field}`, RULE.flag))
+
 function optionProblems(path, options) {
   if (!Array.isArray(options)) return [at(path, RULE.options)]
   const problems = options.flatMap((item, index) => {
@@ -69,7 +74,7 @@ function optionProblems(path, options) {
     return [
       ...(nonBlank(item.label) ? [] : [at(`${here}.label`, RULE.text)]),
       ...(optional(item.description, isString) ? [] : [at(`${here}.description`, RULE.optionalText)]),
-      ...(optional(item[QUESTION_CARD.approveFlag], isBoolean) ? [] : [at(`${here}.${QUESTION_CARD.approveFlag}`, RULE.flag)]),
+      ...flagProblems(here, item, [QUESTION_CARD.approveFlag, QUESTION_CARD.needsNoteFlag]),
     ]
   })
   const labels = options.map((item) => (isRecord(item) && nonBlank(item.label) ? item.label : undefined))
@@ -120,6 +125,21 @@ function approveProblems(path, { options, multi_select, [QUESTION_CARD.requestFi
   return approves === undefined ? [at(field, RULE.requestNeeded)] : []
 }
 
+const CHOICE = QUESTION_CARD.choiceRequiredFlag
+const NEEDS_NOTE = QUESTION_CARD.needsNoteFlag
+const approves = ({ options }) => Array.isArray(options) && options.some((item) => isRecord(item) && item[QUESTION_CARD.approveFlag] === true)
+/**
+ * An approval question requires a choice (the owner, 2026-12-15): typed text alone never approves, so the card
+ * holds text without an option back instead of sending a reply the user may take for a yes. Checked on what is
+ * offered (offerProblems), never on a stored record: an approval card an earlier build filed must still load.
+ */
+const approveChoiceProblems = (path, item) => (approves(item) && item[CHOICE] !== true ? [at(`${path}.${CHOICE}`, RULE.approveChoice)] : [])
+/** A question that requires a choice must offer one (a notice is refused for the flag itself, noticeProblems). */
+function choiceProblems(path, { options, [CHOICE]: required, [QUESTION_CARD.notice.flag]: notice }) {
+  if (required !== true || notice === true) return []
+  return Array.isArray(options) && options.length > 0 ? [] : [at(`${path}.${CHOICE}`, RULE.choiceOptions)]
+}
+
 const NOTICE = QUESTION_CARD.notice
 /**
  * A notice has no option at all (the owner, 2026-12-13): options omitted, or the empty list questionsOf stores
@@ -132,7 +152,7 @@ function noticeProblems(path, item) {
   const { options } = item
   return [
     ...(options === undefined || (Array.isArray(options) && options.length === 0) ? [] : [at(`${path}.options`, RULE.noticeOptions)]),
-    ...['multi_select', QUESTION_CARD.requestField, QUESTION_CARD.approveFlag].filter((field) => item[field] !== undefined).map((field) => at(`${path}.${field}`, RULE.noticeOnly)),
+    ...['multi_select', QUESTION_CARD.requestField, QUESTION_CARD.approveFlag, CHOICE].filter((field) => item[field] !== undefined).map((field) => at(`${path}.${field}`, RULE.noticeOnly)),
   ]
 }
 
@@ -153,9 +173,10 @@ export function questionProblems(questions, path = QUESTION_CARD.invalid.field) 
       ...(optional(item.header, isString) ? [] : [at(`${here}.header`, RULE.optionalText)]),
       ...textProblems(`${here}.${DETAIL}`, item[DETAIL], LIMIT.detailChars),
       ...(item.options === undefined ? [] : optionProblems(`${here}.options`, item.options)),
-      ...(optional(item.multi_select, isBoolean) ? [] : [at(`${here}.multi_select`, RULE.flag)]),
+      ...flagProblems(here, item, ['multi_select', CHOICE]),
       ...Object.entries(QUESTION_CARD.invalid.misnamed).filter(([wrong]) => Object.hasOwn(item, wrong)).map(([wrong, right]) => at(`${here}.${wrong}`, RULE.misnamed(right))),
       ...approveProblems(here, item),
+      ...choiceProblems(here, item),
       ...noticeProblems(here, item),
       ...(optional(item[QUESTION_CARD.aboutField], isRequest) ? [] : [at(`${here}.${QUESTION_CARD.aboutField}`, RULE.about)]),
     ]
@@ -166,11 +187,13 @@ export function questionProblems(questions, path = QUESTION_CARD.invalid.field) 
 
 /**
  * Every problem of questions about to be offered to the user (an ask_user call, a provider's projected
- * card): questionProblems, then the labels the composer could not tell apart (composerLabelProblems).
+ * card): questionProblems, then an approval that does not require a choice (approveChoiceProblems) and the labels
+ * the composer could not tell apart (composerLabelProblems).
  */
 export function offerProblems(questions, path = QUESTION_CARD.invalid.field) {
   const composer = Array.isArray(questions)
-    ? questions.flatMap((item, index) => (isRecord(item) ? composerLabelProblems(`${path}[${index}].options`, item.options) : []))
+    ? questions.flatMap((item, index) => (isRecord(item)
+      ? [...approveChoiceProblems(`${path}[${index}]`, item), ...composerLabelProblems(`${path}[${index}].options`, item.options)] : []))
     : []
   return [...questionProblems(questions, path), ...composer]
 }
@@ -218,7 +241,7 @@ export function askProblems(input) {
 
 export function questionsOf(questions) {
   if (questionProblems(questions).length > 0) return undefined
-  return questions.map(({ id, header, question, [DETAIL]: detail, options: given, multi_select, [QUESTION_CARD.requestField]: approves, [QUESTION_CARD.aboutField]: about, [NOTICE.flag]: notice }) => {
+  return questions.map(({ id, header, question, [DETAIL]: detail, options: given, multi_select, [CHOICE]: choiceRequired, [QUESTION_CARD.requestField]: approves, [QUESTION_CARD.aboutField]: about, [NOTICE.flag]: notice }) => {
     // A notice stores an explicit empty list: the card and the deck read "no options" the same either way.
     const options = notice === true ? [] : given
     return {
@@ -226,8 +249,11 @@ export function questionsOf(questions) {
       ...(notice === true ? { [NOTICE.flag]: true } : {}),
       ...(header === undefined ? {} : { header }),
       ...(detail === undefined ? {} : { [DETAIL]: detail }),
-      ...(options === undefined ? {} : { options: options.map(({ label, description, [QUESTION_CARD.approveFlag]: approve }) => ({ label, ...(description === undefined ? {} : { description }), ...(approve === true ? { [QUESTION_CARD.approveFlag]: true } : {}) })) }),
+      ...(options === undefined ? {} : { options: options.map(({ label, description, [QUESTION_CARD.approveFlag]: approve, [NEEDS_NOTE]: needsNote }) => ({
+        label, ...(description === undefined ? {} : { description }), ...(approve === true ? { [QUESTION_CARD.approveFlag]: true } : {}), ...(needsNote === true ? { [NEEDS_NOTE]: true } : {}),
+      })) }),
       ...(multi_select === undefined ? {} : { multi_select }),
+      ...(choiceRequired === true ? { [CHOICE]: true } : {}),
       ...(approves === undefined ? {} : { [QUESTION_CARD.requestField]: requestOf(approves) }),
       ...(about === undefined ? {} : { [QUESTION_CARD.aboutField]: requestOf(about) }),
     }
@@ -243,6 +269,21 @@ export function withdrawalOf(input) {
 /** A skipped answer: no option and no text (the persona's "empty selections ... mean skipped"). */
 export const isSkip = ({ selected, custom }) => selected.length === 0 && !custom
 
+/** A note as core keeps it: trimmed, without the deck's composer mark (QUESTION_CARD.composerMark). */
+const noteOf = (custom) => custom?.replaceAll(QUESTION_CARD.composerMark, '').trim()
+/**
+ * Whether `answer` (`{selected, custom}`, custom normalized) is one `question` takes (the owner, 2026-12-15): its
+ * options are the question's, a single-choice question takes at most one, and one option with a note is valid; a
+ * `choiceRequired` question refuses a note without an option, a `needsNote` option refuses to go without one.
+ * A skip (no option, no note) is always taken.
+ */
+function takesAnswer({ options, multi_select, [CHOICE]: choiceRequired }, { selected, custom }) {
+  const chosen = selected.map((label) => options?.find((option) => option.label === label))
+  if (chosen.includes(undefined) || (multi_select !== true && selected.length > 1)) return false
+  if (choiceRequired === true && selected.length === 0 && custom) return false
+  return custom ? true : !chosen.some((option) => option[NEEDS_NOTE] === true)
+}
+
 /** Normalize submitted answers in question order. An empty item is a skip, not permission. */
 export function answersOf(questions, answers) {
   if (!Array.isArray(answers) || answers.length === 0 || !answers.every((item) => isRecord(item)
@@ -250,14 +291,13 @@ export function answersOf(questions, answers) {
     && unique(item.selected) && optional(item.custom, isString))) return undefined
   const byId = new Map(answers.map((item) => [item.id, item]))
   const checked = []
-  for (const { id, options, multi_select } of questions) {
-    const answer = byId.get(id)
+  for (const question of questions) {
+    const answer = byId.get(question.id)
     if (answer === undefined) continue
     const { selected } = answer
-    const custom = answer.custom?.trim()
-    if (multi_select !== true && selected.length + (custom ? 1 : 0) > 1) return undefined
-    if (selected.some((label) => !options?.some((option) => option.label === label))) return undefined
-    checked.push({ id, selected: [...selected], ...(custom ? { custom } : {}) })
+    const custom = noteOf(answer.custom)
+    if (!takesAnswer(question, { selected, custom })) return undefined
+    checked.push({ id: question.id, selected: [...selected], ...(custom ? { custom } : {}) })
   }
   return checked.length === answers.length ? checked : undefined
 }
