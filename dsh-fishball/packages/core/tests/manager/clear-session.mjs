@@ -100,6 +100,11 @@ async function clearWorld(t, registryOptions = {}, worldOptions = {}) {
   fake.root = w.root
   return { w, fake }
 }
+async function publicManager(w, pluginId) {
+  publishInstance(w.ctx, { manager: w.service.manager })
+  return (await loadCaller(w.ctx, pluginId)).instance.manager
+}
+
 /** Holds the manager `agent` in a running user turn (released at teardown). */
 async function holdBusy(w, agent) {
   const busy = busyOn(INPROC.busyText)
@@ -479,11 +484,31 @@ function registerServiceClear() {
     assert.equal(await delivery(), succeeds ? 'unresolved' : 'pending')
   })
 
+  test(name('CLR-SVC-ST-03', 'retired scope', 'a late setup during archive mounts only on the new manager'), T, async (t) => {
+    const { w, fake } = await clearWorld(t, {}, { service: true })
+    const manager = await publicManager(w, CLEAR.adapter)
+    const oldId = await manager.ensureSession()
+    const hold = gate()
+    fake.archiveHold = hold.wait()
+    const mounts = []
+    const clearing = w.service.clearSession()
+    try {
+      assert.ok(await eventually(() => fake.archived().length))
+      assert.equal(w.manager.ownsSession(oldId), false)
+      assert.equal(manager.sessionId(), undefined)
+      manager.registerSetup(CLEAR.adapter, (_, live) => { mounts.push(idOf(live)) })
+      await sleep(INPROC.wait.quietMs)
+      assert.deepEqual(mounts, [])
+    } finally { hold.open() }
+    const fresh = await clearing
+    assert.notEqual(fresh, oldId)
+    assert.deepEqual(mounts, [fresh])
+  })
+
   test(name('CLR-SVC-ST-02', 'notify switched away', 'a notice queued while clear stops the old manager reaches the NEW session, never the old one'), T, async (t) => {
     const { w, fake } = await clearWorld(t, { members: CLEAR.members }, { service: true })
     const N = CLEAR.service.notice
-    publishInstance(w.ctx, { manager: w.service.manager })
-    const { instance: { manager } } = await loadCaller(w.ctx, N.pluginId)
+    const manager = await publicManager(w, N.pluginId)
     const notify = (row) => manager.notify({ pluginId: N.pluginId, dedupeKey: N.key + row, text: N.text + row, wake: true })
     const old = await w.manager.activateAttached()
     // Notify queues, it no longer activates or holds a session flush. Hold the actual

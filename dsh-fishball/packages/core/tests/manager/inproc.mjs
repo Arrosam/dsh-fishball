@@ -185,7 +185,10 @@ export async function openInproc(t, options = {}) {
   const manager = sessionMod.createManagerSession(ctx, {
     setup: async (agentCtx, live) => { setupScopes.push(agentCtx); reminders?.registerTools(agentCtx.tools); await service?.setup(agentCtx, live) },
     published: async (live) => { await service?.published(live); wake?.driver.bind(live) },
-    unpublished: (live) => wake?.driver.unbind(live),
+    unpublished(live) {
+      service?.unpublished(live)
+      wake?.driver.unbind(live)
+    },
     prepareMailWake: service?.prepareMailWake,
     model: options.model ?? (() => undefined),
   })

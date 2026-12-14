@@ -178,6 +178,7 @@ export async function apply(ctx, config) {
       }
     },
     unpublished(live) {
+      service.unpublished(live)
       if (published === live) published = undefined
       driver.unbind(live)
     },

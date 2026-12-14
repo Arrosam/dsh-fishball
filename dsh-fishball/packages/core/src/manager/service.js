@@ -97,11 +97,11 @@ function createSerial() {
  * @param {{onTurnEnd(listener: Function): () => void}} [options.turns] the driver's turn facts
  *   (S/wake-queue/driver.js); without it `onTurnEnd` is refused `wake-unavailable`.
  * @returns {{manager: Readonly<object>, coreSetup: Readonly<object>, clearSession(): Promise<string>, setup(agentCtx: object, live: object): Promise<void>,
- *   published(live: object): Promise<void>, start(): Promise<void>, close(): void,
+ *   published(live: object): Promise<void>, unpublished(live: object): void, start(): Promise<void>, close(): void,
  *   markReady(): void, resumePending(): Promise<void>, importLegacy(options?: {evidence?: {admitted, parked, removed, interrupted?}}): Promise<string[]>,
  *   journal(key: string): boolean|null, legacyKey(notificationId: string): string|undefined,
  *   legacyJournal(): readonly Readonly<{notificationId: string, pluginId: string}>[]|null,
- *   bind(session: {activate: Function, activateAttached: Function, clear: Function, sessionId: Function, exclusivePrincipalKind?: Function}): void}}
+ *   bind(session: {activate: Function, activateAttached: Function, clear: Function, sessionId: Function, ownsSession?: Function, exclusivePrincipalKind?: Function}): void}}
  *   setup and published are the manager session's options of the same names; bind takes that
  *   session (src/manager/session.js) before anything activates it.
  */
@@ -289,8 +289,12 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     warned.add(pluginId)
     logger?.warn('extension callback failed (%s, %s)', pluginId, MEMBER.setup)
   }
-  async function apply(registration, agentCtx, live) {
-    const active = () => !closed && !registration.disposed && (!registration.owner || registration.owner.isLive())
+  async function apply(registration, state) {
+    const { ctx: agentCtx, live } = state
+    // Initial setup precedes publication and workspace attachment. Check the
+    // composition itself and the session authority, not public sessionId().
+    const active = () => !closed && current === state && session?.ownsSession?.(live.id) !== false
+      && !registration.disposed && (!registration.owner || registration.owner.isLive())
     if (!active()) return
     let fiber
     let failed = false
@@ -330,7 +334,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     }, { global: true })
     registrations.add(registration)
     if (current && !current.settingUp) {
-      void apply(registration, current.ctx, current.live).catch(() => { warn(pluginId) })
+      void apply(registration, current).catch(() => { warn(pluginId) })
     }
     return () => removeSetup(registration)
   }
@@ -347,7 +351,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     const state = { ctx: agentCtx, live, settingUp: true }
     current = state
     try {
-      for (const registration of registrations) await apply(registration, agentCtx, live)
+      for (const registration of registrations) await apply(registration, state)
     } finally { state.settingUp = false }
   }
   function userTexts({ limit, maxChars }) {
@@ -809,6 +813,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
         .map(({ notificationId, pluginId }) => Object.freeze({ notificationId, pluginId })))
     },
     published: prepareMailWake,
+    unpublished(live) { if (current?.live === live) current = undefined },
     /** Wire to this generation's appReady.onReady only; inert once closed (or repeated). */
     markReady() { if (!closed) { ready = true; readiness.resolve(); mail.refresh() } },
     async resumePending() {
