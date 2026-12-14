@@ -664,18 +664,35 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     }
     await enqueueMail(entries, events, MEMBER.enqueue)
   }
-  /**
-   * `manager.onTurnEnd` (contracts FishballWakeManager): the driver's turn facts. A traced caller's
-   * subscription also ends with that plugin's context, so an unloaded plugin leaves no listener.
-   */
+  // Install cleanup before publishing a callback. Registration can synchronously unload
+  // the owner (mail projects immediately), before its disposer has even been returned.
+  function ownedRegistration(owner, label, register) {
+    let release
+    const dispose = () => {
+      const off = release
+      release = undefined
+      off?.()
+    }
+    const unbind = owner.onDispose(dispose, label)
+    try {
+      release = register()
+      owner.assertLive()
+    } catch (error) {
+      unbind()
+      dispose()
+      throw error
+    }
+    return () => unbind()
+  }
+  /** Any authenticated plugin may subscribe, only for the lifetime of that activation. */
   function onTurnEnd(listener) {
+    const owner = callerOf(ctx, manager, this, MEMBER.turnEnd)
     if (typeof listener !== 'function') throw new TypeError(MANAGER_SERVICE.listenerMessage)
     if (closed) throw new WakeRefusal(WAKE_REFUSAL.closed, MEMBER.turnEnd)
     if (typeof turns?.onTurnEnd !== 'function') throw new WakeRefusal(WAKE_REFUSAL.unavailable, MEMBER.turnEnd)
-    const off = turns.onTurnEnd(listener)
-    let unbind
-    try { unbind = this?.[NOTICES.trackerOptions.property]?.effect(() => off, MANAGER_SERVICE.turnEndLabel) } catch { unbind = undefined }
-    return () => { off(); unbind?.() }
+    return ownedRegistration(owner, MANAGER_SERVICE.turnEndLabel, () => turns.onTurnEnd((fact) => {
+      if (owner.isLive()) listener(fact)
+    }))
   }
 
   function close() {
@@ -705,19 +722,8 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     registerMailWakePolicy(canWake) {
       const owner = mailCaller(this, MEMBER.registerMail)
       if (typeof canWake !== 'function') throw new TypeError(MAIL_WAKE.invalid)
-      // Registration immediately projects pending mail, so install cleanup before the first
-      // callback. A callback can itself unload the plugin before register returns.
-      let release
-      const unbind = owner.onDispose(() => release?.(), MANAGER_SERVICE.mailPolicyLabel)
-      try {
-        release = mail.register((request) => owner.isLive() && canWake(request) === true && owner.isLive())
-        owner.assertLive()
-      } catch (error) {
-        release?.()
-        unbind()
-        throw error
-      }
-      return () => unbind()
+      return ownedRegistration(owner, MANAGER_SERVICE.mailPolicyLabel, () =>
+        mail.register((request) => owner.isLive() && canWake(request) === true && owner.isLive()))
     },
     refreshMailWakePolicy() {
       mailCaller(this, MEMBER.refreshMail)
