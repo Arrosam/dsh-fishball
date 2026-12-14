@@ -293,6 +293,28 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
     /** The members a handoff still tracks, or an empty list. */
     members: (messageId) => handoffs.get(messageId) ?? Object.freeze([]),
     /**
+     * Whether durable state proves `messageId` is this queue's composite of exactly `items` (its
+     * decoded non-legacy items, in message order): the id is the one `messageIdOf` gives their seqs,
+     * and every item is a stored record: pending with the same seq, origin, class and identity, or
+     * settled as terminal under this very message id. An id that merely carries the prefix proves
+     * nothing (ARCH "Restart": remove only proven queue-owned restored copies).
+     * @param {string} messageId
+     * @param {readonly {seq: number, origin: string, class: string, source: string, key: string}[]} items
+     */
+    ownsCopy(messageId, items) {
+      if (closed || !isWakeMessageId(messageId) || items.length === 0) return false
+      const seqs = items.map((item) => item.seq)
+      if (new Set(seqs).size !== seqs.length || messageIdOf(seqs) !== messageId) return false
+      const { pending, terminal } = store.read()
+      const stored = new Map(pending.map((record) => [record.seq, record]))
+      const ended = new Set(terminal.filter((entry) => entry.messageId === messageId).map(identityOf))
+      return items.every((item) => {
+        const record = stored.get(item.seq)
+        if (record === undefined) return ended.has(identityOf(item))
+        return record.origin === item.origin && record.class === item.class && identityOf(record) === identityOf(item)
+      })
+    },
+    /**
      * Returns a handoff's members (those of `seqs`, default all) to pending with their stored
      * deadlines, not a fresh debounce: no admission happened. Returns the restored records.
      */

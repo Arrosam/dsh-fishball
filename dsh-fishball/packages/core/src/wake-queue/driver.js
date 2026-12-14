@@ -37,7 +37,7 @@ import { HOST } from '../events/constants.js'
 import { codeOf } from '../events/diagnostics.js'
 import { createHandover } from '../events/handover.js'
 import { CONNECTOR_WAKE } from '../events/wake.js'
-import { buildWakeMessage, freezeWakeMessage, verifyAdmission } from './message.js'
+import { buildWakeMessage, freezeWakeMessage, isWakeMessage, verifyAdmission } from './message.js'
 import { isWakeMessageId, messageIdOf } from './queue.js'
 import { WAKE_STORE } from './store.js'
 
@@ -64,6 +64,7 @@ export const WAKE_DRIVER = Object.freeze({
     notBound: 'the wake queue has due work but no published manager to hand it to; it checks again later',
     handOverFailed: 'wake %s could not be handed over (%s); its members wait again',
     settleFailed: 'wake %s: its outcome could not be recorded (%s)',
+    restoredKept: 'restored message %s carries the wake id prefix but no proof the queue owns it; it is left in place',
     listenerFailed: 'a turn-end listener failed (%s)',
   }),
 })
@@ -485,13 +486,21 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     },
     /**
      * The session's `agent/created` hook, before DSH releases restored input: every composite copy
-     * left in the inbox is removed as core's housekeeping (its members are still durable and pending,
-     * so the next take carries them; one this process handed is given back first).
+     * left in the inbox that the queue provably owns is removed as core's housekeeping (its members
+     * are still durable, so the next take carries the pending ones; one this process handed is given
+     * back first). Proof needs both the composite source (a `fishball-wake` source of typed items
+     * whose seqs give this id) and the durable queue state (queue.js `ownsCopy`); a message with
+     * only the id prefix is left in place, never deleted (ARCH "Restart").
      */
     prepare(agent) {
       for (const message of [...(agent.inbox?.nextTurn ?? []), ...(agent.inbox?.nextStep ?? [])]) {
         if (!isWakeMessageId(message.id)) continue
-        if (decodeWakeSource(message).some(isMail)) mail()?.unarm(agent, message.id)
+        const items = isWakeMessage(message) ? decodeWakeSource(message) : []
+        if (items.some(({ legacy }) => legacy) || !queue.ownsCopy(message.id, items)) {
+          warn(WAKE_DRIVER.log.restoredKept, message.id)
+          continue
+        }
+        if (items.some(isMail)) mail()?.unarm(agent, message.id)
         handover.removeCopy(agent, message.id)
         if (frozen.has(message.id)) giveBack(message.id)
       }
