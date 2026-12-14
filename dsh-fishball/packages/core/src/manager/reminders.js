@@ -681,17 +681,19 @@ export function createReminders(ctx, options = {}) {
    * records its receipt; dismissed (a Stop of its claiming turn, a removal) and discarded (withdrawn
    * or obsolete before handoff) do not; either way a one-shot reminder is removed and a recurring one
    * moves on to its next occurrence, since the queue holds a settled key as terminal and would never
-   * hand it over again. Idempotent: an occurrence no longer pending (settled before, or its reminder
-   * changed or deleted meanwhile) is left alone. Rejects when the store could not record it, so the
-   * queue keeps the outcome and replays it.
+   * hand it over again. Idempotent: an occurrence positively absent from the loaded store (settled
+   * before, or its reminder changed or deleted meanwhile) is left alone. Rejects when the store could
+   * not record it, and when it cannot say: a store that could not be read (`storeClosed`) or a
+   * closed producer proves no absence, so the queue keeps the outcome and replays it.
    */
   function settle(item, outcome) {
     if (!Object.values(WAKE_STORE.outcome).includes(outcome)) return Promise.reject(new TypeError(MESSAGE.outcome))
     return mutate(async () => {
       // A replayed outcome can come before the store loaded: read it first, never settle against an empty list.
       await ready
+      if (closed || storeClosed) unavailable()
       const task = taskOfItem(item)
-      if (closed || task === undefined) return
+      if (task === undefined) return
       const index = tasks.indexOf(task)
       const { pending } = task
       const settledAt = new Date().toISOString()
