@@ -269,7 +269,8 @@ export const NO_LEGACY_EVIDENCE = Object.freeze({ admitted: new Set(), parked: n
  * - removed (explicitly cancelled): never imported;
  * - otherwise a pending notice (written, never handed to the session, or still parked) with its
  *   own wake bit, a held notice (accepted without a wake, not yet injected) as context (D2), and an
- *   accepted waking notice only when parked or interrupted. The caller removes any parked copy.
+ *   accepted waking notice when parked. DSH retains parked injected context. A claim, however,
+ *   removes either kind before admission, so recover interrupted claims with their original bit.
  * An accepted notice is never replayed merely because it has a wake bit.
  * @param {Iterable<object>} entries the journal's entries, folded by key
  * @param {{evidence?: {admitted: ReadonlySet<string>, parked: ReadonlySet<string>, removed: ReadonlySet<string>, interrupted?: ReadonlySet<string>}, isMail: (entry: object) => boolean, pending: string, accepted: string}} options
@@ -282,7 +283,7 @@ export function journalImports(entries, { evidence = NO_LEGACY_EVIDENCE, isMail,
     const id = entry.notificationId
     if (admitted.has(id) || removed.has(id)) return false
     if (entry.state === pending) return true
-    return entry.state === accepted && (entry.holding === true || (entry.wake === true && (parked.has(id) || evidence.interrupted?.has(id))))
+    return entry.state === accepted && (entry.holding === true || evidence.interrupted?.has(id) || (entry.wake === true && parked.has(id)))
   })
 }
 

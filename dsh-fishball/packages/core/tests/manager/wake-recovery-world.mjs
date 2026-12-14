@@ -50,19 +50,22 @@ export function ops(input) {
         return true
       } finally { await unload() }
     },
-    async legacyHistory({ sessionId, messages }) {
+    async legacyHistory({ sessionId, messages, target }) {
       const agent = await world.agentOf(sessionId)
       const { inbox, session } = agent
       assert.equal(inbox.hasPending, false)
-      const [canceled, admitted, interrupted] = messages
+      const [canceled, admitted, interrupted, parked] = messages
       // Only DSH writes the splice records. Both a claim and a cancellation remove
       // a message, but only the latter carries an explicit cancellation outcome.
-      for (const message of messages) inbox.append(F.inbox, message)
+      for (const message of [canceled, admitted]) inbox.append(target, message)
       assert.equal(inbox.remove(canceled.id), true)
-      const claim = () => inbox.claim(F.inbox, 1)
+      const claim = () => inbox.claim(target, 1)
       assert.deepEqual(claim().map(({ id }) => id), [admitted.id])
       session.append(F.event.message, admitted, { surfaceOp: 'append' })
+      // A step claim drains the whole batch, unlike a turn claim.
+      inbox.append(target, interrupted)
       assert.deepEqual(claim().map(({ id }) => id), [interrupted.id])
+      if (parked) inbox.append(target, parked)
       await ctx.sessions.flush(session)
       const events = session.snapshotEvents()
       const removals = events.filter(({ type, data }) => type === F.event.splice && data.removedCount)
