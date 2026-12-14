@@ -191,6 +191,28 @@ test('TBWN-EP-01: a hostile task title (quotes, a newline, an instruction) is JS
   assert.ok(!text.split('\n').some((line) => line.startsWith(HOSTILE_TITLE.split('\n')[1])), 'the title broke onto its own line: ' + text)
 })
 
+test('TBWN-ADMISSION-AGE: continuous unattended time and admission history survive restart', async (t) => {
+  const f = seam(t, [{ title: 'Unattended since creation', session: 'initial', kind: 'unattended' }])
+  const [id] = f.taskIds
+  const history = () => f.store.read().wakes[id]
+  let lastSeq = 0
+  for (const [index, age] of [AGE.zero, AGE.gap, AGE.twoGaps].entries()) {
+    if (index) f.advance(TEST_INTERVAL_MS)
+    if (age === AGE.twoGaps) {
+      const saved = structuredClone(history())
+      f.restart()
+      assert.deepEqual(history(), saved)
+    }
+    await f.evaluate(index + 1)
+    assert.equal(f.notices.length, index + 1)
+    const { text } = f.notices.at(-1)
+    assert.ok(text.includes(id) && text.includes(STATUS.inProgress + ' for ' + age + ')'), text)
+    assert.equal(history().lastAt, f.now())
+    assert.ok(history().lastSeq > lastSeq)
+    lastSeq = history().lastSeq
+  }
+})
+
 test('TBWN-ST-01: the streak: wakes at 0, +30 s, (restart) +60 s count 1, 2, 3 with since kept (stored {since, count}); a second task due at +60 s gets its own 1 and the headline takes the highest count and the earliest since (2 tasks, 3× over 1m); the first task running is no longer due: its streak is removed and no wake names it; idle again, its streak restarts at 1', async (t) => {
   const f = seam(t, [{ title: 'fbtest streak', session: 's-fbtest-streak', kind: 'unattended' }, { title: 'fbtest late', session: 's-fbtest-late', kind: 'attached' }])
   const [a, b] = f.taskIds
