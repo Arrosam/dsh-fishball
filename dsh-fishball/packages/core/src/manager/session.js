@@ -384,7 +384,6 @@ export function createManagerSession(ctx, options) {
     const temp = recordPath + MANAGER_SESSION.record.tempSuffix
     await writeFile(temp, JSON.stringify({ sessionId: id }) + '\n', { mode: limits.recordFileMode })
     await rename(temp, recordPath)
-    sessionId = id
   }
 
   async function readRecord() {
@@ -425,11 +424,26 @@ export function createManagerSession(ctx, options) {
    * Add Fishball's executor, persona and contributions without remounting the preset of an Agent
    * another owner, such as DSH's controller, has already composed.
    */
+  let candidate
+  let composing
+  let setupStarted = Promise.withResolvers()
+  async function contribute(agentCtx, live) {
+    if (closed || live.id !== sessionId) unavailable()
+    candidate = live
+    composing = live
+    setupStarted.resolve()
+    try { await setup(agentCtx, live) }
+    finally {
+      composing = undefined
+      setupStarted = Promise.withResolvers()
+    }
+    if (closed || live.id !== sessionId) unavailable()
+  }
   const compositions = new WeakMap()
   function composeOwn(agentCtx, live, options) {
     let composition = compositions.get(live)
     if (composition === undefined) {
-      composition = composePresentation(agentCtx, live, ptc, logger, options).then(() => setup(agentCtx, live))
+      composition = composePresentation(agentCtx, live, ptc, logger, options).then(() => contribute(agentCtx, live))
       compositions.set(live, composition)
       composition.catch(() => {
         if (compositions.get(live) === composition) compositions.delete(live)
@@ -469,6 +483,7 @@ export function createManagerSession(ctx, options) {
   async function createSession(agents, selection) {
     const id = newSessionId()
     await record(id)
+    sessionId = id
     return createWithId(agents, id, selection)
   }
 
@@ -665,7 +680,7 @@ export function createManagerSession(ctx, options) {
     // A read of the setting made while the Session opened (`applyModel`) is newer: the latest is
     // applied, never the choice this open started with.
     if (read.read !== latestRead.read) read = await latestSelection(latestRead.promise)
-    if (closed) unavailable()
+    if (closed || live.id !== sessionId) unavailable()
     syncModel(live, read.selection)
     agent = live
     announce()
@@ -677,11 +692,9 @@ export function createManagerSession(ctx, options) {
 
   /** Tells `unpublished` that the published agent stops being the manager. */
   function unpublish() {
-    if (agent === undefined) return
-    // Keep the attached identity until the durable switch, never the setup generation.
-    // Even if record() rejects, the next activation must join a fresh composeOwn.
-    compositions.delete(agent)
-    unpublished?.(agent)
+    const outgoing = candidate ?? agent
+    candidate = agent = attached = undefined
+    if (outgoing) unpublished?.(outgoing)
   }
 
   /** One preparation owner: concurrent activations share it. */
@@ -689,7 +702,7 @@ export function createManagerSession(ctx, options) {
     if (switching !== undefined) return switching.then(prepare, prepare)
     const live = liveAgent()
     if (preparation) return preparation
-    if (live !== undefined && compositions.has(live)) return Promise.resolve(live)
+    if (live !== undefined) return Promise.resolve(live)
     preparation ??= open().finally(() => { preparation = undefined })
     return preparation
   }
@@ -776,8 +789,7 @@ export function createManagerSession(ctx, options) {
   }
 
   /**
-   * The switch of a clear, in this order (owner, 2026-12-10: "强行停掉当前回合再清空"): stop the
-   * current turn, then point the durable record at a new id, then archive every earlier session.
+   * Commit the new id, fence the outgoing composition, then stop and archive.
    * The record moves before the archive: a crash in between leaves the record on the new id and the
    * old Session unarchived in the manager's workspace (the next clear archives it), never a record
    * that names an archived Session. "Every earlier session" is the old record's Session plus every
@@ -788,13 +800,14 @@ export function createManagerSession(ctx, options) {
     const registry = requireRegistry(MANAGER_SESSION.registryArchive)
     const old = sessionId
     if (closed) unavailable()
-    // Fence the old binding first (ARCH "Restart": on session clear fence it before stop/archive).
+    // I0: no mutation of the old publication or ledger until rename succeeds.
+    const next = newSessionId()
+    await record(next)
+    sessionId = unborn = next
     unpublish()
+    announce()
     await stopTurn(old)
     if (closed) unavailable()
-    unborn = newSessionId()
-    await record(unborn)
-    announce()
     const workspace = await managerWorkspace(registry)
     for (const id of new Set([old, ...workspace.sessionIds])) {
       if (id !== undefined && id !== sessionId) await archive(registry, id)
@@ -804,8 +817,8 @@ export function createManagerSession(ctx, options) {
   /**
    * Clear (owner, 2026-12-10): Fishball starts over in a fresh Session, opened the way the page
    * opens it (activateAttached), and resolves to it. `switching` is claimed at once, so no
-   * activation starts on the old Session; one already in flight finishes first (its open may join
-   * the caller's serial queue, so it is awaited before `around`). The service wraps the switch
+   * activation starts on the old Session; an existing attach finishes first, but setup is cancellable.
+   * The service wraps the switch
    * to settle cold mail. Unpublishing fences the old wake driver binding before stop;
    * new notices queue independently. A clear in flight, open included, is
    * joined rather than repeated: requests at once give one fresh Session.
@@ -813,15 +826,22 @@ export function createManagerSession(ctx, options) {
    */
   async function clear({ around = (work) => work() } = {}) {
     if (closed) unavailable()
-    clearing ??= (async () => {
+    // Simultaneous resets share one switch. Once the replacement enters caller
+    // setup it too must be interruptible; a later reset can supersede its open.
+    if (clearing && (switching || !composing)) return clearing
+    const request = (async () => {
       switching = (async () => {
-        while (activation || preparation) await (activation ?? preparation).catch(() => {})
+        while (!composing && (activation || preparation)) {
+          await Promise.race([activation ?? preparation, setupStarted.promise]).catch(() => {})
+        }
         await around(switchSession)
+        await (activation ?? preparation)?.catch(() => {})
       })().finally(() => { switching = undefined })
       await switching
       return activateAttached()
-    })().finally(() => { clearing = undefined })
-    return clearing
+    })().finally(() => { if (clearing === request) clearing = undefined })
+    clearing = request
+    return request
   }
 
   /**
