@@ -41,7 +41,7 @@ async function world(t, seed) {
   service.markReady()
   t.after(() => service.close())
   const producer = async (name) => (await host.load(name)).instance.manager
-  return { host, manager: service.manager, producer, enqueued, queue, journal, recheck, listeners }
+  return { host, service, manager: service.manager, producer, enqueued, queue, journal, recheck, listeners }
 }
 
 const refused = (promise) => assert.rejects(promise, (error) => error.code === INVALID)
@@ -221,6 +221,66 @@ test('ING onTurnEnd binds only to a live loader row and cannot leak a listener',
   assert.equal(listeners.size, 0)
   saved(fact)
   assert.deepEqual(listener.mock.calls.map(({ arguments: args }) => args), [[fact]])
+})
+
+test('ING registerSetup refuses invalid owners, mismatched names, invalid callbacks and failed cleanup before publication', async (t) => {
+  const { manager, service, host } = await world(t)
+  const setup = t.mock.fn()
+  const calls = await rejectedCalls(t, host, OTHER, 'manager', manager, 'registerSetup', OTHER, setup)
+  for (const [label, call] of Object.entries(calls)) assert.throws(call, { code: INVALID }, label)
+  const { ctx, instance } = await host.load(OTHER)
+  assert.throws(() => instance.manager.registerSetup(heartbeat.source, setup), { code: INVALID })
+  assert.throws(() => instance.manager.registerSetup(OTHER, null))
+  Object.defineProperty(ctx, 'effect', { configurable: true, value: () => undefined })
+  assert.throws(() => instance.manager.registerSetup(OTHER, setup), { code: INVALID })
+  await service.setup(host.ctx, {})
+  assert.equal(setup.mock.callCount(), 0)
+})
+
+test('ING registerSetup unload removes current effects and future mounts, even while setup is awaiting', async (t) => {
+  const { service, host } = await world(t)
+  const row = await host.load(OTHER)
+  const started = Promise.withResolvers(), finish = Promise.withResolvers()
+  const cleanup = t.mock.fn(), late = t.mock.fn()
+  const setup = t.mock.fn(async (scope) => {
+    scope.effect(() => cleanup)
+    started.resolve()
+    await finish.promise
+    return late
+  })
+  row.instance.manager.registerSetup(OTHER, setup)
+  const mounting = service.setup(host.ctx, {})
+  await started.promise
+  await row.unload()
+  finish.resolve()
+  await mounting
+  await service.setup(host.ctx, {})
+  assert.equal(setup.mock.callCount(), 1)
+  assert.equal(cleanup.mock.callCount(), 1)
+  assert.equal(late.mock.callCount(), 1)
+})
+
+test('ING registerSetup contains callback failure and lets a live caller withdraw a late mount', async (t) => {
+  const { service, host, producer } = await world(t)
+  const manager = await producer(OTHER)
+  const cleanup = t.mock.fn()
+  const off = manager.registerSetup(OTHER, (scope) => {
+    scope.effect(() => cleanup)
+    throw new Error(OTHER)
+  })
+  await service.setup(host.ctx, {})
+  assert.equal(cleanup.mock.callCount(), 1)
+  off()
+  const mounted = Promise.withResolvers(), removed = Promise.withResolvers()
+  const release = manager.registerSetup(OTHER, (scope) => {
+    scope.effect(() => () => { cleanup(); removed.resolve() })
+    mounted.resolve()
+  })
+  await mounted.promise
+  release()
+  await removed.promise
+  await service.setup(host.ctx, {})
+  assert.equal(cleanup.mock.callCount(), 2)
 })
 
 test('ING arrays cannot suppress validation with map or an empty iterator', async (t) => {

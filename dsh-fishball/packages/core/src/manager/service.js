@@ -53,6 +53,7 @@ const MANAGER_SERVICE = Object.freeze({
   }),
   boundsMessage: 'userTexts requires nonnegative integer bounds',
   listenerMessage: 'onTurnEnd requires a listener function',
+  setupLabel: 'fishball-core-manager: setup',
   turnEndLabel: 'fishball-core-manager: turn-end listener',
   mailPolicyLabel: 'fishball-core-manager: mail wake policy',
   /** The notice journal's name in the queue's migration record (migration.js importSource). */
@@ -95,7 +96,7 @@ function createSerial() {
  *   (S/wake-queue/migration.js createMigration) for the one-time journal conversion (importLegacy).
  * @param {{onTurnEnd(listener: Function): () => void}} [options.turns] the driver's turn facts
  *   (S/wake-queue/driver.js); without it `onTurnEnd` is refused `wake-unavailable`.
- * @returns {{manager: Readonly<object>, clearSession(): Promise<string>, setup(agentCtx: object, live: object): Promise<void>,
+ * @returns {{manager: Readonly<object>, coreSetup: Readonly<object>, clearSession(): Promise<string>, setup(agentCtx: object, live: object): Promise<void>,
  *   published(live: object): Promise<void>, start(): Promise<void>, close(): void,
  *   markReady(): void, resumePending(): Promise<void>, importLegacy(options?: {evidence?: {admitted, parked, removed, interrupted?}}): Promise<string[]>,
  *   journal(key: string): boolean|null, legacyKey(notificationId: string): string|undefined,
@@ -289,7 +290,8 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     logger?.warn('extension callback failed (%s, %s)', pluginId, MEMBER.setup)
   }
   async function apply(registration, agentCtx, live) {
-    if (registration.disposed || closed) return
+    const active = () => !closed && !registration.disposed && (!registration.owner || registration.owner.isLive())
+    if (!active()) return
     let fiber
     let failed = false
     try {
@@ -297,6 +299,8 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
       // this scope: systemPrompt.context is evaluated by DSH on every assembly,
       // never snapshotted here, and disposal removes tools and dynamic context alike.
       fiber = agentCtx.plugin({ async apply(scope) {
+        // Fiber creation and callback entry can straddle an owner unload.
+        if (!active()) return
         try { return await registration.fn(scope, live) }
         catch { failed = true; warn(registration.pluginId) }
       } })
@@ -304,25 +308,31 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
       await fiber
     } catch { failed = true; warn(registration.pluginId) }
     finally {
-      if (fiber && (failed || registration.disposed || closed)) {
+      if (fiber && (failed || !active())) {
         await fiber.dispose()
         registration.fibers.delete(fiber)
       }
     }
   }
   function registerSetup(pluginId, fn) {
-    const registration = { pluginId, fn, fibers: new Set(), disposed: false }
+    const owner = callerOf(ctx, manager, this, MEMBER.setup)
+    if (owner.caller !== pluginId || typeof fn !== 'function') throw new WakeRefusal(WAKE_REFUSAL.invalid, MEMBER.setup)
+    if (closed) throw new WakeRefusal(WAKE_REFUSAL.closed, MEMBER.setup)
+    return ownedRegistration(owner, MANAGER_SERVICE.setupLabel, () => addSetup(pluginId, fn, owner))
+  }
+  function addSetup(pluginId, fn, owner) {
+    const registration = { pluginId, fn, owner, fibers: new Set(), disposed: false }
     registrations.add(registration)
     if (current && !current.settingUp) {
       void apply(registration, current.ctx, current.live).catch(() => { warn(pluginId) })
     }
-    return () => {
-      if (registration.disposed) return
-      registration.disposed = true
-      registrations.delete(registration)
-      for (const fiber of registration.fibers) fiber.dispose()
-      registration.fibers.clear()
-    }
+    return () => removeSetup(registration)
+  }
+  function removeSetup(registration) {
+    if (!registrations.delete(registration)) return
+    registration.disposed = true
+    for (const fiber of registration.fibers) fiber.dispose()
+    registration.fibers.clear()
   }
   async function setup(agentCtx, live) {
     const state = { ctx: agentCtx, live, settingUp: true }
@@ -717,11 +727,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     for (const retire of releases) retire()
     releases.clear()
     mail.close()
-    for (const registration of registrations) {
-      registration.disposed = true
-      for (const fiber of registration.fibers) fiber.dispose()
-    }
-    registrations.clear()
+    for (const registration of registrations) removeSetup(registration)
     current = undefined
   }
   function mailCaller(self, member) {
@@ -760,6 +766,8 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     },
   })
   return {
+    // Only composition holds this port. Core contributions use internal ids, not loader names.
+    coreSetup: Object.freeze({ registerSetup: addSetup, sessionId: manager.sessionId }),
     manager, start, setup, close, clearSession: () => resetSession(), prepareMailWake, mailWakeSource: mail.wakeSource, importLegacy,
     // Composition only: even terminal dedupe receipts own their key. A refused journal is
     // unknown, not empty; the board must quarantine rather than send those notices again.

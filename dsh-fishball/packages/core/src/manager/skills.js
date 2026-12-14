@@ -7,7 +7,7 @@
  *
  * Composition, all through public SDK seams and only in the manager's own agent scope:
  * - One native FileSystemSkillProvider is registered with `agentCtx.skills.registerProvider`
- *   during manager setup (fishballInstance.manager.registerSetup), so the private catalog joins
+ *   during manager setup (coreSetup.registerSetup), so the private catalog joins
  *   the manager's native `skill` tool and model catalog but no other scope. The provider has the
  *   private root as its only root, no default or bundled roots, the host watcher off, and the
  *   confined reader of skills-store.js as its `fs`, so an escaping link is refused before a read.
@@ -316,7 +316,7 @@ export function registerPrivateSkills(manager, { home }) {
  * composes one in dsh-base) there is nothing to register into, so private skills stay off with one
  * boot warning instead of a failing setup callback on every manager generation.
  * @param ctx - the app row's context (profileContext and the skill registry).
- * @param manager - fishballInstance.manager.
+ * @param manager - the private core setup port.
  * @returns {() => void} disposer.
  */
 export function attachPrivateSkills(ctx, manager) {

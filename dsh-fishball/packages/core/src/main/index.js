@@ -267,17 +267,17 @@ export async function apply(ctx, config) {
   // A tool registered through the agent's own `tools` goes with the X2 fiber (dsh-tools traces the
   // caller); every target's façade re-registers on its `tools/list`, so the mount's disposer is an
   // effect of that fiber.
-  ctx.effect(() => service.manager.registerSetup(MAIN.setupId.bridge, (agentCtx) => { agentCtx.effect(() => targets.mount(agentCtx.tools)) }))
-  ctx.effect(() => service.manager.registerSetup(MAIN.setupId.reminders, (agentCtx) => { reminders.registerTools(agentCtx.tools) }))
-  ctx.effect(() => service.manager.registerSetup(MAIN.setupId.message, (agentCtx) => { registerMessageTools(agentCtx.tools) }))
-  ctx.effect(() => service.manager.registerSetup(MAIN.setupId.questions, (agentCtx, live) => {
+  ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.bridge, (agentCtx) => { agentCtx.effect(() => targets.mount(agentCtx.tools)) }))
+  ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.reminders, (agentCtx) => { reminders.registerTools(agentCtx.tools) }))
+  ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.message, (agentCtx) => { registerMessageTools(agentCtx.tools) }))
+  ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.questions, (agentCtx, live) => {
     agentCtx.tools.register(questions.toolFor(live.id))
     agentCtx.tools.register(questions.withdrawToolFor(live.id))
   }))
-  ctx.effect(() => attachPrivateSkills(ctx, service.manager))
+  ctx.effect(() => attachPrivateSkills(ctx, service.coreSetup))
   // Undecided managed-session requests at a turn end: one reminder to Fishball, never the user. It
   // names each target's callable answer tool, and leaves out requests an open card asks about.
-  ctx.effect(() => service.manager.registerSetup(MAIN.setupId.pendingRequests, (agentCtx, live) => {
+  ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.pendingRequests, (agentCtx, live) => {
     watchPendingRequests({
       agentCtx, agent: live, cards: () => questions.list(), onTurnEnd: driver.onTurnEnd, enqueueWake: queue.enqueue, logger,
       targets: { list: () => targets?.service.list(), callTool: ports.callTool, toolName: (source, rawName) => targets?.toolName(source, rawName) },

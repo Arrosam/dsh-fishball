@@ -42,12 +42,17 @@ export async function loadCaller(host, name) {
   return { ctx, instance, unload: () => loader.remove(id) }
 }
 
+export async function installLoader(ctx) {
+  const { Loader } = await importDsh('cordis-plugin-loader')
+  await ctx.plugin(Loader, { baseUrl: import.meta.url })
+}
+
 /** Match core's nested, tracked accessors. Cordis traces both levels. */
 export async function callerHost(t) {
-  const [{ Context }, { Loader }] = await Promise.all([importDsh('cordis'), importDsh('cordis-plugin-loader')])
+  const { Context } = await importDsh('cordis')
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
-  await ctx.plugin(Loader, { baseUrl: import.meta.url })
+  await installLoader(ctx)
   const load = (name) => loadCaller(ctx, name)
   function publish(services) {
     const instance = { [Symbol.for('cordis.tracker')]: { property: 'ctx', noShadow: true } }
