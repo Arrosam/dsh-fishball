@@ -11,6 +11,7 @@ import { registerAnswerAttachmentCases } from './asks/attachments.mjs'
 import { registerLabelCases } from './asks/labels.mjs'
 import { registerProjectedDetailCases } from './asks/projected-detail.mjs'
 import { registerReservedLabelCases } from './asks/reserved-labels.mjs'
+import { registerChoiceNoteCases } from './asks/choice-note.mjs'
 
 registerAskCases()
 registerAskNoticeCases()
@@ -29,3 +30,5 @@ registerLabelCases()
 registerProjectedDetailCases()
 // R3-M2 (fix round 3, 2026-12-12): option labels holding a character DSH's composer strips are refused; stored ones load.
 registerReservedLabelCases()
+// Review-card-reply v2 (the owner, 2026-12-15): one option plus a note; choiceRequired and needsNote; the composer mark never stored.
+registerChoiceNoteCases()

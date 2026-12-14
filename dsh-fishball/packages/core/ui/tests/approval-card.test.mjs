@@ -1,128 +1,139 @@
 /**
- * Approval cards in the deck (the owner's report, 2026-12-11; P2 kept by the native composer requirements R5), black
- * box in the live deck page (./support/deck-live.mjs), from the requirements alone.
- * P2/R5: on an APPROVAL card (a question with an option marked approve: true; tag Approval) the front shows the line
- *   [data-fishball-deck-not-approving] ("Typed text does not approve. To approve, pick the approving option." /
- *   "输入的文字不会批准该请求。要批准，请选择批准选项。") exactly while DSH's composer draft holds FREE text: non-blank
- *   and picking no option (the trimmed text is no option's label). Absent when blank, when the text is any option's
- *   label (the approving one or another), on Question and Review cards; it follows the draft as it changes (typed in
- *   DSH's composer or written by an option click).
- * R2 for approval cards: a send from DSH's composer while the approval card is expanded is captured as its answer
- *   (the approving label → selected [it]; free text → custom, nothing selected); DSH's own handler never sees it,
- *   submit() is never called and DSH's composer stays editable.
- * Techniques: DT (draft text → line; card kind × send way → the posted answer), EP (card kinds), ST (the line across
- * DSH edits, picks and switches).
+ * Approval cards in the deck under the owner's review-card-reply v2 (2026-12-15), black box in the live deck page
+ * (./support/deck-live.mjs), from the requirements alone:
+ * V1 a click on an option only SELECTS it: no request, and DSH's composer text stays as typed (an invisible mark,
+ *    U+2060, carries the selection); one send (Enter or DSH's Send button) posts ONE answer: the option plus the text.
+ * V2 an approval question requires a choice (choiceRequired, which core makes every approval set): text with no option
+ *    is held back with the short line "Choose 批准 or 拒绝" / "选择批准或拒绝"; nothing is posted and the text stays.
+ *    Typing an option's label is text, never a pick.
+ * V3 the approval-only "typed text does not approve" line is gone: no card shows it in any state (no per-kind code).
+ * V4 the mark never reaches the posted answer.
+ * Techniques: DT (draft × selection → held line), EP (card kinds), ST (type → pick → switch → send), DT (send way ×
+ * answer → the POST).
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { deckLive } from './support/deck-live.mjs'
-import { HOOK, WORDS, answerBody, deckFrame, entryKey, free, projectedCard, qCard, reviewCard, single } from './support/deck-cards.mjs'
-import { SEND_WAYS, assertPosts, confirmBy, deckCase, dshSaw, openedWith, pick, show, stepNext, until } from './support/deck-steps.mjs'
+import { WORDS, answerBody, deckFrame, entryKey, free, projectedCard, qCard, reviewCard, single } from './support/deck-cards.mjs'
+import { SEND_WAYS, assertNoPost, assertPosts, confirmBy, deckCase, dshSaw, openedWith, pick, pickedLabels, show, sleep, QUIET_MS, until } from './support/deck-steps.mjs'
 
 const live = deckLive()
 after(() => live.stop())
 const opened = openedWith(live)
 
 /** Test data: an approval question's options (the approving one first) and a plain question's. */
-const LABEL = Object.freeze({ approve: '批准', decline: '拒绝', plain: Object.freeze(['North', 'South']) })
+const LABEL = Object.freeze({ approve: '批准', decline: '拒绝', plain: Object.freeze(['North', 'South']), review: Object.freeze(['接受', '退回']) })
 const APPROVAL_OPTIONS = Object.freeze([{ label: LABEL.approve, approve: true }, LABEL.decline])
-const approvalCard = (text = 'FBTEST-AP deploy to prod?') => qCard([single('q', text, APPROVAL_OPTIONS)])
-/** The front's not-approving line now (its texts). */
-const lineOf = (s) => s.deck?.front?.notApproving ?? []
-/** Assert the front shows the not-approving line (in 'lang') iff 'shown'. */
-function assertLine(s, shown, lang, note) {
-  const lines = lineOf(s)
-  assert.equal(lines.length, shown ? 1 : 0, note + ': the not-approving line ' + (shown ? 'shows' : 'is absent') + ': ' + show(lines))
-  if (shown) assert.ok(lines[0].includes(WORDS.notApproving[lang]), note + ': its words: ' + lines[0])
-}
-/** Set DSH's draft and wait for the line to settle to 'shown'. */
-async function draftLine(d, text, shown) {
-  await d.setDraft(text)
-  return until(d, (x) => lineOf(x).length === (shown ? 1 : 0))
+const approvalQ = (text = 'FBTEST-AP deploy to prod?') => single('q', text, APPROVAL_OPTIONS, { choiceRequired: true })
+const approvalCard = (text) => qCard([approvalQ(text)])
+const NOTE = 'FBTEST only this once'
+/** DSH's draft as the owner reads it (without the invisible mark), and how many marks it holds. */
+const visible = (draft) => draft.split(WORDS.mark).join('')
+const marks = (draft) => draft.split(WORDS.mark).length - 1
+const choiceLine = (s) => s.deck?.front?.choiceNeeded ?? []
+/** Assert the held line for a missing choice shows (in 'lang', naming 'labels') iff 'shown'; the removed line never. */
+function assertChoiceLine(s, shown, lang, labels, note) {
+  assert.deepEqual(choiceLine(s), shown ? [WORDS.choiceNeeded[lang](labels)] : [], note + ': the choice line')
+  assert.deepEqual(s.deck.front.notApproving, [], note + ': the removed approval-only line (V3)')
 }
 
-// ============================================================================ P2 the not-approving line
-/** DT: DSH's draft on the approval card → the line (shown only for free text). */
-const DRAFT_TEXTS = Object.freeze([
-  ['empty', '', false],
-  ['spaces only', '   ', false],
-  ['the approving label', LABEL.approve, false],
-  ['the approving label padded', '  ' + LABEL.approve + ' ', false],
-  ['the other option\'s label', LABEL.decline, false],
-  ['the approving label plus words', LABEL.approve + ' please', true],
-  ['free text', 'FBTEST later, after the backup', true],
-  ['two lines', 'FBTEST line one\nFBTEST line two', true],
-  ['both labels', LABEL.approve + ', ' + LABEL.decline, true],
+// ============================================================================ V2/V3 the held line
+/** [row, typed text, option clicked or null, line shown]. */
+const DRAFTS = Object.freeze([
+  ['empty, nothing picked', '', null, false],
+  ['spaces only, nothing picked', '   ', null, false],
+  ['free text, nothing picked', 'FBTEST later, after the backup', null, true],
+  ['two lines, nothing picked', 'FBTEST line one\nFBTEST line two', null, true],
+  ['the approving label typed (text, not a pick)', LABEL.approve, null, true],
+  ['the approving option picked, no text', '', LABEL.approve, false],
+  ['the other option picked, with text', NOTE, LABEL.decline, false],
 ])
-for (const [row, text, shown] of DRAFT_TEXTS) {
-  deckCase('DECK-APPROVE-DT-01', row, 'P2/R5: an approval card expanded, DSH\'s draft holds ' + row + ' (' + show(text) + ') → the not-approving line ' + (shown ? 'shows' : 'is absent'), async (t) => {
+for (const [row, text, option, shown] of DRAFTS) {
+  deckCase('DECK-APPROVE-DT-01', row, 'V2/V3: an approval card expanded, DSH\'s draft ' + show(text) + (option ? ', ' + option + ' clicked' : '') + ' → the "Choose 批准 or 拒绝" line ' + (shown ? 'shows' : 'is absent') + '; the old not-approving line never', async (t) => {
     const d = await opened(t, deckFrame([approvalCard()]))
-    const s = await draftLine(d, text, shown)
+    await d.setDraft(text)
+    if (option) await pick(d, [option])
+    const s = await until(d, (x) => choiceLine(x).length === (shown ? 1 : 0) && (!option || pickedLabels(x).includes(option)))
     assert.equal(s.deck.front.tag, WORDS.tag.approval, 'precondition: an Approval card')
-    assertLine(s, shown, 'en', row)
+    assertChoiceLine(s, shown, 'en', [LABEL.approve, LABEL.decline], row)
   })
 }
 
-/** EP of the card kind, each with free text in DSH's draft. */
+/** EP of the card kind, each with free text and no option: the line follows the question's choiceRequired, never its kind. */
 const KINDS = Object.freeze([
-  ['an own approval card', () => approvalCard(), true],
-  ['a projected approval card', () => projectedCard([single('q', 'FBTEST-AP projected?', APPROVAL_OPTIONS)], 'fishball-taskboard:feedback'), true],
-  ['a question card with options', () => qCard([single('q', 'FBTEST-AP which?', LABEL.plain)]), false],
-  ['a free-text question card', () => qCard([free('q', 'FBTEST-AP notes?')]), false],
-  ['a review card', () => reviewCard('fbtest-ap-review', 'FBTEST-AP review'), false],
+  ['an own approval card', () => approvalCard(), [LABEL.approve, LABEL.decline]],
+  ['a projected approval card', () => projectedCard([approvalQ('FBTEST-AP projected?')], 'fishball-taskboard:feedback'), [LABEL.approve, LABEL.decline]],
+  ['a review card (choiceRequired)', () => reviewCard('fbtest-ap-review', 'FBTEST-AP review'), [...LABEL.review]],
+  ['a question card with options', () => qCard([single('q', 'FBTEST-AP which?', LABEL.plain)]), null],
+  ['a free-text question card', () => qCard([free('q', 'FBTEST-AP notes?')]), null],
 ])
-for (const [row, make, shown] of KINDS) {
-  deckCase('DECK-APPROVE-EP-01', row, 'P2/R5: ' + row + ' expanded with free text in DSH\'s draft → the not-approving line ' + (shown ? 'shows' : 'is absent (not an approval card)'), async (t) => {
+for (const [row, make, labels] of KINDS) {
+  deckCase('DECK-APPROVE-EP-01', row, 'V2/V3: ' + row + ' expanded with free text and no option → ' + (labels ? 'the line "Choose ' + labels.join(' or ') + '"' : 'no held line (no choice required)') + '; the old not-approving line never', async (t) => {
     const d = await opened(t, deckFrame([make()]))
-    assertLine(await draftLine(d, 'FBTEST free words', shown), shown, 'en', row)
+    await d.setDraft('FBTEST free words')
+    const s = await until(d, (x) => choiceLine(x).length === (labels ? 1 : 0))
+    await sleep(QUIET_MS)
+    assertChoiceLine(await d.state(), Boolean(labels), 'en', labels ?? [], row)
+    assert.ok(s)
   })
 }
 
+// ============================================================================ V1/V4 select, then send
 for (const lang of ['en', 'zh']) {
-  deckCase('DECK-APPROVE-ST-01', 'the line follows the draft ' + lang, 'P2/R5 (' + lang + '): an approval card then a question card: free text in DSH\'s draft → the line; the approving label → gone; words added → back; the approving option clicked twice (the tooltip, then overwritten) → gone; the other option clicked → still absent; the question card\'s back tab clicked → none there (free text typed there); the approval card\'s back tab clicked → its own draft back (rework R3, 2026-12-12: the other label, no line); free text typed again → back', async (t) => {
+  deckCase('DECK-APPROVE-ST-01', 'select then send ' + lang, 'V1/V2/V4 (' + lang + '): an approval card: text typed → the choice line; 批准 clicked → selected, the line gone, nothing posted, the visible text unchanged (one mark); 拒绝 clicked → selected instead, still one mark, nothing posted; Enter → ONE POST {selected: [拒绝], custom: the text} without the mark', async (t) => {
     const card = approvalCard()
-    const other = qCard([single('q', 'FBTEST-AP other?', LABEL.plain)])
+    const other = qCard([free('q', 'FBTEST-AP other?')])
     const d = await opened(t, deckFrame([card, other]), { lang })
-    for (const [step, act, shown] of [
-      ['free text', () => d.setDraft('FBTEST not now'), true],
-      ['the approving label', () => d.setDraft(LABEL.approve), false],
-      ['words added', () => d.setDraft(LABEL.approve + ' FBTEST but later'), true],
-      ['the approving option clicked twice', () => pick(d, [LABEL.approve, LABEL.approve]), false],
-      ['the other option clicked', () => pick(d, [LABEL.decline]), false],
-    ]) {
-      await act()
-      const s = await until(d, (x) => lineOf(x).length === (shown ? 1 : 0))
-      assertLine(s, shown, lang, 'after ' + step + ' (draft ' + show(s.draft) + ')')
+    await d.setDraft(NOTE)
+    let s = await until(d, (x) => choiceLine(x).length === 1)
+    assertChoiceLine(s, true, lang, [LABEL.approve, LABEL.decline], 'typed')
+    for (const option of [LABEL.approve, LABEL.decline]) {
+      await pick(d, [option])
+      s = await until(d, (x) => show(pickedLabels(x)) === show([option]))
+      assert.deepEqual(pickedLabels(s), [option], option + ' selected')
+      assertChoiceLine(s, false, lang, [], option + ' selected')
+      assert.equal(visible(s.draft), NOTE, option + ': the text stays as typed')
+      assert.equal(marks(s.draft), 1, option + ': exactly one mark: ' + show(s.draft))
+      await assertNoPost(d, option + ' clicked')
     }
-    let s = await stepNext(d)
-    assert.equal(s.deck.front.key, entryKey(other))
-    assertLine(await draftLine(d, 'FBTEST free again', false), false, lang, 'a question card')
-    s = await stepNext(d)
-    assert.equal(s.deck.front.key, entryKey(card))
-    s = await until(d, (x) => x.draft === LABEL.decline)
-    assert.equal(s.draft, LABEL.decline, 'back on the approval card: its own draft restored (R3)')
-    assertLine(s, false, lang, 'back on the approval card with its own draft (an option label)')
-    assertLine(await draftLine(d, 'FBTEST free again', true), true, lang, 'free text on the approval card again')
+    s = await confirmBy(d, () => d.enter())
+    assert.equal(s.deck.front.key, entryKey(other), 'the approval card left')
+    await assertPosts(d, [answerBody(card, card.questions[0], [LABEL.decline], NOTE)], 'one answer, option plus text')
   })
 }
 
 // ============================================================================ R2 an approval card answered from DSH's composer
-/** [row, the draft, the posted answer's selected / custom]. */
+/** [row, option clicked or null, typed text, the posted answer's selected / custom, or null: held back]. */
 const APPROVAL_SENDS = Object.freeze([
-  ['the approving label', LABEL.approve, [LABEL.approve], undefined],
-  ['the other label', LABEL.decline, [LABEL.decline], undefined],
-  ['free text', 'FBTEST not yet', [], 'FBTEST not yet'],
+  ['the approving option alone', LABEL.approve, '', [LABEL.approve], undefined],
+  ['the other option with text', LABEL.decline, NOTE, [LABEL.decline], NOTE],
+  ['the approving option with text', LABEL.approve, NOTE, [LABEL.approve], NOTE],
+  ['text alone (held back)', null, 'FBTEST not yet', null],
 ])
-for (const [row, draft, selected, custom] of APPROVAL_SENDS) {
+for (const [row, option, text, selected, custom] of APPROVAL_SENDS) {
   for (const [way, send] of SEND_WAYS) {
-    deckCase('DECK-APPROVE-DT-02', row + ', ' + way, 'R2: an approval card expanded, DSH\'s draft ' + show(draft) + ', sent by ' + way + ' → one POST {selected: ' + show(selected) + (custom === undefined ? '' : ', custom') + '}; DSH\'s own handler never ran, submit() never called, DSH\'s composer stays editable; the other card in front', async (t) => {
+    deckCase('DECK-APPROVE-DT-02', row + ', ' + way, 'V1/V2: an approval card expanded, ' + (option ? option + ' clicked, ' : 'no option, ') + 'DSH\'s draft ' + show(text) + ', sent by ' + way + ' → ' + (selected ? 'one POST {selected: ' + show(selected) + (custom === undefined ? '' : ', custom') + '}, the card leaves' : 'nothing posted, the card stays with the choice line and the text kept') + '; DSH\'s own handler never ran, submit() never called, DSH\'s composer stays editable', async (t) => {
       const card = approvalCard()
       const other = qCard([free('q', 'FBTEST-NS other?')])
       const d = await opened(t, deckFrame([card, other]))
-      await d.setDraft(draft)
-      const s = await confirmBy(d, () => send(d))
-      assert.equal(s.deck.front.key, entryKey(other), 'the approval card left')
-      await assertPosts(d, [answerBody(card, card.questions[0], selected, custom)], row)
+      await d.setDraft(text)
+      if (option) {
+        await pick(d, [option])
+        await until(d, (x) => pickedLabels(x).includes(option))
+      }
+      let s
+      if (selected) {
+        s = await confirmBy(d, () => send(d))
+        assert.equal(s.deck.front.key, entryKey(other), 'the approval card left')
+        await assertPosts(d, [answerBody(card, card.questions[0], selected, custom)], row)
+      } else {
+        await send(d)
+        await assertNoPost(d, row)
+        s = await d.state()
+        assert.equal(s.deck.front.key, entryKey(card), 'the approval card stays')
+        assert.equal(s.draft, text, 'the text is kept')
+        assertChoiceLine(s, true, 'en', [LABEL.approve, LABEL.decline], row)
+      }
       assert.equal(await dshSaw(d, 'key') + await dshSaw(d, 'click'), 0, 'DSH\'s own handler ran')
       assert.equal(await d.submits(), 0, 'submit() called')
       assert.deepEqual(s.dshComposer, { editable: true, sendDisabled: false, inert: false })

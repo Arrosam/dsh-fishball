@@ -29,6 +29,22 @@ window.__ModuleLoader__.load({
         openState: 'open',
         questionKind: 'question',
         approveFlag: 'approve',
+        // Core's two general answer rules (QUESTION_CARD.choiceRequiredFlag / needsNoteFlag): a question whose answer
+        // must pick an option (text alone is held back), an option that is sent only with text beside it.
+        choiceRequiredFlag: 'choiceRequired',
+        needsNoteFlag: 'needsNote',
+        /**
+         * The invisible mark a single-choice pick puts in DSH's composer (the owner, 2026-12-15: 「单选选项会给消息框注入一个
+         * 不可见 0 宽字符，通过这个字符来判断选项，只要这个字符在就生效」), core QUESTION_CARD.composerMark restated. It makes the
+         * draft non-blank, so DSH's own Send button takes an answer that is only a choice; while it is in the draft the
+         * option stays selected, and deleting it clears the selection. U+2060 WORD JOINER, not U+200B: DSH's editor
+         * (Lexical) uses U+200B as its IME composition sentinel on Chromium and strips a trailing one when a composition
+         * ends, which would drop or fake a selection. JS trim() keeps it, as DSH's blank check does. Every answer and
+         * every send to the chat is built from the draft without it (client.asks-model.js plainOf).
+         */
+        choiceMark: '\u2060',
+        // Why a send is held back (client.asks-model.js heldOf): the card says so, the draft stays.
+        held: Object.freeze({ tooLong: 'tooLong', blank: 'blank', choice: 'choice', note: 'note' }),
         // A notice question's mark (core QUESTION_CARD.notice.flag): a question with no options; only Skip shows.
         noticeFlag: 'notice',
         // A given-back answer's refusal reason (core QUESTION_CARD.refusedReason), and the question field that
@@ -76,7 +92,7 @@ window.__ModuleLoader__.load({
          * Edit menu sends), which the deck holds back where they would cross into another card's draft (M1).
          */
         composer: Object.freeze({
-          card: '[data-composer-card]', editor: '[data-composer-input]', send: Object.freeze({ button: 'button', mark: 'aria-busy' }),
+          card: '[data-composer-card]', paste: 'paste', clipboardOut: Object.freeze(['copy', 'cut']), plainText: 'text/plain', editor: '[data-composer-input]', send: Object.freeze({ button: 'button', mark: 'aria-busy' }),
           locked: 'aria-disabled', lockedValue: 'true',
           menuPick: '[data-trigger-menu] [role="listbox"][aria-activedescendant]', composing: 'data-composer-composing', imeGraceMs: 10,
           enter: 'Enter', altGraph: 'AltGraph', keydown: 'keydown', click: 'click', pointerDown: 'pointerdown', pointerUp: 'pointerup', compositionEnd: 'compositionend',
@@ -120,7 +136,9 @@ window.__ModuleLoader__.load({
           pickWarning: 'data-fishball-deck-pick-warning',
           // On the sheet while it slides open (its contents move inside it, client.asks-motion.js slideOpen).
           opening: 'data-fishball-deck-opening',
-          notApproving: 'data-fishball-deck-not-approving', refused: 'data-fishball-deck-refused', tooLong: 'data-fishball-deck-too-long',
+          refused: 'data-fishball-deck-refused', tooLong: 'data-fishball-deck-too-long',
+          // Why a send is held back: text with no option on a choiceRequired question, a needsNote option without text.
+          choiceNeeded: 'data-fishball-deck-choice-needed', noteNeeded: 'data-fishball-deck-note-needed',
         }),
         // Overflow beyond this many px is rounding, not "more above/below" (the fades at the card's edges).
         moreEpsilonPx: 2,
@@ -216,7 +234,8 @@ window.__ModuleLoader__.load({
         skip: 'Skip',
         pickAny: 'Pick any',
         pickClears: PICK_CLEARS, skipClears: SKIP_CLEARS,
-        notApproving: 'Typed text does not approve. To approve, pick the approving option.',
+        chooseOne: (labels) => 'Choose ' + labels.join(' or '),
+        needsNote: (label) => '“' + label + '” needs text',
         tooLong: (max) => 'At most ' + max + ' characters.',
         'kind.ask': 'Question', 'kind.notice': 'Notice', 'kind.approval': 'Approval', 'kind.review': 'Review',
         highRisk: 'High risk',
@@ -233,7 +252,8 @@ window.__ModuleLoader__.load({
         skip: '跳过',
         pickAny: '多选',
         pickClears: PICK_CLEARS, skipClears: SKIP_CLEARS,
-        notApproving: '输入的文字不会批准该请求。要批准，请选择批准选项。',
+        chooseOne: (labels) => '选择' + labels.join('或'),
+        needsNote: (label) => '「' + label + '」需填写文字',
         tooLong: (max) => '最多 ' + max + ' 字。',
         'kind.ask': '问题', 'kind.notice': '通知', 'kind.approval': '审批', 'kind.review': '复核',
         highRisk: '高风险',

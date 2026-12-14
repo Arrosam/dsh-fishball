@@ -78,7 +78,7 @@ const REQ = Object.freeze({ sessionId: 'fbtest-s1', approvalId: 'apr_' + '1'.rep
 /** The request field of a question approving `tool`'s request: approval_answer → approvalId, prompt_answer → promptId. */
 const requestFor = (tool, over = {}) => ({ sessionId: REQ.sessionId, requestId: tool === TOOL.promptAnswer ? REQ.promptId : REQ.approvalId, ...over })
 /** One high-risk-gated question: Approve (approve: true) or Decline, bound to approval_answer's request by default. */
-const APPROVE_Q = Object.freeze({ id: 'fbtest-hr-q', question: 'FBTEST Allow the deploy?', request: requestFor(TOOL.approvalAnswer), options: Object.freeze([{ label: 'Approve', approve: true }, { label: 'Decline' }]) })
+const APPROVE_Q = Object.freeze({ id: 'fbtest-hr-q', question: 'FBTEST Allow the deploy?', choiceRequired: true, request: requestFor(TOOL.approvalAnswer), options: Object.freeze([{ label: 'Approve', approve: true }, { label: 'Decline' }]) })
 const approveQ = (tool, over) => ({ ...APPROVE_Q, request: requestFor(tool, over) })
 const OTHER_Q = Object.freeze({ id: 'fbtest-hr-other', question: 'FBTEST Anything else?' })
 

@@ -100,7 +100,7 @@ const kindOf = (d) => (d.kind === 'approval' ? 'permission' : d.questions?.some(
 /** One open card (questions.list() shape) asked `age` ago holding `questions`. */
 const card = (cardId, questions, age = AGE.hour) => ({ kind: 'question', handle: cardId, cardId, sessionId: R.managerSession, questions, askedAt: FIX.now - age.ms, state: 'open' })
 const aboutQ = (id, d, sessionId = FIX.sessionId) => ({ id, question: 'FBTEST may I?', about: { sessionId, requestId: d.approvalId } })
-const approveQ = (id, d) => ({ id, question: 'FBTEST allow it?', options: [{ label: 'Allow', approve: true }, { label: 'Deny' }], request: { sessionId: FIX.sessionId, requestId: d.approvalId } })
+const approveQ = (id, d) => ({ id, question: 'FBTEST allow it?', choiceRequired: true, options: [{ label: 'Allow', approve: true }, { label: 'Deny' }], request: { sessionId: FIX.sessionId, requestId: d.approvalId } })
 const plainQ = (id) => ({ id, question: 'FBTEST unrelated?' })
 
 /** A watched world on target A, session FIX.sessionId, with every PEND-WN port. */

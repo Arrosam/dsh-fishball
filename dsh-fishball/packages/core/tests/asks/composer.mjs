@@ -62,7 +62,7 @@ export const Q = Object.freeze({
   multi: Object.freeze({ id: 'fbtest-cmp-checks', question: 'FBTEST Which checks?', multi_select: true, options: Object.freeze([{ label: 'Lint' }, { label: 'Unit' }, { label: 'Docs' }]) }),
   free: Object.freeze({ id: 'fbtest-cmp-notes', question: 'FBTEST Any notes?' }),
   extra: Object.freeze({ id: 'fbtest-cmp-extra', question: 'FBTEST Anything else?' }),
-  approve: Object.freeze({ id: 'fbtest-cmp-approve', question: 'FBTEST Allow the deploy?', request: Object.freeze({ sessionId: 'fbtest-s1', requestId: 'apr_' + '7'.repeat(32) }),
+  approve: Object.freeze({ id: 'fbtest-cmp-approve', question: 'FBTEST Allow the deploy?', choiceRequired: true, request: Object.freeze({ sessionId: 'fbtest-s1', requestId: 'apr_' + '7'.repeat(32) }),
     options: Object.freeze([{ label: 'Approve', approve: true }, { label: 'Decline' }]) }),
 })
 /** Projected card ids (test data). */

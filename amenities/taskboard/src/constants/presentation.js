@@ -38,12 +38,20 @@ export const MESSAGE = Object.freeze({ quoteChars: 160, ellipsis: '…', maxLine
  * carries back as `selected` and what `onAnswer` compares, so it is one constant for both.
  */
 export const REVIEW_CARD = Object.freeze({
-  option: Object.freeze({ final: '接受', step: '批准' }),
+  /**
+   * The review's two options (the owner, 2026-12-15, review-card-reply v2): accept (`final` for a task's own review,
+   * `step` for a procedure step's) or `sendBack`; one send carries the choice and the composer text, the note
+   * (Accept) or the reason (Send back, which needs one).
+   */
+  option: Object.freeze({ final: '接受', step: '批准', sendBack: '退回' }),
   /** The question field bounding a typed answer's length (fishball-ui's deck reads it, ASKS_UI.answerMaxField). */
   answerMaxField: 'maxLength',
+  /** Core's general answer rules (QUESTION_CARD.choiceRequiredFlag / needsNoteFlag), restated (the board imports nothing of core). */
+  choiceRequiredField: 'choiceRequired',
+  needsNoteField: 'needsNote',
   question: Object.freeze({
-    final: '接受此任务？或填写退回理由',
-    step: (step) => `复核第 ${step.stage}/${step.stages} 阶段：${step.name}。批准此步骤？或填写退回理由`,
+    final: '接受此任务？',
+    step: (step) => `复核第 ${step.stage}/${step.stages} 阶段：${step.name}。批准此步骤？`,
   }),
   detail: Object.freeze({ whatToReview: '**验收内容**', howToVerify: '**如何验证**', sessions: '**关联会话**', paragraph: '\n\n', line: '\n', item: (session) => `- ${session.title || session.sessionId} (${session.state})` }),
   /**

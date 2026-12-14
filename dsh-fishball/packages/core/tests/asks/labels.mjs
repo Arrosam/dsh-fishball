@@ -69,7 +69,7 @@ export function registerLabelCases() {
     row('LABEL-EP-01', 'refused: ' + label, 'Issue 1a: ask_user with options ' + json(labels) + ' (equal after trimming) on the second question, at options[1] and options[2] → refused naming questions[1].options[1|2].label (not the distinct options[0], not questions[0]); nothing filed', async (t) => {
       const w = await answerWorld(t)
       // The colliding pair sits at options[1] and options[2] of questions[1], after a distinct first option.
-      const q = question('fbtest-lbl-q', ['FBTEST first', ...labels], approving ? { request: REQUEST } : {})
+      const q = question('fbtest-lbl-q', ['FBTEST first', ...labels], approving ? { request: REQUEST, choiceRequired: true } : {})
       const message = await refusedWith(w, { questions: [OTHER_Q, q] })
       assert.ok(message.startsWith(LABELS.lead), 'message: ' + message)
       assert.ok(message.includes(LABELS.pathOf(1, 1)) || message.includes(LABELS.pathOf(1, 2)), 'the problem names questions[1].options[1|2].label: ' + message)
@@ -146,9 +146,10 @@ export function registerLabelCases() {
       else assert.deepEqual({ ok: result.ok, code: result.code }, { ok: false, code: LABELS.notGiven })
     })
   }
-  row('LABEL-DT-01', 'custom "Proceed"', 'Issue 1c/1d: the stored ambiguous card answered with custom text "Proceed" (selected [], as the deck sends hand-typed ambiguous text) → no approval saved; useApproval refuses ' + LABELS.notGiven, async (t) => {
+  row('LABEL-DT-01', 'custom "Proceed"', 'Issue 1c/1d: the stored ambiguous card answered with custom text "Proceed" (selected [], as the deck sends hand-typed ambiguous text) → refused invalid-arguments (a stored approval reads as choiceRequired, upgrade defect 1), the question still pending; no approval saved; useApproval refuses ' + LABELS.notGiven, async (t) => {
     const w = await storedAmbiguous(t, 'plain', 'first')
-    await w.send([cardOf(w.cardId, wire(w.q.id, [], TEXT.plain))])
+    assert.deepEqual(await w.questions.answer([cardOf(w.cardId, wire(w.q.id, [], TEXT.plain))]), { ok: false, code: 'invalid-arguments' })
+    assert.deepEqual(w.pending(w.cardId), [w.q.id], 'the question stays pending')
     assert.equal((w.table().get(w.cardId)?.approvedIds ?? []).includes(w.q.id), false)
     const result = await w.questions.useApproval({ cardId: w.cardId, questionId: w.q.id }, REQUEST)
     assert.deepEqual({ ok: result.ok, code: result.code }, { ok: false, code: LABELS.notGiven })
@@ -164,7 +165,9 @@ async function storedAmbiguous(t, approver, place) {
   let current
   // The older build's write: the marker label is stored as the twin of the approving label.
   const twin = approver === 'plain' ? TEXT.spaced : TEXT.plain
-  const rewrite = (record) => JSON.parse(JSON.stringify(record).replaceAll(JSON.stringify(TEXT.marker), JSON.stringify(twin)))
+  // An older build also kept no choiceRequired (the flag is new, 2026-12-15); this build reads such a stored approval as
+  // choiceRequired (question-shape.js storedQuestions), so custom text alone is refused as on a new approval card.
+  const rewrite = (record) => JSON.parse(JSON.stringify(record).replaceAll(JSON.stringify(TEXT.marker), JSON.stringify(twin)).replaceAll(',"choiceRequired":true', ''))
   const wrapTable = (table) => {
     current = table
     return new Proxy(table, { get(target, name) {
@@ -176,7 +179,7 @@ async function storedAmbiguous(t, approver, place) {
   const w = await answerWorld(t, { wrapTable })
   const approving = { label: approver === 'plain' ? TEXT.plain : TEXT.spaced, approve: true }
   const filed = place === 'first' ? [approving, { label: TEXT.marker }] : [{ label: TEXT.marker }, approving]
-  const q = question('fbtest-lbl-stored', filed, { request: REQUEST })
+  const q = question('fbtest-lbl-stored', filed, { request: REQUEST, choiceRequired: true })
   const cardId = await w.ask(q)
   await w.restart()
   await turns()

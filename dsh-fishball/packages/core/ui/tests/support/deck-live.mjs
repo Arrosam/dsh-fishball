@@ -646,6 +646,9 @@ function deckState() {
         // D3 / D4: the refusal reason line and the too-long line.
         refused: qa('[data-fishball-deck-refused]', front).filter(shown).map(text),
         tooLong: qa('[data-fishball-deck-too-long]', front).filter(shown).map(text),
+        // v2 (2026-12-15): why a send is held back: a choice required (text with no option), a note needed (needsNote).
+        choiceNeeded: qa('[data-fishball-deck-choice-needed]', front).filter(shown).map(text),
+        noteNeeded: qa('[data-fishball-deck-note-needed]', front).filter(shown).map(text),
         // The removed footer status (.fb-deck-state, R3).
         status: (() => { const el = q('.fb-deck-state', front); return el ? { text: text(el), ok: el.hasAttribute('data-fishball-deck-ok') } : null })(),
         images: qa('figure.fb-deck-figure', front).map((f) => { const img = q('img', f); return { src: img?.getAttribute('src'), width: img?.getAttribute('width'), height: img?.getAttribute('height'), caption: text(q('figcaption', f)) } }),
