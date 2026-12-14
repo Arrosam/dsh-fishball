@@ -349,9 +349,10 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
    * failure leaves the step as it was.
    */
   async function preStep(agent, payload, next) {
+    const gate = bound
     let decision = await next()
     if (decision?.kind !== HOST.enter) return decision
-    const current = canDispatch(agent)
+    const current = canDispatch(agent, gate)
     decision = filterMail(agent, payload.messages, decision, current)
     if (!current || decision.kind !== HOST.enter || !decision.messages.some(isDirectInput)) return decision
     const carried = decision.messages.find((message) => frozen.has(message.id))

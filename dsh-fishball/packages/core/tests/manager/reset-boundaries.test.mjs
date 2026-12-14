@@ -364,6 +364,30 @@ test('idle barrier direct drain', async (t) => {
   await p
   a.ok(!leaked, 'notice drained before rename')
 })
+test('rejected late cleanup never remounts on later activations', async (t) => {
+  const { w } = await lab(t)
+  const entered = gate(), resume = gate(), events = []
+  w.service.coreSetup.registerSetup(id, async () => {
+    events.push('mount')
+    if (events.length > 1) return
+    entered.open()
+    await resume.wait()
+    return async () => {
+      events.push('reject')
+      throw Error('release')
+    }
+  })
+  const first = w.manager.activateAttached().catch(() => {})
+  await entered.wait()
+  await w.manager.clear()
+  resume.open()
+  await first
+  await new Promise(setImmediate)
+  await w.manager.clear()
+  await w.manager.clear()
+  a.deepEqual(events, ['mount', 'mount', 'reject'])
+})
+
 test('loader lifetime', async (t) => {
   const { w, m, reset } = await lab(t),
     key = 'probe-seven',

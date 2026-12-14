@@ -761,6 +761,10 @@ may still be the manager.
 | Concurrency | An attach in flight finishes first. A failed write leaves publication and effects untouched. A successful switch supersedes suspended setup; withdrawal or retirement releases its wait. Each registration remounts only after its own disposal settles, without delaying other contributions. The switch fences the old driver binding before stopping the turn. New activations wait for the switch; notices enter the durable queue, not the old inbox. Concurrent clears share the switch; a later clear can supersede suspended replacement setup. |
 | Not in core | The QQ plugin's command (qqbot-fork); the Fishball page does not follow a clear while it is open (it reads the session on open) |
 
+Combined faults are out of scope: the local filesystem contract requires a successful rename to commit and its result to be readable. Injected success without a rename leaves the old identity on disk; failed read-back after a committed rename leaves the new identity on disk but the old publication live. Neither retires or archives the old session. Both require operator intervention, not automatic reconciliation. These are injected faults, not observed local filesystem behaviour.
+
+Accepted limitation: direct admission is cached before classification. A classifier that synchronously pauses dispatch can still admit a record. The production classifier does not re-enter dispatch, and there is no await before the take.
+
 ## 40. A stable prompt prefix: derived tool markers, MCP first-turn gate (2026-12-12)
 
 Two causes of prompt-cache misses (a read-only diagnosis, ~60 misses re-prefilling ~15M tokens):

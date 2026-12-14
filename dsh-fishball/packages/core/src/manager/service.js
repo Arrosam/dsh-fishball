@@ -343,13 +343,10 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
       if (!mounted()) return
       const cleanup = await registration.fn(scope, live)
       if (cleanup == null) return
-      // A disposer handed back after withdrawal no longer has a scope to own it.
-      if (!mounted()) await cleanup()
-      else {
-        // Cordis logs effect errors but can still fulfill fiber.dispose().
-        const release = () => Promise.try(cleanup).catch(() => releaseFailed(registration))
-        scope.effect(() => release, MANAGER_SERVICE.setupLabel)
-      }
+      // Cordis can absorb effect errors; late cleanup has no scope. Guard both here.
+      const release = () => Promise.try(cleanup).catch(() => releaseFailed(registration))
+      if (mounted()) scope.effect(() => release, MANAGER_SERVICE.setupLabel)
+      else await release()
     } catch { failed = true; warn(registration.pluginId) }
     finally {
       if (failed || !active()) dispose(registration, slot)

@@ -87,6 +87,23 @@ test('untracked admission with a malformed extra member cannot settle pending wo
   assert.equal(reopened.pending().length, 2)
 })
 
+test('same-agent republication leaves pending work for a fresh direct step', async (t) => {
+  const { queue, now } = durableQueue()
+  const agent = agentWith()
+  agent.status = 'running'
+  const driver = createWakeDriver({ queue, now, isDirectInput: () => true })
+  t.after(driver.close)
+  driver.bind(agent)
+  await driver.start()
+  await queue.enqueue(input('new'))
+  const messages = [{ id: 'owner', source: { kind: 'user' } }]
+  const step = () => agent.emit('agent/pre-step', { agent, messages }, () => ({ kind: 'enter', messages }))
+  const stale = step()
+  driver.bind(agent)
+  assert.equal((await stale)[0].messages.length, 1)
+  assert.equal((await step())[0].messages.length, 2)
+})
+
 test('a direct step can expand its carried message with an older held item and a new arrival', async (t) => {
   const { queue, open, now } = durableQueue()
   const agent = agentWith()
