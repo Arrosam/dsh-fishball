@@ -9,6 +9,8 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { FISHBALL_HOST } from 'fishball-shared/instance-follower'
 import { callerHost, rejectedCalls } from './manager/traced-receiver.mjs'
 import { MAIL_WORLD } from './manager/mail-wake-fixture.mjs'
 import { coreModule } from './manager/inproc.mjs'
@@ -23,12 +25,13 @@ const OTHER = 'another-plugin'
 const heartbeat = Object.freeze({ source: 'fishball-heartbeat', key: 'tick-1', wake: true, summary: 'tick' })
 const notice = Object.freeze({ pluginId: 'example-plugin', dedupeKey: 'n-1', text: 'hello', wake: true })
 
-async function world(t, seed, ready = true) {
+async function world(t, seed, ready = true, beforeCore) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'wq-ingress-'))
   t.after(() => rm(home, { recursive: true, force: true }))
   const enqueued = []
   const host = await callerHost(t)
   host.ctx.provide('profileContext', { home })
+  await beforeCore?.(host.ctx)
   const journal = path.join(home, MAIL_WORLD.journal)
   if (seed) await writeFile(journal, JSON.stringify(seed) + '\n')
   const queue = { enqueue: async (events) => { enqueued.push(events) } }
@@ -36,12 +39,39 @@ async function world(t, seed, ready = true) {
   const listeners = new Set()
   const turns = { recheck, onTurnEnd(fn) { listeners.add(fn); return () => listeners.delete(fn) } }
   const service = createManagerService(host.ctx, { queue, turns })
-  host.publish({ manager: service.manager })
+  host.publish({ apiVersion: FISHBALL_HOST.apiVersion, manager: service.manager })
   await service.start()
   if (ready) service.markReady()
   t.after(() => service.close())
   const producer = async (name) => (await host.load(name)).instance.manager
   return { host, service, manager: service.manager, producer, enqueued, queue, journal, recheck, listeners }
+}
+
+const ENABLED = Object.freeze({ intervalSeconds: 60, maxConsecutive: 1 })
+const ACTIVE = 2
+const VIEW = 'fishball/heartbeat-view'
+for (const coreFirst of [true, false]) {
+  test('ING enabled heartbeat installs its manager setup: ' + (coreFirst ? 'core first' : 'heartbeat first'), async (t) => {
+    let entry
+    async function install(ctx) {
+      const loader = ctx.get('loader', false)
+      // Bind the public package's DSH peers to the same SDK as the installed loader.
+      loader.internal = { import: (name) => coreModule(fileURLToPath(import.meta.resolve(name))) }
+      const id = await loader.create({ name: heartbeat.source, config: { ...ENABLED } })
+      await loader.await()
+      entry = loader.resolve(id)
+      assert.equal(entry.fiber.state, ACTIVE)
+    }
+    const { host: { ctx }, service } = await world(t, undefined, true, coreFirst ? undefined : install)
+    if (coreFirst) await install(ctx)
+    const tools = []
+    ctx.provide('tools', { register: (tool) => { tools.push(tool.name) } })
+    const live = { session: { id: OTHER, snapshotEvents: () => [] } }
+    await service.setup(ctx, live)
+    assert.equal(entry.fiber.state, ACTIVE)
+    assert.deepEqual(tools, ['heartbeat_focus'])
+    assert.equal(typeof ctx.bail(VIEW, live)?.isCurrent, 'function')
+  })
 }
 
 const refused = (promise) => assert.rejects(promise, (error) => error.code === INVALID)

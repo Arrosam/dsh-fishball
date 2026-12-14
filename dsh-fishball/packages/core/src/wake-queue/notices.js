@@ -116,7 +116,8 @@ export function observeProducers(host) {
   const activation = host?.fiber?.committed
   if (!activation || observing.has(activation)) return
   function capture(fiber) {
-    if (fiber?.uid != null && fiber.entry && !producers.has(fiber)) producers.set(fiber, producerOf(fiber.ctx))
+    if (fiber?.uid == null || !fiber.entry || fiber.parent.fiber.entry === fiber.entry) return
+    if (!producers.has(fiber)) producers.set(fiber, producerOf(fiber.ctx))
   }
   host.on(NOTICES.registration, capture, { global: true })
   observing.add(activation)
@@ -124,21 +125,27 @@ export function observeProducers(host) {
   for (const entry of host.get(NOTICES.loader, false)?.entries() ?? []) capture(entry.fiber?.ctx.fiber)
 }
 
-/**
- * Cordis trace symbols are public. Use them only to select a candidate, never to read its
- * plugin id or install effects. The row must own this exact context in core's loader and
- * the fiber must still belong to core's registry. The loader returns a thenable wrapper
- * around the fiber; its ctx.fiber is the actual registered object. Use non-strict get:
- * plugins can register during apply, while the loader itself is still waiting for them.
- */
+/** A loader row owns the package identity. Its child plugins (e.g. heartbeat's
+ * live settings scope) inherit that entry, but own their effects independently.
+ * Validate the traced fiber all the way to the loader's actual row fiber; neither
+ * a public trace symbol nor a copied entry on an unrelated fiber suffices. */
 function liveFiber(host, ctx) {
   try {
+    const fiber = ctx.fiber
+    if (fiber.ctx !== ctx) return
+    // Non-strict lookup: a row can call during apply while the loader waits for it.
     for (const entry of host.get(NOTICES.loader, false).entries()) {
-      if (entry.fiber?.ctx !== ctx) continue
-      const fiber = entry.fiber.ctx.fiber
-      if (fiber.ctx !== ctx || fiber.entry !== entry || fiber.uid == null || !NOTICES.liveStates.includes(fiber.state)) return
-      const runtime = host.registry.get(fiber.runtime.callback)
-      if (runtime === fiber.runtime && [...runtime.fibers].includes(fiber)) return fiber
+      if (entry !== fiber.entry) continue
+      const row = entry.fiber?.ctx.fiber
+      const seen = new Set()
+      for (let scope = fiber; scope?.entry === entry && !seen.has(scope); scope = scope.parent.fiber) {
+        if (scope.uid == null || !NOTICES.liveStates.includes(scope.state)) return
+        const runtime = host.registry.get(scope.runtime.callback)
+        if (runtime !== scope.runtime || ![...runtime.fibers].includes(scope)) return
+        if (scope === row) return { fiber, row }
+        seen.add(scope)
+      }
+      return
     }
   } catch { /* The host or its loader may have gone away during an await. */ }
 }
@@ -146,18 +153,22 @@ function liveFiber(host, ctx) {
 /** Authenticate before inspecting any public arguments. Pin the activation across awaits:
  * Cordis can restart the same fiber with a new committed dependency set. */
 export function callerOf(host, service, self, member) {
-  let fiber
+  let trace
   try {
     if (types.isProxy(self) && self[NOTICES.original] === service) {
       const ctx = self[NOTICES.trackerOptions.property]
-      if (ctx && self[NOTICES.caller] === ctx) fiber = liveFiber(host, ctx)
+      if (ctx && self[NOTICES.caller] === ctx) trace = liveFiber(host, ctx)
     }
   } catch { /* A revoked proxy or throwing trap identifies no caller. */ }
   const invalid = () => new WakeRefusal(WAKE_REFUSAL.invalid, member)
-  const caller = fiber && producers.get(fiber)
+  const { fiber, row } = trace ?? {}
+  const caller = producers.get(row)
   if (!text(caller)) throw invalid()
   const { ctx, committed } = fiber
-  const isLive = () => fiber.committed === committed && liveFiber(host, ctx) === fiber
+  const isLive = () => {
+    const current = liveFiber(host, ctx)
+    return fiber.committed === committed && current?.fiber === fiber && current.row === row
+  }
   const assertLive = () => { if (!isLive()) throw invalid() }
   // Publish nothing until Cordis has actually installed cleanup on the authenticated owner.
   function onDispose(release, label) {
