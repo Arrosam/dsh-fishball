@@ -71,6 +71,16 @@ const handedOff = (doc, { task, step }, handoff) => withTask(doc, task, { ...tas
 const forFishball = ({ task, step }, verdict, redoStepId) => verdict === JUDGE.verdict.unsure || step.review || task.procedure.stage === task.procedure.stages.length - 1
   || (verdict === JUDGE.verdict.redo && (currentSteps(task.procedure).some((item) => item.status === STATUS.awaitingReview) || redoesReview(task.procedure, redoStepId)))
 
+/**
+ * The returns' interception registration: a bound session's turn-finished. It reads only the board
+ * store, so the row can register it before its queue import and the returns themselves exist
+ * (index.js: core's connector recovery re-offers a persisted return only to a registered plugin).
+ */
+export function returnRegistration(store) {
+  const filter = (event) => event?.type === HOST.turnFinished && boundAt(store.read(), event).length > 0
+  return Object.freeze({ pluginId: NAMESPACE, types: Object.freeze([HOST.turnFinished]), filter })
+}
+
 export function createReturns({ store, sessions, scheduler, model, judgeStep, instance, now, logger }) {
   const log = (doc, taskIds, kind, text, at) => taskIds.reduce((next, taskId) => withActivity(next, taskId, kind, text, at), doc)
   const warn = (error, field = LOG.noField) => logger.warn(LOG.updateFailed, error?.code ?? error?.message, field)
@@ -159,10 +169,8 @@ export function createReturns({ store, sessions, scheduler, model, judgeStep, in
     return skip(store.read().updater.model === null ? WHY.off : WHY.stale)
   }
 
-  const filter = (event) => event?.type === HOST.turnFinished && boundAt(store.read(), event).length > 0
-
   return Object.freeze({
-    registration: Object.freeze({ pluginId: NAMESPACE, types: Object.freeze([HOST.turnFinished]), filter }),
+    registration: returnRegistration(store),
     /** A step session seen going idle (sessions.js): its return will be judged, so Fishball waits for it. */
     awaitReturn: (targetId, endpointEpoch, sessionId) => judgedAt(store.read(), { source: { targetId, endpointEpoch }, payload: { sessionId } }).forEach(holdAtEdge),
     async intercept(event, ctl) {

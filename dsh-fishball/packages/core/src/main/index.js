@@ -21,10 +21,18 @@
  * 6. the routes (the target routes, the web callback, the question cards, the Quick access URL Test); the
  *    session route is its own row.
  *
- * Start order (K3 events.d.ts, F-ASKCARD): links start at once. At app ready, replay outcomes,
- * import the legacy ledger, then import pending reminders before opening their dispatch loop.
- * Polled pages wait for events.recover() to succeed before intake. A change of the client metadata
- * URL or `identity.id` reconnects every link;
+ * Start order (K3 events.d.ts, F-ASKCARD): links start at once. At app ready, in this order:
+ * queue.replayOutcomes(), events.importLegacy(migration), reminders.start(migration), then
+ * events.recover(). Their failure guarantees differ:
+ * - the three migration steps are mandatory: a failure rejects recovery before anything later runs,
+ *   is logged, and the whole recovery is retried (`attempt`); intake stays behind the barrier;
+ * - connector recovery (events.recover) is best effort: it logs its own failure and still resolves
+ *   its barrier, leaving the records it did not reach for the next start (interception.js), so polled
+ *   pages proceed to intake after it settled, not only after it succeeded.
+ * Interceptors must be registered before events.recover() re-offers open records: a plugin registers
+ * on attach, synchronously when this row publishes its instance, which precedes app ready; it must
+ * not wait for its wake migration (fishball-taskboard's `boardQueue.open()` resolves only after this
+ * recovery) to register. A change of the client metadata URL or `identity.id` reconnects every link;
  * a change of `identity.name` asks every pairing to send it (R-NAME-03); a change of the instance's
  * target reconnects the parent; a change of `model` is applied to the live manager; a change of the
  * quick access URL is offered to every target, the parent included (targets/offer.js).
@@ -359,9 +367,12 @@ export async function apply(ctx, config) {
   async function recover() {
     await targets.settled()
     await queue.replayOutcomes()
-    // Only pre-upgrade work shares the persisted window; new arrivals use queue.enqueue.
+    // Only pre-upgrade work shares the persisted window; new arrivals use queue.enqueue. These three
+    // are mandatory: a failure rejects here and the whole recovery is retried (module header).
     await events.importLegacy(migration)
     await reminders.start(migration)
+    // Best effort, never rejects (interception.js recover). Interceptors registered on attach, before
+    // app ready, so the board's returns are re-offered to it; its import below is not a precondition.
     await events.recover()
     recovery.resolve()
     // Refusal isolates the journal: the board sees unknown ownership and quarantines its copies.

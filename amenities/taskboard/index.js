@@ -23,7 +23,7 @@ import { newId, unpaused } from './src/board-context.js'
 import { registerPanels } from './src/panels.js'
 import { createTools } from './src/tools.js'
 import { createWatchAuthor, createWatchRunner } from './src/watch-runner.js'
-import { createReturns } from './src/updater.js'
+import { createReturns, returnRegistration } from './src/updater.js'
 import { registerRoutes } from './src/routes.js'
 import { registerPrompt } from './src/prompt.js'
 import { activeBindings, closeBindings } from './src/tasks.js'
@@ -118,6 +118,16 @@ export async function apply(ctx, config) {
       },
     })
     const stateOf = (item) => sessions.stateOf(item.targetId, item.endpointEpoch, item.sessionId)
+    // The registration barrier (audit M3): the return interceptor is registered here, synchronously on
+    // attach, before the first await. Attach runs when core publishes its instance, and core runs its
+    // connector recovery (events.recover) only at app ready, so a persisted task-session return is
+    // re-offered to this plugin instead of being redirected to Fishball as an unavailable plugin's.
+    // Its handler waits until the board's wake migration below is done and the returns exist; a
+    // binding that ends first rejects that wait, so the held event falls back to Fishball once.
+    const returnsReady = Promise.withResolvers()
+    returnsReady.promise.catch(() => {})
+    disposers.push(instance.events.intercept(returnRegistration(store), async (event, ctl) => (await returnsReady.promise).intercept(event, ctl)))
+    disposers.push(() => returnsReady.reject(refusal(CODE.unavailable)))
     // No writers, publication or recovery before the old notices have durable queue identities.
     // Core authenticates this call as the board producer; the traced instance carries our context.
     const ports = await instance[BOARD_QUEUE.member]?.open?.()
@@ -164,7 +174,7 @@ export async function apply(ctx, config) {
 
     // Returns: attached sessions' turn-finished belong to the board (no competing core wake).
     const returns = createReturns({ store, sessions, scheduler, model, judgeStep: service.judged, instance: current, now, logger })
-    disposers.push(instance.events.intercept(returns.registration, (event, ctl) => returns.intercept(event, ctl)))
+    returnsReady.resolve(returns)
     disposers.push(instance.events.observeTurnFinished((event) => returns.observe(event)))
 
     disposers.push(manager.registerSetup(NAMESPACE, (agentCtx, agent) => {
