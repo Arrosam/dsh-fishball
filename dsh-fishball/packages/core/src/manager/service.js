@@ -333,10 +333,11 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
       if (fiber.uid == null && fiber.entry === owner.fiber.entry && !owner.isLive()) return removeSetup(registration)
     }, { global: true })
     registrations.add(registration)
-    if (current && !current.settingUp) {
-      void apply(registration, current).catch(() => { warn(pluginId) })
-    }
+    if (current && !current.settingUp) mountLate(registration)
     return () => removeSetup(registration)
+  }
+  function mountLate(registration) {
+    void apply(registration, current).catch(() => { warn(registration.pluginId) })
   }
   function removeSetup(registration) {
     if (!registrations.delete(registration)) return registration.disposing
@@ -547,7 +548,19 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
           // failed switch must leave those rows pending for the original manager.
           const pending = await writer(mailEntries)
           authorize?.()
-          await switchSession()
+          const previous = current
+          const existing = new Set(registrations)
+          try {
+            await switchSession()
+          } catch (error) {
+            // Unpublication fences setup before the durable switch. Only the surviving
+            // owner can reclaim it; never replay effects already installed on that agent.
+            if (!closed && !current && previous && session.ownsSession?.(previous.live.id)) {
+              current = previous
+              for (const registration of registrations) if (!existing.has(registration)) mountLate(registration)
+            }
+            throw error
+          }
           for (const entry of pending) if (!entry.sessionId) await finishMail(entry, MAIL_WAKE.delivery.unresolved)
         } finally { clearing = false }
       } })

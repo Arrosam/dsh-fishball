@@ -19,7 +19,7 @@ import { MAIL_WORLD } from './mail-wake-fixture.mjs'
 import { T, busyOn, name, userTurn } from './reminder-fixture.mjs'
 
 const CLEAR = Object.freeze({
-  record: Object.freeze({ dir: 'fishball', file: 'chat.json', cwd: 'assistant' }),
+  record: Object.freeze({ dir: 'fishball', file: 'chat.json', tempSuffix: '.tmp', blocked: 'EISDIR', retries: 3, cwd: 'assistant' }),
   prefix: 'session-fishball-',
   /** A hook cause (update 2d1ff891): a user cancel would lock the global mail Stop. */
   stop: Object.freeze({ kind: 'hook', reason: 'fishball-clear' }),
@@ -482,6 +482,30 @@ function registerServiceClear() {
     else await assert.rejects(service.clearSession(), failure)
     assert.equal(port.calls.clear, 1)
     assert.equal(await delivery(), succeeds ? 'unresolved' : 'pending')
+  })
+
+  test(name('CLR-SVC-ST-05', 'failed record switch', 'a setup registered after rejection mounts once on the survivor and once on the next manager'), T, async (t) => {
+    const { w } = await clearWorld(t, {}, { service: true })
+    const manager = await publicManager(w, CLEAR.adapter)
+    const original = await manager.ensureSession()
+    const temp = recordPath(w.root) + CLEAR.record.tempSuffix
+    fs.mkdirSync(temp)
+    await assert.rejects(w.service.clearSession(), { code: CLEAR.record.blocked })
+    assert.equal(await recordedId(w.root), original)
+    const mounts = []
+    manager.registerSetup(CLEAR.adapter, (_, live) => { mounts.push(idOf(live)) })
+    for (let attempt = 0; attempt < CLEAR.record.retries; attempt++) {
+      assert.equal(await manager.ensureSession(), original)
+      assert.equal(manager.sessionId(), original)
+    }
+    await eventually(() => mounts.length)
+    assert.deepEqual(mounts, [original])
+    fs.rmdirSync(temp)
+    const fresh = await w.service.clearSession()
+    assert.notEqual(fresh, original)
+    assert.equal(await manager.ensureSession(), fresh)
+    assert.equal(manager.sessionId(), fresh)
+    assert.deepEqual(mounts, [original, fresh])
   })
 
   test(name('CLR-SVC-ST-03', 'retired scope', 'a late setup during archive mounts only on the new manager'), T, async (t) => {
