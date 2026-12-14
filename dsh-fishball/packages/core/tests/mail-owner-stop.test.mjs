@@ -3,6 +3,8 @@ import path from 'node:path'
 import test from 'node:test'
 import { newHome, removeHome } from 'fishball-test-helpers/dsh-world'
 import { until } from 'fishball-test-helpers/wait'
+import { noticeProducers } from './manager/notice-producers.mjs'
+import { MAIL_WAKE_WINDOW, assertMailAcceptance } from './manager/mail-acceptance.mjs'
 import { MAIL_WORLD as F } from './manager/mail-wake-fixture.mjs'
 import { bootCore, NATIVE_MANAGER } from './support/core-world.mjs'
 
@@ -11,7 +13,6 @@ import { bootCore, NATIVE_MANAGER } from './support/core-world.mjs'
 const TEST = Object.freeze({
   extension: path.join(import.meta.dirname, 'manager', 'mail-owner-world.mjs'),
   home: 'fbtest-mail-owner-stop', timeout: 120_000, settleMs: 10_000, pollMs: 25,
-  held: { status: 'held', delivery: 'pending' }, queued: { status: 'queued', delivery: 'pending' },
   stopped: { kind: 'aborted', reason: { kind: 'user' } },
   // ASSUMPTION (confirm in stage 2): a cancel reason that is not the owner's Stop.
   otherCancel: { kind: 'system' },
@@ -42,7 +43,7 @@ async function fixture(t) {
   let sessionId
   t.after(async () => { try { await child?.stop() } finally { removeHome(home, TEST.home) } })
   async function boot() {
-    child = await bootCore(home, { extension: TEST.extension, profileConfig: NATIVE_MANAGER })
+    child = await bootCore(home, { ...noticeProducers(F.pluginId), extension: TEST.extension, profileConfig: { ...NATIVE_MANAGER, wake: MAIL_WAKE_WINDOW } })
     const { id } = await child.call('ensure')
     if (sessionId !== undefined) assert.equal(id, sessionId)
     sessionId = id
@@ -52,6 +53,7 @@ async function fixture(t) {
   const session = (op, args) => child.call(op, { sessionId, ...args })
   const f = {
     notify: (notice) => child.call('managerNotify', notice),
+    delivery: (notice) => child.call('mailDelivery', { dedupeKey: notice.dedupeKey }),
     snapshot: () => session('mailSnapshot'),
     idle: () => session('mailWaitIdle'),
     turnAs: (source, text = 'FBTEST message') => session('turnAs', { source, text }),
@@ -80,7 +82,7 @@ async function fixture(t) {
 /** Mail is held: no wake, nothing queued or admitted. */
 async function assertHeld(f, notice) {
   const before = await f.snapshot()
-  assert.deepEqual(await f.notify(notice), TEST.held)
+  await assertMailAcceptance(f, notice, true, notice.dedupeKey)
   await f.idle()
   const after = await f.snapshot()
   assert.equal(after.turns, before.turns, 'held mail woke the manager')
@@ -90,7 +92,7 @@ async function assertHeld(f, notice) {
 /** Mail is delivered: queued, one more turn, admitted once. */
 async function assertDelivered(f, notice) {
   const before = await f.snapshot()
-  assert.deepEqual(await f.notify(notice), TEST.queued)
+  await assertMailAcceptance(f, notice, false, notice.dedupeKey)
   await f.idle()
   const after = await f.snapshot()
   assert.equal(after.turns, before.turns + 1, 'mail did not wake the manager exactly once')

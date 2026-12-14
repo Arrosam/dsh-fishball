@@ -1,5 +1,6 @@
 import { open } from 'node:fs/promises'
 import path from 'node:path'
+import { decodeWakeSource } from 'fishball-shared/wake-source'
 import { FakeAdapter } from 'fishball-test-helpers/fake-llm'
 import { CORE_WORLD } from '../support/core-world-names.mjs'
 import { ops as coreOps, prepare, ready } from '../support/core-world-ext.mjs'
@@ -8,8 +9,13 @@ import { MAIL_WORLD } from './mail-wake-fixture.mjs'
 
 export { prepare, ready }
 const F = MAIL_WORLD
-const isNotice = (message) => message?.source?.kind === F.noticeKind
-const noticeView = ({ id, source, content }) => ({ id, pluginId: source.pluginId, text: content.map((p) => p.text).join('') })
+// Keep legacy crash evidence visible alongside each rendered member of a composite.
+function noticeViews(message) {
+  const { id, source, content } = message
+  const view = (pluginId, blocks) => ({ id, pluginId, text: blocks.map((p) => p.text).join('') })
+  if (source?.kind === F.noticeKind) return [view(source.pluginId, content)]
+  return decodeWakeSource(message).filter((item) => item.blocks).map((item) => view(item.source, content.slice(...item.blocks)))
+}
 
 export function ops(input) {
   const { ctx, model, world } = input
@@ -63,9 +69,9 @@ export function ops(input) {
         turns: events.filter((e) => e.type === F.event.turn).length,
         requests: model.requests.filter((r) => r.sessionId === sessionId).length,
         ends: events.filter((e) => e.type === F.event.end).map((e) => e.data.reason),
-        admissions: events.filter((e) => e.type === F.event.message && isNotice(e.data)).map((e) => noticeView(e.data)),
-        insertions: events.filter((e) => e.type === F.event.splice).flatMap((e) => (e.data.inserted ?? []).filter(isNotice).map(noticeView)),
-        pending: [...agent.inbox.nextTurn, ...agent.inbox.nextStep].filter(isNotice).map(noticeView),
+        admissions: events.filter((e) => e.type === F.event.message).flatMap((e) => noticeViews(e.data)),
+        insertions: events.filter((e) => e.type === F.event.splice).flatMap((e) => (e.data.inserted ?? []).flatMap(noticeViews)),
+        pending: [...agent.inbox.nextTurn, ...agent.inbox.nextStep].flatMap(noticeViews),
       }
     },
     async mailWaitIdle({ sessionId }) {

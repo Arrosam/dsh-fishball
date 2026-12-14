@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { newHome, removeHome } from 'fishball-test-helpers/dsh-world'
 import { until } from 'fishball-test-helpers/wait'
 import { noticeProducers } from './manager/notice-producers.mjs'
+import { MAIL_WAKE_WINDOW, assertMailAcceptance } from './manager/mail-acceptance.mjs'
 import { MAIL_WORLD as F } from './manager/mail-wake-fixture.mjs'
 import { bootCore, NATIVE_MANAGER } from './support/core-world.mjs'
 
@@ -35,7 +36,6 @@ const TEST = Object.freeze({
   stopRecord: 'mail-owner-stop',
   ownerSource: Object.freeze({ kind: 'user' }),
   held: Object.freeze({ status: 'held' }), duplicate: Object.freeze({ status: 'duplicate' }),
-  queued: Object.freeze({ status: 'queued' }), pending: 'pending', admitted: 'admitted', quietWindowSeconds: 1,
   stopped: Object.freeze({ kind: 'aborted', reason: Object.freeze({ kind: 'user' }) }),
   /** Valid journal padding: legacy accepted notices (no wake), unique fixed-width keys. */
   pad: Object.freeze({ keyPrefix: 'fbtest-refused:pad', keyWidth: 5, chunkChars: 4096, fill: 'x', parity: Object.freeze(['', 'p']), idPrefix: 'fbtest-refused-id-', recoverySeed: 3, recoveryText: 'FBTEST recovered seed' }),
@@ -126,7 +126,7 @@ async function fixture(t) {
     try { await child?.stop() } finally { removeHome(home, TEST.home); removeHome(extensionHome, TEST.extensionHome) }
   })
   const extension = writeExtension(extensionHome)
-  const profileConfig = { ...NATIVE_MANAGER, wake: { quietWindowSeconds: TEST.quietWindowSeconds }, noticeJournal: { maxMiB: TEST.maxMiB } }
+  const profileConfig = { ...NATIVE_MANAGER, wake: MAIL_WAKE_WINDOW, noticeJournal: { maxMiB: TEST.maxMiB } }
   const call = (op, args) => child.call(op, args)
   const session = (op, args) => call(op, { sessionId, ...args })
   /** One start-up: restore the manager (ensureSession, twice) and open it as the GUI does. */
@@ -185,11 +185,7 @@ async function assertJournalUsed(f, history, label) {
   if (history.stopped) assert.ok(f.journalText().includes(TEST.stopRecord), label + ': the history\'s owner Stop is not in the journal')
   const notice = mail(label)
   const before = await f.snapshot()
-  // notify reports acceptance only. A Stop refuses reservation; an accepted key must
-  // actually progress from pending to admitted before the idle/turn-count check.
-  assert.deepEqual(await f.notify(notice), history.stopped ? TEST.held : TEST.queued, label + ': mail receipt')
-  assert.equal(await f.delivery(notice), history.stopped ? null : TEST.pending, label + ': initial mail delivery')
-  if (!history.stopped) assert.ok(await until(async () => await f.delivery(notice) === TEST.admitted, TEST.settleMs, TEST.pollMs), label + ': mail never admitted')
+  await assertMailAcceptance(f, notice, history.stopped, label)
   await f.idle()
   const after = await f.snapshot()
   assert.equal(after.turns, before.turns + (history.stopped ? 0 : 1), label + ': mail woke the manager the wrong number of times')
