@@ -48,7 +48,7 @@ export function boardScheduler(t, doc, { newId, states = {}, runPoll = async () 
     store, notices, states,
     now: () => at,
     advance: (ms) => { at += ms; t.mock.timers.tick(ms) },
-    async evaluate(stop) { await scheduler.evaluate(completed(stop)); await setImmediate(); await scheduler.evaluate() },
+    async evaluate(stop) { await scheduler.evaluate(host.end(stop)); await setImmediate(); await scheduler.evaluate() },
     restart: () => { scheduler.dispose(); make() },
   }
 }
@@ -125,16 +125,23 @@ export function wakeHost(notices, { attempts = [], refuse = () => false, deliver
   let seq = 0
   const accepted = new Set()
   const pending = new Map()
+  // One idle handoff can carry several distinct, independently settled records.
   function drain() {
     if (!source || !deliverable() || !settled()) return
+    const batch = []
     for (const [key, record] of pending) {
       if (source.isObsolete(record)) pending.delete(key)
       else if (source.isCurrent(record)) {
         pending.delete(key)
-        notices.push({ wake: record.wake, dedupeKey: boardEventKey(key), text: source.present(record).map(part => part.text).join('\n') })
-        void source.settle(record, 'admitted')
+        batch.push(record)
       }
     }
+    if (!batch.length) return
+    notices.push({
+      wake: batch.some(record => record.wake), dedupeKey: boardEventKey(batch[0].key),
+      text: batch.flatMap(record => source.present(record)).map(part => part.text).join('\n'),
+    })
+    for (const record of batch) void source.settle(record, 'admitted')
   }
   const manager = { async enqueueWake(input) {
     attempts.push(input)
@@ -146,7 +153,14 @@ export function wakeHost(notices, { attempts = [], refuse = () => false, deliver
     }
     queueMicrotask(drain)
   } }
-  return { manager, changed(current) { source = current; drain() } }
+  // The manager publishes each session end once, even across board rebindings.
+  const ends = new Map()
+  function end(key) {
+    if (key == null || ends.has(key)) return
+    ends.set(key, ends.size + 1)
+    return completed(ends.get(key))
+  }
+  return { manager, end, changed(current) { source = current; drain() } }
 }
 
 
@@ -214,7 +228,7 @@ export function schedulerFixture(t, { titles = ['Watchable task'], kind = FIXTUR
     return read(id)
   }
   async function evaluate(stop) {
-    await scheduler.evaluate(completed(stop))
+    await scheduler.evaluate(host.end(stop))
     // The public evaluate call does not await shell work. Yield once to let already settled fakes
     // reach their continuation, then drain the board's serialized maintenance and notification queue.
     await setImmediate()
@@ -223,7 +237,7 @@ export function schedulerFixture(t, { titles = ['Watchable task'], kind = FIXTUR
   return {
     taskIds, calls, notices, attempts, read, update, evaluate,
     /** One evaluation of a settled stop as the host makes it, with no draining re-evaluation (cf. `evaluate`). */
-    evaluateOnce: (stop) => scheduler.evaluate(completed(stop)),
+    evaluateOnce: (stop) => scheduler.evaluate(host.end(stop)),
     /** The stored board, including facts awaiting queue acceptance. */
     doc: () => store.read(),
     /** The scheduler's hold of one task (a close holds its task); answers the release. */
