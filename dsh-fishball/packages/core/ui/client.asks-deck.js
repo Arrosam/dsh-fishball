@@ -277,7 +277,8 @@ window.__ModuleLoader__.load({
           // A host without the input face still supports Skip, but has no draft to retire.
           if (port && !boundTo(key)) return false
           const sent = port ? snapshotOf(port.read()) : null
-          if (sent && sent.draft !== '' && !confirmed(key, ASKS_UI.skipIndex)) return false
+          // The selection mark is no typed content: a draft holding only the mark skips at once, as an empty one does.
+          if (sent && plainOf(sent.draft) !== '' && !confirmed(key, ASKS_UI.skipIndex)) return false
           return post(EXIT.skip, sent, (entry) => answerBodyOf(entry, skipAnswerOf(entry.question)))
         }
 

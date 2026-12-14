@@ -12,12 +12,13 @@
  * U6 deleting the mark clears the selection; an IME composition is never written into (the click selects nothing then).
  * U7 while the mark is in the draft the selection holds: after a reload that restores the draft with its mark, and after
  *    an undo that brings a deleted mark back (a redo that deletes it again clears it again); mark and selection go together.
+ * U8 the mark is no typed content: Skip over a draft holding only the mark skips at once, without its confirmation.
  * Techniques: ST (select → type → send), DT (send way × draft), BVA (maxLength 500/501), EP (paste, copy, IME).
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { deckLive } from './support/deck-live.mjs'
-import { REVIEW, WORDS, answerBody, deckFrame, entryKey, free, qCard, reviewCard, single } from './support/deck-cards.mjs'
+import { HOOK, REVIEW, WORDS, answerBody, deckFrame, entryKey, free, qCard, reviewCard, single } from './support/deck-cards.mjs'
 import { QUIET_MS, REDO, SEND_WAYS, UNDO, assertNoPost, assertPosts, bodiesOf, closeDeck, confirmBy, deckCase, dshSaw, gestureOn, openedWith, pick, pickedLabels, show, sleep, until, untilValue } from './support/deck-steps.mjs'
 
 const live = deckLive()
@@ -276,4 +277,14 @@ deckCase('RCR-ST-07', 'undo restores mark and selection', 'U7: a plain single-ch
   await until(d, (x) => x.draft === typed && pickedLabels(x).length > 0)
   await confirmBy(d, () => d.enter())
   await assertPosts(d, [answerBody(card, card.questions[0], [OPT_A], NOTE)], 'after the undo')
+})
+
+deckCase('RCR-EP-04', 'Skip over the mark alone', 'U8: a plain single-choice card; ' + OPT_A + ' clicked (the draft holds only the mark) → one Skip click skips at once: no confirmation tooltip, ONE POST {selected: []}', async (t) => {
+  const card = plainCard()
+  const d = await opened(t, deckFrame([card, nextCard()]))
+  const s0 = await select(d, OPT_A)
+  assert.deepEqual([visible(s0.draft), marks(s0.draft)], ['', 1])
+  await confirmBy(d, () => d.clickOn(HOOK.skip))
+  assert.deepEqual((await d.state()).tooltips, [], 'no Skip confirmation for the mark alone')
+  await assertPosts(d, [answerBody(card, card.questions[0], [])], 'skipped at once')
 })
