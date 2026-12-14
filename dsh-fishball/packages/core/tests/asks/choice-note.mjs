@@ -118,7 +118,7 @@ export function registerChoiceNoteCases() {
     const w = await answerWorld(t)
     const q = approval({ choiceRequired: true })
     const cardId = await w.ask(q)
-    const result = await w.questions.answer([cardOf(cardId, wire(q.id, [], 'FBTEST yes, go'))])
+    const result = await w.submit([cardOf(cardId, wire(q.id, [], 'FBTEST yes, go'))])
     assert.deepEqual(result, { ok: false, code: 'invalid-arguments' })
     assert.deepEqual(w.pending(cardId), [q.id])
     assert.equal((await w.questions.useApproval({ cardId, questionId: q.id }, REQUEST)).ok, false)

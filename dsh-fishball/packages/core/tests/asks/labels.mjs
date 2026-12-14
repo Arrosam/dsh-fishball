@@ -148,7 +148,7 @@ export function registerLabelCases() {
   }
   row('LABEL-DT-01', 'custom "Proceed"', 'Issue 1c/1d: the stored ambiguous card answered with custom text "Proceed" (selected [], as the deck sends hand-typed ambiguous text) → refused invalid-arguments (a stored approval reads as choiceRequired, upgrade defect 1), the question still pending; no approval saved; useApproval refuses ' + LABELS.notGiven, async (t) => {
     const w = await storedAmbiguous(t, 'plain', 'first')
-    assert.deepEqual(await w.questions.answer([cardOf(w.cardId, wire(w.q.id, [], TEXT.plain))]), { ok: false, code: 'invalid-arguments' })
+    assert.deepEqual(await w.submit([cardOf(w.cardId, wire(w.q.id, [], TEXT.plain))]), { ok: false, code: 'invalid-arguments' })
     assert.deepEqual(w.pending(w.cardId), [w.q.id], 'the question stays pending')
     assert.equal((w.table().get(w.cardId)?.approvedIds ?? []).includes(w.q.id), false)
     const result = await w.questions.useApproval({ cardId: w.cardId, questionId: w.q.id }, REQUEST)

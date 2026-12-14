@@ -146,12 +146,12 @@ export function registerQuestionBatchingCases() {
 
   caseTest(BATCH.id, 'DT-02 queued', 'while the manager is busy: [Q3,Q1] is queued; the identical retry is a retry (accepted, no second message); [Q1] alone or [Q3,Q2] (naming a queued question) is refused already-settled; [Q4,Q2] is queued too; after the turn exactly two answer messages arrive, in order', options, (t) => withWorld(t, async ({ boot, sdk }) => {
     const held = firstHeld()
-    await boot(async ({ manager, requests, answer, snapshot }) => {
+    await boot(async ({ manager, requests, answer, snapshot, retry }) => {
       const cardId = await fileFour(manager)
       await busy(sdk, manager, requests)
       const first = answersAt([2, 0])
       for (const label of ['first send', 'identical retry']) {
-        const response = await answer(cardId, first)
+        const response = await (label === 'first send' ? answer(cardId, first) : retry())
         assert.ok(response.ok, label + ': HTTP ' + response.status + ' ' + await response.text())
       }
       for (const [label, indexes] of [['a part of the queued reply', [0]], ['a queued question beside a pending one', [2, 1]]]) {
@@ -266,12 +266,12 @@ export function registerQuestionBatchingCases() {
 
   caseTest(MERGED.id, 'ST-01 queued retry; REG-B3 3 cards, busy manager', 'manager busy: {cards: [A, B, C]} queued; the exact retry is accepted and adds nothing; a part of it ([A] alone) is refused 409 already-settled; after the turn exactly ONE message arrives carrying every card; a replay after delivery is refused already-settled and sends nothing', options, (t) => withWorld(t, async ({ boot, sdk }) => {
     const held = firstHeld()
-    await boot(async ({ manager, requests, snapshot, answerCards }) => {
+    await boot(async ({ manager, requests, snapshot, answerCards, retry }) => {
       const entries = await fileCards(manager)
       await busy(sdk, manager, requests)
       const body = cardsOf(entries)
       for (const label of ['first send', 'exact retry']) {
-        const response = await answerCards(body)
+        const response = await (label === 'first send' ? answerCards(body) : retry())
         assert.ok(response.ok, label + ': HTTP ' + response.status + ' ' + await response.text())
       }
       expectPending(await snapshot(), manager.id, [])

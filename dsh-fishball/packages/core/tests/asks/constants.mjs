@@ -19,6 +19,8 @@ const src = (...parts) => path.join(PACKAGE_DIR, 'src', ...parts)
 /** The asks modules the rows bind (their public exports only). */
 export const SUBJECT = Object.freeze({
   packageDir: PACKAGE_DIR,
+  wakeMessage: src('wake-queue', 'message.js'),
+  wakeStore: src('wake-queue', 'store.js'),
   questions: src('asks', 'questions.js'),
   notices: src('asks', 'notices.js'),
   routes: src('asks', 'routes.js'),
@@ -45,6 +47,7 @@ export const CODE = Object.freeze({
 /** The owner-only Fetch routes and their documented statuses (R2; image: question card images, 2026-12-10). */
 export const ROUTE = Object.freeze({
   events: '/api/fishball/asks/events',
+  deckClose: '/api/fishball/asks/deck-close',
   answer: '/api/fishball/asks/answer',
   image: '/api/fishball/asks/image',
   get: 'GET',

@@ -115,7 +115,7 @@ async function answerAndRead({ manager, answer }, question, reply) {
   assert.equal(userMessages(manager).length, before + 1, 'one user message per accepted answer')
   const message = userMessages(manager).at(-1)
   expectUserAnswer(message, { cardId, answers: [reply] }, [question])
-  return { cardId, text: textOf(message) }
+  return { cardId, text: message.content[1].text }
 }
 
 export function registerQuestionValidationCases() {
@@ -323,7 +323,7 @@ export function registerQuestionValidationCases() {
     assert.ok((await answer(cardId, [...inOrder].reverse())).ok)
     await manager.whenIdle()
     const [message] = userMessages(manager)
-    assert.equal(textOf(message).split('\n\n')[0], 'Answered: Which branch? → Preview\nSkipped: Which checks should run?\nAnswered: Anything else? → none')
+    assert.equal(message.content.filter((_, i) => i % 2).map(({ text }) => text.split('\n\n')[0]).join('\n'), 'Answered: Which branch? → Preview\nSkipped: Which checks should run?\nAnswered: Anything else? → none')
     expectUserAnswer(message, { cardId, answers: inOrder }, questions)
     assert.equal(textOf(message), answerText(questions, { cardId, answers: inOrder }))
   })

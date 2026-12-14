@@ -107,7 +107,9 @@ class OwnerMessageManager extends AdmittingManager {
   /** DSH admits core's steered reply 'message' into the manager session (with 'content': as DSH recorded it, when it differs). */
   async admit(message, content = message.content) {
     this.inbox.nextStep = this.inbox.nextStep.filter((m) => m.id !== message.id)
-    this.#fire(FIXTURE.managerSession, { id: message.id, source: message.source, content })
+    const recorded = { ...message, content }
+    this.#fire(FIXTURE.managerSession, recorded)
+    await this.deliver(message, recorded)
     await turns()
   }
 }
