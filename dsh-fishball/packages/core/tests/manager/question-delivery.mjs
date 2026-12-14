@@ -178,10 +178,10 @@ export function registerQuestionDeliveryCases() {
   for (const [how, cause] of [['user Stop', HELD.cause.user], ['owner teardown', HELD.cause.disposed]]) {
     caseTest(id, 'DT-02 claim ends by ' + how, 'R3(b): the turn that claimed a {cards: [A, C]} reply ends by ' + how + ' before admitting it -> given back: A and C are on the pile again with returnedAnswers (the sent answers, a returnedAt each); nothing was admitted; one re-send of them is accepted, arrives once, and the returnedAnswers are gone', options, (t) => withWorld(t, async ({ boot }) => {
       await boot(async (world) => {
-        const { manager, requests, snapshot, answerCards } = world
+        const { manager, requests, snapshot, submitCards } = world
         const [a, c] = await fileCards(manager, [SPECS[0], SPECS[2]])
         const seen = cancelClaims(manager, cause, 1)
-        assert.ok((await answerCards(cardsOf([a, c]))).ok)
+        assert.ok((await submitCards(cardsOf([a, c]))).ok)
         assert.ok(await until(() => seen.claims >= 1, HOST.waitMs), 'harness: no turn claimed the reply')
         const frame = await untilReturned(snapshot, [a.cardId, c.cardId])
         expectReturned(frame, a.cardId, a.questions, a.answers)

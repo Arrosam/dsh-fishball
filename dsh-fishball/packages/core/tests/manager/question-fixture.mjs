@@ -120,12 +120,10 @@ export class QuestionWorld extends ManagerHostWorld {
       return frame
     }
     let lastSend
-    const answerCards = async (cards) => {
-      const frame = await snapshot()
+    // A turn may be stopped between claim and admission. Return the receipt first.
+    const submitCards = async (cards, frame) => {
+      frame ??= await snapshot()
       const body = submission({ ...frame, cards: [...versions.values()] }, cards)
-      const agent = ctx.agents.get(body.sessionId)
-      const before = answerMessages(agent).length
-      const idle = agent.status === 'idle'
       lastSend = body
       const response = await post(body)
       if (!response.ok) return response
@@ -137,7 +135,15 @@ export class QuestionWorld extends ManagerHostWorld {
         const close = await request(HOST.post, ROUTE.deckClose, { sessionId, deckId })
         assert.deepEqual(await close.json(), { ok: true, closed: true })
       }
-      if (idle) assert.ok(await until(() => answerMessages(agent).length > before, HOST.waitMs), 'no answer admitted')
+      return response
+    }
+    const answerCards = async (cards) => {
+      const frame = await snapshot()
+      const agent = ctx.agents.get(frame.managerSessionId)
+      const before = answerMessages(agent).length
+      const idle = agent.status === 'idle'
+      const response = await submitCards(cards, frame)
+      if (response.ok && idle) assert.ok(await until(() => answerMessages(agent).length > before, HOST.waitMs), 'no answer admitted')
       return response
     }
     await mount()
@@ -145,7 +151,7 @@ export class QuestionWorld extends ManagerHostWorld {
       ctx, requests, withAsksStream, post,
       manager: autoOpen ? await ensure() : undefined,
       reload: async () => { await mount(); return ensure() },
-      snapshot, answerCards, retry: () => post(lastSend),
+      snapshot, submitCards, answerCards, retry: () => post(lastSend),
       answer: (cardId, answers) => answerCards([{ cardId, answers }]),
     }
   }
