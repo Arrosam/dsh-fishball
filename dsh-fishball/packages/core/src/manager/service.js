@@ -314,17 +314,21 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     if (!slot.fiber) return registration.disposing
     const fiber = slot.fiber
     slot.fiber = undefined
-    registration.disposing = Promise.try(() => fiber.dispose())
-      .then(() => {
-        registration.disposing = undefined
-        const state = registration.resume
-        registration.resume = undefined
-        if (state && current === state && !registration.disposed) mountLate(registration)
-      }, () => {
-        registration.disposing = undefined
-        releaseFailed(registration)
-      })
-    return registration.disposing
+    return trackDisposal(registration, Promise.try(() => fiber.dispose()))
+  }
+  function trackDisposal(registration, disposal) {
+    // Late cleanup can overlap fiber disposal. Only the last joined wait may resume setup.
+    const guarded = disposal.catch(() => releaseFailed(registration))
+    const pending = registration.disposing ? Promise.all([registration.disposing, guarded]) : guarded
+    const handoff = pending.then(() => {
+      if (registration.disposing !== handoff) return
+      registration.disposing = undefined
+      const state = registration.resume
+      registration.resume = undefined
+      if (state && current === state && !registration.disposed) mountLate(registration)
+    })
+    registration.disposing = handoff
+    return handoff
   }
   async function apply(registration, state, slot) {
     const { ctx: agentCtx, live } = state
@@ -346,7 +350,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
       // Cordis can absorb effect errors; late cleanup has no scope. Guard both here.
       const release = () => Promise.try(cleanup).catch(() => releaseFailed(registration))
       if (mounted()) scope.effect(() => release, MANAGER_SERVICE.setupLabel)
-      else await release()
+      else await trackDisposal(registration, release())
     } catch { failed = true; warn(registration.pluginId) }
     finally {
       if (failed || !active()) dispose(registration, slot)

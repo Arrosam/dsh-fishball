@@ -364,6 +364,41 @@ test('idle barrier direct drain', async (t) => {
   await p
   a.ok(!leaked, 'notice drained before rename')
 })
+test('replacement waits for late release without blocking other registrations', async (t) => {
+  const { w, reg, add } = await lab(t)
+  const retiring = gate(), disposing = gate(), release = gate(), events = []
+  let peers = 0
+  add(() => { peers++ })
+  add(async () => {
+    events.push('mount')
+    if (events.length > 1) return
+    await retiring.wait()
+    return async () => {
+      disposing.open()
+      await release.wait()
+      events.push('released')
+    }
+  })
+  // Archive starts after retirement. Allow replacement only once late disposal starts.
+  reg.archiveSession = async () => {
+    retiring.open()
+    await disposing.wait()
+  }
+  const first = w.manager.activateAttached().catch(() => {})
+  await eventually(() => peers === 1 && events.length === 1)
+  const replacement = w.manager.clear()
+  try {
+    await eventually(() => peers === 2)
+    await replacement
+    a.deepEqual(events, ['mount'])
+  } finally {
+    release.open()
+  }
+  await first
+  await eventually(() => events.length === 3)
+  a.deepEqual(events, ['mount', 'released', 'mount'])
+})
+
 test('rejected late cleanup never remounts on later activations', async (t) => {
   const { w } = await lab(t)
   const entered = gate(), resume = gate(), events = []
