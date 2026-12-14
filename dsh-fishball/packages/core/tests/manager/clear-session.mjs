@@ -869,7 +869,7 @@ function registerServiceClear() {
     const notify = (row) => manager.notify({ pluginId: N.pluginId, dedupeKey: N.key + row, text: N.text + row, wake: true })
     const old = await w.manager.activateAttached()
     // Notify queues, it no longer activates or holds a session flush. Hold the actual
-    // stop/idle barrier after the driver unbinds and before the session record moves.
+    // stop/idle barrier while dispatch is paused and before the session record moves.
     const busy = busyOn(N.text + N.first)
     w.state.onRequest = busy.onRequest
     w.defer(() => busy.release())

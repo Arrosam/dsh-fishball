@@ -112,6 +112,7 @@ export function connectorSourceView(source) {
  *   check. Without a registry no input may drain the queue.
  */
 export function createWakeDriver({ queue, activate, now, timers = globalThis, logger, isDirectInput = () => false }) {
+  let dispatchPaused = false
   let ready = false
   let closed = false
   /** The current published manager's binding `{agent}`: a new object per publication, so an old gate never matches. */
@@ -203,7 +204,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   const automatic = () => (!mail() || queue.pending().some(isolatesMail) ? withoutMail : undefined)
 
   async function check() {
-    if (!ready || closed) return
+    if (!ready || closed || dispatchPaused) return
     const dueAt = queue.dueAt(automatic())
     if (dueAt === null) return disarm()
     if (dueAt > now()) return arm(dueAt)
@@ -301,9 +302,9 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     let release
     try {
       job = agent.runMaintenance((signal) => {
-        if (closed || bound !== gate) return
+        if (dispatchPaused || closed || bound !== gate) return
         release = mail()?.maintenance(agent, signal)
-        if (closed || bound !== gate || signal.aborted) return
+        if (dispatchPaused || closed || bound !== gate || signal.aborted) return
         const include = agent.inbox?.nextTurn?.length || agent.inbox?.nextStep?.length ? withoutMail : automatic()
         const dueAt = queue.dueAt(include)
         if (dueAt === null || dueAt > now()) return
@@ -316,7 +317,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
           retryLater()
           return giveBack(message.id)
         }
-        if (signal.aborted || closed || bound !== gate) return giveBack(message.id)
+        if (signal.aborted || dispatchPaused || closed || bound !== gate) return giveBack(message.id)
         const guarded = queue.members(message.id).find(isMail)
         if (guarded) mail().presented(agent, message.id, guarded)
         agent.followup(message)
@@ -503,6 +504,12 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   return Object.freeze({
     /** A source's policy changed without a queue write (e.g. consent or a durable Stop). */
     recheck: post,
+    // A stop creates an idle edge before commit. Keep the binding and pending
+    // records intact, but do not start another turn on that edge.
+    pauseDispatch(paused) {
+      dispatchPaused = paused
+      if (!paused) post()
+    },
     /**
      * Registers a source view `{origin, isCurrent(record), settle(record, outcome, reason?),
      * present?(record), restored?(record)}` with the queue (queue.js `registerSource`): `present`

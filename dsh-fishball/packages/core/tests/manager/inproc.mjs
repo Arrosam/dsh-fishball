@@ -180,7 +180,7 @@ export async function openInproc(t, options = {}) {
     await ctx.plugin(storage, { backend: config.backend, routes: {} }).await()
     wake = await queuePorts({ ctx, storage, delaySeconds: () => config.quietSeconds, activate: () => manager.activate() })
   }
-  const service = options.service ? (await coreModule(INPROC.modules.service)).createManagerService(ctx, wake) : undefined
+  const service = options.service ? (await coreModule(INPROC.modules.service)).createManagerService(ctx, { ...wake, turns: wake?.driver }) : undefined
   const setupScopes = []
   const manager = sessionMod.createManagerSession(ctx, {
     setup: async (agentCtx, live) => { setupScopes.push(agentCtx); reminders?.registerTools(agentCtx.tools); await service?.setup(agentCtx, live) },

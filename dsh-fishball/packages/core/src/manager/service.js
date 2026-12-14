@@ -94,7 +94,7 @@ function createSerial() {
  * @param {{owns(kind: string, owner: object): boolean}} [options.channels] private direct-channel registry
  * @param {{importSource: Function}} [options.migration] the queue's import coordinator
  *   (S/wake-queue/migration.js createMigration) for the one-time journal conversion (importLegacy).
- * @param {{onTurnEnd(listener: Function): () => void}} [options.turns] the driver's turn facts
+ * @param {{onTurnEnd(listener: Function): () => void, pauseDispatch?(paused: boolean): void}} [options.turns] the driver's turn facts
  *   (S/wake-queue/driver.js); without it `onTurnEnd` is refused `wake-unavailable`.
  * @returns {{manager: Readonly<object>, coreSetup: Readonly<object>, clearSession(): Promise<string>, setup(agentCtx: object, live: object): Promise<void>,
  *   published(live: object): Promise<void>, unpublished(live: object): void, start(): Promise<void>, close(): void,
@@ -583,6 +583,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
       return session.clear({ around: async (switchSession) => {
         authorize?.()
         clearing = true
+        turns?.pauseDispatch?.(true)
         try {
           // Snapshot pre-switch cold mail, including journal writes already in flight. A
           // failed switch must leave those rows pending for the original manager.
@@ -590,7 +591,10 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
           authorize?.()
           await switchSession()
           for (const entry of pending) if (!entry.sessionId) await finishMail(entry, MAIL_WAKE.delivery.unresolved)
-        } finally { clearing = false }
+        } finally {
+          clearing = false
+          turns?.pauseDispatch?.(false)
+        }
       } })
     })
   }
