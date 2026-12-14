@@ -420,31 +420,36 @@ export async function apply(ctx, config) {
 const restoredMessages = (live) => [...(live.inbox?.nextTurn ?? []), ...(live.inbox?.nextStep ?? [])]
 
 /**
- * What the session's history proves about each pre-queue notice the journal names (notices.js
- * NO_LEGACY_EVIDENCE), the one reading for a native open (the restored inbox) and a cold start (the
- * inboxes replayed from the log). Neither a journal wake bit nor a matching id alone proves the old
- * message is still parked: it must be that plugin's notice, in the inbox now, never admitted. An
- * admission (`user/message` with its id) is positive evidence whatever the journal says; an id
- * inserted into an inbox and gone from it, never admitted, was removed.
+ * Replay DSH's splices for both native and cold opens. Only explicit cancellation has an
+ * outcome: claiming removes the input BEFORE user/message, so an interrupted claim must
+ * remain importable. A replacement can reuse the same id; admission always wins.
+ * Use the live inbox when supplied to identify copies safe to remove after import.
  */
-function legacyEvidence(legacy, messages, events) {
+export function legacyEvidence(legacy, messages, events) {
   const owners = new Map(legacy.map(({ notificationId, pluginId }) => [notificationId, pluginId]))
+  const owned = (message) => owners.has(message.id) && isPluginNoticeFrom(message, owners.get(message.id))
+  const inbox = { [MAIL_WAKE.target.turn]: [], [MAIL_WAKE.target.step]: [] }
   const admitted = new Set()
-  const inserted = new Set()
+  const departures = new Map()
   for (const { type, data } of events) {
     if (type === HOST.userMessage && owners.has(data?.id)) admitted.add(data.id)
-    if (type === MAIL_WAKE.event.splice) for (const message of data?.inserted ?? []) if (owners.has(message?.id)) inserted.add(message.id)
+    if (type !== MAIL_WAKE.event.splice) continue
+    const taken = inbox[data.target].splice(data.start, data.removedCount ?? 0, ...data.inserted)
+    for (const message of taken) if (owned(message)) departures.set(message.id, data.outcome)
+    for (const message of data.inserted) if (owned(message)) departures.delete(message.id)
   }
-  const present = new Set()
   const parked = new Set()
-  for (const message of messages) {
-    const pluginId = owners.get(message.id)
-    if (!pluginId) continue
-    present.add(message.id)
-    if (!admitted.has(message.id) && isPluginNoticeFrom(message, pluginId)) parked.add(message.id)
+  for (const message of messages ?? Object.values(inbox).flat()) {
+    if (owned(message) && !admitted.has(message.id)) parked.add(message.id)
   }
-  const removed = new Set([...inserted].filter((id) => !present.has(id) && !admitted.has(id)))
-  return Object.freeze({ admitted, parked, removed })
+  const removed = new Set()
+  const interrupted = new Set()
+  for (const [id, outcome] of departures) {
+    if (admitted.has(id) || parked.has(id)) continue
+    if (outcome === MAIL_WAKE.canceled) removed.add(id)
+    else interrupted.add(id)
+  }
+  return Object.freeze({ admitted, parked, removed, interrupted })
 }
 
 /** Inspect the recorded session without creating or waking it. Replay both inboxes: a later
@@ -454,12 +459,7 @@ async function coldLegacyEvidence(persistence, id, legacy) {
   const handle = await persistence.open(id, WAKE.read)
   try {
     const { events } = await handle.read()
-    const inbox = { [MAIL_WAKE.target.turn]: [], [MAIL_WAKE.target.step]: [] }
-    for (const { type, data } of events) {
-      if (type !== MAIL_WAKE.event.splice) continue
-      inbox[data.target].splice(data.start, data.removedCount ?? 0, ...data.inserted)
-    }
-    return legacyEvidence(legacy, Object.values(inbox).flat(), events)
+    return legacyEvidence(legacy, undefined, events)
   } finally { await handle.close() }
 }
 
