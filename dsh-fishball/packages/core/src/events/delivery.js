@@ -20,7 +20,9 @@
  * - `settle(refs, outcome, reason?)`: the queue's outcome for items it took or dropped (wake.js
  *   `CONNECTOR_WAKE.outcome`), written to the ledger. It resolves once those ledger writes landed,
  *   so the session checkpoint before a model request can wait for the admission evidence. A failed
- *   write is logged, never rethrown (decision A2, 2026-11-14): a restart may then show it again.
+ *   write is logged and rejects the settlement: the queue then keeps the outcome unapplied and
+ *   replays it (ARCH "Settle": retain terminal keys until the projections are durable), instead of
+ *   acknowledging a ledger move that never landed.
  *
  * One request, one wake (the user, 2026-12-08; ARCH "Connector": request validity, not wake
  * supersession): an answerable event (one with an `offer`) is matched to the others of its request
@@ -119,15 +121,28 @@ export function createDelivery({ ledger, enqueueWake, present, live = () => true
     if (held.size === 0) offers.delete(request)
   }
 
-  /** Moves a record Fishball holds to an end state; a failed write is logged (A2), never thrown. */
+  /**
+   * Moves a record Fishball holds to an end state. A failed write is logged and rethrown, so a
+   * queue settlement never reads it as applied (the header).
+   */
   function finish(key, state, reason) {
     return ledger.move(key, (current) => current.state === STATE.fishball, () => ({ state, reason })).then((won) => {
       if (!won) return
       const { eventId, event: { type } } = ledger.get(key)
       if (state === STATE.admitted) logger?.info(LOG.admitted, eventId, type)
       else logger?.info(LOG.discarded, eventId, type, reason)
-    }, (error) => logger?.warn(LOG.deliverFailed, ledger.get(key)?.eventId, codeOf(error)))
+    }, (error) => {
+      logger?.warn(LOG.deliverFailed, ledger.get(key)?.eventId, codeOf(error))
+      throw error
+    })
   }
+
+  /**
+   * `finish` for an intake decision no queue outcome waits on (a duplicate or superseded offer):
+   * its failure is only logged (decision A2, 2026-11-14): the record stays `fishball` in the
+   * ledger and a restart may show it again.
+   */
+  const finishIntake = (key, state, reason) => { void finish(key, state, reason).catch(() => {}) }
 
   /** A record leaves the message it was rendered into (settled, or handed back to the queue). */
   function unhand(key) {
@@ -151,7 +166,7 @@ export function createDelivery({ ledger, enqueueWake, present, live = () => true
     const held = offers.get(requestKeyOf(record))
     if (held === undefined) return false
     if ([...held.values()].some(({ revision }) => revision >= revisionOf(record))) {
-      void finish(record.key, STATE.discarded, REASON.duplicateOffer)
+      finishIntake(record.key, STATE.discarded, REASON.duplicateOffer)
       return true
     }
     // Every held record is an older revision now. Deleting while iterating a Map is safe.
@@ -160,7 +175,7 @@ export function createDelivery({ ledger, enqueueWake, present, live = () => true
       held.delete(key)
       superseded.add(key)
       published.delete(key)
-      void finish(key, STATE.discarded, REASON.supersededOffer)
+      finishIntake(key, STATE.discarded, REASON.supersededOffer)
     }
     return false
   }
