@@ -528,20 +528,20 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
    * source name): the pre-queue notices of notices.js journalImports, each identified by its
    * notification id. A notice the new rules refuse (a non-waking heartbeat, say) is quarantined
    * there for review and stays untouched here. Cleanup, repeated at every later call, marks the
-   * imported notices accepted, and so the positively admitted ones too: they keep their dedupe
+   * imported, admitted and explicitly cancelled notices accepted: they keep their dedupe
    * ownership and are never imported. Call it before the host releases a restored manager session,
    * with `evidence` the session's own reading of each notice (notices.js NO_LEGACY_EVIDENCE: admitted,
-   * parked, removed); the native-open and cold-start readings decide alike. Without a recorded
+   * parked, removed, interrupted); the native-open and cold-start readings decide alike. Without a recorded
    * session there is no evidence, so resumePending runs it then. Resolves to the imported parked
    * ids, whose copies the caller removes before the release.
-   * @param {{evidence?: {admitted: ReadonlySet<string>, parked: ReadonlySet<string>, removed: ReadonlySet<string>}}} [options]
+   * @param {{evidence?: {admitted: ReadonlySet<string>, parked: ReadonlySet<string>, removed: ReadonlySet<string>, interrupted?: ReadonlySet<string>}}} [options]
    */
   async function importLegacy({ evidence = NO_LEGACY_EVIDENCE } = {}) {
     requireJournal()
     if (closed) throw new WakeRefusal(WAKE_REFUSAL.closed, MEMBER.importLegacy)
     if (typeof migration?.importSource !== 'function') throw new WakeRefusal(WAKE_REFUSAL.unavailable, MEMBER.importLegacy)
     const entry = await migration.importSource({ name: MANAGER_SERVICE.migrationSource, collect: () => collectLegacy(evidence),
-      cleanup: (imported) => cleanupLegacy(imported, evidence.admitted) })
+      cleanup: (imported) => cleanupLegacy(imported, new Set([...evidence.admitted, ...evidence.removed])) })
     return entry.mapping.map(({ legacyId }) => legacyId).filter((id) => evidence.parked.has(id))
   }
   /**
@@ -566,8 +566,8 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     }
     return { events, quarantined }
   }
-  async function cleanupLegacy({ mapping }, admitted) {
-    const ids = new Set([...mapping.map(({ legacyId }) => legacyId), ...admitted])
+  async function cleanupLegacy({ mapping }, terminal) {
+    const ids = new Set([...mapping.map(({ legacyId }) => legacyId), ...terminal])
     await markAccepted([...notices.values()].filter((entry) => !isMail(entry) && !entry.retired && entry.message !== undefined
       && ids.has(entry.notificationId) && (entry.state !== STATE.accepted || entry.holding)))
   }
