@@ -374,11 +374,29 @@ Decided by the user on 2026-11-20:
 
 Core composes the durable queue and its only automatic driver once per main row. Producers report
 facts, not idleness. `manager.enqueueWake({source, key, wake, summary, payloadRef?})` also accepts
-an array in one write. `source` identifies the calling plugin; core derives the trusted origin and
+an array in one write. `source` must match the traced package; core derives the origin and
 class. `Promise<void>` means durable acceptance, including identical retry. Changed data under the
 same `(source, key)` conflicts. Retry uncertain I/O with the same key. `manager.notify` is an adapter:
 `queued`, `held` and `duplicate` are not DSH receipts. `manager.onTurnEnd(listener)` publishes scoped
 turn facts off the host stack and returns an unsubscribe function.
+
+**Trust boundary (owner decision).** Installed in-process plugins are trusted code. The owner is
+responsible for what they install. Cordis tracing proves which context a service was obtained
+through, not independently which plugin is executing. Code given another live context or its
+traced receiver can act through it. This is not isolation against a hostile in-process plugin.
+Core snapshots the package at loader registration (existing rows at core startup), checks live
+loader and registry membership, and rejects fabricated identities, detached calls and stale activations.
+
+The guards on `resumeMailWakeAfterOwnerStop`, `registerMailWakePolicy`, `refreshMailWakePolicy` and
+`onTurnEnd` enforce **integrity among trusted plugins**. The first three require the mail context;
+any authenticated plugin may subscribe to turn facts. Subscriptions and policy registrations end
+on disposal. `manager.registerSetup(pluginId, fn)` requires the traced package's own id and a function.
+It returns a disposer; unloading the caller also withdraws its current and future agent setups.
+Core registers its own contributions privately. Any authenticated plugin may call
+`manager.ensureSession()`, without an allowlist, to create or resume and attach the shared session
+without starting a turn. It resolves to the id after readiness. Do not await it during boot or setup.
+Invalid attribution rejects with `wake-invalid`; retiring core rejects pending activation waits with
+`closed`. Losing a caller does not cancel shared activation.
 
 | Class | Origins and behavior |
 |---|---|
@@ -725,12 +743,13 @@ may still be the manager.
 
 | Point | Decision |
 |---|---|
-| Entry | `fishballInstance.manager.clearSession()` (apiVersion 2, additive) → the fresh session id. Gated and refused like `ensureSession` (waits for app ready; `closed` once the generation retires). For callers outside core, such as the QQ plugin, which then follows `manager.sessionId()` as before |
+| Entry | Only core's private owner reset returns a fresh session id after readiness. Public `fishballInstance.manager.clearSession()` always rejects with `wake-invalid` on today's shared manager, including for a registered QQ adapter. No session is switched. |
+| Future adapter reset | The session authority would need durable proof that this exact target belongs exclusively to one non-owner principal kind. The requesting activation must own that kind's live registration and the target and ownership must still match after waits, before switching. Registration alone or apparently single-channel history is not proof. |
 | A turn in flight | stopped first ("强行停掉当前回合再清空"): cancelled without keepInbox as DSH's archive stop does (queued input is discarded), then core waits for the agent to be idle. The cancel's cause is a hook's (`fishball-clear`), not the user's, so mail wake does not read it as the owner's Stop |
 | Order | stop → the record `<home>/fishball/chat.json` names a new id → archive → open the new session attached (as the page does). A crash after the record moves leaves the old session unarchived, never a record naming an archived session; the next clear archives it |
 | Old sessions | archived ("旧会话归档"): the old manager and every other member of the workspace over the manager's folder (earlier builds' history-trim sessions are members too), with DSH's `workspaceRegistry.archiveSession(id, {stopActivity: true})`, which also stops their jobs and subagents. What hangs on the old session stays with it: no card, reminder or mail entry bound to it is moved (the mail Stop is not per session and is unchanged). meow-memory's dream sweep and DSH's schedules skip archived sessions; core's reminders for the old id find no owner and are not delivered (they stay due and are retried and logged like any undeliverable reminder; open question for the owner whether a clear should move or drop them). A session DSH never stored is skipped; any other archive failure is logged and retried by the next clear |
-| Concurrency | an activation in flight finishes first; activations during the switch wait for it; the switch runs in the notice queue's serial section, so no notice is accepted into the old session after the record moves (one activated before is re-activated on the new one); a clear in flight, its open included, is joined, so requests at once give one fresh session |
-| Not in core | the QQ plugin's command and its stop of following Fishball's new session (qqbot-fork); the Fishball page does not follow a clear while it is open (it reads the session on open) |
+| Concurrency | An activation in flight finishes first. The switch fences the old driver binding before stopping the turn. New activations wait for the switch; notices enter the durable queue, not the old inbox. Concurrent clears join the same switch and open. |
+| Not in core | The QQ plugin's command (qqbot-fork); the Fishball page does not follow a clear while it is open (it reads the session on open) |
 
 ## 40. A stable prompt prefix: derived tool markers, MCP first-turn gate (2026-12-12)
 

@@ -206,11 +206,11 @@ function checkedInputOf(raw, member) {
 /**
  * The queue input (contracts CoreWakeInput) of one occurrence an extension submits, or a
  * `wake-invalid` refusal. Checked synchronously at the boundary, before any await
- * (`checkedInputOf`), and authenticated (MANAGER RULING b): `caller` must be the real plugin id
- * of an identified Cordis caller (`producerOf`), the `source` must be that id, and its origin's
+ * (`checkedInputOf`): `caller` is the package of the live context used to obtain the service,
+ * not proof of which plugin is executing. The `source` must be that id, and its origin's
  * rule must admit extensions. A missing caller (an untraced or detached receiver: with
  * `noShadow` a call that loses its receiver also loses its context) or an unidentified one is
- * refused like any other invalid input; nothing reaching the public manager is trusted. Core's own
+ * refused like any other invalid input. Core's own
  * submissions never come through here: they use the private port (`coreWakeInputOf`).
  * @param {unknown} raw
  * @param {{caller: string|undefined, member: string}} options

@@ -718,7 +718,8 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     }
     return () => unbind()
   }
-  /** Any authenticated plugin may subscribe, only for the lifetime of that activation. */
+  // Integrity among trusted plugins: onTurnEnd belongs to the traced activation.
+  // Cordis identifies the service context, not the executing code.
   function onTurnEnd(listener) {
     const owner = callerOf(ctx, manager, this, MEMBER.turnEnd)
     if (typeof listener !== 'function') throw new TypeError(MANAGER_SERVICE.listenerMessage)
@@ -737,6 +738,8 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     for (const registration of registrations) removeSetup(registration)
     current = undefined
   }
+  // Integrity among trusted plugins: policy registration, refresh and explicit Resume
+  // must come through the mail context. This does not isolate in-process plugins.
   function mailCaller(self, member) {
     const owner = callerOf(ctx, manager, self, member)
     if (owner.caller !== MAIL_WAKE.pluginId) throw new WakeRefusal(WAKE_REFUSAL.invalid, member)

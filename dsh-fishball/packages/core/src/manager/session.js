@@ -795,9 +795,9 @@ export function createManagerSession(ctx, options) {
    * Clear (owner, 2026-12-10): Fishball starts over in a fresh Session, opened the way the page
    * opens it (activateAttached), and resolves to it. `switching` is claimed at once, so no
    * activation starts on the old Session; one already in flight finishes first (its open may join
-   * the caller's serial queue, so it is awaited before `around`). `around` runs the switch
-   * itself: the manager service passes its notice queue's serial section, so no notice is
-   * accepted into the old Session after the record moves. A clear in flight, open included, is
+   * the caller's serial queue, so it is awaited before `around`). The service wraps the switch
+   * to settle cold mail. Unpublishing fences the old wake driver binding before stop;
+   * new notices queue independently. A clear in flight, open included, is
    * joined rather than repeated: requests at once give one fresh Session.
    * @param {{around?: (work: () => Promise<void>) => Promise<void>}} [options]
    */

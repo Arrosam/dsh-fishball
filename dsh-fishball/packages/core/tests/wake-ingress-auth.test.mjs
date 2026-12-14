@@ -134,7 +134,9 @@ async function mailRefusals(t, { host, manager, producer }, method, ...args) {
   return Object.entries(calls)
 }
 
-test('ING only the mail producer can explicitly resume after an owner Stop', async (t) => {
+const integrity = 'ING integrity among trusted plugins: '
+
+test(integrity + 'resume after an owner Stop requires the mail context', async (t) => {
   const w = await world(t, stop)
   const { producer, manager, enqueued, journal } = w
   const method = 'resumeMailWakeAfterOwnerStop'
@@ -156,7 +158,7 @@ const allow = () => true
 const deny = () => false
 
 for (const [method, args] of [['registerMailWakePolicy', [allow]], ['refreshMailWakePolicy', []]]) {
-  test('ING caller matrix: ' + method, async (t) => {
+  test(integrity + method, async (t) => {
     const w = await world(t)
     const count = () => w.recheck.mock.callCount()
     const before = count()
@@ -168,7 +170,7 @@ for (const [method, args] of [['registerMailWakePolicy', [allow]], ['refreshMail
   })
 }
 
-test('ING policy is exclusive and unload withdraws authorization', async (t) => {
+test(integrity + 'mail policy is exclusive and withdrawn on unload', async (t) => {
   const { host, producer, enqueued } = await world(t)
   const owner = await host.load(mail.pluginId)
   const other = await producer(OTHER)
@@ -188,7 +190,7 @@ test('ING policy is exclusive and unload withdraws authorization', async (t) => 
   assert.equal(enqueued.flat().length, 2)
 })
 
-test('ING failed cleanup installation leaves no mail policy', async (t) => {
+test(integrity + 'failed cleanup installation leaves no mail policy', async (t) => {
   const { host, producer } = await world(t)
   const owner = await host.load(mail.pluginId)
   Object.defineProperty(owner.ctx, 'effect', { configurable: true, value: () => undefined })
@@ -198,7 +200,7 @@ test('ING failed cleanup installation leaves no mail policy', async (t) => {
   next.registerMailWakePolicy(allow)()
 })
 
-test('ING onTurnEnd binds only to a live loader row and cannot leak a listener', async (t) => {
+test(integrity + 'onTurnEnd follows the live loader activation', async (t) => {
   const { manager, host, listeners } = await world(t)
   const listener = t.mock.fn()
   const calls = await rejectedCalls(t, host, OTHER, 'manager', manager, 'onTurnEnd', listener)
@@ -221,6 +223,19 @@ test('ING onTurnEnd binds only to a live loader row and cannot leak a listener',
   assert.equal(listeners.size, 0)
   saved(fact)
   assert.deepEqual(listener.mock.calls.map(({ arguments: args }) => args), [[fact]])
+})
+
+test('ING Cordis attributes a shared receiver to its context, not to the code using it', async (t) => {
+  const { host, enqueued } = await world(t)
+  const owner = await host.load(heartbeat.source)
+  const other = await host.load(OTHER)
+  const submit = other.instance.manager.enqueueWake
+  await refused(submit.call(other.instance.manager, heartbeat))
+  const borrowed = owner.instance.manager
+  await submit.call(borrowed, heartbeat)
+  await owner.unload()
+  await refused(submit.call(borrowed, heartbeat))
+  assert.equal(enqueued.length, 1)
 })
 
 test('ING registerSetup refuses invalid owners, mismatched names, invalid callbacks and failed cleanup before publication', async (t) => {
