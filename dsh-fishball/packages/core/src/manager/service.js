@@ -93,8 +93,9 @@ function createSerial() {
  *   (S/wake-queue/driver.js); without it `onTurnEnd` is refused `wake-unavailable`.
  * @returns {{manager: Readonly<object>, setup(agentCtx: object, live: object): Promise<void>,
  *   published(live: object): Promise<void>, start(): Promise<void>, close(): void,
- *   markReady(): void, resumePending(): Promise<void>, importLegacy(options?: {evidence?: {admitted, parked, removed}}): Promise<string[]>,
- *   journal(key: string): boolean|null, legacyJournal(): readonly Readonly<{notificationId: string, pluginId: string}>[]|null,
+ *   markReady(): void, resumePending(): Promise<void>, importLegacy(options?: {evidence?: {admitted, parked, removed, interrupted?}}): Promise<string[]>,
+ *   journal(key: string): boolean|null, legacyKey(notificationId: string): string|undefined,
+ *   legacyJournal(): readonly Readonly<{notificationId: string, pluginId: string}>[]|null,
  *   bind(session: {activate: Function, activateAttached: Function, clear: Function, sessionId: Function}): void}}
  *   setup and published are the manager session's options of the same names; bind takes that
  *   session (src/manager/session.js) before anything activates it.
@@ -562,7 +563,10 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     const quarantined = []
     for (const entry of journalImports(notices.values(), { evidence, isMail, pending: STATE.pending, accepted: STATE.accepted })) {
       try { events.push({ legacyId: entry.notificationId, event: legacyInputOf(entry) }) }
-      catch (error) { quarantined.push({ legacyId: entry.notificationId, reason: error.code }) }
+      catch (error) {
+        quarantined.push({ legacyId: entry.notificationId, reason: error.code,
+          ...(error.code === MANAGER_SERVICE.unownedReminder ? { key: entry.dedupeKey } : {}) })
+      }
     }
     return { events, quarantined }
   }
@@ -700,6 +704,15 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     // Composition only: even terminal dedupe receipts own their key. A refused journal is
     // unknown, not empty; the board must quarantine rather than send those notices again.
     journal(key) { return refused ? null : notices.has(key) },
+    // Older quarantines recorded only the notification id. Resolve only reminder keys for diagnostics.
+    legacyKey(notificationId) {
+      if (refused || typeof notificationId !== 'string') return undefined
+      for (const entry of notices.values()) {
+        if (entry.notificationId === notificationId && entry.message && !entry.retired && entry.pluginId === PENDING_REQUESTS.pluginId) {
+          return typeof entry.dedupeKey === 'string' ? entry.dedupeKey : undefined
+        }
+      }
+    },
     // Snapshot just the identities needed to recognize pre-queue inbox copies. Never expose
     // journal entries, notice text, or the mail source's separately guarded evidence.
     legacyJournal() {
