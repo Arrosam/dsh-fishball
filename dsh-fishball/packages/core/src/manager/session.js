@@ -280,7 +280,7 @@ export function createManagerSession(ctx, options) {
    * against X1 refuse during a turn queued while the attach is failing.
    */
   function managerId() {
-    return agent !== undefined && attached === agent && liveAgent() === agent ? agent.id : undefined
+    return !closed && agent !== undefined && attached === agent && liveAgent() === agent ? agent.id : undefined
   }
 
   /** Every assignment of `agent` or `attached` ends here: listeners hear a changed managerId() once. */
@@ -431,6 +431,9 @@ export function createManagerSession(ctx, options) {
     if (composition === undefined) {
       composition = composePresentation(agentCtx, live, ptc, logger, options).then(() => setup(agentCtx, live))
       compositions.set(live, composition)
+      composition.catch(() => {
+        if (compositions.get(live) === composition) compositions.delete(live)
+      })
     }
     return composition
   }
@@ -674,14 +677,19 @@ export function createManagerSession(ctx, options) {
 
   /** Tells `unpublished` that the published agent stops being the manager. */
   function unpublish() {
-    if (agent !== undefined) unpublished?.(agent)
+    if (agent === undefined) return
+    // Keep the attached identity until the durable switch, never the setup generation.
+    // Even if record() rejects, the next activation must join a fresh composeOwn.
+    compositions.delete(agent)
+    unpublished?.(agent)
   }
 
   /** One preparation owner: concurrent activations share it. */
   function prepare() {
     if (switching !== undefined) return switching.then(prepare, prepare)
     const live = liveAgent()
-    if (live !== undefined) return Promise.resolve(live)
+    if (preparation) return preparation
+    if (live !== undefined && compositions.has(live)) return Promise.resolve(live)
     preparation ??= open().finally(() => { preparation = undefined })
     return preparation
   }

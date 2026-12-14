@@ -293,16 +293,19 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     const { ctx: agentCtx, live } = state
     // Initial setup precedes publication and workspace attachment. Check the
     // composition itself and the session authority, not public sessionId().
-    const active = () => !closed && current === state && session?.ownsSession?.(live.id) !== false
+    const active = () => !closed && current === state && agentCtx.fiber.uid != null && session?.ownsSession?.(live.id) !== false
       && !registration.disposed && (!registration.owner || registration.owner.isLive())
-    if (!active()) return
+    // State identity is the generation token, not live.id (a failed switch keeps it).
+    // Claim before plugin creation can re-enter. Even a failed attempt consumes its slot.
+    if (!active() || state.mounts.has(registration)) return
+    state.mounts.set(registration, undefined)
     let fiber
     let failed = false
     try {
       // Cordis defers disposal of a LOADING fiber until apply settles. Start the
       // scope first so owner unload can withdraw its effects even if fn never settles.
       fiber = agentCtx.plugin({ apply() {} })
-      registration.fibers.add(fiber)
+      state.mounts.set(registration, fiber)
       const { ctx: scope } = await fiber
       const mounted = () => active() && scope.fiber.uid != null
       if (!mounted()) return
@@ -315,7 +318,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     finally {
       if (fiber && (failed || !active())) {
         await fiber.dispose()
-        registration.fibers.delete(fiber)
+        if (active()) state.mounts.set(registration, undefined)
       }
     }
   }
@@ -326,7 +329,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     return ownedRegistration(owner, MANAGER_SERVICE.setupLabel, () => addSetup(pluginId, fn, owner))
   }
   function addSetup(pluginId, fn, owner) {
-    const registration = { pluginId, fn, owner, fibers: new Set(), disposed: false }
+    const registration = { pluginId, fn, owner, disposed: false }
     // Loader.remove starts disposal synchronously but does not await owner effects.
     // Start withdrawing the separate manager scope on that same disposal event.
     if (owner) registration.unwatch = ctx.on(NOTICES.registration, (fiber) => {
@@ -343,17 +346,30 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     if (!registrations.delete(registration)) return registration.disposing
     registration.disposed = true
     registration.unwatch?.()
-    const disposing = Array.from(registration.fibers, (fiber) => fiber.dispose())
-    registration.fibers.clear()
-    registration.disposing = Promise.all(disposing)
+    const fiber = current?.mounts.get(registration)
+    current?.mounts.delete(registration)
+    registration.disposing = fiber?.dispose()
     return registration.disposing
   }
   async function setup(agentCtx, live) {
-    const state = { ctx: agentCtx, live, settingUp: true }
+    if (closed) throw new WakeRefusal(WAKE_REFUSAL.closed, MEMBER.setup)
+    retire()
+    // The live Set visits additions in registration order and skips withdrawals.
+    // Until it drains only this loop mounts; afterwards additions use the same ledger.
+    const state = { ctx: agentCtx, live, mounts: new Map(), settingUp: true }
     current = state
     try {
       for (const registration of registrations) await apply(registration, state)
+      if (closed || current !== state) throw new WakeRefusal(WAKE_REFUSAL.closed, MEMBER.setup)
     } finally { state.settingUp = false }
+  }
+  // Fence before disposing: even reentrant registrations cannot target a retired scope.
+  function retire() {
+    const state = current
+    current = undefined
+    if (!state) return
+    for (const fiber of state.mounts.values()) void fiber?.dispose()
+    state.mounts.clear()
   }
   function userTexts({ limit, maxChars }) {
     if (!Number.isSafeInteger(limit) || limit < 0 || !Number.isSafeInteger(maxChars) || maxChars < 0) throw new TypeError(MANAGER_SERVICE.boundsMessage)
@@ -548,19 +564,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
           // failed switch must leave those rows pending for the original manager.
           const pending = await writer(mailEntries)
           authorize?.()
-          const previous = current
-          const existing = new Set(registrations)
-          try {
-            await switchSession()
-          } catch (error) {
-            // Unpublication fences setup before the durable switch. Only the surviving
-            // owner can reclaim it; never replay effects already installed on that agent.
-            if (!closed && !current && previous && session.ownsSession?.(previous.live.id)) {
-              current = previous
-              for (const registration of registrations) if (!existing.has(registration)) mountLate(registration)
-            }
-            throw error
-          }
+          await switchSession()
           for (const entry of pending) if (!entry.sessionId) await finishMail(entry, MAIL_WAKE.delivery.unresolved)
         } finally { clearing = false }
       } })
@@ -762,7 +766,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     releases.clear()
     mail.close()
     for (const registration of registrations) removeSetup(registration)
-    current = undefined
+    retire()
   }
   // Integrity among trusted plugins: policy registration, refresh and explicit Resume
   // must come through the mail context. This does not isolate in-process plugins.
@@ -826,7 +830,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
         .map(({ notificationId, pluginId }) => Object.freeze({ notificationId, pluginId })))
     },
     published: prepareMailWake,
-    unpublished(live) { if (current?.live === live) current = undefined },
+    unpublished(live) { if (current?.live === live) retire() },
     /** Wire to this generation's appReady.onReady only; inert once closed (or repeated). */
     markReady() { if (!closed) { ready = true; readiness.resolve(); mail.refresh() } },
     async resumePending() {

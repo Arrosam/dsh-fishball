@@ -397,6 +397,11 @@ The guards on `resumeMailWakeAfterOwnerStop`, `registerMailWakePolicy`, `refresh
 any authenticated plugin may subscribe to turn facts. Subscriptions and policy registrations end
 on disposal. `manager.registerSetup(pluginId, fn)` requires the traced package's own id and a function.
 It returns a disposer; unloading the caller also withdraws its current and future agent setups.
+Setup effects must belong to the supplied context (or its returned disposer). Every reset
+retires those scopes before the record switch. If the write fails, the next activation runs
+setups in registration order on fresh scopes for the surviving ID, just as for a new ID.
+A throwing contribution is disposed and logged; other contributions still publish. It can
+run again only in a new generation. Concurrent activations share the compose promise.
 Core registers its own contributions privately. Any authenticated plugin may call
 `manager.ensureSession()`, without an allowlist, to create or resume and attach the shared session
 without starting a turn. It resolves to the id after readiness. Do not await it during boot or setup.
