@@ -86,7 +86,9 @@ export function createTargetRuntime(ctx, options) {
   const sessions = createRunningSessions(link, { onChange: changed, watch, logger })
   disposers.push(sessions.dispose)
 
-  const bridge = createBridge({ link, naming, called: (toolName) => sessions.called(toolName), ...bridgeOptions })
+  // `target` is this epoch's own, so a required task start (`bridgeOptions.taskStart`, kept as given) attaches
+  // its session to the target and epoch that started it; set after the spread so no shared option replaces it.
+  const bridge = createBridge({ link, naming, called: (toolName) => sessions.called(toolName), ...bridgeOptions, target: Object.freeze({ targetId, endpointEpoch }) })
   disposers.push(bridge.onChange(changed))
 
   let listed = false
