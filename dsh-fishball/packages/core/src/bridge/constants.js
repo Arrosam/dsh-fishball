@@ -121,6 +121,9 @@ export const CODE = Object.freeze({
  * - `tools`: the guarded start tools, as the link lists them;
  * - `startedSession`: the field of a start's answer that holds the new session's id (the connector's start.js
  *   `{ok: true, sessionId, …}`; Watchdog's start answers the same plus `supervised`);
+ * - `schema`: the start's own arguments as `tools` are offered to the model (contracts `TaskStartArgs`): `taskId` a
+ *   required string, `stepId` an optional one. They are added to the listed schema of `tools` only, and stripped
+ *   again before the connector call, which never sees them;
  * - `reasonArgument` / `cleanupReason`: the reason the cleanup sends with `session_stop` and `session_release`;
  *   the connector requires one for a release (payload-rules.js `requiredReason`: visible, at most 500 characters);
  * - `text`: model-facing texts (PROPOSED wording).
@@ -131,6 +134,13 @@ export const TASK = Object.freeze({
   refusal: TASK_START.refusal,
   cleanup: TASK_START.cleanup,
   startedSession: 'sessionId',
+  schema: Object.freeze({
+    properties: Object.freeze({
+      [TASK_START.args.taskId]: Object.freeze({ type: 'string' }),
+      [TASK_START.args.stepId]: Object.freeze({ type: 'string' }),
+    }),
+    required: Object.freeze([TASK_START.args.taskId]),
+  }),
   reasonArgument: 'reason',
   cleanupReason: 'Started for a task, but the task board refused to attach it, so it is stopped and released.',
   text: Object.freeze({

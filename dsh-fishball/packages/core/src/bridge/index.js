@@ -23,7 +23,8 @@
  * 5. `link.callTool`.
  * Two core policies wrap some tools' calls before step 1, so a model's call and a plugin's scoped
  * client pass them alike: the high-risk `guard` (its own tools), and, outside it, the required task
- * start (`TASK.tools`, `startTask`): a start names a task, the task board's port checks it before the
+ * start (`TASK.tools`, `startTask`): a start names a task (offered in those tools' schemas: `taskId` required,
+ * `stepId` optional, `TASK.schema`), the task board's port checks it before the
  * start and attaches the new session after it, and a refused attach is undone (stop, then release).
  * A failure in steps 1–4 sent nothing (`operation-failed`, "not sent"); a failure of step 5 may
  * have reached the connector, and the model is told to check before repeating it.
@@ -116,8 +117,20 @@ function raced(promise, signal) {
   })
 }
 
+/** `schema` with `properties` added; a listed property of the same name is replaced by core's own. */
+const withProperties = (schema, properties) => ({ ...schema, properties: { ...schema?.properties, ...properties } })
+
 /** `schema` with a guard's own optional argument added (the connector never sees it: the guard strips it). */
-const withArgument = (schema, guard) => ({ ...schema, properties: { ...schema?.properties, [guard.argument]: guard.schema } })
+const withArgument = (schema, guard) => withProperties(schema, { [guard.argument]: guard.schema })
+
+/**
+ * `schema` with the task start's own arguments added (`TASK.schema`): `taskId` joins the listed `required` names,
+ * `stepId` stays optional. The connector never sees them: `withoutTaskArguments` strips both before the call.
+ */
+const withTaskArguments = (schema) => {
+  const listed = Array.isArray(schema?.required) ? schema.required : []
+  return { ...withProperties(schema, TASK.schema.properties), required: [...new Set([...listed, ...TASK.schema.required])] }
+}
 
 /** `args` without the task start's own arguments: the connector never sees them. */
 const withoutTaskArguments = ({ [TASK.args.taskId]: _taskId, [TASK.args.stepId]: _stepId, ...rest }) => rest
@@ -411,11 +424,13 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
   function definitionOf({ name, modelName, tool }) {
     const label = naming.label()
     const { schema, words } = splitSchema(tool.inputSchema)
+    // Core's own arguments are added after the server's words are taken out: their text is core's. The task
+    // start's go first, so the guard (on other tools today) still adds its argument over whatever schema it gets.
+    const own = TASK.tools.includes(name) ? withTaskArguments(schema) : schema
     const definition = {
       name: modelName,
       description: describe(label, tool, words, limitsOf(toolText()), markerOf(markerKey, label?.targetId, name)),
-      // Core's own guard argument is added after the server's words are taken out: its text is core's.
-      parameters: guard?.tools.includes(name) ? withArgument(schema, guard) : schema,
+      parameters: guard?.tools.includes(name) ? withArgument(own, guard) : own,
       output: { schema: TOOL_OUTPUT.schema, render },
       execute: (args, exec) => call(name, args, exec),
     }
