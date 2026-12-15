@@ -57,16 +57,6 @@ window.__ModuleLoader__.load({
       const isSingle = (question) => question.multi_select !== true
       /** The card a bare question is read in: no source, so kindOf can name an approval from its options, never a review. */
       const NO_CARD = Object.freeze({})
-      /** The card kinds whose single-choice pick rides on the selection mark (marksChoice). */
-      const MARK_KINDS = Object.freeze([K.approval, K.review])
-      /**
-       * Whether a single-choice pick of `question` on a card of `kind` (the entry's, kindOf) rides on the selection mark (the
-       * owner, 2026-12-15, a ruling correcting an earlier reading): only an approval and a review decide accepting versus
-       * rejecting by it. Any other single-choice question writes the clicked option's label into DSH's composer as text the
-       * owner can edit, and its answer is read from that text (singleOf). The kind decides, never choiceRequired or
-       * needsNote: a plain question may carry those flags and still writes text. Without `kind` the question alone decides.
-       */
-      const marksChoice = (question, kind = kindOf(NO_CARD, question)) => isSingle(question) && MARK_KINDS.includes(kind)
       /** A list index or text offset: a whole number from 0. */
       const isPosition = (value) => Number.isSafeInteger(value) && value >= 0
       /** Distinct option indexes (a pick list as pickChoice writes it, whatever question it is checked against). */
@@ -122,8 +112,8 @@ window.__ModuleLoader__.load({
        * The option a single-choice send WITHOUT the mark answers with (the owner, 2026-12-15, second ruling: any send
        * lacking the mark is a rejection), as an index, or -1: on a question that requires a choice, its one option that
        * needs a note (a review's Send back, an approval's rejecting option as core reads it). Elsewhere, or with several
-       * such options, text alone is held back for a choice (heldOf). Read only on a card whose kind carries the mark
-       * (marksChoice); within it, general flags only.
+       * such options, text alone is held back for a choice (heldOf). Read only by the mark rule (MARK_PICK, an approval's or a
+       * review's); within it, general flags only.
        */
       function rejectionOf(question) {
         if (!isSingle(question) || question[ASKS_UI.choiceRequiredFlag] !== true) return -1
@@ -136,8 +126,8 @@ window.__ModuleLoader__.load({
        * of an option that needs no note holds while DSH's composer holds the mark it put there; a pick of an option that
        * needs a note puts none and holds while there is none (a mark back there is an accepting pick's: then neither
        * holds). With no pick holding, text without the mark is the question's rejection (rejectionOf). `typed`, the text
-       * without the mark, is the note whatever it says (a typed label is a note too: typing never picks an option). Only on
-       * a card whose kind carries the mark (marksChoice); any other single-choice text is read by singleOf.
+       * without the mark, is the note whatever it says (a typed label is a note too: typing never picks an option). The mark
+       * rule's reading (MARK_PICK); any other single-choice text is read by singleOf.
        */
       function singleSelectionOf(question, text, typed, chosen) {
         const picks = chosen?.picks
@@ -148,7 +138,7 @@ window.__ModuleLoader__.load({
         return { picks: at >= 0 ? [at] : [], rest: typed ? [typed] : [] }
       }
       /**
-       * A single-choice text on a card whose pick is written as its label (marksChoice false): the one option the trimmed
+       * A single-choice text on a card whose pick is written as its label (LABEL_PICK): the one option the trimmed
        * text IS, else free text (none, or several equal once trimmed), so a label the owner edited is custom, never a
        * silent selection. A stray selection mark selects nothing here: the text is read without it.
        */
@@ -157,25 +147,8 @@ window.__ModuleLoader__.load({
         return matches.length === 1 ? { picks: matches, rest: [] } : { picks: [], rest: [typed] }
       }
       /**
-       * What the composer `text` answers `question` (on a card of `kind`, marksChoice) with: `picks` (option indexes) and
-       * `rest` (free-text items). A single-choice approval or review: singleSelectionOf. Any other question (below):
-       * `chosen` is the pick that wrote the draft (`{text, picks}`, pickChoice): while the draft is still
-       * exactly its text, the options clicked are the answer, whatever else that text could read as (two
-       * selections, or two labels equal once trimmed, can write the same text; review 2026-12-12). Text the
-       * owner typed or edited is read on its own; when it could name different options it is free text, so an
-       * ambiguous text never picks one, and never approves.
-       */
-      function selectionOf(question, text, chosen, kind) {
-        const typed = trimmed(plainOf(text))
-        if (marksChoice(question, kind)) return singleSelectionOf(question, text, typed, chosen)
-        if (isChoiceOf(question, chosen, typed)) return { picks: chosen.picks, rest: [] }
-        if (isSingle(question)) return singleOf(question.options ?? [], typed)
-        const reading = listOf(question.options ?? [], typed)
-        return reading.ambiguous ? { picks: [], rest: [typed] } : reading
-      }
-      /**
        * Whether `chosen` (pickChoice's, or none) is a pick of `question` that wrote the composer's trimmed text `typed` (N-M2;
-       * a single-choice one only where its pick writes its label, marksChoice false): picks may come back from storage or
+       * a single-choice one only where its pick writes its label, LABEL_PICK): picks may come back from storage or
        * outlive a change of the question's options, so only distinct option indexes of this question (one for a single-choice
        * one) that spell exactly that text, the way pickChoice wrote it, count as the options clicked; anything else is read as
        * the text alone.
@@ -193,71 +166,79 @@ window.__ModuleLoader__.load({
        */
       const holdsChoice = (chosen, text) => Boolean(chosen) && (text.includes(MARK) || chosen.text === trimmed(plainOf(text)))
       /**
-       * Whether the deck forgets `chosen` for good once the composer shows `text` (`question`: the pick's, or undefined when
-       * gone; `kind`: its card's, marksChoice): a pick whose label text the draft no longer spells (edited text is read on
-       * its own). A single-choice pick of an approval or a review is kept, beside its draft across a card switch too
-       * (rebind): reading decides whether it holds (singleSelectionOf: an accepting pick with its mark, so an undo that
-       * brings a deleted mark back brings the selection back; a needsNote pick without one).
+       * The base's pick rule (AskCard's), every card kind's unless it overrides `rule`: a pick writes into DSH's composer as
+       * text the owner can edit and the answer is read from that text (the owner, 2026-12-15, a ruling correcting the reading
+       * that put the mark on every question). It never puts the selection mark there, and a send without a pick is never read
+       * as a rejection. A single-choice pick writes its option's label; a multi-choice pick toggles its option and writes the
+       * labels (v2 ④). Only an approval and a review override it, for a single-choice question (markRuleOf). The kind
+       * decides, never choiceRequired or needsNote: a plain question may carry those flags and still writes text.
        */
-      const lapsedChoice = (question, chosen, text, kind) => !(question && marksChoice(question, kind)) && Boolean(chosen) && !holdsChoice(chosen, text)
+      const LABEL_PICK = Object.freeze({
+        /**
+         * What the composer `text` answers `question` with: `picks` (option indexes) and `rest` (free-text items).
+         * `chosen` is the pick that wrote the draft (`{text, picks}`, pickChoice): while the draft is still exactly its
+         * text, the options clicked are the answer, whatever else that text could read as (two selections, or two labels
+         * equal once trimmed, can write the same text; review 2026-12-12). Text the owner typed or edited is read on its
+         * own: a single-choice text is the one option it still IS, else custom (singleOf); a multi-choice text that could
+         * name different options is free text, so an ambiguous text never picks one, and never approves.
+         */
+        selectionOf(question, text, chosen) {
+          const typed = trimmed(plainOf(text))
+          if (isChoiceOf(question, chosen, typed)) return { picks: chosen.picks, rest: [] }
+          if (isSingle(question)) return singleOf(question.options ?? [], typed)
+          const reading = listOf(question.options ?? [], typed)
+          return reading.ambiguous ? { picks: [], rest: [typed] } : reading
+        },
+        /** The pick of option `index`: `{text, picks}`, the labels it writes as the new text and the options it holds, in option order. */
+        pick(question, text, index, chosen) {
+          const options = question.options ?? []
+          const held = LABEL_PICK.selectionOf(question, text, chosen).picks
+          const picks = isSingle(question) ? [index] : options.map((_, at) => at).filter((at) => (at === index) !== held.includes(at))
+          return Object.freeze({ text: picks.map((at) => textOf(options[at])).join(SEPARATOR), picks: Object.freeze(picks) })
+        },
+        /** A pick drops the text's free items: a multi-select text's, or a single-select text that is not exactly one option's label. */
+        clearsTyping: (question, text, chosen) => LABEL_PICK.selectionOf(question, text, chosen).rest.some(Boolean),
+        /** A pick lapses once the draft no longer spells its label text (edited text is read on its own). */
+        lapsed: (chosen, text) => Boolean(chosen) && !holdsChoice(chosen, text),
+        /** A returned answer's draft, `{text, picks}`: its label text, editable, or its typed note; the picks only without a note. */
+        returned: (indexes, selected, custom) => ({ text: [...selected.map(trimmed), ...(custom ? [custom] : [])].join(SEPARATOR), picks: custom ? null : indexes }),
+      })
       /**
-       * Which options show as picked for the composer `text` (v2 ④): an option is picked only while
-       * the text still IS that option (single) or lists it (multi). An edited "Approve, but …" is free
-       * text, never an approval by accident.
+       * The mark pick rule (the owner, 2026-12-15, review-card-reply v2 and its second ruling, correcting an earlier reading):
+       * only an approval and a review decide accepting versus rejecting by the selection mark, and only for a single-choice
+       * question. Clicking an option only selects it and the composer text is the note. Shared mark helpers: only
+       * ApprovalCard and ReviewCard reach them (markRuleOf). The same methods as LABEL_PICK.
        */
-      function pickedOf(question, text, chosen, kind) {
-        const { picks } = selectionOf(question, text, chosen, kind)
-        return (question.options ?? []).map((_, index) => picks.includes(index))
-      }
-      /**
-       * The pick of option `index` over the composer `text` (on a card of `kind`, marksChoice): `{text, picks, mark, unmark}`,
-       * the options it holds (in option order) and how it changes DSH's composer. A single-choice approval or review selects
-       * that option and leaves the typed text as it is (the owner, 2026-12-15: nothing is sent and nothing typed is changed by
-       * a click): `text` null; an option that needs no note
-       * (accepting) has `mark`, the selection mark to insert when the draft does not hold one yet (else '': a different
-       * option keeps the one mark); an option that needs a note (rejecting) inserts none and has `unmark: true` (only then) when
-       * the draft holds one, to take out (the owner's second ruling: rejecting never enables DSH's Send by itself). Any other
-       * single-choice question writes that option's label as the new `text`, editable (the owner's ruling of 2026-12-15
-       * correcting the reading that put the mark on every question); multi toggles that option and writes the labels as the
-       * new `text` (v2 ④); both with neither mark nor unmark.
-       */
-      function pickChoice(question, text, index, chosen, kind) {
-        if (marksChoice(question, kind)) {
+      const MARK_PICK = Object.freeze({
+        selectionOf: (question, text, chosen) => singleSelectionOf(question, text, trimmed(plainOf(text)), chosen),
+        /**
+         * Selects option `index` and leaves the typed text as it is (nothing is sent and nothing typed is changed by a click):
+         * `{text: null, picks, mark, unmark?}`. An option that needs no note (accepting) has `mark`, the selection mark to
+         * insert when the draft does not hold one yet (else '': a different option keeps the one mark); an option that needs
+         * a note (rejecting) inserts none and has `unmark: true` (only then) when the draft holds one, to take out (the
+         * owner's second ruling: rejecting never enables DSH's Send by itself).
+         */
+        pick(question, text, index) {
           const marked = text.includes(MARK)
           const rejecting = needsNote(question, index)
           return Object.freeze({ text: null, picks: Object.freeze([index]), mark: rejecting || marked ? '' : MARK, ...(rejecting && marked ? { unmark: true } : {}) })
-        }
-        const options = question.options ?? []
-        const held = selectionOf(question, text, chosen, kind).picks
-        const picks = isSingle(question) ? [index] : options.map((_, at) => at).filter((at) => (at === index) !== held.includes(at))
-        return Object.freeze({ text: picks.map((at) => textOf(options[at])).join(SEPARATOR), picks: Object.freeze(picks) })
-      }
-      /**
-       * Whether picking an option would clear text the user typed in DSH's composer (the owner, 2026-12-11: the first
-       * click only shows a fading tooltip, a second click on the same option while it shows overwrites; "丢字二次确认").
-       * A pick that writes labels (pickChoice) drops the text's free items: a multi-select text's, or a single-select text
-       * that is not exactly one option's label. A single-choice approval or review pick never changes the text (marksChoice),
-       * so it clears nothing.
-       */
-      function clearsTyping(question, text, chosen, kind) {
-        return !marksChoice(question, kind) && selectionOf(question, text, chosen, kind).rest.some(Boolean)
-      }
-      /**
-       * The wire answer (core's `{id, selected, custom?}`) of the composer `text` sent for `question`
-       * (`chosen`: as selectionOf): the options it picks become `selected` with each label exactly as core gave
-       * it, so an approving option still approves; the text is `custom`, which never approves by itself. A single-choice
-       * approval or review answer is the selected option plus the text as its note (one answer, the owner 2026-12-15); any
-       * other single-choice text is the one option it still IS, else custom (singleOf); a multi-select text
-       * lists its labels, its free items joined as one custom text. Built from the text without the selection mark
-       * (selectionOf reads plainOf), so the mark never reaches an answer.
-       */
-      function wireAnswerOf(question, text, chosen, kind) {
-        const options = question.options ?? []
-        const { picks, rest } = selectionOf(question, text, chosen, kind)
-        const selected = [...new Set(picks)].map((index) => options[index].label)
-        const custom = [...new Set(rest.filter(Boolean))].join(SEPARATOR)
-        return { id: question.id, selected, ...(custom ? { custom } : {}) }
-      }
+        },
+        /** A pick never changes the text, so it clears nothing. */
+        clearsTyping: () => false,
+        /**
+         * A pick is kept, beside its draft across a card switch too (rebind): reading decides whether it holds
+         * (singleSelectionOf: an accepting pick with its mark, so an undo that brings a deleted mark back brings the
+         * selection back; a needsNote pick without one).
+         */
+        lapsed: () => false,
+        /**
+         * A returned answer with an option is that option, held by the selection mark, with its note as the text; the mark
+         * goes after the text, where a pick puts it when DSH takes no insertion (insertMark). Without an option, as LABEL_PICK.
+         */
+        returned: (indexes, selected, custom) => (indexes.length > 0 ? { text: (custom ?? '') + MARK, picks: indexes } : LABEL_PICK.returned(indexes, selected, custom)),
+      })
+      /** An approval's or a review's pick rule: the mark for a single-choice question, else the base's (a multi-choice pick writes labels). */
+      const markRuleOf = (question) => (isSingle(question) ? MARK_PICK : LABEL_PICK)
       /**
        * What of `question` an answer is built against (R3-M1), as one comparable value: its id, single or multi
        * choice, its typed-answer bound, the request its approve option authorises, whether it requires a choice, and
@@ -302,25 +283,110 @@ window.__ModuleLoader__.load({
       }
       const HELD = ASKS_UI.held
       /**
-       * Why a send of the composer `text` as `question`'s answer is held back, or null when it may go (the deck posts
-       * nothing then and keeps the draft; the card shows the reason): `{reason: HELD.tooLong, max}` over the question's
-       * bound; `{reason: HELD.blank}` with no option and no text; `{reason: HELD.choice, labels}` text with no option on
-       * a question that requires a choice; `{reason: HELD.note, label}` a selected option that needs text, without any.
-       * The same general rules core enforces (question-shape.js takesAnswer), never a rule of one card kind.
+       * One question of a deck card, read by the rules of its card's kind (kindOf). Abstract: cardOf constructs a kind, and
+       * every kind extends this class directly. `rule` is how a pick reaches DSH's composer and how its text is read back:
+       * the base's is LABEL_PICK, which never inserts the selection mark and never reads a send without a pick as a
+       * rejection. An approval and a review override `rule` (markRuleOf); a question and a notice keep the base's.
        */
-      function heldOf(question, text, chosen, kind) {
-        const max = overLimitOf(question, text)
-        if (max) return Object.freeze({ reason: HELD.tooLong, max })
-        const options = question.options ?? []
-        const { picks, rest } = selectionOf(question, text, chosen, kind)
-        const noted = rest.some(Boolean)
-        if (picks.length === 0) {
-          if (!noted) return Object.freeze({ reason: HELD.blank })
-          return question[ASKS_UI.choiceRequiredFlag] === true ? Object.freeze({ reason: HELD.choice, labels: options.map((option) => option.label) }) : null
+      class AskCard {
+        constructor(question) {
+          if (new.target === AskCard) throw new TypeError(MODEL_ERRORS.abstractCard)
+          this.question = question
         }
-        const needing = noted ? undefined : picks.map((index) => options[index]).find((option) => option[ASKS_UI.needsNoteFlag] === true)
-        return needing ? Object.freeze({ reason: HELD.note, label: needing.label }) : null
+        get rule() { return LABEL_PICK }
+        /** What the composer `text` answers the question with (`chosen`: pickChoice's, or none): `{picks, rest}`. */
+        selectionOf(text, chosen) { return this.rule.selectionOf(this.question, text, chosen) }
+        /**
+         * Which options show as picked for the composer `text` (v2 ④): an option is picked only while the text still IS
+         * that option (single) or lists it (multi). An edited "Approve, but …" is free text, never an approval by accident.
+         */
+        pickedOf(text, chosen) {
+          const { picks } = this.selectionOf(text, chosen)
+          return (this.question.options ?? []).map((_, index) => picks.includes(index))
+        }
+        /** The pick of option `index` over the composer `text`: `{text, picks, mark?, unmark?}` (the rule's pick). */
+        pick(text, index, chosen) { return this.rule.pick(this.question, text, index, chosen) }
+        /**
+         * Whether picking an option would clear text the user typed in DSH's composer (the owner, 2026-12-11: the first
+         * click only shows a fading tooltip, a second click on the same option while it shows overwrites; "丢字二次确认").
+         */
+        clearsTyping(text, chosen) { return this.rule.clearsTyping(this.question, text, chosen) }
+        /** Whether the deck forgets `chosen` for good once the composer shows `text`. */
+        lapsed(chosen, text) { return this.rule.lapsed(chosen, text) }
+        /**
+         * The wire answer (core's `{id, selected, custom?}`) of the composer `text` sent for the question (`chosen`: as
+         * selectionOf): the options it picks become `selected` with each label exactly as core gave it, so an approving
+         * option still approves; the text is `custom`, which never approves by itself. A single-choice approval or review
+         * answer is the selected option plus the text as its note (one answer, the owner 2026-12-15); any other
+         * single-choice text is the one option it still IS, else custom (singleOf); a multi-select text lists its labels,
+         * its free items joined as one custom text. Built from the text without the selection mark (every rule reads
+         * plainOf), so the mark never reaches an answer.
+         */
+        wireAnswerOf(text, chosen) {
+          const options = this.question.options ?? []
+          const { picks, rest } = this.selectionOf(text, chosen)
+          const selected = [...new Set(picks)].map((index) => options[index].label)
+          const custom = [...new Set(rest.filter(Boolean))].join(SEPARATOR)
+          return { id: this.question.id, selected, ...(custom ? { custom } : {}) }
+        }
+        /**
+         * Why a send of the composer `text` as the question's answer is held back, or null when it may go (the deck posts
+         * nothing then and keeps the draft; the card shows the reason): `{reason: HELD.tooLong, max}` over the question's
+         * bound; `{reason: HELD.blank}` with no option and no text; `{reason: HELD.choice, labels}` text with no option on
+         * a question that requires a choice; `{reason: HELD.note, label}` a selected option that needs text, without any.
+         * The same general rules core enforces (question-shape.js takesAnswer). The choice hold stays here, on every kind,
+         * as it is today: a later change moves it, not this split.
+         */
+        heldOf(text, chosen) {
+          const { question } = this
+          const max = overLimitOf(question, text)
+          if (max) return Object.freeze({ reason: HELD.tooLong, max })
+          const options = question.options ?? []
+          const { picks, rest } = this.selectionOf(text, chosen)
+          const noted = rest.some(Boolean)
+          if (picks.length === 0) {
+            if (!noted) return Object.freeze({ reason: HELD.blank })
+            return question[ASKS_UI.choiceRequiredFlag] === true ? Object.freeze({ reason: HELD.choice, labels: options.map((option) => option.label) }) : null
+          }
+          const needing = noted ? undefined : picks.map((index) => options[index]).find((option) => option[ASKS_UI.needsNoteFlag] === true)
+          return needing ? Object.freeze({ reason: HELD.note, label: needing.label }) : null
+        }
+        /**
+         * A returned reply as a draft, or null. A returned reply is a draft, not permission to resubmit: only choices that
+         * still belong to this question are recovered, and custom text is never reinterpreted as approval. The draft is
+         * read back the way a send of this card is (wireAnswerOf) and kept only when it answers the same.
+         */
+        returnedDraft({ selected, custom }) {
+          const options = this.question.options ?? []
+          const indexes = selected.map((label) => options.findIndex((option) => option.label === label))
+          if (indexes.some((index) => index < 0)) return null
+          const { text, picks } = this.rule.returned(indexes, selected, custom)
+          if (!text) return null
+          const recovered = this.wireAnswerOf(text, { text, picks })
+          return keyOf(recovered.selected, recovered.custom) === keyOf(selected, custom) ? draftOf({ text, picks }) : null
+        }
       }
+      class QuestionCard extends AskCard {}
+      class NoticeCard extends AskCard {}
+      class ApprovalCard extends AskCard { get rule() { return markRuleOf(this.question) } }
+      class ReviewCard extends AskCard { get rule() { return markRuleOf(this.question) } }
+      const MODEL_ERRORS = Object.freeze({ abstractCard: 'AskCard is abstract: cardOf constructs a card kind' })
+      const CARD_CLASSES = Object.freeze({ [K.ask]: QuestionCard, [K.notice]: NoticeCard, [K.approval]: ApprovalCard, [K.review]: ReviewCard })
+      /**
+       * `question` read on a card of `kind` (the entry's, kindOf). Without `kind` the question alone decides (NO_CARD: an
+       * approval from its options, never a review). A kind with no class of its own reads as a question, the base's rule,
+       * as any kind but an approval or a review always has.
+       */
+      const cardOf = (question, kind = kindOf(NO_CARD, question)) => new (CARD_CLASSES[kind] ?? QuestionCard)(question)
+      // The deck's and the card's entry points keep their signatures; each reads the question as its card's kind (cardOf).
+      const pickedOf = (question, text, chosen, kind) => cardOf(question, kind).pickedOf(text, chosen)
+      const pickChoice = (question, text, index, chosen, kind) => cardOf(question, kind).pick(text, index, chosen)
+      const clearsTyping = (question, text, chosen, kind) => cardOf(question, kind).clearsTyping(text, chosen)
+      const wireAnswerOf = (question, text, chosen, kind) => cardOf(question, kind).wireAnswerOf(text, chosen)
+      const heldOf = (question, text, chosen, kind) => cardOf(question, kind).heldOf(text, chosen)
+      const returnedDraft = (question, answer, kind) => cardOf(question, kind).returnedDraft(answer)
+      /** A pick whose question is gone (`question` undefined) lapses by the base's rule. */
+      const lapsedChoice = (question, chosen, text, kind) => (question ? cardOf(question, kind).lapsed(chosen, text) : LABEL_PICK.lapsed(chosen, text))
       /** The deck's order without the keys already sent (they wait for core to drop them). */
       const visibleOrderOf = (state) => state.order.filter((key) => !state.sending.includes(key))
       /**
@@ -478,23 +544,6 @@ window.__ModuleLoader__.load({
         if (!isRecord(value) || typeof value.text !== 'string') return undefined
         const picks = isPickList(value.picks) ? value.picks : null
         return draftOf({ text: value.text, ...storedChipsOf(value.text, value.references, value.command), picks })
-      }
-      // A returned reply is a draft, not permission to resubmit. Only recover choices
-      // that still belong to this question; never reinterpret custom text as approval.
-      // `kind`: the card's (kindOf), read the way a send of that card is (wireAnswerOf).
-      function returnedDraft(question, { selected, custom }, kind) {
-        const options = question.options ?? []
-        const indexes = selected.map((label) => options.findIndex((option) => option.label === label))
-        if (indexes.some((index) => index < 0)) return null
-        // A single-choice approval or review answer is its option, held by the selection mark (singleSelectionOf), with its
-        // note as the text; the mark goes after the text, where a pick puts it when DSH takes no insertion (insertMark). Any
-        // other question comes back as its label text, editable, or as its typed note (marksChoice false: no mark).
-        const single = marksChoice(question, kind) && indexes.length > 0
-        const text = single ? (custom ?? '') + MARK : [...selected.map(trimmed), ...(custom ? [custom] : [])].join(SEPARATOR)
-        if (!text) return null
-        const picks = single || !custom ? indexes : null
-        const recovered = wireAnswerOf(question, text, { text, picks }, kind)
-        return keyOf(recovered.selected, recovered.custom) === keyOf(selected, custom) ? draftOf({ text, picks }) : null
       }
       const HOME = ASKS_UI.home
       const NO_BINDING = Object.freeze({ draftKey: HOME, drafts: Object.freeze({}), home: null, chosen: null })
