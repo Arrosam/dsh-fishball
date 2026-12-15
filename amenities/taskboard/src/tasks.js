@@ -106,13 +106,13 @@ export function withNotice(doc, notice) {
 }
 
 /** Action identity also seeds the eligibility edge so the same transition isn't nudged twice. */
-export function rememberNotice(doc, { noticeId, taskIds, stepId, instruction, text, closed, watchId, entry, wake }) {
+export function rememberNotice(doc, { noticeId, taskIds, stepId, instruction, text, repeatText, closed, watchId, entry, wake }) {
   if (!wake || !(instruction || closed || watchId || entry)) return doc
   const wakes = { ...doc.wakes }
   for (const taskId of taskIds) {
     const id = stepId ?? taskId
     const change = closed ? { approval: noticeId } : {
-      edge: noticeId, ...(instruction ? { owner: { noticeId, text } } : {}),
+      edge: noticeId, ...(!watchId && { pendingKey: noticeId, latest: noticeId }), ...(instruction ? { owner: { noticeId, text: repeatText ?? text } } : {}),
     }
     wakes[id] = { ...wakes[id], ...change }
   }

@@ -63,13 +63,14 @@ row(world, 'TBW8-ST-01', 'the wait ends', 'W2/W9: a wait ' + ENDS.map(([l]) => l
     tasks.push([label, { end, wakes, id, s, bindingId }])
   }
   await tb.quiet()
-  const mark = await tb.noticeMark()
   await inputs(tasks, async (label, { end, id, s, bindingId }) => {
     await end(tb, s, id, bindingId)
     const t = await tb.taskWhen(id, (x) => x.status === STATUS.inProgress, 'W2: back to in_progress')
     assert.ok(!t.blockedReason && transitions(t, STATUS.blocked, STATUS.inProgress) > 0, json(t))
   })
   await tb.quiet()
+  // A change of eligibility can wake independently of the next completed stop.
+  const mark = await tb.noticeMark()
   await tb.ownerTurn()
   await inputs(tasks, async (label, { id, wakes }) => assert.equal((await wakesOf(tb, id, mark)).length, wakes))
 })

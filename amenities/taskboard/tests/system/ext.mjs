@@ -123,6 +123,13 @@ export const ops = ({ ctx, model, world }) => {
     coreListHeld: () => core().heldLists.length,
     /** Every sessions_list call of a connected target fails while `value` is a FAKE_CORE.listFail; false reads again. */
     coreListFail({ value }) { core().listFail = value; return true },
+    coreInputs: () => core().inputs,
+    dispatchBoard({ sessionId, hold }) {
+      if (hold) (model.holdNth ??= new Map()).set(sessionId, { at: 1, seen: 0 })
+      core().turnBudget = 1
+      core().dispatchBoard()
+      return true
+    },
     coreBudget({ turns }) { core().turnBudget = turns; return true },
     coreCurrentWork({ value }) { core().currentWork = value; return true },
     /** Holds every current-work check in flight while `value`; false lets the held ones answer. */

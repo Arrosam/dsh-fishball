@@ -5,7 +5,10 @@
 import { setImmediate } from 'node:timers/promises'
 import { addTasks, armWatchingTask, updateTask } from '../../src/board.js'
 import { createScheduler } from '../../src/scheduler.js'
-import { emptyDoc } from '../../src/store.js'
+import { emptyDoc, serialQueue } from '../../src/store.js'
+import { importBoardFacts } from '../../src/migration.js'
+import { latchDependencyChanges } from '../../src/blocks.js'
+import { boardEventKey } from '../../src/board-context.js'
 import { saveWatch } from '../../src/watches.js'
 import { SESSION_STATE } from './constants.mjs'
 
@@ -31,11 +34,12 @@ export function boardScheduler(t, doc, { newId, states = {}, runPoll = async () 
   const store = memoryStore(doc)
   const notices = []
   let at = START
+  const host = wakeHost(notices, { settled })
   let scheduler
   const make = () => {
     scheduler = createScheduler({
       store, now: () => at, newId, stateOf: (binding) => states[binding.sessionId] ?? SESSION_STATE.idle,
-      deliverable: () => true, settled, notify: async (notice) => { notices.push(notice); return { ok: true } }, logger: { warn: () => {} }, runPoll,
+      ...host, logger: { warn: () => {} }, runPoll,
     })
   }
   make()
@@ -44,7 +48,7 @@ export function boardScheduler(t, doc, { newId, states = {}, runPoll = async () 
     store, notices, states,
     now: () => at,
     advance: (ms) => { at += ms; t.mock.timers.tick(ms) },
-    async evaluate(stop) { await scheduler.evaluate(stop); await setImmediate(); await scheduler.evaluate() },
+    async evaluate(stop) { await scheduler.evaluate(host.end(stop)); await setImmediate(); await scheduler.evaluate() },
     restart: () => { scheduler.dispose(); make() },
   }
 }
@@ -57,23 +61,108 @@ export function ids() {
 /** `onCommit(doc)`: the test's view of each committed document (e.g. Fishball turning busy right after a write). */
 export function memoryStore(initial, onCommit) {
   let doc = initial
-  let tail = Promise.resolve()
+  if (!initial.facts) {
+    const { outbox, ...board } = initial
+    if (outbox.length) throw new Error('Legacy notices require importFacts')
+    doc = { ...structuredClone(seed.read()), ...board }
+  }
+  return queuedStore(doc, onCommit)
+}
+
+function queuedStore(doc, onCommit) {
+  const queue = serialQueue()
+  const listeners = new Set()
+  let deriveFacts
   return {
     read: () => doc,
     canWrite: () => true,
+    bindFacts(derive) {
+      if (!doc.facts || deriveFacts) throw new Error('board-unavailable')
+      deriveFacts = derive
+      return () => { if (deriveFacts === derive) deriveFacts = undefined }
+    },
+    onChange(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
     change(fn) {
-      const update = tail.then(async () => {
+      return queue(async () => {
         const before = doc
-        const { doc: after = before, ...result } = await fn(before)
-        doc = after
-        onCommit?.(after)
+        const { doc: next = before, ...result } = await fn(before)
+        const proposed = latchDependencyChanges(before, next)
+        const changed = proposed.tasks !== before.tasks || proposed.bindings !== before.bindings
+        const after = deriveFacts && changed ? deriveFacts(proposed) : proposed
+        if (after !== before) {
+          doc = after
+          onCommit?.(after)
+          for (const listener of listeners) listener(after, before)
+        }
         return { before, after, result }
       })
-      tail = update.catch(() => {})
-      return update
     },
   }
 }
+
+// No journal entries in the memory host. Keep collected legacy events for handoff.
+export async function importFacts(store, stateOf, manager) {
+  const migration = { async importSource({ collect, cleanup }) {
+    const { events, quarantined } = await collect()
+    for (const { event } of events) await manager.enqueueWake(event)
+    await cleanup({ mapping: events.map(({ legacyId, event }) => ({ legacyId, key: event.key })), quarantined })
+  } }
+  await importBoardFacts(store, { migration, stateOf, journal: () => false, pendingOwned: () => false })
+}
+
+// Synchronous fixture builders seed tasks on the same imported empty board shape.
+const seed = queuedStore(emptyDoc())
+await importFacts(seed)
+
+export const completed = (seq) => seq == null ? undefined : { sessionId: 'fbtest-manager', seq, outcome: 'completed' }
+
+/** Memory manager: accept occurrences, then render and settle through the board's live source. */
+export function wakeHost(notices, { attempts = [], refuse = () => false, deliverable = () => true, settled = () => true } = {}) {
+  let source
+  let seq = 0
+  const accepted = new Set()
+  const pending = new Map()
+  // One idle handoff can carry several distinct, independently settled records.
+  function drain() {
+    if (!source || !deliverable() || !settled()) return
+    const batch = []
+    for (const [key, record] of pending) {
+      if (source.isObsolete(record)) pending.delete(key)
+      else if (source.isCurrent(record)) {
+        pending.delete(key)
+        batch.push(record)
+      }
+    }
+    if (!batch.length) return
+    notices.push({
+      wake: batch.some(record => record.wake), dedupeKey: boardEventKey(batch[0].key),
+      text: batch.flatMap(record => source.present(record)).map(part => part.text).join('\n'),
+    })
+    for (const record of batch) void source.settle(record, 'admitted')
+  }
+  const manager = { async enqueueWake(input) {
+    attempts.push(input)
+    if (refuse(attempts.length)) throw Object.assign(new Error(FAILURE.message), { code: FAILURE.code })
+    for (const event of [input].flat()) {
+      if (accepted.has(event.key)) continue
+      accepted.add(event.key)
+      pending.set(event.key, { ...event, seq: ++seq })
+    }
+    queueMicrotask(drain)
+  } }
+  // The manager publishes each session end once, even across board rebindings.
+  const ends = new Map()
+  function end(key) {
+    if (key == null || ends.has(key)) return
+    ends.set(key, ends.size + 1)
+    return completed(ends.get(key))
+  }
+  return { manager, end, changed(current) { source = current; drain() } }
+}
+
 
 /** Test data: the kinds a fixture's tasks are created as (v4: a watching task is created armed; work in_progress). */
 export const FIXTURE_KIND = Object.freeze({ watching: 'watching', work: 'work' })
@@ -112,20 +201,14 @@ export function schedulerFixture(t, { titles = ['Watchable task'], kind = FIXTUR
   const notices = []
   const attempts = []
   let at = START
+  const host = wakeHost(notices, { attempts, refuse, deliverable, settled })
   const makeScheduler = () => {
     const made = createScheduler({
       store,
       now: () => at,
       newId,
       stateOf: () => 'idle',
-      deliverable,
-      settled,
-      notify: async (notice) => {
-        attempts.push(notice)
-        if (refuse(attempts.length)) throw Object.assign(new Error(FAILURE.message), { code: FAILURE.code })
-        notices.push(notice)
-        return { ok: true }
-      },
+      ...host,
       logger: { warn: () => {} },
       runPoll: ({ armId, script, signal }) => {
         calls.push({ armId, script, signal })
@@ -145,7 +228,7 @@ export function schedulerFixture(t, { titles = ['Watchable task'], kind = FIXTUR
     return read(id)
   }
   async function evaluate(stop) {
-    await scheduler.evaluate(stop)
+    await scheduler.evaluate(host.end(stop))
     // The public evaluate call does not await shell work. Yield once to let already settled fakes
     // reach their continuation, then drain the board's serialized maintenance and notification queue.
     await setImmediate()
@@ -154,8 +237,8 @@ export function schedulerFixture(t, { titles = ['Watchable task'], kind = FIXTUR
   return {
     taskIds, calls, notices, attempts, read, update, evaluate,
     /** One evaluation of a settled stop as the host makes it, with no draining re-evaluation (cf. `evaluate`). */
-    evaluateOnce: (stop) => scheduler.evaluate(stop),
-    /** The stored board (C §2: its `outbox` holds reserved notices until core accepts them). */
+    evaluateOnce: (stop) => scheduler.evaluate(host.end(stop)),
+    /** The stored board, including facts awaiting queue acceptance. */
     doc: () => store.read(),
     /** The scheduler's hold of one task (a close holds its task); answers the release. */
     hold: (id) => scheduler.hold(id),

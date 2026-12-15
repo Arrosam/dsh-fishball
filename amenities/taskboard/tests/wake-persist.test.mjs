@@ -155,54 +155,62 @@ async function runClock(t, fixture, done) {
     await settle()
   }
 }
-test('R3-P1-2: a repeat wake of a fired watching task whose first notify core rejects is retried by the clock alone (no evaluation, no stop, no owner action) under the same key, accepted once, and its reservation retired', async (t) => {
-  // Attempt 1 is the watch wake; attempt 2, the fired task's repeat at stop s2, is the one core rejects once.
-  const { fixture } = await firedTask(t, { refuse: (attempt) => attempt === 2 })
-  fixture.advance(TEST_INTERVAL_MS)
-  await fixture.evaluateOnce('s2')
-  const rejected = fixture.attempts.at(-1)
-  assert.ok(fixture.attempts.length === 2 && fired(rejected.text), 'precondition: the repeat wake rejected once')
-  await runClock(t, fixture, () => fixture.notices.length > 1)
-  const accepted = wakesSoFar(fixture, 2, 'accepted on a retry')
-  assert.deepEqual([accepted.dedupeKey, accepted.text], [rejected.dedupeKey, rejected.text], 'the reserved key and payload')
-  assert.deepEqual(fixture.doc().outbox.filter((item) => accepted.dedupeKey.endsWith(item.noticeId)), [], 'the reservation is retired')
-  const settled = fixture.attempts.length
-  await runClock(t, fixture, () => false)
-  assert.equal(fixture.attempts.length, settled, 'no further attempt')
+test('TBWP-FACT-RETRY: a refused repeat retries by timer with one identity and retires once admitted', async (t) => {
+  const { fixture: f } = await firedTask(t, { refuse: attempt => attempt === 2 })
+  f.advance(TEST_INTERVAL_MS)
+  await f.evaluateOnce('s2')
+  await settle()
+  assert.equal(f.attempts.length, 2)
+  const rejected = structuredClone(f.attempts.at(-1))
+  const [{ key, payloadRef }] = rejected
+  assert.deepEqual(payloadRef.taskIds, f.taskIds)
+  assert.ok(f.doc().facts[key])
+  assert.equal(f.notices.length, 1)
+  await runClock(t, f, () => f.notices.length > 1)
+  const accepted = wakesSoFar(f, 2, 'one repeat after rejection')
+  assert.ok(accepted.dedupeKey.endsWith(key) && fired(accepted.text))
+  assert.equal(f.doc().facts[key], undefined)
+  await runClock(t, f, () => false)
+  assert.deepEqual(f.attempts.slice(1), [rejected, rejected])
+  assert.equal(f.notices.length, 2)
 })
-test('R3-P2-cause: a reserved two-task wake not yet handed off is not sent while one task is held; that task closed, the wake carries only its sibling under the reserved key, and a rejected handoff is retried with that same payload', async (t) => {
-  const gate = { idle: true }
-  // From `first` on: Fishball turns busy right after the commit that reserves a wake of every task (nothing handed off).
-  const trap = { first: Number.POSITIVE_INFINITY, armed: false }
-  const batchOf = (doc, ids) => doc.outbox.find((item) => item.wake && ids.every((id) => item.taskIds?.includes(id)))
-  let ids = []
-  const onCommit = (doc) => { if (trap.armed && batchOf(doc, ids)) { trap.armed = false; gate.idle = false } }
-  const { fixture } = await firedTask(t, { titles: ['Closing sibling', 'Valid sibling'], gate, onCommit, refuse: (attempt) => attempt === trap.first })
-  ids = fixture.taskIds
-  const [closing, valid] = ids
-  // s2 spends the second watch cause; s3 reserves the plain repeat batch of both fired tasks.
-  fixture.advance(TEST_INTERVAL_MS)
-  await fixture.evaluate('s2')
-  fixture.advance(TEST_INTERVAL_MS)
-  const before = fixture.attempts.length
-  Object.assign(trap, { first: before + 1, armed: true })
-  await fixture.evaluate('s3')
-  const reserved = batchOf(fixture.doc(), ids)
-  assert.ok(reserved && fixture.attempts.length === before, 'precondition: reserved, not handed off')
-  const heads = Object.fromEntries(ids.map((id) => [id, ENTRY_HEAD(id, fixture.read(id).title, STATUS.watching)]))
-  const release = fixture.hold(closing)
-  gate.idle = true
-  await fixture.evaluate()
-  assert.ok(fixture.attempts.slice(before).every((n) => !n.text.includes(heads[closing])), 'a held task\'s entry is not sent')
-  await fixture.update(STATUS.dropped, closing)
+
+test('TBWP-FACT-SIBLING: retry after hold and close admits only the surviving sibling', async (t) => {
+  t.mock.timers.enable({ apis: SEAM.mockApis })
+  const titles = ['Closing sibling', 'Valid sibling']
+  let rejectNext = false
+  const f = schedulerFixture(t, { titles, run: async () => true, refuse: () => {
+    const reject = rejectNext
+    rejectNext = false
+    return reject
+  } })
+  const [closing, valid] = f.taskIds
+  f.advance(WATCH.intervalMs)
+  await f.evaluate('s1')
+  await settle()
+  for (const id of f.taskIds) assert.equal(f.read(id).watch.state, WATCH_TEXT.state.fired)
+  const before = f.notices.length
+  rejectNext = true
+  await f.evaluate('s2')
+  const batch = structuredClone(f.attempts.at(-1))
+  assert.deepEqual(batch.flatMap(event => event.payloadRef.taskIds), f.taskIds)
+  const survivor = batch.find(event => event.payloadRef.taskIds.includes(valid))
+  const release = f.hold(closing)
+  await settle()
+  assert.equal(f.notices.length, before)
+  await f.update(STATUS.dropped, closing)
   release()
-  await fixture.evaluate()
-  await fixture.evaluate()
-  const sent = fixture.attempts.slice(before)
-  assert.ok(sent.length >= 2 && fixture.notices.at(-1) === sent.at(-1), 'precondition: rejected, then accepted on a retry')
-  for (const n of sent) assert.ok(n.dedupeKey.endsWith(reserved.noticeId) && !n.text.includes(heads[closing]) && n.text.includes(heads[valid]) && fired(n.text), n.text)
-  assert.equal(new Set(sent.map((n) => n.text)).size, 1, 'one payload once handed off')
+  await settle()
+  await runClock(t, f, () => f.notices.length > before)
+  await runClock(t, f, () => false)
+  assert.equal(f.notices.length, before + 1)
+  const { text, dedupeKey } = f.notices.at(-1)
+  assert.ok(fired(text) && text.includes(valid) && text.includes(titles[1]), text)
+  assert.ok(!text.includes(closing) && !text.includes(titles[0]), text)
+  assert.ok(dedupeKey.endsWith(survivor.key))
+  assert.deepEqual(f.attempts.flat().filter(event => event.key === survivor.key), [survivor, survivor])
 })
+
 // v4 §1.2, "Decisions taken in the build": a fired watching task wakes after each settled turn until Fishball re-arms it
 // (quiet until it fires again, then one new watch wake) or drops it (quiet for good).
 test('TBWP-ST-03: a fired watching task repeats at the next stop; re-armed it is quiet (armed, no wake) until its watch fires again; dropped it never wakes', async (t) => {

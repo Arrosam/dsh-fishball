@@ -23,10 +23,10 @@ export const BOARD_WAKE = Object.freeze({
   headlineStart: (n) => 'Task board: ' + n + (n === 1 ? ' task needs you;' : ' tasks need you;'),
   /** Clears when: ending the turn does NOT stop the wake. */
   notStopped: /\bnot stop/i,
-  /** The wake idle trigger (the owner, 2026-12-10; the lead's wording): Clears when says it comes back as soon as Fishball is idle. */
-  idleRule: 'the board wakes you again as soon as you are idle after each of your turns',
+  /** The board requests follow-up; core owns the idle handoff. */
+  idleRule: 'The board requests follow-up after every completed turn until the work is handled.',
   /** The prompt guide's wording of the same rule. */
-  guideIdle: 'it comes back as soon as you are idle after each of your turns',
+  guideIdle: 'Ending a turn without acting does not clear the work.',
   /** The retired fixed-wait wordings (PW R3 "at least 30s apart", wake-unified "once you have been idle for 30s"): never shown. */
   oldGaps: Object.freeze(['at least 30s apart', 'once you have been idle for', /\b30 ?s\b/]),
   /** The quiet exit names the non-waking choices (v4 §5.2: "choose blocked with a hook"; watching and todo are gone from it). */
@@ -51,7 +51,7 @@ export const NTW = Object.freeze({
   wakeState: Object.freeze({ notActionable: 'not-actionable', due: 'due' }),
   guide: Object.freeze({
     /** v4 rewrote the sentence's subjects (a fired watching task joins them); its persistent part stays. */
-    persistent: 'wake you again after each of your turns until you resolve them',
+    persistent: 'After every completed turn, the board queues one ordinary follow-up per unhandled task, including all its due steps and outstanding instructions.',
     /** v4 §5.2: what the guide must say ("Create as in_progress only what you staff in this turn. Create everything else blocked with a hook…"). */
     names: Object.freeze([
       ['taskboard_write_watch_hook', /taskboard_write_watch_hook/],

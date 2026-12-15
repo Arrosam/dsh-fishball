@@ -250,7 +250,7 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
       const reopened = next.tasks[doc.tasks.indexOf(task)]
       next = withActivity(next, task.id, ACTIVITY.owner, OWNER_TEXT.reopenActivity(instruction), at)
       const text = OWNER_TEXT.reopenNotice(wakeEntry({ task: reopened, sessions: sessionsOf(next, task.id, stateOf) }), instruction)
-      return { doc: withNotice(next, { noticeId: newId(SCHEDULE.notice.wake), taskIds: [task.id], text, wake: true, instruction: true }) }
+      return { doc: withNotice(next, { noticeId: newId(SCHEDULE.notice.wake), taskIds: [task.id], text, wake: true, instruction: true, repeatText: OWNER_TEXT.reopenInstruction(instruction) }) }
     })
     return { ...done, task: taskOut(args.taskId) }
   }

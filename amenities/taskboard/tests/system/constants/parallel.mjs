@@ -24,11 +24,8 @@ const SIDEBAR = Object.freeze({
 export const PARALLEL = Object.freeze({
   sidebar: SIDEBAR,
   optionTools: OPTION_TOOLS,
-  /**
-   * The notice's heading counts tasks, not entries (R9: one task with two due steps reads "1 task needs you"); since the
-   * wake prompt optimization it goes on "; the longest-standing has woken you <k>× over <age>." (BOARD_WAKE.headline).
-   */
-  heading: (n) => 'Task board: ' + n + (n === 1 ? ' task needs you;' : ' tasks need you;'),
+  /** Each task's follow-up has its own heading even with multiple due steps. */
+  heading: 'Task board: 1 task needs your follow-up.',
   /** An entry's session and step lines start with this (two-space indent); `stepPrefix` finds a step's line. */
   bullet: '· ',
   stepPrefix: (stepId) => '· step ' + stepId + ' ',
