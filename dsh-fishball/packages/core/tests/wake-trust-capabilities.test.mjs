@@ -97,6 +97,17 @@ test('B2-ST-01 setSource: authenticated registration, replacement, withdrawal an
   assert.throws(() => world.other.setSource(undefined), refusedWith(INVALID))
 })
 
+// The owner's mixed presentation (2026-12-15): the board heads several woken tasks with one summary, so its
+// registered view must see the message's other board members (driver.js present(record, siblings)).
+test('B2-ST-02 the board view presents a member with the message\'s board members', async (t) => {
+  const world = await boardWorld(t)
+  const seen = []
+  world.board.instance.boardQueue.setSource({ ...view(), present: (record, siblings) => { seen.push([record, siblings]); return [] } })
+  const [one, two] = [{ seq: 1, key: 'one' }, { seq: 2, key: 'two' }]
+  world.sources[0].present(one, [one, two])
+  assert.deepEqual(seen, [[one, [one, two]]])
+})
+
 async function channelWorld(t) {
   const host = await callerHost(t)
   const channels = createDirectChannels(host.ctx)

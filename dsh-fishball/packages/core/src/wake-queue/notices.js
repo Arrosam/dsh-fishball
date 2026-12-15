@@ -329,25 +329,31 @@ const textBlock = (value) => ({ type: NOTICES.textBlock, text: value })
  * blocks (the connector's untrusted framing, say), or undefined to use its `summary`; when it
  * throws the item gets `NOTICES.text.failed` in its place, in this same message. Pure: the caller
  * (S/wake-queue/message.js) freezes the message and sets its id and `wakeSource(items)`.
+ * One turn is one message, so a source that woke Fishball for several of its subjects at once
+ * presents them together (the owner's mixed presentation, 2026-12-15: one summary heading, then
+ * one entry per subject): `present` also gets every rendered member of the same origin in this
+ * message, in `seq` order, and a source decides from them alone how to present its own.
  * @param {readonly {seq: number, origin: string, class: string, source: string, key: string, summary: string, payloadRef?: object}[]} records
- * @param {(record: object) => object[]|undefined} [present]
+ * @param {(record: object, siblings: readonly object[]) => object[]|undefined} [present]
  * @returns {{content: object[], items: object[]}} `items` as `wakeSource` stores them, `blocks` their `[start, end)` ranges
  */
 export function assembleWake(records, present = () => undefined) {
   const content = []
+  const rendered = records.filter((record) => WAKE_ORIGIN_RULE[record.origin]?.rendered)
+  const siblingsOf = (record) => Object.freeze(rendered.filter((other) => other.origin === record.origin))
   const items = records.map((record) => {
     const { seq, origin, class: wakeClass, source, key, payloadRef } = record
     const item = { seq, origin, class: wakeClass, source, key, ...(payloadRef !== undefined ? { ref: payloadRef } : {}) }
     if (!WAKE_ORIGIN_RULE[origin]?.rendered) return item
     const start = content.length
     if (wakeClass === WAKE_CLASS.context) content.push(textBlock(NOTICES.text.context))
-    content.push(...blocksOf(record, present))
+    content.push(...blocksOf(record, present, siblingsOf(record)))
     return { ...item, blocks: [start, content.length] }
   })
   return { content, items }
 }
 
-function blocksOf(record, present) {
-  try { return present(record) ?? [textBlock(record.summary)] }
+function blocksOf(record, present, siblings) {
+  try { return present(record, siblings) ?? [textBlock(record.summary)] }
   catch { return [textBlock(NOTICES.text.failed(record.source, record.key))] }
 }

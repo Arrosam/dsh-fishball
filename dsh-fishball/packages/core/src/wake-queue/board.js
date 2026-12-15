@@ -66,7 +66,7 @@ export function createBoardQueue({ ctx, driver, queue, migration, journal, impor
   driver.registerSource({
     origin: WAKE_ORIGIN.board,
     isCurrent: (record) => currentView()?.isCurrent(record) === true,
-    present: (record) => currentView()?.present(record),
+    present: (record, siblings) => currentView()?.present(record, siblings),
     settle(record, outcome) {
       const view = currentView()
       if (!view) throw wakeRefusal(WAKE_REFUSAL.unavailable)

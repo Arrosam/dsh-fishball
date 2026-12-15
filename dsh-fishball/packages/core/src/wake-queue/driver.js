@@ -259,7 +259,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     post()
   }
 
-  const present = (record) => views.get(record.origin)?.present?.(record)
+  const present = (record, siblings) => views.get(record.origin)?.present?.(record, siblings)
 
   /**
    * Synchronously takes every eligible member (into `messageId`'s handoff when given) and freezes
@@ -568,8 +568,9 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     },
     /**
      * Registers a source view `{origin, isCurrent(record), settle(record, outcome, reason?),
-     * present?(record), restored?(record)}` with the queue (queue.js `registerSource`): `present`
-     * gives a member's own blocks while its message is built (undefined: its summary), `restored`
+     * present?(record, siblings), restored?(record)}` with the queue (queue.js `registerSource`): `present`
+     * gives a member's own blocks while its message is built (undefined: its summary; `siblings`:
+     * the message's rendered members of the same origin, notices.js `assembleWake`), `restored`
      * hears a member go back to pending unadmitted, `settle` gets the dismissal REASON when there is
      * one. Register before `start` so restart replays reach it. Returns the unregister.
      */
