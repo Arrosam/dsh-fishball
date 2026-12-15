@@ -362,8 +362,9 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     for (const { cardId, version, answers: input } of cards) {
       const record = recordOf(cardId, live)
       if (!record || record.deckId !== undefined) return refusal(table.get(cardId)?.source ? REFUSAL.expired : SEAM_TARGETS.refusal.unknownTarget)
-      if (record.sessionId !== sessionId || versionOf(record) !== version) return expired()
+      if (record.sessionId !== sessionId) return expired()
       if (record.settled) return refusal(REFUSAL.alreadySettled)
+      if (versionOf(record) !== version) return expired()
       const answers = answersOf(record.questions, input)
       if (!answers || (record.source && answers.some(isSkip))) return invalid()
       const open = new Set(pendingOf(record).map(({ id }) => id))
