@@ -9,6 +9,15 @@
 export const name = 'fishball-consultant-advisor'
 export const inject = ['tools']
 
+// A deployment executor can supply its own tools (PTC advertises run_code even with no
+// definitions). Own both model visibility and raw dispatch at the consultant preset scope.
+const TOOL_DENIAL = 'The advisory-only consultant cannot execute tools.'
+const ADVISORY_EXECUTOR = Object.freeze({
+  describe() { return { schemas: [], knownNames: [] } },
+  async execute() { throw new Error(TOOL_DENIAL) },
+})
+
 export function apply(ctx) {
   ctx.tools.restrict({ allow: [] })
+  ctx.tools.setExecutor(ADVISORY_EXECUTOR)
 }
