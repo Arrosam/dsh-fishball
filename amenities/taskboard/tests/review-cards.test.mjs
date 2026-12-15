@@ -4,8 +4,8 @@
 // keeps the card pending. The routes' own decision tables are owner-approve and send-back (TBSB-*); the feedback provider is
 // acceptance-block-hooks (TBPICK-FEEDBACK-ST). Techniques: equivalence classes of the reply (selection × custom), the
 // boundaries of "exactly [label]" and of a blank custom, the card's transitions (filed → refreshed → decided / replaced).
-// Item C (the owner reads Chinese only, 2026-12-11): the card's question, labels (接受 / 批准) and detail headings
-// (验收内容 / 如何验证 / 关联会话) are Chinese; the former English labels are no options any more.
+// The card's words follow DSH's language preference (the owner, 2026-12-16); this world leaves it unset, so they are
+// English here (review-locale.test.mjs covers the preference itself).
 import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
 import { APPROVE, FAKE_CORE, FIXTURE, PROCEDURE, REVIEW_CARD, SEND_BACK, SESSION_STATE, STATUS, TARGET, TOOL, WAIT } from './system/constants.mjs'
@@ -27,8 +27,8 @@ const typed = (label) => '  ' + SEND_BACK.feedback(label) + ' \n'
 const cardById = async (tb, cardId) => (await reviewCards(tb)).find((c) => c.cardId === cardId)
 
 /**
- * T1: the card's identity, header, question, its two options (the accept label, then 退回 marked needsNote; v2
- * 2026-12-15), choiceRequired and the Markdown detail's review fields in order (C: Chinese headings).
+ * T1: the card's identity, header, question, its two options (the accept label, then send back marked needsNote; v2
+ * 2026-12-15), choiceRequired and the Markdown detail's review fields in order (the world's language: English, the preference unset).
  */
 function assertCard(card, task, review, question, option) {
   assert.deepEqual([card?.cardId, card?.askedAt, card?.question?.id, card?.question?.header, card?.question?.question, card?.question?.options, card?.question?.choiceRequired, card?.question?.maxLength],
@@ -150,9 +150,9 @@ row(world, 'RC-T3-01', 'no effect', 'T3: on a pending final review a reply whose
   await inputs(cases, (label, cardId, answer) => assertNoOp(tb, f.id, cardId, answer, label))
   assert.equal((await reviewCard(tb, f.id))?.cardId, f.reviewId, 'still pending')
 })
-// v2 (the owner, 2026-12-15): 接受 → approve, 退回 → send back; anything else is refused (it used to resolve silently, or
+// v2 (the owner, 2026-12-15): accept → approve, send back → send back; anything else is refused (it used to resolve silently, or
 // send back on typed text alone): the reply rejects, nothing changes and the card stays.
-row(world, 'RC-T3-07', 'other answers refused', 'T3 (v2): on a pending final review no selection (with a typed text, a blank / missing custom), ' + OPTION.sendBack + ' without a text or with a blank one, or a selection other than exactly [' + OPTION.final + '] or [' + OPTION.sendBack + '] ([' + OPTION.step + '], the former English label [' + REVIEW_CARD.formerOption.final + '], [' + OPTION.final + ', ' + OPTION.final + '], [' + OPTION.final + ', ' + OPTION.sendBack + ']) → the reply is refused, nothing changes and the card stays', async (tb) => {
+row(world, 'RC-T3-07', 'other answers refused', 'T3 (v2): on a pending final review no selection (with a typed text, a blank / missing custom), ' + OPTION.sendBack + ' without a text or with a blank one, or a selection other than exactly [' + OPTION.final + '] or [' + OPTION.sendBack + '] ([' + OPTION.step + '], a label no copy has [' + REVIEW_CARD.unknownLabel + '], [' + OPTION.final + ', ' + OPTION.final + '], [' + OPTION.final + ', ' + OPTION.sendBack + ']) → the reply is refused, nothing changes and the card stays', async (tb) => {
   const f = await filed(tb, 'refused answers')
   const cases = [
     ['typed text alone', { selected: [], custom: typed('alone') }],
@@ -161,7 +161,7 @@ row(world, 'RC-T3-07', 'other answers refused', 'T3 (v2): on a pending final rev
     [OPTION.sendBack + ' without text', { selected: [OPTION.sendBack] }],
     [OPTION.sendBack + ' with a blank text', { selected: [OPTION.sendBack], custom: ' \n ' }],
     ['the step label', { selected: [OPTION.step], custom: typed('step label') }],
-    ['the former English label', { selected: [REVIEW_CARD.formerOption.final] }],
+    ['a label no copy has', { selected: [REVIEW_CARD.unknownLabel] }],
     ['the label twice', { selected: [OPTION.final, OPTION.final] }],
     ['both options', { selected: [OPTION.final, OPTION.sendBack], custom: typed('both') }],
   ]

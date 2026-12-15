@@ -298,7 +298,7 @@ window.__ModuleLoader__.load({
         dropTask: 'Drop task', dropConfirm: 'Drop this task? Its sessions are stopped and handed back to you. It keeps its history.', confirmDrop: 'Drop',
         dropped: 'Task dropped.', droppedUnstopped: 'Task dropped. These sessions could not be stopped and were only detached: {sessions}. A notice is queued for Fishball.',
         reopenTask: 'Reopen task', reopenPlaceholder: 'Why reopen / how to continue (required)', confirmReopen: 'Reopen', reopened: 'Task reopened.',
-        approve: 'Approve', approveTask: 'Approve {title}', approved: 'Approved: {title}.',
+        approve: 'Approve', approveTask: 'Approve {title}', approved: 'Approved: {title}.', sendBack: 'Send back',
         reviewUnavailable: 'Not done: session {session} could not be reached. Try again once it is available.',
         approvedUnstopped: 'Approved: {title}. These sessions could not be stopped and were only detached: {sessions}. A notice is queued for Fishball.',
         // Procedures.
@@ -349,7 +349,7 @@ window.__ModuleLoader__.load({
         dropTask: '放弃任务', dropConfirm: '放弃此任务？它的会话会被停止并交还给你。任务记录会保留。', confirmDrop: '放弃',
         dropped: '任务已放弃。', droppedUnstopped: '任务已放弃。以下会话无法停止，仅已解除关联：{sessions}。给 Fishball 的通知已排队。',
         reopenTask: '重新打开任务', reopenPlaceholder: '为什么重新打开 / 如何继续（必填）', confirmReopen: '重新打开', reopened: '任务已重新打开。',
-        approve: '批准', approveTask: '批准 {title}', approved: '已批准：{title}。',
+        approve: '批准', approveTask: '批准 {title}', approved: '已批准：{title}。', sendBack: '退回',
         reviewUnavailable: '未完成：无法连接会话 {session}。请在它可用后重试。',
         approvedUnstopped: '已批准：{title}。以下会话无法停止，仅已解除关联：{sessions}。给 Fishball 的通知已排队。',
         procedures: '流程', globalProcedures: '全局流程', global: '全局', newProcedure: '新建流程', editProcedure: '编辑流程',

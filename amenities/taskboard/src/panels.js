@@ -12,6 +12,7 @@ import { refusalValue } from './input.js'
 import { CODE } from './constants/transitions.js'
 import { REVIEW, reviewOf } from './reviews.js'
 import { stepReviews } from './procedures.js'
+import { UNSET_LANGUAGE } from './language.js'
 
 const STATUS_NOTICE = Object.freeze({
   label: Object.freeze({ [STATUS.blocked]: 'Blocked', [STATUS.awaitingReview]: 'Awaiting review', [STATUS.done]: 'Done' }),
@@ -88,16 +89,17 @@ function feedbackProvider(store, now) {
  * The owner's reviews as question cards in core's waiting deck (the owner, 2026-12-11: the Review card
  * behaves exactly like the question card). Each pending review (a task's own, or a procedure step's) is
  * one projected question: its facts and current roster in the detail, and two options, Accept (a task's final
- * review; Approve for a step's) and Send back (the owner, 2026-12-15, review-card-reply v2). The question requires a
+ * review; Approve for a step's) and Send back (the owner, 2026-12-15, review-card-reply v2), worded in the owner's
+ * UI language (src/language.js; the review's own text stays as written). The question requires a
  * choice and Send back needs text (core's general flags), so one send from DSH's composer carries the choice and
  * the text: Accept approves with the text as optional feedback, Send back sends the review back with it as the
- * owner's instruction. It is decided only when core's answer reply is admitted (core calls `onAnswer`); any other
- * answer is refused. A refusal (a worker running, the review replaced) throws, so core gives the answer back and
- * keeps the card pending.
+ * owner's instruction. It is decided only when core's answer reply is admitted (core calls `onAnswer`), from the
+ * decision its label names in any language; any other answer is refused. A refusal (a worker running, the review
+ * replaced) throws, so core gives the answer back and keeps the card pending.
  */
 const REVIEW_SOURCE = NAMESPACE + ':review'
-const reviewDetail = ({ review, sessions }) => {
-  const D = REVIEW_CARD.detail
+const reviewDetail = ({ review, sessions }, copy) => {
+  const D = copy.detail
   return [
     D.whatToReview + D.line + review.whatToReview,
     D.howToVerify + D.line + review.howToVerify,
@@ -119,58 +121,73 @@ function pendingReviews(doc, stateOf) {
     ]
   })
 }
-const optionOf = ({ step }) => (step ? REVIEW_CARD.option.step : REVIEW_CARD.option.final)
-const reviewCard = (found) => ({
+/** Which accept label a review's card carries: `step` (Approve) for a procedure step's review, else `final` (Accept). */
+const REVIEW_KIND = Object.freeze({ final: 'final', step: 'step' })
+const kindOf = ({ step }) => (step ? REVIEW_KIND.step : REVIEW_KIND.final)
+const reviewCard = (found, copy) => ({
   cardId: found.review.id,
   askedAt: found.task.updatedAt,
   question: {
     id: found.review.id, header: found.task.title,
-    question: found.step ? REVIEW_CARD.question.step(found.step) : REVIEW_CARD.question.final,
-    detail: reviewDetail(found),
-    options: [{ label: optionOf(found) }, { label: REVIEW_CARD.option.sendBack, [REVIEW_CARD.needsNoteField]: true }],
+    question: found.step ? copy.question.step(found.step) : copy.question.final,
+    detail: reviewDetail(found, copy),
+    options: [{ label: copy.option[kindOf(found)] }, { label: copy.option.sendBack, [REVIEW_CARD.needsNoteField]: true }],
     [REVIEW_CARD.choiceRequiredField]: true,
     // The note's bound (REVIEW.feedback, either option's text): the deck holds a longer one back before it is sent.
     [REVIEW_CARD.answerMaxField]: REVIEW.feedback.max,
   },
 })
 
-const REFUSED = REVIEW_CARD.refused
-/** `error` with the owner-facing `reason` core keeps on the given-back answer (REVIEW_CARD.refused.field). */
-const withReason = (error, reason) => Object.assign(error, { [REFUSED.field]: reason })
-/** Why the board refused `found`'s decision, from the refusal it threw (code and details), in the card's words. */
-function refusedReason(error, found) {
+/** `error` with the owner-facing `reason` core keeps on the given-back answer (REVIEW_CARD.refusedField). */
+const withReason = (error, reason) => Object.assign(error, { [REVIEW_CARD.refusedField]: reason })
+/** Why the board refused `found`'s decision, from the refusal it threw (code and details), in `words` (a copy's `refused`). */
+function refusedReason(error, found, words) {
   const refused = refusalValue(error)
   const session = (id) => found.sessions.find((item) => item.sessionId === id)?.title || id
-  if (refused.code === CODE.reviewSessionBusy) return REFUSED.busy(session(refused.sessionId), refused.state)
-  if (refused.code === CODE.reviewUnavailable) return REFUSED.unreachable(session(refused.sessionId))
-  if (refused.code === CODE.invalidInput && refused.field === REFUSED.feedbackField) return REFUSED.tooLong(REVIEW.feedback.max)
-  if (refused.code === CODE.stale) return REFUSED.stale
+  if (refused.code === CODE.reviewSessionBusy) return words.busy(session(refused.sessionId), refused.state)
+  if (refused.code === CODE.reviewUnavailable) return words.unreachable(session(refused.sessionId))
+  if (refused.code === CODE.invalidInput && refused.field === REVIEW_CARD.feedbackField) return words.tooLong(REVIEW.feedback.max)
+  if (refused.code === CODE.stale) return words.stale
   // refusalValue files a code the board does not list under board-unavailable; the reason names the code thrown.
-  return REFUSED.other(typeof error?.code === 'string' ? error.code : refused.code)
+  return words.other(typeof error?.code === 'string' ? error.code : refused.code)
 }
 
 /** Accept (a step's Approve) approves with the note as optional feedback; Send back sends the review back with it as the reason. */
 const approveWith = (service, decision, found, note) => service.approve({ ...decision, expectedVersion: found.task.version, ...(note ? { feedback: note } : {}) })
 const sendBackWith = (service, decision, found, note) => service.sendBack({ ...decision, feedback: note })
-/** The decision of one review answer's `selected` (exactly one option of `found`'s card), or undefined. */
-function decisionOf(found, selected) {
-  if (selected?.length !== 1) return undefined
-  if (selected[0] === optionOf(found)) return approveWith
-  return selected[0] === REVIEW_CARD.option.sendBack ? sendBackWith : undefined
-}
+const DECISION = REVIEW_CARD.decision
+const DECIDE = Object.freeze({ [DECISION.accept]: approveWith, [DECISION.sendBack]: sendBackWith })
+/**
+ * Per review kind, each known label → its stable decision key, from every language's copy: an answer is decided by
+ * what the card showed when it was sent, whatever the language is now (a card open before a language change, or
+ * one shown with the earlier Chinese-only labels: 接受, 批准, 退回). A kind takes only its own accept label.
+ */
+const DECISION_OF_LABEL = Object.freeze(Object.fromEntries(Object.values(REVIEW_KIND).map((kind) => [kind, new Map(
+  Object.values(REVIEW_CARD.copy).flatMap(({ option }) => [[option[kind], DECISION.accept], [option.sendBack, DECISION.sendBack]]),
+)])))
+/** The decision key of one review answer's `selected` (exactly one known label of `found`'s kind), or undefined. */
+const decisionOf = (found, selected) => (selected?.length === 1 ? DECISION_OF_LABEL[kindOf(found)].get(selected[0]) : undefined)
 
-function reviewQuestionProvider({ store, onBoard, stateOf, owner }) {
-  const cards = () => pendingReviews(store.read(), stateOf).map(reviewCard)
+function reviewQuestionProvider({ store, onBoard, stateOf, owner, language }) {
+  const copy = () => REVIEW_CARD.copy[language.read()]
+  const cards = () => {
+    const words = copy()
+    return pendingReviews(store.read(), stateOf).map((found) => reviewCard(found, words))
+  }
   return {
     list: () => [],
     onChange: (fn) => {
       let last = JSON.stringify(cards())
-      return onBoard(() => {
+      const recheck = () => {
         const next = JSON.stringify(cards())
         if (next === last) return
         last = next
         fn()
-      })
+      }
+      // A language change rewords every card: the deck gets the new words as a card change.
+      const offBoard = onBoard(recheck)
+      const offLanguage = language.onChange(recheck)
+      return () => { offBoard(); offLanguage() }
     },
     questions: {
       list: cards,
@@ -180,25 +197,29 @@ function reviewQuestionProvider({ store, onBoard, stateOf, owner }) {
         if (!found) return
         // An unbound board cannot decide: refused (core gives the answer back with the reason), never a silent no-op.
         const service = owner()
-        if (!service) throw withReason(Object.assign(new Error(CODE.unavailable), { code: CODE.unavailable }), REFUSED.boardUnavailable)
+        const { refused } = copy()
+        if (!service) throw withReason(Object.assign(new Error(CODE.unavailable), { code: CODE.unavailable }), refused.boardUnavailable)
         const decision = { taskId: found.task.id, reviewId: found.review.id }
         const note = custom?.trim() || undefined
-        const decide = decisionOf(found, selected)
+        const key = decisionOf(found, selected)
         try {
           // Core admits only an answer the card's own rules take (a choice; Send back with a reason); anything else is refused.
-          if (!decide || (decide === sendBackWith && !note)) throw Object.assign(new Error(CODE.invalidInput), { code: CODE.invalidInput })
-          await decide(service, decision, found, note)
+          if (!key || (key === DECISION.sendBack && !note)) throw Object.assign(new Error(CODE.invalidInput), { code: CODE.invalidInput })
+          await DECIDE[key](service, decision, found, note)
         } catch (error) {
-          throw withReason(error, refusedReason(error, found))
+          throw withReason(error, refusedReason(error, found, refused))
         }
       },
     },
   }
 }
 
-/** The panels on the bound core (`current()`); answers their disposers. Review cards follow binding and session-state changes too (onBoard hears both). */
-export function registerPanels({ instance, current, store, onBoard, stateOf, now, logger, owner }) {
-  const reviews = instance.waiting?.register(REVIEW_SOURCE, reviewQuestionProvider({ store, onBoard, stateOf, owner }))
+/**
+ * The panels on the bound core (`current()`); answers their disposers. Review cards follow binding and session-state
+ * changes too (onBoard hears both), and `language` (src/language.js `profileLanguage`) words them.
+ */
+export function registerPanels({ instance, current, store, onBoard, stateOf, now, logger, owner, language = UNSET_LANGUAGE }) {
+  const reviews = instance.waiting?.register(REVIEW_SOURCE, reviewQuestionProvider({ store, onBoard, stateOf, owner, language }))
   const feedback = instance.waiting?.register(FEEDBACK_SOURCE, feedbackProvider(store, now))
   return [reviews, feedback, watchStatusNotices({ store, instance: current, logger, reviewsInPanel: Boolean(reviews) })].filter(Boolean)
 }

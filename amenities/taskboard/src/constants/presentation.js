@@ -29,46 +29,79 @@ export const MEMO_CONTEXT = Object.freeze({
 
 export const MESSAGE = Object.freeze({ quoteChars: 160, ellipsis: '…', maxLines: 40 })
 
+/** The review card's fixed words in one language (REVIEW_CARD.copy); the review's own body is content and stays as written. */
+const reviewCopy = ({ option, question, detail, refused }) => Object.freeze({
+  option: Object.freeze(option), question: Object.freeze(question), detail: Object.freeze(detail), refused: Object.freeze(refused),
+})
+/** The detail's language-free layout: paragraph and line breaks, and one roster line (a session's title or id, and its state). */
+const CARD_LAYOUT = Object.freeze({ paragraph: '\n\n', line: '\n', item: (session) => `- ${session.title || session.sessionId} (${session.state})` })
+
 /**
- * The owner's review as a question card in Fishball's deck (src/panels.js). Chinese only: the owner
- * reads Chinese only (2026-12-11), and the card is data core shows as given, not browser copy with a
- * language switch. The words are the board's own zh copy (client.resources.js zh: accept, approve,
- * stepReviewOf, the former review row's whatToReview / howToVerify / sendBack). Titles, data and the
- * labels needed to answer only, no explanatory prose. An option label is also what the deck's answer
- * carries back as `selected` and what `onAnswer` compares, so it is one constant for both.
+ * The owner's review as a question card in Fishball's deck (src/panels.js). The card is data core shows as given,
+ * so its fixed words (question, option labels, detail headings, refusal lines) are chosen here, in the language of
+ * DSH's Settings → Language preference (src/language.js; the owner, 2026-12-16): `zh` when that preference is
+ * Chinese, else `en`, the default. English and Chinese only. The words restate the board's own en/zh copy
+ * (client.resources.js: accept, approve, sendBack, stepReviewOf; a browser chunk exports nothing the server can import).
+ * Titles, data and the labels needed to answer only, no explanatory prose.
+ *
+ * A label is display text, not the answer's token: `decision` is the stable key panels.js decides from, and every
+ * copy's label of an option maps to it, so a card shown before a language change (or before this copy existed,
+ * the Chinese labels) is still answered by what it showed.
  */
 export const REVIEW_CARD = Object.freeze({
+  language: Object.freeze({ en: 'en', zh: 'zh', fallback: 'en' }),
   /**
-   * The review's two options (the owner, 2026-12-15, review-card-reply v2): accept (`final` for a task's own review,
-   * `step` for a procedure step's) or `sendBack`; one send carries the choice and the composer text, the note
+   * The review's two decisions (the owner, 2026-12-15, review-card-reply v2): accept (labelled `final` for a task's own
+   * review, `step` for a procedure step's) or `sendBack`; one send carries the choice and the composer text, the note
    * (Accept) or the reason (Send back, which needs one).
    */
-  option: Object.freeze({ final: '接受', step: '批准', sendBack: '退回' }),
+  decision: Object.freeze({ accept: 'accept', sendBack: 'sendBack' }),
   /** The question field bounding a typed answer's length (fishball-ui's deck reads it, ASKS_UI.answerMaxField). */
   answerMaxField: 'maxLength',
   /** Core's general answer rules (QUESTION_CARD.choiceRequiredFlag / needsNoteFlag), restated (the board imports nothing of core). */
   choiceRequiredField: 'choiceRequired',
   needsNoteField: 'needsNote',
-  question: Object.freeze({
-    final: '接受此任务？',
-    step: (step) => `复核第 ${step.stage}/${step.stages} 阶段：${step.name}。批准此步骤？`,
-  }),
-  detail: Object.freeze({ whatToReview: '**验收内容**', howToVerify: '**如何验证**', sessions: '**关联会话**', paragraph: '\n\n', line: '\n', item: (session) => `- ${session.title || session.sessionId} (${session.state})` }),
   /**
-   * Why an answer was refused, shown on the card when core gives it back (item D, 2026-12-11: the owner
-   * retried blindly). Built from the refusal the board actually threw (its code and details), never
-   * guessed; `field` is core's QUESTION_CARD.refusedReason, restated (the board imports nothing of core).
+   * Why an answer was refused, shown on the card when core gives it back (item D, 2026-12-11: the owner retried
+   * blindly). Built from the refusal the board actually threw (its code and details), never guessed; `field` is
+   * core's QUESTION_CARD.refusedReason, restated (the board imports nothing of core).
    */
-  refused: Object.freeze({
-    field: 'reason',
-    /** The owner service's Send back argument its length refusal names (owner.js `sendBack`). */
-    feedbackField: 'feedback',
-    busy: (session, state) => `未完成：会话 ${session} 正在工作（${state}），请在它空闲后重试。`,
-    unreachable: (session) => `未完成：无法连接会话 ${session}。请在它可用后重试。`,
-    tooLong: (max) => `未完成：退回理由最多 ${max} 字。`,
-    stale: '未完成：任务已更新，请重新查看后再决定。',
-    boardUnavailable: '未完成：任务板暂不可用，请稍后重试。',
-    other: (code) => `未完成：${code}`,
+  refusedField: 'reason',
+  /** The owner service's Send back argument its length refusal names (owner.js `sendBack`). */
+  feedbackField: 'feedback',
+  copy: Object.freeze({
+    en: reviewCopy({
+      option: { final: 'Accept', step: 'Approve', sendBack: 'Send back' },
+      question: {
+        final: 'Accept this task?',
+        step: (step) => `Review stage ${step.stage}/${step.stages}: ${step.name}. Approve this step?`,
+      },
+      detail: { ...CARD_LAYOUT, whatToReview: '**What to accept**', howToVerify: '**How to verify**', sessions: '**Attached sessions**' },
+      refused: {
+        busy: (session, state) => `Not done: session ${session} is working (${state}). Try again once it is idle.`,
+        unreachable: (session) => `Not done: session ${session} could not be reached. Try again once it is available.`,
+        tooLong: (max) => `Not done: a send-back reason is at most ${max} characters.`,
+        stale: 'Not done: this task changed meanwhile. Check it and try again.',
+        boardUnavailable: 'Not done: the task board is unavailable right now. Try again later.',
+        other: (code) => `Not done: ${code}`,
+      },
+    }),
+    zh: reviewCopy({
+      option: { final: '接受', step: '批准', sendBack: '退回' },
+      question: {
+        final: '接受此任务？',
+        step: (step) => `复核第 ${step.stage}/${step.stages} 阶段：${step.name}。批准此步骤？`,
+      },
+      detail: { ...CARD_LAYOUT, whatToReview: '**验收内容**', howToVerify: '**如何验证**', sessions: '**关联会话**' },
+      refused: {
+        busy: (session, state) => `未完成：会话 ${session} 正在工作（${state}），请在它空闲后重试。`,
+        unreachable: (session) => `未完成：无法连接会话 ${session}。请在它可用后重试。`,
+        tooLong: (max) => `未完成：退回理由最多 ${max} 字。`,
+        stale: '未完成：任务已更新，请重新查看后再决定。',
+        boardUnavailable: '未完成：任务板暂不可用，请稍后重试。',
+        other: (code) => `未完成：${code}`,
+      },
+    }),
   }),
 })
 

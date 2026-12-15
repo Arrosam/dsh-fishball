@@ -76,4 +76,12 @@ export const HOST = Object.freeze({
   zoneParam: 'tz', urlBase: 'http://localhost',
   /** How long the pinnable model list is reused (each entry is a prepared call). */
   modelsCacheMs: 60000,
+  /**
+   * DSH's settings service (looked up, never injected) and the event it emits when a namespace's form changes
+   * (`settings/document-updated`, with the namespace). The owner's UI language is DSH's own Settings → Language
+   * preference: the profile entry `locale` (dsh-client-locale's LOCALE_SETTINGS_NAMESPACE), field `preference`
+   * (LOCALE_PREFERENCE_FIELD); `chinese` is DSH's Chinese locale id (LOCALE_IDS), matched as DSH matches ids, case-insensitively.
+   */
+  settings: 'settings', settingsUpdated: 'settings/document-updated',
+  localeSetting: Object.freeze({ ns: 'locale', field: 'preference', chinese: 'zh' }),
 })

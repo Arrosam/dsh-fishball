@@ -14,6 +14,7 @@ import { FAKE_CORE, WAIT } from './constants.mjs'
 
 const EXT = Object.freeze({
   dshPurposes: Object.freeze(['compaction', 'session-title']), defaultAnswer: 'fbtest no verdict', userRole: 'user', judgeTool: 'step_transition',
+  locale: Object.freeze({ ns: 'locale', field: 'preference' }),
   usage: 'usage', finish: 'finish', callPrefix: 'fbtest-tb-call-', rawChars: 70000, userKind: 'user', turnEnd: 'turn/end', userMessage: 'user/message',
 })
 const STORAGE = Object.freeze({ dir: 'storages', ext: '.json' })
@@ -144,6 +145,16 @@ export const ops = ({ ctx, model, world }) => {
     /** The registered waiting-provider sources (a removed source is no longer among them). */
     coreWaitingSources: () => [...core().waitingProviders.keys()],
     coreWaitingQuestions: ({ source }) => core().waitingProviders.get(source)?.questions?.list() ?? [],
+    /**
+     * The owner's DSH Settings → Language preference, written as DSH's settings page writes it (the profile's `locale`
+     * entry, field `preference`); null unsets it. Answers the value DSH's settings service reads back.
+     */
+    async dshLanguage({ preference }) {
+      await ctx.settings.mutate(EXT.locale.ns, [preference === null ? { op: 'unset', path: [EXT.locale.field] } : { op: 'set', path: [EXT.locale.field], value: preference }])
+      return ctx.settings.describe().find((row) => row.ns === EXT.locale.ns)?.value?.[EXT.locale.field] ?? null
+    },
+    /** Whether DSH's settings service serves the `locale` entry at all. */
+    dshLanguageServed: () => ctx.settings.describe().some((row) => row.ns === EXT.locale.ns),
     // Stands in for core's admission of a free-text question reply.
     coreWaitingAnswer: ({ source, ...answer }) => core().waitingProviders.get(source)?.questions?.onAnswer(answer) ?? null,
     /**

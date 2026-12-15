@@ -82,50 +82,74 @@ export const SEND_BACK = Object.freeze({
   dedupeEnd: (reviewId) => 'owner:' + reviewId,
   feedback: (label) => 'fbtest feedback ' + label + ' ' + unique(),
 })
-
 /**
  * The owner's decision of 2026-12-11 (T1–T4): a pending review is a question card in the waiting panel, exactly like
  * Fishball's question card. The Task Board registers waiting source `source` with a questions provider and no rows; the
  * old row source (`retiredSource`) is gone. One card per pending review (a task's own review while awaiting_review, each
  * step review of a running procedure): cardId and question.id are the review id, askedAt the task's updatedAt, header
- * the task title, the question by kind, two options (接受 for a final review, 批准 for a step review; then 退回) and a Markdown
- * detail with the review fields and the current roster ('- <title or sessionId> (<state>)'; a step's own workers only;
- * the sessions section omitted when none). The feedback questions provider is unchanged (`feedbackSource`).
- * Item C (the owner reads Chinese only, 2026-12-11): the card's question, option labels and detail headings are
- * Chinese only; the chosen label approves, typed text sends back as before.
+ * the task title, the question by kind, two options (the accept label: Accept for a final review, Approve for a step
+ * review; then Send back) and a Markdown detail with the review fields and the current roster ('- <title or sessionId>
+ * (<state>)'; a step's own workers only; the sessions section omitted when none). The feedback questions provider is
+ * unchanged (`feedbackSource`).
+ * The card's fixed words (question, option labels, detail headings, refusal reasons) follow DSH's Settings → Language
+ * preference (the owner, 2026-12-16): Chinese (`words.zh`) only when it is `zh`; unset or any other value is English
+ * (`words.en`, also the top-level words: a fresh world's preference is unset). The review's own texts stay as written.
+ * A label is not the only answer token: every language's label of an option decides it (an open card keeps working
+ * across a language change, the earlier Chinese-only labels included).
  */
-export const REVIEW_CARD = Object.freeze({
-  source: 'fishball-taskboard:review',
-  retiredSource: 'fishball-taskboard',
-  feedbackSource: 'fishball-taskboard:feedback',
-  question: Object.freeze({
-    final: '接受此任务？',
-    step: (stage, stages, name) => '复核第 ' + stage + '/' + stages + ' 阶段：' + name + '。批准此步骤？',
-  }),
-  /**
-   * Review-card-reply v2 (the owner, 2026-12-15): two options, accept (接受 / a step's 批准) and 退回 (needsNote); the
-   * question requires a choice. One answer carries the choice and the note: accept approves with it as feedback, 退回
-   * sends back with it as the reason; any other answer is refused.
-   */
-  option: Object.freeze({ final: '接受', step: '批准', sendBack: '退回' }),
-  /** The English label of before item C: no longer an option of the card. */
-  formerOption: Object.freeze({ final: 'Accept', step: 'Approve' }),
-  heading: Object.freeze({ what: '**验收内容**', how: '**如何验证**', sessions: '**关联会话**' }),
-  /** D2: the review question's answer bound (code points, as the Send back feedback). */
-  maxLength: 500,
+const reviewWords = ({ question, option, heading, refused }) => Object.freeze({
+  question: Object.freeze(question), option: Object.freeze(option), heading: Object.freeze(heading),
   /**
    * D2 (item D, 2026-12-11): why a reply was refused, as the reason onAnswer throws (`field`, core's
    * QUESTION_CARD.refusedReason): built from the board's own refusal. <session> is the session's title, else its id.
    */
-  refused: Object.freeze({
-    field: 'reason',
-    busy: (session, state) => '未完成：会话 ' + session + ' 正在工作（' + state + '），请在它空闲后重试。',
-    unreachable: (session) => '未完成：无法连接会话 ' + session + '。请在它可用后重试。',
-    tooLong: (max) => '未完成：退回理由最多 ' + max + ' 字。',
-    stale: '未完成：任务已更新，请重新查看后再决定。',
-    boardUnavailable: '未完成：任务板暂不可用，请稍后重试。',
-    other: (code) => '未完成：' + code,
+  refused: Object.freeze({ field: 'reason', ...refused }),
+})
+const REVIEW_WORDS = Object.freeze({
+  en: reviewWords({
+    question: { final: 'Accept this task?', step: (stage, stages, name) => 'Review stage ' + stage + '/' + stages + ': ' + name + '. Approve this step?' },
+    option: { final: 'Accept', step: 'Approve', sendBack: 'Send back' },
+    heading: { what: '**What to accept**', how: '**How to verify**', sessions: '**Attached sessions**' },
+    refused: {
+      busy: (session, state) => 'Not done: session ' + session + ' is working (' + state + '). Try again once it is idle.',
+      unreachable: (session) => 'Not done: session ' + session + ' could not be reached. Try again once it is available.',
+      tooLong: (max) => 'Not done: a send-back reason is at most ' + max + ' characters.',
+      stale: 'Not done: this task changed meanwhile. Check it and try again.',
+      boardUnavailable: 'Not done: the task board is unavailable right now. Try again later.',
+      other: (code) => 'Not done: ' + code,
+    },
   }),
+  zh: reviewWords({
+    question: { final: '接受此任务？', step: (stage, stages, name) => '复核第 ' + stage + '/' + stages + ' 阶段：' + name + '。批准此步骤？' },
+    option: { final: '接受', step: '批准', sendBack: '退回' },
+    heading: { what: '**验收内容**', how: '**如何验证**', sessions: '**关联会话**' },
+    refused: {
+      busy: (session, state) => '未完成：会话 ' + session + ' 正在工作（' + state + '），请在它空闲后重试。',
+      unreachable: (session) => '未完成：无法连接会话 ' + session + '。请在它可用后重试。',
+      tooLong: (max) => '未完成：退回理由最多 ' + max + ' 字。',
+      stale: '未完成：任务已更新，请重新查看后再决定。',
+      boardUnavailable: '未完成：任务板暂不可用，请稍后重试。',
+      other: (code) => '未完成：' + code,
+    },
+  }),
+})
+export const REVIEW_CARD = Object.freeze({
+  source: 'fishball-taskboard:review',
+  retiredSource: 'fishball-taskboard',
+  feedbackSource: 'fishball-taskboard:feedback',
+  /**
+   * Review-card-reply v2 (the owner, 2026-12-15): two options, accept (a final review's / a step's label) and send back
+   * (needsNote); the question requires a choice. One answer carries the choice and the note: accept approves with it as
+   * feedback, send back sends back with it as the reason; any other answer is refused.
+   */
+  ...REVIEW_WORDS.en,
+  words: REVIEW_WORDS,
+  /** DSH's Settings → Language values the rows set: unset (null), DSH's two ids, and another language DSH offers. */
+  preference: Object.freeze({ unset: null, en: 'en', zh: 'zh', other: 'ja' }),
+  /** Test data: a label no copy has. */
+  unknownLabel: 'fbtest Maybe',
+  /** D2: the review question's answer bound (code points, as the Send back feedback). */
+  maxLength: 500,
   bullet: '- ',
   sessionLine: (name, state) => REVIEW_CARD.bullet + name + ' (' + state + ')',
 })

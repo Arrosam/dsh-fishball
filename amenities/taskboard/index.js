@@ -21,6 +21,7 @@ import { createScheduler } from './src/scheduler.js'
 import { createService } from './src/service.js'
 import { newId, unpaused } from './src/board-context.js'
 import { registerPanels } from './src/panels.js'
+import { profileLanguage } from './src/language.js'
 import { createTools } from './src/tools.js'
 import { createWatchAuthor, createWatchRunner } from './src/watch-runner.js'
 import { createReturns, returnRegistration } from './src/updater.js'
@@ -79,6 +80,8 @@ export async function apply(ctx, config) {
   const notifyChanged = () => { for (const fn of changed) { try { fn() } catch { /* a listener never fails another */ } } }
   ctx.effect(() => store.onChange(notifyChanged))
   ctx.effect(() => registerRoutes(ctx, { service: () => bound, models: modelList, onBoard }))
+  // The owner's DSH language preference, which words the review cards (src/language.js).
+  const language = profileLanguage(ctx)
 
   if (!ready) return
   const binding = followInstance(ctx, HOST, (instance) => {
@@ -143,7 +146,7 @@ export async function apply(ctx, config) {
     })
     disposers.push(() => sourceChanged(undefined), () => scheduler.dispose())
     disposers.push(manager.onTurnEnd((fact) => { if (current()) void scheduler.evaluate(fact) }))
-    disposers.push(...registerPanels({ instance, current, store, onBoard, stateOf, now, logger, owner: () => bound }))
+    disposers.push(...registerPanels({ instance, current, store, onBoard, stateOf, now, logger, owner: () => bound, language }))
     const service = createService({ store, sessions, stateOf, scheduler, instance: current, model, now, limits })
     // First on the close queue, before any route or tool can start a close over its journal.
     void service.recoverClose().catch(() => {})
