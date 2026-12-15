@@ -15,8 +15,10 @@
  *   posted to core's answer route as that question's answer; it never becomes a chat message. With
  *   no card expanded every send is DSH's own. The composer's images and files ride with the answer. A
  *   single-choice option click only selects it (the owner, 2026-12-15): nothing is sent, the typed text stays, and an
- *   invisible mark (ASKS_UI.choiceMark) in DSH's composer carries the selection, so DSH's own Send button takes an
- *   answer that is only a choice; one send posts the option and the text as its note. A multi-choice click writes
+ *   invisible mark (ASKS_UI.choiceMark) in DSH's composer carries an accepting selection, so DSH's own Send button
+ *   takes an answer that is only a choice; a rejecting option (needsNote) carries none, so it needs typed text, and a
+ *   send without the mark is that rejection (the owner's second ruling, the same day). One send posts the option and
+ *   the text as its note. A multi-choice click writes
  *   the option labels into DSH's composer.
  * - One draft per card (the owner, 2026-12-12, M1): DSH's composer draft is bound to one card; expanding another
  *   keeps the composer's draft, text and attachments, under the card it was typed for and loads the new card's
@@ -413,7 +415,7 @@ window.__ModuleLoader__.load({
           const { draftScope, posting } = store.get()
           if (!port || posting || composer.sessionId !== draftScope || !composer.editable) return
           if (settle(composer, port.actions)) return
-          const swap = store.rebind(draftSlot(), composerDraftOf(composer))
+          const swap = store.rebind(draftSlot(), composerDraftOf(composer), (key) => entryOf(key)?.question)
           if (swap) swapDraft(composer, port.actions, swap)
         }
         function restoreHome(composer, actions) {
@@ -437,8 +439,9 @@ window.__ModuleLoader__.load({
         const chosenOf = (key) => { const { chosen } = store.get(); return chosen?.key === key ? chosen : undefined }
         /**
          * An option click over DSH's composer `text` (pickChoice). A single-choice click selects the option and posts
-         * nothing (the owner, 2026-12-15): it puts the selection mark in the draft when none is there (insertMark) and
-         * leaves the text as it is. A multi-choice click that would drop typed text first only shows the tooltip by that
+         * nothing (the owner, 2026-12-15): an accepting option puts the selection mark in the draft when none is there
+         * (insertMark), a rejecting one (needsNote) takes a mark out (removeMarks: the owner's second ruling, only accepting
+         * carries the mark); either leaves the typed text as it is. A multi-choice click that would drop typed text first only shows the tooltip by that
          * option (the owner, 2026-12-11); a second click on the same option while it is still visible writes the pick.
          * Any other multi pick is written at once, as every whole-draft write of the deck (writeDraft: behind the undo
          * fence, N-H3). The options picked are kept (`chosen`) so the send answers with the ones clicked.
@@ -455,6 +458,7 @@ window.__ModuleLoader__.load({
           store.set({ pickWarning: null, chosen: Object.freeze({ key, ...next }) })
           if (next.text !== null) writeDraft(draftOf({ text: next.text }))
           else if (next.mark && !insertMark(next.mark)) store.set({ chosen: state.chosen })
+          else if (next.unmark) removeMarks(port.read())
         }
         /**
          * Puts the selection `mark` at the caret of DSH's composer through its own insertText (one undo step: an undo takes
@@ -480,9 +484,11 @@ window.__ModuleLoader__.load({
          */
         function unmarkChat(composer) {
           if (port === null || !composer.draft.includes(MARK)) return false
-          writeDraft(markFree(composerDraftOf(composer)), composer)
+          removeMarks(composer)
           return true
         }
+        /** Writes DSH's `composer` draft back without its selection marks (markFree: chips kept, behind the undo fence). */
+        const removeMarks = (composer) => writeDraft(markFree(composerDraftOf(composer)), composer)
         /**
          * DSH's composer of conversation `sessionId` now shows `draft` at revision `draftRev`: the undo fence learns
          * the revision of the draft the deck wrote there, whether the deck is `live` or not (R3-H2). While live, a pick
@@ -751,13 +757,17 @@ window.__ModuleLoader__.load({
            * The selection mark stays in this composer (ASKS_UI.choiceMark): text pasted into it arrives without any (no
            * second mark, no orphan one: only a pick puts it there), through DSH's own insertText at the selection; and
            * what is copied or cut out of it leaves without it, after DSH's editor wrote the clipboard (bubble phase).
+           * A paste is taken over when ANY of its flavours holds the mark (DSH's editor would import an HTML-only paste
+           * with it, which a send would read as an acceptance): its plain text, else its HTML's text, goes in without it.
            * A paste carrying files is DSH's own.
            */
           const onPaste = (event) => {
             const data = event.clipboardData
-            const text = data?.getData(DSH.plainText) ?? ''
-            if (!inEditor(event) || !inputActions || !text.includes(MARK) || data.files.length > 0) return
+            const marked = [...(data?.types ?? [])].some((type) => data.getData(type).includes(MARK))
+            if (!inEditor(event) || !inputActions || !marked || data.files.length > 0) return
             stop(event)
+            const plain = data.getData(DSH.plainText)
+            const text = plain !== '' ? plain : new DOMParser().parseFromString(data.getData(DSH.html), DSH.html).body.textContent ?? ''
             const clean = plainOf(text)
             if (clean !== '') inputActions.insertText(clean, inputActions.captureInsertion())
           }

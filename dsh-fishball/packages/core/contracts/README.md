@@ -257,7 +257,8 @@ One answer may carry an option and the user's note (`custom`) together; a single
 selects at most one option. A question may set `choiceRequired: true` (text with no option is refused,
 a skip stays a skip) and an option `needsNote: true` (refused without `custom`).
 An option may carry `approve: true` (at most one, single-choice questions only; the question then
-needs `request: {sessionId, requestId}`, the one request it approves, and `choiceRequired: true`): a delivered answer
+needs `request: {sessionId, requestId}`, the one request it approves, and `choiceRequired: true`; core reads every
+other option of such a question as `needsNote: true`, so a rejection always carries the user's text): a delivered answer
 picking it records the question in the card's `approvedIds` (`approvedRequests` on a settled stub); core's high-risk gate spends it once
 (`usedApprovalIds`, kept on settled stubs too) when an allow with risk `high` cites it as
 `userApproval: {cardId, questionId}` (DESIGN, high-risk row).

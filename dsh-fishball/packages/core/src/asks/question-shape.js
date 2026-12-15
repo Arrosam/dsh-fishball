@@ -135,13 +135,22 @@ const approves = ({ options }) => Array.isArray(options) && options.some((item) 
  */
 const approveChoiceProblems = (path, item) => (approves(item) && item[CHOICE] !== true ? [at(`${path}.${CHOICE}`, RULE.approveChoice)] : [])
 /**
- * A stored card's questions as this build reads them: an approval question requires a choice even when an earlier
- * build filed it without the flag (the rule above is checked only on offer, so such a record still loads). Read this
- * way, an old approval card takes the one path every card takes: the deck holds typed text back with its Choose line
- * and core refuses a note without an option, instead of the card showing no warning at all (upgrade defect 1).
+ * An approval question as this build reads it. It requires a choice even when an earlier build filed it without the
+ * flag (the rule above is checked only on offer, so such a record still loads; upgrade defect 1). And every option but
+ * the approving one needs the user's text (the owner, 2026-12-15: only accepting is a bare choice, rejecting needs
+ * text), the same general needsNote a Task Board review's Send back carries: so an approval card and a review card take
+ * one path, the deck's selection mark stands for accepting only (fishball-ui client.asks-model.js), and core refuses a
+ * rejection without text. Read, never required on offer: the model's ask_user call need not spell it.
  */
+const approvalRead = (item) => ({
+  ...item, [CHOICE]: true,
+  options: item.options.map((option) => (isRecord(option) && option[QUESTION_CARD.approveFlag] !== true ? { ...option, [NEEDS_NOTE]: true } : option)),
+})
+/** One question as this build files and reads it: an approval question as approvalRead, any other as it is. */
+const readQuestion = (item) => (isRecord(item) && approves(item) ? approvalRead(item) : item)
+/** A stored card's questions as this build reads them (readQuestion): a card filed by an earlier build too. */
 const storedQuestions = (record) => (isRecord(record) && Array.isArray(record.questions)
-  ? { ...record, questions: record.questions.map((item) => (isRecord(item) && approves(item) && item[CHOICE] !== true ? { ...item, [CHOICE]: true } : item)) }
+  ? { ...record, questions: record.questions.map(readQuestion) }
   : record)
 /** A question that requires a choice must offer one (a notice is refused for the flag itself, noticeProblems). */
 function choiceProblems(path, { options, [CHOICE]: required, [QUESTION_CARD.notice.flag]: notice }) {
@@ -248,9 +257,10 @@ export function askProblems(input) {
   ]
 }
 
+/** The questions as stored: only their known fields, each read as this build reads it (readQuestion), or undefined when invalid. */
 export function questionsOf(questions) {
   if (questionProblems(questions).length > 0) return undefined
-  return questions.map(({ id, header, question, [DETAIL]: detail, options: given, multi_select, [CHOICE]: choiceRequired, [QUESTION_CARD.requestField]: approves, [QUESTION_CARD.aboutField]: about, [NOTICE.flag]: notice }) => {
+  return questions.map(readQuestion).map(({ id, header, question, [DETAIL]: detail, options: given, multi_select, [CHOICE]: choiceRequired, [QUESTION_CARD.requestField]: approves, [QUESTION_CARD.aboutField]: about, [NOTICE.flag]: notice }) => {
     // A notice stores an explicit empty list: the card and the deck read "no options" the same either way.
     const options = notice === true ? [] : given
     return {
@@ -327,6 +337,9 @@ const storedImages = (images) => Array.isArray(images) && images.every((item) =>
 export const questionSchema = Object.freeze({
   parse(stored) {
     const value = storedQuestions(stored)
+    // Answers already admitted (queued, given back) are checked against the questions as they were filed: a rule this
+    // build reads into a stored question (storedQuestions) must not turn an answer taken earlier into a malformed record.
+    const filed = isRecord(stored) ? stored.questions : undefined
     if (!isRecord(value) || !nonBlank(value.cardId) || !nonBlank(value.sessionId)) throw new TypeError(QUESTION_CARD.malformed)
     // A settled stub keeps only the id lists ask_user_withdraw reports from (absent on older stubs).
     if (value.settled === true && value.reply === undefined && value.outbox === undefined) {
@@ -338,7 +351,7 @@ export const questionSchema = Object.freeze({
       || !optional(value[CONTEXT], isString) || !optional(value[QUESTION_IMAGE.field], storedImages)) throw new TypeError(QUESTION_CARD.malformed)
     if (value.reply !== undefined) {
       // Older builds kept one full-batch reply. Normalize on read so an upgrade can recover it.
-      if (!validReply(value.questions, value.reply, value.cardId) || value.reply.answers.length !== value.questions.length) throw new TypeError(QUESTION_CARD.malformed)
+      if (!validReply(filed, value.reply, value.cardId) || value.reply.answers.length !== value.questions.length) throw new TypeError(QUESTION_CARD.malformed)
       const { reply, settled, ...record } = value
       return { ...record, outbox: [reply], answeredIds: settled ? reply.answers.map(({ id }) => id) : [] }
     }
@@ -349,9 +362,9 @@ export const questionSchema = Object.freeze({
     // `giveBackAnswers`): valid answers, stamped, with the provider's reason when it gave one.
     const validReturned = Array.isArray(returnedAnswers) && returnedAnswers.every(isRecord)
       && returnedAnswers.every(({ returnedAt, [QUESTION_CARD.refusedReason]: reason }) => Number.isSafeInteger(returnedAt) && optional(reason, isString))
-      && (returnedAnswers.length === 0 || answersOf(questions, returnedAnswers.map(({ returnedAt, [QUESTION_CARD.refusedReason]: _reason, ...answer }) => answer)) !== undefined)
+      && (returnedAnswers.length === 0 || answersOf(filed, returnedAnswers.map(({ returnedAt, [QUESTION_CARD.refusedReason]: _reason, ...answer }) => answer)) !== undefined)
     if (!validReturned || !within(answeredIds) || !within(skippedIds) || !within(withdrawnIds) || !within(approvedIds) || !within(usedApprovalIds)
-      || !Array.isArray(outbox) || !outbox.every((reply) => validReply(questions, reply, value.cardId))
+      || !Array.isArray(outbox) || !outbox.every((reply) => validReply(filed, reply, value.cardId))
       || !unique(outbox.map(({ messageId }) => messageId))) throw new TypeError(QUESTION_CARD.malformed)
     const queuedIds = outbox.flatMap(({ answers }) => answers.map(({ id }) => id))
     // A withdrawn question was never answered, and a skipped one was.

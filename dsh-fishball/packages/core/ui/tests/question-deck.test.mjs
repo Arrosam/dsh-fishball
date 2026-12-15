@@ -1780,15 +1780,16 @@ deckCase('DECK-LONG-ST-01', 'cut back, zh, review', 'R2 (zh): a task review (max
   review.questions[0].maxLength = LIMIT.max
   const plain = qCard([free('q', 'FBTEST-L unbounded?')])
   const d = await opened(t, deckFrame([review, plain]), { lang: 'zh' })
-  // v2 (2026-12-15): the review requires a choice; Send back (退回) selected, its reason typed after the mark.
+  // v2 (2026-12-15): the review requires a choice; Send back (退回) selected, its reason typed. The owner's second ruling
+  // (the same day): Send back puts no mark in the draft, so the reason is the draft alone.
   await pick(d, [REVIEW.option.sendBack])
   await until(d, (x) => pickedLabels(x).includes(REVIEW.option.sendBack))
-  await d.setDraft(WORDS.mark + '退'.repeat(LIMIT.max + 1))
+  await d.setDraft('退'.repeat(LIMIT.max + 1))
   await d.enter()
   const s = await until(d, (x) => (x.deck?.front?.tooLong ?? []).length > 0)
   assert.deepEqual(s.deck.front.tooLong, [WORDS.tooLong.zh(LIMIT.max)])
   await assertNoPost(d, '501')
-  await d.setDraft(WORDS.mark + '退'.repeat(LIMIT.max))
+  await d.setDraft('退'.repeat(LIMIT.max))
   await confirmBy(d, () => d.enter())
   const long = LIMIT.plain.repeat(600)
   await d.setDraft(long)
