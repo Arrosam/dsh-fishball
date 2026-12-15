@@ -177,8 +177,8 @@ function failureDetail(error) {
   return { name, ...(code === undefined ? {} : { code }), message: clamp(message, MANAGER_SESSION.limits.detailChars) }
 }
 
-// The executor and persona live with the Agent, which can outlive a core-row reload.
-// The replacement row rebinds its contributions, but must not register a second executor.
+// The registry and persona live with the Agent, which can outlive a core-row reload.
+// The replacement row rebinds its contributions, but must not register a second registry.
 const agentPresentations = new WeakMap()
 
 function composePresentation(agentCtx, live, ptc, logger, options) {
@@ -186,7 +186,7 @@ function composePresentation(agentCtx, live, ptc, logger, options) {
   if (presentation === undefined) {
     presentation = { ready: (async () => {
       const direct = await installDirectReplies(agentCtx, live, logger, options)
-      // The preset stays unchanged for other sessions. Both executors read this inherited-tool mask.
+      // The preset stays unchanged for other sessions. Both registries read this inherited-tool mask.
       const tools = agentCtx.get(MANAGER_PTC.tools)
       const nativeAsk = QUESTION_CARD.nativeTool
       if (tools?.get?.(nativeAsk, live) !== undefined) tools.restrict({ deny: [nativeAsk] })
@@ -416,7 +416,7 @@ export function createManagerSession(ctx, options) {
   }
 
   /**
-   * Add Fishball's executor, persona and contributions without remounting the preset of an Agent
+   * Add Fishball's registry, persona and contributions without remounting the preset of an Agent
    * another owner, such as DSH's controller, has already composed.
    */
   const compositions = new WeakMap()
