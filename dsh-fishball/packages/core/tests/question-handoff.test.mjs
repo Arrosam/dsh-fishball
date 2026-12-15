@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { AdmittingManager, sendAnswers, worldFor } from './asks/world.mjs'
+import { importBound } from 'fishball-test-helpers/bind'
+import { fileURLToPath } from 'node:url'
 import { PERSONA_ROLE } from '../src/persona.js'
 import { until } from 'fishball-test-helpers/wait'
 
@@ -57,4 +59,29 @@ test('One dismissal publishes both returned questions once', async t => {
 test('Persona promises grouped deck delivery', () => {
   assert.match(PERSONA_ROLE, /answers and skips.*finishes or dismisses the deck.*together in one wake/i)
   assert.doesNotMatch(PERSONA_ROLE, /each answer arrives as its own/i)
+})
+
+async function interrupt(t, cause) {
+  const agent = new AdmittingManager()
+  const w = await worldFor(t, { agent })
+  const { createWakeDriver } = await importBound(fileURLToPath(new URL('../src/wake-queue/driver.js', import.meta.url)))
+  const driver = createWakeDriver({ queue: w.queue, now: Date.now })
+  t.after(() => driver.close())
+  driver.bind(agent)
+  const reply = await file(w, 'first', 'second')
+  const message = await sendAnswers(w, agent, [reply], { admit: false })
+  agent.emit('agent/inbox/claimed', { agent, message })
+  const end = { type: 'turn/end', data: { reason: { kind: 'aborted', reason: { kind: cause } } } }
+  agent.emit('session/event', agent.session, end)
+  agent.emit('session/event', agent.session, end)
+  await projected(w, message)
+  return w
+}
+
+test('User Stop settles claimed answers once', async t => {
+  const w = await interrupt(t, 'user')
+  assert.deepEqual(w.questions.list(), [])
+  assert.deepEqual(w.queue.pending(), [])
+  await w.restart()
+  assert.deepEqual(w.questions.list(), [])
 })

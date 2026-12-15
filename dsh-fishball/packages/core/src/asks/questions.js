@@ -444,6 +444,10 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     if (outcome === WAKE_STORE.outcome.admitted && key === answerKey(payloadRef) && answer.id === questionId
       && expected === digest([summary, binding]) && version === versionOf(record)) {
       if (!await settle(record, [answer], { receipts, returnedAnswers })) throw new Error(Q.answerUnavailable)
+    } else if (outcome === WAKE_STORE.outcome.discarded) {
+      // User Stop is terminal but never approves a request or calls a provider.
+      const answeredIds = confirmedIds(record, { answers: [answer] })
+      await save(record, settledOr(record, { ...record, receipts, returnedAnswers, answeredIds }))
     } else {
       await save(record, { ...record, receipts, returnedAnswers: returnedWith(record, [answer]) })
       logger?.warn(Q.answerReturned, 1)
