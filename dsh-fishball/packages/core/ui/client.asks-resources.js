@@ -95,7 +95,7 @@ window.__ModuleLoader__.load({
          * Edit menu sends), which the deck holds back where they would cross into another card's draft (M1).
          */
         composer: Object.freeze({
-          card: '[data-composer-card]', paste: 'paste', clipboardOut: Object.freeze(['copy', 'cut']), plainText: 'text/plain', editor: '[data-composer-input]', send: Object.freeze({ button: 'button', mark: 'aria-busy' }),
+          card: '[data-composer-card]', paste: 'paste', clipboardOut: Object.freeze(['copy', 'cut']), plainText: 'text/plain', html: 'text/html', editor: '[data-composer-input]', send: Object.freeze({ button: 'button', mark: 'aria-busy' }),
           locked: 'aria-disabled', lockedValue: 'true',
           menuPick: '[data-trigger-menu] [role="listbox"][aria-activedescendant]', composing: 'data-composer-composing', imeGraceMs: 10,
           enter: 'Enter', altGraph: 'AltGraph', keydown: 'keydown', click: 'click', pointerDown: 'pointerdown', pointerUp: 'pointerup', compositionEnd: 'compositionend',

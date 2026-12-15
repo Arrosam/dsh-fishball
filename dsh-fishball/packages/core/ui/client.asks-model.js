@@ -171,8 +171,9 @@ window.__ModuleLoader__.load({
       /**
        * Whether the deck forgets `chosen` for good once the composer shows `text` (`question`: the pick's, or undefined when
        * gone): a multi-choice pick the draft no longer spells (edited text is read on its own). A single-choice pick is
-       * kept: its mark alone decides whether it holds (singleSelectionOf), so an undo that brings a deleted mark back brings
-       * the selection back with it; the mark and the selection come and go together.
+       * kept, beside its draft across a card switch too (rebind): reading decides whether it holds (singleSelectionOf: an
+       * accepting pick with its mark, so an undo that brings a deleted mark back brings the selection back; a needsNote
+       * pick without one).
        */
       const lapsedChoice = (question, chosen, text) => !(question && isSingle(question)) && Boolean(chosen) && !holdsChoice(chosen, text)
       /**
@@ -590,14 +591,19 @@ window.__ModuleLoader__.load({
             writeBinding(sessionId, NO_BINDING)
             return binding(sessionId, saved).home ?? EMPTY_DRAFT
           },
-          /** Move the editor to another slot. A departed card owns even its latest edits: never adopt them into chat. */
-          rebind(key, current) {
+          /**
+           * Move the editor to another slot. A departed card owns even its latest edits: never adopt them into chat.
+           * `questionOf(key)`: the question of slot `key`, or undefined. The pick of the slot left is kept with its draft
+           * unless it lapsed (lapsedChoice, the one rule): a single-choice pick by its own identity, whether or not it
+           * carries the mark (a needsNote pick never does), so it comes back with its draft.
+           */
+          rebind(key, current, questionOf = () => undefined) {
             const from = state.draftKey
             // A null binding protects unsent changes, including across remounts. Do not consume
             // the target slot (or allow a send on its behalf) until the owner empties the input.
             if (from === key || (from === null && !isEmptyDraft(current))) return null
             const load = (key === HOME ? state.home : state.drafts[key]) ?? EMPTY_DRAFT
-            const held = state.chosen?.key === from && holdsChoice(state.chosen, current.text) ? state.chosen.picks : null
+            const held = state.chosen?.key === from && !lapsedChoice(questionOf(from), state.chosen, current.text) ? state.chosen.picks : null
             const keep = from === HOME || state.order.includes(from)
             const kept = keep && !isEmptyDraft(current) ? draftOf({ ...current, picks: held }) : null
             const drafts = without(state.drafts, [key])

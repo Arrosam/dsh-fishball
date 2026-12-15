@@ -10,14 +10,18 @@
  * A4 the mark never reaches an answer; deleting it reverts the selection (to nothing, or to the rejection over text).
  * A5 a pasted text holding the mark arrives without it (no acceptance by paste); whitespace alone is no rejection.
  * A6 Skip over the mark alone still skips at once (no confirmation).
+ * A7 a pick of an option that needs a note keeps its identity across a card switch, on a question WITHOUT
+ *    choiceRequired too (it carries no mark, so the mark cannot be what keeps it).
+ * A8 a paste whose HTML flavour alone holds the mark is taken over too: the text arrives without it (no acceptance by
+ *    paste).
  * Techniques: EP (card kind), ST (type/pick/delete/send sequences), BVA (empty, whitespace, the mark alone), DT (draft ×
  * mark × pick → posted answer).
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { deckLive } from './support/deck-live.mjs'
-import { HOOK, REVIEW, WORDS, answerBody, deckFrame, free, qCard, reviewCard, single } from './support/deck-cards.mjs'
-import { QUIET_MS, SEND_WAYS, UNDO, assertNoPost, gestureOn, assertPosts, bodiesOf, confirmBy, deckCase, openedWith, pick, pickedLabels, show, sleep, until } from './support/deck-steps.mjs'
+import { HOOK, REVIEW, WORDS, answerBody, deckFrame, entryKey, free, qCard, reviewCard, single } from './support/deck-cards.mjs'
+import { QUIET_MS, SEND_WAYS, UNDO, assertNoPost, gestureOn, switchTo, assertPosts, bodiesOf, confirmBy, deckCase, openedWith, pick, pickedLabels, show, sleep, until } from './support/deck-steps.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -169,6 +173,46 @@ for (const [kind, make, ACCEPT, REJECT] of KINDS) {
     await assertPosts(d, [answerBody(card, q, [])], 'skipped at once')
   })
 }
+
+deckCase('AM-ST-08', 'a needs-note pick survives a card switch', 'A7: a plain single-choice card (no choiceRequired) with options FBTEST Yes and FBTEST No (needsNote); FBTEST No clicked and "VFY why" typed; another card brought to the front and this one back → FBTEST No still selected, the text back; Enter → ONE POST {selected: [FBTEST No], custom: "VFY why"}, never the note alone', async (t) => {
+  const card = qCard([single('q', 'FBTEST-AM ship it?', ['FBTEST Yes', { label: 'FBTEST No', needsNote: true }])])
+  const other = nextCard()
+  const d = await opened(t, deckFrame([card, other]))
+  const s0 = await select(d, 'FBTEST No')
+  assert.equal(marks(s0.draft), 0, 'a needs-note pick carries no mark')
+  await d.setDraft('VFY why')
+  await until(d, (x) => x.draft === 'VFY why')
+  await switchTo(d, entryKey(other))
+  await switchTo(d, entryKey(card))
+  const s = await until(d, (x) => x.draft === 'VFY why' && pickedLabels(x).length === 1)
+  assert.deepEqual([s.draft, pickedLabels(s)], ['VFY why', ['FBTEST No']], 'the pick and the text came back together')
+  await confirmBy(d, () => d.enter())
+  await assertPosts(d, [answerBody(card, card.questions[0], ['FBTEST No'], 'VFY why')], 'after the switch')
+})
+
+for (const [kind, make, , REJECT] of KINDS) {
+  for (const [row, flavours] of [['HTML only', { 'text/html': '<p>' + MARK + 'FBTEST html</p>' }], ['plain clean, HTML marked', { 'text/plain': 'FBTEST html', 'text/html': '<b>FBTEST' + MARK + ' html</b>' }]]) {
+    deckCase('AM-EP-03', kind + ': paste, ' + row, 'A8: a ' + kind + ' card, nothing selected, the draft empty; a paste whose ' + row + ' flavour holds the mark → taken over: "FBTEST html" arrives without the mark, ' + REJECT + ' shows selected; Enter → {selected: [' + REJECT + '], custom: "FBTEST html"}', async (t) => {
+      const { card, d, q } = await openCard(t, make)
+      assert.equal(await d.run('(' + PASTE_FLAVOURS + ')(' + JSON.stringify(flavours) + ')'), true, 'the marked paste was taken over')
+      const s = await until(d, (x) => x.draft === 'FBTEST html' && pickedLabels(x).length === 1)
+      assert.deepEqual([s.draft, marks(s.draft), pickedLabels(s)], ['FBTEST html', 0, [REJECT]])
+      await confirmBy(d, () => d.enter())
+      await assertPosts(d, [answerBody(card, q, [REJECT], 'FBTEST html')], row)
+      await assertNoMarkPosted(d, row)
+    })
+  }
+}
+
+/** Page-side: dispatch a paste carrying 'flavours' ({type: data}) on DSH's editor; answers whether it was default-prevented. */
+const PASTE_FLAVOURS = String(function pasteFlavours(flavours) {
+  const editor = document.querySelector('[data-composer-input]')
+  const data = new DataTransfer()
+  for (const [type, value] of Object.entries(flavours)) data.setData(type, value)
+  const event = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
+  editor.dispatchEvent(event)
+  return event.defaultPrevented
+})
 
 /** Page-side: dispatch a paste of 'text' (text/plain) on DSH's editor; answers whether it was default-prevented. */
 const PASTE = String(function paste(text) {

@@ -160,7 +160,9 @@ window.__ModuleLoader__.load({
         `.${C.option}[aria-checked=true] .${C.mark}{box-shadow:inset 0 0 0 5px var(--fb-kind)}`,
         `.${C.option}[${A.multi}][aria-checked=true] .${C.mark}{background:var(--fb-kind) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.5 2.5L12 5.5' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");box-shadow:none}`,
         `.${C.optBody}{display:grid;gap:2px;min-width:0}`,
-        `.${C.optBody} b{font:var(--dsw-font-xs-strong-13)}`,
+        // A wrapped label centres each of its lines (its box then spans the body); a one-line label keeps its own width
+        // at the body's start, so it does not move (the owner's centring defect, 2026-12-15: a three-line label sat left).
+        `.${C.optBody} b{justify-self:start;text-align:center;font:var(--dsw-font-xs-strong-13)}`,
         `.${C.optBody} span{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12)}`,
         `.${C.option}[aria-checked=true] .${C.optBody} span{color:var(--dsw-alias-label-secondary)}`,
         `.${C.optBody} .${C.approves}{display:inline-flex;align-items:center;gap:4px;color:var(--dsw-alias-state-warn-label);font-weight:600}`,

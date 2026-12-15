@@ -415,7 +415,7 @@ window.__ModuleLoader__.load({
           const { draftScope, posting } = store.get()
           if (!port || posting || composer.sessionId !== draftScope || !composer.editable) return
           if (settle(composer, port.actions)) return
-          const swap = store.rebind(draftSlot(), composerDraftOf(composer))
+          const swap = store.rebind(draftSlot(), composerDraftOf(composer), (key) => entryOf(key)?.question)
           if (swap) swapDraft(composer, port.actions, swap)
         }
         function restoreHome(composer, actions) {
@@ -757,13 +757,17 @@ window.__ModuleLoader__.load({
            * The selection mark stays in this composer (ASKS_UI.choiceMark): text pasted into it arrives without any (no
            * second mark, no orphan one: only a pick puts it there), through DSH's own insertText at the selection; and
            * what is copied or cut out of it leaves without it, after DSH's editor wrote the clipboard (bubble phase).
+           * A paste is taken over when ANY of its flavours holds the mark (DSH's editor would import an HTML-only paste
+           * with it, which a send would read as an acceptance): its plain text, else its HTML's text, goes in without it.
            * A paste carrying files is DSH's own.
            */
           const onPaste = (event) => {
             const data = event.clipboardData
-            const text = data?.getData(DSH.plainText) ?? ''
-            if (!inEditor(event) || !inputActions || !text.includes(MARK) || data.files.length > 0) return
+            const marked = [...(data?.types ?? [])].some((type) => data.getData(type).includes(MARK))
+            if (!inEditor(event) || !inputActions || !marked || data.files.length > 0) return
             stop(event)
+            const plain = data.getData(DSH.plainText)
+            const text = plain !== '' ? plain : new DOMParser().parseFromString(data.getData(DSH.html), DSH.html).body.textContent ?? ''
             const clean = plainOf(text)
             if (clean !== '') inputActions.insertText(clean, inputActions.captureInsertion())
           }

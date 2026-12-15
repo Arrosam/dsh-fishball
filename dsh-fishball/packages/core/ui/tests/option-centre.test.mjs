@@ -5,6 +5,8 @@
  *    for a single-line and a multi-line label, on a review card and an approval card alike, and so is each of its two
  *    parts (the mark and the text) on its own;
  * C2 the content is centred HORIZONTALLY in that box (equal free space at its start and end);
+ * C4 a wrapped label's glyphs are centred in the label's box (each line's ink, so a three-line label does not sit
+ *    left of centre); a one-line label's box keeps its place.
  * C3 the invisible selection mark in DSH's composer never shifts an option: the geometry is the same before and after
  *    a pick puts it there.
  * Techniques: EP (card kind × label lines), BVA (the 1 px tolerance of a centred box).
@@ -21,12 +23,15 @@ after(() => live.stop())
 /** Centred within this many CSS px (sub-pixel rounding of the layout). */
 const TOLERANCE_PX = 1
 const LONG = 'FBTEST 一个很长的选项标签，'.repeat(8)
+/** About three lines at the harness's card width (the row asserts it is exactly three). */
+const THREE = 'FBTEST 三行标签：一二三四五六七八九十，'.repeat(6) + '末'
 const approvalCard = (labels) => qCard([single('q', 'FBTEST-OC deploy?', [{ label: labels[0], approve: true }, { label: labels[1], needsNote: true }], { choiceRequired: true })])
 /** [row, the card, its option labels]. */
 const CARDS = Object.freeze([
   ['a review card, one-line labels', () => reviewCard('fbtest-oc-review', 'FBTEST-OC review'), ['接受', '退回']],
   ['an approval card, one-line labels', () => approvalCard(['批准', '拒绝']), ['批准', '拒绝']],
   ['an approval card, a multi-line label', () => approvalCard(['批准', LONG]), ['批准', LONG]],
+  ['an approval card, a three-line label', () => approvalCard(['批准', THREE]), ['批准', THREE], 3],
   ['a review card, a step option', () => reviewCard('fbtest-oc-step', 'FBTEST-OC step', { option: '批准' }), ['批准', '退回']],
 ])
 
@@ -43,6 +48,15 @@ const GEOMETRY = String(function geometry() {
       height: box.height,
       above: content.top - inner.top, below: inner.bottom - content.bottom,
       before: content.left - inner.left, after: inner.right - content.right,
+      // The label's lines and the free space beside its glyphs inside its own box (C4).
+      ...(() => {
+        const b = button.querySelector('b')
+        const range = document.createRange()
+        range.selectNodeContents(b)
+        const lines = [...range.getClientRects()].filter((r) => r.width > 0)
+        const box = b.getBoundingClientRect()
+        return { lines: new Set(lines.map((r) => Math.round(r.top))).size, inkSlack: lines.map((r) => (r.left - box.left) - (box.right - r.right)) }
+      })(),
       // Each part's own centre line against the content box's (0: centred).
       partOffsets: parts.map((r) => (r.top + r.height / 2) - (inner.top + inner.bottom) / 2),
     }
@@ -56,17 +70,19 @@ function assertCentred(rows, note) {
     const where = note + ' ' + JSON.stringify(round([row])[0])
     assert.ok(Math.abs(row.above - row.below) <= TOLERANCE_PX, 'C1 vertically off-centre: ' + where)
     assert.ok(Math.abs(row.before - row.after) <= TOLERANCE_PX, 'C2 horizontally off-centre: ' + where)
+    if (row.lines > 1) assert.ok(row.inkSlack.every((slack) => Math.abs(slack) <= 2 * TOLERANCE_PX), 'C4 a wrapped line\'s glyphs are off-centre: ' + where)
     assert.ok(row.partOffsets.every((offset) => Math.abs(offset) <= TOLERANCE_PX), 'C1 a part (the mark or the text) is off the centre line: ' + where)
   }
 }
 
-for (const [row, make, labels] of CARDS) {
+for (const [row, make, labels, lines] of CARDS) {
   deckCase('DECK-OPTION-CENTRE-01', row, 'C1/C2/C3: ' + row + ' expanded → every option\'s content is centred in its button (±' + TOLERANCE_PX + ' px both ways); after ' + labels[0] + ' is picked (the mark in DSH\'s draft) the geometry is unchanged', async (t) => {
     const d = await live.open(t, { lang: 'zh' })
     await d.deliver(deckFrame([make()]))
     await d.openDeck()
     await until(d, (s) => (s.deck?.front?.options ?? []).length === labels.length)
     const before = await measure(d)
+    if (lines) assert.equal(before[1].lines, lines, 'precondition: the label wraps to ' + lines + ' lines')
     assertCentred(before, row)
     await pick(d, [labels[0]])
     await until(d, (s) => s.deck.front.options.some((o) => o.checked === 'true'))
