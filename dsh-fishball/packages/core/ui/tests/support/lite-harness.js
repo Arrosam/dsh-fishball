@@ -243,7 +243,8 @@
   // --- SDK service dependencies (cordis Service base, client store, ui primitives) ---------------
   class Service { constructor(ctx, name) { this.ctx = ctx; this.name = name } }
   function createSnapshotStore(initial) { return store(initial) }
-  const sdkRequire = (name) => {
+  const sdkRequire = (spec) => {
+    const name = spec.replace(/\/client$/, '')
     if (name === '@deepseek-ai/cordis') return { Service }
     if (name === '@deepseek-ai/dsh-client-store') return { createSnapshotStore }
     if (name === '@deepseek-ai/dsh-client-ui-primitives') return { modalSelector: '[role="dialog"][aria-modal="true"]', observeComposition: () => ({ guards: (event) => event.isComposing, dispose() {} }) }
@@ -411,7 +412,7 @@
       const ShortcutsService = entry.factory(sdkRequire)
       const localeStore = store({ active: o.locale, locales: [{ id: 'en', label: 'English' }, { id: 'zh', label: '中文' }], revision: 0 })
       const serviceEffects = []
-      const service = new ShortcutsService({ effect(fn) { serviceEffects.push(fn()) }, locale: { subscribe: localeStore.subscribe } })
+      const service = new ShortcutsService({ effect(fn) { serviceEffects.push(fn()) }, locale: { subscribe: localeStore.subscribe } }, { stopSequenceMs: { get: () => undefined } })
       disposers.push(() => { for (const dispose of serviceEffects) dispose?.() })
       api.service = service
       const registered = new Map()

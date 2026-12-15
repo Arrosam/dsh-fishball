@@ -1,3 +1,4 @@
+import { clientId } from 'fishball-test-helpers/scripted-page'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -40,7 +41,7 @@ async function registryHost(failing) {
   }, { filename: file })
   const platform = { '@deepseek-ai/cordis': cordis, '@deepseek-ai/dsh-client-ui-slots': { SlotCore },
     react: { createContext: () => ({}), Component: class {} }, 'react-dom': {}, 'react-dom/client': {}, 'react/jsx-runtime': {} }
-  const { SlotRegistry } = renderer.factory(name => { assert.ok(Object.hasOwn(platform, name), name); return platform[name] })
+  const { SlotRegistry } = renderer.factory(spec => { const name = clientId(spec, platform); assert.ok(Object.hasOwn(platform, name), name); return platform[name] })
   const ctx = new cordis.Context(), registry = new SlotRegistry(ctx)
   const effects = () => ctx.fiber.getEffects().map(meta => meta.label).filter(label => label.startsWith('slots.'))
   return { registry, effects, registered, failures, asyncErrors, waitCount: () => [...waits.values()].reduce((n, set) => n + set.size, 0),

@@ -27,42 +27,6 @@ export const PERSONA_BOLD = Object.freeze({
   bad: '**还在进行中：**',
 })
 
-/**
- * DSH's own markdown renderer, run offline: the current DSH's web frontend bundle
- * (`dsh-web-frontend/dist/assets/index-*.js` plus its `vendor-*.js` chunk).
- */
-/**
- * The bundle's import keyword, kept apart from the quoted specifier pattern: written together in one
- * literal they read as an import statement to the repository's independence check.
- */
-const IMPORT_KEYWORD = 'from'
-const VENDOR_SPECIFIER = '"\\./vendor-[^"]*"'
-export const DSH_MARKDOWN = Object.freeze({
-  package: 'dsh-web-frontend',
-  assets: path.join('dist', 'assets'),
-  indexFile: /^index-.*\.js$/,
-  vendorFile: /^vendor-.*\.js$/,
-  /** The bundle is the chat's renderer when it holds DSH's own attention rule. */
-  marker: 'cjkFriendlyAttention',
-  /**
-   * A parser function: `function P(e){return POST(FROM(e,{extensions:[…],mdastExtensions:[…]}),e)}`.
-   * The bundle has more than one (0.2.2-rc.5: a plain one, and the chat's with the math extensions
-   * added); the chat's is the one with the most extensions. 0.2.1-rc.2/rc.3 had exactly four and two.
-   */
-  parserPattern: /function ([\w$]+)\(e\)\{return ([\w$]+)\(([\w$]+)\(e,\{extensions:\[([^\]]*)\],mdastExtensions:\[([^\]]*)\]\}\),e\)\}/g,
-  extensionSeparator: ',',
-  /** The one helper the post-processing calls that is not part of the extracted slice (image file types); unused for bold text. */
-  imageKindPattern: /([\w$]+)\([\w$]\[2\]\)==="image"/,
-  /** The index chunk's import clause of its vendor chunk, and the specifier part of it (built from parts: see IMPORT_KEYWORD). */
-  vendorImport: new RegExp('import\\{[^}]*\\}' + IMPORT_KEYWORD + VENDOR_SPECIFIER),
-  vendorFrom: new RegExp(IMPORT_KEYWORD + VENDOR_SPECIFIER),
-  /** What the bundle needs from a browser while it loads: only `document.compatMode` and an element for entity decoding. */
-  compatMode: 'CSS1Compat',
-  indexModule: 'dsh-renderer.mjs',
-  vendorModule: 'vendor.mjs',
-  /** The extracted modules are written to a temp folder removed once they are imported. */
-  tempPrefix: 'fbtest-dsh-markdown-',
-})
 
 /** The mdast node types the bold checks read. */
 export const MDAST = Object.freeze({ text: 'text', strong: 'strong' })

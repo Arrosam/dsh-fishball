@@ -17,7 +17,7 @@ export { DSH_ENV, VERSIONS_DIR, isInstalled, launcherVersion, runtimeOf }
  * The DSH versions a release is tested on: the versions the root README supports, and the current
  * one (added when it is not among them). Change this list with the README's "Supported DSH versions".
  */
-export const SUPPORTED = Object.freeze(['0.2.2-rc.3'])
+export const SUPPORTED = Object.freeze(['0.3.0-rc.2'])
 
 /** The version this process tests on: FBTEST_DSH_VERSION, else the launcher's. Throws when neither is installed. */
 export function currentVersion() {

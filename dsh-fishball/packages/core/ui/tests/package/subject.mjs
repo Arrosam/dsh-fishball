@@ -4,6 +4,7 @@
  * node:vm page (fishball-test-helpers/browser-sandbox) whose module loader is DSH's face (`require`,
  * `require.async('./<chunk>')`, `require.asset`), applied by the current DSH's own Cordis.
  */
+import { pageRequire } from 'fishball-test-helpers/scripted-page'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -88,11 +89,7 @@ export function loadClient({ chunks = {}, modules = platform() } = {}) {
   const loads = []
   const required = []
   const requireFor = () => {
-    const require = (spec) => {
-      required.push(spec)
-      if (spec in modules) return modules[spec]
-      throw new Error('fbtest page: unexpected require ' + JSON.stringify(spec))
-    }
+    const require = pageRequire(modules, required)
     require.async = async (spec) => {
       loads.push(spec)
       const file = spec.slice(CLIENT.localPrefix.length)
@@ -116,7 +113,7 @@ export function loadChunk(file, modules = platform()) {
   const page = newPage()
   page.runFile(path.join(UI_PACKAGE.dir, file))
   const required = []
-  const require = Object.assign((spec) => { required.push(spec); if (!(spec in modules)) throw new Error('unexpected require ' + spec); return modules[spec] }, { async: async () => ({}), asset: (r) => r })
+  const require = Object.assign(pageRequire(modules, required), { async: async () => ({}), asset: (r) => r })
   const exports = page.registrations.length === 1 ? page.registrations[0].factory(require) : undefined
   return { registrations: page.registrations, exports, required }
 }
