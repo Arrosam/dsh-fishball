@@ -47,8 +47,7 @@ export function ops({ ctx, model, world }) {
     pageDisposeAll() { for (const [topic, entry] of topics) { entry.dispose?.(); topics.delete(topic) } return true },
     pageUrls: ({ topic }) => topics.get(topic)?.urls ?? [],
     /**
-     * One of Fishball's tools run in the manager agent's own scope, as its model would call it. DSH 0.2.2
-     * offers the model only run_code directly, so a scripted direct call would be refused before the tool.
+     * Exercise the scoped definition directly; the selected root registry controls model visibility.
      */
     async managerTool({ sessionId, name, args }) {
       const agent = await world.agentOf(sessionId)
@@ -56,7 +55,15 @@ export function ops({ ctx, model, world }) {
       if (!definition) return { offered: false }
       const callId = NAMES.toolCallPrefix + name
       try {
-        return { offered: true, value: await definition.execute(args, { callId, rootCallId: callId, name, arguments: args, agent, signal: new AbortController().signal }) }
+        const deferred = []
+        const turn = { concluded: false }
+        const value = await definition.execute(args, {
+          callId, rootCallId: callId, token: Symbol(callId), name, definition, arguments: args, agent,
+          signal: new AbortController().signal,
+          deferContext(context) { deferred.push(context) },
+          concludeTurn() { turn.concluded = true },
+        })
+        return { offered: true, value, deferred, concluded: turn.concluded }
       } catch (error) { return { offered: true, threw: world.errorInfo(error) } }
     },
     requestCount: () => model.requests.length,
