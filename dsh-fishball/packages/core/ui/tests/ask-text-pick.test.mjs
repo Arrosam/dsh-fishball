@@ -17,7 +17,7 @@
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { deckLive } from './support/deck-live.mjs'
-import { WORDS, answerBody, deckFrame, free, qCard, single } from './support/deck-cards.mjs'
+import { REVIEW_SOURCE, WORDS, answerBody, deckFrame, free, multi, projectedCard, qCard, single } from './support/deck-cards.mjs'
 import { QUIET_MS, SEND_WAYS, assertNoPost, assertPosts, bodiesOf, confirmBy, deckCase, openedWith, pick, pickedLabels, show, sleep, until } from './support/deck-steps.mjs'
 
 const live = deckLive()
@@ -105,3 +105,35 @@ deckCase('ASKTEXT-EP-01', 'review-like flags on a plain question', 'Q4: a plain 
   await assertPosts(d, [answerBody(card, card.questions[0], [], TYPED)], 'text without a choice')
   await assertNoMark(d, 'flags')
 })
+
+/**
+ * EP of the card kind under the same input (Q4), the kinds the plain single-choice case above leaves open: a question
+ * with choiceRequired, no option needing a note (so no text reads as a rejection), the draft replaced by typed text, no
+ * option picked. [row, the card, the expected tag, held]. Only an approval (an approve option) or a review (the Task
+ * Board's review source) holds the text back.
+ */
+const KIND = Object.freeze({ go: 'FBTEST Go', hold: 'FBTEST Hold', typed: 'FBTEST why', flags: Object.freeze({ choiceRequired: true }) })
+const KINDS = Object.freeze([
+  ['a plain multi-choice question', () => qCard([multi('q', 'FBTEST-AT ship which?', [KIND.go, KIND.hold], KIND.flags)]), WORDS.tag.question, false],
+  ['an approval card', () => qCard([single('q', 'FBTEST-AT ship?', [{ label: KIND.go, approve: true }, KIND.hold], KIND.flags)]), WORDS.tag.approval, true],
+  ['a review card', () => projectedCard([single('q', 'FBTEST-AT ship?', [KIND.go, KIND.hold], KIND.flags)], REVIEW_SOURCE), WORDS.tag.review, true],
+])
+for (const [row, make, tag, held] of KINDS) {
+  deckCase('ASKTEXT-EP-01', row, 'Q4: ' + row + ' with choiceRequired (options ' + KIND.go + ', ' + KIND.hold + '), nothing clicked, the draft "' + KIND.typed + '" → nothing checked; ' + (held ? 'the choice line "Choose ' + KIND.go + ' or ' + KIND.hold + '", Enter posts nothing' : 'no choice line, Enter → ONE POST {selected: [], custom: "' + KIND.typed + '"}'), async (t) => {
+    const card = make()
+    const d = await opened(t, deckFrame([card, nextCard()]))
+    await d.setDraft(KIND.typed)
+    await until(d, (x) => x.draft === KIND.typed && (x.deck.front.choiceNeeded ?? []).length === (held ? 1 : 0))
+    await sleep(QUIET_MS)
+    const s = await d.state()
+    assert.equal(s.deck.front.tag, tag, 'precondition: the card kind')
+    assert.deepEqual([pickedLabels(s), s.deck.front.choiceNeeded ?? []], [[], held ? [WORDS.choiceNeeded.en([KIND.go, KIND.hold])] : []], row + ': nothing checked; the choice line ' + (held ? 'holds the text back' : 'never shows'))
+    if (held) {
+      await d.enter()
+      await assertNoPost(d, row + ': text without a choice')
+      return
+    }
+    await confirmBy(d, () => d.enter())
+    await assertPosts(d, [answerBody(card, card.questions[0], [], KIND.typed)], row)
+  })
+}
