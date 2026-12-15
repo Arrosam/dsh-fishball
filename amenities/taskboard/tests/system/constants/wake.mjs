@@ -14,15 +14,30 @@
  * rather than ending the turn; ending it changes nothing). The old fixed per-status instruction sentences are gone, so
  * rows tell an entry's kind by its head's status and, for unattended in_progress work, by its offer to attach a session.
  */
+/*
+ * Superseded in part by the owner's mixed presentation (2026-12-15): one turn is one notice. A turn only one task woke
+ * keeps that task's own notice unchanged (its follow-up "Task board: 1 task needs your follow-up." notice, or a watch's
+ * fire as its one sentence); from two woken tasks on, one summary heading "Task board: <n> tasks need your follow-up."
+ * leads one entry per task (never numbered), each head carrying "; woken <w>×" only when w ≥ 2 and "; unprocessed for
+ * <age>" (since its first queued wake of the unhandled run). The old "the longest-standing has woken you <k>× over
+ * <age>" headline and the per-entry "woken <w>× since <age> ago" are gone.
+ */
 const LABEL = Object.freeze({ why: 'Why now: ', clears: 'Clears when: ', options: 'Options:', quiet: 'If nothing applies yet: ', entryWhy: 'Why:' })
 export const BOARD_WAKE = Object.freeze({
   label: LABEL,
-  /** The headline: [whole, n, task(s) need(s), k, age]. */
-  headline: /^Task board: (\d+) (task needs|tasks need) you; the longest-standing has woken you (\d+)× over (\d+[smhd](?: \d+[smhd])?)\.$/,
-  /** The headline's start for `n` tasks. */
-  headlineStart: (n) => 'Task board: ' + n + (n === 1 ? ' task needs you;' : ' tasks need you;'),
-  /** Clears when: ending the turn does NOT stop the wake. */
-  notStopped: /\bnot stop/i,
+  /** The heading line of a follow-up (one task) or of a grouped turn (n tasks). */
+  heading: (n) => 'Task board: ' + n + (n === 1 ? ' task needs your' : ' tasks need your') + ' follow-up.',
+  /** Any such heading line. */
+  headingLine: /^Task board: \d+ tasks? needs? your follow-up\.$/,
+  /** A grouped entry's tally pieces in its head; the count is written only from `countFrom` on. */
+  tally: Object.freeze({ countFrom: 2, count: (w) => '; woken ' + w + '×', unprocessed: (age) => '; unprocessed for ' + age, anyCount: '; woken ', anyAge: '; unprocessed for ' }),
+  /** A numbered entry ("1. ", "1) ", "#1 ") at a line start: entries are never numbered. */
+  numbered: /^\s*(?:\d+[.)]|#\d+)\s/m,
+  /**
+   * Ending the turn does NOT stop the wake. Since the wake queue (card H, 53d84c888) the Clears-when line says it as the
+   * idle rule below and the quiet exit says it outright; the old "does NOT stop it" wording is gone from Clears when.
+   */
+  notStopped: 'ending it changes nothing',
   /** The board requests follow-up; core owns the idle handoff. */
   idleRule: 'The board requests follow-up after every completed turn until the work is handled.',
   /** The prompt guide's wording of the same rule. */
@@ -31,8 +46,6 @@ export const BOARD_WAKE = Object.freeze({
   oldGaps: Object.freeze(['at least 30s apart', 'once you have been idle for', /\b30 ?s\b/]),
   /** The quiet exit names the non-waking choices (v4 §5.2: "choose blocked with a hook"; watching and todo are gone from it). */
   quietChoices: Object.freeze(['blocked']),
-  /** "woken <w>× since <age> ago" on an entry. */
-  woken: (w, age) => 'woken ' + w + '× since ' + age + ' ago',
   /** An option line (lettered, possibly indented). */
   option: /^\s*[A-Z]\. /,
   /** The tool an unattended in_progress task (no session) or an unstaffed step offers first. */
@@ -142,6 +155,9 @@ export const WATCH_WAKE = Object.freeze({
   migratedTodo: 'it was To do before Task Board v4 (no backlog status): start it, block it with a hook, or drop it; ',
   /** The owner's instruction repeated after each settled stop while its unit awaits Fishball. */
   ownerRepeat: (k) => 'Task board: repeat ' + k + " of the owner's instruction below",
+  /** A fire's own notice when its task alone woke Fishball: one sentence naming the watch, how it fired and its task. */
+  notice: ({ hookTitle, hookKind, evidence, id, title, note }) => 'Task board: watch ' + JSON.stringify(hookTitle) + ' fired for watching task ' + id + ' '
+    + JSON.stringify(title) + ' (' + hookKind + '): ' + evidence + '.' + (note ? ' Reaction (quoted): ' + JSON.stringify(note) : ' React as its title says.'),
   /** The watch notice's wake-cause prefix (one cause per fire: watch:<armId>). */
   cause: (armId) => 'watch:' + armId,
 })

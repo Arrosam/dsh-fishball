@@ -123,7 +123,8 @@ function boardPorts(ctx) {
     const content = []
     const items = ready.map((record) => {
       const start = content.length
-      content.push(...view.present(record))
+      // As core's assembleWake: each member sees the message's board members (the mixed presentation, 2026-12-15).
+      content.push(...view.present(record, ready))
       record.sent = true
       if (record.notice) record.notice.startedTurn = true
       const { seq, origin, source, key, class: wakeClass } = record

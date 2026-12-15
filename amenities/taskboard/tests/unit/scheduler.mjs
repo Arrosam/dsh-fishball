@@ -34,7 +34,7 @@ export function boardScheduler(t, doc, { newId, states = {}, runPoll = async () 
   const store = memoryStore(doc)
   const notices = []
   let at = START
-  const host = wakeHost(notices, { settled })
+  const host = wakeHost(notices, { settled, now: () => at })
   let scheduler
   const make = () => {
     scheduler = createScheduler({
@@ -120,7 +120,7 @@ await importFacts(seed)
 export const completed = (seq) => seq == null ? undefined : { sessionId: 'fbtest-manager', seq, outcome: 'completed' }
 
 /** Memory manager: accept occurrences, then render and settle through the board's live source. */
-export function wakeHost(notices, { attempts = [], refuse = () => false, deliverable = () => true, settled = () => true } = {}) {
+export function wakeHost(notices, { attempts = [], refuse = () => false, deliverable = () => true, settled = () => true, now } = {}) {
   let source
   let seq = 0
   const accepted = new Set()
@@ -138,8 +138,9 @@ export function wakeHost(notices, { attempts = [], refuse = () => false, deliver
     }
     if (!batch.length) return
     notices.push({
-      wake: batch.some(record => record.wake), dedupeKey: boardEventKey(batch[0].key),
-      text: batch.flatMap(record => source.present(record)).map(part => part.text).join('\n'),
+      wake: batch.some(record => record.wake), dedupeKey: boardEventKey(batch[0].key), keys: batch.map(record => record.key),
+      // As core's assembleWake: each member sees the message's board members (the mixed presentation, 2026-12-15).
+      text: batch.flatMap(record => source.present(record, batch)).map(part => part.text).join('\n'),
     })
     for (const record of batch) void source.settle(record, 'admitted')
   }
@@ -149,7 +150,8 @@ export function wakeHost(notices, { attempts = [], refuse = () => false, deliver
     for (const event of [input].flat()) {
       if (accepted.has(event.key)) continue
       accepted.add(event.key)
-      pending.set(event.key, { ...event, seq: ++seq })
+      // As core's queue: the time a record was added (its unprocessed age starts there), when the fixture has a clock.
+      pending.set(event.key, { ...event, seq: ++seq, ...(now ? { timeMs: now() } : {}) })
     }
     queueMicrotask(drain)
   } }
@@ -201,7 +203,7 @@ export function schedulerFixture(t, { titles = ['Watchable task'], kind = FIXTUR
   const notices = []
   const attempts = []
   let at = START
-  const host = wakeHost(notices, { attempts, refuse, deliverable, settled })
+  const host = wakeHost(notices, { attempts, refuse, deliverable, settled, now: () => at })
   const makeScheduler = () => {
     const made = createScheduler({
       store,

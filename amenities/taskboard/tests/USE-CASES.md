@@ -244,10 +244,10 @@ oracle now ends "…need(s) you;" (the headline goes on with the streak); the en
 
 | id | file | technique | case |
 |---|---|---|---|
-| TBWN-UC-01 | wake-notice | UC | one stop, two in_progress tasks (no session / idle session): headline "2 tasks need you; … woken you 1× over 0s.", Why now, Clears when (does NOT stop; the board wakes you again as soon as you are idle after each of your turns, no 30 s wording), quiet exit (blocked, watching); each entry: head, age in status (5m), "woken 1× since 0s ago", Why, lettered options with every allowed move, taskboard_attach / the idle session |
-| TBWN-DT-01 | wake-notice | DT | unlocked blocked task: options = the table's blocked targets, never watching; fired watch: the watch named, in_progress moves and taskboard_attach |
+| TBWN-UC-01 | wake-notice | UC | one stop, two in_progress tasks (no session / idle session), one notice grouped (the owner's mixed presentation, 2026-12-15): one heading "Task board: 2 tasks need your follow-up.", Why now, Clears when (follow-up after every completed turn, no 30 s wording), quiet exit (blocked; ending the turn changes nothing), once each; no numbered entries; each entry: head, age in status (5m), no count on a first wake, "unprocessed for 0s", Why, lettered options with every allowed move, taskboard_attach / the idle session |
+| TBWN-DT-01 | wake-notice | DT | one task alone keeps its unchanged notice (no tally): unlocked blocked task: options = the table's blocked targets, never watching; fired watch: the fire is its one sentence, then its follow-up entry names the watch, its moves and taskboard_attach |
 | TBWN-EP-01 | wake-notice | EP | a hostile title is JSON-quoted and never starts a line |
-| TBWN-ST-01 | wake-notice | ST | streak {since, count}: 1, 2, (restart) 3 with since kept; a second task's own 1; headline k = highest, age = earliest; no longer due → removed; due again → 1 |
+| TBWN-ST-01 | wake-notice | ST | streak {since, count} per admitted wake: 1, 2 (alone: no tally shown), (restart) 3 with since kept; grouped with a second task: "woken 3×; unprocessed for 1m" beside its own first (no count, 0s); no longer due → removed; due again → 1 |
 | TB-OWNER-DELIVERY-01 | owner-action-delivery | ST | (updated) the owner instruction's second wake (its first repeat) carries "repeat 1" |
 | TBPF-ST-03 | procedure-flow | UC | (updated) the completed procedure's wake entry has a Why line and an option filing the review (awaiting_review), no fixed sentence |
 | TBO-BVA-13 / TBO-ST-12 (assertOneReopenWake) | owner-reopen, owner-action-delivery | EP | (updated) the reopen entry's options name taskboard_attach, watching and dropped, never awaiting_review |

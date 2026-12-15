@@ -213,7 +213,7 @@ test('TBWP-FACT-SIBLING: retry after hold and close admits only the surviving si
 
 // v4 §1.2, "Decisions taken in the build": a fired watching task wakes after each settled turn until Fishball re-arms it
 // (quiet until it fires again, then one new watch wake) or drops it (quiet for good).
-test('TBWP-ST-03: a fired watching task repeats at the next stop; re-armed it is quiet (armed, no wake) until its watch fires again; dropped it never wakes', async (t) => {
+test('TBWP-ST-03: a fired watching task repeats at the next stop; re-armed it is quiet (armed, no wake) until its watch fires again, which wakes once with the fire\'s own sentence (it alone woke Fishball); dropped it never wakes', async (t) => {
   const { fixture } = await firedTask(t)
   fixture.advance(TEST_INTERVAL_MS)
   await fixture.evaluate('s2')
@@ -225,8 +225,10 @@ test('TBWP-ST-03: a fired watching task repeats at the next stop; re-armed it is
   wakesSoFar(fixture, 2, 'an armed watching task is quiet')
   fixture.advance(WATCH.intervalMs)
   await fixture.evaluate('s4')
-  assert.equal(fixture.read().watch?.state, WATCH_TEXT.state.fired, 'the re-armed watch fired again')
-  assert.ok(fired(wakesSoFar(fixture, 3, 'the second fire wakes').text))
+  const task = fixture.read()
+  assert.equal(task.watch?.state, WATCH_TEXT.state.fired, 'the re-armed watch fired again')
+  // The owner's mixed presentation (2026-12-15): the second fire woke Fishball for this task alone, so it is its sentence.
+  assert.equal(wakesSoFar(fixture, 3, 'the second fire wakes').text, WATCH_WAKE.notice({ hookTitle: WATCH.title, hookKind: WATCH.kind, evidence: WATCH_TEXT.evidence.poll, id: task.id, title: task.title }))
   assert.equal((await fixture.update(STATUS.dropped)).status, STATUS.dropped)
   fixture.advance(TEST_INTERVAL_MS)
   await fixture.evaluate('s5')

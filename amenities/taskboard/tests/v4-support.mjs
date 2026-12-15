@@ -16,6 +16,7 @@ import { emptyDoc, openStore } from '../src/store.js'
 import { saveWatch } from '../src/watches.js'
 import { refusalValue } from '../src/input.js'
 import { START, ids, completed, importFacts, wakeHost } from './unit/scheduler.mjs'
+import { BOARD_WAKE, WATCH_WAKE } from './system/constants/wake.mjs'
 
 export { START }
 export const json = (value) => JSON.stringify(value)
@@ -80,6 +81,10 @@ export const WAKE = Object.freeze({
   mustWait: 'Must wait for an outside event → taskboard_write_watch_hook {instruction, task} for a watching task, then status "blocked" with a "dependency" hook on it',
   migratedTodo: 'it was To do before Task Board v4 (no backlog status): start it, block it with a hook, or drop it; ',
   repeat: (k) => 'Task board: repeat ' + k + ' of the owner\'s instruction below',
+  /** The owner's mixed presentation (2026-12-15): a fire whose task alone woke Fishball is its one sentence. */
+  fireNotice: WATCH_WAKE.notice,
+  /** The one heading of a turn that `n` tasks woke. */
+  heading: BOARD_WAKE.heading,
   entries: (text) => {
     const out = []
     for (const line of String(text).split('\n')) {
@@ -145,12 +150,12 @@ export async function v4World(t, { limits = {}, states = {}, runPoll = async () 
   const caps = Object.freeze({ openTasks: 500, closedTasks: 500, watchHooks: 500, ...limits })
   const store = await memoryBoardStore(doc, () => caps)
   const notices = []
-  const host = wakeHost(notices)
+  let at = START
+  const host = wakeHost(notices, { now: () => at })
   const stateOf = (binding) => states[binding.sessionId] ?? SESSION_STATE.idle
   await importFacts(store, stateOf, host.manager)
   const commits = []
   store.onChange((after) => commits.push(after))
-  let at = START
   let stops = 0
   const scheduler = createScheduler({
     store, now: () => at, newId, stateOf, ...host, logger: { warn: () => {} }, runPoll,
