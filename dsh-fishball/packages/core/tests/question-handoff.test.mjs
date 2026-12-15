@@ -28,6 +28,8 @@ test('Settled replay rejects the whole batch', async t => {
   assert.deepEqual(await w.submit([open, original]), refused)
   assert.deepEqual(w.frame(), before)
   assert.deepEqual(await w.submit([original]), refused)
+  await w.withdraw(open.cardId)
+  assert.deepEqual(await w.submit([open]), { ok: false, code: 'expired' })
 })
 
 test('Trailing content invalidates an attachment reply', async t => {
