@@ -87,13 +87,14 @@ export function fakeTimers() {
  */
 export function fakeAgent() {
   const listeners = new Map()
+  const session = { id: 'fbtest-unit-session', header: { createdAt: Date.now() } }
   let idleWaiters = []
   const agent = {
     busy: false,
     get status() { return agent.busy ? DSH.running : DSH.idle },
     followups: [],
-    get id() { return this.session.id },
-    session: { id: 'fbtest-unit-session', header: { createdAt: Date.now() } },
+    id: session.id,
+    session,
     inbox: { nextTurn: [], nextStep: [], remove() {} },
     ctx: {
       on(name, fn) {
