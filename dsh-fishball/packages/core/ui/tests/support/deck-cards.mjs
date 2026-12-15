@@ -73,6 +73,8 @@ export const HOOK = Object.freeze({
   figure: '[data-fishball-deck-front] figure.fb-deck-figure', viewer: '[data-fishball-deck-viewer]',
   backTab: (key) => '.fb-deck-layer.fb-deck-back[data-key=' + JSON.stringify(String(key)) + '] .fb-deck-tab',
   retry: '[data-fishball-stream-retry]',
+  /** The wake-queue rewrite (32d4929de): the deck's Retry of an answer whose result is uncertain (no answer, a 5xx). */
+  answerRetry: '[data-fishball-deck-retry]',
 })
 
 /**
