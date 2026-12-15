@@ -25,7 +25,9 @@ row(world, 'TBW-ST-01', 'notice-run turns', '(updated, §0, v4) an unattended in
   await tb.wakesUntil(prog, mark, 2)
   await tb.quiet()
   const [prior, title] = [await tb.task(prog), (await tb.task(blocked)).title]
-  const wakes = await tb.wakesOf(prog, mark)
+  const batches = await tb.wakeBatches(mark)
+  const naming = (id) => batches.filter((batch) => batch.text.includes(id))
+  const wakes = naming(prog)
   assert.deepEqual([(await tb.call('turnEnds', { sessionId: tb.manager })).length - ends, wakes.map((n) => n.startedTurn)], [2, [true, false]], 'two stops, one wake each: ' + json(wakes.map((n) => n.text)))
   assert.ok(wakes[1].dedupeKey !== wakes[0].dedupeKey, 'a new key')
   for (const n of wakes) {
@@ -33,7 +35,7 @@ row(world, 'TBW-ST-01', 'notice-run turns', '(updated, §0, v4) an unattended in
     assert.ok(n.text.includes(WAKE_ENTRY.head(blocked, title, STATUS.blocked)), n.text)
     assertStepEntry(n, gate.task, 'B')
   }
-  assert.deepEqual(await tb.wakesOf(gate.id, mark), wakes, 'the gate wakes with the same notices, no third')
+  assert.deepEqual(naming(gate.id), wakes, 'the gate wakes with the same notices, no third')
   const { s } = await staff(tb, gate.id, 'B', { running: true })
   await tb.taskWhen(gate.id, (t) => t.status === STATUS.inProgress && sessionOf(t, s)?.state === SESSION_STATE.running, 'the next step runs')
   await tb.quiet()

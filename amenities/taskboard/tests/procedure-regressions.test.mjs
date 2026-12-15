@@ -233,7 +233,7 @@ row(world, 'TBPS-R-08', 'sidebar per step', 'a step entering blocked sends exact
 })
 
 // ---------------------------------------------------------------- R9: the heading counts tasks
-row(world, 'TBPS-R-09', 'heading counts tasks', 'one task with two due steps (A idle, B unstaffed): the wake reads "' + PARALLEL.heading(1) + '" with two step entries', async (tb) => {
+row(world, 'TBPS-R-09', 'heading counts tasks', 'one task with two due steps (A idle, B unstaffed): the wake reads "' + PARALLEL.heading + '" with two step entries', async (tb) => {
   const id = await startedTask(tb, 'R9', SPEC)
   const { s } = await staff(tb, id, 'A')
   await tb.taskWhen(id, stateIs(s, SESSION_STATE.idle), 'A idle')

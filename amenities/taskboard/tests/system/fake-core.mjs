@@ -71,6 +71,7 @@ const registry = (map) => Object.freeze({ register(key, provider) { map.set(key,
 function boardPorts(ctx) {
   const pending = new Map()
   const listeners = new Set()
+  let batchSeq = 0
   let seq = 0
   let view
   let imported
@@ -103,9 +104,19 @@ function boardPorts(ctx) {
   function dispatch() {
     if (!view) return
     for (const record of pending.values()) if (!record.sent && view.isObsolete(record)) settle(record, FAKE_CORE.discarded)
+    if (turn) return
+    const ready = [...pending.values()].filter((record) => !record.sent && view.isCurrent(record))
+    // Observe the first eligible presentation, not the queue's fallback caption.
+    // Only user/message below admits a record, even when we preview a whole batch.
+    for (const record of ready) {
+      if (!record.notice || record.observed) continue
+      record.observed = true
+      record.notice.at = Date.now()
+      record.notice.text = view.present(record).map(({ text }) => text).join(FAKE_CORE.separator)
+      state.notices.push(record.notice)
+    }
     if (!state.turnBudget) return
     const agent = state.manager && ctx.get('agents')?.get(state.manager)
-    const ready = [...pending.values()].filter((record) => !record.sent && view.isCurrent(record))
     if (!agent || !ready.some(({ wake }) => wake)) return
     const content = []
     const items = ready.map((record) => {
@@ -141,16 +152,15 @@ function boardPorts(ctx) {
   })
   async function enqueueWake(input) {
     // Record one observation per occurrence, even for an atomic group refused by the case.
+    const batch = ++batchSeq
     for (const event of [input].flat()) {
       const { key, source: pluginId, summary, wake } = event
       const duplicate = state.keys.has(key)
       const receipt = state.refuse ? FAKE_CORE.refused : duplicate ? FAKE_CORE.receipt.duplicate : wake ? FAKE_CORE.receipt.queued : FAKE_CORE.receipt.held
       const notice = { pluginId, dedupeKey: key, text: summary, wake, at: Date.now(), receipt, startedTurn: false }
-      state.notices.push(notice)
-      if (duplicate || state.refuse) continue
-      const record = store(event)
-      record.notice = notice
-      if (view?.isCurrent(record)) notice.text = view.present(record).map(({ text }) => text).join(FAKE_CORE.separator)
+      if (Array.isArray(input)) notice.batch = batch
+      if (duplicate || state.refuse) state.notices.push(notice)
+      else store(event).notice = notice
     }
     if (state.refuse) throw Object.assign(new Error(FAKE_CORE.refused), { code: FAKE_CORE.refused })
     dispatch()

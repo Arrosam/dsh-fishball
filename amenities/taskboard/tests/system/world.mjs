@@ -184,6 +184,13 @@ export class Taskboard {
   notices(from = 0) { return this.call('coreNotices', { from }) }
   async noticesOf(taskId, from = 0) { return (await this.notices(from)).filter((n) => String(n.text).includes(taskId)) }
   async wakes(from = 0) { return (await this.notices(from)).filter(isWake) }
+  /** Each array passed to enqueueWake is one atomic follow-up, with one live block per task. */
+  async wakeBatches(from) {
+    const groups = Map.groupBy(await this.wakes(from), (n) => n.batch ?? n)
+    return Array.from(groups.values(), (items) => ({
+      ...items[0], items, text: items.map((n) => n.text).join(FAKE_CORE.separator),
+    }))
+  }
   async wakesOf(taskId, from = 0) { return (await this.noticesOf(taskId, from)).filter(isWake) }
   async heldOf(taskId, from = 0) { return (await this.noticesOf(taskId, from)).filter((n) => !isWake(n)) }
   /** Waits until the manager is idle and nothing (notices, judge calls) changes for WAIT.quietMs. */

@@ -102,7 +102,9 @@ export const entriesOf = (text) => WAKE_ENTRY.entries(text)
 export const entriesOfStep = (notice, stepId) => entriesOf(notice.text).filter((lines) => lines.some((l) => l.trim().startsWith(PARALLEL.stepPrefix(stepId))))
 export const entriesOfTask = (notice, id) => WAKE_ENTRY.ofTask(notice.text, id)
 export function assertHeading(notice, n) {
-  assert.ok(notice.text.startsWith(PARALLEL.heading(n)), 'the heading counts ' + n + ' task(s): ' + notice.text)
+  const records = notice.items ?? [notice]
+  assert.equal(records.length, n, 'one heading per task')
+  for (const record of records) assert.ok(record.text.startsWith(PARALLEL.heading), 'one task per heading: ' + record.text)
 }
 /**
  * Step `name` of `task` (as read before the stop: the head's task status and the step's own status) has exactly one
