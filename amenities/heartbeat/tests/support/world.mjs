@@ -58,7 +58,24 @@ export async function until(predicate, ms = WAIT.untilMs) {
 }
 
 /** The current DSH's modules every world needs, imported once. */
-const host = () => Promise.all([importDsh(DSH.cordis), importDsh(DSH.loader), importDsh(DSH.session), importDsh(DSH.llm)])
+const host = () => Promise.all([importDsh(DSH.cordis), importDsh(DSH.loader), importDsh(DSH.store), importDsh(DSH.llm)])
+
+// DSH 0.3 prepares a session over validated data before entering it in the live store.
+async function sessionFactory(ctx, SessionStore) {
+  const [{ checkSessionLog }, { ArraySessionData, SessionDataService }] = await Promise.all([
+    importDsh(DSH.session), importDsh(DSH.data),
+  ])
+  await ctx.plugin(SessionDataService)
+  await ctx.plugin(SessionStore)
+  return (seed) => {
+    const log = checkSessionLog(seed?.id ?? randomUUID(), undefined, seed?.events, undefined, 'snapshot')
+    const data = new ArraySessionData(log, ctx.sessionData)
+    const session = ctx.sessions.prepare(data, { mode: seed ? 'restore' : 'create' })
+    ctx.sessions.enter(session)
+    ctx.sessions.announce(session)
+    return session
+  }
+}
 
 /** dsh-agent-loop Inbox.claim: all of next-step, then one queued turn. */
 const CLAIM = Object.freeze([[DSH.inbox.nextStep, Infinity], [DSH.inbox.nextTurn, 1]])
@@ -167,9 +184,9 @@ export class SessionLog {
 export async function openLog(t) {
   const [{ Context }, , { SessionStore, appendPluginRecord }, { createUserMessage }] = await host()
   const ctx = new Context()
-  await ctx.plugin(SessionStore)
+  const createSession = await sessionFactory(ctx, SessionStore)
   t.after(() => ctx.fiber.dispose())
-  return new SessionLog(ctx.sessions.create(), { createUserMessage, appendPluginRecord })
+  return new SessionLog(createSession(), { createUserMessage, appendPluginRecord })
 }
 
 /** A registry with DSH's `register(definition) → dispose` shape that keeps what is registered. */
@@ -281,7 +298,7 @@ async function openWorld(modules, home, options) {
   // An idle gate: while held, live.whenIdle() stays pending (the agent is not idle yet).
   let idleGate
   ctx.logger.exporter({ levels: { default: DSH.allLevels }, export: (m) => logs.push({ name: m.name, type: m.type, text: m.args.map((a) => (typeof a === 'string' ? a : json(a))).join(' ') }) })
-  await ctx.plugin(SessionStore)
+  const createSession = await sessionFactory(ctx, SessionStore)
   await ctx.plugin(Loader)
   const loader = ctx.loader
   const global = recordingRegistry()
@@ -327,7 +344,7 @@ async function openWorld(modules, home, options) {
     registration.fibers.add(fiber)
   }
   function createManager() {
-    const session = seedFrom ? ctx.sessions.create(seedFrom.id, { seed: seedFrom.events }) : ctx.sessions.create()
+    const session = createSession(seedFrom)
     manager.live = { id: session.id, session, ctx: agentBase, whenIdle: () => idleGate?.promise ?? Promise.resolve() }
     manager.log = logOf(session)
   }
@@ -435,7 +452,7 @@ async function openWorld(modules, home, options) {
       return { end: (reason) => written(() => end(reason)) }
     },
     /** A SessionLog over another session of the store (a managed worker, say). */
-    otherLog: () => logOf(ctx.sessions.create()),
+    otherLog: () => logOf(createSession()),
     inject: (sources, target) => written(() => manager.log.inject(sources, target)),
     /** One splice of messages that already exist (the same ids again). */
     reinject: (messages, target) => written(() => manager.log.splice(messages, target)),
@@ -481,7 +498,7 @@ async function openWorld(modules, home, options) {
     /** The manager session's id and log, for a later world to resume (`seedFrom`). */
     snapshot: () => ({ id: manager.live.id, events: manager.live.session.snapshotEvents() }),
     /** An agent of another session (a managed worker, say). */
-    foreignAgent() { const session = ctx.sessions.create(); return { id: session.id, session } },
+    foreignAgent() { const session = createSession(); return { id: session.id, session } },
     linesWith: (needle) => logs.filter((l) => l.text.includes(needle)),
     warnings: () => logs.filter((l) => l.type === DSH.warn),
     /** Warning and error lines: what "logged as a failure" may be. */

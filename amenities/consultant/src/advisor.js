@@ -9,15 +9,15 @@
 export const name = 'fishball-consultant-advisor'
 export const inject = ['tools']
 
-// A deployment executor can supply its own tools (PTC advertises run_code even with no
-// definitions). Own both model visibility and raw dispatch at the consultant preset scope.
-const TOOL_DENIAL = 'The advisory-only consultant cannot execute tools.'
-const ADVISORY_EXECUTOR = Object.freeze({
-  describe() { return { schemas: [], knownNames: [] } },
-  async execute() { throw new Error(TOOL_DENIAL) },
+// PTC can offer run_code even with no inherited definitions. Select an empty root
+// at the preset: getAll controls declarations and get controls raw dispatch.
+const ADVISORY_ROOT = Object.freeze({
+  include() { return () => {} }, // Never retain or delegate to host registrations.
+  getAll() { return [] },
+  get() { return undefined },
 })
 
 export function apply(ctx) {
   ctx.tools.restrict({ allow: [] })
-  ctx.tools.setExecutor(ADVISORY_EXECUTOR)
+  ctx.tools.setRoot(ADVISORY_ROOT)
 }
