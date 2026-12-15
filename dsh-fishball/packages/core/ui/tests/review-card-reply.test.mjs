@@ -1,8 +1,10 @@
 /**
  * The unified card reply (the owner's review-card-reply v2, 2026-12-15), black box in the live deck page
  * (./support/deck-live.mjs), from the requirements alone:
- * U1 a click on an option of a single-choice card (review, approval, question alike) only SELECTS it: no request, the
- *    composer's visible text unchanged; the selection rides as an invisible mark (U+2060 WORD JOINER) in DSH's draft.
+ * U1 a click on an option of a single-choice review or approval card only SELECTS it: no request, the composer's visible
+ *    text unchanged; the selection rides as an invisible mark (U+2060 WORD JOINER) in DSH's draft. A plain question
+ *    writes the option's label as editable text instead (the owner's ruling, 2026-12-15, correcting the reading that
+ *    marked every question; ask-text-pick.test.mjs), so the U7/U8 rows use an approval card.
  * U2 only a send (Enter or DSH's Send button) posts, exactly ONE answer: the selected option plus the text (if any).
  * U3 the mark never reaches the posted answer, nor a chat message; pasted or copied text never carries it in or out.
  * U4 a needsNote option without text is held back with "“A” needs text" / "「A」需填写文字"; nothing posted. Text with no
@@ -228,11 +230,15 @@ deckCase('RCR-ST-05', 'chat send strips a left mark', 'U3: the deck closed; the 
   assert.deepEqual(await bodiesOf(d), [], 'no answer posted')
 })
 
-/** A plain single-choice question (no choiceRequired): the case where a lost selection would post the note alone. */
-const plainCard = () => qCard([single('q', 'FBTEST-RCR which?', ['FBTEST A', 'FBTEST B'])])
+/**
+ * An approval single-choice question without choiceRequired (both options accepting, so both carry the mark): the case
+ * where a lost selection would post the note alone. Only an approval or a review carries the mark (the owner's ruling,
+ * 2026-12-15); a plain question writes its label (ask-text-pick.test.mjs).
+ */
+const plainCard = () => qCard([single('q', 'FBTEST-RCR which?', [{ label: 'FBTEST A', approve: true }, 'FBTEST B'])])
 const [OPT_A, OPT_B] = ['FBTEST A', 'FBTEST B']
 
-deckCase('RCR-ST-06', 'reload keeps the selection', 'U7: a plain single-choice card; ' + OPT_B + ' clicked and a note typed; the page reloads and DSH restores the same draft (mark included) → ' + OPT_B + ' shows selected again; Enter → ONE POST {selected: [' + OPT_B + '], custom: the note}, never the note alone', async (t) => {
+deckCase('RCR-ST-06', 'reload keeps the selection', 'U7: an approval single-choice card without choiceRequired; ' + OPT_B + ' clicked and a note typed; the page reloads and DSH restores the same draft (mark included) → ' + OPT_B + ' shows selected again; Enter → ONE POST {selected: [' + OPT_B + '], custom: the note}, never the note alone', async (t) => {
   const card = plainCard()
   const frame = deckFrame([card, nextCard()])
   const d = await opened(t, frame)
@@ -253,7 +259,7 @@ deckCase('RCR-ST-06', 'reload keeps the selection', 'U7: a plain single-choice c
   await assertNoMarkPosted(d, 'after the reload')
 })
 
-deckCase('RCR-ST-07', 'undo restores mark and selection', 'U7: a plain single-choice card (history kept); ' + OPT_A + ' clicked, a note typed; the mark deleted → nothing selected; undo → the mark AND ' + OPT_A + ' back; redo → both gone again; undo once more and Enter → ONE POST {selected: [' + OPT_A + '], custom: the note}', async (t) => {
+deckCase('RCR-ST-07', 'undo restores mark and selection', 'U7: an approval single-choice card without choiceRequired (history kept); ' + OPT_A + ' clicked, a note typed; the mark deleted → nothing selected; undo → the mark AND ' + OPT_A + ' back; redo → both gone again; undo once more and Enter → ONE POST {selected: [' + OPT_A + '], custom: the note}', async (t) => {
   const card = plainCard()
   const d = await opened(t, deckFrame([card, nextCard()]), { history: true })
   const s0 = await select(d, OPT_A)
@@ -277,7 +283,7 @@ deckCase('RCR-ST-07', 'undo restores mark and selection', 'U7: a plain single-ch
   await assertPosts(d, [answerBody(card, card.questions[0], [OPT_A], NOTE)], 'after the undo')
 })
 
-deckCase('RCR-EP-04', 'Skip over the mark alone', 'U8: a plain single-choice card; ' + OPT_A + ' clicked (the draft holds only the mark) → one Skip click skips at once: no confirmation tooltip, ONE POST {selected: []}', async (t) => {
+deckCase('RCR-EP-04', 'Skip over the mark alone', 'U8: an approval single-choice card without choiceRequired; ' + OPT_A + ' clicked (the draft holds only the mark) → one Skip click skips at once: no confirmation tooltip, ONE POST {selected: []}', async (t) => {
   const card = plainCard()
   const d = await opened(t, deckFrame([card, nextCard()]))
   const s0 = await select(d, OPT_A)

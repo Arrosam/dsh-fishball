@@ -157,11 +157,11 @@ async function keptOnB(t) {
 
 // ============================================================================ R4 the owner's repro, R3 options per card
 for (const [way, press] of SEND_WAYS) {
-  deckCase('DECK-DRAFT-ST-01', 'owner repro, ' + way, 'R4/R3 (the owner\'s M1 repro): two single-choice cards with the same options; Lint picked on A (v2: selected, only the invisible mark in the composer, A shows it); B\'s tab clicked → the composer holds B\'s own (empty) draft and B shows nothing picked; ' + way + ' → nothing posted, B still in front with nothing picked; A\'s tab → A\'s draft back (the mark) and Lint picked again; Enter → A answered with Lint', async (t) => {
+  deckCase('DECK-DRAFT-ST-01', 'owner repro, ' + way, 'R4/R3 (the owner\'s M1 repro): two single-choice cards with the same options; Lint picked on A (written into the composer, A shows it); B\'s tab clicked → the composer holds B\'s own (empty) draft and B shows nothing picked; ' + way + ' → nothing posted, B still in front with nothing picked; A\'s tab → A\'s draft back (Lint) and Lint picked again; Enter → A answered with Lint', async (t) => {
     const [A, B] = [choiceCard('A'), choiceCard('B')]
     const d = await deckOf(t, [A, B])
     await pick(d, [DR.labels[0]])
-    let s = await until(d, (x) => x.draft === WORDS.mark)
+    let s = await until(d, (x) => x.draft === DR.labels[0])
     assert.deepEqual(pickedLabels(s), [DR.labels[0]], 'A shows Lint picked')
     await switchFor(d, B, '')
     s = await d.state()
@@ -173,10 +173,10 @@ for (const [way, press] of SEND_WAYS) {
     s = await d.state()
     assert.equal(s.deck.front.key, entryKey(B), 'B stays in front')
     assert.deepEqual(pickedLabels(s), [], 'B still shows nothing picked')
-    await switchFor(d, A, WORDS.mark)
+    await switchFor(d, A, DR.labels[0])
     s = await until(d, (x) => pickedLabels(x).length === 1)
     assert.deepEqual(pickedLabels(s), [DR.labels[0]], 'A shows Lint picked again')
-    assert.deepEqual(await d.setDrafts(), ['', WORDS.mark], 'B\'s empty draft, A\'s draft back (the pick itself is no whole-draft write)')
+    assert.deepEqual(await d.setDrafts(), [DR.labels[0], '', DR.labels[0]], 'the pick, B\'s empty draft, A\'s draft back')
     await confirmBy(d, () => d.enter())
     await assertPosts(d, [answerBody(A, A.questions[0], [DR.labels[0]])], 'A answered with its own option')
   })
@@ -327,7 +327,7 @@ deckCase('DECK-DRAFT-ST-04', 'in flight, refused', 'R6: B holds a kept draft; A 
   const body = answerBody(A, A.questions[0], [], DR.a, [DR.att.a1])
   await assertPosts(d, [body, body], 'resent')
 })
-deckCase('DECK-DRAFT-ST-09', 'pick on an unbound card', 'R5/R6: two single-choice cards; A sent with text, held; B in front, the composer still bound to A → a click on B\'s option writes nothing; on 200 B adopts the empty composer → the same click selects it (v2: the mark inserted) and Enter answers B with it', async (t) => {
+deckCase('DECK-DRAFT-ST-09', 'pick on an unbound card', 'R5/R6: two single-choice cards; A sent with text, held; B in front, the composer still bound to A → a click on B\'s option writes nothing; on 200 B adopts the empty composer → the same click writes it (setDraft(Lint)) and Enter answers B with it', async (t) => {
   const [A, B] = [choiceCard('A'), choiceCard('B')]
   const d = await deckOf(t, [A, B])
   await compose(d, DR.a)
@@ -342,7 +342,7 @@ deckCase('DECK-DRAFT-ST-09', 'pick on an unbound card', 'R5/R6: two single-choic
   await d.release()
   await assertDraft(d, '', 'cleared on the 200')
   await pick(d, [DR.labels[0]])
-  await assertDraft(d, WORDS.mark, 'the pick selected for B (the mark)')
+  await assertDraft(d, DR.labels[0], 'the pick written for B')
   await confirmBy(d, () => d.enter())
   await assertPosts(d, [answerBody(A, A.questions[0], [], DR.a), answerBody(B, B.questions[0], [DR.labels[0]])])
 })
@@ -639,15 +639,15 @@ for (const [row, answer, edited, want] of IN_FLIGHT_GONE) {
 }
 
 // ============================================================================ M2 the stored binding
-deckCase('DECK-DRAFT-ST-12', 'stored binding', 'M2/H3: two single-choice cards; opened on A → localStorage "fishball-asks:drafts.<manager>" holds {draftKey: A, drafts: {}, home: null}; Lint picked on A and an image attached; B\'s tab → {draftKey: B, drafts: {A: {text: the mark (v2), references: [], command: null, picks: [0]}}, home: null} and no attachment id stored; nothing in the old sessionStorage keys; the open state still in sessionStorage', async (t) => {
+deckCase('DECK-DRAFT-ST-12', 'stored binding', 'M2/H3: two single-choice cards; opened on A → localStorage "fishball-asks:drafts.<manager>" holds {draftKey: A, drafts: {}, home: null}; Lint picked on A and an image attached; B\'s tab → {draftKey: B, drafts: {A: {text: "Lint", references: [], command: null, picks: [0]}}, home: null} and no attachment id stored; nothing in the old sessionStorage keys; the open state still in sessionStorage', async (t) => {
   const { d, A, B } = await twoCards(t, choiceCard)
   // home: the owner's chat draft saved apart while a card is expanded (R2/R8); null while it is empty.
   assert.deepEqual(await bindingOf(d), { draftKey: entryKey(A), drafts: {}, home: null }, 'bound to A, nothing kept')
   await pick(d, [DR.labels[0]])
-  await assertDraft(d, WORDS.mark, 'the pick selected (the mark)')
+  await assertDraft(d, DR.labels[0], 'the pick written')
   await d.setAttachments([ID.a1])
   await switchFor(d, B, '')
-  assert.deepEqual(await bindingOf(d), { draftKey: entryKey(B), drafts: { [entryKey(A)]: keptDraft(WORDS.mark, { picks: [0] }) }, home: null }, 'A\'s draft kept with its pick')
+  assert.deepEqual(await bindingOf(d), { draftKey: entryKey(B), drafts: { [entryKey(A)]: keptDraft(DR.labels[0], { picks: [0] }) }, home: null }, 'A\'s draft kept with its pick')
   assert.equal((await d.local(STORE.drafts(MANAGER))).includes(ID.a1), false, 'no attachment id stored')
   for (const key of RETIRED_STORE) assert.equal(await d.stored(key), null, 'nothing in sessionStorage ' + key)
   assert.equal(await d.stored(STORE.open), '1', 'the open state stays in sessionStorage')
@@ -1146,21 +1146,19 @@ async function assertOwnStepRedoes(d, base, burst, note) {
     await assertDraft(d, typed, note + ': ' + name + ' redoes the owner\'s own edit')
   }
 }
-deckCase('DECK-DRAFT-NH3-ST-06', 'same option again', 'N-H3 under v2 (the owner, 2026-12-15: a single-choice click only selects): A typed in three steps; B\'s tab; Lint clicked on B (one mark inserted through insertText, no whole-draft write), then Lint clicked again (nothing written: the one mark stays); every undo gesture ' + WALK + ' times → only B\'s own states (the mark, or empty), never A\'s text; every redo gesture neither', async (t) => {
+deckCase('DECK-DRAFT-NH3-ST-06', 'same-text rewrite', 'N-H3 (the undo fence, a same-text write): A typed in three steps; B\'s tab; Lint clicked on B, then Lint clicked again (the same text written again); the owner types "Lint x" → for each redo gesture: one undo back to "Lint", the redo passes ("Lint x" back); then every undo gesture ' + WALK + ' times held at "Lint" and every redo gesture brings back only "Lint x"; never A\'s text', async (t) => {
   const { d } = await typedOnA(t, choiceCard)
   const m = await pickMark(d)
   await pick(d, [LINT])
-  await assertDraft(d, WORDS.mark, 'the pick selected (the mark)')
+  await assertDraft(d, LINT, 'the pick written')
   await pick(d, [LINT])
   await sleep(QUIET_MS)
-  await assertDraft(d, WORDS.mark, 'the second click writes nothing more')
-  assert.deepEqual((await d.inserts()).map((x) => x.text), [WORDS.mark], 'one insertion, the mark')
-  assert.deepEqual((await d.setDrafts()).slice(m.setDrafts), [], 'no whole-draft write')
-  const own = (x) => [WORDS.mark, ''].includes(x)
-  await walk(d, UNDO, own, 'undo after the picks')
-  await walk(d, REDO, own, 'redo after the picks')
-  const shown = (await d.timeline()).slice(m.timeline).filter((x) => x.session === MANAGER).map((x) => x.draft)
-  assert.deepEqual(shown.filter((x) => A_TEXTS.includes(x)), [], 'the composer never showed A\'s text: ' + show(shown))
+  await assertDraft(d, LINT, 'the second click keeps "Lint"')
+  const typed = LINT + ' x'
+  await assertOwnStepRedoes(d, LINT, typed, 'after the rewrite')
+  await walk(d, UNDO, isLint, 'further undos')
+  await walk(d, REDO, (x) => x === typed, 'redo of the owner\'s own edit')
+  await assertIsolated(d, m, [LINT], 'after the rewrite')
 })
 deckCase('DECK-DRAFT-NH3-ST-07', 'same-text bind', 'N-H3 (the undo fence, a same-text bind): A typed in three steps and then emptied by the owner; B (no kept draft) by its tab (an ownership change: nothing written into the empty composer, history fenced); the owner types "b1" → for each redo gesture: one undo back to \'\', the redo passes ("b1" back); then every undo gesture ' + WALK + ' times held at \'\' and every redo brings back only "b1"; never A\'s text', async (t) => {
   const { d } = await typedOnA(t, freeCard, { cleared: true })
@@ -1526,25 +1524,24 @@ const STORED_WORDS = 'FBTEST stored words'
  * N-M2 (a) decision table of stored picks: [row, question kind, kept text, kept picks, the options the text alone names].
  * Two options (Lint, Docs): index 2 is the first out of range, -1 the first below.
  */
-// v2 (the owner, 2026-12-15): a single-select draft's selection is its picks while the text holds the mark; the text
-// (without the mark) is always the note, and a label in it is never a pick. So the single rows store the words plus the
-// mark, and only one well-formed pick of the question selects.
-const MARKED_WORDS = STORED_WORDS + WORDS.mark
+// The owner's ruling (2026-12-15, correcting the reading that marked every question): a plain single-choice question
+// (no approve option, no review source) is read from its text, as before the selection mark, so the single rows store
+// text: only text that IS one label selects, whatever the stored picks.
 const STORED_PICKS = Object.freeze([
-  ['valid picks (control)', single, MARKED_WORDS, [0], [LINT]],
-  ['out of range (= the option count)', single, MARKED_WORDS, [2], []],
-  ['negative', single, MARKED_WORDS, [-1], []],
-  ['not an integer', single, MARKED_WORDS, [0.5], []],
-  ['duplicated', single, MARKED_WORDS, [0, 0], []],
-  ['two on a single-select question', single, MARKED_WORDS, [0, 1], []],
-  ['another option', single, MARKED_WORDS, [1], [DOCS]],
-  ['no mark in the text', single, STORED_WORDS, [0], []],
-  ['not a list', single, MARKED_WORDS, '0', []],
+  ['valid picks (control)', single, LINT, [0], [LINT]],
+  ['out of range (= the option count)', single, LINT, [2], [LINT]],
+  ['negative', single, LINT, [-1], [LINT]],
+  ['not an integer', single, LINT, [0.5], [LINT]],
+  ['duplicated', single, LINT, [0, 0], [LINT]],
+  ['two on a single-select question', single, LINT, [0, 1], [LINT]],
+  ['stale: names another option', single, LINT, [1], [LINT]],
+  ['stale: the text names no option', single, STORED_WORDS, [0], []],
+  ['not a list', single, LINT, '0', [LINT]],
   ['multi, duplicated', multi, LINT + ', ' + DOCS, [0, 0], [LINT, DOCS]],
   ['multi, stale', multi, LINT, [1], [LINT]],
 ])
 for (const [row, make, text, picks, named] of STORED_PICKS) {
-  deckCase('DECK-DRAFT-NM2-DT-01', row, 'N-M2: A (' + (make === single ? 'single' : 'multi') + '-select Lint / Docs) stored with text ' + show(text) + ' and picks ' + show(picks) + ' (' + row + '); opened on A → the text loaded, highlighted only ' + show(named) + ' (single, v2: a well-formed pick while the mark is there; multi: what the text alone names); Enter posts exactly once with the text read on its own; the block raised then cleared; a further send answers B normally', async (t) => {
+  deckCase('DECK-DRAFT-NM2-DT-01', row, 'N-M2: A (' + (make === single ? 'single' : 'multi') + '-select Lint / Docs) stored with text ' + show(text) + ' and picks ' + show(picks) + ' (' + row + '); opened on A → the text loaded, highlighted only ' + show(named) + ' (what the text alone names); Enter posts exactly once with the text read on its own; the block raised then cleared; a further send answers B normally', async (t) => {
     const A = qCard([make('q', 'FBTEST-DR stored which?', DR.labels)])
     const d = await seeded(t, A, storedFor(A, keptDraft(text, { picks })))
     const s = await until(d, (x) => x.draft === text && show(pickedLabels(x)) === show(named))
@@ -1552,8 +1549,7 @@ for (const [row, make, text, picks, named] of STORED_PICKS) {
     assert.deepEqual(pickedLabels(s), named, 'highlighted by the text alone')
     await confirmBy(d, () => d.enter())
     await sleep(QUIET_MS)
-    // A single-select text is the note (v2), a multi-select one a list whose free text alone is custom.
-    const first = answerBody(A, A.questions[0], named, make === single ? STORED_WORDS : named.length ? undefined : text)
+    const first = answerBody(A, A.questions[0], named, named.length ? undefined : text)
     await assertPosts(d, [first], 'posted once, the text read on its own')
     assert.deepEqual(await untilValue(() => d.blocks(), (b) => b.length >= POSTED_BLOCKS.length), POSTED_BLOCKS, 'not posting any more')
     const [nextCardId] = JSON.parse((await d.state()).deck.front.key)

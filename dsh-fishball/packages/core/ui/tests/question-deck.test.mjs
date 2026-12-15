@@ -1808,14 +1808,14 @@ deckCase('DECK-LONG-ST-01', 'cut back, zh, review', 'R2 (zh): a task review (max
  * labels listed out of option order is not given).
  */
 const WIRE = Object.freeze([
-  // v2 (the owner, 2026-12-15): on a single-choice question typed text is the note, never a pick (only a click selects).
-  ['single, a label', single('q', 'FBTEST-WI branch?', ['Preview', 'Stable']), 'Stable', [], 'Stable'],
-  ['single, a label padded', single('q', 'FBTEST-WI padded?', ['Preview', 'Stable']), '  Stable  ', [], 'Stable'],
+  // A plain single-choice question is read from its text (the owner's ruling, 2026-12-15): text that IS one label selects it.
+  ['single, a label', single('q', 'FBTEST-WI branch?', ['Preview', 'Stable']), 'Stable', ['Stable']],
+  ['single, a label padded', single('q', 'FBTEST-WI padded?', ['Preview', 'Stable']), '  Stable  ', ['Stable']],
   ['single, another case', single('q', 'FBTEST-WI case?', ['Preview', 'Stable']), 'stable', [], 'stable'],
   ['single, a label plus words', single('q', 'FBTEST-WI words?', ['Preview', 'Stable']), 'Stable please', [], 'Stable please'],
   ['single, two labels', single('q', 'FBTEST-WI two?', ['Preview', 'Stable']), 'Preview, Stable', [], 'Preview, Stable'],
-  ['single, a spaced label typed', single('q', 'FBTEST-WI spaced?', [' Red', 'Blue ']), 'Red', [], 'Red'],
-  ['single, a comma label typed', single('q', 'FBTEST-WI proceed?', ['Yes, proceed', 'No']), 'Yes, proceed', [], 'Yes, proceed'],
+  ['single, a spaced label (as given)', single('q', 'FBTEST-WI spaced?', [' Red', 'Blue ']), 'Red', [' Red']],
+  ['single, a comma label', single('q', 'FBTEST-WI proceed?', ['Yes, proceed', 'No']), 'Yes, proceed', ['Yes, proceed']],
   ['single, two lines', single('q', 'FBTEST-WI lines?', ['Preview', 'Stable']), 'FBTEST one\nFBTEST two', [], 'FBTEST one\nFBTEST two'],
   ['free, padded text', free('q', 'FBTEST-WI free?'), '   FBTEST padded   ', [], 'FBTEST padded'],
   ['multi, one label', multi('q', 'FBTEST-WI m1?', ['Lint', 'Smoke tests', 'Docs']), 'Lint', ['Lint']],
@@ -1869,10 +1869,10 @@ const orders = (items) => (items.length <= 1 ? [items] : items.flatMap((x, i) =>
 /** Whether 'draft' is exactly the ", " list of 'labels' in some order (R4 does not give the order of a toggled-in label). */
 const isListOf = (draft, labels) => orders(labels).some((o) => o.join(LIST_SEPARATOR) === draft)
 
-/** DT: DSH's draft → the checked options (single, v2: typed text never checks one; multi: the list names it). */
+/** DT: DSH's draft → the checked options (single, a plain question: the text IS the label; multi: the list names it). */
 const CHECKED = Object.freeze([
   ['single, empty', single, '', []],
-  ['single, a label', single, SMOKE, []],
+  ['single, a label', single, SMOKE, [SMOKE]],
   ['single, a label plus words', single, SMOKE + ' please', []],
   ['single, two labels', single, LINT + LIST_SEPARATOR + DOCS, []],
   ['multi, empty', multi, '', []],
@@ -1892,23 +1892,22 @@ for (const [row, make, draft, checked] of CHECKED) {
 }
 
 /** ST of clicks over a blank or labels-only draft: each click writes at once through setDraft (no tooltip). */
-deckCase('DECK-PICK-ST-01', 'single selects at once', 'R4 / v2 (the owner, 2026-12-15): single choice, DSH\'s draft blank: click Lint → Lint checked, the draft only the invisible mark (no label written, no whole-draft write); click Smoke tests → Smoke tests checked, still one mark; the draft replaced by spaces (the mark gone) → nothing checked; click Docs → Docs checked, the spaces kept plus one mark; no tooltip, nothing posted, setDraft never called by a pick', async (t) => {
+// A plain single-choice question (no approve option, no review source) writes the clicked label (the owner's ruling,
+// 2026-12-15, correcting the reading that marked every question); approval and review clicks: accept-only-mark.test.mjs.
+deckCase('DECK-PICK-ST-01', 'single writes at once', 'R4: single choice, DSH\'s draft blank: click Lint → setDraft("Lint"), Lint checked; click Smoke tests (the draft only a label) → setDraft("Smoke tests"); spaces only, click Docs → setDraft("Docs"); no tooltip, nothing posted, no selection mark inserted', async (t) => {
   const d = await opened(t, deckFrame([qCard([single('q', 'FBTEST-P1 which?', CHOICE.labels)])]))
   await pick(d, [LINT])
-  let s = await until(d, (x) => x.draft === WORDS.mark && show(pickedLabels(x)) === show([LINT]))
-  assert.deepEqual([s.draft, pickedLabels(s)], [WORDS.mark, [LINT]])
+  let s = await until(d, (x) => x.draft === LINT)
+  assert.deepEqual(pickedLabels(s), [LINT])
   await pick(d, [SMOKE])
-  s = await until(d, (x) => show(pickedLabels(x)) === show([SMOKE]))
-  assert.deepEqual([s.draft, pickedLabels(s)], [WORDS.mark, [SMOKE]])
+  s = await until(d, (x) => x.draft === SMOKE)
+  assert.deepEqual(pickedLabels(s), [SMOKE])
   await d.setDraft('   ')
-  s = await until(d, (x) => pickedLabels(x).length === 0)
-  assert.deepEqual(pickedLabels(s), [], 'the mark deleted: the selection cleared')
   await pick(d, [DOCS])
-  s = await until(d, (x) => show(pickedLabels(x)) === show([DOCS]))
-  assert.equal(s.draft.split(WORDS.mark).join(''), '   ', 'the typed text kept')
-  assert.equal(s.draft.split(WORDS.mark).length - 1, 1, 'one mark')
-  assert.deepEqual(await d.setDrafts(), [], 'a pick never rewrites the whole draft')
+  s = await until(d, (x) => x.draft === DOCS)
+  assert.deepEqual(await d.setDrafts(), [LINT, SMOKE, DOCS])
   assert.deepEqual(s.tooltips, [], 'no tooltip')
+  assert.deepEqual(await d.inserts(), [], 'no selection mark inserted')
   await assertNoPost(d, 'picks')
 })
 const TOGGLES = Object.freeze([
@@ -1933,11 +1932,11 @@ for (const [row, labels, clicks] of TOGGLES) {
 /** R4 (after review): picks are ignored while DSH's InputState.phase is not 'plain' or 'claimed'. */
 for (const phase of Object.values(DECK_LIVE.phase)) {
   const writes = phase === DECK_LIVE.phase.plain || phase === DECK_LIVE.phase.claimed
-  deckCase('DECK-PICK-DT-02', 'phase ' + phase, 'R4: DSH\'s phase "' + phase + '", a blank draft; a click on Lint → ' + (writes ? 'selected at once (v2: the mark in the draft, Lint checked)' : 'ignored: nothing written, no tooltip'), async (t) => {
+  deckCase('DECK-PICK-DT-02', 'phase ' + phase, 'R4: DSH\'s phase "' + phase + '", a blank draft; a click on Lint → ' + (writes ? 'written at once (setDraft("Lint"))' : 'ignored: nothing written, no tooltip'), async (t) => {
     const d = await opened(t, deckFrame([qCard([single('q', 'FBTEST-PH which?', CHOICE.labels)])]))
     await d.setPhase(phase)
     await pick(d, [LINT])
-    if (writes) { const s = await until(d, (x) => x.draft === WORDS.mark); assert.deepEqual([s.draft, pickedLabels(s)], [WORDS.mark, [LINT]]); return }
+    if (writes) { await until(d, (x) => x.draft === LINT); assert.deepEqual(await d.setDrafts(), [LINT]); return }
     await sleep(QUIET_MS)
     const s = await d.state()
     assert.deepEqual(await d.setDrafts(), [], 'a pick while ' + phase + ' wrote the draft')
@@ -1997,11 +1996,10 @@ const atEnd = (c) => c.inEditor && c.collapsed && c.offset === c.length
 const blurAll = (d) => d.run('(document.activeElement?.blur?.(), getSelection().removeAllRanges(), true)')
 /** DT rows: [row, make, the draft before, the click, set-up, moves (the focus lands at the end), what the click writes (null: nothing)]. */
 const FOCUS_ROWS = Object.freeze([
-  // v2 (2026-12-15): a single-choice click selects and writes only the invisible mark ('mark': the draft plus it).
-  ['single, blank draft, selected', single, '', LINT, null, true, 'mark'],
+  ['single, blank draft, written', single, '', LINT, null, true, LINT],
   ['multi, blank draft, written', multi, '', LINT, null, true, LINT],
   ['multi, a label in the draft, written', multi, DOCS, LINT, null, true, 'list'],
-  ['single, typed text, selected (text kept)', single, CHOICE.typed, LINT, null, true, 'mark'],
+  ['single, typed text, tooltip only', single, CHOICE.typed, LINT, null, true, null],
   ['multi, typed text, tooltip only', multi, CHOICE.typed, LINT, null, true, null],
   ['single, blank draft, editor locked', single, '', LINT, (d) => d.setLocked(true), false, undefined],
   ['multi, typed text (tooltip), editor locked', multi, CHOICE.typed, LINT, (d) => d.setLocked(true), false, undefined],
@@ -2023,7 +2021,6 @@ for (const [row, make, draft, click, setUp, moves, writes] of FOCUS_ROWS) {
       if (writes === LINT) assert.equal(c.text, LINT, 'the pick is written')
       if (writes === 'list') assert.ok(isListOf(c.text, [LINT, DOCS]), 'the pick is written: ' + c.text)
       if (writes === null) assert.equal(c.text, draft, 'tooltip only: the draft unchanged')
-      if (writes === 'mark') assert.equal(c.text, draft + WORDS.mark, 'selected: the typed text kept, the mark added')
     } else {
       await sleep(QUIET_MS)
       const c = await caretOf(d)
@@ -2034,7 +2031,7 @@ for (const [row, make, draft, click, setUp, moves, writes] of FOCUS_ROWS) {
     assert.equal(s.storage.open, '1')
   })
 }
-deckCase('DECK-FOCUS-ST-02', 'option → Enter answers', 'UI-6: the focus outside DSH\'s editor; a click on the option Lint (a blank draft) → the focus in the editor at the end of "Lint" → Enter there (no refocus) → one POST {selected: [Lint]}, DSH\'s handler never sees it, the next card in front; then typed text and a click on Docs (v2: selected, the text kept) → the focus at the end of the draft → Enter → Docs with the typed text as its note', async (t) => {
+deckCase('DECK-FOCUS-ST-02', 'option → Enter answers', 'UI-6: the focus outside DSH\'s editor; a click on the option Lint (a blank draft) → the focus in the editor at the end of "Lint" → Enter there (no refocus) → one POST {selected: [Lint]}, DSH\'s handler never sees it, the next card in front; then typed text and a click on Docs (tooltip only) → the focus at the end of the typed text → Enter → the typed text is the answer', async (t) => {
   const first = qCard([single('q', 'FBTEST-UI6 ST which?', CHOICE.labels)])
   const second = qCard([single('q', 'FBTEST-UI6 ST again?', CHOICE.labels)])
   const d = await opened(t, deckFrame([first, second, qCard([free('q', 'FBTEST-UI6 ST last?')])]))
@@ -2047,9 +2044,9 @@ deckCase('DECK-FOCUS-ST-02', 'option → Enter answers', 'UI-6: the focus outsid
   await blurAll(d)
   await pick(d, [DOCS])
   const c = await untilValue(() => caretOf(d), atEnd)
-  assert.ok(atEnd(c) && c.text === CHOICE.typed + WORDS.mark, 'selected: the focus at the end of the draft (the typed text and the mark): ' + show(c))
+  assert.ok(atEnd(c) && c.text === CHOICE.typed, 'tooltip only: the focus at the end of the typed text: ' + show(c))
   await confirmBy(d, () => d.enterHere())
-  await assertPosts(d, [answerBody(first, first.questions[0], [LINT]), answerBody(second, second.questions[0], [DOCS], CHOICE.typed)])
+  await assertPosts(d, [answerBody(first, first.questions[0], [LINT]), answerBody(second, second.questions[0], [], CHOICE.typed)])
   assert.equal(await dshSaw(d, 'key'), 0, 'every Enter was a captured send')
 })
 
@@ -2099,9 +2096,11 @@ async function tooltipGone(d) {
   return s
 }
 /** The typed-text rows: [row, make, the typed draft, what a confirmed overwrite of LINT leaves: draft check]. */
-// v2 (the owner, 2026-12-15): a single-choice click never changes typed text, so the tooltip is multi-select's only
-// (DECK-PICK-ST-06 covers single choice).
+// A plain single-choice click writes its label (the owner's ruling, 2026-12-15), so it asks before dropping typed text as
+// a multi-select one does; an approval's or a review's click never changes typed text (accept-only-mark.test.mjs).
 const TYPED = Object.freeze([
+  ['single, free text', single, CHOICE.typed, (draft) => draft === LINT],
+  ['single, a label plus words', single, LINT + ' please', (draft) => draft === LINT],
   ['multi, free text', multi, CHOICE.typed, (draft) => draft === LINT],
   ['multi, a label and a free item', multi, SMOKE + LIST_SEPARATOR + CHOICE.typed, (draft) => !draft.includes(CHOICE.typed) && draft.split(LIST_SEPARATOR).every((x) => CHOICE.labels.includes(x)) && draft.split(LIST_SEPARATOR).includes(LINT)],
 ])
@@ -2122,14 +2121,14 @@ for (const lang of ['en', 'zh']) {
     })
   }
 }
-deckCase('DECK-PICK-ST-06', 'single keeps typed text', 'v2 (the owner, 2026-12-15): single choice, typed text (also a label plus words) in DSH\'s draft; click Lint → no tooltip, Lint checked at once, the typed text unchanged plus one mark, nothing posted, no setDraft', async (t) => {
+deckCase('DECK-PICK-ST-06', 'single keeps typed text until confirmed', 'The owner\'s ruling (2026-12-15): a plain single-choice question, typed text (also a label plus words) in DSH\'s draft; click Lint → the overwrite tooltip, nothing checked, the typed text unchanged, no selection mark inserted, nothing posted, no setDraft', async (t) => {
   for (const typed of [CHOICE.typed, LINT + ' please']) {
     const d = await opened(t, deckFrame([qCard([single('q', 'FBTEST-KEEP which?', CHOICE.labels)])]))
     await d.setDraft(typed)
     await pick(d, [LINT])
-    const s = await until(d, (x) => show(pickedLabels(x)) === show([LINT]))
-    assert.deepEqual([pickedLabels(s), s.draft, s.tooltips], [[LINT], typed + WORDS.mark, []], show(typed))
-    assert.deepEqual(await d.setDrafts(), [], 'no whole-draft write')
+    const s = await until(d, (x) => x.tooltips.length > 0)
+    assert.deepEqual([pickedLabels(s), s.draft, s.tooltips.map((x) => x.text)], [[], typed, [WORDS.pickTooltip]], show(typed))
+    assert.deepEqual([await d.setDrafts(), await d.inserts()], [[], []], 'nothing written, no mark inserted')
     await assertNoPost(d, typed)
   }
 })

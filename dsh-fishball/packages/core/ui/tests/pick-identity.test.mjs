@@ -9,9 +9,12 @@
  * - text that matches several picks and was not written by a pick (hand-typed, or edited away and back) is ambiguous:
  *   nothing is highlighted and it is sent as custom text with selected [] (which never approves);
  * - unambiguous typed text still maps to options as before (options "Yes, ship it", "No": "Yes, ship it" selects it).
- * v2 (the owner, 2026-12-15, review-card-reply): a single-choice click writes no label; it only selects, putting an
- * invisible mark (U+2060) in DSH's draft, and the selection holds while the mark is there; typed text is the note. The
- * single-choice rows below assert that; the multi-select rows (Issue 9) are unchanged.
+ * v2 (the owner, 2026-12-15, review-card-reply): on an approval or a review card a single-choice click writes no label;
+ * it only selects, putting an invisible mark (U+2060) in DSH's draft, and the selection holds while the mark is there;
+ * typed text is the note. The approval rows below ("Proceed" approves) assert that. A plain single-choice question (no
+ * approve option, no review source) still writes its label and is read from its text (the owner's ruling of the same
+ * day, correcting the reading that marked every question): PICKID-MODEL-DT-03 and ask-text-pick.test.mjs. The
+ * multi-select rows (Issue 9) are unchanged.
  *
  * Two levels:
  * - the model's pure functions (client.asks-model.js, part({ASKS_UI}) over client.asks-resources.js's ASKS_UI), loaded
@@ -145,17 +148,18 @@ modelCase('PICKID-MODEL-ST-01', 'toggles keep identity', 'Issue 9 (ST): from {A,
   assert.deepEqual(m.pickedOf(q, plusB.text, plusB), [false, true, true])
   assert.deepEqual(m.pickChoice(q, L.a, 2, middle), { text: L.ab, picks: [0, 2] })
 })
-modelCase('PICKID-MODEL-DT-03', 'unambiguous lists as before', 'Issue 9: unambiguous typed text still maps to options: multi "Yes, ship it" / "No": "Yes, ship it" → that option only, "Yes, ship it, No" → both, "Yes, ship it, my note" → it + custom; single (v2): "Yes, ship it" typed → the note, nothing picked; multi Lint / Docs: "Lint, Docs" → both', () => {
+modelCase('PICKID-MODEL-DT-03', 'unambiguous lists as before', 'Issue 9: unambiguous typed text still maps to options: multi "Yes, ship it" / "No": "Yes, ship it" → that option only, "Yes, ship it, No" → both, "Yes, ship it, my note" → it + custom; single (a plain question, read from its text): "Yes, ship it" → it; multi Lint / Docs: "Lint, Docs" → both', () => {
   const m = model()
   const mq = multi('q', 'FBTEST ship?', SHIP)
   assert.deepEqual(m.pickedOf(mq, SHIP[0]), [true, false])
   assert.deepEqual(m.wireAnswerOf(mq, SHIP[0]), { id: 'q', selected: [SHIP[0]] })
   assert.deepEqual(m.wireAnswerOf(mq, SHIP.join(', ')), { id: 'q', selected: [...SHIP] })
   assert.deepEqual(m.wireAnswerOf(mq, SHIP[0] + ', my note'), { id: 'q', selected: [SHIP[0]], custom: 'my note' })
-  // v2 (2026-12-15): on a single-choice question typed text is the note, never a pick (only a click selects).
+  // A plain single-choice question (no approve option, no review source; the owner's ruling, 2026-12-15) is read from its
+  // text: text that IS one label selects it.
   const sq = single('q', 'FBTEST ship?', SHIP)
-  assert.deepEqual(m.pickedOf(sq, SHIP[0]), [false, false])
-  assert.deepEqual(m.wireAnswerOf(sq, SHIP[0]), { id: 'q', selected: [], custom: SHIP[0] })
+  assert.deepEqual(m.pickedOf(sq, SHIP[0]), [true, false])
+  assert.deepEqual(m.wireAnswerOf(sq, SHIP[0]), { id: 'q', selected: [SHIP[0]] })
   const lq = multi('q', 'FBTEST checks?', ['Lint', 'Smoke tests', 'Docs'])
   assert.deepEqual(m.wireAnswerOf(lq, 'Lint, Docs'), { id: 'q', selected: ['Lint', 'Docs'] })
   assert.deepEqual(m.pickedOf(lq, 'Lint, Docs'), [true, false, true])

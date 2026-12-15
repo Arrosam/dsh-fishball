@@ -11,7 +11,9 @@
  * A5 a pasted text holding the mark arrives without it (no acceptance by paste); whitespace alone is no rejection.
  * A6 Skip over the mark alone still skips at once (no confirmation).
  * A7 a pick of an option that needs a note keeps its identity across a card switch, on a question WITHOUT
- *    choiceRequired too (it carries no mark, so the mark cannot be what keeps it).
+ *    choiceRequired too (it carries no mark, so the mark cannot be what keeps it). Only an approval or a review carries
+ *    the mark (the owner's ruling, 2026-12-15, correcting the reading that marked every question), so A7's card is an
+ *    approval without choiceRequired; a plain question writes the label instead (ask-text-pick.test.mjs).
  * A8 a paste whose HTML flavour alone holds the mark is taken over too: the text arrives without it (no acceptance by
  *    paste).
  * Techniques: EP (card kind), ST (type/pick/delete/send sequences), BVA (empty, whitespace, the mark alone), DT (draft ×
@@ -174,8 +176,8 @@ for (const [kind, make, ACCEPT, REJECT] of KINDS) {
   })
 }
 
-deckCase('AM-ST-08', 'a needs-note pick survives a card switch', 'A7: a plain single-choice card (no choiceRequired) with options FBTEST Yes and FBTEST No (needsNote); FBTEST No clicked and "VFY why" typed; another card brought to the front and this one back → FBTEST No still selected, the text back; Enter → ONE POST {selected: [FBTEST No], custom: "VFY why"}, never the note alone', async (t) => {
-  const card = qCard([single('q', 'FBTEST-AM ship it?', ['FBTEST Yes', { label: 'FBTEST No', needsNote: true }])])
+deckCase('AM-ST-08', 'a needs-note pick survives a card switch', 'A7: an approval single-choice card without choiceRequired, options FBTEST Yes (approve) and FBTEST No (needsNote); FBTEST No clicked and "VFY why" typed; another card brought to the front and this one back → FBTEST No still selected, the text back; Enter → ONE POST {selected: [FBTEST No], custom: "VFY why"}, never the note alone', async (t) => {
+  const card = qCard([single('q', 'FBTEST-AM ship it?', [{ label: 'FBTEST Yes', approve: true }, { label: 'FBTEST No', needsNote: true }])])
   const other = nextCard()
   const d = await opened(t, deckFrame([card, other]))
   const s0 = await select(d, 'FBTEST No')
