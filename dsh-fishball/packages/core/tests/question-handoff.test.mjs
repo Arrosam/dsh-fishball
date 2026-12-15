@@ -64,15 +64,15 @@ test('Persona promises grouped deck delivery', () => {
   assert.doesNotMatch(PERSONA_ROLE, /each answer arrives as its own/i)
 })
 
-async function interrupt(t, cause) {
+async function interrupt(t, cause, { wrapTable, prepare = w => file(w, 'first', 'second') } = {}) {
   const agent = new AdmittingManager()
-  const w = await worldFor(t, { agent })
+  const w = await worldFor(t, { agent, wrapTable })
   const { createWakeDriver } = await importBound(fileURLToPath(new URL('../src/wake-queue/driver.js', import.meta.url)))
   const driver = createWakeDriver({ queue: w.queue, now: Date.now })
   t.after(() => driver.close())
   driver.bind(agent)
-  const reply = await file(w, 'first', 'second')
-  const message = await sendAnswers(w, agent, [reply], { admit: false })
+  const replies = await prepare(w)
+  const message = await sendAnswers(w, agent, [replies].flat(), { admit: false })
   agent.emit('agent/inbox/claimed', { agent, message })
   const end = { type: 'turn/end', data: { reason: { kind: 'aborted', reason: { kind: cause } } } }
   agent.emit('session/event', agent.session, end)
@@ -96,4 +96,49 @@ test('Owner teardown restores both editable answers once', async t => {
   assert.deepEqual(w.queue.pending(), [])
   await w.restart()
   assert.deepEqual(w.questions.list(), [card])
+})
+
+test('Teardown snapshots never expose a partial handoff', async t => {
+  let world, during, queued
+  const prepare = async w => {
+    world = w
+    const cards = [await file(w, 'branch'), await file(w, 'notes', 'release-date')]
+    cards[1].answers[1].selected = []
+    return cards
+  }
+  const wrapTable = table => ({
+    entries: () => table.entries(),
+    get: key => table.get(key),
+    put(key, record) {
+      if (record.returnedAnswers?.some(answer => answer.id === 'release-date')) {
+        during = world.questions.list().flatMap(card => card.returnedAnswers.map(answer => answer.id))
+        queued = world.queue.unapplied().flatMap(entry => entry.members.map(member => member.payloadRef.questionId).filter(Boolean))
+      }
+      return table.put(key, record)
+    },
+  })
+  const w = await interrupt(t, 'disposed', { wrapTable, prepare })
+  const ids = ['branch', 'notes', 'release-date']
+  assert.deepEqual(queued, ids)
+  assert.deepEqual(w.questions.list().flatMap(card => card.returnedAnswers.map(answer => answer.id)), ids)
+  assert.deepEqual(during, [])
+})
+
+test('Neither Stop nor teardown grants approval', async t => {
+  const request = { sessionId: 'managed', requestId: 'permission' }
+  const questionId = 'permission'
+  for (const cause of ['user', 'disposed']) {
+    let cardId
+    const prepare = async w => {
+      cardId = await w.ask({ id: questionId, question: 'Allow?', request, choiceRequired: true,
+        options: [{ label: 'Yes', approve: true }, { label: 'No' }] })
+      return { cardId, answers: [{ id: questionId, selected: ['Yes'] }] }
+    }
+    const w = await interrupt(t, cause, { prepare })
+    const denied = () => w.questions.useApproval({ cardId, questionId }, request)
+    const expected = { ok: false, code: 'user-approval-not-given' }
+    assert.deepEqual(await denied(), expected)
+    await w.restart()
+    assert.deepEqual(await denied(), expected)
+  }
 })

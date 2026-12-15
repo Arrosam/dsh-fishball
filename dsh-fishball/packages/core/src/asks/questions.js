@@ -456,11 +456,20 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       logger?.warn(Q.answerReturned, 1)
     }
     applied.add(seq)
-    claims.delete(claimId(payloadRef))
-    // Projections run one member at a time. Notify only after this settlement's
-    // remaining answers have landed, including on replay after a partial write.
+    // Snapshots can read between writes even without a change notification. Keep
+    // dismissed answers claimed until the whole return is durable, then expose it once.
     const entry = queue.unapplied().find(({ members }) => members.some(member => member.seq === seq))
-    if (!entry?.members.some(member => member.origin === WAKE_ORIGIN.cardAnswer && !applied.has(member.seq))) publish()
+    const answers = entry?.members.filter(member => member.origin === WAKE_ORIGIN.cardAnswer) ?? []
+    const returning = entry?.outcome === WAKE_STORE.outcome.dismissed
+    if (!returning) claims.delete(claimId(payloadRef))
+    if (answers.some(member => !applied.has(member.seq))) return
+    if (returning) {
+      for (const member of answers) {
+        const id = claimId(member.payloadRef)
+        if (claims.get(id)?.submissionId === member.payloadRef.submissionId) claims.delete(id)
+      }
+    }
+    publish()
   }
   const wakeSources = Object.freeze([
     { origin: WAKE_ORIGIN.cardAnswer, isCurrent, present: answerBlocks,
