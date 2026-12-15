@@ -12,8 +12,8 @@ export function family(pkg, release = false) {
 export async function profiles(pkg, release) {
   switch (family(pkg, release !== undefined)) {
     case 'instance':
-      // Instance tests register both supported SDK versions inside the test files.
-      return [{ label: SDK.versions.join(','), env: { FBTEST_DSH_VERSIONS: SDK.versionsDir } }]
+      // Instance cases register their own SDK rows; pass the selected row into isolated homes.
+      return [{ label: SDK.versions.join(','), env: { FBTEST_DSH_VERSIONS: SDK.versionsDir, ...(SDK.versions.length === 1 ? { FBTEST_DSH_VERSION: SDK.versions[0] } : {}) } }]
     case 'connector': {
       // Connector's reporter/inventory expects its matrix rows in a single run.
       const versions = release === false ? [currentVersion()] : release ? (Array.isArray(release) ? release : connectorMatrix) : runVersions()
