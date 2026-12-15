@@ -34,7 +34,7 @@
   ],
   "engines": {
     "node": ">=22.14",
-    "dsh": ">=0.2.2-rc.3 <0.2.3-0"
+    "dsh": ">=0.3.0-rc.2 <0.3.1-0"
   },
   "//dependencies": "dsh-agent-connector brings (and bundles) dsh-connector-adapter and dsh-connector-watchdog (docs/design/packaging-bundle). This patch still inserts their rows: DSH applies only a direct dependency's patch, and the rows resolve through the connector's dependency closure.",
   "dependencies": {

@@ -18,7 +18,7 @@
 <p>
   <a href="https://www.npmjs.com/package/dsh-fishball-bundle"><img alt="npm alpha" src="https://img.shields.io/npm/v/dsh-fishball-bundle/alpha?label=npm%20alpha&color=22d3ee&labelColor=0c1219"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-5eead4?labelColor=0c1219"></a>
-  <img alt="DSH" src="https://img.shields.io/badge/DSH-0.2.1--rc.5%20%7C%200.2.2--rc.1-a78bfa?labelColor=0c1219">
+  <img alt="DSH" src="https://img.shields.io/badge/DSH-%E2%89%A5%200.3.0--rc.2%20(0.3.0%20line)-a78bfa?labelColor=0c1219">
   <br>
   <img alt="协议" src="https://img.shields.io/badge/%E5%8D%8F%E8%AE%AE-MCP%20%2B%20OAuth%202.1-38bdf8?labelColor=0c1219">
   <img alt="Node" src="https://img.shields.io/badge/node-%E2%89%A5%2024.9-3c873a?logo=nodedotjs&logoColor=white&labelColor=0c1219">
@@ -78,7 +78,7 @@
 
 | 要求 | 说明 |
 | --- | --- |
-| **DSH** | `0.2.2-rc.3` 至 0.2.2 系列（`engines.dsh >=0.2.2-rc.3 <0.2.3-0`），支持 DSH Web 与 DSH-X。不支持更早的 DSH 和 0.2.3 版本。 |
+| **DSH** | `0.3.0-rc.2` 至 0.3.0 系列（`engines.dsh >=0.3.0-rc.2 <0.3.1-0`），支持 DSH Web 与 DSH-X。不支持更早的 DSH 和 0.3.1 版本。 |
 | **Node.js** | 运行 DSH 需 `24.9+`（包管理工具需 `22.14+`）。 |
 | **`$DSH_HOME`** | 默认 `~/.dsh` 必须是**真实的非符号链接目录**（否则子实例会报错 `INVALID_MAIN_HOME`）。 |
 
