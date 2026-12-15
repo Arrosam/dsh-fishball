@@ -10,7 +10,8 @@
  *   (distinct ports are distinct browser origins, so storage is really partitioned) and opens tabs.
  * - Measuring: `measure(html, fn, arg)` loads a document in a fresh tab of one shared browser and
  *   evaluates `fn(arg)` in it; `PROBE` is a colour probe for contrast rows (./wcag computes the ratio).
- * - DSH's styles: `frontendStyles()` (the stylesheets dsh-web-frontend's index.html links, in order),
+ * - DSH's styles: `frontendStyles()` (the stylesheets dsh-web-frontend's index.html links, in order,
+ *   then the real Tag's module sheet when the page CSS lacks it),
  *   `themeSheets()` (dsh-client-ui-theme's own sheets, collected by running its plugin's sheet
  *   effects), and `documentOf({tree, sheets, dark})`, a document with DSH's styles, its theme, a
  *   page's own sheets and a ./react-shim tree written as HTML. Chromium resolves `var(--dsw-…)`,
@@ -158,6 +159,8 @@ export async function measureIn(devtools, html, expression, arg, viewport) {
 /** DSH's installed files these helpers read, and its theme's public shape. */
 export const DSH_STYLES = Object.freeze({
   theme: Object.freeze({ package: 'dsh-client-ui-theme', file: path.join('lib', 'client.js') }),
+  /** Since DSH 0.3.0 the real Tag's rules are a CSS module this package registers, not page CSS. */
+  primitives: Object.freeze({ package: 'dsh-client-ui-primitives', file: path.join('lib', 'client.js') }),
   frontend: Object.freeze({ package: 'dsh-web-frontend', dist: 'dist', index: 'index.html' }),
   /** The stylesheet links of DSH's page, in document order. */
   stylesheetLink: /<link[^>]*rel="stylesheet"[^>]*href="([^"]+)"[^>]*>/g,
@@ -186,30 +189,42 @@ const SHEET_CONTEXT = Object.freeze({ asset: (reference) => reference })
  */
 const sheetText = ({ text }) => (typeof text === 'function' ? text(SHEET_CONTEXT) : text)
 
+/** The CSS of every sheet one DSH client package's main registration lists in its metadata, in order. */
+function registeredSheets({ package: name, file }, version) {
+  const page = createBrowserSandbox({ lang: DSH_STYLES.lang, baseURI: DSH_STYLES.base })
+  page.runFile(path.join(dshPackageDir(name, version), file))
+  const registration = page.registrations.find((entry) => !entry.chunk)
+  return Object.values(registration.meta().stylesheets ?? {}).map(sheetText)
+}
+
 const themeCache = new Map()
 /**
  * DSH publishes theme sheets in client registration metadata, not plugin effects.
  */
 export function themeSheets(version = DSH_VERSION) {
   if (themeCache.has(version)) return themeCache.get(version)
-  const file = path.join(dshPackageDir(DSH_STYLES.theme.package, version), DSH_STYLES.theme.file)
-  const page = createBrowserSandbox({ lang: DSH_STYLES.lang, baseURI: DSH_STYLES.base })
-  page.runFile(file)
-  const registration = page.registrations.find((entry) => !entry.chunk)
-  const sheets = Object.freeze(Object.values(registration.meta().stylesheets).map(sheetText))
+  const sheets = Object.freeze(registeredSheets(DSH_STYLES.theme, version))
   if (sheets.length === 0) throw new Error('dsh-client-ui-theme mounted no sheet on DSH ' + version)
   themeCache.set(version, sheets)
   return sheets
 }
 
 const frontendCache = new Map()
-/** DSH's page stylesheets (dsh-web-frontend index.html's links, in order) and the real Tag's module class (null if none). */
+const tagClassIn = (sheets) => sheets.map((css) => DSH_STYLES.tagClass.exec(css)?.[1]).find(Boolean) ?? null
+/**
+ * DSH's page stylesheets (dsh-web-frontend index.html's links, in order) and the real Tag's module
+ * class (null if none). When the page CSS has no Tag rule (DSH 0.3.0 and later), the Tag's own module
+ * sheet from dsh-client-ui-primitives follows them, as the renderer mounts it with the primitives, so a
+ * Tag stand-in keeps both the real class and its rules.
+ */
 export function frontendStyles(version = DSH_VERSION) {
   if (frontendCache.has(version)) return frontendCache.get(version)
   const dist = path.join(dshPackageDir(DSH_STYLES.frontend.package, version), DSH_STYLES.frontend.dist)
   const html = readFileSync(path.join(dist, DSH_STYLES.frontend.index), 'utf8')
-  const sheets = Object.freeze([...html.matchAll(DSH_STYLES.stylesheetLink)].map((m) => readFileSync(path.join(dist, m[1]), 'utf8')))
-  const tagClass = sheets.map((css) => DSH_STYLES.tagClass.exec(css)?.[1]).find(Boolean) ?? null
+  const page = [...html.matchAll(DSH_STYLES.stylesheetLink)].map((m) => readFileSync(path.join(dist, m[1]), 'utf8'))
+  const tagSheet = tagClassIn(page) ? [] : registeredSheets(DSH_STYLES.primitives, version).filter((css) => DSH_STYLES.tagClass.test(css))
+  const sheets = Object.freeze([...page, ...tagSheet])
+  const tagClass = tagClassIn(sheets)
   const styles = Object.freeze({ sheets, tagClass })
   frontendCache.set(version, styles)
   return styles

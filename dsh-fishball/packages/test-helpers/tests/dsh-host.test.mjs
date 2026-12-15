@@ -34,10 +34,12 @@ test('HLP-HOST-EP-01 credentials: describe → unconfigured; set → configured 
   assert.equal((await h.ctx.credentials.describe(T.ref)).configured, false)
 })
 
+// The caller-chosen plugin injects nothing: since DSH 0.3.0 dsh-system-prompt injects sessionProjections,
+// which this bare host does not provide, so it would stay pending whatever the helper does.
 test('HLP-HOST-EP-02 the authorization service is provided, and a caller-chosen DSH plugin loads after it', async (t) => {
-  const { h } = await host(t, { plugins: [{ name: 'dsh-system-prompt', export: 'SystemPrompt' }] })
+  const { h } = await host(t, { plugins: [{ name: 'dsh-commands', export: 'CommandRuntime' }] })
   assert.ok(h.ctx.get('authorization'), 'dsh-authorization')
-  assert.ok(h.ctx.get('systemPrompt'), 'dsh-system-prompt')
+  assert.ok(h.ctx.get('commands'), 'dsh-commands')
   assert.equal(typeof h.credentialKey, 'function')
 })
 
