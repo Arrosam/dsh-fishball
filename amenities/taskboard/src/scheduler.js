@@ -297,6 +297,8 @@ export function createScheduler({ store, stateOf, deliverable, settled, notify, 
     return result.ready
   }
 
+  /** The stop the next plan may reserve against (null: none, a manager turn started). */
+  let currentCycle
   /**
    * Send what the outbox holds; an accepted item leaves it. A wake waits until Fishball may be told (a
    * held report, `wake: false`, may go now). A failed item stays reserved and is retried under the
@@ -317,12 +319,15 @@ export function createScheduler({ store, stateOf, deliverable, settled, notify, 
         if (!item.unconfirmed) await store.change((doc) => ({ doc: { ...doc, outbox: doc.outbox.map((entry) => entry.noticeId === item.noticeId ? { ...entry, unconfirmed: true } : entry) } }))
         continue
       }
+      // An accepted wake starts a Fishball turn, which supersedes the retained stop just as a turn start does
+      // (evaluate(null); 87126df8). Without this, evaluate's recovery pass re-reserved the same due tasks under a
+      // stop this handoff had just superseded, and that batch then waited for a turn end that never belonged to it.
+      if (item.wake) currentCycle = null
       await retire(item)
     }
     retryAfter(failed)
   }
 
-  let currentCycle
   /**
    * A wake reserved at a stop is handed off only while Fishball is idle (`settled`): one left over when a
    * turn started waits until Fishball is idle after that turn, whatever its outcome. An owner instruction's own cycle
