@@ -122,7 +122,7 @@ function realShortcuts(page) {
     throw new Error('unexpected SDK require ' + name)
   })
   const effects = []
-  const service = new ShortcutsService({ effect(fn) { effects.push(fn()) }, locale: { subscribe: () => () => {} } })
+  const service = new ShortcutsService({ effect(fn) { effects.push(fn()) }, locale: { subscribe: () => () => {} } }, { stopSequenceMs: { get: () => undefined } })
   for (const [id, defaults] of Object.entries(NAV_PAGE.commands)) {
     service.register({ id, label: () => id, aliases: [], defaults, regions: NAV_PAGE.regions, modals: [], resolve: () => ({ status: 'handled', run() {} }) })
   }
