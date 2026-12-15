@@ -62,7 +62,8 @@ export function registerQuestionLifecycleCases() {
       const binding = bindings.find(({ global }) => global === WITHDRAW.namespace)
       assert.equal(typeof binding.functions[FORM.legacy], 'undefined', 'PTC must not bind the blocking question tool')
       assert.equal(typeof binding.functions[FORM.ask], 'function', 'PTC should expose tools.ask_user')
-      sdkValue = await binding.functions[FORM.ask]({ questions: freeBatch })
+      // The Node carrier exposes the JSON value, not the inspection wrapper.
+      sdkValue = (await binding.functions[FORM.ask]({ questions: freeBatch })).value
       return { output: [{ type: 'text', text: JSON.stringify(sdkValue) }] }
     }
     await boot(async ({ ctx, manager, snapshot, answer }) => {

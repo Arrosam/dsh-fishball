@@ -216,11 +216,13 @@ export function registerPtcCases() {
   const PROBE_PROGRAM = 'console.log(await Promise.all(' + JSON.stringify(FIXTURE.samples)
     + '.map(sample => tools.' + FIXTURE.probe + '({ ' + FIXTURE.parameter + ': sample }))))'
 
+  const textOutput = lines => ({ output: lines.map(text => ({ type: 'text', text })) })
+
   async function scriptedRuntime({ program, bindings }) {
     assert.equal(program, PROBE_PROGRAM)
     const binding = bindings.find(({ global }) => global === FIXTURE.bindingNamespace)
     const results = await Promise.all(FIXTURE.samples.map((sample) => binding.functions[FIXTURE.probe](probeArgs(sample))))
-    return { output: results.map((text) => ({ type: 'text', text })) }
+    return textOutput(results)
   }
 
   const programArgs = Object.freeze({ code: PROBE_PROGRAM, description: FIXTURE.programDescription })
@@ -277,8 +279,8 @@ export function registerPtcCases() {
       const tools = bindings.find(({ global }) => global === FIXTURE.bindingNamespace).functions
       assert.equal(typeof tools[FIXTURE.message], 'function', 'the coordinator receives the nested binding')
       const logs = []
-      for (let i = 0; i < count; i++) logs.push(JSON.stringify(await tools[FIXTURE.message](args)))
-      return { logs }
+      for (let i = 0; i < count; i++) logs.push(JSON.stringify((await tools[FIXTURE.message](args)).value))
+      return textOutput(logs)
     }
     await world.save({})
     await world.boot(async (host) => {
