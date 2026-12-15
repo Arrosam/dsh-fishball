@@ -1,12 +1,15 @@
 /**
- * Option centring (the owner, 2026-12-15: the option elements sat off-centre in their box), black box in the live deck
- * page (./support/deck-live.mjs), on Chromium's own layout:
- * C1 an option's content (its selection mark beside its text) is centred VERTICALLY in the option button's content box,
- *    for a single-line and a multi-line label, on a review card and an approval card alike, and so is each of its two
- *    parts (the mark and the text) on its own;
- * C2 the content is centred HORIZONTALLY in that box (equal free space at its start and end);
- * C4 a wrapped label's glyphs are centred in the label's box (each line's ink, so a three-line label does not sit
- *    left of centre); a one-line label's box keeps its place.
+ * Option layout (the owner, 2026-12-15), black box in the live deck page (./support/deck-live.mjs), on Chromium's own
+ * layout. His "居中" (off-centre options are a defect) meant VERTICAL centring (上下居中); horizontally everything is
+ * LEFT aligned ("向左对齐"). The horizontal-centring assertions this file once held (old C2: equal free space at the
+ * content's start and end; old C4/C6: each text line centred) encoded a misreading of that ruling and were migrated by the
+ * owner's correction of 2026-12-15 to the left-alignment facts of DECK-OPTION-ALIGN-01 below.
+ *
+ * DECK-OPTION-CENTRE-01 (vertical):
+ * C1 an option's content (its selection mark beside its text) is centred VERTICALLY in the option button's content box
+ *    (equal free space above and below), for a one-line, a two-line and a three-line label, on a review card and an
+ *    approval card alike, and so is each of its two parts on its own: the mark's centre and the text block's centre are
+ *    the button's centre;
  * C3 the invisible selection mark in DSH's composer never shifts an option: the geometry is the same before and after
  *    a pick puts it there.
  * Techniques: EP (card kind × label lines), BVA (the 1 px tolerance of a centred box).
@@ -14,79 +17,155 @@
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { deckLive } from './support/deck-live.mjs'
-import { deckFrame, qCard, reviewCard, single } from './support/deck-cards.mjs'
+import { deckFrame, multi, qCard, reviewCard, single } from './support/deck-cards.mjs'
 import { deckCase, pick, until } from './support/deck-steps.mjs'
 
 const live = deckLive()
 after(() => live.stop())
 
-/** Centred within this many CSS px (sub-pixel rounding of the layout). */
+/** Aligned or centred within this many CSS px (sub-pixel rounding of the layout). */
 const TOLERANCE_PX = 1
 const LONG = 'FBTEST 一个很长的选项标签，'.repeat(8)
+/** About two lines at the harness's card width (the rows assert exactly two). */
+const TWO = 'FBTEST 一个很长的选项标签，'.repeat(5)
 /** About three lines at the harness's card width (the row asserts it is exactly three). */
 const THREE = 'FBTEST 三行标签：一二三四五六七八九十，'.repeat(6) + '末'
 const approvalCard = (labels) => qCard([single('q', 'FBTEST-OC deploy?', [{ label: labels[0], approve: true }, { label: labels[1], needsNote: true }], { choiceRequired: true })])
-/** [row, the card, its option labels]. */
+/** [row, the card, its option labels, the second label's lines]. */
 const CARDS = Object.freeze([
-  ['a review card, one-line labels', () => reviewCard('fbtest-oc-review', 'FBTEST-OC review'), ['接受', '退回']],
-  ['an approval card, one-line labels', () => approvalCard(['批准', '拒绝']), ['批准', '拒绝']],
+  ['a review card, one-line labels', () => reviewCard('fbtest-oc-review', 'FBTEST-OC review'), ['接受', '退回'], 1],
+  ['an approval card, one-line labels', () => approvalCard(['批准', '拒绝']), ['批准', '拒绝'], 1],
+  ['an approval card, a two-line label', () => approvalCard(['批准', TWO]), ['批准', TWO], 2],
   ['an approval card, a multi-line label', () => approvalCard(['批准', LONG]), ['批准', LONG]],
   ['an approval card, a three-line label', () => approvalCard(['批准', THREE]), ['批准', THREE], 3],
   ['a review card, a step option', () => reviewCard('fbtest-oc-step', 'FBTEST-OC step', { option: '批准' }), ['批准', '退回']],
 ])
 
-/** Page-side: each front option's free space around its content inside the button's content box (CSS px). */
+/**
+ * Page-side: the rendered lines of an element's contents, one box per line (the non-empty client rects of its contents
+ * merged by line, so an icon and the text beside it, e.g. the approval note's shield, read as one line from its start).
+ */
+const LINES_OF = 'const linesOf = (el) => { const range = document.createRange(); range.selectNodeContents(el); const lines = []; for (const r of range.getClientRects()) { if (r.width <= 0) continue; const mid = r.top + r.height / 2; const line = lines.find((l) => mid >= l.top && mid <= l.bottom); if (line) { line.left = Math.min(line.left, r.left); line.right = Math.max(line.right, r.right) } else lines.push({ top: r.top, bottom: r.bottom, left: r.left, right: r.right }) } return lines.map((line) => ({ ...line, width: line.right - line.left })) }'
+/** Page-side: each front option's free space above and below its content inside the button's content box (CSS px). */
 const GEOMETRY = String(function geometry() {
   return [...document.querySelectorAll('[data-fishball-deck-front] [data-fishball-deck-option]')].map((button) => {
     const box = button.getBoundingClientRect()
     const style = getComputedStyle(button)
-    const inner = { top: box.top + parseFloat(style.paddingTop), bottom: box.bottom - parseFloat(style.paddingBottom), left: box.left + parseFloat(style.paddingLeft), right: box.right - parseFloat(style.paddingRight) }
+    const inner = { top: box.top + parseFloat(style.paddingTop), bottom: box.bottom - parseFloat(style.paddingBottom) }
     const parts = [...button.children].map((child) => child.getBoundingClientRect())
     const content = { top: Math.min(...parts.map((r) => r.top)), bottom: Math.max(...parts.map((r) => r.bottom)), left: Math.min(...parts.map((r) => r.left)), right: Math.max(...parts.map((r) => r.right)) }
+    // eslint-disable-next-line no-undef
+    const lines = linesOf(button.querySelector('b'))
     return {
       label: button.getAttribute('data-fishball-deck-option'),
       height: box.height,
       above: content.top - inner.top, below: inner.bottom - content.bottom,
-      before: content.left - inner.left, after: inner.right - content.right,
-      // The label's lines and the free space beside its glyphs inside its own box (C4).
-      ...(() => {
-        const b = button.querySelector('b')
-        const range = document.createRange()
-        range.selectNodeContents(b)
-        const lines = [...range.getClientRects()].filter((r) => r.width > 0)
-        const box = b.getBoundingClientRect()
-        return { lines: new Set(lines.map((r) => Math.round(r.top))).size, inkSlack: lines.map((r) => (r.left - box.left) - (box.right - r.right)) }
-      })(),
-      // Each part's own centre line against the content box's (0: centred).
+      left: content.left - box.left, right: box.right - content.right,
+      lines: new Set(lines.map((r) => Math.round(r.top))).size,
+      // Each part's (the mark's, the text block's) own centre line against the content box's (0: centred).
       partOffsets: parts.map((r) => (r.top + r.height / 2) - (inner.top + inner.bottom) / 2),
     }
   })
 })
-const measure = (d) => d.run('(' + GEOMETRY + ')()')
+const pageFn = (fn) => '(() => { ' + LINES_OF + '; return (' + fn + ')() })()'
+const measure = (d) => d.run(pageFn(GEOMETRY))
 const round = (rows) => rows.map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, typeof v === 'number' ? Math.round(v * 100) / 100 : Array.isArray(v) ? v.map((n) => Math.round(n * 100) / 100) : v.slice(0, 12)])))
 
-function assertCentred(rows, note) {
+function assertVerticallyCentred(rows, note) {
   for (const row of rows) {
     const where = note + ' ' + JSON.stringify(round([row])[0])
     assert.ok(Math.abs(row.above - row.below) <= TOLERANCE_PX, 'C1 vertically off-centre: ' + where)
-    assert.ok(Math.abs(row.before - row.after) <= TOLERANCE_PX, 'C2 horizontally off-centre: ' + where)
-    if (row.lines > 1) assert.ok(row.inkSlack.every((slack) => Math.abs(slack) <= 2 * TOLERANCE_PX), 'C4 a wrapped line\'s glyphs are off-centre: ' + where)
-    assert.ok(row.partOffsets.every((offset) => Math.abs(offset) <= TOLERANCE_PX), 'C1 a part (the mark or the text) is off the centre line: ' + where)
+    assert.ok(row.partOffsets.every((offset) => Math.abs(offset) <= TOLERANCE_PX), 'C1 a part (the mark or the text block) is off the vertical centre: ' + where)
   }
 }
 
 for (const [row, make, labels, lines] of CARDS) {
-  deckCase('DECK-OPTION-CENTRE-01', row, 'C1/C2/C3: ' + row + ' expanded → every option\'s content is centred in its button (±' + TOLERANCE_PX + ' px both ways); after ' + labels[0] + ' is picked (the mark in DSH\'s draft) the geometry is unchanged', async (t) => {
+  deckCase('DECK-OPTION-CENTRE-01', row, 'C1/C3: ' + row + ' expanded → every option\'s content, its mark and its text block are centred vertically in its button (±' + TOLERANCE_PX + ' px); after ' + labels[0] + ' is picked (the mark in DSH\'s draft) the geometry is unchanged', async (t) => {
     const d = await live.open(t, { lang: 'zh' })
     await d.deliver(deckFrame([make()]))
     await d.openDeck()
     await until(d, (s) => (s.deck?.front?.options ?? []).length === labels.length)
     const before = await measure(d)
-    if (lines) assert.equal(before[1].lines, lines, 'precondition: the label wraps to ' + lines + ' lines')
-    assertCentred(before, row)
+    if (lines) assert.equal(before[1].lines, lines, 'precondition: the label holds ' + lines + ' line(s)')
+    assertVerticallyCentred(before, row)
     await pick(d, [labels[0]])
     await until(d, (s) => s.deck.front.options.some((o) => o.checked === 'true'))
     const picked = await measure(d)
-    assert.deepEqual(round(picked).map(({ label, above, below, before: b, after: a }) => [label, above, below, b, a]), round(before).map(({ label, above, below, before: b, after: a }) => [label, above, below, b, a]), 'C3: the pick moved an option')
+    const shape = (rows) => round(rows).map(({ label, above, below, left, right }) => [label, above, below, left, right])
+    assert.deepEqual(shape(picked), shape(before), 'C3: the pick moved an option')
+  })
+}
+
+/**
+ * DECK-OPTION-ALIGN-01 (horizontal; the owner, 2026-12-15, a screenshot of a live card: a wrapped long label's mark sat at
+ * the card's left while two short labels' marks sat far right, a ragged diagonal; then "向左对齐"), on the three option
+ * shapes of that card (a long label wrapping to two lines, a short label carrying the approval note, a short label with a
+ * longer description), single- and multi-choice:
+ * C5 every option's selection mark shares ONE left edge (one column) at the start of the button's content box, whatever
+ *    its label's length;
+ * C6 every text line (label, approval note, description) of every option starts at ONE shared left edge, right after the
+ *    mark column (the mark, then the row's column gap); no line is centred horizontally (migrated from the old horizontal
+ *    centring of the text, see the head of this file);
+ * C7 neither the wrapped label nor a short one pushes a row past the options column: every button, and every part of
+ *    it, lies inside it.
+ * Techniques: EP (label shape × choice kind × column width), BVA (the 1 px tolerance).
+ */
+const SHAPES = Object.freeze([{ label: TWO }, { label: '退回', approve: true }, { label: '暂缓', description: 'FBTEST 暂缓处理并在下一轮评审时再看一次这项改动' }])
+/** [row, the question maker, the column width (CSS px; undefined: the harness's), the long label's lines]. */
+const ALIGN = Object.freeze([
+  ['single choice', single, undefined, 2],
+  ['multi choice', multi, undefined, 2],
+  ['single choice, a narrow column', single, 380],
+])
+
+/** Page-side: per front option, its mark's edges, its text lines' left edges and centres, and overflow. */
+const ALIGNMENT = String(function alignment() {
+  const column = document.querySelector('[data-fishball-deck-front] [data-fishball-deck-option]').closest('[role=radiogroup],[role=group]').getBoundingClientRect()
+  return [...document.querySelectorAll('[data-fishball-deck-front] [data-fishball-deck-option]')].map((button) => {
+    const box = button.getBoundingClientRect()
+    const style = getComputedStyle(button)
+    const inner = { left: box.left + parseFloat(style.paddingLeft), right: box.right - parseFloat(style.paddingRight) }
+    const [mark, body] = button.children
+    const markBox = mark.getBoundingClientRect()
+    // eslint-disable-next-line no-undef
+    const texts = [...body.children].flatMap(linesOf)
+    const textLeft = Math.min(...texts.map((r) => r.left))
+    const rects = [box, ...[...button.querySelectorAll('*')].map((el) => el.getBoundingClientRect())]
+    return {
+      label: button.getAttribute('data-fishball-deck-option'),
+      markLeft: markBox.left, markInset: markBox.left - inner.left,
+      // eslint-disable-next-line no-undef
+      lines: new Set(linesOf(body.querySelector('b')).map((r) => Math.round(r.top))).size,
+      lineLefts: texts.map((r) => r.left),
+      // The text's start against the mark column's end plus the row's column gap (0: right after it).
+      textStart: textLeft - (markBox.right + parseFloat(style.columnGap)),
+      // Each line narrower than the text column: its centre minus the text column's centre (0: centred).
+      narrowCentres: texts.filter((r) => r.width < inner.right - textLeft - 2).map((r) => (r.left + r.right) / 2 - (textLeft + inner.right) / 2),
+      // How far the widest part reaches past the options column at either side (<= 0: inside).
+      spill: Math.max(...rects.map((r) => Math.max(column.left - r.left, r.right - column.right))),
+    }
+  })
+})
+const spread = (values) => Math.max(...values) - Math.min(...values)
+
+for (const [row, make, width, lines] of ALIGN) {
+  deckCase('DECK-OPTION-ALIGN-01', row, 'C5/C6/C7: ' + row + ', a two-line label, a short label with the approval note and a short label with a long description → the marks share one left edge, every text line starts at one left edge right after the mark column (±' + TOLERANCE_PX + ' px), no line is centred and nothing leaves the options column', async (t) => {
+    const d = await live.open(t, { lang: 'zh', ...(width ? { width } : {}) })
+    await d.deliver(deckFrame([qCard([make('q', 'FBTEST-OA which?', SHAPES)])]))
+    await d.openDeck()
+    await until(d, (s) => (s.deck?.front?.options ?? []).length === SHAPES.length)
+    const rows = await d.run(pageFn(ALIGNMENT))
+    const where = row + ' ' + JSON.stringify(round(rows))
+    if (lines) assert.equal(rows[0].lines, lines, 'precondition: the long label wraps to ' + lines + ' lines: ' + where)
+    else assert.ok(rows[0].lines > 1, 'precondition: the long label wraps: ' + where)
+    assert.deepEqual(rows.slice(1).map((r) => r.lines), [1, 1], 'precondition: the short labels hold one line: ' + where)
+    assert.ok(spread(rows.map((r) => r.markLeft)) <= TOLERANCE_PX, 'C5 the marks do not share one left edge: ' + where)
+    assert.ok(spread(rows.flatMap((r) => r.lineLefts)) <= TOLERANCE_PX, 'C6 the text lines do not share one left edge: ' + where)
+    for (const r of rows) {
+      assert.ok(Math.abs(r.markInset) <= TOLERANCE_PX, 'C5 a mark is not at the start of its button: ' + where)
+      assert.ok(Math.abs(r.textStart) <= TOLERANCE_PX, 'C6 the text does not begin right after the mark column: ' + where)
+      assert.ok(r.narrowCentres.every((offset) => Math.abs(offset) > TOLERANCE_PX), 'C6 a text line is centred horizontally: ' + where)
+      assert.ok(r.spill <= TOLERANCE_PX, 'C7 an option leaves the options column: ' + where)
+    }
   })
 }
