@@ -26,3 +26,16 @@ test('Settled replay rejects the whole batch', async t => {
   assert.deepEqual(w.frame(), before)
   assert.deepEqual(await w.submit([original]), refused)
 })
+
+test('Trailing content invalidates an attachment reply', async t => {
+  const agent = new AdmittingManager()
+  const image = { type: 'image', mediaType: 'image/png', data: 'AQID' }
+  const cards = { admitAttachments: async () => ({ ok: true, content: [image] }) }
+  const w = await worldFor(t, { agent, cards })
+  const reply = await file(w, 'image')
+  const wake = await sendAnswers(w, agent, [reply], { admit: false, attachments: [image] })
+  assert.deepEqual(wake.content.at(-1), image)
+  await agent.deliver(wake, { ...wake, content: [...wake.content, { type: 'text', text: 'Extra' }] })
+  await projected(w, wake)
+  assert.deepEqual(w.questions.list().map(card => card.cardId), [reply.cardId])
+})
