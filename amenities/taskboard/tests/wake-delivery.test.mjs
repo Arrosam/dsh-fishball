@@ -60,8 +60,8 @@ row(world, 'TBW-ST-06', 'error turn is no stop', '(updated, wake idle trigger: a
   await tb.ownerTurn()
   await assertWakes(tb, id, mark, 1)
 })
-// R3 P2 (2026-12-06): a stop still evaluating (slow inventory read) is superseded by the next turn's start like a held one.
-row(world, 'R3-P2-stop', 'superseded delayed stop', '(updated, wake idle trigger) an unattended in_progress task: turn A completes and, as soon as Fishball is idle, its stop\'s inventory read (sessions_list) is held; turn B then starts and ends in error; the held read let go: no wake, even once idle after B; the next completed owner turn (C) wakes once', async (tb) => {
+// A failed turn produces no follow-up and cannot revoke an already published one.
+row(world, 'R3-P2-stop', 'pending follow-up', 'A publishes without waiting for inventory; failed B adds nothing; completed C replaces A before admission', async (tb) => {
   const id = await inProgressUnattached(tb, 'superseded stop')
   await tb.quiet()
   const mark = await tb.noticeMark()
@@ -69,12 +69,18 @@ row(world, 'R3-P2-stop', 'superseded delayed stop', '(updated, wake idle trigger
   await tb.call('coreListHold', { value: true })
   try {
     await tb.turnNow()
-    assert.ok(await tb.call('coreListHeld') > 0, 'precondition: turn A\'s stop waits on a held read')
+    await assertWakes(tb, id, mark, 1)
     await tb.failedTurn()
     assert.deepEqual((await tb.call('turnEnds', { sessionId: tb.manager })).slice(ends).map((e) => e.kind), [TURN_END.completed, TURN_END.error])
   } finally { await tb.call('coreListHold', { value: false }) }
   await tb.quiet()
-  await assertWakes(tb, id, mark, 0)
-  await tb.ownerTurn()
   await assertWakes(tb, id, mark, 1)
+  const [first] = await tb.wakesOf(id, mark)
+  const afterB = await tb.noticeMark()
+  await tb.ownerTurn()
+  await assertWakes(tb, id, afterB, 1)
+  const [latest] = await tb.wakesOf(id, afterB)
+  const input = await tb.boardInput()
+  assert.ok(input.keys.includes(latest.dedupeKey) && !input.keys.includes(first.dedupeKey))
+  assert.equal(WAKE_ENTRY.ofTask(input.text, id).length, 1)
 })

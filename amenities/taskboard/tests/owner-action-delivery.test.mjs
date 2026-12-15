@@ -41,7 +41,7 @@ row(world, 'TB-OWNER-DELIVERY-01', 'spent cycle', '(updated, PW R1 c, R3, R5 c; 
   assert.ok(notice.at - issuedAt < OLD_GAP_MS, 'delivered at once, no manager turn in between: ' + (notice.at - issuedAt) + ' ms')
   await assertWakeView(tb, closed, STATUS.inProgress, NTW.wakeState.due)
   await tb.ok(TOOL.update, { id: active, status: STATUS.done })
-  await tb.ownerTurn()
+  assert.ok((await tb.boardInput()).keys.includes(notice.dedupeKey))
   const repeated = (await wakesWithKeys(tb, closed, mark, 2))[1]
   assertInstruction(repeated)
   // The wake prompt optimization: an owner instruction's repeat carries its count; the first delivery is no repeat,
@@ -49,9 +49,12 @@ row(world, 'TB-OWNER-DELIVERY-01', 'spent cycle', '(updated, PW R1 c, R3, R5 c; 
   assert.ok(repeated.text.includes(BOARD_WAKE.repeat(1)) && repeated.text.includes(WATCH_WAKE.ownerRepeat(1)), 'the repeat count: ' + repeated.text)
   const s = await worker(tb)
   await tb.attach(closed, s, TARGET.a.targetId)
-  await tb.ownerTurn()
+  const admitted = await tb.boardInput()
+  assert.ok(admitted.keys.includes(repeated.dedupeKey) && admitted.text.includes(WATCH_WAKE.ownerRepeat(1)))
   const stood = (await wakesWithKeys(tb, closed, mark, 3))[2]
   assert.ok(stood.text.includes(QUOTED) && stood.text.includes(WATCH_WAKE.ownerRepeat(2)), 'an idle attach does not end the instruction: ' + stood.text)
+  const second = await tb.boardInput()
+  assert.ok(second.keys.includes(stood.dedupeKey) && second.text.includes(QUOTED) && second.text.includes(WATCH_WAKE.ownerRepeat(2)))
   await setWorker(tb, s, { running: true })
   await tb.taskWhen(closed, (t) => sessionOf(t, s)?.state === SESSION_STATE.running, 'the session runs')
   await setWorker(tb, s, { running: false })
