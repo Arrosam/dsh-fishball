@@ -308,10 +308,11 @@ async function serializing(t, options) {
   return { d, A, B }
 }
 /**
- * A's answer to the typed draft "Lint" with the attachment parts 'parts' (none: no attachments field). v2 (the owner,
- * 2026-12-15): on a single-choice question typed text is the note, never a pick, so "Lint" typed is custom.
+ * A's answer to the typed draft "Lint" with the attachment parts 'parts' (none: no attachments field). A plain
+ * single-choice question is read from its text (the owner's ruling, 2026-12-15): "Lint" IS that option's label, so it is
+ * selected.
  */
-const lintBody = (A, parts) => answerBody(A, A.questions[0], [], LINT, parts)
+const lintBody = (A, parts) => answerBody(A, A.questions[0], [LINT], undefined, parts)
 /** The draft and attachment ids now. */
 const contentNow = (d) => d.input().then((i) => [i.draft, i.attachmentIds])
 /** Wait until the block was raised and cleared once each; assert exactly that. */
@@ -329,7 +330,7 @@ deckCase('SEND-GUARD-NM1-ST-01', 'while serializing', 'N-M1: A answered by Enter
   await d.clickOn(HOOK.option(DOCS))
   await sleep(QUIET_MS)
   assert.deepEqual((await d.setDrafts()).slice(writes), [], 'an option click writes nothing while serializing')
-  assert.deepEqual(await d.inserts(), [], 'an option click inserts no selection mark while serializing (v2)')
+  assert.deepEqual(await d.inserts(), [], 'an option click inserts nothing while serializing')
   assert.deepEqual(await contentNow(d), [LINT, [NM1.att.id]], 'the draft as sent')
   assert.equal(await frontKey(d), entryKey(A), 'A stays in front')
   await d.settleSerialize(true)

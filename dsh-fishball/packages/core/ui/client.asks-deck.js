@@ -13,13 +13,14 @@
  * - One card, one answer, at once (the owner, 2026-12-11): while a card is expanded, a send from DSH's
  *   composer (Enter or its Send button, slash lines included) is intercepted (`useSendIntercept`) and
  *   posted to core's answer route as that question's answer; it never becomes a chat message. With
- *   no card expanded every send is DSH's own. The composer's images and files ride with the answer. A
- *   single-choice option click only selects it (the owner, 2026-12-15): nothing is sent, the typed text stays, and an
- *   invisible mark (ASKS_UI.choiceMark) in DSH's composer carries an accepting selection, so DSH's own Send button
- *   takes an answer that is only a choice; a rejecting option (needsNote) carries none, so it needs typed text, and a
- *   send without the mark is that rejection (the owner's second ruling, the same day). One send posts the option and
- *   the text as its note. A multi-choice click writes
- *   the option labels into DSH's composer.
+ *   no card expanded every send is DSH's own. The composer's images and files ride with the answer. On an approval or a
+ *   review card a single-choice option click only selects it (the owner, 2026-12-15): nothing is sent, the typed text
+ *   stays, and an invisible mark (ASKS_UI.choiceMark) in DSH's composer carries an accepting selection, so DSH's own Send
+ *   button takes an answer that is only a choice; a rejecting option (needsNote) carries none, so it needs typed text, and
+ *   a send without the mark is that rejection (the owner's second ruling, the same day). One send posts the option and
+ *   the text as its note. On any other card (the owner's ruling of the same day, correcting the reading that marked every
+ *   question) a single-choice click writes the option's label into DSH's composer as editable text, and a multi-choice
+ *   click writes the option labels.
  * - One draft per card (the owner, 2026-12-12, M1): DSH's composer draft is bound to one card; expanding another
  *   keeps the composer's draft, text and attachments, under the card it was typed for and loads the new card's
  *   own (`useDraftBinding`). A send or a pick acts only when the composer is bound to the card it would answer,
@@ -263,15 +264,15 @@ window.__ModuleLoader__.load({
          */
         async function capture(composer) {
           const key = frontKey()
-          const question = entryOf(key)?.question
+          const front = entryOf(key)
           const text = composer.draft
           const chosen = chosenOf(key)
-          if (!question || !boundTo(key) || heldOf(question, text, chosen) !== null) return false
+          if (!front?.question || !boundTo(key) || heldOf(front.question, text, chosen, front.kind) !== null) return false
           const sent = snapshotOf(composer)
           return post(EXIT.answer, sent, async (entry) => {
             const attachments = await attachmentsOf(sent.attachmentIds)
             if (attachments === undefined || !boundTo(key) || !holdsDraft(port?.read(), sent)) return undefined
-            return answerBodyOf(entry, wireAnswerOf(entry.question, text, chosen), attachments)
+            return answerBodyOf(entry, wireAnswerOf(entry.question, text, chosen, entry.kind), attachments)
           })
         }
         function skip() {
@@ -415,7 +416,7 @@ window.__ModuleLoader__.load({
           const { draftScope, posting } = store.get()
           if (!port || posting || composer.sessionId !== draftScope || !composer.editable) return
           if (settle(composer, port.actions)) return
-          const swap = store.rebind(draftSlot(), composerDraftOf(composer), (key) => entryOf(key)?.question)
+          const swap = store.rebind(draftSlot(), composerDraftOf(composer), entryOf)
           if (swap) swapDraft(composer, port.actions, swap)
         }
         function restoreHome(composer, actions) {
@@ -438,13 +439,14 @@ window.__ModuleLoader__.load({
         /** The options the last pick wrote for question `key` (store `chosen`), or undefined. */
         const chosenOf = (key) => { const { chosen } = store.get(); return chosen?.key === key ? chosen : undefined }
         /**
-         * An option click over DSH's composer `text` (pickChoice). A single-choice click selects the option and posts
-         * nothing (the owner, 2026-12-15): an accepting option puts the selection mark in the draft when none is there
-         * (insertMark), a rejecting one (needsNote) takes a mark out (removeMarks: the owner's second ruling, only accepting
-         * carries the mark); either leaves the typed text as it is. A multi-choice click that would drop typed text first only shows the tooltip by that
-         * option (the owner, 2026-12-11); a second click on the same option while it is still visible writes the pick.
-         * Any other multi pick is written at once, as every whole-draft write of the deck (writeDraft: behind the undo
-         * fence, N-H3). The options picked are kept (`chosen`) so the send answers with the ones clicked.
+         * An option click over DSH's composer `text` (pickChoice). On an approval or a review a single-choice click selects
+         * the option and posts nothing (the owner, 2026-12-15): an accepting option puts the selection mark in the draft when
+         * none is there (insertMark), a rejecting one (needsNote) takes a mark out (removeMarks: the owner's second ruling, only
+         * accepting carries the mark); either leaves the typed text as it is. Any other click writes labels: a single-choice
+         * one the option's label (editable), a multi-choice one the labels picked. One that would drop typed text first only
+         * shows the tooltip by that option (the owner, 2026-12-11); a second click on the same option while it is still
+         * visible writes the pick. Any other label pick is written at once, as every whole-draft write of the deck (writeDraft:
+         * behind the undo fence, N-H3). The options picked are kept (`chosen`) so the send answers with the ones clicked.
          */
         function pick(index, text) {
           const key = frontKey()
@@ -452,8 +454,8 @@ window.__ModuleLoader__.load({
           const state = store.get()
           if (!entry?.answerable || state.posting !== null || !boundTo(key) || port === null) return
           const chosen = chosenOf(key)
-          if (clearsTyping(entry.question, text, chosen) && !confirmed(key, index)) return
-          const next = pickChoice(entry.question, text, index, chosen)
+          if (clearsTyping(entry.question, text, chosen, entry.kind) && !confirmed(key, index)) return
+          const next = pickChoice(entry.question, text, index, chosen, entry.kind)
           // Kept before the draft changes, so the draft's change already finds it (noteComposer).
           store.set({ pickWarning: null, chosen: Object.freeze({ key, ...next }) })
           if (next.text !== null) writeDraft(draftOf({ text: next.text }))
@@ -492,7 +494,8 @@ window.__ModuleLoader__.load({
         /**
          * DSH's composer of conversation `sessionId` now shows `draft` at revision `draftRev`: the undo fence learns
          * the revision of the draft the deck wrote there, whether the deck is `live` or not (R3-H2). While live, a pick
-         * that lapsed is forgotten (lapsedChoice: edited text is read on its own; a single-choice pick stays with its mark).
+         * that lapsed is forgotten (lapsedChoice: edited text is read on its own; an approval's or a review's single-choice pick
+         * stays with its mark).
          */
         function noteComposer(composer, live) {
           const { sessionId, draft, draftRev } = composer
@@ -500,7 +503,8 @@ window.__ModuleLoader__.load({
           if (fence?.rev === null && fence.sessionId === sessionId && fence.text === draft) fence.rev = draftRev
           if (!live) return
           const { chosen } = store.get()
-          if (lapsedChoice(entryOf(chosen?.key)?.question, chosen, draft)) store.set({ chosen: null })
+          const entry = entryOf(chosen?.key)
+          if (lapsedChoice(entry?.question, chosen, draft, entry?.kind)) store.set({ chosen: null })
         }
         /** Whether an answer sent from `sessionId`'s composer is still being posted (the send guard holds). */
         const posting = (sessionId) => store.get().posting?.sessionId === sessionId

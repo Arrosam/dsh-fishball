@@ -118,7 +118,7 @@ window.__ModuleLoader__.load({
       function AnswerBlock({ entry, copy, text, chosen, locked, tip, refused, onPick, onSkip }) {
         const { question, card } = entry
         const multi = question.multi_select === true
-        const picked = pickedOf(question, text, chosen)
+        const picked = pickedOf(question, text, chosen, entry.kind)
         // A refusal of this page's own post is newer than any reason core keeps on the card.
         const reason = refused ?? refusalOf(entry)
         return h('div', { className: C.answer },
@@ -142,7 +142,7 @@ window.__ModuleLoader__.load({
           // Why the card is back: the reason its provider refused the last answer with (a worker still running…).
           reason ? h(WarnLine, { hook: HOOK.refused, text: reason }) : null,
           // Why a send is held back now (over the bound, a choice required, a note needed): core would refuse it anyway.
-          h(HeldLine, { held: heldOf(question, text, chosen), copy }),
+          h(HeldLine, { held: heldOf(question, text, chosen, entry.kind), copy }),
           card.requiresAnswer ? null : h('footer', { className: C.foot },
             h('button', { type: 'button', className: C.ghostBtn, disabled: locked, onMouseDown: keepFocus, onClick: onSkip, [HOOK.skip]: true }, copy.skip),
               confirmation(tip, ASKS_UI.skipIndex, copy.skipClears)))
