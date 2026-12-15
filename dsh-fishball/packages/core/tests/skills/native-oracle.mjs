@@ -46,7 +46,7 @@ export async function openNative(root, extra = {}) {
   const warnings = []
   const lifetime = new AbortController()
   // Minimal host context: no `fs` service (stock Node reader) and a recording logger.
-  const ctx = { get: () => undefined, logger: { warn: (message) => warnings.push(String(message)) } }
+  const ctx = { inject: () => () => {}, get: () => undefined, logger: { warn: (message) => warnings.push(String(message)) } }
   const control = { signal: lifetime.signal, invalidate: () => {} }
   const provider = new sdk.FileSystemSkillProvider(ctx, control, { ...extra, includeDefaultRoots: false, customSkillDirs: [root], watch: false })
   return {

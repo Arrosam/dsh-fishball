@@ -11,7 +11,7 @@ npm test -- dsh-fishball-bundle
 node scripts/test.mjs fishball-core --file=contracts -- --test-name-pattern=K3a
 ```
 
-Name one package, by npm name or workspace directory. Bare root `npm test` does not run the repository. `--list` checks the package boundary and lists its files without starting Node test workers or loading DSH. Existing Fishball `--serial` and `--against=<ref>` controls remain available. The runner gives each package a throwaway home; Fishball still selects the launcher SDK (or `FBTEST_DSH_VERSION`), connector uses its configured current SDK (or `DSH_TEST_CURRENT`), and instance cases keep their existing two SDK rows.
+Name one package, by npm name or workspace directory. Bare root `npm test` does not run the repository. `--list` checks the package boundary and lists its files without starting Node test workers or loading DSH. Existing Fishball `--serial` and `--against=<ref>` controls remain available. The runner gives each package a throwaway home; set `FBTEST_DSH_VERSIONS=/tmp/dsh-030/versions` and `FBTEST_DSH_VERSION=0.3.0-rc.2` for Fishball, connector and instance alike. These take precedence over connector aliases DSH_TEST_VERSIONS_DIR and DSH_TEST_CURRENT; unset DSH_TEST_MATRIX for single-version runs. Keep TMPDIR outside the SDK installation (for example, `/tmp`): instance homes cannot overlap the immutable installation.
 
 ## Test changed packages
 

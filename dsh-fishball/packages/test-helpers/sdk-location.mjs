@@ -52,7 +52,7 @@ export function entryOf(dir) {
 /** The runtime folder a run names (FBTEST_DSH_RUNTIME), else the installed launcher version's, else undefined. */
 export function optionalRuntime() {
   const named = process.env[DSH_ENV.runtime]
-  if (named && fs.existsSync(named)) return named
+  if (process.env[DSH_ENV.version] === undefined && named && fs.existsSync(named)) return named
   const version = selectedVersion()
   return version && isInstalled(version) ? runtimeOf(version) : undefined
 }
