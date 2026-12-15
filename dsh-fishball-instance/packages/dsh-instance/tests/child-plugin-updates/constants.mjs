@@ -7,12 +7,12 @@
 import path from 'node:path'
 
 /**
- * SDK rows: updates need DSH's listVersions/updateBundle, which every supported DSH (>=0.2.2-rc.3 <0.2.3-0) has.
+ * SDK rows: updates need DSH's listVersions/updateBundle, which every supported DSH (>=0.3.0-rc.2 <0.3.1-0) has.
  * The no-update SDK row (0.2.1-rc.5) was dropped with that DSH's support (the user, 2026-12-01).
  */
 export const SDKS = Object.freeze({
-  updates: Object.freeze(['0.2.2-rc.3']),
-  inventory: Object.freeze(['0.2.2-rc.3']),
+  updates: Object.freeze(['0.3.0-rc.2']),
+  inventory: Object.freeze(['0.3.0-rc.2']),
 })
 
 /** createChildPlugins answers (host contract). */

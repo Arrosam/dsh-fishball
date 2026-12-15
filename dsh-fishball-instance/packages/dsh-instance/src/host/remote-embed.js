@@ -162,9 +162,9 @@ function proxySocket(socket, head, options, signal) {
 }
 
 /** Mount the owner-only relay for the lifetime of this instance row. */
-export function registerRemoteEmbed({ webServer, connection }, { publicUrl, childOrigin, onChange, ticket }) {
+export function registerRemoteEmbed({ webServer, connection, deviceHub }, { publicUrl, childOrigin, onChange, ticket }) {
   if (!publicUrl) return () => {}
-  if (typeof webServer.registerUpgrade !== 'function' || typeof connection.admit !== 'function' || typeof connection.authorizeIndex !== 'function') throw new Error(WEB.unavailableApi)
+  if (typeof webServer.registerUpgrade !== 'function' || typeof connection.admit !== 'function' || typeof deviceHub?.lookup !== 'function') throw new Error(WEB.unavailableApi)
   const mount = publicMount(publicUrl)
   const active = new Set()
   let generation
@@ -190,10 +190,8 @@ export function registerRemoteEmbed({ webServer, connection }, { publicUrl, chil
     const admission = connection.admit(req)
     if (admission.rejection !== undefined) return admission.rejection
     if (admission.peer?.principal.kind !== WEB.owner) return WEB.status.forbidden
-    // Newer SDKs also give API operator peers the owner principal. A query-free index request
-    // distinguishes a real browser session without accepting a launch token at the proxy.
-    const sink = { writeHead() {}, setHeader() {}, end() {} }
-    return connection.authorizeIndex({ method: WEB.get, url: WEB.root, headers: req.headers }, sink) ? undefined : WEB.status.forbidden
+    // API operator peers are also owners, but only browser logins bind a device in the token provider.
+    if (!deviceHub.lookup(admission.peer)) return WEB.status.forbidden
   }
 
   async function cookieFor(run) {

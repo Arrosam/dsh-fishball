@@ -95,7 +95,7 @@ eachSdk((sdk) => {
 
   caseTest(sdk, 'EMBED-DT-06', 'main', 'an owner principal whose webpage authorization fails still cannot use HTTP or WS', async (t) => {
     const child = await createChild(t)
-    const host = await createHost(t, sdk, { initialChild: child, authorizeIndex: () => false })
+    const host = await createHost(t, sdk, { initialChild: child, browserLogin: () => false })
     const responses = [await host.http(assetPath), await host.upgrade()]
     for (const { status } of responses) assert.ok(status === 401 || status === 403, 'unexpected status ' + status)
     assert.deepEqual(child.seen, [])
@@ -131,8 +131,8 @@ eachSdk((sdk) => {
     for (const { audience } of host.issuedTickets) assert.equal(audience, new URL(child.origin).host)
     assert.ok(host.authChecks.length >= proxied.length)
     for (const check of host.authChecks) {
-      assert.equal(check.method, 'GET')
-      assert.equal(check.url, '/')
+      assert.equal(check.principal.kind, 'owner')
+      assert.deepEqual(Object.keys(check).sort(), ['headers', 'principal'])
       assert.equal(check.headers.cookie, d.ownerCookie)
     }
   })

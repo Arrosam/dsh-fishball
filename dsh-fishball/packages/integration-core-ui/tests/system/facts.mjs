@@ -45,7 +45,7 @@ export const bothFacts = () => factsOf(scenario(SYS.home, [async (boot, f) => {
   f.shape = await h.call('shape')
   f.snapshot = await h.call('snapshot')
   f.set = await settledSet(h)
-  f.tools = await h.call('managerTools')
+  f.manager = await h.call('managerTurn')
   f.strip = {}
   // A failed strip stream is kept per language, so only STRIP-SYS-01 reports it and the later facts are still collected.
   for (const lang of SYS.langs) f.strip[lang] = await firstStripFrame(h, lang).catch((error) => ({ error: error.message }))

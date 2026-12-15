@@ -11,7 +11,7 @@ import { SEAM_PAGE_STREAM, SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { NOTICE } from '../notice/constants.mjs'
 import { ROWS } from '../patch/constants.mjs'
 import { show, timedCase } from '../support/cases.mjs'
-import { NAMES } from '../support/names.mjs'
+import { DIRECTORY_CONTEXT, NAMES } from '../support/names.mjs'
 import { ROW_STATE, assertRows } from '../support/rows.mjs'
 import { SYS } from './constants.mjs'
 
@@ -53,7 +53,8 @@ export function registerCompositionCases(facts) {
     for (const key of SYS.uiMembers) assert.ok(shape.shape.ui[key], 'ui.' + key)
   })
   t('WIRE-SYS', 'ui+core tools', `the manager's model tools are exactly the preset's (${SYS.managerTools.join(', ')}) plus core's own and its bundled members' (${SYS.memberTools.join(', ')})`, async () => {
-    const { tools } = await facts('tools')
+    const { tools, prompt } = (await facts('manager')).manager
+    assert.match(prompt, DIRECTORY_CONTEXT.manager, 'the manager states its directory as DSH runtime context')
     const own = (n) => SYS.coreTools.includes(n) || SYS.privateSkill.test(n)
     for (const name of SYS.coreTools) assert.ok(tools.includes(name), name)
     assert.deepEqual(tools.filter((n) => !own(n)).sort(), [...SYS.managerTools, ...SYS.memberTools].sort())

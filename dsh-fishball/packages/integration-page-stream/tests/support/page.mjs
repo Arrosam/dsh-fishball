@@ -48,6 +48,8 @@ const leftSending = (state) => state.page && state.text !== null && !state.sendi
 
 export class StreamTab {
   #live = new Map()
+  /** Open WebSockets by request id: DSH 0.3's own live channel runs over one. */
+  #sockets = new Map()
   #ever = []
   #console = []
   #temp = new TempDirsHelper()
@@ -86,14 +88,18 @@ export class StreamTab {
   #observe(method, p) {
     if (method === 'Network.requestWillBeSent' && p.type === PAGE.eventSource) { this.#live.set(p.requestId, p.request.url); this.#ever.push(p.request.url) }
     if (method === 'Network.loadingFinished' || method === 'Network.loadingFailed') this.#live.delete(p.requestId)
+    if (method === 'Network.webSocketCreated') this.#sockets.set(p.requestId, p.url)
+    if (method === 'Network.webSocketClosed') this.#sockets.delete(p.requestId)
     if (method === 'Runtime.consoleAPICalled') this.#console.push({ type: p.type, text: p.args.map((a) => a.value ?? a.description ?? '').join(' ') })
   }
 
-  /** Open EventSources: to the origin, Fishball's (its routes), and to other origins. */
+  /** Open EventSources: to the origin, Fishball's (its routes), and to other origins; plus the open WebSockets to the origin's host. */
   split() {
     const urls = [...this.#live.values()].map((u) => new URL(u))
     const same = urls.filter((u) => u.origin === this.#h.origin)
-    return { origin: same.map((u) => u.pathname + u.search), fishball: same.filter((u) => CARRIER.fishballRoutes.test(u.pathname)).map((u) => u.pathname + u.search), other: urls.filter((u) => u.origin !== this.#h.origin).map(String) }
+    const host = new URL(this.#h.origin).host
+    const sockets = [...this.#sockets.values()].map((u) => new URL(u)).filter((u) => u.host === host).map((u) => u.pathname)
+    return { origin: same.map((u) => u.pathname + u.search), fishball: same.filter((u) => CARRIER.fishballRoutes.test(u.pathname)).map((u) => u.pathname + u.search), other: urls.filter((u) => u.origin !== this.#h.origin).map(String), sockets }
   }
 
   /** `split()` once `test` holds and the quiet window passed (a connection opened late is counted). */

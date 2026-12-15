@@ -573,7 +573,7 @@ eachSdk((sdk) => {
         assert.deepEqual(paths, Object.values(ONBOARDING_ROUTES).sort())
       })
 
-      caseTest(sdk, 'ONBOARD-HOST-DT-12', 'main', 'DT security: same-origin fence returns HTTP 403 { ok: false, code: "operation-failed" } on cross-origin, disallowed sec-fetch-site, or missing requestRejection', async (t) => {
+      caseTest(sdk, 'ONBOARD-HOST-DT-12', 'main', 'DT security: same-origin fence returns HTTP 403 { ok: false, code: "operation-failed" } on cross-origin, disallowed sec-fetch-site, or missing admit', async (t) => {
         let called = 0
         const stub = {
           state: async () => { called += 1; return { ok: true } },
@@ -602,15 +602,15 @@ eachSdk((sdk) => {
           assert.deepEqual(rComplete.json, { ok: false, code: HTTP.operationFailed })
         }
 
-        // Missing ctx.connection.requestRejection fails closed with 403 even on same-origin headers
-        const noFence = await onboardingRoutesWorld(sdk, stub, { withRequestRejection: false })
+        // Missing ctx.connection.admit fails closed with 403 even on same-origin headers
+        const noFence = await onboardingRoutesWorld(sdk, stub, { withAdmission: false })
         for (const [method, route, body] of [
           ['GET', ONBOARDING_ROUTES.state, undefined],
           ['POST', ONBOARDING_ROUTES.model, FIXTURE.modelA],
           ['POST', ONBOARDING_ROUTES.complete, { outcome: 'completed' }],
         ]) {
           const res = await noFence.call(method, route, { body })
-          assert.equal(res.status, HTTP.forbidden, `${method} ${route} must fail closed when requestRejection is absent`)
+          assert.equal(res.status, HTTP.forbidden, `${method} ${route} must fail closed when admit is absent`)
           assert.deepEqual(res.json, { ok: false, code: HTTP.operationFailed })
         }
 

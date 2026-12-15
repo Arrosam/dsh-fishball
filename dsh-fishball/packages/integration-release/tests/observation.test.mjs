@@ -257,11 +257,11 @@ samplesRow(CASE.oracle, 'publish line', 'the publish-line rule reads the tarball
 samplesRow(CASE.shelve, 'rule', 'the board-mention rule flags the package name, a board route, the board_ tool prefix and the word, and none of dashboard, clipboard, onboarding, keyboard, taskboard', (t) => SHELVED_BOARD.mention.test(t), SHELVED_BOARD.samples)
 samplesRow(CASE.shelve, 'live Task Board', 'the board-mention rule still flags the deleted board\'s spellings and none of the live Task Board\'s (Task Board, task-board, TASK_BOARD, core\'s RETIRED_BOARD_EVENT)', (t) => SHELVED_BOARD.mention.test(t), { hit: SHELVED_BOARD.samples.hit, clean: SHELVED_BOARD.liveTaskBoard })
 samplesRow(CASE.tests, 'rule', 'the tests-folder rule flags a tests/, test/ or __tests__/ segment and none of its look-alikes', (s) => TESTS_RULE.folder.test(s), TESTS_RULE.samples)
-caseTest(CASE.engines, 'range', `engines.dsh ${MANIFEST.enginesDsh}: the current DSH and ${MANIFEST.dshInside.join(', ')} satisfy it; ${[MANIFEST.dshBelowBound, ...MANIFEST.dshAboveCap].join(', ')} do not (BVA)`, () => {
+caseTest(CASE.engines, 'range', `engines.dsh ${MANIFEST.enginesDsh}: the current DSH and ${MANIFEST.dshInside.join(', ')} satisfy it; ${[MANIFEST.dshBelowBound, ...MANIFEST.dshOutside].join(', ')} do not (BVA)`, () => {
   const semver = dshModule(MANIFEST.semver)
   const admits = (v) => semver.satisfies(v, MANIFEST.enginesDsh, MANIFEST.dshSemverOptions)
   assert.deepEqual([DSH_VERSION, ...MANIFEST.dshInside].filter((v) => !admits(v)), [], 'refused')
-  assert.deepEqual([MANIFEST.dshBelowBound, ...MANIFEST.dshAboveCap].filter(admits), [], 'admitted')
+  assert.deepEqual([MANIFEST.dshBelowBound, ...MANIFEST.dshOutside].filter(admits), [], 'admitted')
 })
 
 /** A synthetic unit table for one USERS_RULE case: importers of the module, directly or through a re-exporting library module. */

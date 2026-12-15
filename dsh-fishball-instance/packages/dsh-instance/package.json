@@ -49,7 +49,7 @@
   ],
   "engines": {
     "node": ">=22.14",
-    "dsh": ">=0.2.2-rc.3 <0.2.3-0"
+    "dsh": ">=0.3.0-rc.2 <0.3.1-0"
   },
   "//peerDependencies": "Host packages are resolved from the running DSH installation (verified in spike S8). '*' because engines.dsh is the real compatibility gate. There is no dsh-connector peer (I-READY, design §1.0b; G5): the instance imports no connector module and looks the connector's services up at runtime (dshConnectorTokens).",
   "devDependencies": {
@@ -60,6 +60,7 @@
     "@deepseek-ai/cosmokit": "*",
     "@deepseek-ai/dsh-agent": "*",
     "@deepseek-ai/dsh-app-boot": "*",
+    "@deepseek-ai/dsh-credentials": "*",
     "@deepseek-ai/dsh-llm": "*",
     "@deepseek-ai/dsh-llm-pi-ai": "*",
     "@deepseek-ai/dsh-sandbox-policy": "*",

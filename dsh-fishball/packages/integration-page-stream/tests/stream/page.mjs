@@ -66,14 +66,16 @@ export class PageArea extends StreamArea {
 
   rows() {
     after(stopBrowser)
-    this.test('CONN-SYS-DT-01', 'constant count', `DSH's real Fishball page with every panel: 0, 1, 5 amenity topics, the Task board shown, after two sends, the Task board hidden, topics withdrawn → each time exactly ${COUNT.origin} EventSources to the origin (DSH's /plugins/events and the carrier), ${COUNT.fishball} of them Fishball's`, async () => {
+    this.test('CONN-SYS-DT-01', 'constant count', `DSH's real Fishball page with every panel: 0, 1, 5 amenity topics, the Task board shown, after two sends, the Task board hidden, topics withdrawn → each time exactly ${COUNT.origin} EventSource to the origin (the carrier), ${COUNT.fishball} of them Fishball's, beside DSH's own live channel on the same unchanged set of WebSockets`, async () => {
       const f = await this.read('counts')
+      const [first] = Object.values(f.counts)
       for (const [label, { reached, split }] of Object.entries(f.counts)) {
         assert.equal(reached, true, label + ': the state was not reached: ' + show(reached))
         assert.equal(split.fishball.length, COUNT.fishball, label + ': ' + show(split))
         assert.equal(split.fishball[0].split('?')[0], CARRIER.path, label + ': ' + show(split))
         assert.equal(split.origin.length, COUNT.origin, label + ': ' + show(split))
-        assert.ok(split.origin.some((p) => COUNT.dshStream.test(p.split('?')[0])), label + ': no DSH /plugins/events ' + show(split))
+        assert.ok(split.sockets.length >= COUNT.dshSocketsMin, label + ': no DSH live-channel WebSocket ' + show(split))
+        assert.deepEqual([...split.sockets].sort(), [...first.split.sockets].sort(), label + ': the page\'s WebSockets changed ' + show(split))
         assert.deepEqual(split.other, [], label)
       }
     })

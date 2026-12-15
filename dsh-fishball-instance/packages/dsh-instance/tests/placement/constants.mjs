@@ -181,7 +181,7 @@ export const FAKE_REPO = Object.freeze({
   mustShip: 'ui/client.js',
   excluded: 'ui/tests',
   libraryFiles: Object.freeze(['index.js']),
-  engines: Object.freeze({ dsh: '>=0.2.2-rc.3 <0.2.3-0' }),
+  engines: Object.freeze({ dsh: '>=0.3.0-rc.2 <0.3.1-0' }),
   /** An engines.dsh range no SDK of the matrix meets (makes core incompatible). */
   impossibleEngine: '>=99.0.0',
 })

@@ -137,7 +137,14 @@ function preferenceForm(initial) {
 function applyDictionaries(page, ctx, pkg) {
   const file = clientFile(pkg)
   page.run(fs.readFileSync(file, UTF8), file)
-  const plugin = page.registrations.find((r) => r.id === pkg).factory(() => inert)
+  const registration = page.registrations.find((r) => r.id === pkg && !r.chunk)
+  // The client loader now mounts styles from registration metadata, not factory side effects.
+  for (const { text } of Object.values(registration.meta().stylesheets ?? {})) {
+    const style = page.document.createElement('style')
+    style.textContent = text(ctx)
+    page.document.head.append(style)
+  }
+  const plugin = registration.factory(() => inert)
   const done = Symbol('dictionaries registered')
   const face = { effect(fn, label) { if (DSH.dictionaryEffect.test(String(label))) ctx.effect(fn, label) }, locale: ctx.locale }
   try { plugin.apply(new Proxy(face, { get(target, key) { if (key in target) return target[key]; throw done } })) } catch (error) { if (error !== done) throw error }

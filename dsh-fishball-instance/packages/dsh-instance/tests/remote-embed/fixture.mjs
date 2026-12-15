@@ -121,7 +121,7 @@ export async function createChild(t) {
 
 export async function createHost(t, sdk, {
   value = d.publicOrigin, initialChild,
-  authorizeIndex = req => req.headers.cookie === d.ownerCookie,
+  browserLogin = req => req.headers.cookie === d.ownerCookie,
 } = {}) {
   const { parseRemoteEmbedUrl, registerRemoteEmbed } = await importInstance(sdk, REMOTE_EMBED_MODULE)
   const publicUrl = parseRemoteEmbedUrl(value)
@@ -159,17 +159,19 @@ export async function createHost(t, sdk, {
   const connection = {
     admit({ headers }) {
       if (headers.cookie === d.ownerCookie || headers.authorization === d.connectorAuthorization) {
-        return { peer: { principal: { kind: 'owner' } } }
+        return { peer: { principal: { kind: 'owner' }, headers } }
       }
       if (headers.cookie === d.guestCookie) return { peer: { principal: { kind: 'guest' } } }
       return { rejection: 401 }
     },
-    authorizeIndex(req) {
-      authChecks.push({ url: req.url, method: req.method, headers: req.headers })
-      return authorizeIndex(req)
+  }
+  const deviceHub = {
+    lookup(peer) {
+      authChecks.push(peer)
+      return browserLogin(peer) ? { kind: 'browser' } : undefined
     },
   }
-  const dispose = registerRemoteEmbed({ webServer, connection }, {
+  const dispose = registerRemoteEmbed({ webServer, connection, deviceHub }, {
     publicUrl,
     childOrigin: () => child?.origin,
     onChange(callback) {

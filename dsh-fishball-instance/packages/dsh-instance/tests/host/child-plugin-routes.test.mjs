@@ -14,13 +14,14 @@ const INVALID = Object.freeze([
 ])
 const fence = ({ headers }) => {
   const origin = headers.get('origin')
-  if (origin !== null && new URL(origin).host !== headers.get('host')) return { reason: K3.refusal.failed }
+  if (origin !== null && new URL(origin).host !== headers.get('host')) return { rejection: 403 }
+  return { peer: {} }
 }
 
-async function toggleWorld(sdk, { requestRejection = fence, answer } = {}) {
+async function toggleWorld(sdk, { admit = fence, answer } = {}) {
   const { CHILD_PLUGIN_ROUTE, registerChildPluginRoutes } = await load(sdk, 'childPluginRoutes')
   const { ctx, routes } = routeContext()
-  if (requestRejection) ctx.connection.requestRejection = requestRejection
+  if (admit) ctx.connection.admit = admit
   const calls = []
   registerChildPluginRoutes(ctx, { setEnabled(name, enabled) { calls.push({ name, enabled }); return answer ?? { ok: true, name, enabled, applied: TOGGLE.restarting } } })
   return {
@@ -63,7 +64,7 @@ eachSdk((sdk) => {
 
   caseTest(sdk, 'CP-DT-TOGGLE', 'same-origin fence', 'disallowed Sec-Fetch-Site, foreign Origin, or no connection check → 403 before delegation', async () => {
     const w = await toggleWorld(sdk)
-    const noFence = await toggleWorld(sdk, { requestRejection: null })
+    const noFence = await toggleWorld(sdk, { admit: null })
     for (const [world, headers] of [
       ...TOGGLE.refusedSites.map((site) => [w, { 'sec-fetch-site': site, origin: ROUTE_ORIGIN }]),
       [w, { origin: TOGGLE.crossOrigin }],
