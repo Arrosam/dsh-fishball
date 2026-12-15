@@ -12,4 +12,13 @@ export const NAMES = Object.freeze({
 })
 
 /** Native model tools in the standard Fishball manager preset (excluding Fishball's own). */
-export const NATIVE_MANAGER_TOOLS = Object.freeze(['read', 'read_image', 'working_directory'])
+export const NATIVE_MANAGER_TOOLS = Object.freeze(['read', 'read_image'])
+
+/**
+ * DSH 0.3 dropped the working_directory tool: dsh-working-directory-context now states the session's
+ * directory as required runtime context in the system prompt, so the guarantee is checked there.
+ */
+export const DIRECTORY_CONTEXT = Object.freeze({
+  any: /Current working directory: "[^"\n]+"\./,
+  manager: /Current working directory: "[^"\n]+\/fishball\/assistant"\./,
+})
