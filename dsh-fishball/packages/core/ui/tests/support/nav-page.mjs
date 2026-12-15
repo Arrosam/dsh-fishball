@@ -114,7 +114,8 @@ function realShortcuts(page) {
   page.run(fs.readFileSync(file, 'utf8'), file)
   const reg = page.registrations.find((r) => r.id === NAV_PAGE.shortcutsModule)
   class Service { constructor(ctx, name) { this.ctx = ctx; this.name = name } }
-  const ShortcutsService = reg.factory((name) => {
+  const ShortcutsService = reg.factory((spec) => {
+    const name = clientId(spec, {})
     if (name === NAV_PAGE.sdk.cordis) return { Service }
     if (name === NAV_PAGE.sdk.store) return { createSnapshotStore: store }
     if (name === NAV_PAGE.sdk.primitives) return { modalSelector: NAV_PAGE.modalSelector, observeComposition: () => ({ guards: (event) => event.isComposing, dispose() {} }) }
