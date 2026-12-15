@@ -233,6 +233,16 @@ function projection(doc, { stateOf, held }, available) {
       return ref.blockId || grouped ? lines.join(WAKE_NOTICE.lineSeparator) : boardNotice(lines, { tasks: FACT.oneTask, now: at })
     })
   }
+  // Core hands every member of one message the same siblings array: work its group out once, not per member.
+  const groups = new WeakMap()
+  function groupOf(siblings) {
+    if (!groups.has(siblings)) {
+      const waking = siblings.filter((member) => !isContext(member))
+      const woken = new Set(waking.flatMap((member) => runnable(member).map(({ ref }) => ref.taskIds?.[0]).filter(Boolean)))
+      groups.set(siblings, { waking, woken })
+    }
+    return groups.get(siblings)
+  }
   const members = ({ key, payloadRef }) => doc.legacy?.[key] ?? [payloadRef ?? {}]
   const live = (record) => members(record).map((ref) => resolve(record.key, ref)).filter(Boolean)
   const runnable = (record) => live(record).filter(({ ready }) => ready)
@@ -247,8 +257,7 @@ function projection(doc, { stateOf, held }, available) {
      * Fishball for GROUP.minTasks tasks or more, the head goes on the first waking member and the tail on the last.
      */
     present(record, at, siblings = [record]) {
-      const waking = siblings.filter((member) => !isContext(member))
-      const woken = new Set(waking.flatMap((member) => runnable(member).map(({ ref }) => ref.taskIds?.[0]).filter(Boolean)))
+      const { waking, woken } = groupOf(siblings)
       const grouped = woken.size >= GROUP.minTasks
       const entries = entriesOf(record, at, grouped)
       if (grouped && waking[0]?.seq === record.seq) entries.unshift(boardHead(woken.size))
