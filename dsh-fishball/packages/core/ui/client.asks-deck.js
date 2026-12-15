@@ -229,7 +229,6 @@ window.__ModuleLoader__.load({
               if (store.get().posting === posting) {
                 if (reply) store.posted(key, taken ? null : reply)
                 else store.set({ posting: null })
-                retireGone()
                 const pending = store.get().pending
                 if (pending?.close) {
                   hide()
@@ -295,7 +294,7 @@ window.__ModuleLoader__.load({
           const chosen = chosenOf(key)
           if (!question || !boundTo(key) || heldOf(question, text, chosen) !== null) return false
           const sent = snapshotOf(composer)
-          return post(EXIT.answer, sent, async (entry) => {
+          return post(EXIT.answer, async (entry) => {
             const attachments = await attachmentsOf(sent.attachmentIds)
             if (attachments === undefined || !boundTo(key) || !holdsDraft(port?.read(), sent)) return undefined
             return answerBodyOf(entry, wireAnswerOf(entry.question, text, chosen), attachments)
