@@ -746,10 +746,11 @@ function registerDecisionCases() {
   })
 
   // ============================== decision 2: startup recovery fails; intake continues
-  crashRow(ID.st02, `11d (${D.d2}, activation fails)`, 'AcceptedBy(Fishball), not admitted, crash; at restart the agent cannot be activated during recovery → a later event is still delivered; the missed one at the next start', 'recoverActivateFails', (r) => {
+  crashRow(ID.st02, `11d (${D.d2}, activation fails)`, 'AcceptedBy(Fishball), not admitted, crash; at restart the agent cannot be activated during recovery → retry delivers both events together; no replay at the next start', 'recoverActivateFails', (r) => {
     assert.ok(r.faultsFired > 0, 'seam: startup recovery never activated the agent, so the fault did not fire')
     assert.deepEqual([r.laterAdmissions, r.laterAcked], [1, true], 'the later event after a failed recovery (wakes, acked)')
-    assert.equal(r.admissions, 0, 'the missed record was retried in the same run: ' + JSON.stringify(r))
+    assert.deepEqual([r.admissions, r.acked, r.modelRequestsAfterRestart, r.laterRequests, r.requestsAfterRestart], [1, true, 1, 1, 1])
+    assert.deepEqual([r.restart.laterAdmissions, r.restart.laterAcked, r.restart.requestsAfterRestart], [1, true, 0])
     assert.equal(r.restart.admissions, 1, 'the missed record at the next start (wakes in total)')
     assert.equal(r.restart.acked, true)
   })

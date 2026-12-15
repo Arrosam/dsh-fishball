@@ -237,9 +237,12 @@ async function child(root, name, phase) {
     process.exit(0)
   }
   await world.settle()
-  const later = recovering && (scenario.recoverFault !== undefined || scenario.later === true) ? makeEvent(EVENT_TYPE.message, LATER_EVENT_NUMBER) : undefined
-  if (later !== undefined) {
+  const later = (recovering && (scenario.recoverFault !== undefined || scenario.later === true)) || scenario.recoverFault === RECOVER_FAULT.activate ? makeEvent(EVENT_TYPE.message, LATER_EVENT_NUMBER) : undefined
+  if (recovering && later !== undefined) {
     world.link.publish(later)
+    if (scenario.recoverFault === RECOVER_FAULT.activate) {
+      await until(() => world.modelRequestsWith(later.marker).length > 0, WAIT.settleMs, WAIT.pollMs)
+    }
     await world.settle()
   }
   const log = await world.sessionLog()
@@ -249,6 +252,7 @@ async function child(root, name, phase) {
     admissionsInFirstSession: (await world.admissions(event.marker, FIXTURE.fishballSession).catch(() => [])).length,
     faultsFired: fired.count,
     laterAdmissions: later === undefined ? undefined : (await world.admissions(later.marker)).length,
+    laterRequests: later && world.modelRequestsWith(later.marker).length,
     laterAcked: later === undefined ? undefined : world.link.acked(later.eventId),
     window: fs.existsSync(world.file('window')) ? JSON.parse(fs.readFileSync(world.file('window'), 'utf8')) : undefined,
     acked: world.link.acked(event.eventId),
