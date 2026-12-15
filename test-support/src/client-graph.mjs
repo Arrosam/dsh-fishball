@@ -37,7 +37,7 @@ const keyOf = (r) => (r.chunk === undefined ? r.id : r.id + GRAPH.separator + r.
  * @param options.graph - the graph entries this page loaded (`{id, rev, …}`).
  * @param options.loadChunk - `(ownerId, file, entry) => Promise<void>`: fetch and run one package-local chunk.
  * @returns {{ materialize(key), has(key), required: string[] }} a graph entry by id, a chunk by
- *   `<id>/<file>` (its factory runs once); `required` lists every specifier asked of `require`.
+ *   `<id>/<file>` (its factory runs once); `required` lists the module id each `require` resolved to (a `<id>/client` alias as `<id>`), a miss included.
  */
 export function moduleTable({ page, platform, graph, loadChunk }) {
   const registered = new Map(page.registrations.map((r) => [keyOf(r), r]))

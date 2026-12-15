@@ -2,7 +2,8 @@
  * dsh-test-support ./client-graph: DSH's browser module table over a browser-sandbox page.
  * (applyPlugins needs a real Cordis Context, so its case runs in each side's helpers.)
  * Techniques: EP for the module table's specifier kinds (platform module, graph entry by id and by
- * <id>/client, asset, miss) and lookups (registered entry, unregistered key); EP for where a chunk
+ * <id>/client, asset, miss) and what `required` records for each (the module id it resolved to, so a
+ * <id>/client alias is listed as <id>: the same key the platform and graph use) and lookups (registered entry, unregistered key); EP for where a chunk
  * comes from (the client's own folder, a <id>/<file> replacement) and for a chunk's owner (a scoped
  * id outside the graph, an unscoped graph entry); ST for a chunk (absent → loaded once on first use)
  * and for a key registered twice (latest registration → refreshed → still that instance).
@@ -40,12 +41,12 @@ function twoEntries() {
 }
 
 const SPEC_ROWS = Object.freeze([
-  { row: 1, kind: 'platform module', spec: 'react', expect: (m, platform) => assert.equal(m, platform.react) },
-  { row: 2, kind: 'graph entry by id', spec: 'b', expect: (m) => assert.equal(m.value, 'b') },
-  { row: 3, kind: 'graph entry by <id>/client', spec: 'b/client', expect: (m) => assert.equal(m.value, 'b') },
-  { row: 4, kind: 'missing module', spec: FIXTURE.missing, expect: null },
+  { row: 1, kind: 'platform module', spec: 'react', recorded: 'react', expect: (m, platform) => assert.equal(m, platform.react) },
+  { row: 2, kind: 'graph entry by id', spec: 'b', recorded: 'b', expect: (m) => assert.equal(m.value, 'b') },
+  { row: 3, kind: 'graph entry by <id>/client', spec: 'b/client', recorded: 'b', expect: (m) => assert.equal(m.value, 'b') },
+  { row: 4, kind: 'missing module', spec: FIXTURE.missing, recorded: FIXTURE.missing, expect: null },
 ])
-test('TS-GRAPH-EP-01 require resolves platform modules and client aliases but not unknown specifiers; required lists every specifier asked', () => {
+test('TS-GRAPH-EP-01 require resolves platform modules and client aliases but not unknown specifiers; required lists the module id each request resolved to, a miss included', () => {
   for (const r of SPEC_ROWS) {
     const { platform, table } = twoEntries()
     const a = table.materialize('a')
@@ -53,7 +54,7 @@ test('TS-GRAPH-EP-01 require resolves platform modules and client aliases but no
     if (r.expect) r.expect(a.get(r.spec), platform)
     else assert.throws(() => a.get(r.spec), FIXTURE.miss)
     assert.equal(table.materialize('a'), a, 'a factory runs once')
-    assert.ok(table.required.includes(r.spec), `row ${r.row}: ${r.kind} is listed in required`)
+    assert.deepEqual(table.required, [r.recorded], `row ${r.row}: ${r.kind} is listed in required by its resolved id`)
   }
 })
 
