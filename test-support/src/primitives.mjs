@@ -53,8 +53,10 @@ export function clientLogic(assets) {
     }
     return modules.get(id)
   }
-  const { SettingsFormModel, settingsTextField, parse } = require(undefined)
-  const logic = Object.freeze({ SettingsFormModel, settingsTextField, parse })
+  const client = require(undefined)
+  const { SettingsFormModel, settingsTextField, parse } = client
+  const icon = (name) => client[name]({}).props
+  const logic = Object.freeze({ SettingsFormModel, settingsTextField, parse, icon })
   for (const [name, value] of Object.entries(logic)) {
     if (typeof value !== 'function') throw new Error('Missing ' + name + ' in ' + file)
   }

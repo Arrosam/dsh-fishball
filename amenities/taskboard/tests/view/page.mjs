@@ -2,7 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { BROWSER, documentOf, sharedBrowser } from 'fishball-test-helpers/browser'
-import { STAND_IN, frontendAssets } from 'fishball-test-helpers/dsh-primitives'
+import { STAND_IN, iconProps } from 'fishball-test-helpers/dsh-primitives'
 import { exportPath } from 'fishball-test-helpers/packages'
 import { findAll, textOf, walk } from 'fishball-test-helpers/react-shim'
 import { createWorld, loadPage } from 'fishball-test-helpers/scripted-page'
@@ -237,19 +237,12 @@ export function layoutRoot(tab, width = BOUND.tabPx, origin = { left: 0, top: 0 
   return root
 }
 // DSH's default icon size from its frontend bundle (local=M("<key>") sized by "<key>":{size, aspect?}); a bare svg would lay out at 300×150.
-const ICON = Object.freeze({ prefix: 'Icon', bundle: /^index-[\w-]+\.js$/, exported: (name) => new RegExp('[{,]' + name + ':([\\w$]+)[,}]') })
+const ICON = Object.freeze({ prefix: 'Icon' })
 const iconCache = new Map()
 function dshIconSize(name) {
   if (iconCache.has(name)) return iconCache.get(name)
-  const dir = frontendAssets()
-  const source = fs.readFileSync(path.join(dir, fs.readdirSync(dir).find((f) => ICON.bundle.test(f))), 'utf8')
-  const local = source.match(ICON.exported(name))?.[1]
-  if (!local) throw new Error('the current DSH bundle exports no ' + name)
-  const key = source.slice(source.search(new RegExp('[,;\\s]' + local.replace(/\$/g, '\\$') + '='))).slice(0, 200).match(/=M\("([^"]+)"/)?.[1]
-  const entry = key ? source.slice(source.indexOf('"' + key + '":{')).slice(0, 300) : ''
-  const n = Number(entry.match(/size:(\d+)/)?.[1])
-  const aspect = entry.match(/^[^}]*?aspect:\[(\d+),(\d+)\]/)
-  const size = { width: aspect ? (n * aspect[1]) / aspect[2] : n, height: n }
+  const { width, height } = iconProps(name)
+  const size = { width, height }
   if (!Number.isFinite(size.width) || !Number.isFinite(size.height)) throw new Error('no default size for ' + name + ' in the current DSH bundle')
   iconCache.set(name, size)
   return size

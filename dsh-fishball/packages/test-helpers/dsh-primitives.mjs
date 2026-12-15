@@ -11,6 +11,7 @@ export { DESIGN, STAND_IN } from 'dsh-test-support/primitives'
 export const frontendAssets = (version = DSH_VERSION) => frontendAssetsIn(dshPackageDir(FRONTEND.package, version))
 /** `{SettingsFormModel, settingsTextField}` of one DSH version (default the current one). */
 export const realFormLogic = (version = DSH_VERSION) => formLogicIn(frontendAssets(version))
+export const iconProps = (name) => clientLogic(frontendAssets()).icon(name)
 export const settledParser = () => clientLogic(frontendAssets()).parse
 /** The primitives module of one DSH version (`options.version`, default the current one); see dsh-test-support/primitives. */
 export const primitivesFor = (React, { version = DSH_VERSION, ...options } = {}) => primitivesWith(React, { ...options, assets: frontendAssets(version) })
