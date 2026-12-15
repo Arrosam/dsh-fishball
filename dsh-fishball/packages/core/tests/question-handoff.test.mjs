@@ -85,3 +85,12 @@ test('User Stop settles claimed answers once', async t => {
   await w.restart()
   assert.deepEqual(w.questions.list(), [])
 })
+
+test('Owner teardown restores both editable answers once', async t => {
+  const w = await interrupt(t, 'disposed')
+  const [card] = w.questions.list()
+  assert.deepEqual(card?.returnedAnswers.map(a => a.id), ['first', 'second'])
+  assert.deepEqual(w.queue.pending(), [])
+  await w.restart()
+  assert.deepEqual(w.questions.list(), [card])
+})

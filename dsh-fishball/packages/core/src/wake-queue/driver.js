@@ -462,7 +462,14 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     isMine: (messageId) => frozen.has(messageId) || isWakeMessageId(messageId),
     admitted,
     dropped,
-    redeliver: (messageId) => giveBack(messageId),
+    redeliver(messageId) {
+      // Teardown returns answers to the editor, not to automatic delivery. Keep the
+      // close marker with them and restore unrelated work with its original deadline.
+      const deck = queue.members(messageId).filter(isDeck).map(({ seq }) => seq)
+      if (!deck.length) return giveBack(messageId)
+      const restore = () => giveBack(messageId)
+      track(queue.settle(messageId, OUTCOME.dismissed, deck)).then(restore, restore)
+    },
     closed: () => closed,
     flush: () => Promise.all([...writes]),
     preStep,
