@@ -31,7 +31,10 @@ OPTIONAL_PLUGINS = ()
 # dsh-connector-amenities umbrella, whose rows the connector now inserts). Such a slot needs a
 # reinstall or relink: both would insert the same rows and DSH would refuse to start.
 RETIRED_PLUGINS = ('dsh-connector-amenities',)
-COPY_DIRS = (FISHBALL, AMENITIES, 'dsh-connector', 'dsh-fishball-instance')
+# test-support is the root workspace's test-only package (node_modules/dsh-test-support links to it).
+# Copying it makes that link resolve inside the copy, so the dependency check below accepts it as an
+# ordinary workspace root; links outside these roots are still refused.
+COPY_DIRS = (FISHBALL, AMENITIES, 'dsh-connector', 'dsh-fishball-instance', 'test-support')
 PROFILE = 'dsh-home/profiles/web'
 WORKSPACE_REGISTRY = 'dsh-home/storages/workspace.json'
 WORKSPACE_ROW = 'workspace-controller'
