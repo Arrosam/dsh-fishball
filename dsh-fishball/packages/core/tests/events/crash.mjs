@@ -43,6 +43,7 @@ const BETWEEN = Object.freeze({ clearFishball: (root) => forgetSession(root, FIX
 export const SCENARIO = Object.freeze({
   fishballBeforeAcceptance: { type: EVENT_TYPE.message, cut: 'poll' },
   fishballBeforeAck: { type: EVENT_TYPE.message, cut: 'ack' },
+  admittedBeforeRequest: { type: EVENT_TYPE.message, cut: 'checkpoint', restart: true },
   fishballMidTurn: { type: EVENT_TYPE.message, cut: 'model' },
   interceptorBeforeAck: { type: interceptedType, cut: 'ack', pluginAtRestart: true },
   interceptorOpenUp: { type: interceptedType, cut: 'afterAccept', pluginAtRestart: true },
@@ -216,6 +217,17 @@ async function child(root, name, phase) {
       if (cutAt('claim') && JSON.stringify(input.messages).includes(event.marker)) await die(world)
       return next()
     })
+    let admitted = false
+    if (cutAt('checkpoint')) world.ctx.on(DSH.sessionEvent, (session, entry) => {
+      if (session === world.agent.session && entry.type === DSH.userMessage && carries(event)(entry.data)) admitted = true
+    })
+    if (cutAt('checkpoint')) world.ctx.on('session/flush', async (session) => {
+      if (!admitted || session !== world.agent.session) return
+      const ready = () => world.link.acked(event.eventId) && ledgerStates(world, event).includes(CORE.admitted)
+        && durablyAdmitted(root, FIXTURE.fishballSession, event.marker)
+      await until(ready, WAIT.settleMs, WAIT.pollMs)
+      if (ready()) await kill()
+    })
     if (cutAt('queued')) await startBusy(world, gate)
     world.link.publish(event)
     if (second !== undefined) world.link.publish(second)
@@ -228,6 +240,7 @@ async function child(root, name, phase) {
       await until(left, WAIT.settleMs, WAIT.pollMs)
       if (left()) await die(world)
     } else {
+      if (cutAt('checkpoint')) await until(() => world.requests.length > 0, WAIT.settleMs, WAIT.pollMs)
       await world.settle()
       // The "settled" cut needs the one admission first, or a later "no second wake" proves nothing.
       if (cutAt('settled') && (await world.admissions(event.marker)).length === 1) await die(world)

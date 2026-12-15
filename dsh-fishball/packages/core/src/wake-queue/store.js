@@ -86,6 +86,8 @@ const validSettled = (entry) => plain(entry) && text(entry.messageId) && OUTCOME
 /** Structural checks only: corrupt data is refused (never repaired), so nothing is guessed from it. */
 function assertState(value) {
   if (!plain(value) || !whole(value.nextSeq) || value.nextSeq < WAKE_STORE.firstSeq) broken()
+  const request = value.awaitingRequest
+  if (request !== undefined && (!plain(request) || !text(request.messageId) || !text(request.sessionId))) broken()
   if (!Array.isArray(value.pending) || !value.pending.every((record) => validRecord(record) && record.seq < value.nextSeq)) broken()
   if (!Array.isArray(value.settled) || !value.settled.every(validSettled)) broken()
   if (!Array.isArray(value.terminal) || !value.terminal.every(validTerminal)) broken()

@@ -451,7 +451,11 @@ owned inbox copies before host release. Only the current manager can bind, and o
 recovery and replay can the driver send. Late sources recheck their pending work on bind. The
 acceptance ledger remains authoritative for connector events. Verified `user/message` admission,
 not enqueue, claim or turn end, settles the identified members. Replay unfinished projections
-without another model input. A crash before durable settlement may replay unconfirmed work;
+without another model input. Settlement also records a session-scoped continuation until the
+post-flush model dispatch checkpoint or live turn end. After a crash before dispatch, resume the
+same session under the driver gate with a non-owner continuation, not a second event admission.
+This local checkpoint is not a transaction with an external provider.
+A crash before durable settlement may replay unconfirmed work;
 plugin storage and DSH are not one transaction. Do not downgrade after new admissions.
 
 ## 30. fishball-heartbeat: keep Fishball's cache warm with useful turns (2026-11-21)

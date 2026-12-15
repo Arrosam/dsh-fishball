@@ -362,7 +362,7 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
      * @param {string} outcome - a `WAKE_STORE.outcome` value.
      * @param {readonly number[]} dismissed - subset of seqs to return for correction on admission.
      */
-    async settle(messageId, outcome, seqs, dismissed = []) {
+    async settle(messageId, outcome, seqs, dismissed = [], request) {
       if (!text(messageId) || !Object.values(WAKE_STORE.outcome).includes(outcome)) invalid()
       const tracked = handoffs.get(messageId)
       if (tracked === undefined && seqs === undefined) return null
@@ -375,12 +375,22 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
           ? Object.freeze({ ...record, dismissed: true }) : record)
         if (members.length === 0) return { state, value: null }
         const settled = Object.freeze({ messageId, outcome, members: Object.freeze(members) })
-        return { state: closeOut(state, members, outcome, messageId, settled), value: settled }
+        const next = closeOut(state, members, outcome, messageId, settled)
+        // One manager can have only one model step outstanding. Keep its continuation
+        // independent of projection replay and terminal key retention.
+        if (request) next.awaitingRequest = request
+        return { state: next, value: settled }
       })
       if (entry !== null && tracked !== undefined) release(messageId, seqSet(entry.members))
       if (entry !== null) project(entry).catch(warn)
       return entry
     },
+    awaitingRequest: () => store.read().awaitingRequest,
+    finishRequest: (messageId) => update((state) => {
+      if (state.awaitingRequest?.messageId !== messageId) return { state }
+      const { awaitingRequest, ...rest } = state
+      return { state: rest }
+    }),
     /** Settled outcomes whose domain projections are not yet recorded as applied, oldest first (replayed after a restart). */
     unapplied: () => Object.freeze([...store.read().settled]),
     /**

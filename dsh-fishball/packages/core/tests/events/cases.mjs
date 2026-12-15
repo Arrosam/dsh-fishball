@@ -714,6 +714,14 @@ function registerDecisionCases() {
     assert.equal(r.modelRequestsTotal, 1, 'model requests carrying the event, both processes')
     assert.equal(r.requestsAfterRestart, 0, 'a turn ran after the restart')
   })
+  crashRow(ID.dt03, '9c', 'durably admitted and acked before request → resume once without another admission', 'admittedBeforeRequest', (r) => {
+    assert.ok(r.acked && r.ledgerStates.includes(CORE.admitted))
+    assert.equal(r.interruptedTurns, 1)
+    assert.equal(r.admissions, 1)
+    assert.equal(r.modelRequestsAfterRestart, 1)
+    assert.equal(r.modelRequestsTotal, 1)
+    assert.deepEqual([r.restart.admissions, r.restart.requestsAfterRestart, r.restart.modelRequestsTotal], [1, 0, 1])
+  })
   // Decision 2026-11-14 (crash window) A: documented R-EVT-03 exception. A crash between the durable
   // admission and core's `admitted` record re-delivers once; the first copy reached no model.
   crashRow(ID.dt03, `9b (${D.d4}, admission/ledger window)`, 'the session holds the admission, core\'s admitted record has not landed → crash → restart: two admissions, the first reached no model (decision 2026-11-14 (crash window) A: documented R-EVT-03 exception)', 'admissionLedgerWindow', (r) => {

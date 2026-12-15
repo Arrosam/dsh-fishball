@@ -49,6 +49,9 @@ import { WAKE_STORE } from './store.js'
  */
 export const WAKE_DRIVER = Object.freeze({
   retryMs: 5_000,
+  stream: 'llm/stream',
+  resumePrefix: 'fb_resume_',
+  resumeBlock: Object.freeze({ type: 'text', text: 'Continue the interrupted wake in the preceding context.' }),
   /**
    * The claim-end REASONs that also dismiss members a direct step drained: only the user's own Stop
    * (S2-Q3 A). A blocked step, a hook's or a parent's stop, or an error ends the direct input's
@@ -209,9 +212,14 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     return ready && !closed && !dispatchPaused && bound === gate && bound?.agent === agent
   }
 
+  // Only a marker inherited at startup may initiate a turn. Live admissions
+  // are already running; queue notifications must not wake them again.
+  let recovery
+  const needsResume = () => recovery && queue.awaitingRequest()?.messageId === recovery.messageId
+
   async function check() {
     if (!canDispatch()) return
-    const dueAt = queue.dueAt(automatic())
+    const dueAt = needsResume() ? now() : queue.dueAt(automatic())
     if (dueAt === null) return disarm()
     if (dueAt > now()) return arm(dueAt)
     if (backoffUntilMs > now()) return arm(backoffUntilMs)
@@ -311,6 +319,19 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
         if (!canDispatch(agent, gate)) return
         release = mail()?.maintenance(agent, signal)
         if (!canDispatch(agent, gate) || signal.aborted) return
+        if (needsResume()) {
+          const { sessionId, createdAt, messageId } = recovery
+          if (agent.id !== sessionId || agent.session.header?.createdAt !== createdAt) {
+            track(queue.finishRequest(messageId))
+            return
+          }
+          const id = WAKE_DRIVER.resumePrefix + messageId
+          if (!restoredMessages(agent).some((copy) => copy.id === id)) {
+            agent.followup(freezeWakeMessage(id, { items: [], content: [WAKE_DRIVER.resumeBlock] }))
+          }
+          recovery = undefined
+          return
+        }
         const include = agent.inbox?.nextTurn?.length || agent.inbox?.nextStep?.length ? withoutMail : automatic()
         const dueAt = queue.dueAt(include)
         if (dueAt === null || dueAt > now()) return
@@ -430,7 +451,9 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     const retry = unverified.filter((seq) => !deck.has(seq))
     if (retry.length) giveBack(messageId, retry)
     if (verified.length || dismissed.length) {
-      const write = track(queue.settle(messageId, OUTCOME.admitted, [...verified, ...dismissed], dismissed))
+      const agent = bound.agent
+      const request = verified.length ? { messageId, sessionId: agent.id, createdAt: agent.session.header?.createdAt } : undefined
+      const write = track(queue.settle(messageId, OUTCOME.admitted, [...verified, ...dismissed], dismissed, request))
       mail()?.admission(messageId, write)
     }
     forgetMessage(messageId)
@@ -485,6 +508,9 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       turn ??= { turn: undefined, startedAtMs: null, admitted: [] }
       turn.admitted.push(...decodeWakeSource(event.data))
     } else if (event.type === HOST.turnEnd) {
+      // A live turn end (including Stop) is not a process crash.
+      const request = queue.awaitingRequest()
+      if (request) track(queue.finishRequest(request.messageId))
       publish(Object.freeze({
         sessionId: agent.id,
         turn: event.data?.turn ?? turn?.turn,
@@ -499,9 +525,21 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     }
   }
 
+  // DSH has completed session/flush. Commit dispatch before entering the adapter,
+  // not at turn end (a crash inside the adapter must not repeat the request).
+  async function* dispatch(messageId, next) {
+    await queue.finishRequest(messageId)
+    yield* next()
+  }
+
   function follow(agent) {
     if (followed.has(agent)) return
     followed.add(agent)
+    agent.ctx.on(WAKE_DRIVER.stream, (options, next) => {
+      if (closed || bound?.agent !== agent || options.sessionId !== agent.id) return next()
+      const request = queue.awaitingRequest()
+      return request ? dispatch(request.messageId, next) : next()
+    })
     agent.ctx.on(HOST.sessionEvent, (session, event) => { if (session === agent.session) fold(agent, event) })
     agent.ctx.on(HOST.agentStatus, ({ status }) => { if (status === HOST.idle && bound?.agent === agent) post() })
   }
@@ -535,6 +573,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     },
     /** Replays settled outcomes not yet applied, then enables hand-overs (ARCH "Restart"). */
     async start() {
+      recovery = queue.awaitingRequest()
       await queue.replayOutcomes()
       if (closed) return
       ready = true
