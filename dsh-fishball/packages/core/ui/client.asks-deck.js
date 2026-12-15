@@ -166,7 +166,7 @@ window.__ModuleLoader__.load({
         const refused = (reply) => reply?.body?.ok === false && (reply.status === ASKS_UI.http.ok || ASKS_UI.http.refusals.includes(reply.status))
         const closeIntent = ({ sessionId, deckId }) => ({ sessionId, deckId, close: true })
 
-        // Only a dismissal or sendQueued creates a close intent. The body must be replayed
+        // Only a dismissal or closeHeldRound creates a close intent. The body must be replayed
         // first if the answer response was lost, even when its card has disappeared.
         async function finishRound() {
           const { pending, posting, finishing } = store.get()
@@ -238,9 +238,9 @@ window.__ModuleLoader__.load({
                 if (pending?.close) {
                   hide()
                   if (!pending.body) await finishRound()
-                } else {
-                  if (taken && !visibleOrder().length) closeAfter()
-                  sendQueued()
+                } else if (taken && !visibleOrder().length) {
+                  closeAfter()
+                  closeHeldRound(posting)
                 }
               }
             }
@@ -558,7 +558,7 @@ window.__ModuleLoader__.load({
         }
 
         // Visual teardown is never a queue operation. Only owner gestures enter here
-        // (queued answers go out by sendQueued). Keep the expanded card during capture.
+        // (held answers go out by closeHeldRound). Keep the expanded card during capture.
         function close() {
           const { posting, pending, finishing, open, closing } = store.get()
           const round = liveRound()
@@ -572,17 +572,19 @@ window.__ModuleLoader__.load({
         }
 
         /**
-         * Sends the queued answers without a control to press (the owner, 2026-12-16: the Finish round button is gone,
-         * sending is a hidden mechanism). Once core holds answers for the live round, nothing is posting and the last
-         * post did not fail, the round closes by itself; a pile restored with held answers too. A failure keeps its
-         * Retry and stops this until the owner retries, so a refused close never loops. The window stays as it is:
-         * this is no dismissal, and core's next frame carries the unanswered cards under the next round.
+         * Sends the held answers without a control to press (the owner, 2026-12-16: the Finish round button is gone,
+         * sending is a hidden mechanism), only once the deck the owner answered from is empty. Core keeps each taken
+         * answer as a non-waking event and wakes the manager when the round closes, so a close after every answer
+         * sent the round card by card (2026-12-16). `round` ({sessionId, deckId}): the post whose answer core just
+         * took with closed:false, which itself proves answers are held, so the frame's queuedCount (it can lag that
+         * reply) is not consulted; closed:true marked the deck closed and liveRound refuses it, so no second close
+         * goes. A frame never calls this: a tab whose stack is closed sends nothing on a frame. A failed close keeps
+         * its Retry (failedOf) and is not repeated here, so a refused close never loops.
          */
-        function sendQueued() {
+        function closeHeldRound({ sessionId, deckId }) {
           const state = store.get()
-          const round = liveRound()
-          if (!round?.queuedCount || state.posting || state.finishing || failedOf(state)) return
-          store.set({ pending: closeIntent({ sessionId: round.managerSessionId, deckId: round.deckId }) })
+          if (liveRound()?.deckId !== deckId || state.posting || state.finishing || failedOf(state)) return
+          store.set({ pending: closeIntent({ sessionId, deckId }) })
           void finishRound()
         }
 
@@ -607,8 +609,7 @@ window.__ModuleLoader__.load({
           const state = store.get()
           // Nothing left to answer here (answered elsewhere, withdrawn): the window closes.
           if (state.open && !visibleOrder(state).length && !state.posting) finish()
-          if (!state.pending) return sendQueued()
-          if (state.posting) return
+          if (!state.pending || state.posting) return
           // A second tab can end the round before this tab's close response arrives.
           // Do not block the new round on that response or close it by accident.
           if (!state.pending.body && state.pending.deckId !== frame.deckId) store.set({ pending: null, finishing: false })
@@ -1094,7 +1095,7 @@ window.__ModuleLoader__.load({
         return h('div', { className: C.sentLine, role: 'status', [HOOK.queued]: count },
           count ? h('span', null, copy.queued(count)) : null,
           note ? h('span', null, note) : null,
-          // The only control here: queued answers go out by themselves (sendQueued), never by a press.
+          // The only control here: held answers go out by themselves (closeHeldRound), never by a press.
           failed && !refresh && frame.deckId !== closedDeck ? h(kit.ui.Button, {
             type: 'button', size: 'sm', variant: 'outline', disabled: health !== kit.HEALTH.live,
             [HOOK.retry]: true, onClick: deck.retry,

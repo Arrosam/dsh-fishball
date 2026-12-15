@@ -23,7 +23,7 @@ import { after } from 'node:test'
 import { DECK_LIVE, deckLive } from './support/deck-live.mjs'
 import { HOOK, WORDS, deckFrame, entryKey, free, freeCards, qCard, single } from './support/deck-cards.mjs'
 import { HEALTH, NOTICE_TEXT } from './support/page-stream.mjs'
-import { HEAD_SPOT, QUIET_MS, answer, closeDeck, deckCase, dshSaw, openedWith, outsideSpot, show, sleep, stepNext, until, untilValue } from './support/deck-steps.mjs'
+import { HEAD_SPOT, QUIET_MS, answer, closeDeck, confirmBy, deckCase, dshSaw, openedWith, outsideSpot, show, sleep, stepNext, until, untilValue } from './support/deck-steps.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -460,46 +460,125 @@ for (const [row, closes, press] of ESCAPES) {
 }
 
 /**
- * Queued answers go out by themselves (the owner, 2026-12-16: no Finish round button, no control to press). QUEUED.watch
- * records, from before core's frame lands, every button the queue line ever draws and any element of the removed Finish
- * hook, so a control that shows for one frame is caught too.
+ * Held answers go out by themselves, and only once the round is done here (the owner, 2026-12-16: no Finish round button,
+ * no control to press; a close after every answer sent the round card by card). Core keeps each taken answer as a
+ * non-waking event and wakes the manager when the round closes, so: an answer or a Skip posts one answer and no
+ * deck-close while cards remain; a frame posts nothing; the deck emptied by an answer core took with closed:false posts
+ * one deck-close, with closed:true none. The owner's close gestures still close (a click outside, an unconsumed Escape,
+ * a close while an answer posts). QUEUED.watch records, from before any post, every button the queue line ever draws and
+ * any element of the removed Finish hook, so a control that shows for one frame is caught too.
  */
 const QUEUED = Object.freeze({
-  line: '[data-fishball-deck-queued]',
   removedFinish: '[data-fishball-deck-finish]',
   watch: '(window.__fbtestQueued = [], new MutationObserver(() => { for (const el of document.querySelectorAll("[data-fishball-deck-queued] button, [data-fishball-deck-finish]")) window.__fbtestQueued.push(el.outerHTML) }).observe(document.body, { subtree: true, childList: true, attributes: true }), true)',
   seen: 'window.__fbtestQueued',
   lineButtons: 'Array.from(document.querySelectorAll("[data-fishball-deck-queued] button")).map((b) => ({ retry: b.hasAttribute("data-fishball-deck-retry"), text: b.textContent }))',
   retryWord: 'Retry',
+  /** The answer route's bodies as the page wrote them (posts() replaces the round id it checked). */
+  rawPosts: 'deckProbe.posts.map((p) => p.body)',
+  /** A round core reports holding answers in (an explicit deckId: deck-live keeps it unstamped). */
+  heldRound: Object.freeze({ deckId: 'FBTEST-held-round', queuedCount: 1 }),
+  /** Core's reply to an answer it holds while its round stays open (the deck's last card answered here). */
+  heldOpen: Object.freeze({ status: 200, json: Object.freeze({ ok: true, queued: true, closed: false }) }),
+  /** Core's plain acceptance, held until release() (deck-live completes it as core answers it then). */
+  heldReply: Object.freeze({ status: 200, json: Object.freeze({ ok: true }), hold: true }),
+})
+/** How many answers and deck-closes the page posted, after a quiet wait. */
+async function routeCounts(d) {
+  await sleep(QUIET_MS)
+  return { answers: (await d.posts()).length, closes: (await d.closes()).length }
+}
+/** The deck-close bodies once 'n' are posted, each as {sessionId, deckId}. */
+const closesOnce = async (d, n) => (await untilValue(() => d.closes(), (list) => list.length >= n)).map(({ sessionId, deckId }) => ({ sessionId, deckId }))
+/** The round the page's last answer post named, as a deck-close names it. */
+async function lastRound(d) {
+  const { sessionId, deckId } = (await d.run(QUEUED.rawPosts)).at(-1)
+  return { sessionId, deckId }
+}
+/** The front card leaves by 'way': answered from DSH's composer, or skipped with an empty draft. */
+const EXITS = Object.freeze({
+  answer: (d, text) => answer(d, text),
+  skip: (d) => confirmBy(d, () => d.clickOn(HOOK.skip)),
 })
 
-deckCase('DECK-QUEUED-ST-01', 'queued answers go out without a click', 'One answer held, nothing posting, no failure → no Finish control is ever drawn and deck-close is posted with no click; the window stays open (Escape in DSH\'s editor still keeps it). Then an answer held beside a failed post → the line draws Retry only, and the round is not closed while the failure stands', async (t) => {
-  const cards = freeCards(3, 'FBTEST-QUEUED')
-  const d = await opened(t, deckFrame(cards))
-  assert.equal(await d.run(QUEUED.watch), true, 'precondition: the watch is installed')
-  await d.focusEditor()
-  await answer(d, 'FBTEST-QUEUED first')
-  // Core's next frame for the round: the answered question gone, the round's held count (1) stamped on delivery.
-  await d.deliver(deckFrame(cards.slice(1)))
-  const closes = await untilValue(() => d.closes(), (list) => list.length === 1)
-  assert.equal(closes.length, 1, 'one deck-close posted without any click')
-  await sleep(QUIET_MS)
-  assert.deepEqual(await d.run(QUEUED.seen), [], 'no button and no Finish control drawn on the queue line')
-  assert.equal(await d.run('document.querySelector(' + JSON.stringify(QUEUED.removedFinish) + ') === null'), true, 'no Finish control')
-  await d.focusEditor()
-  await d.key('Escape')
-  await assertStaysOpen(d, 'the round closed by itself, then Escape in DSH\'s editor')
-  assert.equal((await d.closes()).length, 1, 'the hidden close posted exactly once')
+for (const [way, exit] of Object.entries(EXITS)) {
+  deckCase('DECK-QUEUED-DT-01', way + ' while cards remain', 'three cards: the front ' + (way === 'answer' ? 'answered' : 'skipped') + ' → exactly one answer post and no deck-close; core\'s next frame for the round (one held) posts nothing; the second card too → two answer posts, still no deck-close; the queue line never draws a button and no Finish control exists', async (t) => {
+    const cards = freeCards(3, 'FBTEST-HOLD')
+    const d = await opened(t, deckFrame(cards))
+    assert.equal(await d.run(QUEUED.watch), true, 'precondition: the watch is installed')
+    await exit(d, 'FBTEST-HOLD first')
+    assert.deepEqual(await routeCounts(d), { answers: 1, closes: 0 }, 'one ' + way + ': one answer post, no deck-close')
+    await d.deliver(deckFrame(cards.slice(1)))
+    assert.deepEqual(await routeCounts(d), { answers: 1, closes: 0 }, 'core\'s next frame (one held): nothing more posted')
+    await exit(d, 'FBTEST-HOLD second')
+    assert.deepEqual(await routeCounts(d), { answers: 2, closes: 0 }, 'a second ' + way + ' with a card left: no deck-close')
+    assert.deepEqual(await d.run(QUEUED.seen), [], 'no button and no Finish control drawn on the queue line')
+    assert.equal(await d.run('document.querySelector(' + JSON.stringify(QUEUED.removedFinish) + ') === null'), true, 'no Finish control')
+  })
+}
 
-  // The next round (cards 2, 3): card 2 is taken but core's frame waits; card 3's post gets no answer at all (failed).
-  await answer(d, 'FBTEST-QUEUED second')
+deckCase('DECK-QUEUED-ST-01', 'a frame with the stack closed', 'the deck never opened in this tab; core\'s frames report answers held in the live round (another tab answered) → the page posts no answer and no deck-close, and the window stays closed', async (t) => {
+  const cards = freeCards(3, 'FBTEST-CLOSEDSTACK')
+  const d = await live.open(t)
+  await d.deliver({ ...deckFrame(cards), ...QUEUED.heldRound })
+  await d.deliver({ ...deckFrame(cards.slice(1)), ...QUEUED.heldRound, queuedCount: QUEUED.heldRound.queuedCount + 1 })
+  assert.deepEqual(await routeCounts(d), { answers: 0, closes: 0 }, 'frames in a tab whose stack is closed post nothing')
+  assert.equal((await d.state()).deck, null, 'the window stays closed')
+})
+
+deckCase('DECK-QUEUED-ST-02', 'the deck empties, core said closed:false', 'two cards: the first answered (held, one card left) → no deck-close; the second answered and core holds it with closed:false → the emptied deck posts exactly one deck-close, for the round the answers named', async (t) => {
+  const d = await opened(t, deckFrame(freeCards(2, 'FBTEST-EMPTIED')))
+  await answer(d, 'FBTEST-EMPTIED first')
+  assert.deepEqual(await routeCounts(d), { answers: 1, closes: 0 }, 'one card left: no deck-close')
+  await d.reply(QUEUED.heldOpen)
+  await answer(d, 'FBTEST-EMPTIED second')
+  assert.deepEqual(await closesOnce(d, 1), [await lastRound(d)], 'the emptied deck posts one deck-close for its round')
+  assert.deepEqual(await routeCounts(d), { answers: 2, closes: 1 }, 'exactly one deck-close')
+})
+
+deckCase('DECK-QUEUED-ST-03', 'core said closed:true', 'two cards, both answered: core\'s reply to the last says closed:true → no deck-close, and core\'s next round frame posts nothing either', async (t) => {
+  const d = await opened(t, deckFrame(freeCards(2, 'FBTEST-CLOSED')))
+  await answer(d, 'FBTEST-CLOSED first')
+  await answer(d, 'FBTEST-CLOSED second')
+  assert.deepEqual(await routeCounts(d), { answers: 2, closes: 0 }, 'core closed the round itself: no extra deck-close')
+  await d.deliver(deckFrame([]))
+  assert.deepEqual(await routeCounts(d), { answers: 2, closes: 0 }, 'the next round\'s frame: nothing posted')
+})
+
+/** Owner close gestures with an answer held and cards left: [row, close (after any set-up)]. */
+const OWNER_CLOSES = Object.freeze([
+  ['a click outside', async (d) => { await closeDeck(d) }],
+  ['an unconsumed Escape on the page', async (d) => { await d.run('(document.activeElement?.blur?.(), true)'); await d.key('Escape') }],
+  ['a click outside while an answer is still posting', async (d) => {
+    await d.reply(QUEUED.heldReply)
+    await answer(d, 'FBTEST-OWNER posting')
+    const p = await outsideSpot(d)
+    await d.click(p.x, p.y)
+    assert.equal((await routeCounts(d)).closes, 0, 'no deck-close while the answer posts')
+    await d.release()
+  }],
+])
+for (const [row, close] of OWNER_CLOSES) {
+  deckCase('DECK-QUEUED-DT-02', row, 'three cards, the first answered (held, no deck-close); then ' + row + ' → exactly one deck-close, for the round the answers named, and the window closes', async (t) => {
+    const d = await opened(t, deckFrame(freeCards(3, 'FBTEST-OWNER')))
+    await answer(d, 'FBTEST-OWNER first')
+    assert.deepEqual(await routeCounts(d), { answers: 1, closes: 0 }, 'precondition: an answer held, no deck-close')
+    await close(d)
+    assert.deepEqual(await closesOnce(d, 1), [await lastRound(d)], row + ': one deck-close for the round')
+    assert.equal((await until(d, (x) => x.deck === null)).deck, null, row + ': the window closes')
+    assert.equal((await routeCounts(d)).closes, 1, row + ': exactly one deck-close')
+  })
+}
+
+deckCase('DECK-QUEUED-ST-04', 'a failed post', 'three cards: the first answered (held); the second\'s post gets no answer at all → the queue line draws Retry only, and no deck-close goes while the failure stands', async (t) => {
+  const cards = freeCards(3, 'FBTEST-FAILED')
+  const d = await opened(t, deckFrame(cards))
+  await answer(d, 'FBTEST-FAILED first')
   await d.reply({ network: true })
-  await answer(d, 'FBTEST-QUEUED third')
-  // Core's frame now holds card 2's reply (queued count 1) beside the failed post.
+  await answer(d, 'FBTEST-FAILED second')
   await d.deliver(deckFrame(cards.slice(2)))
   const buttons = await untilValue(() => d.run(QUEUED.lineButtons), (list) => list.length > 0)
   assert.deepEqual(buttons, [{ retry: true, text: QUEUED.retryWord }], 'a failed post draws Retry, the line\'s only control')
-  await sleep(QUIET_MS)
-  assert.equal((await d.closes()).length, 1, 'no hidden close while the failed post stands')
+  assert.deepEqual(await routeCounts(d), { answers: 2, closes: 0 }, 'no deck-close while the failed post stands')
   assert.equal(await d.run('document.querySelector(' + JSON.stringify(QUEUED.removedFinish) + ') === null'), true, 'no Finish control beside Retry')
 })
