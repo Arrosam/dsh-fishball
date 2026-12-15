@@ -3,3 +3,4 @@
 import { registerFacadeCases } from './bridge/cases.mjs'
 
 registerFacadeCases()
+;(await import('./bridge/required-task-start.mjs')).registerRequiredTaskStartCases()
