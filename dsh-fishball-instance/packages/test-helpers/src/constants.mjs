@@ -2,6 +2,7 @@
  * Values the helpers share. Paths default to this machine's DSH install; FBTEST_DSH_VERSIONS moves
  * the folder holding the installed SDK versions.
  */
+import { SDKS } from '../../../scripts/release/constants.mjs'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -11,7 +12,7 @@ export const REPO = path.resolve(import.meta.dirname, '..', '..', '..')
 /** The installed DSH SDKs every unit case runs on (the instance's engines.dsh floor and the next release). */
 export const SDK = Object.freeze({
   versionsDir: process.env.FBTEST_DSH_VERSIONS ?? path.join(os.homedir(), 'Library', 'Application Support', 'DSH', 'data', 'versions'),
-  versions: Object.freeze(['0.2.2-rc.3']),
+  versions: process.env.FBTEST_DSH_VERSION === undefined ? SDKS : Object.freeze([process.env.FBTEST_DSH_VERSION]),
   nodeModules: 'node_modules',
   entry: path.join('lib', 'index.js'),
   /** Only DSH's own packages are taken from the selected SDK. */

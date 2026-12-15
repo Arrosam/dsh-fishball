@@ -175,26 +175,15 @@ export const DSH_STYLES = Object.freeze({
 
 const themeCache = new Map()
 /**
- * DSH's theme sheets of one version, in mount order: the theme plugin's `apply` runs in a browser
- * sandbox with a context whose `effect` runs only the sheet effects; the first other member it reads
- * ends the run (everything after is settings rows and services, not styles).
+ * DSH publishes theme sheets in client registration metadata, not plugin effects.
  */
 export function themeSheets(version = DSH_VERSION) {
   if (themeCache.has(version)) return themeCache.get(version)
   const file = path.join(dshPackageDir(DSH_STYLES.theme.package, version), DSH_STYLES.theme.file)
   const page = createBrowserSandbox({ lang: DSH_STYLES.lang, baseURI: DSH_STYLES.base })
   page.runFile(file)
-  const { React } = createReactShim()
-  // The theme's other imports (primitives, the client store) are not used by its sheets.
-  const inert = new Proxy(function inert() {}, { get: (_t, key) => (key === 'then' || typeof key === 'symbol' ? undefined : inert), apply: () => inert, construct: () => inert })
-  const modules = { react: React, 'react/jsx-runtime': jsxRuntime(React) }
-  const [registration] = page.registrations
-  const plugin = registration.factory((name) => modules[name] ?? inert)
-  const done = Symbol('the theme read a service: its sheets are mounted')
-  const effects = { effect(fn, label) { if (DSH_STYLES.themeSheetLabel.test(String(label))) fn() } }
-  const ctx = new Proxy(effects, { get(target, key) { if (key in target) return target[key]; throw done } })
-  try { (plugin.default ?? plugin).apply(ctx) } catch (error) { if (error !== done) throw error }
-  const sheets = Object.freeze(page.dom.head.querySelectorAll(DSH_STYLES.styleTag).map((s) => s.textContent))
+  const registration = page.registrations.find((entry) => !entry.chunk)
+  const sheets = Object.freeze(Object.values(registration.meta().stylesheets).map(({ text }) => text))
   if (sheets.length === 0) throw new Error('dsh-client-ui-theme mounted no sheet on DSH ' + version)
   themeCache.set(version, sheets)
   return sheets
