@@ -332,24 +332,15 @@ window.__ModuleLoader__.load({
         /**
          * Why a send of the composer `text` as the question's answer is held back, or null when it may go (the deck posts
          * nothing then and keeps the draft; the card shows the reason): `{reason: HELD.tooLong, max}` over the question's
-         * bound; `{reason: HELD.blank}` with no option and no text; `{reason: HELD.choice, labels}` text with no option on
-         * a question that requires a choice; `{reason: HELD.note, label}` a selected option that needs text, without any.
-         * The same general rules core enforces (question-shape.js takesAnswer). The choice hold stays here, on every kind,
-         * as it is today: a later change moves it, not this split.
+         * bound; `{reason: HELD.blank}` with no option and no text. Every kind's holds. The choice and note holds are an
+         * approval's and a review's only (decisionHeldOf; the owner's ruling): on a question card, choiceRequired text with no
+         * option goes as selected [] plus that text, and a needsNote option goes without text.
          */
         heldOf(text, chosen) {
-          const { question } = this
-          const max = overLimitOf(question, text)
+          const max = overLimitOf(this.question, text)
           if (max) return Object.freeze({ reason: HELD.tooLong, max })
-          const options = question.options ?? []
           const { picks, rest } = this.selectionOf(text, chosen)
-          const noted = rest.some(Boolean)
-          if (picks.length === 0) {
-            if (!noted) return Object.freeze({ reason: HELD.blank })
-            return question[ASKS_UI.choiceRequiredFlag] === true ? Object.freeze({ reason: HELD.choice, labels: options.map((option) => option.label) }) : null
-          }
-          const needing = noted ? undefined : picks.map((index) => options[index]).find((option) => option[ASKS_UI.needsNoteFlag] === true)
-          return needing ? Object.freeze({ reason: HELD.note, label: needing.label }) : null
+          return picks.length === 0 && !rest.some(Boolean) ? Object.freeze({ reason: HELD.blank }) : null
         }
         /**
          * A returned reply as a draft, or null. A returned reply is a draft, not permission to resubmit: only choices that
@@ -366,10 +357,31 @@ window.__ModuleLoader__.load({
           return keyOf(recovered.selected, recovered.custom) === keyOf(selected, custom) ? draftOf({ text, picks }) : null
         }
       }
+      /**
+       * An approval's or a review's holds beyond the base's (AskCard heldOf, which ran first and let the send go):
+       * `{reason: HELD.choice, labels}` text with no option on a question that requires a choice; `{reason: HELD.note,
+       * label}` a selected option that needs text, without any. The same general rules core enforces (question-shape.js
+       * takesAnswer); only these two kinds keep them (the owner's ruling), so a question card is never held for them.
+       */
+      function decisionHeldOf(card, text, chosen) {
+        const options = card.question.options ?? []
+        const { picks, rest } = card.selectionOf(text, chosen)
+        if (rest.some(Boolean)) {
+          return picks.length === 0 && card.question[ASKS_UI.choiceRequiredFlag] === true ? Object.freeze({ reason: HELD.choice, labels: options.map((option) => option.label) }) : null
+        }
+        const needing = picks.map((index) => options[index]).find((option) => option[ASKS_UI.needsNoteFlag] === true)
+        return needing ? Object.freeze({ reason: HELD.note, label: needing.label }) : null
+      }
       class QuestionCard extends AskCard {}
       class NoticeCard extends AskCard {}
-      class ApprovalCard extends AskCard { get rule() { return markRuleOf(this.question) } }
-      class ReviewCard extends AskCard { get rule() { return markRuleOf(this.question) } }
+      class ApprovalCard extends AskCard {
+        get rule() { return markRuleOf(this.question) }
+        heldOf(text, chosen) { return super.heldOf(text, chosen) ?? decisionHeldOf(this, text, chosen) }
+      }
+      class ReviewCard extends AskCard {
+        get rule() { return markRuleOf(this.question) }
+        heldOf(text, chosen) { return super.heldOf(text, chosen) ?? decisionHeldOf(this, text, chosen) }
+      }
       const MODEL_ERRORS = Object.freeze({ abstractCard: 'AskCard is abstract: cardOf constructs a card kind' })
       const CARD_CLASSES = Object.freeze({ [K.ask]: QuestionCard, [K.notice]: NoticeCard, [K.approval]: ApprovalCard, [K.review]: ReviewCard })
       /**

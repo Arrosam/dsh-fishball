@@ -143,7 +143,7 @@ window.__ModuleLoader__.load({
           // On the sheet while it slides open (its contents move inside it, client.asks-motion.js slideOpen).
           opening: 'data-fishball-deck-opening',
           refused: 'data-fishball-deck-refused', tooLong: 'data-fishball-deck-too-long',
-          // Why a send is held back: text with no option on a choiceRequired question, a needsNote option without text.
+          // Why an approval's or a review's send is held back: text with no option on a choiceRequired question, a needsNote option without text.
           choiceNeeded: 'data-fishball-deck-choice-needed', noteNeeded: 'data-fishball-deck-note-needed',
         }),
         // Overflow beyond this many px is rounding, not "more above/below" (the fades at the card's edges).
