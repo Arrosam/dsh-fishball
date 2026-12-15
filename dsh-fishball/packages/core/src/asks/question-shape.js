@@ -293,18 +293,25 @@ const noteOf = (custom) => custom?.replaceAll(QUESTION_CARD.composerMark, '').tr
 /**
  * Whether `answer` (`{selected, custom}`, custom normalized) is one `question` takes (the owner, 2026-12-15): its
  * options are the question's, a single-choice question takes at most one, and one option with a note is valid; a
- * `choiceRequired` question refuses a note without an option, a `needsNote` option refuses to go without one.
- * A skip (no option, no note) is always taken.
+ * `needsNote` option refuses to go without one. A skip (no option, no note) is always taken.
+ * `choiceRequired` refuses a note without an option only on an approval or a review (the owner, 2026-12-16): a plain
+ * question card takes the user's typed text alone even when it sets the flag. An approval is told by its approve
+ * option (approves); a review is a provider's projected card (`projected`): of those, only a Task Board review can carry
+ * the flag (a board feedback question takes no such field), so core needs no provider's source name.
  */
-function takesAnswer({ options, multi_select, [CHOICE]: choiceRequired }, { selected, custom }) {
+function takesAnswer(question, { selected, custom }, projected) {
+  const { options, multi_select, [CHOICE]: choiceRequired } = question
   const chosen = selected.map((label) => options?.find((option) => option.label === label))
   if (chosen.includes(undefined) || (multi_select !== true && selected.length > 1)) return false
-  if (choiceRequired === true && selected.length === 0 && custom) return false
+  if (choiceRequired === true && (projected || approves(question)) && selected.length === 0 && custom) return false
   return custom ? true : !chosen.some((option) => option[NEEDS_NOTE] === true)
 }
 
-/** Normalize submitted answers in question order. An empty item is a skip, not permission. */
-export function answersOf(questions, answers) {
+/**
+ * Normalize submitted answers in question order. An empty item is a skip, not permission. `projected`: the questions
+ * are a provider's card (a record with a `source`), read by takesAnswer.
+ */
+export function answersOf(questions, answers, { projected = false } = {}) {
   if (!Array.isArray(answers) || answers.length === 0 || !answers.every((item) => isRecord(item)
     && isString(item.id) && Array.isArray(item.selected) && item.selected.every(isString)
     && unique(item.selected) && optional(item.custom, isString))) return undefined
@@ -315,7 +322,7 @@ export function answersOf(questions, answers) {
     if (answer === undefined) continue
     const { selected } = answer
     const custom = noteOf(answer.custom)
-    if (!takesAnswer(question, { selected, custom })) return undefined
+    if (!takesAnswer(question, { selected, custom }, projected)) return undefined
     checked.push({ id: question.id, selected: [...selected], ...(custom ? { custom } : {}) })
   }
   return checked.length === answers.length ? checked : undefined

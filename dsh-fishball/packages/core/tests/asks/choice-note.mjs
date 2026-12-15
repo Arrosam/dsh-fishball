@@ -4,7 +4,8 @@
  * questionSchema, and the cards' answer() through the world.
  * Requirements:
  *  R1 a single-choice answer may carry ONE option and a note (custom) together; more than one option is refused.
- *  R2 choiceRequired (question): a note with no option is refused; a skip (nothing) and an option alone are taken.
+ *  R2 choiceRequired (question): on an approval or a review (a provider's projected card) a note with no option is
+ *     refused; a plain question card takes it (the owner, 2026-12-16); a skip (nothing) and an option alone are taken.
  *  R3 needsNote (option): that option without a note is refused (a blank note counts as none).
  *  R4 the deck's composer mark U+2060 never reaches a stored answer or the steered message: it is removed from the note.
  *  R5 an approval question (an approve option) offered without choiceRequired: true is refused, naming
@@ -37,12 +38,15 @@ const approval = (extra = {}) => ({ id: 'fbtest-choice-a', question: 'FBTEST All
 const shape = () => importBound(SHAPE)
 
 export function registerChoiceNoteCases() {
-  // [row, question, answer, expected normalized answer or undefined (refused)]
+  // [row, question, answer, expected normalized answer or undefined (refused), answersOf options (a review is a projected card)]
+  const PROJECTED = Object.freeze({ projected: true })
   const TABLE = Object.freeze([
     ['plain: option + note taken (R1)', plain(), { selected: [LABEL.accept], custom: NOTE }, { selected: [LABEL.accept], custom: NOTE }],
     ['plain: two options refused (R1)', plain(), { selected: [LABEL.accept, LABEL.back] }, undefined],
     ['plain: note alone taken', plain(), { selected: [], custom: NOTE }, { selected: [], custom: NOTE }],
-    ['required: note alone refused (R2)', review(), { selected: [], custom: NOTE }, undefined],
+    ['required plain: note alone taken (R2)', review(), { selected: [], custom: NOTE }, { selected: [], custom: NOTE }],
+    ['required review: note alone refused (R2)', review(), { selected: [], custom: NOTE }, undefined, PROJECTED],
+    ['required approval: note alone refused (R2)', approval({ choiceRequired: true }), { selected: [], custom: NOTE }, undefined],
     ['required: skip taken (R2)', review(), { selected: [] }, { selected: [] }],
     ['required: option alone taken (R2)', review(), { selected: [LABEL.accept] }, { selected: [LABEL.accept] }],
     ['required: option + note taken', review(), { selected: [LABEL.accept], custom: NOTE }, { selected: [LABEL.accept], custom: NOTE }],
@@ -54,10 +58,10 @@ export function registerChoiceNoteCases() {
     ['mark-only note on an option is no note (R4)', review(), { selected: [LABEL.accept], custom: MARK }, { selected: [LABEL.accept] }],
     ['unknown option refused', review(), { selected: ['FBTEST nope'] }, undefined],
   ])
-  for (const [label, question, answer, expected] of TABLE) {
-    row('CHOICE-DT-01', label, 'answersOf(' + json(question) + ', [' + json(answer) + ']) → ' + (expected ? json(expected) : 'refused (undefined)'), async () => {
+  for (const [label, question, answer, expected, options] of TABLE) {
+    row('CHOICE-DT-01', label, 'answersOf(' + json(question) + ', [' + json(answer) + ']' + (options ? ', ' + json(options) : '') + ') → ' + (expected ? json(expected) : 'refused (undefined)'), async () => {
       const { answersOf } = await shape()
-      const got = answersOf([question], [{ id: question.id, ...answer }])
+      const got = answersOf([question], [{ id: question.id, ...answer }], options)
       assert.deepEqual(got, expected === undefined ? undefined : [{ id: question.id, ...expected }])
     })
   }
