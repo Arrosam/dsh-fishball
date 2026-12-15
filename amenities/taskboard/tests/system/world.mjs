@@ -162,6 +162,17 @@ export class Taskboard {
     await until(async () => { found = await this.wakesOf(taskId, from); return found.length >= count }, WAIT.untilMs, WAIT.pollMs)
     return found
   }
+  // Observe DSH user/message, not the queue's preview of each eligible record.
+  async boardInput({ hold = false } = {}) {
+    const from = (await this.call('coreInputs')).length
+    const sessionId = this.manager
+    await this.call('dispatchBoard', { sessionId, hold })
+    if (hold) assert.ok(await until(() => this.call('held', { sessionId }), WAIT.untilMs, WAIT.pollMs), 'board turn reached the model')
+    else await this.quiet()
+    const inputs = (await this.call('coreInputs')).slice(from)
+    assert.equal(inputs.length, 1, 'one coordinator input: ' + json(inputs))
+    return inputs[0]
+  }
   async heldTurn() {
     await this.w.call('startTurn', { sessionId: this.manager, holdAt: 1 })
     assert.ok(await until(() => this.w.call('held', { sessionId: this.manager }), WAIT.untilMs, WAIT.pollMs), 'precondition: the manager turn is running')

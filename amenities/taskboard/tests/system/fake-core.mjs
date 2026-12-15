@@ -69,6 +69,8 @@ const registry = (map) => Object.freeze({ register(key, provider) { map.set(key,
 /** In-memory board ports. Acceptance and admission are separate: only a real
  * user/message settles a budgeted wake. Never report a deferred fact as admitted. */
 function boardPorts(ctx) {
+  state.dispatchBoard = dispatch
+  state.inputs = []
   const pending = new Map()
   const listeners = new Set()
   let batchSeq = 0
@@ -134,7 +136,9 @@ function boardPorts(ctx) {
     if (session.id !== state.manager) return
     if (event.type === DSH.turnStart) turn = { startedAtMs: event.time, admitted: [] }
     if (event.type === DSH.userMessage && turn) {
-      for (const item of decodeWakeSource(event.data)) {
+      const items = decodeWakeSource(event.data)
+      if (items.length) state.inputs.push({ keys: items.map(({ key }) => key), text: event.data.content.map(({ text }) => text).join(FAKE_CORE.separator) })
+      for (const item of items) {
         turn.admitted.push(item)
         const record = pending.get(item.key)
         if (view && record?.sent && record.seq === item.seq) settle(record, FAKE_CORE.admitted)

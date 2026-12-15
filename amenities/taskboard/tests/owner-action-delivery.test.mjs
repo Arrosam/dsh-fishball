@@ -135,10 +135,12 @@ const managerRequests = (tb) => tb.call('requests', { sessionId: tb.manager })
 /** Exactly one wake since `mark` (after quiet), naming each of `ids` and carrying each of `evidence`. */
 async function assertBatch(tb, mark, ids, evidence = []) {
   await tb.quiet()
-  const found = await tb.wakes(mark)
-  assert.equal(found.length, 1, 'one coordinator wake: ' + json(found))
-  for (const part of [...ids, ...evidence]) assert.ok(String(found[0].text).includes(part), 'the merged wake has ' + part)
-  return found[0]
+  const wakes = await tb.wakes(mark)
+  const input = await tb.boardInput()
+  assert.ok(wakes.some((n) => input.keys.includes(n.dedupeKey)), 'the input admits the new wake')
+  for (const id of ids) assert.equal(WAKE_ENTRY.ofTask(input.text, id).length, 1, 'one entry for ' + id + ': ' + input.text)
+  for (const part of evidence) assert.ok(input.text.includes(part), 'the merged wake has ' + part)
+  return input
 }
 row(world, 'TBPICK-NUDGE-ST', 'busy → settled', '(updated, PW; v4: no passive todo; wake-unified) while Fishball is busy a new quiet task (blocked on a pending time hook) edited by title, send-back feedback and a dependency unlock wake nothing; after the busy turn the owner\'s feedback (a first delivery) goes at once and supersedes that turn\'s stop; the next completed stop wakes once for the unlock (with the standing sent-back task); a Reopen then wakes once; the next completed stop wakes once more for all standing conditions (the sent-back and reopened in_progress tasks with the owner\'s words, the unlocked block with its own entry) while the quiet task never wakes and the prompt lists the unlocked block\'s dependency on the reopened task', async (tb) => {
   const reviewing = await inProgressUnattached(tb, 'merge review')
@@ -159,9 +161,8 @@ row(world, 'TBPICK-NUDGE-ST', 'busy → settled', '(updated, PW; v4: no passive 
     await tb.taskWhen(waiting, (t) => t.status === STATUS.blocked && t.block?.unlockedAt, 'the dependency unlocks in place')
     assert.deepEqual(await tb.wakes(mark), [], 'events accumulate without waking a busy manager')
   })
-  // The owner's first delivery goes at once; once core accepted it, the busy turn's stop is superseded (87126df8): the
-  // unlock rides the next manager turn's stop, as soon as Fishball is idle after it (the wake idle trigger).
-  await assertBatch(tb, mark, [reviewing], [FLOW.feedback])
+  // Both conditions ride one input as soon as the manager is idle.
+  await assertBatch(tb, mark, [reviewing, waiting], [FLOW.feedback])
   const fed = await tb.noticeMark()
   await tb.ownerTurn()
   await assertBatch(tb, fed, [reviewing, waiting], [FLOW.feedback])

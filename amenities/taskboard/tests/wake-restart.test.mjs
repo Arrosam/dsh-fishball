@@ -39,7 +39,8 @@ const restarted = scenario('tb-wake-restart', [
     await tb.attach(f.task, f.session, TARGET.a.targetId)
     await tb.quiet()
     f.firstWakes = await tb.wakesOf(f.task)
-    await tb.heldTurn()
+    const admitted = await tb.boardInput({ hold: true })
+    assert.ok(f.firstWakes.some((n) => admitted.keys.includes(n.dedupeKey)), 'the cut turn admitted the task wake')
   },
   // Restart after the cut turn (R2 a): the wake with no new turn; then the owner's Stop.
   async (boot, f) => {
@@ -47,10 +48,19 @@ const restarted = scenario('tb-wake-restart', [
     f.setupAt = Date.now()
     f.cut = { end, ends: await tb.call('turnEnds', { sessionId: f.manager }) }
     ;[f.cut.wake] = await tb.wakesUntil(f.task, 0, 1)
+    await tb.call('coreTargetsNotify')
+    await tb.quiet()
+    assert.equal((await tb.wakesOf(f.task)).length, 1, 'reevaluation publishes no second recovery')
+    const input = await tb.boardInput({ hold: true })
+    assert.deepEqual(input.keys, [f.cut.wake.dedupeKey])
+    assert.equal(WAKE_ENTRY.ofTask(input.text, f.task).length, 1)
     f.cut.endsAtWake = await tb.call('turnEnds', { sessionId: f.manager })
     f.cut.task = await tb.task(f.task)
+    await tb.call('coreTargetsNotify')
+    assert.deepEqual(await tb.call('coreInputs'), [input])
+    await tb.call('stopTurn', { sessionId: f.manager })
     await tb.quiet()
-    await tb.ownerStop()
+    assert.equal((await tb.wakesOf(f.task)).length, 1, 'no second recovery after admission')
     f.pausedBefore = (await tb.read()).paused
   },
   // Restart after the owner's Stop (R2 b): paused, no wake once settled; the owner's own turn clears it and wakes.
