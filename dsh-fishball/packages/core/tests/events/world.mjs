@@ -24,6 +24,16 @@ import { CONTRIBUTED_TYPE_PREFIX, CORE, DSH, EVENT_TYPE, FIXTURE, PROCESS_EVENT,
 import { connectorRefs } from './wake-driver.mjs'
 import { makeSubject } from './subject.mjs'
 
+import { decodeWakeSource } from 'fishball-shared/wake-source'
+
+// Automatic inbox handoffs are identified by ordered queue sequences, not target-local ids.
+const DIGEST_CHARS = 24
+export function assertWakeId(message) {
+  const seqs = decodeWakeSource(message).map(({ seq }) => seq)
+  assert.ok(seqs.length)
+  assert.equal(message.id, 'fbw_' + createHash('sha256').update(seqs.join(',')).digest('hex').slice(0, DIGEST_CHARS))
+}
+
 const json = (value) => JSON.stringify(value)
 const durableWrite = (file, text, append = false) => {
   if (append) fs.appendFileSync(file, text); else fs.writeFileSync(file, text)
