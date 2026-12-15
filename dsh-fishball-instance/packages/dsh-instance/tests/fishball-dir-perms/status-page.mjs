@@ -12,7 +12,7 @@ export async function openStatusPage(t, sdk, { state = STATES.ready, code = null
   const { registerProviderSyncRoutes } = await importInstance(sdk, MODULES.syncRoutes)
   const { routes, fetch } = fetchRegistry()
   const ctx = {
-    connection: { fetch, requestRejection: () => undefined },
+    connection: { fetch, admit: () => ({ peer: {} }) },
     effect: (fn) => fn(),
     on: () => () => {},
     logger: () => ({ debug() {}, info() {}, warn() {}, error() {} }),
