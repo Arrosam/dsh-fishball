@@ -152,6 +152,10 @@ export async function apply(ctx, config) {
     void service.recoverClose().catch(() => {})
     bound = service
     disposers.push(() => { if (bound === service) bound = undefined })
+    // Required task start (core contracts index.d.ts `taskPort`): core refuses every guarded start
+    // until the board's port is held, so it is registered once per binding, as soon as the service is
+    // bound, and withdrawn on unbind. A core without the member still binds: it has no guard to serve.
+    if (typeof instance.taskPort?.register === 'function') disposers.push(instance.taskPort.register(service.taskPort))
 
     /**
      * Re-read every connected target (so unassigned sessions are listed too). A binding closes as retired

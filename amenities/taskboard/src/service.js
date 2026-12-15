@@ -11,7 +11,7 @@ import { CODE } from './constants/transitions.js'
 import { publicWatch, saveWatch } from './watches.js'
 import { addTasks, armWatchingTask, changeMemo, readArgs, updateTask, watchHookArgs } from './board.js'
 import { defaultLimits } from './limits.js'
-import { invalid, isRecord, isTimeZone, refusal } from './input.js'
+import { invalid, isRecord, isTimeZone, refusal, refusalValue } from './input.js'
 import { boardStore, newId, openTaskIn, sessionsOut, taskIn, unpaused } from './board-context.js'
 import { attach, closeBindings, sessionsOf, settleProcedure, withTasks, zoneOf } from './tasks.js'
 import { closeNotice, createCloseService } from './close.js'
@@ -60,6 +60,17 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     return found
   }
 
+  /**
+   * taskboard_attach's rules, the one copy (contract §3.1): the open task at the caller's version, then the attach itself
+   * (tasks.js: the worker's one live binding, the procedure step claim). Pure: it answers the next document and keeps
+   * nothing, so the task port's pre-check can run it on a snapshot and drop the result.
+   */
+  function attachedDoc(doc, claim, expectedVersion, at) {
+    openTaskIn(doc, claim.taskId, expectedVersion)
+    // A close still owns its worker until stop/release finishes, even after detachment.
+    return attach(doc, claim, { at, newId, closing: closes.owns(claim) })
+  }
+
   async function attachSession(args) {
     if (!isRecord(args)) invalid()
     if (typeof args.sessionId !== 'string' || !HOST.sessionIdPattern.test(args.sessionId)) invalid('sessionId')
@@ -71,16 +82,40 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     // Absent from a complete list proves it is not managed here; absent from a full page proves nothing.
     if (title === undefined) throw refusal(sessions.complete(target.targetId, target.endpointEpoch) ? CODE.sessionNotManaged : CODE.targetUnavailable, 'sessionId')
     return board.write((doc, at) => {
-      const task = openTaskIn(doc, args.taskId, args.expectedVersion)
-      const claim = { taskId: task.id, targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId: args.sessionId, title, stepId: args.stepId }
-      // A close still owns its worker until stop/release finishes, even after detachment.
-      const done = attach(doc, claim, { at, newId, closing: closes.owns(claim) })
+      const claim = { taskId: args.taskId, targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId: args.sessionId, title, stepId: args.stepId }
+      const done = attachedDoc(doc, claim, args.expectedVersion, at)
       return {
         doc: done.doc, bindingId: done.binding.bindingId, stepId: done.binding.stepId ?? null, from: done.from, to: done.to,
         sessionState: sessions.stateOf(target.targetId, target.endpointEpoch, args.sessionId),
       }
     })
   }
+
+  /** A task port method: a refusal resolves as taskboard_attach's own refusal value (tools.js), never a rejection. */
+  const portMethod = (work) => async (args) => {
+    try {
+      if (!isRecord(args)) invalid()
+      return await work(args)
+    } catch (error) { return refusalValue(error) }
+  }
+
+  /**
+   * The task board's FishballTaskPort (core contracts index.d.ts) for a guarded session start; registered by a later unit.
+   * - check: the attach rules against the board as it is now, with no session yet; the next document is dropped, so it
+   *   writes nothing (no binding, step claim, opened procedure, version or activity) and reserves nothing;
+   * - attach: taskboard_attach itself for the started session. The target is resolved from targetId as the tool
+   *   resolves its `target`, so the attach re-reads that target's sessions like any other attach.
+   */
+  const taskPort = Object.freeze({
+    check: portMethod(async ({ taskId, stepId }) => {
+      attachedDoc(store.read(), { taskId, stepId }, undefined, now())
+      return { ok: true }
+    }),
+    attach: portMethod(async ({ taskId, stepId, targetId, sessionId }) => {
+      const done = await attachSession({ taskId, stepId, sessionId, target: targetId })
+      return { ok: true, bindingId: done.bindingId }
+    }),
+  })
 
   function detachSession(args) {
     if (!isRecord(args)) invalid()
@@ -156,7 +191,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     add: (args) => board.write((doc, at) => addTasks(doc, args, at, newId, limits().openTasks)),
     update: updateTaskTool,
     memo: (args) => board.write((doc, at) => changeMemo(doc, args, at, newId)),
-    attach: attachSession, detach: detachSession, settings,
+    attach: attachSession, detach: detachSession, settings, taskPort,
     ...reviews, ...procedures, ...projects,
     recoverClose: closes.recover,
   })
