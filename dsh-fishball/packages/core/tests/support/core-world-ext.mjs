@@ -109,7 +109,7 @@ export function ops({ ctx, model, world }) {
       }))
     },
     /** The manager's tools as its model sees them in one turn, and DSH's global view (no scope key). */
-    async tools() { const [first] = await managerRequests(); return { system: first?.system, local: first?.tools.map((t) => t.name) ?? [], global: ctx.tools.getAll().map((t) => t.name) } },
+    async tools() { const [first] = await managerRequests(); return { texts: first?.texts, local: first?.tools.map((t) => t.name) ?? [], global: ctx.tools.getAll().map((t) => t.name) } },
     async managerTools() { const [first] = await managerRequests(); return first?.tools.map((t) => ({ name: t.name, description: t.description })) ?? [] },
     async managerSystem() { const [first] = await managerRequests(); return first?.system ?? '' },
     /** The requests of one manager turn (digests), e.g. the system prompt and the model. */

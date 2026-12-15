@@ -35,9 +35,13 @@ export const corePackages = (more = []) => [{ dir: SHARED_DIR, name: CORE_WORLD.
 /** A home-level config row for cases that exercise home patch reconciliation. */
 export const corePatch = (config) => [{ id: CORE_WORLD.core, name: CORE_WORLD.main, config }]
 /** The direct native tool fixture, instead of a model script that calls run_code. */
-// DSH supplies the manager directory as required runtime context, not a callable tool.
-export function assertManagerDirectory(system) {
-  assert.match(system, /Current working directory: "[^"\n]+\/fishball\/assistant"\./)
+/**
+ * DSH 0.3 supplies the manager directory as required runtime context (dsh-working-directory-context),
+ * not as a callable tool and not in the system prompt: dsh-agent-loop delivers the context snapshot as
+ * a user message in the conversation, so the guarantee is read from the request's message texts.
+ */
+export function assertManagerDirectory(request) {
+  assert.match(request?.texts ?? '', /Current working directory: "[^"\n]+\/fishball\/assistant"\./)
 }
 
 export const NATIVE_MANAGER = Object.freeze({ ptc: false })
