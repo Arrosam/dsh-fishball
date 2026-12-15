@@ -9,6 +9,15 @@
 export const name = 'fishball-consultant-advisor'
 export const inject = ['tools']
 
+// PTC can offer run_code even with no inherited definitions. Select an empty root
+// at the preset: getAll controls declarations and get controls raw dispatch.
+const ADVISORY_ROOT = Object.freeze({
+  include() { return () => {} }, // Never retain or delegate to host registrations.
+  getAll() { return [] },
+  get() { return undefined },
+})
+
 export function apply(ctx) {
   ctx.tools.restrict({ allow: [] })
+  ctx.tools.setRoot(ADVISORY_ROOT)
 }

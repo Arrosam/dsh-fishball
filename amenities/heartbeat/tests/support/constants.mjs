@@ -30,6 +30,8 @@ export const DSH = frozen({
   cordis: 'cordis',
   loader: 'cordis-plugin-loader',
   session: 'dsh-session',
+  store: 'dsh-session-store',
+  data: 'dsh-session-data',
   llm: 'dsh-llm',
   schemastery: 'schemastery',
   /** The atomic writer the focus store uses by default (writeFileAtomic). */
