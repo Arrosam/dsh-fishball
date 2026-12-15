@@ -299,6 +299,8 @@ export function createScheduler({ store, stateOf, deliverable, settled, notify, 
 
   /** The stop the next plan may reserve against (null: none, a manager turn started). */
   let currentCycle
+  /** Wakes core accepted so far: each one supersedes every stop reported before it (see evaluate). */
+  let handoffs = 0
   /**
    * Send what the outbox holds; an accepted item leaves it. A wake waits until Fishball may be told (a
    * held report, `wake: false`, may go now). A failed item stays reserved and is retried under the
@@ -322,7 +324,7 @@ export function createScheduler({ store, stateOf, deliverable, settled, notify, 
       // An accepted wake starts a Fishball turn, which supersedes the retained stop just as a turn start does
       // (evaluate(null); 87126df8). Without this, evaluate's recovery pass re-reserved the same due tasks under a
       // stop this handoff had just superseded, and that batch then waited for a turn end that never belonged to it.
-      if (item.wake) currentCycle = null
+      if (item.wake) { currentCycle = null; handoffs += 1 }
       await retire(item)
     }
     retryAfter(failed)
@@ -336,9 +338,13 @@ export function createScheduler({ store, stateOf, deliverable, settled, notify, 
   const mayHandOff = (item) => item.cycle === item.noticeId || settled()
   /** `stopKey`: a new settled stop; null drops the retained one (a manager turn started); omitted re-evaluates against it. */
   function evaluate(stopKey) {
+    // A stop reported while a wake's handoff is in flight runs after that handoff (one evaluation at a time), yet the
+    // accepted wake superseded it as well: reserving under it would wait for an idle moment after a turn that never
+    // came, and block every later reservation meanwhile (TBSC-ST-01).
+    const reportedAt = handoffs
     const run = tail.then(async () => {
       if (disposed || !store.canWrite()) return
-      if (stopKey !== undefined) currentCycle = stopKey
+      if (stopKey !== undefined) currentCycle = reportedAt === handoffs ? stopKey : null
       const reserve = () => store.change((doc) => {
         const planned = plan(doc, { now: now(), stopKey: currentCycle, deliverable: deliverable(doc), stateOf, newId, held: heldTasks(doc) })
         return { doc: planned.doc, nextAt: planned.nextAt }
