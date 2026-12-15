@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { AdmittingManager, sendAnswers, worldFor } from './asks/world.mjs'
+import { PERSONA_ROLE } from '../src/persona.js'
 import { until } from 'fishball-test-helpers/wait'
 
 async function projected(w, message) {
@@ -51,4 +52,9 @@ test('One dismissal publishes both returned questions once', async t => {
   await projected(w, wake)
   assert.equal(notices.length, 1)
   assert.deepEqual(notices[0][0].questions.map(q => q.id), ['first', 'second'])
+})
+
+test('Persona promises grouped deck delivery', () => {
+  assert.match(PERSONA_ROLE, /answers and skips.*finishes or dismisses the deck.*together in one wake/i)
+  assert.doesNotMatch(PERSONA_ROLE, /each answer arrives as its own/i)
 })
