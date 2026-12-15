@@ -16,6 +16,7 @@
  *   - remote: `$on(event, cb)` returns a disposer and is NOT auto-removed by the fake fiber (the
  *     plugin owns it); ctx.on is fiber-owned as in Cordis. Every other remote access is recorded.
  */
+import { pageRequire } from 'dsh-test-support/client-graph'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -333,11 +334,7 @@ export async function createWorld({ locale = RP.locales.en, bundles = [], respon
     vm.runInContext(source, sandbox, { filename: RP.clientFile })
     if (!registered || registered.id !== RP.moduleId || typeof registered.factory !== 'function') throw new Error('client.js did not call __ModuleLoader__.load({id: ' + RP.moduleId + ', factory})')
     const modules = { [RP.modules.react]: React, [RP.modules.primitives]: primitives }
-    const plugin = registered.factory((name) => {
-      world.requires.push(name)
-      if (!(name in modules)) throw new Error('unexpected require ' + name)
-      return modules[name]
-    })
+    const plugin = registered.factory(pageRequire(modules, world.requires))
     const ctx = {
       effect(fn) {
         const raw = fn()

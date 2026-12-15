@@ -19,6 +19,7 @@
  * The LITE browser rows (../page/lite-cases.mjs) cover the same page in a real Chromium; they
  * skip where no Chromium exists, so these rows pin the SPEC §1 markup without one.
  */
+import { clientId } from 'dsh-test-support/client-graph'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createBrowserSandbox } from 'fishball-test-helpers/browser-sandbox'
@@ -323,7 +324,8 @@ export async function navPage(t, { lang = NAV_PAGE.langs[0], openFails = 0, hold
   page.run(fs.readFileSync(file, 'utf8'), file)
   const entry = page.registrations.find((r) => r.id === NAV_PAGE.pageModule)
   const primitives = primitivesFor(React)
-  const loadPlugin = () => entry.factory((name) => {
+  const loadPlugin = () => entry.factory((spec) => {
+    const name = clientId(spec, {})
     if (name === NAV_PAGE.modules.react) return React
     if (name === NAV_PAGE.modules.reactDom) return { createPortal: (node, container) => React.createElement(NAV_PAGE.portalTag, { [NAV_PAGE.portalContainer]: container }, node) }
     if (name === NAV_PAGE.modules.primitives) return new Proxy(primitives, { get: (target, key) => (key === NAV_PAGE.modalSelectorKey ? NAV_PAGE.modalSelector : Object.hasOwn(extraPrimitives, key) ? extraPrimitives[key] : target[key]) })
