@@ -34,12 +34,18 @@ test('HLP-HOST-EP-01 credentials: describe → unconfigured; set → configured 
   assert.equal((await h.ctx.credentials.describe(T.ref)).configured, false)
 })
 
-// The caller-chosen plugin injects nothing: since DSH 0.3.0 dsh-system-prompt injects sessionProjections,
-// which this bare host does not provide, so it would stay pending whatever the helper does.
-test('HLP-HOST-EP-02 the authorization service is provided, and a caller-chosen DSH plugin loads after it', async (t) => {
-  const { h } = await host(t, { plugins: [{ name: 'dsh-commands', export: 'CommandRuntime' }] })
+// Since DSH 0.3.0 dsh-system-prompt injects sessionProjections (dsh-session-projection), which injects
+// sessionData (dsh-session-data): the caller names all three, in that order, so each plugin's
+// dependency is already provided when the helper awaits it.
+const ORDERED = Object.freeze([
+  { name: 'dsh-session-data', export: 'SessionDataService', service: 'sessionData' },
+  { name: 'dsh-session-projection', export: 'SessionProjectionRegistry', service: 'sessionProjections' },
+  { name: 'dsh-system-prompt', export: 'SystemPrompt', service: 'systemPrompt' },
+])
+test('HLP-HOST-EP-02 the authorization service is provided, and caller-chosen DSH plugins load after it, in order', async (t) => {
+  const { h } = await host(t, { plugins: ORDERED.map(({ name, export: part }) => ({ name, export: part })) })
   assert.ok(h.ctx.get('authorization'), 'dsh-authorization')
-  assert.ok(h.ctx.get('commands'), 'dsh-commands')
+  for (const p of ORDERED) assert.ok(h.ctx.get(p.service), p.name)
   assert.equal(typeof h.credentialKey, 'function')
 })
 
