@@ -10,7 +10,10 @@
  *      does with propagation. Inside: (a) every tab and card body, front and back (options, Skip, the scroll area);
  *      (b) the image viewer (a click closes only the viewer); (c) DSH's composer card [data-composer-card]; (d) floating
  *      layers portaled to document.body outside the app root; (e) the stream notice and retry above the cards.
- *      A back tab selects without closing; neither the opening click nor Escape nor a timer closes the window.
+ *      A back tab selects without closing; neither the opening click nor a timer closes the window. Escape closes it
+ *      only when nothing more local claims it (the owner, 2026-12-15; DESIGN Close: an unconsumed top-level Escape):
+ *      not when a closer handler prevented or stopped it, not in an editable or composing context (DSH's editor, any
+ *      contenteditable, input, textarea, select, role textbox / combobox, IME composition); on the page it closes.
  * Techniques: DT (UI-3 click target → closes / stays, DECK-OUTSIDE-DT-01), EP (UI-1 widths × themes; UI-2 languages ×
  * entry counts), BVA (UI-2 one card / three cards), ST (UI-3 open → outside → closed → reopen; press without release;
  * Escape and idle time; the viewer). The empty band beside a back tab is DECK-HIT-EP-02 (question-deck.test.mjs).
@@ -20,7 +23,7 @@ import { after } from 'node:test'
 import { DECK_LIVE, deckLive } from './support/deck-live.mjs'
 import { HOOK, WORDS, deckFrame, entryKey, free, freeCards, qCard, single } from './support/deck-cards.mjs'
 import { HEALTH, NOTICE_TEXT } from './support/page-stream.mjs'
-import { HEAD_SPOT, QUIET_MS, closeDeck, deckCase, dshSaw, openedWith, outsideSpot, show, sleep, stepNext, until } from './support/deck-steps.mjs'
+import { HEAD_SPOT, QUIET_MS, answer, closeDeck, deckCase, dshSaw, openedWith, outsideSpot, show, sleep, stepNext, until, untilValue } from './support/deck-steps.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -408,14 +411,70 @@ deckCase('DECK-OUTSIDE-ST-02', 'a completed click only', 'UI-3: the left button 
   await assertClosed(d, 'released')
 })
 
-deckCase('DECK-OUTSIDE-ST-03', 'no other trigger', 'UI-3: no Escape (focus in DSH\'s editor, then on the page) and no timer (' + WIN.idleMs + 'ms idle) closes the window; a click outside then does', async (t) => {
+// The page-Escape step was inverted on 2026-12-15 (the owner: "rule wins"): it used to assert the window stays open,
+// which contradicted DESIGN's Close row (an unconsumed top-level Escape closes). The editor step is unchanged.
+deckCase('DECK-OUTSIDE-ST-03', 'Escape and idle', 'UI-3: Escape in DSH\'s editor does not close the window; Escape with the focus on the page does; reopened, no timer (' + WIN.idleMs + 'ms idle) closes it; a click outside then does', async (t) => {
   const d = await opened(t, deckFrame(freeCards(2, 'FBTEST-ESC')))
   await d.focusEditor()
   await d.key('Escape')
   await assertStaysOpen(d, 'Escape in DSH\'s editor')
   await d.run('(document.activeElement?.blur?.(), true)')
   await d.key('Escape')
-  await assertStaysOpen(d, 'Escape on the page')
+  await assertClosed(d, 'Escape on the page')
+  await d.openDeck()
   await assertStaysOpen(d, 'idle', WIN.idleMs)
   await closeDeck(d)
+})
+
+/**
+ * Page-side set-ups for the Escape rows. `field`: a focusable element of the page (not DSH's editor) with `attrs`,
+ * focused; `claim`: a handler on the body (closer than the document) that handles the next Escape by `how`;
+ * `scripted`: an Escape keydown dispatched on the body with `init` (IME flags a trusted press cannot carry).
+ */
+const ESC = Object.freeze({
+  /** The deck's visible close control (Finish, shown while the round holds an answer). */
+  finish: '[data-fishball-deck-finish]',
+  field: (attrs) => '(() => { const host = document.querySelector(' + JSON.stringify(PAGE.sidebar) + ').parentElement; const e = document.createElement("div"); e.tabIndex = 0; e.textContent = "FBTEST-ESC field"; for (const [k, v] of Object.entries(' + JSON.stringify(attrs) + ')) e.setAttribute(k, v); host.appendChild(e); e.focus(); return document.activeElement === e })()',
+  claim: (how) => '(document.activeElement?.blur?.(), document.body.addEventListener("keydown", (e) => { if (e.key === "Escape") e[' + JSON.stringify(how) + ']() }, { once: true }), true)',
+  scripted: (init) => '(document.activeElement?.blur?.(), document.body.dispatchEvent(new KeyboardEvent("keydown", Object.assign({ key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true }, ' + JSON.stringify(init) + '))), true)',
+})
+/** DT rows: [row, closes, press Escape (after any set-up)]. The principle, not a list of DSH's elements. */
+const ESCAPES = Object.freeze([
+  ['in DSH\'s editor (typing an answer)', false, async (d) => { await d.focusEditor(); await d.key('Escape') }],
+  ['in a page contenteditable that is not DSH\'s editor', false, async (d) => { assert.ok(await d.run(ESC.field({ contenteditable: 'true' })), 'precondition: focused'); await d.key('Escape') }],
+  ['in a page role="textbox"', false, async (d) => { assert.ok(await d.run(ESC.field({ role: 'textbox' })), 'precondition: focused'); await d.key('Escape') }],
+  ['in a page role="combobox"', false, async (d) => { assert.ok(await d.run(ESC.field({ role: 'combobox' })), 'precondition: focused'); await d.key('Escape') }],
+  ['on a focusable page element that is not editable', true, async (d) => { assert.ok(await d.run(ESC.field({})), 'precondition: focused'); await d.key('Escape') }],
+  ['on the page (the focus on the body)', true, async (d) => { await d.run('(document.activeElement?.blur?.(), true)'); await d.key('Escape') }],
+  ['on the page, already handled by a closer handler (defaultPrevented)', false, async (d) => { await d.run(ESC.claim('preventDefault')); await d.key('Escape') }],
+  ['on the page, stopped by a closer handler (stopPropagation)', false, async (d) => { await d.run(ESC.claim('stopPropagation')); await d.key('Escape') }],
+  ['on the page during IME composition (isComposing)', false, (d) => d.run(ESC.scripted({ isComposing: true }))],
+  ['on the page during IME composition (keyCode 229)', false, (d) => d.run(ESC.scripted({ keyCode: 229 }))],
+  ['on the page, the same scripted Escape not composing', true, (d) => d.run(ESC.scripted({}))],
+])
+for (const [row, closes, press] of ESCAPES) {
+  deckCase('DECK-ESCAPE-DT-01', row, 'Escape dismisses the innermost thing that claims it: Escape ' + row + ' → ' + (closes ? 'nothing closer claims it: the window closes' : 'claimed closer: the window stays open'), async (t) => {
+    const d = await opened(t, deckFrame(freeCards(2, 'FBTEST-ESCDT')))
+    await press(d)
+    if (closes) await assertClosed(d, 'Escape ' + row)
+    else await assertStaysOpen(d, 'Escape ' + row)
+  })
+}
+
+deckCase('DECK-ESCAPE-ST-01', 'the close control from the editor', 'With the focus in DSH\'s editor: one answer sent (the round holds it, the visible Finish control shows); Escape there keeps the window open; a click on Finish closes it and posts deck-close', async (t) => {
+  const cards = freeCards(3, 'FBTEST-FIN')
+  const d = await opened(t, deckFrame(cards))
+  await d.focusEditor()
+  await answer(d, 'FBTEST-FIN first')
+  // Core's next frame for the round: the answered question gone, the round's held count stamped on delivery.
+  await d.deliver(deckFrame(cards.slice(1)))
+  const shown = await untilValue(() => d.run('document.querySelector(' + JSON.stringify(ESC.finish) + ') !== null'), Boolean)
+  assert.equal(shown, true, 'precondition: the Finish control shows once an answer is held')
+  await d.focusEditor()
+  await d.key('Escape')
+  await assertStaysOpen(d, 'Escape in DSH\'s editor with an answer held')
+  assert.deepEqual(await d.closes(), [], 'Escape in the editor posted no deck-close')
+  await d.clickOn(ESC.finish)
+  await assertClosed(d, 'Finish clicked')
+  assert.equal((await d.closes()).length, 1, 'Finish posted one deck-close')
 })

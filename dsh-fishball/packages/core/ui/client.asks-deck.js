@@ -1166,17 +1166,21 @@ window.__ModuleLoader__.load({
               // the restored chat draft and must never reopen a question during capture.
               else if (deck.store.get().closing && event.target === refs.outline.current) deck.open()
             }
-            // Bubble after DSH and the viewer. Snapshot overlays on capture as a menu
-            // can disappear synchronously while consuming this very Escape.
+            // Escape dismisses the innermost thing that has a local meaning for it; the deck closes only when
+            // nothing more local claims it (the owner, 2026-12-15). Two claims, no list of element kinds:
+            // (a) something closer already handled it (prevented, or stopped: a handler that stopped it before
+            //     the document never reaches this bubble listener, one on the document leaves cancelBubble set);
+            // (b) the focus is where Escape edits or composes (any editable or text-entry role), so Escape while
+            //     typing an answer in DSH's editor never closes the deck under it. The deck's Close button stays.
+            const claimed = (event) => event.defaultPrevented || event.cancelBubble
+            const editing = ({ isComposing, keyCode, target }) => isComposing || keyCode === ASKS_UI.imeKeyCode
+              || target?.isContentEditable === true || !!target?.closest?.(DSH.editable)
+            // Claim (a) for DSH's floating layers that close on Escape without marking it: snapshot them on
+            // capture, as a menu can disappear synchronously while consuming this very Escape.
             let reserved = null
-            const reserve = (event) => {
-              if (event.key === DSH.escape && (
-                document.querySelector(DSH.overlay) || refs.sheet.current?.querySelector('[' + HOOK.viewer + ']')
-                || event.target?.closest?.(DSH.control) || event.target?.hasAttribute?.(DSH.composing))) reserved = event
-            }
+            const reserve = (event) => { if (event.key === DSH.escape && document.querySelector(DSH.overlay)) reserved = event }
             const onKey = (event) => {
-              if (event.key !== DSH.escape || event === reserved || event.defaultPrevented || event.repeat
-                || event.isComposing || event.keyCode === ASKS_UI.imeKeyCode) return
+              if (event.key !== DSH.escape || event === reserved || event.repeat || claimed(event) || editing(event)) return
               if (event.target !== document.body && event.target !== document && !page?.contains(event.target)) return
               event.preventDefault()
               deck.close()
