@@ -26,6 +26,9 @@
     "assets/fishball-ui-icon.svg",
     "LICENSE"
   ],
+  "engines": {
+    "dsh": ">=0.3.0-rc.2 <0.3.1-0"
+  },
   "main": "./index.js",
   "exports": {
     ".": "./index.js",
