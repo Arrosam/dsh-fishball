@@ -10,7 +10,7 @@
   "type": "module",
   "engines": {
     "node": ">=22.14",
-    "dsh": ">=0.2.2-rc.3 <0.2.3-0"
+    "dsh": ">=0.3.0-rc.2 <0.3.1-0"
   },
   "repository": {
     "type": "git",
@@ -45,7 +45,7 @@
     "@deepseek-ai/dsh-agent-preset": "*",
     "@deepseek-ai/dsh-atomic-write": "*",
     "@deepseek-ai/dsh-llm": "*",
-    "@deepseek-ai/dsh-tool-executor-native": "*",
+    "@deepseek-ai/dsh-tool-registry-native": "*",
     "@deepseek-ai/schemastery": "*"
   },
   "dsh": {
