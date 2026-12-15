@@ -20,7 +20,7 @@ DSH's packages come through `importDsh`, the code under test through `importBoun
 | [caused.test.mjs](<caused.test.mjs>) | what the heartbeat's own compaction causes is no activity: anchor, count, restarts, the incident of 2026-11-22 |
 | [card-placement.test.mjs](<card-placement.test.mjs>) | the settings card (redesign): both add-on slots (order 10, always), the kit chunk, no Settings editor, the Configure page under both bundles, row off → switch only, the head switch and requestRestart (shared cases of fishball-test-helpers/addon-card) |
 | [card-editing.test.mjs](<card-editing.test.mjs>) | editing the card: stored values and the compact placeholder, each field's bounds, the one mutate of changed fields (emptied → unset), dirty reports and discard |
-| [wake-route.test.mjs](<wake-route.test.mjs>) | the one shared trigger: the heartbeat fires through fishball-shared/idle-wake (static, own source) |
+| [wake-route.test.mjs](<wake-route.test.mjs>) | the heartbeat owns its interval and queues an immediate tick; core controls delivery |
 | [support/](<support/README.md>) | constants, the in-process world, the scenario helpers, the live-settings fixture row, the settings card's opener |
 
 ## Running
@@ -38,7 +38,7 @@ Case names are `<ID> <row> [DSH <version>] <title>`.
 | id | technique | entry | what |
 |---|---|---|---|
 | HB-EP-01 | EP | scheduling | both settings set: tool, firing edge, one notice per gap (with HB-BVA-05 rows 1/4) |
-| HB-WAKE-UC-01 | UC | wake-route | createIdleWake imported from fishball-shared/idle-wake (wake-unified; its interval stays the caller gap) |
+| HB-WAKE-UC-01 | UC | wake-route | the heartbeat queues a tick through `manager.enqueueWake` rather than waking the manager directly |
 | HB-BVA-01/02 | BVA | scheduling | intervalSeconds 0 / 1 / max, maxConsecutive 0 (max + 1: HB-LC-BVA-01) |
 | HB-BVA-05 | BVA | scheduling | no heartbeat while a turn is open |
 | HB-BVA-06 | BVA | scheduling | late timer: 5000 ms sent, 5001 ms dropped with a warning |

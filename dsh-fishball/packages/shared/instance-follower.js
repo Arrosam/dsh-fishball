@@ -5,7 +5,52 @@
  * use it and are separate packages since the amenities split (the user, 2026-11-21). It reads only the
  * data-only ui-seam beside it, so each member that bundles the library has everything it needs.
  */
+import { types } from 'node:util'
 import { SEAM_PAGE_STREAM, UI_INSTANCE } from './ui-seam.js'
+
+const TRACE = Object.freeze({
+  tracker: Symbol.for('cordis.tracker'), original: Symbol.for('cordis.original'),
+  missing: 'Tracked fishballInstance proxy has no Cordis original',
+  untracked: 'fishballInstance proxy has no Cordis tracker',
+  unreadable: 'Cannot read fishballInstance proxy metadata',
+  // Cordis adds a layer per traced view. Bound work even if every trap returns a fresh proxy.
+  maxLayers: 32,
+  tooDeep: 'fishballInstance proxy chain exceeds the traversal limit',
+  cyclic: 'fishballInstance proxy chain loops back on itself',
+})
+
+const isObject = (value) => value !== null && (typeof value === 'object' || typeof value === 'function')
+
+/**
+ * Follow the immediate targets of nested Cordis views for instance comparison only. A tracker
+ * and original are public metadata, not proof of a proxy's provenance or its caller's identity.
+ * Raw values (including an absent service) compare as themselves.
+ * @throws {TypeError} for a chain that cannot be verified
+ */
+function rawIdentity(instance) {
+  const seen = new Set()
+  let current = instance
+  while (types.isProxy(current)) {
+    if (seen.has(current)) throw new TypeError(TRACE.cyclic)
+    if (seen.size >= TRACE.maxLayers) throw new TypeError(TRACE.tooDeep)
+    seen.add(current)
+    let tracker, original
+    try {
+      tracker = current[TRACE.tracker]
+      if (tracker) original = current[TRACE.original]
+    } catch { throw new TypeError(TRACE.unreadable) }
+    if (!tracker) throw new TypeError(TRACE.untracked)
+    if (!isObject(original) || original === current) throw new TypeError(TRACE.missing)
+    current = original
+  }
+  return current
+}
+
+/** Cordis creates a new proxy on each get. Compare raw identities only; keep the caller's
+ * traced instance for every service call so manager methods can identify the submitting plugin. */
+export function sameInstance(left, right) {
+  return rawIdentity(left) === rawIdentity(right)
+}
 
 /**
  * The host contract of core's current `fishballInstance` (MULTI-0, apiVersion 2): the one copy every
@@ -90,7 +135,7 @@ export function followInstance(ctx, host, attach, onError = logBindFailure(ctx, 
     const instance = ctx.get(host.service)
     // While attach runs, only another instance (or none) is a change: attach may provide a service
     // and re-enter for the same one.
-    if (instance === (attempt ?? bound)) return
+    if (sameInstance(instance, attempt ?? bound)) return
     // Never keep contributions in a replaced or removed instance.
     release()
     if (instance?.apiVersion !== host.apiVersion) return

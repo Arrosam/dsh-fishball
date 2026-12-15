@@ -1,19 +1,20 @@
 /**
  * A stand-in for fishball-core's `fishballInstance` (apiVersion 2), loaded as a DSH row of the booted world, with the
- * members the lead listed (2026-11-29) shaped by core's published contracts. notify records every notice and, for a
+ * members the lead listed (2026-11-29) shaped by core's published contracts. enqueueWake records every occurrence and, for a
  * wake while the case's turn budget lasts, starts one real manager turn; the bridge answers sessions_list and
  * session_stop / session_release from the case's tables (ok, refuse, throw or hold), an accepted stop making the session
  * idle and an accepted release unlisting it, as the connector does. Its state is one global object ext.mjs reads and sets.
  */
 import { importRuntime } from 'fishball-test-helpers/runtime'
 import { FISHBALL_HOST } from 'fishball-shared/instance-follower'
-import { FAKE_CORE, SUMMARY } from './constants.mjs'
+import { decodeWakeSource, turnOutcomeOf, WAKE_ORIGIN, wakeClassOf, wakeSource } from 'fishball-shared/wake-source'
+import { DSH, FAKE_CORE, SUMMARY } from './constants.mjs'
 
 const { createUserMessage } = await importRuntime('dsh-llm')
 
 export const state = (globalThis[FAKE_CORE.stateKey] ??= {
   manager: process.env[FAKE_CORE.managerEnv] || undefined,
-  setups: [], applied: new WeakMap(), notices: [], keys: new Set(), turnBudget: 0,
+  setups: [], applied: new WeakMap(), notices: [], keys: new Set(), journal: new Set(), turnBudget: 0,
   observers: new Set(), intercepts: [], dispatched: [], currentWork: true, currentWorkHold: false, heldChecks: [], bridgeCalls: [],
   targets: [], sessions: {}, sessionOps: {}, heldOps: [], listHold: false, heldLists: [], targetListeners: new Set(), cards: [], asksOffered: false, cardListeners: new Set(), topics: new Map(), waitingProviders: new Map(),
 })
@@ -65,11 +66,121 @@ async function sessionOp(t, op, args) {
 /** A provider registry (waiting, page): register answers its own unregister. */
 const registry = (map) => Object.freeze({ register(key, provider) { map.set(key, provider); return () => { if (map.get(key) === provider) map.delete(key) } } })
 
+/** In-memory board ports. Acceptance and admission are separate: only a real
+ * user/message settles a budgeted wake. Never report a deferred fact as admitted. */
+function boardPorts(ctx) {
+  state.dispatchBoard = dispatch
+  state.inputs = []
+  const pending = new Map()
+  const listeners = new Set()
+  let batchSeq = 0
+  let seq = 0
+  let view
+  let imported
+  let turn
+  const store = (event) => {
+    const origin = WAKE_ORIGIN.board
+    const record = { ...structuredClone(event), origin, seq: ++seq, class: wakeClassOf(origin, event.wake) }
+    pending.set(record.key, record)
+    state.keys.add(record.key)
+    return record
+  }
+  const migration = Object.freeze({
+    async importSource({ collect, cleanup }) {
+      if (!imported) {
+        const { events, quarantined } = await collect()
+        const mapping = events.map(({ legacyId, event }) => {
+          const { source, key, seq } = store(event)
+          return { legacyId, source, key, seq }
+        })
+        imported = { mapping, quarantined }
+      }
+      await cleanup(imported)
+      return imported
+    },
+  })
+  const settle = (record, outcome) => {
+    pending.delete(record.key)
+    void view.settle(record, outcome)
+  }
+  function dispatch() {
+    if (!view) return
+    for (const record of pending.values()) if (!record.sent && view.isObsolete(record)) settle(record, FAKE_CORE.discarded)
+    if (turn) return
+    const ready = [...pending.values()].filter((record) => !record.sent && view.isCurrent(record))
+    // Observe the first eligible presentation, not the queue's fallback caption.
+    // Only user/message below admits a record, even when we preview a whole batch.
+    for (const record of ready) {
+      if (!record.notice || record.observed) continue
+      record.observed = true
+      record.notice.at = Date.now()
+      record.notice.text = view.present(record).map(({ text }) => text).join(FAKE_CORE.separator)
+      state.notices.push(record.notice)
+    }
+    if (!state.turnBudget) return
+    const agent = state.manager && ctx.get('agents')?.get(state.manager)
+    if (!agent || !ready.some(({ wake }) => wake)) return
+    const content = []
+    const items = ready.map((record) => {
+      const start = content.length
+      // As core's assembleWake: each member sees the message's board members (the mixed presentation, 2026-12-15).
+      content.push(...view.present(record, ready))
+      record.sent = true
+      if (record.notice) record.notice.startedTurn = true
+      const { seq, origin, source, key, class: wakeClass } = record
+      return { seq, origin, source, key, class: wakeClass, blocks: [start, content.length] }
+    })
+    state.turnBudget -= 1
+    agent.followup(createUserMessage({ content, source: wakeSource(items) }))
+  }
+  ctx.on(DSH.sessionEvent, (session, event) => {
+    if (session.id !== state.manager) return
+    if (event.type === DSH.turnStart) turn = { startedAtMs: event.time, admitted: [] }
+    if (event.type === DSH.userMessage && turn) {
+      const items = decodeWakeSource(event.data)
+      if (items.length) state.inputs.push({ keys: items.map(({ key }) => key), text: event.data.content.map(({ text }) => text).join(FAKE_CORE.separator) })
+      for (const item of items) {
+        turn.admitted.push(item)
+        const record = pending.get(item.key)
+        if (view && record?.sent && record.seq === item.seq) settle(record, FAKE_CORE.admitted)
+      }
+    }
+    if (event.type === DSH.turnEnd) {
+      const fact = { ...turn, sessionId: session.id, seq: event.seq, turn: event.data.turn, endedAtMs: event.time, outcome: turnOutcomeOf(event.data.reason) }
+      turn = undefined
+      queueMicrotask(() => { for (const fn of listeners) fn(fact) })
+    }
+  })
+  const boardQueue = Object.freeze({
+    async open() { return { migration, journal: (key) => state.journal.has(key), pendingOwned: (key) => pending.has(key) } },
+    setSource(next) { view = next; dispatch() },
+  })
+  async function enqueueWake(input) {
+    // Record one observation per occurrence, even for an atomic group refused by the case.
+    const batch = ++batchSeq
+    for (const event of [input].flat()) {
+      const { key, source: pluginId, summary, wake } = event
+      const duplicate = state.keys.has(key)
+      const receipt = state.refuse ? FAKE_CORE.refused : duplicate ? FAKE_CORE.receipt.duplicate : wake ? FAKE_CORE.receipt.queued : FAKE_CORE.receipt.held
+      const notice = { pluginId, dedupeKey: key, text: summary, wake, at: Date.now(), receipt, startedTurn: false }
+      if (Array.isArray(input)) notice.batch = batch
+      if (duplicate || state.refuse) state.notices.push(notice)
+      else store(event).notice = notice
+    }
+    if (state.refuse) throw Object.assign(new Error(FAKE_CORE.refused), { code: FAKE_CORE.refused })
+    dispatch()
+  }
+  const onTurnEnd = (fn) => { listeners.add(fn); return () => listeners.delete(fn) }
+  return { boardQueue, enqueueWake, onTurnEnd }
+}
+
 export function apply(ctx) {
   // ext.mjs reaches these through the shared state (the row and the extension may be two module instances).
   state.api = { runSetups, targetsChanged, cardsChanged, agents: () => ctx.get('agents') }
   ctx.on('agent/created', ({ agent }) => runSetups(agent))
+  const { boardQueue, enqueueWake, onTurnEnd } = boardPorts(ctx)
   const manager = Object.freeze({
+    enqueueWake, onTurnEnd,
     sessionId: () => state.manager,
     registerSetup(pluginId, fn) {
       const setup = { pluginId, fn, fibers: new Set() }
@@ -84,6 +195,7 @@ export function apply(ctx) {
       if (state.refuse) { state.notices.push({ ...copy, at: Date.now(), receipt: FAKE_CORE.refused }); throw Object.assign(new Error(FAKE_CORE.refused), { code: FAKE_CORE.refused }) }
       if (state.keys.has(copy.dedupeKey)) { state.notices.push({ ...copy, at: Date.now(), receipt: FAKE_CORE.receipt.duplicate }); return { status: FAKE_CORE.receipt.duplicate } }
       state.keys.add(copy.dedupeKey)
+      state.journal.add(copy.dedupeKey)
       const receipt = copy.wake ? FAKE_CORE.receipt.queued : FAKE_CORE.receipt.held
       const agent = state.manager ? ctx.get('agents')?.get(state.manager) : undefined
       const started = Boolean(copy.wake && agent && state.turnBudget > 0)
@@ -133,7 +245,7 @@ export function apply(ctx) {
     // The core publishes the version the shared binding constant names (FISHBALL_HOST), never its own literal; a case may
     // override it through the environment to stand for a core of another version.
     apiVersion: process.env[FAKE_CORE.apiVersionEnv] === undefined ? FISHBALL_HOST.apiVersion : Number(process.env[FAKE_CORE.apiVersionEnv]),
-    manager, events, bridge,
+    manager, boardQueue, events, bridge,
     waiting: registry(state.waitingProviders),
     page: registry(state.topics),
     ui: Object.freeze({

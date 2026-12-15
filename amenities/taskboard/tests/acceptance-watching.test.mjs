@@ -50,9 +50,11 @@ row(world, 'TBPICK-WATCH-ST', 'write → fire → re-arm', 'v4: write_watch_hook
       assert.deepEqual([unlocked.status, unlocked.block?.resolution?.kind, unlocked.block?.resolution?.taskId, unlocked.block?.resolution?.fired], [STATUS.blocked, 'dependency', id, true], 'the dependent unlocks in place: ' + json(unlocked.block))
       assert.equal(unlocked.block.resolution.at, fired.watch.firedAt, 'in the same commit as the fire')
     }
-    // PW R3: the fire's wake waits out the gap of earlier wakes; an owner turn after it is the next settled stop.
+    // The edge announces the fire; the next completed turn carries live options and dependencies.
+    assert.ok((await tb.wakesOf(id, trigger)).some((n) => n.text.includes(WATCH.evidence.done(sourceId))))
+    const stop = await tb.noticeMark()
     await tb.ownerTurn()
-    const [first] = await tb.wakesOf(id, trigger)
+    const [first] = await tb.wakeBatches(stop)
     assert.ok(first, round + ': the fire wakes Fishball')
     const lines = entryOf(first, id)
     assert.ok(lines[0]?.startsWith(WATCH_WAKE.head(id, title)), round + ': the watching head: ' + first.text)
@@ -67,7 +69,7 @@ row(world, 'TBPICK-WATCH-ST', 'write → fire → re-arm', 'v4: write_watch_hook
     }
     const again = await tb.noticeMark()
     await tb.ownerTurn()
-    assert.equal((await tb.wakesOf(id, again)).length, 1, round + ': a fired watching task wakes again after a settled turn')
+    assert.equal((await tb.wakesOf(id, again)).filter((n) => entryOf(n, id)?.length).length, 1, round + ': a fired watching task wakes again after a settled turn')
     if (round === 'first') {
       await tb.ok(TOOL.update, { id, status: STATUS.watching, watch: { hookId, taskId: nextSource } })
       const rearmed = await tb.task(id)
@@ -94,8 +96,10 @@ row(world, 'TBPICK-WATCH-NOTE', 'timer, no reaction note', 'v4: a watching task 
   assert.deepEqual([made.task.watch?.state, made.task.watch?.dueAt - made.task.watch?.armedAt, made.task.watch?.kind], [WATCH.state.armed, delayMs, 'timer'], json(made.task.watch))
   const fired = await tb.taskWhen(made.id, (t) => t.watch?.state === WATCH.state.fired, 'the timer fires')
   assert.ok(fired.status === STATUS.watching && fired.watch.firedAt >= made.task.watch.dueAt && json(fired.watch).includes(WATCH.evidence.timer), json(fired))
+  assert.ok((await tb.wakesOf(made.id, mark)).some((n) => n.text.includes(WATCH.evidence.timer)))
+  const stop = await tb.noticeMark()
   await tb.ownerTurn()
-  const [wake] = await tb.wakesOf(made.id, mark)
+  const [wake] = await tb.wakesOf(made.id, stop)
   const why = WAKE_ENTRY.why(entryOf(wake, made.id)) ?? ''
   assert.ok(why.includes(WATCH_WAKE.noNote) && why.includes(WATCH_WAKE.firedEvidence(WATCH.evidence.timer)), 'the timer evidence and the no-note Why: ' + wake?.text)
   await tb.ok(TOOL.update, { id: made.id, status: STATUS.dropped })

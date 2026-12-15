@@ -37,11 +37,13 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   the allowed statuses and a hint; the [contract](<../../dsh-fishball/docs/plugins/fishball-taskboard.md#31-status-rules-host-code-the-same-rules-for-every-manual-change>) lists the transition rules.
 - **Wakes**: no status is passive. Unattended In progress work (including new, reopened, sent-back
   and migrated tasks), unattended blocked tasks whose hook resolved and fired watching tasks wake
-  Fishball; the owner's Reopen and Send back instructions ride on those wakes. Every condition wakes
-  Fishball again after each of its settled turns while it is idle, until the condition is resolved, as soon as it is idle after its latest turn, with no fixed wait (the shared `fishball-shared/idle-wake` trigger). There are no
+  Fishball; the owner's Reopen and Send back instructions ride on those wakes. After each completed
+  turn the board queues unresolved conditions again. Core applies the shared quiet window and
+  waits for idle before starting an automatic turn. There are no
   routines, daily limits or expiries. Each wake (the shared `fishball-shared/wake-notice` shape) says why
-  now, what clears it (ending the turn does not), how often each task has woken Fishball in a row, and
-  per task only the options valid now.
+  now, what clears it (ending the turn does not) and per task only the options valid now. One turn is
+  one notice: a task that woke Fishball alone keeps its own notice; several tasks share one heading,
+  each entry with its unprocessed age and, from the second wake in a row, its wake count.
 - **Blocks and watches**: A block requires one time, dependency, or user-feedback hook, at creation
   too. A watching task fires and stays `watching` (shown **Fired**) until Fishball re-arms or drops it;
   a dependency on a watching task resolves when it fires.

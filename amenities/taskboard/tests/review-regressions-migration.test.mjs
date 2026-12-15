@@ -11,7 +11,7 @@ import test from 'node:test'
 import { migrateV32 } from '../src/migration.js'
 import { emptyDoc } from '../src/store.js'
 import { ids } from './unit/scheduler.mjs'
-import { EVIDENCE, KIND, KIND_STATUSES, START, STATUS, WATCH_CAUSE, WATCH_STATE, json, v4World } from './v4-support.mjs'
+import { EVIDENCE, KIND, KIND_STATUSES, START, STATUS, WAKE, WATCH_CAUSE, WATCH_STATE, json, v4World } from './v4-support.mjs'
 
 /** v4-migration.test.mjs's oracle (LEAD): the report keys and the split's activity line and reason. */
 const MIGRATION = Object.freeze({
@@ -107,11 +107,16 @@ async function migratedWorld(t) {
  * reserved wake as a cause carrying the arm; one fire is one text however it is carried).
  */
 function causesOf(w, armId) {
-  const texts = w.commits.flatMap((d) => d.outbox).flatMap((item) => [
+  const texts = w.commits.flatMap((d) => Object.values(d.facts)).flatMap((item) => [
     ...(item.noticeId === WATCH_CAUSE(armId) ? [item.text] : []),
     ...(item.causes ?? []).filter((c) => c.watchId === armId).map((c) => c.text),
   ])
   return [...new Set(texts)]
+}
+/** The notice ids reserved for an arm's watch cause (its own watch:<armId> notice, or a reserved wake carrying it). */
+function causeKeysOf(w, armId) {
+  const items = w.commits.flatMap((d) => Object.values(d.facts))
+  return [...new Set(items.filter((item) => item.noticeId === WATCH_CAUSE(armId) || (item.causes ?? []).some((c) => c.watchId === armId)).map((item) => item.noticeId))]
 }
 const pending = (w, id) => assert.deepEqual([w.task(id).status, w.task(id).block?.unlockedAt], [STATUS.blocked, undefined], id + ' pending: ' + json(w.task(id).block))
 
@@ -144,7 +149,20 @@ test('TBRR-B-ST-02: after migration, marking A done (after its timer fired, and 
       assert.equal(w.task(ID.b).watch.firedAt, firedAt, 'it fired once')
       const texts = causesOf(w, armB)
       assert.equal(texts.length, 1, 'one watch notice: ' + json(texts))
-      assert.equal(w.notices.filter((n) => String(n.text).includes(texts[0])).length, 1, 'delivered once: ' + texts[0])
+      // The owner's mixed presentation (2026-12-15): C is released in B's fire commit, so the fire never wakes alone;
+      // it is delivered once, as B's entry (the watch, how it fired, the task) under one heading for both tasks.
+      const keys = causeKeysOf(w, armB)
+      const delivered = w.notices.filter((n) => n.keys.some((key) => keys.includes(key)))
+      assert.equal(delivered.length, 1, 'delivered once: ' + json(w.notices.map((n) => n.keys)))
+      const [{ text }] = delivered
+      assert.ok(text.startsWith(WAKE.heading(2) + '\n'), 'one heading for B and C: ' + text)
+      const [entry, ...more] = WAKE.entryOf(text, ID.b)
+      assert.equal(more.length, 0, 'one entry for B: ' + text)
+      for (const part of [WAKE.head(ID.b, 'fbtest ' + ID.b, STATUS.watching), WAKE.firedWhy(b.watch.title, 'taskDone'), WAKE.evidence(EVIDENCE.done(ID.a))]) {
+        assert.ok(entry?.includes(part), json(part) + ' in B\'s entry: ' + text)
+      }
+      assert.ok(WAKE.entryOf(text, ID.c).length === 1, 'C rides in it: ' + text)
+      assert.ok(!text.includes(texts[0]), 'no stand-alone fire sentence beside it: ' + text)
       const c = w.task(ID.c)
       assert.ok(c.block?.unlockedAt != null, 'C released: ' + json(c.block))
       assert.deepEqual(c.block.resolution, { kind: 'dependency', at: c.block.resolution.at, taskId: ID.b, fired: true }, json(c.block))

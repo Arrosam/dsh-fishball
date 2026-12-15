@@ -15,7 +15,8 @@
  */
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
-import { CORE, DSH, EVENT_TYPE, FIXTURE, TOOL, WAIT } from './constants.mjs'
+import { CORE, DSH, EVENT_TYPE, FIXTURE, SOURCE, TOOL, WAIT } from './constants.mjs'
+import { connectorRefs } from './wake-driver.mjs'
 import { until } from 'fishball-test-helpers/wait'
 import { busyGate, contributedType, durablyAdmitted, forgetSession, makeEvent, openWorld, readLines, startBusy } from './world.mjs'
 
@@ -42,6 +43,7 @@ const BETWEEN = Object.freeze({ clearFishball: (root) => forgetSession(root, FIX
 export const SCENARIO = Object.freeze({
   fishballBeforeAcceptance: { type: EVENT_TYPE.message, cut: 'poll' },
   fishballBeforeAck: { type: EVENT_TYPE.message, cut: 'ack' },
+  admittedBeforeRequest: { type: EVENT_TYPE.message, cut: 'checkpoint', restart: true },
   fishballMidTurn: { type: EVENT_TYPE.message, cut: 'model' },
   interceptorBeforeAck: { type: interceptedType, cut: 'ack', pluginAtRestart: true },
   interceptorOpenUp: { type: interceptedType, cut: 'afterAccept', pluginAtRestart: true },
@@ -70,7 +72,10 @@ export const SCENARIO = Object.freeze({
 })
 
 /** Whether core's message for `event` waits in `agent`'s DSH inbox (either pending list). */
-export const pendingIn = (agent, event, source) => [...agent.inbox.nextTurn, ...agent.inbox.nextStep].some((m) => m.id === CORE.messageId(event.eventId, source))
+const carries = (event, source = SOURCE.a) => (message) => connectorRefs(message).some((ref) =>
+  ref.eventId === event.eventId && ref.targetId === source.targetId && ref.endpointEpoch === source.endpointEpoch)
+const pendingCopy = (agent, event, source) => [...agent.inbox.nextTurn, ...agent.inbox.nextStep].find(carries(event, source))
+export const pendingIn = (agent, event, source) => pendingCopy(agent, event, source) !== undefined
 /**
  * The "pending" cut (row 11e): when the driver wakes for core's message (`agent/status` running is
  * emitted synchronously, before the turn opens and claims), a hook cancels that wake and keeps the
@@ -94,7 +99,7 @@ const AT_RESTART = Object.freeze({
   // The user's ordinary message: its turn claims the stale copy too.
   userWakes: (world) => { world.agent.followup(world.userMessage(FIXTURE.userText, FIXTURE.userId)); return true },
   // The user removes the stale copy from DSH's inbox (a logged, canceled splice and a discard).
-  userRemoves: (world, event) => world.agent.inbox.remove(CORE.messageId(event.eventId)),
+  userRemoves: (world, event) => world.agent.inbox.remove(pendingCopy(world.agent, event)?.id),
 })
 /** The states (STATE values) of core's ledger records that name `event` (decision 4). */
 export function ledgerStates(world, event) {
@@ -212,6 +217,17 @@ async function child(root, name, phase) {
       if (cutAt('claim') && JSON.stringify(input.messages).includes(event.marker)) await die(world)
       return next()
     })
+    let admitted = false
+    if (cutAt('checkpoint')) world.ctx.on(DSH.sessionEvent, (session, entry) => {
+      if (session === world.agent.session && entry.type === DSH.userMessage && carries(event)(entry.data)) admitted = true
+    })
+    if (cutAt('checkpoint')) world.ctx.on('session/flush', async (session) => {
+      if (!admitted || session !== world.agent.session) return
+      const ready = () => world.link.acked(event.eventId) && ledgerStates(world, event).includes(CORE.admitted)
+        && durablyAdmitted(root, FIXTURE.fishballSession, event.marker)
+      await until(ready, WAIT.settleMs, WAIT.pollMs)
+      if (ready()) await kill()
+    })
     if (cutAt('queued')) await startBusy(world, gate)
     world.link.publish(event)
     if (second !== undefined) world.link.publish(second)
@@ -224,6 +240,7 @@ async function child(root, name, phase) {
       await until(left, WAIT.settleMs, WAIT.pollMs)
       if (left()) await die(world)
     } else {
+      if (cutAt('checkpoint')) await until(() => world.requests.length > 0, WAIT.settleMs, WAIT.pollMs)
       await world.settle()
       // The "settled" cut needs the one admission first, or a later "no second wake" proves nothing.
       if (cutAt('settled') && (await world.admissions(event.marker)).length === 1) await die(world)
@@ -233,9 +250,12 @@ async function child(root, name, phase) {
     process.exit(0)
   }
   await world.settle()
-  const later = recovering && (scenario.recoverFault !== undefined || scenario.later === true) ? makeEvent(EVENT_TYPE.message, LATER_EVENT_NUMBER) : undefined
-  if (later !== undefined) {
+  const later = (recovering && (scenario.recoverFault !== undefined || scenario.later === true)) || scenario.recoverFault === RECOVER_FAULT.activate ? makeEvent(EVENT_TYPE.message, LATER_EVENT_NUMBER) : undefined
+  if (recovering && later !== undefined) {
     world.link.publish(later)
+    if (scenario.recoverFault === RECOVER_FAULT.activate) {
+      await until(() => world.modelRequestsWith(later.marker).length > 0, WAIT.settleMs, WAIT.pollMs)
+    }
     await world.settle()
   }
   const log = await world.sessionLog()
@@ -245,6 +265,7 @@ async function child(root, name, phase) {
     admissionsInFirstSession: (await world.admissions(event.marker, FIXTURE.fishballSession).catch(() => [])).length,
     faultsFired: fired.count,
     laterAdmissions: later === undefined ? undefined : (await world.admissions(later.marker)).length,
+    laterRequests: later && world.modelRequestsWith(later.marker).length,
     laterAcked: later === undefined ? undefined : world.link.acked(later.eventId),
     window: fs.existsSync(world.file('window')) ? JSON.parse(fs.readFileSync(world.file('window'), 'utf8')) : undefined,
     acked: world.link.acked(event.eventId),
@@ -259,7 +280,7 @@ async function child(root, name, phase) {
     ...atOpen,
     ledgerStates: ledgerStates(world, event),
     // Every time core's message for the event was queued in this session's inbox (both processes).
-    handOvers: log.filter((e) => e.type === DSH.inboxSpliced && (e.data?.inserted ?? []).some((m) => m.id === CORE.messageId(event.eventId))).length,
+    handOvers: log.filter((e) => e.type === DSH.inboxSpliced && (e.data?.inserted ?? []).some(carries(event))).length,
     // R-FIX-CORE F11: the second event's wakes, ledger states and ack; and every discard reason logged.
     ...(second === undefined ? {} : {
       secondAdmissions: (await world.admissions(second.marker)).length,

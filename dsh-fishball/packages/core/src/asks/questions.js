@@ -3,11 +3,11 @@
  * A managed session's request is never one of these cards; there is no connector offer lifecycle.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { createUserMessage, freezeMessage } from '@deepseek-ai/dsh-llm'
+import { WAKE_ORIGIN } from 'fishball-shared/wake-source'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { MCP } from '../../contracts/constants.js'
 import { codeOf } from '../events/diagnostics.js'
-import { createHandover } from '../events/handover.js'
+import { WAKE_STORE } from '../wake-queue/store.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
 import { renderJson } from '../tool-output.js'
 import { HIGH_RISK } from './high-risk.js'
@@ -21,21 +21,32 @@ const ok = Object.freeze({ ok: true })
 
 export async function openQuestionCards(ctx, { defineDomain, domainTable }) {
   const domain = await ctx.storage.domain.open(defineDomain({
-    name: Q.domain, version: Q.version, tables: { [Q.table]: domainTable(questionSchema) },
+    name: Q.domain, version: Q.version, tables: { [Q.table]: domainTable(cardSchema) },
   }))
   return { table: domain.table(Q.table), close: () => domain.close() }
 }
 
-/**
- * The one answer message Fishball receives for a send (the user, 2026-11-28: what the user sees in
- * the chat must be readable; Fishball keeps its structured data; and 2026-11-30: every card answered
- * in one send arrives as ONE message). One summary line per answered question, cards in the send's
- * order, then the envelope as the last line: `{cards: [{cardId, answers}]}`, which the model reads and
- * fishball-page hides from the bubble (fishball-page/client.js ANSWER_ENVELOPE, which restates the separator and
- * the prefix). `parts` is `[{record, answers}]`, built from each card's own questions, so a retry or
- * a recovery sends the identical text; a reply queued by an older build is re-sent in this shape.
- */
-function replyText(parts) {
+// The round cursor is a projection of a committed marker, never a second release flag. Keep
+// its receipt after queue compaction so a lost POST response can be retried across restart.
+const nonBlank = (value) => typeof value === 'string' && value.trim().length > 0
+const validRound = (body) => isRecord(body) && nonBlank(body.sessionId) && nonBlank(body.deckId)
+const cardSchema = Object.freeze({
+  parse(value) {
+    if (value?.deckId === undefined) {
+      const card = questionSchema.parse(value)
+      if (card.receipts !== undefined && (!Array.isArray(card.receipts) || !card.receipts.every((receipt) =>
+        receipt?.sessionId === card.sessionId && nonBlank(receipt.submissionId) && nonBlank(receipt.requestHash)
+        && Number.isSafeInteger(receipt.seq) && typeof receipt.closed === 'boolean'))) throw new TypeError(Q.malformed)
+      return card
+    }
+    if (!validRound(value) || !Number.isSafeInteger(value.seq)) throw new TypeError(Q.malformed)
+    return value
+  },
+})
+
+/** One readable answer and its trailing machine envelope per item. The page strips the context
+ * heading and envelope inside that item's range before grouping. Legacy hashes used all parts. */
+function replyText(parts, legacySingle = false) {
   const summary = parts.flatMap(({ record, answers }) => {
     const questionText = new Map(record.questions.map(({ id, question }) => [id, question]))
     return answers.map((answer) => (isSkip(answer)
@@ -43,23 +54,19 @@ function replyText(parts) {
       : Q.answerSummary.answered(questionText.get(answer.id), [...answer.selected, ...(answer.custom ? [answer.custom] : [])].join(Q.answerSummary.choiceSeparator))))
   })
   const cards = parts.map(({ record, answers }) => ({ cardId: record.cardId, answers }))
-  return summary.join(Q.answerSummary.lineBreak) + Q.answerSummary.envelopeSeparator + Q.answerPrefix + JSON.stringify({ cards })
+  return summary.join(Q.answerSummary.lineBreak) + Q.answerSummary.envelopeSeparator + Q.answerPrefix + JSON.stringify(legacySingle ? cards[0] : { cards })
 }
 
-/**
- * The cards of one answer request, `[{cardId, answers}]` (answers still unchecked), or undefined when
- * the request is malformed: a non-empty list of distinct cardIds.
- */
 function requestedCards(cards) {
-  if (!Array.isArray(cards) || cards.length === 0 || !cards.every((item) => isRecord(item) && typeof item.cardId === 'string')) return undefined
+  if (!Array.isArray(cards) || cards.length === 0 || !cards.every((item) => isRecord(item) && nonBlank(item.cardId) && nonBlank(item.version))) return undefined
   return new Set(cards.map(({ cardId }) => cardId)).size === cards.length ? cards : undefined
 }
 
 /** ask_user's refusal: every problem by path, then a call that would be accepted. */
 const invalidText = (problems) => `${Q.invalid.lead} ${problems.join(Q.invalid.separator)}.${Q.invalid.example}${JSON.stringify(Q.invalid.exampleCall)}`
 
-const textBlock = (text) => ({ type: 'text', text })
-const replyContentHash = (text) => createHash('sha256').update(text).digest('hex')
+const textBlock = (text) => ({ type: Q.deck.textBlock, text })
+const replyContentHash = (text) => createHash(Q.deck.hash).update(text).digest(Q.deck.encoding)
 const NO_ATTACHMENTS = Object.freeze({ ok: true, content: Object.freeze([]) })
 /** Whether two lists of attachment blocks name the same stored attachments, in the same order. */
 const sameAttachments = (blocks, kept) => blocks.length === kept.length
@@ -84,32 +91,50 @@ const listedImages = (cardId, images) => images.map(({ width, height, caption },
   url: ASK_ROUTE.imageUrl(cardId, index + 1), width, height, ...(caption === undefined ? {} : { caption }),
 }))
 
+// Queue storage sorts JSON object keys. Hash the same data before and after that round trip.
+const digest = (value) => replyContentHash(JSON.stringify(value, (_, item) => isRecord(item)
+  ? Object.fromEntries(Object.keys(item).sort().map((key) => [key, item[key]])) : item))
+const versionOf = ({ cardId, sessionId, source, questions, askedAt }) => digest({ cardId, sessionId, source, questions, askedAt })
+const claimId = ({ sessionId, cardId, questionId }) => keyOf(sessionId, cardId, questionId)
+const retryId = ({ sessionId, submissionId }) => keyOf(sessionId, submissionId)
+const answerKey = ({ sessionId, deckId, submissionId, cardId, questionId }) => keyOf(sessionId, deckId, submissionId, cardId, questionId)
+const roundKey = ({ sessionId, deckId }) => keyOf(sessionId, deckId)
+const receiptKey = (round) => Q.deck.receiptPrefix + digest(roundKey(round))
+const accepted = (closed) => ({ ok: true, queued: true, closed })
+const expired = () => refusal(REFUSAL.expired)
+const invalid = () => refusal(REFUSAL.invalidArguments)
+const answerBlocks = ({ summary, payloadRef }) => [textBlock(summary), ...(payloadRef.attachments ?? [])]
+
 /**
  * @param {object} options
+ * @param {object} options.queue the instance's durable wake queue. Register both wakeSources on
+ *   its driver before replay/start. prepare(live) runs before restored inbox copies are released.
  * @param {string} options.imageDirectory absolute directory of core's copies of card images (main:
  *   <profile home>/fishball/question-images); a card's copies go when it settles
  * @param {(agent: object, parts: object[]) => Promise<{ok: true, content: object[]} | {ok: false, code: string}>} [options.admitAttachments]
  *   the durable blocks of a send's composer attachments for the manager's agent (attachments.js
  *   `createAnswerAttachments`), or the send's refusal; without it a send with attachments is refused
  */
-export function createQuestionCards({ table, resolveAgent, ownsSession, flush, watchSession, logger, waiting, managerSessionId, imageDirectory,
+export function createQuestionCards({ table, resolveAgent, ownsSession, queue, logger, waiting, managerSessionId, imageDirectory,
   admitAttachments = async () => refusal(REFUSAL.operationFailed) }) {
   const listeners = new Set()
   const images = createImageStore(imageDirectory)
   const warnFailed = (error) => logger?.warn(ASK_LOG.commitFailed, Q.kind, codeOf(error))
+  // Outcome failures must propagate to the queue so that its durable replay survives. Only
+  // owner/tool requests translate a storage error to a refusal.
   let tail = Promise.resolve()
   let closed = false
-  const run = (task) => {
-    const result = tail.then(async () => {
-      if (closed) return refusal(REFUSAL.operationFailed)
-      try { return await task() }
-      catch (error) { warnFailed(error); return refusal(REFUSAL.operationFailed) }
+  const serialize = (task) => {
+    const result = tail.then(() => {
+      if (closed) throw new Error(Q.answerUnavailable)
+      return task()
     })
-    tail = result.then(() => undefined)
+    tail = result.catch(warnFailed)
     return result
   }
+  const run = (task) => serialize(task).catch(() => refusal(REFUSAL.operationFailed))
   const publish = () => emitIsolated(listeners)
-  const records = () => [...table.entries()].map(([, record]) => record)
+  const records = () => [...table.entries()].flatMap(([, record]) => record.deckId === undefined ? [record] : [])
   /**
    * Stores a card's next state; a settled stub keeps no images, so their copies go with it. A
    * failed removal is only logged: the answer stands, and the next start's prune removes them.
@@ -123,7 +148,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
   /**
    * The providers' live questions, each as `{card, shown}`: `card` is what core persists once it is answered,
    * `shown` the provider's question as the deck draws it. The provider owns the live question; core stores
-   * only its ordinary reply/outbox state, and never its display text (`detail`): a provider may show more
+   * only the question binding and reply state, and never its display text (`detail`): a provider may show more
    * than an ask_user detail may hold (a Task Board review joins two 2000-character fields with its roster),
    * while the stored record is checked against ask_user's caps (questionSchema): kept, that text would make
    * the answer's first write fail. A card whose persisted form could not be stored or offered is not listed
@@ -149,47 +174,83 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     const current = live.find((card) => card.cardId === cardId)
     if (!current || (stored && stored.source !== current.source)) return undefined
     // A retired manager's reply cannot settle or hide a question from the current manager.
-    return stored?.sessionId === current.sessionId ? stored : current
+    if (stored?.sessionId !== current.sessionId) return current
+    return stored.settled ? stored : { ...stored, ...current }
   }
+
+  // Claims are projections, not another outbox. Rebuild them synchronously before the first
+  // frame, including an admitted set whose card writes were interrupted. A detached handoff
+  // remains claimed until its individual outcomes have been applied.
+  const claims = new Map()
+  const submissions = new Map()
+  const rounds = new Map()
+  const ended = new Set()
+  const initialDeck = (sessionId) => digest([Q.deck.source, sessionId])
+  const currentDeck = (sessionId) => rounds.get(sessionId) ?? initialDeck(sessionId)
+  const currentSession = (sessionId) => ownsSession(sessionId) && managerSessionId?.() === sessionId
+  function rememberClose(round) {
+    ended.add(roundKey(round))
+    rounds.set(round.sessionId, digest(roundKey(round)))
+  }
+  function rememberAnswer(ref) {
+    submissions.set(retryId(ref), { requestHash: ref.requestHash, closed: ref.closed })
+    claims.set(claimId(ref), ref)
+  }
+  // A receipt lives with the card change, so a crash midway through projection cannot repeat
+  // an approval or give a previously returned answer back a second time.
+  const applied = new Set()
+  const markers = []
+  for (const [, record] of table.entries()) {
+    if (record.deckId !== undefined) markers.push(record)
+    for (const receipt of record.receipts ?? []) {
+      submissions.set(retryId(receipt), receipt)
+      applied.add(receipt.seq)
+    }
+  }
+  for (const { origin, seq, payloadRef: ref } of [...(queue?.pending() ?? []), ...(queue?.unapplied() ?? []).flatMap(({ members }) => members)]) {
+    if (origin === WAKE_ORIGIN.deckClose) markers.push({ ...ref, seq })
+    if (origin === WAKE_ORIGIN.cardAnswer && !applied.has(seq)) rememberAnswer(ref)
+  }
+  markers.sort((a, b) => a.seq - b.seq).forEach(rememberClose)
+
+  const held = (round) => [...claims.values()].filter((ref) => roundKey(ref) === roundKey(round))
+  function deck() {
+    const sessionId = managerSessionId?.()
+    if (!sessionId || !ownsSession(sessionId)) return { deckId: null, queuedCount: 0 }
+    const deckId = currentDeck(sessionId)
+    return { deckId, queuedCount: held({ sessionId, deckId }).length }
+  }
+  const claimedAnswers = ({ sessionId, cardId, outbox = [] }) => [
+    ...outbox.flatMap(({ answers }) => answers), // Legacy claims until recovery.
+    ...[...claims.values()].filter((ref) => ref.sessionId === sessionId && ref.cardId === cardId).map(({ answer }) => answer),
+  ]
+  const queuedIds = (record) => claimedAnswers(record).map(({ id }) => id)
   function pendingOf(record) {
     if (!record || record.settled || !ownsSession(record.sessionId)) return []
     const claimed = new Set([...(record.answeredIds ?? []), ...(record.withdrawnIds ?? []), ...queuedIds(record)])
     return record.questions.filter(({ id }) => !claimed.has(id))
   }
 
-  /**
-   * One queued reply message per send, which may answer several cards: each card's outbox keeps its
-   * own share `{messageId, answers, cards}`, where `cards` is the send's cardIds in order (absent on
-   * replies queued by builds that sent one message per card: that card alone). messageId → cardIds.
-   */
-  const cardsOfReply = (cardId, reply) => reply.cards ?? [cardId]
-  // In send order (`queuedAt`; replies of older builds first).
-  const outstanding = new Map(records().flatMap(({ cardId, outbox = [] }) => outbox.map((reply) => [reply, cardsOfReply(cardId, reply)]))
-    .sort(([left], [right]) => (left.queuedAt ?? 0) - (right.queuedAt ?? 0)).map(([reply, cards]) => [reply.messageId, cards]))
-  // The replies an earlier process left (recover's alone): a send made in this process is never
-  // taken for one a restart lost, whatever state its message is in when recover runs.
-  const fromStore = new Set(outstanding.keys())
-  /** A reply's shares that are still queued, `[{record, reply}]` in the send's order. */
-  const partsOf = (messageId) => (outstanding.get(messageId) ?? []).flatMap((cardId) => {
-    const record = table.get(cardId)
-    const reply = record?.outbox?.find((item) => item.messageId === messageId)
-    return reply === undefined ? [] : [{ record, reply }]
-  })
-  const textOf = (parts) => replyText(parts.map(({ record, reply }) => ({ record, answers: reply.answers })))
-  // Every share of a reply keeps the same attachment blocks (the send's), so any share tells them.
-  const keptAttachments = (reply) => reply?.attachments ?? []
-  const attachmentsOf = (parts) => keptAttachments(parts[0]?.reply)
-  const admitted = (live, id) => live.session.snapshotEvents().find((event) => event.type === Q.event.admitted && event.data.id === id)?.data
-  const pendingIn = (live, id) => [live.inbox.nextStep, live.inbox.nextTurn].some((list) => list.some((message) => message.id === id))
-  // The text first, then the send's attachments in the order the composer held them (a normal message's order).
-  const messageOf = (messageId) => {
-    const parts = partsOf(messageId)
-    return freezeMessage({ id: messageId, role: 'user', source: Q.replySource, content: [textBlock(textOf(parts)), ...attachmentsOf(parts)] })
+  /** The manager's cards the panel may show: its own stored cards, then the projected ones. */
+  function visibleRecords(live = projected()) {
+    return [...records().filter(({ source }) => !source), ...live.map(({ cardId }) => recordOf(cardId, live)).filter((record) => record?.source)]
+  }
+
+  /** The owner-facing reason a provider's refusal carries (`Q.refusedReason`), or undefined. */
+  const reasonOf = (error) => {
+    const reason = error?.[Q.refusedReason]
+    return typeof reason === 'string' && reason.trim() !== '' ? reason : undefined
+  }
+  /** Return the owner's marks for correction, with the provider's reason when it gave one. */
+  function returnedWith(record, answers, reason) {
+    const ids = new Set(answers.map(({ id }) => id))
+    const kept = (record.returnedAnswers ?? []).filter(({ id }) => !ids.has(id))
+    const stamp = { returnedAt: Date.now(), ...(reason === undefined ? {} : { [Q.refusedReason]: reason }) }
+    return [...kept, ...answers.map((answer) => ({ ...answer, ...stamp }))]
   }
 
   const confirmedIds = ({ answeredIds = [] }, { answers }) => [...new Set([...answeredIds, ...answers.map(({ id }) => id)])]
-  const queuedIds = ({ outbox = [] }) => outbox.flatMap(({ answers }) => answers.map(({ id }) => id))
-  // Skips are recorded when claimed; an outbox from before skippedIds existed still says so itself.
+  // Only legacy outboxes could have recorded a skip before admission.
   const skippedIds = ({ skippedIds: recorded = [], outbox = [] }) => [...new Set([...recorded,
     ...outbox.flatMap(({ answers }) => answers.filter(isSkip).map(({ id }) => id))])]
   /**
@@ -206,286 +267,296 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
       const approves = questions.find((question) => question.id === id)?.[Q.requestField]
       return approves === undefined ? [] : [[id, approves]]
     }))
-    return { cardId, sessionId, ...(record.source ? { source: record.source } : {}), settled: true, answeredIds, skippedIds: skippedIds(next), withdrawnIds, approvedIds, usedApprovalIds, approvedRequests }
+    return { cardId, sessionId, ...(record.source ? { source: record.source } : {}), settled: true, receipts: next.receipts, answeredIds, skippedIds: skippedIds(next), withdrawnIds, approvedIds, usedApprovalIds, approvedRequests }
   }
 
   /**
    * The questions a delivered reply approved (high-risk.js): the user picked the option the card
-   * marked `approve`. Only an admitted reply counts (`complete`), so an answer DSH never delivered
+   * marked `approve`. Only an admitted reply counts, so an answer DSH never delivered
    * to Fishball approves nothing; a skip or free text never does.
    */
   const approvedBy = (record, { answers }) => answers.filter(({ id, selected }) => selected.length === 1
     && record.questions.find((question) => question.id === id)?.options?.some((option) => option.label === selected[0] && option[Q.approveFlag] === true))
     .map(({ id }) => id)
 
-  /**
-   * Records `answers` (delivered to Fishball) on their card. `rest`: the card's other changes (a reply's
-   * share leaving its outbox). A projected card's provider takes each answer first; with the provider
-   * gone the card is left as it is (the reply stays in its outbox to be replayed). A provider that refuses
-   * an answer (e.g. a Task Board review with a worker still running) keeps the ones it took before it; that
-   * answer and the ones after it come back on the card with its reason, so the deck shows the card again
-   * and why (item D, 2026-12-11), and the reply still leaves the outbox: replaying a refused answer would
-   * only be refused again. Only the provider's refusal is caught here; any other failure propagates.
-   * Returns whether the card changed.
-   */
+  const missingProviders = new Set()
+  /** Project only verified admission, preserving a legacy share or the queue outcome when the
+   * provider is missing. A provider refusal is terminal: return only its untaken answers. */
   async function settle(record, answers, rest = {}) {
     let taken = answers
     let refusal
     if (record.source) {
-      // Recovery can replay this idempotent callback, without steering the message again.
+      // A missing provider leaves this outcome unapplied. Its callback is idempotent on rebind.
       const provider = waiting?.()?.questionSource(record.source)
-      if (!provider) return false
+      if (!provider) { missingProviders.add(record.source); return false }
       taken = []
       for (const answer of answers) {
         const { id, selected, custom } = answer
-        try { await provider.onAnswer({ cardId: record.cardId, questionId: id, selected, custom }) } catch (error) { refusal = error; break }
+        try { await provider.onAnswer({ cardId: record.cardId, questionId: id, selected: [...selected], custom }) } catch (error) { refusal = error; break }
         taken.push(answer)
       }
     }
-    const { answeredIds = [] } = record
     const completed = confirmedIds(record, { answers: taken })
     const approvedIds = [...new Set([...(record.approvedIds ?? []), ...approvedBy(record, { answers: taken })])]
     const skipped = [...new Set([...skippedIds(record), ...taken.filter(isSkip).map(({ id }) => id)])]
     const returned = refusal === undefined ? {} : { returnedAnswers: returnedWith(record, answers.slice(taken.length), reasonOf(refusal)) }
     await save(record, settledOr(record, { ...record, ...rest, ...returned, skippedIds: skipped, answeredIds: completed, approvedIds }))
     if (refusal !== undefined) { warnFailed(refusal); logger?.warn(Q.answerReturned, 1) }
-    return refusal !== undefined || completed.length !== answeredIds.length
+    return true
   }
 
-  /** Records every share of an admitted reply as answered; each card keeps its later replies queued. */
-  async function complete(message) {
-    const messageId = message.id
-    const parts = partsOf(messageId)
-    if (parts.length === 0) return
-    if (parts.some(({ record, reply }) => record.source || reply.contentHash !== undefined)) {
-      // Queue edits preserve the ID but may replace the content. All shares carry the same hash
-      // because an earlier attempt could already have compacted some shares before retrying.
-      const { record, reply } = parts[0]
-      const expected = parts.find(({ reply }) => reply.contentHash !== undefined)?.reply.contentHash
-        ?? (parts.length === cardsOfReply(record.cardId, reply).length ? replyContentHash(textOf(parts)) : undefined)
-      const [block, ...attached] = message.content ?? []
-      if (expected === undefined || message.source?.kind !== Q.replySource.kind || !sameAttachments(attached, attachmentsOf(parts))
-          || block?.type !== 'text' || typeof block.text !== 'string' || replyContentHash(block.text) !== expected) {
-        await release(messageId, { returned: true })
-        return
-      }
+  // Provider disappearance is not a withdrawal. Remember the providers of outstanding
+  // questions across disconnects and restart; only a bound provider can report their removal.
+  const observed = new Map()
+  function providersOf(sessionId, live) {
+    const sources = new Set(live.map(({ source }) => source))
+    const known = observed.get(sessionId) ?? []
+    for (const source of known) if (!waiting?.()?.questionSource(source)) sources.add(source)
+    observed.set(sessionId, sources)
+    return [...sources]
+  }
+  function completeRound(round, live, proposed = [], sources = providersOf(round.sessionId, live)) {
+    for (const ref of held(round)) {
+      for (const source of ref.providers) if (!sources.includes(source)) sources.push(source)
     }
-    let changed = false
-    for (const { record, reply } of parts) {
-      // A projected card whose provider is gone keeps the durably admitted reply in its outbox; one card's
-      // refused answers never hold back the others of the same reply (settle).
-      if (await settle(record, reply.answers, { outbox: record.outbox.filter((item) => item !== reply) })) changed = true
-    }
-    if (partsOf(messageId).length === 0) outstanding.delete(messageId)
-    if (changed) publish()
+    if (sources.some((source) => !waiting?.()?.questionSource(source))) return false
+    const removing = new Set(proposed.map(claimId))
+    return !visibleRecords(live).some((record) => pendingOf(record)
+      .some(({ id }) => !removing.has(claimId({ sessionId: round.sessionId, cardId: record.cardId, questionId: id }))))
   }
 
-  // A failed flush or provider write must never steer the reply again. Reconcile the durable
-  // admission on the next ordinary idle edge or provider rebind, with no retry timer.
-  function retryProjectedReplies() {
-    for (const messageId of outstanding.keys()) {
-      if (!partsOf(messageId).some(({ record }) => record.source && waiting?.()?.questionSource(record.source))) continue
-      void run(async () => {
-        const record = partsOf(messageId)[0]?.record
-        if (!record || !ownsSession(record.sessionId)) return
-        const live = await resolveAgent(record.sessionId)
-        const message = live?.id === record.sessionId ? admitted(live, messageId) : undefined
-        if (message && await flush(live.session)) await complete(message)
-      })
-    }
+  // The marker, not an independent pending flag, releases the whole round. The queue's one
+  // append is the transaction: never publish a partial multi-card submission or a close alone.
+  async function commitRound(round, events, finish) {
+    const inputs = [...events]
+    if (finish) inputs.push({ origin: WAKE_ORIGIN.deckClose, source: Q.deck.source, key: roundKey(round),
+      wake: true, summary: Q.deck.markerSummary, payloadRef: round })
+    await queue.enqueue(inputs)
+    for (const event of events) rememberAnswer(event.payloadRef)
+    if (finish) rememberClose(round)
+    publish()
   }
 
-  /** The manager's cards the panel may show: its own stored cards, then the projected ones. */
-  function visibleRecords(live = projected()) {
-    return [...records().filter(({ source }) => !source), ...live.map(({ cardId }) => recordOf(cardId, live)).filter((record) => record?.source)]
+  async function finishIfComplete(sessionId) {
+    if (!currentSession(sessionId)) return
+    const round = { sessionId, deckId: currentDeck(sessionId) }
+    if (held(round).length && completeRound(round, projected())) await commitRound(round, [], true)
   }
 
-  /** The owner-facing reason a provider's refusal carries (`Q.refusedReason`), or undefined. */
-  const reasonOf = (error) => {
-    const reason = error?.[Q.refusedReason]
-    return typeof reason === 'string' && reason.trim() !== '' ? reason : undefined
-  }
-  /**
-   * The card's `returnedAnswers` with `answers` (its provider refused them) back on it, stamped (release's
-   * returnedAnswers shape), with the provider's `reason` when it gave one.
-   */
-  function returnedWith(record, answers, reason) {
-    const ids = new Set(answers.map(({ id }) => id))
-    const kept = (record.returnedAnswers ?? []).filter(({ id }) => !ids.has(id))
-    const stamp = { returnedAt: Date.now(), ...(reason === undefined ? {} : { [Q.refusedReason]: reason }) }
-    return [...kept, ...answers.map((answer) => ({ ...answer, ...stamp }))]
-  }
-
-
-  // Only core's own replies settle cards: an ordinary message answers nothing (the owner, 2026-12-11: with no
-  // card expanded a message is an ordinary message; with one expanded the deck posts its answer instead).
-  const unwatch = watchSession((log, event) => {
-    if (event.type !== Q.event.admitted || !ownsSession(log.id) || !outstanding.has(event.data.id)) return
-    void run(async () => {
-      if (partsOf(event.data.id).length === 0) return
-      if (!await flush(log)) throw new Error(Q.answerUnavailable)
-      await complete(event.data)
-    })
-  })
-
-  /**
-   * Delivery (the user, 2026-11-30): a send is an ordinary user message to the manager, steered as
-   * the composer steers one. Idle, it starts a turn; busy, DSH admits it at the running turn's next
-   * step. No holding of core's own: DSH's queue keeps a steered message through a Stop or a model
-   * error (it waits in the inbox and goes in with whatever next wakes the session; probe
-   * docs/reviews/dsh-queue-probe.md). Until admitted, the reply stays in its cards' outboxes. A reply
-   * DSH did not deliver gives its questions back to the pile WITH the user's answers, still marked,
-   * and a Fishball notice (the user's decisions 1 and 5): when it is removed from the queue
-   * (by the user, or by DSH's shutdown), when the turn that took it ended before admitting it, or,
-   * at the next start, when the log never admitted it. A message only parked by a Stop or an
-   * error is neither: DSH still holds it, so it stays sent (it arrives with the next message).
-   */
-  // messageId → the manager it was steered into, so a give-back can check that agent's queue.
-  const steeredInto = new Map()
-  /**
-   * Gives a reply back unless DSH still holds it: a message replaced in the queue (edited) is
-   * reported discarded, then pending again with the same id, and must not be both delivered and
-   * given back. Checked inside the serialized task, after the event's own splice has settled.
-   */
-  const giveBack = (messageId) => {
-    if (closed) return
-    void run(async () => {
-      const live = steeredInto.get(messageId)
-      if (live !== undefined && (pendingIn(live, messageId) || admitted(live, messageId))) return
-      steeredInto.delete(messageId)
-      await release(messageId, { returned: true })
-    })
-  }
-  const handover = createHandover({
-    isMine: (messageId) => outstanding.has(messageId),
-    // Completion is recorded by the session watcher above, after its flush.
-    admitted: (messageId) => { steeredInto.delete(messageId) },
-    dropped: giveBack,
-    redeliver: giveBack,
-    idle: retryProjectedReplies,
-    closed: () => closed,
-  })
-
-  /**
-   * A reply's questions back on the pile: its share leaves every card's outbox. `returned`: the
-   * answers it carried are kept on the card (`returnedAnswers`, stamped), so the panel shows them
-   * marked again and the notices announce the rows again; a send that was refused outright needs
-   * neither (the browser still holds those marks and shows the refusal).
-   */
-  async function release(messageId, { returned = false, restore = [] } = {}) {
-    const parts = partsOf(messageId)
-    const at = Date.now()
-    for (const { record, reply } of parts) {
-      const ids = new Set(reply.answers.map(({ id }) => id))
-      const kept = (record.returnedAnswers ?? []).filter(({ id }) => !ids.has(id))
-      // A refused re-send puts back the returned answers it had cleared (`restore`: the checked cards).
-      const before = restore.find(({ record: earlier }) => earlier.cardId === record.cardId)?.record.returnedAnswers ?? []
-      const returnedAnswers = returned ? [...kept, ...reply.answers.map((answer) => ({ ...answer, returnedAt: at }))] : [...kept, ...before.filter(({ id }) => ids.has(id))]
-      await table.put(record.cardId, {
-        ...record,
-        outbox: record.outbox.filter((item) => item !== reply),
-        skippedIds: (record.skippedIds ?? []).filter((id) => !ids.has(id)),
-        returnedAnswers,
-      })
-    }
-    outstanding.delete(messageId)
-    if (parts.length > 0) { if (returned) logger?.warn(Q.answerReturned, parts.length); publish() }
-  }
-
-  /** The queued reply an exact repeat of `checked` (same cards in order, same answers) belongs to, if any. */
-  function retryOf(checked) {
-    const cardIds = checked.map(({ record }) => record.cardId)
-    const same = (reply, answers) => JSON.stringify(reply.answers) === JSON.stringify(answers)
-    const first = checked[0].record.outbox?.find((reply) => same(reply, checked[0].answers))
-    if (first === undefined || JSON.stringify(cardsOfReply(cardIds[0], first)) !== JSON.stringify(cardIds)) return undefined
-    return checked.every(({ record, answers }) => record.outbox?.some((reply) => reply.messageId === first.messageId && same(reply, answers))) ? first.messageId : undefined
-  }
-
-  /**
-   * One send from the pile: `cards` is `[{cardId, answers}]`, each any non-empty set of that card's
-   * still-pending questions (the user, 2026-11-30: everything answered in one send reaches Fishball
-   * as ONE message, grouped by cardId). All or nothing: the first refusal of any card refuses the
-   * whole send and claims nothing. An exact repeat of a send still in the outboxes (its attachments
-   * included) is accepted and sends nothing new. `attachments`: the composer's parts the message carries
-   * after its text (attachments.js), admitted before anything is claimed.
-   */
-  function answer(cards, attachments) {
-    const requested = requestedCards(cards)
-    const parts = attachmentPartsOf(attachments)
-    if (requested === undefined || parts === undefined) return Promise.resolve(refusal(REFUSAL.invalidArguments))
+  function closeDeck(body) {
+    if (!validRound(body)) return Promise.resolve(invalid())
+    const { sessionId, deckId } = body
+    const round = { sessionId, deckId }
     return run(async () => {
-      const checked = []
-      for (const { cardId, answers: input } of requested) {
-        const record = recordOf(cardId)
-        if (record === undefined || !ownsSession(record.sessionId)) return refusal(table.get(cardId)?.source ? REFUSAL.expired : SEAM_TARGETS.refusal.unknownTarget)
-        // A late click on a row Fishball withdrew: the question is no longer open (UI: "expired"),
-        // checked before `settled` because withdrawing the last pending question settles the card.
-        if (Array.isArray(input) && input.some((item) => record.withdrawnIds?.includes(item?.id))) return refusal(REFUSAL.expired)
-        if (record.settled) return refusal(REFUSAL.alreadySettled)
-        const answers = answersOf(record.questions, input)
-        if (answers === undefined || (record.source && answers.some(isSkip))) return refusal(REFUSAL.invalidArguments)
-        checked.push({ record, answers })
-      }
-      const retry = retryOf(checked)
-      const claimedAgain = ({ record, answers }) => {
-        const claimed = new Set([...(record.answeredIds ?? []), ...queuedIds(record)])
-        return answers.some(({ id }) => claimed.has(id))
-      }
-      if (retry === undefined && checked.some(claimedAgain)) return refusal(REFUSAL.alreadySettled)
-      // ownsSession held for every card, so they all belong to the one manager session.
-      const { sessionId } = checked[0].record
-      const live = await resolveAgent(sessionId)
-      if (live?.id !== sessionId || checked.some(({ record }) => record.source && !recordOf(record.cardId))) return refusal(REFUSAL.expired)
-      // Admitted for the manager's agent (a staged upload is that session's), before anything is claimed, and
-      // before the repeat check below: the stored ids are known only once DSH normalized the images (they are
-      // content-addressed, so admitting a repeat again stores nothing new).
-      const admission = parts.length === 0 ? NO_ATTACHMENTS : await admitAttachments(live, parts)
-      if (!admission.ok) return refusal(admission.code)
-      // An exact repeat of a send DSH already holds (or admitted): accepted, nothing new. The same answers
-      // with other attachments are another send of questions already answered.
-      if (retry !== undefined) {
-        const kept = keptAttachments(checked[0].record.outbox.find((reply) => reply.messageId === retry))
-        return sameAttachments(admission.content, kept) ? ok : refusal(REFUSAL.alreadySettled)
-      }
-      // Persist the reply's identity and claim its question IDs on every card before delivery.
-      // The writes are per card (the table has no multi-key transaction): a crash between them
-      // leaves the later cards unclaimed, so their questions are simply still pending.
-      // Only the id is taken here; the text is built from the stored shares (messageOf).
-      const { id: messageId } = createUserMessage({ source: Q.replySource, content: [] })
-      const cardIds = checked.map(({ record }) => record.cardId)
-      const queuedAt = Date.now()
-      const contentHash = checked.some(({ record }) => record.source) ? replyContentHash(replyText(checked)) : undefined
-      outstanding.set(messageId, cardIds)
-      for (const { record, answers } of checked) {
-        const reply = { messageId, answers, cards: cardIds, queuedAt, ...(contentHash === undefined ? {} : { contentHash }),
-          ...(admission.content.length === 0 ? {} : { attachments: admission.content }) }
-        const answered = new Set(answers.map(({ id }) => id))
-        // A re-send of returned answers clears them; those not re-sent stay returned.
-        const returnedAnswers = (record.returnedAnswers ?? []).filter(({ id }) => !answered.has(id))
-        await table.put(record.cardId, { ...record, answeredIds: record.answeredIds ?? [], outbox: [...(record.outbox ?? []), reply], skippedIds: skippedIds({ ...record, outbox: [reply] }), returnedAnswers })
-      }
-      // A provider can retire a block during the table writes above. Don't steer a reply that
-      // has not left Core yet if the live decision disappeared in that window.
-      if (checked.some(({ record }) => record.source && !recordOf(record.cardId))) {
-        await release(messageId, { restore: checked })
-        return refusal(REFUSAL.expired)
-      }
-      publish()
-      handover.watch(live)
-      steeredInto.set(messageId, live)
-      try { await live.steer(messageOf(messageId)) } catch (error) {
-        // DSH refused the message: nothing was queued, so the questions are pending again (with
-        // any answers they came back with), and the browser keeps the marks and shows the refusal.
-        warnFailed(error)
-        steeredInto.delete(messageId)
-        await release(messageId, { restore: checked })
-        return refusal(REFUSAL.operationFailed)
-      }
-      // Accepted by DSH: its admission completes it, or a give-back returns it. A failed flush here
-      // only delays durability; refusing would show "nothing was sent" for a queued message.
-      if (!await flush(live.session).catch(() => false)) logger?.warn(ASK_LOG.commitFailed, Q.kind, Q.answerUnavailable)
-      return ok
+      if (!currentSession(sessionId)) return expired()
+      if (ended.has(roundKey(round))) return { ok: true, closed: true }
+      if (currentDeck(sessionId) !== deckId) return expired()
+      if (!held(round).length) return { ok: true, closed: false }
+      await commitRound(round, [], true)
+      return { ok: true, closed: true }
     })
+  }
+
+  function checkCards(sessionId, cards, live) {
+    const checked = []
+    for (const { cardId, version, answers: input } of cards) {
+      const record = recordOf(cardId, live)
+      if (!record || record.deckId !== undefined) return refusal(table.get(cardId)?.source ? REFUSAL.expired : SEAM_TARGETS.refusal.unknownTarget)
+      if (record.sessionId !== sessionId) return expired()
+      if (record.settled) {
+        if (Array.isArray(input) && input.some(answer => record.withdrawnIds?.includes(answer?.id))) return expired()
+        return refusal(REFUSAL.alreadySettled)
+      }
+      if (versionOf(record) !== version) return expired()
+      const answers = answersOf(record.questions, input)
+      if (!answers || (record.source && answers.some(isSkip))) return invalid()
+      const open = new Set(pendingOf(record).map(({ id }) => id))
+      for (const answer of answers) {
+        if (record.withdrawnIds?.includes(answer.id)) return expired()
+        if (!open.has(answer.id)) return refusal(REFUSAL.alreadySettled)
+        checked.push({ record, answer, sessionId, cardId, version, questionId: answer.id })
+      }
+    }
+    return { ok: true, members: checked }
+  }
+
+  function answerEvent({ record, ...binding }, submission, attachments) {
+    const summary = replyText([{ record, answers: [binding.answer] }])
+    const payloadRef = {
+      ...binding, ...submission,
+      // Native questions already have a durable record. A provider can unload immediately
+      // after acceptance, so keep its validated, display-free question until settlement.
+      ...(record.source ? { projected: { source: record.source, questions: record.questions, askedAt: record.askedAt } } : {}),
+      ...(attachments.length ? { attachments } : {}),
+    }
+    payloadRef.contentHash = digest([summary, payloadRef])
+    return { origin: WAKE_ORIGIN.cardAnswer, source: Q.deck.source, key: answerKey(payloadRef), wake: false, summary, payloadRef }
+  }
+
+  /** Accept one immutable submission. An exact retry, even after admission/compaction, returns
+   * its original result without resolving an expired upload or touching the next round. */
+  function answer(body) {
+    if (!validRound(body) || !nonBlank(body.submissionId)) return Promise.resolve(invalid())
+    const { sessionId, deckId, submissionId, cards, attachments } = structuredClone(body)
+    const parts = attachmentPartsOf(attachments)
+    if (!requestedCards(cards) || !parts) return Promise.resolve(invalid())
+    const round = { sessionId, deckId }
+    const requestHash = digest([round, cards, parts])
+    return run(async () => {
+      if (!currentSession(sessionId)) return expired()
+      const retry = submissions.get(retryId({ sessionId, submissionId }))
+      if (retry) return retry.requestHash === requestHash ? accepted(retry.closed) : refusal(REFUSAL.alreadySettled)
+      if (deckId !== currentDeck(sessionId)) return expired()
+      let live = projected()
+      let checked = checkCards(sessionId, cards, live)
+      if (!checked.ok) return checked
+      let admission = NO_ATTACHMENTS
+      if (parts.length) {
+        const agent = await resolveAgent(sessionId)
+        if (agent?.id !== sessionId || !currentSession(sessionId)) return expired()
+        admission = await admitAttachments(agent, parts)
+        if (!admission.ok) return refusal(admission.code)
+        if (!currentSession(sessionId)) return expired()
+        // Projected questions can change during upload, independently of the card writer.
+        live = projected()
+        checked = checkCards(sessionId, cards, live)
+        if (!checked.ok) return checked
+      }
+      const providers = providersOf(sessionId, live)
+      const finish = completeRound(round, live, checked.members, providers)
+      const submission = { deckId, submissionId, requestHash, closed: finish, providers }
+      const events = checked.members.map((member, index, all) => answerEvent(member, submission,
+        index === all.length - 1 ? admission.content : NO_ATTACHMENTS.content))
+      await commitRound(round, events, finish)
+      return accepted(finish)
+    })
+  }
+
+  const isCurrent = ({ payloadRef }) => !closed && ownsSession(payloadRef.sessionId)
+  async function settleAnswer({ seq, key, summary, payloadRef }, outcome) {
+    const { sessionId, submissionId, cardId, questionId, version, answer, projected, requestHash, closed: finished } = payloadRef
+    if (applied.has(seq) || !ownsSession(sessionId)) return
+    const stored = table.get(cardId)
+    const record = projected ? { ...(stored?.sessionId === sessionId ? stored : {}), ...projected, cardId, sessionId } : stored
+    if (!record || record.sessionId !== sessionId || record.settled) throw new Error(Q.malformed)
+    const receipts = [...(record.receipts ?? []), { seq, sessionId, submissionId, requestHash, closed: finished }]
+    const returnedAnswers = (record.returnedAnswers ?? []).filter(({ id }) => id !== questionId)
+    const { contentHash: expected, ...binding } = payloadRef
+    // The driver verified the actual admitted item and its blocks. Independently check the
+    // durable content and question version before spending any authority on this answer.
+    if (outcome === WAKE_STORE.outcome.admitted && key === answerKey(payloadRef) && answer.id === questionId
+      && expected === digest([summary, binding]) && version === versionOf(record)) {
+      if (!await settle(record, [answer], { receipts, returnedAnswers })) throw new Error(Q.answerUnavailable)
+    } else if (outcome === WAKE_STORE.outcome.discarded) {
+      // User Stop is terminal but never approves a request or calls a provider.
+      const answeredIds = confirmedIds(record, { answers: [answer] })
+      await save(record, settledOr(record, { ...record, receipts, returnedAnswers, answeredIds }))
+    } else {
+      await save(record, { ...record, receipts, returnedAnswers: returnedWith(record, [answer]) })
+      logger?.warn(Q.answerReturned, 1)
+    }
+    applied.add(seq)
+    // Snapshots can read between writes even without a change notification. Keep
+    // dismissed answers claimed until the whole return is durable, then expose it once.
+    const entry = queue.unapplied().find(({ members }) => members.some(member => member.seq === seq))
+    const answers = entry?.members.filter(member => member.origin === WAKE_ORIGIN.cardAnswer) ?? []
+    const returning = entry?.outcome === WAKE_STORE.outcome.dismissed
+    if (!returning) claims.delete(claimId(payloadRef))
+    if (answers.some(member => !applied.has(member.seq))) return
+    if (returning) {
+      for (const member of answers) {
+        const id = claimId(member.payloadRef)
+        if (claims.get(id)?.submissionId === member.payloadRef.submissionId) claims.delete(id)
+      }
+    }
+    publish()
+  }
+  const wakeSources = Object.freeze([
+    { origin: WAKE_ORIGIN.cardAnswer, isCurrent, present: answerBlocks,
+      settle: (record, outcome) => serialize(() => settleAnswer(record, outcome)) },
+    { origin: WAKE_ORIGIN.deckClose, isCurrent,
+      settle: ({ seq, payloadRef }) => serialize(() => table.put(receiptKey(payloadRef), { ...payloadRef, seq })) },
+  ])
+
+  // Pre-queue outboxes are reconciliation evidence only. Never turn them into a new submission
+  // or infer a close from a restart. Keep the original share order when checking the log hash.
+  const cardsOfReply = (cardId, reply) => reply.cards ?? [cardId]
+  // In send order (`queuedAt`; replies of older builds first).
+  const outstanding = new Map(records().flatMap(({ cardId, outbox = [] }) => outbox.map((reply) => [reply, cardsOfReply(cardId, reply)]))
+    .sort(([left], [right]) => (left.queuedAt ?? 0) - (right.queuedAt ?? 0)).map(([reply, cards]) => [reply.messageId, cards]))
+  /** A reply's shares that are still queued, `[{record, reply}]` in the send's order. */
+  const partsOf = (messageId) => (outstanding.get(messageId) ?? []).flatMap((cardId) => {
+    const record = table.get(cardId)
+    const reply = record?.outbox?.find((item) => item.messageId === messageId)
+    return reply === undefined ? [] : [{ record, reply }]
+  })
+  const textOf = (parts, legacySingle) => replyText(parts.map(({ record, reply }) => ({ record, answers: reply.answers })), legacySingle)
+  // Every share of a reply keeps the same attachment blocks (the send's), so any share tells them.
+  const keptAttachments = (reply) => reply?.attachments ?? []
+  const attachmentsOf = (parts) => keptAttachments(parts[0]?.reply)
+  const admitted = (live, id) => live.session.snapshotEvents().find((event) => event.type === Q.event.admitted && event.data.id === id)?.data
+  function matchesLegacy(message, parts) {
+    const { record, reply } = parts[0]
+    const expected = parts.find(({ reply }) => reply.contentHash !== undefined)?.reply.contentHash
+      ?? (parts.length === cardsOfReply(record.cardId, reply).length ? replyContentHash(textOf(parts)) : undefined)
+    const [block, ...attached] = message.content ?? []
+    if (message.source?.kind !== Q.replySource.kind || block?.type !== Q.deck.textBlock
+        || typeof block.text !== 'string' || !sameAttachments(attached, attachmentsOf(parts))) return false
+    // Before grouped sends, a one-card envelope was the card object itself (no cards array).
+    return replyContentHash(block.text) === expected
+      || (!reply.cards && !reply.contentHash && block.text === textOf(parts, true))
+  }
+
+  /** Before DSH releases restored work, remove only a positively identified parked legacy copy. */
+  function prepare(live) {
+    if (!ownsSession(live.id) || !outstanding.size) return
+    for (const message of [...(live.inbox?.nextStep ?? []), ...(live.inbox?.nextTurn ?? [])]) {
+      const parts = partsOf(message.id)
+      if (parts.length && parts.every(({ record }) => record.sessionId === live.id) && matchesLegacy(message, parts)) {
+        live.inbox.remove(message.id)
+      }
+    }
+  }
+
+  async function reconcile(live, messageId) {
+    const parts = partsOf(messageId)
+    if (!parts.length || !ownsSession(live.id) || parts.some(({ record }) => record.sessionId !== live.id)) return
+    const message = admitted(live, messageId)
+    const verified = message && matchesLegacy(message, parts)
+    // Older native sends did not store a hash. Preserve the full proof on every remaining
+    // share before compacting the first one, so a crash midway cannot erase that proof.
+    if (verified && parts.length > 1) {
+      const contentHash = replyContentHash(message.content[0].text)
+      for (const { record, reply } of parts) {
+        if (reply.contentHash) continue
+        const outbox = record.outbox.map((item) => item === reply ? { ...reply, contentHash } : item)
+        await table.put(record.cardId, { ...record, outbox })
+      }
+    }
+    for (const { record, reply } of partsOf(messageId)) {
+      const outbox = record.outbox.filter((item) => item !== reply)
+      if (verified) {
+        await settle(record, reply.answers, { outbox })
+      } else {
+        const ids = new Set(reply.answers.map(({ id }) => id))
+        await save(record, { ...record, outbox, skippedIds: (record.skippedIds ?? []).filter((id) => !ids.has(id)),
+          returnedAnswers: returnedWith(record, reply.answers) })
+      }
+    }
+    if (!partsOf(messageId).length) outstanding.delete(messageId)
+    publish()
+  }
+  async function recover(liveAgent) {
+    const pending = records().find(({ sessionId, outbox }) => outbox?.length && ownsSession(sessionId))
+    if (!pending) return
+    const { sessionId } = pending
+    const live = liveAgent?.(sessionId) ?? await resolveAgent(sessionId)
+    if (live?.id !== sessionId || !ownsSession(sessionId)) return
+    prepare(live)
+    // Hot reload can join a manager between claim and admission. Do not give claimed input
+    // back until that turn finishes, and never hold the card writer while waiting for it.
+    await live.whenIdle?.()
+    for (const messageId of [...outstanding.keys()]) await run(() => reconcile(live, messageId))
   }
 
   /**
@@ -524,9 +595,9 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
   function withdraw(sessionId, { cardId, questionIds }) {
     return run(async () => {
       const record = table.get(cardId)
-      if (record === undefined || record.source || record.sessionId !== sessionId || !ownsSession(sessionId)) return refusal(Q.withdraw.unknownCard)
+      if (record === undefined || record.deckId !== undefined || record.source || record.sessionId !== sessionId || !ownsSession(sessionId)) return refusal(Q.withdraw.unknownCard)
       const { questions = [], answeredIds = [], withdrawnIds = [] } = record
-      const skipped = new Set(skippedIds(record))
+      const skipped = new Set([...skippedIds(record), ...claimedAnswers(record).filter(isSkip).map(({ id }) => id)])
       const answered = new Set([...answeredIds, ...queuedIds(record)])
       const asked = new Set([...questions.map(({ id }) => id), ...answered, ...withdrawnIds])
       const requested = questionIds ?? [...asked]
@@ -542,6 +613,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
         await save(record, settledOr(record, { ...record, withdrawnIds: [...withdrawnIds, ...added] }))
         publish()
       }
+      // Retrying an already durable withdrawal must also repair a refused marker write.
+      if (report.withdrawn.length) await finishIfComplete(sessionId)
       return report
     })
   }
@@ -550,6 +623,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     /** The panel's cards, oldest first: every card of the manager with a pending question. */
     list: () => {
       const live = liveCards()
+      providersOf(managerSessionId?.(), live.map(({ card }) => card))
       // A projected question shows as its provider draws it now (its display text, the current roster), never
       // as core persisted it (liveCards).
       const display = new Map(live.map(({ card, shown }) => [card.cardId, shown]))
@@ -560,7 +634,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
         // Answers DSH did not deliver come back marked; projected feedback can't be skipped.
         const returned = (record.returnedAnswers ?? []).filter(({ id }) => pending.some((question) => question.id === id))
         return pending.length === 0 ? [] : [{
-          kind: Q.kind, handle: cardId, cardId, sessionId, questions: pending, askedAt, state: CARD_STATE.open,
+          kind: Q.kind, handle: cardId, cardId, sessionId, version: versionOf(record), questions: pending, askedAt, state: CARD_STATE.open,
           ...(context === undefined ? {} : { [Q.invalid.contextField]: context }),
           ...(kept === undefined ? {} : { [QUESTION_IMAGE.field]: listedImages(cardId, kept) }),
           // A projected card names its source, so the deck can tag it (a Task Board review reads as Review).
@@ -571,10 +645,19 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     },
     providerChanged() {
       publish()
-      retryProjectedReplies()
+      void run(() => finishIfComplete(managerSessionId?.()))
+      // onAnswer itself can publish a provider change. Do not recursively replay a projection
+      // in flight; retry only when a previously missing provider actually becomes available.
+      const rebound = [...missingProviders].filter((source) => waiting?.()?.questionSource(source))
+      if (!rebound.length) return
+      for (const source of rebound) missingProviders.delete(source)
+      if (outstanding.size) void recover().catch(warnFailed)
+      if (queue?.unapplied().some(({ members }) => members.some(({ origin }) => origin === WAKE_ORIGIN.cardAnswer))) {
+        void queue.replayOutcomes().catch(warnFailed)
+      }
     },
     onChange: (fn) => subscribe(listeners, fn),
-    answer,
+    answer, closeDeck, deck, wakeSources, prepare, recover,
     /**
      * Image n (1-based) of an unsettled card of the manager's: `{bytes, type}`, or undefined for an
      * unknown card or index, a settled card, or a copy no longer on disk. A card whose answers are
@@ -638,40 +721,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
         return withdraw(sessionId, withdrawal)
       },
     }),
-    /**
-     * At app ready: each reply still in an outbox was either admitted (recorded now) or lost with
-     * DSH's inbox, which a restart discards (its questions go back to the pile, marked). A row
-     * reload may join an agent between its inbox claim and its user/message append, so that
-     * activity finishes before a delivery counts as missing.
-     */
-    async recover(liveAgent) {
-      const pending = records().filter(({ sessionId, outbox }) => outbox?.length && ownsSession(sessionId))
-      if (pending.length === 0) return
-      const { sessionId } = pending[0]
-      await liveAgent(sessionId)?.whenIdle()
-      for (const messageId of [...fromStore]) await run(async () => {
-        const parts = partsOf(messageId)
-        if (parts.length === 0 || parts[0].record.sessionId !== sessionId || !ownsSession(sessionId)) return
-        const live = await resolveAgent(sessionId)
-        if (live?.id !== sessionId) return
-        const message = admitted(live, messageId)
-        if (message) {
-          // Admitted before the last process recorded it: record it now, once the log is durable.
-          if (!await flush(live.session)) throw new Error(Q.answerUnavailable)
-          await complete(message)
-          return
-        }
-        // DSH's inbox does not survive a restart (dsh-queue-probe case 6), so it never arrived; a
-        // copy an older DSH restored would never wake by itself either, and is removed so it cannot
-        // be delivered twice. The answers go back to the pile, marked.
-        handover.watch(live)
-        if (pendingIn(live, messageId)) handover.removeCopy(live, messageId)
-        await release(messageId, { returned: true })
-      })
-    },
     close() {
       closed = true
-      unwatch()
       listeners.clear()
       return tail
     },

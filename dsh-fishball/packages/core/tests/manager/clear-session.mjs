@@ -3,22 +3,24 @@
  * requirements only (registration-free; manager.test.mjs registers them):
  * - the manager session's clear() (src/manager/session.js) in the in-process DSH of ./inproc.mjs, with a fake of
  *   dsh-workspace's public registry API (create(path) → {sessionIds, attachSession(id)}, archiveSession(id, options));
- * - the service facade's manager.clearSession() (src/manager/service.js) over a bound fake session port.
+ * - the private owner clear and public adapter clear (src/manager/service.js) over a bound fake session port.
  * Requirement facts are restated in CLEAR below, never read from the implementation.
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { INPROC, coreModule, eventually, gate, openInproc } from './inproc.mjs'
+import { callerHost, loadCaller, publishInstance, rejectedCalls } from './traced-receiver.mjs'
 import { MAIL_WORLD } from './mail-wake-fixture.mjs'
 import { T, busyOn, name, userTurn } from './reminder-fixture.mjs'
 
 const CLEAR = Object.freeze({
-  record: Object.freeze({ dir: 'fishball', file: 'chat.json', cwd: 'assistant' }),
+  record: Object.freeze({ dir: 'fishball', file: 'chat.json', tempSuffix: '.tmp', blocked: 'EISDIR', retries: 48, cwd: 'assistant' }),
   prefix: 'session-fishball-',
   /** A hook cause (update 2d1ff891): a user cancel would lock the global mail Stop. */
   stop: Object.freeze({ kind: 'hook', reason: 'fishball-clear' }),
@@ -39,6 +41,7 @@ const CLEAR = Object.freeze({
   membership: Object.freeze({ empty: 'empty', oldOnly: 'old only', oldAndOthers: 'old + others (old twice)' }),
   missing: Object.freeze({ create: 'create', archiveSession: 'archiveSession', both: 'create and archiveSession' }),
   distinctAfterTwo: 3,
+  adapter: 'dsh-qq-adapter', kind: 'qq', invalid: 'wake-invalid',
   service: Object.freeze({
     closed: 'closed', errorName: 'ExtensionError',
     clear: 'manager.clearSession', ensure: 'manager.ensureSession',
@@ -98,6 +101,11 @@ async function clearWorld(t, registryOptions = {}, worldOptions = {}) {
   fake.root = w.root
   return { w, fake }
 }
+async function publicManager(w, pluginId) {
+  publishInstance(w.ctx, { manager: w.service.manager })
+  return (await loadCaller(w.ctx, pluginId)).instance.manager
+}
+
 /** Holds the manager `agent` in a running user turn (released at teardown). */
 async function holdBusy(w, agent) {
   const busy = busyOn(INPROC.busyText)
@@ -385,8 +393,8 @@ function registerSessionClear() {
 
 // ================================================================== service manager.clearSession()
 const agentOf = (id) => ({ id, session: { id } })
-/** The service over a fake row context and a bound fake session port; `port.clearImpl` is replaceable per case. */
-async function serviceWorld(t) {
+/** The service over an installed loader and a bound session port; `port.clearImpl` is replaceable per case. */
+async function serviceWorld(t, registration = CLEAR.kind) {
   const tmp = await realpath(os.tmpdir())
   const home = await mkdtemp(path.join(tmp, CLEAR.service.home))
   t.after(async () => {
@@ -394,19 +402,36 @@ async function serviceWorld(t) {
     await rm(home, { recursive: true, force: true })
   })
   const { createManagerService } = await coreModule(INPROC.modules.service)
-  const quiet = () => {}
-  const logger = () => ({ warn: quiet, info: quiet, debug: quiet, error: quiet })
-  const ctx = { get: (service) => (service === INPROC.services.profileContext ? { home } : undefined), on: () => quiet, logger }
-  const service = createManagerService(ctx)
+  const { createDirectChannels } = await coreModule(path.resolve(import.meta.dirname, '../../src/wake-queue/channels.js'))
+  const host = await callerHost(t)
+  host.ctx.provide(INPROC.services.profileContext, { home })
+  const channels = createDirectChannels(host.ctx)
+  const discard = t.mock.fn()
+  const service = createManagerService(host.ctx, { channels, queue: { discard } })
+  host.publish({ manager: service.manager, directChannels: channels.service })
+  const row = await host.load(CLEAR.adapter)
+  const manager = row.instance.manager
+  const unregister = row.instance.directChannels.registerAdapter(registration)
+  const mail = { pluginId: MAIL_WORLD.pluginId, dedupeKey: MAIL_WORLD.pluginId + ':cold', text: 'cold', state: MAIL_WORLD.state.pending }
+  const journal = path.join(home, MAIL_WORLD.journal)
+  await fs.promises.writeFile(journal, JSON.stringify(mail) + '\n')
+  await service.start()
   const port = { calls: { clear: 0 }, current: agentOf(CLEAR.service.oldId), clearImpl: async () => agentOf(CLEAR.service.newId) }
   service.bind({
     activate: async () => port.current,
     activateAttached: async () => port.current,
-    clear: async () => { port.calls.clear += 1; port.current = await port.clearImpl(); return port.current },
+    async clear({ around }) {
+      port.calls.clear += 1
+      await around(async () => { port.current = await port.clearImpl() })
+      return port.current
+    },
     sessionId: () => port.current.id,
   })
   t.after(() => service.close())
-  return { service, port }
+  const delivery = () => manager.mailWakeStatus(mail.dedupeKey)
+  const snapshot = async () => ({ id: manager.sessionId(), clears: port.calls.clear, discards: discard.mock.callCount(),
+    delivery: await delivery(), journal: await readFile(journal, CLEAR.encoding) })
+  return { service, manager, host, port, snapshot, delivery, unregister }
 }
 const closedAs = (member) => (e) => e?.name === CLEAR.service.errorName && e?.code === CLEAR.service.closed && e?.member === member
 
@@ -417,36 +442,455 @@ function holds(agent, text) {
 }
 
 function registerServiceClear() {
-  test(name('CLR-SVC-ST-02', 'notify switched away', 'a notify() that activated the old manager but enters the notice queue\'s serial section after clearSession switched it re-activates and is accepted into the NEW session, never the old one'), T, async (t) => {
-    const { w } = await clearWorld(t, { members: CLEAR.members }, { service: true })
-    const N = CLEAR.service.notice
-    const notice = (row, wake) => ({ pluginId: N.pluginId, dedupeKey: N.key + row, text: N.text + row, wake })
-    const old = await w.manager.activateAttached()
-    // Hold the serial section with a first notice: its durable flush waits on a gate.
-    const persistence = w.ctx.get(INPROC.sessionPersistenceService)
-    const baseFlush = persistence.flush.bind(persistence)
-    const hold = gate()
-    const flush = { held: false }
-    persistence.flush = async (...args) => {
-      if (!flush.held) { flush.held = true; await hold.wait() }
-      return baseFlush(...args)
+  // No originating-kind port exists on the shared manager. A real, registered
+  // adapter still cannot clear it. The owner uses the separate composition port.
+  test('CLR-AUTH public reset cannot invoke the private owner path', async (t) => {
+    const { service, manager, snapshot } = await serviceWorld(t)
+    service.markReady()
+    const before = await snapshot()
+    assert.equal(before.delivery, 'pending')
+    assert.notEqual(service.clearSession, manager.clearSession)
+    await assert.rejects(manager.clearSession(), { code: CLEAR.invalid })
+    await assert.rejects(manager.clearSession({ authorize: () => true }), { code: CLEAR.invalid })
+    assert.deepEqual(await snapshot(), before, 'never entered cancellation/archive or changed mail or queue')
+    assert.equal(await service.clearSession(), CLEAR.service.newId)
+  })
+
+  test('CLR-AUTH caller matrix and registration loss while waiting for readiness', async (t) => {
+    const { host, service, manager, snapshot, unregister } = await serviceWorld(t)
+    const calls = await rejectedCalls(t, host, CLEAR.adapter, 'manager', service.manager, 'clearSession')
+    const other = await host.load(CLEAR.adapter)
+    calls.sibling = () => other.instance.manager.clearSession()
+    const before = await snapshot()
+    const waiting = manager.clearSession()
+    unregister()
+    service.markReady()
+    await assert.rejects(waiting, { code: CLEAR.invalid })
+    for (const [label, call] of Object.entries(calls)) await assert.rejects(call, { code: CLEAR.invalid }, label)
+    assert.deepEqual(await snapshot(), before)
+  })
+
+  for (const succeeds of [false, true]) test('CLR-AUTH cold mail settles only after switch: ' + succeeds, async (t) => {
+    const { service, port, delivery } = await serviceWorld(t)
+    service.markReady()
+    const failure = new Error('switch failed')
+    port.clearImpl = async () => {
+      assert.equal(await delivery(), 'pending', 'mail changed before switching')
+      if (!succeeds) throw failure
+      return agentOf(CLEAR.service.newId)
     }
-    // A waking notice: its acceptance flushes inside the section (a non-waking one is only held).
-    const first = w.service.manager.notify(notice(N.first, true))
-    await eventually(() => flush.held)
-    let cleared = false
-    const clearing = w.service.manager.clearSession().finally(() => { cleared = true })
+    if (succeeds) assert.equal(await service.clearSession(), CLEAR.service.newId)
+    else await assert.rejects(service.clearSession(), failure)
+    assert.equal(port.calls.clear, 1)
+    assert.equal(await delivery(), succeeds ? 'unresolved' : 'pending')
+  })
+
+  // Track effect instances, not just ids: the same durable id can span many scopes.
+  async function generations(t) {
+    const retired = gate()
+    const { w } = await clearWorld(t, {}, { service: true, onUnpublished: retired.open })
+    const manager = await publicManager(w, CLEAR.adapter)
+    const ensure = () => manager.ensureSession()
+    const id = await ensure()
+    const temp = recordPath(w.root) + CLEAR.record.tempSuffix
+    fs.mkdirSync(temp)
+    const effects = new Set()
+    const calls = []
+    function add(label, setup) {
+      return manager.registerSetup(CLEAR.adapter, (ctx, live) => {
+        const token = { label, id: idOf(live) }
+        calls.push(label)
+        ctx.effect(() => {
+          effects.add(token)
+          return () => { effects.delete(token) }
+        })
+        return setup?.(ctx)
+      })
+    }
+    const fail = () => assert.rejects(w.service.clearSession(), { code: CLEAR.record.blocked })
+    const check = (...labels) => assert.deepEqual([...effects].map(e => e.label), labels)
+    const reset = () => { fs.rmdirSync(temp); return w.service.clearSession() }
+    return { w, reset, add, ensure, id, effects, calls, fail, check, retired, temp }
+  }
+
+  for (const success of [false, true]) {
+    test(name('CLR-GEN', 'R6-01', success ? 'I1 exclusive handoff' : 'I0 failed write leaves ownership untouched'), T, async t => {
+      const { w, add, id, ensure, fail, reset, effects, calls } = await generations(t)
+      const hold = gate()
+      w.defer(hold.open)
+      const log = []
+      let locked = false
+      add('exclusive', ctx => {
+        ctx.effect(() => {
+          if (locked) throw failure(CLEAR.otherFailure)
+          locked = true
+          log.push('acquire')
+          return async () => {
+            log.push('disposing')
+            await hold.wait()
+            locked = false
+            log.push('release')
+          }
+        })
+      })
+      add('other')
+      assert.ok(await eventually(() => locked && effects.size === 2))
+      const original = [...effects]
+      if (!success) {
+        await fail()
+        assert.equal(w.manager.sessionId(), id)
+        assert.equal(await ensure(), id)
+        assert.deepEqual(log, ['acquire'])
+        assert.equal(locked, true)
+        assert.deepEqual(calls, ['exclusive', 'other'])
+        assert.ok(original.every(token => effects.has(token)))
+        return
+      }
+      const next = await reset()
+      assert.deepEqual(log, ['acquire', 'disposing'])
+      assert.deepEqual(calls, ['exclusive', 'other', 'other'])
+      hold.open()
+      assert.ok(await eventually(() => effects.size === 2))
+      assert.deepEqual(log, ['acquire', 'disposing', 'release', 'acquire'])
+      assert.equal(locked, true)
+      assert.notEqual(await w.service.clearSession(), next)
+    })
+  }
+
+  for (const withdraw of [true, false]) {
+    test(name('CLR-GEN', 'R6-02', withdraw ? 'I2 withdrawal releases activation' : 'I2 retirement releases activation'), T, async t => {
+      const { w } = await clearWorld(t, {}, { service: true })
+      const manager = await publicManager(w, CLEAR.adapter)
+      const hold = gate()
+      w.defer(hold.open)
+      let cleaned = 0
+      let started = false
+      let active = 0
+      const remove = manager.registerSetup(CLEAR.adapter, async ctx => {
+        if (started) return
+        started = true
+        ctx.effect(() => { active++; return () => { active-- } })
+        await hold.wait()
+        return () => { cleaned++ }
+      })
+      const others = []
+      manager.registerSetup(CLEAR.adapter, (_, live) => { others.push(idOf(live)) })
+      const opening = manager.ensureSession()
+      assert.ok(await eventually(() => started))
+      const outcome = withdraw ? (remove(), opening) : Promise.all([assert.rejects(opening), w.service.clearSession()]).then(([, id]) => id)
+      const id = await Promise.race([outcome, sleep(INPROC.wait.quietMs)])
+      assert.ok(id)
+      assert.deepEqual(others, [id])
+      const next = await w.service.clearSession()
+      assert.deepEqual(others, [id, next])
+      hold.open()
+      assert.ok(await eventually(() => cleaned === 1))
+      assert.equal(active, 0)
+    })
+  }
+
+  for (const fails of [true, false]) {
+    test(name('CLR-COMMIT', fails ? 'I0 rejected rename' : 'atomic switch', 'stop before write, destructive steps only after commit'), T, async t => {
+      const retired = []
+      const { w, fake } = await clearWorld(t, {}, { service: true, onUnpublished: () => retired.push(w.manager.sessionId()) })
+      const { old, oldId } = await activated(w)
+      const manager = await publicManager(w, CLEAR.adapter)
+      const acquired = []
+      const disposed = []
+      manager.registerSetup(CLEAR.adapter, (ctx, live) => {
+        ctx.effect(() => {
+          acquired.push(idOf(live))
+          return () => { disposed.push(idOf(live)) }
+        })
+      })
+      assert.ok(await eventually(() => acquired.length))
+      await holdBusy(w, old)
+      const cancels = spyAgent(fake, old)
+      const error = failure(CLEAR.otherFailure)
+      const rename = fs.promises.rename
+      const snapshots = []
+      const snapshot = () => ({ published: w.manager.sessionId(), owned: w.manager.ownsSession(oldId),
+        scopes: w.setupScopes.length, retired: retired.length, disposed: [...disposed], acquired: [...acquired],
+        cancelled: [...cancels], idle: fake.order.some(o => o.step === S.idle), archives: fake.archived().length })
+      const intact = { published: oldId, owned: true, scopes: 1, retired: 0, disposed: [], acquired: [oldId],
+        cancelled: [CLEAR.stop], idle: true, archives: 0 }
+      let second, write
+      const mock = t.mock.method(fs.promises, 'rename', async (from, to) => {
+        if (to !== recordPath(w.root)) return rename(from, to)
+        assert.equal(snapshots.length, 0, 'interleaved record writes')
+        snapshots.push(snapshot())
+        if (fails) throw error
+        await rename(from, to)
+        // Disk has switched, but the rename promise has not yet released its caller.
+        snapshots.push(snapshot())
+        second = w.manager.clear()
+        await assert.rejects(write(), { code: CLEAR.unavailable })
+      })
+      syncBuiltinESMExports()
+      let fresh
+      try {
+        if (fails) await assert.rejects(w.manager.clear(), e => e === error)
+        else fresh = await w.manager.clear({ around(work) { write = work; return work() } })
+      } finally {
+        mock.mock.restore()
+        syncBuiltinESMExports()
+      }
+      assert.deepEqual(snapshots, fails ? [intact] : [intact, intact])
+      if (fails) {
+        assert.equal(await recordedId(w.root), oldId)
+        assert.equal(await w.manager.activateAttached(), old)
+        assert.deepEqual(snapshot(), intact)
+        fresh = await w.manager.clear()
+      } else assert.equal(await second, fresh)
+      await assertSwitched(w, fake, fresh, oldId)
+      assert.equal(retired.length, 1)
+      assert.deepEqual(disposed, [oldId])
+      assert.deepEqual(acquired, [oldId, idOf(fresh)])
+    })
+  }
+
+  test(name('CLR-COMMIT', 'stale writer', 'an outgoing scope cannot reuse its switch at unpublication'), T, async t => {
+    let write, late
+    const { w } = await clearWorld(t, {}, { onUnpublished() {
+      if (!late) late = assert.rejects(write(), { code: CLEAR.unavailable })
+    } })
+    const { oldId } = await activated(w)
+    const fresh = await w.manager.clear({ around(work) { write = work; return work() } })
+    await late
+    assert.notEqual(idOf(fresh), oldId)
+    assert.equal(await recordedId(w.root), idOf(fresh))
+  })
+
+  test(name('CLR-GEN', 'R4-01', 'post-rejection registration stays live exactly once'), T, async t => {
+    const { fail, ensure, add, check, calls } = await generations(t)
+    await fail()
+    add('late')
+    await ensure()
+    await ensure()
+    assert.ok(await eventually(() => calls.length))
+    check('late')
+    assert.deepEqual(calls, ['late'])
+  })
+
+  for (const release of ['unpublish', 'published', 'second failure']) {
+    test(name('CLR-GEN', release, 'R5-01 suspended setup loses only its retired effect'), T, async t => {
+      const { w, add, ensure, fail, reset, check, retired, effects, calls } = await generations(t)
+      const hold = gate()
+      w.defer(hold.open)
+      let cleaned = false
+      add('stable')
+      add('held', async () => {
+        if (calls.length === 2) {
+          await hold.wait()
+          return () => { cleaned = true }
+        }
+      })
+      assert.ok(await eventually(() => effects.size === 2))
+      const old = [...effects]
+      await fail()
+      if (release === 'second failure') await fail()
+      await ensure()
+      assert.ok(old.every(token => effects.has(token)))
+      assert.deepEqual(calls, ['stable', 'held'])
+      assert.equal(cleaned, false)
+      const switching = reset()
+      await retired.wait()
+      if (release === 'unpublish') hold.open()
+      await switching
+      hold.open()
+      check('stable', 'held')
+      assert.ok(old.every(token => !effects.has(token)))
+      assert.ok(await eventually(() => cleaned))
+      check('stable', 'held')
+    })
+  }
+
+  test(name('CLR-GEN', 'R5-02', 'reentrant addition runs once in order; withdrawn setup never reruns'), T, async t => {
+    const { add, reset, fail, check, calls } = await generations(t)
+    let withdraw
+    add('first', () => {
+      if (calls.length > 1) {
+        add('last')
+        withdraw()
+      }
+    })
+    add('middle')
+    withdraw = add('removed')
+    assert.ok(await eventually(() => calls.length === 3))
+    await fail()
+    check('first', 'middle', 'removed')
+    await reset()
+    assert.deepEqual(calls, ['first', 'middle', 'removed', 'first', 'middle', 'last'])
+    check('first', 'middle', 'last')
+  })
+
+  test(name('CLR-GEN', 'fan-in', 'concurrent ensures share one composition then success retires it'), T, async t => {
+    const { w, id, add, ensure, fail, check, calls, effects, reset } = await generations(t)
+    add('one')
+    add('two')
+    assert.ok(await eventually(() => effects.size === 2))
+    await fail()
+    const ids = await Promise.all(Array.from({ length: CLEAR.record.retries }, ensure))
+    assert.deepEqual(ids, ids.map(() => id))
+    assert.equal(w.setupScopes.length, 1)
+    assert.deepEqual(calls, ['one', 'two'])
+    check('one', 'two')
+    const next = await reset()
+    assert.equal(w.setupScopes.length, 2)
+    assert.deepEqual(calls, ['one', 'two', 'one', 'two'])
+    check('one', 'two')
+    assert.notEqual(next, id)
+    check('one', 'two')
+    assert.deepEqual([...effects].map(e => e.id), [next, next])
+  })
+
+  for (const action of ['throw', 'close']) {
+    test(name('CLR-GEN', action, 'a failed contribution is isolated; shutdown aborts publication'), T, async t => {
+      const { w, add, ensure, fail, reset, check, calls, id } = await generations(t)
+      add('first', () => {
+        if (calls.length === 1) return
+        if (action === 'throw') throw failure(CLEAR.otherFailure)
+        w.service.close()
+        w.manager.close()
+      })
+      add('second')
+      assert.ok(await eventually(() => calls.length === 2))
+      await fail()
+      assert.equal(await ensure(), id)
+      check('first', 'second')
+      if (action === 'close') {
+        await assert.rejects(reset())
+        check()
+        assert.equal(w.manager.sessionId(), undefined)
+      } else {
+        assert.equal(await reset(), await ensure())
+        check('second')
+        assert.ok(w.logs.some(l => l.type === CLEAR.warn && l.text.includes(CLEAR.adapter)))
+      }
+    })
+  }
+
+  test(name('CLR-GEN', 'reentrant fiber', 'registration during scope creation has one live mount'), T, async t => {
+    const { w, retired, add, reset, fail, ensure, check, calls } = await generations(t)
+    await fail()
+    const switching = reset()
+    await retired.wait()
+    add('pending')
+    // Reenter synchronously at fiber creation, before the first setup callback can run.
+    let armed = true
+    const off = w.ctx.on('internal/plugin', fiber => {
+      if (!armed || fiber.uid == null) return
+      armed = false
+      add('nested')
+    }, { global: true })
+    w.defer(off)
+    await switching
+    await ensure()
+    assert.deepEqual(calls, ['pending', 'nested'])
+    check('pending', 'nested')
+  })
+
+  test(name('CLR-SVC-ST-05', 'failed record switch', 'a setup registered after rejection mounts once on the survivor and once on the next manager'), T, async (t) => {
+    const { w } = await clearWorld(t, {}, { service: true })
+    const manager = await publicManager(w, CLEAR.adapter)
+    const original = await manager.ensureSession()
+    const temp = recordPath(w.root) + CLEAR.record.tempSuffix
+    fs.mkdirSync(temp)
+    await assert.rejects(w.service.clearSession(), { code: CLEAR.record.blocked })
+    assert.equal(await recordedId(w.root), original)
+    const mounts = []
+    manager.registerSetup(CLEAR.adapter, (_, live) => { mounts.push(idOf(live)) })
+    for (let attempt = 0; attempt < CLEAR.record.retries; attempt++) {
+      assert.equal(await manager.ensureSession(), original)
+      assert.equal(manager.sessionId(), original)
+    }
+    await eventually(() => mounts.length)
+    assert.deepEqual(mounts, [original])
+    fs.rmdirSync(temp)
+    const fresh = await w.service.clearSession()
+    assert.notEqual(fresh, original)
+    assert.equal(await manager.ensureSession(), fresh)
+    assert.equal(manager.sessionId(), fresh)
+    assert.deepEqual(mounts, [original, fresh])
+  })
+
+  test(name('CLR-SVC-ST-03', 'retired scope', 'a late setup during archive mounts only on the new manager'), T, async (t) => {
+    const { w, fake } = await clearWorld(t, {}, { service: true })
+    const manager = await publicManager(w, CLEAR.adapter)
+    const oldId = await manager.ensureSession()
+    const hold = gate()
+    fake.archiveHold = hold.wait()
+    const mounts = []
+    const clearing = w.service.clearSession()
+    try {
+      assert.ok(await eventually(() => fake.archived().length))
+      assert.equal(w.manager.ownsSession(oldId), false)
+      assert.equal(manager.sessionId(), undefined)
+      manager.registerSetup(CLEAR.adapter, (_, live) => { mounts.push(idOf(live)) })
+      await sleep(INPROC.wait.quietMs)
+      assert.deepEqual(mounts, [])
+    } finally { hold.open() }
+    const fresh = await clearing
+    assert.notEqual(fresh, oldId)
+    assert.deepEqual(mounts, [fresh])
+  })
+
+  test(name('CLR-SVC-ST-04', 'held attach', 'private reset waits for authenticated workspace attachment and preserves the fresh id'), T, async (t) => {
+    const { w, fake } = await clearWorld(t, {}, { service: true })
+    const manager = await publicManager(w, CLEAR.adapter)
+    const hold = gate()
+    const attach = fake.workspace.attachSession
+    let first
+    fake.workspace.attachSession = async (id) => {
+      first ??= id
+      if (id === first) await hold.wait()
+      return attach(id)
+    }
+    const ensuring = manager.ensureSession().then((id) => ({ id, current: manager.sessionId(), owned: w.manager.ownsSession(id) }))
+    assert.ok(await eventually(() => first !== undefined))
+    const clearing = w.service.clearSession()
     await sleep(INPROC.wait.quietMs)
-    assert.equal(cleared, false, 'harness: clearSession did not wait for the notice holding the serial section')
-    assert.equal(w.manager.sessionId(), idOf(old), 'harness: the manager switched while the serial section was held')
-    // This notice activates the old manager now, then queues behind the clear.
-    const raced = w.service.manager.notify(notice(N.raced, true))
-    await sleep(INPROC.wait.quietMs)
+    const whileHeld = await recordedId(w.root)
     hold.open()
-    await first
+    const [result, fresh] = await Promise.all([ensuring, clearing])
+    assert.deepEqual(result, { id: first, current: first, owned: true }, 'ensure must complete before retirement')
+    assert.equal(whileHeld, first)
+    assert.notEqual(fresh, first)
+    assert.equal(manager.sessionId(), fresh)
+    assert.equal(await recordedId(w.root), fresh)
+    assert.deepEqual(fake.attached(), [first, fresh])
+    assert.equal(await manager.ensureSession(), fresh)
+  })
+
+  test(name('CLR-SVC-ST-02', 'notify switched away', 'a notice queued while clear stops the old manager reaches the NEW session, never the old one'), T, async (t) => {
+    const { w, fake } = await clearWorld(t, { members: CLEAR.members }, { service: true })
+    const N = CLEAR.service.notice
+    const manager = await publicManager(w, N.pluginId)
+    const notify = (row) => manager.notify({ pluginId: N.pluginId, dedupeKey: N.key + row, text: N.text + row, wake: true })
+    const old = await w.manager.activateAttached()
+    // Notify queues, it no longer activates or holds a session flush. Hold the actual
+    // stop/idle barrier while dispatch is paused and before the session record moves.
+    const busy = busyOn(N.text + N.first)
+    w.state.onRequest = busy.onRequest
+    w.defer(() => busy.release())
+    await notify(N.first)
+    await busy.reached
+    assert.ok(holds(old, N.text + N.first))
+    const hold = gate()
+    w.defer(hold.open)
+    const cancels = spyAgent(fake, old, hold.wait())
+    let cleared = false
+    const clearing = w.service.clearSession().finally(() => { cleared = true })
+    assert.ok(await eventually(() => cancels.length))
+    assert.equal(cleared, false, 'harness: clearSession did not wait for the turn started by the first notice')
+    assert.equal(w.manager.sessionId(), idOf(old), 'harness: the manager switched while its idle barrier was held')
+    const raced = notify(N.raced)
+    assert.deepEqual(await raced, { status: 'queued' })
+    assert.equal(cleared, false)
+    assert.equal(holds(old, N.text + N.raced), false)
+    hold.open()
     const newId = await clearing
     assert.notEqual(newId, idOf(old))
-    await raced
     const fresh = await w.manager.activate()
     assert.equal(idOf(fresh), newId)
     assert.ok(await eventually(() => holds(fresh, N.text + N.raced)), 'the raced notice did not reach the new session')
@@ -456,7 +900,7 @@ function registerServiceClear() {
   test(name('CLR-SVC-ST-01', 'gate', 'clearSession waits for markReady before calling session.clear, then resolves to the fresh live agent id'), T, async (t) => {
     const { service, port } = await serviceWorld(t)
     let settled = false
-    const clearing = service.manager.clearSession().finally(() => { settled = true })
+    const clearing = service.clearSession().finally(() => { settled = true })
     await sleep(INPROC.wait.quietMs)
     assert.equal(port.calls.clear, 0, 'session.clear ran before markReady')
     assert.equal(settled, false, 'clearSession settled before markReady')
@@ -467,20 +911,20 @@ function registerServiceClear() {
   test(name('CLR-SVC-EP-01', 'ready', 'after markReady, clearSession resolves to the id of the live agent session.clear returned'), T, async (t) => {
     const { service, port } = await serviceWorld(t)
     service.markReady()
-    assert.equal(await service.manager.clearSession(), CLEAR.service.newId)
+    assert.equal(await service.clearSession(), CLEAR.service.newId)
     assert.equal(port.calls.clear, 1)
   })
   test(name('CLR-SVC-DT-01', 'closed before', 'after close(), clearSession rejects ExtensionError closed naming manager.clearSession; session.clear never runs'), T, async (t) => {
     const { service, port } = await serviceWorld(t)
     service.markReady()
     service.close()
-    await assert.rejects(service.manager.clearSession(), closedAs(CLEAR.service.clear))
+    await assert.rejects(service.clearSession(), closedAs(CLEAR.service.clear))
     assert.equal(port.calls.clear, 0)
   })
   test(name('CLR-SVC-DT-01', 'pending before ready', 'close while clearSession and ensureSession wait for ready: each is rejected closed naming its own member'), T, async (t) => {
-    const { service, port } = await serviceWorld(t)
-    const clearing = service.manager.clearSession()
-    const ensuring = service.manager.ensureSession()
+    const { service, port, manager } = await serviceWorld(t)
+    const clearing = service.clearSession()
+    const ensuring = manager.ensureSession()
     await sleep(INPROC.wait.quietMs)
     service.close()
     await assert.rejects(clearing, closedAs(CLEAR.service.clear))
@@ -492,7 +936,7 @@ function registerServiceClear() {
     const hold = gate()
     port.clearImpl = async () => { await hold.wait(); return agentOf(CLEAR.service.newId) }
     service.markReady()
-    const clearing = service.manager.clearSession()
+    const clearing = service.clearSession()
     await eventually(() => port.calls.clear === 1)
     service.close()
     await assert.rejects(clearing, closedAs(CLEAR.service.clear))

@@ -1,0 +1,5 @@
+{
+  "name": "fbtest-legacy-notifier",
+  "private": true,
+  "exports": "./index.mjs"
+}

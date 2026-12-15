@@ -30,7 +30,7 @@ function isMailNotice(event) {
   return event.type === HOST.userMessage && isMailNoticeMessage(event.data)
 }
 
-/** An admitted mail notice, or the mark an earlier build's rotation carried for one (MAIL_EXPOSURE). */
+/** One mail member exposes the whole conversation, including after a reload or legacy rotation. */
 const isMailExposure = (event) => event.type === MAIL_EXPOSURE.type || isMailNotice(event)
 
 /** Whether a session log exposes its agent to mail: what the guard keys on. */

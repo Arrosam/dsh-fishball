@@ -6,6 +6,8 @@ import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { newHome, removeHome } from 'fishball-test-helpers/dsh-world'
 import { until } from 'fishball-test-helpers/wait'
+import { noticeProducers } from './manager/notice-producers.mjs'
+import { MAIL_WAKE_WINDOW, assertMailAcceptance } from './manager/mail-acceptance.mjs'
 import { MAIL_WORLD as F } from './manager/mail-wake-fixture.mjs'
 import { bootCore, NATIVE_MANAGER } from './support/core-world.mjs'
 
@@ -34,7 +36,6 @@ const TEST = Object.freeze({
   stopRecord: 'mail-owner-stop',
   ownerSource: Object.freeze({ kind: 'user' }),
   held: Object.freeze({ status: 'held' }), duplicate: Object.freeze({ status: 'duplicate' }),
-  mailHeld: Object.freeze({ status: 'held', delivery: 'pending' }), mailQueued: Object.freeze({ status: 'queued', delivery: 'pending' }),
   stopped: Object.freeze({ kind: 'aborted', reason: Object.freeze({ kind: 'user' }) }),
   /** Valid journal padding: legacy accepted notices (no wake), unique fixed-width keys. */
   pad: Object.freeze({ keyPrefix: 'fbtest-refused:pad', keyWidth: 5, chunkChars: 4096, fill: 'x', parity: Object.freeze(['', 'p']), idPrefix: 'fbtest-refused-id-', recoverySeed: 3, recoveryText: 'FBTEST recovered seed' }),
@@ -125,12 +126,12 @@ async function fixture(t) {
     try { await child?.stop() } finally { removeHome(home, TEST.home); removeHome(extensionHome, TEST.extensionHome) }
   })
   const extension = writeExtension(extensionHome)
-  const profileConfig = { ...NATIVE_MANAGER, noticeJournal: { maxMiB: TEST.maxMiB } }
+  const profileConfig = { ...NATIVE_MANAGER, wake: MAIL_WAKE_WINDOW, noticeJournal: { maxMiB: TEST.maxMiB } }
   const call = (op, args) => child.call(op, args)
   const session = (op, args) => call(op, { sessionId, ...args })
   /** One start-up: restore the manager (ensureSession, twice) and open it as the GUI does. */
   async function boot() {
-    child = await bootCore(home, { extension, profileConfig })
+    child = await bootCore(home, { ...noticeProducers(), extension, profileConfig })
     const ensured = await call('ensure')
     assert.ok(ensured.id, 'the manager session did not open')
     assert.equal(ensured.a, ensured.b, 'a repeated ensureSession changed the session')
@@ -184,7 +185,7 @@ async function assertJournalUsed(f, history, label) {
   if (history.stopped) assert.ok(f.journalText().includes(TEST.stopRecord), label + ': the history\'s owner Stop is not in the journal')
   const notice = mail(label)
   const before = await f.snapshot()
-  assert.deepEqual(await f.notify(notice), history.stopped ? TEST.mailHeld : TEST.mailQueued, label + ': mail receipt')
+  await assertMailAcceptance(f, notice, history.stopped, label)
   await f.idle()
   const after = await f.snapshot()
   assert.equal(after.turns, before.turns + (history.stopped ? 0 : 1), label + ': mail woke the manager the wrong number of times')
@@ -200,7 +201,7 @@ async function assertRefused(f, before, facts, label) {
   await assert.rejects(f.notify(notice), unavailable, label + ': mail was not refused ' + TEST.unavailable)
   await assert.rejects(f.delivery(notice), label + ': mailWakeStatus answered while the journal is refused')
   await assert.rejects(f.stopped(), label + ': mailWakeStopped answered while the journal is refused')
-  await assert.rejects(f.resumeAfterStop(), label + ': resumeMailWakeAfterOwnerStop answered while the journal is refused')
+  await assert.rejects(f.resumeAfterStop(), unavailable, label + ': resumeMailWakeAfterOwnerStop answered while the journal is refused')
   await f.idle()
   const after = await f.snapshot()
   assert.equal(after.turns, before.turns, label + ': the manager woke while the journal is refused')

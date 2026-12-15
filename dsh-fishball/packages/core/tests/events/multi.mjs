@@ -16,8 +16,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { caseName } from 'fishball-test-helpers/cases'
-import { CORE, DSH, EVENT_TYPE, FIXTURE, SOURCE, WAIT } from './constants.mjs'
-import { contributedType, eventually, ledgerRecord, makeEvent, newRoot, openWorld, removeRoot, worldFor } from './world.mjs'
+import { connectorRefs } from './wake-driver.mjs'
+import { DSH, EVENT_TYPE, FIXTURE, SOURCE, WAIT } from './constants.mjs'
+import { assertWakeId, contributedType, eventually, ledgerRecord, makeEvent, newRoot, openWorld, removeRoot, worldFor } from './world.mjs'
 
 const T = { timeout: WAIT.testMs }
 const ID = Object.freeze({ ep: 'MULTI-EVT-EP-01', dt: 'MULTI-EVT-DT-01', st: 'MULTI-EVT-ST-01' })
@@ -27,8 +28,8 @@ const SOURCE_FIELDS = Object.freeze(['targetId', 'endpointEpoch', 'serverName', 
 function row(id, part, title, fn) { test(caseName(id, part, title), T, fn) }
 
 /** Every DSH inbox message id core queued for the Fishball agent (durable splices of its session log). */
-async function queuedIds(world) {
-  return (await world.sessionLog()).filter((e) => e.type === DSH.inboxSpliced).flatMap((e) => (e.data?.inserted ?? []).map((m) => m.id))
+async function queuedMessages(world) {
+  return (await world.sessionLog()).filter((e) => e.type === DSH.inboxSpliced).flatMap((e) => e.data?.inserted ?? [])
 }
 /** The same event (id, payload, digest) as each target's mailbox holds it. */
 const twin = (type, n) => makeEvent(type, n)
@@ -47,7 +48,7 @@ async function publishOn(world, mailbox, event) {
 export function registerMultiEventCases() {
   // ------------------------------------------------------------------ EP: where the event came from
   // Also MULTI-EVT-DT-01 rule 2 (no registration matches the equal eventId of A and B → two wakes, per-mailbox acks).
-  row(ID.ep, '1 same eventId on A and B', `A and B both send eventId X → two ledger records (one per tuple), two manager messages fbe_<handle A> / fbe_<handle B>, two wakes, each acked only on its own mailbox (${ID.dt} 2 both to Fishball)`, async (t) => {
+  row(ID.ep, '1 same eventId on A and B', `A and B both send eventId X → two ledger records (one per tuple), two manager messages with distinct queue ids, two wakes, each acked only on its own mailbox (${ID.dt} 2 both to Fishball)`, async (t) => {
     const world = await worldFor(t, { secondTarget: true })
     const event = next(EVENT_TYPE.message)
     await publishOn(world, world.link, event)
@@ -55,9 +56,15 @@ export function registerMultiEventCases() {
     await world.settle()
     assert.ok(ledgerRecord(world, SOURCE.a, event), 'no ledger record keyed by A\'s tuple')
     assert.ok(ledgerRecord(world, SOURCE.b, event), 'no ledger record keyed by B\'s tuple')
-    const ids = await queuedIds(world)
-    assert.equal(ids.filter((id) => id === CORE.messageId(event.eventId, SOURCE.a)).length, 1, 'A\'s manager message: ' + JSON.stringify(ids))
-    assert.equal(ids.filter((id) => id === CORE.messageId(event.eventId, SOURCE.b)).length, 1, 'B\'s manager message: ' + JSON.stringify(ids))
+    const messages = await queuedMessages(world)
+    const ids = [SOURCE.a, SOURCE.b].map(({ targetId, endpointEpoch }) => {
+      const matches = messages.filter((m) => connectorRefs(m).some((r) =>
+        r.targetId === targetId && r.endpointEpoch === endpointEpoch && r.eventId === event.eventId))
+      assert.equal(matches.length, 1, targetId)
+      assertWakeId(matches[0])
+      return matches[0].id
+    })
+    assert.notEqual(...ids)
     assert.equal((await world.admissions(event.marker)).length, 2, 'Fishball is not woken once per target')
     assert.ok(world.link.acked(event.eventId), 'A\'s receipt was not acked on A')
     assert.ok(world.second.acked(event.eventId), 'B\'s receipt was not acked on B')

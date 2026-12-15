@@ -72,6 +72,17 @@ export async function confirmBy(d, press) {
   await press()
   return until(d, (s) => s.deck === null || (s.deck.front?.key ?? null) !== before)
 }
+/**
+ * Send the refused card's answer again. A refusal (core answered no) is sent again by Enter. An uncertain result (no
+ * answer, a 5xx: core may have stored it) is replayed with the identical body through the deck's Retry, which must
+ * be offered (DESIGN "Round and retries", the wake-queue rewrite 32d4929de); wait until the deck has moved on.
+ */
+export async function sendAgain(d, uncertain) {
+  if (!uncertain) return confirmBy(d, () => d.enter())
+  const offered = await untilValue(() => d.run('document.querySelector(' + show(HOOK.answerRetry) + ') !== null'), Boolean)
+  assert.equal(offered, true, 'an uncertain answer offers a Retry')
+  return confirmBy(d, () => d.clickOn(HOOK.answerRetry))
+}
 /** The ways to send from DSH's composer (R2): a trusted Enter in its editor, or a click on its send button. */
 export const SEND_WAYS = Object.freeze([['Enter', (d) => d.enter()], ['the send button', (d) => d.clickSend()]])
 /** The owner types 'text' into DSH's composer and sends it (Enter); wait until the deck has moved on. */

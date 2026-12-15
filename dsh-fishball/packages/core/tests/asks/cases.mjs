@@ -19,11 +19,12 @@
  * Level: integration (the question cards over a real dsh-storage-domain table; the routes over a fake
  * Fetch registry with real Request / Response objects).
  */
+import { accepted, submission } from './submission.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { CARD, CODE, FIXTURE, REMOVED, ROUTE, SUBJECT, WAIT } from './constants.mjs'
-import { frames, json, request, routesFor, row, turns, worldFor } from './world.mjs'
+import { AdmittingManager, frames, json, request, routesFor, row, turns, worldFor } from './world.mjs'
 
 const Q = FIXTURE.question
 const ID = Object.freeze({
@@ -36,6 +37,7 @@ export function recordingService(result) {
   const calls = []
   return {
     calls,
+    submission: (cards, parts) => submission({ managerSessionId: FIXTURE.managerSession, deckId: 'recording', cards: cards.map(({ cardId }) => ({ cardId, version: 'served' })) }, cards, parts),
     list: () => [],
     onChange: () => () => {},
     async answer(...args) { calls.push(structuredClone(args)); return result },
@@ -112,18 +114,19 @@ export function registerAskCases() {
 
   // ============================================================== ASKQ-UC-02: the routes
   // Question card images (2026-12-10) add the third owner-only route, GET image.
-  row(ID.uc02, 'registration', 'registerAskRoutes registers exactly GET events, POST answer and GET image; its disposer withdraws all three and ends an open stream', async (t) => {
+  row(ID.uc02, 'registration', 'registerAskRoutes registers exactly GET events, POST answer, POST deck-close and GET image; its disposer withdraws all four and ends an open stream', async (t) => {
     const w = await worldFor(t)
     const r = await routesFor(w.questions)
-    assert.deepEqual([...r.routes.keys()].sort(), [ROUTE.answer, ROUTE.events, ROUTE.image].sort())
+    assert.deepEqual([...r.routes.keys()].sort(), [ROUTE.answer, ROUTE.deckClose, ROUTE.events, ROUTE.image].sort())
     assert.deepEqual(r.routes.get(ROUTE.events).methods, [ROUTE.get])
+    assert.deepEqual(r.routes.get(ROUTE.deckClose).methods, [ROUTE.post])
     assert.deepEqual(r.routes.get(ROUTE.answer).methods, [ROUTE.post])
     assert.deepEqual(r.routes.get(ROUTE.image).methods, [ROUTE.get])
     const response = await r.routes.get(ROUTE.events).fetch(request(ROUTE.events, ROUTE.get))
     const stream = frames(response)
     await stream.next()
     await r.dispose()
-    assert.equal(r.disposed(), 3)
+    assert.equal(r.disposed(), 4)
     await assert.rejects(stream.next(WAIT.frameMs), /the SSE stream ended/, 'the stream did not end with the routes')
   })
   row(ID.uc02, 'unbuildable frame', 'GET events: a frame that cannot be built ends that stream and its subscription; the card store\'s change listener does not throw', async (t) => {
@@ -131,13 +134,14 @@ export function registerAskCases() {
     let listener
     let unsubscribed = 0
     const service = {
+      deck: () => ({ deckId: 'fbtest-deck', queuedCount: 0 }),
       list() { if (failing) throw new Error('fbtest: unreadable cards'); return [] },
       onChange(fn) { listener = fn; return () => { unsubscribed += 1 } },
     }
     const r = await routesFor(service)
     t.after(() => r.dispose())
     const stream = frames(await r.routes.get(ROUTE.events).fetch(request(ROUTE.events, ROUTE.get)))
-    assert.deepEqual(await stream.next(), { managerSessionId: FIXTURE.managerSession, cards: [] })
+    assert.deepEqual(await stream.next(), { managerSessionId: FIXTURE.managerSession, ...service.deck(), cards: [] })
     failing = true
     assert.doesNotThrow(() => listener())
     assert.equal(unsubscribed, 1)
@@ -152,10 +156,10 @@ export function registerAskCases() {
     assert.match(response.headers.get(ROUTE.contentType) ?? '', new RegExp(ROUTE.sse))
     const stream = frames(response)
     t.after(() => stream.cancel())
-    assert.deepEqual(await stream.next(), { managerSessionId: FIXTURE.managerSession, cards: [] })
+    assert.deepEqual(await stream.next(), { managerSessionId: FIXTURE.managerSession, ...w.questions.deck(), cards: [] })
     const cardId = await w.ask(Q.headed)
     const frame = await stream.next()
-    assert.deepEqual(Object.keys(frame).sort(), ['cards', 'managerSessionId'])
+    assert.deepEqual(Object.keys(frame).sort(), ['cards', 'deckId', 'managerSessionId', 'queuedCount'])
     assert.deepEqual(frame.cards.map((c) => [c.kind, c.cardId]), [[CARD.kind, cardId]])
     await w.withdraw(cardId)
     assert.deepEqual((await stream.next()).cards, [])
@@ -183,36 +187,46 @@ export function registerAskCases() {
     const w = await worldFor(t)
     const r = await routesFor(w.questions)
     t.after(() => r.dispose())
-    const reply = await post(r.routes, { cardId: FIXTURE.unknownCard, answers: [{ id: Q.bare.id, selected: [] }] })
+    const reply = await post(r.routes, w.submission([{ cardId: FIXTURE.unknownCard, answers: [{ id: Q.bare.id, selected: [] }] }]))
     assert.deepEqual(reply, { status: ROUTE.status.notFound, json: refused(CODE.unknownTarget) })
   })
-  row(ID.ep02, 'one-card body', 'POST answer {cardId, answers, handle, choice}: the question service gets ONE send of exactly [{cardId, answers}] and no attachments (the second argument undefined: the body has none, CORE-1 2026-12-11); the extra fields are not passed', async () => {
+  row(ID.ep02, 'one-card body', 'one versioned submission reaches the service without attachments or legacy fields', async () => {
     const service = recordingService({ ok: true })
     const r = await routesFor(service)
     const answers = [{ id: Q.bare.id, selected: [], custom: FIXTURE.text }]
-    const reply = await post(r.routes, { cardId: FIXTURE.unknownCard, answers, [REMOVED.handleField]: 'fbtest-handle', choice: REMOVED.choices[0] })
+    const body = service.submission([{ cardId: FIXTURE.unknownCard, answers }])
+    const reply = await post(r.routes, body)
     await r.dispose()
     assert.equal(reply.status, ROUTE.status.ok)
-    assert.deepEqual(service.calls, [[[{ cardId: FIXTURE.unknownCard, answers }], undefined]])
+    assert.deepEqual(service.calls, [[body]])
   })
-  row(ID.ep02, 'merged body', 'POST answer {cards: [two cards]}: the question service gets ONE send of exactly those cards, in order, and no attachments (the second argument undefined, CORE-1)', async () => {
+  row(ID.ep02, 'merged body', 'POST answer {cards: [two cards]}: the question service gets ONE send of exactly those cards, in order, and no attachments in the submission', async () => {
     const service = recordingService({ ok: true })
     const r = await routesFor(service)
     const cards = [{ cardId: FIXTURE.unknownCard, answers: [{ id: Q.bare.id, selected: [] }] }, { cardId: FIXTURE.otherCard, answers: [{ id: Q.headed.id, selected: ['Stable'] }] }]
-    const reply = await post(r.routes, { cards })
+    const body = service.submission(cards)
+    const reply = await post(r.routes, body)
     await r.dispose()
     assert.equal(reply.status, ROUTE.status.ok)
-    assert.deepEqual(service.calls, [[cards, undefined]])
+    assert.deepEqual(service.calls, [[body]])
   })
-  row(ID.uc02, 'real merged send refused without the agent', 'POST {cards: [an own card]} with no live manager agent: refused, not 200, and the card stays pending', async (t) => {
+  row(ID.uc02, 'offline submission', 'a text answer survives restart without a manager and is recoverable exactly once', async (t) => {
     const w = await worldFor(t)
     const cardId = await w.ask(Q.bare)
     const r = await routesFor(w.questions)
     t.after(() => r.dispose())
-    const reply = await post(r.routes, { cards: [{ cardId, answers: [{ id: Q.bare.id, selected: [], custom: FIXTURE.text }] }] })
-    assert.notEqual(reply.status, ROUTE.status.ok)
-    assert.equal(reply.json.ok, false)
-    assert.deepEqual(w.questions.list().map((c) => c.cardId), [cardId])
+    const answers = [{ id: Q.bare.id, selected: [], custom: FIXTURE.text }]
+    const body = w.submission([{ cardId, answers }])
+    assert.deepEqual(await post(r.routes, body), { status: ROUTE.status.ok, json: accepted })
+    assert.deepEqual(w.questions.list(), [])
+    const manager = new AdmittingManager()
+    await w.restart(manager)
+    const message = w.take()
+    assert.ok(message.content.some(({ text }) => text?.endsWith(json({ cards: [{ cardId, answers }] }))))
+    await manager.admit(message)
+    assert.deepEqual(await w.questions.answer(body), accepted)
+    assert.equal(w.queue.take(), null)
+    assert.deepEqual(w.questions.list(), [])
   })
 
   // ============================================================== ASKQ-DT-01: the service's answer → the route's status

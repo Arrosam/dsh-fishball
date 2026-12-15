@@ -23,8 +23,10 @@ const WATCH = Object.freeze({
     [WATCH_KIND.poll]: ['title', 'kind', 'intervalMs', 'script'],
   }),
   arm: Object.freeze(['hookId', 'taskId']),
+  // The arm's fact covers this edge; there is no second task nudge to supply the reaction.
   notice: (task, watch, evidence) =>
-    `Task board: watch ${JSON.stringify(watch.title)} fired for watching task ${task.id} ${JSON.stringify(task.title)}: ${evidence}.`,
+    `Task board: watch ${JSON.stringify(watch.title)} fired for watching task ${task.id} ${JSON.stringify(task.title)} (${watch.kind}): ${evidence}.`
+    + (task.note ? ` Reaction (quoted): ${JSON.stringify(task.note)}` : ' React as its title says.'),
   timerEvidence: 'the timer reached its deadline',
   doneEvidence: (id) => `task ${id} was marked done`,
   pollEvidence: 'the script check matched',
@@ -146,7 +148,7 @@ export function nextPoll(doc, held, armId) {
  */
 function fire(task, watch, now, evidence) {
   const text = WATCH.notice(task, watch, evidence)
-  const notice = { noticeId: WATCH.noticePrefix + watch.id, taskIds: [task.id], watchId: watch.id, text, owner: true, wake: true }
+  const notice = { noticeId: WATCH.noticePrefix + watch.id, taskIds: [task.id], watchId: watch.id, text, wake: true }
   const procedure = task.procedure && opened(rearmed(task.procedure))
   return { notice, task: revisedTask(task, { watch: { ...watch, state: WATCH_STATE.fired, firedAt: now, evidence }, ...(procedure ? { procedure } : {}) }, now) }
 }
@@ -187,5 +189,5 @@ export function resolveWatches(doc, { now, held = new Set() }) {
   })
   if (notices.length === 0) return { doc, nextAt }
   const next = withTasks(doc, tasks, { at: now })
-  return { doc: { ...next, outbox: [...next.outbox, ...notices] }, nextAt }
+  return { doc: notices.reduce(withNotice, next), nextAt }
 }

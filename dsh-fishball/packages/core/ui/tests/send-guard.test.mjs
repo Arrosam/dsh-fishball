@@ -4,7 +4,9 @@
  * held with {hold: true} until release()):
  * - while an answer POST is pending, every further send from THAT conversation's composer (Enter and the send button)
  *   is swallowed: no chat message (DSH's own handlers never see it), nothing new posted, also after the last card has
- *   left and the window has closed, and also when the draft was changed meanwhile;
+ *   left, and also when the draft was changed meanwhile;
+ * - the wake-queue rewrite (32d4929de) keeps the window open, empty, until the last card's POST settles (an answer is
+ *   never taken as accepted before core confirms it); taken → the window then closes; refused → the card comes back;
  * - the guard belongs to the composer of the session that posted (another conversation's composer, or this composer
  *   showing another session, sends as usual) and is released when the POST settles:
  *   taken → the draft is cleared if unchanged (kept when changed); refused → the card returns, the draft is kept, and
@@ -52,7 +54,8 @@ after(() => live.stop())
 const opened = openedWith(live)
 
 /** Test data and harness waits: the drafts; how long the last card's exit and the window's close may take (ms). */
-const G = Object.freeze({ words: 'FBTEST-GUARD the answer', changed: 'FBTEST-GUARD changed meanwhile', after: 'FBTEST-GUARD a chat message', own: 'FBTEST-GUARD the second card\'s own', closeMs: 5000 })
+/** heldMs: longer than the last card's exit plus the automatic close that followed it before the rewrite. */
+const G = Object.freeze({ words: 'FBTEST-GUARD the answer', changed: 'FBTEST-GUARD changed meanwhile', after: 'FBTEST-GUARD a chat message', own: 'FBTEST-GUARD the second card\'s own', closeMs: 5000, heldMs: 1500 })
 const TAKEN = Object.freeze({ hold: true, status: 200, json: { ok: true } })
 const REFUSED = Object.freeze({ hold: true, status: 409, json: { ok: false, code: 'FBTEST_CODE' } })
 const FAILED = Object.freeze({ hold: true, network: true })
@@ -95,21 +98,29 @@ async function assertDshOwn(d, posts, note) {
   assert.equal(await dshSaw(d, 'click'), 1, note + ': DSH\'s handler saw the send button')
   assert.equal((await bodiesOf(d)).length, posts, note + ': posted')
 }
-/** Wait until the window has closed (the last card's exit ended). */
+/** Wait until the window has closed (the last card's POST settled as taken, its exit ended). */
 async function closed(d, note) {
   const s = await until(d, (x) => x.deck === null, G.closeMs)
-  assert.equal(s.deck, null, note + ': precondition: the window closed after the last card left: ' + show(s.deck?.front?.key))
+  assert.equal(s.deck, null, note + ': the window closed after the last card left and its POST was taken: ' + show(s.deck?.front?.key))
+}
+/** While the last card's POST is pending: the card has left, yet the window stays open (empty) past its old close. */
+async function heldOpen(d, note) {
+  await sleep(G.heldMs)
+  const s = await d.state()
+  assert.notEqual(s.deck, null, note + ': the window closed before the last card\'s POST settled')
+  assert.equal(s.deck.front, null, note + ': precondition: the last card left as its POST started: ' + show(s.deck.front?.key))
 }
 
 // ============================================================================ one card: the last card's post
 for (const [row, gone] of [['the frame keeps the card', false], ['core\'s frame drops the card meanwhile', true]]) {
-  deckCase('SEND-GUARD-ST-01', 'one card, ' + row, 'Issue 7: one card answered, the POST pending (' + row + '); the card leaves and the window closes; Enter and the send button are then swallowed (no chat message, no second POST); the POST taken (200) → the unchanged draft is cleared; afterwards (no card) a send is DSH\'s own again', async (t) => {
+  deckCase('SEND-GUARD-ST-01', 'one card, ' + row, 'Issue 7: one card answered, the POST pending (' + row + '); the card leaves, the window stays open until the POST settles; Enter and the send button are then swallowed (no chat message, no second POST); the POST taken (200) → the unchanged draft is cleared and the window closes; afterwards (no card) a send is DSH\'s own again', async (t) => {
     const { d } = await pendingWith(t, 1, TAKEN)
     if (gone) await d.deliver(deckFrame([]))
-    await closed(d, row)
-    await assertSwallowed(d, 1, 'pending, window closed')
+    await heldOpen(d, row)
+    await assertSwallowed(d, 1, 'pending, the last card gone')
     await d.release()
     assert.deepEqual(await untilValue(() => d.setDrafts(), (v) => v.length > 0), [''], 'the unchanged draft cleared once taken')
+    await closed(d, row)
     if (!gone) await d.deliver(deckFrame([]))
     await assertDshOwn(d, 1, 'after the POST settled')
   })
@@ -131,13 +142,13 @@ deckCase('SEND-GUARD-ST-02', 'two cards', 'Issue 7: two cards; the first answere
 })
 
 // ============================================================================ refused after the close
-deckCase('SEND-GUARD-ST-03', 'refusal after the close', 'Issue 7: one card; its POST refused only after the closing animation (the window closed); meanwhile Enter and the send button are swallowed; refused → the card returns, its draft never lost, no chat message; from then on a send follows the existing rules: the card expanded → its draft still in the composer (nothing cleared) and it answers it (the same body again); not expanded → the owner\'s chat draft in the composer (R8), a send is DSH\'s own message, and opened again the card\'s draft comes back and answers it', async (t) => {
+deckCase('SEND-GUARD-ST-03', 'refusal after the close', 'Issue 7: one card; its POST refused only after the old closing time (the window held open, empty, while pending); meanwhile Enter and the send button are swallowed; refused → the card returns, its draft never lost, no chat message; from then on a send follows the existing rules: the card expanded → its draft still in the composer (nothing cleared) and it answers it (the same body again); not expanded → the owner\'s chat draft in the composer (R8), a send is DSH\'s own message, and opened again the card\'s draft comes back and answers it', async (t) => {
   const { d, cards } = await pendingWith(t, 1, REFUSED)
   const card = cards[0]
   const body = answerBody(card, card.questions[0], [], G.words)
-  await closed(d, 'refusal')
+  await heldOpen(d, 'refusal')
   await sleep(QUIET_MS)
-  await assertSwallowed(d, 1, 'pending, window closed')
+  await assertSwallowed(d, 1, 'pending, the last card gone')
   await d.release()
   const back = await until(d, (x) => x.pile?.count === '1' || x.deck?.front?.key === entryKey(card))
   assert.ok(back.pile?.count === '1' || back.deck?.front?.key === entryKey(card), 'the card returns: ' + show({ pile: back.pile, front: back.deck?.front?.key }))
@@ -165,16 +176,17 @@ deckCase('SEND-GUARD-ST-03', 'refusal after the close', 'Issue 7: one card; its 
 })
 
 // ============================================================================ a draft changed while pending
-deckCase('SEND-GUARD-ST-04', 'draft changed, one card', 'Issue 7: one card; while its POST is pending DSH\'s draft is changed; Enter and the send button → still swallowed (before and after the window closed); taken → the changed draft is NOT cleared; afterwards (no card) a send is DSH\'s own', async (t) => {
+deckCase('SEND-GUARD-ST-04', 'draft changed, one card', 'Issue 7: one card; while its POST is pending DSH\'s draft is changed; Enter and the send button → still swallowed (before and after the last card left); taken → the changed draft is NOT cleared and the window closes; afterwards (no card) a send is DSH\'s own', async (t) => {
   const { d } = await pendingWith(t, 1, TAKEN)
   await d.setDraft(G.changed)
   await assertSwallowed(d, 1, 'pending, the draft changed')
-  await closed(d, 'draft changed')
-  await assertSwallowed(d, 1, 'pending, the draft changed, window closed')
+  await heldOpen(d, 'draft changed')
+  await assertSwallowed(d, 1, 'pending, the draft changed, the last card gone')
   await d.release()
   await sleep(QUIET_MS)
   assert.equal((await d.input()).draft, G.changed, 'the changed draft kept')
   assert.equal((await d.setDrafts()).includes(''), false, 'the changed draft was cleared')
+  await closed(d, 'draft changed')
   await d.deliver(deckFrame([]))
   await assertDshOwn(d, 1, 'after the POST settled')
 })
@@ -200,9 +212,9 @@ deckCase('SEND-GUARD-ST-05', 'draft changed, two cards', 'Issue 7 / late edits s
 })
 
 // ============================================================================ whose composer is guarded
-deckCase('SEND-GUARD-DT-01', 'another conversation\'s composer', 'Issue 7: the POST pending (one card, window closed); another conversation\'s composer sends as usual (its own handlers see Enter and the send button, nothing posted); this conversation\'s composer is still swallowed', async (t) => {
+deckCase('SEND-GUARD-DT-01', 'another conversation\'s composer', 'Issue 7: the POST pending (one card, its card gone, the window held open); another conversation\'s composer sends as usual (its own handlers see Enter and the send button, nothing posted); this conversation\'s composer is still swallowed; taken → the window closes', async (t) => {
   const { d } = await pendingWith(t, 1, TAKEN, { otherComposer: true })
-  await closed(d, 'other composer')
+  await heldOpen(d, 'other composer')
   await d.enter([], true)
   await d.clickSend(true)
   await sleep(QUIET_MS)
@@ -210,10 +222,11 @@ deckCase('SEND-GUARD-DT-01', 'another conversation\'s composer', 'Issue 7: the P
   assert.equal(await dshSaw(d, 'click', true), 1, 'the other conversation\'s send button reached its handler')
   await assertSwallowed(d, 1, 'this conversation, pending')
   await d.release()
+  await closed(d, 'other composer')
 })
-deckCase('SEND-GUARD-DT-01', 'this composer showing another session', 'Issue 7: the POST pending (one card, window closed); the page switched to another session → a send from the composer is that session\'s own message (DSH sees it, nothing posted); switched back while still pending → swallowed again; settled → DSH\'s own again', async (t) => {
+deckCase('SEND-GUARD-DT-01', 'this composer showing another session', 'Issue 7: the POST pending (one card, its card gone, the window held open); the page switched to another session → a send from the composer is that session\'s own message (DSH sees it, nothing posted); switched back while still pending → swallowed again; settled → DSH\'s own again', async (t) => {
   const { d } = await pendingWith(t, 1, TAKEN)
-  await closed(d, 'session switch')
+  await heldOpen(d, 'session switch')
   await d.switchSession(OTHER)
   await d.enter()
   await sleep(QUIET_MS)
@@ -228,6 +241,7 @@ deckCase('SEND-GUARD-DT-01', 'this composer showing another session', 'Issue 7: 
   assert.equal((await bodiesOf(d)).length, 1)
   await d.release()
   await untilValue(() => d.setDrafts(), (v) => v.length > 0)
+  await closed(d, 'session switch')
   await d.deliver(deckFrame([]))
   await d.enter()
   await sleep(QUIET_MS)

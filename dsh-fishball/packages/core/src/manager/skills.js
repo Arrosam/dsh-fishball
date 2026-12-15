@@ -330,7 +330,7 @@ export function registerPrivateSkills(manager, { home }) {
  * composes one in dsh-base) there is nothing to register into, so private skills stay off with one
  * boot warning instead of a failing setup callback on every manager generation.
  * @param ctx - the app row's context (profileContext and the skill registry).
- * @param manager - fishballInstance.manager.
+ * @param manager - the private core setup port.
  * @returns {() => void} disposer.
  */
 export function attachPrivateSkills(ctx, manager) {

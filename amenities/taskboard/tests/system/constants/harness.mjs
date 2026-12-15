@@ -7,6 +7,7 @@
 export const FAKE_CORE = Object.freeze({
   row: 'fbtest-fake-core', service: 'fishballInstance', apiVersion: 2, apiVersionEnv: 'FBTEST_CORE_API_VERSION', stateKey: '__fbtestTaskScopesCore',
   managerEnv: 'FBTEST_FAKE_CORE_MANAGER',
+  admitted: 'admitted', discarded: 'discarded', separator: '\n',
   receipt: Object.freeze({ queued: 'queued', held: 'held', duplicate: 'duplicate' }),
   noticeSource: Object.freeze({ kind: 'fishball-notice', form: 'plugin' }),
   sessionsList: 'sessions_list', unknownTarget: 'unknown-target', disconnected: 'disconnected',
@@ -34,7 +35,7 @@ export const TARGET = Object.freeze({
 })
 /** DSH: the world's scripted provider/model (fishball-test-helpers/fake-llm FAKE) and DSH's user cancel. */
 export const MODEL = Object.freeze({ provider: 'fishball-test', model: 'test-model' })
-export const DSH = Object.freeze({ userKind: 'user', textBlock: 'text', turnEnd: 'turn/end', userMessage: 'user/message', storagesDir: 'storages', json: '.json' })
+export const DSH = Object.freeze({ sessionEvent: 'session/event', turnStart: 'turn/start', userKind: 'user', textBlock: 'text', turnEnd: 'turn/end', userMessage: 'user/message', storagesDir: 'storages', json: '.json' })
 /** Test data. */
 let counter = 0
 /** A per-process unique suffix of test data (owner.mjs and judge.mjs build their own data with it). */

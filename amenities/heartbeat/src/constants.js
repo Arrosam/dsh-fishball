@@ -1,6 +1,7 @@
 import { FISHBALL_HOST } from 'fishball-shared/instance-follower'
+import { WAKE_ORIGIN, WAKE_PRODUCER, WAKE_SOURCE } from 'fishball-shared/wake-source'
 
-export const NAMESPACE = 'fishball-heartbeat'
+export const NAMESPACE = Object.keys(WAKE_PRODUCER).find((id) => WAKE_PRODUCER[id] === WAKE_ORIGIN.heartbeat)
 
 /**
  * fishball-shared's v2 host contract (the fishballInstance this row binds to, extension points §1),
@@ -9,6 +10,8 @@ export const NAMESPACE = 'fishball-heartbeat'
 export const HOST = Object.freeze({
   ...FISHBALL_HOST,
   profile: 'profileContext',
+  /** Core queries the live X2 setup before taking a pending tick. */
+  heartbeatView: 'fishball/heartbeat-view',
   /**
    * DSH's context measure and compaction (dsh-token-meter, dsh-compaction). The token meter stays on
    * the host plane (dsh-web-app's patch); the compaction service lives inside the manager's agent
@@ -17,9 +20,6 @@ export const HOST = Object.freeze({
    */
   tokenMeter: 'tokenMeter', compaction: 'compaction', agentPresets: 'agentPresets',
 })
-
-/** dsh-llm MessageSourceMap.user: the user's own words, always work, never a compaction's consequence. */
-const USER_SOURCE = 'user'
 
 /** DSH session vocabulary this amenity folds (dsh-session SessionEventMap, both SDKs). */
 export const SESSION = Object.freeze({
@@ -34,24 +34,12 @@ export const SESSION = Object.freeze({
   compactionStart: 'compaction/start',
   /** Its closing marker (also written, with `error`, when the attempt failed). */
   compactionEnd: 'compaction/end',
-  userSource: USER_SOURCE,
-  /**
-   * dsh-agent-loop's record of an inbox change (`{target, inserted}`), and the target `agent.inject`
-   * (and steer) write to. Core's notify wakes through followup, which writes the other target
-   * (`next-turn`), and admits held notices only after a turn started.
-   */
+  userSource: WAKE_SOURCE.legacy.user,
+  /** Only next-step injections can be consequences of compaction, never core's next-turn wake. */
   inboxSpliced: 'agent/inbox/spliced',
   inboxNextStep: 'next-step',
-  /** fishball-core's plugin notice source (manager/service.js noticeSource); pluginId names its sender. */
-  noticeSource: 'fishball-notice',
-  /**
-   * Sources of the messages that wake Fishball for work, so a turn carrying one is a real turn even
-   * if a heartbeat was claimed with it: the user's own words (dsh-llm MessageSourceMap.user), core's
-   * event batches (contracts WAKE / MESSAGE.sourceKind; since wake batching one message carries a
-   * whole batch) and core's reminders (manager/reminders.js DELIVERY.source). Another plugin's
-   * notice is work too (see turns.js). Ambient DSH context (runtime, time) is none of these.
-   */
-  workSources: Object.freeze([USER_SOURCE, 'fishball-event', 'schedule']),
+  /** Notices count as work only with a tool call. Connector context and deck control are neither. */
+  noticeOrigins: Object.freeze([WAKE_ORIGIN.board, WAKE_ORIGIN.pendingRequest, WAKE_ORIGIN.mail, WAKE_ORIGIN.plugin]),
 })
 
 export const TIME = Object.freeze({
@@ -112,7 +100,7 @@ export const LOG = Object.freeze({
   /** R-FB-06: the one line this row logs when no compatible fishball-core is there at ready. */
   coreMissing: 'fishball-core-missing',
   lateDropped: 'heartbeat dropped: its timer fired %d ms late (the machine slept?); the next turn re-arms it',
-  notifyFailed: 'heartbeat could not be sent (%s); the next turn re-arms it',
+  enqueueFailed: 'heartbeat could not be queued (%s); the next turn re-arms it',
   focusUnreadable: 'heartbeat focus could not be read (%s); this heartbeat carries none',
   compactionUnavailable: 'heartbeats stopped but Fishball\'s context cannot be compacted: no %s service',
   measureFailed: 'heartbeats stopped but Fishball\'s context could not be measured (%s); it is not compacted',
@@ -124,5 +112,5 @@ export const LOG = Object.freeze({
 /** The short reason a log line names for an error: its code, else its name. */
 export const reasonOf = error => error?.code ?? error?.name
 
-/** dedupeKey of one idle gap: the manager session and the seq of the turn/end that opened it. */
+/** One occurrence per gap, preserving the key of the legacy notice for migration. */
 export const dedupeKey = (sessionId, turnEndSeq) => `${NAMESPACE}:${sessionId}:${turnEndSeq}`

@@ -69,7 +69,7 @@ test('TB4-WK-ST-03: README §9: M0 in_progress and M1–M7 blocked on {item: i-1
   assert.deepEqual(ids.map((id) => w.wakesOf(id, mark).length), [2, 0, 0, 0, 0, 0, 0, 0])
 })
 
-test('TB4-WK-ST-04: an armed watching task is quiet; when it fires it wakes with what it watched for and its reaction note (exact pieces) and the three options, after every stop; a re-arm makes it quiet until it fires again; a drop ends it', async (t) => {
+test('TB4-WK-ST-04: an armed watching task is quiet; when it fires, alone, it wakes with its one sentence (what it watched, how it fired, the task, its reaction note); from the next stop its follow-up entry carries what it watched for, its reaction note (exact pieces) and the three options, after every stop; a re-arm makes it quiet until it fires again; a drop ends it', async (t) => {
   const w = await v4World(t)
   const hook = HOOK_DEF.timer('Unread mail from dispatch', 3 * TEST_INTERVAL_MS)
   const id = await w.watching('Release mail', hook, { note: 'Then follow up with the release notes.' })
@@ -80,7 +80,11 @@ test('TB4-WK-ST-04: an armed watching task is quiet; when it fires it wakes with
   const task = w.task(id)
   assert.deepEqual([task.status, task.watch.state, task.watch.evidence, typeof task.watch.firedAt], [STATUS.watching, WATCH_STATE.fired, 'the timer reached its deadline', 'number'], json(task.watch))
   assert.equal(task.watch.id, armId, 'the same arm fired')
-  const [entry] = entriesOf(w, id, mark, 1)
+  // The owner's mixed presentation (2026-12-15): the fire woke Fishball for this task alone, so it is the unchanged sentence.
+  assert.deepEqual(w.wakesOf(id, mark), [WAKE.fireNotice({ hookTitle: hook.title, hookKind: hook.kind, evidence: 'the timer reached its deadline', id, title: 'Release mail', note: 'Then follow up with the release notes.' })])
+  const followUp = w.notices.length
+  await w.stop()
+  const [entry] = entriesOf(w, id, followUp, 1)
   for (const part of [WAKE.head(id, 'Release mail', STATUS.watching), WAKE.firedWhy(hook.title, hook.kind), WAKE.evidence('the timer reached its deadline'), WAKE.reaction('Then follow up with the release notes.'), WAKE.reactNow, WAKE.keepWatching, WAKE.dropIt]) {
     assert.ok(entry.includes(part), 'the fired entry has ' + json(part) + ':\n' + entry)
   }
@@ -95,7 +99,7 @@ test('TB4-WK-ST-04: an armed watching task is quiet; when it fires it wakes with
   await stopsWake(w, id, false, 'dropped')
 })
 
-test('TB4-WK-ST-05: a fired watching task without a note says it has none; with an idle session attached its option prompts that session; while one runs it is quiet; work entries offer the outside-event option and no "watching" status', async (t) => {
+test('TB4-WK-ST-05: a fired watching task without a note says it has none (alone at its fire: "React as its title says."); at the next stop it and the unattended work task wake together under one heading for 2 tasks: its entry says it has no reaction note and, with an idle session attached, its option prompts that session; the work entry offers the outside-event option and no "watching" status; while its session runs it is quiet', async (t) => {
   const w = await v4World(t)
   const hook = HOOK_DEF.timer('fbtest bare hook', 60_000)
   const id = await w.watching('fbtest bare', hook)
@@ -105,10 +109,16 @@ test('TB4-WK-ST-05: a fired watching task without a note says it has none; with 
   let mark = w.notices.length
   await w.stop()
   assert.equal(w.task(id).watch.state, WATCH_STATE.fired, 'precondition: the timer fired')
+  // The fire comes after this stop's work follow-up was handed over, so it wakes for this task alone: its sentence.
+  assert.deepEqual(w.wakesOf(id, mark), [WAKE.fireNotice({ hookTitle: hook.title, hookKind: hook.kind, evidence: 'the timer reached its deadline', id, title: 'fbtest bare' })])
+  mark = w.notices.length
+  await w.stop()
+  const [both] = w.wakesOf(id, mark)
+  assert.ok(both?.startsWith(WAKE.heading(2) + '\n'), 'one heading for the two woken tasks: ' + both)
   const [entry] = entriesOf(w, id, mark, 1)
   assert.ok(entry.includes(WAKE.noReaction), entry)
   assert.ok(entry.includes(WAKE.reactWithSessions(session)), 'prompts its attached session: ' + entry)
-  const [workEntry] = entriesOf(w, work, w.notices.length - 1, 1)
+  const [workEntry] = entriesOf(w, work, mark, 1)
   assert.ok(workEntry.includes(WAKE.mustWait), workEntry)
   assert.ok(!workEntry.includes('status "watching"'), 'no watching option on a work task: ' + workEntry)
   w.states[session] = SESSION_STATE.running

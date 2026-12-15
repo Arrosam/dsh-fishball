@@ -1,3 +1,4 @@
+import { decodeWakeSource } from 'fishball-shared/wake-source'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
@@ -9,12 +10,14 @@ import { bootCore, NATIVE_MANAGER } from './support/core-world.mjs'
 
 const TEST = Object.freeze({
   extension: path.join(import.meta.dirname, 'manager', 'mail-wake-world.mjs'),
+  marker: 'plugin:fishball/direct-reply',
+  context: 'Fishball notice: the next item was recorded without waking you (no action is needed for it by itself):',
   home: 'fbtest-mail-wake', timeout: 90_000, settleMs: 10_000, pollMs: 25,
   userText: 'FBTEST ordinary user message', replacement: 'FBTEST retry must not replace the original mail text',
   invalid: 'invalid-mail-wake', killed: 'SIGKILL',
   held: { status: 'held', delivery: 'pending' }, queued: { status: 'queued', delivery: 'pending' },
   admitted: { status: 'duplicate', delivery: 'admitted' }, dismissed: { status: 'duplicate', delivery: 'dismissed' },
-  unresolved: { status: 'held', delivery: 'unresolved' },
+  unresolved: { status: 'duplicate', delivery: 'unresolved' },
 })
 const options = { timeout: TEST.timeout }
 const prefix = F.pluginId + ':'
@@ -28,7 +31,7 @@ async function fixture(t) {
     try { await child?.stop() } finally { removeHome(home, TEST.home) }
   })
   async function boot() {
-    child = await bootCore(home, { extension: TEST.extension, profileConfig: NATIVE_MANAGER })
+    child = await bootCore(home, { extension: TEST.extension, profileConfig: { ...NATIVE_MANAGER, wake: { quietWindowSeconds: 0 } } })
     const { id } = await child.call('ensure')
     assert.ok(id, 'manager session was not created')
     if (sessionId !== undefined) assert.equal(id, sessionId, 'restart opened a different manager session')
@@ -39,7 +42,12 @@ async function fixture(t) {
   const session = (op, args) => call(op, { sessionId, ...args })
   return {
     session,
-    notify: (notice) => call('managerNotify', notice),
+    async notify(notice) {
+      const receipt = await call('managerNotify', notice)
+      if (notice.pluginId !== F.pluginId) return receipt
+      const delivery = await call('mailDelivery', { dedupeKey: notice.dedupeKey })
+      return { ...receipt, delivery }
+    },
     policy: (value, dedupeKey) => call('mailPolicy', { value, dedupeKey }),
     decisions: () => call('mailDecisions'),
     refreshPolicy: () => call('refreshMailPolicy'),
@@ -63,6 +71,20 @@ async function beginUserTurn(f) {
   assert.ok(await until(() => f.session('held'), TEST.settleMs, TEST.pollMs), 'scripted user turn never became busy')
 }
 
+async function assertRefused(f, notice, ownerRequests = 0) {
+  assert.ok(await until(async () => (await f.decisions()).some(({ phase, dedupeKey }) => phase === 'admission' && dedupeKey === notice.dedupeKey), TEST.settleMs, TEST.pollMs))
+  await f.policy(F.modes.deny)
+  await f.refreshPolicy()
+  await f.idle()
+  const snapshot = await f.snapshot()
+  assert.equal(snapshot.requests, ownerRequests, 'revoked mail reached the model')
+  const journal = await f.session('logEvents')
+  const replies = journal.filter(({ type }) => type === TEST.marker)
+  assert.ok(replies.every(({ data }) => ownerRequests && data.turn === journal.find(({ type }) => type === F.event.turn).data.turn), 'mail published chat output')
+  assert.equal(await f.delivery(notice), TEST.held.delivery)
+  return snapshot
+}
+
 async function assertQuiet(f, turns = 0, admissions = []) {
   await f.idle()
   const snapshot = await f.snapshot()
@@ -73,7 +95,8 @@ async function assertQuiet(f, turns = 0, admissions = []) {
 }
 
 /** `notice` is admitted exactly once; `alongside` are every other notice admission the world holds (none by default). */
-async function assertAdmittedOnce(f, notice, { turns, id, insertions, alongside = [] } = {}) {
+async function assertAdmittedOnce(f, notice, { turns, id, legacyId, insertions, alongside = [] } = {}) {
+  await until(async () => await f.delivery(notice) === TEST.admitted.delivery, TEST.settleMs, TEST.pollMs)
   await f.idle()
   assert.equal(await f.delivery(notice), TEST.admitted.delivery)
   assert.deepEqual(await f.notify(notice), TEST.admitted)
@@ -85,7 +108,10 @@ async function assertAdmittedOnce(f, notice, { turns, id, insertions, alongside 
   assert.deepEqual(own(snapshot.admissions), [{ id: message.id, text: notice.text, pluginId: F.pluginId }])
   assert.deepEqual(snapshot.admissions.filter((entry) => entry.text !== notice.text), alongside, 'unexpected other notice admissions')
   assert.deepEqual(snapshot.pending, [], 'a duplicate copy is still queued')
-  assert.ok(own(snapshot.insertions).every((entry) => entry.id === message.id), 'another ID was inserted for the same notice')
+  const journal = await f.session('logEvents')
+  const keys = journal.filter(({ type, data }) => type === F.event.message && data.id === message.id).flatMap(({ data }) => decodeWakeSource(data).map(({ key }) => key))
+  assert.deepEqual(keys, [notice.dedupeKey])
+  assert.ok(own(snapshot.insertions).every((entry) => entry.id === message.id || entry.id === legacyId), 'another ID was inserted for the same notice')
   if (insertions !== undefined) assert.equal(own(snapshot.insertions).length, insertions, 'duplicate durable queue insertion')
   if (turns !== undefined) assert.equal(snapshot.turns, turns, 'retry started another turn')
   return message.id
@@ -97,7 +123,7 @@ test('MAIL-DT: absent, paused, throwing and disposed policies hold; only an expl
   assert.equal(await f.delivery(notice), null, 'unknown mail key should have no delivery status')
   for (const mode of [undefined, F.modes.deny, F.modes.throws, undefined]) {
     await f.policy(mode)
-    assert.deepEqual(await f.notify(notice), TEST.held)
+    assert.deepEqual(await f.notify(notice), { status: TEST.held.status, delivery: null })
     assert.equal(await f.delivery(notice), null, 'denied handoff staged a new key')
     const snapshot = await assertQuiet(f)
     assert.deepEqual(snapshot.insertions, [], 'a refused attempt must not enqueue before returning held')
@@ -129,6 +155,7 @@ test('MAIL-BVA: only nonempty namespaced mail keys are admitted; equality uses t
   assert.deepEqual(await f.decisions(), [], 'invalid notices reached the policy')
   for (const notice of [first, { ...second, text: first.text }]) {
     assert.deepEqual(await f.notify(notice), TEST.queued)
+    assert.ok(await until(async () => await f.delivery(notice) === TEST.admitted.delivery, TEST.settleMs, TEST.pollMs))
     await f.idle()
     await assert.rejects(f.notify({ ...notice, text: TEST.replacement }), (error) => error.info?.code === TEST.invalid)
     assert.deepEqual(await f.notify(notice), TEST.admitted)
@@ -140,22 +167,37 @@ test('MAIL-BVA: only nonempty namespaced mail keys are admitted; equality uses t
   assert.deepEqual(insertions, admissions)
 })
 
-test('MAIL-DT: a busy manager neither receives mail in the current turn nor wakes next without retry', options, async (t) => {
+// Native inbox splices include attempts canceled before admission. Count actual exposures instead.
+async function assertOneReport(f, notice, ownerTurns) {
+  const requests = await f.session('requests')
+  assert.equal(requests.length, ownerTurns + 1)
+  assert.deepEqual(requests.map(({ last }) => last.filter(({ text }) => text?.includes(notice.text)).length), [...Array(ownerTurns).fill(0), 1])
+  const journal = await f.session('logEvents')
+  const replies = journal.filter(({ type }) => type === TEST.marker)
+  assert.equal(replies.length, ownerTurns + 1)
+  assert.equal(replies.at(-1).data.turn, journal.filter(({ type }) => type === F.event.turn).at(-1).data.turn)
+}
+
+test('MAIL-DT: mail queued while busy cannot reach the model or chat when admission is denied', options, async (t) => {
   const f = await fixture(t)
   const notice = mail('busy')
-  await f.policy(F.modes.allow)
+  await f.policy(F.modes.handoffOnly)
   await beginUserTurn(f)
   try {
-    assert.deepEqual(await f.notify(notice), TEST.held)
+    assert.deepEqual(await f.notify(notice), TEST.queued)
     assert.equal(await f.delivery(notice), TEST.held.delivery)
     const { turns, pending, insertions } = await f.snapshot()
     assert.equal(turns, 1)
     assert.deepEqual(pending, [])
     assert.deepEqual(insertions, [])
   } finally { await f.session('release') }
-  await assertQuiet(f, 1)
-  assert.deepEqual(await f.notify(notice), TEST.queued)
-  await assertAdmittedOnce(f, notice, { turns: 2, insertions: 1 })
+  const refused = await assertRefused(f, notice, 1)
+  await assertQuiet(f, refused.turns)
+  assert.ok(refused.turns > 1, 'expected an admission attempt after the busy turn')
+  await f.policy(F.modes.allow)
+  await f.refreshPolicy()
+  await assertAdmittedOnce(f, notice, { turns: refused.turns + 1 })
+  await assertOneReport(f, notice, 1)
 })
 
 test('MAIL-ST: Stop blocks mail in an idle manager and survives restart; only the resume route or an owner message clears it', options, async (t) => {
@@ -166,12 +208,13 @@ test('MAIL-ST: Stop blocks mail in an idle manager and survives restart; only th
   await f.session('stopTurn')
   const stopped = await assertQuiet(f, 1)
   assert.deepEqual(stopped.ends, [{ kind: 'aborted', reason: { kind: 'user' } }])
-  assert.deepEqual(await f.notify(notice), TEST.held)
+  const refused = { status: TEST.held.status, delivery: null }
+  assert.deepEqual(await f.notify(notice), refused)
   await assertQuiet(f, 1)
 
   await f.reboot()
   await f.policy(F.modes.allow)
-  assert.deepEqual(await f.notify(notice), TEST.held)
+  assert.deepEqual(await f.notify(notice), refused)
 
   // Emulate the already-authenticated owner boundary, not a textual command or unattributed chat.
   await f.resumeAfterOwnerStop()
@@ -188,14 +231,14 @@ test('MAIL-ST: policy revocation between handoff and admission leaves no durable
   const f = await fixture(t)
   const notice = mail('revoked')
   await f.policy(F.modes.handoffOnly)
-  assert.deepEqual(await f.notify(notice), TEST.held)
-  await f.idle()
+  assert.deepEqual(await f.notify(notice), TEST.queued)
+  await assertRefused(f, notice)
   assert.ok((await f.decisions()).some(({ phase }) => phase === 'admission'), 'policy was not checked at actual admission')
   const { admissions, pending, turns } = await f.snapshot()
   assert.deepEqual(admissions, [], 'revoked mail became user/message')
   assert.deepEqual(pending, [], 'revoked mail remains in the driver inbox')
   await f.policy(F.modes.allow)
-  assert.deepEqual(await f.notify(notice), TEST.queued)
+  await f.refreshPolicy()
   await assertAdmittedOnce(f, notice, { turns: turns + 1 })
 })
 
@@ -219,16 +262,15 @@ test('MAIL-ST: refresh after native pre-step revokes mail before durable admissi
     await f.session('releaseMailPrepare')
     await handed
   }
+  await assertRefused(f, notice)
   const revoked = await assertQuiet(f, 1)
   assert.equal(revoked.requests, 0, 'revoked mail reached the synthetic stream')
   assert.equal(await f.delivery(notice), TEST.held.delivery, 'revocation must leave the same notice retryable')
   assert.deepEqual(await f.notify(notice), TEST.held)
   await f.policy(F.modes.allow)
   await f.refreshPolicy()
-  await assertQuiet(f, 1)
-  assert.deepEqual(await f.notify(notice), TEST.queued)
   await assertAdmittedOnce(f, notice, { id, turns: 2, insertions: 2 })
-  assert.equal((await f.snapshot()).requests, 1)
+  await assertOneReport(f, notice, 0)
 })
 
 // Every crash cut in one home and one SIGKILL: each notice has its own key and text, so each is reconciled on its own.
@@ -264,12 +306,12 @@ test('MAIL-CRASH: journal only, parked, after admission, dismissed and unresolve
   for (const [i, c] of retried.entries()) {
     assert.deepEqual(await f.notify(c.notice), TEST.queued, c.cut)
     // Each retry is its own wake: one more turn after the two user turns.
-    await assertAdmittedOnce(f, c.notice, { id: c.id, turns: 2 + i + 1, insertions: insertionsOf(c), alongside: [...admitted] })
-    admitted.push(viewOf(c))
+    c.wakeId = await assertAdmittedOnce(f, c.notice, { legacyId: c.id, turns: 2 + i + 1, insertions: insertionsOf(c), alongside: [...admitted] })
+    admitted.push(viewOf({ ...c, id: c.wakeId }))
   }
   await f.reboot()
   for (const c of retried) {
-    await assertAdmittedOnce(f, c.notice, { id: c.id, turns: 2 + retried.length, insertions: insertionsOf(c), alongside: admitted.filter(({ id }) => id !== c.id) })
+    await assertAdmittedOnce(f, c.notice, { id: c.wakeId, legacyId: c.id, turns: 2 + retried.length, insertions: insertionsOf(c), alongside: admitted.filter(({ id }) => id !== c.wakeId) })
   }
 })
 
@@ -286,6 +328,6 @@ test('MAIL-REG: mail policy never gates legacy notifications or changes legacy r
   for (const input of [held, waking]) assert.deepEqual(await f.notify(input), { status: 'duplicate' })
   const { turns, admissions } = await f.snapshot()
   assert.equal(turns, 1)
-  assert.deepEqual(admissions.map(({ text, pluginId }) => [text, pluginId]).sort(), [held, waking].map(({ text, pluginId }) => [text, pluginId]).sort())
+  assert.deepEqual(admissions.map(({ text, pluginId }) => [text, pluginId]).sort(), [{ ...held, text: TEST.context + held.text }, waking].map(({ text, pluginId }) => [text, pluginId]).sort())
   assert.deepEqual(await f.decisions(), [], 'legacy notifications unexpectedly consulted mail policy')
 })

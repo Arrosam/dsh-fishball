@@ -7,6 +7,7 @@
  * shared refusal words: client.js's kit); nothing comes from the asks chunks.
  */
 import { DECK_LIVE } from './deck-live.mjs'
+import { cardVersion } from './ask-card.mjs'
 
 export const MANAGER = DECK_LIVE.manager
 export const OTHER = DECK_LIVE.other
@@ -72,6 +73,8 @@ export const HOOK = Object.freeze({
   figure: '[data-fishball-deck-front] figure.fb-deck-figure', viewer: '[data-fishball-deck-viewer]',
   backTab: (key) => '.fb-deck-layer.fb-deck-back[data-key=' + JSON.stringify(String(key)) + '] .fb-deck-tab',
   retry: '[data-fishball-stream-retry]',
+  /** The wake-queue rewrite (32d4929de): the deck's Retry of an answer whose result is uncertain (no answer, a 5xx). */
+  answerRetry: '[data-fishball-deck-retry]',
 })
 
 /**
@@ -91,16 +94,23 @@ export const OLD_MAX_SHEET_PX = 720
 
 const AT = Date.UTC(2026, 11, 1, 9, 30)
 let made = 0
-/** One of Fishball's own open question cards; each card made is asked one minute after the previous one. */
+/**
+ * One of Fishball's own open question cards; each card made is asked one minute after the previous one. Its version
+ * (echoed by the deck's answer) follows its final card id unless `extra` names one.
+ */
 export function qCard(questions, extra = {}) {
   made += 1
-  return { kind: 'question', state: 'open', cardId: 'fbtest-deck-card-' + made, sessionId: MANAGER, askedAt: AT + made * 60_000, questions, ...extra }
+  const card = { kind: 'question', state: 'open', cardId: 'fbtest-deck-card-' + made, sessionId: MANAGER, askedAt: AT + made * 60_000, questions, ...extra }
+  return { version: cardVersion(card.cardId), ...card }
 }
 const options = (labels) => labels.map((l) => (typeof l === 'string' ? { label: l } : l))
 export const free = (id, question, extra = {}) => ({ id, question, ...extra })
 export const single = (id, question, labels, extra = {}) => ({ id, question, options: options(labels), ...extra })
 export const multi = (id, question, labels, extra = {}) => ({ id, question, options: options(labels), multi_select: true, ...extra })
-/** The `asks` frame for the manager (`rows` only when given). */
+/**
+ * The `asks` frame for the manager (`rows` only when given). Core's round fields (deckId, queuedCount) are left to
+ * deck-live's simulated round, which stamps the current round on delivery and moves on only when a round closes.
+ */
 export const deckFrame = (cards, rows, managerSessionId = MANAGER) => ({ managerSessionId, cards, ...(rows ? { rows } : {}) })
 /** A deck entry's key: JSON.stringify([cardId, questionId]). */
 export const entryKey = (card, q = card.questions[0]) => JSON.stringify([card.cardId, q.id])
@@ -133,10 +143,15 @@ export const contributedRow = (id, title, extra = {}) => ({ id, source: ROW_SOUR
 /** One wire answer of the route (R2): {id, selected, custom?}. */
 export const wireAnswer = (q, selected, custom) => ({ id: q.id, selected, ...(custom === undefined ? {} : { custom }) })
 /**
- * The answer route's body for ONE captured send: exactly one card and one question; `attachments` (UI-5, the owner
- * 2026-12-11: the composer's images and files, DSH's SubmitAttachment parts in order) only when the send carried some.
+ * The answer route's body for ONE captured send (core/contracts/ask-card.d.ts FishballQuestionSend): the card's
+ * conversation, the live round and a submission id (as deck-live's posts() reports them once checked: DECK_LIVE.wire),
+ * exactly one card with its version and one question; `attachments` (UI-5, the owner 2026-12-11: the composer's images
+ * and files, DSH's SubmitAttachment parts in order) only when the send carried some.
  */
-export const answerBody = (card, q, selected, custom, attachments) => ({ cards: [{ cardId: card.cardId, answers: [wireAnswer(q, selected, custom)] }], ...(attachments ? { attachments } : {}) })
+export const answerBody = (card, q, selected, custom, attachments) => ({
+  sessionId: card.sessionId, deckId: DECK_LIVE.wire.round, submissionId: DECK_LIVE.wire.submission,
+  cards: [{ cardId: card.cardId, version: card.version, answers: [wireAnswer(q, selected, custom)] }], ...(attachments ? { attachments } : {}),
+})
 /** R2: the multi-select list separator. */
 export const LIST_SEPARATOR = ', '
 /** A one-question card for each of `n` free-text questions. */

@@ -162,6 +162,17 @@ export class Taskboard {
     await until(async () => { found = await this.wakesOf(taskId, from); return found.length >= count }, WAIT.untilMs, WAIT.pollMs)
     return found
   }
+  // Observe DSH user/message, not the queue's preview of each eligible record.
+  async boardInput({ hold = false } = {}) {
+    const from = (await this.call('coreInputs')).length
+    const sessionId = this.manager
+    await this.call('dispatchBoard', { sessionId, hold })
+    if (hold) assert.ok(await until(() => this.call('held', { sessionId }), WAIT.untilMs, WAIT.pollMs), 'board turn reached the model')
+    else await this.quiet()
+    const inputs = (await this.call('coreInputs')).slice(from)
+    assert.equal(inputs.length, 1, 'one coordinator input: ' + json(inputs))
+    return inputs[0]
+  }
   async heldTurn() {
     await this.w.call('startTurn', { sessionId: this.manager, holdAt: 1 })
     assert.ok(await until(() => this.w.call('held', { sessionId: this.manager }), WAIT.untilMs, WAIT.pollMs), 'precondition: the manager turn is running')
@@ -184,6 +195,13 @@ export class Taskboard {
   notices(from = 0) { return this.call('coreNotices', { from }) }
   async noticesOf(taskId, from = 0) { return (await this.notices(from)).filter((n) => String(n.text).includes(taskId)) }
   async wakes(from = 0) { return (await this.notices(from)).filter(isWake) }
+  /** Each array passed to enqueueWake is one atomic follow-up, with one live block per task. */
+  async wakeBatches(from) {
+    const groups = Map.groupBy(await this.wakes(from), (n) => n.batch ?? n)
+    return Array.from(groups.values(), (items) => ({
+      ...items[0], items, text: items.map((n) => n.text).join(FAKE_CORE.separator),
+    }))
+  }
   async wakesOf(taskId, from = 0) { return (await this.noticesOf(taskId, from)).filter(isWake) }
   async heldOf(taskId, from = 0) { return (await this.noticesOf(taskId, from)).filter((n) => !isWake(n)) }
   /** Waits until the manager is idle and nothing (notices, judge calls) changes for WAIT.quietMs. */

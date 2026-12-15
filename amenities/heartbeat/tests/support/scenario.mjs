@@ -29,13 +29,13 @@ export const row = (id, part, title, fn) => caseTest(id, part, title, { timeout:
 /** Row config: both timer settings (interval in seconds), and the threshold when given. */
 export const config = (max, interval = TIME.intervalSeconds, threshold) => ({ [HEARTBEAT.config.interval]: interval, [HEARTBEAT.config.max]: max, ...(threshold === undefined ? {} : { [COMPACT.config]: threshold }) })
 
-/** The fields every heartbeat carries (pluginId, wake true, a non-empty string dedupeKey, a text naming the tool). */
+/** The fields every heartbeat carries (pluginId, wake true, a non-empty string key, a text naming the tool). */
 export function assertNoticeShape(notice) {
-  assert.equal(notice.pluginId, HEARTBEAT.notice.pluginId, 'pluginId')
+  assert.equal(notice.source, HEARTBEAT.notice.pluginId, 'source')
   assert.equal(notice.wake, HEARTBEAT.notice.wake, 'wake: true')
-  assert.ok(typeof notice.dedupeKey === 'string' && notice.dedupeKey.length > 0, 'a non-empty dedupeKey')
-  assert.equal(typeof notice.text, 'string', 'text is a string')
-  assert.ok(notice.text.includes(HEARTBEAT.tool), `the text names ${HEARTBEAT.tool}: ${show(notice.text)}`)
+  assert.ok(typeof notice.key === 'string' && notice.key.length > 0, 'a non-empty key')
+  assert.equal(typeof notice.summary, 'string', 'text is a string')
+  assert.ok(notice.summary.includes(HEARTBEAT.tool), `the text names ${HEARTBEAT.tool}: ${show(notice.summary)}`)
 }
 
 export class HeartbeatScenarioHelper {

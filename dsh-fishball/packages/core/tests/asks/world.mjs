@@ -16,6 +16,8 @@ import { importDsh } from 'fishball-test-helpers/dsh'
 import { sseEvents } from 'fishball-test-helpers/sse-wire'
 import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
 import { settle } from 'fishball-test-helpers/wait'
+import { queuePorts } from '../support/queue-ports.mjs'
+import { accepted, submission } from './submission.mjs'
 import { dshParts } from '../support/events-dsh.mjs'
 import { AGENT, DSH, FIXTURE, ROUTE, SUBJECT, WAIT } from './constants.mjs'
 
@@ -30,6 +32,8 @@ const dshPartsOnce = () => (parts ??= dshParts([DSH.cordis, DSH.storage, DSH.sto
 let modules
 /** The asks modules bound to the current DSH (their public exports only). */
 export const subject = async () => (modules ??= {
+  message: await importBound(SUBJECT.wakeMessage),
+  store: await importBound(SUBJECT.wakeStore),
   questions: await importBound(SUBJECT.questions),
   notices: await importBound(SUBJECT.notices),
   routes: await importBound(SUBJECT.routes),
@@ -56,8 +60,9 @@ export class FakeManager {
   async whenIdle() {}
   emit(name, ...args) { for (const fn of [...(this.#listeners.get(name) ?? [])]) fn(...args) }
   /** DSH discards `message` from the queue (never admitted): the cards give its answers back. */
-  discard(message) {
+  async discard(message) {
     this.inbox.nextStep = this.inbox.nextStep.filter((m) => m.id !== message.id)
+    await this.dismiss(message)
     this.emit(AGENT.event.discarded, { agent: this, message: { id: message.id } })
   }
 }
@@ -73,23 +78,26 @@ export class AdmittingManager extends FakeManager {
   admittedEvents() { return this.#events }
   watch(fn) { this.#watchers.add(fn); return () => this.#watchers.delete(fn) }
   async admit(message) {
-    const event = { type: AGENT.event.admitted, data: { id: message.id, role: AGENT.userRole } }
+    const event = { type: AGENT.event.admitted, data: { ...message, role: AGENT.userRole } }
     this.#events.push(event)
     this.inbox.nextStep = this.inbox.nextStep.filter((m) => m.id !== message.id)
     for (const fn of this.#watchers) fn(this.session, event)
+    await this.deliver(message, event.data)
     await turns()
   }
 }
 
-/**
- * Sends `cards` (with `attachments`, the answer route's parts, when given) through the store's answer and, by default,
- * has DSH admit the one steered message; answers that message.
- */
+/** Finish a partial deck explicitly when a case needs to inspect its delivery. */
 export async function sendAnswers(w, agent, cards, { admit = true, attachments } = {}) {
-  const result = await (attachments === undefined ? w.questions.answer(cards) : w.questions.answer(cards, attachments))
-  assert.deepEqual(result, { ok: true }, 'harness: the send was refused: ' + json(result))
-  const message = agent.inbox.nextStep.at(-1)
-  assert.ok(message, 'harness: nothing was steered')
+  const body = w.submission(cards, attachments)
+  const result = await w.questions.answer(body)
+  assert.equal(typeof result.closed, 'boolean', 'harness: the send was refused: ' + json(result))
+  assert.deepEqual(result, { ...accepted, closed: result.closed })
+  if (!result.closed) {
+    const { sessionId, deckId } = body
+    assert.deepEqual(await w.questions.closeDeck({ sessionId, deckId }), { ok: true, closed: true })
+  }
+  const message = w.take()
   if (admit) await agent.admit(message)
   return message
 }
@@ -120,7 +128,12 @@ export async function worldFor(t, { agent, cards = {}, wrapTable = (table) => ta
     await ctx.plugin(p[DSH.storageDomain], { backend: DSH.jsonBackend, routes: {} }).await()
     const opened = await mod.questions.openQuestionCards(ctx, await importDsh(DSH.storageDomain))
     closers.push(() => opened.close())
+    const ports = await queuePorts({ ctx, storage: await importDsh(DSH.storageDomain), delaySeconds: () => 0 })
+    closers.push(ports.close)
+    const { queue } = ports
+    const managerSessionId = cards.managerSessionId ?? (() => FIXTURE.managerSession)
     const questions = mod.questions.createQuestionCards({
+      queue, managerSessionId,
       // Core's copies of card images; not created beforehand (production's <home>/fishball/question-images may not exist yet).
       imageDirectory: world.imageDir,
       table: wrapTable(opened.table), ownsSession: (id) => id === FIXTURE.managerSession, resolveAgent: async (id) => (id === FIXTURE.managerSession ? agent : undefined),
@@ -128,11 +141,34 @@ export async function worldFor(t, { agent, cards = {}, wrapTable = (table) => ta
       ...cards,
     })
     closers.push(() => questions.close())
-    Object.assign(world, { ctx, questions })
+    // Drive only the host boundary manually. Use the durable queue, renderer and admission proof.
+    const views = new Map(questions.wakeSources.map((view) => [view.origin, view]))
+    for (const view of views.values()) queue.registerSource(view)
+    const { outcome } = mod.store.WAKE_STORE
+    if (agent) {
+      agent.dismiss = (message) => queue.settle(message.id, outcome.dismissed)
+      agent.deliver = (message, recorded) => {
+        const { verified, unverified } = mod.message.verifyAdmission(message, recorded)
+        return queue.settle(message.id, outcome.admitted, [...verified, ...unverified], unverified)
+      }
+    }
+    const frame = () => ({ managerSessionId: managerSessionId(), ...questions.deck(), cards: questions.list() })
+    const make = (cards, attachments) => submission(frame(), cards, attachments)
+    Object.assign(world, {
+      ctx, questions, queue, frame, submission: make,
+      submit: (cards, attachments) => questions.answer(make(cards, attachments)),
+      take() {
+        const handoff = queue.take()
+        assert.ok(handoff, 'harness: no released wake')
+        const message = mod.message.buildWakeMessage(handoff.messageId, handoff.members, (record) => views.get(record.origin).present?.(record))
+        agent.steer(message)
+        return message
+      },
+    })
   }
   await open()
   Object.assign(world, {
-    async restart() { await closeAll(); await open() },
+    async restart(nextAgent = agent) { await closeAll(); agent = nextAgent; await open() },
     /** Fishball's own ask_user call with the whole input (context, images…); resolves its result or rejects. */
     file: (input) => world.questions.toolFor(FIXTURE.managerSession).execute(structuredClone(input)),
     /** Fishball's own ask_user call; answers its cardId. */

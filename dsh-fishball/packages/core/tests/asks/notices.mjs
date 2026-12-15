@@ -24,6 +24,7 @@
  * - EP NOTICE-EP-03: a rejecting notify call is only logged;
  * - EP NOTICE-EP-04: persona keeps automatic card notices separate from explicit notify.
  */
+import { accepted } from './submission.mjs'
 import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { until } from 'fishball-test-helpers/wait'
@@ -227,18 +228,19 @@ export function registerAskNoticeCases() {
     await world.settle(1)
     assertSent(world, toA(N.several(2)), 'the first arrival')
     const answers = [{ id: OWN.headed.id, selected: [OWN.headed.options[0].label] }, { id: OWN.bare.id, selected: [], custom: N.custom }]
-    assert.deepEqual(await world.w.questions.answer([{ cardId, answers }]), { ok: true }, 'the combined send is accepted')
+    assert.deepEqual(await world.w.submit([{ cardId, answers }]), accepted, 'the combined send is accepted')
+    world.w.take()
     await world.settle()
     assert.equal(agent.inbox.nextStep.length, 1, 'harness: the send was not steered to the manager')
     assert.ok(!world.w.questions.list().some((c) => c.cardId === cardId), 'precondition: the sent rows are off the pile')
-    agent.discard(agent.inbox.nextStep[0])
+    await agent.discard(agent.inbox.nextStep[0])
     await world.settle(2)
     const back = world.w.questions.list().find((c) => c.cardId === cardId)
     assert.ok(back, 'the card is not back on the pile: ' + json(world.w.questions.list()))
     const byId = (list) => [...list].sort((x, y) => x.id.localeCompare(y.id))
     assert.deepEqual(byId((back.returnedAnswers ?? []).map(({ returnedAt, ...rest }) => rest)), byId(answers), 'the card carries the returned answers')
     assertSent(world, toA(N.several(2), N.several(2)), 'the given-back rows are announced again')
-    assert.deepEqual(await world.w.questions.answer([{ cardId, answers }]), { ok: true }, 'the re-send is accepted')
+    assert.deepEqual(await world.w.submit([{ cardId, answers }]), accepted, 'the re-send is accepted')
     await world.settle()
     assert.equal(world.sent().length, 2, 'a re-send is not an arrival: ' + json(world.sent()))
   })

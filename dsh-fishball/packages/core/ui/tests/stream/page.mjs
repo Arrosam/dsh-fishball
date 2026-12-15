@@ -5,7 +5,7 @@
  * streams a Reconnect reopens.
  */
 import { PAGE_STREAM } from '../support/page-stream.mjs'
-import { ASK_FIXTURE } from '../support/ask-card.mjs'
+import { ASK_FIXTURE, inRound } from '../support/ask-card.mjs'
 import { uiPage } from '../support/ui-page.mjs'
 import { DOCK } from './constants.mjs'
 
@@ -20,8 +20,11 @@ export async function dockPage(t, { lang = 'en', onSandbox } = {}) {
   await mount()
   return {
     ...p,
-    /** The asks topic on every open connection, and the connection's health. */
-    deliverAsks: (frame) => p.deliver(PAGE_STREAM.topic.asks, frame),
+    /**
+     * The asks topic on every open connection, and the connection's health. This page simulates no question round
+     * (nothing here posts an answer): a frame without core's round fields is served in one live round (inRound).
+     */
+    deliverAsks: (frame) => p.deliver(PAGE_STREAM.topic.asks, inRound(frame)),
     deliverAsksRaw: (text) => p.deliverRaw(PAGE_STREAM.topic.asks, text),
     root: () => p.nodes().find((n) => n.props[DOCK.root] !== undefined && n.props[DOCK.root] !== false),
     remount: mount,

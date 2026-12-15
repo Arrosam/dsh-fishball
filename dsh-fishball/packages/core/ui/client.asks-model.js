@@ -41,7 +41,7 @@ window.__ModuleLoader__.load({
           .slice().sort((a, b) => a.askedAt - b.askedAt)
         const questions = cards.flatMap((card) => card.questions.map((question, index) => Object.freeze({
           key: keyOf(card.cardId, question.id), kind: kindOf(card, question), title: titleOf(card), card, question,
-          index, of: card.questions.length, answerable: true,
+          index, of: card.questions.length, answerable: true, deckId: frame.deckId,
         })))
         const rows = contributedRows(frame.rows).map((row) => Object.freeze({
           key: keyOf(row.source, row.id), kind: K.review, title: row.title, row, index: 0, of: 1, answerable: false,
@@ -245,15 +245,19 @@ window.__ModuleLoader__.load({
        * answerable, the same card in the same conversation, the question's answer shape (answerShapeOf) unchanged.
        */
       const answersAlike = (then, now) => now?.answerable === true && now.card.cardId === then.card.cardId
-        && now.card.sessionId === then.card.sessionId && answerShapeOf(now.question) === answerShapeOf(then.question)
+        && now.card.sessionId === then.card.sessionId && now.card.version === then.card.version
+        && answerShapeOf(now.question) === answerShapeOf(then.question)
       /** A skip on the wire: no selection, no text. */
       const skipAnswerOf = (question) => ({ id: question.id, selected: [] })
+      // getRandomValues also works on HTTP LAN origins where randomUUID is unavailable.
+      const submissionId = () => globalThis.crypto.getRandomValues(new Uint32Array(ASKS_UI.submissionWords)).join('-')
       /**
        * The one POST body for one answered question (the owner, 2026-12-11: at once, one card, one answer), with the
        * composer's serialized `attachments` when it carried any (the field is left out otherwise).
        */
       const answerBodyOf = (entry, answer, attachments = []) => ({
-        [ASKS_UI.cardsField]: [{ cardId: entry.card.cardId, answers: [answer] }],
+        sessionId: entry.card.sessionId, deckId: entry.deckId, submissionId: submissionId(),
+        [ASKS_UI.cardsField]: [{ cardId: entry.card.cardId, version: entry.card.version, answers: [answer] }],
         ...(attachments.length > 0 ? { [ASKS_UI.attachmentsField]: attachments } : {}),
       })
 
@@ -446,6 +450,21 @@ window.__ModuleLoader__.load({
         const picks = isPickList(value.picks) ? value.picks : null
         return draftOf({ text: value.text, ...storedChipsOf(value.text, value.references, value.command), picks })
       }
+      // A returned reply is a draft, not permission to resubmit. Only recover choices
+      // that still belong to this question; never reinterpret custom text as approval.
+      function returnedDraft(question, { selected, custom }) {
+        const options = question.options ?? []
+        const indexes = selected.map((label) => options.findIndex((option) => option.label === label))
+        if (indexes.some((index) => index < 0)) return null
+        // A single-choice answer is its option, held by the selection mark (singleSelectionOf), with its note as the
+        // text; the mark goes after the text, where a pick puts it when DSH takes no insertion (insertMark).
+        const single = isSingle(question) && indexes.length > 0
+        const text = single ? (custom ?? '') + MARK : [...selected.map(trimmed), ...(custom ? [custom] : [])].join(SEPARATOR)
+        if (!text) return null
+        const picks = single || !custom ? indexes : null
+        const recovered = wireAnswerOf(question, text, { text, picks })
+        return keyOf(recovered.selected, recovered.custom) === keyOf(selected, custom) ? draftOf({ text, picks }) : null
+      }
       const HOME = ASKS_UI.home
       const NO_BINDING = Object.freeze({ draftKey: HOME, drafts: Object.freeze({}), home: null, chosen: null })
       /**
@@ -479,10 +498,25 @@ window.__ModuleLoader__.load({
           : JSON.stringify({ draftKey, drafts: Object.fromEntries(stored), home: home && persistent(home), ...active }), draftArea)
       }
 
+      // One guarded send per tab. Keep the exact wire body (including serialized attachments)
+      // until core confirms or refuses it. A close can outlive both its window and its POST.
+      function readPending(sessionId) {
+        const pending = readJson(S.pendingOf(sessionId), null)
+        if (!isRecord(pending) || pending.sessionId !== sessionId || !pending.deckId || typeof pending.deckId !== 'string') return null
+        const { body, key, draft } = pending
+        if (!body) return pending.close === true ? { sessionId, deckId: pending.deckId, close: true } : null
+        const card = body.cards?.[0]
+        if (body.sessionId !== sessionId || body.deckId !== pending.deckId || typeof body.submissionId !== 'string'
+          || !card?.version || key !== keyOf(card.cardId, card.answers?.[0]?.id)) return null
+        // A reload cannot restore browser-local attachment ids. The wire copies above are still valid for replay.
+        const sent = draft?.sessionId === sessionId && typeof draft.draft === 'string' ? { ...draft, attachmentIds: [] } : null
+        return { sessionId, deckId: body.deckId, body, key, draft: sent, close: pending.close === true }
+      }
+
       /**
        * The deck's browser-local state (one owner for it, shared by the closed pile and the open window):
        * open and order (both kept across reloads), the keys whose answer was posted (until core drops
-       * them), the one post in flight (`posting`), the head's sent note, the option whose overwrite awaits its second click (`pickWarning`,
+       * them), the one post in flight (`posting`), the unresolved round action (`pending`), the option whose overwrite awaits its second click (`pickWarning`,
        * {key, index, until}: the tooltip's end, epoch ms), the options the last pick wrote into the draft (`chosen`,
        * {key, text, picks}: kept while the draft is unchanged; pickChoice), core's refusal of the last post per key
        * (`refused`, its reply), the arrival dot and `motion`, the last change's animation for the window (consumed
@@ -497,7 +531,9 @@ window.__ModuleLoader__.load({
           // Kept with `open` so a reload expands the same card (expandedKeyOf); `follow` prunes gone keys.
           order: Object.freeze(strings(readJson(S.order, []))),
           sending: Object.freeze([]),
-          sentNote: null,
+          pending: null,
+          finishing: false,
+          closedDeck: null,
           pickWarning: null,
           chosen: null,
           // The answer being posted (one post at a time), {key, sessionId}: its question and the conversation whose
@@ -526,6 +562,9 @@ window.__ModuleLoader__.load({
           // A binding read for a new scope (`scope`) is stored already; a change within one is written to it.
           const rebound = next.draftKey !== state.draftKey || next.drafts !== state.drafts || next.chosen !== state.chosen
           if (rebound && next.draftScope !== null && next.draftScope === state.draftScope) writeBinding(next.draftScope, next)
+          if (next.pending !== state.pending && next.draftScope === state.draftScope && next.draftScope !== null) {
+            write(S.pendingOf(next.draftScope), next.pending ? JSON.stringify(next.pending) : null)
+          }
           state = next
           for (const listener of [...listeners]) listener()
         }
@@ -580,7 +619,8 @@ window.__ModuleLoader__.load({
             const left = Object.values(state.drafts).flatMap((draft) => draft.attachmentIds)
             if (state.home?.attachmentIds.length) parked.set(state.draftScope, state.home)
             // The binding brings back its active slot's pick (readBinding), so a reload keeps the selection its mark shows.
-            set({ draftScope: sessionId, ...binding(sessionId) })
+            set({ draftScope: sessionId, ...binding(sessionId), pending: readPending(sessionId),
+              closedDeck: null, finishing: false, posting: null, refused: Object.freeze({}), sending: NO_LIST })
             return left
           },
           /** A conversation that lost the manager can no longer display or answer its old card. */
@@ -631,11 +671,17 @@ window.__ModuleLoader__.load({
             const adopted = new Set(readJson(S.adopted, []).filter?.((key) => typeof key === 'string') ?? [])
             const current = entries.filter((entry) => entry.answerable).flatMap((entry) => (entry.card.returnedAnswers ?? [])
               .filter((item) => item.id === entry.question.id)
-              .map((item) => ({ entry, key: keyOf(entry.key, item.returnedAt) })))
+              .map((item) => ({ entry, item, key: keyOf(entry.card.sessionId, entry.key, item.returnedAt) })))
             const fresh = current.filter(({ key }) => !adopted.has(key))
             write(S.adopted, current.length ? JSON.stringify(current.map(({ key }) => key)) : null)
             if (fresh.length === 0) return
-            set({ sending: Object.freeze(state.sending.filter((key) => !fresh.some(({ entry }) => entry.key === key))) })
+            const drafts = { ...state.drafts }
+            for (const { entry, item } of fresh) {
+              if (drafts[entry.key] || (state.draftKey === entry.key && !state.posting && !state.pending?.body)) continue
+              const draft = returnedDraft(entry.question, item)
+              if (draft) drafts[entry.key] = draft
+            }
+            set({ drafts: Object.freeze(drafts), sending: Object.freeze(state.sending.filter((key) => !fresh.some(({ entry }) => entry.key === key))) })
           },
         })
       }

@@ -1,11 +1,15 @@
-/** Core owns the gated handoff and its reconciliation, not mail eligibility or pacing. */
+/** The guarded mail source of the single wake driver. The amenity owns eligibility and pacing. */
 import { appendPluginRecord } from '@deepseek-ai/dsh-session'
+import { decodeWakeSource, WAKE_ORIGIN, WAKE_PRODUCER } from 'fishball-shared/wake-source'
+import { NOTICES } from '../wake-queue/notices.js'
 import { HOST } from '../events/constants.js'
-import { isPluginNoticeFrom } from './notice-source.js'
+import { carriesNoticeFrom, isPluginNoticeFrom } from './notice-source.js'
 import { isOwnerSource } from './owner-source.js'
 
+const pluginId = Object.keys(WAKE_PRODUCER).find((id) => WAKE_PRODUCER[id] === WAKE_ORIGIN.mail)
 export const MAIL_WAKE = Object.freeze({
-  pluginId: 'fishball-mail-triage', prefix: 'fishball-mail-triage:', invalid: 'invalid-mail-wake',
+  pluginId, prefix: pluginId + ':', invalid: 'invalid-mail-wake', migration: 'mail-wakes', summary: '',
+  abort: 'abort', accepted: 'accepted',
   phase: Object.freeze({ handoff: 'handoff', admission: 'admission' }),
   delivery: Object.freeze({ pending: 'pending', admitted: 'admitted', dismissed: 'dismissed', unresolved: 'unresolved' }),
   journalKind: 'mail-owner-stop', hash: 'sha256', hashEncoding: 'hex',
@@ -18,7 +22,8 @@ const { delivery: DELIVERY, event: EVENT, target: TARGET, phase: PHASE } = MAIL_
 const PARKED = Symbol('parked')
 const CLAIMED = Symbol('claimed')
 const INTERRUPTED = Symbol('interrupted')
-export const isMailNoticeMessage = (message) => isPluginNoticeFrom(message, MAIL_WAKE.pluginId)
+const legacyMail = (message) => isPluginNoticeFrom(message, pluginId)
+export const isMailNoticeMessage = (message) => carriesNoticeFrom(message, pluginId)
 // Only the owner's own typed message clears a locked Stop (owner-source.js says why that means no principal).
 export const trustedOwnerMessage = (message) => isOwnerSource(message)
 const canceledBy = (end, kind) => end?.kind === HOST.aborted && end.reason?.kind === kind
@@ -43,8 +48,9 @@ function observe(state, event) {
     const id = data.notificationId
     if (state.evidence.get(id) === PARKED) state.unarmed.add(id)
     else if (state.claims.delete(id)) state.evidence.set(id, DELIVERY.pending)
-  } else if (event.type === HOST.userMessage && isMailNoticeMessage(data)) {
-    state.evidence.set(data.id, DELIVERY.admitted)
+  } else if (event.type === HOST.userMessage && (state.claims.has(data.id) || isMailNoticeMessage(data))) {
+    // A direct steer can admit the other members alone under the same composite id.
+    state.evidence.set(data.id, isMailNoticeMessage(data) ? DELIVERY.admitted : DELIVERY.pending)
     state.claims.delete(data.id)
   } else if (event.type === HOST.turnEnd) {
     const retryable = canceledBy(data.reason, HOST.causeDisposed) || (canceledBy(data.reason, MAIL_WAKE.revoked.kind) && data.reason.reason.reason === MAIL_WAKE.revoked.reason)
@@ -58,8 +64,10 @@ function observe(state, event) {
  * @param deps.persistStop - `(record) → Promise`: appends the Stop to the durable journal; rejects when it is refused
  * @param deps.stopJournal - `() → boolean`: whether that journal is in use; false while start-up refused it (service.js)
  */
-export function createMailWake({ ctx, flush, persistStop, stopJournal, mayRun, hasMailGuard, isOwnerMessage, closed, warn }) {
+export function createMailWake({ ctx, flush, persistStop, stopJournal, mayRun, hasMailGuard, isOwnerMessage, closed, warn,
+  entries, lookup, settle, sessionId, recheck }) {
   let policy
+  const authorized = new Set()
   let state
   let stop
   let durableStop
@@ -83,7 +91,7 @@ export function createMailWake({ ctx, flush, persistStop, stopJournal, mayRun, h
     if (stop === durableStop) return Promise.resolve()
     if (stop === writingStop) return stopSave
     const record = writingStop = stop
-    stopSave = persistStop(record).then(() => { durableStop = record }, (error) => {
+    stopSave = persistStop(record).then(() => { durableStop = record; refresh() }, (error) => {
       if (writingStop === record) writingStop = undefined
       throw error
     })
@@ -107,65 +115,116 @@ export function createMailWake({ ctx, flush, persistStop, stopJournal, mayRun, h
     if (closed() || typeof canWake !== 'function' || policy) throw new TypeError(MAIL_WAKE.invalid)
     policy = { canWake }
     const binding = policy
+    refresh()
     return () => {
       if (policy !== binding) return
       policy = undefined
       refresh()
     }
   }
-  function allows(dedupeKey, phase, binding = policy) {
-    if (!binding || binding !== policy || closed() || !mayRun() || stop?.locked || stop !== durableStop) return false
-    try { return binding.canWake({ dedupeKey, phase }) === true } catch { return false }
+  function allows({ dedupeKey, textHash }, phase, binding = policy) {
+    if (!binding || binding !== policy || closed() || !mayRun() || !stopJournal() || stop?.locked || stop !== durableStop) return false
+    try { return binding.canWake({ dedupeKey, textHash, phase }) === true && binding === policy } catch { return false }
   }
-  function revoke(current, dismiss = false) {
+  function matchesSession(entry) {
+    return entry.sessionId === undefined || (entry.sessionId === sessionId() && (!state || (entry.sessionId === state.live.id &&
+      (entry.sessionCreatedAt === undefined || entry.sessionCreatedAt === state.createdAt))))
+  }
+  const guarded = (live) => hasMailGuard(live) && typeof live.cancel === 'function' && typeof live.inbox?.remove === 'function'
+  // Project policy before the final check. Neither the take nor rendering calls into the plugin.
+  function project() {
+    authorized.clear()
+    for (const entry of entries()) {
+      if (entry.delivery || entry.message || entry.retryRequired || !matchesSession(entry)) continue
+      if (allows(entry, PHASE.handoff)) authorized.add(entry)
+    }
+  }
+  function isCurrent(record) {
+    const entry = lookup(record.key)
+    return authorized.has(entry) && record.source === pluginId && entry.textHash === record.payloadRef?.textHash &&
+      !closed() && !stop?.locked && stop === durableStop && matchesSession(entry) && (!state || guarded(state.live))
+  }
+  function revoke(current) {
     const attempt = current?.attempt
     if (!attempt || attempt.revoked || attempt.admitted) return
     attempt.revoked = true
-    // Only cancel the turn whose first and sole claimed user input is our own. A pending
-    // or mixed claim is filtered at pre-step; canceling that turn could lose owner input.
-    if (attempt.turn !== undefined) current.live.cancel(MAIL_WAKE.revoked, { keepInbox: true })
-    else queueMicrotask(() => {
-      // An invalidation may run in a synchronous inbox observer; appends cannot reenter
-      // that publication. The revoked flag already fences any intervening claim.
-      if (state !== current || current.attempt !== attempt) return
-      try {
-        if (removeParked(current.live, attempt.id, dismiss)) void flush().catch(() => warn(MAIL_WAKE.unavailable))
-      } catch { warn(MAIL_WAKE.unavailable) }
-    })
+    // Before pre-step there may still be a joint owner claim. Only cancel after proving
+    // the automatic message is alone. Restore *all* its members before the hook abort.
+    if (attempt.cancel) {
+      try { attempt.cancel() } catch { warn(MAIL_WAKE.unavailable) }
+      current.live.cancel(MAIL_WAKE.revoked, { keepInbox: true })
+    }
   }
   function refresh() {
+    project()
+    const attempt = state?.attempt
+    if (attempt && (attempt.binding !== policy || !isCurrent(attempt.record) ||
+      !allows(lookup(attempt.record.key), PHASE.admission, attempt.binding))) revoke(state)
+    recheck()
+  }
+  function maintenance(live, signal) {
     const current = state
-    const attempt = current?.attempt
-    if (attempt && !allows(attempt.key, PHASE.admission, attempt.binding)) revoke(current)
+    if (current?.live !== live) return
+    const onStop = () => {
+      if (signal.reason?.kind !== HOST.causeUser || closed() || state !== current) return
+      // Maintenance Stop emits no turn/end. Only newer trusted input can clear this fence.
+      recordStop(current, live.session.seq - 1, true)
+      void followStop().catch(() => warn(MAIL_WAKE.unavailable))
+      revoke(current)
+    }
+    signal.addEventListener(MAIL_WAKE.abort, onStop, { once: true })
+    if (signal.aborted) onStop()
+    project()
+    return () => signal.removeEventListener(MAIL_WAKE.abort, onStop)
   }
-  function unarm(live, id) {
-    // Record proof that our removal is housekeeping, not an explicit dismissal.
-    appendPluginRecord(live.session, EVENT.restored, { notificationId: id })
-    live.inbox.remove(id)
+  function presented(live, id, record) {
+    if (state?.live !== live || !isCurrent(record)) throw new Error(MAIL_WAKE.unavailable)
+    state.attempt = { id, record, binding: policy }
   }
-  function removeParked(live, id, dismiss = false) {
-    if (![...live.inbox.nextTurn, ...live.inbox.nextStep].some((message) => message.id === id)) return false
-    if (dismiss) live.inbox.remove(id)
-    else unarm(live, id)
+  function admit(live, id, cancel) {
+    const attempt = state?.attempt
+    if (state?.live !== live || attempt?.id !== id || attempt.revoked || !state.claims.has(id) || attempt.binding !== policy ||
+        !isCurrent(attempt.record) || !allows(lookup(attempt.record.key), PHASE.admission, attempt.binding)) return false
+    if (attempt.revoked || attempt.binding !== policy || !isCurrent(attempt.record)) return false
+    attempt.cancel = cancel
     return true
+  }
+  // A parked copy stripped before release, or mail withheld from a claim, is not a dismissal.
+  function unarm(live, id) {
+    appendPluginRecord(live.session, EVENT.restored, { notificationId: id })
   }
   function prepare(live) {
     if (state?.live === live) return followStop()
     const session = live.session
     const current = { live, loading: true, createdAt: session.header?.createdAt ?? null,
-      inbox: { [TARGET.turn]: [], [TARGET.step]: [] }, evidence: new Map(), claims: new Set(), unarmed: new Set(), awaitingFlush: new Set() }
+      inbox: { [TARGET.turn]: [], [TARGET.step]: [] }, evidence: new Map(), claims: new Set(), unarmed: new Set(), awaitingFlush: new Set(), admissions: new Map() }
+    const members = new Map()
     for (const event of session.snapshotEvents()) {
       observe(current, event)
       nextStop(current, event)
+      const messages = event.type === EVENT.splice ? event.data.inserted : event.type === HOST.userMessage ? [event.data] : []
+      for (const message of messages ?? []) for (const item of decodeWakeSource(message)) {
+        if (item.origin === WAKE_ORIGIN.mail && !item.legacy) members.set(item.key, { key: item.key, id: message.id, textHash: item.ref?.textHash })
+      }
     }
     current.historicClaims = new Set(current.claims)
+    // A crash between user/message and queue settlement must not expose an admitted head twice.
+    current.history = new Map()
+    for (const { key, id, textHash } of members.values()) {
+      const result = current.evidence.get(id)
+      if (result === DELIVERY.admitted || result === DELIVERY.dismissed || result === CLAIMED) {
+        current.history.set(key, { textHash, delivery: result === CLAIMED ? DELIVERY.unresolved : result })
+      }
+    }
     current.claims.clear() // A new turn ending cannot settle an old, ambiguous claim.
     current.loading = false
     state = current
+    project()
     // This runs during agent/created, before DSH can release restored work, including native opens.
     let stripped = false
-    for (const message of [...(live.inbox?.nextTurn ?? []), ...(live.inbox?.nextStep ?? [])]) if (isMailNoticeMessage(message)) {
+    for (const message of [...(live.inbox?.nextTurn ?? []), ...(live.inbox?.nextStep ?? [])]) if (legacyMail(message)) {
       unarm(live, message.id)
+      live.inbox.remove(message.id)
       stripped = true
     }
     return Promise.all([followStop(), ...(stripped ? [flush()] : [])])
@@ -182,39 +241,23 @@ export function createMailWake({ ctx, flush, persistStop, stopJournal, mayRun, h
       current.awaitingFlush.add(event.data.id)
       if (attempt?.id === event.data.id) attempt.admitted = true
     }
-    if (attempt && event.type === HOST.turnEnd) {
-      // Stop retains queued input on rc.3; the current attempt must die with its turn.
-      current.attempt = undefined
-      queueMicrotask(() => {
-        if (closed() || state !== current) return
-        const { live } = current
-        const id = attempt.id
-        try {
-          removeParked(live, id, canceledBy(event.data.reason, HOST.causeUser))
-          void flush().then(() => current.awaitingFlush.delete(id), () => warn(MAIL_WAKE.unavailable))
-        } catch { warn(MAIL_WAKE.unavailable) }
-      })
-    }
+    if (event.type === HOST.turnEnd) current.attempt = undefined
   }
-  async function preStep({ agent, messages, turn }, next) {
-    const current = state
+  // A pre-upgrade notice is never admitted directly, even if a late host restore escaped prepare.
+  async function preStep({ agent }, next) {
     const decision = await next()
-    if (decision.kind !== HOST.enter || agent !== current?.live) return decision
-    const attempt = current.attempt
-    const isOwnTurn = attempt && !attempt.revoked && messages.length === 1 && messages[0]?.id === attempt.id && current.claims.has(attempt.id) && (attempt.turn ?? turn) === turn
-    const filtered = decision.messages.filter((message) => {
-      if (!isMailNoticeMessage(message)) return true
-      if (isOwnTurn && message.id === attempt.id && hasMailGuard(agent) && allows(attempt.key, PHASE.admission, attempt.binding)) {
-        attempt.turn = turn
-        return true
-      }
-      if (current.claims.has(message.id)) unarm(agent, message.id)
-      return false
-    })
-    return filtered.length === decision.messages.length ? decision : { ...decision, messages: filtered }
+    if (decision.kind !== HOST.enter || agent !== state?.live) return decision
+    const messages = decision.messages.filter((message) => !legacyMail(message))
+    return messages.length === decision.messages.length ? decision : { ...decision, messages }
+  }
+  // The ordinary driver reports write errors for recovery. For admitted mail the same
+  // write must also succeed before the model can see any part of this turn.
+  function admission(id, write) {
+    if (state?.attempt?.id === id) state.admissions.set(id, write)
   }
   async function* checkpoint(current, options, next) {
-    await flush()
+    await Promise.all([flush(), ...current.admissions.values()])
+    current.admissions.clear()
     current.awaitingFlush.clear()
     options.signal?.throwIfAborted()
     yield* next()
@@ -244,55 +287,25 @@ export function createMailWake({ ctx, flush, persistStop, stopJournal, mayRun, h
     }
     if (result === PARKED) return DELIVERY.pending
     if (result === DELIVERY.pending || result === DELIVERY.unresolved) return result
-    return entry.state === 'accepted' ? DELIVERY.unresolved : DELIVERY.pending
+    return entry.state === MAIL_WAKE.accepted ? DELIVERY.unresolved : DELIVERY.pending
   }
 
-  async function handoff(live, entry) {
-    const current = state
-    if (current?.live !== live || !hasMailGuard(live) || typeof live.runMaintenance !== 'function' || typeof live.cancel !== 'function' || typeof live.inbox?.remove !== 'function') return false
-    const binding = policy
-    let task
-    let releaseSignal
-    try {
-      task = live.runMaintenance(async (signal) => {
-        const onStop = () => {
-          if (signal.reason?.kind !== HOST.causeUser || closed() || state !== current) return
-          // A maintenance Stop emits no turn/end. Fence all history through the last
-          // appended event; only a newer trusted input or explicit owner resume clears it.
-          recordStop(current, live.session.seq - 1, true)
-          void saveStop().catch(() => warn(MAIL_WAKE.unavailable))
-          revoke(current, true)
-        }
-        signal.addEventListener('abort', onStop, { once: true })
-        releaseSignal = () => signal.removeEventListener('abort', onStop)
-        if (signal.aborted) onStop()
-        if (signal.aborted || current.attempt || !allows(entry.dedupeKey, PHASE.handoff, binding)) return false
-        // A queued human/event turn must not consume the mail. Never hand off behind it.
-        if (live.inbox.nextTurn.length || live.inbox.nextStep.length) return false
-        const attempt = { id: entry.message.id, key: entry.dedupeKey, binding }
-        current.attempt = attempt
-        try {
-          live.followup(entry.message)
-          // Synchronous inbox listeners can revoke consent before maintenance releases the wake.
-          if (signal.aborted || attempt.revoked || !allows(entry.dedupeKey, PHASE.admission, binding)) {
-            removeParked(live, attempt.id, signal.reason?.kind === HOST.causeUser)
-            current.attempt = undefined
-            return false
-          }
-          return true
-        } catch (error) {
-          current.attempt = undefined
-          removeParked(live, attempt.id)
-          throw error
-        }
-      })
-    } catch { return false } // Another turn or another plugin's maintenance owns true idle.
-    try { return await task } finally { releaseSignal?.() }
+  // Only a hash goes into the durable queue and the message source. The original quoted
+  // projection stays in the private journal until its outcome has been made durable.
+  const wakeSource = Object.freeze({
+    origin: WAKE_ORIGIN.mail, isCurrent, settle, maintenance, presented, admit, admission, unarm,
+    present(record) { return [{ type: NOTICES.textBlock, text: lookup(record.key).text }] },
+    restored(record) { if (state?.attempt?.record === record) state.attempt = undefined },
+  })
+
+  function evidence(entry) {
+    const result = state?.history.get(entry.dedupeKey)
+    if (result) return result.textHash === entry.textHash ? result.delivery : DELIVERY.unresolved
   }
 
   /** Whether an owner Stop holds mail wakes now (synchronous, so mail triage can show it without a hand-off attempt). */
   const stopped = () => stop?.locked === true
-  return Object.freeze({ hydrateStop, prepare, register, allows, outcome, handoff, resumeAfterStop, stopped, refresh, close() {
+  return Object.freeze({ hydrateStop, prepare, register, allows, outcome, evidence, wakeSource, matchesSession, resumeAfterStop, stopped, refresh, close() {
     revoke(state)
     for (const dispose of off) dispose()
   } })
