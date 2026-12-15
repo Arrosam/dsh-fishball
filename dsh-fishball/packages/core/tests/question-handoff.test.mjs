@@ -39,3 +39,16 @@ test('Trailing content invalidates an attachment reply', async t => {
   await projected(w, wake)
   assert.deepEqual(w.questions.list().map(card => card.cardId), [reply.cardId])
 })
+
+test('One dismissal publishes both returned questions once', async t => {
+  const agent = new AdmittingManager()
+  const w = await worldFor(t, { agent })
+  const reply = await file(w, 'first', 'second')
+  const wake = await sendAnswers(w, agent, [reply], { admit: false })
+  const notices = []
+  w.questions.onChange(() => notices.push(w.questions.list()))
+  await agent.dismiss(wake)
+  await projected(w, wake)
+  assert.equal(notices.length, 1)
+  assert.deepEqual(notices[0][0].questions.map(q => q.id), ['first', 'second'])
+})

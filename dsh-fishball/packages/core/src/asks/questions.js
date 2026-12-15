@@ -450,7 +450,10 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     }
     applied.add(seq)
     claims.delete(claimId(payloadRef))
-    publish()
+    // Projections run one member at a time. Notify only after this settlement's
+    // remaining answers have landed, including on replay after a partial write.
+    const entry = queue.unapplied().find(({ members }) => members.some(member => member.seq === seq))
+    if (!entry?.members.some(member => member.origin === WAKE_ORIGIN.cardAnswer && !applied.has(member.seq))) publish()
   }
   const wakeSources = Object.freeze([
     { origin: WAKE_ORIGIN.cardAnswer, isCurrent, present: answerBlocks,
