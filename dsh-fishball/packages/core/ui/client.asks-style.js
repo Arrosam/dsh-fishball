@@ -150,10 +150,9 @@ window.__ModuleLoader__.load({
         `.${C.optSeat}{position:relative;min-width:0}`,
         // An option is two columns: a fixed seat for its selection mark at the button's start, then its text. The marks of
         // every option thus share one left edge (the owner, 2026-12-15: centring mark and text as ONE row put each mark at
-        // a different x, a ragged diagonal), while the text still reads centred in the card (the owner's earlier ruling,
-        // 2026-12-15: off-centre options are a defect): the text column reserves the mark's seat again at its end, so its
-        // content box is symmetric about the button's centre line. Both parts are centred vertically
-        // (option-centre.test.mjs). --fb-mark is the mark's side, --fb-mark-gap the space beside it.
+        // a different x, a ragged diagonal), and the text is LEFT aligned right after the mark column (the owner, 2026-12-15,
+        // "向左对齐"). His earlier "居中" meant VERTICAL centring (上下居中): align-items centres the mark and the text block
+        // in the row, for a one-line and a wrapped label alike; nothing centres horizontally (option-centre.test.mjs). --fb-mark is the mark's side, --fb-mark-gap the space beside it.
         `.${C.option}{--fb-mark:16px;--fb-mark-gap:10px;display:grid;grid-template-columns:var(--fb-mark) minmax(0,1fr);column-gap:var(--fb-mark-gap);align-items:center;width:100%;min-height:40px;padding:8px 12px;border:0;border-radius:var(--dsw-radius-sm);background:var(--fb-card);box-shadow:inset 0 0 0 1px var(--dsw-alias-border-l3);text-align:start;color:var(--dsw-alias-label-primary);font:inherit;cursor:pointer;transition:background var(--fb-t),box-shadow var(--fb-t),transform 120ms var(--fb-ease)}`,
         `.${C.option}:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-solid);box-shadow:inset 0 0 0 1px var(--dsw-alias-border-l4)}`,
         `.${C.option}:active:not(:disabled){transform:scale(.985)}`,
@@ -163,10 +162,9 @@ window.__ModuleLoader__.load({
         `.${C.option}[aria-checked=true]{background:color-mix(in srgb,var(--fb-kind) 10%,var(--fb-card));box-shadow:inset 0 0 0 1.5px var(--fb-kind)}`,
         `.${C.option}[aria-checked=true] .${C.mark}{box-shadow:inset 0 0 0 5px var(--fb-kind)}`,
         `.${C.option}[${A.multi}][aria-checked=true] .${C.mark}{background:var(--fb-kind) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.5 2.5L12 5.5' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");box-shadow:none}`,
-        // Every line of the label, the approval note and the description is centred (a wrapped label's box spans the
-        // column, so each of its lines centres; the owner, 2026-12-15: a three-line label sat left). An unbroken line wraps
-        // inside the column rather than widening the row past the card.
-        `.${C.optBody}{display:grid;gap:2px;justify-items:center;min-width:0;padding-inline-end:calc(var(--fb-mark) + var(--fb-mark-gap));text-align:center;overflow-wrap:anywhere}`,
+        // The label, the approval note and the description all start at the text column's start edge, every line flush
+        // left. An unbroken line wraps inside the column rather than widening the row past the card.
+        `.${C.optBody}{display:grid;gap:2px;justify-items:start;min-width:0;text-align:start;overflow-wrap:anywhere}`,
         `.${C.optBody} b{font:var(--dsw-font-xs-strong-13)}`,
         `.${C.optBody} span{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12)}`,
         `.${C.option}[aria-checked=true] .${C.optBody} span{color:var(--dsw-alias-label-secondary)}`,
