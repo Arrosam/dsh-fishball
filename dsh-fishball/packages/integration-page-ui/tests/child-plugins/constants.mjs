@@ -83,7 +83,7 @@ export const PAGE = Object.freeze({
   tabsId: ':r5:',
   viewport: Object.freeze({ width: 1280, height: 800 }),
   /** DSH's CSS-module class prefix, read from its own sheet ('.<prefix>toolbar{'). */
-  modulePrefix: /\.([A-Za-z0-9-]+_)toolbar\{/,
+  modulePrefix: /\.([A-Za-z0-9_-]+_)toolbar\{/,
   /** The marker the drawn elements carry for the probe (an extra data attribute DSH does not use). */
   marker: 'data-fbtest',
   toolbarMarker: 'toolbar',
