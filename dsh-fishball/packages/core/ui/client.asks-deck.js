@@ -71,6 +71,8 @@ window.__ModuleLoader__.load({
       const sameIds = (left, right) => left.length === right.length && left.every((id, index) => id === right[index])
       /** Whether DSH's composer `now` (useComposerState, or undefined) still holds exactly the snapshot `draft`. */
       const holdsDraft = (now, draft) => now?.sessionId === draft.sessionId && now.draftRev === draft.draftRev && now.draft === draft.draft && sameIds(now.attachmentIds, draft.attachmentIds)
+      /** Whether the last post (an answer or a round's close) failed: its request is kept for Retry, and nothing is in flight. */
+      const failedOf = ({ pending, posting, finishing }) => Boolean(pending) && !posting && !finishing
 
       /** The deck's shared model: one frame stream, one store, one press store, for both slot trees. */
       function createDeck({ ctx }) {
@@ -164,7 +166,7 @@ window.__ModuleLoader__.load({
         const refused = (reply) => reply?.body?.ok === false && (reply.status === ASKS_UI.http.ok || ASKS_UI.http.refusals.includes(reply.status))
         const closeIntent = ({ sessionId, deckId }) => ({ sessionId, deckId, close: true })
 
-        // Only an explicit dismissal creates a close intent. The body must be replayed
+        // Only a dismissal or sendQueued creates a close intent. The body must be replayed
         // first if the answer response was lost, even when its card has disappeared.
         async function finishRound() {
           const { pending, posting, finishing } = store.get()
@@ -236,7 +238,10 @@ window.__ModuleLoader__.load({
                 if (pending?.close) {
                   hide()
                   if (!pending.body) await finishRound()
-                } else if (taken && !visibleOrder().length) closeAfter()
+                } else {
+                  if (taken && !visibleOrder().length) closeAfter()
+                  sendQueued()
+                }
               }
             }
           }
@@ -552,8 +557,8 @@ window.__ModuleLoader__.load({
           if (port?.anchor) focusComposer(port.anchor)
         }
 
-        // Visual teardown is never a queue operation. Only owner gestures (including
-        // Finish on a restored pile) enter here. Keep the expanded card during capture.
+        // Visual teardown is never a queue operation. Only owner gestures enter here
+        // (queued answers go out by sendQueued). Keep the expanded card during capture.
         function close() {
           const { posting, pending, finishing, open, closing } = store.get()
           const round = liveRound()
@@ -564,6 +569,21 @@ window.__ModuleLoader__.load({
           if (posting) return
           hide()
           return retry()
+        }
+
+        /**
+         * Sends the queued answers without a control to press (the owner, 2026-12-16: the Finish round button is gone,
+         * sending is a hidden mechanism). Once core holds answers for the live round, nothing is posting and the last
+         * post did not fail, the round closes by itself; a pile restored with held answers too. A failure keeps its
+         * Retry and stops this until the owner retries, so a refused close never loops. The window stays as it is:
+         * this is no dismissal, and core's next frame carries the unanswered cards under the next round.
+         */
+        function sendQueued() {
+          const state = store.get()
+          const round = liveRound()
+          if (!round?.queuedCount || state.posting || state.finishing || failedOf(state)) return
+          store.set({ pending: closeIntent({ sessionId: round.managerSessionId, deckId: round.deckId }) })
+          void finishRound()
         }
 
         let connected = false
@@ -587,7 +607,8 @@ window.__ModuleLoader__.load({
           const state = store.get()
           // Nothing left to answer here (answered elsewhere, withdrawn): the window closes.
           if (state.open && !visibleOrder(state).length && !state.posting) finish()
-          if (!state.pending || state.posting) return
+          if (!state.pending) return sendQueued()
+          if (state.posting) return
           // A second tab can end the round before this tab's close response arrives.
           // Do not block the new round on that response or close it by accident.
           if (!state.pending.body && state.pending.deckId !== frame.deckId) store.set({ pending: null, finishing: false })
@@ -1064,19 +1085,20 @@ window.__ModuleLoader__.load({
       // Only core's live frame counts accepted answers. A retry stays reachable even
       // when the last card has already left the frame or only passive rows remain.
       function queueLine(deck, { copy, frame, state, health }) {
-        const { pending, posting, finishing, closedDeck } = state
+        const { pending, finishing, closedDeck } = state
         const count = frame.queuedCount
-        const failed = pending && !posting && !finishing
+        const failed = failedOf(state)
         const refresh = !frame.deckId && health === kit.HEALTH.live
         if (!count && !failed && !finishing && !refresh) return null
         const note = refresh ? copy.refresh : finishing ? copy.closing : failed ? (pending.body ? copy.uncertain : copy.closeFailed) : null
         return h('div', { className: C.sentLine, role: 'status', [HOOK.queued]: count },
           count ? h('span', null, copy.queued(count)) : null,
           note ? h('span', null, note) : null,
-          !finishing && !posting && !refresh && frame.deckId !== closedDeck ? h(kit.ui.Button, {
+          // The only control here: queued answers go out by themselves (sendQueued), never by a press.
+          failed && !refresh && frame.deckId !== closedDeck ? h(kit.ui.Button, {
             type: 'button', size: 'sm', variant: 'outline', disabled: health !== kit.HEALTH.live,
-            [failed ? HOOK.retry : HOOK.finish]: true, onClick: failed ? deck.retry : deck.close,
-          }, failed ? copy.retry : copy.finish) : null)
+            [HOOK.retry]: true, onClick: deck.retry,
+          }, copy.retry) : null)
       }
 
       /** The open window, drawn in the dock above DSH's composer (no takeover: the composer stays visible). */

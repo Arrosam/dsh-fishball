@@ -432,8 +432,6 @@ deckCase('DECK-OUTSIDE-ST-03', 'Escape and idle', 'UI-3: Escape in DSH\'s editor
  * `scripted`: an Escape keydown dispatched on the body with `init` (IME flags a trusted press cannot carry).
  */
 const ESC = Object.freeze({
-  /** The deck's visible close control (Finish, shown while the round holds an answer). */
-  finish: '[data-fishball-deck-finish]',
   field: (attrs) => '(() => { const host = document.querySelector(' + JSON.stringify(PAGE.sidebar) + ').parentElement; const e = document.createElement("div"); e.tabIndex = 0; e.textContent = "FBTEST-ESC field"; for (const [k, v] of Object.entries(' + JSON.stringify(attrs) + ')) e.setAttribute(k, v); host.appendChild(e); e.focus(); return document.activeElement === e })()',
   claim: (how) => '(document.activeElement?.blur?.(), document.body.addEventListener("keydown", (e) => { if (e.key === "Escape") e[' + JSON.stringify(how) + ']() }, { once: true }), true)',
   scripted: (init) => '(document.activeElement?.blur?.(), document.body.dispatchEvent(new KeyboardEvent("keydown", Object.assign({ key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true }, ' + JSON.stringify(init) + '))), true)',
@@ -461,20 +459,47 @@ for (const [row, closes, press] of ESCAPES) {
   })
 }
 
-deckCase('DECK-ESCAPE-ST-01', 'the close control from the editor', 'With the focus in DSH\'s editor: one answer sent (the round holds it, the visible Finish control shows); Escape there keeps the window open; a click on Finish closes it and posts deck-close', async (t) => {
-  const cards = freeCards(3, 'FBTEST-FIN')
+/**
+ * Queued answers go out by themselves (the owner, 2026-12-16: no Finish round button, no control to press). QUEUED.watch
+ * records, from before core's frame lands, every button the queue line ever draws and any element of the removed Finish
+ * hook, so a control that shows for one frame is caught too.
+ */
+const QUEUED = Object.freeze({
+  line: '[data-fishball-deck-queued]',
+  removedFinish: '[data-fishball-deck-finish]',
+  watch: '(window.__fbtestQueued = [], new MutationObserver(() => { for (const el of document.querySelectorAll("[data-fishball-deck-queued] button, [data-fishball-deck-finish]")) window.__fbtestQueued.push(el.outerHTML) }).observe(document.body, { subtree: true, childList: true, attributes: true }), true)',
+  seen: 'window.__fbtestQueued',
+  lineButtons: 'Array.from(document.querySelectorAll("[data-fishball-deck-queued] button")).map((b) => ({ retry: b.hasAttribute("data-fishball-deck-retry"), text: b.textContent }))',
+  retryWord: 'Retry',
+})
+
+deckCase('DECK-QUEUED-ST-01', 'queued answers go out without a click', 'One answer held, nothing posting, no failure → no Finish control is ever drawn and deck-close is posted with no click; the window stays open (Escape in DSH\'s editor still keeps it). Then an answer held beside a failed post → the line draws Retry only, and the round is not closed while the failure stands', async (t) => {
+  const cards = freeCards(3, 'FBTEST-QUEUED')
   const d = await opened(t, deckFrame(cards))
+  assert.equal(await d.run(QUEUED.watch), true, 'precondition: the watch is installed')
   await d.focusEditor()
-  await answer(d, 'FBTEST-FIN first')
-  // Core's next frame for the round: the answered question gone, the round's held count stamped on delivery.
+  await answer(d, 'FBTEST-QUEUED first')
+  // Core's next frame for the round: the answered question gone, the round's held count (1) stamped on delivery.
   await d.deliver(deckFrame(cards.slice(1)))
-  const shown = await untilValue(() => d.run('document.querySelector(' + JSON.stringify(ESC.finish) + ') !== null'), Boolean)
-  assert.equal(shown, true, 'precondition: the Finish control shows once an answer is held')
+  const closes = await untilValue(() => d.closes(), (list) => list.length === 1)
+  assert.equal(closes.length, 1, 'one deck-close posted without any click')
+  await sleep(QUIET_MS)
+  assert.deepEqual(await d.run(QUEUED.seen), [], 'no button and no Finish control drawn on the queue line')
+  assert.equal(await d.run('document.querySelector(' + JSON.stringify(QUEUED.removedFinish) + ') === null'), true, 'no Finish control')
   await d.focusEditor()
   await d.key('Escape')
-  await assertStaysOpen(d, 'Escape in DSH\'s editor with an answer held')
-  assert.deepEqual(await d.closes(), [], 'Escape in the editor posted no deck-close')
-  await d.clickOn(ESC.finish)
-  await assertClosed(d, 'Finish clicked')
-  assert.equal((await d.closes()).length, 1, 'Finish posted one deck-close')
+  await assertStaysOpen(d, 'the round closed by itself, then Escape in DSH\'s editor')
+  assert.equal((await d.closes()).length, 1, 'the hidden close posted exactly once')
+
+  // The next round (cards 2, 3): card 2 is taken but core's frame waits; card 3's post gets no answer at all (failed).
+  await answer(d, 'FBTEST-QUEUED second')
+  await d.reply({ network: true })
+  await answer(d, 'FBTEST-QUEUED third')
+  // Core's frame now holds card 2's reply (queued count 1) beside the failed post.
+  await d.deliver(deckFrame(cards.slice(2)))
+  const buttons = await untilValue(() => d.run(QUEUED.lineButtons), (list) => list.length > 0)
+  assert.deepEqual(buttons, [{ retry: true, text: QUEUED.retryWord }], 'a failed post draws Retry, the line\'s only control')
+  await sleep(QUIET_MS)
+  assert.equal((await d.closes()).length, 1, 'no hidden close while the failed post stands')
+  assert.equal(await d.run('document.querySelector(' + JSON.stringify(QUEUED.removedFinish) + ') === null'), true, 'no Finish control beside Retry')
 })

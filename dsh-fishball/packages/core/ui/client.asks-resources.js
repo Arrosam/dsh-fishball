@@ -136,7 +136,7 @@ window.__ModuleLoader__.load({
         // deck looks up again (the image viewer), and stable handles for the tests and the lab.
         hook: Object.freeze({
           pile: 'data-fishball-asks', stale: 'data-fishball-asks-stale', toggle: 'data-fishball-asks-toggle', pileCount: 'data-fishball-asks-count',
-          deck: 'data-fishball-deck', queued: 'data-fishball-deck-queued', finish: 'data-fishball-deck-finish', retry: 'data-fishball-deck-retry',
+          deck: 'data-fishball-deck', queued: 'data-fishball-deck-queued', retry: 'data-fishball-deck-retry',
           card: 'data-fishball-deck-card', front: 'data-fishball-deck-front', context: 'data-fishball-deck-context', detail: 'data-fishball-deck-detail',
           option: 'data-fishball-deck-option', skip: 'data-fishball-deck-skip', viewer: 'data-fishball-deck-viewer',
           pickWarning: 'data-fishball-deck-pick-warning',
@@ -235,7 +235,7 @@ window.__ModuleLoader__.load({
       const PICK_CLEARS = '再次点击以覆盖已输入文本'
       const queueCopy = Object.freeze({
         queued: (count) => count + (count === 1 ? ' reply queued' : ' replies queued'),
-        finish: 'Finish round', retry: 'Retry', closing: 'Finishing round…',
+        retry: 'Retry', closing: 'Finishing round…',
         uncertain: 'Answer not confirmed.', closeFailed: 'Round not closed.',
         refresh: 'Refresh to answer these questions.',
       })
