@@ -368,7 +368,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
         return refusal(REFUSAL.alreadySettled)
       }
       if (versionOf(record) !== version) return expired()
-      const answers = answersOf(record.questions, input)
+      const answers = answersOf(record.questions, input, { projected: Boolean(record.source) })
       if (!answers || (record.source && answers.some(isSkip))) return invalid()
       const open = new Set(pendingOf(record).map(({ id }) => id))
       for (const answer of answers) {

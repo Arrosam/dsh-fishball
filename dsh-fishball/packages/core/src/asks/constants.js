@@ -84,7 +84,7 @@ export const QUESTION_CARD = Object.freeze({
     + 'A user message without that envelope answers no question: it is an ordinary message, and your questions stay pending. To ask the user to approve a high-risk permission request, use one single-choice question with request {sessionId, requestId} (the request\'s approvalId, or a prompt\'s promptId) and choiceRequired: true, whose approving option has approve: true (its other options then need the user\'s text: rejecting is never a bare choice); then cite that cardId and question id as userApproval in the allow of that very request.'
     + ' When a question asks the user about a managed session\'s request, set about {sessionId, requestId} (requestId: the request\'s approvalId): that request is then not reminded while the question is open.'
     + ' For a multi-choice question set multi_select: true (snake_case): the user may tick several options, and the answer lists them all.'
-    + ' An answer may carry a chosen option and the user\'s note (custom) together. Set choiceRequired: true when the user must pick an option (text alone is then not an answer); set needsNote: true on an option that needs the user\'s text with it.'
+    + ' An answer may carry a chosen option and the user\'s note (custom) together. Set needsNote: true on an option that needs the user\'s text with it.'
     + ' For information that needs no reply, file a notice question: set notice: true and give no options (never invent acknowledgement or OK options); the card shows only Skip. A notice takes no options, multi_select or request.',
   answerPrefix: 'Fishball question card answer: ',
   /** The readable lines above the envelope (questions.js replyText): "Answered: 测试 1 → 能看到". */
