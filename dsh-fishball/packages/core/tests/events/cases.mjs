@@ -722,11 +722,11 @@ function registerDecisionCases() {
     assert.equal(r.modelRequestsTotal, 1)
     assert.deepEqual([r.restart.admissions, r.restart.requestsAfterRestart, r.restart.modelRequestsTotal], [1, 0, 1])
   })
-  // Decision 2026-11-14 (crash window) A: documented R-EVT-03 exception. A crash between the durable
-  // admission and core's `admitted` record re-delivers once; the first copy reached no model.
-  crashRow(ID.dt03, `9b (${D.d4}, admission/ledger window)`, 'the session holds the admission, core\'s admitted record has not landed → crash → restart: two admissions, the first reached no model (decision 2026-11-14 (crash window) A: documented R-EVT-03 exception)', 'admissionLedgerWindow', (r) => {
+  // DESIGN.md “Admission and recovery”: settlement precedes the ledger projection.
+  crashRow(ID.dt03, `9b (${D.d4}, admission/ledger window)`, 'crash during ledger projection → replay the projection and continue the same session without admitting the event again', 'admissionLedgerWindow', (r) => {
     assert.equal(r.window?.durable, true, 'harness: the admission was not durable at the cut ' + JSON.stringify(r.window))
-    assert.equal(r.admissions, 2, 'admissions in total (the documented exception)')
+    assert.ok(r.acked && r.ledgerStates.includes(CORE.admitted))
+    assert.equal(r.admissions, 1, 'one admission across both processes')
     assert.equal(r.modelRequestsTotal - r.modelRequestsAfterRestart, 0, 'model requests carrying the event before the crash')
     assert.equal(r.modelRequestsTotal, 1, 'model requests carrying the event, both processes')
   })

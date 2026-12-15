@@ -92,7 +92,8 @@ export function fakeAgent() {
     busy: false,
     get status() { return agent.busy ? DSH.running : DSH.idle },
     followups: [],
-    session: { id: 'fbtest-unit-session' },
+    get id() { return this.session.id },
+    session: { id: 'fbtest-unit-session', header: { createdAt: Date.now() } },
     inbox: { nextTurn: [], nextStep: [], remove() {} },
     ctx: {
       on(name, fn) {
