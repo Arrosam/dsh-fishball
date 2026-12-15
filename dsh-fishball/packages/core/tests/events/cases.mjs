@@ -561,16 +561,9 @@ const ackCount = (world, event) => world.link.state().acked[event.eventId] ?? 0
 /** The JSON-escaped form of `text`, as it appears inside a logged session event's data. */
 const inJson = (text) => JSON.stringify(text).slice(1, -1)
 
-/**
- * Decision 3's presenter faults: `present` fails the first `failures` calls for each event, and
- * `delay` records every requested wait. A held delay (`hold`) resolves only on `releaseAll()`, so a
- * case can keep one event inside its backoff.
- */
-function presenterFaults(failures, { hold = false } = {}) {
+function presenterFaults(failures) {
   const calls = new Map()
   const waits = []
-  const held = []
-  let releasedAll = false
   return {
     seam: {
       present: (event, base) => {
@@ -579,24 +572,11 @@ function presenterFaults(failures, { hold = false } = {}) {
         if (n <= failures(event)) throw new Error(FIXTURE.fault)
         return base(event)
       },
-      delay: (ms) => {
-        waits.push(ms)
-        if (!hold || releasedAll) return Promise.resolve()
-        const gate = Promise.withResolvers()
-        held.push(gate.resolve)
-        return gate.promise
-      },
+      delay: (ms) => waits.push(ms),
     },
     calls: (event) => calls.get(event.eventId) ?? 0,
     waits,
-    heldCount: () => held.length,
-    releaseAll: () => { releasedAll = true; for (const resolve of held.splice(0)) resolve() },
   }
-}
-/** Decision 3: the waits after failed attempts 1…`failed` (`backoffMs × backoffFactor^(n−1)`). */
-function backoffSeries(failed) {
-  const { backoffMs, backoffFactor } = CORE.presentRetry
-  return Array.from({ length: failed }, (_, i) => backoffMs * backoffFactor ** i)
 }
 
 /**
@@ -627,16 +607,10 @@ function endClaimingTurn(world, event, how) {
 function registerDecisionCases() {
   const st = (n, title, fn) => row(ID.st02, n, title, fn)
 
-  // ============================== decision 3: presenter retry and give-up (BVA on the failure count)
-  /** N − 1, N, N + 1 are read when the case runs: PRESENT_RETRY is the product's (PROPOSED). */
-  const FAILURES = [
-    ['k=N-1', () => CORE.presentRetry.attempts - 1],
-    ['k=N', () => CORE.presentRetry.attempts],
-  ]
-  for (const [label, failuresOf] of FAILURES) {
-    st(`10a (${D.d3}, ${label})`, `AcceptedBy(Fishball), the presenter fails ${label} times (N = PRESENT_RETRY.attempts): below N delivered after the backoff series; from N on given up with one notice`, async (t) => {
-      const N = CORE.presentRetry.attempts
-      const k = failuresOf()
+  // Queue rendering substitutes the safe notice in place, without retrying.
+  const N = 1
+  for (const k of [N - 1, N]) {
+    st(`10a (k=${k})`, 'one render: normal content on success, one safe notice on failure', async (t) => {
       const faults = presenterFaults(() => k)
       const world = await worldFor(t, { seam: faults.seam })
       const secret = FIXTURE.secret + (counter + 1)
@@ -650,35 +624,37 @@ function registerDecisionCases() {
       assert.equal(ackCount(world, event), 1, 'ack receipts for the event')
       if (k < N) {
         assert.equal(faults.calls(event), k + 1, 'presenter attempts')
-        assert.deepEqual(faults.waits, backoffSeries(k), 'requested backoff waits')
+        assert.deepEqual(faults.waits, [], 'requested backoff waits')
         assert.equal(JSON.stringify(admissions[0].data).includes(notice), false, 'a presented event was given up')
         assert.deepEqual(giveUps, [], 'a give-up was logged for a presented event')
       } else {
         assert.equal(faults.calls(event), N, 'presenter attempts (never more than N)')
-        assert.deepEqual(faults.waits, backoffSeries(N - 1), 'requested backoff waits')
+        assert.deepEqual(faults.waits, [], 'requested backoff waits')
         assert.ok(JSON.stringify(admissions[0].data).includes(notice), 'the one wake is not the give-up notice naming the event: ' + JSON.stringify(admissions[0].data))
         assert.equal(giveUps.length, 1, 'give-up log lines with REASON.presentGivenUp')
         assert.deepEqual(world.logsWith(secret), [], 'the event\'s payload was logged (R-SEC-02)')
       }
     })
   }
-  st(`10b (${D.d3})`, 'an event inside its presenter backoff does not hold up a later event: the later one is delivered first; the first is then given up with its one notice', async (t) => {
+  st('10b', 'a failed render and a later event reach successive model steps without retry', async (t) => {
     let first
-    const faults = presenterFaults((e) => (e.eventId === first.eventId ? Infinity : 0), { hold: true })
+    const faults = presenterFaults((e) => (e.eventId === first.eventId ? Infinity : 0))
     const world = await worldFor(t, { seam: faults.seam })
     first = nextEvent(EVENT_TYPE.message)
     const second = nextEvent(EVENT_TYPE.message)
     await publish(world, first)
-    await eventually(() => faults.heldCount() > 0, 'the first event is waiting in its backoff')
-    world.link.publish(second)
-    await eventually(async () => (await wakes(world, second)) === 1, 'the later event is delivered while the first one is in its backoff')
-    faults.releaseAll()
+    await world.settle()
+    await publish(world, second)
     await world.settle()
     assert.equal(await wakes(world, second), 1, 'wakes for the later event')
     const admissions = await world.admissions(first.marker)
     assert.equal(admissions.length, 1, 'wakes for the given-up event')
     assert.ok(JSON.stringify(admissions[0].data).includes(inJson(CORE.presentGivenUp(first.eventId, first.type))), 'the given-up event\'s wake is not its notice')
-    assert.equal(faults.calls(first), CORE.presentRetry.attempts, 'presenter attempts for the given-up event; requested waits ' + JSON.stringify(faults.waits))
+    assert.deepEqual([faults.calls(first), faults.calls(second)], [1, 1])
+    assert.deepEqual(faults.waits, [])
+    assert.equal(world.requests.length, 2)
+    assert.ok(world.requests[0].includes(first.marker))
+    assert.ok(world.requests[1].includes(second.marker))
     assert.deepEqual([ackCount(world, first), ackCount(world, second)], [1, 1], 'acked once each')
   })
 
