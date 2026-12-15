@@ -85,6 +85,8 @@ export const MAIN = Object.freeze({
     model: 'applying Fishball\'s model',
     id: 'applying Fishball\'s id setting',
     saveId: 'saving Fishball\'s generated id to its settings',
+    /** The TypeError of a second `fishballInstance.taskPort.register` while a port is held. */
+    taskPortHeld: 'fishball-core: a task port is already registered; withdraw it before registering another',
   }),
 })
 
