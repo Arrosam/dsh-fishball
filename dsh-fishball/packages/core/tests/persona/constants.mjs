@@ -85,6 +85,48 @@ export const AFTER_NON_WORD = Object.freeze(['chinese', 'space', 'end', 'asciiPu
 
 /** Chinese (full-width and CJK) punctuation marks: the persona rule covers these. */
 export const CHINESE_PUNCT = Object.freeze(['，', '。', '！', '？', '；', '：', '、', '）', '」', '”', '…', '—', '（', '【', '》'])
+/**
+ * Required task start (2026-12-16): the start rule the persona and the fishball-task-dispatch skill
+ * both state. Names are the requirement's own words.
+ */
+export const TASK_START_RULE = Object.freeze({
+  skillFile: path.join(PACKAGE_DIR, 'src', 'skills', 'fishball-task-dispatch', 'SKILL.md'),
+  /** The skill's sections start at a level-2 heading. */
+  sectionBreak: '\n## ',
+  startTools: Object.freeze(['session_start', 'watchdog_session_start']),
+  taskId: 'taskId',
+  attachTool: 'taskboard_attach',
+  /** One rule per row: [row name, pattern a passage of the rule must match]. */
+  rules: Object.freeze([
+    ['taskId required', /\brequire[sd]?\b[^.]*\btaskId\b/i],
+    ['stepId optional', /\bstepId\b[^.]*\boptional\b/i],
+    ['stepId follows taskboard_attach', /\bstepId\b[^.]*\bfollows\b[^.]*taskboard_attach/i],
+    ['unfinished procedure needs the step', /\bunfinished procedure\b[^.]*\bneeds?\b[^.]*\bstep/i],
+    ['the start attaches the new session', /\bstart itself attaches\b[^.]*\bnew session\b/i],
+    ['no attach for a session just started', /\bnever call\b[^.]*taskboard_attach[^.]*\bjust started\b/i],
+    ['a second attach is refused', /\bsecond attach\b[^.]*\brefused\b/i],
+    ['board-not-loaded is retryable', /\bboard-not-loaded\b[^.]*\bretryable\b/i],
+    ['no replacement session in another folder', /\bnever start a replacement session in another folder\b/i],
+  ]),
+  /** A sentence naming the attach tool may only forbid calling it. */
+  sentenceBreak: /(?<=[.:;])\s+/,
+  forbids: /\b(never|not)\b/i,
+  call: /\bcall\b/i,
+  /** Rules the change must keep (persona, then skill). */
+  keptPersona: Object.freeze([
+    'Never substitute another folder or Ungrouped.',
+    'On workspaceError, report the failure and existing session ID; do not start a replacement.',
+    'Pass the same arguments plus purpose and approvable scope.',
+    'use the skill tool to load and follow the standard fishball-task-dispatch skill',
+  ]),
+  keptSkill: Object.freeze([
+    '(`STEP_ALREADY_STAFFED`)',
+    '**its own step**',
+    'Omit `stepId` when there is no unfinished procedure.',
+    'release it with `session_release`. Never give it a second unit.',
+  ]),
+})
+
 /** Texts for the sentence-level cases. */
 export const BOLD_SENTENCES = Object.freeze({
   midLine: Object.freeze({ text: '状态：**还在进行中**：dsh 继续', strong: Object.freeze(['还在进行中']) }),
