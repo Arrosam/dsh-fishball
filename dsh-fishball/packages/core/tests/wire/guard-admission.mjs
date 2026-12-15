@@ -25,9 +25,16 @@ export function registerGuardAdmissionCases() {
     const mode = await h.call('managerTeamMode', scope)
     if (!mode) return t.skip('This DSH does not ship the native Team service')
     assert.equal(mode.enabled, false, 'Team mode defaults to off')
-    for (const name of TEAM_TOOLS) assert.ok(mode.registered.includes(name), 'registered for the manager: ' + name)
+    // Team mode now adds and removes the registrations themselves.
+    const assertTeam = ({ registered }, enabled) => {
+      for (const name of TEAM_TOOLS) assert.equal(registered.includes(name), enabled, 'registered for the manager: ' + name)
+    }
+    assertTeam(mode, false)
     const requests = () => h.call('requests', scope)
-    const setTeam = async (enabled) => assert.equal(await h.call('setManagerTeamMode', { ...scope, enabled }), enabled)
+    const setTeam = async (enabled) => {
+      assert.equal(await h.call('setManagerTeamMode', { ...scope, enabled }), enabled)
+      assertTeam(await h.call('managerTeamMode', scope), enabled)
+    }
 
     assert.deepEqual(await requests(), [], 'startup had no manager model step')
     const turn = async (extra) => assertOffered((await h.call('turn', scope))[C.first], extra)
