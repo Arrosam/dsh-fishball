@@ -26,6 +26,7 @@ import { BROWSER, chromeBinary, frontendStyles, measure, stopBrowser, themeSheet
 import { NAV_PAGE, navPage } from '../support/nav-page.mjs'
 import { AVATAR, PAGE_MARK } from '../support/brand.mjs'
 import { NAV } from './polish-constants.mjs'
+import { cssModule } from './frame-layout.mjs'
 import { control, statusItems, statusText } from './nav-cases.mjs'
 import { USER_TEXT_SDK, realUserText } from '../support/user-text-sdk.mjs'
 
@@ -175,19 +176,18 @@ const TABLE = Object.freeze({
   wideColumns: 16,
   plainColumns: 3,
   epsilon: 1,
+  /** Since DSH 0.3.0 the markdown sheet is a CSS module of the primitives client, no longer a page sheet. */
+  markdownModule: Object.freeze({ pkg: 'dsh-client-ui-primitives', name: 'MarkdownText' }),
 })
 const browserRow = (rowId, row, title, fn) => caseTest(rowId, row, title, async (t) => {
   if (!chromeBinary()) { t.skip(BROWSER.skipNoChrome); return }
   await fn(t)
 })
-/** DSH's markdown module classes (markdown block, table scroll wrapper, fill variant) from its page sheet. */
+/** DSH's markdown module classes (markdown block, table scroll wrapper, fill variant) and the sheet they live in. */
 function markdownClasses() {
-  const css = frontendStyles().sheets.join('\n')
-  const scroll = /\.(_tableScroll_([\w]+)_\d+)\b/.exec(css)
-  assert.ok(scroll, 'no DSH table scroll class in the page styles')
-  const hash = scroll[2]
-  const pick = (name) => new RegExp('\\.(_' + name + '_' + hash + '_\\d+)\\b').exec(css)?.[1]
-  return { scroll: scroll[1], markdown: pick('markdown'), fill: pick('tableFill') }
+  const { classes, css } = cssModule(TABLE.markdownModule.pkg, TABLE.markdownModule.name)
+  assert.ok(classes.tableScroll && css.includes('.' + classes.tableScroll), 'no DSH table scroll class in the markdown module')
+  return { scroll: classes.tableScroll, markdown: classes.markdown, fill: classes.tableFill, css }
 }
 /** A table as DSH's renderer writes it: wide (≥4 columns) gets md-table-wide and tabindex 0, else the fill variant. */
 function tableHtml(cls, columns, hook) {
@@ -203,7 +203,7 @@ function bubbleDocument(htmlAttrs, pageRules) {
   const message = '<div data-fbtest-row data-chat-flow-kind="' + TABLE.hooks.kind + '" data-chat-turn="1"><div data-slot="' + AVATAR.row.node + '" style="display:contents"><div ' + TABLE.hooks.bubble + ' data-fbtest-bubble>' + markdown + '</div></div></div>'
   // DSH's conversation column: a query container holding the centred message column (ChatView's own geometry).
   const column = '<div data-conversation-scroll style="container-type:inline-size;padding:16px;box-sizing:border-box;width:100%"><div data-fbtest-column style="--dsh-chat-content-width:' + TABLE.columnWidth + 'px;max-width:var(--dsh-chat-content-width);width:100%;margin:0 auto;display:flex;flex-direction:column">' + message + '</div></div>'
-  const sheets = [...frontendStyles().sheets, ...themeSheets(), ...pageRules]
+  const sheets = [...frontendStyles().sheets, ...themeSheets(), cls.css, ...pageRules]
   return '<!doctype html><html' + attrs + '><head><meta charset="utf-8">' + sheets.map((s) => '<style>' + s + '</style>').join('') + '</head><body style="margin:0"><div data-slot="' + AVATAR.row.conversation + '">' + column + '</div></body></html>'
 }
 const TABLE_PROBE = String(function probe() {
