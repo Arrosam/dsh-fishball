@@ -168,7 +168,7 @@ export function registerPtcCases() {
       const { ctx } = host
       world.registerProbe(ctx)
       for (const section of [FIXTURE.webSurface, FIXTURE.runtimeContext]) ctx.systemPrompt.section(section)
-      const { agent: other } = await ctx.agents.create({ meta: { cwd: world.home } })
+      const { agent: other } = await ctx.agents.create({ id: crypto.randomUUID(), meta: { cwd: world.home } })
       const before = await world.inspect(other)
       expectNative(before, FIXTURE.legacyQuestion)
       assert.ok(before.system.includes(FIXTURE.webSurface.text), 'ordinary session should retain the host web surface')
@@ -220,7 +220,7 @@ export function registerPtcCases() {
     assert.equal(program, PROBE_PROGRAM)
     const binding = bindings.find(({ global }) => global === FIXTURE.bindingNamespace)
     const results = await Promise.all(FIXTURE.samples.map((sample) => binding.functions[FIXTURE.probe](probeArgs(sample))))
-    return { logs: results }
+    return { output: results.map((text) => ({ type: 'text', text })) }
   }
 
   const programArgs = Object.freeze({ code: PROBE_PROGRAM, description: FIXTURE.programDescription })
@@ -234,7 +234,7 @@ export function registerPtcCases() {
       // Only the fake request port and carrier can grant this fixture authority: no actual escalation or file writes.
       t.mock.method(ctx.approval, 'request', async (request) => { approvals.push(request.agent.id); return FIXTURE.allowed })
       world.registerProbe(ctx)
-      const { agent: other } = await ctx.agents.create({ meta: { cwd: world.home } })
+      const { agent: other } = await ctx.agents.create({ id: crypto.randomUUID(), meta: { cwd: world.home } })
       const fishball = await managerAgent({ ctx, manager })
       const wider = { ...programArgs, ...FIXTURE.escalation }
       const denied = await world.call(fishball, FIXTURE.program, wider)
@@ -339,7 +339,7 @@ export function registerPtcCases() {
       assert.equal(agent.id, id)
       expectNative(await world.inspect(agent))
       assert.deepEqual(await world.inspect(host.preexisting), before)
-    }, { executor: 'ptc', beforeMount: async (ctx) => (await ctx.agents.create({ meta: { cwd: world.home } })).agent })
+    }, { executor: 'ptc', beforeMount: async (ctx) => (await ctx.agents.create({ id: crypto.randomUUID(), meta: { cwd: world.home } })).agent })
   }))
 
   caseTest(id, '', 'reapplying the core row keeps the live executor; a newly opened agent reads saved ptc=false', OPTIONS, (t) => withWorld(t, async (world) => {

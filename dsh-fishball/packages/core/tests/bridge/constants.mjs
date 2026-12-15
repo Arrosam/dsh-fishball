@@ -157,9 +157,9 @@ export const DSH = Object.freeze({
   persistence: 'dsh-session-persistence-jsonl',
   checkpoint: 'dsh-session-checkpoint-policy',
   agentLoop: 'dsh-agent-loop',
-  executor: 'dsh-tool-executor-native',
+  executor: 'dsh-tool-registry-native',
   sdkPlugins: Object.freeze([
-    'dsh-session', 'dsh-session-projection', 'dsh-agent',
+    'dsh-session-data-persisted', 'dsh-session-store', 'dsh-session-projection', 'dsh-agent',
     'dsh-system-prompt', 'dsh-tools', 'dsh-llm', 'dsh-storage',
   ]),
   /** dsh-llm StreamChunk / block / finish vocabulary. */
