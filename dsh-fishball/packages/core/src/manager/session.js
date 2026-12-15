@@ -186,10 +186,9 @@ function composePresentation(agentCtx, live, ptc, logger, options) {
   if (presentation === undefined) {
     presentation = { ready: (async () => {
       const direct = await installDirectReplies(agentCtx, live, logger, options)
-      // The preset stays unchanged for other sessions. Both registries read this inherited-tool mask.
-      const tools = agentCtx.get(MANAGER_PTC.tools)
-      const nativeAsk = QUESTION_CARD.nativeTool
-      if (tools?.get?.(nativeAsk, live) !== undefined) tools.restrict({ deny: [nativeAsk] })
+      // A PTC root only advertises run_code. Deny the inherited registration even when
+      // it is hidden behind that root or the preset contributes it later.
+      agentCtx.get(MANAGER_PTC.tools)?.restrict({ deny: [QUESTION_CARD.nativeTool] })
       const programmatic = await installManagerPtc(agentCtx, ptc())
       applyPersona(agentCtx.systemPrompt, programmatic, direct.welcome)
       installManagerMailGuard(agentCtx, live)
