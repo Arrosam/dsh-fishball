@@ -67,8 +67,9 @@ export function ops({ ctx, model, world }) {
   async function setHomePatch(patch, rowId) {
     fs.writeFileSync(homePatchFile, JSON.stringify(patch))
     const { loadProfileDirectory, readProfilePatches, reconcileProfilePatches } = await importRuntime(N.appBoot)
+    const { Context } = await importRuntime('cordis')
     const context = ctx.profileContext
-    await reconcileProfilePatches(ctx.root, readProfilePatches(N.dshName, context, loadProfileDirectory(N.dshName, context.dir, context.installAnchor)), N.dshName, [rowId])
+    await reconcileProfilePatches(ctx[Context.root], readProfilePatches(N.dshName, context, loadProfileDirectory(N.dshName, context.dir, context.installAnchor)), N.dshName, [rowId])
   }
   const setCore = (enabled) => ctx.pluginManager.setBundleEnabled(N.core, enabled)
   return {
