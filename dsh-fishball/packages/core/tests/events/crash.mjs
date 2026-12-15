@@ -15,7 +15,8 @@
  */
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
-import { CORE, DSH, EVENT_TYPE, FIXTURE, TOOL, WAIT } from './constants.mjs'
+import { CORE, DSH, EVENT_TYPE, FIXTURE, SOURCE, TOOL, WAIT } from './constants.mjs'
+import { connectorRefs } from './wake-driver.mjs'
 import { until } from 'fishball-test-helpers/wait'
 import { busyGate, contributedType, durablyAdmitted, forgetSession, makeEvent, openWorld, readLines, startBusy } from './world.mjs'
 
@@ -70,7 +71,10 @@ export const SCENARIO = Object.freeze({
 })
 
 /** Whether core's message for `event` waits in `agent`'s DSH inbox (either pending list). */
-export const pendingIn = (agent, event, source) => [...agent.inbox.nextTurn, ...agent.inbox.nextStep].some((m) => m.id === CORE.messageId(event.eventId, source))
+const carries = (event, source = SOURCE.a) => (message) => connectorRefs(message).some((ref) =>
+  ref.eventId === event.eventId && ref.targetId === source.targetId && ref.endpointEpoch === source.endpointEpoch)
+const pendingCopy = (agent, event, source) => [...agent.inbox.nextTurn, ...agent.inbox.nextStep].find(carries(event, source))
+export const pendingIn = (agent, event, source) => pendingCopy(agent, event, source) !== undefined
 /**
  * The "pending" cut (row 11e): when the driver wakes for core's message (`agent/status` running is
  * emitted synchronously, before the turn opens and claims), a hook cancels that wake and keeps the
@@ -94,7 +98,7 @@ const AT_RESTART = Object.freeze({
   // The user's ordinary message: its turn claims the stale copy too.
   userWakes: (world) => { world.agent.followup(world.userMessage(FIXTURE.userText, FIXTURE.userId)); return true },
   // The user removes the stale copy from DSH's inbox (a logged, canceled splice and a discard).
-  userRemoves: (world, event) => world.agent.inbox.remove(CORE.messageId(event.eventId)),
+  userRemoves: (world, event) => world.agent.inbox.remove(pendingCopy(world.agent, event)?.id),
 })
 /** The states (STATE values) of core's ledger records that name `event` (decision 4). */
 export function ledgerStates(world, event) {
@@ -259,7 +263,7 @@ async function child(root, name, phase) {
     ...atOpen,
     ledgerStates: ledgerStates(world, event),
     // Every time core's message for the event was queued in this session's inbox (both processes).
-    handOvers: log.filter((e) => e.type === DSH.inboxSpliced && (e.data?.inserted ?? []).some((m) => m.id === CORE.messageId(event.eventId))).length,
+    handOvers: log.filter((e) => e.type === DSH.inboxSpliced && (e.data?.inserted ?? []).some(carries(event))).length,
     // R-FIX-CORE F11: the second event's wakes, ledger states and ack; and every discard reason logged.
     ...(second === undefined ? {} : {
       secondAdmissions: (await world.admissions(second.marker)).length,
