@@ -1,4 +1,5 @@
 /** The registry is not evidence of admission; observe the tools actually offered to the model. */
+import { assertManagerDirectory } from '../support/core-world.mjs'
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { NATIVE_MANAGER } from '../support/core-world.mjs'
@@ -12,6 +13,7 @@ const WITH_TEAM = Object.freeze([...WITH_PROBE, ...TEAM_TOOLS].sort())
 const TEST = Object.freeze({ timeout: C.budget.boot + C.budget.call * 4 })
 function assertOffered(request, extra) {
   assert.ok(request, 'the scripted model did not receive the probe turn')
+  assertManagerDirectory(request.system)
   const nonCore = request.tools.filter((name) => !C.coreTools.includes(name) && !C.privateSkill.test(name)).sort()
   assert.deepEqual(nonCore, [...C.baseTools, ...C.memberTools, ...extra].sort())
 }

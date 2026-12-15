@@ -1,4 +1,5 @@
 /** Boot with an owner's manager-tool override and observe the real manager conversation. */
+import { assertManagerDirectory } from '../support/core-world.mjs'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { caseTest } from 'fishball-test-helpers/cases'
@@ -32,6 +33,7 @@ for (const { label, readImage, write, offered } of CASES) {
     const probe = async () => {
       const [request] = await h.call('turn', { sessionId })
       assert.ok(request, 'the manager did not complete a scripted turn')
+      assertManagerDirectory(request.system)
       const native = request.tools.filter((name) => !C.coreTools.includes(name) && !C.privateSkill.test(name))
       assert.deepEqual(native.sort(), [...offered].sort(), 'the owner override must actually take effect')
       const { messages } = await h.call('userMessages', { sessionId, kind: NOTICE.source })

@@ -15,6 +15,7 @@
  *
  * Shared by the wire, manager and direct-reply cases.
  */
+import assert from 'node:assert/strict'
 import http from 'node:http'
 import { createRequire } from 'node:module'
 import path from 'node:path'
@@ -34,6 +35,11 @@ export const corePackages = (more = []) => [{ dir: SHARED_DIR, name: CORE_WORLD.
 /** A home-level config row for cases that exercise home patch reconciliation. */
 export const corePatch = (config) => [{ id: CORE_WORLD.core, name: CORE_WORLD.main, config }]
 /** The direct native tool fixture, instead of a model script that calls run_code. */
+// DSH supplies the manager directory as required runtime context, not a callable tool.
+export function assertManagerDirectory(system) {
+  assert.match(system, /Current working directory: "[^"\n]+\/fishball\/assistant"\./)
+}
+
 export const NATIVE_MANAGER = Object.freeze({ ptc: false })
 
 const HTTP = Object.freeze({ get: 'GET', post: 'POST', json: 'application/json', cookieEnd: ';', cookieSeparator: '; ', tokenParam: 'token', encoding: 'utf8' })

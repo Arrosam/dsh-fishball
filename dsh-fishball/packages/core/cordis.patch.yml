@@ -98,7 +98,7 @@
 
 - insert:
     # Core's own agent preset for the manager: `read` and `read_image` (tool-fs with no write or
-    # edit); `working_directory` is DSH's global tool (dsh-base). Keep DSH's native ask tool in
+    # edit); DSH provides the directory in required runtime context. Keep DSH's native ask tool in
     # the preset for other sessions. Core masks it on the singleton manager's own tool scope.
     # No persona row: core composes the manager's persona in code on
     # create and on every resume (src/manager/persona.js).
