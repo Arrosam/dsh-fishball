@@ -23,7 +23,7 @@ export class ModelChoiceError extends Error {
 }
 
 /** No cached or hard-coded models/efforts: both consumers use the GUI's live host catalog. */
-export const modelCatalog = (ctx) => ctx.sessionController.modelCatalog()
+export const modelCatalog = (ctx) => ctx.modelController.catalog()
 /** The `provider/model` string of one exact route: what session_start's `model` takes. */
 export const modelRoute = (provider, model) => [provider, model].join(MODEL_SELECTION.routeSeparator)
 export const modelChoices = (catalog) => catalog.groups.flatMap((group) => group.models.map((model) => modelRoute(group.id, model.id)))

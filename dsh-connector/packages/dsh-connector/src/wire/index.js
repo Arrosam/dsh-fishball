@@ -59,7 +59,7 @@ import { createUiBackend } from '../ui/index.js'
 import { QUICK_ACCESS_SOURCE } from '../ui/constants.js'
 import { createQuickAccess } from '../ui/quick-access.js'
 import { WEB_SERVICE } from '../constants.js'
-import { LABEL, LOG, MISUSE, OPTIONAL_WIRE_SERVICE, ROUTE_KIND, TLS_FILE } from './constants.js'
+import { CONNECTOR_AUTH, LABEL, LOG, MISUSE, OPTIONAL_WIRE_SERVICE, ROUTE_KIND, TLS_FILE } from './constants.js'
 import { createSessionDomain } from './domain.js'
 import { withAckSignal } from './mailbox.js'
 import { createSessionNotes, createSessionSource, sessionExistsIn } from './sessions.js'
@@ -313,7 +313,7 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
     syncPhone()
 
     for (const route of [...tokenEndpoint.routes, Object.freeze({ kind: ROUTE_KIND, path: PATHS.mcp, handler: endpoint.handler })]) {
-      closers.push(webServer.register(route))
+      closers.push(webServer.register({ ...route, auth: CONNECTOR_AUTH }))
     }
 
     // Step 5: the host services and the owner-only pages.

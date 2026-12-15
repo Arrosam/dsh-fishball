@@ -91,6 +91,8 @@ export const TLS_FILE = Object.freeze({ encoding: 'utf8' })
 
 /** DSH WebRoute kind of the MCP route (design §3.1: `exact` beats DSH's `/api` prefix, spike S1 F3). */
 export const ROUTE_KIND = 'exact'
+/** These exact paths authenticate through connector OAuth, not a DSH browser session. */
+export const CONNECTOR_AUTH = 'anonymous'
 
 /** Programming errors (thrown, never shown to a user). */
 export const MISUSE = Object.freeze({

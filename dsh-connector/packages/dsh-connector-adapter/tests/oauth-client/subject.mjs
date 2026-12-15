@@ -55,7 +55,12 @@ const importPart = (sdk) => (name) => importSdk(sdk, DSH.scope + name)
  * system prompt and the tool registry (the adapter registers its sign-in tool there and the stock MCP
  * client its tools); `parts` also holds DSH's MCP client.
  */
-export const openHost = (sdk, root, { tools = false } = {}) => openHostWith(root, { importPart: importPart(sdk), plugins: tools ? DSH.toolPlugins : [], parts: [DSH.mcpClient] })
+export async function openHost(sdk, root, { tools = false } = {}) {
+  const host = await openHostWith(root, { importPart: importPart(sdk), plugins: tools ? DSH.toolPlugins : [], parts: [DSH.mcpClient] })
+  // The registry's module namespace carries its Cordis injection declaration.
+  if (tools) await host.ctx.plugin(await importPart(sdk)(DSH.nativeRegistry)).await()
+  return host
+}
 
 /** A fresh temp root removed by `scope`'s cleanup (dsh-test-support's guarded delete). */
 export const tempRoot = (scope, prefix = FIXTURE.tempPrefix) => tempRootWith(scope, prefix)
