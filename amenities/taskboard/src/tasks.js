@@ -112,7 +112,7 @@ export function rememberNotice(doc, { noticeId, taskIds, stepId, instruction, te
   for (const taskId of taskIds) {
     const id = stepId ?? taskId
     const change = closed ? { approval: noticeId } : {
-      edge: noticeId, ...(instruction ? { owner: { noticeId, text } } : {}),
+      edge: noticeId, ...(!watchId && { pendingKey: noticeId, latest: noticeId }), ...(instruction ? { owner: { noticeId, text } } : {}),
     }
     wakes[id] = { ...wakes[id], ...change }
   }

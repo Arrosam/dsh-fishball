@@ -59,6 +59,8 @@ export const unpaused = (doc) => (doc.paused ? { doc: { ...doc, paused: null } }
 const FACT = Object.freeze({
   source: Object.keys(WAKE_PRODUCER).find((id) => WAKE_PRODUCER[id] === WAKE_ORIGIN.board),
   end: ({ sessionId, seq }) => JSON.stringify([sessionId, seq]),
+  firstRepeat: 1,
+  ownerRepeat: (text, count) => `Task board: repeat ${count} of the owner's instruction below.` + WAKE_NOTICE.lineSeparator + text,
   repeat: (turn, taskId) => JSON.stringify([turn, taskId]),
   followUp: (id) => 'Task board: follow up on task ' + id + '.',
   journalKey: (id) => FACT.source + ':' + id,
@@ -86,7 +88,7 @@ const eligible = (task, unit, sessions, owner) => (unit === task && followsSteps
  * a presentation: after acceptance only the edge remains. A new run of the same step is new work.
  * A hold suspends an existing edge; releasing it cannot restart the queue's clock.
  */
-function derive(doc, { stateOf, held, newId }, turn) {
+function derive(doc, { stateOf, held, newId, restart }, turn) {
   const wakes = { ...doc.wakes }
   const facts = { ...doc.facts }
   const current = new Set()
@@ -94,6 +96,11 @@ function derive(doc, { stateOf, held, newId }, turn) {
   for (const task of doc.tasks) {
     const sessions = sessionsOf(doc, task.id, stateOf)
     const due = []
+    const ownerKey = wakes[task.id]?.owner?.noticeId
+    // Reopening a procedure already announces the task. Its newly open steps join the
+    // next follow-up, rather than starting separate turns alongside the instruction.
+    const reopening = ownerKey && facts[ownerKey]?.instruction && followsSteps(task)
+    let recovery
     for (const unit of taskUnits(task)) {
       const id = unit.id
       current.add(id)
@@ -105,6 +112,9 @@ function derive(doc, { stateOf, held, newId }, turn) {
       if (task.status !== STATUS.done) delete wake.approval
       if (!awaitsFishball(task, unit) || answered(own) || moved) {
         delete wake.edge
+        delete wake.pendingKey
+        delete wake.latest
+        delete wake.admission
         delete wake.owner
         delete wake.streak
         delete wake.run
@@ -117,20 +127,31 @@ function derive(doc, { stateOf, held, newId }, turn) {
       }
       if (!blocked && eligible(task, unit, own, wake.owner)) {
         if (!wake.edge) {
-          const noticeId = newId(SCHEDULE.notice.wake)
-          wake.edge = noticeId
-          // A newly observed need at turn end is covered by that task's one follow-up.
-          if (!turn) facts[noticeId] = { noticeId, taskIds: [task.id], wake: true, units: [{ id, edge: noticeId }] }
+          wake.edge = newId(SCHEDULE.notice.wake)
+          if (!turn && !reopening) {
+            const noticeId = wake.edge
+            wake.pendingKey = noticeId
+            wake.latest = noticeId
+            facts[noticeId] = { noticeId, taskIds: [task.id], wake: true, units: [{ id, edge: noticeId }] }
+          }
         }
-        due.push({ id, edge: wake.edge })
+        if (turn || !wake.pendingKey) {
+          if (wake.admission && restart.get(id) === wake.admission && !doc.paused) recovery ??= newId(SCHEDULE.notice.wake)
+          due.push({ id, edge: wake.edge })
+        }
       } else if (unit === task && followsSteps(task) && !wake.owner) delete wake.edge
       if (wake.edge && run !== undefined) wake.run = run
       if (Object.keys(wake).length) wakes[id] = wake
       else delete wakes[id]
     }
-    if (turn && due.length) {
-      const noticeId = FACT.repeat(turn, task.id)
-      facts[noticeId] = { noticeId, taskIds: [task.id], wake: true, turn, units: due }
+    const followUp = turn ?? recovery
+    if (followUp && due.length) {
+      const noticeId = FACT.repeat(followUp, task.id)
+      for (const { id } of due) {
+        wakes[id].pendingKey = noticeId
+        wakes[id].latest = noticeId
+      }
+      facts[noticeId] = { noticeId, taskIds: [task.id], wake: true, turn: followUp, units: due }
     }
   }
   for (const id of Object.keys(wakes)) if (id.startsWith(ID.step) && !current.has(id)) delete wakes[id]
@@ -156,6 +177,7 @@ function projection(doc, { stateOf, held }, available) {
     if (ref.closed) return task.status === STATUS.done && wake?.approval === key ? { ref, ready: open } : undefined
     if (ref.instruction) {
       const unit = unitOf(task, ref.stepId)
+      if (wake?.latest && wake.latest !== key) return undefined
       if (!unit || wake?.owner?.noticeId !== key || !awaitsFishball(task, unit)) return undefined
       const own = unitSessions(task, unit, sessions)
       if (answered(own)) return undefined
@@ -173,6 +195,8 @@ function projection(doc, { stateOf, held }, available) {
       if (ref.blockId) {
         if (unit.block?.id !== ref.blockId || unit.block.unlockedAt != null) continue
       } else if (!edge || prior?.edge !== edge || answered(own)) continue
+      // A later follow-up replaces the same unit in an older queued prompt.
+      if (!ref.blockId && task.status !== STATUS.watching && prior?.latest && prior.latest !== key) continue
       valid = true
       if (holds.has(id) || !canRemind(unit, own)) continue
       if (ref.blockId || eligible(task, unit, own, prior.owner)) units.push(unit)
@@ -196,7 +220,7 @@ function projection(doc, { stateOf, held }, available) {
           const owner = doc.wakes[unit.id]?.owner
           const step = task === unit ? null : unit
           if (step || !followsSteps(task)) lines.push(wakeEntry({ task, step, sessions, now: at, instruction: ref.blockId ? WAKE_TEXT.dependencyChanged : undefined }))
-          if (owner && ref.turn) lines.push(owner.text)
+          if (owner && ref.turn) lines.push(FACT.ownerRepeat(owner.text, owner.nextRepeat ?? FACT.firstRepeat))
         }
         return ref.blockId ? lines.join(WAKE_NOTICE.lineSeparator) : boardNotice(lines, { tasks: FACT.oneTask, now: at })
       })
@@ -222,6 +246,16 @@ function settleFact(doc, { key, seq, payloadRef, class: wakeClass, wake }, outco
     if (prior?.approval === key) {
       const { approval: _approval, ...rest } = prior
       next = { ...next, wakes: { ...next.wakes, [taskId]: rest } }
+    }
+    for (const { id } of ref.units ?? [{ id: ref.stepId ?? taskId }]) {
+      const current = next.wakes[id]
+      if (current?.pendingKey !== key) continue
+      const { pendingKey, admission, ...rest } = current
+      if (outcome === FACT.admitted) {
+        rest.admission = seq
+        if (ref.turn && rest.owner) rest.owner = { ...rest.owner, nextRepeat: (rest.owner.nextRepeat ?? FACT.firstRepeat) + 1 }
+      }
+      next = { ...next, wakes: { ...next.wakes, [id]: rest } }
     }
     if (outcome !== FACT.admitted || (legacy ? ref.wake === false : context) || ref.blockId || !doc.tasks.some((task) => task.id === taskId)) continue
     const ids = new Set([taskId, ...(ref.units ?? []).map(({ id }) => id)])
@@ -310,7 +344,9 @@ export function createBoardFacts({ store, manager, stateOf, held = () => new Set
     if (doc.closing) ids.add(doc.closing.taskId)
     return ids
   }
-  const options = { stateOf, newId: issue, held: holds }
+  // Only recover admissions inherited from the previous binding, never a live turn.
+  const restart = new Map(Object.entries(store.read().wakes).map(([id, wake]) => [id, wake.admission]))
+  const options = { stateOf, newId: issue, held: holds, restart }
   let pendingStop = false
   const available = () => !closed && !pendingStop && store.canWrite()
   const publications = publisher({ store, manager, warn, setTimer, clearTimer })
