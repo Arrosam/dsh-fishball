@@ -29,8 +29,14 @@ export const SDK = Object.freeze({
 /** DSH's own packages the in-process host adds (dsh-test-support's host composes the rest; both SDKs). */
 export const DSH = Object.freeze({
   scope: '@deepseek-ai/',
-  /** With `tools`: the system prompt, then the tool registry. */
-  toolPlugins: Object.freeze([Object.freeze({ name: 'dsh-system-prompt', export: 'SystemPrompt' }), Object.freeze({ name: 'dsh-tools' })]),
+  /** SystemPrompt now consumes session projections, backed by session data. */
+  toolPlugins: Object.freeze([
+    Object.freeze({ name: 'dsh-session-data', export: 'SessionDataService' }),
+    Object.freeze({ name: 'dsh-session-projection', export: 'SessionProjectionRegistry' }),
+    Object.freeze({ name: 'dsh-system-prompt', export: 'SystemPrompt' }),
+    Object.freeze({ name: 'dsh-tools' }),
+  ]),
+  nativeRegistry: 'dsh-tool-registry-native',
   mcpClient: 'dsh-mcp-client',
   /** R-OA-21 rule 9 / S7c S1: the credential file's mode. */
   fileMode: 0o600,
