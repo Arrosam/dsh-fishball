@@ -7,6 +7,8 @@ import { WAKE_NOTICE, ageText, letteredOptions, wakeNotice } from 'fishball-shar
 import { TOOL } from './constants/host.js'
 import { TEXT } from './constants/presentation.js'
 import { PROCEDURE } from './constants/procedures.js'
+// Staffing a unit: a new session through a start (which attaches it), or an existing one through taskboard_attach.
+import { TASK_START_TEXT as START } from './constants/transitions.js'
 import { isWatching, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { HOOK } from './blocks.js'
 import { allowedTargets, transitionRefusal } from './rules.js'
@@ -79,24 +81,24 @@ const OPTION = Object.freeze({
   done: option(`Finished, no review needed → status "${STATUS.done}" (it stops, releases and detaches its sessions).`, STATUS.done),
   // An option's text may name the unit's own sessions (design §8.2: "prompt session <sessionId>").
   prompt: option((own) => `Not finished → prompt session ${sessionIds(own)} to continue (a running session keeps it quiet).`),
-  attach: option(`Not finished → attach a session with ${TOOL.attach} and brief it (a running session keeps it quiet).`),
+  attach: option(`Not finished → ${START.fresh('its taskId')}, or ${START.existing()}, and brief it (a running session keeps it quiet).`),
   ask: option(`Needs the owner's decision → status "${STATUS.blocked}" with block {reason, hook: {kind: "${HOOK.feedback}", question}} (quiet until they answer).`, STATUS.blocked),
   wait: option(`Must wait for a time or another task → status "${STATUS.blocked}" with block {reason, hook} of kind "${HOOK.time}" {at} or "${HOOK.dependency}" {taskId} (quiet until it resolves).`, STATUS.blocked),
   event: option(`Must wait for an outside event → ${TOOL.writeWatchHook} {instruction, task} for a watching task, then status "${STATUS.blocked}" with a "${HOOK.dependency}" hook on it (quiet until it fires).`, STATUS.blocked),
   drop: option(`No longer wanted → status "${STATUS.dropped}".`, STATUS.dropped),
-  resume: option(`Resume the work → prompt its attached session or attach one with ${TOOL.attach} (it returns to ${STATUS.inProgress} when a session runs).`),
+  resume: option(`Resume the work → prompt its attached session, ${START.fresh('its taskId')}, or ${START.existing()} (it returns to ${STATUS.inProgress} when a session runs).`),
   // blocked → blocked is the same-status write rules.js accepts: the new block replaces the resolved one, so it stops waking.
   reblock: option(`The wait continues → status "${STATUS.blocked}" again with a new block {reason, hook}: it replaces the resolved one (quiet until the new hook resolves).`, STATUS.blocked),
   react: option((own) => (own.length ? `React → prompt session ${sessionIds(own)} with the reaction (a running session keeps it quiet).`
-    : `React now → attach a session with ${TOOL.attach} (with stepId on its procedure) and brief it with the reaction.`)),
+    : `React now → ${START.fresh('its taskId and, on its procedure, its stepId')}, or ${START.existing()}, and brief it with the reaction.`)),
   rearm: option(`Reacted, keep watching → status "${STATUS.watching}" with watch {hookId} (its own hook, or another saved one) or ${TOOL.writeWatchHook} {instruction, taskId} for a new one (quiet until it fires again).`, STATUS.watching),
-  stepAttach: option(`Staff it → ${TOOL.attach} a new managed session with its stepId and brief it with the step's redo note, if any.`),
+  stepAttach: option(`Staff it → ${START.fresh('its taskId and stepId')}, or ${START.existing('with its stepId')}, and brief it with the step's redo note, if any.`),
   stepSkip: option(`Not needed → ${TOOL.step} skip.`),
   stepDone: option(`Its last report meets the step's instruction (and the step judge's note, if any) → ${TOOL.step} done (a review step's done carries its review).`),
   stepPrompt: option((own) => `Unfinished → prompt session ${sessionIds(own)} to continue.`),
-  stepRedo: option(`The work must be redone → ${TOOL.step} redo with a note instead of done, then attach a new session and brief it.`),
+  stepRedo: option(`The work must be redone → ${TOOL.step} redo with a note instead of done, then ${START.fresh('its taskId and stepId')} and brief it.`),
   stepAsk: option(`Needs the owner's decision → ${TOOL.step} block with a "${HOOK.feedback}" hook (quiet until they answer).`, undefined, STATUS.blocked),
-  stepResume: option(`Resume it → prompt its session or attach one with ${TOOL.attach} and its stepId.`),
+  stepResume: option(`Resume it → prompt its session, ${START.fresh('its taskId and stepId')}, or ${START.existing('with its stepId')}.`),
   stepEnd: option(`Its work is finished or not needed → ${TOOL.step} done or skip.`),
   stepReblock: option(`The wait continues → ${TOOL.step} block with a new hook: it replaces the resolved one.`, undefined, STATUS.blocked),
   dropTask: option(`The whole task is no longer wanted → status "${STATUS.dropped}".`, STATUS.dropped),
