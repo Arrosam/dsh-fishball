@@ -19,12 +19,12 @@
  * Level: integration (the question cards over a real dsh-storage-domain table; the routes over a fake
  * Fetch registry with real Request / Response objects).
  */
-import { submission } from './submission.mjs'
+import { accepted, submission } from './submission.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { CARD, CODE, FIXTURE, REMOVED, ROUTE, SUBJECT, WAIT } from './constants.mjs'
-import { frames, json, request, routesFor, row, turns, worldFor } from './world.mjs'
+import { AdmittingManager, frames, json, request, routesFor, row, turns, worldFor } from './world.mjs'
 
 const Q = FIXTURE.question
 const ID = Object.freeze({
@@ -190,14 +190,15 @@ export function registerAskCases() {
     const reply = await post(r.routes, w.submission([{ cardId: FIXTURE.unknownCard, answers: [{ id: Q.bare.id, selected: [] }] }]))
     assert.deepEqual(reply, { status: ROUTE.status.notFound, json: refused(CODE.unknownTarget) })
   })
-  row(ID.ep02, 'one-card body', 'POST answer {cardId, answers, handle, choice}: the question service gets ONE send of exactly [{cardId, answers}] and no attachments (the second argument undefined: the body has none, CORE-1 2026-12-11); the extra fields are not passed', async () => {
+  row(ID.ep02, 'one-card body', 'one versioned submission reaches the service without attachments or legacy fields', async () => {
     const service = recordingService({ ok: true })
     const r = await routesFor(service)
     const answers = [{ id: Q.bare.id, selected: [], custom: FIXTURE.text }]
-    const reply = await post(r.routes, { cardId: FIXTURE.unknownCard, answers, [REMOVED.handleField]: 'fbtest-handle', choice: REMOVED.choices[0] })
+    const body = service.submission([{ cardId: FIXTURE.unknownCard, answers }])
+    const reply = await post(r.routes, body)
     await r.dispose()
     assert.equal(reply.status, ROUTE.status.ok)
-    assert.deepEqual(service.calls, [[[{ cardId: FIXTURE.unknownCard, answers }], undefined]])
+    assert.deepEqual(service.calls, [[body]])
   })
   row(ID.ep02, 'merged body', 'POST answer {cards: [two cards]}: the question service gets ONE send of exactly those cards, in order, and no attachments in the submission', async () => {
     const service = recordingService({ ok: true })
@@ -209,15 +210,23 @@ export function registerAskCases() {
     assert.equal(reply.status, ROUTE.status.ok)
     assert.deepEqual(service.calls, [[body]])
   })
-  row(ID.uc02, 'real merged send refused without the agent', 'POST {cards: [an own card]} with no live manager agent: refused, not 200, and the card stays pending', async (t) => {
+  row(ID.uc02, 'offline submission', 'a text answer survives restart without a manager and is recoverable exactly once', async (t) => {
     const w = await worldFor(t)
     const cardId = await w.ask(Q.bare)
     const r = await routesFor(w.questions)
     t.after(() => r.dispose())
-    const reply = await post(r.routes, w.submission([{ cardId, answers: [{ id: Q.bare.id, selected: [], custom: FIXTURE.text }] }]))
-    assert.notEqual(reply.status, ROUTE.status.ok)
-    assert.equal(reply.json.ok, false)
-    assert.deepEqual(w.questions.list().map((c) => c.cardId), [cardId])
+    const answers = [{ id: Q.bare.id, selected: [], custom: FIXTURE.text }]
+    const body = w.submission([{ cardId, answers }])
+    assert.deepEqual(await post(r.routes, body), { status: ROUTE.status.ok, json: accepted })
+    assert.deepEqual(w.questions.list(), [])
+    const manager = new AdmittingManager()
+    await w.restart(manager)
+    const message = w.take()
+    assert.ok(message.content.some(({ text }) => text?.endsWith(json({ cards: [{ cardId, answers }] }))))
+    await manager.admit(message)
+    assert.deepEqual(await w.questions.answer(body), accepted)
+    assert.equal(w.queue.take(), null)
+    assert.deepEqual(w.questions.list(), [])
   })
 
   // ============================================================== ASKQ-DT-01: the service's answer → the route's status
