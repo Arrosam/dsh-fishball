@@ -9,6 +9,7 @@ import { bootCore, NATIVE_MANAGER } from './support/core-world.mjs'
 
 const TEST = Object.freeze({
   extension: path.join(import.meta.dirname, 'manager', 'mail-wake-world.mjs'),
+  marker: 'plugin:fishball/direct-reply',
   context: 'Fishball notice: the next item was recorded without waking you (no action is needed for it by itself):',
   home: 'fbtest-mail-wake', timeout: 90_000, settleMs: 10_000, pollMs: 25,
   userText: 'FBTEST ordinary user message', replacement: 'FBTEST retry must not replace the original mail text',
@@ -67,6 +68,20 @@ async function fixture(t) {
 async function beginUserTurn(f) {
   await f.session('startTurn', { text: TEST.userText, holdAt: 1 })
   assert.ok(await until(() => f.session('held'), TEST.settleMs, TEST.pollMs), 'scripted user turn never became busy')
+}
+
+async function assertRefused(f, notice, ownerRequests = 0) {
+  assert.ok(await until(async () => (await f.decisions()).some(({ phase, dedupeKey }) => phase === 'admission' && dedupeKey === notice.dedupeKey), TEST.settleMs, TEST.pollMs))
+  await f.policy(F.modes.deny)
+  await f.refreshPolicy()
+  await f.idle()
+  const snapshot = await f.snapshot()
+  assert.equal(snapshot.requests, ownerRequests, 'revoked mail reached the model')
+  const journal = await f.session('logEvents')
+  const replies = journal.filter(({ type }) => type === TEST.marker)
+  assert.ok(replies.every(({ data }) => ownerRequests && data.turn === journal.find(({ type }) => type === F.event.turn).data.turn), 'mail published chat output')
+  assert.equal(await f.delivery(notice), TEST.held.delivery)
+  return snapshot
 }
 
 async function assertQuiet(f, turns = 0, admissions = []) {
@@ -148,22 +163,26 @@ test('MAIL-BVA: only nonempty namespaced mail keys are admitted; equality uses t
   assert.deepEqual(insertions, admissions)
 })
 
-test('MAIL-DT: a busy manager neither receives mail in the current turn nor wakes next without retry', options, async (t) => {
+test('MAIL-DT: mail queued while busy cannot reach the model or chat when admission is denied', options, async (t) => {
   const f = await fixture(t)
   const notice = mail('busy')
-  await f.policy(F.modes.allow)
+  await f.policy(F.modes.handoffOnly)
   await beginUserTurn(f)
   try {
-    assert.deepEqual(await f.notify(notice), TEST.held)
+    assert.deepEqual(await f.notify(notice), TEST.queued)
     assert.equal(await f.delivery(notice), TEST.held.delivery)
     const { turns, pending, insertions } = await f.snapshot()
     assert.equal(turns, 1)
     assert.deepEqual(pending, [])
     assert.deepEqual(insertions, [])
   } finally { await f.session('release') }
-  await assertQuiet(f, 1)
-  assert.deepEqual(await f.notify(notice), TEST.queued)
-  await assertAdmittedOnce(f, notice, { turns: 2, insertions: 1 })
+  const refused = await assertRefused(f, notice, 1)
+  await assertQuiet(f, refused.turns)
+  assert.ok(refused.turns > 1, 'expected an admission attempt after the busy turn')
+  await f.policy(F.modes.allow)
+  await f.refreshPolicy()
+  const id = await assertAdmittedOnce(f, notice, { turns: refused.turns + 1 })
+  assert.equal((await f.snapshot()).insertions.filter((row) => row.id === id).length, 1, 'duplicate admitted insertion')
 })
 
 test('MAIL-ST: Stop blocks mail in an idle manager and survives restart; only the resume route or an owner message clears it', options, async (t) => {
@@ -197,14 +216,14 @@ test('MAIL-ST: policy revocation between handoff and admission leaves no durable
   const f = await fixture(t)
   const notice = mail('revoked')
   await f.policy(F.modes.handoffOnly)
-  assert.deepEqual(await f.notify(notice), TEST.held)
-  await f.idle()
+  assert.deepEqual(await f.notify(notice), TEST.queued)
+  await assertRefused(f, notice)
   assert.ok((await f.decisions()).some(({ phase }) => phase === 'admission'), 'policy was not checked at actual admission')
   const { admissions, pending, turns } = await f.snapshot()
   assert.deepEqual(admissions, [], 'revoked mail became user/message')
   assert.deepEqual(pending, [], 'revoked mail remains in the driver inbox')
   await f.policy(F.modes.allow)
-  assert.deepEqual(await f.notify(notice), TEST.queued)
+  await f.refreshPolicy()
   await assertAdmittedOnce(f, notice, { turns: turns + 1 })
 })
 
@@ -228,6 +247,7 @@ test('MAIL-ST: refresh after native pre-step revokes mail before durable admissi
     await f.session('releaseMailPrepare')
     await handed
   }
+  await assertRefused(f, notice)
   const revoked = await assertQuiet(f, 1)
   assert.equal(revoked.requests, 0, 'revoked mail reached the synthetic stream')
   assert.equal(await f.delivery(notice), TEST.held.delivery, 'revocation must leave the same notice retryable')
