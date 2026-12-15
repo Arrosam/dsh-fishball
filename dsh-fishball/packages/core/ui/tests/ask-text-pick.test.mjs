@@ -8,7 +8,8 @@
  *    edited is free text (custom), never a silent selection of the original option.
  * Q3 a stray U+2060 never selects anything on such a question.
  * Q4 the kind decides, not the flags: a plain question with choiceRequired and a needsNote option still writes the label,
- *    and text that selects no option is held back with the choice line (never read as a rejection).
+ *    and text that selects no option is not held back (no choice line, never read as a rejection): it posts selected []
+ *    plus that text, without U+2060. Only an approval or a review holds it (the owner's ruling).
  * Approval and review cards keep the mark: accept-only-mark.test.mjs and review-card-reply.test.mjs.
  * Techniques: ST (click → click → send; click → edit → send), EP (send way; the card kind's flags), BVA (the mark alone,
  * the mark beside text).
@@ -87,25 +88,20 @@ for (const [row, draft, checked, custom] of STRAY) {
   })
 }
 
-deckCase('ASKTEXT-EP-01', 'review-like flags on a plain question', 'Q4: a plain single-choice card with choiceRequired and options FBTEST Go and FBTEST Hold (needsNote), no approve option, no review source; FBTEST Hold clicked → the draft "FBTEST Hold" (no mark); the draft replaced by typed text → nothing checked, the choice line "Choose FBTEST Go or FBTEST Hold", Enter posts nothing (no rejection read from the text); FBTEST Go clicked twice (the overwrite confirmation) → the draft "FBTEST Go"; Enter → ONE POST {selected: [FBTEST Go]}', async (t) => {
+deckCase('ASKTEXT-EP-01', 'review-like flags on a plain question', 'Q4: a plain single-choice card with choiceRequired and options FBTEST Go and FBTEST Hold (needsNote), no approve option, no review source; FBTEST Hold clicked → the draft "FBTEST Hold" (no mark); the draft replaced by typed text → nothing checked, no choice line (not held, no rejection read from the text); Enter → ONE POST {selected: [], custom: the typed text}; no U+2060 ever written', async (t) => {
   const [GO, HOLD] = ['FBTEST Go', 'FBTEST Hold']
+  const TYPED = 'FBTEST why'
   const card = qCard([single('q', 'FBTEST-AT ship?', [GO, { label: HOLD, needsNote: true }], { choiceRequired: true })])
   const d = await opened(t, deckFrame([card, nextCard()]))
   await pick(d, [HOLD])
   let s = await until(d, (x) => x.draft === HOLD)
   assert.deepEqual([s.draft, pickedLabels(s)], [HOLD, [HOLD]], 'the label written, no mark')
-  await d.setDraft('FBTEST why')
-  s = await until(d, (x) => (x.deck.front.choiceNeeded ?? []).length === 1)
-  assert.deepEqual([pickedLabels(s), s.deck.front.choiceNeeded], [[], [WORDS.choiceNeeded.en([GO, HOLD])]])
-  await d.enter()
-  await assertNoPost(d, 'text without a choice')
-  await pick(d, [GO])
-  await until(d, (x) => x.tooltips.length > 0)
-  assert.equal((await d.state()).draft, 'FBTEST why', 'the first click only asks')
-  await pick(d, [GO])
-  s = await until(d, (x) => x.draft === GO)
-  assert.deepEqual(pickedLabels(s), [GO])
+  await d.setDraft(TYPED)
+  await until(d, (x) => x.draft === TYPED && pickedLabels(x).length === 0)
+  await sleep(QUIET_MS)
+  s = await d.state()
+  assert.deepEqual([pickedLabels(s), s.deck.front.choiceNeeded ?? []], [[], []], 'nothing checked, no choice line')
   await confirmBy(d, () => d.enter())
-  await assertPosts(d, [answerBody(card, card.questions[0], [GO])], 'the choice')
+  await assertPosts(d, [answerBody(card, card.questions[0], [], TYPED)], 'text without a choice')
   await assertNoMark(d, 'flags')
 })

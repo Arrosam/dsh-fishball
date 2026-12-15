@@ -63,14 +63,14 @@ for (const [row, text, option, shown] of DRAFTS) {
 }
 
 /**
- * EP of the card kind, each with free text and no option: the line follows the question's general flags, never its kind
- * (a choiceRequired question whose rejection is one needsNote option takes the text as that rejection: no line).
+ * EP of the card kind, each with free text and no option: no kind shows the line here (an approval's or a review's
+ * choiceRequired question whose rejection is one needsNote option takes the text as that rejection; a question card is
+ * never held for a choice, the owner's ruling: see the plain choiceRequired case below).
  */
 const KINDS = Object.freeze([
   ['an own approval card', () => approvalCard(), null],
   ['a projected approval card', () => projectedCard([approvalQ('FBTEST-AP projected?')], 'fishball-taskboard:feedback'), null],
   ['a review card (choiceRequired)', () => reviewCard('fbtest-ap-review', 'FBTEST-AP review'), null],
-  ['a choiceRequired card without a rejecting option', () => qCard([single('q', 'FBTEST-AP pick one?', LABEL.plain, { choiceRequired: true })]), [...LABEL.plain]],
   ['a question card with options', () => qCard([single('q', 'FBTEST-AP which?', LABEL.plain)]), null],
   ['a free-text question card', () => qCard([free('q', 'FBTEST-AP notes?')]), null],
 ])
@@ -84,6 +84,19 @@ for (const [row, make, labels] of KINDS) {
     assert.ok(s)
   })
 }
+/** The owner's ruling: a question card with choiceRequired is not held; free text with no option posts as itself. */
+deckCase('DECK-APPROVE-EP-01', 'a choiceRequired card without a rejecting option', 'V2/V3: a plain question card with choiceRequired (no approve option, no review source) expanded with free text and no option → no choice line, the old not-approving line never; Enter → ONE POST {selected: [], custom: the text}, no mark', async (t) => {
+  const TYPED = 'FBTEST free words'
+  const card = qCard([single('q', 'FBTEST-AP pick one?', LABEL.plain, { choiceRequired: true })])
+  const d = await opened(t, deckFrame([card, qCard([free('q', 'FBTEST-AP next?')])]))
+  await d.setDraft(TYPED)
+  await until(d, (x) => visible(x.draft ?? '') === TYPED && pickedLabels(x).length === 0)
+  await sleep(QUIET_MS)
+  assertChoiceLine(await d.state(), false, 'en', [], 'a plain choiceRequired card')
+  await confirmBy(d, () => d.enter())
+  // The exact body: custom is the typed text alone, so no mark rides along.
+  await assertPosts(d, [answerBody(card, card.questions[0], [], TYPED)], 'text with no option')
+})
 
 // ============================================================================ V1/V4 select, then send
 for (const lang of ['en', 'zh']) {
