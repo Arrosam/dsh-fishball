@@ -54,9 +54,15 @@ test('HLP-BVA-01 case names: a numeric row reads "row <n>", any other row is use
   assert.equal(caseName('0.2.2-rc.3', 'X-UC-01', 'main 2', 't'), 'X-UC-01 main 2 [SDK 0.2.2-rc.3] t')
 })
 
-/** The versions a fresh process would cover with `env` (config is read at import time). */
-const coveredWith = (env) => JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e',
-  "import { runVersions } from './src/config.mjs'; console.log(JSON.stringify(runVersions()))"], { cwd: path.join(import.meta.dirname, '..'), env: { ...process.env, ...env }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }))
+/** The runner's explicit SDK selection, which a matrix must agree with (src/config.mjs). */
+const SELECTED = 'FBTEST_DSH_VERSION'
+/** The versions a fresh process would cover with `env` (config is read at import time); an undefined value removes that variable. */
+const coveredWith = (env) => {
+  const merged = Object.fromEntries(Object.entries({ ...process.env, ...env }).filter(([, value]) => value !== undefined))
+  return JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e',
+    "import { runVersions } from './src/config.mjs'; console.log(JSON.stringify(runVersions()))"], { cwd: path.join(import.meta.dirname, '..'), env: merged, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }))
+}
+const NOT_INSTALLED = '0.0.0-not-installed'
 
 test('HLP-EP-04 an explicit current SDK is used with the throwaway HOME when no matrix is set', () => {
   const env = { [ENV.current]: currentVersion(), [ENV.matrix]: '' }
@@ -70,7 +76,15 @@ test('HLP-EP-05 the release matrix covers every listed version, in order', () =>
 })
 
 test('HLP-EP-06 a matrix naming a DSH that is not installed fails the run instead of silently skipping it', () => {
-  assert.throws(() => coveredWith({ [ENV.matrix]: '0.0.0-not-installed' }), /not installed/)
+  // No explicit selection: with one, a differing matrix is refused earlier as a conflict (HLP-EP-10).
+  assert.throws(() => coveredWith({ [SELECTED]: undefined, [ENV.matrix]: NOT_INSTALLED }), new RegExp(NOT_INSTALLED.replaceAll('.', '\\.') + '.*not installed'))
+})
+
+test('HLP-EP-10 an explicit SDK selection and a matrix naming anything else conflict, whatever is installed', () => {
+  for (const matrix of [NOT_INSTALLED, currentVersion() + ',' + NOT_INSTALLED]) {
+    assert.throws(() => coveredWith({ [SELECTED]: currentVersion(), [ENV.matrix]: matrix }), /DSH_TEST_MATRIX conflicts with FBTEST_DSH_VERSION/, matrix)
+  }
+  assert.deepEqual(coveredWith({ [SELECTED]: currentVersion(), [ENV.matrix]: currentVersion() }), [currentVersion()], 'the same version is no conflict')
 })
 
 test('HLP-ST-01 a bound module URL carries its version; a URL outside the repository carries none', () => {
