@@ -17,6 +17,18 @@ import path from 'node:path'
 
 const GRAPH = Object.freeze({ localPrefix: './', clientSuffix: /\/client$/, separator: '/', rev: 'fbtest' })
 
+/** Exact ids (notably react-dom/client) win over the client alias. */
+export const clientId = (spec, modules) => spec in modules ? spec : spec.replace(GRAPH.clientSuffix, '')
+
+export function pageRequire(modules, required) {
+  return (spec) => {
+    const id = clientId(spec, modules)
+    required.push(id)
+    if (!(id in modules)) throw new Error('unexpected require ' + spec)
+    return modules[id]
+  }
+}
+
 const keyOf = (r) => (r.chunk === undefined ? r.id : r.id + GRAPH.separator + r.chunk)
 
 /**
@@ -42,10 +54,10 @@ export function moduleTable({ page, platform, graph, loadChunk }) {
   }
   function requireFor(owner) {
     const require = (spec) => {
-      required.push(spec)
-      if (spec in platform) return platform[spec]
-      const id = spec.replace(GRAPH.clientSuffix, '')
       refresh()
+      const id = registered.has(spec) ? spec : clientId(spec, platform)
+      required.push(id)
+      if (id in platform) return platform[id]
       if (registered.has(id)) return materialize(id)
       throw new Error('scripted page: require(' + JSON.stringify(spec) + ') missed the module table')
     }

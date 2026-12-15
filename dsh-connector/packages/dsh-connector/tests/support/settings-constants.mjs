@@ -14,7 +14,6 @@ export const WORLD = Object.freeze({
   moduleId: 'dsh-agent-connector',
   /** FBTEST_CONNECTOR_CLIENT: another client.js (a base-commit copy beside the same chunks), for a regression check. */
   client: process.env.FBTEST_CONNECTOR_CLIENT ?? path.join(CONNECTOR, 'client.js'),
-  frontendAssets: Object.freeze(['@deepseek-ai', 'dsh-web-frontend', 'dist', 'assets']),
   ns: Object.freeze({ connector: 'dsh-connector', adapter: 'dsh-connector-adapter', watchdog: 'dsh-connector-watchdog' }),
   tokensField: 'tokens',
   op: Object.freeze({ set: 'set', unset: 'unset' }),
