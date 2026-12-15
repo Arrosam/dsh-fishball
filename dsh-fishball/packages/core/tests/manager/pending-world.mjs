@@ -26,6 +26,8 @@ import test from 'node:test'
 import { importBound } from 'fishball-test-helpers/bind'
 import { caseName } from 'fishball-test-helpers/cases'
 import { deferred, settle as drain, settleFor, spin } from 'fishball-test-helpers/wait'
+import { queuePorts } from '../support/queue-ports.mjs'
+import { fakeAgent } from '../events/unit-fakes.mjs'
 import { decodeWakeSource, turnOutcomeOf } from 'fishball-shared/wake-source'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { TOOL } from 'fishball-test-helpers/connector-contract/mcp-schema'
@@ -253,6 +255,46 @@ export function worldOf(views, plan = {}) {
   return world
 }
 
+// Observe actual dispatch separately from the producer's earlier durable enqueue.
+async function bindQueue(w, t) {
+  const agent = fakeAgent()
+  agent.id = w.managerSession.id
+  agent.session = w.managerSession
+  const open = ({ global }) => {
+    let state = global.initial
+    return { global: { get: () => state, set: (value) => { state = value } }, close() {} }
+  }
+  const ports = await queuePorts({ ctx: { storage: { domain: { open } } }, storage: { defineDomain: (s) => s }, delaySeconds: () => 0 })
+  t.after(() => ports.close())
+  // The host refuses exclusive maintenance during an open turn, even on a status hint.
+  let inTurn = false
+  const maintenance = agent.runMaintenance
+  agent.runMaintenance = (job) => {
+    if (inTurn) throw new Error(R.fault)
+    return maintenance(job)
+  }
+  w.agentCtx.on(R.sessionEvent, (session, event) => {
+    if (event.type === R.type.turnStart) inTurn = agent.busy = true
+    if (event.type === R.type.turnEnd) {
+      inTurn = false
+      if (w.agent.status === R.status.idle) agent.becomeIdle()
+    }
+    agent.emit(R.sessionEvent, session, event)
+  })
+  w.agentCtx.on(R.agentStatus, (payload) => {
+    if (payload.agent !== w.agent) return
+    agent.busy = inTurn || payload.status !== R.status.idle
+    if (!agent.busy) agent.becomeIdle()
+    else agent.emit(R.agentStatus, { ...payload, agent })
+  })
+  ports.driver.prepare(agent)
+  ports.driver.bind(agent)
+  await ports.driver.start()
+  w.onTurnEnd = ports.driver.onTurnEnd
+  w.enqueueWake = ports.queue.enqueue
+  w.sent = agent.followups
+}
+
 let mod
 /**
  * The world with the module watching it. `ports` chooses the optional PEND-WN ports: `cards` (true:
@@ -263,6 +305,7 @@ export async function watched(views, plan, ports = {}) {
   mod ??= await importBound(R.entry)
   const w = worldOf(views, plan)
   const targets = ports.toolName ? { ...w.targets, toolName: ports.toolName } : w.targets
+  if (ports.test) await bindQueue(w, ports.test)
   mod.watchPendingRequests({
     agentCtx: w.agentCtx, agent: w.agent, targets, onTurnEnd: w.onTurnEnd, enqueueWake: w.enqueueWake, logger: w.logger,
     ...(ports.cards ? { cards: () => w.cards } : {}),

@@ -29,6 +29,7 @@
  * ST (-ST-01 postponed, -ST-02 replaced, -ST-03 a turn during the reads, -ST-04 an owner Stop during the
  * reads, -ST-05 teardown).
  */
+import { decodeWakeSource } from 'fishball-shared/wake-source'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { A, R, onePlan, pendRow as row, watched } from './pending-world.mjs'
@@ -44,15 +45,15 @@ const OTHER_AGENT = Object.freeze({ id: 'fbtest-other-agent', session: { id: R.o
 /** Notify calls so far, after letting the async work run (the clock does not move, no timer runs). */
 async function sent(w) {
   await w.settle(0, QUIET)
-  return w.notified.length
+  return w.sent.length
 }
 /** Moves the clock `ms` (0: only the due timers run) and answers the notify count. */
 async function after(w, ms) {
   await w.tick(ms)
   return sent(w)
 }
-const fresh = () => watched([A], onePlan())
-const keyOf = (w, seq) => assert.ok(w.notified[0].dedupeKey.includes(String(seq)), 'dedupeKey ' + w.notified[0].dedupeKey)
+const fresh = (test) => watched([A], onePlan(), { test })
+const keyOf = (w, seq) => assert.ok(decodeWakeSource(w.sent[0]).some(({ key }) => key.includes(String(seq))))
 
 const stripComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1')
 /** A wait of its own: a *gapMs / *GapMs name or the retired 30 s literal. */
@@ -64,20 +65,20 @@ export function registerPendingIdleCases() {
     assert.equal(code.match(OWN_GAP)?.[0] ?? null, null, 'a gap of its own')
   })
 
-  row('PEND-IDLE-BVA-01', 'idle at once', '(updated, wake idle trigger) a work turn ends and the agent reads idle: not inside turn/end, one reminder on the next tick (0 ms, no wait), dedupeKey of that turn end; one only', async () => {
-    const w = await fresh()
+  row('PEND-IDLE-BVA-01', 'idle at once', '(updated, wake idle trigger) a work turn ends and the agent reads idle: not inside turn/end, one reminder on the next tick (0 ms, no wait), dedupeKey of that turn end; one only', async (t) => {
+    const w = await fresh(t)
     const seq = w.turn(['user'])
-    assert.deepEqual([await sent(w), await after(w, 0)], [0, 1])
+    assert.deepEqual([w.sent.length, await after(w, 0)], [0, 1])
     keyOf(w, seq)
     assert.equal(await after(w, HOUR), 1, 'one reminder per work turn end')
   })
 
-  row('PEND-IDLE-BVA-02', 'mid-turn', '(updated, wake idle trigger) a work turn lasting 50 s: nothing while it runs; at its end the reminder on the next tick', async () => {
-    const w = await fresh()
+  row('PEND-IDLE-BVA-02', 'mid-turn', '(updated, wake idle trigger) a work turn lasting 50 s: nothing while it runs; at its end the reminder on the next tick', async (t) => {
+    const w = await fresh(t)
     w.begin(['user'])
     assert.equal(await after(w, 50_000), 0, 'sent mid-turn')
     w.end()
-    assert.deepEqual([await sent(w), await after(w, 0)], [0, 1])
+    assert.deepEqual([w.sent.length, await after(w, 0)], [0, 1])
   })
 
   for (const [label, reason, kinds, expected] of [
@@ -86,13 +87,16 @@ export function registerPendingIdleCases() {
     ['the owner\'s Stop of a work turn: withdrawn', R.reason.stopped, ['user'], 0],
     ['teardown (disposed): withdrawn', R.reason.disposed, [OTHER_NOTICE], 0],
   ]) {
-    row('PEND-IDLE-DT-01', label, `(updated, wake idle trigger) a work turn ends with the agent still running; 10 s later another turn runs 5 s and ends (agent idle): ${label}`, async () => {
-      const w = await fresh()
+    row('PEND-IDLE-DT-01', label, `(updated, wake idle trigger) a work turn ends with the agent still running; 10 s later another turn runs 5 s and ends (agent idle): ${label}`, async (t) => {
+      const w = await fresh(t)
+      const release = w.holdReads()
       w.turn(['user'], R.reason.completed, w.managerSession, STILL_RUNNING)
       assert.equal(await after(w, 10_000), 0, 'sent while the agent read running')
       w.begin(kinds)
       await w.tick(5_000)
       w.end(reason)
+      await w.tick(0)
+      release()
       assert.deepEqual([await after(w, 0), await after(w, HOUR)], [expected, expected])
     })
   }
@@ -115,8 +119,8 @@ export function registerPendingIdleCases() {
     end: (w) => w.end(),
   }
   for (const { label, still, steps, expected } of STATUS_ROWS) {
-    row('PEND-IDLE-DT-02', label, `(new, wake idle trigger) the agent's status at turn/end × 'agent/status' events: ${label}`, async () => {
-      const w = await fresh()
+    row('PEND-IDLE-DT-02', label, `(new, wake idle trigger) the agent's status at turn/end × 'agent/status' events: ${label}`, async (t) => {
+      const w = await fresh(t)
       assert.ok(w.statusListeners.size > 0, 'no agent/status listener')
       w.turn(['user'], R.reason.completed, w.managerSession, still ? STILL_RUNNING : {})
       const counts = [await after(w, 0)]
@@ -126,27 +130,30 @@ export function registerPendingIdleCases() {
     })
   }
 
-  row('PEND-IDLE-ST-01', 'postponed', '(updated, wake idle trigger) a work turn ends and a notice-only turn starts before the next tick: nothing while it runs (an hour); it ends → the work turn\'s reminder on the next tick (not lost)', async () => {
-    const w = await fresh()
+  row('PEND-IDLE-ST-01', 'postponed', '(updated, wake idle trigger) a work turn ends and a notice-only turn starts before the next tick: nothing while it runs (an hour); it ends → the work turn\'s reminder on the next tick (not lost)', async (t) => {
+    const w = await fresh(t)
     const seq = w.turn(['user'])
     w.begin([OTHER_NOTICE])
     assert.equal(await after(w, HOUR), 0, 'sent mid-turn')
     w.end()
-    assert.deepEqual([await sent(w), await after(w, 0)], [0, 1])
+    assert.deepEqual([w.sent.length, await after(w, 0)], [0, 1])
     keyOf(w, seq)
   })
 
-  row('PEND-IDLE-ST-02', 'replaced', '(updated, wake idle trigger) work turn A ends with the agent running; work turn B ends at 10 s, idle: ONE reminder on the next tick, B\'s (dedupeKey of B\'s end), none for A later', async () => {
-    const w = await fresh()
+  row('PEND-IDLE-ST-02', 'replaced', '(updated, wake idle trigger) work turn A ends with the agent running; work turn B ends at 10 s, idle: ONE reminder on the next tick, B\'s (dedupeKey of B\'s end), none for A later', async (t) => {
+    const w = await fresh(t)
+    const release = w.holdReads()
     w.turn(['user'], R.reason.completed, w.managerSession, STILL_RUNNING)
     assert.equal(await after(w, 10_000), 0)
     const seqB = w.turn(['schedule'])
+    await w.tick(0)
+    release()
     assert.deepEqual([await after(w, 0), await after(w, HOUR)], [1, 1])
     keyOf(w, seqB)
   })
 
-  row('PEND-IDLE-ST-03', 'a turn during the reads', '(updated, wake idle trigger) idle, the reads start; a notice-only turn starts while they are in flight: nothing sent then (nor while it runs); it ends idle → the reminder on the next tick, once', async () => {
-    const w = await fresh()
+  row('PEND-IDLE-ST-03', 'a turn during the reads', '(updated, wake idle trigger) idle, the reads start; a notice-only turn starts while they are in flight: nothing sent then (nor while it runs); it ends idle → the reminder on the next tick, once', async (t) => {
+    const w = await fresh(t)
     const release = w.holdReads()
     w.turn(['user'])
     assert.equal(await after(w, 0), 0)
@@ -158,20 +165,21 @@ export function registerPendingIdleCases() {
     assert.deepEqual([await after(w, 0), await after(w, HOUR)], [1, 1])
   })
 
-  row('PEND-IDLE-ST-04', 'owner Stop during the reads', '(dd5a24e8) the reads in flight, a turn starts and the owner stops it: no reminder, even an hour later (the Stop is not undone)', async () => {
-    const w = await fresh()
+  row('PEND-IDLE-ST-04', 'owner Stop during the reads', '(dd5a24e8) the reads in flight, a turn starts and the owner stops it: no reminder, even an hour later (the Stop is not undone)', async (t) => {
+    const w = await fresh(t)
     const release = w.holdReads()
     w.turn(['user'])
     await w.tick(0)
     w.begin([OTHER_NOTICE])
-    release()
     await w.tick(1_000)
     w.end(R.reason.stopped)
+    await w.tick(0)
+    release()
     assert.deepEqual([await sent(w), await after(w, 0), await after(w, HOUR)], [0, 0, 0])
   })
 
-  row('PEND-IDLE-ST-05', 'teardown', 'the module registers a disposer through agentCtx.effect; disposed after a work turn end, nothing is sent (nor on a later idle event)', async () => {
-    const w = await fresh()
+  row('PEND-IDLE-ST-05', 'teardown', 'the module registers a disposer through agentCtx.effect; disposed after a work turn end, nothing is sent (nor on a later idle event)', async (t) => {
+    const w = await fresh(t)
     assert.ok(w.disposers.length > 0, 'no disposer registered through agentCtx.effect')
     w.turn(['user'])
     w.dispose()
