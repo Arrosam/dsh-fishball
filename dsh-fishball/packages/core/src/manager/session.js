@@ -211,6 +211,12 @@ function composePresentation(agentCtx, live, ptc, logger, options) {
  *   in the agent's own scope, after the persona, on create and on every resume.
  * @param {(live: object) => Promise<void>} options.published - awaited once the session is opened
  *   and composed; recovery that may drive the agent belongs here, never in setup.
+ * @param {(live: object) => void} [options.prepareWake] - the wake queue driver's restored-input
+ *   housekeeping (wake-queue/driver.js `prepare`), run in the agent-created hook before DSH releases
+ *   queued input, so a composite copy an earlier process left is never admitted on its own.
+ * @param {(live: object) => void} [options.unpublished] - told synchronously that `live` stops being
+ *   the manager, before a clear stops its turn and archives it and on close (the wake driver's
+ *   `unbind`), so nothing is handed to a session that is being archived.
  * @param {() => ({provider: string, model: string, reasoningEffort?: string}|undefined)} options.model
  *   - core's own Fishball model setting, or undefined when unset.
  * @param {() => (boolean|undefined)} [options.ptc] - Fishball's stored PTC setting.
@@ -224,7 +230,7 @@ function composePresentation(agentCtx, live, ptc, logger, options) {
  */
 export function createManagerSession(ctx, options) {
   if (!ctx || typeof ctx.get !== 'function') throw usage(MANAGER_SESSION.message.context)
-  const { setup, published, prepareMailWake, model, ptc = () => MANAGER_PTC.default } = options ?? {}
+  const { setup, published, prepareMailWake, prepareWake, unpublished, model, ptc = () => MANAGER_PTC.default } = options ?? {}
   if (typeof setup !== 'function' || typeof published !== 'function' || typeof model !== 'function') {
     throw usage(MANAGER_SESSION.message.options)
   }
@@ -243,9 +249,9 @@ export function createManagerSession(ctx, options) {
   // attach: notices refuse an unpublished manager (manager-not-ready), and background work must
   // not stop on a workspace problem (Fishball's decision, 2026-11-11).
   let agent
-  // The live agent whose workspace attach finished, and the one attempt in flight (attach()).
+  // Native opens need only preparation; a requested activation also owns attachment.
   let attached
-  let attaching
+  let preparation
   let activation
   // The sessionId() value listeners last heard, so they hear each change exactly once.
   let announced
@@ -274,7 +280,7 @@ export function createManagerSession(ctx, options) {
    * against X1 refuse during a turn queued while the attach is failing.
    */
   function managerId() {
-    return agent !== undefined && attached === agent && liveAgent() === agent ? agent.id : undefined
+    return !closed && agent !== undefined && attached === agent && liveAgent() === agent ? agent.id : undefined
   }
 
   /** Every assignment of `agent` or `attached` ends here: listeners hear a changed managerId() once. */
@@ -378,7 +384,6 @@ export function createManagerSession(ctx, options) {
     const temp = recordPath + MANAGER_SESSION.record.tempSuffix
     await writeFile(temp, JSON.stringify({ sessionId: id }) + '\n', { mode: limits.recordFileMode })
     await rename(temp, recordPath)
-    sessionId = id
   }
 
   async function readRecord() {
@@ -400,7 +405,7 @@ export function createManagerSession(ctx, options) {
       logger?.warn(MANAGER_SESSION.log.recordNoSession)
       return
     }
-    sessionId = parsed.sessionId
+    return parsed.sessionId
   }
 
   /**
@@ -419,12 +424,30 @@ export function createManagerSession(ctx, options) {
    * Add Fishball's executor, persona and contributions without remounting the preset of an Agent
    * another owner, such as DSH's controller, has already composed.
    */
+  let candidate
+  let composing
+  let setupStarted = Promise.withResolvers()
+  async function contribute(agentCtx, live) {
+    if (closed || live.id !== sessionId) unavailable()
+    candidate = live
+    composing = live
+    setupStarted.resolve()
+    try { await setup(agentCtx, live) }
+    finally {
+      composing = undefined
+      setupStarted = Promise.withResolvers()
+    }
+    if (closed || live.id !== sessionId) unavailable()
+  }
   const compositions = new WeakMap()
   function composeOwn(agentCtx, live, options) {
     let composition = compositions.get(live)
     if (composition === undefined) {
-      composition = composePresentation(agentCtx, live, ptc, logger, options).then(() => setup(agentCtx, live))
+      composition = composePresentation(agentCtx, live, ptc, logger, options).then(() => contribute(agentCtx, live))
       compositions.set(live, composition)
+      composition.catch(() => {
+        if (compositions.get(live) === composition) compositions.delete(live)
+      })
     }
     return composition
   }
@@ -460,6 +483,7 @@ export function createManagerSession(ctx, options) {
   async function createSession(agents, selection) {
     const id = newSessionId()
     await record(id)
+    sessionId = id
     return createWithId(agents, id, selection)
   }
 
@@ -544,6 +568,7 @@ export function createManagerSession(ctx, options) {
     } else {
       await workspace.attachSession(live.id)
     }
+    requireCurrent(live)
     attached = live
     announce()
   }
@@ -563,14 +588,8 @@ export function createManagerSession(ctx, options) {
     return registry.create(cwd)
   }
 
-  /** One attach attempt per live agent at a time: concurrent activations share it. */
-  function attach(live) {
-    if (attached === live) return Promise.resolve()
-    if (attaching?.live !== live) {
-      const attempt = { live, promise: attachWorkspace(live).finally(() => { if (attaching === attempt) attaching = undefined }) }
-      attaching = attempt
-    }
-    return attaching.promise
+  function requireCurrent(live) {
+    if (closed || liveAgent() !== live) unavailable()
   }
 
   function attachFailed(live, error) {
@@ -661,7 +680,7 @@ export function createManagerSession(ctx, options) {
     // A read of the setting made while the Session opened (`applyModel`) is newer: the latest is
     // applied, never the choice this open started with.
     if (read.read !== latestRead.read) read = await latestSelection(latestRead.promise)
-    if (closed) unavailable()
+    if (closed || live.id !== sessionId) unavailable()
     syncModel(live, read.selection)
     agent = live
     announce()
@@ -671,14 +690,32 @@ export function createManagerSession(ctx, options) {
     return live
   }
 
+  /** Tells `unpublished` that the published agent stops being the manager. */
+  function unpublish() {
+    const outgoing = candidate ?? agent
+    candidate = agent = attached = undefined
+    if (outgoing) unpublished?.(outgoing)
+  }
+
   /** One preparation owner: concurrent activations share it. */
   function prepare() {
     if (switching !== undefined) return switching.then(prepare, prepare)
     const live = liveAgent()
+    if (preparation) return preparation
     if (live !== undefined) return Promise.resolve(live)
-    if (activation === undefined) {
-      activation = open().finally(() => { activation = undefined })
-    }
+    preparation ??= open().finally(() => { preparation = undefined })
+    return preparation
+  }
+
+  /** Claim both steps before yielding, even when the agent is already prepared.
+   * A caller arriving during clear must not join the outgoing activation. */
+  function joinWorkspace() {
+    if (switching !== undefined) return switching.then(joinWorkspace, joinWorkspace)
+    activation ??= prepare().then(async (live) => {
+      const joined = await tryAttach(live)
+      requireCurrent(live)
+      return { live, joined }
+    }).finally(() => { activation = undefined })
     return activation
   }
 
@@ -690,13 +727,12 @@ export function createManagerSession(ctx, options) {
   async function tryAttach(live) {
     let joined = true
     try {
-      await attach(live)
+      if (attached !== live) await attachWorkspace(live)
     } catch (error) {
-      if (closed) unavailable()
+      requireCurrent(live)
       attachFailed(live, error)
       joined = false
     }
-    if (closed) unavailable()
     return joined
   }
 
@@ -707,9 +743,7 @@ export function createManagerSession(ctx, options) {
    * page's next open retries through activateAttached.
    */
   async function activate() {
-    const live = await prepare()
-    await tryAttach(live)
-    return live
+    return (await joinWorkspace()).live
   }
 
   /**
@@ -720,8 +754,8 @@ export function createManagerSession(ctx, options) {
    * callers differ in failure policy only, and the steps are shared through tryAttach.
    */
   async function activateAttached() {
-    const live = await prepare()
-    if (!await tryAttach(live)) sessionFailed()
+    const { live, joined } = await joinWorkspace()
+    if (!joined) sessionFailed()
     return live
   }
 
@@ -755,8 +789,7 @@ export function createManagerSession(ctx, options) {
   }
 
   /**
-   * The switch of a clear, in this order (owner, 2026-12-10: "强行停掉当前回合再清空"): stop the
-   * current turn, then point the durable record at a new id, then archive every earlier session.
+   * Stop and await idle, commit the new id, fence the outgoing composition, then archive.
    * The record moves before the archive: a crash in between leaves the record on the new id and the
    * old Session unarchived in the manager's workspace (the next clear archives it), never a record
    * that names an archived Session. "Every earlier session" is the old record's Session plus every
@@ -768,37 +801,61 @@ export function createManagerSession(ctx, options) {
     const old = sessionId
     if (closed) unavailable()
     await stopTurn(old)
-    if (closed) unavailable()
-    unborn = newSessionId()
-    await record(unborn)
+    if (closed || old !== sessionId) unavailable()
+    // I0: no mutation of the old publication or ledger until rename succeeds.
+    const next = newSessionId()
+    let writeFailure
+    try { await record(next) } catch (error) {
+      // A lost rename acknowledgement is still a commit. Only a confirmed
+      // new id permits retirement; preserve the reported error for the caller.
+      if (await readRecord() !== next) throw error
+      writeFailure = error
+    }
+    sessionId = unborn = next
+    unpublish()
     announce()
     const workspace = await managerWorkspace(registry)
     for (const id of new Set([old, ...workspace.sessionIds])) {
       if (id !== undefined && id !== sessionId) await archive(registry, id)
     }
+    if (writeFailure) throw writeFailure
   }
 
   /**
    * Clear (owner, 2026-12-10): Fishball starts over in a fresh Session, opened the way the page
    * opens it (activateAttached), and resolves to it. `switching` is claimed at once, so no
-   * activation starts on the old Session; one already in flight finishes first (its open may join
-   * the caller's serial queue, so it is awaited before `around`). `around` runs the switch
-   * itself: the manager service passes its notice queue's serial section, so no notice is
-   * accepted into the old Session after the record moves. A clear in flight, open included, is
+   * activation starts on the old Session; an existing attach finishes first, but setup is cancellable.
+   * The service wraps the switch to settle cold mail. The old binding is fenced at commit;
+   * new notices queue independently. A clear in flight, open included, is
    * joined rather than repeated: requests at once give one fresh Session.
    * @param {{around?: (work: () => Promise<void>) => Promise<void>}} [options]
    */
   async function clear({ around = (work) => work() } = {}) {
     if (closed) unavailable()
-    clearing ??= (async () => {
+    // Simultaneous resets share one switch. Once the replacement enters caller
+    // setup it too must be interruptible; a later reset can supersede its open.
+    if (clearing && (switching || !composing)) return clearing
+    const request = (async () => {
       switching = (async () => {
-        while (activation !== undefined) await activation.catch(() => {})
-        await around(switchSession)
+        while (!composing && (activation || preparation)) {
+          await Promise.race([activation ?? preparation, setupStarted.promise]).catch(() => {})
+        }
+        // The wrapper receives a single-use writer for this reset generation only.
+        let writable = true
+        try {
+          await around(async () => {
+            if (!writable) unavailable()
+            writable = false
+            await switchSession()
+          })
+        } finally { writable = false }
+        await (activation ?? preparation)?.catch(() => {})
       })().finally(() => { switching = undefined })
       await switching
       return activateAttached()
-    })().finally(() => { clearing = undefined })
-    return clearing
+    })().finally(() => { if (clearing === request) clearing = undefined })
+    clearing = request
+    return request
   }
 
   /**
@@ -809,7 +866,7 @@ export function createManagerSession(ctx, options) {
     if (liveAgent() === undefined) {
       // No live manager to apply to. An open in flight read the setting before this change: a
       // newer read makes it apply the newest setting (`open`). Without one nothing is read.
-      if (activation !== undefined) await latestSelection()
+      if (preparation !== undefined) await latestSelection()
       return
     }
     const { selection } = await latestSelection()
@@ -840,12 +897,15 @@ export function createManagerSession(ctx, options) {
 
   async function start() {
     if (started) return
-    await readRecord()
+    const saved = await readRecord()
     if (closed || started) return
+    if (saved !== undefined) sessionId = saved
     // DSH releases queued work after this hook, so mount every Fishball contribution here, not
     // just the persona. Recovery can wake the agent and must stay outside factory maintenance.
     stopWatchingAgents = ctx.on?.(MANAGER_SESSION.agentCreated, async ({ agent: live, signal }) => {
       if (closed || live.id !== sessionId) return
+      // Remove restored composite wake copies (their members are still queued) before DSH releases them.
+      prepareWake?.(live)
       // Reconcile restored mail before DSH can admit queued work, including native opens.
       await prepareMailWake?.(live)
       // DSH admits no queued input until this hook settles, whatever wakes the manager (page, notice, reminder,
@@ -864,6 +924,7 @@ export function createManagerSession(ctx, options) {
   function close() {
     if (closed) return
     closed = true
+    unpublish()
     lifetime.abort()
     stopWatchingAgents?.()
     listeners.clear()

@@ -8,6 +8,7 @@ import path from 'node:path'
 import { until } from 'fishball-test-helpers/wait'
 import { NAMES } from './names.mjs'
 
+const SESSION_ROW = 'fishball-core-session'
 const SHAPE_DEPTH = 3
 /** Cordis's fiber state for an active (running) plugin. */
 const RUNNING_FIBER = 2
@@ -62,7 +63,7 @@ function profileOps({ ctx, world }) {
 
 /** Model sessions: the Fishball manager's offered tools and controller sessions on the Fishball preset. */
 function sessionOps({ ctx, model, world }) {
-  const manager = () => ctx.get(NAMES.instance).manager
+  const manager = () => [...ctx.loader.entries()].find((entry) => entry.options?.id === SESSION_ROW).fiber.ctx.get(NAMES.instance).manager
   const sessionFacts = (agent) => ({ sandbox: ctx.sandboxPolicy.resolve({ session: agent.session }).mode, permission: ctx.permissionPresets.current(agent.session) })
   const turnTools = async (sessionId) => {
     const requests = await world.turn(sessionId, [], CONTROLLER_TURN_TEXT)

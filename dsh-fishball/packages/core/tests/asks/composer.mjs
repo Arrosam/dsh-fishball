@@ -23,7 +23,7 @@
  * R7.4 a provider that is gone (not registered) at admission keeps the admitted reply in its outbox (nothing given
  *      back, no onAnswer). When exactly the kept reply is replayed is not pinned here (the lead's "as before").
  * R7.5 ask_user's description and the persona no longer mention [ask:] / [/ask] / [skip]; the description says answers
- *      arrive as user messages carrying the envelope {cards: [{cardId, answers}]}, each send answering one question
+ *      arrive as user messages carrying the envelope {cards: [{cardId, answers}]}, one wake after deck completion, each answer identifying its question
  *      (others possibly still pending), an empty selection without text meaning skipped, and that a message without
  *      the envelope answers nothing.
  *
@@ -107,7 +107,9 @@ class OwnerMessageManager extends AdmittingManager {
   /** DSH admits core's steered reply 'message' into the manager session (with 'content': as DSH recorded it, when it differs). */
   async admit(message, content = message.content) {
     this.inbox.nextStep = this.inbox.nextStep.filter((m) => m.id !== message.id)
-    this.#fire(FIXTURE.managerSession, { id: message.id, source: message.source, content })
+    const recorded = { ...message, content }
+    this.#fire(FIXTURE.managerSession, recorded)
+    await this.deliver(message, recorded)
     await turns()
   }
 }
@@ -429,12 +431,12 @@ export function registerComposerAnswerCases() {
   })
 
   // ============================================================== R7.5: ask_user's description and the persona
-  row('CARD-COMPOSER-EP-05', 'tool description', 'R7.5: QUESTION_CARD.description names no [ask:], [/ask] or [skip]; it says answers arrive as user messages carrying the envelope {cards: [{cardId, answers}]}, each send answering one question (others possibly still pending), an empty selection without text = skipped, and a message without the envelope answers nothing', async () => {
+  row('CARD-COMPOSER-EP-05', 'tool description', 'R7.5: QUESTION_CARD.description names no [ask:], [/ask] or [skip]; it says answers arrive as user messages carrying the envelope {cards: [{cardId, answers}]}, one grouped wake identifying each question (others possibly still pending), an empty selection without text = skipped, and a message without the envelope answers nothing', async () => {
     const { QUESTION_CARD } = await importBound(ANSWERS.constants)
     const text = QUESTION_CARD.description
     for (const literal of DESCRIPTION.removedLiterals) assert.equal(text.includes(literal), false, 'the description still names ' + literal + ': ' + text)
     for (const word of DESCRIPTION.envelope) assert.match(text, word, 'the envelope {cards: [{cardId, answers}]}')
-    for (const [what, pattern] of [['a user message', DESCRIPTION.userMessage], ['each send answers one question', DESCRIPTION.oneQuestion], ['others may still be pending', DESCRIPTION.stillPending], ['empty selection = skipped', DESCRIPTION.emptySkip], ['without the envelope nothing is answered', DESCRIPTION.answersNothing]]) {
+    for (const [what, pattern] of [['a user message', DESCRIPTION.userMessage], ['grouped delivery', DESCRIPTION.grouped], ['after deck completion', DESCRIPTION.deferred], ['question identity', DESCRIPTION.identity], ['others may still be pending', DESCRIPTION.stillPending], ['empty selection = skipped', DESCRIPTION.emptySkip], ['without the envelope nothing is answered', DESCRIPTION.answersNothing]]) {
       assert.match(text, pattern, 'the description must say ' + what + ': ' + text)
     }
   })

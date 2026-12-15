@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { FISHBALL_HOST, followCore } from 'fishball-shared/instance-follower'
-import { PLUGIN_ID, TIME, hasBinding, normalizeConfig } from './src/config-values.js'
+import { TIME, hasBinding, normalizeConfig } from './src/config-values.js'
+import { mailProducer } from './src/delivery.js'
 import { createImap } from './src/imap.js'
 import { createModel } from './src/model.js'
 import { createRulesRepository, mountRules } from './src/rules.js'
@@ -9,7 +10,7 @@ import { createShadow } from './src/shadow.js'
 import { openShadowStore } from './src/store.js'
 
 export { Config } from './src/config.js'
-export const name = PLUGIN_ID
+export const name = mailProducer
 // Neither a missing nor an incompatible Fishball core may stop the child loading.
 export const inject = []
 
@@ -21,7 +22,7 @@ const LOG = Object.freeze({
 })
 const TIMER = Object.freeze({ minMs: TIME.secondMs, maxMs: TIME.dayMs })
 /** The core manager methods a bound row needs; handing important mail to Fishball is the feature. */
-const MANAGER_API = Object.freeze(['registerSetup', 'sessionId', 'notify', 'registerMailWakePolicy'])
+const MANAGER_API = Object.freeze(['registerSetup', 'sessionId', 'enqueueWake', 'mailWakeStatus', 'registerMailWakePolicy', 'refreshMailWakePolicy'])
 const ABORT = 'abort'
 
 const PORTS = Object.freeze({ createImap, createModel, openShadowStore, createShadow, now: Date.now, setTimeout, clearTimeout })
@@ -134,13 +135,15 @@ export function applyWith(ctx, value, overrides) {
       const wakeStopped = typeof manager.mailWakeStopped !== 'function' ? undefined : () => {
         try { return manager.mailWakeStopped() === true } catch { return null }
       }
-      const wake = { submit: ({ dedupeKey, text }) => manager.notify({ pluginId: name, dedupeKey, text, wake: true }), status: manager.mailWakeStatus,
-        stopped: wakeStopped }
+      const wake = {
+        submit: ({ dedupeKey, text }) => manager.enqueueWake({ source: name, key: dedupeKey, wake: true, summary: text }),
+        status: manager.mailWakeStatus, stopped: wakeStopped, refresh: () => manager.refreshMailWakePolicy(),
+      }
       shadow = ports.createShadow({ config, store, mail, model, now, wake })
       lifetime.register(manager.registerMailWakePolicy(request => !stopped && shadow.allowWake(request)))
       function refreshPolicy() {
-        manager.refreshMailWakePolicy?.()
-        if (!store.signal?.aborted) shadow.settingsChanged()
+        if (store.signal?.aborted) wake.refresh()
+        else shadow.settingsChanged()
       }
       const offSettings = store.onSettingsChange?.(refreshPolicy)
       lifetime.register(offSettings)

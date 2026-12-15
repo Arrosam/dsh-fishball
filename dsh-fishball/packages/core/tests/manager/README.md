@@ -43,7 +43,7 @@ the incompatible error, a clean log does not). Ported from the removed history/s
 ## Clear (2026-12-10)
 
 From the owner's decision only, and its update (2d1ff891: hook cancel, joins while opening, folder
-first, serialised with notices), in [clear-session.mjs](<clear-session.mjs>) (28 rows). [inproc.mjs](<inproc.mjs>) takes a
+first), in [clear-session.mjs](<clear-session.mjs>). [inproc.mjs](<inproc.mjs>) takes a
 `workspaceRegistry` option and a `service` option (core's manager service composed around the session as the main row does); the rows provide a fake of dsh-workspace's public API (`create(path)` → `{sessionIds,
 attachSession}`, `archiveSession(id, options)`) that logs each call with the id `chat.json` names at that moment, and spy on
 the live agent's `cancel` / `whenIdle`.
@@ -61,9 +61,13 @@ the live agent's `cancel` / `whenIdle`.
   undefined then the new id, never the old; -ST-07 after close → ManagerSessionError `chat-unavailable`.
 - CLR-SVC: clearSession waits for markReady, resolves to the id of the agent clear returned; after close, or pending at
   close (before ready or in clear), it rejects ExtensionError `closed` naming `manager.clearSession` (a pending
-  ensureSession still names `manager.ensureSession`). -ST-02 (in-process, real service): a waking notice holds the serial
-  section (its flush held); clearSession queues behind it; a second notify activates the old manager and queues behind the
-  clear → it is accepted into the new session, never the old one.
+  ensureSession still names `manager.ensureSession`). -ST-02 uses a loader-traced producer. The old untraced
+  fixture failed with an unhandled `manager.notify: wake-invalid` before the race could run. The first queued
+  notice starts a turn. Private clear unbinds the driver and waits at the old agent's stop/idle barrier.
+  A second notice returns `queued` while that barrier is held; after release only the fresh session receives it.
+  The test holds no persistence flush, and notify does not activate a manager directly.
+  -ST-03 holds archive after retirement; a late setup mounts only on the fresh agent. -ST-04 holds workspace
+  attachment; clear waits for the original ensure to finish before switching the durable and public id.
 
 ## How it is observed
 

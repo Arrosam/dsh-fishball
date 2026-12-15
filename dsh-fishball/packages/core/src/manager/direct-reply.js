@@ -1,8 +1,7 @@
 /** Manager transcript selection and its log-owned rollout boundary. Neither appends chat text. */
 import { appendPluginRecord, isAppendSurfaceEvent, pluginRecordOf } from '@deepseek-ai/dsh-session'
-import { MESSAGE } from '../../contracts/constants.js'
+import { decodeWakeSource, isWorkItem, WAKE_ORIGIN as O, WAKE_SOURCE } from 'fishball-shared/wake-source'
 import { HOST } from '../events/constants.js'
-import { isMailNoticeMessage } from './mail-wake.js'
 import { MESSAGE_TOOL } from './message-tools.js'
 import { isOwnerSource } from './owner-source.js'
 import { isPendingRequestReplyNotice } from './pending-requests.js'
@@ -20,7 +19,26 @@ const DIRECT = Object.freeze({
   replyFailed: 'Fishball could not checkpoint a selected reply (%s)',
 })
 
-const ownerMessage = (message) => isOwnerSource(message) && Array.isArray(message.content) && message.content.length > 0
+// The host carries the owner's real prompt separately. Only an admitted card answer with
+// its own blocks can contribute owner provenance from inside the non-owner composite.
+function ownerMessage(message, items = decodeWakeSource(message)) {
+  if (!Array.isArray(message.content) || !message.content.length) return false
+  if (isOwnerSource(message)) return true
+  if (message.source?.kind !== WAKE_SOURCE.kind || items.length !== message.source.items?.length) return false
+  let previousSeq
+  let end = 0
+  let answer = false
+  for (const item of items) {
+    if (previousSeq !== undefined && item.seq <= previousSeq) return false
+    previousSeq = item.seq
+    if (!item.blocks) continue
+    const [start, next] = item.blocks
+    if (start < end || next > message.content.length) return false
+    if (item.origin === O.cardAnswer && next > start) answer = true
+    end = next
+  }
+  return answer
+}
 
 // rc.3 records a native owner Retry/Continue as empty content with an rpcId and absent principal.
 // Provider retry is an assistant/attempt event, not an append-surface user message.
@@ -29,12 +47,19 @@ function ownerRetry(message) {
   return isOwnerSource(message, DIRECT.retry) && typeof source.rpcId === 'string' && source.rpcId.length > 0 && message.content?.length === 0
 }
 
-function eligible(message) {
-  const source = message?.source
-  return ownerMessage(message) || ownerRetry(message) || source?.kind === MESSAGE.sourceKind
-    || REMINDER_OCCURRENCE.matches(message) || isMailNoticeMessage(message)
-    // The reminder payload stays hidden, but Fishball can report its handling of the request.
-    || isPendingRequestReplyNotice(message)
+// Direct channels are work, not permission to reply to the owner. Keep legacy occurrence
+// and reminder stamps: replay must not promote schedule changes or older private notices.
+function reportable(message, items) {
+  if (message.source?.kind === WAKE_SOURCE.legacy.eventBatch) return true
+  return items.some((item) => {
+    switch (item.origin) {
+      case O.connector: return isWorkItem(item)
+      case O.schedule: return !item.legacy || REMINDER_OCCURRENCE.matches(message)
+      case O.pendingRequest: return !item.legacy || isPendingRequestReplyNotice(message)
+      case O.mail: return true
+      default: return false
+    }
+  })
 }
 
 function hasReply(event) {
@@ -70,12 +95,13 @@ function turnReducer() {
         return
       }
       if (event.type === HOST.userMessage && isAppendSurfaceEvent(event)) {
-        const owner = ownerMessage(data)
+        const items = decodeWakeSource(data)
+        const owner = ownerMessage(data, items)
         hasOwner ||= owner
         if (current) {
           current.owner ||= owner
           current.retry ||= ownerRetry(data)
-          current.eligible ||= eligible(data)
+          current.eligible ||= owner || current.retry || reportable(data, items)
         }
         return
       }

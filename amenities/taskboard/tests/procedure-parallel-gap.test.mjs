@@ -1,7 +1,7 @@
 // TBPS-BVA-01 (the owner, m06828; procedure §0): a parallel step's own wake at the scheduler seam (src/scheduler.js
 // createScheduler over an in-memory board built with the board's own operations, an injected clock). The system rows
 // (procedure-parallel) keep the transport. The wake idle trigger (the owner, 2026-12-10): the board has no gap (the old
-// SCHEDULE.wakeGapMs is gone); a stop is evaluated as soon as Fishball is idle (fishball-shared idle-wake), so here a stop
+// SCHEDULE.wakeGapMs is gone); core now owns idle timing, so here a stop
 // wakes at once however soon after the last wake; TEST_INTERVAL_MS is only test spacing.
 import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'

@@ -13,12 +13,11 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { STATE } from '../../contracts/constants.js'
 import { CLAIM_END_REASON, EVENT_TYPE, SOURCE, WAIT, WAKE_CONTRACT } from './constants.mjs'
 import { makeEvent } from './world.mjs'
-import { eventKey, openDelivery, settle } from './unit-fakes.mjs'
+import { eventKey, eventIdsOf as ids, openDelivery, settle } from './unit-fakes.mjs'
 
 const ID = 'EVT-ST-02'
 const DECISION = 'decision 2026-11-14 1'
 const EVENTS = Object.freeze({ claimed: 1, later: 2 })
-const ids = (message) => message.source.events.map((ref) => ref.eventId)
 
 const DISCARDED = Object.freeze([
   ['stop', 'the user\'s Stop (S2-Q3 A, unchanged)'],
@@ -31,7 +30,7 @@ export function registerDiscardUnitCases() {
     caseTest(ID, `12a (${DECISION}, ${how})`, `AcceptedBy(Fishball), handed over and claimed, not admitted → ${title} → Discarded: ledger discarded, never handed over again; a later event still is`, { timeout: WAIT.testMs }, async () => {
       const h = await openDelivery({ batching: WAKE_CONTRACT.immediate })
       const event = makeEvent(EVENT_TYPE.permission, EVENTS.claimed)
-      h.delivery.add(await h.record(event, SOURCE.a))
+      await h.delivery.publish(await h.record(event, SOURCE.a))
       await settle()
       assert.equal(h.agent.followups.length, 1, 'harness: the event was not handed to the idle agent')
       h.agent.claim(h.agent.followups[0])
@@ -40,7 +39,7 @@ export function registerDiscardUnitCases() {
       await settle()
       assert.equal(h.ledger.get(eventKey(SOURCE.a, event.eventId)).state, STATE.discarded, 'the claimed event\'s ledger state')
       const later = makeEvent(EVENT_TYPE.message, EVENTS.later)
-      h.delivery.add(await h.record(later, SOURCE.a))
+      await h.delivery.publish(await h.record(later, SOURCE.a))
       await settle()
       assert.deepEqual(h.agent.followups.slice(1).map(ids), [[later.eventId]], 'after the discard only the later event is handed over')
     })

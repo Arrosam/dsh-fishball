@@ -56,7 +56,9 @@ row(world, 'TBPS-R-02', 'decision and sibling', 'P1-B with A (review) awaiting_r
     assert.ok(first, 'a notice after the decision')
     assert.ok(carries(first.text), 'it carries the decision: ' + first.text)
     assert.equal(first.wake === true, wakes, 'the decision notice ' + (wakes ? 'wakes Fishball' : 'is information only') + ': ' + json(first))
-    if (wakes) assertStepEntry(first, t, 'B')
+    const input = await tb.boardInput()
+    assert.ok(input.keys.includes(first.dedupeKey) && carries(input.text), 'the decision reached the manager')
+    assertStepEntry(input, t, 'B')
     const later = await tb.noticeMark()
     await tb.ownerTurn()
     const [next] = await tb.wakesOf(id, later)
@@ -233,7 +235,7 @@ row(world, 'TBPS-R-08', 'sidebar per step', 'a step entering blocked sends exact
 })
 
 // ---------------------------------------------------------------- R9: the heading counts tasks
-row(world, 'TBPS-R-09', 'heading counts tasks', 'one task with two due steps (A idle, B unstaffed): the wake reads "' + PARALLEL.heading(1) + '" with two step entries', async (tb) => {
+row(world, 'TBPS-R-09', 'heading counts tasks', 'one task with two due steps (A idle, B unstaffed): the wake reads "' + PARALLEL.heading + '" with two step entries', async (tb) => {
   const id = await startedTask(tb, 'R9', SPEC)
   const { s } = await staff(tb, id, 'A')
   await tb.taskWhen(id, stateIs(s, SESSION_STATE.idle), 'A idle')

@@ -18,7 +18,8 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { ANSWERABLE_TYPES } from 'fishball-test-helpers/connector-contract/mcp-schema'
 import { EVENT_TYPE, SOURCE, WAIT, WAKE_CONTRACT, WAKE_REQUIRED as R, wakeMs } from './constants.mjs'
 import { contributedType, fakeClock, makeEvent } from './world.mjs'
-import { openDelivery, settle } from './unit-fakes.mjs'
+import { connectorRefs } from './wake-driver.mjs'
+import { eventIdsOf as ids, openDelivery, settle } from './unit-fakes.mjs'
 
 const ID = Object.freeze({ wakeTypes: 'WAKE-EVT-EP-01', silentTypes: 'WAKE-EVT-EP-02', offerRefs: 'WAKE-EVT-EP-03', live: 'WAKE-EVT-DT-01', windowBva: 'WAKE-EVT-BVA-01', maxBatch: 'WAKE-EVT-BVA-02' })
 /** D1(a): the reference member naming the event's offer. */
@@ -28,7 +29,6 @@ const WINDOW_MS = wakeMs(R.quietWindowSeconds)
 const AT = Object.freeze({ silentSeconds: 6, liveWindowSeconds: 3, liveMaxBatch: 2, quietWindows: 3 })
 const json = (v) => JSON.stringify(v)
 const row = (id, part, title, fn) => caseTest(id, part, title, { timeout: WAIT.testMs }, fn)
-const ids = (message) => message.source.events.map((ref) => ref.eventId)
 /** The batch-limit notice naming `n` is in the message (TEXT.batchLimit). */
 const warns = (message, n) => json(message.content).includes(json(WAKE_CONTRACT.batchLimit(n)).slice(1, -1))
 /** `count` events of `type`, for one poll. */
@@ -46,7 +46,7 @@ async function batcher(config = WAKE_CONTRACT.config()) {
     async add(...types) {
       const records = []
       for (const type of types) records.push(await h.record(makeEvent(type, ++n), SOURCE.a))
-      for (const record of records) h.delivery.add(record)
+      for (const record of records) await h.delivery.publish(record)
       await settle()
       return records
     },
@@ -66,20 +66,23 @@ async function batcher(config = WAKE_CONTRACT.config()) {
 
 /** A changed live setting (DT-01): `change(config)` while running, then `check(b)`. */
 const LIVE = Object.freeze([
-  ['wake → silent', 'message reclassified silent while running: a message alone no longer wakes; the next wake event (notice) carries both', async (b) => {
+  ['wake → silent', 'a legacy silent override cannot suppress a message', async (b) => {
     b.config.classes = { ...b.config.classes, [EVENT_TYPE.message]: WAKE_CONTRACT.value.class.silent }
     const [message] = await b.add(EVENT_TYPE.message)
-    await b.advance(WINDOW_MS * AT.quietWindows)
-    b.none(0, 'a message reclassified silent woke Fishball')
+    await b.advance(WINDOW_MS)
+    b.one(0, [message])
     const [notice] = await b.add(EVENT_TYPE.notice)
     await b.advance(WINDOW_MS)
-    b.one(0, [notice, message])
+    b.one(1, [notice], [message])
   }],
-  ['silent → wake', 'state reclassified wake while running: a state event alone is handed over after the window', async (b) => {
+  ['silent → wake', 'a legacy wake override cannot promote a state event', async (b) => {
     b.config.classes = { ...b.config.classes, [EVENT_TYPE.state]: WAKE_CONTRACT.value.class.wake }
     const [state] = await b.add(EVENT_TYPE.state)
+    await b.advance(WINDOW_MS * AT.quietWindows)
+    b.none(0, 'a state event woke the manager')
+    const [notice] = await b.add(EVENT_TYPE.notice)
     await b.advance(WINDOW_MS)
-    b.one(0, [state])
+    b.one(0, [state, notice])
   }],
   ['window', `the quiet window changed ${R.quietWindowSeconds} s → ${AT.liveWindowSeconds} s while running applies to the next event: handed over at ${AT.liveWindowSeconds} s, not 1 ms before`, async (b) => {
     b.config.quietWindowSeconds = AT.liveWindowSeconds
@@ -89,39 +92,24 @@ const LIVE = Object.freeze([
     await b.advance(1)
     b.one(0, [event])
   }],
-  ['max batch', `the max batch changed ${R.maxBatch} → ${AT.liveMaxBatch} while running: the ${AT.liveMaxBatch}nd wake event flushes at once with the warning naming ${AT.liveMaxBatch}`, async (b) => {
+  ['max batch', 'a live legacy maxBatch change cannot split or accelerate a wake', async (b) => {
     b.config.maxBatch = AT.liveMaxBatch
-    const events = await b.add(EVENT_TYPE.message, EVENT_TYPE.notice)
-    assert.ok(warns(b.one(0, events), AT.liveMaxBatch), 'no batch-limit warning naming ' + AT.liveMaxBatch)
+    await oneUncut(b, [EVENT_TYPE.message, EVENT_TYPE.notice])
   }],
 ])
 
-/** BVA on the max batch (item 3): `count` wake events in one poll, at or around the limit. */
-const MAX_BATCH = Object.freeze([
-  ['19', `${R.maxBatch - 1} wake events in one poll: no flush before the window; then one hand-over with all of them and no warning`, async (b) => {
-    const events = await b.add(...many(R.maxBatch - 1))
-    b.none(0, 'flushed below the limit before the window')
-    await b.advance(WINDOW_MS)
-    assert.equal(warns(b.one(0, events), R.maxBatch), false, 'a batch-limit warning below the limit')
-  }],
-  ['20', `${R.maxBatch} wake events in one poll (the limit): flushed at once in one hand-over with the warning naming ${R.maxBatch}`, async (b) => {
-    const events = await b.add(...many(R.maxBatch))
-    assert.ok(warns(b.one(0, events), R.maxBatch), 'no batch-limit warning on the full batch')
-  }],
-  ['21', `${R.maxBatch + 1} wake events: the first ${R.maxBatch} flushed at once with the warning; the last starts a new buffer, handed over alone after the window, with no warning`, async (b) => {
-    const events = await b.add(...many(R.maxBatch + 1))
-    const [last, full] = [events.at(-1), events.slice(0, -1)]
-    assert.ok(warns(b.one(0, full, [last]), R.maxBatch), 'no batch-limit warning on the full batch')
-    await b.advance(WINDOW_MS)
-    assert.equal(warns(b.one(1, [last], full), R.maxBatch), false, 'the last event carries the warning')
-  }],
-  ['silent not counted', `${R.maxBatch - 1} wake + ${R.silent.length} silent events: silent ones do not count toward the limit (no flush); one hand-over after the window with all, no warning`, async (b) => {
-    const events = await b.add(...many(R.maxBatch - 1), ...R.silent)
-    b.none(0, 'flushed although the wake events were below the limit')
-    await b.advance(WINDOW_MS)
-    assert.equal(warns(b.one(0, events), R.maxBatch), false)
-  }],
-])
+/** The old limit is now an interior point, not an early flush or a second deadline. */
+async function oneUncut(b, types) {
+  const events = await b.add(...types)
+  await b.advance(WINDOW_MS - 1)
+  b.none(0, 'count bypassed the deadline')
+  await b.advance(1)
+  const message = b.one(0, events)
+  assert.deepEqual(ids(message), events.map(({ eventId }) => eventId))
+  assert.equal(warns(message, b.config.maxBatch), false, 'obsolete count warning')
+  await b.advance(WINDOW_MS)
+  b.none(1, 'a count split scheduled another turn')
+}
 
 export function registerBatchUnitCases() {
   // EP: each default WAKE type (item 1), the watchdog's drift and another contributed type (classOf: an unlisted type wakes).
@@ -161,7 +149,7 @@ export function registerBatchUnitCases() {
     const records = await b.add(...ANSWERABLE_TYPES, EVENT_TYPE.message, EVENT_TYPE.state)
     await b.advance(WINDOW_MS)
     const message = b.one(0, records)
-    const observed = records.map(({ eventId }) => message.source.events.find((ref) => ref.eventId === eventId))
+    const observed = records.map(({ eventId }) => connectorRefs(message).find((ref) => ref.eventId === eventId))
     assert.deepEqual(observed.map((ref) => ref?.[OFFER_REF]), records.map(({ event }) => event.offer?.offerId))
     assert.deepEqual(observed.map((ref) => Object.hasOwn(ref ?? {}, OFFER_REF)), records.map(({ event }) => event.offer !== undefined), 'offerId only on a reference to an event with an offer')
   })
@@ -171,13 +159,12 @@ export function registerBatchUnitCases() {
     const [event] = await b.add(EVENT_TYPE.message)
     b.one(0, [event])
   })
-  for (const [part, title, check] of MAX_BATCH) row(ID.maxBatch, part, title, async () => check(await batcher()))
-  row(ID.maxBatch, 'max batch 1', 'max batch 1 (its lower bound): each wake event is flushed at once in its own hand-over, each with the warning naming 1', async () => {
+  for (const count of [R.maxBatch - 1, R.maxBatch, R.maxBatch + 1]) {
+    row(ID.maxBatch, String(count), count + ' events wait for one uncut hand-over', async () => oneUncut(await batcher(), many(count)))
+  }
+  row(ID.maxBatch, 'silent not counted', 'context joins the entire uncut wake', async () => oneUncut(await batcher(), [...many(R.maxBatch - 1), ...R.silent]))
+  row(ID.maxBatch, 'max batch 1', 'legacy maxBatch 1 cannot separate two events', async () => {
     const b = await batcher(WAKE_CONTRACT.config({ maxBatch: R.minMaxBatch }))
-    const [a] = await b.add(EVENT_TYPE.message)
-    const first = b.one(0, [a])
-    const [c] = await b.add(EVENT_TYPE.notice)
-    const second = b.one(1, [c], [a])
-    for (const message of [first, second]) assert.ok(warns(message, R.minMaxBatch), 'no batch-limit warning naming ' + R.minMaxBatch)
+    await oneUncut(b, [EVENT_TYPE.message, EVENT_TYPE.notice])
   })
 }

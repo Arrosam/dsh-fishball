@@ -1,0 +1,83 @@
+/**
+ * The one combined message a wake hands Fishball (owner-approved design docs/design/wake-queue,
+ * ARCH "One message, one outcome for its members"; manager ruling g): a frozen role-`user`
+ * message with the core-created id of its handoff (queue.js `messageIdOf`), the content card E's
+ * pure `assembleWake(records, present)` (notices.js) built, and the versioned non-owner source
+ * `wakeSource(items)` (fishball-shared/wake-source). This module freezes that output and checks,
+ * member by member, that a message the session admitted still carries what was frozen, so only
+ * verified members settle as admitted (ARCH close step 5: an edited or removed reply must not
+ * grant approval; PLAN: a pre-step filter that strips a member settles only the retained ones).
+ * Pure: no clock, no I/O.
+ */
+import { isDeepStrictEqual } from 'node:util'
+import { freezeMessage } from '@deepseek-ai/dsh-llm'
+import { decodeWakeSource, wakeSource, WAKE_SOURCE } from 'fishball-shared/wake-source'
+import { assembleWake } from './notices.js'
+
+/** `role`: the composite's role (ARCH: a role-`user` message, never owner-sourced: its source is `WAKE_SOURCE.kind`). */
+export const WAKE_MESSAGE = Object.freeze({ role: 'user' })
+
+/**
+ * The frozen composite message of one handoff.
+ * @param {string} messageId - the handoff's id (queue.js `take`), never a caller's choice.
+ * @param {{content: object[], items: object[]}} assembled - `assembleWake`'s output for the handoff's members, in `seq` order.
+ * @returns {Readonly<object>} `{id, role, content, source}`, deeply frozen (a structured copy: later
+ *   mutation of `assembled` cannot reach the message).
+ */
+export function freezeWakeMessage(messageId, { content, items }) {
+  return freezeMessage({ id: messageId, role: WAKE_MESSAGE.role, content, source: wakeSource(items) })
+}
+
+/**
+ * The frozen composite message of a handoff's members: card E's `assembleWake(records, present)`
+ * frozen under `messageId` (`freezeWakeMessage`).
+ * @param {string} messageId - the handoff's id.
+ * @param {readonly object[]} records - its members (queue records), in `seq` order.
+ * @param {(record: object) => object[]|undefined} present - a source's own blocks for a member, or undefined for its summary.
+ */
+export const buildWakeMessage = (messageId, records, present) => freezeWakeMessage(messageId, assembleWake(records, present))
+
+/** Whether `message` is a composite wake message (by its source kind; the id prefix alone is queue.js `isWakeMessageId`). */
+export const isWakeMessage = (message) => message?.source?.kind === WAKE_SOURCE.kind
+
+const blocksOf = (message, item) => item.blocks && message.content.slice(...item.blocks)
+
+/**
+ * Splits the members of a frozen message by what the session admitted under its id: a member is
+ * verified when the admitted message still carries its entire item (including origin, ref and range) and the
+ * exact content of its block range (text, selections and attachment blocks alike); any other
+ * member (stripped by a pre-step filter, or changed) is unverified and must not settle as admitted.
+ * @param {object} frozen - `freezeWakeMessage`'s message.
+ * @param {object} admitted - the `user/message` data the session recorded with the same id.
+ * @returns {{verified: number[], unverified: number[]}} member `seq`s, in order.
+ */
+export function verifyAdmission(frozen, admitted) {
+  const carried = new Map()
+  if (admitted?.id === frozen.id && Array.isArray(admitted.content)) {
+    // A filter may remove a member, but no content may sit outside the frozen ranges
+    // still declared by the admitted source. A forged extra item cannot extend them.
+    let covered = 0
+    const ranges = new Map(decodeWakeSource(frozen).map(({ seq, blocks }) => [seq, blocks]))
+    for (const item of decodeWakeSource(admitted)) {
+      if (item.blocks) {
+        const [start, end] = item.blocks
+        if (start !== covered || !isDeepStrictEqual(item.blocks, ranges.get(item.seq))) {
+          carried.clear()
+          break
+        }
+        covered = end
+      }
+      // An ambiguous duplicate cannot stand in for a single admitted answer.
+      if (!item.legacy) carried.set(item.seq, carried.has(item.seq) ? undefined : item)
+    }
+    if (covered !== admitted.content.length) carried.clear()
+  }
+  const verified = []
+  const unverified = []
+  for (const item of decodeWakeSource(frozen)) {
+    const same = isDeepStrictEqual(item, carried.get(item.seq))
+      && isDeepStrictEqual(blocksOf(frozen, item), blocksOf(admitted, item))
+    ;(same ? verified : unverified).push(item.seq)
+  }
+  return { verified, unverified }
+}

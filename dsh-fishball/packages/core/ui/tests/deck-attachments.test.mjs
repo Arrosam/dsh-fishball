@@ -17,7 +17,7 @@ import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { deckLive } from './support/deck-live.mjs'
 import { answerBody, deckFrame, entryKey, freeCards } from './support/deck-cards.mjs'
-import { QUIET_MS, SEND_WAYS, assertNoPost, assertPosts, closeDeck, confirmBy, deckCase, dshSaw, openedWith, show, sleep, until, untilValue } from './support/deck-steps.mjs'
+import { QUIET_MS, SEND_WAYS, assertNoPost, assertPosts, closeDeck, confirmBy, deckCase, dshSaw, openedWith, sendAgain, show, sleep, until, untilValue } from './support/deck-steps.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -116,13 +116,14 @@ deckCase('DECK-ATTACH-EP-01', 'no card expanded', 'UI-5: the window closed (a cl
 })
 
 // ============================================================================ ST: refusals, serialization, late changes
+/** [row, reply, uncertain: no answer, so it is sent again by the deck's Retry with the identical body (sendAgain)]. */
 const REFUSALS = Object.freeze([
-  ['409 images-unsupported', { status: 409, json: { ok: false, code: 'images-unsupported' } }],
-  ['400 invalid-arguments', { status: 400, json: { ok: false, code: 'invalid-arguments' } }],
-  ['no answer (network)', { network: true }],
+  ['409 images-unsupported', { status: 409, json: { ok: false, code: 'images-unsupported' } }, false],
+  ['400 invalid-arguments', { status: 400, json: { ok: false, code: 'invalid-arguments' } }, false],
+  ['no answer (network)', { network: true }, true],
 ])
-for (const [row, reply] of REFUSALS) {
-  deckCase('DECK-ATTACH-ST-01', row, 'UI-5: text and two attachments sent; the route refuses (' + row + ') → the card comes back in front with a refusal line; nothing removed or released, no setDraft, draft and attachments stay; sent again once the route accepts → the same body again, then the attachments leave', async (t) => {
+for (const [row, reply, uncertain] of REFUSALS) {
+  deckCase('DECK-ATTACH-ST-01', row, 'UI-5: text and two attachments sent; the route refuses (' + row + ') → the card comes back in front with a refusal line; nothing removed or released, no setDraft, draft and attachments stay; sent again' + (uncertain ? ' (by the offered Retry)' : '') + ' once the route accepts → the same body again, then the attachments leave', async (t) => {
     const list = [ATT.png, ATT.file]
     const x = await attachedWith(t, { list })
     await x.d.reply(reply)
@@ -136,7 +137,7 @@ for (const [row, reply] of REFUSALS) {
     assert.deepEqual(await x.d.setDrafts(), [], 'nothing cleared')
     assert.equal((await x.d.input()).draft, ATT.words)
     await x.d.reply({ status: 200, json: { ok: true } })
-    await confirmBy(x.d, () => x.d.enter())
+    await sendAgain(x.d, uncertain)
     await assertPosts(x.d, [body, body], 'resent')
     await assertLeft(x.d, list.map((a) => a.id), 'accepted')
   })

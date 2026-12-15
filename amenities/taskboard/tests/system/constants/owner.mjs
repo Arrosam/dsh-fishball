@@ -64,7 +64,7 @@ export const APPROVE = Object.freeze({
   /** C §3.1 Approve: "approved by the owner" then "; " and each OWNER.sessionLine joined by "; ". */
   ownerLine: (lines) => [APPROVE.ownerText, ...lines].join('; '),
   decisionNotice: (title, id) => 'Task board: Review approved ' + JSON.stringify(title) + ' (task ' + id + '). Task is done. This is information only; no further work is requested.',
-  guideLine: '- Besides drop and reopen (below), the user can approve a task that is awaiting_review from the board: it becomes done and you are told once. That notice is information only; do not start more work on the task because of it.',
+  guideLine: '- Besides drop and reopen (below), the user can approve a task that is awaiting_review from the board: it becomes done and the board queues the decision. That notice is information only; do not start more work on the task because of it.',
   /** Test data: a title JSON must escape (quotes, a backslash, markup). */
   hostileTitle: () => 'fbtest "approve" \\ <b>me</b> ' + unique(),
 })

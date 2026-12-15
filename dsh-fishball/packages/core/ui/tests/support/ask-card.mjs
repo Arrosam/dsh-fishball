@@ -1,5 +1,6 @@
 /**
- * Cards as core serves them on the page connection's `asks` topic: `{managerSessionId, cards}`. Since
+ * Cards as core serves them on the page connection's `asks` topic: `{managerSessionId, deckId, queuedCount, cards}`
+ * (`askFrame` leaves the round fields to the page's stand-in of core: deck-live stamps them). Since
  * NO-DIRECT-TO-USER part 2 (the user, 2026-11-30, final: "Only Fishball may ask the user.") the feed holds
  * Fishball's own question cards only (K3 `FishballQuestionCard`: kind 'question', cardId as handle, the
  * manager session, pending questions, askedAt, state open), and the pile draws only those (R5).
@@ -23,6 +24,12 @@ export const ASK = Object.freeze({
   removed: Object.freeze({ allowOnce: 'Allow once', reject: 'Reject', permission: 'Permission', choices: Object.freeze(['allow', 'reject']) }),
 })
 
+/**
+ * A card's version as core offers it (FishballQuestionReply.version: the deck echoes it with each answer). Core derives
+ * it from the card; test data only needs it stable and per card, so it is named after the card id.
+ */
+export const cardVersion = (cardId) => 'fbtest-version-' + cardId
+
 /** Test data (not product ids). */
 export const ASK_FIXTURE = Object.freeze({
   managerSession: 'fbtest-fishball',
@@ -38,6 +45,8 @@ export const ASK_FIXTURE = Object.freeze({
   questionPrefix: 'fbtest-q-',
   approvalPrefix: 'fbtest-ask-',
   offerSuffix: '.r1',
+  /** The question round of a page whose harness simulates none (deck-live keeps its own rounds). */
+  deckId: 'fbtest-round-static',
   source: Object.freeze({ targetId: 't-aaaaaaaaaaaaaaaa', endpointEpoch: 'e-aaaaaaaaaaaaaaaa', serverName: 'Office-DSH', name: 'Office-DSH' }),
 })
 
@@ -50,7 +59,7 @@ export function askCard({ state = ASK.state.open, ...overrides } = {}) {
   made += 1
   const cardId = ASK_FIXTURE.cardPrefix + made
   return {
-    kind: ASK.kind, cardId, handle: cardId, sessionId: ASK_FIXTURE.managerSession,
+    kind: ASK.kind, cardId, handle: cardId, version: cardVersion(cardId), sessionId: ASK_FIXTURE.managerSession,
     questions: [{ id: ASK_FIXTURE.questionPrefix + made, question: ASK_FIXTURE.question + ASK_FIXTURE.numberSeparator + made }],
     askedAt: ASK_FIXTURE.askedAt + made, state, ...overrides,
   }
@@ -69,5 +78,10 @@ export function removedPermissionCard({ state = ASK.state.open, ...overrides } =
   }
 }
 
-/** The `asks` topic's frame. */
+/** The `asks` topic's frame, without core's round fields (deck-live's simulated round adds them). */
 export const askFrame = (cards, managerSessionId = ASK_FIXTURE.managerSession) => ({ managerSessionId, cards })
+/**
+ * A frame with core's round fields for a harness that simulates no round (nothing it posts can close one): a live
+ * round with no reply held. Fields the frame already carries are kept.
+ */
+export const inRound = (frame, deckId = ASK_FIXTURE.deckId) => ({ deckId, queuedCount: 0, ...frame })

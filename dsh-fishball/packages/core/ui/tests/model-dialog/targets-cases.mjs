@@ -11,7 +11,7 @@
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { ASK as ASK_CARD, askCard, askFrame, removedPermissionCard } from '../support/ask-card.mjs'
+import { ASK as ASK_CARD, askCard, askFrame, inRound, removedPermissionCard } from '../support/ask-card.mjs'
 import { HEALTH_HOOK } from '../support/page-stream.mjs'
 import { CHOICE, STATE as PAIR_STATE, coreView } from '../support/pairing.mjs'
 import { isRow, sidebarPage } from '../support/b-sidebar.mjs'
@@ -607,7 +607,7 @@ export function registerTargetsCases() {
   const askPage = async (c, cards, { lang = EN } = {}) => {
     const p = await sidebarPage(c, { lang, dock: true })
     p.world.fetchOther = async (call) => { const at = new URL(call.url).pathname; p.posts.push({ ...call, path: at, json: JSON.parse(call.body ?? 'null') }); return { status: SEAM_TARGETS.http.ok, json: { ok: true } } }
-    for (const s of p.askStreams()) s.deliver(askFrame(cards, FIXTURE.managerSession))
+    for (const s of p.askStreams()) s.deliver(inRound(askFrame(cards, FIXTURE.managerSession)))
     await p.settle()
     // The question deck (design v9, 2026-12-10): an own card is an entry of the closed pile, counted by
     // [data-fishball-asks-count]; a card that is not drawn adds no entry (no pile at all when it is alone).

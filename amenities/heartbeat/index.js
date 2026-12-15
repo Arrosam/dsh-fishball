@@ -40,7 +40,7 @@ function applyWith(ctx, config) {
       agentCtx.tools.register(createFocusTool({ store: focus, sessionId: live.session.id }))
       startHeartbeat({
         agentCtx, agent: live, config, logger, now: Date.now,
-        notify: (input) => manager.notify(input),
+        enqueueWake: (input) => manager.enqueueWake(input),
         readFocus: () => focus.read(),
       })
     })

@@ -3,15 +3,19 @@
 // createScheduler over an in-memory board built with the board's own operations, an injected clock, mocked timers).
 // Black box from those requirements only (expected values: ../system/constants/wake.mjs BOARD_WAKE, WAKE_ENTRY; the
 // status table of C §3.1 in unit/constants.mjs TABLE; ages by fishball-shared ageText's rule, worked out by hand):
-// - the headline "Task board: <n> task(s) need(s) you; the longest-standing has woken you <k>× over <age>." (k the
-//   highest per-unit streak count among the woken units, age = now − the earliest streak since); "Why now: ";
+// - one turn, one notice (the owner's mixed presentation, 2026-12-15): a turn only one task woke keeps that task's own
+//   notice unchanged (headline "Task board: 1 task needs your follow-up.", or a watch's fire as its one sentence); two or
+//   more woken tasks get one summary heading "Task board: <n> tasks need your follow-up." and one entry per task, never
+//   numbered, each head with "; woken <w>×" only when w ≥ 2 and "; unprocessed for <age>" (now − its first queued wake of
+//   the unhandled run). Core's part (one message per turn; each member sees its board siblings) is core's
+//   wake-group-present rows; this seam renders the board's members as core hands them over; "Why now: ";
 //   "Clears when: " saying ending the turn does NOT stop it and (the wake idle trigger, 2026-12-10) that the board wakes
 //   Fishball again as soon as it is idle after each of its turns, with no 30 s wording; the quiet exit naming blocked / watching;
-// - per entry: id, JSON-quoted title, status, its age in that status, "woken <w>× since <age> ago", session lines, a
+// - per entry: id, JSON-quoted title, status, its age in that status, the tally above when grouped, session lines, a
 //   "Why:" line, lettered options listing every move allowedTargets permits now (and no move it refuses) and the actions
 //   of the unit kind (no session: taskboard_attach; an idle session: prompt it; a fired watch: its watch named);
-// - the streak wakes[unitId].streak = {since, count}: +1 per reserved wake (since kept), removed when the unit is no
-//   longer due, persisted (a scheduler restart keeps it); wake timing unchanged (wake-persist, TBPS-BVA-01).
+// - the streak wakes[unitId].streak = {since, count}: +1 per admitted wake (since kept: the first wake's queue time),
+//   removed when the unit is no longer due, persisted (a scheduler restart keeps it); wake timing unchanged.
 // See USE-CASES.md (TBWN-*).
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -55,34 +59,45 @@ function seam(t, specs) {
   return { ...boardScheduler(t, built.doc, { newId: built.newId }), taskIds: built.taskIds, newId: built.newId }
 }
 
-/** The notice's parts (BOARD_WAKE): headline groups, labelled lines, entries by task id. */
+/** The notice's parts (BOARD_WAKE): headline, labelled lines (each with how often it occurs), entries by task id. */
 function parse(text) {
   const lines = text.split('\n')
-  const match = BOARD_WAKE.headline.exec(lines[0])
-  const labelled = (label) => lines.find((line) => line.startsWith(label))
+  const labelled = (label) => lines.filter((line) => line.startsWith(label))
   return {
-    text, headline: lines[0], n: Number(match?.[1]), k: Number(match?.[3]), age: match?.[4],
-    why: labelled(L.why), clears: labelled(L.clears), quiet: labelled(L.quiet),
+    text, headline: lines[0], headings: lines.filter((line) => BOARD_WAKE.headingLine.test(line)),
+    why: labelled(L.why)[0], clears: labelled(L.clears)[0], quiet: labelled(L.quiet)[0],
+    labels: [L.why, L.clears, L.quiet].map((label) => labelled(label).length),
     entry: (id) => WAKE_ENTRY.ofTask(text, id)[0] ?? [],
   }
 }
-/** The whole-notice parts every board wake carries. */
-function assertShape(notice, { n, k, age }) {
-  assert.ok(BOARD_WAKE.headline.test(notice.headline), 'the headline: ' + json(notice.headline))
-  assert.deepEqual([notice.n, notice.k, notice.age], [n, k, age], 'n, k, age in ' + json(notice.headline))
-  assert.ok(notice.headline.startsWith(BOARD_WAKE.headlineStart(n)), 'pluralized: ' + notice.headline)
+/** The whole-notice parts every board wake carries, once: the heading for `n` tasks first, Why now, Clears when, the quiet exit. */
+function assertShape(notice, { n }) {
+  assert.equal(notice.headline, BOARD_WAKE.heading(n), 'the one heading line: ' + json(notice.text))
+  assert.deepEqual(notice.headings, [BOARD_WAKE.heading(n)], 'one heading for the whole turn, none per task: ' + json(notice.text))
+  assert.deepEqual(notice.labels, [1, 1, 1], 'Why now, Clears when and the quiet exit once each: ' + json(notice.text))
+  assert.ok(!BOARD_WAKE.numbered.test(notice.text), 'no numbered entries: ' + notice.text)
   assert.ok(notice.why, 'no "Why now:" line: ' + notice.text)
-  assert.ok(notice.clears && BOARD_WAKE.notStopped.test(notice.clears) && notice.clears.includes(BOARD_WAKE.idleRule), 'Clears when: ending the turn does NOT stop it, back as soon as idle: ' + json(notice.clears))
+  assert.ok(notice.clears && notice.clears.includes(BOARD_WAKE.idleRule), 'Clears when: back after every completed turn until handled: ' + json(notice.clears))
+  assert.ok(notice.quiet && notice.quiet.includes(BOARD_WAKE.notStopped), 'the quiet exit: ending the turn does NOT stop it: ' + json(notice.quiet))
   assert.deepEqual(BOARD_WAKE.oldGaps.filter((old) => (typeof old === 'string' ? notice.clears.includes(old) : old.test(notice.clears))), [], 'no fixed-wait wording: ' + json(notice.clears))
   assert.ok(notice.quiet && BOARD_WAKE.quietChoices.every((word) => notice.quiet.includes(word)), 'the quiet exit names blocked and watching: ' + json(notice.quiet))
 }
-/** One entry: head (id, quoted title, status), "woken <w>× since <age> ago", a Why line, options for exactly `allowed`. */
-function assertEntry(notice, task, { status, woken, since, allowed, refused = [], tools = [], also = [] }) {
+/**
+ * One entry: head (id, quoted title, status) with its tally — `tally` {woken, age} when grouped (the count only from
+ * BOARD_WAKE.tally.countFrom on), none when its task woke Fishball alone — a Why line, options for exactly `allowed`.
+ */
+function assertEntry(notice, task, { status, tally, allowed, refused = [], tools = [], also = [] }) {
   const lines = notice.entry(task.id)
   assert.ok(lines.length, 'no entry for ' + task.id + ': ' + notice.text)
   const text = lines.join('\n')
+  const T = BOARD_WAKE.tally
   assert.ok(lines[0].startsWith(WAKE_ENTRY.head(task.id, task.title, status)), 'the head: ' + lines[0])
-  assert.ok(text.includes(BOARD_WAKE.woken(woken, since)), json(BOARD_WAKE.woken(woken, since)) + ' missing: ' + text)
+  if (tally === undefined) assert.ok(!lines[0].includes(T.anyCount) && !lines[0].includes(T.anyAge), 'a lone task\'s entry is unchanged, no tally: ' + lines[0])
+  else {
+    assert.ok(lines[0].includes(T.unprocessed(tally.age) + ')'), json(T.unprocessed(tally.age)) + ' in the head: ' + lines[0])
+    if (tally.woken >= T.countFrom) assert.ok(lines[0].includes(T.count(tally.woken) + T.anyAge), json(T.count(tally.woken)) + ' in the head: ' + lines[0])
+    else assert.ok(!lines[0].includes(T.anyCount), 'no count below ' + T.countFrom + ': ' + lines[0])
+  }
   assert.ok(WAKE_ENTRY.why(lines), 'a "Why:" line: ' + text)
   const options = WAKE_ENTRY.optionLines(lines)
   assert.deepEqual(options.map((line) => line.trim()[0]), [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].slice(0, options.length), 'lettered options A, B, …: ' + text)
@@ -94,31 +109,32 @@ function assertEntry(notice, task, { status, woken, since, allowed, refused = []
 }
 const taskOf = (f, id) => f.store.read().tasks.find((task) => task.id === id)
 
-test('TBWN-UC-01: one stop 5 minutes after two tasks went in_progress (one with no session, one with an idle session) wakes once: the headline "2 tasks need you; … woken you 1× over 0s.", Why now, Clears when (NOT stopped by ending the turn, back as soon as idle after each turn), the quiet exit, and per task its head, age in status, "woken 1× since 0s ago", Why, options for every allowed move (taskboard_attach without a session, the session to prompt with one) and waiting for an outside event (taskboard_write_watch_hook)', async (t) => {
+test('TBWN-UC-01: one stop 5 minutes after two tasks went in_progress (one with no session, one with an idle session) wakes once, grouped: the one heading "Task board: 2 tasks need your follow-up.", Why now, Clears when (NOT stopped by ending the turn, back as soon as idle after each turn), the quiet exit, once each, and per task (never numbered) its head, age in status, no count on a first wake, its unprocessed age, Why, options for every allowed move (taskboard_attach without a session, the session to prompt with one) and waiting for an outside event (taskboard_write_watch_hook)', async (t) => {
   const f = seam(t, [{ title: 'fbtest no session', session: 's-fbtest-gone', kind: 'unattended' }, { title: 'fbtest idle session', session: 's-fbtest-idle', kind: 'attached' }])
   f.advance(5 * MINUTE)
   await f.evaluate('s1')
   assert.equal(f.notices.length, 1, json(f.notices))
   assert.equal(f.notices[0].wake, true)
   const notice = parse(f.notices[0].text)
-  assertShape(notice, { n: 2, k: 1, age: AGE.zero })
+  assertShape(notice, { n: 2 })
   const [none, idle] = f.taskIds.map((id) => taskOf(f, id))
-  const common = { status: STATUS.inProgress, woken: 1, since: AGE.zero, allowed: TABLE[STATUS.inProgress], also: [AGE.fiveMinutes] }
+  // Both wakes were queued by this stop's evaluation and handed over at once: unprocessed for 0s.
+  const common = { status: STATUS.inProgress, tally: { woken: 1, age: AGE.zero }, allowed: TABLE[STATUS.inProgress], also: [STATUS.inProgress + ' for ' + AGE.fiveMinutes] }
   assertEntry(notice, none, { ...common, tools: [BOARD_WAKE.attachTool, WAIT_FOR_EVENT] })
   assertEntry(notice, idle, { ...common, tools: ['s-fbtest-idle', WAIT_FOR_EVENT] })
   assert.ok(WAKE_ENTRY.sessionLines(notice.entry(idle.id)).some((line) => line.includes('s-fbtest-idle')), 'the idle session\'s line')
   assert.deepEqual(WAKE_ENTRY.sessionLines(notice.entry(none.id)), [], 'no session line without a session')
 })
 
-test('TBWN-DT-01: a blocked task whose time hook resolved: its entry (status blocked, "woken 1×") offers every move the table allows from blocked (awaiting_review, done, dropped) and not watching', async (t) => {
+test('TBWN-DT-01: a blocked task whose time hook resolved wakes alone, so its notice is unchanged ("Task board: 1 task needs your follow-up.", no tally): its entry (status blocked) offers every move the table allows from blocked (awaiting_review, done, dropped) and not watching', async (t) => {
   const f = seam(t, [{ title: 'fbtest unlocked', session: 's-fbtest-unlocked', kind: 'unlocked' }])
   f.advance(TEST_INTERVAL_MS)
   await f.evaluate('s1')
   const task = taskOf(f, f.taskIds[0])
   assert.ok(task.status === STATUS.blocked && task.block?.unlockedAt, 'precondition: the hook resolved in place: ' + json(task))
   const notice = parse(f.notices.at(-1)?.text ?? '')
-  assertShape(notice, { n: 1, k: 1, age: AGE.zero })
-  assertEntry(notice, task, { status: STATUS.blocked, woken: 1, since: AGE.zero, allowed: TABLE[STATUS.blocked], refused: [STATUS.watching] })
+  assertShape(notice, { n: 1 })
+  assertEntry(notice, task, { status: STATUS.blocked, allowed: TABLE[STATUS.blocked], refused: [STATUS.watching] })
 })
 
 /**
@@ -135,24 +151,27 @@ const OPTION = WATCH_WAKE.option
 /** v4 §5.2: a work task's way to wait for an outside event (no watching option on work). */
 const WAIT_FOR_EVENT = WATCH_WAKE.workWaitOption
 
-test('TBWN-DT-01: a watching task whose poll watch fired (status still watching, no note, no session): its entry quotes the watch, its kind, age and evidence, says it has no reaction note, and offers React now (taskboard_attach), keep watching (re-arm) and dropped only', async (t) => {
+test('TBWN-DT-01: a watching task whose poll watch fired (status still watching, no note, no session) wakes alone: the fire is its one unchanged sentence (the watch, its kind, the evidence, the task, no note); its follow-up at the next stop is the unchanged one-task notice whose entry quotes the watch, its kind, age and evidence, says it has no reaction note, and offers React now (taskboard_attach), keep watching (re-arm) and dropped only', async (t) => {
   t.mock.timers.enable({ apis: SEAM.mockApis })
   const fixture = schedulerFixture(t, { run: async () => true })
   fixture.advance(WATCH.intervalMs)
   await fixture.evaluate('s1')
   const task = fixture.read()
   assert.deepEqual([task.kind, task.status, task.watch?.state], ['watching', STATUS.watching, 'fired'], 'precondition: the watch fired: ' + json(task))
+  assert.equal(fixture.notices.at(-1)?.text, WATCH_WAKE.notice({ hookTitle: WATCH.title, hookKind: WATCH.kind, evidence: WATCH_TEXT.evidence.poll, id: task.id, title: task.title }), 'the fire alone: its one sentence')
+  fixture.advance(TEST_INTERVAL_MS)
+  await fixture.evaluate('s2')
   const notice = parse(fixture.notices.at(-1)?.text ?? '')
-  assertShape(notice, { n: 1, k: 1, age: AGE.zero })
+  assertShape(notice, { n: 1 })
   assertEntry(notice, task, {
-    status: STATUS.watching, woken: 1, since: AGE.zero, allowed: WATCH_TABLE[STATUS.watching], refused: FIRED.workMoves,
+    status: STATUS.watching, allowed: WATCH_TABLE[STATUS.watching], refused: FIRED.workMoves,
     tools: [OPTION.react, OPTION.keep, OPTION.drop],
-    // Created armed at START, fired an interval later: watching for that long.
-    also: [STATUS.watching + ' for ' + AGE.interval, FIRED.why(WATCH.title, WATCH.kind, AGE.zero, WATCH_TEXT.evidence.poll) + WATCH_WAKE.noNote],
+    // Created armed at START, fired an interval later, followed up 30 s after that: watching for 1m 30s (shown 1m).
+    also: [STATUS.watching + ' for ' + AGE.interval, FIRED.why(WATCH.title, WATCH.kind, AGE.gap, WATCH_TEXT.evidence.poll) + WATCH_WAKE.noNote],
   })
 })
 
-test('TBWN-DT-02: one fire, one wake: the fired watching task (a reaction note, an idle session) quotes its reaction and offers to prompt that session; the work task blocked on it by a dependency unlocks in the same commit and rides in the same notice ("the constraint you set was lifted … (watching task <id> fired)")', async (t) => {
+test('TBWN-DT-02: one fire, one wake, two tasks, so grouped: under the one heading for 2 tasks the fired watching task (a reaction note, an idle session) gets one entry naming its watch, how it fired and the task, quoting its reaction and offering to prompt that session; the work task blocked on it by a dependency unlocks in the same commit and rides in the same notice ("the constraint you set was lifted … (watching task <id> fired)"); both first wakes: no count, unprocessed for 0s', async (t) => {
   t.mock.timers.enable({ apis: SEAM.mockApis })
   const newId = ids()
   const saved = saveWatch(emptyDoc(), WATCH, { at: START, newId })
@@ -173,14 +192,16 @@ test('TBWN-DT-02: one fire, one wake: the fired watching task (a reaction note, 
   const wakes = f.notices.filter((n) => n.wake)
   assert.equal(wakes.length, 1, 'one wake carries both: ' + json(f.notices))
   const notice = parse(wakes[0].text)
-  assertShape(notice, { n: 2, k: 1, age: AGE.zero })
+  assertShape(notice, { n: 2 })
+  const first = { woken: 1, age: AGE.zero }
+  assert.equal(WAKE_ENTRY.ofTask(notice.text, watcherId).length, 1, 'one entry for the watching task, not its fire sentence beside it: ' + notice.text)
   assertEntry(notice, watcher, {
-    status: STATUS.watching, woken: 1, since: AGE.zero, allowed: WATCH_TABLE[STATUS.watching], refused: FIRED.workMoves,
+    status: STATUS.watching, tally: first, allowed: WATCH_TABLE[STATUS.watching], refused: FIRED.workMoves,
     tools: [OPTION.reactPrompt(['s-fbtest-watcher']), OPTION.keep, OPTION.drop],
     also: [FIRED.why(WATCH.title, WATCH.kind, AGE.zero, WATCH_TEXT.evidence.poll), WATCH_WAKE.reaction(FIRED.note)],
   })
   assert.ok(!notice.entry(watcherId).join('\n').includes(WATCH_WAKE.noNote.trim()), 'a note is quoted, not reported missing')
-  assertEntry(notice, dependent, { status: STATUS.blocked, woken: 1, since: AGE.zero, allowed: TABLE[STATUS.blocked], refused: [OPTION.keep], also: [WATCH_WAKE.lifted, WATCH_WAKE.liftedBy(watcherId)] })
+  assertEntry(notice, dependent, { status: STATUS.blocked, tally: first, allowed: TABLE[STATUS.blocked], refused: [OPTION.keep], also: [WATCH_WAKE.lifted, WATCH_WAKE.liftedBy(watcherId)] })
 })
 
 test('TBWN-EP-01: a hostile task title (quotes, a newline, an instruction) is JSON-quoted in its head and never starts a line', async (t) => {
@@ -191,39 +212,62 @@ test('TBWN-EP-01: a hostile task title (quotes, a newline, an instruction) is JS
   assert.ok(!text.split('\n').some((line) => line.startsWith(HOSTILE_TITLE.split('\n')[1])), 'the title broke onto its own line: ' + text)
 })
 
-test('TBWN-ST-01: the streak: wakes at 0, +30 s, (restart) +60 s count 1, 2, 3 with since kept (stored {since, count}); a second task due at +60 s gets its own 1 and the headline takes the highest count and the earliest since (2 tasks, 3× over 1m); the first task running is no longer due: its streak is removed and no wake names it; idle again, its streak restarts at 1', async (t) => {
+test('TBWN-ADMISSION-AGE: continuous unattended time and admission history survive restart', async (t) => {
+  const f = seam(t, [{ title: 'Unattended since creation', session: 'initial', kind: 'unattended' }])
+  const [id] = f.taskIds
+  const history = () => f.store.read().wakes[id]
+  let lastSeq = 0
+  for (const [index, age] of [AGE.zero, AGE.gap, AGE.twoGaps].entries()) {
+    if (index) f.advance(TEST_INTERVAL_MS)
+    if (age === AGE.twoGaps) {
+      const saved = structuredClone(history())
+      f.restart()
+      assert.deepEqual(history(), saved)
+    }
+    await f.evaluate(index + 1)
+    assert.equal(f.notices.length, index + 1)
+    const { text } = f.notices.at(-1)
+    assert.ok(text.includes(id) && text.includes(STATUS.inProgress + ' for ' + age + ')'), text)
+    assert.equal(history().lastAt, f.now())
+    assert.ok(history().lastSeq > lastSeq)
+    lastSeq = history().lastSeq
+  }
+})
+
+test('TBWN-ST-01: the streak: wakes at 0, +30 s, (restart) +60 s count 1, 2, 3 with since kept (stored {since, count}); alone, A\'s notice stays unchanged (no tally); at +60 s B is due too: grouped, A "woken 3×; unprocessed for 1m", B (its own first wake) no count, "unprocessed for 0s"; A running is no longer due: its streak is removed, no wake names it and B alone is unchanged again; idle again, A\'s streak restarts (no count, 0s) beside B "woken 3×; unprocessed for 1m"', async (t) => {
   const f = seam(t, [{ title: 'fbtest streak', session: 's-fbtest-streak', kind: 'unattended' }, { title: 'fbtest late', session: 's-fbtest-late', kind: 'attached' }])
   const [a, b] = f.taskIds
   // B is not due until +60 s: its session runs.
   f.states['s-fbtest-late'] = SESSION_STATE.running
   const streak = (id) => f.store.read().wakes?.[id]?.streak
-  const step = async (stop, { n, k, age, entries }) => {
+  // entries: [id, tally] (tally undefined: the task woke alone and its entry is unchanged).
+  const step = async (stop, { n, entries }) => {
     await f.evaluate(stop)
     const notice = parse(f.notices.at(-1).text)
-    assertShape(notice, { n, k, age })
-    for (const [id, woken, since] of entries) assertEntry(notice, taskOf(f, id), { status: STATUS.inProgress, woken, since, allowed: TABLE[STATUS.inProgress] })
+    assertShape(notice, { n })
+    for (const [id, tally] of entries) assertEntry(notice, taskOf(f, id), { status: STATUS.inProgress, tally, allowed: TABLE[STATUS.inProgress] })
     return notice
   }
   const t0 = f.now()
-  await step('s1', { n: 1, k: 1, age: AGE.zero, entries: [[a, 1, AGE.zero]] })
+  await step('s1', { n: 1, entries: [[a]] })
   assert.deepEqual(streak(a), { since: t0, count: 1 })
   f.advance(TEST_INTERVAL_MS)
-  await step('s2', { n: 1, k: 2, age: AGE.gap, entries: [[a, 2, AGE.gap]] })
+  await step('s2', { n: 1, entries: [[a]] })
   assert.deepEqual(streak(a), { since: t0, count: 2 })
   f.restart()
   f.advance(TEST_INTERVAL_MS)
   f.states['s-fbtest-late'] = SESSION_STATE.idle
-  await step('s3', { n: 2, k: 3, age: AGE.twoGaps, entries: [[a, 3, AGE.twoGaps], [b, 1, AGE.zero]] })
+  await step('s3', { n: 2, entries: [[a, { woken: 3, age: AGE.twoGaps }], [b, { woken: 1, age: AGE.zero }]] })
   assert.deepEqual([streak(a), streak(b)], [{ since: t0, count: 3 }, { since: f.now(), count: 1 }], 'persisted across the restart')
   // A gets a running session: no longer due.
   await f.store.change((doc) => ({ doc: attach(doc, { taskId: a, ...TARGET, sessionId: 's-fbtest-again', title: '' }, { at: f.now(), newId: f.newId }).doc }))
   f.states['s-fbtest-again'] = SESSION_STATE.running
   f.advance(TEST_INTERVAL_MS)
-  const without = await step('s4', { n: 1, k: 2, age: AGE.gap, entries: [[b, 2, AGE.gap]] })
+  const without = await step('s4', { n: 1, entries: [[b]] })
   assert.deepEqual(without.entry(a), [], 'A is not named while its session runs')
   assert.equal(streak(a), undefined, 'A\'s streak is removed once it is no longer due')
   f.states['s-fbtest-again'] = SESSION_STATE.idle
   f.advance(TEST_INTERVAL_MS)
-  await step('s5', { n: 2, k: 3, age: AGE.twoGaps, entries: [[a, 1, AGE.zero], [b, 3, AGE.twoGaps]] })
+  await step('s5', { n: 2, entries: [[a, { woken: 1, age: AGE.zero }], [b, { woken: 3, age: AGE.twoGaps }]] })
   assert.deepEqual(streak(a), { since: f.now(), count: 1 }, 'A\'s streak restarts')
 })

@@ -8,7 +8,7 @@
  *   dsh-storage-domain over dsh-storage-json, so a SIGKILLed world reopens the same records;
  * - `createEvents({table, link, fishball, logger})` with
  *   - `link.ack(receipts)` = K1 `inbox_ack` through the world's fake link;
- *   - `fishball.activate()` = the world's Fishball manager agent (a real DSH `Agent`);
+ *   - `fishball.enqueueWake` = the real durable queue bound to the manager's driver;
  *   - `fishball.present(event)` = one text block naming the event's type and id. The wording is
  *     another task's (X9 / F-FACADE); the id carries the case's marker, so every oracle finds it;
  *   - `logger` = a cordis logger of the world's context, so the world's exporter sees every line;
@@ -23,11 +23,10 @@
  *
  * Optional `seam` hooks a case may pass (decisions 2026-11-14 2 and 3), each off by default:
  * - `present(event, base)` replaces the presenter; `base` is the default one above;
- * - `delay(ms)` is handed to `createEvents` as its presenter-backoff wait;
  * - `ledgerWrite({op, args, recovering, table})` runs before every ledger write (`put`, `update`,
  *   `delete`; `table` is the unguarded ledger table, for reads); a throw or rejection makes that
  *   write reject, and it may hold the write;
- * - `activate({agent, recovering})` replaces `fishball.activate`;
+ * - `activate({agent, recovering})` replaces the driver's activation;
  * - WAKE-BATCH (seam relayed 2026-11-21): `batching()` → `{quietWindowSeconds, maxBatch, classes}`,
  *   read live by core at each event; absent, the world passes the defaults with a 0 s window
  *   (`WAKE_CONTRACT.immediate`, the lead's harness choice) so the pre-batching rows keep their
@@ -40,6 +39,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { importBound } from 'fishball-test-helpers/bind'
 import { importDsh } from 'fishball-test-helpers/dsh'
+import { connectorDriver } from './wake-driver.mjs'
 import { DSH, FIXTURE, SOURCE, SUBJECT, TOOL, WAKE_CONTRACT } from './constants.mjs'
 
 /** The module's entry and its constants, bound to the current DSH (their `@deepseek-ai/*` imports resolve to it). */
@@ -94,6 +94,13 @@ export async function makeSubject({ ctx, agent, link, second, seam = {} }) {
   const isRetired = (s) => retired.some((r) => same(s, r))
   const targetOf = (s) => (isRetired(s) ? undefined : targets.find((t) => same(s, t.source)))
   const table = seam.ledgerWrite === undefined ? ledger.table : guardedTable(ledger.table, (op, args) => seam.ledgerWrite({ op, args, recovering, table: ledger.table }))
+  const { batching } = batchingOf(seam)
+  const logger = ctx.logger(constants.LOG.name)
+  const driver = await connectorDriver({
+    agent, ctx, storage: storageDomain, timers: seam.timers, logger,
+    delaySeconds: () => batching?.().quietWindowSeconds ?? WAKE_CONTRACT.value.defaults.quietWindowSeconds,
+    activate: seam.activate && (() => seam.activate({ agent, recovering })),
+  })
   const events = mod.createEvents({
     table,
     link: {
@@ -106,13 +113,10 @@ export async function makeSubject({ ctx, agent, link, second, seam = {} }) {
       live: (s) => targetOf(s) !== undefined,
     },
     fishball: {
-      activate: seam.activate === undefined ? async () => agent : async () => seam.activate({ agent, recovering }),
+      enqueueWake: driver.enqueueWake,
       present: seam.present === undefined ? presentDefault : (event) => seam.present(event, presentDefault),
     },
-    logger: ctx.logger(constants.LOG.name),
-    ...(seam.delay === undefined ? {} : { delay: seam.delay }),
-    ...batchingOf(seam),
-    ...(seam.timers === undefined ? {} : { timers: seam.timers }),
+    logger,
   })
 
   // The stand-in poll loop: one poll at a time; a hint during a poll queues one more after it.
@@ -142,7 +146,12 @@ export async function makeSubject({ ctx, agent, link, second, seam = {} }) {
     intake: (event, source = targets[0].source) => events.intake(event, source),
     async start() {
       recovering = true
-      try { await events.recover() } finally { recovering = false }
+      try {
+        await driver.start(events.wakeSource, async (migration) => {
+          await events.importLegacy(migration)
+          await events.recover()
+        })
+      } finally { recovering = false }
       const unlistens = targets.map((t) => t.link.onResourceUpdated(poll))
       unlisten = () => { for (const off of unlistens) off() }
       poll()
@@ -152,6 +161,7 @@ export async function makeSubject({ ctx, agent, link, second, seam = {} }) {
       stopped = true
       unlisten?.()
       await chain
+      await driver.close()
       events.close()
       await ledger.close()
       // A poll that threw (intake rejected) would otherwise vanish inside the loop.

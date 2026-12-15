@@ -8,7 +8,6 @@ window.__ModuleLoader__.load({
   id: 'fishball-ui',
   chunk: 'client.asks-card.js',
   factory() {
-    const VIEWER_CLOSE_KEY = 'Escape'
     const SHIELD = 'M8 1.5l5.5 2v4.2c0 3.3-2.3 5.7-5.5 6.8C4.8 13.4 2.5 11 2.5 7.7V3.5z'
     function part({ React, h, ui, ASKS_UI, LAYOUT, DECK_CSS: C, DECK_ATTR: A, pickedOf, refusalOf, heldOf, contextPieces }) {
       const { MarkdownText } = ui
@@ -152,12 +151,13 @@ window.__ModuleLoader__.load({
        * The front card. `scroll` is its scroll area's ref (the window marks "more below" and resets it
        * to the top on every switch, v5 ③); `renderRow` draws a contributed row's own decision UI.
        */
-      function FrontCard({ entry, copy, lang, text, chosen, locked, tip, refused, scroll, onScroll, onPick, onSkip, onZoom, renderRow }) {
+      function FrontCard({ entry, copy, lang, status, text, chosen, locked, tip, refused, scroll, onScroll, onPick, onSkip, onZoom, renderRow }) {
         return h('article', { className: C.layer + ' ' + C.front, 'data-key': entry.key, [A.kind]: entry.kind, [A.side]: LAYOUT.side.left, [HOOK.card]: entry.key, [HOOK.front]: true },
           h(Tab, { entry, copy, title: entry.title }),
           h('div', { className: C.body },
             h('div', { className: C.scrollWrap },
               h('div', { ref: scroll, className: C.scroll, onScroll, [ASKS_UI.scrollHook]: true },
+                status,
                 h(Message, { entry, copy, lang, onZoom }, entry.row ? renderRow(entry.row) : null),
                 entry.answerable ? h(AnswerBlock, { entry, copy, text, chosen, locked, tip, refused, onPick, onSkip }) : null))))
       }
@@ -172,9 +172,15 @@ window.__ModuleLoader__.load({
           if (!image) return undefined
           const opener = document.activeElement
           viewer.current?.focus()
-          const onKey = (event) => { if (event.key === VIEWER_CLOSE_KEY) { event.preventDefault(); event.stopPropagation(); onClose() } }
-          document.addEventListener('keydown', onKey, true)
-          return () => { document.removeEventListener('keydown', onKey, true); opener?.focus?.({ preventScroll: true }) }
+          const { keydown, escape } = ASKS_UI.composer
+          const onKey = (event) => {
+            if (event.key !== escape || event.defaultPrevented || event.isComposing || event.keyCode === ASKS_UI.imeKeyCode) return
+            event.preventDefault()
+            event.stopPropagation()
+            onClose()
+          }
+          document.addEventListener(keydown, onKey, true)
+          return () => { document.removeEventListener(keydown, onKey, true); opener?.focus?.({ preventScroll: true }) }
         }, [image])
         if (!image) return null
         return h('button', { ref: viewer, type: 'button', className: C.viewer, onClick: onClose, 'aria-label': image.caption || undefined, [HOOK.viewer]: true },

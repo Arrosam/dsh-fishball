@@ -7,16 +7,20 @@
  * card after card, each card's in question order ("Answered: <question> → <labels, custom>" or "Skipped:
  * <question>"), a blank line, then "Fishball question card answer: " + JSON {cards: [{cardId, answers}]}.
  */
+import { accepted, contextBlock, submission } from '../asks/submission.mjs'
+import { ROUTE } from '../asks/constants.mjs'
 import assert from 'node:assert/strict'
 import { SEAM_PAGE_STREAM } from 'fishball-shared/ui-seam'
 import { FORM, batch, batchAnswers, freeAnswers, freeBatch } from 'fishball-test-helpers/manager-question-cards'
 import { sleep, until } from 'fishball-test-helpers/wait'
+import { installLoader, loadCaller } from './traced-receiver.mjs'
 import { ManagerHostWorld, executeTool, mountModel, replyOf, sdkMissing } from './ptc-host.mjs'
 
 export { FORM, batch, batchAnswers, freeAnswers, freeBatch }
 
 export const HOST = Object.freeze({
   service: 'fishballInstance', timeout: 30_000, callBudget: 3_000, get: 'GET', post: 'POST', userMessage: 'user/message', user: 'user',
+  wake: 'fishball-wake',
   answerPrefix: 'Fishball question card answer: ',
   summary: Object.freeze({ answered: 'Answered: ', skipped: 'Skipped: ', arrow: ' → ', join: ', ', blank: '\n\n', line: '\n' }),
   model: Object.freeze({ provider: 'question-card-fixture', model: 'scripted' }), reply: 'Answer received.',
@@ -65,21 +69,46 @@ export class QuestionWorld extends ManagerHostWorld {
     return { ...super.hostOptions(options), registerFetch }
   }
 
-  async mount({ ctx }, { ptc = false, modelHook = () => {}, autoOpen = true }, { routes }) {
+  async mount({ ctx }, { ptc = false, modelHook = () => {}, autoOpen = true, beforeMount, faultQueue = false, observeWarnings = false }, { routes }) {
     const requests = []
     await mountModel({ ctx, sdk: this.sdk }, HOST.model, async function* (request) {
       requests.push(request)
       await modelHook(request)
       yield* replyOf({ type: 'text', text: HOST.reply })
     })
-    let row
+    await installLoader(ctx)
+    const warnings = []
+    const plugin = observeWarnings ? { ...this.main, apply: (scope, config) => {
+      const logger = scope.logger.bind(scope)
+      this.t.mock.method(scope, 'logger', (...args) => {
+        const instance = logger(...args)
+        if (args[0] === 'fishball-core-wake') {
+          const warn = instance.warn.bind(instance)
+          this.t.mock.method(instance, 'warn', (...data) => { warnings.push(data); warn(...data) })
+        }
+        return instance
+      })
+      return this.main.apply(scope, config)
+    } } : this.main
+    let row, caller, queueGlobal
+    if (faultQueue) {
+      const service = ctx.storage.domain
+      const open = service.open.bind(service)
+      this.t.mock.method(service, 'open', async (...args) => {
+        const domain = await open(...args)
+        if (args[0].name === 'fishball_core_wake_queue') queueGlobal = domain.global
+        return domain
+      })
+    }
+    const refuseWrite = () => this.t.mock.method(queueGlobal, 'set', async () => { throw new Error('fbtest: queue write refused') })
     const mount = async () => {
       await row?.dispose()
-      row = ctx.plugin(this.main, { ptc })
+      row = ctx.plugin(plugin, { ptc })
       await row.await()
+      caller ??= await loadCaller(ctx, HOST.model.provider)
     }
     const ensure = async () => {
-      const manager = ctx.agents.get(await ctx.get(HOST.service).manager.ensureSession())
+      const manager = ctx.agents.get(await caller.ctx.get(HOST.service).manager.ensureSession())
       assert.ok(manager, 'Fishball must open its manager session')
       return manager
     }
@@ -106,15 +135,52 @@ export class QuestionWorld extends ManagerHostWorld {
       try { return await run(next) } finally { await reader.cancel() }
     }
     const post = (body) => request(HOST.post, FORM.answer, body)
+    // Keep the last served version for negative sends against a card that has left the list.
+    const versions = new Map()
+    const snapshot = async () => {
+      const frame = await withAsksStream((next) => next())
+      for (const card of frame.cards) versions.set(card.cardId, card)
+      return frame
+    }
+    let lastSend
+    // A turn may be stopped between claim and admission. Return the receipt first.
+    const closeDeck = async ({ sessionId, deckId }) => {
+      const close = await request(HOST.post, ROUTE.deckClose, { sessionId, deckId })
+      assert.deepEqual(await close.json(), { ok: true, closed: true })
+    }
+    const queueCards = async (cards, frame) => {
+      frame ??= await snapshot()
+      const body = submission({ ...frame, cards: [...versions.values()] }, cards)
+      lastSend = body
+      const response = await post(body)
+      if (!response.ok) return response
+      const receipt = await response.clone().json()
+      assert.equal(typeof receipt.closed, 'boolean')
+      assert.deepEqual(receipt, { ...accepted, closed: receipt.closed })
+      return response
+    }
+    const submitCards = async (cards, frame) => {
+      const response = await queueCards(cards, frame)
+      if (response.ok && !(await response.clone().json()).closed) await closeDeck(lastSend)
+      return response
+    }
+    const answerCards = async (cards) => {
+      const frame = await snapshot()
+      const agent = ctx.agents.get(frame.managerSessionId)
+      const before = answerMessages(agent).length
+      const idle = agent.status === 'idle'
+      const response = await submitCards(cards, frame)
+      if (response.ok && idle) assert.ok(await until(() => answerMessages(agent).length > before, HOST.waitMs), 'no answer admitted')
+      return response
+    }
+    beforeMount?.(ctx)
     await mount()
     return {
-      ctx, requests, withAsksStream, post,
+      ctx, requests, withAsksStream, post, refuseWrite, warnings,
       manager: autoOpen ? await ensure() : undefined,
       reload: async () => { await mount(); return ensure() },
-      snapshot: () => withAsksStream((next) => next()),
-      answer: (cardId, answers) => post({ cardId, answers }),
-      /** F (the user, 2026-11-30): one batch {cards: [{cardId, answers}, …]}. */
-      answerCards: (cards) => post({ cards }),
+      snapshot, queueCards, closeDeck, submitCards, answerCards, retry: () => post(lastSend),
+      answer: (cardId, answers) => answerCards([{ cardId, answers }]),
     }
   }
 }
@@ -145,8 +211,8 @@ export function expectPending({ managerSessionId, cards }, sessionId, expected) 
 }
 
 export const userMessages = (agent) => agent.session.snapshotEvents()
-  .filter(({ type, data }) => type === HOST.userMessage && data.source?.kind === HOST.user).map(({ data }) => data)
-export const userInputs = ({ messages }) => messages.filter(({ role, source }) => role === HOST.user && source?.kind === HOST.user)
+  .filter(({ type, data }) => type === HOST.userMessage && [HOST.user, HOST.wake].includes(data.source?.kind)).map(({ data }) => data)
+export const userInputs = ({ messages }) => messages.filter(({ role, source }) => role === HOST.user && [HOST.user, HOST.wake].includes(source?.kind))
 export const answerMessages = (manager) => userMessages(manager).filter((m) => textOf(m).includes(HOST.answerPrefix))
 export const answerPrompts = (requests) => requests.filter((request) => userInputs(request).some((m) => textOf(m).includes(HOST.answerPrefix)))
 
@@ -154,28 +220,37 @@ export const answerPrompts = (requests) => requests.filter((request) => userInpu
 const toQuestionOrder = (questions, answers) => questions.flatMap(({ id: qid }) => answers.filter((answer) => answer.id === qid))
 const envelopeOf = (entries) => ({ cards: entries.map(({ questions, cardId, answers }) => ({ cardId, answers: toQuestionOrder(questions, answers) })) })
 
-/** G: the delivered text of ONE accepted request, from its cards in request order (each {questions, cardId, answers}). */
-export function combinedText(entries) {
+/** One answer member per question, with its own exact summary and envelope. */
+const membersOf = (entries) => entries.flatMap(({ questions, cardId, answers }) =>
+  toQuestionOrder(questions, answers).map((answer) => ({ questions, cardId, answers: [answer] })))
+function memberText(entry) {
   const { summary } = HOST
-  const lines = entries.flatMap(({ questions, answers }) => toQuestionOrder(questions, answers).map(({ id: qid, selected, custom }) => {
-    const { question } = questions.find((item) => item.id === qid)
-    const parts = [...selected, ...(custom?.trim() ? [custom.trim()] : [])]
-    return parts.length ? summary.answered + question + summary.arrow + parts.join(summary.join) : summary.skipped + question
-  }))
-  return lines.join(summary.line) + summary.blank + HOST.answerPrefix + JSON.stringify(envelopeOf(entries))
+  const [{ id, selected, custom }] = entry.answers
+  const { question } = entry.questions.find((item) => item.id === id)
+  const parts = [...selected, ...(custom?.trim() ? [custom.trim()] : [])]
+  const line = parts.length ? summary.answered + question + summary.arrow + parts.join(summary.join) : summary.skipped + question
+  return line + summary.blank + HOST.answerPrefix + JSON.stringify(envelopeOf([entry]))
 }
+export const combinedText = (entries) => membersOf(entries).flatMap((entry) => [contextBlock.text, memberText(entry)]).join(HOST.summary.line)
 /** R2 for one card: the one-card case of G. */
 export const answerText = (questions, { cardId, answers }) => combinedText([{ questions, cardId, answers }])
 
 /** The envelope is the last line, still JSON after the prefix, carrying every card; the whole text is exactly G's. */
 export function expectCombinedAnswer(message, entries) {
   assert.equal(message?.role, HOST.user)
-  assert.equal(message.source?.kind, HOST.user)
+  assert.equal(message.source?.kind, HOST.wake)
   const text = textOf(message)
-  const last = text.split(HOST.summary.line).at(-1)
-  assert.ok(last.startsWith(HOST.answerPrefix), 'the envelope must be the last line: ' + JSON.stringify(text))
-  assert.deepEqual(JSON.parse(last.slice(HOST.answerPrefix.length)), envelopeOf(entries))
-  assert.ok(text.includes(HOST.summary.blank + HOST.answerPrefix), 'a blank line must separate the summary from the envelope: ' + JSON.stringify(text))
+  const members = membersOf(entries)
+  assert.equal(message.content.length, members.length * 2)
+  for (const [index, entry] of members.entries()) {
+    assert.deepEqual(message.content[index * 2], contextBlock)
+    const block = message.content[index * 2 + 1]
+    assert.equal(block.type, 'text')
+    const last = block.text.split(HOST.summary.line).at(-1)
+    assert.ok(last.startsWith(HOST.answerPrefix), 'the envelope must be the last line: ' + JSON.stringify(text))
+    assert.deepEqual(JSON.parse(last.slice(HOST.answerPrefix.length)), envelopeOf([entry]))
+    assert.ok(block.text.includes(HOST.summary.blank + HOST.answerPrefix), 'a blank line must separate the summary from the envelope: ' + JSON.stringify(text))
+  }
   assert.equal(text, combinedText(entries), 'the delivered text is the summary, a blank line, then the envelope')
 }
 /** One card's answer message (a legacy request, or a {cards} request of one card). */
@@ -214,7 +289,12 @@ export const holdUntilAbort = async ({ signal }) => { if (!signal.aborted) await
 export function firstHeld() {
   const gate = Promise.withResolvers()
   let held = false
-  return { hook: async () => { if (!held) { held = true; await gate.promise } }, release: () => gate.resolve() }
+  return { hook: async ({ signal }) => {
+    if (held || signal.aborted) return
+    held = true
+    signal.addEventListener('abort', gate.resolve, { once: true })
+    try { await gate.promise } finally { signal.removeEventListener('abort', gate.resolve) }
+  }, release: () => gate.resolve() }
 }
 /**
  * A non-owner caller's source (a principal present): its message keeps the manager busy without

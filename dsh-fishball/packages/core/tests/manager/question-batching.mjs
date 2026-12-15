@@ -23,11 +23,6 @@ import {
 const BATCH = Object.freeze({
   id: 'MGR-QBATCH',
   unknownId: 'fbtest-not-a-question-of-this-card',
-  // R7 (the owner, 2026-12-11, native composer): each send answers one question, others possibly still pending.
-  oneQuestion: ANSWER_PROSE.oneQuestion,
-  stillPending: ANSWER_PROSE.stillPending,
-  later: /\blater\b/i,
-  skipped: /\bskip/i,
 })
 const MERGED = Object.freeze({
   id: 'MGR-MERGED',
@@ -144,14 +139,14 @@ export function registerQuestionBatchingCases() {
     })
   }))
 
-  caseTest(BATCH.id, 'DT-02 queued', 'while the manager is busy: [Q3,Q1] is queued; the identical retry is a retry (accepted, no second message); [Q1] alone or [Q3,Q2] (naming a queued question) is refused already-settled; [Q4,Q2] is queued too; after the turn exactly two answer messages arrive, in order', options, (t) => withWorld(t, async ({ boot, sdk }) => {
+  caseTest(BATCH.id, 'DT-02 queued', 'while the manager is busy: [Q3,Q1] is queued; the identical retry is a retry (accepted, no second message); [Q1] alone or [Q3,Q2] (naming a queued question) is refused already-settled; [Q4,Q2] is queued too; after the turn one wake carries both sends, in order', options, (t) => withWorld(t, async ({ boot, sdk }) => {
     const held = firstHeld()
-    await boot(async ({ manager, requests, answer, snapshot }) => {
+    await boot(async ({ manager, requests, answer, snapshot, retry }) => {
       const cardId = await fileFour(manager)
       await busy(sdk, manager, requests)
       const first = answersAt([2, 0])
       for (const label of ['first send', 'identical retry']) {
-        const response = await answer(cardId, first)
+        const response = await (label === 'first send' ? answer(cardId, first) : retry())
         assert.ok(response.ok, label + ': HTTP ' + response.status + ' ' + await response.text())
       }
       for (const [label, indexes] of [['a part of the queued reply', [0]], ['a queued question beside a pending one', [2, 1]]]) {
@@ -161,18 +156,17 @@ export function registerQuestionBatchingCases() {
       assert.ok((await answer(cardId, second)).ok, 'the other two questions are still pending')
       expectPending(await snapshot(), manager.id, [])
       held.release()
-      const delivered = await afterTurn(manager, 3)
-      assert.equal(delivered.length, 2, 'one message per accepted request; the retry adds none')
-      expectUserAnswer(delivered[0], { cardId, answers: inQuestionOrder(first) }, FOUR.questions)
-      expectUserAnswer(delivered[1], { cardId, answers: inQuestionOrder(second) }, FOUR.questions)
+      const delivered = await afterTurn(manager, 2)
+      assert.equal(delivered.length, 1, 'one wake; the retry adds nothing')
+      expectCombinedAnswer(delivered[0], [first, second].map((answers) => ({ cardId, questions: FOUR.questions, answers: inQuestionOrder(answers) })))
     }, { modelHook: held.hook })
   }))
 
-  caseTest(BATCH.id, 'EP-01 description and persona', 'R7: the ask_user description and Fishball\'s own guidance name the cardId and say answers arrive later, each send answering one question, others possibly still pending; empty selection = skipped (R9\'s "never its own message" is superseded: each send is one question\'s own message)', options, (t) => withWorld(t, async ({ boot, inspect }) => {
+  caseTest(BATCH.id, 'EP-01 description and persona', 'R7: both the tool and persona describe grouped delivery after deck completion, question identity, pending siblings and skips', options, (t) => withWorld(t, async ({ boot, inspect }) => {
     await boot(async ({ manager }) => {
       for (const [label, text] of await proseOf(inspect, manager, (line) => line.includes(FORM.ask) && line.includes('cardId'))) {
         assert.ok(text.includes('cardId'), label + ' must name the cardId: ' + text)
-        for (const pattern of [BATCH.oneQuestion, BATCH.stillPending, BATCH.later, BATCH.skipped]) assert.match(text, pattern, label + ': ' + text)
+        for (const pattern of [ANSWER_PROSE.grouped, ANSWER_PROSE.deferred, ANSWER_PROSE.identity, ANSWER_PROSE.stillPending, ANSWER_PROSE.emptySkip]) assert.match(text, pattern, label + ': ' + text)
       }
     })
   }))
@@ -266,12 +260,12 @@ export function registerQuestionBatchingCases() {
 
   caseTest(MERGED.id, 'ST-01 queued retry; REG-B3 3 cards, busy manager', 'manager busy: {cards: [A, B, C]} queued; the exact retry is accepted and adds nothing; a part of it ([A] alone) is refused 409 already-settled; after the turn exactly ONE message arrives carrying every card; a replay after delivery is refused already-settled and sends nothing', options, (t) => withWorld(t, async ({ boot, sdk }) => {
     const held = firstHeld()
-    await boot(async ({ manager, requests, snapshot, answerCards }) => {
+    await boot(async ({ manager, requests, snapshot, answerCards, retry }) => {
       const entries = await fileCards(manager)
       await busy(sdk, manager, requests)
       const body = cardsOf(entries)
       for (const label of ['first send', 'exact retry']) {
-        const response = await answerCards(body)
+        const response = await (label === 'first send' ? answerCards(body) : retry())
         assert.ok(response.ok, label + ': HTTP ' + response.status + ' ' + await response.text())
       }
       expectPending(await snapshot(), manager.id, [])

@@ -28,15 +28,27 @@ function assertFiredWithDependents(w, { watchId, dependent, bystander, armId }, 
 }
 /**
  * One wake cause "watch:<armId>" (LEAD): the fire reserves that notice (alone, or merged into a reserved wake as a
- * cause carrying the arm), and its own text reaches Fishball in exactly one delivered wake.
+ * cause carrying the arm), and it reaches Fishball in exactly one delivered wake. The owner's mixed presentation
+ * (2026-12-15) decides its words there: here its dependent unlocks in the fire's own commit, so the fire never wakes
+ * alone; under that wake's one heading it is the watching task's entry naming the watch, how it fired and the task
+ * (`watch`: {title, kind, evidence}), never the stand-alone sentence beside it.
  */
-function assertOneCause(w, armId) {
-  const items = w.commits.flatMap((d) => d.outbox)
+function assertOneCause(w, armId, { watchId, dependent }, watch) {
+  const items = w.commits.flatMap((d) => Object.values(d.facts))
   const carries = (item) => item.noticeId === WATCH_CAUSE(armId) || (item.causes ?? []).some((c) => c.watchId === armId)
   const own = items.find(carries)
   assert.ok(own, 'the fire reserved ' + WATCH_CAUSE(armId) + ': ' + json(items.map((i) => i.noticeId)))
-  const text = (own.causes ?? []).find((c) => c.watchId === armId)?.text ?? own.text
-  assert.equal(w.notices.filter((n) => n.text.includes(text)).length, 1, 'delivered once: ' + text)
+  const delivered = w.notices.filter((n) => n.keys.includes(own.noticeId))
+  assert.equal(delivered.length, 1, 'delivered once: ' + json(w.notices.map((n) => n.keys)))
+  const [{ text }] = delivered
+  assert.ok(text.startsWith(WAKE.heading(2) + '\n'), 'one heading for the two woken tasks: ' + text)
+  assert.ok(WAKE.entryOf(text, dependent).length === 1, 'the dependent rides in it: ' + text)
+  const [entry, ...more] = WAKE.entryOf(text, watchId)
+  assert.equal(more.length, 0, 'one entry for the watching task: ' + text)
+  for (const part of [WAKE.head(watchId, 'fbtest df watch', STATUS.watching), WAKE.firedWhy(watch.title, watch.kind), WAKE.evidence(watch.evidence), WAKE.reaction('fbtest react')]) {
+    assert.ok(entry?.includes(part), json(part) + ' in the watching task\'s entry: ' + text)
+  }
+  assert.ok(!text.includes(WAKE.fireNotice({ hookTitle: watch.title, hookKind: watch.kind, evidence: watch.evidence, id: watchId, title: 'fbtest df watch', note: 'fbtest react' })), 'no stand-alone fire sentence beside it: ' + text)
 }
 /** One wake lists the fired task and its unlocked dependent (the dependent's Why names the fire). */
 function assertOneWake(w, { watchId, dependent }, mark) {
@@ -48,7 +60,8 @@ function assertOneWake(w, { watchId, dependent }, mark) {
 
 test('TB4-DF-ST-01: a timer watch fires one interval after arming: in that one commit the watching task records the fire (still watching) and its dependent unlocks with resolution {dependency, at, taskId, fired: true}; one watch:<armId> cause; the dependent rides in the same wake', async (t) => {
   const w = await v4World(t)
-  const f = await watched(w, HOOK_DEF.timer('fbtest df timer', 2 * TEST_INTERVAL_MS))
+  const hook = HOOK_DEF.timer('fbtest df timer', 2 * TEST_INTERVAL_MS)
+  const f = await watched(w, hook)
   const mark = w.notices.length
   await w.stop()
   assert.equal(w.task(f.watchId).watch.state, WATCH_STATE.armed, 'one interval - 30 s: still armed')
@@ -56,13 +69,14 @@ test('TB4-DF-ST-01: a timer watch fires one interval after arming: in that one c
   assertFiredWithDependents(w, f, EVIDENCE.timer)
   await w.stop()
   assertOneWake(w, f, mark)
-  assertOneCause(w, f.armId)
+  assertOneCause(w, f.armId, f, { ...hook, evidence: EVIDENCE.timer })
 })
 
 test('TB4-DF-ST-02: a taskDone watch fires when its source is marked done ("task <id> was marked done"), unlocking its dependent in the same commit and wake', async (t) => {
   const w = await v4World(t)
   const source = await w.addOne('fbtest df source')
-  const f = await watched(w, HOOK_DEF.taskDone('fbtest df done'), { sourceTaskId: source })
+  const hook = HOOK_DEF.taskDone('fbtest df done')
+  const f = await watched(w, hook, { sourceTaskId: source })
   await w.stop()
   assert.equal(w.task(f.watchId).watch.state, WATCH_STATE.armed)
   const mark = w.notices.length
@@ -70,7 +84,7 @@ test('TB4-DF-ST-02: a taskDone watch fires when its source is marked done ("task
   await w.stop()
   assertFiredWithDependents(w, f, EVIDENCE.done(source))
   assertOneWake(w, f, mark)
-  assertOneCause(w, f.armId)
+  assertOneCause(w, f.armId, f, { ...hook, evidence: EVIDENCE.done(source) })
 })
 
 test('TB4-DF-ST-03: a time watch at an explicit instant and a poll watch whose check matches fire the same way and unlock their dependents', async (t) => {
@@ -86,7 +100,7 @@ test('TB4-DF-ST-03: a time watch at an explicit instant and a poll watch whose c
       assertFiredWithDependents(w, f, evidence)
       await w.stop()
       assertOneWake(w, f, mark)
-  assertOneCause(w, f.armId)
+      assertOneCause(w, f.armId, f, { ...hook, evidence })
     })
   }
 })

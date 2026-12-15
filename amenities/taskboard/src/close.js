@@ -3,17 +3,17 @@
  * detached and released, even while it runs), also for one ended procedure step's sessions (`select`).
  * Every closer goes through closeTask, one at a time, each planning from what the previous committed.
  */
-import { SESSION_OUTCOME } from './constants/closes.js'
+import { END_REASON, SESSION_OUTCOME } from './constants/closes.js'
 import { HOST, NAMESPACE } from './constants/host.js'
 import { SCHEDULE } from './constants/scheduling.js'
-import { CLOSED_STATUSES, isClosed } from './constants/statuses.js'
+import { isClosed } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { refusal } from './input.js'
 import { activeBindings, closeBindings, sessionKey, settleProcedure, withNotice } from './tasks.js'
 import { newId } from './board-context.js'
 import { claimOf } from './projects.js'
 import { serialQueue } from './store.js'
-import { CLOSE_TEXT } from './wake.js'
+import { CLOSE_TEXT, OWNER_TEXT } from './wake.js'
 
 export { isClosed }
 const ALL = () => true
@@ -46,7 +46,7 @@ const journaled = (doc, bindingId, outcome) => (doc.closing ? {
  * applies (`overtaken`: the task keeps its status). `handled` adds planned bindings another write ended
  * during the stops: this close still owns them, so they are released and reported too.
  */
-function closeCommit(doc, { taskId, endReason, at, change, select = ALL, planned = [], stopped = new Map() }) {
+function closeCommit(doc, { taskId, endReason, noticePrefix, at, change, select = ALL, planned = [], stopped = new Map() }) {
   const before = doc.tasks.find((item) => item.id === taskId)
   const detached = closePlan(doc, taskId, select)
   const next = closeBindings(doc, (binding) => detached.includes(binding), endReason, at)
@@ -56,23 +56,32 @@ function closeCommit(doc, { taskId, endReason, at, change, select = ALL, planned
   // The closed bindings may have staffed a procedure step: its hold applies in this same commit.
   const { doc: closed, ...extra } = overtaken ? { doc: settleProcedure(next, taskId, at) } : changed
   const closing = journalOf({ taskId, select, handled, stopped, overtaken })
+  // Recovery must identify the same close. An owner Drop is context even with no failed releases,
+  // and its original status and title cannot be reconstructed from the closed task.
+  closing.noticeId = newId(noticePrefix)
+  if (!overtaken && endReason === END_REASON.dropped && noticePrefix === SCHEDULE.notice.owner) {
+    closing.drop = { id: taskId, title: before.title, status: before.status }
+  }
   return { doc: { ...closed, closing }, before, handled, overtaken, extra }
 }
 
-function closeRecord(doc, { taskId, before, results, overtaken, at, record, notice, noticeId }) {
+function closeRecord(doc, { taskId, before, results, overtaken, at, record, notice }) {
   const next = { ...record(doc, { results, overtaken, at }), closing: null }
   const text = before && notice({ before, task: next.tasks.find((item) => item.id === taskId), results, overtaken })
-  return text ? withNotice(next, { noticeId, taskIds: [], text, wake: false }) : next
+  if (!text) return next
+  // Pre-queue close journals did not have a notice ID.
+  const noticeId = doc.closing.noticeId ?? newId(SCHEDULE.notice.close)
+  return withNotice(next, { noticeId, taskIds: [], text, wake: false })
 }
 
 /** A close a restart interrupted: its journal is reported once; no stop or release is repeated. */
-function closeRecovery(doc, { at, noticeId }) {
+function closeRecovery(doc, at) {
   const journal = doc.closing
   const task = doc.tasks.find((item) => item.id === journal.taskId)
   const results = journal.sessions.map(({ outcome, ...binding }) => ({ binding, outcome }))
   return closeRecord(doc, {
     taskId: journal.taskId, before: task, results, overtaken: journal.overtaken, at, record: (same) => same,
-    notice: journal.step ? stepCloseNotice : closeNotice, noticeId,
+    notice: journal.drop ? () => OWNER_TEXT.dropNotice(journal.drop, results) : journal.step ? stepCloseNotice : closeNotice,
   })
 }
 
@@ -115,7 +124,7 @@ export function createCloseService({ board, instance, scheduler }) {
       for (const binding of plan) stopped.set(binding.bindingId, await controlSession(instance, binding, HOST.sessionStop, reason))
       let closed
       await board.change((doc) => {
-        closed = closeCommit(doc, { taskId, endReason, at: board.now(), change, select, planned: plan, stopped })
+        closed = closeCommit(doc, { taskId, endReason, noticePrefix, at: board.now(), change, select, planned: plan, stopped })
         // Only this owner's successful Approve commit suppresses its sidebar edge. While the
         // sessions are stopping, a different write can still move the task and must be observed.
         return { doc: closed.doc, ownerApprovedTaskId: ownerApproval && !closed.overtaken ? taskId : undefined, operationId }
@@ -131,7 +140,7 @@ export function createCloseService({ board, instance, scheduler }) {
         results.push({ binding, outcome })
       }
       const { overtaken, before, extra } = closed
-      const done = await board.write((doc, at) => ({ doc: closeRecord(doc, { taskId, before, results, overtaken, at, record, notice, noticeId: newId(noticePrefix) }), operationId }))
+      const done = await board.write((doc, at) => ({ doc: closeRecord(doc, { taskId, before, results, overtaken, at, record, notice }), operationId }))
       return { ...extra, ok: true, revision: done.revision, results, overtaken }
     } finally {
       // Closes are serialized, so nothing else can own a reservation here.
@@ -161,7 +170,7 @@ export function createCloseService({ board, instance, scheduler }) {
   const recover = () => enqueue(async () => {
     if (!board.read().closing) return
     await board.write((doc, at) => (doc.closing && !claimOf(doc)?.tasks.has(doc.closing.taskId)
-      ? { doc: closeRecovery(doc, { at, noticeId: newId(SCHEDULE.notice.close) }) } : {}))
+      ? { doc: closeRecovery(doc, at) } : {}))
   })
 
   return Object.freeze({

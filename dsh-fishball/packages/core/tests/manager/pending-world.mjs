@@ -8,7 +8,7 @@
  *
  * Wake-unified (the owner's rule of 2026-12-09) and the wake idle trigger (the owner, 2026-12-10:
  * "不应该是回合结束 30s 后这种固定的机制…只要会话是 idle 状态就发出"), relayed by the lead: the reminder is fired
- * by fishball-shared/idle-wake (no gap) as soon as the manager agent is idle after its latest turn: the
+ * through the queue, with core deciding when the manager agent is idle after its latest turn: the
  * agent reads `status === 'idle'`, and the agentCtx event 'agent/status' {agent, status: 'idle'} of that
  * same agent is its idle edge. The fake agent therefore has a `status`: begin() makes it 'running',
  * end() 'idle' with an 'agent/status' event (unless end(…, {status: 'running'}) keeps it running, as DSH
@@ -26,6 +26,9 @@ import test from 'node:test'
 import { importBound } from 'fishball-test-helpers/bind'
 import { caseName } from 'fishball-test-helpers/cases'
 import { deferred, settle as drain, settleFor, spin } from 'fishball-test-helpers/wait'
+import { queuePorts } from '../support/queue-ports.mjs'
+import { fakeAgent } from '../events/unit-fakes.mjs'
+import { decodeWakeSource, turnOutcomeOf } from 'fishball-shared/wake-source'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { TOOL } from 'fishball-test-helpers/connector-contract/mcp-schema'
 
@@ -174,7 +177,20 @@ export function worldOf(views, plan = {}) {
   const world = {
     calls, notified, warnings, notifyState, listeners, statusListeners, managerSession, clock, cards: [], disposers,
     agentCtx, agent, targets,
-    async notify(input) {
+    onTurnEnd(listener) {
+      let turn
+      return agentCtx.on(R.sessionEvent, (subject, event) => {
+        if (subject !== managerSession) return
+        const { type, data, time, seq } = event
+        if (type === R.type.turnStart) turn = { startedAtMs: time, admitted: [] }
+        if (type === R.type.userMessage) turn.admitted.push(...decodeWakeSource(data))
+        if (type === R.type.turnEnd) {
+          const fact = { ...turn, sessionId: subject.id, seq, endedAtMs: time, outcome: turnOutcomeOf(data.reason) }
+          queueMicrotask(() => listener(fact))
+        }
+      })
+    },
+    async enqueueWake(input) {
       notified.push(structuredClone(input))
       if (notifyState.failures > 0) { notifyState.failures -= 1; throw new Error(R.fault) }
       return { ok: true }
@@ -239,6 +255,46 @@ export function worldOf(views, plan = {}) {
   return world
 }
 
+// Observe actual dispatch separately from the producer's earlier durable enqueue.
+async function bindQueue(w, t) {
+  const agent = fakeAgent()
+  agent.id = w.managerSession.id
+  agent.session = w.managerSession
+  const open = ({ global }) => {
+    let state = global.initial
+    return { global: { get: () => state, set: (value) => { state = value } }, close() {} }
+  }
+  const ports = await queuePorts({ ctx: { storage: { domain: { open } } }, storage: { defineDomain: (s) => s }, delaySeconds: () => 0 })
+  t.after(() => ports.close())
+  // The host refuses exclusive maintenance during an open turn, even on a status hint.
+  let inTurn = false
+  const maintenance = agent.runMaintenance
+  agent.runMaintenance = (job) => {
+    if (inTurn) throw new Error(R.fault)
+    return maintenance(job)
+  }
+  w.agentCtx.on(R.sessionEvent, (session, event) => {
+    if (event.type === R.type.turnStart) inTurn = agent.busy = true
+    if (event.type === R.type.turnEnd) {
+      inTurn = false
+      if (w.agent.status === R.status.idle) agent.becomeIdle()
+    }
+    agent.emit(R.sessionEvent, session, event)
+  })
+  w.agentCtx.on(R.agentStatus, (payload) => {
+    if (payload.agent !== w.agent) return
+    agent.busy = inTurn || payload.status !== R.status.idle
+    if (!agent.busy) agent.becomeIdle()
+    else agent.emit(R.agentStatus, { ...payload, agent })
+  })
+  ports.driver.prepare(agent)
+  ports.driver.bind(agent)
+  await ports.driver.start()
+  w.onTurnEnd = ports.driver.onTurnEnd
+  w.enqueueWake = ports.queue.enqueue
+  w.sent = agent.followups
+}
+
 let mod
 /**
  * The world with the module watching it. `ports` chooses the optional PEND-WN ports: `cards` (true:
@@ -249,8 +305,9 @@ export async function watched(views, plan, ports = {}) {
   mod ??= await importBound(R.entry)
   const w = worldOf(views, plan)
   const targets = ports.toolName ? { ...w.targets, toolName: ports.toolName } : w.targets
+  if (ports.test) await bindQueue(w, ports.test)
   mod.watchPendingRequests({
-    agentCtx: w.agentCtx, agent: w.agent, targets, notify: w.notify, logger: w.logger,
+    agentCtx: w.agentCtx, agent: w.agent, targets, onTurnEnd: w.onTurnEnd, enqueueWake: w.enqueueWake, logger: w.logger,
     ...(ports.cards ? { cards: () => w.cards } : {}),
     ...(ports.now ? { now: () => w.clock.now } : {}),
   })

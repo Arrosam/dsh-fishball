@@ -19,8 +19,9 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import test from 'node:test'
 import { caseName } from 'fishball-test-helpers/cases'
-import { EVENT_TYPE, SOURCE, WAIT } from './constants.mjs'
-import { holdPending, kill, pendingIn } from './crash.mjs'
+import { DSH, EVENT_TYPE, SOURCE, WAIT } from './constants.mjs'
+import { connectorRefs } from './wake-driver.mjs'
+import { kill } from './crash.mjs'
 import { ledgerRecord, makeEvent, newRoot, openWorld, removeRoot } from './world.mjs'
 import { until } from 'fishball-test-helpers/wait'
 
@@ -28,6 +29,11 @@ const PHASE = Object.freeze({ cut: 'cut', recover: 'recover' })
 const EVENT_NUMBER = Object.freeze({ a: 41, b: 42 })
 const json = (v) => JSON.stringify(v)
 
+
+function pendingIn(agent, event, source) {
+  return [...agent.inbox.nextTurn, ...agent.inbox.nextStep].some((m) => connectorRefs(m).some((r) =>
+    r.eventId === event.eventId && r.targetId === source.targetId && r.endpointEpoch === source.endpointEpoch))
+}
 
 async function child(root, phase) {
   const a = makeEvent(EVENT_TYPE.message, EVENT_NUMBER.a)
@@ -39,7 +45,11 @@ async function child(root, phase) {
     seam: recovering ? { retired: [SOURCE.a] } : undefined,
     onOpen: (w) => {
       world = w
-      if (!recovering) { holdPending(w, a, true, SOURCE.a); holdPending(w, b, true, SOURCE.b) }
+      if (!recovering) w.ctx.on(DSH.agentStatus, ({ status }) => {
+        if (status === DSH.running && (pendingIn(w.agent, a, SOURCE.a) || pendingIn(w.agent, b, SOURCE.b))) {
+          w.agent.cancel(DSH.hookCancel, { keepInbox: true })
+        }
+      })
     },
   })
   if (!recovering) {

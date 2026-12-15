@@ -38,7 +38,7 @@ import { after } from 'node:test'
 import { removedPermissionCard } from './support/ask-card.mjs'
 import { DECK_LIVE, deckLive } from './support/deck-live.mjs'
 import { HOOK, LIST_SEPARATOR, MANAGER, MAX_SHEET_PX, OLD_MAX_SHEET_PX, OTHER, REVIEW, STORE, WORDS, answerBody, contributedRow, deckFrame, entryKey, free, freeCards, multi, projectedCard, qCard, reviewCard, single } from './support/deck-cards.mjs'
-import { QUIET_MS, SEND_WAYS, answer, assertDraft, assertNoPost, assertPosts, bodiesOf, clickBackTab, closeDeck, confirmBy, deckCase, sendDraft, dshSaw, frontKey, openedWith, order, outsideSpot, pick, pickedLabels, show, skipWithText, sleep, stepNext, switchTo, tabSpot, until, untilValue } from './support/deck-steps.mjs'
+import { QUIET_MS, SEND_WAYS, answer, assertDraft, assertNoPost, assertPosts, bodiesOf, clickBackTab, closeDeck, confirmBy, deckCase, sendAgain, sendDraft, dshSaw, frontKey, openedWith, order, outsideSpot, pick, pickedLabels, show, skipWithText, sleep, stepNext, switchTo, tabSpot, until, untilValue } from './support/deck-steps.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -1652,13 +1652,16 @@ deckCase('DECK-SEND-ST-01', 'accepted', 'R2: three cards, the first expanded; a 
   assert.deepEqual(s.sent, [], 'no sent note in the open window')
 })
 
-/** EP of the route's refusals (R2/R5): [row, reply, the refusal line (en) or null when only its presence is given]. */
+/**
+ * EP of the route's refusals (R2/R5): [row, reply, the refusal line (en) or null when only its presence is given,
+ * uncertain: core may have stored it (no answer, a 5xx), so it is sent again by the deck's Retry with the identical body].
+ */
 const REFUSALS = Object.freeze([
-  ['409, an unknown code', { status: 409, json: { ok: false, code: 'FBTEST_CODE' } }, WORDS.refusedCode.en('FBTEST_CODE')],
-  ['200 ok:false', { status: 200, json: { ok: false } }, null],
-  ['409 expired', { status: 409, json: { ok: false, code: 'expired' } }, null],
-  ['500', { status: 500, json: { error: 'fbtest' } }, null],
-  ['no answer (status 0)', { network: true }, null],
+  ['409, an unknown code', { status: 409, json: { ok: false, code: 'FBTEST_CODE' } }, WORDS.refusedCode.en('FBTEST_CODE'), false],
+  ['200 ok:false', { status: 200, json: { ok: false } }, null, false],
+  ['409 expired', { status: 409, json: { ok: false, code: 'expired' } }, null, false],
+  ['500', { status: 500, json: { error: 'fbtest' } }, null, true],
+  ['no answer (status 0)', { network: true }, null, true],
 ])
 /**
  * The optimistic leave (after review, the lead 2026-12-11): the route holds the answer; Enter → the card leaves at once
@@ -1674,8 +1677,8 @@ async function refusedAfterLeave(x, reply) {
   await x.d.release()
   return until(x.d, (y) => y.deck?.front?.key === entryKey(x.card) && (y.deck?.front?.refused ?? []).length > 0)
 }
-for (const [row, reply, line] of REFUSALS) {
-  deckCase('DECK-SEND-ST-02', row, 'R2/R5: the card leaves as the post starts (no sent note in the open window); the route refuses (' + row + ') → the card comes back as the expanded front with the refusal' + (line ? ' "' + line + '"' : '') + ' on its face, still no sent note, nothing cleared (no setDraft, the draft kept), nothing reaches DSH; sent again after the route accepts → the same body again, the card leaves and the line is gone', async (t) => {
+for (const [row, reply, line, uncertain] of REFUSALS) {
+  deckCase('DECK-SEND-ST-02', row, 'R2/R5: the card leaves as the post starts (no sent note in the open window); the route refuses (' + row + ') → the card comes back as the expanded front with the refusal' + (line ? ' "' + line + '"' : '') + ' on its face, still no sent note, nothing cleared (no setDraft, the draft kept), nothing reaches DSH; sent again' + (uncertain ? ' (by the offered Retry)' : '') + ' after the route accepts → the same body again, the card leaves and the line is gone', async (t) => {
     const x = await expandedWith(t)
     const s = await refusedAfterLeave(x, reply)
     const body = answerBody(x.card, x.q, [], DRAFT.words)
@@ -1689,7 +1692,7 @@ for (const [row, reply, line] of REFUSALS) {
     assert.deepEqual(await x.d.setDrafts(), [], 'nothing cleared')
     assert.equal(await dshSaw(x.d, 'key'), 0, 'not delivered as a message')
     await x.d.reply({ status: 200, json: { ok: true } })
-    const after_ = await confirmBy(x.d, () => x.d.enter())
+    const after_ = await sendAgain(x.d, uncertain)
     await assertPosts(x.d, [body, body], 'resent')
     assert.notEqual(after_.deck?.front?.key, entryKey(x.card), 'the card left')
     assert.deepEqual(await x.d.setDrafts(), [''])

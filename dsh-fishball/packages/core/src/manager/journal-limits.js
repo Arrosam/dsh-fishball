@@ -2,8 +2,12 @@
  * The notify journal's limits (`notify-keys.jsonl`, manager/service.js; DESIGN.md §20, review
  * 2026-12-08 finding 7). Typed settings of core's row (`noticeJournal.*`, main/config.js), shown on
  * core's settings page; read at each use, so a save applies from the next notice on, no restart.
+ * Since the wake queue (docs/design/wake-queue) the journal holds no deliveries: it is notify's
+ * bounded dedupe and stable notification ids, the notices not yet handed to the queue, mail's
+ * hand-off evidence and the Stop. The limits are unchanged.
  *
- * - `keys`: accepted, evictable notice keys kept for dedupe (mail and held notices never evict).
+ * - `keys`: accepted, evictable notice keys kept for dedupe (mail notices, and notices the queue
+ *   does not hold yet, never evict).
  * - `slackPercent`: the slack, `keys`×S% (at least one): how far past `keys` the evictable set may grow,
  *   and how many superseded records the file may hold, before one compaction rewrites it (trimming
  *   the keys back to `keys`). Without slack every notice past the limit evicted one key and rewrote

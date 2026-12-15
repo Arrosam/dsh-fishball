@@ -133,15 +133,38 @@ Core's own page on DSH's Plugins page (`client.js` with `client.settings.js`, in
   `dsh-instance`'s first-run onboarding wizard. The instance's model sync copies providers and model lists only and never sets it.
 - **Sidebar logo** (`brandStyle`): Fishball's fish or DeepSeek's whale in fishball-ui's sidebar brand
   row; absent or unknown reads as Fishball.
-- **Waking Fishball** (`wake.quietWindowSeconds`, default 10, ≥ 0; `wake.maxBatch`, default 20, ≥ 1;
-  `wake.classes`, each event type wakes or is recorded quietly): connector events are handed to
-  Fishball in batches, one turn per batch (DESIGN §29). A save applies from the next event. A message
-  you send is never delayed.
+- **Wake delay (seconds)** (`wake.quietWindowSeconds`, default 10, whole numbers 0–2,147,483):
+  a save applies to the next ordinary event, not to a pending deadline. Zero still waits for idle.
+  Old class overrides and batch limits have no effect.
 - **Notice journal** (`noticeJournal.keys`, default 10000, ≥ 1; `noticeJournal.slackPercent`, default 25,
   ≥ 1; `noticeJournal.maxMiB`, default 128, ≥ 1): how many delivered notices `notify-keys.jsonl` keeps
   to recognise a repeat, how far past that it may grow before one compaction trims it back, and the
   largest file start-up reads (a larger one is left untouched and logged; notices are refused until a
   restart reads a smaller file, the rest of core runs). DESIGN §20.
+
+### Wake queue (DESIGN §29)
+
+One durable queue serves the manager. Core derives each item's **origin** from the producer,
+not the text, role or a caller-supplied class. There are three fixed behaviors:
+
+- **Ordinary** connector events, board follow-ups, reminders, plugin wakes and authorized mail
+  restart one shared delay. There is no count-based flush.
+- **Immediate (0 s)** owner and other direct messages (including QQ), valid heartbeat ticks and
+  nonempty deck closes end the delay. Later ordinary events join without postponing the handoff.
+  Direct input takes eligible context into its own step; otherwise the driver waits for exclusive idle.
+- **Context** such as settlement, retirement and non-waking notices neither starts nor resets the
+  timer. It accompanies the next wake. Open-round answers and skips wait specifically for close.
+
+Plugins call `fishballInstance.manager.enqueueWake({source, key, wake, summary, payloadRef?})` or pass
+an array for one atomic write. Use your package ID as `source` and a stable occurrence key. The
+`Promise<void>` confirms storage only. Retry the same occurrence unchanged after uncertain I/O;
+conflicting reuse rejects with `wake-conflict`. Invalid, closed and unavailable inputs reject with
+`wake-invalid`, `wake-closed` and `wake-unavailable` respectively. `manager.onTurnEnd(listener)` returns
+an unsubscribe function. Legacy `manager.notify` results (`queued`, `held`, `duplicate`) are not delivery receipts.
+
+A mixed input has non-owner source `{kind: 'fishball-wake', version: 1, items}`. Use
+`decodeWakeSource` from `fishball-shared/wake-source` for ordered origins and content ranges,
+including legacy history. Guarded mail cannot accompany direct input or released owner answers.
 
 ### Programmatic tool calling
 
@@ -190,11 +213,20 @@ expanded every message is an ordinary message and answers nothing.
 at once (omitted `questionIds`: all pending); it reports which were withdrawn, already answered,
 skipped or unknown, and nothing is ever delivered for a withdrawn question.
 
-Each answer queues one user-role follow-up: its readable line, then the envelope `{cards: [{cardId, answers}]}` with each answer's `id`, `selected` and optional
-`custom`. The send is an ordinary user message: it starts a turn when Fishball is idle and is read at the
-running turn's next step when it is busy. If DSH does not deliver it, the questions come back to
-the pile with the user's answers still marked, and a Fishball notice says so.
-Nothing is sent to a connector.
+The asks stream and the page's asks topic share one frame:
+`{managerSessionId, deckId, queuedCount, cards, rows?}`. Both IDs are nullable strings; refresh before
+posting if either is missing. The count covers only replies held in this round, including skips;
+optional contributed rows are not questions. Send `{sessionId, deckId, submissionId, cards, attachments?}`
+to `POST /api/fishball/asks/answer`, echoing each card's version. Retry an uncertain result with the
+identical body. Success (`{ok: true, queued: true, closed}`) means stored, not admitted.
+
+Answers and permitted skips remain private to the round, with no timeout, even during chat.
+Completing the last question closes it atomically. Dismissing early (outside click or unconsumed
+Escape) posts `{sessionId, deckId}` to `POST /api/fishball/asks/deck-close`. Only a nonempty round
+wakes Fishball, once; unanswered questions stay open. Reloading does not close the round. Released
+replies travel together in the next eligible input. Only verified admission can grant a one-use
+approval or apply a provider's answer. Refused replies return for correction. Nothing goes directly
+to a connector.
 
 ### Managed sessions' questions, plan reviews and permission requests
 
@@ -218,15 +250,10 @@ approves that one request, once; the card shows the approving option with a shie
 connector has no high-risk switch of its own; grants stay low risk only. Requests with incomplete
 or truncated arguments never reach Fishball: the connector always rejects them.
 
-**Reminder.** When a Fishball turn that did work ends while a managed session still has an
-undecided question, plan review or permission request, core reads the live requests from every
-connected target (`sessions_list`, `approvals_list`) and sends Fishball one reminder listing them
-(target, session, kind, request id) as its own turn (`manager.notify`, plugin
-`fishball-core-pending-requests`). A turn woken only by plugin notices (this reminder, a heartbeat,
-the task board) sends none, so an idle period gets at most one reminder; a turn the owner stopped
-sends none either. Like every persistent wake it goes as soon as Fishball is idle after its latest turn (no turn open and
-the agent reads idle; `fishball-shared/idle-wake`): a turn that starts first postpones it until Fishball is idle after that turn.
-The user never sees it.
+**Reminder.** After a work turn, core checks connected targets for undecided questions, plan reviews
+and permission requests. It omits new arrivals and requests already covered by a pending card. If
+anything remains, it enqueues one ordinary reminder keyed by manager session and turn-end sequence.
+Stop suppresses it. A reminder, heartbeat or board notice alone cannot start a reminder loop.
 
 While a Fishball page holds the page stream, core re-reads each connected target's running managed
 sessions every 15 s for the sidebar (DESIGN §35); with no page open it sends no such call.
@@ -258,7 +285,8 @@ private, opt-in pilot that core does not install.
 | `src/targets/` | the target collection: records and tool bindings, one runtime per target epoch, names, keys, routes `/api/fishball/targets/*`, running sessions |
 | `src/link/` | the MCP link to one connector, the target URL rule, status, saved credentials, Connect (OAuth client, web callback) |
 | `src/identity/` | `identity.id` / `identity.name` rules, pairing and its records |
-| `src/events/` | the interception service, the acceptance ledger, the delivery list and wake batching |
+| `src/events/` | interception, the acceptance ledger and the connector wake source |
+| `src/wake-queue/` | durable queue, migration, source adapters, composite messages and the sole automatic driver |
 | `src/asks/` | the ask cards: `ask_user` per target, the card store, `/api/fishball/asks/*` |
 | `src/bridge/` | the façade that offers a target's tools to the model (names, gates, `attachment_read` as an image) |
 | `src/manager/` | the manager session, `fishballInstance.manager`, persona registration, reminders, `message_user`, private Skills |
@@ -292,7 +320,7 @@ Entry files (the [test index](<tests/README.md>) has the case-id prefixes and co
 | `bridge.test.mjs` | the façade: offered tools and names, call gates, attention, `attachment_read` |
 | `child-plugins.test.mjs` | which of the two mode rows core's patch turns on (DESIGN §28) |
 | `contracts.test.mjs` | `contracts/` against the connector's published K1/K2 and DSH's grammars |
-| `events.test.mjs` | interception, ledger, one wake per event, crash recovery, wake batching |
+| `events.test.mjs` | interception, ledger, connector wake intake and recovery |
 | `icons.test.mjs` | the package icons of core (the family reference) and the amenities it bundles |
 | `identity.test.mjs` | identity and pairing against a fake connector |
 | `link-save.test.mjs` | saved credentials and Connect against DSH's real credential store |

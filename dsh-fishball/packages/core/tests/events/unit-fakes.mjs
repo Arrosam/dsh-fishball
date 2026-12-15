@@ -15,6 +15,8 @@
  */
 import path from 'node:path'
 import { importBound } from 'fishball-test-helpers/bind'
+import { connectorDriver } from './wake-driver.mjs'
+import { WAKE_ORIGIN } from 'fishball-shared/wake-source'
 import { STATE } from '../../contracts/constants.js'
 import { TARGETS } from '../support/targets-oracle.mjs'
 import { DSH, SUBJECT, keyOf } from './constants.mjs'
@@ -70,10 +72,12 @@ export function memoryTable(records = []) {
 /** The delivery's quiet-window timers; `fire()` ends every armed window. */
 export function fakeTimers() {
   const armed = new Set()
+  let now = 0
   return {
-    setTimeout(fn) { const handle = { fn }; armed.add(handle); return handle },
+    now: () => now,
+    setTimeout(fn, ms) { const handle = { fn, due: now + ms }; armed.add(handle); return handle },
     clearTimeout(handle) { armed.delete(handle) },
-    fire() { const due = [...armed]; armed.clear(); for (const handle of due) handle.fn() },
+    fire() { const due = [...armed]; armed.clear(); for (const handle of due) { now = Math.max(now, handle.due); handle.fn() } },
   }
 }
 
@@ -83,11 +87,14 @@ export function fakeTimers() {
  */
 export function fakeAgent() {
   const listeners = new Map()
+  const session = { id: 'fbtest-unit-session', header: { createdAt: Date.now() } }
   let idleWaiters = []
   const agent = {
     busy: false,
+    get status() { return agent.busy ? DSH.running : DSH.idle },
     followups: [],
-    session: { id: 'fbtest-unit-session' },
+    id: session.id,
+    session,
     inbox: { nextTurn: [], nextStep: [], remove() {} },
     ctx: {
       on(name, fn) {
@@ -137,8 +144,7 @@ export function fakeAgent() {
   return agent
 }
 
-/** The eventIds a message core handed over carries (its `source.events` references), in order. */
-export const eventIdsOf = (message) => message.source.events.map((ref) => ref.eventId)
+export { eventIdsOf } from './wake-driver.mjs'
 
 /** The model-facing content of one event: its type and id (the id is the case's marker). */
 const presentEvent = (event) => [{ type: 'text', text: `${event.type} ${event.eventId}` }]
@@ -147,27 +153,32 @@ const presentEvent = (event) => [{ type: 'text', text: `${event.type} ${event.ev
  * Core's ledger and delivery list over fakes; `batching` is the wake settings the delivery reads
  * (one object, read live: a row may change its fields between events); `timers` its quiet-window timers.
  * `present(event, base)` gives the model-facing content (`base` is the default one; a row may throw
- * instead: `presented` lists only the presentations that succeeded); `delay` is the delivery's wait
- * between presentation attempts (the product's real wait when absent); `table` the ledger's KvTable
+ * instead: `presented` lists only the presentations that succeeded); `table` the ledger's KvTable
  * (a restart opens a second delivery over the first one's table).
  * `record(event, source)` writes the event's ledger record in state `fishball` (accepted for
- * Fishball) and returns it, for `delivery.add`. `retire(source)` retires that target epoch as core
+ * Fishball) and returns it, for `delivery.publish`. `retire(source)` retires that target epoch as core
  * does: `live` answers false for it from then on, and `delivery.retire` is told.
  */
-export async function openDelivery({ batching, timers = fakeTimers(), present = (event, base) => base(event), delay, table = memoryTable() }) {
+export async function openDelivery({ batching, timers = fakeTimers(), present = (event, base) => base(event), table = memoryTable() }) {
   const [{ createDelivery }, { createLedger }] = await Promise.all([eventsModule('delivery.js'), eventsModule('ledger.js')])
   const ledger = createLedger(table, Date.now)
   const agent = fakeAgent()
   const retired = new Set()
   const presented = []
   const live = (source) => !retired.has(epochOf(source))
-  const fishball = {
-    activate: async () => agent,
-    present: (event) => { const content = present(event, presentEvent); presented.push(event.eventId); return content },
+  // Reopening the same ledger reopens the same durable queue, including settled keys.
+  const open = async ({ global }) => {
+    table.queueState ??= global.initial
+    return { global: { get: () => table.queueState, set: (state) => { table.queueState = state } }, close() {} }
   }
-  const delivery = createDelivery({ ledger, fishball, live, batching: () => batching, timers, ...(delay === undefined ? {} : { delay }) })
+  const driver = await connectorDriver({ agent, ctx: { storage: { domain: { open } } }, storage: { defineDomain: (spec) => spec },
+    timers, delaySeconds: () => batching.quietWindowSeconds })
+  const delivery = createDelivery({ ledger, live, enqueueWake: driver.enqueueWake,
+    present: (event) => { const content = present(event, presentEvent); presented.push(event.eventId); return content },
+  })
+  await driver.start({ origin: WAKE_ORIGIN.connector, ...delivery })
   return {
-    ledger, agent, timers, delivery, presented,
+    ledger, agent, timers, delivery, presented, driver,
     async record(event, source) {
       const key = eventKey(source, event.eventId)
       const { marker, ...polled } = event

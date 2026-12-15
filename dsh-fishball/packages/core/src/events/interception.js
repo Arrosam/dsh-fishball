@@ -5,8 +5,10 @@
  *
  * Every polled event is recorded in core's acceptance ledger and dispatched with no LLM involved:
  * to exactly one interceptor (the highest priority, then the earliest registration), or, with no
- * candidate, to the Fishball agent through core's delivery list. Core acks an event at the
- * connector only after the receiving side durably accepted it (R-INT-08).
+ * candidate, to the Fishball agent: core's wake queue gets it as one occurrence (delivery.js; the
+ * wake-queue design, card D), which decides alone when Fishball is woken. Core acks an event at the
+ * connector only after the receiving side durably accepted it (R-INT-08): for Fishball, the ledger's
+ * `fishball` record, which also reconciles a queue write that failed.
  *
  * One record, one owner at a time. Each move is a compare-and-set on the ledger tagged with the
  * offer's `attempt`, so a handler whose attempt lost (disposed, fallen back, re-offered after a
@@ -26,6 +28,7 @@ import { INTERCEPT, LINK, MCP, REASON, STATE } from '../../contracts/constants.j
 import { ACKABLE, DISPATCH, HOST, INTERCEPTOR_HELD, LOG, MISUSE, RETIRED_BOARD_EVENT, UNDECIDED } from './constants.js'
 import { codeOf } from './diagnostics.js'
 import { receiptOf, recordKeyOf } from './ledger.js'
+import { CONNECTOR_WAKE } from './wake.js'
 
 /** The event as handlers, filters and Fishball see it: one detached, frozen copy (K3 readonly). */
 const frozen = (value) => {
@@ -38,7 +41,7 @@ const retiredBoardEvent = (event) => RETIRED_BOARD_EVENT.types.includes(event.ty
 /**
  * @param options.ledger - the acceptance ledger (ledger.js `createLedger`).
  * @param options.registry - the registrations (registry.js `createRegistry`).
- * @param options.delivery - core's delivery list (delivery.js `createDelivery`).
+ * @param options.delivery - the connector's wake-queue producer (delivery.js `createDelivery`).
  * @param options.link - the targets' links as far as this module needs them:
  *   `ack(receipts, source): Promise<{ok: true} | {ok: false, code: string}>`, i.e. `inbox_ack`
  *   (K1) through the link of `source`'s target epoch, and `live(source): boolean`, whether that
@@ -91,8 +94,8 @@ export function createInterception({ ledger, registry, delivery, link, logger })
 
   /**
    * Move an event held by `attempt` in one of `from` (offered or accepted-undecided by default) to
-   * Fishball. Only the winner of the move delivers it, so Fishball is woken at most once (S3: "only
-   * the winner of the move to fishball").
+   * Fishball. Only the winner of the move enqueues it, so it is one queue occurrence (S3: "only the
+   * winner of the move to fishball"); the queue's identity makes even a repeat idempotent.
    */
   async function toFishball(eventId, attempt, reason, from = UNDECIDED) {
     const won = await ledger.move(eventId, (current) => current.attempt === attempt && from.includes(current.state),
@@ -100,7 +103,7 @@ export function createInterception({ ledger, registry, delivery, link, logger })
     if (!won) return false
     const record = ledger.get(eventId)
     logger?.info(LOG.toFishball, record.eventId, record.event.type, reason)
-    delivery.add(record)
+    await delivery.publish(record)
     void ack(eventId)
     return true
   }
@@ -230,8 +233,8 @@ export function createInterception({ ledger, registry, delivery, link, logger })
   /**
    * One polled event (K1 `MailboxEvent`) from the target epoch `source` (MULTI-1, a trusted
    * `TargetSource` the caller assigns; a `source` member the connector sent is replaced). Resolves
-   * once its receiver is decided and recorded; the interceptor's handler and the Fishball delivery
-   * continue after it.
+   * once its receiver is decided and recorded (for Fishball: queued, or its queue failure logged for
+   * reconciliation); the interceptor's handler continues after it.
    * @returns {Promise<'interceptor'|'fishball'|'duplicate'|'discarded'|'closed'>} `closed`: after close(), the
    *   event was neither recorded nor acked, so the connector will offer it again.
    */
@@ -265,7 +268,7 @@ export function createInterception({ ledger, registry, delivery, link, logger })
     }
     if (chosen === undefined) {
       logger?.info(LOG.toFishball, event.eventId, event.type, REASON.noMatch)
-      delivery.add(ledger.get(key))
+      await delivery.publish(ledger.get(key))
       void ack(key)
       return DISPATCH.fishball
     }
@@ -295,7 +298,11 @@ export function createInterception({ ledger, registry, delivery, link, logger })
   /**
    * Startup reconciliation from the durable ledger, before any intake (S2 §2.2). It must run once
    * the plugins of this Fishball DSH have had their chance to register (after app ready), since an
-   * open record goes back to "the same plugin" only if that plugin is registered (R-INT-04).
+   * open record goes back to "the same plugin" only if that plugin is registered (R-INT-04). That is
+   * the registration barrier: a plugin registers its interceptor when it attaches to the published
+   * instance, never behind a later readiness of its own (main/index.js start order).
+   * Best effort, unlike the migration steps before it: a failure is logged and the barrier still
+   * resolves, so intake proceeds; the records it did not reach wait for the next start.
    * - offered: the crash came before `accept` → Fishball once (S2 row 20).
    * - open: offered again to the same plugin under a new attempt, keeping its durable state (it
    *   dedupes by `eventId`; `accept` resolves true, and a handler that just returns closes it), or
@@ -304,8 +311,8 @@ export function createInterception({ ledger, registry, delivery, link, logger })
    *   fenced. When the plugin is off the record closes with it. It never moves to Fishball,
    *   because the answer may already be at the connector (R-INT-04: "committed or fenced, never
    *   both").
-   * - fishball: accepted for Fishball and not admitted, by the ledger alone: the delivery list
-   *   delivers it again once (the user's decision 2026-11-14 4.A).
+   * - fishball: accepted for Fishball and not admitted, by the ledger alone: enqueued again, an
+   *   idempotent no-op for an occurrence the queue already holds (the user's decision 2026-11-14 4.A).
    * Then every durable acceptance still unacked is acked, and expired finished records go.
    */
   function recover() {
@@ -319,7 +326,6 @@ export function createInterception({ ledger, registry, delivery, link, logger })
   }
 
   async function reconcile() {
-    delivery.hold()
     try {
       for (const record of ledger.inOrder([STATE.offered, STATE.open, STATE.committing])) {
         // A removed target's or retired epoch's record is history (PLAN-MULTI §5): never re-offered.
@@ -335,8 +341,8 @@ export function createInterception({ ledger, registry, delivery, link, logger })
         else await close({ pluginId: record.plugin }, record.key, record.attempt, REASON.commitInterrupted)
       }
     } finally {
-      // Releases the hold even when a move above failed, so delivery never stays blocked. The ack
-      // sweep and retention need no agent, so they run even when delivery's recovery failed.
+      // Runs even when a move above failed, so every `fishball` record is queued. The ack sweep and
+      // retention need no queue, so they run even when queueing failed.
       try { await delivery.recover() } finally {
         for (const record of ledger.inOrder(ACKABLE)) if (!record.acked) await ack(record.key)
         prune()
@@ -381,10 +387,11 @@ export function createInterception({ ledger, registry, delivery, link, logger })
   return Object.freeze({
     service,
     intake,
+    importLegacy: delivery.importLegacy,
     recover,
     /**
      * MULTI-1 (PLAN-MULTI §3.1, §5): a target epoch was retired. Its events still waiting for
-     * Fishball are dropped from the delivery list; their records stay in the ledger as read-only
+     * Fishball stop being eligible in the queue; their records stay in the ledger as read-only
      * history (state `fishball`, never delivered, never acked). Sends nothing.
      */
     retire(retired) {
@@ -394,5 +401,10 @@ export function createInterception({ ledger, registry, delivery, link, logger })
     /** A target epoch stopped being live without a retirement (its runtime stopped): see `retire`'s sweep. */
     sweepSoon: () => ledger.sweepSoon(),
     close() { closed = true; turnObservers.clear(); delivery.close() },
+    /**
+     * The queue driver's view of connector items (delivery.js header): `eligible`, `render` and
+     * `settle` by their `payloadRef`. Valid once `recover()` resolved.
+     */
+    wakeSource: Object.freeze({ origin: CONNECTOR_WAKE.origin, eligible: delivery.eligible, render: delivery.render, settle: delivery.settle }),
   })
 }

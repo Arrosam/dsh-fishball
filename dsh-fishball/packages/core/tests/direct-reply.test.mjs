@@ -1,9 +1,12 @@
+import { WAKE_SOURCE, decodeWakeSource, originOfProducer } from 'fishball-shared/wake-source'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { FAKE, FAKE_MODELS } from 'fishball-test-helpers/fake-llm'
 import { until } from 'fishball-test-helpers/wait'
 import { FISHBALL_MODEL } from '../contracts/constants.js'
+import { EVENT_TYPE } from 'fishball-test-helpers/connector-contract/mcp-schema'
+import { FIX, fixture, mailboxEvent } from './pending-request-wake-fixture.mjs'
 import { MAIL_WORLD } from './manager/mail-wake-fixture.mjs'
 import { CORE_WORLD, NATIVE_MANAGER, bootCore, post } from './support/core-world.mjs'
 
@@ -24,7 +27,7 @@ const F = {
     extension: fileURLToPath(new URL('./manager/mail-wake-world.mjs', import.meta.url)),
     key: MAIL_WORLD.pluginId + ':direct-reply', raw: 'FBTEST raw mail notice: synthetic header',
     report: '**One email needs your review.**', chatOnly: /report them to the owner in this chat only/i,
-    held: { status: 'held', delivery: 'pending' }, queued: { status: 'queued', delivery: 'pending' },
+    pending: 'pending', queued: { status: 'queued' },
     admitted: 'admitted',
   }),
   scheduleChange: { kind: 'schedule' },
@@ -66,7 +69,7 @@ const hasWelcome = ({ system, last }) => [system, ...last.map(({ text }) => text
 const welcomeAdmissions = (journal) => eventsOf(journal, CORE_WORLD.userMessage).filter(({ data }) => data.content.some(({ text }) => typeof text === 'string' && F.welcome.test(text))).map(({ seq }) => seq)
 
 async function manager(t, extension) {
-  const h = await bootCore(undefined, { profileConfig: NATIVE_MANAGER, extension })
+  const h = await bootCore(undefined, { profileConfig: { ...NATIVE_MANAGER, wake: { quietWindowSeconds: 0 } }, extension })
   t.after(() => h.stop())
   await h.call('mutate', { ns: CORE_WORLD.core, ops: [{ op: 'set', path: FISHBALL_MODEL.path, value: { provider: FAKE.provider, model: FAKE_MODELS.b } }] })
   const opened = await post(h, F.route)
@@ -208,7 +211,7 @@ test('message_user: coordinator calls persist separately and suppress only their
   await h.call('queue', { sessionId, scripts: [[tool(D.wake)], finish] })
   const receipt = await h.call('managerNotify', { pluginId: D.taskboard, dedupeKey: D.taskboardKey, text: D.taskboardInput, wake: true })
   assert.equal(receipt.status, F.background.queued)
-  await h.call('idle', { sessionId })
+  await waitForInput(world, D.taskboardInput)
   await send(world, [step(D.fallback)])
   await send(world, [[tool(F.blank)], step(D.blankFallback)])
 
@@ -218,7 +221,7 @@ test('message_user: coordinator calls persist separately and suppress only their
 
   const journal = await journalOf(world)
   const wakeInput = eventsOf(journal, CORE_WORLD.userMessage).find(({ data }) => data.content.some(({ text }) => text === D.taskboardInput))
-  assert.equal(wakeInput?.data.source?.pluginId, D.taskboard, 'the task-board wake must be admitted as non-owner input')
+  assertWake(wakeInput?.data, D.taskboard, 'the task-board wake must be admitted as non-owner input')
   const { call, result } = F.grouping
   const calls = eventsOf(journal, call).filter(({ data }) => data.name === F.messageTool)
   const expected = [[1, D.first], [1, D.image], [2, D.image], [3, D.wake]]
@@ -247,6 +250,17 @@ test('message_user: coordinator calls persist separately and suppress only their
   assert.deepEqual(selectedReplies(restored), [[D.fallback], [D.blankFallback]])
 })
 
+async function waitForInput(world, text, after = 0) {
+  assert.ok(await until(async () => eventsOf(await journalOf(world), CORE_WORLD.userMessage)
+    .some(({ seq, data }) => seq > after && data.content.some((part) => part.text === text)), F.cancelBudgetMs, F.pollMs), 'wake input not admitted: ' + text)
+  await world.h.call('idle', { sessionId: world.sessionId })
+}
+
+function assertWake(message, pluginId, description) {
+  assert.equal(message?.source?.kind, WAKE_SOURCE.kind, description)
+  assert.deepEqual(decodeWakeSource(message).map(({ source, origin }) => [source, origin]), [[pluginId, originOfProducer(pluginId)]], description)
+}
+
 async function wakeWithTool(world, pluginId) {
   const { h, sessionId } = world
   const B = F.background
@@ -254,13 +268,17 @@ async function wakeWithTool(world, pluginId) {
   await h.call('queue', { sessionId, scripts: [[{ tool: F.listTool, args: {} }], step(B.final)] })
   const receipt = await h.call('managerNotify', { pluginId, dedupeKey: pluginId + ':direct-reply', text: B.raw, wake: true })
   assert.equal(receipt.status, B.queued, 'the manager must accept the wake')
-  await h.call('idle', { sessionId })
+  await waitForInput(world, B.raw, before)
 
   const events = (await journalOf(world)).filter(({ seq }) => seq > before)
-  const origins = eventsOf(events, CORE_WORLD.userMessage).filter(({ data }) => data.content.some(({ text }) => text === B.raw))
+  return toolReplies(events, pluginId, B.raw)
+}
+
+function toolReplies(events, pluginId, expected) {
+  const B = F.background
+  const origins = eventsOf(events, CORE_WORLD.userMessage).filter(({ data }) => data.content.some(({ text }) => pluginId === B.pending ? text?.includes(expected) : text === expected))
   assert.equal(origins.length, 1, 'this background notice must have reached the model')
-  const { kind, form, pluginId: admittedPlugin } = origins[0].data.source ?? {}
-  assert.deepEqual({ kind, form, pluginId: admittedPlugin }, noticeSource(pluginId))
+  assertWake(origins[0].data, pluginId)
   assert.equal(eventsOf(events, CORE_WORLD.userMessage).some(({ data }) => data.source?.kind === 'user'), false, 'an owner input must not make this wake eligible')
   const [call, ...more] = eventsOf(events, F.grouping.call)
   assert.equal(call?.data.name, F.listTool)
@@ -277,7 +295,8 @@ async function wakeWithTool(world, pluginId) {
 
 test('direct reply: a pending-request reminder publishes its short final Markdown after a tool call; restarting keeps older untagged permission reminders private and preserves the new reply', OPTIONS, async (t) => {
   const B = F.background
-  const world = await manager(t)
+  const world = await fixture(t)
+  world.directReply = (await post(world.h, F.route)).json.directReply
   const legacy = noticeSource(B.pending)
   // Admit the historical source shape through DSH; today's manager.notify only generates new notices.
   await admit(world, legacy, B.raw, [step(B.final)])
@@ -288,7 +307,15 @@ test('direct reply: a pending-request reminder publishes its short final Markdow
   assert.equal(eventsOf(history, F.end).at(-1)?.data.reason.kind, 'completed')
   assert.deepEqual(selectedReplies(history), [], 'a matching plugin id alone cannot publish a final')
 
-  assert.deepEqual(await wakeWithTool(world, B.pending), [[B.final]], 'the pending permission report must be selected for a bubble')
+  // Even a traced extension named after the internal producer cannot submit its reminders.
+  await assert.rejects(world.h.call('managerNotify', { pluginId: B.pending, dedupeKey: B.pending, text: B.raw, wake: true }), (error) => error.info?.code === 'wake-invalid')
+  await world.manager('queue', { scripts: [step(F.blank), [{ tool: F.listTool, args: {} }], step(B.final)] })
+  await world.remote.enqueue(mailboxEvent(EVENT_TYPE.message, { text: FIX.eventText, images: [] }))
+  assert.ok(await until(async () => (await journalOf(world)).some(({ data }) => data?.content?.some?.((part) => part.text?.includes(FIX.approvalId))), FIX.waitMs, FIX.pollMs))
+  await world.manager('idle')
+  const journal = await journalOf(world)
+  const trigger = eventsOf(journal, F.start)[eventsOf(history, F.start).length + 1]
+  assert.deepEqual(toolReplies(journal.filter(({ seq }) => seq >= trigger.seq), B.pending, FIX.approvalId), [[B.final]], 'the pending permission report must be selected for a bubble')
   const replay = await restartManager(t, world)
   const restored = await journalOf(replay)
   const oldFinalSeq = eventsOf(history, F.assistant).at(-1).seq
@@ -318,15 +345,19 @@ test('direct reply: only an admitted Mail wake selects a chat report', OPTIONS, 
   const requests = () => h.call('requests', { sessionId })
 
   await policy(MAIL_WORLD.modes.handoffOnly)
-  assert.deepEqual(await submit(), F.mail.held)
+  assert.deepEqual(await submit(), F.mail.queued)
+  assert.ok(await until(async () => (await h.call('mailDecisions')).some(({ phase }) => phase === 'admission'), F.cancelBudgetMs, F.pollMs))
+  await policy(MAIL_WORLD.modes.deny)
+  await h.call('refreshMailPolicy')
+  assert.equal(await h.call('mailDelivery', { dedupeKey: notice.dedupeKey }), F.mail.pending)
   await idle()
   assert.deepEqual(await requests(), [], 'revoked mail must not reach the model')
   assert.deepEqual(selectedReplies(await journalOf(world)), [], 'held mail must not select output')
 
   await policy(MAIL_WORLD.modes.allow)
   await h.call('queue', { sessionId, scripts: [step(F.mail.report)] })
-  assert.deepEqual(await submit(), F.mail.queued)
-  await idle()
+  await h.call('refreshMailPolicy')
+  await waitForInput(world, F.mail.raw)
   assert.equal(await h.call('mailDelivery', { dedupeKey: notice.dedupeKey }), F.mail.admitted)
   const [mailRequest] = await requests()
   assert.match(mailRequest.system, F.mail.chatOnly, 'mail keeps its chat-only guard')
@@ -336,7 +367,7 @@ test('direct reply: only an admitted Mail wake selects a chat report', OPTIONS, 
   // Identical text, even after real Mail admission, does not qualify an unrelated plugin turn.
   await h.call('queue', { sessionId, scripts: [step(F.mail.report)] })
   assert.equal((await submit({ ...notice, pluginId: MAIL_WORLD.legacyId, dedupeKey: MAIL_WORLD.legacyId })).status, F.mail.queued.status)
-  await idle()
+  await waitForInput(world, F.mail.raw, (await journalOf(world)).find(({ type }) => type === F.marker).seq)
   assert.equal((await requests()).length, 2, 'the unrelated notice must actually get a model turn')
   assert.deepEqual(selectedReplies(await journalOf(world)), expected, 'no new chat selection for the unrelated plugin')
 })

@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
+import { installLoader, loadCaller } from './traced-receiver.mjs'
 import { ManagerHostWorld, mountModel, replyOf, sdkMissing } from './ptc-host.mjs'
 
 const id = 'MGR-PTC'
@@ -61,6 +62,7 @@ class PtcWorld extends ManagerHostWorld {
   save(config) { return writeFile(join(this.home, FIXTURE.patch), JSON.stringify([{ id: FIXTURE.row, config }]), FIXTURE.encoding) }
 
   async mount({ ctx }, { beforeMount }, scope) {
+    await installLoader(ctx)
     let row
     const reload = async () => {
       scope.disposeSetup?.()
@@ -68,7 +70,7 @@ class PtcWorld extends ManagerHostWorld {
       const config = JSON.parse(await readFile(join(this.home, FIXTURE.patch), FIXTURE.encoding)).find(({ id }) => id === FIXTURE.row).config
       row = ctx.plugin(this.main, config)
       await row.await()
-      const manager = ctx.get(FIXTURE.service).manager
+      const { instance: { manager } } = await loadCaller(ctx, FIXTURE.section)
       // The optional taskboard is external; emulate its use of the public manager setup port.
       scope.disposeSetup = manager.registerSetup(FIXTURE.section, (agentCtx) => {
         agentCtx.systemPrompt.section({ name: FIXTURE.section, order: 1, text: FIXTURE.guide })
