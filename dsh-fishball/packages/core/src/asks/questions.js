@@ -362,8 +362,12 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     for (const { cardId, version, answers: input } of cards) {
       const record = recordOf(cardId, live)
       if (!record || record.deckId !== undefined) return refusal(table.get(cardId)?.source ? REFUSAL.expired : SEAM_TARGETS.refusal.unknownTarget)
-      if (record.sessionId !== sessionId || versionOf(record) !== version) return expired()
-      if (record.settled) return refusal(REFUSAL.alreadySettled)
+      if (record.sessionId !== sessionId) return expired()
+      if (record.settled) {
+        if (Array.isArray(input) && input.some(answer => record.withdrawnIds?.includes(answer?.id))) return expired()
+        return refusal(REFUSAL.alreadySettled)
+      }
+      if (versionOf(record) !== version) return expired()
       const answers = answersOf(record.questions, input)
       if (!answers || (record.source && answers.some(isSkip))) return invalid()
       const open = new Set(pendingOf(record).map(({ id }) => id))
@@ -443,13 +447,20 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     if (outcome === WAKE_STORE.outcome.admitted && key === answerKey(payloadRef) && answer.id === questionId
       && expected === digest([summary, binding]) && version === versionOf(record)) {
       if (!await settle(record, [answer], { receipts, returnedAnswers })) throw new Error(Q.answerUnavailable)
+    } else if (outcome === WAKE_STORE.outcome.discarded) {
+      // User Stop is terminal but never approves a request or calls a provider.
+      const answeredIds = confirmedIds(record, { answers: [answer] })
+      await save(record, settledOr(record, { ...record, receipts, returnedAnswers, answeredIds }))
     } else {
       await save(record, { ...record, receipts, returnedAnswers: returnedWith(record, [answer]) })
       logger?.warn(Q.answerReturned, 1)
     }
     applied.add(seq)
     claims.delete(claimId(payloadRef))
-    publish()
+    // Projections run one member at a time. Notify only after this settlement's
+    // remaining answers have landed, including on replay after a partial write.
+    const entry = queue.unapplied().find(({ members }) => members.some(member => member.seq === seq))
+    if (!entry?.members.some(member => member.origin === WAKE_ORIGIN.cardAnswer && !applied.has(member.seq))) publish()
   }
   const wakeSources = Object.freeze([
     { origin: WAKE_ORIGIN.cardAnswer, isCurrent, present: answerBlocks,

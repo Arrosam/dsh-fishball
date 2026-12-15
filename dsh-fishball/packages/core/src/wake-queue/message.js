@@ -54,10 +54,23 @@ const blocksOf = (message, item) => item.blocks && message.content.slice(...item
 export function verifyAdmission(frozen, admitted) {
   const carried = new Map()
   if (admitted?.id === frozen.id && Array.isArray(admitted.content)) {
+    // A filter may remove a member, but no content may sit outside the frozen ranges
+    // still declared by the admitted source. A forged extra item cannot extend them.
+    let covered = 0
+    const ranges = new Map(decodeWakeSource(frozen).map(({ seq, blocks }) => [seq, blocks]))
     for (const item of decodeWakeSource(admitted)) {
+      if (item.blocks) {
+        const [start, end] = item.blocks
+        if (start !== covered || !isDeepStrictEqual(item.blocks, ranges.get(item.seq))) {
+          carried.clear()
+          break
+        }
+        covered = end
+      }
       // An ambiguous duplicate cannot stand in for a single admitted answer.
       if (!item.legacy) carried.set(item.seq, carried.has(item.seq) ? undefined : item)
     }
+    if (covered !== admitted.content.length) carried.clear()
   }
   const verified = []
   const unverified = []

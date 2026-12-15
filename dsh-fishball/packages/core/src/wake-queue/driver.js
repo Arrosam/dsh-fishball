@@ -73,6 +73,7 @@ export const WAKE_DRIVER = Object.freeze({
 })
 
 const { outcome: OUTCOME } = WAKE_STORE
+const isDeck = ({ origin }) => origin === WAKE_ORIGIN.cardAnswer || origin === WAKE_ORIGIN.deckClose
 const isMail = (record) => record.origin === WAKE_ORIGIN.mail
 const withoutMail = (record) => !isMail(record)
 const hasInput = (message) => message.source?.kind !== WAKE_DRIVER.runtimeContext
@@ -445,8 +446,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     const { verified, unverified } = verifyAdmission(message, admittedMessage)
     // Restoring an edited answer alone would strand it without its marker. Return it for
     // correction instead; retryable failures BEFORE admission still restore the whole handoff.
-    const deck = new Set(decodeWakeSource(message).filter(({ origin }) =>
-      origin === WAKE_ORIGIN.cardAnswer || origin === WAKE_ORIGIN.deckClose).map(({ seq }) => seq))
+    const deck = new Set(decodeWakeSource(message).filter(isDeck).map(({ seq }) => seq))
     const dismissed = unverified.filter((seq) => deck.has(seq))
     const retry = unverified.filter((seq) => !deck.has(seq))
     if (retry.length) giveBack(messageId, retry)
@@ -473,7 +473,11 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     if (seqs.length === 0) return
     for (const seq of seqs) reasons.set(seq, reason)
     const forget = () => { for (const seq of seqs) reasons.delete(seq) }
-    track(queue.settle(messageId, OUTCOME.dismissed, seqs)).then(forget, forget)
+    // Stop retires the answers without admission. Persist that distinction in the same
+    // commit as the ordinary dismissals so restart cannot turn Stop into a return.
+    const stopped = reason === REASON.userStopped && queue.members(messageId).some(isDeck)
+    const ordinary = stopped ? queue.members(messageId).filter(record => !isDeck(record)).map(({ seq }) => seq) : []
+    track(queue.settle(messageId, stopped ? OUTCOME.discarded : OUTCOME.dismissed, seqs, ordinary)).then(forget, forget)
     post()
   }
 
@@ -481,7 +485,14 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     isMine: (messageId) => frozen.has(messageId) || isWakeMessageId(messageId),
     admitted,
     dropped,
-    redeliver: (messageId) => giveBack(messageId),
+    redeliver(messageId) {
+      // Teardown returns answers to the editor, not to automatic delivery. Keep the
+      // close marker with them and restore unrelated work with its original deadline.
+      const deck = queue.members(messageId).filter(isDeck).map(({ seq }) => seq)
+      if (!deck.length) return giveBack(messageId)
+      const restore = () => giveBack(messageId)
+      track(queue.settle(messageId, OUTCOME.dismissed, deck)).then(restore, restore)
+    },
     closed: () => closed,
     flush: () => Promise.all([...writes]),
     preStep,
