@@ -1,7 +1,7 @@
 {
   "name": "fishball-mail-triage",
   "private": true,
-  "version": "1.3.0",
+  "version": "1.3.1",
   "icon": "./mail.svg",
   "license": "MIT",
   "type": "module",
@@ -39,7 +39,7 @@
     "dsh": ">=0.3.0-rc.2 <0.3.1-0"
   },
   "dependencies": {
-    "fishball-shared": "1.3.0",
+    "fishball-shared": "1.3.1",
     "imapflow": "2.9.1",
     "mailparser": "3.12.4"
   },
@@ -47,7 +47,7 @@
     "fishball-shared"
   ],
   "devDependencies": {
-    "fishball-test-helpers": "1.3.0"
+    "fishball-test-helpers": "1.3.1"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-atomic-write": "*",

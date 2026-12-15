@@ -1,16 +1,16 @@
 {
   "name": "fishball-integration-core-ui",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "private": true,
   "type": "module",
   "description": "Integration tests: fishball-core with fishball-ui (core's patch carries fishball-ui's rows, composed and evaluated by DSH; a booted DSH with both: guards, the model dialog's live core, the strip, the page stream). Never shipped.",
   "dependencies": {
-    "fishball-core": "1.3.0",
-    "fishball-ui": "1.3.0",
-    "fishball-shared": "1.3.0"
+    "fishball-core": "1.3.1",
+    "fishball-ui": "1.3.1",
+    "fishball-shared": "1.3.1"
   },
   "devDependencies": {
-    "fishball-test-helpers": "1.3.0"
+    "fishball-test-helpers": "1.3.1"
   },
   "scripts": {
     "test": "node ../../scripts/test.mjs fishball-integration-core-ui"
