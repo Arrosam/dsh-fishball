@@ -1,12 +1,8 @@
 /**
  * `@deepseek-ai/dsh-client-ui-primitives` for a scripted page, over ./react-shim's React.
  *
- * The form logic is DSH's own: `SettingsFormModel` and `settingsTextField` are cut unchanged from
- * a DSH's shipped web frontend bundle (dsh-web-frontend/dist/assets/index-*.js) and evaluated here,
- * so a page's staging, plan, save order and failure flag are the real ones. The bundle cannot be imported in Node (a browser build that touches the DOM at load), so the two
- * definitions are found by their export names and evaluated alone. The model's one outside
- * dependency, the bundle's snapshot store (`bind`), is ./react-shim `snapshotStore` (same face:
- * getSnapshot, subscribe, set, update).
+ * Form logic and markdown parsing come from DSH's published primitives client.
+ * Its snapshot store dependency is supplied by the scripted page shim.
  *
  * The view components are stand-ins that keep the real components' props and DOM shape:
  * - SettingsForm: `state.available` false → a status line `labels.unavailable` only; otherwise a
@@ -29,60 +25,46 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { SHIM, primitivesModule, snapshotStore } from './react-shim.mjs'
+import { SHIM, createReactShim, jsxRuntime, reactDomModules, primitivesModule, snapshotStore } from './react-shim.mjs'
 
-/** Where a DSH keeps its web frontend: the package, and its assets folder inside it. */
-export const FRONTEND = Object.freeze({ package: 'dsh-web-frontend', assets: path.join('dist', 'assets') })
-
-const BUNDLE = Object.freeze({
-  file: /^index-[\w-]+\.js$/,
-  exportOf: (name) => new RegExp('[{,]' + name + ':([\\w$]+)[,}]'),
-  /** SettingsFormModel.bind(e) makes its store with one factory call: `bind(e){const t=<store>(e())`. */
-  storeCall: /bind\(e\)\{const t=([\w$]+)\(e\(\)\)/,
-  classOpen: '=class',
-})
-
-/** The assets folder of an installed dsh-web-frontend package folder. */
+export const FRONTEND = Object.freeze({ package: 'dsh-client-ui-primitives', assets: 'lib', entry: 'client.js' })
 export const frontendAssetsIn = (packageDir) => path.join(packageDir, FRONTEND.assets)
 
-/** The text of one balanced `{…}` block starting at `open`. */
-function block(source, open) {
-  let depth = 0
-  for (let i = open; i < source.length; i++) {
-    if (source[i] === '{') depth++
-    else if (source[i] === '}' && --depth === 0) return source.slice(open, i + 1)
-  }
-  throw new Error('unbalanced block in the DSH frontend bundle')
-}
-
 const cache = new Map()
-/** `{SettingsFormModel, settingsTextField}` of the DSH whose frontend assets folder is `assets`: DSH's own code. */
-export function realFormLogic(assets) {
+/** Load the published client factory, including its inline rolldown chunks. Only the
+ * settled parser is private: expose it in the factory scope without changing its code. */
+export function clientLogic(assets) {
   if (cache.has(assets)) return cache.get(assets)
-  const file = fs.readdirSync(assets).find((f) => BUNDLE.file.test(f))
-  if (!file) throw new Error('no web frontend bundle in ' + assets)
-  const source = fs.readFileSync(path.join(assets, file), 'utf8')
-  const local = (name) => {
-    const match = source.match(BUNDLE.exportOf(name))
-    if (!match) throw new Error('the DSH bundle in ' + assets + ' exports no ' + name)
-    return match[1]
+  const file = path.join(assets, FRONTEND.entry)
+  const source = fs.readFileSync(file, 'utf8').replace('function parseGfmWithMath(', 'exports.parse=parseGfmWithMath;function parseGfmWithMath(')
+  const factories = new Map()
+  const load = ({ chunk, factory }) => factories.set(chunk && './' + chunk, factory)
+  const document = { compatMode: 'CSS1Compat', createElement: () => ({}) }
+  new Function('window', 'document', source)({ __ModuleLoader__: { load }, addEventListener() {} }, document)
+  const { React } = createReactShim()
+  const modules = new Map(Object.entries({
+    react: React, 'react/jsx-runtime': jsxRuntime(React), ...reactDomModules(),
+    '@deepseek-ai/dsh-client-store': { createSnapshotStore: snapshotStore },
+  }))
+  function require(id) {
+    if (!modules.has(id)) {
+      if (!factories.has(id)) throw new Error('Missing client module ' + id + ' in ' + file)
+      modules.set(id, factories.get(id)(require))
+    }
+    return modules.get(id)
   }
-  const model = local('SettingsFormModel')
-  const classAt = source.indexOf(model + BUNDLE.classOpen + '{')
-  const classText = 'class' + block(source, classAt + model.length + BUNDLE.classOpen.length)
-  const storeName = classText.match(BUNDLE.storeCall)?.[1]
-  if (!storeName) throw new Error('SettingsFormModel.bind no longer calls one store factory (' + assets + ')')
-  const field = local('settingsTextField')
-  const fnAt = source.indexOf('function ' + field + '(')
-  const braceAt = source.indexOf('{', fnAt)
-  const fieldText = source.slice(fnAt, braceAt) + block(source, braceAt)
-  const logic = Object.freeze({
-    SettingsFormModel: new Function(storeName, 'return (' + classText + ')')(snapshotStore),
-    settingsTextField: new Function('return (' + fieldText + ')')(),
-  })
+  const client = require(undefined)
+  const { SettingsFormModel, settingsTextField, parse } = client
+  const icon = (name) => client[name]({}).props
+  const logic = Object.freeze({ SettingsFormModel, settingsTextField, parse, icon })
+  for (const [name, value] of Object.entries(logic)) {
+    if (typeof value !== 'function') throw new Error('Missing ' + name + ' in ' + file)
+  }
   cache.set(assets, logic)
   return logic
 }
+
+export const realFormLogic = clientLogic
 
 /** Harness handles on the stand-ins (test-owned). */
 export const STAND_IN = Object.freeze({

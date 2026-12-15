@@ -36,7 +36,8 @@
  */
 import { PageServices } from 'dsh-test-support/page-services'
 import { DSH_VERSION, importDsh } from './dsh.mjs'
-import { applyPlugins, loadClients } from 'dsh-test-support/client-graph'
+export { clientId, pageRequire } from 'dsh-test-support/client-graph'
+import { applyPlugins, loadClients, pageRequire } from 'dsh-test-support/client-graph'
 import { createBrowserSandbox } from './browser-sandbox.mjs'
 import { createDom } from './fake-dom.mjs'
 import { STAND_IN, primitivesFor } from './dsh-primitives.mjs'
@@ -558,7 +559,7 @@ export function loadChunkAlone(file, { version = DSH_VERSION, platform = {} } = 
   const shim = createReactShim()
   const modules = pageModules({ React: shim.React, version, modal: false, platform })
   const required = []
-  const require = Object.assign((name) => { required.push(name); if (!(name in modules)) throw new Error('unexpected require ' + name); return modules[name] }, { async: async () => ({}), asset: (r) => r })
+  const require = Object.assign(pageRequire(modules, required), { async: async () => ({}), asset: (r) => r })
   const { registrations } = page
   const exports = registrations.length === 1 ? registrations[0].factory(require) : undefined
   return { registrations, exports, required }
