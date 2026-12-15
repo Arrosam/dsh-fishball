@@ -1,3 +1,4 @@
+import { WAKE_SOURCE, decodeWakeSource, originOfProducer } from 'fishball-shared/wake-source'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -66,7 +67,7 @@ const hasWelcome = ({ system, last }) => [system, ...last.map(({ text }) => text
 const welcomeAdmissions = (journal) => eventsOf(journal, CORE_WORLD.userMessage).filter(({ data }) => data.content.some(({ text }) => typeof text === 'string' && F.welcome.test(text))).map(({ seq }) => seq)
 
 async function manager(t, extension) {
-  const h = await bootCore(undefined, { profileConfig: NATIVE_MANAGER, extension })
+  const h = await bootCore(undefined, { profileConfig: { ...NATIVE_MANAGER, wake: { quietWindowSeconds: 0 } }, extension })
   t.after(() => h.stop())
   await h.call('mutate', { ns: CORE_WORLD.core, ops: [{ op: 'set', path: FISHBALL_MODEL.path, value: { provider: FAKE.provider, model: FAKE_MODELS.b } }] })
   const opened = await post(h, F.route)
@@ -208,7 +209,7 @@ test('message_user: coordinator calls persist separately and suppress only their
   await h.call('queue', { sessionId, scripts: [[tool(D.wake)], finish] })
   const receipt = await h.call('managerNotify', { pluginId: D.taskboard, dedupeKey: D.taskboardKey, text: D.taskboardInput, wake: true })
   assert.equal(receipt.status, F.background.queued)
-  await h.call('idle', { sessionId })
+  await waitForInput(world, D.taskboardInput)
   await send(world, [step(D.fallback)])
   await send(world, [[tool(F.blank)], step(D.blankFallback)])
 
@@ -218,7 +219,7 @@ test('message_user: coordinator calls persist separately and suppress only their
 
   const journal = await journalOf(world)
   const wakeInput = eventsOf(journal, CORE_WORLD.userMessage).find(({ data }) => data.content.some(({ text }) => text === D.taskboardInput))
-  assert.equal(wakeInput?.data.source?.pluginId, D.taskboard, 'the task-board wake must be admitted as non-owner input')
+  assertWake(wakeInput?.data, D.taskboard, 'the task-board wake must be admitted as non-owner input')
   const { call, result } = F.grouping
   const calls = eventsOf(journal, call).filter(({ data }) => data.name === F.messageTool)
   const expected = [[1, D.first], [1, D.image], [2, D.image], [3, D.wake]]
@@ -247,6 +248,17 @@ test('message_user: coordinator calls persist separately and suppress only their
   assert.deepEqual(selectedReplies(restored), [[D.fallback], [D.blankFallback]])
 })
 
+async function waitForInput(world, text, after = 0) {
+  assert.ok(await until(async () => eventsOf(await journalOf(world), CORE_WORLD.userMessage)
+    .some(({ seq, data }) => seq > after && data.content.some((part) => part.text === text)), F.cancelBudgetMs, F.pollMs), 'wake input not admitted: ' + text)
+  await world.h.call('idle', { sessionId: world.sessionId })
+}
+
+function assertWake(message, pluginId, description) {
+  assert.equal(message?.source?.kind, WAKE_SOURCE.kind, description)
+  assert.deepEqual(decodeWakeSource(message).map(({ source, origin }) => [source, origin]), [[pluginId, originOfProducer(pluginId)]], description)
+}
+
 async function wakeWithTool(world, pluginId) {
   const { h, sessionId } = world
   const B = F.background
@@ -254,13 +266,12 @@ async function wakeWithTool(world, pluginId) {
   await h.call('queue', { sessionId, scripts: [[{ tool: F.listTool, args: {} }], step(B.final)] })
   const receipt = await h.call('managerNotify', { pluginId, dedupeKey: pluginId + ':direct-reply', text: B.raw, wake: true })
   assert.equal(receipt.status, B.queued, 'the manager must accept the wake')
-  await h.call('idle', { sessionId })
+  await waitForInput(world, B.raw, before)
 
   const events = (await journalOf(world)).filter(({ seq }) => seq > before)
   const origins = eventsOf(events, CORE_WORLD.userMessage).filter(({ data }) => data.content.some(({ text }) => text === B.raw))
   assert.equal(origins.length, 1, 'this background notice must have reached the model')
-  const { kind, form, pluginId: admittedPlugin } = origins[0].data.source ?? {}
-  assert.deepEqual({ kind, form, pluginId: admittedPlugin }, noticeSource(pluginId))
+  assertWake(origins[0].data, pluginId)
   assert.equal(eventsOf(events, CORE_WORLD.userMessage).some(({ data }) => data.source?.kind === 'user'), false, 'an owner input must not make this wake eligible')
   const [call, ...more] = eventsOf(events, F.grouping.call)
   assert.equal(call?.data.name, F.listTool)

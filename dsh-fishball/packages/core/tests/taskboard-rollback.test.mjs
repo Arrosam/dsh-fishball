@@ -94,7 +94,7 @@ async function noticeWorld(t) {
   let child
   t.after(async () => { try { await child?.stop() } finally { removeHome(home, FIXTURE.home) } })
   async function boot() {
-    child = await bootCore(home, { extension: FIXTURE.extension, profileConfig: NATIVE_MANAGER })
+    child = await bootCore(home, { extension: FIXTURE.extension, profileConfig: { ...NATIVE_MANAGER, wake: { quietWindowSeconds: 0 } } })
     return (await child.call('ensure')).id
   }
   const sessionId = await boot()

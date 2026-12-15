@@ -9,6 +9,7 @@ import { bootCore, NATIVE_MANAGER } from './support/core-world.mjs'
 
 const TEST = Object.freeze({
   extension: path.join(import.meta.dirname, 'manager', 'mail-wake-world.mjs'),
+  context: 'Fishball notice: the next item was recorded without waking you (no action is needed for it by itself):',
   home: 'fbtest-mail-wake', timeout: 90_000, settleMs: 10_000, pollMs: 25,
   userText: 'FBTEST ordinary user message', replacement: 'FBTEST retry must not replace the original mail text',
   invalid: 'invalid-mail-wake', killed: 'SIGKILL',
@@ -28,7 +29,7 @@ async function fixture(t) {
     try { await child?.stop() } finally { removeHome(home, TEST.home) }
   })
   async function boot() {
-    child = await bootCore(home, { extension: TEST.extension, profileConfig: NATIVE_MANAGER })
+    child = await bootCore(home, { extension: TEST.extension, profileConfig: { ...NATIVE_MANAGER, wake: { quietWindowSeconds: 0 } } })
     const { id } = await child.call('ensure')
     assert.ok(id, 'manager session was not created')
     if (sessionId !== undefined) assert.equal(id, sessionId, 'restart opened a different manager session')
@@ -39,7 +40,12 @@ async function fixture(t) {
   const session = (op, args) => call(op, { sessionId, ...args })
   return {
     session,
-    notify: (notice) => call('managerNotify', notice),
+    async notify(notice) {
+      const receipt = await call('managerNotify', notice)
+      if (notice.pluginId !== F.pluginId) return receipt
+      const delivery = await call('mailDelivery', { dedupeKey: notice.dedupeKey })
+      return { ...receipt, delivery }
+    },
     policy: (value, dedupeKey) => call('mailPolicy', { value, dedupeKey }),
     decisions: () => call('mailDecisions'),
     refreshPolicy: () => call('refreshMailPolicy'),
@@ -74,6 +80,7 @@ async function assertQuiet(f, turns = 0, admissions = []) {
 
 /** `notice` is admitted exactly once; `alongside` are every other notice admission the world holds (none by default). */
 async function assertAdmittedOnce(f, notice, { turns, id, insertions, alongside = [] } = {}) {
+  await until(async () => await f.delivery(notice) === TEST.admitted.delivery, TEST.settleMs, TEST.pollMs)
   await f.idle()
   assert.equal(await f.delivery(notice), TEST.admitted.delivery)
   assert.deepEqual(await f.notify(notice), TEST.admitted)
@@ -97,7 +104,7 @@ test('MAIL-DT: absent, paused, throwing and disposed policies hold; only an expl
   assert.equal(await f.delivery(notice), null, 'unknown mail key should have no delivery status')
   for (const mode of [undefined, F.modes.deny, F.modes.throws, undefined]) {
     await f.policy(mode)
-    assert.deepEqual(await f.notify(notice), TEST.held)
+    assert.deepEqual(await f.notify(notice), { status: TEST.held.status, delivery: null })
     assert.equal(await f.delivery(notice), null, 'denied handoff staged a new key')
     const snapshot = await assertQuiet(f)
     assert.deepEqual(snapshot.insertions, [], 'a refused attempt must not enqueue before returning held')
@@ -129,6 +136,7 @@ test('MAIL-BVA: only nonempty namespaced mail keys are admitted; equality uses t
   assert.deepEqual(await f.decisions(), [], 'invalid notices reached the policy')
   for (const notice of [first, { ...second, text: first.text }]) {
     assert.deepEqual(await f.notify(notice), TEST.queued)
+    assert.ok(await until(async () => await f.delivery(notice) === TEST.admitted.delivery, TEST.settleMs, TEST.pollMs))
     await f.idle()
     await assert.rejects(f.notify({ ...notice, text: TEST.replacement }), (error) => error.info?.code === TEST.invalid)
     assert.deepEqual(await f.notify(notice), TEST.admitted)
@@ -166,12 +174,13 @@ test('MAIL-ST: Stop blocks mail in an idle manager and survives restart; only th
   await f.session('stopTurn')
   const stopped = await assertQuiet(f, 1)
   assert.deepEqual(stopped.ends, [{ kind: 'aborted', reason: { kind: 'user' } }])
-  assert.deepEqual(await f.notify(notice), TEST.held)
+  const refused = { status: TEST.held.status, delivery: null }
+  assert.deepEqual(await f.notify(notice), refused)
   await assertQuiet(f, 1)
 
   await f.reboot()
   await f.policy(F.modes.allow)
-  assert.deepEqual(await f.notify(notice), TEST.held)
+  assert.deepEqual(await f.notify(notice), refused)
 
   // Emulate the already-authenticated owner boundary, not a textual command or unattributed chat.
   await f.resumeAfterOwnerStop()
@@ -286,6 +295,6 @@ test('MAIL-REG: mail policy never gates legacy notifications or changes legacy r
   for (const input of [held, waking]) assert.deepEqual(await f.notify(input), { status: 'duplicate' })
   const { turns, admissions } = await f.snapshot()
   assert.equal(turns, 1)
-  assert.deepEqual(admissions.map(({ text, pluginId }) => [text, pluginId]).sort(), [held, waking].map(({ text, pluginId }) => [text, pluginId]).sort())
+  assert.deepEqual(admissions.map(({ text, pluginId }) => [text, pluginId]).sort(), [{ ...held, text: TEST.context + held.text }, waking].map(({ text, pluginId }) => [text, pluginId]).sort())
   assert.deepEqual(await f.decisions(), [], 'legacy notifications unexpectedly consulted mail policy')
 })

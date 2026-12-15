@@ -20,6 +20,9 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { importRuntime, RUNTIME } from 'fishball-test-helpers/runtime'
 import { until } from 'fishball-test-helpers/wait'
+import { WAKE_ORIGIN, originOfProducer } from 'fishball-shared/wake-source'
+import { MAIL_WORLD } from '../manager/mail-wake-fixture.mjs'
+import { loadCaller } from '../manager/traced-receiver.mjs'
 import { CORE_WORLD } from './core-world-names.mjs'
 
 const N = CORE_WORLD
@@ -60,6 +63,27 @@ export function ops({ ctx, model, world }) {
     await route.fiber.ctx.get(N.services.instance).manager.ensureSession()
     return managerId()
   }
+  // Keep a live, manifest-backed Cordis producer for each fixture plugin.
+  const producers = new Map()
+  async function producer(pluginId) {
+    const { instance, ctx: caller } = await loadCaller(ctx.root, pluginId)
+    if (originOfProducer(pluginId) === WAKE_ORIGIN.heartbeat) {
+      caller.on('fishball/heartbeat-view', () => ({ isCurrent: (record) => record.source === pluginId }))
+    }
+    if (originOfProducer(pluginId) === WAKE_ORIGIN.board) {
+      instance.boardQueue.setSource({
+        isCurrent: (record) => record.source === pluginId, isObsolete: () => false,
+        present: ({ summary }) => [{ type: 'text', text: summary }], settle: async () => {},
+      })
+    }
+    return instance
+  }
+  async function managerNotify(input) {
+    const { pluginId } = input
+    if (!producers.has(pluginId)) producers.set(pluginId, producer(pluginId))
+    const instance = await producers.get(pluginId)
+    return instance.manager.notify(input)
+  }
   const managerAgent = (sessionId) => ctx.agents.get(sessionId)
   /** One manager turn; answers the raw request digests of that turn (tools with descriptions). */
   async function managerRequests(scripts = []) {
@@ -92,7 +116,12 @@ export function ops({ ctx, model, world }) {
     /** ensureSession twice: the id after each, and every live session id. */
     async ensure() { const a = await ensure(); const b = await ensure(); return { a, b, id: managerId(), ids: ctx.agents.list().map((x) => x.session.id) } },
     managerId,
-    managerNotify: (input) => instance().manager.notify(input),
+    managerNotify,
+    stageLegacyNotice(input) {
+      const journal = path.join(ctx.profileContext.home, MAIL_WORLD.journal)
+      const row = { ...input, wake: false, state: MAIL_WORLD.state.pending, notificationId: crypto.randomUUID() }
+      fs.appendFileSync(journal, JSON.stringify(row) + '\n', { mode: MAIL_WORLD.fileMode })
+    },
     snapshot: () => ctx.get(N.services.status)?.snapshot() ?? null,
     managerTeamMode({ sessionId }) {
       if (!ctx.agentTeams) return null
@@ -129,7 +158,7 @@ export function ops({ ctx, model, world }) {
       const { userMessage } = N
       const events = await world.logEvents(await ensure())
       return events.flatMap(({ type, seq, time, data }) => {
-        if (type === userMessage) return [{ type, seq, time, id: data.id, source: data.source, text: data.content.filter((part) => part.type === 'text').map((part) => part.text).join('\n') }]
+        if (type === userMessage) return [{ type, seq, time, id: data.id, source: data.source, content: data.content, text: data.content.filter((part) => part.type === 'text').map((part) => part.text).join('\n') }]
         if (type === 'turn/end') return [{ type, seq, time, reason: data.reason }]
         return []
       })

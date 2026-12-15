@@ -1,3 +1,4 @@
+import { WAKE_SOURCE, WAKE_ORIGIN, decodeWakeSource } from 'fishball-shared/wake-source'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createHash } from 'node:crypto'
@@ -15,7 +16,8 @@ const FIX = Object.freeze({
   finishedText: 'FBTEST managed turn finished',
   card: { id: 'branch', question: 'Which branch?' },
   plugins: { taskboard: 'fishball-taskboard', pending: 'fishball-core-pending-requests' },
-  noticeKind: 'fishball-notice', contextKinds: ['runtime-context', 'time-context', 'compact-checkpoint'],
+  noticeKind: WAKE_SOURCE.kind, contextKinds: ['runtime-context', 'time-context', 'compact-checkpoint'],
+  context: 'Fishball notice: the next item was recorded without waking you (no action is needed for it by itself):',
   taskboardNotices: ['FBTEST task-board approval', 'FBTEST task-board drop'],
   event: { message: 'user/message', end: 'turn/end' },
   waitMs: 10_000, quietMs: 1_000, pollMs: 50, timeout: 90_000,
@@ -97,7 +99,7 @@ function assertNoticeOnly(events, previousEnd, noticeEnd, notice) {
   const delay = notice.time - previousEnd.time
   assert.ok(delay >= 0 && delay < FIX.oldGapMs, `the reminder came ${delay} ms after the turn end; expected at once when idle (< ${FIX.oldGapMs} ms)`)
   assert.equal(notice.source?.kind, FIX.noticeKind)
-  assert.equal(notice.source?.pluginId, FIX.plugins.pending)
+  assert.deepEqual(decodeWakeSource(notice).map(({ source, origin }) => [source, origin]), [[FIX.plugins.pending, WAKE_ORIGIN.pendingRequest]])
   assert.deepEqual(noticeInputs(events, previousEnd.seq, noticeEnd.seq), [notice], 'another input was admitted with the reminder')
 }
 
@@ -136,7 +138,8 @@ test('pending requests: (updated, wake idle trigger) connector event-batch turn 
   const event = mailboxEvent(EVENT_TYPE.message, { text: FIX.eventText, images: [] })
   const read = await f.after(() => f.remote.enqueue(event))
   await expectOneReminder(read, FIX.eventText)
-  const batches = await f.h.call('managerEventBatches')
+  const batches = journalMessages(await read()).map((message) => ({ records: decodeWakeSource(message)
+    .filter(({ origin }) => origin === WAKE_ORIGIN.connector).map(({ ref }) => ref) }))
   assert.equal(batches.flatMap(({ records }) => records ?? []).filter(({ eventId }) => eventId === FIX.eventId).length, 1)
 })
 
@@ -208,9 +211,14 @@ test('pending requests: (updated, wake idle trigger) no reminder after a ' + plu
     }
   })
   const events = await completed(read, texts.at(-1), 1)
-  const inputs = noticeInputs(events, 0, turnEnds(events)[0].seq)
-  assert.deepEqual(inputs.map(({ text }) => text).sort(), [...texts].sort(), 'expected all notices in one turn without other input')
-  assert.deepEqual(inputs.map(({ source }) => [source?.kind, source?.pluginId]), texts.map(() => [FIX.noticeKind, pluginId]))
+  const inputs = noticeInputs(events, 0, turnEnds(events)[0].seq).flatMap((message) => {
+    assert.equal(message.source?.kind, FIX.noticeKind)
+    const items = decodeWakeSource(message)
+    assert.ok(items.length)
+    return items.map(({ blocks, source, origin }) => ({ source, origin, text: message.content.slice(...blocks).map((part) => part.text).join('') }))
+  })
+  assert.deepEqual(inputs.map(({ text }) => text).sort(), [FIX.context + texts[0], texts[1]].sort(), 'expected all notices in one turn without other input')
+  assert.deepEqual(inputs.map(({ origin, source }) => [origin, source]), texts.map(() => [WAKE_ORIGIN.board, pluginId]))
   const requests = await f.manager('requests')
   const result = requests[1]?.last.filter(({ role }) => role === 'tool').at(-1)
   assert.equal(result?.isError, false, 'ask_user did not succeed: ' + JSON.stringify(result))
