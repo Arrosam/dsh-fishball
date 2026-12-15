@@ -14,7 +14,7 @@
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { deckLive } from './support/deck-live.mjs'
-import { deckFrame, qCard, reviewCard, single } from './support/deck-cards.mjs'
+import { deckFrame, multi, qCard, reviewCard, single } from './support/deck-cards.mjs'
 import { deckCase, pick, until } from './support/deck-steps.mjs'
 
 const live = deckLive()
@@ -88,5 +88,69 @@ for (const [row, make, labels, lines] of CARDS) {
     await until(d, (s) => s.deck.front.options.some((o) => o.checked === 'true'))
     const picked = await measure(d)
     assert.deepEqual(round(picked).map(({ label, above, below, before: b, after: a }) => [label, above, below, b, a]), round(before).map(({ label, above, below, before: b, after: a }) => [label, above, below, b, a]), 'C3: the pick moved an option')
+  })
+}
+
+/**
+ * Option alignment (the owner, 2026-12-15, a screenshot of a live card: a wrapped long label's mark sat at the card's left
+ * while two short labels' marks sat far right, a ragged diagonal), on the three option shapes of that card (a long label
+ * wrapping to two lines, a short label, a short label with a longer description), single- and multi-choice:
+ * C5 every option's selection mark shares ONE left edge (one column), whatever its label's length;
+ * C6 the label's lines and the description's lines are each centred on the option button's centre line, so the text
+ *    still reads centred in the card (the ruling C2 keeps);
+ * C7 neither the wrapped label nor a short one pushes a row past the options column: every button, and every part of
+ *    it, lies inside it.
+ * Techniques: EP (label shape × choice kind × column width), BVA (the 1 px tolerance).
+ */
+/** About two lines at the harness's card width (the row asserts exactly two). */
+const TWO = 'FBTEST 一个很长的选项标签，'.repeat(5)
+const SHAPES = Object.freeze([{ label: TWO }, { label: '退回' }, { label: '暂缓', description: 'FBTEST 暂缓处理并在下一轮评审时再看一次这项改动' }])
+/** [row, the question maker, the column width (CSS px; undefined: the harness's), the long label's lines]. */
+const ALIGN = Object.freeze([
+  ['single choice', single, undefined, 2],
+  ['multi choice', multi, undefined, 2],
+  ['single choice, a narrow column', single, 380],
+])
+
+/** Page-side: per front option, its mark's left edge, its text lines' centres against its content box's, and overflow. */
+const ALIGNMENT = String(function alignment() {
+  const column = document.querySelector('[data-fishball-deck-front] [data-fishball-deck-option]').closest('[role=radiogroup],[role=group]').getBoundingClientRect()
+  return [...document.querySelectorAll('[data-fishball-deck-front] [data-fishball-deck-option]')].map((button) => {
+    const box = button.getBoundingClientRect()
+    const style = getComputedStyle(button)
+    const centre = (box.left + parseFloat(style.paddingLeft) + box.right - parseFloat(style.paddingRight)) / 2
+    const linesOf = (el) => { const range = document.createRange(); range.selectNodeContents(el); return [...range.getClientRects()].filter((r) => r.width > 0) }
+    const texts = [...button.querySelectorAll('b, [class] > span:not([class])')]
+    const label = linesOf(button.querySelector('b'))
+    const rects = [box, ...[...button.querySelectorAll('*')].map((el) => el.getBoundingClientRect())]
+    return {
+      label: button.getAttribute('data-fishball-deck-option'),
+      markLeft: button.firstElementChild.getBoundingClientRect().left,
+      lines: new Set(label.map((r) => Math.round(r.top))).size,
+      // Each text line's centre minus the button content box's centre (0: centred).
+      lineOffsets: texts.flatMap(linesOf).map((r) => (r.left + r.right) / 2 - centre),
+      // How far the widest part reaches past the options column at either side (<= 0: inside).
+      spill: Math.max(...rects.map((r) => Math.max(column.left - r.left, r.right - column.right))),
+    }
+  })
+})
+
+for (const [row, make, width, lines] of ALIGN) {
+  deckCase('DECK-OPTION-ALIGN-01', row, 'C5/C6/C7: ' + row + ', a two-line label, a short label and a short label with a long description → the marks share one left edge, every text line is centred in its button (±' + TOLERANCE_PX + ' px) and nothing leaves the options column', async (t) => {
+    const d = await live.open(t, { lang: 'zh', ...(width ? { width } : {}) })
+    await d.deliver(deckFrame([qCard([make('q', 'FBTEST-OA which?', SHAPES)])]))
+    await d.openDeck()
+    await until(d, (s) => (s.deck?.front?.options ?? []).length === SHAPES.length)
+    const rows = await d.run('(' + ALIGNMENT + ')()')
+    const where = row + ' ' + JSON.stringify(round(rows))
+    if (lines) assert.equal(rows[0].lines, lines, 'precondition: the long label wraps to ' + lines + ' lines: ' + where)
+    else assert.ok(rows[0].lines > 1, 'precondition: the long label wraps: ' + where)
+    assert.deepEqual(rows.slice(1).map((r) => r.lines), [1, 1], 'precondition: the short labels hold one line: ' + where)
+    const lefts = rows.map((r) => r.markLeft)
+    assert.ok(Math.max(...lefts) - Math.min(...lefts) <= TOLERANCE_PX, 'C5 the marks do not share one left edge: ' + where)
+    for (const r of rows) {
+      assert.ok(r.lineOffsets.every((offset) => Math.abs(offset) <= TOLERANCE_PX), 'C6 a text line is off the button\'s centre line: ' + where)
+      assert.ok(r.spill <= TOLERANCE_PX, 'C7 an option leaves the options column: ' + where)
+    }
   })
 }
