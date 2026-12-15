@@ -41,8 +41,9 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   turn the board queues unresolved conditions again. Core applies the shared quiet window and
   waits for idle before starting an automatic turn. There are no
   routines, daily limits or expiries. Each wake (the shared `fishball-shared/wake-notice` shape) says why
-  now, what clears it (ending the turn does not), how often each task has woken Fishball in a row, and
-  per task only the options valid now.
+  now, what clears it (ending the turn does not) and per task only the options valid now. One turn is
+  one notice: a task that woke Fishball alone keeps its own notice; several tasks share one heading,
+  each entry with its unprocessed age and, from the second wake in a row, its wake count.
 - **Blocks and watches**: A block requires one time, dependency, or user-feedback hook, at creation
   too. A watching task fires and stays `watching` (shown **Fired**) until Fishball re-arms or drops it;
   a dependency on a watching task resolves when it fires.

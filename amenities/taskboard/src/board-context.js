@@ -12,7 +12,7 @@ import { claimOf } from './projects.js'
 import { runOf } from './procedures.js'
 import { followsSteps } from './rules.js'
 import { anyIn, sessionsOf, unitOf, unitSessions, withWakeActivity } from './tasks.js'
-import { awaitsFishball, boardNotice, canRemind, isEligible, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
+import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, GROUP, isEligible, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
 import { watchNoticeCurrent } from './watches.js'
 
 export const newId = (prefix) => prefix + randomUUID()
@@ -203,6 +203,36 @@ function projection(doc, { stateOf, held }, available) {
     }
     return valid ? { ref, task, sessions, units, ready: open && Boolean(units.length) } : undefined
   }
+  /**
+   * The unit's wake tally while it is presented (wake.js WAKE_TEXT.tally): this wake counted, since the first queued
+   * wake of its unhandled run (the stored streak, settleFact), or this record's own queue time on its first.
+   */
+  const tallyOf = (id, record, at) => {
+    const streak = doc.wakes[id]?.streak
+    return { count: (streak?.count ?? 0) + 1, since: streak?.since ?? record.timeMs ?? at }
+  }
+  /**
+   * One record's entries. Alone (`grouped` false) a follow-up is its own board notice and any other cause its own
+   * text, as before the mixed presentation; grouped, a follow-up gives bare entries with their tallies and a fired
+   * watch its watching task's entry (the watch, how it fired and the task it belongs to), under the group's heading.
+   */
+  function entriesOf(record, at, grouped) {
+    return runnable(record).map(({ ref, task, sessions, units }) => {
+      if (!units) {
+        const watched = grouped && ref.watchId ? tasks.get(ref.taskIds[0]) : undefined
+        return watched ? wakeEntry({ ...watched, now: at, tally: tallyOf(watched.task.id, record, at) }) : ref.text ?? record.summary
+      }
+      const lines = []
+      for (const unit of units) {
+        const owner = doc.wakes[unit.id]?.owner
+        const step = task === unit ? null : unit
+        const tally = grouped && !ref.blockId ? tallyOf(unit.id, record, at) : undefined
+        if (step || !followsSteps(task)) lines.push(wakeEntry({ task, step, sessions, now: at, tally, instruction: ref.blockId ? WAKE_TEXT.dependencyChanged : undefined }))
+        if (owner && ref.turn) lines.push(FACT.ownerRepeat(owner.text, owner.nextRepeat ?? FACT.firstRepeat))
+      }
+      return ref.blockId || grouped ? lines.join(WAKE_NOTICE.lineSeparator) : boardNotice(lines, { tasks: FACT.oneTask, now: at })
+    })
+  }
   const members = ({ key, payloadRef }) => doc.legacy?.[key] ?? [payloadRef ?? {}]
   const live = (record) => members(record).map((ref) => resolve(record.key, ref)).filter(Boolean)
   const runnable = (record) => live(record).filter(({ ready }) => ready)
@@ -212,30 +242,33 @@ function projection(doc, { stateOf, held }, available) {
   return {
     isCurrent: (record) => available() && !doc.paused && stands(record, runnable(record)),
     isObsolete: (record) => available() && !stands(record, live(record)),
-    present(record, at) {
-      const entries = runnable(record).map(({ ref, task, sessions, units }) => {
-        if (!units) return ref.text ?? record.summary
-        const lines = []
-        for (const unit of units) {
-          const owner = doc.wakes[unit.id]?.owner
-          const step = task === unit ? null : unit
-          if (step || !followsSteps(task)) lines.push(wakeEntry({ task, step, sessions, now: at, instruction: ref.blockId ? WAKE_TEXT.dependencyChanged : undefined }))
-          if (owner && ref.turn) lines.push(FACT.ownerRepeat(owner.text, owner.nextRepeat ?? FACT.firstRepeat))
-        }
-        return ref.blockId ? lines.join(WAKE_NOTICE.lineSeparator) : boardNotice(lines, { tasks: FACT.oneTask, now: at })
-      })
+    /**
+     * `siblings`: the board members of the same message (core's assembleWake), this one included. When they woke
+     * Fishball for GROUP.minTasks tasks or more, the head goes on the first waking member and the tail on the last.
+     */
+    present(record, at, siblings = [record]) {
+      const waking = siblings.filter((member) => !isContext(member))
+      const woken = new Set(waking.flatMap((member) => runnable(member).map(({ ref }) => ref.taskIds?.[0]).filter(Boolean)))
+      const grouped = woken.size >= GROUP.minTasks
+      const entries = entriesOf(record, at, grouped)
+      if (grouped && waking[0]?.seq === record.seq) entries.unshift(boardHead(woken.size))
+      if (grouped && waking.at(-1)?.seq === record.seq) entries.push(boardTail())
       return [{ type: FACT.text, text: entries.join(WAKE_NOTICE.lineSeparator) }]
     },
   }
 }
 
+/** A record that informs without waking: new queue records carry the derived class, older ones a wake bit. */
+const isContext = ({ class: wakeClass, wake }) => wakeClass === WAKE_CLASS.context || wake === false
+
 /** Only a confirmed admission changes presentation history. A replay cannot move it backwards. */
-function settleFact(doc, { key, seq, payloadRef, class: wakeClass, wake }, outcome, at) {
+function settleFact(doc, record, outcome, at) {
+  const { key, seq, payloadRef, timeMs } = record
   // Only merged legacy records carry a wake bit per cause. New queue records store the
   // derived class; a context such as step approval may still name its task.
   const legacy = doc.legacy?.[key]
   const refs = legacy ?? [payloadRef ?? {}]
-  const context = wakeClass === WAKE_CLASS.context || wake === false
+  const context = isContext(record)
   let next = doc
   if (legacy) {
     const { [key]: _done, ...remaining } = doc.legacy
@@ -260,10 +293,13 @@ function settleFact(doc, { key, seq, payloadRef, class: wakeClass, wake }, outco
     if (outcome !== FACT.admitted || (legacy ? ref.wake === false : context) || ref.blockId || !doc.tasks.some((task) => task.id === taskId)) continue
     const ids = new Set([taskId, ...(ref.units ?? []).map(({ id }) => id)])
     if (ref.stepId) ids.add(ref.stepId)
+    // The woken units count this admitted wake in their streak (derive drops it once a unit is handled).
+    const woken = new Set((ref.units ?? [{ id: ref.stepId ?? taskId }]).map(({ id }) => id))
     for (const id of ids) {
       const wake = next.wakes[id]
       if (wake?.lastSeq >= seq || (id !== taskId && !wake)) continue
-      next = { ...next, wakes: { ...next.wakes, [id]: { ...wake, lastAt: at, lastSeq: seq } } }
+      const streak = woken.has(id) ? { streak: { since: wake?.streak?.since ?? timeMs ?? at, count: (wake?.streak?.count ?? 0) + 1 } } : {}
+      next = { ...next, wakes: { ...next.wakes, [id]: { ...wake, lastAt: at, lastSeq: seq, ...streak } } }
       if (id === taskId) next = withWakeActivity(next, taskId, key, at)
     }
   }
@@ -354,7 +390,7 @@ export function createBoardFacts({ store, manager, stateOf, held = () => new Set
     origin: WAKE_ORIGIN.board,
     isCurrent: (record) => view?.isCurrent(record) ?? false,
     isObsolete: (record) => view?.isObsolete(record) ?? false,
-    present: (record) => view.present(record, now()),
+    present: (record, siblings) => view.present(record, now(), siblings),
     settle: (record, outcome) => store.change((doc) => {
       if (closed) throw refusal(CODE.unavailable)
       return settleFact(doc, record, outcome, now())
