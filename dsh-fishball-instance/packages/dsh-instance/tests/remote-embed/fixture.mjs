@@ -3,7 +3,12 @@ import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer, request } from 'node:http'
 import { buffer } from 'node:stream/consumers'
-import { gate } from '@dsh-instance/test-helpers/wait'
+import { fetchRegistry } from '@dsh-instance/test-helpers/routes'
+import { cordisOf } from '@dsh-instance/test-helpers/sdk'
+import { gate, settled } from '@dsh-instance/test-helpers/wait'
+import { homeOf, scopeOf } from '../host/worlds.mjs'
+import { ROW, ROW_CONFIG } from '../support/constants.mjs'
+import { hostRowWorld } from '../support/host-row.mjs'
 import { importInstance } from '../support/instance.mjs'
 
 export const REMOTE_EMBED_MODULE = 'src/host/remote-embed.js'
@@ -33,6 +38,8 @@ export const testData = Object.freeze({
 })
 
 const d = testData
+/** The dependency the real-Cordis plugin host withholds until the case provides it. */
+const PLUGIN_HOST = Object.freeze({ deviceHub: 'deviceHub' })
 const WS = Object.freeze({
   guid: '258EAFA5-E914-47DA-95CA-C5AB0DC85B11',
   shortFrameLimit: 126,
@@ -119,19 +126,16 @@ export async function createChild(t) {
   return { origin, seen, get socket() { return childSocket; }, streamClosed: streamClosed.promise }
 }
 
-export async function createHost(t, sdk, {
-  value = d.publicOrigin, initialChild,
-  browserLogin = req => req.headers.cookie === d.ownerCookie,
-} = {}) {
-  const { parseRemoteEmbedUrl, registerRemoteEmbed } = await importInstance(sdk, REMOTE_EMBED_MODULE)
-  const publicUrl = parseRemoteEmbedUrl(value)
+/**
+ * The main DSH's side of a remote embed: a loopback HTTP server standing in for its web server, plus
+ * the three services registerRemoteEmbed reads (webServer, connection, deviceHub). `browserLogin`
+ * decides which admitted owner peers deviceHub recognises as a browser login.
+ */
+async function mainServer(t, browserLogin) {
   const headers = { host: new URL(d.publicOrigin).host, origin: d.publicOrigin, cookie: d.ownerCookie }
   const httpRoutes = new Map()
   const upgrades = new Map()
-  const watchers = new Set()
   const authChecks = []
-  const issuedTickets = []
-  let child = initialChild
   const server = createServer((req, res) => {
     const path = new URL(req.url, d.publicOrigin).pathname
     for (const [prefix, handler] of httpRoutes) {
@@ -171,25 +175,9 @@ export async function createHost(t, sdk, {
       return browserLogin(peer) ? { kind: 'browser' } : undefined
     },
   }
-  const dispose = registerRemoteEmbed({ webServer, connection, deviceHub }, {
-    publicUrl,
-    childOrigin: () => child?.origin,
-    onChange(callback) {
-      watchers.add(callback)
-      return () => watchers.delete(callback)
-    },
-    ticket(input) {
-      issuedTickets.push(input)
-      return d.ticket
-    },
-  })
-  t.after(() => dispose?.())
   return {
-    authChecks, issuedTickets, dispose,
-    setChild(next) {
-      child = next
-      for (const watcher of watchers) watcher()
-    },
+    services: { webServer, connection, deviceHub },
+    authChecks,
     async http(path, { method = 'GET', headers: overrides, body } = {}) {
       const res = await send(t, origin, path, { method, headers: makeHeaders(headers, overrides), body })
       return { status: res.statusCode, headers: res.headers, body: await buffer(res) }
@@ -203,6 +191,80 @@ export async function createHost(t, sdk, {
         'sec-websocket-key': randomBytes(WS.handshakeKeyBytes).toString('base64'), 'sec-websocket-version': '13',
       }, overrides), upgrade: true })
     },
+  }
+}
+
+const ownerLogin = req => req.headers.cookie === d.ownerCookie
+
+export async function createHost(t, sdk, {
+  value = d.publicOrigin, initialChild,
+  browserLogin = ownerLogin,
+} = {}) {
+  const { parseRemoteEmbedUrl, registerRemoteEmbed } = await importInstance(sdk, REMOTE_EMBED_MODULE)
+  const publicUrl = parseRemoteEmbedUrl(value)
+  const { services, ...main } = await mainServer(t, browserLogin)
+  const watchers = new Set()
+  const issuedTickets = []
+  let child = initialChild
+  const dispose = registerRemoteEmbed(services, {
+    publicUrl,
+    childOrigin: () => child?.origin,
+    onChange(callback) {
+      watchers.add(callback)
+      return () => watchers.delete(callback)
+    },
+    ticket(input) {
+      issuedTickets.push(input)
+      return d.ticket
+    },
+  })
+  t.after(() => dispose?.())
+  return {
+    ...main, issuedTickets, dispose,
+    setChild(next) {
+      child = next
+      for (const watcher of watchers) watcher()
+    },
+  }
+}
+
+/**
+ * The whole host row (host.js, with the fake native runtime of support/host-row.mjs, so no child
+ * starts) applied through the SDK's real Cordis with `remoteEmbedUrl` set and the instance switched
+ * off. Every service the row injects is provided except deviceHub, which the case provides with
+ * `provideDeviceHub()`; Cordis's context proxy, not a hand-built ctx, decides what the row may read.
+ * @returns the main server's http/upgrade helpers, `provideDeviceHub()`, `runtime()` (the row's
+ *   service once it applied) and `errors` (the row's failed apply, if any).
+ */
+export async function createPluginHost(t, sdk) {
+  const { home } = homeOf(t, 'canonical')
+  const row = await hostRowWorld(scopeOf(t), sdk, { home, fields: { [ROW_CONFIG.enabled]: false }, volatileUpdate: ROW_CONFIG.volatileUpdate })
+  const { services, ...main } = await mainServer(t, ownerLogin)
+  const Context = await cordisOf(sdk)
+  const ctx = new Context()
+  scopeOf(t).defer(() => ctx.fiber.dispose())
+  const errors = []
+  const registry = fetchRegistry()
+  const provided = {
+    profileContext: { home, dir: home, installAnchor: ROW.installAnchor, packageManager: undefined },
+    workspaceRegistry: { list: () => [] },
+    appReady: { onReady: () => () => {} },
+    connection: { ...services.connection, fetch: registry.fetch },
+    webServer: { ...services.webServer, getOrigin: () => d.publicOrigin },
+    llm: { listConfigurableProviders: async () => [] },
+    settings: { describe: async () => [] },
+    configEditor: { entries: async () => [] },
+    credentials: {},
+    authorization: {},
+  }
+  for (const [name, value] of Object.entries(provided)) ctx.provide(name, value)
+  // A failed apply rejects the row's fiber; Cordis does not emit it as an event.
+  ctx.plugin(row.host, { [ROW_CONFIG.enabled]: false, remoteEmbedUrl: d.publicOrigin }).then(() => {}, (error) => { errors.push(error) })
+  await settled()
+  return {
+    ...main, errors,
+    async provideDeviceHub() { ctx.provide(PLUGIN_HOST.deviceHub, services.deviceHub); await settled() },
+    runtime: () => ctx.get(ROW.service),
   }
 }
 

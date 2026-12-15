@@ -51,6 +51,11 @@ const PLUGIN = Object.freeze({
     // dsh-base turns settings/configEditor off only without profileContext, which is required
     // above anyway.
     'llm', 'settings', 'configEditor', 'credentials', 'authorization',
+    // The remote-embed relay (src/host/remote-embed.js) reads ctx.deviceHub to admit only browser
+    // logins. Required, not looked up lazily (the owner, 2026-12-15): a DSH without it must fail to
+    // start this row rather than fail later, when remoteEmbedUrl is set, with Cordis's
+    // "cannot get property deviceHub without inject". DSH 0.3's dsh-device-hub row provides it.
+    'deviceHub',
     // No storage-domain service: it held only the V2 launch-settings migration's marker (Q-M1:
     // V3 is a fresh install, so I-READY removed the migration).
   ],
