@@ -4,7 +4,7 @@
  * node:vm page (fishball-test-helpers/browser-sandbox) whose module loader is DSH's face (`require`,
  * `require.async('./<chunk>')`, `require.asset`), applied by the current DSH's own Cordis.
  */
-import { pageRequire } from 'dsh-test-support/client-graph'
+import { pageRequire } from 'fishball-test-helpers/scripted-page'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'

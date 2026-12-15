@@ -16,7 +16,7 @@
  *   - remote: `$on(event, cb)` returns a disposer and is NOT auto-removed by the fake fiber (the
  *     plugin owns it); ctx.on is fiber-owned as in Cordis. Every other remote access is recorded.
  */
-import { pageRequire } from 'dsh-test-support/client-graph'
+import { pageRequire } from 'fishball-test-helpers/scripted-page'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'

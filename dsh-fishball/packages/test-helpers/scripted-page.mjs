@@ -36,6 +36,7 @@
  */
 import { PageServices } from 'dsh-test-support/page-services'
 import { DSH_VERSION, importDsh } from './dsh.mjs'
+export { clientId, pageRequire } from 'dsh-test-support/client-graph'
 import { applyPlugins, loadClients, pageRequire } from 'dsh-test-support/client-graph'
 import { createBrowserSandbox } from './browser-sandbox.mjs'
 import { createDom } from './fake-dom.mjs'

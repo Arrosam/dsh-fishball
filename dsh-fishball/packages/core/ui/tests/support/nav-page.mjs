@@ -19,7 +19,7 @@
  * The LITE browser rows (../page/lite-cases.mjs) cover the same page in a real Chromium; they
  * skip where no Chromium exists, so these rows pin the SPEC §1 markup without one.
  */
-import { clientId } from 'dsh-test-support/client-graph'
+import { clientId } from 'fishball-test-helpers/scripted-page'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createBrowserSandbox } from 'fishball-test-helpers/browser-sandbox'
