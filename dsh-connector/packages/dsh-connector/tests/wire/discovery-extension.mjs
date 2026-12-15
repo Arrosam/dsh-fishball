@@ -5,8 +5,8 @@
  */
 export function ops({ ctx, plain }) {
   return {
-    /** DSH's sessionController.modelCatalog(), as DSH's model selector reads it. */
-    async discoveryCatalog() { return plain(await ctx.sessionController.modelCatalog()) },
+    /** DSH's modelController.catalog(), as DSH's model selector reads it. */
+    async discoveryCatalog() { return plain(await ctx.modelController.catalog()) },
     /** DSH's workspace registry rows, in registry order. */
     async discoveryRegistry() { return (await ctx.workspaceRegistry.list()).map(({ id, title, path }) => ({ id, title, path })) },
   }
