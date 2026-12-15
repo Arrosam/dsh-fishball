@@ -131,11 +131,35 @@ describe('manager tool', () => {
 })
 
 describe('advisor', () => {
+  for (const provider of ['native', 'ptc']) {
+    test(`DT: no advertised or executable tools over ${provider}`, async () => {
+      const advisor = await import('fishball-consultant/advisor')
+      const inherited = { name: 'working_directory' }
+      const transport = { name: 'run_code' }
+      let definitions = [inherited]
+      let dispatched = false
+      let executor = {
+        describe(tools) {
+          const schemas = provider === 'ptc' ? [transport] : tools
+          return { schemas, knownNames: schemas.map(tool => tool.name) }
+        },
+        async execute() { dispatched = true },
+      }
+      await advisor.apply({ tools: {
+        restrict({ allow }) { definitions = definitions.filter(tool => allow.includes(tool.name)) },
+        setExecutor(scoped) { executor = scoped },
+      } })
+      assert.deepEqual(executor.describe(definitions), { schemas: [], knownNames: [] })
+      await assert.rejects(executor.execute({ calls: [inherited, transport] }))
+      assert.equal(dispatched, false)
+    })
+  }
+
   test('ST: the published advisor hides all inherited tools, exactly once', async () => {
     const advisor = await import('fishball-consultant/advisor')
     const restrictions = []
     assert.deepEqual([advisor.name, advisor.inject], [ADVISOR_ROW.id, ['tools']])
-    await advisor.apply({ tools: { restrict(rule) { restrictions.push(rule); return () => {} } } })
+    await advisor.apply({ tools: { setExecutor() {}, restrict(rule) { restrictions.push(rule); return () => {} } } })
     assert.deepEqual(restrictions, [{ allow: [] }])
   })
 })
