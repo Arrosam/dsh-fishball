@@ -230,7 +230,7 @@ for (const [mode, ptc] of Object.entries({ native: false, ptc: true })) {
 
 check('ST-scope', 'only the live manager gets the standard provider, including after resume', async (t) => {
   const { ctx, dirs, mount } = await combined(t)
-  const worker = await ctx.agents.create({ meta: { cwd: dirs.home } })
+  const worker = await ctx.agents.create({ sessionId: crypto.randomUUID(), meta: { cwd: dirs.home } })
   const visibility = async (scope) => {
     const options = { scope }
     const summaries = (await ctx.skills.list(options)).filter(sameName)
