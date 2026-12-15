@@ -48,10 +48,12 @@ export function ops({ ctx, model, world }) {
     pageUrls: ({ topic }) => topics.get(topic)?.urls ?? [],
     /**
      * Exercise the scoped definition directly; the selected root registry controls model visibility.
+     * DSH 0.3's ctx.tools.get resolves through that root (a PTC root offers only its program entry), so
+     * the scope's own registration is read with ctx.tools.registered.
      */
     async managerTool({ sessionId, name, args }) {
       const agent = await world.agentOf(sessionId)
-      const definition = ctx.tools.get(name, agent)
+      const definition = ctx.tools.registered(name, agent)
       if (!definition) return { offered: false }
       const callId = NAMES.toolCallPrefix + name
       try {
