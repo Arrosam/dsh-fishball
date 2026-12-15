@@ -78,7 +78,11 @@ export function realUserText() {
       inject() { if (factory) throw stop },
     }, { get: (t, key) => t[key] ?? inert() }),
   }, { get: (t, key) => t[key] ?? inert() })
-  try { exportsOf.apply(ctx) } catch (error) { if (error !== stop) throw error }
+  // Since 0.3.0 the client apply receives the plugin's client config, its volatile fields as observable
+  // snapshots (dsh-client-ui-conversation src/types.ts). The only one, the upload concurrency, is
+  // unset here: DSH's own absent-value fallback applies, and text evaluation never reads it.
+  const config = { maxConcurrentFileUploads: store.createSnapshotStore(undefined) }
+  try { exportsOf.apply(ctx, config) } catch (error) { if (error !== stop) throw error }
   const conversation = services.find((s) => s.userText)
   if (!conversation || !factory) throw new Error('DSH\'s conversation apply did not offer its user-text registry and Factory')
   const registry = conversation.userText

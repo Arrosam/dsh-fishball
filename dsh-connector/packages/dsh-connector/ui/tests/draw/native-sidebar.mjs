@@ -6,8 +6,8 @@ import { byTag } from './world.mjs'
 import { SLOT } from './constants.mjs'
 
 const NATIVE = Object.freeze({ id: '@deepseek-ai/dsh-client-ui-sidebar', bundle: 'lib/client.js',
-  react: 'react', jsx: 'react/jsx-runtime', primitives: '@deepseek-ai/dsh-client-ui-primitives',
-  store: '@deepseek-ai/dsh-client-store', slots: '@deepseek-ai/dsh-client-ui-slots',
+  react: 'react', jsx: 'react/jsx-runtime', primitives: '@deepseek-ai/dsh-client-ui-primitives/client',
+  store: '@deepseek-ai/dsh-client-store', slots: '@deepseek-ai/dsh-client-ui-slots/client',
   sidebar: 'sidebar', icon: 'sidebar.panel.icon', root: 'native-sidebar', plugins: 'plugins', width: 192 })
 
 /** Use the host's shipped sidebar, not a replica of its button markup or click handler. */
