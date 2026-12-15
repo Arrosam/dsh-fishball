@@ -483,11 +483,11 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
       if (legacy) return undefined
       refuse(WAKE_REFUSAL.unavailable)
     }
-    if (existing) return existing
+    if (existing && !existing.retryRequired) return existing
     return writer(async () => {
       assertLive()
       const entry = validate(notices.get(dedupeKey))
-      if (entry) return entry
+      if (entry && !entry.retryRequired) return entry
       if (closed || clearing || id !== sessionId()) refuse(WAKE_REFUSAL.unavailable)
       await saveNow(fresh)
       return fresh
@@ -739,7 +739,8 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
       if (notices.get(entry.dedupeKey) !== entry) return
       const { dedupeKey, pluginId, text } = entry
       await saveNow({ dedupeKey, pluginId, text, textHash: textHash(text), sessionId: live.id,
-        sessionCreatedAt: live.session.header?.createdAt ?? null, state: entry.message ? STATE.accepted : entry.state })
+        sessionCreatedAt: live.session.header?.createdAt ?? null, // Migration preserves ownership, not permission to replay on policy registration.
+        ...(entry.message ? { retryRequired: true } : {}), state: entry.message ? STATE.accepted : entry.state })
     })
   }
 

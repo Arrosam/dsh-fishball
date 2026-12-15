@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import test from 'node:test'
 import { newHome, removeHome } from 'fishball-test-helpers/dsh-world'
@@ -89,7 +90,7 @@ const mail = notice(MAIL.pluginId, FIXTURE.mail)
 
 const pendingNotice = (input, fields = {}) => ({ notice: { ...input, ...fields }, id: randomUUID() })
 
-async function noticeWorld(t) {
+async function noticeWorld(t, rows) {
   const home = newHome(FIXTURE.home)
   let child
   t.after(async () => { try { await child?.stop() } finally { removeHome(home, FIXTURE.home) } })
@@ -97,6 +98,8 @@ async function noticeWorld(t) {
     child = await bootCore(home, { extension: FIXTURE.extension, profileConfig: { ...NATIVE_MANAGER, wake: { quietWindowSeconds: 0 } } })
     return (await child.call('ensure')).id
   }
+  const journal = rows.map(({ notice, id }) => JSON.stringify({ ...notice, state: MAIL.state.pending, notificationId: id, message: { id } }))
+  await writeFile(path.join(home, MAIL.journal), journal.join('\n') + '\n', { mode: MAIL.fileMode })
   const sessionId = await boot()
   assert.ok(sessionId, 'manager session was not created')
   return {
@@ -124,22 +127,32 @@ function assertNoticeDelivery({ turns, admissions, pending, insertions }, expect
 }
 
 test('Task Board rollback: guarded pending v2 notices never hand off; unguarded and mail recover as before', options, async (t) => {
-  const world = await noticeWorld(t)
   const retired = pendingNotice(guarded, { guarded: true })
   const pendingMail = pendingNotice(mail)
-  await world.restartWith(retired, pendingMail)
+  // All pre-queue rows must exist before the one-time journal import.
+  const legacy = pendingNotice(unguarded)
+  const world = await noticeWorld(t, [retired, legacy])
+  await world.restartWith(pendingMail)
   assertNoticeDelivery(await world.snapshot(), 0)
 
   // Mail remains policy-gated, not retired. Registration is not itself a retry.
   await world.call('mailPolicy', { value: MAIL.modes.allow, dedupeKey: mail.dedupeKey })
   assertNoticeDelivery(await world.snapshot(), 0)
-  assert.deepEqual(await world.call('managerNotify', mail), { status: FIXTURE.receipt.queued, delivery: MAIL.state.pending })
-  assertNoticeDelivery(await world.snapshot(), 1, pendingMail)
+  assert.deepEqual(await world.call('managerNotify', mail), { status: FIXTURE.receipt.queued })
+  assert.equal(await world.call('mailDelivery', { dedupeKey: mail.dedupeKey }), MAIL.state.pending)
+  const first = await world.snapshot()
+  const deliveredMail = { ...pendingMail, id: first.insertions[0]?.id }
+  assert.ok(deliveredMail.id)
+  assertNoticeDelivery(first, 1, deliveredMail)
   assert.equal(await world.call('mailDelivery', { dedupeKey: mail.dedupeKey }), FIXTURE.receipt.admitted)
 
-  const legacy = pendingNotice(unguarded)
-  await world.restartWith(legacy)
-  assertNoticeDelivery(await world.snapshot(), 2, pendingMail, legacy)
+  await world.restartWith()
+  await world.call('registerBoardSource', BOARD)
+  await eventually(async () => (await world.snapshot()).turns === 2, 'board source recovers unguarded wake')
+  const recovered = await world.snapshot()
+  assert.ok(recovered.insertions[1]?.id)
+  legacy.id = recovered.insertions[1].id
+  assertNoticeDelivery(await world.snapshot(), 2, deliveredMail, legacy)
   assert.deepEqual(await world.call('managerNotify', guarded), { status: FIXTURE.receipt.duplicate })
-  assertNoticeDelivery(await world.snapshot(), 2, pendingMail, legacy)
+  assertNoticeDelivery(await world.snapshot(), 2, deliveredMail, legacy)
 })

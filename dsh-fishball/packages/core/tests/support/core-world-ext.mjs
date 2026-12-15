@@ -78,10 +78,13 @@ export function ops({ ctx, model, world }) {
     }
     return instance
   }
+  async function registerProducer(pluginId) {
+    if (!producers.has(pluginId)) producers.set(pluginId, producer(pluginId))
+    return producers.get(pluginId)
+  }
   async function managerNotify(input) {
     const { pluginId } = input
-    if (!producers.has(pluginId)) producers.set(pluginId, producer(pluginId))
-    const instance = await producers.get(pluginId)
+    const instance = await registerProducer(pluginId)
     return instance.manager.notify(input)
   }
   const managerAgent = (sessionId) => ctx.agents.get(sessionId)
@@ -117,6 +120,7 @@ export function ops({ ctx, model, world }) {
     async ensure() { const a = await ensure(); const b = await ensure(); return { a, b, id: managerId(), ids: ctx.agents.list().map((x) => x.session.id) } },
     managerId,
     managerNotify,
+    async registerBoardSource({ pluginId }) { await registerProducer(pluginId) },
     stageLegacyNotice(input) {
       const journal = path.join(ctx.profileContext.home, MAIL_WORLD.journal)
       const row = { ...input, wake: false, state: MAIL_WORLD.state.pending, notificationId: crypto.randomUUID() }

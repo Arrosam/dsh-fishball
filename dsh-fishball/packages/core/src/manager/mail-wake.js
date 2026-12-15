@@ -135,7 +135,7 @@ export function createMailWake({ ctx, flush, persistStop, stopJournal, mayRun, h
   function project() {
     authorized.clear()
     for (const entry of entries()) {
-      if (entry.delivery || entry.message || !matchesSession(entry)) continue
+      if (entry.delivery || entry.message || entry.retryRequired || !matchesSession(entry)) continue
       if (allows(entry, PHASE.handoff)) authorized.add(entry)
     }
   }
