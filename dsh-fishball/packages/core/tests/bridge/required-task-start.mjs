@@ -13,7 +13,9 @@
  *      is neither attached nor cleaned up;
  *   R6 a refused attach is undone: session_stop, then session_release; the error keeps the attach code and names
  *      the session;
- *   R7 both start tools take the same path; the high-risk guard still wraps its own tools (and only them).
+ *   R7 both start tools take the same path; the high-risk guard still wraps its own tools (and only them);
+ *   R8 both start tools are offered to the model with the listed schema plus a required string taskId and an optional
+ *      string stepId, with or without the policy; every other tool's schema is offered as listed.
  * Techniques: EP and BVA on taskId (absent, non-string, '', whitespace, one character), a decision table on
  * policy x port x check x start answer x attach, state transitions of the port (absent -> registered -> withdrawn).
  * Expected values come from the contract ('TASK_START', 'MCP') and the requirements, never from the implementation.
@@ -49,7 +51,7 @@ const show = (value) => JSON.stringify(value) ?? String(value)
  * 'policy': 'port' (a port held), 'empty' (a policy whose port() gives none), 'throws' (a lookup that throws),
  * 'none' (no policy at all).
  */
-async function world({ policy = 'port', port: portSpec = {}, startAnswer, cleanupAnswer = {}, guard } = {}) {
+async function world({ policy = 'port', port: portSpec = {}, startAnswer, cleanupAnswer = {}, guard, schemas = {} } = {}) {
   const order = []
   const answer = (name, value) => (args) => { order.push({ at: 'link', name, args: structuredClone(args) }); return value }
   const answers = Object.fromEntries([
@@ -58,7 +60,9 @@ async function world({ policy = 'port', port: portSpec = {}, startAnswer, cleanu
     [RELEASE, answer(RELEASE, cleanupAnswer[RELEASE] ?? { ok: true, sessionId: SESSION, managed: false })],
     [GUARDED_TOOL, answer(GUARDED_TOOL, { ok: true, accepted: true })],
   ])
-  const link = new FakeLink({ tools: LISTED_TOOLS, answers })
+  // 'schemas': a listed input schema per tool name, in place of the fixture's.
+  const tools = LISTED_TOOLS.map((tool) => (Object.hasOwn(schemas, tool.name) ? { ...tool, inputSchema: schemas[tool.name] } : tool))
+  const link = new FakeLink({ tools, answers })
   const port = {
     async check(args) {
       order.push({ at: 'check', args: structuredClone(args) })
@@ -87,6 +91,8 @@ async function world({ policy = 'port', port: portSpec = {}, startAnswer, cleanu
     order, link, state, port, facade,
     call: (name, args) => client.call(name, args),
     execute,
+    /** The parameters the model is offered for the listed tool 'rawName'. */
+    parameters: (rawName) => registered.find((d) => d.name === facade.offeredName(rawName))?.parameters,
     linkCalls: () => order.filter((entry) => entry.at === 'link'),
     portCalls: (at) => order.filter((entry) => entry.at === at),
   }
@@ -298,4 +304,57 @@ export function registerRequiredTaskStartCases() {
     assert.throws(() => mod[SUBJECT.factory]({ link, taskStart: { port: () => undefined }, target: { targetId: 't' } }), TypeError, 'no endpointEpoch')
     assert.throws(() => mod[SUBJECT.factory]({ link, taskStart: {}, target: TARGET }), TypeError, 'no port()')
   })
+
+  // ---------------------------------------------------------------- R8: the offered schema
+  caseTest(ID, 'R8 EP', 'each start tool is offered with the listed schema plus taskId (required string) and stepId (optional string), with or without the policy', async (t) => {
+    const schemas = Object.fromEntries(START_TOOLS.map((tool) => [tool, START_SCHEMA]))
+    for (const policy of ['port', 'none']) {
+      const w = await world({ policy, schemas })
+      for (const tool of START_TOOLS) {
+        await t.test(tool + ' (policy ' + policy + ')', () => {
+          assert.deepEqual(requiredAsSet(w.parameters(tool)), requiredAsSet(START_OFFERED))
+        })
+      }
+    }
+  })
+
+  caseTest(ID, 'R8 BVA', 'the listed schema\'s required names: absent or empty -> [taskId]; one naming taskId keeps it once; no listed properties -> exactly taskId and stepId', async (t) => {
+    const rows = [
+      ['required absent', { type: 'object', properties: {} }, { type: 'object', properties: TASK_PROPERTIES, required: [TASK_START.args.taskId] }],
+      ['required empty', { type: 'object', properties: {}, required: [] }, { type: 'object', properties: TASK_PROPERTIES, required: [TASK_START.args.taskId] }],
+      ['required names taskId', { type: 'object', properties: {}, required: [TASK_START.args.taskId] }, { type: 'object', properties: TASK_PROPERTIES, required: [TASK_START.args.taskId] }],
+      ['properties absent', { type: 'object' }, { type: 'object', properties: TASK_PROPERTIES, required: [TASK_START.args.taskId] }],
+    ]
+    for (const [label, listedSchema, expected] of rows) {
+      const w = await world({ schemas: Object.fromEntries(START_TOOLS.map((tool) => [tool, listedSchema])) })
+      for (const tool of START_TOOLS) {
+        await t.test(tool + ' (' + label + ')', () => assert.deepEqual(w.parameters(tool), expected))
+      }
+    }
+  })
+
+  caseTest(ID, 'R8 DT', 'every other tool is offered with its listed schema; the guard adds only its own optional argument to its own tool, and none to a start', async () => {
+    const others = [STOP, RELEASE, GUARDED_TOOL, MCP.tools.sessionsList]
+    const schemas = Object.fromEntries([...START_TOOLS, ...others].map((tool) => [tool, START_SCHEMA]))
+    const plain = await world({ schemas })
+    for (const tool of others) assert.deepEqual(plain.parameters(tool), START_SCHEMA, tool + ' is offered as listed')
+
+    const argument = 'userApproval'
+    const guardSchema = { type: 'object' }
+    const w = await world({ schemas, guard: { tools: [GUARDED_TOOL], argument, schema: guardSchema, guard: (_name, args, send) => send(args) } })
+    assert.deepEqual(w.parameters(GUARDED_TOOL), { ...START_SCHEMA, properties: { ...START_SCHEMA.properties, [argument]: guardSchema } },
+      'the guarded tool gets the guard\'s argument, optional, and no task argument')
+    for (const tool of START_TOOLS) {
+      const parameters = w.parameters(tool)
+      assert.equal(parameters.properties[argument], undefined, tool + ' got the guard\'s argument')
+      assert.deepEqual(requiredAsSet(parameters), requiredAsSet(START_OFFERED), tool + ' still has the task arguments next to a guard')
+    }
+  })
 }
+
+/** R8: a listed start schema with its own property and required name, and what the model is offered for it. */
+const TASK_PROPERTIES = Object.freeze({ [TASK_START.args.taskId]: { type: 'string' }, [TASK_START.args.stepId]: { type: 'string' } })
+const START_SCHEMA = Object.freeze({ type: 'object', properties: { folder: { type: 'string' }, title: { type: 'string' } }, required: ['folder'], additionalProperties: false })
+const START_OFFERED = Object.freeze({ ...START_SCHEMA, properties: { ...START_SCHEMA.properties, ...TASK_PROPERTIES }, required: ['folder', TASK_START.args.taskId] })
+/** `required` compared as a set: its order carries no meaning. */
+const requiredAsSet = (schema) => (Array.isArray(schema?.required) ? { ...schema, required: [...schema.required].sort() } : schema)
