@@ -121,7 +121,7 @@ export const REFUSED_OAUTH_ERRORS = Object.freeze([MCP.oauth.error.invalidClient
  * - `scheme`: prefixed to a bare `Host` header so it parses as a URL (only its hostname is read).
  */
 export const WEB_CALLBACK = Object.freeze({
-  routeKind: 'exact',
+  routeKind: 'exact', auth: 'anonymous',
   method: 'GET',
   base: 'http://web-callback.invalid',
   hostHeader: 'host',

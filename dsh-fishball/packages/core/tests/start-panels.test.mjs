@@ -57,7 +57,7 @@ function applyWorkspaceProvider(ctx) {
   // or connects to a Remote; the host consumes these same tab and command registrations.
   const modules = {
     '@deepseek-ai/dsh-client-store': { defineStore: () => ({}), createSnapshotStore: () => ({}) },
-    '@deepseek-ai/dsh-client-ui-primitives': {},
+    '@deepseek-ai/dsh-client-ui-primitives/client': {},
     '@deepseek-ai/cordis': {},
     'react/jsx-runtime': {},
     react: { memo: component => component },

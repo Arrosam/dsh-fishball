@@ -204,7 +204,7 @@ export async function openWorld(root, { linkHooks, onRequest, otherSession = fal
   const logs = []
   ctx.logger.exporter({ levels: { default: DSH.allLevels }, export: (m) => logs.push({ name: m.name, type: m.type, text: m.args.map((a) => (typeof a === 'string' ? a : json(a))).join(' ') }) })
   for (const n of DSH.sdkPlugins) await ctx.plugin(p[n].default).await()
-  if (typeof ctx.tools.setExecutor === 'function') await ctx.plugin((await importDsh(DSH.executor))).await()
+  if (typeof ctx.tools.setRoot === 'function') await ctx.plugin((await importDsh(DSH.executor))).await()
   const file = (key) => path.join(root, FIXTURE.files[key])
   await ctx.plugin(p[DSH.storageJson], { root: file('domain') }).await()
   await ctx.plugin(p[DSH.storageDomain], { backend: 'json', routes: {} }).await()

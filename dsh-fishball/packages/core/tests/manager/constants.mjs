@@ -60,7 +60,7 @@ export const HTTP = Object.freeze({ get: 'GET', post: 'POST', ok: 200 })
 
 /** The manager's model-visible tools (R-FB-02 base set; interface "Manager scope tools"). */
 export const TOOLS = Object.freeze({
-  base: Object.freeze(['read', 'read_image', 'working_directory']),
+  base: Object.freeze(['read', 'read_image']),
   /** The bundled fishball-consultant's tool on the manager's scope (packaging-bundle; the persona asks it first). */
   member: Object.freeze([CONTRACTS.CONSULTANT.tools.ask]),
   reminders: Object.freeze(['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete']),

@@ -8,6 +8,7 @@
  * home after a downtime long enough for a reminder created at the end of A to come due while DSH
  * is down. Every case reads the facts the two boots collected.
  */
+import { assertManagerDirectory } from '../support/core-world.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -276,6 +277,7 @@ export function registerManagerCases() {
   // ------------------------------------------------------------------ MGR-REM: reminders (DESIGN §20)
   test(name('MGR-REM-EP-01', 'the manager\'s model-visible tools include schedule_create/list/update/delete'), async () => {
     const f = await read('managerTurn')
+    assertManagerDirectory(f.managerTurn[0])
     const tools = f.managerTurn[0]?.tools ?? []
     for (const tool of TOOLS.reminders) assert.ok(tools.includes(tool), `${tool} missing from the manager's tools: ${tools.join(', ')}`)
   })
@@ -348,8 +350,9 @@ export function registerManagerCases() {
     assert.equal(f.postB.json?.sessionId, f.managerA)
     assert.equal(f.getB.json?.sessionId, f.managerA)
   })
-  test(name('MGR-SET-EP-02', 'the manager\'s tools are exactly read, read_image, working_directory plus core\'s own and the bundled consultant\'s consultant_ask'), async () => {
+  test(name('MGR-SET-EP-02', 'the manager\'s tools are exactly read, read_image with directory context plus core\'s own and the bundled consultant\'s consultant_ask'), async () => {
     const f = await read('managerTurn')
+    assertManagerDirectory(f.managerTurn[0])
     const tools = f.managerTurn[0]?.tools ?? []
     assert.ok(tools.includes(TOOLS.ask), 'the manager should offer its own nonblocking question tool')
     assert.ok(tools.includes(TOOLS.message), 'the manager should offer its own message tool')

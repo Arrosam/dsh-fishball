@@ -1,5 +1,6 @@
 /** Manager transcript selection and its log-owned rollout boundary. Neither appends chat text. */
-import { appendPluginRecord, isAppendSurfaceEvent, pluginRecordOf } from '@deepseek-ai/dsh-session'
+import { isAppendSurfaceEvent } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-store'
 import { MESSAGE } from '../../contracts/constants.js'
 import { HOST } from '../events/constants.js'
 import { isMailNoticeMessage } from './mail-wake.js'

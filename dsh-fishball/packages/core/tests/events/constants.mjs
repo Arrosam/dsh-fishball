@@ -127,10 +127,10 @@ export const DSH = Object.freeze({
   /** cordis's logger type of a warning. */
   warn: 'warn',
   sdkPlugins: Object.freeze([
-    'dsh-session', 'dsh-session-projection', 'dsh-agent',
+    'dsh-session-data-persisted', 'dsh-session-store', 'dsh-session-projection', 'dsh-agent',
     'dsh-system-prompt', 'dsh-tools', 'dsh-llm', 'dsh-storage',
   ]),
-  executor: 'dsh-tool-executor-native',
+  executor: 'dsh-tool-registry-native',
   storageJson: 'dsh-storage-json',
   storageDomain: 'dsh-storage-domain',
   persistence: 'dsh-session-persistence-jsonl',

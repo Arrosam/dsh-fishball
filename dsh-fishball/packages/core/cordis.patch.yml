@@ -26,11 +26,12 @@
 
 # Agent presets (Q-S6-2 decided B, amended; requirements 1.24). The session-creating tools live inside
 # each shipped preset's `config.plugins`, which no patch can reach (S6 §3.2), so every DSH-shipped
-# preset is switched OFF here, never deleted. The ids are the same on both SDKs
+# preset is switched OFF here, never deleted. Use the Web bundle ids
 # (`dsh-web-app/presets/`). Core's own preset is the default and the only DSH-shipped choice left (design `9a531192`
 # §1.0, §7; requirements 1.37). An amenity may add its own preset (fishball-consultant's tool-less consultant preset;
 # accepted by the user, 2026-11-29), which DSH lists because presets have no hidden flag.
 - { id: preset-standard, disabled: true }
+- { id: preset-chat, disabled: true }
 - { id: preset-ptc, disabled: true }
 - { id: preset-cordis, disabled: true }
 - { id: preset-minimal, disabled: true }
@@ -97,7 +98,7 @@
 
 - insert:
     # Core's own agent preset for the manager: `read` and `read_image` (tool-fs with no write or
-    # edit); `working_directory` is DSH's global tool (dsh-base). Keep DSH's native ask tool in
+    # edit); DSH provides the directory in required runtime context. Keep DSH's native ask tool in
     # the preset for other sessions. Core masks it on the singleton manager's own tool scope.
     # No persona row: core composes the manager's persona in code on
     # create and on every resume (src/manager/persona.js).

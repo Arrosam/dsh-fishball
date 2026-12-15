@@ -1,5 +1,5 @@
 /** Core owns the gated handoff and its reconciliation, not mail eligibility or pacing. */
-import { appendPluginRecord } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { HOST } from '../events/constants.js'
 import { isPluginNoticeFrom } from './notice-source.js'
 import { isOwnerSource } from './owner-source.js'

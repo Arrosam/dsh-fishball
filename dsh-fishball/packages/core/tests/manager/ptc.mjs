@@ -168,7 +168,7 @@ export function registerPtcCases() {
       const { ctx } = host
       world.registerProbe(ctx)
       for (const section of [FIXTURE.webSurface, FIXTURE.runtimeContext]) ctx.systemPrompt.section(section)
-      const { agent: other } = await ctx.agents.create({ meta: { cwd: world.home } })
+      const { agent: other } = await ctx.agents.create({ sessionId: crypto.randomUUID(), meta: { cwd: world.home } })
       const before = await world.inspect(other)
       expectNative(before, FIXTURE.legacyQuestion)
       assert.ok(before.system.includes(FIXTURE.webSurface.text), 'ordinary session should retain the host web surface')
@@ -216,11 +216,13 @@ export function registerPtcCases() {
   const PROBE_PROGRAM = 'console.log(await Promise.all(' + JSON.stringify(FIXTURE.samples)
     + '.map(sample => tools.' + FIXTURE.probe + '({ ' + FIXTURE.parameter + ': sample }))))'
 
+  const textOutput = lines => ({ output: lines.map(text => ({ type: 'text', text })) })
+
   async function scriptedRuntime({ program, bindings }) {
     assert.equal(program, PROBE_PROGRAM)
     const binding = bindings.find(({ global }) => global === FIXTURE.bindingNamespace)
     const results = await Promise.all(FIXTURE.samples.map((sample) => binding.functions[FIXTURE.probe](probeArgs(sample))))
-    return { logs: results }
+    return textOutput(results)
   }
 
   const programArgs = Object.freeze({ code: PROBE_PROGRAM, description: FIXTURE.programDescription })
@@ -234,7 +236,7 @@ export function registerPtcCases() {
       // Only the fake request port and carrier can grant this fixture authority: no actual escalation or file writes.
       t.mock.method(ctx.approval, 'request', async (request) => { approvals.push(request.agent.id); return FIXTURE.allowed })
       world.registerProbe(ctx)
-      const { agent: other } = await ctx.agents.create({ meta: { cwd: world.home } })
+      const { agent: other } = await ctx.agents.create({ sessionId: crypto.randomUUID(), meta: { cwd: world.home } })
       const fishball = await managerAgent({ ctx, manager })
       const wider = { ...programArgs, ...FIXTURE.escalation }
       const denied = await world.call(fishball, FIXTURE.program, wider)
@@ -277,8 +279,8 @@ export function registerPtcCases() {
       const tools = bindings.find(({ global }) => global === FIXTURE.bindingNamespace).functions
       assert.equal(typeof tools[FIXTURE.message], 'function', 'the coordinator receives the nested binding')
       const logs = []
-      for (let i = 0; i < count; i++) logs.push(JSON.stringify(await tools[FIXTURE.message](args)))
-      return { logs }
+      for (let i = 0; i < count; i++) logs.push(JSON.stringify((await tools[FIXTURE.message](args)).value))
+      return textOutput(logs)
     }
     await world.save({})
     await world.boot(async (host) => {
@@ -339,7 +341,7 @@ export function registerPtcCases() {
       assert.equal(agent.id, id)
       expectNative(await world.inspect(agent))
       assert.deepEqual(await world.inspect(host.preexisting), before)
-    }, { executor: 'ptc', beforeMount: async (ctx) => (await ctx.agents.create({ meta: { cwd: world.home } })).agent })
+    }, { executor: 'ptc', beforeMount: async (ctx) => (await ctx.agents.create({ sessionId: crypto.randomUUID(), meta: { cwd: world.home } })).agent })
   }))
 
   caseTest(id, '', 'reapplying the core row keeps the live executor; a newly opened agent reads saved ptc=false', OPTIONS, (t) => withWorld(t, async (world) => {
