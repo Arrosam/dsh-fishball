@@ -23,7 +23,11 @@ export const QUESTION_CARD = Object.freeze({
   domain: 'fishball_core_questions',
   table: 'questions',
   version: 1,
-  replySource: Object.freeze({ kind: 'user' }),
+  replySource: Object.freeze({ kind: 'user' }), // Pre-queue outboxes only.
+  deck: Object.freeze({
+    source: 'fishball-core:asks', receiptPrefix: 'deck-close:',
+    hash: 'sha256', encoding: 'hex', markerSummary: '', textBlock: 'text',
+  }),
   event: Object.freeze({ session: 'session/event', admitted: 'user/message' }),
   services: Object.freeze({ sessions: 'sessions', agents: 'agents' }),
   /** The option field that marks a question's approving choice (src/asks/high-risk.js). */
@@ -75,8 +79,8 @@ export const QUESTION_CARD = Object.freeze({
    */
   notice: Object.freeze({ flag: 'notice' }),
   description: 'Show one card in Fishball and return its cardId immediately. Make the card self-contained: the user answers from the card alone, so state what is decided and why, and the facts by name (session, task, file, error, numbers); put each option\'s consequence in its description, recommended option first. '
-    + 'Long material goes in context (card-level Markdown) or a question\'s detail (Markdown), not in the question line. Images the user needs (e.g. screenshots) go in images [{path, caption?}] (absolute local file paths: PNG, JPEG, GIF or WebP); place image n in context with ![caption](image:n). Do not wait or poll. Each answer arrives later as its own user message as soon as the user answers or skips one question: '
-    + 'readable summary lines, then the envelope {cards: [{cardId, answers}]} naming the card, each answer naming its question id with selected (the chosen option labels) and custom (the user\'s own text); an empty selection without text means skipped. Other questions may still be pending. '
+    + 'Long material goes in context (card-level Markdown) or a question\'s detail (Markdown), not in the question line. Images the user needs (e.g. screenshots) go in images [{path, caption?}] (absolute local file paths: PNG, JPEG, GIF or WebP); place image n in context with ![caption](image:n). Do not wait or poll. Answers and skips are held until the user finishes or dismisses the deck, then arrive together in one wake alongside other work: '
+    + 'each readable summary is followed by the envelope {cards: [{cardId, answers}]} naming the card, each answer naming its question id with selected (the chosen option labels) and custom (the user\'s own text); an empty selection without text means skipped. Other questions may still be pending. '
     + 'A user message without that envelope answers no question: it is an ordinary message, and your questions stay pending. To ask the user to approve a high-risk permission request, use one single-choice question with request {sessionId, requestId} (the request\'s approvalId, or a prompt\'s promptId) and choiceRequired: true, whose approving option has approve: true (its other options then need the user\'s text: rejecting is never a bare choice); then cite that cardId and question id as userApproval in the allow of that very request.'
     + ' When a question asks the user about a managed session\'s request, set about {sessionId, requestId} (requestId: the request\'s approvalId): that request is then not reminded while the question is open.'
     + ' For a multi-choice question set multi_select: true (snake_case): the user may tick several options, and the answer lists them all.'
@@ -214,6 +218,7 @@ const IMAGE_PATH = '/api/fishball/asks/image'
 export const ASK_ROUTE = Object.freeze({
   events: '/api/fishball/asks/events',
   answer: '/api/fishball/asks/answer',
+  deckClose: '/api/fishball/asks/deck-close',
   /** GET `?card=<cardId>&n=<n>` (n 1-based): core's stored copy of a pending card's image n. */
   image: IMAGE_PATH,
   imageQuery: Object.freeze({ card: 'card', n: 'n' }),
@@ -228,12 +233,6 @@ export const ASK_ROUTE = Object.freeze({
    * sniffed itself.
    */
   imageHeaders: (type) => ({ 'content-type': type, 'x-content-type-options': 'nosniff', 'cache-control': 'private, max-age=86400' }),
-  /** One send of Fishball's own question cards: `{cards: [{cardId, answers}]}` (questions.js `answer`). */
-  cardsField: 'cards',
-  /** The older one-card body `{cardId, answers}`, a send of that one card; `cards` wins when a body has both. */
-  cardIdField: 'cardId',
-  /** The send's attachments from DSH's composer (attachments.js), optional: absent means none. */
-  attachmentsField: 'attachments',
 })
 
 /**

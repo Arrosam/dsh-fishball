@@ -59,6 +59,9 @@ window.__ModuleLoader__.load({
         // Core's published answer route (ASK_ROUTE.answer, page-relative) and its body field: one POST per
         // captured answer, `{cards: [{cardId, answers: [{id, selected, custom?}]}]}`, one card, one question.
         answer: 'api/fishball/asks/answer',
+        deckClose: 'api/fishball/asks/deck-close',
+        submissionWords: 4,
+        http: Object.freeze({ ok: 200, refusals: Object.freeze([400, 404, 409]) }),
         cardsField: 'cards',
         // The composer's attachments ride with the answer (the owner, 2026-12-11: answering a card is DSH's native
         // composer experience, images included): the body's field for them, in DSH's command-attachment wire shape
@@ -73,6 +76,7 @@ window.__ModuleLoader__.load({
         storage: Object.freeze({
           open: 'fishball-asks:open', openValue: '1', order: 'fishball-asks:order', adopted: 'fishball-asks:returned',
           draftsOf: (sessionId) => 'fishball-asks:drafts.' + sessionId,
+          pendingOf: (sessionId) => 'fishball-asks:pending.' + sessionId,
           // How a stored draft's command chip token must be spelled (DSH's stored-draft check, draft.ts snapshotSchema).
           command: /^\/\S/u,
           // The appearances DSH's stored-draft check allows a reference chip (draft.ts referenceSchema).
@@ -99,6 +103,8 @@ window.__ModuleLoader__.load({
           locked: 'aria-disabled', lockedValue: 'true',
           menuPick: '[data-trigger-menu] [role="listbox"][aria-activedescendant]', composing: 'data-composer-composing', imeGraceMs: 10,
           enter: 'Enter', altGraph: 'AltGraph', keydown: 'keydown', click: 'click', pointerDown: 'pointerdown', pointerUp: 'pointerup', compositionEnd: 'compositionend',
+          control: 'select,input,textarea,[aria-expanded="true"]',
+          escape: 'Escape', overlay: '[data-trigger-menu],[role="menu"],[role="listbox"],[role="dialog"][aria-modal="true"],dialog[open]',
           history: Object.freeze({ mergeMs: 1000, undoKey: 'z', redoKey: 'y', beforeInput: 'beforeinput', undoInput: 'historyUndo', redoInput: 'historyRedo' }),
         }),
         // DSH's composer submit phases (InputState.phase) in which DSH itself would take a send.
@@ -118,11 +124,7 @@ window.__ModuleLoader__.load({
         timeLocale: Object.freeze({ en: 'en', zh: 'zh-CN' }),
         // Below this container width the deck uses its narrow layout (v4 ①, the mockup's 600px).
         narrowPx: 600,
-        // The sent note (above the closed pile) stays this long.
-        sentNoteMs: 2600,
         badgeMax: 99,
-        // The sent note's mark.
-        tick: '✓',
         // How an entry left the front: answered (its border flashes as it slides) or skipped (it only slides).
         exit: Object.freeze({ answer: 'answer', skip: 'skip' }),
         // The last answered card while its copy drops and the window waits to close (client.asks-deck.js).
@@ -133,7 +135,7 @@ window.__ModuleLoader__.load({
         // deck looks up again (the image viewer), and stable handles for the tests and the lab.
         hook: Object.freeze({
           pile: 'data-fishball-asks', stale: 'data-fishball-asks-stale', toggle: 'data-fishball-asks-toggle', pileCount: 'data-fishball-asks-count',
-          deck: 'data-fishball-deck', sent: 'data-fishball-deck-sent',
+          deck: 'data-fishball-deck', queued: 'data-fishball-deck-queued', finish: 'data-fishball-deck-finish', retry: 'data-fishball-deck-retry',
           card: 'data-fishball-deck-card', front: 'data-fishball-deck-front', context: 'data-fishball-deck-context', detail: 'data-fishball-deck-detail',
           option: 'data-fishball-deck-option', skip: 'data-fishball-deck-skip', viewer: 'data-fishball-deck-viewer',
           pickWarning: 'data-fishball-deck-pick-warning',
@@ -230,6 +232,12 @@ window.__ModuleLoader__.load({
 
       // The pick tooltip's words, the owner's literal string in every language (2026-12-11).
       const PICK_CLEARS = '再次点击以覆盖已输入文本'
+      const queueCopy = Object.freeze({
+        queued: (count) => count + (count === 1 ? ' reply queued' : ' replies queued'),
+        finish: 'Finish round', retry: 'Retry', closing: 'Finishing round…',
+        uncertain: 'Answer not confirmed.', closeFailed: 'Round not closed.',
+        refresh: 'Refresh to answer these questions.',
+      })
       const SKIP_CLEARS = 'click again to skip'
       const en = {
         waiting: 'Waiting for you',
@@ -243,8 +251,7 @@ window.__ModuleLoader__.load({
         'kind.ask': 'Question', 'kind.notice': 'Notice', 'kind.approval': 'Approval', 'kind.review': 'Review',
         highRisk: 'High risk',
         approves: 'Approves the high-risk action',
-        sent: (count) => 'Sent ' + count + (count === 1 ? ' answer' : ' answers'),
-        waitingForFishball: 'waiting for Fishball',
+        ...queueCopy,
         review: 'Task review',
         // DSH's composer placeholder while an answer sent from it is posted (its block reason; H2).
         posting: 'Sending your answer…',
@@ -261,8 +268,7 @@ window.__ModuleLoader__.load({
         'kind.ask': '问题', 'kind.notice': '通知', 'kind.approval': '审批', 'kind.review': '复核',
         highRisk: '高风险',
         approves: '选择此项即批准该高风险操作',
-        sent: (count) => '已发送 ' + count + ' 个回答',
-        waitingForFishball: '等待 Fishball 读取',
+        ...queueCopy,
         review: '任务复核',
         posting: '正在发送回答…',
       }

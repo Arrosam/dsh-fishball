@@ -5,19 +5,14 @@
  * routes; F-WIRE calls this from core's row in the Fishball DSH only, never in a main DSH.
  * They are core's published routes, the seam fishball-ui's card reads (F-UI, R-FB-14).
  *
- * - GET `ASK_ROUTE.events`: an SSE stream; each frame is `{managerSessionId, cards}`, the first at
+ * - GET `ASK_ROUTE.events`: an SSE stream; each frame is `{managerSessionId, deckId, queuedCount, cards}`, the first at
  *   once and then one per change of the card list or of the manager session's id. The manager id
  *   tells the page which conversation is Fishball's, so the card shows there only; a frame on its
  *   change is what shows cards already stored when the page connected before the manager existed.
  *   Its lifetime is core's `StreamingRouteHelper` (http/routes.js).
- * - POST `ASK_ROUTE.answer` `{cards: [{cardId, answers}], attachments?}`: `service.answer` (Fishball's own
- *   question cards, questions.js): one send, all or nothing, delivered to Fishball as one message,
- *   carrying the composer's `attachments` after its text (attachments.js);
- *   the older one-card body `{cardId, answers}` is that send with one card. 200 `{ok: true}`, 404
- *   for `unknown-target`, 409 for another refusal, 400 for an unreadable body or
- *   `invalid-arguments`. Nothing is sent to a target. There are no permission or managed cards
- *   (the user, 2026-11-30: only Fishball asks the user), so a body with neither field is
- *   `invalid-arguments`.
+ * - POST answer (FishballQuestionSend) or deck-close (FishballDeckClose) on this same owner-only
+ *   surface. 200 means durable acceptance, not delivery. A client without a live round must refresh:
+ *   400 malformed, 404 unknown card, 409 stale session, conflicting retry or other refusal.
  * - GET `ASK_ROUTE.image` `?card=<cardId>&n=<n>`: `service.image`, core's copy of a pending card's
  *   image n (1-based) with the type core sniffed, nosniff and a private cache header; 404 for an
  *   unknown card or index, a settled card or a copy gone from disk.
@@ -49,7 +44,7 @@ const statusOf = (result) => {
  *   open stream
  */
 export function registerAskRoutes(ctx, { service, managerSessionId, onManagerChange,
-  frame = () => ({ managerSessionId: managerSessionId() ?? null, cards: service.list() }),
+  frame = () => ({ managerSessionId: managerSessionId() ?? null, ...service.deck(), cards: service.list() }),
   onChange = (push) => {
     const offCards = service.onChange(push)
     const offManager = onManagerChange?.(push)
@@ -72,19 +67,17 @@ export function registerAskRoutes(ctx, { service, managerSessionId, onManagerCha
     return new Response(found.bytes, { status: ASK_HTTP.ok, headers: ASK_ROUTE.imageHeaders(found.type) })
   }
 
-  async function answer(request) {
+  const post = (submit) => async (request) => {
     let body
     try { body = await request.json() } catch { return json(ASK_HTTP.badRequest, { ok: false, code: REFUSAL.invalidArguments }) }
-    if (body === null || typeof body !== 'object') return json(ASK_HTTP.badRequest, { ok: false, code: REFUSAL.invalidArguments })
-    const cards = Object.hasOwn(body, ASK_ROUTE.cardsField) ? body[ASK_ROUTE.cardsField]
-      : Object.hasOwn(body, ASK_ROUTE.cardIdField) ? [{ cardId: body.cardId, answers: body.answers }] : undefined
-    const result = cards === undefined ? { ok: false, code: REFUSAL.invalidArguments } : await service.answer(cards, body[ASK_ROUTE.attachmentsField])
+    const result = await submit(body)
     return json(statusOf(result), result)
   }
 
   return routes.install([
     { path: ASK_ROUTE.events, methods: [HTTP.get], fetch: events },
-    { path: ASK_ROUTE.answer, methods: [HTTP.post], fetch: answer },
+    { path: ASK_ROUTE.answer, methods: [HTTP.post], fetch: post(service.answer) },
+    { path: ASK_ROUTE.deckClose, methods: [HTTP.post], fetch: post(service.closeDeck) },
     { path: ASK_ROUTE.image, methods: [HTTP.get], fetch: image },
   ])
 }

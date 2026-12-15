@@ -18,6 +18,7 @@
  * REVIEW-ST-01 (refused → back with its full detail → answered), REVIEW-ST-02 (answered, not admitted → restart →
  * listed in full → admitted → taken); EP REVIEW-EP-01 (provider cards that could not be persisted are not listed).
  */
+import { accepted } from './submission.mjs'
 import assert from 'node:assert/strict'
 import { json, row, turns } from './world.mjs'
 import { answerWorld, cardOf, projectedCard, wire } from './composer.mjs'
@@ -111,10 +112,10 @@ export function registerProjectedDetailCases() {
         const w = await reviewWorld(t, cardId, q)
         assertShown(w, q, 'before the answer')
         const answer = answerOf(q)
-        const result = await w.questions.answer([cardOf(cardId, answer)])
-        assert.deepEqual(result, { ok: true }, 'answer() refused a valid review decision: ' + json(result))
+        const result = await w.submit([cardOf(cardId, answer)])
+        assert.deepEqual(result, accepted, 'answer() refused a valid review decision: ' + json(result))
         assertNotPersisted(w, cardId, fields, 'queued')
-        const reply = w.agent.inbox.nextStep.at(-1)
+        const reply = w.take()
         assert.ok(reply, 'the answer was steered to Fishball')
         await w.admit(reply)
         assert.deepEqual(w.projected.source.calls, [{ cardId, questionId: q.id, ...takenOf(q) }], 'the provider got the decision')

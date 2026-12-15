@@ -208,7 +208,7 @@ export function registerHighRiskCases() {
     const w = await cardWorld(t)
     const cardId = await w.ask(APPROVE_Q)
     const message = await w.send([{ cardId, answers: [{ id: APPROVE_Q.id, selected: ['Approve'] }] }], { admit: false })
-    w.agent.discard(message)
+    await w.agent.discard(message)
     await turns()
     assert.deepEqual(refusalOf(await w.questions.useApproval({ cardId, questionId: APPROVE_Q.id }, APPROVE_Q.request)), { ok: false, code: HR.code.notGiven })
   })

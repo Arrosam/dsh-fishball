@@ -22,9 +22,8 @@
  * HIGH-RISK (the user, 2026-11-30): `approvals.highRiskNeedsUser`, on by default: a high-risk allow
  * needs the user's answer on Fishball's own question card (asks/high-risk.js). Read at each call.
  *
- * WAKE: `wake.quietWindowSeconds`, `wake.maxBatch` and `wake.classes` (event type → `wake` |
- * `silent`), the batching of events to Fishball, written by core's settings page. Read at each
- * event, so a save applies to the next event without a restart.
+ * WAKE: the queue reads `wake.quietWindowSeconds` at each ordinary wake. A save does not
+ * change a deadline already in progress.
  *
  * SEC-M1 (security review 2026-12-08): `toolText.descriptionChars` and `toolText.schemaChars`, the bounds on a
  * target's own tool descriptions and input schemas before they reach Fishball's model (bridge/index.js). Read at
@@ -40,7 +39,7 @@
  */
 import Schema from '@deepseek-ai/schemastery'
 import { SEAM_BRAND } from 'fishball-shared/ui-seam'
-import { WAKE } from '../../contracts/constants.js'
+import { WAKE_QUEUE } from '../../contracts/constants.js'
 import { QUICK_ACCESS_FIELD } from '../settings/constants.js'
 import { MANAGER_PTC } from '../manager/ptc.js'
 import { HIGH_RISK } from '../asks/high-risk.js'
@@ -64,14 +63,9 @@ export const Config = Schema.object({
   [HIGH_RISK.setting[0]]: Schema.object({
     [HIGH_RISK.setting[1]]: Schema.boolean().default(HIGH_RISK.default).loose().volatile(),
   }),
-  // WAKE: the batching of events to Fishball (events/delivery.js). One field per listed event type,
-  // so a word that is no class reads as that type's own default (`loose`) and the others keep
-  // theirs; the delivery list checks the values again at its own boundary (events/wake.js).
+  // Only the delay is editable. Legacy batch limits and class overrides are ignored.
   wake: Schema.object({
-    quietWindowSeconds: wholeAtLeast(WAKE.bounds.quietWindowSeconds, WAKE.defaults.quietWindowSeconds),
-    maxBatch: wholeAtLeast(WAKE.bounds.maxBatch, WAKE.defaults.maxBatch),
-    classes: Schema.object(Object.fromEntries(Object.entries(WAKE.defaults.classes)
-      .map(([type, word]) => [type, Schema.union(Object.values(WAKE.class)).default(word).loose()]))).volatile(),
+    quietWindowSeconds: wholeAtLeast(WAKE_QUEUE.delay.minSeconds, WAKE_QUEUE.delay.defaultSeconds).max(WAKE_QUEUE.delay.maxSeconds),
   }),
   // SEC-M1: the bounds on a target's own tool text (bridge/constants.js TOOL_TEXT). A malformed stored value reads
   // as the default (`loose`), so a bad value neither stops startup nor lifts the bound.
@@ -84,7 +78,7 @@ export const Config = Schema.object({
 /**
  * A volatile field arrives as a live reference (`.get()`); a plain value (a direct construction)
  * reads the same. A reference met along the path is read too, so a path may go inside a volatile
- * object (`wake.classes.<type>`).
+ * object (`model.provider`).
  */
 export function valueAt(config, path) {
   const live = (node) => (node !== null && typeof node === 'object' && typeof node.get === 'function' ? node.get() : node)

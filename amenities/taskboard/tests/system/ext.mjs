@@ -9,7 +9,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { FakeAdapter, chunksFor } from 'fishball-test-helpers/fake-llm'
-import { FAKE_CORE } from './constants.mjs'
+import { until } from 'fishball-test-helpers/wait'
+import { FAKE_CORE, WAIT } from './constants.mjs'
 
 const EXT = Object.freeze({
   dshPurposes: Object.freeze(['compaction', 'session-title']), defaultAnswer: 'fbtest no verdict', userRole: 'user', judgeTool: 'step_transition',
@@ -96,7 +97,14 @@ export const ops = ({ ctx, model, world }) => {
     fakeWatchCalls: () => watchCalls,
     failNextTurn({ sessionId, code }) { model.queue(sessionId, [{ fail: code }]); return true },
     // ---- the fake core
-    async coreStart({ sessionId }) { core().manager = sessionId; await core().api.runSetups(await world.agentOf(sessionId)); return true },
+    async coreStart({ sessionId }) {
+      // attach registers the interceptor before awaiting migration, but the manager
+      // setup only afterwards. An incompatible host never starts that handshake.
+      if (core().intercepts.some((entry) => entry.live)) await until(() => core().setups.length > 0, WAIT.untilMs, WAIT.pollMs)
+      core().manager = sessionId
+      await core().api.runSetups(await world.agentOf(sessionId))
+      return true
+    },
     coreTargets({ targets }) { core().targets = targets.map((t) => ({ ...t })); core().api.targetsChanged(); return true },
     coreSessions({ targetId, sessions }) { core().sessions[targetId] = sessions.map((x) => ({ ...x })); core().api.targetsChanged(); return true },
     /** A listing only a fresh read sees (the targets' listeners are told later: coreTargetsNotify), a race stand-in. */

@@ -2,26 +2,22 @@
  * The Node half of core's settings, unchanged by the redesign and kept from the old page suite: core's row
  * Config (src/main/config.js, imported with fishball-test-helpers/bind so its schemastery is the current DSH's)
  * reads approvals.highRiskNeedsUser (default on; a malformed value reads on: the safety switch fails closed) and
- * the WAKE-BATCH fields (volatile; an unusable stored value reads as the default), and core's status snapshot
+ * the wake delay (volatile; an unusable stored value reads as the default), and core's status snapshot
  * carries the logo theme brand.style (fishball / deepseek, anything else fishball), live.
  *
- * Techniques: EP (stored partitions → the value read), BVA (quiet window 0 / 1.5, largest batch 0 / 1), ST (the
+ * Techniques: EP (stored partitions → the value read), BVA (whole seconds, timeout ceiling), ST (the
  * stored logo theme changes → recomposed snapshots follow).
  */
 import assert from 'node:assert/strict'
 import { importBound } from 'fishball-test-helpers/bind'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { worldFor } from '../status/world.mjs'
-import { PATH, SUBJECT, WAKE_DEFAULT } from './constants.mjs'
+import { PATH, SUBJECT, DELAY } from './constants.mjs'
 import { show } from './page.mjs'
 
 const BRAND = Object.freeze({ default: 'fishball', other: 'deepseek', unknown: 'orca' })
 const config = () => importBound(SUBJECT.config)
-/** A path read through Config; a volatile map (wake.classes) is read as one reference, then indexed. */
-const read = (mod, raw, at) => {
-  const [field, ...inside] = at.length > 2 ? [at.slice(0, 2), ...at.slice(2)] : [at]
-  return inside.reduce((node, key) => node?.[key], mod.valueAt(mod.Config(raw), field))
-}
+const read = (mod, raw, at) => mod.valueAt(mod.Config(raw), at)
 const nested = (path, value) => path.reduceRight((inner, key) => ({ [key]: inner }), value)
 
 export function registerConfigCases() {
@@ -35,26 +31,20 @@ export function registerConfigCases() {
       assert.equal(read(await config(), raw, [...PATH.highRisk]), expected)
     })
   }
-  caseTest('WAKE-SET-CFG-01', 'volatile', 'the three wake fields are volatile in core\'s Config (a change applies without a restart)', async () => {
-    const wake = (await config()).Config.dict?.wake
-    assert.ok(wake, 'Config has no wake field')
-    for (const field of ['quietWindowSeconds', 'maxBatch', 'classes']) {
-      const node = wake.dict?.[field]
-      assert.ok(node, 'Config.wake has no ' + field)
-      const members = Object.values(node.dict ?? {})
-      assert.ok(node.meta?.volatile === true || wake.meta?.volatile === true || (members.length > 0 && members.every((m) => m.meta?.volatile === true)), 'wake.' + field + ' is not volatile')
-    }
+  caseTest('WAKE-SET-CFG-01', 'volatile', 'the only wake setting is a live delay', async () => {
+    const wake = (await config()).Config.dict.wake
+    const field = PATH.wakeWindow.at(-1)
+    assert.deepEqual(Object.keys(wake.dict), [field])
+    assert.ok(wake.meta?.volatile || wake.dict[field].meta?.volatile)
   })
-  for (const [part, at, value, expected] of [
-    ['window 0', PATH.wakeWindow, 0, 0],
-    ['window 1.5', PATH.wakeWindow, 1.5, WAKE_DEFAULT.quietWindowSeconds],
-    ['max batch 1', PATH.wakeBatch, 1, 1],
-    ['max batch 0', PATH.wakeBatch, 0, WAKE_DEFAULT.maxBatch],
-    ['class silent', PATH.wakeClass('message'), 'silent', 'silent'],
-    ['class unknown word', PATH.wakeClass('message'), 'loud', 'wake'],
+  const obsolete = { maxBatch: 1, classes: { message: 'silent' } }
+  for (const [value, expected] of [
+    ...[undefined, -1, 1.5, '1', DELAY.max + 1].map((value) => [value, DELAY.default]),
+    ...[0, 1, DELAY.default, DELAY.max].map((value) => [value, value]),
   ]) {
-    caseTest('WAKE-SET-CFG-02', part, 'Config with ' + at.join('.') + ' = ' + show(value) + ' reads ' + show(expected), async () => {
-      assert.strictEqual(read(await config(), nested(at, value), [...at]), expected)
+    caseTest('WAKE-SET-CFG-02', typeof value + ':' + value, 'stored delay ' + show(value) + ' reads ' + expected + ' despite obsolete settings', async () => {
+      const wake = value === undefined ? obsolete : { ...obsolete, quietWindowSeconds: value }
+      assert.equal(read(await config(), { wake }, [...PATH.wakeWindow]), expected)
     })
   }
 

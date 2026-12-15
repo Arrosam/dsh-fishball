@@ -48,6 +48,21 @@ function mailboxEvent(type, payload) {
   return { eventId: WAKE.marker + seq, mailboxGeneration: FAKE_DSH.generation, sequence: seq, type, at: Date.now(), sourceSessionId: MULTI.event.session, correlationId: null, payload, payloadDigest: MULTI.event.digestFill.repeat(K1.WIRE.digestHexChars) }
 }
 
+import { connectorRefs } from '../events/wake-driver.mjs'
+
+export async function managerBatches(w) {
+  const journal = await w.h.call('managerTurnJournal')
+  return journal.flatMap((entry) => {
+    const records = connectorRefs(entry)
+    return records.length ? [{ ...entry, records }] : []
+  })
+}
+
+async function managerWakes(w) {
+  const { turns } = await w.h.call('managerDeliveries')
+  return { turns, deliveries: await managerBatches(w) }
+}
+
 export function registerWakeSystemCases() {
   const standalone = multiWorld()
 
@@ -81,19 +96,19 @@ export function registerWakeSystemCases() {
     const finished = mailboxEvent(K1.EVENT_TYPE.turnFinished, { sessionId: MULTI.event.session, outcome: 'completed', finalMessage: { text: WAKE.final, truncated: false } })
     fake.enqueue(structuredClone(finished))
     let now
-    const reached = await until(async () => { now = await w.h.call('managerDeliveries'); return now.deliveries.some((d) => d.text.includes(finished.eventId)) }, MULTI.budget.connectMs, MULTI.budget.pollMs)
+    const reached = await until(async () => { now = await managerWakes(w); return now.deliveries.some((d) => d.text.includes(finished.eventId)) }, MULTI.budget.connectMs, MULTI.budget.pollMs)
     assert.ok(reached, 'the turn-finished event never reached the manager')
     assert.ok(now.deliveries.find((d) => d.text.includes(finished.eventId)).text.includes(WAKE.final), 'the final message text is not in the delivery')
     // ST-01: a live window batches three messages.
     await setWindow(w, WAKE.windowSeconds)
     await sleep(MULTI.budget.quietMs)
-    const before = await w.h.call('managerDeliveries')
+    const before = await managerWakes(w)
     const events = [1, 2, 3].map(() => mailboxEvent(K1.EVENT_TYPE.message, { text: 'fbtest batch', images: [] }))
     const sent = Date.now()
     fake.enqueue(...events.map((e) => structuredClone(e)))
-    await until(async () => { now = await w.h.call('managerDeliveries'); return now.deliveries.length > before.deliveries.length }, MULTI.budget.connectMs, MULTI.budget.pollMs)
+    await until(async () => { now = await managerWakes(w); return now.deliveries.length > before.deliveries.length }, MULTI.budget.connectMs, MULTI.budget.pollMs)
     await sleep(WAKE.windowSeconds * WAKE.msPerSecond + MULTI.budget.quietMs)
-    now = await w.h.call('managerDeliveries')
+    now = await managerWakes(w)
     const fresh = now.deliveries.slice(before.deliveries.length)
     assert.equal(fresh.length, 1, 'deliveries ' + JSON.stringify(fresh.map((d) => d.text.slice(0, 200))))
     for (const e of events) assert.ok(fresh[0].text.includes(e.eventId), e.eventId + ' is not in the delivery')

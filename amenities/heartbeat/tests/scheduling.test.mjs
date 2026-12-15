@@ -5,7 +5,7 @@
  * later it is dropped with a warning), sends one notice per idle gap and stops at maxConsecutive
  * heartbeat turns in a row until a real turn. Only the manager session's turns count.
  *
- * Oracles: "a heartbeat" = one recorded manager.notify call; "no timer" = no notify over
+ * Oracles: "a heartbeat" = one recorded manager.enqueueWake call; "no timer" = no notify over
  * TIME.silenceIntervals intervals of fake time; "the tool" = heartbeat_focus in the manager scope.
  */
 import assert from 'node:assert/strict'
@@ -108,7 +108,7 @@ row('HB-ST-01', 1, 'a real turn in the middle of the run resets the count (max 2
 })
 
 // HB-INT 2: a refused send (compaction on that cooling: cooling.test.mjs HB-CMP-DT 3/4, HB-CMP-ST 9/10).
-row('HB-INT', 2, 'a rejected notify is logged as a warning, not retried, and the next turn end arms again', async (t) => {
+row('HB-INT', 2, 'a rejected enqueue is logged as a warning, not retried, and the next turn end arms again', async (t) => {
   const s = await HeartbeatScenarioHelper.open(t, config(ROOMY), { notify: NOTIFY_MODE.reject })
   const before = s.w.warnings().length
   await s.expectEnabled('the attempt')

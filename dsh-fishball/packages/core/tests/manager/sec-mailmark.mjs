@@ -38,6 +38,13 @@ const guardModule = () => coreModule(INPROC.modules.mailGuard)
 // ------------------------------------------------------------------ events
 const userMessage = (source, seq = 0) => ({ type: REQ.event.user, seq, time: REQ.time, data: { id: REQ.idPrefix + seq, role: REQ.role.user, content: [{ type: 'text', text: REQ.text }], source }, surfaceOp: REQ.append })
 const mailNotice = (seq) => userMessage(REQ.source.mail, seq)
+const mixed = (seq, second) => userMessage({
+  kind: 'fishball-wake', version: 1,
+  items: ['board', second].map((origin, index) => ({
+    seq: index + 1, origin, key: 'item-' + index, legacy: false, class: 'ordinary',
+    source: origin === 'mail' ? MAIL_WORLD.pluginId : 'fixture-' + origin,
+  })),
+}, seq)
 const ordinaryNotice = (seq) => userMessage(REQ.source.notice, seq)
 const mark = (seq = 0) => ({ type: REQ.markType, seq, time: REQ.time, data: {}, ignorable: true })
 const owner = (seq = 0) => userMessage(REQ.source.owner, seq)
@@ -77,6 +84,8 @@ export function registerSecMailMarkCases() {
 
   // ------------------------------------------------------------------ M-1 item 2: the guard
   const LOGS = [
+    ['mixed mail history after reload', () => [owner(), JSON.parse(JSON.stringify(mixed(1, 'mail')))], true],
+    ['board and schedule only', () => [mixed(0, 'schedule')], false],
     ['mail notice', () => [owner(0), mailNotice(1)], true],
     ['mark only (no notice)', () => [owner(0), mark(1)], true],
     ['mark and notice', () => [mark(0), mailNotice(1)], true],
@@ -110,7 +119,7 @@ export function registerSecMailMarkCases() {
   })
   caseTest('SEC-M-1-ST-01', 'guard turns on when the mark or a notice appears later', 'a guard installed over a clean log denies from the call after an exposure event is appended, for the mark as for a notice', async () => {
     const { installManagerMailGuard } = await guardModule()
-    for (const exposure of [mark(1), mailNotice(1)]) {
+    for (const exposure of [mark(1), mailNotice(1), mixed(1, 'mail')]) {
       const events = [owner(0)]
       const { agentCtx, live, guards } = install({ events })
       installManagerMailGuard(agentCtx, live)

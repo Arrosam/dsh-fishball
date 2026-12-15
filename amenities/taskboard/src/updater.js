@@ -15,7 +15,7 @@ import { STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { JUDGE, UPDATE_LIMIT, WHY } from './updater-constants.js'
 import { codePoints, extraKey, isRecord } from './input.js'
-import { activeBindings, isActive, runsProcedure, withActivity, withTask } from './tasks.js'
+import { activeBindings, isActive, runsProcedure, withActivity, withNotice, withTask } from './tasks.js'
 import { currentSteps, redoesReview, runOf, withStep } from './procedures.js'
 
 const KEY = Object.freeze({ algorithm: 'sha256', encoding: 'hex' })
@@ -71,6 +71,16 @@ const handedOff = (doc, { task, step }, handoff) => withTask(doc, task, { ...tas
 const forFishball = ({ task, step }, verdict, redoStepId) => verdict === JUDGE.verdict.unsure || step.review || task.procedure.stage === task.procedure.stages.length - 1
   || (verdict === JUDGE.verdict.redo && (currentSteps(task.procedure).some((item) => item.status === STATUS.awaitingReview) || redoesReview(task.procedure, redoStepId)))
 
+/**
+ * The returns' interception registration: a bound session's turn-finished. It reads only the board
+ * store, so the row can register it before its queue import and the returns themselves exist
+ * (index.js: core's connector recovery re-offers a persisted return only to a registered plugin).
+ */
+export function returnRegistration(store) {
+  const filter = (event) => event?.type === HOST.turnFinished && boundAt(store.read(), event).length > 0
+  return Object.freeze({ pluginId: NAMESPACE, types: Object.freeze([HOST.turnFinished]), filter })
+}
+
 export function createReturns({ store, sessions, scheduler, model, judgeStep, instance, now, logger }) {
   const log = (doc, taskIds, kind, text, at) => taskIds.reduce((next, taskId) => withActivity(next, taskId, kind, text, at), doc)
   const warn = (error, field = LOG.noField) => logger.warn(LOG.updateFailed, error?.code ?? error?.message, field)
@@ -109,10 +119,10 @@ export function createReturns({ store, sessions, scheduler, model, judgeStep, in
       const taskIds = taskIdsOf(bindings)
       const notice = { noticeId: SCHEDULE.notice.report + receipt, taskIds: [], text: TEXT.report(event.payload.sessionId, taskIds, report.outcome, lastReport.text), wake: false }
       const next = {
-        ...doc, receipts: [...doc.receipts, receipt].slice(-LIMITS.receipts), outbox: [...doc.outbox, notice],
+        ...doc, receipts: [...doc.receipts, receipt].slice(-LIMITS.receipts),
         bindings: doc.bindings.map((binding) => ids.has(binding.bindingId) ? { ...binding, lastReport } : binding),
       }
-      return { doc: log(next, taskIds, ACTIVITY.return, lastReport.text, at) }
+      return { doc: withNotice(log(next, taskIds, ACTIVITY.return, lastReport.text, at), notice) }
     })
   }
 
@@ -159,10 +169,8 @@ export function createReturns({ store, sessions, scheduler, model, judgeStep, in
     return skip(store.read().updater.model === null ? WHY.off : WHY.stale)
   }
 
-  const filter = (event) => event?.type === HOST.turnFinished && boundAt(store.read(), event).length > 0
-
   return Object.freeze({
-    registration: Object.freeze({ pluginId: NAMESPACE, types: Object.freeze([HOST.turnFinished]), filter }),
+    registration: returnRegistration(store),
     /** A step session seen going idle (sessions.js): its return will be judged, so Fishball waits for it. */
     awaitReturn: (targetId, endpointEpoch, sessionId) => judgedAt(store.read(), { source: { targetId, endpointEpoch }, payload: { sessionId } }).forEach(holdAtEdge),
     async intercept(event, ctl) {

@@ -38,7 +38,7 @@ class FocusScenarioHelper extends HeartbeatScenarioHelper {
     await this.w.turn(TURN.real)
     const notice = await this.expectFire(INTERVAL_MS, 'next heartbeat')
     assertNoticeShape(notice)
-    return notice.text
+    return notice.summary
   }
 
   /** One call with non-object arguments: defineTool's ToolArgsError before the tool runs, or the tool's invalid-input. */
@@ -102,7 +102,7 @@ row('HB-EP-03', 'invalid-args', 'malformed and non-object arguments cannot chang
   for (const { args, label } of FIXTURE.invalidArgs) assert.deepEqual(await s.w.call(args), { ok: false, code: CODE.invalidInput }, label)
   for (const { args, label } of FIXTURE.nonObjectArgs) assert.deepEqual(await s.nonObjectRefused(args), { ok: false, code: CODE.invalidInput }, label)
   const notice = await s.expectFire(INTERVAL_MS - HALF_MS, 'the original timer remains armed')
-  assert.ok(notice.text.includes(FIXTURE.focus), 'the earlier focus stands')
+  assert.ok(notice.summary.includes(FIXTURE.focus), 'the earlier focus stands')
 })
 row('HB-EP-03', 'focus-lifecycle', 'the notice names the tool with no focus, carries trimmed focus, and drops it when cleared', async (t) => {
   const s = await FocusScenarioHelper.open(t, ENABLED)
@@ -173,13 +173,13 @@ row('HB-UC-01', 'main', 'system flow over a real Session: real turn → heartbea
   assertNoticeShape(first)
   await s.setFocus(FIXTURE.focus)
   const second = await s.expectFire(INTERVAL_MS, 'heartbeat turn → armed → fired (2)')
-  assert.ok(second.text.includes(FIXTURE.focus), 'the second heartbeat carries the focus set in the first heartbeat turn: ' + show(second.text))
-  assert.notEqual(second.dedupeKey, first.dedupeKey, 'two idle gaps never share a dedupeKey')
+  assert.ok(second.summary.includes(FIXTURE.focus), 'the second heartbeat carries the focus set in the first heartbeat turn: ' + show(second.summary))
+  assert.notEqual(second.key, first.key, 'two idle gaps never share a key')
   await s.setFocus(FIXTURE.otherFocus)
   await s.expectSilent('limit → cool')
   const third = await s.expectEnabled('real turn → armed again')
-  assert.ok(third.text.includes(FIXTURE.otherFocus), 'the focus set at the limit is carried by the next heartbeat')
-  assert.ok(![first.dedupeKey, second.dedupeKey].includes(third.dedupeKey), 'a new gap, a new key')
+  assert.ok(third.summary.includes(FIXTURE.otherFocus), 'the focus set at the limit is carried by the next heartbeat')
+  assert.ok(![first.key, second.key].includes(third.key), 'a new gap, a new key')
   // Every heartbeat turn admitted its notice text as a user/message in the real session.
   const admitted = s.w.session.snapshotEvents().filter((e) => e.type === DSH.event.userMessage && e.data.source?.pluginId === HEARTBEAT.name)
   assert.equal(admitted.length, s.w.notices.length, 'each notice became one heartbeat turn')

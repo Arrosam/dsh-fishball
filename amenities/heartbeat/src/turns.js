@@ -1,4 +1,5 @@
-import { NAMESPACE, SESSION } from './constants.js'
+import { decodeWakeSource, isWorkItem, WAKE_ORIGIN } from 'fishball-shared/wake-source'
+import { SESSION } from './constants.js'
 
 /**
  * Pure fold of the manager session's events into the heartbeat's turn state. The same fold reads
@@ -6,12 +7,10 @@ import { NAMESPACE, SESSION } from './constants.js'
  * consecutive count survives a restart without a file of its own: the session log already records
  * which turns were heartbeats.
  *
- * A turn that entered a step is a heartbeat turn when it admitted this amenity's notice and no
- * work message (SESSION.workSources, or another plugin's notice that Fishball acted on). Anything
- * else is a real turn: the user's words, a batch of connector events, a reminder, or a turn with
- * none of these. DSH's inbox claims every waiting message at once, so a heartbeat queued while core
- * handed over an event batch can land in the same turn; that turn did the batch's work, so it is
- * real. Ambient context messages (runtime/time context) carry other source kinds and decide nothing.
+ * Decode both legacy messages and the queue's mixed inputs at admission. A heartbeat counts once
+ * per stepped turn, unless a work item shared the turn (including a waking connector event,
+ * schedule or card reply), or Fishball acted on another notice. Ambient context, non-waking
+ * connector items and deck-close markers decide nothing.
  *
  * A quiet notice turn (design wake-prompt-optimization §10 Q5, D5; the coordinator, 2026-12-08): a turn
  * that admitted another plugin's notice (a task board wake, core's undecided-request reminder) and
@@ -53,9 +52,6 @@ import { NAMESPACE, SESSION } from './constants.js'
  */
 export const initialTurns = () => ({ open: false, stepped: false, heartbeat: false, work: false, notice: false, acted: false, consecutive: 0, compacted: false, caused: [], idleCompaction: undefined, lastEnd: undefined })
 
-const isHeartbeatNotice = source => source?.kind === SESSION.noticeSource && source.pluginId === NAMESPACE
-const isWork = source => SESSION.workSources.includes(source?.kind)
-const isOtherNotice = source => source?.kind === SESSION.noticeSource
 const resetTurn = (state, open) => ({ ...state, open, stepped: false, heartbeat: false, work: false, notice: false, acted: false })
 const injectedIds = data => data?.target !== SESSION.inboxNextStep ? []
   : (data.inserted ?? []).filter(message => message.source?.kind !== SESSION.userSource).map(message => message.id)
@@ -77,11 +73,15 @@ function foldEvent(state, event) {
       if (!state.open) return state
       const id = event.data?.id
       if (state.caused.includes(id)) return { ...state, caused: state.caused.filter(caused => caused !== id) }
-      const source = event.data?.source
-      if (isHeartbeatNotice(source)) return { ...state, heartbeat: true }
-      if (isWork(source)) return { ...state, work: true }
-      if (isOtherNotice(source)) return { ...state, notice: true }
-      return state
+      // A single admission can set all three flags. An item must never erase a sibling's work.
+      const items = decodeWakeSource(event.data)
+      if (!items.length) return state
+      return {
+        ...state,
+        work: state.work || items.some(isWorkItem),
+        heartbeat: state.heartbeat || items.some((item) => item.origin === WAKE_ORIGIN.heartbeat),
+        notice: state.notice || items.some((item) => SESSION.noticeOrigins.includes(item.origin)),
+      }
     }
     case SESSION.toolCall:
       return state.open ? { ...state, acted: true } : state

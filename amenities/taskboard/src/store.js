@@ -16,7 +16,7 @@ import { pruneClosedTasks } from './prune.js'
 import { defaultLimits } from './limits.js'
 
 const CONTENT = Object.freeze(['projects', 'procedures', 'tasks', 'memos', 'bindings', 'watchHooks'])
-const LISTS = Object.freeze(['projects', 'procedures', 'tasks', 'memos', 'bindings', 'receipts', 'outbox', 'watchHooks', 'deletions'])
+const LISTS = Object.freeze(['projects', 'procedures', 'tasks', 'memos', 'bindings', 'receipts', 'watchHooks', 'deletions'])
 const MAPS = Object.freeze(['wakes', 'activity'])
 const broken = () => { throw refusal(CODE.unavailable) }
 /** A schema object in zod's shape (defineDomain probes `safeParse(null)` on a global). */
@@ -24,7 +24,7 @@ const schemaOf = (parse) => ({ parse, safeParse: (value) => { try { return { suc
 export const emptyDoc = () => ({
   revision: STORE.emptyRevision, projects: [{ id: PROJECT.defaultId, name: PROJECT.defaultName, parent_project_id: null }],
   procedures: [], tasks: [], memos: [], bindings: [], wakes: {}, activity: {}, watchHooks: [], receipts: [], outbox: [],
-  stops: null, heldStop: null, paused: null, updater: { model: null }, timeZone: null, deletion: null, closing: null, deletions: [], reset: null,
+  paused: null, updater: { model: null }, timeZone: null, deletion: null, closing: null, deletions: [], reset: null,
   /** The one-time v3.2 → v4 migration's stamp (migration.js); null until the first v4 start settles it. */
   migration: null,
 })
@@ -36,6 +36,12 @@ const validTask = (task) => isRecord(task) && typeof task.id === 'string' && Num
 function assertDoc(value) {
   if (!isRecord(value) || !Number.isSafeInteger(value.revision)) broken()
   if (!LISTS.every((name) => Array.isArray(value[name])) || !MAPS.every((name) => isRecord(value[name]))) broken()
+  // The old board remains readable until its notices are durably imported. Never run both formats.
+  if (value.facts === undefined) {
+    if (!Array.isArray(value.outbox)) broken()
+  } else if (value.outbox !== undefined || !isRecord(value.facts) || !Object.entries(value.facts).every(([key, item]) =>
+    isRecord(item) && key === item.noticeId && key.length && typeof item.wake === 'boolean' && Array.isArray(item.taskIds)
+    && (typeof item.text === 'string' || Array.isArray(item.units)))) broken()
   if (!value.tasks.every(validTask)) broken()
   if (!isRecord(value.updater) || !(value.paused === null || isRecord(value.paused)) || !(value.deletion === null || isRecord(value.deletion))) broken()
   // A board saved before the close journal existed has no `closing` (undefined): no close in flight.
@@ -72,6 +78,15 @@ export async function openStore(ctx, { defineDomain, limits = defaultLimits }) {
   const listeners = new Set()
   const queue = serialQueue()
   let writesUncertain = false
+  let deriveFacts
+
+  // Like the dependency latch: record edges in the SAME commit, including direct updater/close
+  // writes that bypass boardStore. Only the current binding can supply worker observations.
+  function bindFacts(derive) {
+    if (deriveFacts || !domain.global.get().facts) broken()
+    deriveFacts = derive
+    return () => { if (deriveFacts === derive) deriveFacts = undefined }
+  }
 
   /**
    * Run `fn(doc)` in the queue; it returns `{doc?, ...result}` (an omitted or identical `doc` writes
@@ -85,8 +100,10 @@ export async function openStore(ctx, { defineDomain, limits = defaultLimits }) {
       const { doc: changed = before, ownerApprovedTaskId, operationId, ...rest } = await fn(before)
       if (changed !== before) fenceDeletion(before, changed, operationId)
       const latched = latchDependencyChanges(before, changed)
-      // Derived like the latch, after the fence: a no-op stays a no-op, and a Project deletion's claimed tasks are never pruned (prune.js).
-      const proposed = latched === before ? before : pruneClosedTasks(latched, limits().closedTasks, before)
+      const sourced = deriveFacts && (latched.tasks !== before.tasks || latched.bindings !== before.bindings)
+        ? deriveFacts(latched) : latched
+      // A new approval must already protect its task by the time pruning runs.
+      const proposed = sourced === before ? before : pruneClosedTasks(sourced, limits().closedTasks, before)
       const content = CONTENT.some((name) => proposed[name] !== before[name])
       const after = proposed === before ? before : { ...proposed, revision: before.revision + (content ? 1 : 0) }
       if (after !== before) {
@@ -104,7 +121,7 @@ export async function openStore(ctx, { defineDomain, limits = defaultLimits }) {
 
   return Object.freeze({
     read: () => domain.global.get(),
-    change,
+    change, bindFacts,
     canWrite: () => !writesUncertain,
     onChange: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
     close: () => domain.close(),

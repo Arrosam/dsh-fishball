@@ -27,6 +27,7 @@
  * queued → repeat → other attachments; queued → restart → admitted), DT (admitted blocks as recorded × projected card →
  * accepted | given back).
  */
+import { accepted, contextBlock } from './submission.mjs'
 import assert from 'node:assert/strict'
 import { importBound } from 'fishball-test-helpers/bind'
 import { importDsh } from 'fishball-test-helpers/dsh'
@@ -109,8 +110,8 @@ const queued = (w) => w.agent.inbox.nextStep.length
 async function assertClaimedNothing(w, cardId, before, note) {
   assert.equal(queued(w), before, note + ': a message was steered')
   assert.deepEqual(w.pending(cardId), [Q.free.id], note + ': the question stays pending')
-  const again = await w.questions.answer([cardOf(cardId, wire(Q.free.id, [], 'FBTEST without'))])
-  assert.deepEqual(again, { ok: true }, note + ': a later send without attachments was refused (something was claimed): ' + json(again))
+  const again = await w.submit([cardOf(cardId, wire(Q.free.id, [], 'FBTEST without'))])
+  assert.deepEqual(again, accepted, note + ': a later send without attachments was refused (something was claimed): ' + json(again))
 }
 
 export function registerAnswerAttachmentCases() {
@@ -155,10 +156,11 @@ export function registerAnswerAttachmentCases() {
       const service = recordingService({ ok: true })
       const r = await routesFor(service)
       const cards = [cardOf('fbtest-card', wire(Q.free.id, [], 'FBTEST words'))]
-      const reply = await post(r.routes, { cards, attachments })
+      const body = service.submission(cards, attachments)
+      const reply = await post(r.routes, body)
       await r.dispose()
       assert.equal(reply.status, ROUTE.status.ok)
-      assert.deepEqual(service.calls, [[cards, attachments]])
+      assert.deepEqual(service.calls, [[body]])
     })
   }
   for (const [label, value] of MALFORMED) {
@@ -169,7 +171,7 @@ export function registerAnswerAttachmentCases() {
       t.after(() => r.dispose())
       const cardId = await w.ask(Q.free)
       const before = queued(w)
-      const reply = await post(r.routes, { cards: [cardOf(cardId, wire(Q.free.id, [], 'FBTEST words'))], attachments: value })
+      const reply = await post(r.routes, w.submission([cardOf(cardId, wire(Q.free.id, [], 'FBTEST words'))], value))
       assert.deepEqual(reply, { status: ROUTE.status.badRequest, json: refused(CODE.invalidArguments) })
       assert.deepEqual(admit.calls, [], 'a malformed send was admitted')
       await assertClaimedNothing(w, cardId, before, label)
@@ -179,7 +181,7 @@ export function registerAnswerAttachmentCases() {
     row(ID.route, 'status of ' + code, 'CORE-1/2/5: the service refuses a send with attachments with ' + code + ' → HTTP ' + status + ' with that body', async () => {
       const service = recordingService(refused(code))
       const r = await routesFor(service)
-      const reply = await post(r.routes, { cards: [cardOf('fbtest-card', wire(Q.free.id, []))], attachments: [PART.png] })
+      const reply = await post(r.routes, service.submission([cardOf('fbtest-card', wire(Q.free.id, []))], [PART.png]))
       await r.dispose()
       assert.deepEqual(reply, { status, json: refused(code) })
     })
@@ -247,17 +249,19 @@ export function registerAnswerAttachmentCases() {
     const control = await cardsWorld(t, admitter())
     const controlCard = await control.ask(Q.free)
     const plain = await control.send([cardOf(controlCard, wire(Q.free.id, [], 'FBTEST see attached'))], { admit: false })
-    assert.equal(plain.content.length, 1, 'precondition: the control is one text block')
-    const text = plain.content[0].text.split(controlCard).join(cardId)
-    assert.deepEqual(message.content, [{ ...plain.content[0], text }, ...parts.map((p) => blockOf(admissionOf(p)))])
+    assert.equal(plain.content.length, 2, 'precondition: the control is one text block')
+    assert.deepEqual(plain.content[0], contextBlock)
+    const text = plain.content[1].text.split(controlCard).join(cardId)
+    assert.deepEqual(message.content, [contextBlock, { ...plain.content[1], text }, ...parts.map((p) => blockOf(admissionOf(p)))])
   })
   for (const [label, attachments] of [['absent', undefined], ['an empty array', []]]) {
     row(ID.none, label, 'CORE-3: an own card answered with attachments ' + label + ' → the message content is exactly [one text block] (as before)', async (t) => {
       const w = await cardsWorld(t, admitter())
       const cardId = await w.ask(Q.free)
       const message = await w.send([cardOf(cardId, wire(Q.free.id, [], 'FBTEST no files'))], { admit: false, attachments })
-      assert.equal(message.content.length, 1, json(message.content))
-      assert.equal(message.content[0].type, 'text')
+      assert.equal(message.content.length, 2, json(message.content))
+      assert.deepEqual(message.content[0], contextBlock)
+      assert.equal(message.content[1].type, 'text')
     })
   }
 
@@ -267,7 +271,7 @@ export function registerAnswerAttachmentCases() {
       const w = await cardsWorld(t, admitter({ refusal: refused(code) }))
       const cardId = await w.ask(Q.free)
       const before = queued(w)
-      const out = await w.questions.answer([cardOf(cardId, wire(Q.free.id, [], 'FBTEST words'))], [PART.png])
+      const out = await w.submit([cardOf(cardId, wire(Q.free.id, [], 'FBTEST words'))], [PART.png])
       assert.deepEqual(out, refused(code))
       await assertClaimedNothing(w, cardId, before, code)
     })
@@ -276,7 +280,7 @@ export function registerAnswerAttachmentCases() {
     const w = await cardsWorld(t, null)
     const cardId = await w.ask(Q.free)
     const before = queued(w)
-    assert.deepEqual(await w.questions.answer([cardOf(cardId, wire(Q.free.id, [], 'FBTEST words'))], [PART.file]), refused(CODE.operationFailed))
+    assert.deepEqual(await w.submit([cardOf(cardId, wire(Q.free.id, [], 'FBTEST words'))], [PART.file]), refused(CODE.operationFailed))
     await assertClaimedNothing(w, cardId, before, 'absent')
   })
   row(ID.routeChain, 'route → cards', 'CORE-1…3 through the real route: POST {cards, attachments: [png]} → 200 and one message ending with the png\'s block; a malformed part → 400 invalid-arguments, admitAttachments never called, nothing steered; an admission refusal images-unsupported → 409, invalid-arguments → 400, nothing steered', async (t) => {
@@ -286,7 +290,7 @@ export function registerAnswerAttachmentCases() {
     const r = await routesFor(w.questions)
     t.after(() => r.dispose())
     const cardId = await w.ask(Q.free)
-    const body = (attachments) => ({ cards: [cardOf(cardId, wire(Q.free.id, [], 'FBTEST via route'))], attachments })
+    const body = (attachments) => w.submission([cardOf(cardId, wire(Q.free.id, [], 'FBTEST via route'))], attachments)
     assert.deepEqual(await post(r.routes, body([{ type: 'file' }])), { status: ROUTE.status.badRequest, json: refused(CODE.invalidArguments) }, 'malformed')
     assert.deepEqual(calls, [], 'admitted a malformed send')
     for (const [code, status] of [[CODE.imagesUnsupported, ROUTE.status.conflict], [CODE.invalidArguments, ROUTE.status.badRequest]]) {
@@ -295,10 +299,11 @@ export function registerAnswerAttachmentCases() {
     }
     assert.equal(queued(w), 0, 'a refused send steered a message')
     refusal = null
-    assert.deepEqual(await post(r.routes, body([PART.png])), { status: ROUTE.status.ok, json: { ok: true } })
-    const [message] = w.agent.inbox.nextStep
-    assert.deepEqual(message.content.slice(1), [blockOf(PART.png)], 'the png\'s block after the text: ' + json(message.content))
-    assert.equal(message.content[0].type, 'text')
+    assert.deepEqual(await post(r.routes, body([PART.png])), { status: ROUTE.status.ok, json: accepted })
+    const message = w.take()
+    assert.deepEqual(message.content.slice(2), [blockOf(PART.png)], 'the png\'s block after the text: ' + json(message.content))
+    assert.deepEqual(message.content[0], contextBlock)
+    assert.equal(message.content[1].type, 'text')
   })
 
   // ============================================================== CORE-5 a repeat of a queued send (ST)
@@ -306,12 +311,16 @@ export function registerAnswerAttachmentCases() {
     const w = await cardsWorld(t, admitter())
     const cardId = await w.ask(Q.free)
     const cards = () => [cardOf(cardId, wire(Q.free.id, [], 'FBTEST queued'))]
-    await w.send(cards(), { admit: false, attachments: [PART.png, PART.file] })
+    const body = w.submission(cards(), [PART.png, PART.file])
+    assert.deepEqual(await w.questions.answer(body), accepted)
+    w.take()
+    const pending = w.queue.pending()
     const after = queued(w)
-    assert.deepEqual(await w.questions.answer(cards(), [PART.png, PART.file]), { ok: true }, 'the exact repeat')
+    assert.deepEqual(await w.questions.answer(body), accepted, 'the exact repeat')
     assert.equal(queued(w), after, 'the exact repeat sent a new message')
     for (const [label, parts] of [['[png] only', [PART.png]], ['reordered', [PART.file, PART.png]], ['without attachments', undefined]]) {
-      const out = parts === undefined ? await w.questions.answer(cards()) : await w.questions.answer(cards(), parts)
+      const out = await w.questions.answer({ ...body, attachments: parts })
+      assert.deepEqual(w.queue.pending(), pending)
       assert.deepEqual(out, refused(CODE.alreadySettled), label)
       assert.equal(queued(w), after, label + ': something was sent')
     }
@@ -320,8 +329,8 @@ export function registerAnswerAttachmentCases() {
   // ============================================================== CORE-4 the admission check of a projected card (DT)
   const AS_RECORDED = Object.freeze([
     ['identical content (control)', (content) => content, true],
-    ['the attachment blocks dropped', (content) => content.slice(0, 1), false],
-    ['the blocks reordered', (content) => [content[0], ...content.slice(1).reverse()], false],
+    ['the attachment blocks dropped', (content) => content.slice(0, 2), false],
+    ['the blocks reordered', (content) => [...content.slice(0, 2), ...content.slice(2).reverse()], false],
     ['one attachmentId changed', (content) => [...content.slice(0, -1), { ...content.at(-1), attachment: { ...content.at(-1).attachment, attachmentId: 'fbtest-att-other' } }], false],
     ['an extra block', (content) => [...content, blockOf(PART.jpegNamed)], false],
   ])
@@ -331,7 +340,7 @@ export function registerAnswerAttachmentCases() {
       const { source } = w.project([projectedCard(P.card, Q.single)])
       const answer = wire(Q.single.id, ['Stable'])
       const reply = await w.send([cardOf(P.card, answer)], { admit: false, attachments: [PART.png, PART.file] })
-      assert.equal(reply.content.length, 3, 'precondition: text and two blocks')
+      assert.equal(reply.content.length, 4, 'precondition: text and two blocks')
       await w.admit(reply, recorded(structuredClone(reply.content)))
       if (accepted) {
         assert.deepEqual(source.calls, [{ cardId: P.card, questionId: Q.single.id, selected: ['Stable'] }])

@@ -4,15 +4,16 @@
  * scheduler only while a compatible `fishballInstance` is bound. Its browser half is client.js.
  */
 import { defineDomain } from '@deepseek-ai/dsh-storage-domain'
-import { agentIdle, createIdleWake, onAgentIdle } from 'fishball-shared/idle-wake'
-import { followInstance, reportCoreMissing } from 'fishball-shared/instance-follower'
+import { decodeWakeSource, WAKE_ORIGIN } from 'fishball-shared/wake-source'
+import { followInstance, reportCoreMissing, sameInstance } from 'fishball-shared/instance-follower'
 import { END_REASON } from './src/constants/closes.js'
 import { HOST, NAMESPACE } from './src/constants/host.js'
-import { LOG, TEXT } from './src/constants/presentation.js'
-import { PAUSE_REASON, SCHEDULE } from './src/constants/scheduling.js'
+import { LOG } from './src/constants/presentation.js'
+import { BOARD_QUEUE, SCHEDULE } from './src/constants/scheduling.js'
 import { CODE } from './src/constants/transitions.js'
 import { openStore, resetRetiredBoards } from './src/store.js'
-import { migrateBoard } from './src/migration.js'
+import { refusal } from './src/input.js'
+import { importBoardFacts, migrateBoard } from './src/migration.js'
 import { boardLimits } from './src/limits.js'
 import { createModelPort } from './src/model.js'
 import { createSessions } from './src/sessions.js'
@@ -22,13 +23,12 @@ import { newId, unpaused } from './src/board-context.js'
 import { registerPanels } from './src/panels.js'
 import { createTools } from './src/tools.js'
 import { createWatchAuthor, createWatchRunner } from './src/watch-runner.js'
-import { createReturns } from './src/updater.js'
+import { createReturns, returnRegistration } from './src/updater.js'
 import { registerRoutes } from './src/routes.js'
 import { registerPrompt } from './src/prompt.js'
 import { activeBindings, closeBindings } from './src/tasks.js'
 import { claimOf } from './src/projects.js'
 
-const INITIAL_CYCLE = 'initial'
 /**
  * Close the active bindings `match` selects, as `reason`; a failed write leaves them for the next
  * inventory. A Project deletion's claimed bindings are left to that deletion's own close.
@@ -37,10 +37,15 @@ const closeUnclaimed = (store, match, reason, at) => store.change((doc) => {
   const next = closeBindings(doc, (item) => !claimOf(doc)?.tasks.has(item.taskId) && match(item), reason, at)
   return next === doc ? {} : { doc: next }
 }).catch(() => {})
-const canRepeatAfter = (event) => event?.data?.reason?.kind === undefined || event.data.reason.kind === HOST.outcomeCompleted
-/** A turn the host cut (restart, crash) settles the manager at setup like a completed one, keyed by its seq so a reload finds it spent. */
-const cutByHost = (event) => event?.data?.reason?.kind === HOST.interrupted
-  || (event?.data?.reason?.kind === HOST.aborted && event.data.reason.reason?.kind === HOST.hostCancel)
+
+/** Only the owner's admitted prompt or an admitted card answer lifts Stop, never a direct channel. */
+function resumesBoard(message) {
+  const items = decodeWakeSource(message)
+  if (message?.source?.kind === HOST.humanSource) return items.some((item) => item.origin === WAKE_ORIGIN.owner)
+  if (!Array.isArray(message?.content) || items.length !== message.source?.items?.length) return false
+  return items.some(({ origin, blocks }) => origin === WAKE_ORIGIN.cardAnswer && blocks
+    && blocks[0] < blocks[1] && blocks[1] <= message.content.length)
+}
 
 export const name = NAMESPACE
 export { Config } from './src/config.js'
@@ -75,44 +80,70 @@ export async function apply(ctx, config) {
   ctx.effect(() => store.onChange(notifyChanged))
   ctx.effect(() => registerRoutes(ctx, { service: () => bound, models: modelList, onBoard }))
 
-  // Never mount writers, reconciliation or schedulers before the earlier boards are retired.
   if (!ready) return
   const binding = followInstance(ctx, HOST, (instance) => {
-    const current = () => (ctx.get(HOST.service) === instance ? instance : undefined)
-    const disposers = []
     let disposed = false
-    let live
+    const current = () => (!disposed && sameInstance(ctx.get(HOST.service), instance) ? instance : undefined)
+    const disposers = []
+    const dispose = () => {
+      disposed = true
+      for (const release of disposers.splice(0).reverse()) { try { release() } catch { /* each disposer runs */ } }
+    }
+    // followInstance detaches synchronously, even while the journal or import is outstanding.
+    void attach(instance, current, disposers).catch((error) => {
+      if (!current()) return
+      dispose()
+      logger.warn(LOG.resetFailed, error?.code ?? error?.message ?? error?.name)
+    })
+    return dispose
+  })
+  reportCoreMissing(ctx, HOST, binding, () => logger.warn(LOG.coreMissing))
+
+  async function attach(instance, current, disposers) {
+    const { manager } = instance
+    if (typeof manager?.enqueueWake !== 'function' || typeof manager.onTurnEnd !== 'function') throw refusal(CODE.unavailable)
     let pollContext
-    /** Raised by every manager turn start: a setup's refresh begun before it is void. */
-    let turnGeneration = 0
-    /**
-     * Each completed turn's stop reaches the scheduler only through fishball-shared's idle wake, the one
-     * trigger every persistent wake uses (the owner, 2026-12-09; docs/design/wake-unified): as soon as
-     * Fishball is idle after its latest turn, with no fixed wait (the owner, 2026-12-10; docs/design/wake-idle-trigger).
-     */
-    const idleWake = createIdleWake({ now, isIdle: () => agentIdle(live), onDue: (due) => void stopped(due).catch((error) => logger.warn(LOG.notifyFailed, error?.code ?? error?.message)) })
-    disposers.push(() => { disposed = true; idleWake.dispose() })
-    const deliverable = (doc) => doc.paused === null && live?.status === HOST.idle
+    const managerScope = () => current() && pollContext && manager.sessionId?.() === pollContext.agent.session.id ? pollContext : undefined
+    const sessionsChanged = () => {
+      if (!current()) return
+      notifyChanged()
+      void scheduler.evaluate()
+    }
     const sessions = createSessions({
-      instance: current, logger, onIdle: (...session) => returns.awaitReturn(...session),
-      onChange: () => { notifyChanged(); void scheduler.evaluate() },
-      onGone: (targetId, endpointEpoch, listed) => void closeUnclaimed(store, (item) => item.targetId === targetId && item.endpointEpoch === endpointEpoch && !listed.has(item.sessionId), END_REASON.released, now()),
+      instance: current, logger, onIdle: (...session) => current() && returns.awaitReturn(...session),
+      onChange: sessionsChanged,
+      onGone: (targetId, endpointEpoch, listed) => {
+        if (!current()) return
+        void closeUnclaimed(store, (item) => item.targetId === targetId && item.endpointEpoch === endpointEpoch && !listed.has(item.sessionId), END_REASON.released, now())
+      },
     })
     const stateOf = (item) => sessions.stateOf(item.targetId, item.endpointEpoch, item.sessionId)
-    disposers.push(...registerPanels({ instance, current, store, onBoard, stateOf, now, logger, owner: () => bound }))
+    // The registration barrier (audit M3): the return interceptor is registered here, synchronously on
+    // attach, before the first await. Attach runs when core publishes its instance, and core runs its
+    // connector recovery (events.recover) only at app ready, so a persisted task-session return is
+    // re-offered to this plugin instead of being redirected to Fishball as an unavailable plugin's.
+    // Its handler waits until the board's wake migration below is done and the returns exist; a
+    // binding that ends first rejects that wait, so the held event falls back to Fishball once.
+    const returnsReady = Promise.withResolvers()
+    returnsReady.promise.catch(() => {})
+    disposers.push(instance.events.intercept(returnRegistration(store), async (event, ctl) => (await returnsReady.promise).intercept(event, ctl)))
+    disposers.push(() => returnsReady.reject(refusal(CODE.unavailable)))
+    // No writers, publication or recovery before the old notices have durable queue identities.
+    // Core authenticates this call as the board producer; the traced instance carries our context.
+    const ports = await instance[BOARD_QUEUE.member]?.open?.()
+    if (!current()) return
+    if (!ports) throw refusal(CODE.unavailable)
+    await importBoardFacts(store, { ...ports, stateOf })
+    if (!current()) return
+
+    const sourceChanged = (view) => instance[BOARD_QUEUE.member].setSource(view)
     const scheduler = createScheduler({
-      store, stateOf, deliverable, now, newId, logger, settled: () => idleWake.quiet(),
-      notify: async (input) => {
-        const receipt = await instance.manager.notify(input)
-        // A wake core accepted starts a Fishball turn: until it ends Fishball is not idle, so an earlier stop is
-        // superseded (that turn's end brings its own), as a turn start does; also before its turn/start arrives.
-        if (input.wake) { idleWake.turnStarted(); idleWake.cancel() }
-        return receipt
-      },
-      runPoll: createWatchRunner({ newId, context: () => !disposed && current() && live?.status === HOST.idle && pollContext
-        && instance.manager.sessionId?.() === pollContext.agent.session.id ? pollContext : undefined }),
+      store, stateOf, manager, changed: sourceChanged, now, newId, logger,
+      runPoll: createWatchRunner({ newId, context: managerScope }),
     })
-    disposers.push(() => scheduler.dispose())
+    disposers.push(() => sourceChanged(undefined), () => scheduler.dispose())
+    disposers.push(manager.onTurnEnd((fact) => { if (current()) void scheduler.evaluate(fact) }))
+    disposers.push(...registerPanels({ instance, current, store, onBoard, stateOf, now, logger, owner: () => bound }))
     const service = createService({ store, sessions, stateOf, scheduler, instance: current, model, now, limits })
     // First on the close queue, before any route or tool can start a close over its journal.
     void service.recoverClose().catch(() => {})
@@ -125,106 +156,47 @@ export async function apply(ctx, config) {
      * nothing: its bindings stay, unknown.
      */
     async function refresh() {
-      if (disposed) return
+      if (!current()) return
       const targets = sessions.targets()
       const retired = (item) => targets.some((each) => each.targetId === item.targetId && each.endpointEpoch !== item.endpointEpoch && each.state === HOST.targetConnected)
       await closeUnclaimed(store, retired, END_REASON.retired, now())
-      await sessions.refreshAll(sessions.targets().filter((target) => target.state === HOST.targetConnected))
+      if (current()) await sessions.refreshAll(sessions.targets().filter((target) => target.state === HOST.targetConnected))
     }
     // Polled only while something is attached: unattached sessions need no timer of their own.
     const poll = setInterval(() => { if (activeBindings(store.read()).length > 0) void refresh() }, SCHEDULE.pollMs)
     poll.unref?.()
     disposers.push(() => clearInterval(poll))
     // At startup and on target changes: refresh, then finish a Project deletion a restart interrupted.
-    const refreshAndSweep = () => { void refresh().then(service.recoverDeletion).catch(() => {}).then(() => scheduler.evaluate()) }
-    // A target's connection is part of each of its sessions' observed state (sessions.js: not connected reads
-    // unknown), and a target that went away is not read again: republish the board and review rows now. They
-    // used to ride on the scheduler's rewrite of an unchanged board, which no longer happens (review 2026-12-08 F3).
-    const targetsChanged = () => { notifyChanged(); refreshAndSweep() }
+    const refreshAndSweep = () => { void refresh().then(() => current() && service.recoverDeletion()).catch(() => {}) }
+    // A disconnected target reads unknown and is no longer polled: recheck without waiting for inventory.
+    const targetsChanged = () => { sessionsChanged(); refreshAndSweep() }
     disposers.push(instance.ui?.targets?.onChange?.(targetsChanged) ?? (() => {}))
 
     // Returns: attached sessions' turn-finished belong to the board (no competing core wake).
     const returns = createReturns({ store, sessions, scheduler, model, judgeStep: service.judged, instance: current, now, logger })
-    disposers.push(instance.events.intercept(returns.registration, (event, ctl) => returns.intercept(event, ctl)))
+    returnsReady.resolve(returns)
     disposers.push(instance.events.observeTurnFinished((event) => returns.observe(event)))
 
-    /**
-     * Fishball is idle after a turn: evaluate its stop (`payload`; undefined after a failed turn, which is
-     * no stop but may still hand off a wake reserved before it). Not idle any more after the refresh: ask again,
-     * unless a turn start withdrew it.
-     */
-    async function stopped({ payload: stopKey, still, again }) {
-      if (disposed) return
-      await refresh()
-      if (!still()) return again()
-      await scheduler.evaluate(stopKey)
-    }
-    disposers.push(instance.manager.registerSetup(NAMESPACE, (agentCtx, agent) => {
-      live = agent
-      // Frames carry the manager's session id; nothing on the board changes with it (no scheduler rewrite since F3).
+    disposers.push(manager.registerSetup(NAMESPACE, (agentCtx, agent) => {
+      // Frames carry the manager session id; the board itself is instance-scoped.
       notifyChanged()
       const pollLifetime = new AbortController()
       const pollScope = { ctx: agentCtx, agent, signal: pollLifetime.signal }
       pollContext = pollScope
-      const isManager = (exec) => !disposed && current() && exec?.agent === agent && instance.manager.sessionId?.() === agent.session.id
+      const isManager = (exec) => exec?.agent === agent && managerScope() === pollScope
       const writeWatchHook = createWatchAuthor({ ctx: agentCtx, board: service, isManager })
       for (const tool of createTools({ service, isManager, notManager: { ok: false, code: CODE.notManager }, writeWatchHook })) agentCtx.tools.register(tool)
       registerPrompt(agentCtx, agent, store)
       agentCtx.on(HOST.sessionEvent, (session, event) => {
-        if (session !== agent.session) return
-        if (event.type === HOST.userMessage && event.data?.source?.kind === HOST.humanSource) {
-          // The owner's own next message lifts the Stop latch.
-          void store.change(unpaused).catch(() => {})
-          return
-        }
-        // A new turn supersedes any stop held so far: only this turn's own end may wake Fishball next,
-        // so a failed turn is still no stop.
-        if (event.type === HOST.turnStart) {
-          turnGeneration += 1
-          idleWake.turnStarted()
-          idleWake.cancel()
-          void scheduler.evaluate(null)
-          return
-        }
-        if (event.type !== HOST.turnEnd) return
-        // Every turn end arms the idle trigger again, a failed or stopped one too.
-        idleWake.turnEnded(event.time)
-        const reason = event.data?.reason
-        if (reason?.kind === HOST.aborted && reason.reason?.kind === HOST.humanCancel) {
-          // The owner's Stop pauses automatic delivery until they speak or resume, and is no stop that continues work.
-          void store.change((doc) => ({ doc: { ...doc, heldStop: null, paused: { reason: PAUSE_REASON.ownerStop, at: now() } } })).catch(() => {})
-          return
-        }
-        // Every completed turn is a stop (a notice-only one too); a failed turn is not (the owner, 2026-12-05), but the
-        // idle after it still ends in an evaluation, so a wake reserved before it is handed off (mayHandOff, scheduler.js).
-        idleWake.request(canRepeatAfter(event) ? agent.session.id + TEXT.keySeparator + event.seq : undefined)
-      })
-      onAgentIdle(agentCtx, agent, () => {
-        // The agent still reads running at turn/end: a stop already due goes on this idle edge.
-        idleWake.poke()
-        void scheduler.evaluate()
+        if (event.type !== HOST.userMessage || session !== agent.session || managerScope() !== pollScope) return
+        if (resumesBoard(event.data)) void store.change(unpaused).then(({ before, after }) => {
+          if (before !== after) void scheduler.evaluate()
+        }).catch((error) => logger.warn(SCHEDULE.factFailed, error?.code ?? error?.name))
       })
       agentCtx.effect(() => () => {
-        // A stop belongs to the agent whose turn ended: the next manager agent starts from its own.
-        idleWake.cancel()
         pollLifetime.abort()
         if (pollContext === pollScope) pollContext = undefined
-        if (live === agent) live = undefined
         notifyChanged()
-      })
-      // A restart cuts the running turn; dropping that end left an idle Fishball unwoken after the restart.
-      const lastStop = agent.session.snapshotEvents?.().findLast((event) => event.type === HOST.turnEnd)
-      const bootstrap = canRepeatAfter(lastStop) || cutByHost(lastStop) ? agent.session.id + TEXT.keySeparator + (lastStop?.seq ?? INITIAL_CYCLE) : undefined
-      const generation = turnGeneration
-      void refresh().then(() => {
-        // A turn running at setup settles by its own end; one started during this refresh superseded the setup's stop.
-        if (disposed || generation !== turnGeneration) return
-        if (agent.status === HOST.idle) {
-          // Idle at setup, as after any turn: the stop goes at once.
-          idleWake.turnEnded(lastStop?.time ?? now())
-          idleWake.request(bootstrap)
-        }
-        return scheduler.evaluate(null)
       })
     }))
 
@@ -238,8 +210,8 @@ export async function apply(ctx, config) {
       onChange: onBoard,
     })
     if (topic) disposers.push(topic)
+    // Bootstrap never reconstructs turn ends. A slow target must not stall unrelated deadlines.
+    void scheduler.evaluate()
     refreshAndSweep()
-    return () => { for (const dispose of disposers.splice(0).reverse()) { try { dispose?.() } catch { /* each disposer runs */ } } }
-  })
-  reportCoreMissing(ctx, HOST, binding, () => logger.warn(LOG.coreMissing))
+  }
 }

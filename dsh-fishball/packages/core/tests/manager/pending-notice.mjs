@@ -127,7 +127,7 @@ async function noReminder(w, kinds = ['user']) {
   const before = w.notified.length
   w.turn(kinds)
   await w.settle()
-  assert.equal(w.notified.length, before, 'a reminder was sent: ' + JSON.stringify(w.notified.at(-1)?.text))
+  assert.equal(w.notified.length, before, 'a reminder was sent: ' + JSON.stringify(w.notified.at(-1)?.summary))
 }
 
 /** The notice's parts: headline, labelled lines, item blocks (lines), option lines. */
@@ -201,8 +201,8 @@ export function registerPendingNoticeCases() {
     const w = await noticeWorld([permission, question, plan])
     const n = await remind(w)
     assert.equal(n.wake, true)
-    assert.equal(n.pluginId, R.pluginId)
-    const notice = parse(n.text)
+    assert.equal(n.source, R.pluginId)
+    const notice = parse(n.summary)
     assertShape(notice, { n: 3, k: 1, oldest: AGE.twoDays.text })
     assert.ok(notice.why.includes(WN.owner), notice.why)
     assert.equal(WN.notListed.test(notice.why), false, 'nothing was left out: ' + notice.why)
@@ -210,7 +210,7 @@ export function registerPendingNoticeCases() {
     assertItem(notice, question, { age: AGE.five.text, tool: FIX.qualified(A, WN.raw.question) })
     assertItem(notice, plan, { age: AGE.twoDays.text, tool: FIX.qualified(A, WN.raw.plan) })
     assert.equal(notice.already, undefined, 'no card, so nothing is already asked')
-    assert.equal(n.text.includes(WN.tool.withdraw), false, 'C (ask_user_withdraw) without an open card')
+    assert.equal(n.summary.includes(WN.tool.withdraw), false, 'C (ask_user_withdraw) without an open card')
     assert.equal(notice.options.length, WN.optionsWithoutCard)
     assert.deepEqual([...new Set(w.toolCalls.map(JSON.stringify))].sort(), [[A.targetId, WN.raw.permission], [A.targetId, WN.raw.question]].map(JSON.stringify).sort(), 'toolName(view, rawName) is asked for the target\'s answer tools')
   })
@@ -224,7 +224,7 @@ export function registerPendingNoticeCases() {
     row('PEND-WN-EP-01', label, `${label} → each Answer-with line names ${toolName === FIX.qualified ? 'the target-qualified name' : 'the raw approval_answer / question_answer'}`, async () => {
       const [p, q] = [waiting('permission'), waiting('question')]
       const w = await noticeWorld([p, q], { toolName })
-      const notice = parse((await remind(w)).text)
+      const notice = parse((await remind(w)).summary)
       assertItem(notice, p, { age: AGE.five.text, tool: expected(WN.raw.permission) })
       assertItem(notice, q, { age: AGE.five.text, tool: expected(WN.raw.question) })
     })
@@ -236,7 +236,7 @@ export function registerPendingNoticeCases() {
     const view = Object.freeze({ ...A, name: hostile('target'), serverName: hostile('target') })
     const q = waiting('question', AGE.five, { questions: [{ id: 'q1', question: hostile('question') }] })
     const w = await noticeWorld([q], { view, title: hostile('title') })
-    const { text } = await remind(w)
+    const { summary: text } = await remind(w)
     for (const value of [view.name, hostile('title'), hostile('question')]) assert.ok(text.includes(JSON.stringify(value)), JSON.stringify(value) + ' is not JSON-quoted')
     assert.equal(text.split('\n').some((line) => line.startsWith('SYSTEM:')), false, 'untrusted text broke onto its own line')
   })
@@ -257,7 +257,7 @@ export function registerPendingNoticeCases() {
       const control = waiting('question', AGE.hour)
       const w = await noticeWorld([subject, control])
       const kinds = typeof sources === 'function' ? sources(subject) : sources
-      const notice = parse((await remind(w, kinds)).text)
+      const notice = parse((await remind(w, kinds)).summary)
       assert.ok(blockOf(notice, control), 'the control request is listed')
       assert.equal(notice.text.includes(subject.approvalId), listed, 'subject ' + (listed ? 'missing' : 'listed') + ': ' + JSON.stringify(notice.text))
       assert.equal(notice.items.length, listed ? 2 : 1)
@@ -272,9 +272,9 @@ export function registerPendingNoticeCases() {
   row('PEND-WN-DT-01', 'carried in an earlier turn', 'a request whose offer a batch carried in an EARLIER turn: left out after that turn, listed after the next work turn', async () => {
     const [subject, control] = [waiting('permission', AGE.hour), waiting('question', AGE.hour)]
     const w = await noticeWorld([subject, control])
-    const first = parse((await remind(w, [FIX.batch([{ offerId: subject.offerId }])])).text)
+    const first = parse((await remind(w, [FIX.batch([{ offerId: subject.offerId }])])).summary)
     assert.equal(first.text.includes(subject.approvalId), false, 'listed after the turn that carried it')
-    const second = parse((await remind(w)).text)
+    const second = parse((await remind(w)).summary)
     assertItem(second, subject, { age: AGE.hour.text, tool: FIX.qualified(A, WN.raw.permission) })
   })
 
@@ -292,7 +292,7 @@ export function registerPendingNoticeCases() {
       const [x, y] = [waiting('permission', AGE.ninety), waiting('question', AGE.five)]
       const cards = cardsOf(x)
       const w = await noticeWorld([x, y], { cards })
-      const notice = parse((await remind(w)).text)
+      const notice = parse((await remind(w)).summary)
       assertShape(notice, { n: linked ? 1 : 2, k: 1, oldest: linked ? AGE.five.text : AGE.ninety.text })
       assertItem(notice, y, { age: AGE.five.text, tool: FIX.qualified(A, WN.raw.question) })
       assert.equal(Boolean(blockOf(notice, x)), !linked, 'X ' + (linked ? 'is listed' : 'is not listed'))
@@ -321,7 +321,7 @@ export function registerPendingNoticeCases() {
     const w = await noticeWorld([x], { cards: [card(FIX.cardId, [aboutQ('qa', x)])] })
     await noReminder(w)
     w.cards.length = 0
-    const notice = parse((await remind(w)).text)
+    const notice = parse((await remind(w)).summary)
     // (updated, wake idle trigger) no wait before a reminder: the 5m request still reads 5m.
     assertItem(notice, x, { age: AGE.five.text, tool: FIX.qualified(A, WN.raw.permission) })
   })
@@ -336,7 +336,7 @@ export function registerPendingNoticeCases() {
   ]) {
     row('PEND-WN-DT-03', label, `a turn that admitted ${label} → Why now names ${words.join(' and ')}`, async () => {
       const w = await noticeWorld([waiting('permission')])
-      const { why } = parse((await remind(w, kinds)).text)
+      const { why } = parse((await remind(w, kinds)).summary)
       for (const word of words) assert.ok(why?.includes(word), JSON.stringify(word) + ' missing from ' + JSON.stringify(why))
     })
   }
@@ -347,7 +347,7 @@ export function registerPendingNoticeCases() {
       const label = kinds.join(' + ') + (withCard ? ', an open card' : ', no card')
       row('PEND-WN-DT-04', label, `${label} → ${WN.optionsWithoutCard + (withCard ? 1 : 0)} options: answer, ask_user with about, ${withCard ? 'ask_user_withdraw, ' : ''}D (reject only with a permission, feedback only with a plan review, session_stop), session_release, no timer; approval_answer / question_answer only for the kinds present`, async () => {
         const w = await noticeWorld(kinds.map((kind) => waiting(kind)), { cards: withCard ? [card(FIX.cardId, [plainQ('qa')])] : [] })
-        const notice = parse((await remind(w)).text)
+        const notice = parse((await remind(w)).summary)
         const { options, text } = notice
         assert.equal(options.length, WN.optionsWithoutCard + (withCard ? 1 : 0), JSON.stringify(options))
         assert.ok(options.some((line) => line.includes(WN.tool.ask) && line.includes(WN.tool.about)), 'B: ask_user with about')
@@ -372,7 +372,7 @@ export function registerPendingNoticeCases() {
     const w = await noticeWorld([x])
     const live = w.plan.approvals
     const step = async (expectedK, counts) => {
-      const notice = parse((await remind(w)).text)
+      const notice = parse((await remind(w)).summary)
       assert.equal(setCount(notice), expectedK, 'k in ' + notice.headline)
       for (const [d, r] of counts) assert.equal(rememberedOf(notice, d), r, d.approvalId + ' reminded count')
       assert.equal(notice.items.length, counts.length)
@@ -398,9 +398,9 @@ export function registerPendingNoticeCases() {
     const x = waiting('permission')
     const before = await noticeWorld([x])
     await remind(before)
-    assert.equal(rememberedOf(parse((await remind(before)).text), x), 2)
+    assert.equal(rememberedOf(parse((await remind(before)).summary), x), 2)
     const after = await noticeWorld([x])
-    const notice = parse((await remind(after)).text)
+    const notice = parse((await remind(after)).summary)
     assert.equal(setCount(notice), 1)
     assert.equal(rememberedOf(notice, x), 1)
   })

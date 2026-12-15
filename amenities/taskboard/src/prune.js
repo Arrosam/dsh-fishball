@@ -32,7 +32,9 @@ function referencedTasks(doc, before) {
   const was = new Map(before.tasks.map((task) => [task.id, task]))
   for (const task of doc.tasks) if (isClosed(task) && !(was.has(task.id) && isClosed(was.get(task.id)))) ids.add(task.id)
   for (const id of claimOf(doc)?.tasks ?? []) ids.add(id)
-  for (const item of doc.outbox) for (const id of item.taskIds ?? []) ids.add(id)
+  for (const item of doc.outbox ?? Object.values(doc.facts)) for (const id of item.taskIds ?? []) ids.add(id)
+  // An approval still needs its task after the durable enqueue, until admission or withdrawal.
+  for (const [id, wake] of Object.entries(doc.wakes)) if (wake.approval) ids.add(id)
   return ids
 }
 

@@ -10,9 +10,8 @@
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
-import { CONTRIBUTED_TYPE_PREFIX, EVENT_TYPE } from 'fishball-test-helpers/connector-contract/mcp-schema'
 import { DSH_PAGE } from 'fishball-test-helpers/scripted-page'
-import { CONNECT, GUARDS, HOSTED_IMPORT, WAKE } from '../../contracts/constants.js'
+import { CONNECT, GUARDS, HOSTED_IMPORT } from '../../contracts/constants.js'
 
 const PACKAGE_DIR = path.join(import.meta.dirname, '..', '..')
 
@@ -141,23 +140,12 @@ export const PATH = Object.freeze({
   quickAccessUrl: Object.freeze(['quickAccessUrl']),
   clientMetadataUrl: Object.freeze(CONNECT.setting.split('.')),
   wakeWindow: Object.freeze(['wake', 'quietWindowSeconds']),
-  wakeBatch: Object.freeze(['wake', 'maxBatch']),
-  wakeClass: (type) => Object.freeze(['wake', 'classes', type]),
   /** The removed Exposed URL: a stale stored value nothing reads. */
   staleExposedUrl: Object.freeze(['exposure', 'url']),
 })
 
-/** The 13 event types of the events card (WAKE-BATCH: K1's types plus the watchdog's drift) and their default class. */
-const DRIFT = CONTRIBUTED_TYPE_PREFIX + 'dsh-connector-watchdog.drift'
-const SILENT = Object.freeze([EVENT_TYPE.state, EVENT_TYPE.settlement, EVENT_TYPE.retirement])
-export const EVENTS = Object.freeze({
-  class: WAKE.class,
-  types: Object.freeze([EVENT_TYPE.permission, EVENT_TYPE.question, EVENT_TYPE.planReview, EVENT_TYPE.turnFinished, EVENT_TYPE.handover, EVENT_TYPE.takeback, EVENT_TYPE.message, EVENT_TYPE.notice, EVENT_TYPE.ask, DRIFT, ...SILENT]),
-  silent: SILENT,
-  defaultOf: (type) => (SILENT.includes(type) ? WAKE.class.silent : WAKE.class.wake),
-})
-/** WAKE-BATCH defaults (the approved design): quiet window 10 s, largest batch 20. */
-export const WAKE_DEFAULT = Object.freeze({ quietWindowSeconds: 10, maxBatch: 20 })
+/** ARCH: a single volatile wake setting, in whole seconds. */
+export const DELAY = Object.freeze({ default: 10, max: 2_147_483 })
 
 /** Core's page routes (document-relative) and the hosted child's launch routes (IMPLEMENTATION.md). */
 const relative = (p) => p.replace(/^\//, '')

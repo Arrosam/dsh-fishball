@@ -13,23 +13,20 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { importDsh } from 'fishball-test-helpers/dsh'
 import { settle } from 'fishball-test-helpers/wait'
 import { FISHBALL_HOST } from 'fishball-shared/instance-follower'
-import { UI_INSTANCE } from 'fishball-shared/ui-seam'
+import { SEAM_PAGE_STREAM, UI_INSTANCE } from 'fishball-shared/ui-seam'
 import { SUBJECT } from '../pairing/constants.mjs'
 
-/** An instance of `apiVersion` whose member reads are recorded; every member is a harmless no-op proxy. */
+/** The service itself must have a raw identity. Observe the page capability
+ * actually consumed by the row, not a proxy that Cordis did not create. */
 function spyInstance(apiVersion) {
   const reads = []
-  const quiet = () => new Proxy(function quiet() { return quiet.proxy }, {
-    get: (_t, name) => (typeof name === 'symbol' || name === 'then' ? undefined : quiet()),
-    apply: () => undefined,
-  })
-  const instance = new Proxy({ apiVersion }, {
-    get(target, name) {
-      if (name === 'apiVersion') return apiVersion
-      if (typeof name === 'string') reads.push(name)
-      return typeof name === 'symbol' || name === 'then' ? undefined : quiet()
+  const instance = {
+    apiVersion,
+    get [SEAM_PAGE_STREAM.member]() {
+      reads.push(SEAM_PAGE_STREAM.member)
+      return { register: () => () => {} }
     },
-  })
+  }
   return { instance, reads }
 }
 

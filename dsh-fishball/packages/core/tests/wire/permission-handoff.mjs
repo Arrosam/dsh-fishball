@@ -10,6 +10,7 @@
  *   ask_user is announced once per target.
  * The implementation was not read; only public surfaces (routes, the manager's tools, the fakes' calls).
  */
+import { submission } from '../asks/submission.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { caseTest } from 'fishball-test-helpers/cases'
@@ -226,7 +227,8 @@ const noticeRow = () => caseTest(OWN_NOTICE.id, 'standalone, three questions', "
   await sleep(MULTI.budget.quietMs)
   for (const target of [office, lab]) assert.deepEqual(calls(target.remote, HANDOFF.notify), [expected], target.source.name)
   const answer = [{ id: OWN_NOTICE.questions[1].id, selected: [], custom: 'FBTEST-C ok' }]
-  const result = await world.route(MULTI.askAnswerRoute, { cardId: filed.cardId, answers: answer })
+  const { frame } = await world.firstFrame(MULTI.askEventsRoute)
+  const result = await world.route(MULTI.askAnswerRoute, submission(frame, [{ cardId: filed.cardId, answers: answer }]))
   assert.equal(result.json?.ok, true, result.text)
   const [request] = await endTurn(world)
   assert.ok(request, 'the normal chat turn must reach the model')

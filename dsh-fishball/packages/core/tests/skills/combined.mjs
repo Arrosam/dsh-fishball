@@ -4,13 +4,14 @@ import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { importBound } from 'fishball-test-helpers/bind'
 import { packageByName, WORKSPACE_ROOT } from 'fishball-test-helpers/packages'
+import { installLoader, loadCaller } from '../manager/traced-receiver.mjs'
 import { openHost, openSdk } from '../manager/ptc-host.mjs'
 import { CONTRACT } from './constants.mjs'
 import { childBase, skModules } from './harness.mjs'
 
 export const CORE = packageByName('fishball-core')
 const HOST = Object.freeze({
-  agent: 'dsh-agent', loader: 'dsh-tool-skill', service: 'fishballInstance', main: './main',
+  agent: 'dsh-agent', loader: 'dsh-tool-skill', caller: 'fbtest-standard-skills', main: './main',
   preStep: 'agent/pre-step', enter: 'enter', catalog: 'skill-catalog', skill: 'skill',
   scratch: path.join(WORKSPACE_ROOT, '.runtime', 'skill-fixtures'),
   copy: Object.freeze(['src', 'contracts', 'package.json']),
@@ -37,13 +38,14 @@ export async function combined(t, { dirs, ptc = false, packageDir = CORE.abs } =
   const main = await importBound(path.join(packageDir, CORE.manifest.exports[HOST.main]))
   const { ctx, close } = await openHost(sdk, home)
   t.after(close)
+  await installLoader(ctx)
   await ctx.plugin(registry.SkillRegistry).await()
   await ctx.plugin(await sdk.host(HOST.loader), {}).await()
 
   async function mount() {
     const row = ctx.plugin(main, { ptc })
     await row.await()
-    const manager = ctx.get(HOST.service).manager
+    const { instance: { manager } } = await loadCaller(ctx, HOST.caller)
     const agent = ctx.agents.get(await manager.ensureSession())
     assert.ok(agent, 'expected a live manager')
     const execute = (name, args) => {

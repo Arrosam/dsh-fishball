@@ -3,6 +3,7 @@
  * and the host-forced statuses. Pure: each takes the document and returns the next one (the same object
  * when nothing changed); the caller passes the clock, ids and observed session states (`stateOf`).
  */
+import { isDeepStrictEqual } from 'node:util'
 import { ID, LIMITS } from './constants/persistence.js'
 import { ACTIVITY, TEXT } from './constants/presentation.js'
 import { BLOCKED_REASON, CLOSED_STATUSES, DERIVED_ORDER, isWatching, STATUS } from './constants/statuses.js'
@@ -88,7 +89,35 @@ export function withTasks(doc, next, { at, blockedReason }) {
 }
 
 export const withTask = (doc, task, next) => ({ ...doc, tasks: doc.tasks.with(doc.tasks.indexOf(task), next) })
-export const withNotice = (doc, notice) => ({ ...doc, outbox: [...doc.outbox, notice] })
+/**
+ * A one-off board fact is part of the action's own write, not something inferred later from
+ * activity. Its noticeId identifies the occurrence until durable publication. The instruction
+ * and current approval have a longer domain lifetime (follow-ups and approval validity).
+ */
+export function withNotice(doc, notice) {
+  // Only the pre-cutover writer sees the old format, never a board bound to the queue.
+  if (!doc.facts) return { ...doc, outbox: [...doc.outbox, notice] }
+  const prior = doc.facts[notice.noticeId]
+  if (prior) {
+    if (!isDeepStrictEqual(prior, notice)) throw refusal(CODE.unavailable)
+    return doc
+  }
+  return { ...rememberNotice(doc, notice), facts: { ...doc.facts, [notice.noticeId]: notice } }
+}
+
+/** Action identity also seeds the eligibility edge so the same transition isn't nudged twice. */
+export function rememberNotice(doc, { noticeId, taskIds, stepId, instruction, text, closed, watchId, entry, wake }) {
+  if (!wake || !(instruction || closed || watchId || entry)) return doc
+  const wakes = { ...doc.wakes }
+  for (const taskId of taskIds) {
+    const id = stepId ?? taskId
+    const change = closed ? { approval: noticeId } : {
+      edge: noticeId, ...(instruction ? { owner: { noticeId, text } } : {}),
+    }
+    wakes[id] = { ...wakes[id], ...change }
+  }
+  return { ...doc, wakes }
+}
 
 /** A task change (`{status?, blockedReason?, ...}`) applied and logged like any other; `task` must be the object from `doc.tasks`. */
 export const withChange = (doc, task, change, at) => withTasks(doc, withTask(doc, task, revisedTask(task, change, at)).tasks, { at, blockedReason: change.blockedReason })

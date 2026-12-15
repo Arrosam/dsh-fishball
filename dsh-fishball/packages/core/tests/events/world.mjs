@@ -21,7 +21,18 @@ import { until } from 'fishball-test-helpers/wait'
 import { dshParts } from '../support/events-dsh.mjs'
 import { TARGETS } from '../support/targets-oracle.mjs'
 import { CONTRIBUTED_TYPE_PREFIX, CORE, DSH, EVENT_TYPE, FIXTURE, PROCESS_EVENT, TOOL, WAIT, keyOf } from './constants.mjs'
+import { connectorRefs } from './wake-driver.mjs'
 import { makeSubject } from './subject.mjs'
+
+import { decodeWakeSource } from 'fishball-shared/wake-source'
+
+// Automatic inbox handoffs are identified by ordered queue sequences, not target-local ids.
+const DIGEST_CHARS = 24
+export function assertWakeId(message) {
+  const seqs = decodeWakeSource(message).map(({ seq }) => seq)
+  assert.ok(seqs.length)
+  assert.equal(message.id, 'fbw_' + createHash('sha256').update(seqs.join(',')).digest('hex').slice(0, DIGEST_CHARS))
+}
 
 const json = (value) => JSON.stringify(value)
 const durableWrite = (file, text, append = false) => {
@@ -40,7 +51,7 @@ export const removeRoot = (root) => ROOTS.remove(root)
 export const ledgerRecord = (world, source, event) =>
   world.ctx.storageDomain.get(CORE.ledger.domain)?.table(CORE.ledger.table)?.get(keyOf(TARGETS.key.kind.event, source, event.eventId))
 /** Core's deliveries: durable user messages of the Fishball session whose source is core's event kind. */
-export const deliveries = async (world) => (await world.sessionLog()).filter((e) => e.type === DSH.userMessage && e.data?.source?.kind === DSH.eventSource)
+export const deliveries = async (world) => (await world.sessionLog()).filter((e) => e.type === DSH.userMessage && connectorRefs(e.data).length > 0)
 /** The turns the Fishball session started (durable `turn/start`). */
 export const turns = async (world) => (await world.sessionLog()).filter((e) => e.type === DSH.turnStart).length
 
@@ -368,6 +379,7 @@ export function fakeClock() {
   }
   return {
     timers: Object.freeze({
+      now: () => now,
       setTimeout(fn, ms = 0) {
         const id = ++seq
         pending.set(id, { fn, due: now + Math.max(0, Number(ms) || 0) })

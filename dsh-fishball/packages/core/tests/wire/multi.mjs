@@ -4,6 +4,8 @@
  * (../support/targets-oracle.mjs) and PLAN-MULTI.
  * Techniques per row id: EP, BVA, DT, ST (named in each title's row id).
  */
+import { managerBatches } from './batch.mjs'
+import { assertWakeId } from '../events/world.mjs'
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -12,7 +14,7 @@ import * as K1 from 'fishball-test-helpers/connector-contract/mcp-schema'
 import { FAKE_DSH, approvalBrowser as connectBrowser, startConnectFake as startFakeConnector } from 'fishball-test-helpers/fake-connector'
 import { until } from 'fishball-test-helpers/wait'
 import {
-  APPROVAL, CONNECT, CORE_TOOL_VISIBILITY, ID_PATTERN, readableOf, LINK, MCP, PARENT_NAMES, SEAM_TARGETS, TARGETS, allocateSuffix, askToolNameOf, connectorTools, credentialNamesOf, eventMessageId, resolvedName, toolNameOf,
+  APPROVAL, CONNECT, CORE_TOOL_VISIBILITY, ID_PATTERN, readableOf, LINK, MCP, PARENT_NAMES, SEAM_TARGETS, TARGETS, allocateSuffix, askToolNameOf, connectorTools, credentialNamesOf, resolvedName, toolNameOf,
 } from '../support/targets-oracle.mjs'
 import { C, FAKE_HOST, MULTI } from './constants.mjs'
 import { multiWorld } from './world.mjs'
@@ -482,12 +484,10 @@ export function registerMultiCases() {
     const sources = [a.view, b.view]
     let batches = []
     const carried = () => batches.flatMap((x) => x.records ?? []).filter((r) => r.eventId === event.eventId)
-    await until(async () => { batches = await w.h.call('managerEventBatches'); return sources.every((v) => carried().some((r) => r.targetId === v.targetId)) }, MULTI.budget.connectMs, MULTI.budget.pollMs)
+    await until(async () => { batches = await managerBatches(w); return sources.every((v) => carried().some((r) => r.targetId === v.targetId)) }, MULTI.budget.connectMs, MULTI.budget.pollMs)
     for (const v of sources) assert.equal(carried().filter((r) => r.targetId === v.targetId).length, 1, v.targetId + ' in ' + JSON.stringify(batches))
-    // A batch's id is fbe_<handle> of one of its own records, so a target's copy never takes another tuple's id.
-    const expectedIds = sources.map((v) => eventMessageId(v, event.eventId))
     const delivered = batches.filter((x) => (x.records ?? []).some((r) => r.eventId === event.eventId))
-    for (const x of delivered) assert.ok(expectedIds.includes(x.id), 'message id ' + x.id + ' is not fbe_<handle> of a record: ' + JSON.stringify(x))
+    for (const x of delivered) assertWakeId(x)
     const inbox = await w.h.call('managerInboxIds')
     for (const x of delivered) assert.equal(inbox.filter((id) => id === x.id).length, 1, x.id + ' in ' + JSON.stringify(inbox))
     await until(() => fa.acked.length > 0 && fb.acked.length > 0, MULTI.budget.connectMs, MULTI.budget.pollMs)
@@ -513,7 +513,7 @@ export function registerMultiCases() {
     }
     let carried = []
     await until(async () => {
-      carried = (await w.h.call('managerEventBatches')).flatMap((x) => x.records ?? []).filter((r) => r.eventId === event.eventId)
+      carried = (await managerBatches(w)).flatMap((x) => x.records ?? []).filter((r) => r.eventId === event.eventId)
       return carried.length >= 2
     }, MULTI.budget.connectMs, MULTI.budget.pollMs)
     assert.deepEqual(carried.map((r) => r.targetId).sort(), [a.targetId, b.targetId].sort(), 'the offer did not reach Fishball from both targets')

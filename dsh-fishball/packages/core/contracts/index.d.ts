@@ -15,6 +15,9 @@
  * - MULTI-0 (2026-11-18): multiple targets (`targets.d.ts`, `constants.js` `TARGETS`,
  *   `fishball-shared/ui-seam` `SEAM_TARGETS`); `fishballInstance.bridge` / `attention` become
  *   target-bound (`FishballTargetBound`), `apiVersion` 2.
+ * - Wake queue (2026-12-14, docs/design/wake-queue, card A): the wake event, the composite message's
+ *   items, turn facts and `manager.enqueueWake` / `manager.onTurnEnd` (below). Runtime values:
+ *   `fishball-shared/wake-source` (wire words, decoder) and `constants.js` `WAKE_QUEUE` (core's delay).
  */
 export type {
   FishballInstanceEvents, InterceptRegistration, InterceptHandler, InterceptControl, InterceptedEvent,
@@ -82,6 +85,101 @@ export interface FishballInstance extends FishballTargetBound {
   readonly ui: FishballUi
   /** Additive in v2. Register under an amenity ID; disposal withdraws its rows without a notice. */
   readonly waiting?: { register(source: string, provider: WaitingRowProvider): () => void }
+}
+
+// ------------------------------------------------------------------------- the wake queue
+
+/** `fishball-shared/wake-source` `WAKE_CLASS`: ordinary restarts the delay, immediate (0 s) ends it, context never wakes. */
+export type WakeClass = 'ordinary' | 'immediate' | 'context'
+/** `WAKE_ORIGIN`: derived by core from the trusted source, never named by a caller. */
+export type WakeOrigin = 'connector' | 'board' | 'pending-request' | 'schedule' | 'mail' | 'heartbeat' | 'owner' | 'channel'
+  | 'plugin' | 'card-answer' | 'deck-close'
+/** `TURN_OUTCOME`: only `completed` is a completed turn (Stop, teardown and other ends are not). */
+export type TurnOutcome = 'completed' | 'stopped' | 'teardown' | 'interrupted'
+/** `WAKE_REFUSAL`: the `code` of an `enqueueWake` rejection. */
+export type WakeRefusal = 'wake-invalid' | 'wake-conflict' | 'wake-closed' | 'wake-unavailable'
+
+type WakeJson = null | boolean | number | string | readonly WakeJson[] | { readonly [key: string]: WakeJson }
+/** Durable detail a source needs to render and settle its item; resolvable until settlement. No mail body. */
+export type WakePayloadRef = { readonly [field: string]: WakeJson }
+
+/**
+ * One occurrence an extension enqueues (ARCH "Input contract"). Identity is `(origin's source, key)`.
+ * - `source`: the producer's id (its plugin id); core derives the origin (`originOfProducer`) and
+ *   refuses an origin whose rule is not `extension`;
+ * - `key`: a stable occurrence key, unique within the source: never the text or a timestamp alone.
+ *   The same identity again with the same occurrence is an idempotent success; with a different
+ *   `wake`, `summary` or `payloadRef` it is refused `wake-conflict`;
+ * - `wake`: false for non-waking context (D2); the origin decides the class (`wakeClassOf`);
+ * - `summary`: the model-facing text or a safe caption;
+ * - `payloadRef`: the durable detail to render and settle it.
+ * No message id, priority, clock, delay, idle hint, owner identity or guard bypass is accepted.
+ */
+export interface WakeEventInput {
+  readonly source: string
+  readonly key: string
+  readonly wake: boolean
+  readonly summary: string
+  readonly payloadRef?: WakePayloadRef
+}
+
+/** What core's own producers and trusted adapters enqueue through the injected port: the origin is theirs to state. */
+export interface CoreWakeInput extends WakeEventInput {
+  readonly origin: WakeOrigin
+}
+
+/**
+ * One item of the composite `fishball-wake` message source (`WAKE_SOURCE`), as stored and as
+ * `decodeWakeSource` returns it. `legacy`: decoded from a pre-queue message (`class` then null).
+ * `blocks`: its half-open range `[start, end)` of the message's content blocks.
+ */
+export interface WakeItem {
+  readonly seq: number
+  readonly origin: WakeOrigin
+  readonly class: WakeClass | null
+  readonly source: string
+  readonly key: string
+  readonly legacy: boolean
+  readonly ref?: WakePayloadRef
+  readonly blocks?: readonly [start: number, end: number]
+}
+
+/** The composite message's `source`: items in `seq` order. */
+export interface WakeMessageSource {
+  readonly kind: 'fishball-wake'
+  readonly version: 1
+  readonly items: readonly WakeItem[]
+}
+
+/**
+ * The fact core publishes once per ended turn of the current manager session (ARCH "Board
+ * repeats"): no idle state and no scheduling hint. `seq` is the `turn/end` event's sequence;
+ * `startedAtMs` is null when core bound mid-turn. `admitted`: every item the turn admitted, decoded
+ * (`isWorkItem` tells work).
+ */
+export interface ManagerTurnEnd {
+  readonly sessionId: string
+  readonly turn: number
+  readonly seq: number
+  readonly startedAtMs: number | null
+  readonly endedAtMs: number
+  readonly outcome: TurnOutcome
+  readonly admitted: readonly WakeItem[]
+}
+
+/**
+ * The wake members of `fishballInstance.manager` (the X10 surface is otherwise not restated).
+ * - `enqueueWake`: resolves once every given occurrence is durably recorded (an idempotent replay
+ *   included), never "activated", "delivered" or "seen". An array is recorded in one storage update,
+ *   all or none, in its order. Rejects with a `WakeRefusal` `code`; after an uncertain failure,
+ *   retry the same keys.
+ * - `onTurnEnd`: calls `listener` off the event-publication stack for every turn end of the current
+ *   manager session, while subscribed. Facts are not replayed across a restart; a listener must be
+ *   idempotent by `(sessionId, seq)`. Returns the unsubscribe.
+ */
+export interface FishballWakeManager {
+  enqueueWake(events: WakeEventInput | readonly WakeEventInput[]): Promise<void>
+  onTurnEnd(listener: (fact: ManagerTurnEnd) => void): () => void
 }
 
 /**

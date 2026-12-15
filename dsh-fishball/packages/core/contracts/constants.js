@@ -140,10 +140,15 @@ export const TEXT = Object.freeze({
  * - `msPerSecond`: the window's unit conversion.
  */
 const WAKE_CLASS = Object.freeze({ wake: 'wake', silent: 'silent' })
+// The wake delay's one default, floor, setting path and unit, shared by the legacy WAKE below and
+// WAKE_QUEUE (docs/design/wake-queue: the delay keeps `wake.quietWindowSeconds`, default 10 s,
+// zero meaning the next idle), so the two cannot drift while both exist.
+const WAKE_DELAY = Object.freeze({ defaultSeconds: 10, minSeconds: 0, setting: 'wake.quietWindowSeconds', msPerSecond: 1000 })
+/** Legacy: retired with the old delivery list at the wake-queue cutover (card O); new code reads WAKE_QUEUE. */
 export const WAKE = Object.freeze({
   class: WAKE_CLASS,
   defaults: Object.freeze({
-    quietWindowSeconds: 10,
+    quietWindowSeconds: WAKE_DELAY.defaultSeconds,
     maxBatch: 20,
     classes: Object.freeze({
       permission: WAKE_CLASS.wake,
@@ -162,9 +167,9 @@ export const WAKE = Object.freeze({
       retirement: WAKE_CLASS.silent,
     }),
   }),
-  bounds: Object.freeze({ quietWindowSeconds: 0, maxBatch: 1 }),
-  setting: Object.freeze({ quietWindowSeconds: 'wake.quietWindowSeconds', maxBatch: 'wake.maxBatch', classes: 'wake.classes' }),
-  msPerSecond: 1000,
+  bounds: Object.freeze({ quietWindowSeconds: WAKE_DELAY.minSeconds, maxBatch: 1 }),
+  setting: Object.freeze({ quietWindowSeconds: WAKE_DELAY.setting, maxBatch: 'wake.maxBatch', classes: 'wake.classes' }),
+  msPerSecond: WAKE_DELAY.msPerSecond,
 })
 
 /**
@@ -377,6 +382,35 @@ export const MCP = Object.freeze({
     aliases: Object.freeze({ 'dsh-connector-ui': 'embed-ui' }),
     externalName: Object.freeze({ replaced: '.', replacement: '__' }),
   }),
+})
+
+// ------------------------------------------------------------------------- the wake queue (index.d.ts; docs/design/wake-queue)
+
+// Node's largest timer delay (2^31 - 1 ms; a longer one is replaced by 1 ms), as src/manager/reminders.js TIMER.maxDelayMs.
+const NODE_TIMER_MAX_MS = 2_147_483_647
+/**
+ * Core's values of the one wake queue (owner-approved design docs/design/wake-queue, decisions
+ * D1-D6). The wire vocabulary every Fishball package reads (origins, classes, the composite
+ * message source, turn outcomes, refusals) is `fishball-shared/wake-source`'s, since the amenities
+ * cannot import core; what only core decides is here.
+ * - `delay`: the one delay control, `wake.quietWindowSeconds`: whole seconds from `minSeconds` (0:
+ *   the next true idle, still via a deferred check) through `maxSeconds` (the largest whole second
+ *   a Node timer can wait: floor(NODE_TIMER_MAX_MS / msPerSecond)); a stored value outside that
+ *   range reads as `defaultSeconds`, an edit outside it is refused (ARCH "The only driver");
+ * - `connectorContextTypes`: the connector event types that are non-waking context (D2: settlement,
+ *   retirement and the legacy `state`); every other delivered connector type, contributed and
+ *   unknown types included, is an ordinary wake (PLAN "Connector events and core delivery").
+ */
+export const WAKE_QUEUE = Object.freeze({
+  delay: Object.freeze({
+    setting: WAKE_DELAY.setting,
+    defaultSeconds: WAKE_DELAY.defaultSeconds,
+    minSeconds: WAKE_DELAY.minSeconds,
+    maxSeconds: 2_147_483,
+    msPerSecond: WAKE_DELAY.msPerSecond,
+    timerMaxMs: NODE_TIMER_MAX_MS,
+  }),
+  connectorContextTypes: Object.freeze([MCP.eventTypes.settlement, MCP.eventTypes.retirement, MCP.eventTypes.state]),
 })
 
 /**
