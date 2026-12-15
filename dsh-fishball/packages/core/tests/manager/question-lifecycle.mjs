@@ -39,7 +39,7 @@ async function withdrawLive(withAsksStream, agent, args, remaining) {
 export function registerQuestionLifecycleCases() {
   caseTest(id, '', 'native Fishball offers only its own ask_user; an ordinary DSH session retains its native question tool', options, (t) => withWorld(t, async ({ boot, home, inspect }) => {
     await boot(async ({ ctx, manager, snapshot }) => {
-      const { agent: other } = await ctx.agents.create({ id: crypto.randomUUID(), meta: { cwd: home } })
+      const { agent: other } = await ctx.agents.create({ sessionId: crypto.randomUUID(), meta: { cwd: home } })
       const otherTools = await toolNames(inspect, other)
       assert.ok(otherTools.includes(FORM.legacy), 'ordinary DSH sessions must retain ask_user_question')
       assert.ok(!otherTools.includes(FORM.ask), 'ask_user must not leak to ordinary DSH sessions')
@@ -108,7 +108,7 @@ export function registerQuestionLifecycleCases() {
     })
 
     await boot(async ({ ctx, manager, requests: modelInputs, snapshot, answer, withAsksStream }) => {
-      const { agent: other } = await ctx.agents.create({ id: crypto.randomUUID(), meta: { cwd: home } })
+      const { agent: other } = await ctx.agents.create({ sessionId: crypto.randomUUID(), meta: { cwd: home } })
       const initialUserMessageCount = userMessages(manager).length
       assert.equal(manager.id, sessionId)
       expectPending(await snapshot(), sessionId, [multi, free])
@@ -191,7 +191,7 @@ export function registerQuestionLifecycleCases() {
   // ===================================================== ask_user_withdraw (the user, 2026-11-28)
   caseTest(id, 'withdraw tool', 'ask_user_withdraw is offered to Fishball beside ask_user, never to an ordinary session; it says it returns immediately and touches only Fishball\'s own question cards', options, (t) => withWorld(t, async ({ boot, home, inspect }) => {
     await boot(async ({ ctx, manager }) => {
-      const { agent: other } = await ctx.agents.create({ id: crypto.randomUUID(), meta: { cwd: home } })
+      const { agent: other } = await ctx.agents.create({ sessionId: crypto.randomUUID(), meta: { cwd: home } })
       const fishball = (await inspect(manager)).tools
       const tool = fishball.find(({ name }) => name === WITHDRAW_TOOL)
       assert.ok(tool, 'Fishball must offer ' + WITHDRAW_TOOL)
