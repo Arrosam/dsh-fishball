@@ -206,6 +206,7 @@ export async function apply(ctx, config) {
     const info = await ctx.get(MAIN.llm)?.resolveModelInfo(selection.provider, selection.model).catch(() => undefined)
     return info?.inputModalities === undefined || info.inputModalities.includes(MAIN.imageModality)
   }
+  const taskPorts = taskPortHolder()
   const bridgeOptions = Object.freeze({
     logger: ctx.logger(BRIDGE_LOG.name),
     attachments: () => ctx.get(MAIN.attachments),
@@ -220,6 +221,11 @@ export async function apply(ctx, config) {
       enabled: () => setting('highRiskNeedsUser') ?? HIGH_RISK.default,
       useApproval: (ref, request, give) => questions.useApproval(ref, request, give),
     }),
+    // The required task start on every target's start tools (bridge/index.js `startTask`). `port` reads the holder
+    // on each start because the task board registers and withdraws at any time; while none is held it answers
+    // undefined and the bridge refuses the start `board-not-loaded`. No `target` here: each target runtime adds
+    // its own epoch after spreading these options.
+    taskStart: Object.freeze({ port: taskPorts.port }),
   })
   questions = createQuestionCards({
     table: questionTable, queue, ownsSession: session.ownsSession,
@@ -324,6 +330,8 @@ export async function apply(ctx, config) {
     get [BOARD_QUEUE.member]() { return boardQueue },
     get [DIRECT_CHANNELS.member]() { return channels.service },
     waiting: Object.freeze({ register: waiting.register }),
+    // Additive in apiVersion 2: the task board's one port (contracts `taskPort`).
+    taskPort: Object.freeze({ register: taskPorts.register }),
     bridge: targets.targetBound.bridge,
     attention: targets.targetBound.attention,
     // Additive in apiVersion 2: the page stream's topic registry (SEAM_PAGE_STREAM.member).
@@ -418,6 +426,25 @@ export async function apply(ctx, config) {
   const appReady = ctx.get(STATUS_MODEL.services.appReady)
   if (typeof appReady?.onReady === 'function') ctx.effect(() => appReady.onReady(ready))
   else ready()
+}
+
+/**
+ * The one task port core holds (contracts `fishballInstance.taskPort`, `FishballTaskPort`). `register` throws
+ * a `TypeError` while a port is held and then registers nothing, so the held port stays. Its returned function
+ * withdraws only its own registration: a late or repeated call never removes a port registered after it.
+ */
+function taskPortHolder() {
+  let held
+  return Object.freeze({
+    /** The port held now, or undefined. */
+    port: () => held?.port,
+    register(port) {
+      if (held !== undefined) throw new TypeError(MAIN.text.taskPortHeld)
+      const registration = { port }
+      held = registration
+      return () => { if (held === registration) held = undefined }
+    },
+  })
 }
 
 /**

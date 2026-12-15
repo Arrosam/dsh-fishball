@@ -425,6 +425,44 @@ export const WATCHDOG = Object.freeze({
   tools: Object.freeze({ sessionStart: 'watchdog_session_start', brief: 'watchdog_brief' }),
 })
 
+// ------------------------------------------------------------------------- required task start (index.d.ts)
+
+// dsh-connector-watchdog's package name, the namespace of its contributed tools' public names
+// (amenities/watchdog/src/constants.js; core does not import the amenity).
+const WATCHDOG_NAMESPACE = 'dsh-connector-watchdog'
+
+/**
+ * A guarded start names the task it works for (index.d.ts `FishballTaskPort`, `fishballInstance.taskPort`).
+ * - `tools`: the two start tools the guard covers: the connector's `session_start` and Watchdog's
+ *   start by its public name (namespace, `MCP.namespace.separator`, local name);
+ * - `args`: the argument names both take, frozen: `taskId` required, `stepId` optional, each read by
+ *   the rules of taskboard_attach's argument of the same name;
+ * - `refusal`: the codes core's guard and the task board's port share. `boardNotLoaded` is the
+ *   answer while no port is registered: a start is refused, never let through. The other four are
+ *   kept as taskboard's attach path spells them today (amenities/taskboard/src/constants/transitions.js
+ *   `CODE.notFound`, `taskClosed`, `stepRequired`, `sessionAlreadyBound`), because the pre-check runs
+ *   that same validation and passes its refusal on unchanged: one set of rules, one set of words;
+ * - `retryable`: the shared refusals a caller may retry with the same arguments;
+ * - `cleanup`: the connector is unchanged in this release, so a start whose attach then fails is
+ *   undone by these calls on the started session, in this order: stop, then release.
+ */
+export const TASK_START = Object.freeze({
+  tools: Object.freeze({
+    sessionStart: MCP.tools.sessionStart,
+    watchdogSessionStart: WATCHDOG_NAMESPACE + MCP.namespace.separator + WATCHDOG.tools.sessionStart,
+  }),
+  args: Object.freeze({ taskId: 'taskId', stepId: 'stepId' }),
+  refusal: Object.freeze({
+    boardNotLoaded: 'board-not-loaded',
+    unknownTask: 'not-found',
+    taskClosed: 'TASK_CLOSED',
+    missingStep: 'STEP_REQUIRED',
+    alreadyBound: 'SESSION_ALREADY_BOUND',
+  }),
+  retryable: Object.freeze(['board-not-loaded']),
+  cleanup: Object.freeze([MCP.tools.sessionStop, MCP.tools.sessionRelease]),
+})
+
 /**
  * fishball-consultant's manager tool the persona names (amenities/consultant/src/constants.js
  * TOOL.ask; core does not import the amenity). The amenity is optional, so the persona tells
