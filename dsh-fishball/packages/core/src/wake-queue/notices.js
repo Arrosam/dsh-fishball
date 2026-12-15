@@ -339,8 +339,15 @@ const textBlock = (value) => ({ type: NOTICES.textBlock, text: value })
  */
 export function assembleWake(records, present = () => undefined) {
   const content = []
-  const rendered = records.filter((record) => WAKE_ORIGIN_RULE[record.origin]?.rendered)
-  const siblingsOf = (record) => Object.freeze(rendered.filter((other) => other.origin === record.origin))
+  // Grouped once per origin: a message can carry a very large backlog (R3-CORE-EVT-SILENT-BVA-01), so no per-member scan.
+  const byOrigin = new Map()
+  for (const record of records) {
+    if (!WAKE_ORIGIN_RULE[record.origin]?.rendered) continue
+    if (!byOrigin.has(record.origin)) byOrigin.set(record.origin, [])
+    byOrigin.get(record.origin).push(record)
+  }
+  for (const [origin, members] of byOrigin) byOrigin.set(origin, Object.freeze(members))
+  const siblingsOf = (record) => byOrigin.get(record.origin)
   const items = records.map((record) => {
     const { seq, origin, class: wakeClass, source, key, payloadRef } = record
     const item = { seq, origin, class: wakeClass, source, key, ...(payloadRef !== undefined ? { ref: payloadRef } : {}) }
