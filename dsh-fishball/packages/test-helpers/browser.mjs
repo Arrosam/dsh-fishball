@@ -173,6 +173,19 @@ export const DSH_STYLES = Object.freeze({
   base: 'http://127.0.0.1/',
 })
 
+/**
+ * The style context a sheet's text producer receives. DSH 0.3 registers each sheet's text as a
+ * producer `(context) => css` (dsh-package-manifest ClientModuleStyleContext), resolved by the
+ * renderer with its package-asset resolver; this sandbox has no asset route, so a reference resolves
+ * to itself, as the client graph's `require.asset` does (dsh-test-support client-graph).
+ */
+const SHEET_CONTEXT = Object.freeze({ asset: (reference) => reference })
+/**
+ * One registered sheet's CSS. Older DSH registers the text itself; injecting a producer's source
+ * instead makes the page drop the first rule, the light theme's token block.
+ */
+const sheetText = ({ text }) => (typeof text === 'function' ? text(SHEET_CONTEXT) : text)
+
 const themeCache = new Map()
 /**
  * DSH publishes theme sheets in client registration metadata, not plugin effects.
@@ -183,7 +196,7 @@ export function themeSheets(version = DSH_VERSION) {
   const page = createBrowserSandbox({ lang: DSH_STYLES.lang, baseURI: DSH_STYLES.base })
   page.runFile(file)
   const registration = page.registrations.find((entry) => !entry.chunk)
-  const sheets = Object.freeze(Object.values(registration.meta().stylesheets).map(({ text }) => text))
+  const sheets = Object.freeze(Object.values(registration.meta().stylesheets).map(sheetText))
   if (sheets.length === 0) throw new Error('dsh-client-ui-theme mounted no sheet on DSH ' + version)
   themeCache.set(version, sheets)
   return sheets
