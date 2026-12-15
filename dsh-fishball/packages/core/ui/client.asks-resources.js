@@ -103,7 +103,8 @@ window.__ModuleLoader__.load({
           locked: 'aria-disabled', lockedValue: 'true',
           menuPick: '[data-trigger-menu] [role="listbox"][aria-activedescendant]', composing: 'data-composer-composing', imeGraceMs: 10,
           enter: 'Enter', altGraph: 'AltGraph', keydown: 'keydown', click: 'click', pointerDown: 'pointerdown', pointerUp: 'pointerup', compositionEnd: 'compositionend',
-          control: 'select,input,textarea,[aria-expanded="true"]',
+          // Where Escape edits text (the deck never closes on it there); contenteditable is read from isContentEditable.
+          editable: 'input,textarea,select,[role="textbox"],[role="combobox"]',
           escape: 'Escape', overlay: '[data-trigger-menu],[role="menu"],[role="listbox"],[role="dialog"][aria-modal="true"],dialog[open]',
           history: Object.freeze({ mergeMs: 1000, undoKey: 'z', redoKey: 'y', beforeInput: 'beforeinput', undoInput: 'historyUndo', redoInput: 'historyRedo' }),
         }),
