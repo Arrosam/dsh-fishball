@@ -364,7 +364,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       if (!record || record.deckId !== undefined) return refusal(table.get(cardId)?.source ? REFUSAL.expired : SEAM_TARGETS.refusal.unknownTarget)
       if (record.sessionId !== sessionId) return expired()
       if (record.settled) {
-        if (input.some(answer => record.withdrawnIds?.includes(answer?.id))) return expired()
+        if (Array.isArray(input) && input.some(answer => record.withdrawnIds?.includes(answer?.id))) return expired()
         return refusal(REFUSAL.alreadySettled)
       }
       if (versionOf(record) !== version) return expired()
