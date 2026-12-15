@@ -1,27 +1,16 @@
-/**
- * How an accepted answer reaches the manager (registration-free; the entry registers them), from the user's final
- * delivery rules alone (2026-11-30, R1–R4) and the lead's relays of the same day. R1: an accepted send is ONE ordinary
- * user message, steered like the composer: an idle manager starts a turn with it; a busy one admits it at the running
- * turn's next step; several sends while busy each arrive as their own message, in send order. R2: a user Stop or a
- * model error while it waits leaves it queued in DSH and its questions off the pile; nothing is given back. R3: it is
- * GIVEN BACK (its questions return to the pile, the card carries returnedAnswers [{id, selected, custom?, returnedAt}])
- * when it is removed from DSH's queue, when the turn that claimed it ends before admitting it, or after a clean restart
- * before it was admitted; a re-send of them is accepted and the returnedAnswers disappear. R4: DSH refusing the steer
- * itself refuses the POST (409 operation-failed); nothing is queued; the questions stay pending, not returned.
- *
- * Techniques: ST (pending -> sent -> admitted; sent -> queued -> stopped -> admitted on the next wake; sent -> claimed /
- * removed / restarted -> returned -> re-sent), DT (how the wait ends × what follows).
- */
+/** Accepted answers survive restart. A closed deck wakes the idle manager; dismissal
+ * before admission returns the answers for correction, whereas Stop retires them. */
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
+import { accepted } from '../asks/submission.mjs'
 import { sleep, until } from 'fishball-test-helpers/wait'
 import {
   CODE, HOST, LONG, SPECS, answerMessages, answerPrompts, arrived, batch, batchAnswers, busy, byQuestionId, cardsOf,
   expectCombinedAnswer, expectPending, expectReturned, expectRefused, fileCards, firstHeld, holdUntilAbort, nothingReturned,
-  openCardOf, options, pendingOf, queuedAnswer, refuseSteer, resendOf, textOf, untilReturned, userInputs, userMessages, withWorld,
+  openCardOf, options, pendingOf, queuedAnswer, resendOf, textOf, untilReturned, userInputs, userMessages, withWorld,
 } from './question-fixture.mjs'
 
 const id = 'MGR-MERGED'
@@ -38,19 +27,28 @@ const HELD = Object.freeze({
 })
 const answerTexts = (manager) => answerMessages(manager).map(textOf)
 
-async function waitForInbox(manager, held) {
-  const waiting = await until(() => queuedAnswer(manager) !== undefined, HOST.waitMs)
-  // Release the blocked model before a failed precondition tears down its host.
-  if (!waiting) held.release()
-  assert.ok(waiting, 'harness: the send is not waiting in DSH’s queue')
+// DSH only holds the copy between idle handoff and claim. Act synchronously there.
+async function atHandoff(t, manager, held, act) {
+  const followup = manager.followup.bind(manager)
+  let original
+  t.mock.method(manager, 'followup', (...args) => {
+    const result = followup(...args)
+    original = queuedAnswer(manager)
+    if (original) act(original)
+    return result
+  }, { times: 1 })
+  assert.equal(queuedAnswer(manager), undefined, 'busy answers wait in core')
+  held.release()
+  assert.ok(await until(() => original, HOST.waitMs), 'no answer in the idle handoff')
+  return original
 }
 /** Cancel, with `cause`, the first `times` turns whose model input carries a Fishball answer envelope. */
-function cancelClaims(manager, cause, times) {
+function cancelClaims({ ctx }, cause, times) {
   const seen = { claims: 0 }
-  manager.ctx.on(HELD.preStep, (input, next) => {
+  ctx.on(HELD.preStep, (input, next) => {
     if (seen.claims >= times || !JSON.stringify(input.messages).includes(HOST.answerPrefix)) return next()
     seen.claims += 1
-    manager.cancel(cause)
+    input.agent.cancel(cause)
     return next()
   })
   return seen
@@ -72,10 +70,9 @@ async function resend({ manager, snapshot, answerCards }, frame, cardIds, entrie
   return after
 }
 
-/**
- * R3(c): sends accepted while a turn runs until DSH shuts down are never admitted; after a clean restart they are back.
- * Partial sends can leave the deck open for explicit recovery after restart.
- */
+// Restart resumes delivery. Interrupt the recovered claim before admission to trigger a return.
+const recovery = { beforeMount: (ctx) => cancelClaims({ ctx }, HELD.cause.disposed, 1) }
+
 async function sendThenRestart(boot, sdk, sends, { specs = SPECS, holdDeck = false } = {}) {
   return boot(async ({ manager, requests, queueCards, answerCards, snapshot }) => {
     const entries = await fileCards(manager, specs)
@@ -228,25 +225,27 @@ export function registerQuestionDeliveryCases() {
     }, { modelHook: async (request) => { if (first) { first = false; await holdUntilAbort(request) } } })
   }))
 
-  caseTest(id, 'DT-03 removed from the queue', 'R3(a): manager busy; a {cards: [A]} send waits in DSH\'s queue and is removed from it -> given back with returnedAnswers; when the turn goes on nothing of it is admitted; one re-send arrives once and clears the returnedAnswers', options, (t) => withWorld(t, async ({ boot, sdk }) => {
+  caseTest(id, 'DT-03 removed before admission', 'teardown interrupts the accepted answer at idle handoff -> given back with returnedAnswers; when the turn goes on nothing of it is admitted; one re-send arrives once and clears the returnedAnswers', options, (t) => withWorld(t, async ({ boot, sdk }) => {
     const held = firstHeld()
     await boot(async (world) => {
       const { manager, requests, snapshot, answerCards } = world
       const [a] = await fileCards(manager, [SPECS[0]])
       await busy(sdk, manager, requests)
       assert.ok((await answerCards(cardsOf([a]))).ok)
-      await waitForInbox(manager, held)
-      manager.inbox.remove(queuedAnswer(manager).id)
+      // Whole-wake removal means Stop. Teardown removes the claim without retiring the answer.
+      const seen = cancelClaims(manager, HELD.cause.disposed, 1)
+      assert.equal(queuedAnswer(manager), undefined)
+      held.release()
+      assert.ok(await until(() => seen.claims === 1, HOST.waitMs))
       const frame = await untilReturned(snapshot, [a.cardId])
       expectReturned(frame, a.cardId, a.questions, a.answers)
-      held.release()
       await manager.whenIdle()
       await nothingDelivered(manager)
       await resend(world, frame, [a.cardId], [a])
     }, { modelHook: held.hook })
   }))
 
-  caseTest(id, 'ST-03 restart gives back; MGR-QUESTION an answer accepted during a live turn comes back after a clean restart', 'R3(c): a {cards: [A, B, C]} batch accepted during a live turn and never admitted -> after a clean restart all three are back with returnedAnswers and nothing is delivered on its own; one re-send of them is ONE message and clears every returnedAnswers', options, (t) => withWorld(t, async ({ boot, sdk }) => {
+  caseTest(id, 'ST-03 interrupted recovery gives back; MGR-QUESTION an answer accepted during a live turn comes back after interrupted recovery', 'R3(c): a {cards: [A, B, C]} batch accepted during a live turn and never admitted -> after interrupted recovery all three are back with returnedAnswers and nothing is delivered on its own; one re-send of them is ONE message and clears every returnedAnswers', options, (t) => withWorld(t, async ({ boot, sdk }) => {
     const { sessionId, entries } = await sendThenRestart(boot, sdk, [(all) => cardsOf(all)])
     await boot(async (world) => {
       const { manager, requests, snapshot } = world
@@ -257,10 +256,10 @@ export function registerQuestionDeliveryCases() {
       await nothingDelivered(manager)
       assert.equal(answerPrompts(requests).length, 0)
       expectPending(await resend(world, frame, cardIds, entries), manager.id, [])
-    })
+    }, recovery)
   }))
 
-  caseTest(id, 'ST-05 restart gives back every send', 'R3(c): three separate sends (C, A, B) accepted during a live turn and never admitted -> after a clean restart each card is back with its own returnedAnswers; re-sending only B clears B\'s and leaves A\'s and C\'s; B arrives as one message', options, (t) => withWorld(t, async ({ boot, sdk }) => {
+  caseTest(id, 'ST-05 interrupted recovery gives back every send', 'R3(c): three separate sends (C, A, B) accepted during a live turn and never admitted -> after interrupted recovery each card is back with its own returnedAnswers; re-sending only B clears B\'s and leaves A\'s and C\'s; B arrives as one message', options, (t) => withWorld(t, async ({ boot, sdk }) => {
     const { entries } = await sendThenRestart(boot, sdk, [([, , c]) => cardsOf([c]), ([a]) => cardsOf([a]), ([, b]) => cardsOf([b])])
     const [a, b, c] = entries
     await boot(async ({ manager, snapshot, answerCards }) => {
@@ -273,7 +272,7 @@ export function registerQuestionDeliveryCases() {
       const after = await snapshot()
       assert.equal(openCardOf(after, b.cardId), undefined, 'B is answered')
       for (const entry of [a, c]) expectReturned(after, entry.cardId, entry.questions, entry.answers)
-    })
+    }, recovery)
   }))
 
   caseTest(id, 'DT-06 delivery failure', 'a failed handoff after acceptance is reported and retried exactly once', options, (t) => withWorld(t, async ({ boot }) => {
@@ -333,21 +332,20 @@ export function registerQuestionDeliveryCases() {
   }))
 
   // Queue edits, recovery races, flush faults (the lead's relay, 2026-11-30).
-  caseTest(id, 'DT-07 queued answer edited in DSH\'s queue', 'manager busy: an answer message waits in DSH\'s queue and is replaced in place with the same id (inbox.replace) -> it is NOT given back (no returnedAnswers, the card stays off the pile) and the edited message is admitted once after the turn', options, (t) => withWorld(t, async ({ boot, sdk }) => {
+  caseTest(id, 'DT-07 queued answer edited in DSH\'s queue', 'at idle handoff the answer is replaced in place with the same id (inbox.replace) -> it is NOT given back (no returnedAnswers, the card stays off the pile) and the edited message is admitted once after the turn', options, (t) => withWorld(t, async ({ boot, sdk }) => {
     const held = firstHeld()
     await boot(async ({ manager, requests, snapshot, answerCards }) => {
       const [a] = await fileCards(manager, [SPECS[0]])
       await busy(sdk, manager, requests)
       assert.ok((await answerCards(cardsOf([a]))).ok)
-      await waitForInbox(manager, held)
-      const original = queuedAnswer(manager)
-      assert.equal(typeof manager.inbox.replace, 'function', 'harness: DSH\'s inbox offers no replace')
-      assert.equal(manager.inbox.replace(original.id, structuredClone(original)), true, 'harness: the queued message was not replaced')
+      const original = await atHandoff(t, manager, held, (message) => {
+        assert.equal(typeof manager.inbox.replace, 'function', 'harness: DSH\'s inbox offers no replace')
+        assert.equal(manager.inbox.replace(message.id, structuredClone(message)), true, 'harness: the queued message was not replaced')
+      })
       await sleep(HOST.settleMs)
       const frame = await snapshot()
       assert.equal(openCardOf(frame, a.cardId), undefined, 'an edited message is not given back')
       assert.ok(nothingReturned(frame), 'no returnedAnswers after an edit')
-      held.release()
       await arrived(manager, 1, answerMessages)
       const delivered = answerMessages(manager)
       assert.equal(delivered.length, 1, 'admitted once')
@@ -357,7 +355,7 @@ export function registerQuestionDeliveryCases() {
     }, { modelHook: held.hook })
   }))
 
-  caseTest(id, 'DT-08 a send made while recovery runs', 'a clean restart with an unadmitted stored send (A comes back as returnedAnswers) while a NEW send (B) is made in the new process as early as possible: B is delivered once and is never given back or removed; A is back with returnedAnswers', options, (t) => withWorld(t, async ({ boot, sdk }) => {
+  caseTest(id, 'DT-08 a send made while recovery runs', 'interrupted recovery of a stored send (A comes back as returnedAnswers) while a NEW send (B) is made in the new process as early as possible: B is delivered once and is never given back or removed; A is back with returnedAnswers', options, (t) => withWorld(t, async ({ boot, sdk }) => {
     const { entries: [a, b] } = await sendThenRestart(boot, sdk, [([a]) => cardsOf([a])])
     await boot(async ({ manager, snapshot, answerCards }) => {
       // As early as the new process allows: the first thing this boot does.
@@ -373,28 +371,28 @@ export function registerQuestionDeliveryCases() {
       const after = await snapshot()
       assert.equal(openCardOf(after, b.cardId), undefined, 'the new send is never given back')
       expectReturned(after, a.cardId, a.questions, a.answers)
-    })
+    }, recovery)
   }))
 
-  caseTest(id, 'DT-09 flush fails after DSH accepted the steer', 'DSH\'s session flush rejects once for the answer\'s send (after the steer): the POST still answers 200 ok, the card stays off the pile with no returnedAnswers, and the message is admitted once', options, (t) => withWorld(t, async ({ boot }) => {
+  caseTest(id, 'DT-09 flush fails after DSH accepted the followup', 'DSH\'s session flush rejects once for the answer\'s send (after the followup): the POST still answers 200 ok, the card stays off the pile with no returnedAnswers, and the message is admitted once', options, (t) => withWorld(t, async ({ boot }) => {
     await boot(async ({ ctx, manager, snapshot, answerCards }) => {
       const [a] = await fileCards(manager, [SPECS[0]])
       const sessions = ctx.get(HELD.sessions)
       const real = sessions.flush.bind(sessions)
-      let steered = false
+      let handed = false
       let failed = 0
-      const steer = manager.steer.bind(manager)
-      t.mock.method(manager, 'steer', (...args) => { steered = true; return steer(...args) })
-      // Only the first flush after the steer fails; every other flush is DSH's own.
+      const followup = manager.followup.bind(manager)
+      t.mock.method(manager, 'followup', (...args) => { handed = true; return followup(...args) })
+      // Only the first flush after the followup fails; every other flush is DSH's own.
       sessions.flush = async (...args) => {
-        if (steered && failed === 0) { failed += 1; throw new Error(HELD.flushFault) }
+        if (handed && answerMessages(manager).length && failed === 0) { failed += 1; throw new Error(HELD.flushFault) }
         return real(...args)
       }
       t.after(() => { sessions.flush = real })
       const response = await answerCards(cardsOf([a]))
       assert.equal(response.status, 200, 'the POST answers ok: ' + await response.clone().text())
-      assert.deepEqual(await response.json(), { ok: true })
-      assert.equal(failed, 1, 'harness: the flush after the steer was never called')
+      assert.deepEqual(await response.json(), accepted)
+      assert.equal(failed, 1, 'harness: the flush after the followup was never called')
       await arrived(manager, 1, answerMessages)
       assert.equal(answerMessages(manager).length, 1, 'admitted once')
       expectCombinedAnswer(answerMessages(manager)[0], [a])
@@ -404,16 +402,16 @@ export function registerQuestionDeliveryCases() {
     })
   }))
 
-  caseTest(id, 'DT-10 refused re-send keeps returned answers', 'a card back with returnedAnswers (after a clean restart); re-sending them while DSH refuses the steer -> 409 operation-failed; the card is still on the pile WITH the same returnedAnswers (returnedAt unchanged); a later re-send is accepted and clears them', options, (t) => withWorld(t, async ({ boot, sdk }) => {
+  caseTest(id, 'DT-10 refused re-send keeps returned answers', 'a card back with returnedAnswers (after interrupted recovery); re-sending them while the durable queue refuses the write -> 409 operation-failed; the card is still on the pile WITH the same returnedAnswers (returnedAt unchanged); a later re-send is accepted and clears them', options, (t) => withWorld(t, async ({ boot, sdk }) => {
     const { entries: [a] } = await sendThenRestart(boot, sdk, [([a]) => cardsOf([a])])
     await boot(async (world) => {
       const { manager, snapshot, answerCards } = world
       const before = await untilReturned(snapshot, [a.cardId])
       const returned = openCardOf(before, a.cardId).returnedAnswers
-      const steer = refuseSteer(t, manager)
+      const write = world.refuseWrite()
       try {
         await expectRefused(await answerCards(resendOf(before, [a.cardId])), CODE.failed, 'a refused re-send')
-      } finally { steer.mock.restore() }
+      } finally { write.mock.restore() }
       await sleep(HOST.settleMs)
       const after = await snapshot()
       const card = openCardOf(after, a.cardId)
@@ -421,6 +419,6 @@ export function registerQuestionDeliveryCases() {
       assert.deepEqual(byQuestionId(card.returnedAnswers ?? []), byQuestionId(returned), 'returnedAnswers unchanged, returnedAt included')
       assert.deepEqual(answerTexts(manager), [], 'nothing was queued')
       await resend(world, after, [a.cardId], [a])
-    })
+    }, { ...recovery, faultQueue: true })
   }))
 }

@@ -69,7 +69,7 @@ export class QuestionWorld extends ManagerHostWorld {
     return { ...super.hostOptions(options), registerFetch }
   }
 
-  async mount({ ctx }, { ptc = false, modelHook = () => {}, autoOpen = true, faultQueue = false, observeWarnings = false }, { routes }) {
+  async mount({ ctx }, { ptc = false, modelHook = () => {}, autoOpen = true, beforeMount, faultQueue = false, observeWarnings = false }, { routes }) {
     const requests = []
     await mountModel({ ctx, sdk: this.sdk }, HOST.model, async function* (request) {
       requests.push(request)
@@ -173,6 +173,7 @@ export class QuestionWorld extends ManagerHostWorld {
       if (response.ok && idle) assert.ok(await until(() => answerMessages(agent).length > before, HOST.waitMs), 'no answer admitted')
       return response
     }
+    beforeMount?.(ctx)
     await mount()
     return {
       ctx, requests, withAsksStream, post, refuseWrite, warnings,
