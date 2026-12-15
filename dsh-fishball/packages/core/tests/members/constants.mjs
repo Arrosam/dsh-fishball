@@ -50,7 +50,8 @@ export const CORE_OWN = Object.freeze({
   inserted: Object.freeze(['preset-fishball', 'fishball-core-guards', 'fishball-core', 'fishball-core-session', 'fishball-ui', 'fishball-page', 'fishball-recommend-plugins', 'fishball-child-plugins']),
   entries: Object.freeze([
     'schedule', 'open-in-app', 'terminal-controller', 'dsh-instance',
-    'preset-standard', 'preset-ptc', 'preset-cordis', 'preset-minimal',
+    // DSH 0.3 ships a fifth preset, chat (dsh-web-app/presets/chat.patch.yml); core switches it off like the others.
+    'preset-standard', 'preset-chat', 'preset-ptc', 'preset-cordis', 'preset-minimal',
     'sandbox-policy', 'approval', 'permission', 'agent-preset-registry',
     'ui-subagent', 'ui-schedule', 'ui-permission', 'ui-agent-preset', 'entry-customization', 'ui-open-in-app', 'ui-sidebar-terminal', 'ui-sidebar-files', 'ui-model-selection',
     'ui-settings-general',
