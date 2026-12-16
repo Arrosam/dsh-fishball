@@ -21,6 +21,11 @@
  * 4. for the model, a tool that brings images in is refused `images-unsupported` when Fishball's
  *    model declares no image input (the V2 Q2 rule);
  * 5. `link.callTool`.
+ * Two core policies wrap some tools' calls before step 1, so a model's call and a plugin's scoped
+ * client pass them alike: the high-risk `guard` (its own tools), and, outside it, the required task
+ * start (`TASK.tools`, `startTask`): a start names a task (offered in those tools' schemas: `taskId` required,
+ * `stepId` optional, `TASK.schema`), the task board's port checks it before the
+ * start and attaches the new session after it, and a refused attach is undone (stop, then release).
  * A failure in steps 1–4 sent nothing (`operation-failed`, "not sent"); a failure of step 5 may
  * have reached the connector, and the model is told to check before repeating it.
  * For the model, an image tool's successful result is shown as an image (image.js, R-FIX F13): the
@@ -46,7 +51,7 @@ import { createHmac, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { LINK, TARGETS } from '../../contracts/constants.js'
 import { isEventType } from '../link/schema.js'
-import { CODE, FACADE, LOG, MARKER, MISUSE, TEXT, TOOL_OUTPUT, TOOL_TEXT } from './constants.js'
+import { CODE, FACADE, LOG, MARKER, MISUSE, TASK, TEXT, TOOL_OUTPUT, TOOL_TEXT } from './constants.js'
 import { imageContent } from './image.js'
 import { offerOf } from './names.js'
 
@@ -112,8 +117,25 @@ function raced(promise, signal) {
   })
 }
 
+/** `schema` with `properties` added; a listed property of the same name is replaced by core's own. */
+const withProperties = (schema, properties) => ({ ...schema, properties: { ...schema?.properties, ...properties } })
+
 /** `schema` with a guard's own optional argument added (the connector never sees it: the guard strips it). */
-const withArgument = (schema, guard) => ({ ...schema, properties: { ...schema?.properties, [guard.argument]: guard.schema } })
+const withArgument = (schema, guard) => withProperties(schema, { [guard.argument]: guard.schema })
+
+/**
+ * `schema` with the task start's own arguments added (`TASK.schema`): `taskId` joins the listed `required` names,
+ * `stepId` stays optional. The connector never sees them: `withoutTaskArguments` strips both before the call.
+ */
+const withTaskArguments = (schema) => {
+  const listed = Array.isArray(schema?.required) ? schema.required : []
+  return { ...withProperties(schema, TASK.schema.properties), required: [...new Set([...listed, ...TASK.schema.required])] }
+}
+
+/** `args` without the task start's own arguments: the connector never sees them. */
+const withoutTaskArguments = ({ [TASK.args.taskId]: _taskId, [TASK.args.stepId]: _stepId, ...rest }) => rest
+
+const isTaskPort = (port) => typeof port?.check === 'function' && typeof port?.attach === 'function'
 
 /** A façade of one link with no namespace (a single-link caller): the façade names, all admitted, no label. */
 const BARE_NAMING = Object.freeze({ finalName: undefined, admit: () => true, label: () => undefined })
@@ -238,6 +260,12 @@ export function presentEvent(event) {
  *   one core policy wrapped around some tools' calls (asks/high-risk.js): it may refuse before
  *   sending, or send changed arguments; its own argument is added to those tools' schemas. It is
  *   applied inside `call`, so the model's calls and a plugin's scoped client (`bridge`) both pass it
+ * @param {{port(): import('../../contracts/index.js').FishballTaskPort | undefined}} [options.taskStart] the
+ *   required task start policy on `TASK.tools` only (`startTask`): `port()` is the task board's port held now,
+ *   looked up per call (it registers and withdraws at any time). Without the policy, or while `port()` gives none,
+ *   every start is refused `board-not-loaded`: a start is never let through unchecked
+ * @param {{targetId: string, endpointEpoch: string}} [options.target] this façade's own target epoch, which an
+ *   attach names; required with `taskStart`
  * @param {() => {descriptionChars: number, schemaChars: number}} [options.toolText] SEC-M1: the bounds on a
  *   target's own tool text (`TOOL_TEXT`), read at each (re)registration of the offer (a tools list, a reconnect, a
  *   rename, a new mount); default `TOOL_TEXT.defaults`
@@ -248,7 +276,7 @@ export function presentEvent(event) {
  *   answer (the target collection refreshes its running sessions after Fishball's own calls). A
  *   listener's failure is logged and never changes the answer.
  */
-export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = async () => true, attachments = () => undefined, logger, naming = BARE_NAMING, guard, toolText = () => TOOL_TEXT.defaults, markerKey = randomUUID(), called }) {
+export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = async () => true, attachments = () => undefined, logger, naming = BARE_NAMING, guard, taskStart, target, toolText = () => TOOL_TEXT.defaults, markerKey = randomUUID(), called }) {
   if (!isPortLink(link)) throw new TypeError(MISUSE.link)
   // Checked here so a wrong port fails at wiring time, not as a refused call at the model's turn.
   if (typeof gate?.send !== 'function') throw new TypeError(MISUSE.gate)
@@ -256,6 +284,9 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
   if (typeof toolText !== 'function') throw new TypeError(MISUSE.toolText)
   // An empty key would make every marker public (an HMAC anyone can compute).
   if (typeof markerKey !== 'string' || markerKey === '') throw new TypeError(MISUSE.markerKey)
+  if (taskStart !== undefined && (typeof taskStart?.port !== 'function' || typeof target?.targetId !== 'string' || typeof target.endpointEpoch !== 'string')) {
+    throw new TypeError(MISUSE.taskStart)
+  }
   const mounts = new Set()
   const listeners = new Set()
   // Connector names already logged as not offered: each is logged once, not on every re-list.
@@ -290,7 +321,84 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
    * @param {object} [exec] the DSH tool execution, present only for the model's own calls
    */
   function call(name, args, exec) {
-    return guard?.tools.includes(name) ? guard.guard(name, args, (sent) => send(name, sent, exec)) : send(name, args, exec)
+    const guarded = (sent) => (guard?.tools.includes(name) ? guard.guard(name, sent, (out) => send(name, out, exec)) : send(name, sent, exec))
+    return TASK.tools.includes(name) ? startTask(args, guarded) : guarded(args)
+  }
+
+  /** The task port held now, or undefined (none, or a lookup that failed: both refuse the start). */
+  function taskPort() {
+    try {
+      const port = taskStart?.port()
+      return isTaskPort(port) ? port : undefined
+    } catch (error) {
+      logger?.warn(LOG.portFailed, LOG.portLookup, codeOf(error))
+      return undefined
+    }
+  }
+
+  /**
+   * One answer of the task port: `{ok: true, …}`, or its refusal passed on unchanged (contracts
+   * `TaskPortRefusal`). It never rejects: a throw or an answer that is neither is logged and refused
+   * `operation-failed` with `failedExtra`.
+   */
+  async function askPort(method, ask, failedExtra) {
+    let answer
+    try { answer = await ask() } catch (error) {
+      logger?.warn(LOG.portFailed, method, codeOf(error))
+      return refusal(CODE.failed, failedExtra)
+    }
+    if (answer?.ok === true) return answer
+    if (typeof answer?.code === 'string') return refusal(answer.code, answer)
+    logger?.warn(LOG.portFailed, method, LOG.malformed)
+    return refusal(CODE.failed, failedExtra)
+  }
+
+  /**
+   * The required task start (contracts `TASK_START`), in this order; the first refusal ends it:
+   * 1. a missing or blank `taskId` → `invalid-arguments` on that field, before the port is asked;
+   * 2. no task port → `board-not-loaded` (retryable): no policy and no port refuse alike;
+   * 3. `port.check` → its refusal, unchanged; nothing was started, so nothing is undone;
+   * 4. the start, without `taskId` and `stepId` (`send`, through the high-risk guard as any call);
+   * 5. an answer with a session id → `port.attach` of that session to the checked task and step, on this
+   *    façade's target epoch. An answer without one (a refusal, a failure) is returned as it is: there is
+   *    no session to attach or undo;
+   * 6. a refused attach → `undoStart`.
+   * The check reserves nothing (contracts `FishballTaskPort`), so the attach checks again and can refuse
+   * what the check let pass. Known limit: a start the turn stopped waiting for (`raced`) answers without a
+   * session id, so a session it still creates is neither attached nor undone.
+   */
+  async function startTask(args, send) {
+    const taskId = args?.[TASK.args.taskId]
+    if (typeof taskId !== 'string' || taskId.trim() === '') {
+      return refusal(CODE.invalidArguments, { field: TASK.args.taskId, message: TASK.text.taskIdRequired })
+    }
+    const port = taskPort()
+    if (port === undefined) return refusal(TASK.refusal.boardNotLoaded, { message: TASK.text.boardNotLoaded })
+    const task = args[TASK.args.stepId] === undefined ? { taskId } : { taskId, stepId: args[TASK.args.stepId] }
+    const checked = await askPort(LOG.portCheck, () => port.check(task), { message: TEXT.notSent })
+    if (checked.ok !== true) return checked
+    const result = await send(withoutTaskArguments(args))
+    const sessionId = result?.[TASK.startedSession]
+    if (typeof sessionId !== 'string' || sessionId === '') return result
+    const attached = await askPort(LOG.portAttach, () => port.attach({ ...task, targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId }))
+    return attached.ok === true ? result : undoStart(attached, sessionId)
+  }
+
+  /**
+   * A start whose attach was refused is undone by `TASK.cleanup` (stop, then release), each tried
+   * whatever the one before answered: the connector is unchanged in this release, so nothing else
+   * ends a session the task board will not hold. The answer keeps the attach's refusal (its code)
+   * and names the session, with what each cleanup call answered.
+   */
+  async function undoStart(attached, sessionId) {
+    const cleanup = []
+    for (const tool of TASK.cleanup) {
+      const answer = await call(tool, { [FACADE.sessionArgument]: sessionId, [TASK.reasonArgument]: TASK.cleanupReason })
+      cleanup.push(Object.freeze({ tool, ok: answer?.ok === true, ...(answer?.ok === true ? {} : { code: answer?.code }) }))
+    }
+    const undone = cleanup.every((step) => step.ok)
+    if (!undone) logger?.warn(LOG.cleanupFailed, attached.code)
+    return refusal(attached.code, { ...attached, sessionId, cleanup: Object.freeze(cleanup), message: undone ? TASK.text.undone : TASK.text.leftover })
   }
 
   /** `call` past the guard. */
@@ -316,11 +424,13 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
   function definitionOf({ name, modelName, tool }) {
     const label = naming.label()
     const { schema, words } = splitSchema(tool.inputSchema)
+    // Core's own arguments are added after the server's words are taken out: their text is core's. The task
+    // start's go first, so the guard (on other tools today) still adds its argument over whatever schema it gets.
+    const own = TASK.tools.includes(name) ? withTaskArguments(schema) : schema
     const definition = {
       name: modelName,
       description: describe(label, tool, words, limitsOf(toolText()), markerOf(markerKey, label?.targetId, name)),
-      // Core's own guard argument is added after the server's words are taken out: its text is core's.
-      parameters: guard?.tools.includes(name) ? withArgument(schema, guard) : schema,
+      parameters: guard?.tools.includes(name) ? withArgument(own, guard) : own,
       output: { schema: TOOL_OUTPUT.schema, render },
       execute: (args, exec) => call(name, args, exec),
     }

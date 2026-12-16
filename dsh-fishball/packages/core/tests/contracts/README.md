@@ -11,6 +11,7 @@ storage grammars. Ported from test/v3/contract/k3a-core-seams and test/v3/contra
 | K3a-MULTI-* | targets-cases.mjs (+ targets-rules.mjs, targets-constants.mjs) | MULTI-0's TARGETS and SEAM_TARGETS: ids, credential names, tuple keys, tool names, duplicate names (README Examples), storage names |
 | K3a-MULTI-SEC-* | multi-security-cases.mjs | the review amendments stated in the public freeze (binding, selectors, description framing); SEC-BVA's formatter samples run in K3a-MULTI-EP-06's row |
 | K3a-ASK | managed-ask-cases.mjs | NO-DIRECT-TO-USER: the exported question types, APPROVAL, the frame's card type |
+| K3a-TASKSTART-* | task-start-cases.mjs | required task start: TASK_START (guarded tools incl. dsh-connector-watchdog.watchdog_session_start, frozen taskId / stepId, shared refusals and which is retryable, stop-then-release cleanup); fishballInstance.taskPort and FishballTaskPort's check / attach declarations |
 | OWN-ARCH | own-schema-cases.mjs | F-OWN-SCHEMA: no generated schema (also K3a-MCP's row); core's runtime code imports nothing of the DSH side and no other package's folder |
 
 Shared lookups and helpers (`pick`, `sameSet`, `both`, `sdkCase`) live in surface.mjs; the case modules only register.

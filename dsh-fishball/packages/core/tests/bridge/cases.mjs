@@ -38,6 +38,7 @@ import {
 import { importDsh } from 'fishball-test-helpers/dsh'
 import { DSH } from './constants.mjs'
 import { SOURCE } from '../support/targets-oracle.mjs'
+import { TASK_START } from '../../contracts/constants.js'
 import { WAKE_CONTRACT } from '../events/constants.mjs'
 import { connectorDriver } from '../events/wake-driver.mjs'
 import { eventsModule, bridgeExport, bridgeSources } from './subject.mjs'
@@ -102,12 +103,30 @@ function strippedSchema(schema) {
   return out
 }
 
-/** Every offerable listed tool is offered under its model-facing name with the connector's input schema. */
+/**
+ * Required task start (contracts TASK_START): the two start tools are offered with core's own arguments added to the
+ * connector's schema, `taskId` a required string and `stepId` an optional one; every other tool exactly as listed.
+ * `required` is compared as a set: its order carries no meaning.
+ */
+const START_TOOLS = Object.values(TASK_START.tools)
+const requiredAsSet = (schema) => (Array.isArray(schema?.required) ? { ...schema, required: [...schema.required].sort() } : schema)
+function offeredSchema(tool) {
+  const stripped = strippedSchema(tool.inputSchema)
+  if (!START_TOOLS.includes(tool.name)) return stripped
+  const { taskId, stepId } = TASK_START.args
+  return {
+    ...stripped,
+    properties: { ...stripped?.properties, [taskId]: { type: 'string' }, [stepId]: { type: 'string' } },
+    required: [...(stripped?.required ?? []), taskId],
+  }
+}
+
+/** Every offerable listed tool is offered under its model-facing name with the connector's input schema (`offeredSchema`). */
 function assertOffersEvery(offered, tools) {
   for (const tool of offerable(tools)) {
     const found = offeredNamed(offered, tool.name)
     assert.ok(found, `${tool.name} is not offered to Fishball's model as ${modelName(tool.name)}; offered: ${json(names(offered))}`)
-    assert.deepEqual(found.parameters, strippedSchema(tool.inputSchema), `${tool.name} is offered with another input schema`)
+    assert.deepEqual(requiredAsSet(found.parameters), requiredAsSet(offeredSchema(tool)), `${tool.name} is offered with another input schema`)
   }
 }
 function assertNoRawMcp(offered) {
@@ -261,6 +280,20 @@ export function registerFacadeCases() {
     assert.equal(offeredNamed(offered, ATTENTION.signal), undefined)
     assert.equal(offeredNamed(offered, ATTENTION.state), undefined)
     assertNoRawMcp(offered)
+  })
+
+  // Required task start (contracts TASK_START): the start tools' schemas, as a real DSH offers them to the model.
+  caseTest('TASKSTART-BRIDGE F-FACADE EP', 'start schemas (real DSH)', `${START_TOOLS.join(' and ')} are offered with the connector's schema plus taskId (required string) and stepId (optional string); every other tool exactly as listed`, async (t) => {
+    const watchdogStart = toolNamed(TASK_START.tools.watchdogSessionStart)
+    const tools = listed(FIXTURE.remote, [watchdogStart])
+    const w = await AgentFacadeWorld.open(t, { tools })
+    const offered = await w.offered()
+    assertOffersEvery(offered, tools)
+    for (const name of START_TOOLS) {
+      const { parameters } = offeredNamed(offered, name)
+      assert.ok(parameters.required.includes(TASK_START.args.taskId), `${name}: taskId is not required`)
+      assert.equal(parameters.required.includes(TASK_START.args.stepId), false, `${name}: stepId is required`)
+    }
   })
 
   // EXT-DT-03 E6/E8 (end to end) needed the real connector DSH with its contributors, which left this

@@ -15,7 +15,7 @@
  */
 import { NOTIFY_TOOL } from 'fishball-shared/notify-transport'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
-import { LINK, MCP } from '../../contracts/constants.js'
+import { LINK, MCP, TASK_START } from '../../contracts/constants.js'
 
 const TOOL = MCP.tools
 const NAMESPACE = MCP.namespace
@@ -115,6 +115,43 @@ export const CODE = Object.freeze({
   unknownTarget: SEAM_TARGETS.refusal.unknownTarget,
 })
 
+/**
+ * The required task start policy (contracts `TASK_START`, `FishballTaskPort`; bridge/index.js `startTask`). The
+ * contract's values are read from `TASK_START`; what is left here is the façade's own:
+ * - `tools`: the guarded start tools, as the link lists them;
+ * - `startedSession`: the field of a start's answer that holds the new session's id (the connector's start.js
+ *   `{ok: true, sessionId, …}`; Watchdog's start answers the same plus `supervised`);
+ * - `schema`: the start's own arguments as `tools` are offered to the model (contracts `TaskStartArgs`): `taskId` a
+ *   required string, `stepId` an optional one. They are added to the listed schema of `tools` only, and stripped
+ *   again before the connector call, which never sees them;
+ * - `reasonArgument` / `cleanupReason`: the reason the cleanup sends with `session_stop` and `session_release`;
+ *   the connector requires one for a release (payload-rules.js `requiredReason`: visible, at most 500 characters);
+ * - `text`: model-facing texts (PROPOSED wording).
+ */
+export const TASK = Object.freeze({
+  tools: Object.freeze(Object.values(TASK_START.tools)),
+  args: TASK_START.args,
+  refusal: TASK_START.refusal,
+  cleanup: TASK_START.cleanup,
+  startedSession: 'sessionId',
+  schema: Object.freeze({
+    properties: Object.freeze({
+      [TASK_START.args.taskId]: Object.freeze({ type: 'string' }),
+      [TASK_START.args.stepId]: Object.freeze({ type: 'string' }),
+    }),
+    required: Object.freeze([TASK_START.args.taskId]),
+  }),
+  reasonArgument: 'reason',
+  cleanupReason: 'Started for a task, but the task board refused to attach it, so it is stopped and released.',
+  text: Object.freeze({
+    taskIdRequired: 'taskId is required: name the task-board task this session works for. Nothing was sent.',
+    boardNotLoaded: 'The task board is not loaded, so no session can be started for a task now. Nothing was sent; try again later.',
+    /** `sessionId` and `cleanup` are fields of the same answer. */
+    undone: 'The session started, but attaching it to the task was refused (see code), so it was stopped and then released (see sessionId and cleanup).',
+    leftover: 'The session started, but attaching it to the task was refused (see code), and stopping or releasing it failed (see cleanup): the session in sessionId may still be running and managed by you. Check it before you start another.',
+  }),
+})
+
 /** Model-facing texts the façade adds (PROPOSED wording). */
 export const TEXT = Object.freeze({
   /** A call that failed after it was sent: it may have reached the connector (link.js callTool). */
@@ -180,6 +217,7 @@ export const MISUSE = Object.freeze({
   imagesSupported: 'fishball bridge: imagesSupported must be a function (exec) => boolean | Promise<boolean>',
   toolText: 'fishball bridge: toolText must be a function () => {descriptionChars, schemaChars}',
   markerKey: 'fishball bridge: markerKey must be a non-empty string',
+  taskStart: 'fishball bridge: taskStart must have port() and needs target {targetId, endpointEpoch}',
 })
 
 /** The background log: names and codes only, never arguments or results (R-SEC-02). */
@@ -191,6 +229,16 @@ export const LOG = Object.freeze({
   checkFailed: 'tool %s failed before it was sent (%s)',
   calledFailed: 'tool %s answered, but a listener of its answer failed (%s)',
   withdrawFailed: 'a tool of the façade could not be withdrawn (%s)',
+  /** Required task start: the task port failed or answered malformed (method, code); the start is refused or undone. */
+  portFailed: 'the task port\'s %s failed (%s)',
+  /** Required task start: a started session whose attach was refused could not be stopped and released (attach code). */
+  cleanupFailed: 'a started session whose attach was refused (%s) could not be stopped and released',
+  /** `portFailed`'s code for an answer that is neither `{ok: true}` nor a refusal with a code. */
+  malformed: 'malformed',
+  /** `portFailed`'s method names. */
+  portLookup: 'lookup',
+  portCheck: 'check',
+  portAttach: 'attach',
   /** SEC-M1: the reason is `reason.schemaTooLarge`; the tool's name is usable, its schema is not offered. */
   schemaTooLarge: 'tool %s is not offered to the model as %s: its input schema is longer than the setting allows (%s)',
   /**

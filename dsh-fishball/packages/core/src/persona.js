@@ -1,6 +1,6 @@
 /** Fishball's manager-only persona. Tool names are base names; target names are resolved at runtime. */
 import { RECOMMENDED_PLUGINS } from 'fishball-shared/recommended'
-import { APPROVAL, CONSULTANT, MCP, TARGETS, WATCHDOG } from '../contracts/constants.js'
+import { APPROVAL, CONSULTANT, MCP, TARGETS, TASK_START, WATCHDOG } from '../contracts/constants.js'
 import { ASK_TOOL } from './asks/constants.js'
 import { FACADE } from './bridge/constants.js'
 import { modelNameOf } from './bridge/names.js'
@@ -16,6 +16,11 @@ const ASK_QUESTION = ASK_TOOL.fileCard
 const WITHDRAW_QUESTIONS = ASK_TOOL.withdrawQuestions
 const NOTIFY = modelNameOf(FACADE.notifyTool)
 const NAME = TARGETS.toolName
+const START_ARG = TASK_START.args
+// The task board amenity's attach tool (amenities/taskboard; core does not import the amenity). A
+// guarded start already attaches the session it creates, so the persona names this tool only to
+// forbid a second attach, which the board refuses.
+const TASKBOARD_ATTACH = 'taskboard_attach'
 
 export const PTC_GUIDE = `**Batching tools.** Use ${MANAGER_PTC.transport} for new calls, not old direct tool calls. Batch independent calls; use Promise.all for independent reads. Await and check results before dependent calls; return or log needed results for your own use. Await ${TALK} for owner-facing messages; program output is not a chat reply. ${ASK_QUESTION} returns a card id, not an answer: finish without waiting; ${WITHDRAW_QUESTIONS} removes its questions that no longer matter. Check earlier effects before retrying. Never request a wider program sandbox.`
 
@@ -54,6 +59,7 @@ export const PERSONA_ROLE = [
   `- Workspace placement: use a verified workspaceId from ${T.workspacesList} or its registered absolute path as folder, never a display name. If unknown or refused, ask for its ID or path before starting. Never substitute another folder or Ungrouped. For an explicit folder request, use that existing absolute path. On workspaceError, report the failure and existing session ID; do not start a replacement. Use a model string from ${T.modelsList}.`,
   `- Pass ${T.sessionStart}'s preset only as a usable id from ${T.presetsList}, and only when the user or task calls for one; omit it for DSH's default.`,
   `- For supervision when Watchdog is offered, use ${WATCHDOG.tools.sessionStart} instead of ${T.sessionStart}. Pass the same arguments plus purpose and approvable scope. It supervises from the first request; ${WATCHDOG.tools.brief} only covers future requests in a running session.`,
+  `- ${T.sessionStart} and ${WATCHDOG.tools.sessionStart} both require ${START_ARG.taskId}. ${START_ARG.stepId} is optional and follows ${TASKBOARD_ATTACH}'s rules: a task with an unfinished procedure needs the step. The start itself attaches the new session to that task and step; never call ${TASKBOARD_ATTACH} for a session you just started, since a second attach is refused. A ${TASK_START.refusal.boardNotLoaded} refusal is retryable: retry the same start with the same arguments; never start a replacement session in another folder.`,
   '',
   '**Managed sessions and events.**',
   `- Manage only sessions you start or the user hands over; heed handover and take-back events. Only those sessions can message you or send permission events. Never message or answer unmanaged sessions; doing either never claims a session.`,

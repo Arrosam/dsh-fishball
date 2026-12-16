@@ -18,6 +18,8 @@
  * - Wake queue (2026-12-14, docs/design/wake-queue, card A): the wake event, the composite message's
  *   items, turn facts and `manager.enqueueWake` / `manager.onTurnEnd` (below). Runtime values:
  *   `fishball-shared/wake-source` (wire words, decoder) and `constants.js` `WAKE_QUEUE` (core's delay).
+ * - Required task start (2026-12-16): `fishballInstance.taskPort` and the task board's port, its
+ *   pre-check and its attach after a start (below). Runtime values: `constants.js` `TASK_START`.
  */
 export type {
   FishballInstanceEvents, InterceptRegistration, InterceptHandler, InterceptControl, InterceptedEvent,
@@ -41,7 +43,7 @@ export type {
 
 import type { FishballInstanceEvents } from './events.js'
 import type { FishballUi } from './ui.js'
-import type { FishballTargetBound } from './targets.js'
+import type { EndpointEpoch, FishballTargetBound, TargetId } from './targets.js'
 
 /**
  * The `fishballInstance` service as far as K3 and K3a freeze it: `apiVersion`, the `events`
@@ -85,6 +87,65 @@ export interface FishballInstance extends FishballTargetBound {
   readonly ui: FishballUi
   /** Additive in v2. Register under an amenity ID; disposal withdraws its rows without a notice. */
   readonly waiting?: { register(source: string, provider: WaitingRowProvider): () => void }
+  /**
+   * Additive in v2 (required task start): the task board registers its port here; the returned
+   * function withdraws it. Core holds at most one port: a registration while one is held throws a
+   * `TypeError` and registers nothing. While none is held, every guarded start
+   * (`TASK_START.tools`) is refused `board-not-loaded`, which is retryable; it is never let through.
+   */
+  readonly taskPort?: { register(port: FishballTaskPort): () => void }
+}
+
+// ------------------------------------------------------------------------- required task start
+
+/** `TASK_START.refusal`: the codes core's guard and the task board's port share. */
+export type TaskStartRefusal = 'board-not-loaded' | 'not-found' | 'TASK_CLOSED' | 'STEP_REQUIRED' | 'SESSION_ALREADY_BOUND'
+
+/**
+ * The arguments `session_start` and `watchdog_session_start` require for a guarded start
+ * (`TASK_START.args`): `taskId` required, `stepId` optional, each with the rules of
+ * taskboard_attach's argument of the same name (a task with an unfinished procedure needs a step).
+ */
+export interface TaskStartArgs {
+  readonly taskId: string
+  readonly stepId?: string
+}
+
+/** The attach after a start: the task and step of the pre-check, and the session the start created. */
+export interface TaskStartAttach extends TaskStartArgs {
+  readonly targetId: TargetId
+  readonly endpointEpoch: EndpointEpoch
+  readonly sessionId: string
+}
+
+/**
+ * A refusal by the attach rules. `code` is a shared `TaskStartRefusal` or another code of
+ * taskboard_attach's own rules (such as `STEP_NOT_OPEN`), passed on unchanged; `field` names the
+ * argument it concerns, as taskboard_attach's refusal does.
+ */
+export interface TaskPortRefusal {
+  readonly ok: false
+  readonly code: TaskStartRefusal | (string & {})
+  readonly field?: string
+}
+
+export type TaskPortCheck = { readonly ok: true } | TaskPortRefusal
+export type TaskPortAttach = { readonly ok: true; readonly bindingId: string } | TaskPortRefusal
+
+/**
+ * The task board's port. Both methods run the one validation function taskboard_attach's own path
+ * runs (unknown task, closed task, missing or unusable step, already bound); no second copy of the
+ * rules exists. A refusal resolves as `TaskPortRefusal`; neither method rejects for one.
+ * - `check`: the pre-check before a start, against the board as it is now. It writes nothing: no
+ *   binding, no step claim, no opened procedure, no version, no activity. It reserves nothing either,
+ *   so the attach after the start checks again;
+ * - `attach`: after a successful start, taskboard_attach's attach of the started session to the
+ *   checked task and step. A refusal leaves the board unchanged, and the started session is then
+ *   undone by `TASK_START.cleanup` (stop, then release).
+ */
+export interface FishballTaskPort {
+  check(args: TaskStartArgs): Promise<TaskPortCheck>
+  attach(args: TaskStartAttach): Promise<TaskPortAttach>
 }
 
 // ------------------------------------------------------------------------- the wake queue

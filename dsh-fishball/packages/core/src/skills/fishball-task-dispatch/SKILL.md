@@ -18,12 +18,13 @@ For every decision-type question, including how to split the work, ask `consulta
 
 **One unit, one session, one target.** Open a fresh managed session for each unit. Give it a self-contained brief: task goal, its single deliverable, workspace and target, inputs and prior decisions, constraints and write set, acceptance check and evidence to return. Include all needed context directly; never tell it to read another session's report.
 
-## 3. Attach every session to the same task
+## 3. Start every session on the same task
 
-Call `taskboard_attach` for each session, including testers and rework sessions. Use the same `taskId`, the new `sessionId` and the session's DSH `target`.
+Start each session, including testers and rework sessions, on the same task: `session_start` and `watchdog_session_start` both require `taskId`. `stepId` is optional and follows `taskboard_attach`'s rules. The start itself attaches the new session to that task and step. Never call `taskboard_attach` for a session you just started: a second attach is refused.
 
-- A task accepts multiple sessions, but a procedure step rejects a second live binding (`STEP_ALREADY_STAFFED`). An unfinished procedure requires a `stepId`, so each unit gets **its own step**. Choose an unstaffed open step in the current stage, or a first-stage step if the procedure has not opened. Omit `stepId` when there is no unfinished procedure.
-- Confirm success by checking and recording the returned `bindingId` for that session. Never claim attachment after an error or without a binding ID. On `STEP_ALREADY_STAFFED`, use another suitable open step on the same task and check again, or report the failure.
+- A task accepts multiple sessions, but a procedure step rejects a second live binding (`STEP_ALREADY_STAFFED`). A task with an unfinished procedure needs a `stepId`, so each unit gets **its own step**. Choose an unstaffed open step in the current stage, or a first-stage step if the procedure has not opened. Omit `stepId` when there is no unfinished procedure.
+- Confirm success by checking the start's result and recording the returned session ID. A refused start attaches nothing: never claim attachment after a refusal or error. On `STEP_ALREADY_STAFFED`, start with another suitable open step on the same task and check again, or report the failure.
+- A `board-not-loaded` refusal is retryable: retry the same start with the same arguments. Never start a replacement session in another folder.
 - When a session reports its final result, capture the output and release it with `session_release`. Never give it a second unit.
 
 ## 4. Verify each unit separately and rework failures
