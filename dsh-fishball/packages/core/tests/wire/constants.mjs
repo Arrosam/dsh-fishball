@@ -38,8 +38,10 @@ export const C = Object.freeze({
    */
   shelved: Object.freeze({
     set: Object.freeze({ status: 'ok', missing: Object.freeze([]) }),
-    wakeCategory: /\bTask Board wakes\b/gi,
-    mention: /fishball-board|taskboard_|(?<![a-z])board(?![a-z])/i,
+   wakeCategory: /\bTask Board wakes\b/gi,
+    // Required task start: taskboard is bundled with core and the guarded start rule must name its attach tool and board-not-loaded refusal.
+    requiredTaskStart: /- session_start and[^\n]*\btaskId\b[^\n]*\btaskboard_attach\b[^\n]*/,
+   mention: /fishball-board|taskboard_|(?<![a-z])board(?![a-z])/i,
   }),
   members: ['manager', 'events', 'ui', 'bridge', 'attention'],
   managerMembers: ['sessionId', 'ensureSession', 'registerSetup', 'registerMailWakePolicy', 'refreshMailWakePolicy', 'mailWakeStatus', 'resumeMailWakeAfterOwnerStop', 'notify', 'userTexts'],

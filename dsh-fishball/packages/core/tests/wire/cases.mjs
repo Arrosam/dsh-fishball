@@ -121,7 +121,7 @@ export function registerWireCases() {
     assert.ok(workspacePassages.some((part) => clarify.test(part) && noSubstitution.test(part)), 'the workspace guidance must ask the user for an ID or path instead of substituting a different folder')
     // Naming a possible wake category does not tell the manager that the board is installed.
     const board = C.shelved
-    assert.doesNotMatch(system.replace(board.wakeCategory, C.empty), board.mention, 'the standalone prompt must not assume a board is installed')
+    assert.doesNotMatch(system.replace(board.wakeCategory, C.empty).replace(board.requiredTaskStart, C.empty), board.mention, 'the standalone prompt must not assume a board is installed')
     assert.deepEqual(requests.flatMap(({ tools }) => tools.filter((tool) => board.mention.test(tool))), [], 'no board tools are offered')
     assert.equal(JSON.stringify(requests).includes(C.opaqueSecret), false)
   })
