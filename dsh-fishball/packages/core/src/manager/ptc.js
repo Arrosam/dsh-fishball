@@ -1,4 +1,4 @@
-/** Fishball's scoped use of the host executor; this is not a new model tool. */
+/** Fishball's scoped use of the host tool registry; this is not a new model tool. */
 export const MANAGER_PTC = Object.freeze({
   setting: 'ptc',
   default: true,
@@ -10,13 +10,12 @@ export const MANAGER_PTC = Object.freeze({
 })
 
 export async function installManagerPtc(agentCtx, enabled) {
-  // 0.2.1 still supports Fishball but has no scoped executor API.
   const registry = agentCtx.get(MANAGER_PTC.tools)
-  if (typeof registry?.setExecutor !== 'function') return false
+  if (typeof registry?.setRoot !== 'function') return false
   const programmatic = enabled !== false && Boolean(agentCtx.get(MANAGER_PTC.runtime))
   const { apply } = programmatic
-    ? await import('@deepseek-ai/dsh-tool-executor-ptc')
-    : await import('@deepseek-ai/dsh-tool-executor-native')
+    ? await import('@deepseek-ai/dsh-tool-registry-ptc')
+    : await import('@deepseek-ai/dsh-tool-registry-native')
   // Mount on the singleton agent, not on the profile's default preset: another session can use
   // that preset too, and the manager may have already been resumed outside core.
   if (programmatic) {

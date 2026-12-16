@@ -21,14 +21,15 @@ const ANSWER = Object.freeze({ ok: true, available: true, checking: false, check
 const fence = ({ headers }) => {
   const origin = headers.get('origin')
   const site = headers.get('sec-fetch-site')
-  if ((site !== null && site !== 'same-origin') || (origin !== null && new URL(origin).host !== headers.get('host'))) return { reason: CODE.forbidden }
+  if ((site !== null && site !== 'same-origin') || (origin !== null && new URL(origin).host !== headers.get('host'))) return { rejection: 403 }
+  return { peer: {} }
 }
 
 async function routeWorld(sdk, answer = ANSWER) {
   const { registerChildPluginRoutes } = await load(sdk, MODULES.routes)
   const { routes, fetch } = fetchRegistry()
   const ctx = {
-    connection: { fetch, requestRejection: fence },
+    connection: { fetch, admit: fence },
     effect(fn) { return fn() }, on: () => () => {}, get: () => undefined,
     logger: () => ({ debug() {}, info() {}, warn() {}, error() {} }),
   }

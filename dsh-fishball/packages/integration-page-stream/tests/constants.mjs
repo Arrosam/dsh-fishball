@@ -20,8 +20,12 @@ export const CARRIER = Object.freeze({
   retired: Object.freeze(['/api/fishball/strip', '/api/fishball/asks/events', '/api/fishball-taskboard/events']),
   fishballRoutes: /\/api\/fishball/,
 })
-/** R2: on the Fishball page, one Fishball connection plus DSH's own /plugins/events. */
-export const COUNT = Object.freeze({ fishball: SEAM_PAGE_STREAM.perPage, origin: 2, dshStream: /\/plugins\/events$/, topics: Object.freeze([0, 1, 5]) })
+/**
+ * R2: on the Fishball page, one Fishball connection beside DSH's own live channel. DSH 0.3 retired its
+ * /plugins/events EventSource; its channel is now the dsh-client-connection WebSocket, so the origin's
+ * only EventSource is the carrier and DSH's channel is counted among the page's WebSockets.
+ */
+export const COUNT = Object.freeze({ fishball: SEAM_PAGE_STREAM.perPage, origin: 1, dshSocketsMin: 1, topics: Object.freeze([0, 1, 5]) })
 export const TOPIC = Object.freeze({
   asks: SEAM_PAGE_STREAM.topic.asks,
   strip: SEAM_PAGE_STREAM.topic.strip,

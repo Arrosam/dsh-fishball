@@ -6,7 +6,7 @@ import { FakeAdapter } from 'fishball-test-helpers/fake-llm'
 import { CORE_WORLD } from '../support/core-world-names.mjs'
 import { ops as coreOps, prepare, ready } from '../support/core-world-ext.mjs'
 
-import { loadCaller } from './traced-receiver.mjs'
+import { loadCaller, rootContext } from './traced-receiver.mjs'
 import { MAIL_WORLD } from './mail-wake-fixture.mjs'
 
 export { prepare, ready }
@@ -28,7 +28,7 @@ export function ops(input) {
   const mailManager = async () => {
     const entry = [...ctx.get('loader', false).entries()].find(({ options }) => options.name === F.pluginId)
     if (entry?.fiber) return entry.fiber.ctx.get(CORE_WORLD.services.instance).manager
-    row ??= loadCaller(ctx.root, F.pluginId)
+    row ??= loadCaller(await rootContext(ctx), F.pluginId)
     return (await row).instance.manager
   }
   let removePolicy

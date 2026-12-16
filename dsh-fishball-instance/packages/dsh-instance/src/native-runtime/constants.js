@@ -569,7 +569,7 @@ export const ONBOARDING = Object.freeze({
  * `{gen, aud, view, lang, exp, nonce}` with a key both ends derive from the lifecycle secret they
  * already hold (`control.secret`), so no key travels in a launch overlay. Valid while
  * `now < exp`. Redeemed once by the child-side row at `path`, which mints the child's own login
- * cookie through DSH's public `connection.authorizeIndex` and answers 303 to the page.
+ * cookie through DSH's web token exchange and answers 303 to the page.
  */
 export const TICKET = Object.freeze({
   ttlMs: 30000,

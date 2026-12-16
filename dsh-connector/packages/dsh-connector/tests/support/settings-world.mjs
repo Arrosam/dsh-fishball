@@ -31,7 +31,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { createBrowserSandbox } from 'dsh-test-support/browser-sandbox'
 import { applyPlugins, loadClients } from 'dsh-test-support/client-graph'
-import { primitivesFor } from 'dsh-test-support/primitives'
+import { FRONTEND, frontendAssetsIn, primitivesFor } from 'dsh-test-support/primitives'
 import { createReactShim, findAll, textOf, walk } from 'dsh-test-support/react-shim'
 import { pageServices } from 'dsh-connector-test-helpers/page/services'
 import { BOOT, runtimeOf } from 'dsh-connector-test-helpers/page/boot'
@@ -263,7 +263,7 @@ export async function settingsWorld(t, { sdk, lang = WORLD.lang, connector = {},
   }
   for (const area of WORLD.storageAreas) page.sandbox[area] = recordingStorage(area, world.storage)
   if (clock) world.clock = useManualClock(page.sandbox)
-  const assets = path.join(runtimeOf(sdk), ...WORLD.frontendAssets)
+  const assets = frontendAssetsIn(path.join(runtimeOf(sdk), '@deepseek-ai', FRONTEND.package))
   const platform = { [BOOT.platform.react]: React, [BOOT.platform.primitives]: primitivesFor(React, { assets, modal: true, extra: controls(React) }) }
   const loaded = loadClients(page, [{ id: WORLD.moduleId, file: WORLD.client }], { platform })
   const services = pageServices(shim, lang)

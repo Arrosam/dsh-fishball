@@ -1,5 +1,6 @@
 /** Manager transcript selection and its log-owned rollout boundary. Neither appends chat text. */
-import { appendPluginRecord, isAppendSurfaceEvent, pluginRecordOf } from '@deepseek-ai/dsh-session'
+import { isAppendSurfaceEvent } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-store'
 import { decodeWakeSource, isWorkItem, WAKE_ORIGIN as O, WAKE_SOURCE } from 'fishball-shared/wake-source'
 import { HOST } from '../events/constants.js'
 import { MESSAGE_TOOL } from './message-tools.js'

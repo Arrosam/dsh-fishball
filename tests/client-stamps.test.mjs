@@ -46,8 +46,8 @@ const RUNNER = Object.freeze({
   marker: 'ran.txt',
 });
 const DSH = Object.freeze({
-  // Supported DSH (>=0.2.2-rc.3 <0.2.3-0; the user, 2026-12-01) and the newer release checked with it.
-  versions: Object.freeze(['0.2.2-rc.3', '0.2.2-rc.5']),
+  // Supported DSH (>=0.3.0-rc.2 <0.3.1-0, the bundle's engines.dsh).
+  versions: Object.freeze(['0.3.0-rc.2']),
   // Prefer the runner's SDK selection; use the installed compatibility matrix for ordinary runs.
   versionEnv: 'FBTEST_DSH_VERSION',
   versionsEnv: 'FBTEST_DSH_VERSIONS',
@@ -282,7 +282,10 @@ async function dshRegistry(version) {
   const [{ Context }, { ClientModuleRegistry }] = await Promise.all([load(DSH.cordis), load(DSH.clientModules)]);
   return (base) => {
     const ctx = new Context();
-    const entry = { options: { name: DSH.pkg }, fiber: {}, disabled: false,
+    // DSH 0.3's registry reads a started entry's fiber (entry.fiber.ctx.fiber, the plugin's root fiber, for
+    // its synced config): a real Cordis fiber of a no-op plugin, so the entry is started and has no Config.
+    const fiber = ctx.plugin({ name: DSH.pkg, apply() {} });
+    const entry = { options: { name: DSH.pkg }, fiber, disabled: false,
       parent: { tree: { ctx: { baseUrl: pathToFileURL(join(base, DSH.baseFile)).href } } } };
     ctx.provide(DSH.loaderService, { entries: () => [entry], internal: undefined });
     const registry = new ClientModuleRegistry(ctx);

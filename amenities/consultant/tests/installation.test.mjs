@@ -131,11 +131,57 @@ describe('manager tool', () => {
 })
 
 describe('advisor', () => {
+  for (const provider of ['native', 'ptc']) {
+    test(`DT: no advertised or executable tools over ${provider}`, async t => {
+      const advisor = await import('fishball-consultant/advisor')
+      const { importDsh } = await import('fishball-test-helpers/dsh')
+      const { Context } = await importDsh('cordis')
+      const { createScope } = await importDsh('dsh-scope')
+      const { ToolsService } = await importDsh('dsh-tools')
+      const { NativeToolRegistry } = await importDsh('dsh-tool-registry-native')
+      const { PtcToolRegistry } = await importDsh('dsh-tool-registry-ptc')
+      const ctx = new Context()
+      t.after(() => ctx.fiber.dispose())
+      let describeTools
+      ctx.provide('systemPrompt', { tools(fn) { describeTools = fn } })
+      await ctx.plugin(ToolsService)
+      const inherited = 'working_directory'
+      const transport = 'run_code'
+      const root = provider === 'ptc' ? new PtcToolRegistry(ctx, { name: transport }) : new NativeToolRegistry()
+      ctx.tools.setRoot(root)
+      let dispatched = false
+      root.register({
+        name: inherited, description: inherited, parameters: { type: 'object', properties: {} },
+        output: { schema: { type: 'string' }, render: String },
+        execute() { dispatched = true },
+      })
+      const preset = {}
+      const scope = createScope(ctx, preset)
+      const agent = {}
+      agent.ctx = createScope(scope.ctx, agent, { parent: preset }).ctx
+      const expected = provider === 'ptc' ? transport : inherited
+      assert.deepEqual(ctx.tools.getAll(agent).map(tool => tool.name), [expected])
+      await scope.ctx.plugin(advisor)
+      assert.deepEqual(describeTools({ scope: agent }), { schemas: [], knownNames: [] })
+      for (const name of [inherited, transport]) assert.equal(ctx.tools.get(name, agent), undefined)
+      const calls = [inherited, transport].map(name => ({ id: name, name, arguments: '{}' }))
+      const results = await ctx.tools.execute({ agent, calls, signal: new AbortController().signal })
+      // DSH reports rejected calls individually rather than rejecting the batch promise.
+      assert.deepEqual(results.results.map(row => row.callId), [inherited, transport])
+      for (const { callId, result } of results.results) {
+        assert.equal(result.isError, true)
+        assert.equal(result.content[0].text, 'Error: unknown tool "' + callId + '"')
+      }
+      assert.equal(ctx.tools.getAll()[0].name, expected)
+      assert.equal(dispatched, false)
+    })
+  }
+
   test('ST: the published advisor hides all inherited tools, exactly once', async () => {
     const advisor = await import('fishball-consultant/advisor')
     const restrictions = []
     assert.deepEqual([advisor.name, advisor.inject], [ADVISOR_ROW.id, ['tools']])
-    await advisor.apply({ tools: { restrict(rule) { restrictions.push(rule); return () => {} } } })
+    await advisor.apply({ tools: { setRoot() {}, restrict(rule) { restrictions.push(rule); return () => {} } } })
     assert.deepEqual(restrictions, [{ allow: [] }])
   })
 })

@@ -36,7 +36,10 @@ export const DATA = Object.freeze({
   id: 'wire-review-agent', folder: 'wire-review-session', promptId: 'wire-review-unmanaged-prompt',
   label: 'Review principal', copyLabel: 'Review duplicate copy', hostedInstance: 'wire-review-hosted-instance',
   message: 'Review principal delivery remains visible', userText: 'Review user message establishes recent activity',
-  read: Object.freeze({ maxMessages: 8, maxBytes: 4096 }),
+  // The connector's own default read caps: the read reaches the session's oldest (user) message as
+  // long as what DSH injects after it fits the product default. A smaller fixture bound stopped
+  // doing so on DSH 0.3.0, whose larger built-in skill catalog alone is about 2.6 KB.
+  read: Object.freeze({ maxMessages: SURFACE.settings.limits.readSessionMessages, maxBytes: SURFACE.settings.limits.readSessionBytes }),
 })
 
 export const V3_SERVICES = Object.freeze([

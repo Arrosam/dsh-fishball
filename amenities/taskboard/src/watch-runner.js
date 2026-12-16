@@ -113,8 +113,9 @@ async function executeNative(ctx, request, policy, stillCurrent) {
     waterfall: (...args) => ctx.waterfall(...args),
     get: (service) => service === 'approval' ? undefined : ctx.get(service),
   }
-  const pipeline = new ToolExecutionPipeline(nonInteractive, { get(name, scope, toolSet) {
-    const bash = ctx.tools.executable(name, scope, toolSet)
+  const pipeline = new ToolExecutionPipeline(nonInteractive, { get(name, scope) {
+    // Polls run outside model steps. Respect the selected root: PTC exposes no direct Bash.
+    const bash = ctx.tools.get(name, scope)
     if (name !== RUN.tool || scope !== request.agent || !bash) return undefined
     return { ...bash, async execute(args, exec) {
       const current = policyFor(ctx, request.agent)
@@ -138,7 +139,7 @@ async function executeNative(ctx, request, policy, stillCurrent) {
   // This isolated batch deliberately has no log: DSH appends neither tool calls nor results
   // to the manager turn. workingDirectory.ensure serializes access per session. The active
   // agent supplies policy and cancellation scope, not a requirement to wait between turns.
-  const batch = await executeToolBatch(request, pipeline, () => 1)
+  const batch = await executeToolBatch(request, pipeline)
   // Around or post policy may veto an actual match, but never manufacture one from a failure.
   return verified ? batch : undefined
 }
@@ -202,7 +203,7 @@ export function createWatchAuthor({ ctx, board, isManager }) {
     const instruction = taskText(args.instruction, AUTHOR.instructionChars, AUTHOR.instruction)
     const subagents = ctx.get(AUTHOR.service)
     const provider = subagents?.getProvider(AUTHOR.provider)
-    if (!provider?.prepareContinuable || !provider.capabilities.outputSchema) throw refusal(CODE.watchAuthorUnavailable)
+    if (!provider?.continuable || !provider.capabilities.outputSchema) throw refusal(CODE.watchAuthorUnavailable)
     // No agent preset, options, policy overrides or custom shell. The live parent's normal DSH policy
     // and its configured delegation depth control child creation and any tools the child uses.
     let result

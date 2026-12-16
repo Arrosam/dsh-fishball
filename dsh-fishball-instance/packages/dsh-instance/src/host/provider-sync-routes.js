@@ -49,19 +49,13 @@ const refusal = (code) => ({ ok: false, error: { code } })
 /**
  * The admission rule: same origin, or no Origin with a same-site fetch.
  *
- * The Origin is judged against the request's Host by DSH's own fence
- * (`connection.requestRejection`), never against
- * `request.url`: DSH's /api bridge rebuilds every Request on a fixed internal base
- * (`http://dsh.internal`, dsh-client-connection lib/index.js:46 on 0.2.1-rc.5 and 0.2.2-rc.1),
- * so the URL never carries the browser's authority. A missing connection service or any
- * rejection refuses the request. The Fishball tab's routes apply the same rule
- * (child-plugin-routes.js).
+ * Recheck Host/Origin and authentication through admission with the original headers.
+ * The Fetch bridge rebuilds request.url on an internal base, not the browser authority.
  */
 export function sameOrigin(connection, request) {
   const site = request.headers.get(SYNC_PAGE.siteHeader)
   if (site && !SYNC_PAGE.allowedSites.includes(site)) return false
-  if (typeof connection?.requestRejection !== 'function') return false
-  try { return connection.requestRejection({ headers: request.headers }) === undefined } catch { return false }
+  try { return Boolean(connection.admit({ headers: request.headers }).peer) } catch { return false }
 }
 
 /**

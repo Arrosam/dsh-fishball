@@ -17,6 +17,18 @@ import path from 'node:path'
 
 const GRAPH = Object.freeze({ localPrefix: './', clientSuffix: /\/client$/, separator: '/', rev: 'fbtest' })
 
+/** Exact ids (notably react-dom/client) win over the client alias. */
+export const clientId = (spec, modules) => spec in modules ? spec : spec.replace(GRAPH.clientSuffix, '')
+
+export function pageRequire(modules, required) {
+  return (spec) => {
+    const id = clientId(spec, modules)
+    required.push(id)
+    if (!(id in modules)) throw new Error('unexpected require ' + spec)
+    return modules[id]
+  }
+}
+
 const keyOf = (r) => (r.chunk === undefined ? r.id : r.id + GRAPH.separator + r.chunk)
 
 /**
@@ -25,7 +37,7 @@ const keyOf = (r) => (r.chunk === undefined ? r.id : r.id + GRAPH.separator + r.
  * @param options.graph - the graph entries this page loaded (`{id, rev, …}`).
  * @param options.loadChunk - `(ownerId, file, entry) => Promise<void>`: fetch and run one package-local chunk.
  * @returns {{ materialize(key), has(key), required: string[] }} a graph entry by id, a chunk by
- *   `<id>/<file>` (its factory runs once); `required` lists every specifier asked of `require`.
+ *   `<id>/<file>` (its factory runs once); `required` lists the module id each `require` resolved to (a `<id>/client` alias as `<id>`), a miss included.
  */
 export function moduleTable({ page, platform, graph, loadChunk }) {
   const registered = new Map(page.registrations.map((r) => [keyOf(r), r]))
@@ -42,10 +54,10 @@ export function moduleTable({ page, platform, graph, loadChunk }) {
   }
   function requireFor(owner) {
     const require = (spec) => {
-      required.push(spec)
-      if (spec in platform) return platform[spec]
-      const id = spec.replace(GRAPH.clientSuffix, '')
       refresh()
+      const id = registered.has(spec) ? spec : clientId(spec, platform)
+      required.push(id)
+      if (id in platform) return platform[id]
       if (registered.has(id)) return materialize(id)
       throw new Error('scripted page: require(' + JSON.stringify(spec) + ') missed the module table')
     }

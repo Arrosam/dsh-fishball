@@ -42,6 +42,12 @@ export async function loadCaller(host, name) {
   return { ctx, instance, unload: () => loader.remove(id) }
 }
 
+/** DSH 0.3 (Cordis 4.2) exposes the root context through Context.root, not ctx.root. */
+export async function rootContext(ctx) {
+  const { Context } = await importDsh('cordis')
+  return ctx[Context.root]
+}
+
 export async function installLoader(ctx) {
   const { Loader } = await importDsh('cordis-plugin-loader')
   await ctx.plugin(Loader, { baseUrl: import.meta.url })

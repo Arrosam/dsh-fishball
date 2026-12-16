@@ -39,9 +39,9 @@ export const INPROC = Object.freeze({
   agentLoop: 'dsh-agent-loop',
   defaultModel: 'dsh-agent-default-model',
   /** 0.2.2's tools service runs calls through a separate executor (the events/bridge worlds load it the same way). */
-  executor: 'dsh-tool-executor-native',
+  executor: 'dsh-tool-registry-native',
   plugins: Object.freeze([
-    'dsh-session', 'dsh-session-projection', 'dsh-agent', 'dsh-system-prompt',
+    'dsh-session-data-persisted', 'dsh-session-store', 'dsh-session-projection', 'dsh-agent', 'dsh-system-prompt',
     'dsh-tools', 'dsh-llm', 'dsh-storage', 'dsh-sandbox-policy', 'dsh-user-approval',
   ]),
   services: Object.freeze({ agents: 'agents', profileContext: 'profileContext', workspaceRegistry: 'workspaceRegistry', mcpManager: 'mcpManager' }),
@@ -150,7 +150,7 @@ export async function openInproc(t, options = {}) {
   const logs = []
   ctx.logger.exporter({ levels: { default: 3 }, export: (m) => logs.push({ name: m.name, type: m.type, text: m.args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ') }) })
   for (const n of INPROC.plugins) await ctx.plugin(p[n].default).await()
-  if (typeof ctx.tools.setExecutor === 'function') await ctx.plugin(await importDsh(INPROC.executor)).await()
+  if (typeof ctx.tools.setRoot === 'function') await ctx.plugin(await importDsh(INPROC.executor)).await()
   await ctx.plugin(p[INPROC.defaultModel].default, { provider: INPROC.provider, model: INPROC.models.dshDefault }).await()
   await ctx.plugin(p[INPROC.persistence], { root: path.join(root, 'sessions'), compression: 'none' }).await()
   await ctx.plugin(p[INPROC.checkpoint]).await()
@@ -224,7 +224,7 @@ export async function openInproc(t, options = {}) {
       const signal = new AbortController().signal
       // 0.2.1's tools service runs one call ({callId, name, arguments}); 0.2.2's runs a batch of
       // model tool-call blocks through its executor ({calls, signal} → {results: [{callId, result}]}).
-      const result = typeof agent.ctx.tools.setExecutor === 'function'
+      const result = typeof agent.ctx.tools.setRoot === 'function'
         ? (await agent.ctx.tools.execute({ calls: [{ type: 'tool-call', id: callId, name, arguments: JSON.stringify(args) }], signal, agent })).results[0].result
         : await agent.ctx.tools.execute({ callId, name, arguments: args, agent, signal })
       const text = result.content.filter((b) => b.type === 'text').map((b) => b.text).join('')

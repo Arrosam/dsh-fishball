@@ -263,7 +263,7 @@ class LazyRootProvider {
   constructor(name, { root, fileSystem }, logger, control) {
     this.name = name
     this.#root = root
-    this.#ctx = Object.freeze({ get: (service) => (service === FS_SERVICE ? fileSystem : undefined), logger })
+    this.#ctx = Object.freeze({ inject() {}, get: (service) => (service === FS_SERVICE ? fileSystem : undefined), logger })
     this.#control = control
   }
   /** A home that cannot be canonicalized fails this lookup (an incomplete catalog) and is retried next time. */

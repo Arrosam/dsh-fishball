@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { caseTest, eachSdk } from '@dsh-instance/test-helpers/cases'
 import { importInstance } from '../support/instance.mjs'
-import { createChild, createHost, REMOTE_EMBED_MODULE, testData as d } from './fixture.mjs'
+import { createChild, createHost, createPluginHost, REMOTE_EMBED_MODULE, testData as d } from './fixture.mjs'
 
 const ownerView = Object.freeze({ view: 'chat', lang: 'zh' })
 const webRoot = '/ui/'
@@ -40,6 +40,26 @@ eachSdk((sdk) => {
     ]) {
       assert.throws(() => parseRemoteEmbedUrl(invalid), invalid)
     }
+  })
+
+  // ST through the SDK's real Cordis (the other cases hand registerRemoteEmbed its services directly,
+  // so they cannot see what the row's inject list lets it read): absent deviceHub → the row does not
+  // start at all; deviceHub provided → it starts and its relay admits only a recognised browser login.
+  caseTest(sdk, 'EMBED-ST-09', 'main', 'deviceHub gates the host row at startup under the real Cordis; once provided, remote embedding answers', async (t) => {
+    const host = await createPluginHost(t, sdk)
+    assert.equal(host.runtime(), undefined, 'without deviceHub the row must not start')
+    assert.deepEqual(host.errors, [], 'a missing deviceHub is a startup gate, never a later error')
+    assert.equal((await host.http(d.mount)).status, 200, 'no relay is mounted before the row starts')
+    await host.provideDeviceHub()
+    assert.notEqual(host.runtime(), undefined, 'with deviceHub the row starts')
+    assert.deepEqual(host.errors, [])
+    const resolvedMount = d.publicOrigin + '/' + d.mount.slice(1) + '/'
+    const redirect = await host.http(d.mount)
+    assert.equal(redirect.status, 308, 'the relay answers the bare mount')
+    assert.equal(new URL(redirect.headers.location, resolvedMount).href, resolvedMount)
+    assert.equal(host.authChecks.length, 1, 'the relay asked deviceHub about the owner peer')
+    assert.equal((await host.http(d.mount, { headers: { cookie: undefined, ...bearer } })).status, 403, 'an owner without a browser login is refused')
+    assert.equal(host.authChecks.length, 2)
   })
 
   caseTest(sdk, 'EMBED-DT-02', 'main', 'admission gives the trusted browser its mounted URL and preserves view and language', async () => {
@@ -95,7 +115,7 @@ eachSdk((sdk) => {
 
   caseTest(sdk, 'EMBED-DT-06', 'main', 'an owner principal whose webpage authorization fails still cannot use HTTP or WS', async (t) => {
     const child = await createChild(t)
-    const host = await createHost(t, sdk, { initialChild: child, authorizeIndex: () => false })
+    const host = await createHost(t, sdk, { initialChild: child, browserLogin: () => false })
     const responses = [await host.http(assetPath), await host.upgrade()]
     for (const { status } of responses) assert.ok(status === 401 || status === 403, 'unexpected status ' + status)
     assert.deepEqual(child.seen, [])
@@ -131,8 +151,8 @@ eachSdk((sdk) => {
     for (const { audience } of host.issuedTickets) assert.equal(audience, new URL(child.origin).host)
     assert.ok(host.authChecks.length >= proxied.length)
     for (const check of host.authChecks) {
-      assert.equal(check.method, 'GET')
-      assert.equal(check.url, '/')
+      assert.equal(check.principal.kind, 'owner')
+      assert.deepEqual(Object.keys(check).sort(), ['headers', 'principal'])
       assert.equal(check.headers.cookie, d.ownerCookie)
     }
   })

@@ -5,6 +5,7 @@
  * modules, registered by the entry. Compositions with fishball-ui or the board stand-in moved to the
  * integration packages.
  */
+import { assertManagerDirectory } from '../support/core-world.mjs'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { after } from 'node:test'
@@ -100,6 +101,7 @@ export function registerWireCases() {
   })
   sys('manager tool scope holds', async () => {
     const h = await get(); await h.call('ensure'); const f = await h.call('tools')
+    assertManagerDirectory(f)
     for (const name of C.coreTools) { assert.ok(f.local.includes(name), name); assert.equal(f.global.includes(name), false, name) }
     assert.ok(f.local.some((n) => C.privateSkill.test(n)))
     assert.equal(f.global.some((n) => C.privateSkill.test(n)), false)

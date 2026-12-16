@@ -9,11 +9,13 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { isVolatile } from '@deepseek-ai/cosmokit'
-import { Config, recordKeyFor } from '@deepseek-ai/dsh-llm-pi-ai'
+import { credentialKey } from '@deepseek-ai/dsh-credentials'
+import { Config } from '@deepseek-ai/dsh-llm-pi-ai'
 import { redact } from './redact.js'
 import { unsafeProfileReason } from './provider-sync.js'
 
 export const PROVIDER_SYNC_HOST = Object.freeze({
+  recordScope: 'llm-pi-ai',
   owner: '@deepseek-ai/dsh-llm-pi-ai', activeState: 2, minimumRevision: 0, uniqueCount: 1, firstIndex: 0,
   providers: 'providers', set: 'set', apiKey: 'api-key', grant: 'grant',
   imported: 'imported', exists: 'exists', empty: '',
@@ -56,6 +58,8 @@ export const PROVIDER_SYNC_HOST = Object.freeze({
   }),
 })
 const H = PROVIDER_SYNC_HOST
+// pi-ai keeps the provider id in its own credential scope (dsh-llm-pi-ai/src/auth.ts).
+const recordKeyFor = id => credentialKey(H.recordScope, id)
 const E = H.code
 const ownerTokens = new WeakMap()
 const plain = (value) => value !== null && typeof value === 'object'

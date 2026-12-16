@@ -22,7 +22,7 @@ export const C = Object.freeze({
   // The bare ask_user, ask_user_withdraw and message_user belong to the manager; target asks remain qualified.
   coreTools: ['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete', 'ask_user', 'ask_user_withdraw', 'message_user'],
   privateSkill: /^private_skill_/,
-  baseTools: ['read', 'read_image', 'working_directory'],
+  baseTools: ['read', 'read_image'],
   /**
    * Tools a member core bundles registers on the manager's scope (docs/design/packaging-bundle): fishball-consultant's
    * consultant_ask (fishballInstance.manager.registerSetup), which the persona tells the manager to ask first.

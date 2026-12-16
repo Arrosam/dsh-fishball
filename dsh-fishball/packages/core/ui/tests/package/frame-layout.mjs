@@ -5,9 +5,10 @@
  *
  * The document holds, in this order:
  * - DSH's own layout and sidebar sheets: the CSS-module text the current DSH's dsh-client-ui-layout
- *   (AppFrame) and dsh-client-ui-sidebar (SidebarRoot) client bundles mount as a `<style>` (cut out by
- *   its `const css = …` beside its `tagId`; both the 0.2.1/0.2.2-rc.1 layout and the minified one of
- *   0.2.2-rc.5 are read), and DSH's page stylesheets (dsh-web-frontend index.html's links);
+ *   (AppFrame) and dsh-client-ui-sidebar (SidebarRoot) client bundles publish: since DSH 0.3.0 the
+ *   registration's `meta().stylesheets` entry for the module, whose `text(context)` the renderer
+ *   (dsh-client-ui-renderer's module styles) installs, and DSH's page stylesheets (dsh-web-frontend
+ *   index.html's links);
  * - the rules fishball-page mounted while it ran in ../support/nav-page.mjs (its real client, unread);
  * - a frame written from DSH's own render code (AppFrame and SidebarRoot): the frame `div.<frame>`
  *   with `data-sidebar-collapsed` / `data-sidebar-drawer`, its `div.<sidebarCol>` holding the slot
@@ -22,28 +23,41 @@
  */
 import fs from 'node:fs'
 import { dshPackageDir } from 'fishball-test-helpers/dsh'
+import { createBrowserSandbox } from 'fishball-test-helpers/browser-sandbox'
 import { frontendStyles } from 'fishball-test-helpers/browser'
 import { HOOK, LABEL, SLOT, WORDMARK } from '../support/brand.mjs'
 import { FRAME_LAYOUT as L } from './polish-constants.mjs'
 
-const BUNDLE = Object.freeze({ file: 'lib/client.js', encoding: 'utf8', drawerAttribute: 'data-sidebar-drawer' })
-const bundle = (pkg) => fs.readFileSync(`${dshPackageDir(pkg)}/${BUNDLE.file}`, BUNDLE.encoding)
+const BUNDLE = Object.freeze({
+  file: 'lib/client.js', encoding: 'utf8', drawerAttribute: 'data-sidebar-drawer',
+  /** The tail of a module sheet's metadata key (its source path in the package, e.g. src/client/markdown/…). */
+  sheet: (name) => `/${name}.module.css`,
+  sandbox: Object.freeze({ lang: 'en', baseURI: 'http://127.0.0.1/' }),
+})
+const bundleFile = (pkg) => `${dshPackageDir(pkg)}/${BUNDLE.file}`
+const bundle = (pkg) => fs.readFileSync(bundleFile(pkg), BUNDLE.encoding)
+/** The bundle's own stylesheet metadata (its main registration, not a chunk). */
+function stylesheets(pkg) {
+  const page = createBrowserSandbox(BUNDLE.sandbox)
+  page.runFile(bundleFile(pkg))
+  return page.registrations.find((entry) => !entry.chunk)?.meta?.().stylesheets ?? {}
+}
+// No sheet read here references an asset; a DSH whose sheet starts to would need the renderer's resolver.
+const NO_ASSETS = Object.freeze({ asset: (reference) => { throw new Error('unexpected asset in a DSH module sheet: ' + reference) } })
 const cache = new Map()
 /** Whether the current DSH's layout has the narrow drawer (its AppFrame writes `data-sidebar-drawer`). */
 export const DRAWER_LAYOUT = bundle(L.layoutPkg).includes(BUNDLE.drawerAttribute)
 
-/** A JS string literal of a DSH bundle ("…" or a template without expressions) as its value. */
-const literalValue = (text) => (text.startsWith('`') ? new Function('return ' + text)() : JSON.parse(text))
-/** One CSS module of a DSH client bundle: its class map and the sheet it mounts. */
-function cssModule(pkg, name) {
+/** One CSS module of a DSH client bundle: its class map and the sheet it publishes. */
+export function cssModule(pkg, name) {
   const key = pkg + '|' + name
   if (cache.has(key)) return cache.get(key)
   const source = bundle(pkg)
   const map = new RegExp(`${name}_module_css_default\\s*=\\s*(\\{[^}]*\\})`).exec(source)
-  const css = new RegExp(`const css\\s*=\\s*("(?:[^"\\\\]|\\\\.)*"|\`(?:[^\`\\\\]|\\\\.)*\`);\\s*const tagId\\s*=\\s*["\`]@deepseek-ai/${pkg}/${name}\\.module\\.css["\`]`).exec(source)
-  if (!map || !css) throw new Error(`no ${name} CSS module in ${pkg} of the current DSH`)
+  const sheet = Object.entries(stylesheets(pkg)).find(([key]) => key.endsWith(BUNDLE.sheet(name)))?.[1]
+  if (!map || !sheet) throw new Error(`no ${name} CSS module in ${pkg} of the current DSH`)
   const classes = Object.fromEntries([...map[1].matchAll(/"([\w-]+)"\s*:\s*["\`]([^"\`]+)["\`]/g)].map((m) => [m[1], m[2]]))
-  const out = Object.freeze({ classes, css: literalValue(css[1]) })
+  const out = Object.freeze({ classes, css: sheet.text(NO_ASSETS) })
   cache.set(key, out)
   return out
 }

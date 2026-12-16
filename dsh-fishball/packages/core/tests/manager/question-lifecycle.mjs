@@ -39,7 +39,7 @@ async function withdrawLive(withAsksStream, agent, args, remaining) {
 export function registerQuestionLifecycleCases() {
   caseTest(id, '', 'native Fishball offers only its own ask_user; an ordinary DSH session retains its native question tool', options, (t) => withWorld(t, async ({ boot, home, inspect }) => {
     await boot(async ({ ctx, manager, snapshot }) => {
-      const { agent: other } = await ctx.agents.create({ meta: { cwd: home } })
+      const { agent: other } = await ctx.agents.create({ sessionId: crypto.randomUUID(), meta: { cwd: home } })
       const otherTools = await toolNames(inspect, other)
       assert.ok(otherTools.includes(FORM.legacy), 'ordinary DSH sessions must retain ask_user_question')
       assert.ok(!otherTools.includes(FORM.ask), 'ask_user must not leak to ordinary DSH sessions')
@@ -62,8 +62,9 @@ export function registerQuestionLifecycleCases() {
       const binding = bindings.find(({ global }) => global === WITHDRAW.namespace)
       assert.equal(typeof binding.functions[FORM.legacy], 'undefined', 'PTC must not bind the blocking question tool')
       assert.equal(typeof binding.functions[FORM.ask], 'function', 'PTC should expose tools.ask_user')
-      sdkValue = await binding.functions[FORM.ask]({ questions: freeBatch })
-      return { logs: [JSON.stringify(sdkValue)] }
+      // The Node carrier exposes the JSON value, not the inspection wrapper.
+      sdkValue = (await binding.functions[FORM.ask]({ questions: freeBatch })).value
+      return { output: [{ type: 'text', text: JSON.stringify(sdkValue) }] }
     }
     await boot(async ({ ctx, manager, snapshot, answer }) => {
       const tools = await toolNames(inspect, manager)
@@ -108,7 +109,7 @@ export function registerQuestionLifecycleCases() {
     })
 
     await boot(async ({ ctx, manager, requests: modelInputs, snapshot, answer, withAsksStream }) => {
-      const { agent: other } = await ctx.agents.create({ meta: { cwd: home } })
+      const { agent: other } = await ctx.agents.create({ sessionId: crypto.randomUUID(), meta: { cwd: home } })
       const initialUserMessageCount = userMessages(manager).length
       assert.equal(manager.id, sessionId)
       expectPending(await snapshot(), sessionId, [multi, free])
@@ -189,7 +190,7 @@ export function registerQuestionLifecycleCases() {
   // ===================================================== ask_user_withdraw (the user, 2026-11-28)
   caseTest(id, 'withdraw tool', 'ask_user_withdraw is offered to Fishball beside ask_user, never to an ordinary session; it says it returns immediately and touches only Fishball\'s own question cards', options, (t) => withWorld(t, async ({ boot, home, inspect }) => {
     await boot(async ({ ctx, manager }) => {
-      const { agent: other } = await ctx.agents.create({ meta: { cwd: home } })
+      const { agent: other } = await ctx.agents.create({ sessionId: crypto.randomUUID(), meta: { cwd: home } })
       const fishball = (await inspect(manager)).tools
       const tool = fishball.find(({ name }) => name === WITHDRAW_TOOL)
       assert.ok(tool, 'Fishball must offer ' + WITHDRAW_TOOL)
@@ -204,7 +205,7 @@ export function registerQuestionLifecycleCases() {
       const { sections } = await inspect(manager)
       const prose = sections.filter(({ name }) => !name.startsWith('tools:')).map(({ text }) => text)
       assert.equal(prose.filter((text) => text.includes(WITHDRAW_TOOL)).length > 0, true, 'no guidance line names ' + WITHDRAW_TOOL)
-    }, { ptc: true, scriptedRuntime: async () => ({ logs: [] }) })
+    }, { ptc: true, scriptedRuntime: async () => ({ output: [] }) })
   }))
 
   caseTest(id, 'withdraw all', 'omitted questionIds withdraw every pending question: the card leaves the list at once, a repeat is idempotent, nothing reaches the manager, a late answer is expired', options, (t) => withWorld(t, async ({ boot }) => {

@@ -14,6 +14,8 @@ const SHAPE_DEPTH = 3
 const RUNNING_FIBER = 2
 const WORLD_FILES = Object.freeze({ standinLog: 'standin.log', manifest: 'package.json', profilePatch: 'cordis.patch.yml' })
 const CONTROLLER_TURN_TEXT = 'fbtest controller turn'
+/** What the model sees of one request: DSH 0.3 sends required runtime context as a message, not in `system`. */
+const promptOf = (request) => request === undefined ? null : [request.system, request.texts].join('\n')
 const shape = (value, depth = 0) => value == null ? null : typeof value === 'function' ? 'function' : typeof value !== 'object' || depth > SHAPE_DEPTH ? typeof value : Object.fromEntries(Object.keys(value).map((k) => [k, shape(value[k], depth + 1)]))
 
 /**
@@ -67,15 +69,17 @@ function sessionOps({ ctx, model, world }) {
   const sessionFacts = (agent) => ({ sandbox: ctx.sandboxPolicy.resolve({ session: agent.session }).mode, permission: ctx.permissionPresets.current(agent.session) })
   const turnTools = async (sessionId) => {
     const requests = await world.turn(sessionId, [], CONTROLLER_TURN_TEXT)
-    return { answered: requests.length > 0, tools: [...new Set(requests.flatMap((r) => r.tools))] }
+    return { answered: requests.length > 0, tools: [...new Set(requests.flatMap((r) => r.tools))], prompts: requests.map(promptOf) }
   }
   return {
-    async managerTools() {
+    /** The manager's first model request of one turn: its offered tool names and what the model sees. */
+    async managerTurn() {
       await manager().ensureSession()
       const id = manager().sessionId()
       const before = model.requests.length
       await world.turn(id)
-      return model.requests.slice(before).find((r) => r.sessionId === id)?.tools.map((t) => t.name) ?? []
+      const request = model.requests.slice(before).find((r) => r.sessionId === id)
+      return { tools: request?.tools.map((t) => t.name) ?? [], prompt: promptOf(request) }
     },
     async newSession() { const { sessionId } = await world.ops.create(); return { sessionId, ...(await turnTools(sessionId)), ...sessionFacts(await world.agentOf(sessionId)) } },
     async resumeSession({ sessionId }) { try { const agent = await world.agentOf(sessionId); return { resumed: true, ...(await turnTools(sessionId)), ...sessionFacts(agent) } } catch (e) { return { resumed: false, error: String(e?.message ?? e) } } },

@@ -18,7 +18,7 @@
 <p>
   <a href="https://www.npmjs.com/package/dsh-fishball-bundle"><img alt="npm alpha" src="https://img.shields.io/npm/v/dsh-fishball-bundle/alpha?label=npm%20alpha&color=22d3ee&labelColor=0c1219"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-5eead4?labelColor=0c1219"></a>
-  <img alt="DSH" src="https://img.shields.io/badge/DSH-0.2.1--rc.5%20%7C%200.2.2--rc.1-a78bfa?labelColor=0c1219">
+  <img alt="DSH" src="https://img.shields.io/badge/DSH-%E2%89%A5%200.3.0--rc.2%20(0.3.0%20line)-a78bfa?labelColor=0c1219">
   <br>
   <img alt="协议" src="https://img.shields.io/badge/%E5%8D%8F%E8%AE%AE-MCP%20%2B%20OAuth%202.1-38bdf8?labelColor=0c1219">
   <img alt="Node" src="https://img.shields.io/badge/node-%E2%89%A5%2024.9-3c873a?logo=nodedotjs&logoColor=white&labelColor=0c1219">
@@ -78,7 +78,7 @@
 
 | 要求 | 说明 |
 | --- | --- |
-| **DSH** | `0.2.2-rc.3` 至 0.2.2 系列（`engines.dsh >=0.2.2-rc.3 <0.2.3-0`），支持 DSH Web 与 DSH-X。不支持更早的 DSH 和 0.2.3 版本。 |
+| **DSH** | `0.3.0-rc.2` 至 0.3.0 系列（`engines.dsh >=0.3.0-rc.2 <0.3.1-0`），支持 DSH Web 与 DSH-X。不支持更早的 DSH 和 0.3.1 版本。 |
 | **Node.js** | 运行 DSH 需 `24.9+`（包管理工具需 `22.14+`）。 |
 | **`$DSH_HOME`** | 默认 `~/.dsh` 必须是**真实的非符号链接目录**（否则子实例会报错 `INVALID_MAIN_HOME`）。 |
 
@@ -86,10 +86,10 @@
 
 安装前请先**退出 DSH**。如果之前安装过旧的预览版包（`dsh-fishball`、`fishball-connector`、`fishball-instance`、`fishball-embed-ui`、`dsh-fishball-*`）或单独安装过 `dsh-agent-connector` / `dsh-connector-amenities` / `dsh-instance`，请先卸载它们（若从旧预览版升级，请一并删除 `<DSH_HOME>/fishball/`）。Fishball 子实例无需任何操作：`dsh-instance` 会自动撤下其中旧的 `fishball-amenities`。
 
-在 DSH 界面中进入 **Plugins（插件）→ 添加插件 → `dsh-fishball-bundle@1.3.0`**，或在终端执行（如使用非 `web` profile 请替换 `--profile` 参数）：
+在 DSH 界面中进入 **Plugins（插件）→ 添加插件 → `dsh-fishball-bundle@1.3.1`**，或在终端执行（如使用非 `web` profile 请替换 `--profile` 参数）：
 
 ```bash
-dsh plugin --profile web add dsh-fishball-bundle@1.3.0
+dsh plugin --profile web add dsh-fishball-bundle@1.3.1
 ```
 
 *（安装过程中 pnpm 可能会提示 `@deepseek-ai/*` 为 missing peer dependencies，这些包由 DSH 在运行时提供，属于正常现象，忽略即可。）*
@@ -133,7 +133,7 @@ dsh plugin --profile web add dsh-fishball-bundle@1.3.0
 先退出被管理的 DSH，然后执行：
 
 ```bash
-dsh plugin --profile web add dsh-agent-connector@1.3.0
+dsh plugin --profile web add dsh-agent-connector@1.3.1
 ```
 
 Connector 会一并安装并加载 `dsh-connector-adapter` 与 `dsh-connector-watchdog`，它们的设置位于 Connector 的插件页面。
@@ -145,7 +145,7 @@ Connector 会一并安装并加载 `dsh-connector-adapter` 与 `dsh-connector-wa
 先退出专门用于运行 Fishball 的 DSH，然后执行：
 
 ```bash
-dsh plugin --profile fishball add fishball-core@1.3.0
+dsh plugin --profile fishball add fishball-core@1.3.1
 ```
 
 *（请按实际 profile 名称替换 `--profile fishball`。）* `fishball-core` 会一并安装并加载 `fishball-heartbeat`、`fishball-taskboard` 与 `fishball-consultant`。

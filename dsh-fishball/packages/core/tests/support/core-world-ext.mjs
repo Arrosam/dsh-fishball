@@ -22,7 +22,7 @@ import { importRuntime, RUNTIME } from 'fishball-test-helpers/runtime'
 import { until } from 'fishball-test-helpers/wait'
 import { WAKE_ORIGIN, originOfProducer } from 'fishball-shared/wake-source'
 import { MAIL_WORLD } from '../manager/mail-wake-fixture.mjs'
-import { loadCaller } from '../manager/traced-receiver.mjs'
+import { loadCaller, rootContext } from '../manager/traced-receiver.mjs'
 import { CORE_WORLD } from './core-world-names.mjs'
 
 const N = CORE_WORLD
@@ -66,7 +66,7 @@ export function ops({ ctx, model, world }) {
   // Keep a live, manifest-backed Cordis producer for each fixture plugin.
   const producers = new Map()
   async function producer(pluginId) {
-    const { instance, ctx: caller } = await loadCaller(ctx.root, pluginId)
+    const { instance, ctx: caller } = await loadCaller(await rootContext(ctx), pluginId)
     if (originOfProducer(pluginId) === WAKE_ORIGIN.heartbeat) {
       caller.on('fishball/heartbeat-view', () => ({ isCurrent: (record) => record.source === pluginId }))
     }
@@ -99,8 +99,9 @@ export function ops({ ctx, model, world }) {
   async function setHomePatch(patch, rowId) {
     fs.writeFileSync(homePatchFile, JSON.stringify(patch))
     const { loadProfileDirectory, readProfilePatches, reconcileProfilePatches } = await importRuntime(N.appBoot)
+    const { Context } = await importRuntime('cordis')
     const context = ctx.profileContext
-    await reconcileProfilePatches(ctx.root, readProfilePatches(N.dshName, context, loadProfileDirectory(N.dshName, context.dir, context.installAnchor)), N.dshName, [rowId])
+    await reconcileProfilePatches(ctx[Context.root], readProfilePatches(N.dshName, context, loadProfileDirectory(N.dshName, context.dir, context.installAnchor)), N.dshName, [rowId])
   }
   const setCore = (enabled) => ctx.pluginManager.setBundleEnabled(N.core, enabled)
   return {
@@ -130,7 +131,7 @@ export function ops({ ctx, model, world }) {
     managerTeamMode({ sessionId }) {
       if (!ctx.agentTeams) return null
       const agent = managerAgent(sessionId)
-      return { enabled: ctx.agentTeams.isEnabled(agent), registered: ctx.tools.schemas(agent).map((t) => t.name) }
+      return { enabled: ctx.agentTeams.isEnabled(agent), registered: ctx.tools.getAll(agent).map((t) => t.name) }
     },
     async setManagerTeamMode({ sessionId, enabled }) {
       const agent = managerAgent(sessionId)
@@ -146,7 +147,7 @@ export function ops({ ctx, model, world }) {
       }))
     },
     /** The manager's tools as its model sees them in one turn, and DSH's global view (no scope key). */
-    async tools() { const [first] = await managerRequests(); return { local: first?.tools.map((t) => t.name) ?? [], global: ctx.tools.schemas().map((t) => t.name) } },
+    async tools() { const [first] = await managerRequests(); return { texts: first?.texts, local: first?.tools.map((t) => t.name) ?? [], global: ctx.tools.getAll().map((t) => t.name) } },
     async managerTools() { const [first] = await managerRequests(); return first?.tools.map((t) => ({ name: t.name, description: t.description })) ?? [] },
     async managerSystem() { const [first] = await managerRequests(); return first?.system ?? '' },
     /** The requests of one manager turn (digests), e.g. the system prompt and the model. */

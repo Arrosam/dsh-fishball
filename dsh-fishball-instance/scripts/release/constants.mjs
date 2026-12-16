@@ -2,7 +2,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const REPO = fileURLToPath(new URL('../../', import.meta.url))
-export const VERSION = '1.3.0'
+export const VERSION = '1.3.1'
 export const DIST_TAG = 'latest'
 export const REGISTRY = 'https://registry.npmjs.org'
 const releaseDir = (component) => path.join(component, '.runtime', 'release', VERSION)
@@ -22,7 +22,7 @@ export const INSTALL_SETS = Object.freeze({
 })
 
 export const PROFILE = 'web'
-export const SDKS = Object.freeze(['0.2.2-rc.3'])
+export const SDKS = Object.freeze(['0.3.0-rc.2'])
 
 export const LAYOUT = Object.freeze({
   sums: 'SHA256SUMS',
@@ -53,7 +53,7 @@ export const JUNK = Object.freeze({
 })
 
 export const MANIFEST = Object.freeze({
-  engines: Object.freeze({ node: '>=22.14', dsh: '>=0.2.2-rc.3 <0.2.3-0' }),
+  engines: Object.freeze({ node: '>=22.14', dsh: '>=0.3.0-rc.2 <0.3.1-0' }),
   repository: Object.freeze({ type: 'git', url: 'git+https://github.com/Arrosam/dsh-fishball.git', directory: 'dsh-fishball-instance/packages/dsh-instance' }),
   license: 'MIT',
   bundled: 'bundleDependencies',

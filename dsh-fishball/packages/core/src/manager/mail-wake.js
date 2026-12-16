@@ -1,5 +1,5 @@
 /** The guarded mail source of the single wake driver. The amenity owns eligibility and pacing. */
-import { appendPluginRecord } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { decodeWakeSource, WAKE_ORIGIN, WAKE_PRODUCER } from 'fishball-shared/wake-source'
 import { NOTICES } from '../wake-queue/notices.js'
 import { HOST } from '../events/constants.js'

@@ -2,7 +2,7 @@
   "name": "dsh-agent-connector",
   "//name": "The npm name is dsh-agent-connector (the user, 2026-11-17: dsh-connector is taken on npm by an unrelated package). Only the package name changed: the folder stays packages/dsh-connector, and the row id dsh-connector, its settings namespace and every /api/agent/* and /api/dsh-connector/* path are code constants and stay as they are. The profile row's `name` is the package specifier DSH loads, so cordis.patch.yml names the new package.",
   "//version": "1.1.0-alpha.1 was the first unified release; 1.3.0 is the first official release. Every published package of the monorepo carries this version and pins its internal dependencies to it.",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Exposes this DeepSeek Harness to the agents that manage its sessions, over MCP with OAuth: sessions, permission requests, questions, plan reviews, prompts and grants route session → its managing agent → the user.",
   "icon": "./assets/connector-icon.svg",
   "license": "MIT",
@@ -50,7 +50,7 @@
   "//engines": "node >=22.14: C-EXT resolves a contributor's package with node:module findPackageJSON (22.14 / 23.2); DSH itself needs >=24.9.0 on both SDKs (Fishball 2026-11-14; REL-PACK aligns engines across packages). The connector requires dsh-web-app in the profile (the user, 2026-11-17, S1 = A): its MCP endpoint and OAuth routes are served on DSH's web server, and the row injects web-app services (connection, sessionController, workspaceRegistry), so without the web app the row stays pending in DSH's own missing-dependency state.",
   "engines": {
     "node": ">=22.14",
-    "dsh": ">=0.2.2-rc.3 <0.2.3-0"
+    "dsh": ">=0.3.0-rc.2 <0.3.1-0"
   },
   "//dependencies": "Fishball owns the MCP server: both supported hosts provide a client, not a server. Node 2.1.2 requires server ^2.4.0; pin the pair exactly (K1 SDK_PINS). The HTTP endpoint uses toNodeHandler, not serveStatic. hono satisfies the HTTP adapter stack in DSH's hoisted pnpm profiles with autoInstallPeers disabled.",
   "//dependencies:members": "Installing the connector installs its side's plugins (the owner, 2026-12-05; docs/design/packaging-bundle): dsh-connector-adapter and dsh-connector-watchdog, each still its own package. DSH makes only a profile's direct dependencies bundles, so cordis.patch.yml inserts their rows (as DSH's dsh-cua-bundle does); they resolve through these dependencies. @modelcontextprotocol/client is the bundled adapter's one third-party dependency, pinned as the adapter pins it and declared here because a bundled package's own dependencies are not installed.",
@@ -59,9 +59,9 @@
     "@modelcontextprotocol/client": "2.4.0",
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/server": "2.4.0",
-    "dsh-connector-adapter": "1.3.0",
-    "dsh-connector-shared": "1.3.0",
-    "dsh-connector-watchdog": "1.3.0",
+    "dsh-connector-adapter": "1.3.1",
+    "dsh-connector-shared": "1.3.1",
+    "dsh-connector-watchdog": "1.3.1",
     "hono": "^4.11.4",
     "qrcode": "1.5.4"
   },
@@ -71,7 +71,7 @@
     "dsh-connector-shared",
     "dsh-connector-watchdog"
   ],
-  "//peerDependencies": "Host packages are resolved from the running DSH installation (verified in spike S8). '*' because engines.dsh is the real compatibility gate. dsh-agent-preset and dsh-tool-executor-native are named by the preset-watchdog row this patch inserts.",
+  "//peerDependencies": "Host packages are resolved from the running DSH installation (verified in spike S8). '*' because engines.dsh is the real compatibility gate. dsh-agent-preset and dsh-tool-registry-native are named by the preset-watchdog row this patch inserts.",
   "peerDependencies": {
     "@deepseek-ai/dsh-agent": "*",
     "@deepseek-ai/dsh-agent-preset": "*",
@@ -80,7 +80,7 @@
     "@deepseek-ai/dsh-session": "*",
     "@deepseek-ai/dsh-session-title": "*",
     "@deepseek-ai/dsh-storage-domain": "*",
-    "@deepseek-ai/dsh-tool-executor-native": "*",
+    "@deepseek-ai/dsh-tool-registry-native": "*",
     "@deepseek-ai/dsh-tools": "*",
     "@deepseek-ai/schemastery": "*",
     "yaml": "*",
@@ -105,7 +105,7 @@
     }
   },
   "devDependencies": {
-    "dsh-connector-test-helpers": "1.3.0",
-    "dsh-test-support": "1.3.0"
+    "dsh-connector-test-helpers": "1.3.1",
+    "dsh-test-support": "1.3.1"
   }
 }

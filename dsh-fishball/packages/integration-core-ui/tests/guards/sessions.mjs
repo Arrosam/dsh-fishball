@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { show, timedCase } from '../support/cases.mjs'
-import { NATIVE_MANAGER_TOOLS } from '../support/names.mjs'
+import { DIRECTORY_CONTEXT, NATIVE_MANAGER_TOOLS } from '../support/names.mjs'
 import { G, GUARDS, OWNER } from './constants.mjs'
 
 // These sessions are created by the DSH controller, not by Fishball, even on the same preset.
@@ -15,6 +15,7 @@ const CONTROLLER_TOOLS = Object.freeze([...NATIVE_MANAGER_TOOLS, GUARDS.controll
 function assertNativeReadOnly(session) {
   assert.ok(session.answered, 'the model was not called: ' + show(session))
   assert.deepEqual([...session.tools].sort(), CONTROLLER_TOOLS)
+  for (const prompt of session.prompts) assert.match(prompt, DIRECTORY_CONTEXT.any, 'every request states the directory as DSH runtime context')
   assert.equal(session.sandbox, GUARDS.policy.sandbox)
   assert.equal(session.permission, GUARDS.policy.defaultPermissionPreset)
 }

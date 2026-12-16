@@ -46,7 +46,7 @@ DSH into Fishball: one long-lived manager session that reaches each DSH it manag
 the connector's public MCP surface is its own (`contracts/constants.js`, `MCP` and `LINK`), checked
 against the connector's published contract by its contract tests.
 
-Version `1.3.0`. Requires DSH `>=0.2.2-rc.3 <0.2.3-0`. In hosted mode `dsh-instance` (the
+Version `1.3.1`. Requires DSH `>=0.3.0-rc.2 <0.3.1-0`. In hosted mode `dsh-instance` (the
 [hosted instance component](../../../dsh-fishball-instance/README.md)) places it in Fishball's child, last, so its guard patch reaches every
 row; in a standalone DSH you install it yourself, last (see the [Fishball installation guide](<../../README.md>)).
 [fishball-ui](<ui/README.md>) is its own package in `./ui/`, shipped inside this package's tarball.
@@ -168,10 +168,10 @@ including legacy history. Guarded mail cannot accompany direct input or released
 
 ### Programmatic tool calling
 
-On DSH 0.2.2, Fishball uses the built-in PTC executor by default. Only its manager session
+On DSH 0.3.0-rc.2, Fishball selects the PTC registry by default when a runtime is available. Only its manager session
 changes: it keeps the restricted Fishball preset and calls its existing tools from `run_code`.
-Other sessions keep their own executor. Fishball rejects requests to widen the program's sandbox.
-DSH 0.2.1 keeps its existing tool mode.
+Other sessions keep their own registry. Fishball rejects requests to widen the program's sandbox.
+Otherwise the manager uses the native registry.
 
 To opt out, set `ptc: false` in the `fishball-core` row of the Fishball profile's
 `cordis.patch.yml`, preserving any other `config` keys on that row. In a hosted child this is
@@ -184,8 +184,8 @@ To opt out, set `ptc: false` in the `fishball-core` row of the Fishball profile'
 ```
 
 Restart the Fishball host process after changing the setting; an open Agent does not switch
-executors mid-turn. Keep the existing session and profile: DSH replays old direct calls and results
-as history, and the new executor governs only future calls. Previously compacted context stays
+registries mid-turn. Keep the existing session and profile: DSH replays old direct calls and results
+as history, and the new registry governs only future calls. Previously compacted context stays
 compacted; no migration or extra compaction is needed. Fishball’s own `ask_user` returns as soon as
 it files the card, so PTC programs do not wait for user input.
 

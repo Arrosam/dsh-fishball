@@ -61,7 +61,7 @@ labelled with their agent names. A token entry saved with `sidebar: false` gets 
 
 ## Requirements
 
-- DSH **0.2.2-rc.3** up to the end of the 0.2.2 line (`engines.dsh >=0.2.2-rc.3 <0.2.3-0`).
+- DSH **0.3.0-rc.2** up to the end of the 0.3.0 line (`engines.dsh >=0.3.0-rc.2 <0.3.1-0`).
 - Node 22.14 or later. DSH itself needs Node 24.9 or later.
 - **DSH's web app** (`@deepseek-ai/dsh-web-app`) in the same profile. The connector serves its
   routes on DSH's web server and uses the web app's session services. Without the web app, the

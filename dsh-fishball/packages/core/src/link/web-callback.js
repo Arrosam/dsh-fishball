@@ -69,6 +69,7 @@ export function createWebCallback({ webServer }) {
 
   const disposeRoute = webServer.register({
     kind: WEB_CALLBACK.routeKind,
+    auth: WEB_CALLBACK.auth,
     path: CONNECT.callback.webPath,
     handler(req, res) {
       const params = new URL(req.url, WEB_CALLBACK.base).searchParams

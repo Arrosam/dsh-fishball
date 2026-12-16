@@ -1,7 +1,7 @@
 {
   "name": "fishball-child-plugins",
   "scripts": { "test": "node ../../../../../scripts/test.mjs fishball-child-plugins" },
-  "version": "1.3.0",
+  "version": "1.3.1",
   "private": true,
   "type": "module",
   "files": [

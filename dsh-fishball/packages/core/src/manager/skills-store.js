@@ -127,7 +127,8 @@ async function parseNatively(document) {
   // Native logs why it ignores a document; validateDocument turns that outcome into a typed
   // field refusal instead, so the draft's warnings would only duplicate it in the child log.
   const ignore = () => {}
-  const ctx = { get: (service) => (service === FS_SERVICE ? fs : undefined), logger: { warn: ignore, info: ignore, debug: ignore } }
+  // Drafts have only an in-memory filesystem, never an execution host to inject.
+  const ctx = { inject: ignore, get: (service) => (service === FS_SERVICE ? fs : undefined), logger: { warn: ignore, info: ignore, debug: ignore } }
   const lifetime = new AbortController()
   const provider = new FileSystemSkillProvider(ctx, { signal: lifetime.signal, invalidate: ignore }, DRAFT.provider)
   try {

@@ -158,7 +158,7 @@ export async function routesWorld(sdk, service, ctx) {
 /**
  * The child side of admission: child-row.js registerAdmission over a fake child context whose
  * `nativeRuntime.redeemTicket` is the real redeemer for `secret`/`generation` on the injected
- * clock `now`, whose web server listens on `port`, and whose DSH login (`authorizeIndex`) issues the
+ * clock `now`, whose web server listens on `port`, and whose DSH login (token exchange) issues the
  * child's own cookie for the launch URL only (`cookie: null` = no cookie). `get(ticket, host, method)`
  * plays one browser request and answers `{status, headers, body}`.
  */
@@ -171,14 +171,20 @@ export async function admissionWorld(sdk, { now = () => FIXTURE.t0, cookie = FIX
   const ctx = {
     nativeRuntime: { redeemTicket: (ticket, audience) => redeemer.redeem(ticket, audience) },
     webServer: { register(route) { routes.push(route); return () => {} }, getOrigin: () => origin },
-    connection: {
-      authenticatedUrl: (base) => { const u = new URL(base); u.searchParams.set('token', FIXTURE.launchToken); return u.href },
-      authorizeIndex(request, sink) {
-        if (!String(request.url).includes(FIXTURE.launchToken) || cookie === null) return false
-        sink.writeHead(303, { location: '/', 'set-cookie': cookie })
-        sink.end()
-        return true
-      },
+    emit(server, event, base, entries) {
+      assert.equal(event, 'webserver/entry-url')
+      const url = new URL(base)
+      url.searchParams.set('token', FIXTURE.launchToken)
+      entries.push({ open: true, url: url.href })
+    },
+    async waterfall(server, event, request, sink) {
+      assert.equal(event, 'webserver/request')
+      assert.equal(request.method, 'GET')
+      assert.equal(new URL(request.url, origin).pathname, '/')
+      await Promise.resolve()
+      if (!String(request.url).includes(FIXTURE.launchToken) || cookie === null) return
+      sink.writeHead(303, { location: '/', 'set-cookie': cookie })
+      sink.end()
     },
     logger: () => ({ debug() {}, info() {}, warn() {}, error() {} }),
     effect(fn) { return fn() },
@@ -187,6 +193,7 @@ export async function admissionWorld(sdk, { now = () => FIXTURE.t0, cookie = FIX
   registerAdmission(ctx)
   async function get(ticket, host, method = 'GET') {
     const route = routes.find((r) => r.path === TICKET.path)
+    assert.equal(route?.auth, 'anonymous')
     assert.ok(route, 'the admission route is not registered at ' + TICKET.path)
     const url = ticket === undefined ? TICKET.path : `${TICKET.path}?${TICKET.param}=${encodeURIComponent(ticket)}`
     const res = nodeResponse()

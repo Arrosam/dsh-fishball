@@ -19,6 +19,7 @@
  * The LITE browser rows (../page/lite-cases.mjs) cover the same page in a real Chromium; they
  * skip where no Chromium exists, so these rows pin the SPEC §1 markup without one.
  */
+import { clientId } from 'fishball-test-helpers/scripted-page'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createBrowserSandbox } from 'fishball-test-helpers/browser-sandbox'
@@ -113,14 +114,15 @@ function realShortcuts(page) {
   page.run(fs.readFileSync(file, 'utf8'), file)
   const reg = page.registrations.find((r) => r.id === NAV_PAGE.shortcutsModule)
   class Service { constructor(ctx, name) { this.ctx = ctx; this.name = name } }
-  const ShortcutsService = reg.factory((name) => {
+  const ShortcutsService = reg.factory((spec) => {
+    const name = clientId(spec, {})
     if (name === NAV_PAGE.sdk.cordis) return { Service }
     if (name === NAV_PAGE.sdk.store) return { createSnapshotStore: store }
     if (name === NAV_PAGE.sdk.primitives) return { modalSelector: NAV_PAGE.modalSelector, observeComposition: () => ({ guards: (event) => event.isComposing, dispose() {} }) }
     throw new Error('unexpected SDK require ' + name)
   })
   const effects = []
-  const service = new ShortcutsService({ effect(fn) { effects.push(fn()) }, locale: { subscribe: () => () => {} } })
+  const service = new ShortcutsService({ effect(fn) { effects.push(fn()) }, locale: { subscribe: () => () => {} } }, { stopSequenceMs: { get: () => undefined } })
   for (const [id, defaults] of Object.entries(NAV_PAGE.commands)) {
     service.register({ id, label: () => id, aliases: [], defaults, regions: NAV_PAGE.regions, modals: [], resolve: () => ({ status: 'handled', run() {} }) })
   }
@@ -323,7 +325,8 @@ export async function navPage(t, { lang = NAV_PAGE.langs[0], openFails = 0, hold
   page.run(fs.readFileSync(file, 'utf8'), file)
   const entry = page.registrations.find((r) => r.id === NAV_PAGE.pageModule)
   const primitives = primitivesFor(React)
-  const loadPlugin = () => entry.factory((name) => {
+  const loadPlugin = () => entry.factory((spec) => {
+    const name = clientId(spec, {})
     if (name === NAV_PAGE.modules.react) return React
     if (name === NAV_PAGE.modules.reactDom) return { createPortal: (node, container) => React.createElement(NAV_PAGE.portalTag, { [NAV_PAGE.portalContainer]: container }, node) }
     if (name === NAV_PAGE.modules.primitives) return new Proxy(primitives, { get: (target, key) => (key === NAV_PAGE.modalSelectorKey ? NAV_PAGE.modalSelector : Object.hasOwn(extraPrimitives, key) ? extraPrimitives[key] : target[key]) })

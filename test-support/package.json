@@ -1,6 +1,6 @@
 {
   "name": "dsh-test-support",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "private": true,
   "type": "module",
   "description": "Neutral test support shared by the Fishball and the connector / instance packages: the client module table, the React shim and tree queries, DSH primitives stand-ins, the SDK binding hook, DSH patch composition, frozen-data checks, temp folders, waits and the scripted fake model. Test-only; never packed or published; depends on no workspace.",

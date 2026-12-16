@@ -24,11 +24,11 @@ const HOST = Object.freeze({
   sessions: 'sessions',
   compression: 'none',
   defaults: Object.freeze([
-    'dsh-session', 'dsh-session-projection', 'dsh-agent', 'dsh-system-prompt', 'dsh-tools',
+    'dsh-session-data-persisted', 'dsh-session-store', 'dsh-session-projection', 'dsh-agent', 'dsh-system-prompt', 'dsh-tools',
     'dsh-llm', 'dsh-storage', 'dsh-sandbox-policy', 'dsh-user-approval', 'dsh-user-questions',
     'dsh-fs-local', 'dsh-subprocess-local', 'dsh-sandbox-local',
   ]),
-  executor: Object.freeze({ native: 'dsh-tool-executor-native', ptc: 'dsh-tool-executor-ptc' }),
+  executor: Object.freeze({ native: 'dsh-tool-registry-native', ptc: 'dsh-tool-registry-ptc' }),
 })
 
 const modulesOf = (selected) => selected.endsWith('/' + HOST.modules) ? selected : join(selected, HOST.modules)

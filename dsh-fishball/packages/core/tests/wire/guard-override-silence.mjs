@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { until } from 'fishball-test-helpers/wait'
-import { NATIVE_MANAGER } from '../support/core-world.mjs'
+import { assertManagerDirectory, NATIVE_MANAGER } from '../support/core-world.mjs'
 import { C } from './constants.mjs'
 import { bootWire, wireHome } from './world.mjs'
 
@@ -33,6 +33,7 @@ for (const { label, readImage, write, offered } of CASES) {
     const probe = async () => {
       const [request] = await h.call('turn', { sessionId })
       assert.ok(request, 'the manager did not complete a scripted turn')
+      assertManagerDirectory(request)
       const native = request.tools.filter((name) => !C.coreTools.includes(name) && !C.privateSkill.test(name))
       assert.deepEqual(native.sort(), [...offered].sort(), 'the owner override must actually take effect')
       const { messages } = await h.call('userMessages', { sessionId, kind: NOTICE.source })

@@ -140,22 +140,22 @@ export function fakeChildSettings({
 
 /**
  * Invoke registered onboarding HTTP routes directly via `routeContext`.
- * Implements DSH's `ctx.connection.requestRejection({ headers })` contract by default
- * (pass `{ withRequestRejection: false }` to test fail-closed behavior when absent).
+ * Implements DSH's `ctx.connection.admit({ headers })` contract by default
+ * (pass `{ withAdmission: false }` to test fail-closed behavior when absent).
  */
-export async function onboardingRoutesWorld(sdk, onboarding, { withRequestRejection = true } = {}) {
+export async function onboardingRoutesWorld(sdk, onboarding, { withAdmission = true } = {}) {
   const { registerOnboardingRoutes, ONBOARDING_ROUTE } = await onboardingRoutesModule(sdk)
   const rc = routeContext()
-  if (withRequestRejection) {
-    rc.ctx.connection.requestRejection = ({ headers } = {}) => {
+  if (withAdmission) {
+    rc.ctx.connection.admit = ({ headers } = {}) => {
       const readHeader = (name) => (typeof headers?.get === 'function' ? headers.get(name) : headers?.[name])
       const origin = readHeader('origin')
       const host = readHeader('host')
-      if (!origin) return undefined
+      if (!origin) return { peer: {} }
       try {
-        return new URL(origin).host === host ? undefined : { status: HTTP.forbidden, reason: 'cross-origin' }
+        return new URL(origin).host === host ? { peer: {} } : { rejection: HTTP.forbidden }
       } catch {
-        return { status: HTTP.forbidden, reason: 'invalid-origin' }
+        return { rejection: HTTP.forbidden }
       }
     }
   }

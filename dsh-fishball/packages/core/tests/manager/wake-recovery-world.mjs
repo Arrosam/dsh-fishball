@@ -2,18 +2,19 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { ops as coreOps, prepare, ready } from '../support/core-world-ext.mjs'
 import { MAIL_WORLD as F } from './mail-wake-fixture.mjs'
-import { loadCaller } from './traced-receiver.mjs'
+import { loadCaller, rootContext } from './traced-receiver.mjs'
 
 export { prepare, ready }
 
 export function ops(input) {
   const { ctx, world } = input
   const base = coreOps(input)
+  const load = async (name) => loadCaller(await rootContext(ctx), name)
   return {
     ...base,
     async publishedCapabilities() {
-      const board = await loadCaller(ctx.root, 'fishball-taskboard')
-      const adapter = await loadCaller(ctx.root, 'dsh-qq-adapter')
+      const board = await load('fishball-taskboard')
+      const adapter = await load('dsh-qq-adapter')
       const { boardQueue, manager } = board.instance
       // An authenticated control on the very same published instance.
       await manager.enqueueWake([])
@@ -30,7 +31,7 @@ export function ops(input) {
     },
     async refusedReset({ sessionId, registration, history }) {
       const agent = await world.agentOf(sessionId)
-      const { instance, unload } = await loadCaller(ctx.root, 'dsh-qq-adapter')
+      const { instance, unload } = await load('dsh-qq-adapter')
       const { manager, directChannels } = instance
       directChannels.registerAdapter(registration)
       try {

@@ -96,6 +96,7 @@ export const SERVICE = Object.freeze({
   connection: 'connection',
   sessionProjections: 'sessionProjections',
   sessionController: 'sessionController',
+  modelController: 'modelController',
   /** Permission prompts the domain routes (src/domain/permissions.js). */
   approval: 'approval',
   /** Durable session flush after a delivered message. */

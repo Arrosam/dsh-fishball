@@ -7,7 +7,8 @@ import { journalImports } from '../src/wake-queue/notices.js'
 import { PLUGIN_NOTICE_SOURCE } from '../src/manager/notice-source.js'
 
 const { legacyEvidence } = await importBound(resolve(import.meta.dirname, '../src/main/index.js'))
-const plugins = ['dsh-session', 'dsh-session-projection', 'dsh-llm', 'dsh-system-prompt', 'dsh-tools', 'dsh-agent', 'dsh-agent-loop']
+// DSH 0.3 separates session data and the session store from the base session package.
+const plugins = ['dsh-session-data-persisted', 'dsh-session-store', 'dsh-session-projection', 'dsh-agent', 'dsh-system-prompt', 'dsh-tools', 'dsh-llm', 'dsh-agent-loop']
   .map((name) => ({ name }))
 const pluginId = 'example-plugin'
 const notice = (id, owner = pluginId) => ({ id, role: 'user', content: [{ type: 'text', text: id }],

@@ -36,8 +36,9 @@ test('R1 EP: the watchdog agent preset lists no tool plugin (only the native exe
   assert.match(preset, /id:\s*watchdog\b/, 'the preset is still the `watchdog` agent')
   assert.doesNotMatch(preset, /tool-fs/)
   const plugins = [...preset.matchAll(/name:\s*'?(@deepseek-ai\/dsh-tool[^\s']*)/g)].map((m) => m[1])
-  // dsh-tool-executor-native pins the executor and registers no tool (builder hand-off, R1).
-  assert.deepEqual(plugins.filter((name) => name !== '@deepseek-ai/dsh-tool-executor-native'), [], 'a tool plugin in the preset')
+  // dsh-tool-registry-native (DSH 0.3 successor of dsh-tool-executor-native) pins the registry and
+  // registers no tool (builder hand-off, R1).
+  assert.deepEqual(plugins.filter((name) => name !== '@deepseek-ai/dsh-tool-registry-native'), [], 'a tool plugin in the preset')
   assert.ok(plugins.length <= 1)
 })
 test('R1 ST: the judge masks every inherited global tool before its first turn, once per agent (ASSUMED surface: agent.ctx.tools.restrict({allow: []}), from the hand-off)', async () => {

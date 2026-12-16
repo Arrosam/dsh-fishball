@@ -49,7 +49,8 @@ caseTest('SK-READER-EP', 'linked package', 'native discovery loads the package d
   assert.deepEqual(Object.keys(reader).sort(), ['fileSystem', 'root'])
   assert.deepEqual(Object.keys(reader.fileSystem).sort(), ['listDir', 'processPath', 'readText', 'resolve', 'stat'])
   const ignore = () => {}
-  const ctx = { get: (name) => name === 'fs' ? reader.fileSystem : undefined, logger: { debug: ignore, info: ignore, warn: ignore } }
+  // No execHosts service in this read-only fixture: its optional injection stays dormant.
+  const ctx = { inject: () => ignore, get: (name) => name === 'fs' ? reader.fileSystem : undefined, logger: { debug: ignore, info: ignore, warn: ignore } }
   const lifetime = new AbortController()
   const provider = new FileSystemSkillProvider(ctx, { signal: lifetime.signal, invalidate: ignore }, {
     providerName: FIXTURE.provider, includeDefaultRoots: false, customSkillDirs: [await reader.root()], watch: false,

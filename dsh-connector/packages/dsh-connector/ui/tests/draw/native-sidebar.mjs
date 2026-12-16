@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { clientId } from 'dsh-test-support/client-graph'
 import { createBrowserSandbox } from 'dsh-connector-test-helpers/page/browser-sandbox'
 import { sdkFile } from 'dsh-connector-test-helpers/sdk'
 import { byTag } from './world.mjs'
 import { SLOT } from './constants.mjs'
 
 const NATIVE = Object.freeze({ id: '@deepseek-ai/dsh-client-ui-sidebar', bundle: 'lib/client.js',
-  react: 'react', jsx: 'react/jsx-runtime', primitives: '@deepseek-ai/dsh-client-ui-primitives',
-  store: '@deepseek-ai/dsh-client-store', slots: '@deepseek-ai/dsh-client-ui-slots',
+  react: 'react', jsx: 'react/jsx-runtime', primitives: '@deepseek-ai/dsh-client-ui-primitives/client',
+  store: '@deepseek-ai/dsh-client-store', slots: '@deepseek-ai/dsh-client-ui-slots/client',
   sidebar: 'sidebar', icon: 'sidebar.panel.icon', root: 'native-sidebar', plugins: 'plugins', width: 192 })
 
 /** Use the host's shipped sidebar, not a replica of its button markup or click handler. */
@@ -31,7 +32,9 @@ export async function mountNativeSidebar(t, sdk, page, referenceLabel) {
   const file = sdkFile(sdk, NATIVE.id, NATIVE.bundle)
   browser.run(readFileSync(file, 'utf8'), file)
   const [bundle] = browser.registrations
-  const { apply } = bundle.factory((name) => {
+  // DSH 0.3 bundles require platform modules through their `/client` entry; the shared alias rule maps it.
+  const { apply } = bundle.factory((spec) => {
+    const name = clientId(spec, modules)
     assert.ok(Object.hasOwn(modules, name), 'scripted native sidebar requires ' + name)
     return modules[name]
   })

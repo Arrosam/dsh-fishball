@@ -24,10 +24,7 @@ import { traced } from './fs-trace.mjs'
 
 const TOOL_NAMES = Object.freeze(Object.values(CONTRACT.tool))
 /** 0.2.2's ToolExecutor for prompt assembly only: declares each tool's schema, executes nothing. */
-const DESCRIBE_ONLY_EXECUTOR = Object.freeze({
-  describe: (definitions) => ({ schemas: definitions.map(({ name, description, parameters }) => ({ name, description, parameters })), knownNames: definitions.map((definition) => definition.name) }),
-  execute: () => Promise.reject(new Error('fbtest: prompt-assembly executor does not execute tools')),
-})
+const SESSION_PLUGINS = ['dsh-session-data-persisted', 'dsh-session-projection']
 /** Services an agent's scoped context can reach (the manager setup's needs plus the ordinary fs). */
 const HOST_INJECT = Object.freeze(['skills', 'tools', 'systemPrompt', 'fs', 'sandboxPolicy', 'approval'])
 
@@ -89,13 +86,11 @@ export async function bootChild(t, dirs) {
   const root = new m.cordis.Context()
   const fibers = []
   const approvals = []
+  for (const name of SESSION_PLUGINS) fibers.push(await root.plugin((await importDsh(name)).default))
   fibers.push(await root.plugin(m.systemPrompt.SystemPrompt, {}))
   fibers.push(await root.plugin(m.registry.SkillRegistry))
   fibers.push(await root.plugin(m.tools.default))
-  // 0.2.2 assembles tool declarations through the selected executor. A pass-through describer lets
-  // `systemPrompt.assemble` run. Nothing is executed through it; 0.2.1-rc.5 has no executor seam.
-  const tools = root.get('tools')
-  if (typeof tools.setExecutor === 'function') fibers.push({ dispose: tools.setExecutor(DESCRIBE_ONLY_EXECUTOR) })
+  fibers.push(await root.plugin(await importDsh('dsh-tool-registry-native')))
   root.provide('approval')
   root.set('approval', { request: async (...request) => (approvals.push(request), 'rejected') })
   root.provide('sandboxPolicy')
@@ -198,7 +193,7 @@ export async function bootChild(t, dirs) {
     },
     /** How many times each dedicated tool name occurs among a scope's schemas. */
     toolOccurrences(scope) {
-      const names = toolsService.schemas(scope).map((schema) => schema.name)
+      const names = toolsService.getAll(scope).map((schema) => schema.name)
       return Object.fromEntries(TOOL_NAMES.map((name) => [name, names.filter((each) => each === name).length]))
     },
     /**
