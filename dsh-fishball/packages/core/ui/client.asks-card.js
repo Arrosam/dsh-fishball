@@ -50,16 +50,19 @@ window.__ModuleLoader__.load({
           caption ? h('figcaption', null, caption) : null)
       }
 
-      /** The card's context (Markdown through DSH's own sanitising renderer) with its images in place. */
-      function Context({ card, onZoom }) {
+      /**
+       * The card's context (Markdown through DSH's own sanitising renderer) with its images in place. `labels`: the
+       * renderer's required words (client.asks-deck.js markdownLabels); a fenced code block throws without them.
+       */
+      function Context({ card, labels, onZoom }) {
         const pieces = contextPieces(card.context, card.images)
         if (pieces.length === 0) return null
         return h('div', { className: C.context, [HOOK.context]: true }, pieces.map((piece, index) => (piece.image
           ? h(Figure, { key: 'image-' + index, image: piece.image, caption: piece.caption, onZoom })
-          : h(MarkdownText, { key: 'text-' + index, text: piece.text }))))
+          : h(MarkdownText, { key: 'text-' + index, text: piece.text, labels }))))
       }
 
-      function Message({ entry, copy, lang, onZoom, children }) {
+      function Message({ entry, copy, lang, labels, onZoom, children }) {
         const { card, question } = entry
         const approval = entry.kind === ASKS_UI.kinds.approval
         const askedAt = card?.askedAt
@@ -71,8 +74,8 @@ window.__ModuleLoader__.load({
           chips.length || askedAt ? h('div', { className: C.meta },
             h('div', { className: C.chips }, chips),
             askedAt ? h('time', { className: C.time, dateTime: new Date(askedAt).toISOString() }, new Date(askedAt).toLocaleString(ASKS_UI.timeLocale[lang])) : null) : null,
-          card ? h(Context, { card, onZoom }) : null,
-          question?.detail ? h('div', { className: C.detail, [HOOK.detail]: true }, h(MarkdownText, { text: question.detail })) : null,
+          card ? h(Context, { card, labels, onZoom }) : null,
+          question?.detail ? h('div', { className: C.detail, [HOOK.detail]: true }, h(MarkdownText, { text: question.detail, labels })) : null,
           children)
       }
 
@@ -151,14 +154,14 @@ window.__ModuleLoader__.load({
        * The front card. `scroll` is its scroll area's ref (the window marks "more below" and resets it
        * to the top on every switch, v5 ③); `renderRow` draws a contributed row's own decision UI.
        */
-      function FrontCard({ entry, copy, lang, status, text, chosen, locked, tip, refused, scroll, onScroll, onPick, onSkip, onZoom, renderRow }) {
+      function FrontCard({ entry, copy, lang, labels, status, text, chosen, locked, tip, refused, scroll, onScroll, onPick, onSkip, onZoom, renderRow }) {
         return h('article', { className: C.layer + ' ' + C.front, 'data-key': entry.key, [A.kind]: entry.kind, [A.side]: LAYOUT.side.left, [HOOK.card]: entry.key, [HOOK.front]: true },
           h(Tab, { entry, copy, title: entry.title }),
           h('div', { className: C.body },
             h('div', { className: C.scrollWrap },
               h('div', { ref: scroll, className: C.scroll, onScroll, [ASKS_UI.scrollHook]: true },
                 status,
-                h(Message, { entry, copy, lang, onZoom }, entry.row ? renderRow(entry.row) : null),
+                h(Message, { entry, copy, lang, labels, onZoom }, entry.row ? renderRow(entry.row) : null),
                 entry.answerable ? h(AnswerBlock, { entry, copy, text, chosen, locked, tip, refused, onPick, onSkip }) : null))))
       }
 

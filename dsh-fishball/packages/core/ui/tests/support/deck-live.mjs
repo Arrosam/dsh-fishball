@@ -225,7 +225,14 @@ async function loadDeck() {
   const Tooltip = ({ children }) => (Array.isArray(children) ? children[0] : children) ?? null
   const StateDot = ({ state }) => h('span', { 'data-state': state, 'aria-hidden': 'true' })
   const Icon = () => h('svg', { 'aria-hidden': 'true', width: 16, height: 16 })
-  const MarkdownText = ({ text, className }) => h('div', { 'data-fbtest-markdown': '', className }, String(text ?? ''))
+  // DSH's MarkdownText reads its required labels as its renderer does: a fenced code block reads labels.code and a
+  // footnote labels.footnotes, so a call without them throws here as it does in DSH (ui-primitives renderCode).
+  const MarkdownText = ({ text, className, labels }) => {
+    const source = String(text ?? '')
+    const fence = /^```/m.test(source) ? labels.code.toolbarLabels.codeLabel : null
+    const footnotes = /\[\^[^\]]+\]/.test(source) ? labels.footnotes : null
+    return h('div', { 'data-fbtest-markdown': '', 'data-fbtest-code-label': fence ?? undefined, 'data-fbtest-footnotes-label': footnotes ?? undefined, className }, source)
+  }
   const known = { Button, Tag, Tooltip, StateDot, MarkdownText }
   const wrappers = new Map()
   const primitives = new Proxy(known, { get(target, key) {

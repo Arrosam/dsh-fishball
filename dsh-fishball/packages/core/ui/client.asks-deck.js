@@ -652,13 +652,19 @@ window.__ModuleLoader__.load({
        */
       function useDeckView(deck, sessionId) {
         const lang = kit.useLang(deck.ctx)
+        const labels = React.useMemo(() => markdownLabels(deck.ctx.locale.bind(ASKS_UI.markdown.locale)), [lang])
         const { frame, health } = useFrame(deck)
         const state = useStore(deck)
         // After the view's own frame subscription: the first subscriber is the one told that a
         // re-opened stream reads stale (kit topicStream), and that must be what this view draws.
         useDeckSync(deck)
         const entries = React.useMemo(() => entriesOf(frame, sessionId), [frame, sessionId])
-        return { lang, copy: COPY[lang], frame, health, state, entries, shown: shownEntries(deck, state, entries) }
+        return { lang, labels, copy: COPY[lang], frame, health, state, entries, shown: shownEntries(deck, state, entries) }
+      }
+      /** DSH MarkdownText's `labels` (code-block toolbar and footnotes) in the page language: `t` is a bound DSH locale. */
+      function markdownLabels(t) {
+        const L = ASKS_UI.markdown
+        return { code: { copyLabel: t(L.copy), copiedLabel: t(L.copied), toolbarLabels: { codeLabel: t(L.code), wrapLabel: t(L.wrap), unwrapLabel: t(L.unwrap) } }, footnotes: t(L.footnotes) }
       }
 
       /**
@@ -1106,7 +1112,7 @@ window.__ModuleLoader__.load({
       function makeWindow(deck) {
         /** `composer`: DSH's composer draft and whether DSH would take an edit now, as the pile's interception reads them. */
         return function FishballAskDeck({ sessionId, renderSlot, composer, pileLine }) {
-          const { lang, copy, frame, health, state, shown } = useDeckView(deck, sessionId)
+          const { lang, labels, copy, frame, health, state, shown } = useDeckView(deck, sessionId)
           // The manager moved to another conversation (history trim): this window closes; the pile there reopens it.
           React.useEffect(() => { if (frame.managerSessionId != null && frame.managerSessionId !== sessionId) deck.store.set({ open: false }) }, [frame.managerSessionId, sessionId])
           const stale = health !== kit.HEALTH.live
@@ -1331,7 +1337,7 @@ window.__ModuleLoader__.load({
                   return h(BackLayer, { key: entry.key, entry, depth, geometry, copy, on: hoverOn })
                 }),
                 front ? h(FrontCard, {
-                  key: front.key, entry: front, copy, lang, status, text, chosen: deck.chosenOf(front.key), locked: locked || state.posting !== null,
+                  key: front.key, entry: front, copy, lang, labels, status, text, chosen: deck.chosenOf(front.key), locked: locked || state.posting !== null,
                   tip: state.pickWarning?.key === front.key ? state.pickWarning : null,
                   refused: state.refused[front.key] ? kit.refusalText(state.refused[front.key], lang) : undefined, scroll: refs.scroll, onScroll: markMore,
                   // A pick rewrites DSH's draft, so never while DSH holds it for a send (it restores it on a failure).

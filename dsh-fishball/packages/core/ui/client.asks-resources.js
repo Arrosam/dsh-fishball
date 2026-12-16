@@ -12,6 +12,13 @@ window.__ModuleLoader__.load({
         // Entry keys are JSON arrays; the empty string cannot be a card.
         home: '', skipIndex: null,
         locale: 'fishball-asks',
+        // The words DSH's MarkdownText needs for its code-block toolbar and footnotes: its `labels` prop is required
+        // (a fenced code block reads labels.code, footnotes labels.footnotes; without them the render throws and DSH's
+        // dock drops the deck). DSH's common dictionary (dsh-client-locale) owns these keys, as DSH's own callers and
+        // fishball-page MESSAGE.labels read them.
+        markdown: Object.freeze({
+          locale: 'common', copy: 'copy', copied: 'copied', code: 'codeBlock.title', wrap: 'codeBlock.wrap', unwrap: 'codeBlock.unwrap', footnotes: 'markdown.footnotes',
+        }),
         // The closed pile: DSH's session-scoped dock above the composer, before DSH's own docks there
         // (todo 0, goal 10, queue 20, both SDKs).
         dock: Object.freeze({ slot: 'conversation.input.dock', id: 'fishball-asks', order: -10 }),
