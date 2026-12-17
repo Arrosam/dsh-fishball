@@ -55,7 +55,7 @@ window.__ModuleLoader__.load({
        * titlebar mode supplies caption controls instead of a collapsed rail on both SDKs.
        */
       hasSupport: 'selector(:has(a))',
-      narrow: Object.freeze({ query: '(max-width: 480px)', clearancePx: 44, sheetGutterPx: 48, layer: 25 }),
+      narrow: Object.freeze({ query: '(max-width: 480px)', clearancePx: 44, sheetGutterPx: 48, layer: 25, instant: 'data-fishball-narrow-instant', settleFrames: 2 }),
       css: Object.freeze({ iconButton: 'fishball-page-icon-button', rail: 'fishball-page-rail-button', status: 'fishball-page-status', footer: 'fishball-page-footer', row: 'fishball-page-row', hidden: 'fishball-page-visually-hidden' }),
       // The active-locale prefix that selects TEXT.zh; every other language reads TEXT.en.
       chinese: 'zh',
@@ -386,6 +386,9 @@ window.__ModuleLoader__.load({
         // breakpoint. On the bar itself there is no offscreen transform to interpolate.
         `@media not all and ${SURFACE.reducedQuery}{${base}${hook.drawer}${hook.column},${base}${hook.drawer}>[data-sidebar-mask]{--ds-transition-duration-slow:${SURFACE.ms}ms;--ds-ease-in-out:${springEase}}}`,
         `@media ${narrow.query} and (prefers-reduced-motion:no-preference){${base}${hook.column}{transition:height ${springTiming}!important}}`,
+        // A breakpoint crossing restyles the same column (bar, drawer, sheet); it is not an open or
+        // close. As DSH keeps its own viewport updates instant, this cancels any running slide too.
+        `${root}[${narrow.instant}]:not(${hook.windows}) ${hook.frame}${hook.column}{transition:none!important}`,
       ])
     }
 
@@ -693,6 +696,17 @@ window.__ModuleLoader__.load({
       }
       document.addEventListener('focusin', reveal)
       const releaseDrawerBar = mountDrawerBar(media, drawerBar)
+      // Hold barRules' instant mark past the frame that restyles the column: a resize handler can
+      // flush style before this change event, and the mark must also cover the following frame.
+      let settle = 0
+      const instant = () => {
+        const root = document.documentElement
+        root.setAttribute(PAGE.narrow.instant, '')
+        cancelAnimationFrame(settle)
+        const after = left => { settle = requestAnimationFrame(() => left > 1 ? after(left - 1) : root.removeAttribute(PAGE.narrow.instant)) }
+        after(PAGE.narrow.settleFrames)
+      }
+      media.addEventListener('change', instant)
       let wasOpen = open()
       const syncSheet = () => {
         const now = open()
@@ -715,6 +729,9 @@ window.__ModuleLoader__.load({
       return () => {
         observer.disconnect()
         media.removeEventListener('change', syncSheet)
+        media.removeEventListener('change', instant)
+        cancelAnimationFrame(settle)
+        document.documentElement.removeAttribute(PAGE.narrow.instant)
         releaseDrawerBar()
         document.removeEventListener('focusin', reveal)
         document.removeEventListener(SHEET.pointerdown, pointer, true)
