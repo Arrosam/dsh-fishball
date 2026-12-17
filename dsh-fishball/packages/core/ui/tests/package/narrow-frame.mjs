@@ -99,20 +99,27 @@ function mountFrame({ html, drawerTemplate, railTemplate, widths, drawerLayout, 
 }
 
 /** A live frame tab at `width`, or null when no Chromium exists. */
-export async function liveFrame(t, { width, panels = L.panels, collapsed = hostState(width).collapsed, collapseSettleMs = 0 }) {
+export async function liveFrame(t, {
+  width, panels = L.panels, collapsed = hostState(width).collapsed, collapseSettleMs = 0,
+  drawerLayout = DRAWER_LAYOUT, motion, start = {}, prepareShell,
+}) {
   environment ??= startLiteEnvironment()
   const env = await environment
   if (!env) return null
   const tab = await env.openChild()
   t.after(() => tab.close())
-  const state = hostState(width)
+  const state = { drawer: drawerLayout && width < L.drawerBelow }
+  if (motion) {
+    const features = [{ name: 'prefers-reduced-motion', value: motion }]
+    await env.devtools.send('Emulation.setEmulatedMedia', { features }, tab.sessionId)
+  }
   const htmlFor = (s) => frameDocument({ panels, mark: false, pageRules: [], ...s })
   const html = htmlFor({ ...state, collapsed })
   await tab.resize(width, L.height)
   const fixture = { html, collapseSettleMs, railTemplate: htmlFor({ drawer: false, collapsed: true }), drawerTemplate: state.drawer ? html : htmlFor({ drawer: true, collapsed: true }),
-    widths: { rail: L.railWidth, wide: L.wideWidth, drawer: L.drawerBelow, collapse: L.autoCollapseBelow }, drawerLayout: DRAWER_LAYOUT, hooks: frameProbeArg }
+    widths: { rail: L.railWidth, wide: L.wideWidth, drawer: L.drawerBelow, collapse: L.autoCollapseBelow }, drawerLayout, hooks: frameProbeArg }
   await tab.evaluate(`window.__lite.mountHost = () => (${mountFrame})(${JSON.stringify(fixture)}); true`)
-  await tab.evaluate(`__lite.start(${JSON.stringify({ dicts: FRAME_DICTS })})`)
+  await tab.evaluate(`__lite.start(${JSON.stringify({ dicts: FRAME_DICTS, ...start })}, ${prepareShell})`)
   const probe = async () => {
     await tab.evaluate(settleFrames)
     return tab.evaluate(`(${LAYOUT_PROBE})(${JSON.stringify(frameProbeArg)})`)
