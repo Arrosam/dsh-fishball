@@ -298,6 +298,11 @@ window.__ModuleLoader__.load({
       pointerdown: 'pointerdown', click: 'click', keydown: 'keydown', escape: 'Escape',
       focusable: 'button:not([disabled]),[href],[tabindex]:not([tabindex="-1"])',
     })
+    const REMOVAL = Object.freeze({
+      tag: 'div', marker: 'data-fishball-departure', ariaHidden: 'aria-hidden', hiddenValue: 'true',
+      visibility: Object.freeze({ checkOpacity: true, checkVisibilityCSS: true }),
+      frames: Object.freeze([{ opacity: 1, scale: '1' }, { opacity: 0, scale: '0' }]),
+    })
     const BRAND_ACTIVATION = Object.freeze({
       pointerEvents: Object.freeze(['click', 'pointerdown', 'pointerup']),
       keyEvents: Object.freeze(['keydown', 'keyup']), keys: Object.freeze(['Enter', ' ']),
@@ -406,6 +411,7 @@ window.__ModuleLoader__.load({
         // Keep rc.1's native drawer opener in the shell's leading seat, also when the bar is
         // visible. Its New Session button is still a forbidden launcher (LABELS).
         `${root} [${PAGE.hidden}]{display:none!important}`,
+        `${root} [${REMOVAL.marker}]{position:fixed;pointer-events:none;z-index:${PAGE.narrow.layer};border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-border-l2)}`,
         `${root} [data-conversation-header-leading],${root} [data-slot="conversation.session.header.lineage"],${root} [data-slot="conversation.hero.workspace"]{display:none!important}`,
         // Slot anchors can be display:contents. Gate descendants too, including native children
         // with explicit visibility. Only the painted surface gets a one-way transition.
@@ -472,27 +478,78 @@ window.__ModuleLoader__.load({
     // a tabIndex 0 context-menu trigger for Fork/Archive/Rename/Pin (ui-workspace session menus).
     function mountRemovals(ctx) {
       const marked = new Set()
+      // Observation happens after layout. A launcher born forbidden (including a remount)
+      // never earns an exit, even if it has a box during this mutation microtask.
+      const visible = new WeakSet()
+      const tracked = new Set()
+      const exits = new Map()
+      const painted = node => node.checkVisibility?.(REMOVAL.visibility) && !document.hidden
+      const visibility = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
+        for (const { target, intersectionRatio } of entries) {
+          if (tracked.has(target) && intersectionRatio > 0 && painted(target)) visible.add(target)
+          else visible.delete(target)
+        }
+      }) : null
+      // Never copy a newly forbidden label, icon or handler. Only the old footprint recedes;
+      // the control itself leaves layout, hit testing and the accessibility tree immediately.
+      function depart(node, box) {
+        const layer = document.createElement(REMOVAL.tag)
+        layer.inert = true
+        layer.setAttribute(REMOVAL.marker, '')
+        layer.setAttribute(REMOVAL.ariaHidden, REMOVAL.hiddenValue)
+        Object.assign(layer.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` })
+        document.body.append(layer)
+        const animation = layer.animate(REMOVAL.frames, { duration: SURFACE.ms, easing: springEase, fill: 'forwards' })
+        const clear = () => { layer.remove(); exits.delete(node) }
+        exits.set(node, () => { animation.cancel(); clear() })
+        animation.onfinish = clear
+      }
+      const reduced = window.matchMedia(SURFACE.reducedQuery)
+      const clearExits = () => { for (const stop of exits.values()) stop() }
+      reduced.addEventListener('change', clearExits)
       const text = ({ namespace, key }) => ctx.locale.bind(namespace)(key)
       function reconcile() {
         const next = new Set()
+        const candidates = new Set()
+        const ready = document.documentElement.hasAttribute(PAGE.ready)
         // One query per element kind, not per label: this runs on every observed mutation.
         for (const { selector, keys } of LABELS) {
           const labels = new Set(keys.map(text))
           for (const node of document.querySelectorAll(selector)) {
-            if (!labels.has(node.getAttribute(PAGE.label))) continue
             // DSH can rewrite the label even while the brand still owns the click.
-            if (node.hasAttribute(PAGE.brandControl)) continue
-            next.add(node)
+            if (labels.has(node.getAttribute(PAGE.label)) && !node.hasAttribute(PAGE.brandControl)) next.add(node)
+            else if (visibility && (ready || !node.closest(PAGE.main))) candidates.add(node)
           }
         }
-        for (const node of marked) if (!next.has(node)) node.removeAttribute(PAGE.hidden)
+        const retiring = new Map()
+        for (const node of next) {
+          if (!visible.has(node) || reduced.matches || !painted(node)) continue
+          retiring.set(node, node.getBoundingClientRect())
+        }
+        for (const node of tracked) if (!candidates.has(node)) {
+          tracked.delete(node)
+          visible.delete(node)
+          visibility.unobserve(node)
+        }
+        for (const node of candidates) if (!tracked.has(node)) {
+          tracked.add(node)
+          visibility.observe(node)
+        }
+        for (const node of marked) if (!next.has(node)) {
+          exits.get(node)?.()
+          node.removeAttribute(PAGE.hidden)
+        }
         for (const node of next) if (!marked.has(node)) node.setAttribute(PAGE.hidden, '')
+        for (const [node, box] of retiring) depart(node, box)
         marked.clear()
         for (const node of next) marked.add(node)
         // MULTI-3: the rc.1 drawer is no longer forced closed: it is how the target list is reached
         // below 768px there (the user's choice, PLAN-MULTI §6.4).
       }
       const observer = new MutationObserver(reconcile)
+      // visibility:hidden does not change intersection geometry. Start watching the main
+      // controls only when the gate opens, not while their ancestor is still hidden.
+      observer.observe(document.documentElement, { attributes: true, attributeFilter: [PAGE.ready] })
       observer.observe(document.body, { subtree: true, childList: true, characterData: true,
         attributes: true, attributeFilter: [PAGE.label, PAGE.brandControl] })
       const unsubscribe = ctx.locale.subscribe(reconcile)
@@ -513,6 +570,9 @@ window.__ModuleLoader__.load({
       return () => {
         for (const type of events) document.removeEventListener(type, blockUnownedBrand, true)
         observer.disconnect()
+        visibility?.disconnect()
+        reduced.removeEventListener('change', clearExits)
+        clearExits()
         unsubscribe()
         for (const node of marked) node.removeAttribute(PAGE.hidden)
       }
