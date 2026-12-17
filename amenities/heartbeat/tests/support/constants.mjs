@@ -6,9 +6,9 @@
  * lead, 2026-12-08): a turn that admitted another plugin's notice (task board wake, undecided-request reminder) but
  * no work message and made no tool call does not reset the count (+1 when it also admitted a heartbeat notice, else
  * unchanged) and still moves the anchor to its end; such a turn with a tool call, or any work turn, resets it;
- * focus is an optional untyped field; a timer firing more than 5000 ms late is dropped with a
+ * a timer firing more than 5000 ms late is dropped with a
  * warning; the armed delay is capped at the interval. The package's modules are imported only
- * through their exported contracts (index.js, src/focus.js, src/turns.js, src/live-settings.js).
+ * through their exported contracts (index.js, src/turns.js, src/live-settings.js).
  */
 import path from 'node:path'
 
@@ -34,8 +34,8 @@ export const DSH = frozen({
   data: 'dsh-session-data',
   llm: 'dsh-llm',
   schemastery: 'schemastery',
-  /** The atomic writer the focus store uses by default (writeFileAtomic). */
-  atomicWrite: 'dsh-atomic-write',
+  projection: 'dsh-session-projection',
+  tokenMeter: 'dsh-token-meter',
   /** A loader row naming a built-in plugin. */
   builtinPrefix: 'cordis:',
   /** cordis LoggerLevel.DEBUG: the exporter takes every level, so no line is missed. */
@@ -67,7 +67,7 @@ export const HEARTBEAT = frozen({
   /** Its own package since the amenities split (the user, 2026-11-21). */
   entry: path.join(PACKAGE_DIR, 'index.js'),
   /** The exported modules the suites read directly. */
-  module: { focus: src('focus.js'), turns: src('turns.js'), liveSettings: src('live-settings.js') },
+  module: { turns: src('turns.js'), liveSettings: src('live-settings.js') },
   /** fishballInstance.apiVersion the row attaches to; any other reads as missing. */
   apiVersion: 2,
   olderApiVersion: 1,
@@ -76,19 +76,12 @@ export const HEARTBEAT = frozen({
   storeDir: PLUGIN_ID,
   storeFile: 'focus.json',
   storeVersion: 1,
-  /** The heartbeat text without a focus, and the log line of an unreadable focus file (the lead's wording). */
-  noFocusText: 'No focus was set',
-  focusUnreadableLog: 'heartbeat focus could not be read (',
   tool: 'heartbeat_focus',
-  argument: 'focus',
-  code: { notManager: 'not-manager', invalidInput: 'invalid-input', focusUnavailable: 'focus-unavailable' },
   config: { interval: 'intervalSeconds', max: 'maxConsecutive' },
   /** intervalSeconds 1 … 2147483 (setTimeout's limit in seconds); maxConsecutive >= 1. */
-  limit: { intervalMin: 1, intervalMax: 2_147_483, maxMin: 1, focusCodePoints: 2000 },
+  limit: { intervalMin: 1, intervalMax: 2_147_483, maxMin: 1 },
   /** A heartbeat whose timer fires more than this after (turn end + interval) is dropped. */
   lateToleranceMs: 5000,
-  /** dsh-tools' defineTool refusal of non-object arguments, thrown before execute runs. */
-  argsErrorCode: 'INVALID_ARGS',
   notice: { pluginId: PLUGIN_ID, wake: true },
 })
 
@@ -173,34 +166,8 @@ export const FIXTURE = frozen({
   toolName: 'taskboard_update',
   toolArguments: '{}',
   rejectMessage: 'fbtest notify refused',
-  writeRejectMessage: 'fbtest focus write refused',
-  /** Two focus writes racing for one file, and a third for another home. */
-  olderFocus: 'fbtest-focus-old',
-  newerFocus: 'fbtest-focus-new',
-  otherHome: 'fbtest-other-home',
   focus: 'fbtest-focus: check managed sessions A and B',
-  otherFocus: 'fbtest-focus-2: review the board',
-  padded: '  fbtest-padded focus \n',
-  blank: ' \n\t ',
-  /** One astral code point (two UTF-16 units): lengths count code points. */
-  astral: '\u{1F41F}',
   ascii: 'x',
-  /** Object arguments the tool itself must refuse with a returned invalid-input. */
-  invalidArgs: [
-    { label: 'no focus', args: {} },
-    { label: 'numeric focus', args: { focus: 5 } },
-    { label: 'null focus', args: { focus: null } },
-    { label: 'array focus', args: { focus: ['a'] } },
-    { label: 'extra intervalSeconds', args: { focus: 'a', intervalSeconds: 1 } },
-    { label: 'extra maxConsecutive', args: { focus: 'a', maxConsecutive: 99 } },
-    { label: 'extra unknown key', args: { focus: 'a', fbtest: true } },
-  ],
-  /** Non-object arguments: defineTool may throw ToolArgsError before the tool runs (accepted), or the tool returns invalid-input. */
-  nonObjectArgs: [
-    { label: 'null arguments', args: null },
-    { label: 'array arguments', args: ['a'] },
-    { label: 'string arguments', args: 'a' },
-  ],
   /** A non-turn record in the manager log: an event core holds but has not delivered yet. */
   pendingRecord: 'plugin:fbtest/event-pending',
   meterMessage: 'fbtest token meter failure',

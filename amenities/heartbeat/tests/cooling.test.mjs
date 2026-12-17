@@ -12,8 +12,9 @@
  * support/scenario.mjs CoolingScenarioHelper.
  */
 import assert from 'node:assert/strict'
-import { COMPACT, DSH, HEARTBEAT, TIME, TURN } from './support/constants.mjs'
-import { CoolingScenarioHelper, EDGE_MS, HALF_MS, INTERVAL_MS, ONE, OVER, ROOMY, SILENCE_MS, THRESHOLD, config, row, show } from './support/scenario.mjs'
+import { importDsh } from 'fishball-test-helpers/dsh'
+import { COMPACT, DSH, FIXTURE, HEARTBEAT, SOURCE, TIME, TURN } from './support/constants.mjs'
+import { CoolingScenarioHelper, EDGE_MS, HALF_MS, INTERVAL_MS, ONE, OVER, ROOMY, SILENCE_MS, THRESHOLD, TWO, config, row, show } from './support/scenario.mjs'
 import { NOTIFY_MODE } from './support/world.mjs'
 
 const CFG = HEARTBEAT.config
@@ -113,12 +114,10 @@ row('HB-CMP-EP', 6, 'while heartbeats keep the cache warm (limit not reached) no
   assert.equal(s.w.notices.length, TIME.silenceIntervals, 'one heartbeat per interval')
   await s.expectCompactions(0, 'warming')
 })
-row('HB-CMP-EP', 8, 'Fishball cannot set the threshold: heartbeat_focus has no such parameter and refuses it as invalid-input', async (t) => {
+row('HB-CMP-EP', 8, 'the threshold is owner-only: no manager tool can change it', async (t) => {
   const s = new Cooling(t)
   await s.open(cfg(ONE), { autoTurn: true })
-  assert.ok(!show(s.w.tool().parameters).includes(COMPACT.config), 'no threshold parameter: ' + show(s.w.tool().parameters))
-  const result = await s.w.call({ [HEARTBEAT.argument]: 'x', [COMPACT.config]: HUGE })
-  assert.deepEqual(result, { ok: false, code: HEARTBEAT.code.invalidInput }, show(result))
+  assert.deepEqual(s.w.declarations.manager, [])
   await s.w.turn(TURN.real)
   await s.advance(INTERVAL_MS)
   await s.advance(INTERVAL_MS)
@@ -138,6 +137,61 @@ row('HB-CMP-EP', 9, 'the user changes the threshold: a reload with a higher one 
 
 // ================================================================================================
 // HB-CMP-BVA: the threshold's edges (strictly greater compacts), its default and invalid values.
+
+// Size a single user input with the SDK estimator, not a presumed characters/token ratio.
+function sizedMessage(log, meter, target) {
+  let low = ONE
+  let high = target
+  const message = (length) => log.message(SOURCE.user, FIXTURE.ascii.repeat(length))
+  while (meter.estimateMessage(message(high)) < target) high *= TWO
+  while (low < high) {
+    const mid = Math.floor((low + high) / TWO)
+    if (meter.estimateMessage(message(mid)) < target) low = mid + ONE
+    else high = mid
+  }
+  return message(low)
+}
+
+for (const [delta, expected] of [[-ONE, 0], [0, 0], [ONE, ONE]]) {
+  const target = COMPACT.defaultThreshold + delta
+  row('F07-3', target, `default threshold, real meter at ${target}, wait for idle → ${expected} compactNow`, async (t) => {
+    const s = new Cooling(t, { meter: { mode: COMPACT.meter.absent } })
+    const { TokenMeter } = await importDsh(DSH.tokenMeter)
+    const w = await s.open(config(ONE), { managerLive: false })
+    const { SessionProjectionRegistry } = await importDsh(DSH.projection)
+    await w.ctx.plugin(SessionProjectionRegistry)
+    await w.ctx.plugin(TokenMeter)
+    assert.ok(w.ctx.tokenMeter, show({ deps: TokenMeter.inject, projection: SessionProjectionRegistry.inject, logs: w.problems() }))
+    await w.startManager()
+    const { tokenMeter } = w.ctx
+    const log = w.manager.log
+    log.splice([sizedMessage(log, tokenMeter, target)])
+    w.holdIdle()
+    await w.turn([])
+    assert.equal(tokenMeter.measure(w.session).totalTokens, target)
+    // Observe the plugin’s own calls separately from the fixture check above.
+    const { measure } = TokenMeter.prototype
+    const spy = t.mock.method(TokenMeter.prototype, 'measure', function (session, ...rest) {
+      w.measures.push({ session, at: Date.now() })
+      return measure.call(this, session, ...rest)
+    })
+    await s.lab.jump(INTERVAL_MS + HEARTBEAT.lateToleranceMs + EDGE_MS)
+    assert.deepEqual(w.notices, [])
+    const beforeIdle = w.compactions.length
+    await w.releaseIdle()
+    await s.advance(INTERVAL_MS)
+    const totals = spy.mock.calls.map(({ arguments: [session], result }) => {
+      assert.equal(session, w.session)
+      return result.totalTokens
+    })
+    t.diagnostic('F07-3 ' + show({ totals, beforeIdle, afterIdle: w.compactions.length }))
+    assert.ok(totals.length && totals.every((total) => total === target))
+    assert.equal(beforeIdle, 0)
+    await s.expectCompactions(expected, 'after idle')
+    if (expected) s.expectCall(COMPACT.provider.preset, w.compactions[0])
+  })
+}
+
 
 for (const p of [
   { part: 2, label: 'exactly the threshold', tokens: THRESHOLD, n: 0 },

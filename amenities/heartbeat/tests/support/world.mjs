@@ -9,7 +9,7 @@
  *   `openLog(t)` gives one over a bare SessionStore, for the pure fold (src/turns.js).
  * - `labFor(t)`: the fake clock (MockTimers on setTimeout and Date; real time passes only in `settle`
  *   and `until`, which spin on setImmediate) and one home (fishball-test-helpers/temp-dirs) shared
- *   by every world of the lab, so a restart keeps the saved focus.
+ *   by every world of the lab, so a restart keeps the same files.
  * - `lab.open(options)`: a world whose root context carries `tools` (a recording GLOBAL registry,
  *   which must stay empty), `profileContext`, DSH's real SessionStore, optionally `appReady`, and per
  *   case the compaction seam (`tokenMeter`, `agentPresets.serviceFor(agent, 'compaction')`, a
@@ -104,8 +104,8 @@ export class SessionLog {
   }
 
   /** One user-role message from `source`. */
-  message(source) {
-    const text = source === SOURCE.heartbeat ? this.heartbeatText() : FIXTURE.ascii
+  message(source, userText = FIXTURE.ascii) {
+    const text = source === SOURCE.heartbeat ? this.heartbeatText() : userText
     return this.createUserMessage({ content: [{ type: DSH.textBlock, text }], source: { ...source } })
   }
 
@@ -192,11 +192,13 @@ export async function openLog(t) {
 /** A registry with DSH's `register(definition) → dispose` shape that keeps what is registered. */
 function recordingRegistry() {
   const tools = new Map()
+  const declarations = []
   const register = (definition) => {
+    declarations.push(definition.name)
     tools.set(definition.name, definition)
     return () => { if (tools.get(definition.name) === definition) tools.delete(definition.name) }
   }
-  return { tools, register }
+  return { tools, register, declarations }
 }
 
 /** The service names a row's `inject` declares (a list, or cordis' object form). */
@@ -326,7 +328,7 @@ async function openWorld(modules, home, options) {
   // listener hears the store's appends, as an agent scope in DSH does.
   let agentBase
   await ctx.plugin({ name: 'fbtest-manager-agent', apply: (c) => { agentBase = c } })
-  const scopeTools = new Map()
+  const scoped = recordingRegistry()
   const manager = { live: undefined, log: undefined, registrations: new Set(), setups: [] }
 
   /** One X2 setup fiber: fn(scope, live) with tools owned by the fiber. */
@@ -334,10 +336,7 @@ async function openWorld(modules, home, options) {
     const fiber = agentBase.plugin({
       name: 'fbtest-x2-' + registration.pluginId,
       apply(scope) {
-        const register = (definition) => scope.effect(() => {
-          scopeTools.set(definition.name, definition)
-          return () => { if (scopeTools.get(definition.name) === definition) scopeTools.delete(definition.name) }
-        })
+        const register = (definition) => scope.effect(() => scoped.register(definition))
         return registration.fn(scope.extend({ tools: { register } }), manager.live)
       },
     })
@@ -403,12 +402,12 @@ async function openWorld(modules, home, options) {
   /** A log write followed by a settle, as a live loop would pause. */
   const written = async (write) => { const result = write(); await settle(); return result }
   let rowId
-  let callSeq = 0
   // Every fiber state change (cordis 'internal/status'): a remount shows as states of the row's fiber, a live re-apply shows none.
   const statuses = []
   ctx.on('internal/status', (fiber) => { statuses.push({ fiber, state: fiber.state }) })
   const w = {
-    ctx, logs, global, notices, scopeTools, manager, seam,
+    ctx, logs, global, notices, manager, seam,
+    declarations: { global: global.declarations, manager: scoped.declarations },
     /** compactNow calls, in order: {provider, agent, signal, abortedAtCall, at}; and token measurements. */
     get compactions() { return seam.calls },
     get measures() { return seam.measures },
@@ -485,25 +484,13 @@ async function openWorld(modules, home, options) {
       readyListeners.clear()
       await settle()
     },
-    tool: () => scopeTools.get(HEARTBEAT.tool),
-    /** One heartbeat_focus call as DSH runs it; `agent` defaults to the manager's live agent. A throw fails the case. */
-    async call(args, agent = manager.live) {
-      const definition = scopeTools.get(HEARTBEAT.tool)
-      assert.ok(definition, `the manager scope has no ${HEARTBEAT.tool}`)
-      const exec = { callId: FIXTURE.callIdPrefix + ++callSeq, name: HEARTBEAT.tool, arguments: args, agent, signal: new AbortController().signal, deferContext() {}, concludeTurn() {} }
-      const result = await definition.execute(args, exec)
-      await settle()
-      return result
-    },
+    tool: () => scoped.tools.get(HEARTBEAT.tool),
     /** The manager session's id and log, for a later world to resume (`seedFrom`). */
     snapshot: () => ({ id: manager.live.id, events: manager.live.session.snapshotEvents() }),
-    /** An agent of another session (a managed worker, say). */
-    foreignAgent() { const session = createSession(); return { id: session.id, session } },
     linesWith: (needle) => logs.filter((l) => l.text.includes(needle)),
     warnings: () => logs.filter((l) => l.type === DSH.warn),
     /** Warning and error lines: what "logged as a failure" may be. */
     problems: () => logs.filter((l) => DSH.problemLevels.includes(l.type)),
-    files: () => fs.readdirSync(home, { recursive: true }).sort(),
     async close() {
       if (w.closed) return
       w.closed = true
