@@ -3,6 +3,7 @@
  * A managed session's request is never one of these cards; there is no connector offer lifecycle.
  */
 import { createHash, randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { WAKE_ORIGIN } from 'fishball-shared/wake-source'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { MCP } from '../../contracts/constants.js'
@@ -104,6 +105,24 @@ const accepted = (closed) => ({ ok: true, queued: true, closed })
 const expired = () => refusal(REFUSAL.expired)
 const invalid = () => refusal(REFUSAL.invalidArguments)
 const answerBlocks = ({ summary, payloadRef }) => [textBlock(summary), ...(payloadRef.attachments ?? [])]
+
+function matchesAnswer(key, summary, payloadRef) {
+  const { contentHash, ...binding } = payloadRef
+  return key === answerKey(binding) && nonBlank(binding.questionId) && binding.answer?.id === binding.questionId
+    && contentHash === digest([summary, binding])
+}
+
+/** Read a decoded card member after admission, even when its card and queue record are gone. */
+export function admittedAnswerBlocks(sessionId, content, { origin, source, key, ref, blocks }) {
+  if (origin !== WAKE_ORIGIN.cardAnswer || source !== Q.deck.source || ref?.sessionId !== sessionId) return
+  if (ref.attachments !== undefined && !Array.isArray(ref.attachments)) return
+  // assembleWake prefixes every context member with one block. Never parse that heading
+  // or split the answer text: the writer bound the entire text and attachment list together.
+  const [, ...admitted] = content.slice(...blocks)
+  const summary = admitted[0]?.text
+  if (typeof summary !== 'string' || !matchesAnswer(key, summary, ref)) return
+  if (isDeepStrictEqual(admitted, answerBlocks({ summary, payloadRef: ref }))) return admitted
+}
 
 /**
  * @param {object} options
@@ -441,11 +460,9 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     if (!record || record.sessionId !== sessionId || record.settled) throw new Error(Q.malformed)
     const receipts = [...(record.receipts ?? []), { seq, sessionId, submissionId, requestHash, closed: finished }]
     const returnedAnswers = (record.returnedAnswers ?? []).filter(({ id }) => id !== questionId)
-    const { contentHash: expected, ...binding } = payloadRef
     // The driver verified the actual admitted item and its blocks. Independently check the
     // durable content and question version before spending any authority on this answer.
-    if (outcome === WAKE_STORE.outcome.admitted && key === answerKey(payloadRef) && answer.id === questionId
-      && expected === digest([summary, binding]) && version === versionOf(record)) {
+    if (outcome === WAKE_STORE.outcome.admitted && matchesAnswer(key, summary, payloadRef) && version === versionOf(record)) {
       if (!await settle(record, [answer], { receipts, returnedAnswers })) throw new Error(Q.answerUnavailable)
     } else if (outcome === WAKE_STORE.outcome.discarded) {
       // User Stop is terminal but never approves a request or calls a provider.
