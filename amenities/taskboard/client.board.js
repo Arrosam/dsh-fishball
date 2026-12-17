@@ -249,7 +249,7 @@ window.__ModuleLoader__.load({
         const lines = [lost ? { text: closed ? t('closed') : t('lost') } : null, write.outcome ? { text: write.outcome.text, error: write.outcome.error } : null]
         // Each screen is keyed by its name (a board place by its place), so switching remounts its frame, which
         // enters, and its heading takes the focus.
-        const framed = (content) => h(BoardPane, { ...places.scrollport, board }, content, tip)
+        const framed = (content) => h(BoardPane, { ...places.scrollport, board, project: here, lost }, content, tip)
         /** A child screen's frame: Back (to `to`, the place it was opened from, as it was left), its directory and lines. */
         const child = (to, trail) => ({ t, back: { label: t('back'), onClick: () => go(to, true) }, trail, focus: true, lines })
         if (screen === BOARD.screen.settings) return framed(h(Settings, { key: screen, t, board, write, frame: child(BOARD.screen.board, trailTo(BOARD.home)) }))

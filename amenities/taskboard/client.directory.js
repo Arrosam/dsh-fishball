@@ -87,7 +87,15 @@ window.__ModuleLoader__.load({
       /** A task's row (a card or a Home row), not a section toggle. */
       const isRow = (row) => row.hook !== HOOK.sectionToggle
       const keyOf = ({ hook, value }) => JSON.stringify([hook, value])
-      const taskStates = (board) => new Map(board.tasks.map(({ id, status, project_id: projectId }) => [id, status + ':' + projectId]))
+      // Membership is independent of section disclosure, viewport and FullRow/CondensedRow mounts.
+      const taskStates = ({ board, project }) => {
+        const states = new Map()
+        for (const task of board.tasks) {
+          if (project === BOARD.home) states.set(task.id, task.status + ':' + task.project_id)
+          else if (task.project_id === project) states.set(task.id, task.status)
+        }
+        return states
+      }
       // A card's face is its first child (its row also holds separately drawn details); a Home row is its own face.
       const rowFace = (node) => node.hasAttribute(HOOK.task) ? node.firstElementChild : node
       /** A row's status colour as drawn now (the recolor starts from it). */
@@ -129,17 +137,25 @@ window.__ModuleLoader__.load({
         getSnapshotBeforeUpdate(previous) {
           const root = this.root.current
           // A move to another place owns the offset: the one Back returns to, else the top (ManagerBoard visit).
-          if (previous.place !== this.props.place) return { jump: this.props.restore.current ?? 0 }
-          if (!root || !this.props.active || !previous.active || root.clientHeight === 0) return null
-          const before = taskStates(previous.board)
-          const next = taskStates(this.props.board)
+          if (previous.place !== this.props.place) {
+            this.stopMotion()
+            return { jump: this.props.restore.current ?? 0 }
+          }
+          // The host can hide a kept-mounted tab without removing its layout box.
+          if (!root || !this.props.active || !previous.active || !root.clientHeight || root.ownerDocument.hidden || root.checkVisibility?.({ visibilityProperty: true }) === false) {
+            this.stopMotion()
+            return null
+          }
+          const before = taskStates(previous)
+          const next = taskStates(this.props)
           const changed = new Set()
           for (const [id, state] of next) if (state !== before.get(id)) changed.add(id)
           for (const id of before.keys()) if (!next.has(id)) changed.add(id)
-          // Any new board frame may move, add or remove rows, so each animates (unless reduced motion); rows are measured
-          // as drawn, mid-motion included, so a frame arriving mid-motion carries them on from where they are.
-          const animate = previous.board !== this.props.board && motionOf(root)
-          if (!motionOf(root)) this.stopMotion()
+          // Recovery establishes a baseline. A fresh object can also be the very same content revision.
+          const enabled = !this.props.lost && !previous.lost && motionOf(root)
+          if (!enabled) this.stopMotion()
+          const animate = enabled && previous.board !== this.props.board &&
+            (this.props.project === BOARD.home || this.props.board.revision > previous.board.revision)
           const rect = root.getBoundingClientRect()
           const port = viewOf(root, rect)
           const rows = visibleNodes(root, ...TRACKED).map((node) => ({ ...markOf(node), node, rect: rowFace(node).getBoundingClientRect() }))
