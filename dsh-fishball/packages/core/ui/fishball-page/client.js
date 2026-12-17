@@ -230,8 +230,11 @@ window.__ModuleLoader__.load({
     const MESSAGE_BUBBLE = `[${MESSAGE.bubble}]`
     const OWNER = Object.freeze({
       source: 'user', definition: 'input-message', flowKey: 'data-chat-flow-key',
-      row: '[data-chat-flow-kind="user"]', bubble: '[data-message-bubble]',
+      row: '[data-chat-flow-kind="user"]', steering: '[data-chat-flow-kind="steering"]',
+      bubble: '[data-message-bubble]', attachments: '[data-message-attachments]',
     })
+    const OWNER_ROWS = `${OWNER.row},${OWNER.steering}`
+    const OWNER_KEY = `${OWNER.definition.length}:${OWNER.definition}`
     // DSH can render a step as flat seats or inside a group with its own focusable header.
     // Fishball bubbles are turn-level siblings, never children of these process groups.
     const CHAT = Object.freeze({
@@ -244,7 +247,7 @@ window.__ModuleLoader__.load({
       hidden: 'hidden',
     })
     const HISTORY_PREVIEW = CHAT.preview
-    const CHAT_RELEVANT = `${CHAT.process},${CHAT.tail},${CHAT.tailActions},${MESSAGE_ROW},${MESSAGE_BUBBLE},${CHAT.railMark},${HISTORY_PREVIEW},${OWNER.row},${OWNER.bubble}`
+    const CHAT_RELEVANT = `${CHAT.process},${CHAT.tail},${CHAT.tailActions},${MESSAGE_ROW},${MESSAGE_BUBBLE},${CHAT.railMark},${HISTORY_PREVIEW},${OWNER_ROWS},${OWNER.bubble},${OWNER.attachments}`
     const CHAT_WATCHED = Object.freeze([CHAT.flowKind, OWNER.flowKey, CHAT.turnOf, CHAT.hidden, CHAT.nodeKey, CHAT.railDescription, PAGE.ready, MESSAGE.final, MESSAGE.sent])
     /**
      * The reply's avatar follows the sidebar logo's theme (core's `brandStyle`, LOGO-BUTTON; the user,
@@ -720,13 +723,13 @@ window.__ModuleLoader__.load({
     /**
      * DSH rc.2 messageDefinition claims the admitted id, not the submission echo. Mirror
      * conversationContextKey(kind, id), which ChatNodeSeat exposes unchanged on user rows.
-     * A next-step claim may instead produce a steering row; only a native user seat can enter.
+     * A next-step claim becomes a steering seat with the same durable key and bubble.
      */
     function publishedMessageKey(event) {
       if (!event) return null
       if (event.type === HIDDEN_INPUT.event && event.surfaceOp === MESSAGE.append
         && event.data?.source?.kind === OWNER.source && event.data.id != null) {
-        return `${OWNER.definition.length}:${OWNER.definition}${event.data.id}`
+        return `${OWNER_KEY}${event.data.id}`
       }
       if (event.type === MESSAGE.event.result && isSentResult(event)) return MESSAGE.sendKey(event.seq)
       if (event.type === MESSAGE.event.programResult && isSentProgramResult(event)) return MESSAGE.sendKey(event.seq)
@@ -1094,12 +1097,13 @@ window.__ModuleLoader__.load({
         if (!scope) { stopOwners(); return }
         for (const [element, stop] of movingOwners) if (!scope.contains(element)) stop()
         const state = sessions.get(activeSession)
-        if (!state?.pending.size) return
-        for (const seat of scope.querySelectorAll(OWNER.row)) {
+        if (!state || !Array.from(state.pending).some(key => key.startsWith(OWNER_KEY))) return
+        for (const seat of scope.querySelectorAll(OWNER_ROWS)) {
           const key = seat.getAttribute(OWNER.flowKey)
           if (!state.pending.has(key)) continue
           const bubble = seat.querySelector(OWNER.bubble)
-          if (!bubble) continue
+          // Attachment-only content has no bubble. Consume its key once the native stack mounts.
+          if (!bubble && !seat.querySelector(OWNER.attachments)) continue
           const stop = enter(activeSession, key, bubble)
           if (stop) movingOwners.set(bubble, stop)
         }
@@ -1112,7 +1116,7 @@ window.__ModuleLoader__.load({
         if (!state || !state.pending.has(key)) return undefined
         state.pending.delete(key)
         state.seen.add(key)
-        if (reducedMotion()) return undefined
+        if (!element || reducedMotion()) return undefined
         return animateBubbleEnter(element, () => movingOwners.delete(element))
       }
       function dispose() { sessions.clear(); detach() }
