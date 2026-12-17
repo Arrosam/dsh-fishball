@@ -388,7 +388,9 @@ window.__ModuleLoader__.load({
         `@media ${narrow.query} and (prefers-reduced-motion:no-preference){${base}${hook.column}{transition:height ${springTiming}!important}}`,
         // A breakpoint crossing restyles the same column (bar, drawer, sheet); it is not an open or
         // close. As DSH keeps its own viewport updates instant, this cancels any running slide too.
-        `${root}[${narrow.instant}]:not(${hook.windows}) ${hook.frame}${hook.column}{transition:none!important}`,
+        // DSH's own track easing (data-animating) can still be armed from a toggle whose grid
+        // transition the narrow rules pinned, so the frame and its handle are included.
+        `${each(`${root}[${narrow.instant}]:not(${hook.windows}) ${hook.frame}`, `,${hook.column}, ${hook.handle}`)}{transition:none!important}`,
       ])
     }
 
@@ -495,9 +497,11 @@ window.__ModuleLoader__.load({
       const tracked = new Set()
       const exits = new Map()
       const painted = node => node.checkVisibility?.(REMOVAL.visibility) && !document.hidden
+      // Intersection is geometry only; paint is checked when the label is removed. An opacity or
+      // visibility change (the readiness fade starts at 0) fires no later intersection entry.
       const visibility = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
         for (const { target, intersectionRatio } of entries) {
-          if (tracked.has(target) && intersectionRatio > 0 && painted(target)) visible.add(target)
+          if (tracked.has(target) && intersectionRatio > 0) visible.add(target)
           else visible.delete(target)
         }
       }) : null
