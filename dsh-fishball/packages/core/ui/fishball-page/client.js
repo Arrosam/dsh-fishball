@@ -375,7 +375,8 @@ window.__ModuleLoader__.load({
         `${root} [data-conversation-header-leading],${root} [data-slot="conversation.session.header.lineage"],${root} [data-slot="conversation.hero.workspace"]{display:none!important}`,
         `${root}:not([${PAGE.ready}]) ${PAGE.main}{visibility:hidden!important;pointer-events:none!important}`,
         // Keep even newly mounted and search-revealed rows out of layout before reconciliation.
-        `${root}[${PAGE.ready}] ${PAGE.main} :is(${CHAT.process}){display:none!important}`,
+        // Native footer actions use display:flex, which otherwise overrides the hidden attribute.
+        `${root}[${PAGE.ready}] ${PAGE.main} :is(${CHAT.process},${CHAT.tailActions}[${CHAT.hidden}]){display:none!important}`,
         // DSH's turn outline carries raw previews outside the chat node projection. Keep the
         // rail and its accessible turn-number navigation, not its unfiltered tooltip.
         ...(CSS.supports(PAGE.hasSupport) ? [`${root}[${PAGE.ready}] ${PAGE.main} ${HISTORY_PREVIEW}{display:none!important}`] : []),
