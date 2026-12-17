@@ -181,6 +181,22 @@ window.__ModuleLoader__.load({
       anchorOffset: 0.01,
       labels: Object.freeze({ copy: 'copy', copied: 'copied', code: 'codeBlock.title', wrap: 'codeBlock.wrap', unwrap: 'codeBlock.unwrap', footnotes: 'markdown.footnotes' }),
     })
+    /**
+     * Reply bubble entrance motion (U02, DESIGN.md §41.4): damped spring matching the ask deck's
+     * surface float-in (client.asks-resources.js MOTION.surface), run on the outer bubble only so
+     * Markdown content, text selection and scroll anchoring stay untouched.
+     */
+    const BUBBLE_MOTION = Object.freeze({
+      // Mirrors client.asks-resources.js MOTION.surface (this classic module cannot import fishball-ui chunks).
+      ms: 420, zeta: 0.9, hz: 3.2, dyPx: 16, fadeForSeconds: 0.12,
+      tickMs: 20, msPerSecond: 1000,
+      minElapsedMs: 0, fullProgress: 1, fullOpacity: 1,
+      reducedQuery: '(prefers-reduced-motion: reduce)',
+      change: Object.freeze({ replace: 'replace', prepend: 'prepend', append: 'append' }),
+      enteringAttr: 'data-fishball-entering',
+      clearStyle: '',
+      transformUnit: 'px',
+    })
     // Classic page scripts cannot import fishball-shared/wake-source. Mirror only the v1
     // projection vocabulary and assembleWake's model-only context header (wake-queue/notices.js).
     const WAKE_INPUT = Object.freeze({
@@ -684,6 +700,33 @@ window.__ModuleLoader__.load({
       return typeof text === 'string' && text.trim() !== '' ? text : null
     }
 
+    // Surface replacements can copy tool metadata; they are model-only, not new sends.
+    function isSentResult(event) {
+      const { data } = event
+      return event.surfaceOp === MESSAGE.append && data?.message?.isError !== true && sentText(data) !== null
+    }
+    function isSentProgramResult(event) {
+      const { data } = event
+      return data?.name === MESSAGE.tool && data.isError === false && sentText(data) !== null
+    }
+    function directReplySeq(event) {
+      const seq = event.data?.assistantSeq
+      return Number.isSafeInteger(seq) ? seq : null
+    }
+    /**
+     * The stable message key published by one durable event, or null when the event does not
+     * publish a visible Fishball reply (such as an assistant/message candidate before selection).
+     * Shared by messageDefinition and the bubble-entrance tracker so active sends and direct
+     * replies follow one deduplication rule.
+     */
+    function publishedMessageKey(event) {
+      if (!event) return null
+      if (event.type === MESSAGE.event.result && isSentResult(event)) return MESSAGE.sendKey(event.seq)
+      if (event.type === MESSAGE.event.programResult && isSentProgramResult(event)) return MESSAGE.sendKey(event.seq)
+      if (event.type === MESSAGE.event.reply) { const seq = directReplySeq(event); return seq === null ? null : MESSAGE.directKey(seq) }
+      return null
+    }
+
     /**
      * Restored sends use the settlement itself: its metadata survives paging without the start.
      * Legacy calls keep start-based bubbles, with UNKNOWN_TOOL retracted. The native tool
@@ -701,18 +744,17 @@ window.__ModuleLoader__.load({
           [MESSAGE.event.direct]: match,
           [MESSAGE.event.program]: match,
           [MESSAGE.event.result]: (event) => {
+            if (isSentResult(event)) return sent(event)
             const { data } = event
-            // Surface replacements can copy tool metadata; they are model-only, not new sends.
-            if (event.surfaceOp === MESSAGE.append && data?.message?.isError !== true && sentText(data) !== null) return sent(event)
             return data?.message?.isError === true && data.error?.code === MESSAGE.unknownTool
               && typeof data.message.toolCallId === 'string' ? { id: data.message.toolCallId, role: MESSAGE.role.update } : null
           },
-          [MESSAGE.event.programResult]: (event) => event.data?.name === MESSAGE.tool && event.data.isError === false
-            && sentText(event.data) !== null ? sent(event) : null,
+          [MESSAGE.event.programResult]: (event) => isSentProgramResult(event) ? sent(event) : null,
           [MESSAGE.event.assistant]: ({ seq }) => ({ id: MESSAGE.directKey(seq), role: MESSAGE.role.start }),
-          [MESSAGE.event.reply]: ({ data }) => Number.isSafeInteger(data?.assistantSeq)
-            ? { id: MESSAGE.directKey(data.assistantSeq), role: MESSAGE.role.update }
-            : null,
+          [MESSAGE.event.reply]: (event) => {
+            const seq = directReplySeq(event)
+            return seq === null ? null : { id: MESSAGE.directKey(seq), role: MESSAGE.role.update }
+          },
         },
         // Pair the host's durable decision with the original assistant event. The marker has no
         // prose; a history window containing only one half cannot produce a reply. Suppress publish
@@ -903,8 +945,162 @@ window.__ModuleLoader__.load({
         : h(WakeNotice, { key: row.seq, row, t }))
     }
 
+    const nowMs = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now())
+    const reducedMotion = () => window.matchMedia?.(BUBBLE_MOTION.reducedQuery)?.matches === true
+    /** Damped spring progress at t seconds (0 -> 1), matching client.asks-motion.js. */
+    function dampedSpring(t, { zeta, hz }) {
+      const w = 2 * Math.PI * hz
+      const wd = w * Math.sqrt(1 - zeta * zeta)
+      return 1 - Math.exp(-zeta * w * t) * (Math.cos(wd * t) + (zeta * w / wd) * Math.sin(wd * t))
+    }
+    /**
+     * Run frame(seconds) for ms using rAF raced with a timer (so background windows settle),
+     * calling done once at the end. Calling the stopper cancels pending frames/timers and runs onStop.
+     */
+    function runMotion(ms, frame, done, onStop) {
+      const start = nowMs()
+      let stopped = false
+      let rafId = null
+      let timerId = null
+      const clearScheduled = () => {
+        if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null }
+        if (timerId !== null) { clearTimeout(timerId); timerId = null }
+      }
+      const schedule = (callback) => {
+        let fired = false
+        const once = () => {
+          if (fired || stopped) return
+          fired = true
+          clearScheduled()
+          callback()
+        }
+        rafId = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(once) : null
+        if (!fired && !stopped) timerId = setTimeout(once, BUBBLE_MOTION.tickMs)
+      }
+      const step = () => {
+        if (stopped) return
+        const elapsed = Math.min(Math.max(BUBBLE_MOTION.minElapsedMs, nowMs() - start), ms)
+        frame(elapsed / BUBBLE_MOTION.msPerSecond)
+        if (elapsed < ms) schedule(step)
+        else done()
+      }
+      step()
+      return () => {
+        if (stopped) return
+        stopped = true
+        clearScheduled()
+        onStop()
+      }
+    }
+    /** Animate only the outer bubble wrapper once; leave Markdown children untouched. */
+    function animateBubbleEnter(element) {
+      if (!element?.style) return () => {}
+      const finish = () => {
+        element.style.opacity = BUBBLE_MOTION.clearStyle
+        element.style.transform = BUBBLE_MOTION.clearStyle
+        element.removeAttribute?.(BUBBLE_MOTION.enteringAttr)
+      }
+      element.setAttribute?.(BUBBLE_MOTION.enteringAttr, BUBBLE_MOTION.clearStyle)
+      return runMotion(BUBBLE_MOTION.ms, (t) => {
+        const opacity = Math.min(BUBBLE_MOTION.fullOpacity, t / BUBBLE_MOTION.fadeForSeconds)
+        const offset = BUBBLE_MOTION.dyPx * (BUBBLE_MOTION.fullProgress - dampedSpring(t, BUBBLE_MOTION))
+        element.style.opacity = String(opacity)
+        element.style.transform = `translateY(${offset}${BUBBLE_MOTION.transformUnit})`
+      }, finish, finish)
+    }
+    /**
+     * Per-session bubble entrance tracker: seeds a baseline from the history snapshot and rebuilds
+     * it on session switch, view re-entry or eventSource replace, so only post-baseline live
+     * publications (both active sends and selected direct replies) enter once.
+     */
+    function createBubbleEntrance(ctx) {
+      const sessions = new Map()
+      let activeSession = null
+      let activeSource
+      let lastSnapshot
+      const stateOf = (sessionId) => {
+        let state = sessions.get(sessionId)
+        if (!state) { state = { seen: new Set(), pending: new Set() }; sessions.set(sessionId, state) }
+        return state
+      }
+      const seedBaseline = (sessionId, entries) => {
+        const state = stateOf(sessionId)
+        state.pending.clear()
+        if (!Array.isArray(entries)) return
+        for (const entry of entries) {
+          const key = publishedMessageKey(entry?.event)
+          if (key !== null) state.seen.add(key)
+        }
+      }
+      function observe(sessionId, eventSource) {
+        if (!sessionId || !eventSource) return
+        const snapshot = eventSource.getSnapshot()
+        if (!snapshot) return
+        if (sessionId !== activeSession || eventSource !== activeSource) {
+          activeSession = sessionId
+          activeSource = eventSource
+          lastSnapshot = snapshot
+          seedBaseline(sessionId, snapshot.entries)
+          return
+        }
+        if (snapshot === lastSnapshot) return
+        lastSnapshot = snapshot
+        const change = snapshot.change
+        if (!change || change.kind === BUBBLE_MOTION.change.replace) {
+          seedBaseline(sessionId, snapshot.entries)
+          return
+        }
+        const state = stateOf(sessionId)
+        if (change.kind === BUBBLE_MOTION.change.prepend) {
+          for (const entry of change.entries ?? []) {
+            const key = publishedMessageKey(entry?.event)
+            if (key !== null) { state.pending.delete(key); state.seen.add(key) }
+          }
+          return
+        }
+        if (change.kind === BUBBLE_MOTION.change.append) {
+          for (const entry of change.entries ?? []) {
+            const key = publishedMessageKey(entry?.event)
+            if (key !== null && !state.seen.has(key)) state.pending.add(key)
+          }
+        }
+      }
+      function resetBaseline(sessionId, eventSource) {
+        if (!sessionId) return
+        const state = stateOf(sessionId)
+        state.pending.clear()
+        const source = eventSource ?? ctx.sessions.binding?.(sessionId)?.eventSource
+        if (!source) return
+        const snapshot = source.getSnapshot()
+        if (!snapshot) return
+        if (sessionId === activeSession && source === activeSource) lastSnapshot = snapshot
+        seedBaseline(sessionId, snapshot.entries)
+      }
+      function detach() { activeSession = null; activeSource = undefined; lastSnapshot = undefined }
+      function enter(sessionId, key, element) {
+        if (!sessionId || !key) return undefined
+        const source = ctx.sessions.binding?.(sessionId)?.eventSource
+        if (source) observe(sessionId, source)
+        const state = sessions.get(sessionId)
+        if (!state || !state.pending.has(key)) return undefined
+        state.pending.delete(key)
+        state.seen.add(key)
+        if (reducedMotion()) return undefined
+        return animateBubbleEnter(element)
+      }
+      function dispose() { sessions.clear(); detach() }
+      return Object.freeze({ observe, resetBaseline, detach, enter, dispose })
+    }
+
     /** One message Node: Fishball's bubble around DSH's own Markdown, with the chat's labels. */
-    function MessageNodeView({ node, t, fileMentions }) {
+    function MessageNodeView({ node, t, fileMentions, sessionId, entrance }) {
+      const bubbleRef = React.useRef(null)
+      const messageKey = node.id ?? node.key
+      React.useLayoutEffect(() => {
+        const element = bubbleRef.current
+        if (!element || !entrance || !sessionId || !messageKey) return undefined
+        return entrance.enter(sessionId, messageKey, element)
+      }, [entrance, sessionId, messageKey])
       const labels = React.useMemo(() => {
         const L = MESSAGE.labels
         return { code: { copyLabel: t(L.copy), copiedLabel: t(L.copied), toolbarLabels: { codeLabel: t(L.code), wrapLabel: t(L.wrap), unwrapLabel: t(L.unwrap) } }, footnotes: t(L.footnotes) }
@@ -912,7 +1108,7 @@ window.__ModuleLoader__.load({
       // Opt this custom bubble into DSH's text interactions. DSH owns the quote pill,
       // composer insertion and Markdown serialization, just as for its native bubbles.
       // ChatView's MarkdownDelegateProvider resolves local image paths through DSH's file API.
-      return h('div', { [MESSAGE.bubble]: '', [MESSAGE.textInteractionSource]: '',
+      return h('div', { ref: bubbleRef, [MESSAGE.bubble]: '', [MESSAGE.textInteractionSource]: '',
         ...(node.data.phase === MESSAGE.phase.sent ? { [MESSAGE.sent]: '' } : {}),
         ...(node.data.phase === MESSAGE.phase.direct ? { [MESSAGE.final]: '' } : {}) }, h(MarkdownText, { text: node.data.text, labels, fileMentions }))
     }
@@ -1291,13 +1487,15 @@ window.__ModuleLoader__.load({
      * main view shows is left alone; the conversation surface is simply not marked ready.
      * adapter.current is the public renderer-facing binding source in both versions; key is the ID.
      */
-    function mountSession(ctx, manager, gate, shortcuts, cutover) {
+    function mountSession(ctx, manager, gate, shortcuts, cutover, entrance) {
       const abort = new AbortController()
       const source = ctx.uiSession.adapter.current
       let disposed = false
       let lookup = null
       let eventSource
+      let eventSourceTarget = null
       let offEventSource
+      let chatShown = false
       let historyGeneration = 0
       // The manager the one intended selection was made for; Retry clears it to select again.
       let selectedFor = null
@@ -1340,12 +1538,16 @@ window.__ModuleLoader__.load({
       }
       function watchHistory(target) {
         const next = target === null ? undefined : ctx.sessions.binding?.(target)?.eventSource
-        if (next === eventSource) return
+        if (next === eventSource && target === eventSourceTarget) return
         if (eventSource !== undefined) invalidateHistory()
         offEventSource?.()
         eventSource = next
+        eventSourceTarget = target
+        if (next !== undefined) entrance.observe(target, next)
+        else entrance.detach()
         offEventSource = next?.subscribe(() => {
-          if (next.getSnapshot().change.kind === 'replace') invalidateHistory()
+          entrance.observe(target, next)
+          if (next.getSnapshot().change.kind === BUBBLE_MOTION.change.replace) invalidateHistory()
         })
       }
       function invalidateHistory() {
@@ -1354,12 +1556,20 @@ window.__ModuleLoader__.load({
         // A response issued for an older event window must not classify a replacement log.
         void (lookup ?? Promise.resolve()).then(() => refresh())
       }
+      function syncViewVisibility() {
+        const target = manager.get()
+        const activePanel = ctx.layout.panelInfo?.getSnapshot?.()?.activePanelId ?? null
+        const nextShown = target !== null && shows(target) && activePanel === null
+        if (nextShown && !chatShown) entrance.resetBaseline(target, eventSource)
+        chatShown = nextShown
+      }
       function markReady() {
         const target = manager.get()
         watchHistory(target)
         const shown = target !== null && shows(target)
         if (shown) selectFailed.set(false)
         document.documentElement.toggleAttribute(PAGE.ready, shown && gate.get() === GATE.protected)
+        syncViewVisibility()
       }
       /** Every manager, gate or main-view change: the pending first selection, then the ready mark. */
       function mark() {
@@ -1395,8 +1605,9 @@ window.__ModuleLoader__.load({
         return lookup
       }
       // A list change can be the one that first carries the manager, so it also re-marks.
+      const offPanel = ctx.layout.panelInfo?.subscribe?.(syncViewVisibility)
       const unsubscribers = [source.subscribe(mark), gate.subscribe(mark),
-        ctx.sessions.list.subscribe(() => { mark(); void refresh() })]
+        ctx.sessions.list.subscribe(() => { mark(); void refresh() }), ...(typeof offPanel === 'function' ? [offPanel] : [])]
       // A listener wrapper: addEventListener would otherwise pass the Event as ensure.
       const reread = () => { void refresh() }
       window.addEventListener(PAGE.reread, reread)
@@ -1547,7 +1758,9 @@ window.__ModuleLoader__.load({
         // Keep the host-selected replies separate from DSH’s native process rows.
         const cutover = createCell(null)
         const manager = createCell(null)
+        const entrance = createBubbleEntrance(ctx)
         own(cutover.clear)
+        own(entrance.dispose)
         own(ctx.uiConversation.events.register(messageDefinition()))
         own(ctx.slots.inject(MESSAGE.slot, () => ctx.slots.register({ name: MESSAGE.slot, key: WAKE_INPUT.kind,
           locale: MESSAGE.locale }, WakeInputView)))
@@ -1566,7 +1779,7 @@ window.__ModuleLoader__.load({
           const location = props.node.location?.turn
           const fileMentions = phase !== MESSAGE.phase.direct || location === undefined || typeof props.openFile !== 'function'
             ? undefined : ctx.get?.('chatFileMentions')?.forClosing({ turn: location, seq, openFile: props.openFile }, sessionId)
-          return h(MessageNodeView, { ...props, fileMentions })
+          return h(MessageNodeView, { ...props, fileMentions, sessionId, entrance })
         }
         own(ctx.slots.inject(MESSAGE.slot, () => ctx.slots.register({ name: MESSAGE.slot, key: MESSAGE.kind,
           locale: MESSAGE.locale, inject: viewedSessionId => ({ viewedSessionId }) }, ManagerMessage)))
@@ -1578,7 +1791,7 @@ window.__ModuleLoader__.load({
         own(() => { manager.clear(); gate.clear() })
         const shortcuts = mountShortcuts(ctx, gate)
         own(shortcuts.dispose)
-        const session = mountSession(ctx, manager, gate, shortcuts, cutover)
+        const session = mountSession(ctx, manager, gate, shortcuts, cutover, entrance)
         own(session.dispose)
         own(mountRemovals(ctx))
         own(mountFrameGuard())
