@@ -258,6 +258,19 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
     ...forTarget(MAIN_TARGET),
     forTarget,
     /**
+     * Distinct destinations currently represented in durable state (`pending`, `awaitingRequests`,
+     * `settled`), in first-seen order; empty once closed.
+     */
+    targets() {
+      if (closed) return Object.freeze([])
+      const { pending, awaitingRequests, settled } = store.read()
+      const byKey = new Map()
+      for (const record of pending) byKey.set(record.target.sessionId, record.target)
+      for (const entry of awaitingRequests) byKey.set(entry.target.sessionId, entry.target)
+      for (const entry of settled) byKey.set(entry.target.sessionId, entry.target)
+      return Object.freeze([...byKey.values()])
+    },
+    /**
      * Durably records one occurrence or an array of them (one storage update, all or none, in order).
      * Resolves once recorded or already known; rejects with a `WAKE_REFUSAL` code.
      * @param {object|readonly object[]} events - `CoreWakeInput`s with optional `target`:

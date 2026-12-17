@@ -6,11 +6,14 @@
  * - Binding: it follows only the current published manager agent (`bind` from the session's
  *   publication, `unbind` before a clear stops it). Callbacks of an older binding change nothing
  *   but the outcome of their own messages.
- * - Check: posted off the publication stack (one coalesced microtask) on every queue change,
- *   publication, start, timer expiry, idle edge and turn end. Not due: one unref'd timer for the
- *   stored deadline. Due with no live manager: activate it through the session owner, then start
- *   over from current facts. Due but busy (a turn, or someone else's maintenance): one coalesced
- *   `whenIdle` continuation, never a spinning timer.
+ *   Each destination (`main` or a task's original session) has its own independent binding, timer,
+ *   idle wait, activation state, failure backoff, recovery marker and turn-end listeners.
+ * - Check: posted per destination off the publication stack (one coalesced microtask per target)
+ *   on queue changes, publication, start, timer expiry, idle edge and turn end. Not due: one
+ *   unref'd timer per target for its stored deadline. Due with no live binding: activate that
+ *   target through `activate(target)`, then start over from current facts. Due but busy (a turn,
+ *   or someone else's maintenance): one coalesced `whenIdle` continuation for that target alone,
+ *   never blocking other targets, cancelling their timers or rewriting the stored deadline.
  * - Gate: `runMaintenance` takes the agent exclusively or refuses synchronously. Inside its
  *   synchronous job the binding and the deadline are read again, the whole eligible set is taken
  *   (queue.js `take`), frozen into one message (message.js) and handed with `followup` on the same
@@ -31,7 +34,7 @@
  *
  * Deterministic: the clock (`now`) and timers are injected; host times come from session events.
  */
-import { decodeWakeSource, turnOutcomeOf, WAKE_ORIGIN, WAKE_ORIGIN_RULE } from 'fishball-shared/wake-source'
+import { decodeWakeSource, turnOutcomeOf, WAKE_ORIGIN, WAKE_ORIGIN_RULE, WAKE_REFUSAL } from 'fishball-shared/wake-source'
 import { REASON, WAKE_QUEUE } from '../../contracts/constants.js'
 import { HOST } from '../events/constants.js'
 import { codeOf } from '../events/diagnostics.js'
@@ -39,7 +42,7 @@ import { createHandover } from '../events/handover.js'
 import { CONNECTOR_WAKE } from '../events/wake.js'
 import { buildWakeMessage, freezeWakeMessage, isWakeMessage, verifyAdmission, WAKE_MESSAGE } from './message.js'
 import { isWakeMessageId } from './queue.js'
-import { WAKE_STORE } from './store.js'
+import { MAIN_TARGET, matchesTarget, WAKE_STORE, wakeRefusal, wakeTarget } from './store.js'
 
 /**
  * - `retryMs`: a failed activation or hand-over is checked again after this long (and at any
@@ -107,7 +110,7 @@ export function connectorSourceView(source) {
 
 /**
  * @param options.queue - the open queue (queue.js `createWakeQueue`).
- * @param options.activate - `() => Promise<agent>`: the session owner's background activation
+ * @param options.activate - `(target) => Promise<agent>`: the target's background activation
  *   (manager/session.js `activate`); its publication calls `bind`.
  * @param options.now - `() => number`: the clock, milliseconds (the queue's).
  * @param options.timers - `{setTimeout, clearTimeout}`; default the global ones.
@@ -116,84 +119,153 @@ export function connectorSourceView(source) {
  *   check. Without a registry no input may drain the queue.
  */
 export function createWakeDriver({ queue, activate, now, timers = globalThis, logger, isDirectInput = () => false }) {
-  let dispatchPaused = false
   let ready = false
   let closed = false
-  /** The current published manager's binding `{agent}`: a new object per publication, so an old gate never matches. */
-  let bound
-  /** Until when a failed activation or hand-over waits before the next attempt (`retryLater`). */
-  let backoffUntilMs = 0
-  let timer
-  let posted = false
-  let waiting = false
-  let activating = false
-  /** The bound agent's open turn: `{turn, startedAtMs, admitted}`. */
-  let turn
-  /** messageId → the frozen message of a handoff this process made and has not seen end. */
-  const frozen = new Map()
-  /** messageId → the seqs a direct step drained into it (`preStep`), as opposed to an automatic claim. */
-  const drained = new Map()
-  /** A handoff this process made has ended: forget its message and how its members were taken. */
-  function forgetMessage(messageId) {
-    frozen.delete(messageId)
-    drained.delete(messageId)
-  }
+  /** target.sessionId (`undefined` for main, sessionId string for task) → per-target driver state. */
+  const lanes = new Map()
+  /** agent → lane it was bound to (persists past unbind so late outcomes settle on the right target). */
+  const agentLanes = new WeakMap()
   /** member seq → the REASON its claim ended with, read by its source view's settle. */
   const reasons = new Map()
   /** origin → registered view (`present`, `restored`). */
   const views = new Map()
-  /** Settlement writes in flight; DSH's checkpoint waits for them. */
-  const writes = new Set()
-  const listeners = new Set()
   const followed = new WeakSet()
 
   const warn = (line, ...args) => logger?.warn(line, ...args)
 
-  function track(promise) {
+  function targetQueueOf(target) {
+    return target === MAIN_TARGET && typeof queue.forTarget !== 'function' ? queue : queue.forTarget(target)
+  }
+
+  function createLane(target) {
+    return {
+      target,
+      queue: targetQueueOf(target),
+      /** Current published binding `{agent}`: a new object per publication, so an old gate never matches. */
+      bound: undefined,
+      dispatchPaused: false,
+      /** Until when a failed activation or hand-over waits before the next attempt (`retryLater`). */
+      backoffUntilMs: 0,
+      timer: undefined,
+      posted: false,
+      /** The `bound` gate currently awaiting `agent.whenIdle()`, coalescing idle waits per binding. */
+      waitingGate: undefined,
+      activating: false,
+      /** The bound agent's open turn: `{turn, startedAtMs, admitted}`. */
+      turn: undefined,
+      /** Startup-inherited `awaitingRequest` for this target only. */
+      recovery: undefined,
+      /** messageId → the frozen message of a handoff this process made and has not seen end. */
+      frozen: new Map(),
+      /** messageId → the seqs a direct step drained into it (`preStep`), as opposed to an automatic claim. */
+      drained: new Map(),
+      /** Settlement writes in flight for this target; DSH's checkpoint waits for them. */
+      writes: new Set(),
+      listeners: new Set(),
+    }
+  }
+
+  function laneFor(rawTarget = MAIN_TARGET) {
+    const target = wakeTarget(rawTarget)
+    let lane = lanes.get(target.sessionId)
+    if (lane === undefined) {
+      lane = createLane(target)
+      lanes.set(target.sessionId, lane)
+    }
+    return lane
+  }
+
+  function targetOf(agent, target = MAIN_TARGET) {
+    const normalized = wakeTarget(target)
+    if (normalized.sessionId !== undefined && agent?.id !== normalized.sessionId) throw wakeRefusal(WAKE_REFUSAL.invalid)
+    return normalized
+  }
+
+  // Drop quiescent task lanes so archived tasks do not accumulate driver state.
+  function pruneLane(lane) {
+    if (closed || lane.target === MAIN_TARGET) return
+    if (lane.bound || lane.timer || lane.posted || lane.activating || lane.waitingGate
+      || lane.dispatchPaused || lane.backoffUntilMs > now() || lane.recovery !== undefined
+      || lane.frozen.size || lane.drained.size || lane.writes.size || lane.listeners.size) return
+    try {
+      if (lane.queue.pending().length || lane.queue.awaitingRequest() || lane.queue.unapplied().length) return
+    } catch {
+      return
+    }
+    if (lanes.get(lane.target.sessionId) === lane) lanes.delete(lane.target.sessionId)
+  }
+
+  function allTargets() {
+    const byKey = new Map()
+    byKey.set(MAIN_TARGET.sessionId, MAIN_TARGET)
+    for (const lane of lanes.values()) byKey.set(lane.target.sessionId, lane.target)
+    if (typeof queue.targets === 'function') {
+      for (const target of queue.targets()) byKey.set(target.sessionId, target)
+    }
+    return [...byKey.values()]
+  }
+
+  /** A handoff this process made has ended: forget its message and how its members were taken. */
+  function forgetMessage(lane, messageId) {
+    lane.frozen.delete(messageId)
+    lane.drained.delete(messageId)
+  }
+
+  function track(lane, promise) {
     const write = Promise.resolve(promise).catch((error) => warn(WAKE_DRIVER.log.settleFailed, '-', codeOf(error)))
-    writes.add(write)
-    void write.finally(() => writes.delete(write))
+    if (lane !== undefined) {
+      lane.writes.add(write)
+      void write.finally(() => { lane.writes.delete(write); pruneLane(lane) })
+    }
     return promise
   }
 
   // ------------------------------------------------------------------ timer and posted checks
 
-  function disarm() {
-    if (timer !== undefined) timers.clearTimeout(timer.handle)
-    timer = undefined
+  function disarmLane(lane) {
+    if (lane.timer !== undefined) timers.clearTimeout(lane.timer.handle)
+    lane.timer = undefined
   }
 
-  /** One timer for `atMs`; capped at Node's timer ceiling, re-armed by the check it posts. */
-  function arm(atMs) {
-    if (timer?.atMs === atMs) return
-    disarm()
+  /** One timer per target for `atMs`; capped at Node's timer ceiling, re-armed by the check it posts. */
+  function armLane(lane, atMs) {
+    if (lane.timer?.atMs === atMs) return
+    disarmLane(lane)
     const delayMs = Math.min(Math.max(atMs - now(), 0), WAKE_QUEUE.delay.timerMaxMs)
-    const handle = timers.setTimeout(() => { timer = undefined; post() }, delayMs)
+    const handle = timers.setTimeout(() => { lane.timer = undefined; postLane(lane) }, delayMs)
     handle?.unref?.()
-    timer = { handle, atMs }
+    lane.timer = { handle, atMs }
   }
 
-  /** A failure waits `retryMs`: a giving back or a queue change posts at once, and must not retry in a tight loop. */
-  function retryLater() {
-    backoffUntilMs = now() + WAKE_DRIVER.retryMs
-    arm(backoffUntilMs)
+  /** A failure waits `retryMs` for this target alone: never delays other targets or moves stored deadlines. */
+  function retryLater(lane) {
+    lane.backoffUntilMs = now() + WAKE_DRIVER.retryMs
+    armLane(lane, lane.backoffUntilMs)
   }
 
-  /** Posts one check off the current stack; redundant posts coalesce (events never do: they are in the queue). */
-  function post() {
-    if (posted || closed) return
-    posted = true
+  /** Posts one check for `lane` off the current stack; redundant posts for the same target coalesce. */
+  function postLane(lane) {
+    if (lane.posted || closed) return
+    lane.posted = true
     queueMicrotask(() => {
-      posted = false
-      void check().catch((error) => warn(WAKE_DRIVER.log.handOverFailed, '-', codeOf(error)))
+      lane.posted = false
+      void checkLane(lane).catch((error) => warn(WAKE_DRIVER.log.handOverFailed, '-', codeOf(error)))
     })
   }
 
-  /** One coalesced continuation once the agent is idle again (a turn, or maintenance without a status edge). */
-  function afterIdle(agent) {
-    if (waiting) return
-    waiting = true
-    void agent.whenIdle().catch(() => {}).finally(() => { waiting = false; post() })
+  function postAll() {
+    if (closed) return
+    for (const target of allTargets()) postLane(laneFor(target))
+  }
+
+  /** One coalesced continuation per binding once `gate.agent` is idle again (a turn, or maintenance without a status edge). */
+  function afterIdle(lane, gate) {
+    if (lane.waitingGate === gate) return
+    lane.waitingGate = gate
+    void Promise.resolve(gate.agent.whenIdle()).catch(() => {}).finally(() => {
+      if (lane.waitingGate === gate) lane.waitingGate = undefined
+      if (!closed && lane.bound === gate) postLane(lane)
+    })
   }
 
   // ------------------------------------------------------------------ the gate
@@ -205,58 +277,63 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   // must not leave the current manager's guarded mail permanently deferred.
   const isolatesMail = (record) => record.origin === WAKE_ORIGIN.owner || record.origin === WAKE_ORIGIN.channel
     || (record.origin === WAKE_ORIGIN.deckClose && views.get(record.origin)?.isCurrent(record) === true)
-  const automatic = () => (!mail() || queue.pending().some(isolatesMail) ? withoutMail : undefined)
+  const automatic = (lane) => (!mail() || lane.queue.pending().some(isolatesMail) ? withoutMail : undefined)
 
   // Cold scheduling may start without a binding. Admission must still match
   // both the agent and the publication captured before maintenance.
-  function canDispatch(agent = bound?.agent, gate = bound) {
-    return ready && !closed && !dispatchPaused && bound === gate && bound?.agent === agent
+  function canDispatch(lane, agent = lane.bound?.agent, gate = lane.bound) {
+    return ready && !closed && !lane.dispatchPaused && lane.bound === gate && lane.bound?.agent === agent
   }
 
   // Only a marker inherited at startup may initiate a turn. Live admissions
   // are already running; queue notifications must not wake them again.
-  let recovery
-  const needsResume = () => recovery && queue.awaitingRequest()?.messageId === recovery.messageId
+  const needsResume = (lane) => lane.recovery !== undefined && lane.queue.awaitingRequest()?.messageId === lane.recovery.messageId
 
-  async function check() {
-    if (!canDispatch()) return
-    const dueAt = needsResume() ? now() : queue.dueAt(automatic())
-    if (dueAt === null) return disarm()
-    if (dueAt > now()) return arm(dueAt)
-    if (backoffUntilMs > now()) return arm(backoffUntilMs)
-    disarm()
-    const agent = bound?.agent
-    if (agent === undefined) return wake()
-    if (agent.status !== HOST.idle) return afterIdle(agent)
-    handOver(agent)
+  async function checkLane(lane) {
+    if (!canDispatch(lane)) return
+    const dueAt = needsResume(lane) ? now() : lane.queue.dueAt(automatic(lane))
+    if (dueAt === null) {
+      disarmLane(lane)
+      pruneLane(lane)
+      return
+    }
+    if (dueAt > now()) return armLane(lane, dueAt)
+    if (lane.backoffUntilMs > now()) return armLane(lane, lane.backoffUntilMs)
+    disarmLane(lane)
+    const gate = lane.bound
+    if (gate === undefined) return wakeLane(lane)
+    if (gate.agent.status !== HOST.idle) return afterIdle(lane, gate)
+    handOver(lane, gate)
   }
 
-  /** A cold manager is not a busy one: activate it outside the store writer; its publication binds and posts. */
-  async function wake() {
-    if (activating) return
-    activating = true
+  /** A cold target is not a busy one: activate it outside the store writer; its publication binds and posts. */
+  async function wakeLane(lane) {
+    if (lane.activating) return
+    lane.activating = true
     try {
-      await activate()
+      await activate(lane.target)
     } catch (error) {
+      if (closed) return
       warn(WAKE_DRIVER.log.activateFailed, codeOf(error))
-      return retryLater()
+      return retryLater(lane)
     } finally {
-      activating = false
+      lane.activating = false
     }
-    if (bound === undefined) {
+    if (closed) return
+    if (lane.bound === undefined) {
       warn(WAKE_DRIVER.log.notBound)
-      return retryLater()
+      return retryLater(lane)
     }
-    post()
+    postLane(lane)
   }
 
   /** Members of a handoff back to pending (all, or `seqs`), each told to its source view; then a fresh check. */
-  function giveBack(messageId, seqs) {
-    for (const record of queue.restore(messageId, seqs)) {
+  function giveBack(lane, messageId, seqs) {
+    for (const record of lane.queue.restore(messageId, seqs)) {
       try { views.get(record.origin)?.restored?.(record) } catch (error) { warn(WAKE_DRIVER.log.handOverFailed, messageId, codeOf(error)) }
     }
-    if (queue.members(messageId).length === 0) forgetMessage(messageId)
-    post()
+    if (lane.queue.members(messageId).length === 0) forgetMessage(lane, messageId)
+    postLane(lane)
   }
 
   const present = (record, siblings) => views.get(record.origin)?.present?.(record, siblings)
@@ -265,25 +342,25 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
    * Synchronously takes every eligible member (into `messageId`'s handoff when given) and freezes
    * the message; undefined when none is eligible. A failure to build gives the members back.
    */
-  function takeFrozen(include, messageId) {
-    const handoff = queue.take({ include, messageId })
+  function takeFrozen(lane, include, messageId) {
+    const handoff = lane.queue.take({ include, messageId })
     if (handoff === null) return undefined
-    disarm()
+    disarmLane(lane)
     try {
-      const message = underOriginalId(buildWakeMessage(handoff.messageId, handoff.members, present), frozen.get(messageId))
-      frozen.set(handoff.messageId, message)
+      const message = underOriginalId(buildWakeMessage(handoff.messageId, handoff.members, present), lane.frozen.get(messageId))
+      lane.frozen.set(handoff.messageId, message)
       return message
     } catch (error) {
       // Back off before the giving back posts its check, so a build that keeps failing cannot loop.
-      retryLater()
-      giveBack(handoff.messageId)
+      retryLater(lane)
+      giveBack(lane, handoff.messageId)
       throw error
     }
   }
 
   // The history decoder is deliberately tolerant. Destructive housekeeping and untracked
   // admission need the entire composite, not a valid subset of a malformed source.
-  function ownedItems(message) {
+  function ownedItems(lane, message) {
     if (!isWakeMessage(message) || message.role !== WAKE_MESSAGE.role || !Array.isArray(message.content)) return
     const items = decodeWakeSource(message)
     if (!items.length || items.length !== message.source.items.length) return
@@ -294,11 +371,11 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       if (blocks[0] !== end) return
       end = blocks[1]
     }
-    if (end === message.content.length && queue.ownsCopy(message.id, items, message.source.idSeqs)) return items
+    if (end === message.content.length && lane.queue.ownsCopy(message.id, items, message.source.idSeqs)) return items
   }
 
-  function removeOwnedCopy(agent, message) {
-    const items = ownedItems(message)
+  function removeOwnedCopy(lane, agent, message) {
+    const items = ownedItems(lane, message)
     if (!items) {
       warn(WAKE_DRIVER.log.restoredKept, message.id)
       return false
@@ -309,56 +386,61 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   }
 
   /** The linearization point (module header). A synchronous refusal means busy. */
-  function handOver(agent) {
-    const gate = bound
+  function handOver(lane, gate) {
+    const { agent } = gate
     let message
     let sent = false
     let job
     let release
     try {
       job = agent.runMaintenance((signal) => {
-        if (!canDispatch(agent, gate)) return
+        if (!canDispatch(lane, agent, gate)) return
         release = mail()?.maintenance(agent, signal)
-        if (!canDispatch(agent, gate) || signal.aborted) return
-        if (needsResume()) {
-          const { sessionId, createdAt, messageId } = recovery
+        if (!canDispatch(lane, agent, gate) || signal.aborted) return
+        if (needsResume(lane)) {
+          const { sessionId, createdAt, messageId } = lane.recovery
           if (agent.id !== sessionId || agent.session.header?.createdAt !== createdAt) {
-            track(queue.finishRequest(messageId))
+            lane.recovery = undefined
+            track(lane, lane.queue.finishRequest(messageId))
             return
           }
           const id = WAKE_DRIVER.resumePrefix + messageId
           if (!restoredMessages(agent).some((copy) => copy.id === id)) {
             agent.followup(freezeWakeMessage(id, { items: [], content: [WAKE_DRIVER.resumeBlock] }))
           }
-          recovery = undefined
+          lane.recovery = undefined
+          lane.backoffUntilMs = 0
           return
         }
-        const include = agent.inbox?.nextTurn?.length || agent.inbox?.nextStep?.length ? withoutMail : automatic()
-        const dueAt = queue.dueAt(include)
-        if (dueAt === null || dueAt > now()) return
-        message = takeFrozen(include)
+        // Re-read available records and dueAt synchronously before claiming so colliding idle
+        // notifications and timer callbacks never double-claim or claim ahead of an extended deadline.
+        const include = agent.inbox?.nextTurn?.length || agent.inbox?.nextStep?.length ? withoutMail : automatic(lane)
+        const dueAt = lane.queue.dueAt(include)
+        if (dueAt === null) return disarmLane(lane)
+        if (dueAt > now()) return armLane(lane, dueAt)
+        message = takeFrozen(lane, include)
         if (message === undefined) return
         const collision = restoredMessages(agent).find((copy) => copy.id === message.id)
-        if (collision && !removeOwnedCopy(agent, collision)) {
+        if (collision && !removeOwnedCopy(lane, agent, collision)) {
           // DSH rejects duplicate pending ids. Leave the foreign input alone and keep the
           // queue's original deadlines without spinning on the still-due batch.
-          retryLater()
-          return giveBack(message.id)
+          retryLater(lane)
+          return giveBack(lane, message.id)
         }
-        if (signal.aborted || !canDispatch(agent, gate)) return giveBack(message.id)
-        const guarded = queue.members(message.id).find(isMail)
+        if (signal.aborted || !canDispatch(lane, agent, gate)) return giveBack(lane, message.id)
+        const guarded = lane.queue.members(message.id).find(isMail)
         if (guarded) mail().presented(agent, message.id, guarded)
         agent.followup(message)
         sent = true
-        backoffUntilMs = 0
+        lane.backoffUntilMs = 0
       })
     } catch {
-      return afterIdle(agent)
+      return afterIdle(lane, gate)
     }
     void job.finally(() => release?.()).catch((error) => {
       warn(WAKE_DRIVER.log.handOverFailed, message?.id ?? '-', codeOf(error))
-      if (message !== undefined && !sent) giveBack(message.id)
-      retryLater()
+      if (message !== undefined && !sent) giveBack(lane, message.id)
+      retryLater(lane)
     })
   }
 
@@ -371,24 +453,26 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
    * failure leaves the step as it was.
    */
   async function preStep(agent, payload, next) {
-    const gate = bound
+    const lane = agentLanes.get(agent)
+    if (!lane) return next()
+    const gate = lane.bound
     let decision = await next()
     if (decision?.kind !== HOST.enter) return decision
-    const current = canDispatch(agent, gate)
-    decision = filterMail(agent, payload.messages, decision, current)
+    const current = canDispatch(lane, agent, gate)
+    decision = filterMail(lane, agent, payload.messages, decision, current)
     if (!current || decision.kind !== HOST.enter || !decision.messages.some(isDirectInput)) return decision
-    const carried = decision.messages.find((message) => frozen.has(message.id))
+    const carried = decision.messages.find((message) => lane.frozen.has(message.id))
     // Never turn a foreign or edited same-id input back into the frozen message.
-    if (carried && !ownedItems(carried)) return decision
-    const claimedBefore = new Set(queue.members(carried?.id).map(({ seq }) => seq))
+    if (carried && !ownedItems(lane, carried)) return decision
+    const claimedBefore = new Set(lane.queue.members(carried?.id).map(({ seq }) => seq))
     let message
-    try { message = takeFrozen(withoutMail, carried?.id) } catch (error) {
+    try { message = takeFrozen(lane, withoutMail, carried?.id) } catch (error) {
       warn(WAKE_DRIVER.log.handOverFailed, carried?.id ?? '-', codeOf(error))
       return decision
     }
     if (message === undefined) return decision
-    const direct = queue.members(message.id).filter(({ seq }) => !claimedBefore.has(seq)).map(({ seq }) => seq)
-    drained.set(message.id, new Set([...(drained.get(message.id) ?? []), ...direct]))
+    const direct = lane.queue.members(message.id).filter(({ seq }) => !claimedBefore.has(seq)).map(({ seq }) => seq)
+    lane.drained.set(message.id, new Set([...(lane.drained.get(message.id) ?? []), ...direct]))
     if (carried !== undefined) return { ...decision, messages: decision.messages.map((entry) => (entry === carried ? message : entry)) }
     handover.claim(agent, message.id)
     return { ...decision, messages: [message, ...decision.messages] }
@@ -396,17 +480,17 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
 
   // The host can claim our automatic message beside a steer. Never cancel that joint claim.
   // Strip the guarded member and its references together, preserving the other frozen ranges.
-  function filterMail(agent, claimed, decision, current) {
+  function filterMail(lane, agent, claimed, decision, current) {
     const messages = []
     for (const message of decision.messages) {
-      const original = frozen.get(message.id)
+      const original = lane.frozen.get(message.id)
       const items = decodeWakeSource(original ?? message)
       const guarded = items.filter(isMail)
       if (!guarded.length) { messages.push(message); continue }
       const alone = claimed?.length === 1 && claimed[0].id === message.id && decision.messages.filter(hasInput).length === 1
       const unchanged = original && JSON.stringify(original.content) === JSON.stringify(message.content) &&
         JSON.stringify(original.source) === JSON.stringify(message.source)
-      const restore = () => { handover.forget(message.id); giveBack(message.id) }
+      const restore = () => { handover.forget(message.id); giveBack(lane, message.id) }
       if (current && alone && unchanged && mail()?.admit(agent, message.id, restore)) {
         messages.push(message)
         continue
@@ -415,7 +499,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       mail()?.unarm(agent, message.id)
       const retained = items.filter(withoutMail)
       if (!retained.length || !unchanged) { restore(); continue }
-      giveBack(message.id, guarded.map(({ seq }) => seq))
+      giveBack(lane, message.id, guarded.map(({ seq }) => seq))
       const content = []
       const kept = retained.map(({ legacy, blocks, ...item }) => {
         if (!blocks) return item
@@ -424,7 +508,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
         return { ...item, blocks: [start, content.length] }
       })
       const filtered = underOriginalId(freezeWakeMessage(message.id, { content, items: kept }), original)
-      frozen.set(message.id, filtered)
+      lane.frozen.set(message.id, filtered)
       messages.push(filtered)
     }
     if (messages.length === decision.messages.length && messages.every((message, i) => message === decision.messages[i])) return decision
@@ -433,13 +517,15 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
 
   // ------------------------------------------------------------------ outcomes
 
-  function admitted(messageId, admittedMessage) {
-    let message = frozen.get(messageId)
+  function admitted(messageId, admittedMessage, admittedAgent) {
+    const lane = agentLanes.get(admittedAgent)
+    if (!lane) return
+    let message = lane.frozen.get(messageId)
     if (message === undefined) {
-      const items = ownedItems(admittedMessage)
+      const items = ownedItems(lane, admittedMessage)
       if (!items) return
       const seqs = new Set(items.map(({ seq }) => seq))
-      const members = queue.pending().filter((record) => seqs.has(record.seq))
+      const members = lane.queue.pending().filter((record) => seqs.has(record.seq))
       if (!members.length) return
       message = buildWakeMessage(messageId, members, present)
     }
@@ -449,60 +535,68 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     const deck = new Set(decodeWakeSource(message).filter(isDeck).map(({ seq }) => seq))
     const dismissed = unverified.filter((seq) => deck.has(seq))
     const retry = unverified.filter((seq) => !deck.has(seq))
-    if (retry.length) giveBack(messageId, retry)
+    if (retry.length) giveBack(lane, messageId, retry)
     if (verified.length || dismissed.length) {
-      const agent = bound.agent
-      const request = verified.length ? { messageId, sessionId: agent.id, createdAt: agent.session.header?.createdAt } : undefined
-      const write = track(queue.settle(messageId, OUTCOME.admitted, [...verified, ...dismissed], dismissed, request))
+      const agent = admittedAgent ?? lane.bound?.agent
+      const request = verified.length && agent ? { messageId, sessionId: agent.id, createdAt: agent.session.header?.createdAt } : undefined
+      const write = track(lane, lane.queue.settle(messageId, OUTCOME.admitted, [...verified, ...dismissed], dismissed, request))
       mail()?.admission(messageId, write)
     }
-    forgetMessage(messageId)
+    forgetMessage(lane, messageId)
   }
 
   /**
    * A claim ended unadmitted with `reason`: its automatically claimed members are dismissed; the
    * ones a direct step drained go back to pending unless `reason` is a direct dismissal (header).
    */
-  function dropped(messageId, reason) {
-    const direct = WAKE_DRIVER.directDismissals.includes(reason) ? new Set() : drained.get(messageId) ?? new Set()
-    const members = queue.members(messageId).map((record) => record.seq)
+  function dropped(messageId, reason, droppedAgent) {
+    const lane = agentLanes.get(droppedAgent)
+    if (!lane) return
+    const direct = WAKE_DRIVER.directDismissals.includes(reason) ? new Set() : lane.drained.get(messageId) ?? new Set()
+    const records = lane.queue.members(messageId)
+    const members = records.map((record) => record.seq)
     const returned = members.filter((seq) => direct.has(seq))
     const seqs = members.filter((seq) => !direct.has(seq))
-    forgetMessage(messageId)
-    if (returned.length > 0) giveBack(messageId, returned)
+    forgetMessage(lane, messageId)
+    if (returned.length > 0) giveBack(lane, messageId, returned)
     if (seqs.length === 0) return
     for (const seq of seqs) reasons.set(seq, reason)
     const forget = () => { for (const seq of seqs) reasons.delete(seq) }
     // Stop retires the answers without admission. Persist that distinction in the same
     // commit as the ordinary dismissals so restart cannot turn Stop into a return.
-    const stopped = reason === REASON.userStopped && queue.members(messageId).some(isDeck)
-    const ordinary = stopped ? queue.members(messageId).filter(record => !isDeck(record)).map(({ seq }) => seq) : []
-    track(queue.settle(messageId, stopped ? OUTCOME.discarded : OUTCOME.dismissed, seqs, ordinary)).then(forget, forget)
-    post()
+    const stopped = reason === REASON.userStopped && records.some(isDeck)
+    const ordinary = stopped ? records.filter((record) => !isDeck(record)).map(({ seq }) => seq) : []
+    track(lane, lane.queue.settle(messageId, stopped ? OUTCOME.discarded : OUTCOME.dismissed, seqs, ordinary)).then(forget, forget)
+    postLane(lane)
   }
 
   const handover = createHandover({
-    isMine: (messageId) => frozen.has(messageId) || isWakeMessageId(messageId),
+    isMine: (messageId, agent) => {
+      const lane = agentLanes.get(agent)
+      return lane !== undefined && (lane.frozen.has(messageId) || matchesTarget(lane.target, messageId))
+    },
     admitted,
     dropped,
-    redeliver(messageId) {
+    redeliver(messageId, redeliverAgent) {
+      const lane = agentLanes.get(redeliverAgent)
+      if (!lane) return
       // Teardown returns answers to the editor, not to automatic delivery. Keep the
       // close marker with them and restore unrelated work with its original deadline.
-      const deck = queue.members(messageId).filter(isDeck).map(({ seq }) => seq)
-      if (!deck.length) return giveBack(messageId)
-      const restore = () => giveBack(messageId)
-      track(queue.settle(messageId, OUTCOME.dismissed, deck)).then(restore, restore)
+      const deck = lane.queue.members(messageId).filter(isDeck).map(({ seq }) => seq)
+      if (!deck.length) return giveBack(lane, messageId)
+      const restore = () => giveBack(lane, messageId)
+      track(lane, lane.queue.settle(messageId, OUTCOME.dismissed, deck)).then(restore, restore)
     },
     closed: () => closed,
-    flush: () => Promise.all([...writes]),
+    flush: (_session, agent) => Promise.all([...(agentLanes.get(agent)?.writes ?? [])]),
     preStep,
   })
 
   // ------------------------------------------------------------------ turn facts
 
-  function publish(fact) {
+  function publish(lane, fact) {
     queueMicrotask(() => {
-      for (const listener of listeners) {
+      for (const listener of lane.listeners) {
         try { listener(fact) } catch (error) { warn(WAKE_DRIVER.log.listenerFailed, codeOf(error)) }
       }
     })
@@ -510,36 +604,37 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
 
   /** Folds the bound agent's session events into its open turn and publishes each end. */
   function fold(agent, event) {
-    if (closed || bound?.agent !== agent) return
+    const lane = agentLanes.get(agent)
+    if (closed || !lane || lane.bound?.agent !== agent) return
     if (event.type === HOST.turnStart) {
       // A turn start cancels a pending wake attempt; its events and deadlines stay (ARCH).
-      turn = { turn: event.data?.turn, startedAtMs: event.time, admitted: [] }
-      disarm()
+      lane.turn = { turn: event.data?.turn, startedAtMs: event.time, admitted: [] }
+      disarmLane(lane)
     } else if (event.type === HOST.userMessage) {
-      turn ??= { turn: undefined, startedAtMs: null, admitted: [] }
-      turn.admitted.push(...decodeWakeSource(event.data))
+      lane.turn ??= { turn: undefined, startedAtMs: null, admitted: [] }
+      lane.turn.admitted.push(...decodeWakeSource(event.data))
     } else if (event.type === HOST.turnEnd) {
       // A live turn end (including Stop) is not a process crash.
-      const request = queue.awaitingRequest()
-      if (request) track(queue.finishRequest(request.messageId))
-      publish(Object.freeze({
+      const request = lane.queue.awaitingRequest()
+      if (request) track(lane, lane.queue.finishRequest(request.messageId))
+      publish(lane, Object.freeze({
         sessionId: agent.id,
-        turn: event.data?.turn ?? turn?.turn,
+        turn: event.data?.turn ?? lane.turn?.turn,
         seq: event.seq,
-        startedAtMs: turn?.startedAtMs ?? null,
+        startedAtMs: lane.turn?.startedAtMs ?? null,
         endedAtMs: event.time,
         outcome: turnOutcomeOf(event.data?.reason),
-        admitted: Object.freeze([...(turn?.admitted ?? [])]),
+        admitted: Object.freeze([...(lane.turn?.admitted ?? [])]),
       }))
-      turn = undefined
-      post()
+      lane.turn = undefined
+      postLane(lane)
     }
   }
 
   // DSH has completed session/flush. Commit dispatch before entering the adapter,
   // not at turn end (a crash inside the adapter must not repeat the request).
-  async function* dispatch(messageId, next) {
-    await queue.finishRequest(messageId)
+  async function* dispatch(lane, messageId, next) {
+    await lane.queue.finishRequest(messageId)
     yield* next()
   }
 
@@ -547,24 +642,34 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     if (followed.has(agent)) return
     followed.add(agent)
     agent.ctx.on(WAKE_DRIVER.stream, (options, next) => {
-      if (closed || bound?.agent !== agent || options.sessionId !== agent.id) return next()
-      const request = queue.awaitingRequest()
-      return request ? dispatch(request.messageId, next) : next()
+      const lane = agentLanes.get(agent)
+      if (closed || !lane || lane.bound?.agent !== agent || options.sessionId !== agent.id) return next()
+      const request = lane.queue.awaitingRequest()
+      return request ? dispatch(lane, request.messageId, next) : next()
     })
     agent.ctx.on(HOST.sessionEvent, (session, event) => { if (session === agent.session) fold(agent, event) })
-    agent.ctx.on(HOST.agentStatus, ({ status }) => { if (status === HOST.idle && bound?.agent === agent) post() })
+    agent.ctx.on(HOST.agentStatus, (payload) => {
+      const lane = agentLanes.get(agent)
+      if (closed || !lane || lane.bound?.agent !== agent) return
+      if (payload?.agent !== undefined && payload.agent !== agent) return
+      if (payload?.status === HOST.idle) postLane(lane)
+    })
   }
 
-  const stopChange = queue.onChange(post)
+  const stopChange = queue.onChange(postAll)
 
   return Object.freeze({
     /** A source's policy changed without a queue write (e.g. consent or a durable Stop). */
-    recheck: post,
+    recheck(target) {
+      if (target === undefined) postAll()
+      else postLane(laneFor(target))
+    },
     // A stop creates an idle edge before commit. Keep the binding and pending
     // records intact, but do not start another turn on that edge.
-    pauseDispatch(paused) {
-      dispatchPaused = paused
-      if (!paused) post()
+    pauseDispatch(paused, target = MAIN_TARGET) {
+      const lane = laneFor(target)
+      lane.dispatchPaused = paused
+      if (!paused) postLane(lane)
     },
     /**
      * Registers a source view `{origin, isCurrent(record), settle(record, outcome, reason?),
@@ -578,18 +683,24 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       const unregister = queue.registerSource({
         origin: view.origin,
         isCurrent: view.isCurrent,
-        settle: (record, outcome) => track(view.settle(record, outcome, reasons.get(record.seq))),
+        settle: (record, outcome) => track(lanes.get(record.target.sessionId), view.settle(record, outcome, reasons.get(record.seq))),
       })
       views.set(view.origin, view)
       return () => { unregister(); if (views.get(view.origin) === view) views.delete(view.origin) }
     },
     /** Replays settled outcomes not yet applied, then enables hand-overs (ARCH "Restart"). */
     async start() {
-      recovery = queue.awaitingRequest()
-      await queue.replayOutcomes()
-      if (closed) return
+      const startupTargets = allTargets()
+      for (const target of startupTargets) {
+        const lane = laneFor(target)
+        lane.recovery = lane.queue.awaitingRequest()
+      }
+      for (const target of startupTargets) {
+        await laneFor(target).queue.replayOutcomes()
+        if (closed) return
+      }
       ready = true
-      post()
+      postAll()
     },
     /**
      * The session's `agent/created` hook, before DSH releases restored input: every composite copy
@@ -597,41 +708,63 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
      * are still durable, so the next take carries the pending ones; one this process handed is given
      * back first). Use the same proof as replacement at maintenance, never just the id.
      */
-    prepare(agent) {
+    prepare(agent, target = MAIN_TARGET) {
+      const lane = laneFor(targetOf(agent, target))
       for (const message of restoredMessages(agent)) {
-        if (!isWakeMessageId(message.id) || !removeOwnedCopy(agent, message)) continue
-        if (frozen.has(message.id)) giveBack(message.id)
+        if (!isWakeMessageId(message.id) || !removeOwnedCopy(lane, agent, message)) continue
+        if (lane.frozen.has(message.id)) giveBack(lane, message.id)
       }
+      pruneLane(lane)
     },
-    /** The session published `agent` as the manager: follow it from now on and check. */
-    bind(agent) {
+    /** The session published `agent` as the target's live binding: follow it from now on and check. */
+    bind(agent, target = MAIN_TARGET) {
       if (closed) return
-      bound = Object.freeze({ agent })
-      turn = undefined
+      const normalized = targetOf(agent, target)
+      const previous = agentLanes.get(agent)
+      if (previous !== undefined && previous.target.sessionId !== normalized.sessionId) {
+        throw wakeRefusal(WAKE_REFUSAL.invalid)
+      }
+      const lane = laneFor(normalized)
+      lane.bound = Object.freeze({ agent })
+      lane.waitingGate = undefined
+      lane.turn = undefined
+      agentLanes.set(agent, lane)
       handover.watch(agent)
       follow(agent)
-      post()
+      postLane(lane)
     },
-    /** `agent` stops being the manager (a clear, before its turn is stopped): nothing more is handed to it. */
-    unbind(agent) {
-      if (bound?.agent !== agent) return
-      bound = undefined
-      turn = undefined
-      disarm()
+    /** `agent` stops being the target's live binding (a clear or close): nothing more is handed to it. */
+    unbind(agent, target) {
+      const lane = target === undefined ? agentLanes.get(agent) : lanes.get(wakeTarget(target).sessionId)
+      if (!lane || lane.bound?.agent !== agent) return
+      lane.bound = undefined
+      lane.waitingGate = undefined
+      lane.turn = undefined
+      disarmLane(lane)
+      pruneLane(lane)
     },
-    /** Calls `listener(ManagerTurnEnd)` off the publication stack for every turn end of the bound session. Returns the unsubscribe. */
-    onTurnEnd(listener) {
-      listeners.add(listener)
-      return () => listeners.delete(listener)
+    /** Calls `listener(ManagerTurnEnd)` off the publication stack for every turn end of the target's bound session. Returns the unsubscribe. */
+    onTurnEnd(listener, target = MAIN_TARGET) {
+      const lane = laneFor(target)
+      lane.listeners.add(listener)
+      return () => {
+        lane.listeners.delete(listener)
+        pruneLane(lane)
+      }
     },
     /** Stops checking, handing over and observing (close it before the queue). */
     close() {
       closed = true
       ready = false
-      bound = undefined
-      disarm()
+      for (const lane of lanes.values()) {
+        lane.bound = undefined
+        lane.waitingGate = undefined
+        lane.turn = undefined
+        disarmLane(lane)
+        lane.listeners.clear()
+      }
+      lanes.clear()
       stopChange()
-      listeners.clear()
     },
   })
 }
