@@ -23,6 +23,7 @@
     "./link": "./src/link/index.js",
     "./contracts": "./contracts/constants.js",
     "./main": "./src/main/index.js",
+    "./tool-registry": "./src/tool-registry.js",
     "./session-route": "./src/session/route.js",
     "./package.json": "./package.json"
   },
@@ -74,6 +75,7 @@
     "@deepseek-ai/dsh-atomic-write": "*",
     "@deepseek-ai/dsh-llm": "*",
     "@deepseek-ai/dsh-sandbox-policy": "*",
+    "@deepseek-ai/dsh-scope": "*",
     "@deepseek-ai/dsh-session": "*",
     "@deepseek-ai/dsh-session-store": "*",
     "@deepseek-ai/dsh-skill": "*",

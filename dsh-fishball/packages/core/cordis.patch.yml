@@ -106,7 +106,7 @@
         plugins:
           # Select once per preset revision so no Agent inherits the deployment root.
           - id: tool-registry-native
-            name: '@deepseek-ai/dsh-tool-registry-native'
+            name: fishball-core/tool-registry
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
             config: { read: true, readImage: true, write: false, edit: false }

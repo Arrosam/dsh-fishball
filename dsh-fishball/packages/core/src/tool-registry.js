@@ -1,4 +1,5 @@
 /** Native tool boundary shared by Fishball main and task presets (§41.3). */
+import { scopeOf } from '@deepseek-ai/dsh-scope'
 import { NativeToolRegistry } from '@deepseek-ai/dsh-tool-registry-native'
 
 // Exact rc.2 entry names, not prefixes: private skills, guarded work tools and
@@ -24,4 +25,53 @@ class FishballToolRegistry extends NativeToolRegistry {
   get(name, scope) {
     return DENIED.has(name) ? undefined : super.get(name, scope)
   }
+
+  hiddenSections(scope) {
+    const hidden = new Set(SECTIONS)
+    for (const tool of super.getAll(scope)) {
+      if (!DENIED.has(tool.name) || !tool.guidance) continue
+      hidden.add(tool.guidance.section ?? HOST.defaultSection + tool.name)
+    }
+    return hidden
+  }
+}
+
+// These providers write their own instructions outside ToolDefinition.guidance.
+const SECTIONS = new Set(['tool:session-query', 'computer-use:dsh-cua', 'team:policy'])
+const CONTEXTS = new Set(['subagent:identity', 'tool:subagent:depth', 'tool:subagent_fork:depth'])
+const HOST = Object.freeze({
+  assemble: 'system-prompt/assemble', preStep: 'agent/pre-step', enter: 'enter',
+  skillCatalog: 'skill-catalog', defaultSection: 'tool:',
+  missingScope: 'The Fishball tool registry requires a preset or Agent scope.',
+})
+
+export const name = 'fishball-tool-registry'
+export const inject = ['tools']
+
+/** Mount once per Fishball preset revision, or on an adopted Agent without that preset. */
+export function apply(ctx) {
+  if (scopeOf(ctx) === undefined) throw new Error(HOST.missingScope)
+  const root = new FishballToolRegistry()
+  ctx.tools.setRoot(root)
+
+  // rc.2 renders guidance from registrations *before* root selection. Resolve
+  // custom section names for this viewer, including local shadows and late tools.
+  ctx.on(HOST.assemble, async (_assembly, { scope }, next) => {
+    const prompt = await next()
+    const hidden = root.hiddenSections(scope)
+    return {
+      ...prompt,
+      sections: prompt.sections.filter(section => !hidden.has(section.name)),
+      contexts: prompt.contexts.filter(context => !CONTEXTS.has(context.name)),
+    }
+  }, { prepend: true })
+
+  // dsh-tool-skill appends a catalog after downstream pre-step listeners return.
+  // Wrap it, dropping only its catalog, never owner input or private skill results.
+  ctx.on(HOST.preStep, async (_event, next) => {
+    const decision = await next()
+    if (decision.kind !== HOST.enter) return decision
+    const messages = decision.messages.filter(message => message.source?.kind !== HOST.skillCatalog)
+    return messages.length === decision.messages.length ? decision : { ...decision, messages }
+  }, { prepend: true })
 }
