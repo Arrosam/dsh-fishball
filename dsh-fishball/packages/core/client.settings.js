@@ -633,12 +633,19 @@ window.__ModuleLoader__.load({
 
     // ---- Approvals & wake
 
+    // rc.2 Switch already moves its thumb on aria-checked changes. Retiming that transform keeps
+    // the snapshot as the sole trigger: no entrance on mount and no replay on a repeated value.
+    // Sample the ask deck push spring (ζ .58, 2.7 Hz over 640 ms) at the shorter kit duration.
+    const APPROVAL_MOTION = '[data-fishball-high-risk] [role=switch] > span{transition:transform var(--fbk-dur-3) linear(0,0.174,0.506,0.809,1.005,1.093,1.105,1.078,1.042,1.012,0.995,0.989,0.989,0.993,0.997,0.999,1)}'
+      + '@media (prefers-reduced-motion:reduce){[data-fishball-high-risk] [role=switch] > span{transition:none}}'
+
     function ApprovalsCard({ card }) {
       const { kit } = card
       const immediate = useImmediate(card)
       const stored = at(card.value, SHARED.path.highRisk)
       const checked = typeof stored === 'boolean' ? stored : SHARED.highRiskDefault
       return h(kit.Card, { k: 'fb.card.approvals', state: card.state, saved: immediate.saved, 'data-fishball-high-risk': true },
+        h('style', null, APPROVAL_MOTION),
         h(kit.Row, { k: 'fb.highRisk' }, h(kit.Line, null, h(kit.Switch, { checked, label: kit.copy.label('fb.highRisk'), disabled: card.disabled, onChange: (on) => void immediate.save([op(SHARED.path.highRisk, on)]) }))),
         immediate.error)
     }
