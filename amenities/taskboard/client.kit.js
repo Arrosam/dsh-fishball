@@ -226,11 +226,20 @@ window.__ModuleLoader__.load({
         let state = FEED_START
         const listeners = new Set()
         let leave
-        const set = (next) => { state = { ...state, ...next }; listeners.forEach((listener) => listener()) }
+        // Other topics can restore transport health before the board catches up. Only an accepted
+        // board ends this gap; the first such frame is a baseline, even for batched notifications.
+        let recovering = false
+        const set = (next) => {
+          if (next.lost) recovering = true
+          state = { ...state, ...next }
+          listeners.forEach((listener) => listener())
+        }
         // `false` refuses the frame on the page connection, so its health does not clear the tab's notice.
         const take = (board) => {
           if (!isBoard(board)) return false
-          set({ ...FEED_START, board })
+          const recovered = recovering
+          recovering = false
+          set({ ...FEED_START, board, recovered })
           return true
         }
         function ownSource(takeFrame) {

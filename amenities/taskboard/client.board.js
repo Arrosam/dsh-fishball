@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
   chunk: 'client.board.js',
   factory() {
     function part({
-      React, h, ui, BOARD, en, zh, S, HOOK, css, list, request, useLanguage, useWrite, isOpen, openOf, isCompleted,
+      React, h, ui, BOARD, en, zh, S, HOOK, css, list, marked, request, useLanguage, useWrite, isOpen, openOf, isCompleted,
       openStatusesOf, statusText, classes, joinText, countLabel, projectTarget, button, iconButton, native, Notice, Empty,
       Section, Fish, SessionList, runningOf, liveState, countText, tallyText, Glyph, FolderIcon, Root, createFeed,
       useFeed, Corner, Screen, BoardPane, usePlaces, FlowIcon, TaskFlow, ProcedureLibrary, draftOf,
@@ -219,7 +219,7 @@ window.__ModuleLoader__.load({
       }
 
       /** The manager's board: its screens, disclosures and the owner's one pending action; a card's quote goes into `inputActions` (DSH's composer face) as DSH's own Quote does. */
-      function ManagerBoard({ t, board, lost, closed, language, inputActions }) {
+      function ManagerBoard({ t, board, lost, closed, recovered, language, inputActions }) {
         const [flips, setFlips] = React.useState(() => new Set())
         const [pending, setPending] = React.useState(undefined)
         const id = React.useId()
@@ -243,13 +243,19 @@ window.__ModuleLoader__.load({
           },
         })
         const { screen, here, visit, go, trailTo } = places
+        // Focus belongs to the owner opening Drop, not a later live regroup that remounts its card.
+        React.useLayoutEffect(() => {
+          if (pending?.kind !== BOARD.owner.drop.name) return
+          const confirm = places.scrollport.rootRef.current?.querySelector(marked(HOOK.confirm))
+          confirm?.querySelector(marked(HOOK.action))?.focus({ preventScroll: true })
+        }, [pending])
         const clock = React.useMemo(() => clockOf(board, language), [board.timeZone, board.now, language])
         const { quote, quoteProject, tip } = useQuote({ t, write, inputActions, rootRef: places.scrollport.rootRef })
         const deletion = useProjectDelete({ t, write, forest, places, titleId: id + '-delete' })
         const lines = [lost ? { text: closed ? t('closed') : t('lost') } : null, write.outcome ? { text: write.outcome.text, error: write.outcome.error } : null]
         // Each screen is keyed by its name (a board place by its place), so switching remounts its frame, which
         // enters, and its heading takes the focus.
-        const framed = (content) => h(BoardPane, { ...places.scrollport, board }, content, tip)
+        const framed = (content) => h(BoardPane, { ...places.scrollport, board, project: here, lost, recovered }, content, tip)
         /** A child screen's frame: Back (to `to`, the place it was opened from, as it was left), its directory and lines. */
         const child = (to, trail) => ({ t, back: { label: t('back'), onClick: () => go(to, true) }, trail, focus: true, lines })
         if (screen === BOARD.screen.settings) return framed(h(Settings, { key: screen, t, board, write, frame: child(BOARD.screen.board, trailTo(BOARD.home)) }))
@@ -322,12 +328,12 @@ window.__ModuleLoader__.load({
       /** The tab on one session: the board only on the manager's conversation, a short note on any other (no board data there). */
       const makeTab = (ctx, feed, t) => function TaskboardTab({ sessionId, inputActions }) {
         const language = useLanguage(ctx)
-        const { board, lost, closed, unavailable } = useFeed(feed)
+        const { board, lost, closed, recovered, unavailable } = useFeed(feed)
         // Without the board, the tab holds one line in the board's root.
         const note = (notice) => h(Root, { mode: BOARD.mode.view }, h(Notice, notice))
         if (board === undefined) return note({ text: unavailable ? t('unavailable') : lost ? t(closed ? 'closed' : 'lost') : t('loading') })
         if (board.managerSessionId !== sessionId) return note({ text: t('foreign'), extra: { [HOOK.foreign]: true } })
-        return h(ManagerBoard, { t, board, lost, closed, language, inputActions })
+        return h(ManagerBoard, { t, board, lost, closed, recovered, language, inputActions })
       }
 
       /** The checklist button, only on the manager's conversation: it needs the board's `managerSessionId`, so it holds the feed as a tab does. */

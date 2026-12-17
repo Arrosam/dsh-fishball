@@ -87,7 +87,15 @@ window.__ModuleLoader__.load({
       /** A task's row (a card or a Home row), not a section toggle. */
       const isRow = (row) => row.hook !== HOOK.sectionToggle
       const keyOf = ({ hook, value }) => JSON.stringify([hook, value])
-      const taskStates = (board) => new Map(board.tasks.map(({ id, status, project_id: projectId }) => [id, status + ':' + projectId]))
+      // Membership is independent of section disclosure, viewport and FullRow/CondensedRow mounts.
+      const taskStates = ({ board, project }) => {
+        const states = new Map()
+        for (const task of board.tasks) {
+          if (project === BOARD.home) states.set(task.id, task.status + ':' + task.project_id)
+          else if (task.project_id === project) states.set(task.id, task.status)
+        }
+        return states
+      }
       // A card's face is its first child (its row also holds separately drawn details); a Home row is its own face.
       const rowFace = (node) => node.hasAttribute(HOOK.task) ? node.firstElementChild : node
       /** A row's status colour as drawn now (the recolor starts from it). */
@@ -129,17 +137,26 @@ window.__ModuleLoader__.load({
         getSnapshotBeforeUpdate(previous) {
           const root = this.root.current
           // A move to another place owns the offset: the one Back returns to, else the top (ManagerBoard visit).
-          if (previous.place !== this.props.place) return { jump: this.props.restore.current ?? 0 }
-          if (!root || !this.props.active || !previous.active || root.clientHeight === 0) return null
-          const before = taskStates(previous.board)
-          const next = taskStates(this.props.board)
+          if (previous.place !== this.props.place) {
+            this.stopMotion()
+            return { jump: this.props.restore.current ?? 0 }
+          }
+          // The host can hide a kept-mounted tab without removing its layout box.
+          if (!root || !this.props.active || !previous.active || root.clientHeight === 0) {
+            this.stopMotion()
+            return null
+          }
+          const before = taskStates(previous)
+          const next = taskStates(this.props)
           const changed = new Set()
           for (const [id, state] of next) if (state !== before.get(id)) changed.add(id)
           for (const id of before.keys()) if (!next.has(id)) changed.add(id)
-          // Any new board frame may move, add or remove rows, so each animates (unless reduced motion); rows are measured
-          // as drawn, mid-motion included, so a frame arriving mid-motion carries them on from where they are.
-          const animate = previous.board !== this.props.board && motionOf(root)
-          if (!motionOf(root)) this.stopMotion()
+          // Recovery establishes a baseline. A fresh object can also be the very same content revision.
+          const visiblePane = !root.ownerDocument.hidden && root.checkVisibility?.({ visibilityProperty: true }) !== false
+          const enabled = visiblePane && !this.props.lost && !this.props.recovered && motionOf(root)
+          if (!enabled) this.stopMotion()
+          const animate = enabled && previous.board !== this.props.board &&
+            (this.props.project === BOARD.home || this.props.board.revision > previous.board.revision)
           const rect = root.getBoundingClientRect()
           const port = viewOf(root, rect)
           const rows = visibleNodes(root, ...TRACKED).map((node) => ({ ...markOf(node), node, rect: rowFace(node).getBoundingClientRect() }))
@@ -150,11 +167,13 @@ window.__ModuleLoader__.load({
           if (animate) for (const row of visible) {
             row.seen = true
             if (!isRow(row)) continue
-            row.exit = exitCopyOf(row.node)
+            // A folded or off-screen destination still owns the task. Never give it a second, outgoing face.
+            if (row.hook === HOOK.homeRow || !next.has(row.value)) row.exit = exitCopyOf(row.node)
             row.tone = toneOf(row.node)
             row.status = attr(row.node, HOOK.status)
+            if (row.hook === HOOK.task) row.destination = next.get(row.value)
           }
-          return { rows, visible, rect, port, active, status, offset: root.scrollTop, animate, changed }
+          return { rows, visible, rect, port, active, status, offset: root.scrollTop, animate, changed, before }
         }
 
         stopMotion() {
@@ -205,34 +224,45 @@ window.__ModuleLoader__.load({
          * row recolours from its old tone, a row coming into view enters, one leaving fades out as an inert copy; a row this
          * frame did not move or restatus keeps any motion still playing (frames come in bursts).
          */
-        animateChanges(root, { rows, rect, port }, live) {
+        animateChanges(root, { rows, rect, port, before: previous }, live) {
           // Only what was in view carries its place (and a row its exit copy and colour): getSnapshotBeforeUpdate.
           const before = new Map(rows.filter((row) => row.seen).map((row) => [keyOf(row), row]))
+          const folded = new Map()
           for (const [key, old] of before) {
             const node = live.get(key)
-            if (isRow(old) && (!node || !inPort(rowFace(node).getBoundingClientRect(), port))) this.animateExit(root, old, rect)
+            // A folded group mounts no cards. Its live heading takes the single update instead;
+            // expanding it later is just a disclosure, not another status transition.
+            if (!node && old.destination && old.destination !== old.status) folded.set(old.destination, old)
+            if (old.exit && (!node || !inPort(rowFace(node).getBoundingClientRect(), port))) this.animateExit(root, old, rect)
           }
           for (const [key, node] of live) {
-            const row = isRow(markOf(node))
+            const mark = markOf(node)
+            const row = isRow(mark)
+            const source = !row && folded.get(mark.value)
+            const old = source || before.get(key)
+            const restatus = source || (row && old && old.status !== attr(node, HOOK.status))
             const seen = rowFace(node).getBoundingClientRect()
-            if (!inPort(seen, port)) continue
-            const old = before.get(key)
-            if (!old) { if (row && !this.animations.has(node)) this.playMotion(node, [S.enter]); continue }
-            const restatus = row && old.status !== attr(node, HOOK.status)
+            if (!inPort(seen, port) && !restatus) continue
+            if (!old) {
+              // Scrolling, sorting or unfolding an existing card is not an arrival.
+              if (row && (mark.hook === HOOK.homeRow || !previous.has(mark.value)) && !this.animations.has(node)) this.playMotion(node, [S.enter])
+              continue
+            }
             if (seen.top === old.rect.top && !restatus) continue
             // Its layout changed: a running motion stops, and it moves on from where it was seen.
             this.animations.get(node)?.stop()
             const delta = old.rect.top - rowFace(node).getBoundingClientRect().top
-            const motions = [delta ? [S.move, { [BOARD.motion.fromY]: delta + 'px' }] : null, restatus ? [S.recolor, { [BOARD.motion.fromTone]: old.tone }] : null].filter(Boolean)
-            if (motions.length > 0) this.playMotion(node, motions.map(([name]) => name), Object.assign({}, ...motions.map(([, properties]) => properties)))
+            const position = { [BOARD.motion.fromY]: delta + 'px' }
+            if (restatus) this.playMotion(node, [S.recolor], { ...position, [BOARD.motion.fromTone]: old.tone })
+            else if (delta) this.playMotion(node, [S.move], position)
           }
         }
 
         /**
-         * Plays shared motion classes on a node (with their custom properties) and tracks the CSS animations they start; on
-         * their end or `stop` the classes and properties go at once, so a next motion starts afresh. Answers the end as a promise.
+         * Remove the temporary class, properties and any inert layer on completion or cancellation.
+         * Navigation stops these synchronously: no departing picture belongs on the next screen.
          */
-        playMotion(node, names, properties = {}) {
+        playMotion(node, names, properties = {}, cleanup) {
           this.animations.get(node)?.stop()
           for (const [name, value] of Object.entries(properties)) node.style.setProperty(name, value)
           node.classList.add(...names)
@@ -246,12 +276,12 @@ window.__ModuleLoader__.load({
               node.classList.remove(...names)
               for (const name of Object.keys(properties)) node.style.removeProperty(name)
               if (this.animations.get(node) === motion) this.animations.delete(node)
+              cleanup?.()
             },
           }
           this.animations.set(node, motion)
           const finished = Promise.all(running.map((animation) => animation.finished))
           void finished.then(motion.stop, motion.stop)
-          return finished
         }
 
         animateExit(root, { exit, rect }, port) {
@@ -271,8 +301,7 @@ window.__ModuleLoader__.load({
           Object.assign(exit.style, { position: 'absolute', top: rect.top - port.top + 'px', left: rect.left - port.left + 'px', width: rect.width + 'px', margin: '0', listStyle: 'none' })
           layer.append(exit)
           root.append(layer)
-          const remove = () => layer.remove()
-          void this.playMotion(exit, [S.exit]).then(remove, remove)
+          this.playMotion(exit, [S.exit], {}, () => layer.remove())
         }
 
         render() { return h(Root, { mode: BOARD.mode.view, rootRef: this.root }, this.props.children) }
