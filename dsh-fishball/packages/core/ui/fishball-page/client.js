@@ -296,6 +296,7 @@ window.__ModuleLoader__.load({
      */
     const SHEET = Object.freeze({
       pointerdown: 'pointerdown', click: 'click', keydown: 'keydown', escape: 'Escape',
+      toggle: '[data-sidebar-toggle]',
       focusable: 'button:not([disabled]),[href],[tabindex]:not([tabindex="-1"])',
     })
     const REMOVAL = Object.freeze({
@@ -351,7 +352,7 @@ window.__ModuleLoader__.load({
         `${frame}>${hook.rightbar}{grid-column:3;grid-row:1}`,
         `${root} ${hook.handle}{display:none}`,
         `${bar}{position:fixed;left:0;right:0;bottom:0;top:auto;height:${narrow.clearancePx}px;width:auto;z-index:${narrow.layer};box-sizing:border-box;border-right:none;border-top:.5px solid var(--dsw-alias-border-l3);background:var(--dsw-specific-sidebar-fill)}`,
-        `${sidebar}{flex-direction:row!important;align-items:center;gap:4px;width:100%!important;height:100%;padding:4px 0 4px 8px!important;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}`,
+        `${sidebar}{flex-direction:row!important;align-items:center;gap:4px;width:100%!important;height:${narrow.clearancePx}px!important;flex-shrink:0;margin-top:auto;padding:4px 0 4px 8px!important;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}`,
         `${sidebar}>*{display:flex;flex-direction:row!important;align-items:center!important;flex:none!important;gap:4px!important;height:auto!important;margin:0!important;padding:0!important}`,
         // Keep focus scrolling native. If the entire row scrolls, Chromium considers a panel
         // behind the sticky foot visible and won't scroll it into view on Tab. Use the actual
@@ -370,15 +371,22 @@ window.__ModuleLoader__.load({
         // Hide it from layout and focus as soon as the bar closes. The mark-only toggle has no name slot.
         `${sidebar} :is(button,span):has(${PAGE.brandName}){display:none!important}`,
         `${closed} ${PAGE.main}>*{padding-bottom:${narrow.clearancePx}px;box-sizing:border-box}`,
-        // AppFrame supplies an inline drawer width and an off-screen transform. Only its CLOSED
-        // presentation changes; the open drawer still uses the host's geometry and modal layer.
-        `${drawer}{width:100%!important;visibility:visible;transform:none;transition:none}`,
+        // Both narrow variants borrow the same column. Keep the bar at the bottom while
+        // its backing shrinks; only the live controls change role, never a cloned sidebar.
+        `${drawer}{width:100%!important;visibility:visible;transform:none}`,
+        `${base}:not(${hook.collapsed})${hook.column}{height:100%;top:auto;bottom:0}`,
+        `${bar}{display:flex;flex-direction:column;justify-content:flex-end}`,
         `${drawerRoot} :is(nav>button,[data-sidebar-toggle]){width:36px;height:36px;justify-content:center;gap:0;border-inline:0;padding:0}`,
         `${drawerRoot} nav>button>span[aria-hidden]+span{display:none}`,
         `${drawerRoot} :is(nav>button>span[aria-hidden]>[data-slot="sidebar.panellist"],[data-sidebar-toggle])>svg{width:18px;height:18px}`,
-        `${sheet}{position:fixed;top:0;bottom:0;left:0;width:calc(100vw - ${narrow.sheetGutterPx}px);z-index:${narrow.layer};box-shadow:var(--dsw-elevation-panel)}`,
+        `${sheet}{position:fixed;left:0;width:calc(100vw - ${narrow.sheetGutterPx}px);z-index:${narrow.layer};box-shadow:var(--dsw-elevation-panel)}`,
         `${sheet} ${hook.sidebar}{width:100%!important}`,
-      ].map((rule) => `@media ${narrow.query}{${rule}}`)
+      ].map((rule) => `@media ${narrow.query}{${rule}}`).concat([
+        // Keep native drawer transform, inert and delayed visibility together above the bar
+        // breakpoint. On the bar itself there is no offscreen transform to interpolate.
+        `@media not all and ${SURFACE.reducedQuery}{${base}${hook.drawer}${hook.column},${base}${hook.drawer}>[data-sidebar-mask]{--ds-transition-duration-slow:${SURFACE.ms}ms;--ds-ease-in-out:${springEase}}}`,
+        `@media ${narrow.query} and (prefers-reduced-motion:no-preference){${base}${hook.column}{transition:height ${springTiming}!important}}`,
+      ])
     }
 
     // Browser CSSOM, not a style element: shipped precedent in both SDKs' sidebar-documentpreview
@@ -654,6 +662,8 @@ window.__ModuleLoader__.load({
         // A press that ended without a click (a drag) must not swallow a later, unrelated click.
         swallowClick = false
         if (!open() || !frame()?.contains(event.target) || column()?.contains(event.target) !== false) return
+        event.preventDefault()
+        event.stopPropagation()
         swallowClick = true
         close()
       }
@@ -667,12 +677,9 @@ window.__ModuleLoader__.load({
       // that handles its Escape first marks it handled, and the sheet stays.
       const key = (event) => {
         const focus = document.activeElement
-        if (event.key !== SHEET.escape || event.defaultPrevented || !open() || !(focus === document.body || column()?.contains(focus))) return
+        if (event.key !== SHEET.escape || event.isComposing || event.defaultPrevented || !open() || !(focus === document.body || column()?.contains(focus))) return
         event.preventDefault()
         close()
-        // The list collapses into the bar, where it is not shown: focus goes to the bar's first
-        // control (DSH's own sidebar toggle) instead of falling to <body>.
-        requestAnimationFrame(() => column()?.querySelector(SHEET.focusable)?.focus())
       }
       // Chromium leaves a partially visible panel clipped on Tab. Reveal only that button
       // in its own scrollport, without moving the page or intercepting the host's keys.
@@ -687,18 +694,27 @@ window.__ModuleLoader__.load({
       document.addEventListener('focusin', reveal)
       const releaseDrawerBar = mountDrawerBar(media, drawerBar)
       let wasOpen = open()
-      const observer = new MutationObserver(() => {
+      const syncSheet = () => {
         const now = open()
-        // Opening moves focus to the sheet's first control, unless focus is already inside it.
-        if (now && !wasOpen && column()?.contains(document.activeElement) === false) column()?.querySelector(SHEET.focusable)?.focus()
+        if (now === wasOpen) return
         wasOpen = now
-      })
+        // Respond to committed state, not a queued frame which can outlive a reversal.
+        const col = column()
+        if (!col || !media.matches || col.closest(PAGE.hook.drawer)) return
+        if (now && col.contains(document.activeElement)) return
+        if (!now && document.activeElement !== document.body && !col.contains(document.activeElement)) return
+        const toggle = col.querySelector(SHEET.toggle) ?? col.querySelector(SHEET.focusable)
+        toggle?.focus({ preventScroll: true })
+      }
+      const observer = new MutationObserver(syncSheet)
+      media.addEventListener('change', syncSheet)
       observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-sidebar-collapsed', 'data-sidebar-drawer'] })
       document.addEventListener(SHEET.pointerdown, pointer, true)
       document.addEventListener(SHEET.click, click, true)
       document.addEventListener(SHEET.keydown, key)
       return () => {
         observer.disconnect()
+        media.removeEventListener('change', syncSheet)
         releaseDrawerBar()
         document.removeEventListener('focusin', reveal)
         document.removeEventListener(SHEET.pointerdown, pointer, true)
