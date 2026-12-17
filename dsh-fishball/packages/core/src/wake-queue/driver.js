@@ -123,8 +123,8 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   let closed = false
   /** target.sessionId (`undefined` for main, sessionId string for task) → per-target driver state. */
   const lanes = new Map()
-  /** agent → lane it was bound to (persists past unbind so late outcomes settle on the right target). */
-  const agentLanes = new WeakMap()
+  /** agent → normalized target it was bound to (persists past unbind/prune so late outcomes settle on the right target). */
+  const agentTargets = new WeakMap()
   /** member seq → the REASON its claim ended with, read by its source view's settle. */
   const reasons = new Map()
   /** origin → registered view (`present`, `restored`). */
@@ -173,6 +173,16 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       lanes.set(target.sessionId, lane)
     }
     return lane
+  }
+
+  function existingLaneOf(agent) {
+    const target = agentTargets.get(agent)
+    return target === undefined ? undefined : lanes.get(target.sessionId)
+  }
+
+  function laneOf(agent) {
+    const target = agentTargets.get(agent)
+    return target === undefined ? undefined : laneFor(target)
   }
 
   function targetOf(agent, target = MAIN_TARGET) {
@@ -453,7 +463,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
    * failure leaves the step as it was.
    */
   async function preStep(agent, payload, next) {
-    const lane = agentLanes.get(agent)
+    const lane = existingLaneOf(agent)
     if (!lane) return next()
     const gate = lane.bound
     let decision = await next()
@@ -518,7 +528,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   // ------------------------------------------------------------------ outcomes
 
   function admitted(messageId, admittedMessage, admittedAgent) {
-    const lane = agentLanes.get(admittedAgent)
+    const lane = laneOf(admittedAgent)
     if (!lane) return
     let message = lane.frozen.get(messageId)
     if (message === undefined) {
@@ -550,7 +560,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
    * ones a direct step drained go back to pending unless `reason` is a direct dismissal (header).
    */
   function dropped(messageId, reason, droppedAgent) {
-    const lane = agentLanes.get(droppedAgent)
+    const lane = laneOf(droppedAgent)
     if (!lane) return
     const direct = WAKE_DRIVER.directDismissals.includes(reason) ? new Set() : lane.drained.get(messageId) ?? new Set()
     const records = lane.queue.members(messageId)
@@ -572,13 +582,14 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
 
   const handover = createHandover({
     isMine: (messageId, agent) => {
-      const lane = agentLanes.get(agent)
-      return lane !== undefined && (lane.frozen.has(messageId) || matchesTarget(lane.target, messageId))
+      const target = agentTargets.get(agent)
+      if (target === undefined) return false
+      return Boolean(lanes.get(target.sessionId)?.frozen.has(messageId)) || matchesTarget(target, messageId)
     },
     admitted,
     dropped,
     redeliver(messageId, redeliverAgent) {
-      const lane = agentLanes.get(redeliverAgent)
+      const lane = laneOf(redeliverAgent)
       if (!lane) return
       // Teardown returns answers to the editor, not to automatic delivery. Keep the
       // close marker with them and restore unrelated work with its original deadline.
@@ -588,7 +599,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       track(lane, lane.queue.settle(messageId, OUTCOME.dismissed, deck)).then(restore, restore)
     },
     closed: () => closed,
-    flush: (_session, agent) => Promise.all([...(agentLanes.get(agent)?.writes ?? [])]),
+    flush: (_session, agent) => Promise.all([...(existingLaneOf(agent)?.writes ?? [])]),
     preStep,
   })
 
@@ -604,7 +615,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
 
   /** Folds the bound agent's session events into its open turn and publishes each end. */
   function fold(agent, event) {
-    const lane = agentLanes.get(agent)
+    const lane = existingLaneOf(agent)
     if (closed || !lane || lane.bound?.agent !== agent) return
     if (event.type === HOST.turnStart) {
       // A turn start cancels a pending wake attempt; its events and deadlines stay (ARCH).
@@ -642,21 +653,25 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     if (followed.has(agent)) return
     followed.add(agent)
     agent.ctx.on(WAKE_DRIVER.stream, (options, next) => {
-      const lane = agentLanes.get(agent)
+      const lane = existingLaneOf(agent)
       if (closed || !lane || lane.bound?.agent !== agent || options.sessionId !== agent.id) return next()
       const request = lane.queue.awaitingRequest()
       return request ? dispatch(lane, request.messageId, next) : next()
     })
     agent.ctx.on(HOST.sessionEvent, (session, event) => { if (session === agent.session) fold(agent, event) })
     agent.ctx.on(HOST.agentStatus, (payload) => {
-      const lane = agentLanes.get(agent)
+      const lane = existingLaneOf(agent)
       if (closed || !lane || lane.bound?.agent !== agent) return
       if (payload?.agent !== undefined && payload.agent !== agent) return
       if (payload?.status === HOST.idle) postLane(lane)
     })
   }
 
-  const stopChange = queue.onChange(postAll)
+  const stopChange = queue.onChange((targets) => {
+    if (closed) return
+    if (targets === undefined) postAll()
+    else for (const target of targets) postLane(laneFor(target))
+  })
 
   return Object.freeze({
     /** A source's policy changed without a queue write (e.g. consent or a durable Stop). */
@@ -720,22 +735,23 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     bind(agent, target = MAIN_TARGET) {
       if (closed) return
       const normalized = targetOf(agent, target)
-      const previous = agentLanes.get(agent)
-      if (previous !== undefined && previous.target.sessionId !== normalized.sessionId) {
+      const previous = agentTargets.get(agent)
+      if (previous !== undefined && previous.sessionId !== normalized.sessionId) {
         throw wakeRefusal(WAKE_REFUSAL.invalid)
       }
       const lane = laneFor(normalized)
       lane.bound = Object.freeze({ agent })
+      lane.backoffUntilMs = 0
       lane.waitingGate = undefined
       lane.turn = undefined
-      agentLanes.set(agent, lane)
+      agentTargets.set(agent, normalized)
       handover.watch(agent)
       follow(agent)
       postLane(lane)
     },
     /** `agent` stops being the target's live binding (a clear or close): nothing more is handed to it. */
     unbind(agent, target) {
-      const lane = target === undefined ? agentLanes.get(agent) : lanes.get(wakeTarget(target).sessionId)
+      const lane = target === undefined ? existingLaneOf(agent) : lanes.get(wakeTarget(target).sessionId)
       if (!lane || lane.bound?.agent !== agent) return
       lane.bound = undefined
       lane.waitingGate = undefined

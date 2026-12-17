@@ -198,18 +198,25 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
   const views = new Map()
   let closed = false
 
-  function emit() {
-    for (const listener of listeners) { try { listener() } catch { /* a listener never fails the queue */ } }
+  function distinctTargets(list) {
+    const byKey = new Map()
+    for (const target of list) byKey.set(target.sessionId, target)
+    return Object.freeze([...byKey.values()])
+  }
+  function emit(targets) {
+    for (const listener of listeners) { try { listener(targets) } catch { /* a listener never fails the queue */ } }
   }
   /** Commits `reduce(state, clock)` (clock sampled on the writer) and notifies listeners when it changed the state. */
-  async function update(reduce) {
+  async function update(reduce, targets) {
     let changed = false
+    let affected = targets
     const value = await store.commit((state) => {
       const result = reduce(state, { nowMs: now(), delayMs: delayMsOf(delaySeconds()) })
       changed = result.state !== state
+      if (changed && affected === undefined && result.targets !== undefined) affected = result.targets
       return changed ? { ...result, state: retain(result.state, journalLimits(retention())) } : result
     })
-    if (changed) emit()
+    if (changed) emit(affected)
     return value
   }
   /** Keeps only the members of `messageId`'s handoff outside `gone`, and unhides `gone`. */
@@ -225,11 +232,11 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
     try { return view === undefined || view.isCurrent(record) === true } catch (error) { warn(error); return false }
   }
   /** Drops the settled entries `match` accepts from the outcomes awaiting their projections. */
-  function appliedWhere(match) {
+  function appliedWhere(match, targets) {
     return update((state) => {
       const settled = state.settled.filter((entry) => !match(entry))
       return { state: settled.length === state.settled.length ? state : { ...state, settled }, value: undefined }
-    })
+    }, targets)
   }
   /**
    * Applies one settled outcome to the registered source views of its members (outside the writer,
@@ -247,7 +254,7 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
       try { await view.settle(member, outcomeOf(member, entry.outcome)) } catch (error) { complete = false; warn(error) }
     }
     const own = entryKeyOf(entry)
-    if (complete) await appliedWhere((settled) => entryKeyOf(settled) === own)
+    if (complete) await appliedWhere((settled) => entryKeyOf(settled) === own, Object.freeze([entry.target]))
   }
 
   // Producers share one writer and sequence space. A consumer sees just its destination,
@@ -264,11 +271,11 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
     targets() {
       if (closed) return Object.freeze([])
       const { pending, awaitingRequests, settled } = store.read()
-      const byKey = new Map()
-      for (const record of pending) byKey.set(record.target.sessionId, record.target)
-      for (const entry of awaitingRequests) byKey.set(entry.target.sessionId, entry.target)
-      for (const entry of settled) byKey.set(entry.target.sessionId, entry.target)
-      return Object.freeze([...byKey.values()])
+      return distinctTargets([
+        ...pending.map((record) => record.target),
+        ...awaitingRequests.map((entry) => entry.target),
+        ...settled.map((entry) => entry.target),
+      ])
     },
     /**
      * Durably records one occurrence or an array of them (one storage update, all or none, in order).
@@ -278,7 +285,11 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
      */
     async enqueue(events) {
       const inputs = inputsOf(events)
-      await update((state, { nowMs, delayMs }) => appendTo(state, inputs, { timeMs: nowMs, dueAtMs: nowMs + delayMs }))
+      await update((state, { nowMs, delayMs }) => {
+        const result = appendTo(state, inputs, { timeMs: nowMs, dueAtMs: nowMs + delayMs })
+        if (result.state === state) return result
+        return { ...result, targets: distinctTargets(result.value.map((record) => record.target)) }
+      })
     },
     /**
      * Withdraws pending, unhanded records by identity (`{target, source, key}`), recording them as terminal
@@ -290,7 +301,11 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
       return update((state) => {
         const gone = state.pending.filter((record) => wanted.has(identityOf(record)) && !handed.has(record.seq))
         if (gone.length === 0) return { state, value: Object.freeze([]) }
-        return { state: closeOut(state, gone, WAKE_STORE.outcome.discarded, null), value: Object.freeze(gone) }
+        return {
+          state: closeOut(state, gone, WAKE_STORE.outcome.discarded, null),
+          value: Object.freeze(gone),
+          targets: distinctTargets(gone.map((record) => record.target)),
+        }
       })
     },
     /**
@@ -310,8 +325,12 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
      * Runs a reducer `(state, {nowMs, delayMs}) => {state, value}` on the writer: the one-time
      * import's port (migration.js), never a producer's.
      */
-    update,
-    /** Calls `listener()` after every change of the pending or handed set; returns the unsubscribe. */
+    update: (reduce) => update(reduce),
+    /**
+     * Calls `listener(targets)` after every change of the pending or handed set; `targets` is the
+     * frozen list of affected destinations when known, or `undefined` for whole-queue changes.
+     * Returns the unsubscribe.
+     */
     onChange(listener) { listeners.add(listener); return () => listeners.delete(listener) },
     /** Fences the queue: no handoff survives, later takes find nothing and writes are refused `wake-closed`. */
     close() {
@@ -324,6 +343,7 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
   })
 
   function consumer(target) {
+    const self = Object.freeze([target])
     const here = (record) => record.target.sessionId === target.sessionId
     const trackedBy = (id) => {
       const records = handoffs.get(id)
@@ -368,7 +388,7 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
         const members = Object.freeze([...(trackedBy(id) ?? []), ...eligible].sort((a, b) => a.seq - b.seq))
         handoffs.set(id, members)
         for (const record of eligible) handed.add(record.seq)
-        emit()
+        emit(self)
         return Object.freeze({ messageId: id, members })
       },
       /** The members a handoff still tracks, or an empty list. */
@@ -408,7 +428,7 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
         const restored = tracked.filter((record) => chosen === undefined || chosen.has(record.seq))
         if (restored.length === 0) return Object.freeze([])
         release(messageId, seqSet(restored))
-        emit()
+        emit(self)
         return Object.freeze(restored)
       },
       /**
@@ -441,7 +461,7 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
           // Replace only this destination’s step, on the same writer as settlement.
           if (continuation) next.awaitingRequests = [...otherRequests(state), { target, request: continuation }]
           return { state: next, value: settled }
-        })
+        }, self)
         if (entry !== null && tracked !== undefined) release(messageId, seqSet(entry.members))
         if (entry !== null) project(entry).catch(warn)
         return entry
@@ -450,14 +470,14 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
       finishRequest: (messageId) => update((state) => {
         if (awaiting(state)?.messageId !== messageId) return { state }
         return { state: { ...state, awaitingRequests: otherRequests(state) } }
-      }),
+      }, self),
       /** Settled outcomes whose domain projections are not yet recorded as applied, oldest first (replayed after a restart). */
       unapplied,
       /**
        * Records that a message's outcome projections are durable (those no source view applies); its
        * terminal identities may then be compacted.
        */
-      applied: (messageId) => appliedWhere((entry) => here(entry) && entry.messageId === messageId),
+      applied: (messageId) => appliedWhere((entry) => here(entry) && entry.messageId === messageId, self),
       /**
        * Applies every outcome settled but not yet applied, oldest first (ARCH "Restart": replay
        * unapplied outcomes before reconstructing pending work). Register the source views first.
