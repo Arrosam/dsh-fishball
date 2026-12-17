@@ -28,13 +28,22 @@ class FishballToolRegistry extends NativeToolRegistry {
     return DENIED.has(name) ? undefined : super.get(name, scope)
   }
 
-  hiddenSections(scope) {
-    const hidden = new Set(SECTIONS)
-    for (const tool of super.getAll(scope)) {
-      if (!DENIED.has(tool.name) || !tool.guidance) continue
-      hidden.add(tool.guidance.section ?? HOST.defaultSection + tool.name)
+  guidanceChanges(scope) {
+    const guided = super.getAll(scope).filter(tool => tool.guidance)
+    const groups = Map.groupBy(guided, tool => tool.guidance.section ?? HOST.defaultSection + tool.name)
+    const changes = new Map()
+    for (const [section, tools] of groups) {
+      const allowed = tools.filter(tool => !DENIED.has(tool.name))
+      if (allowed.length === tools.length) continue
+      // rc.2 shares a section between registrations. Only a callback can
+      // separate its instructions by name; never forward mixed literal text.
+      const [first] = allowed
+      const guidance = first?.guidance
+      const text = typeof guidance?.text === 'function'
+        ? guidance.text(allowed.map(tool => tool.name).sort()) : HOST.emptyText
+      changes.set(section, text)
     }
-    return hidden
+    return changes
   }
 }
 
@@ -44,6 +53,7 @@ const CONTEXTS = new Set(['subagent:identity', 'tool:subagent:depth', 'tool:suba
 const HOST = Object.freeze({
   assemble: 'system-prompt/assemble', preStep: 'agent/pre-step', enter: 'enter',
   skillCatalog: 'skill-catalog', defaultSection: 'tool:',
+  emptyText: '',
   missingScope: 'The Fishball tool registry requires a preset or Agent scope.',
 })
 
@@ -59,11 +69,15 @@ export function apply(ctx) {
   // rc.2 renders guidance from registrations *before* root selection. Resolve
   // custom section names for this viewer, including local shadows and late tools.
   ctx.on(HOST.assemble, async (_assembly, { scope }, next) => {
+    // Capture before yielding: a downstream listener may dispose a registration.
+    const changes = root.guidanceChanges(scope)
     const prompt = await next()
-    const hidden = root.hiddenSections(scope)
     return {
       ...prompt,
-      sections: prompt.sections.filter(section => !hidden.has(section.name)),
+      // Empty text retracts previously admitted guidance when the last allowed
+      // member disappears. Omitting a section would keep its old text active.
+      sections: prompt.sections.filter(section => !SECTIONS.has(section.name))
+        .map(section => changes.has(section.name) ? { ...section, text: changes.get(section.name) } : section),
       contexts: prompt.contexts.filter(context => !CONTEXTS.has(context.name)),
     }
   }, { prepend: true })
