@@ -11,8 +11,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { INPROC, eventually, gate, openInproc } from './inproc.mjs'
-import { T, name } from './reminder-fixture.mjs'
+import { INPROC, T, eventually, gate, name, openInproc } from './inproc.mjs'
 
 const M = INPROC.models
 const sel = (model) => Object.freeze({ provider: INPROC.provider, model })

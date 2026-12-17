@@ -63,7 +63,8 @@ export const TOOLS = Object.freeze({
   base: Object.freeze(['read', 'read_image']),
   /** The bundled fishball-consultant's tool on the manager's scope (packaging-bundle; the persona asks it first). */
   member: Object.freeze([CONTRACTS.CONSULTANT.tools.ask]),
-  reminders: Object.freeze(['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete']),
+  /** Retired local Fishball reminder tools (F01): never offered by Fishball core. */
+  retiredReminders: Object.freeze(['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete']),
   ask: 'ask_user',
   /** The manager's own withdraw beside ask_user (the user, 2026-11-28), registered with it. */
   withdraw: 'ask_user_withdraw',
@@ -303,32 +304,4 @@ export const MODEL = Object.freeze({
   dshDefault: Object.freeze({ provider: FAKE.provider, model: FAKE.model }),
   routable: Object.freeze({ provider: FAKE.provider, model: FAKE_MODELS.b }),
   unroutable: Object.freeze({ provider: 'fbtest-no-provider', model: 'fbtest-no-model' }),
-})
-
-/**
- * Reminder decision table (schedule_create, one scripted model step per row, all in one response).
- * `accepted` is derived from the V2 rules core keeps unchanged: exactly one timing selector,
- * a positive `after_seconds`, `every_seconds` of at least 60.
- */
-const LONG_SECONDS = 3600
-const EVERY_MIN_SECONDS = 60
-const FIRE_SECONDS = 1
-export const REMINDER = Object.freeze({
-  rows: Object.freeze([
-    Object.freeze({ row: 'DT-1 after 3600 s', title: 'fbtest-rem-keep', args: { after_seconds: LONG_SECONDS }, accepted: true }),
-    Object.freeze({ row: 'BVA after 0 s (below 1)', title: 'fbtest-rem-after-zero', args: { after_seconds: 0 }, accepted: false }),
-    Object.freeze({ row: 'BVA every 59 s (below 60)', title: 'fbtest-rem-every-59', args: { every_seconds: EVERY_MIN_SECONDS - 1 }, accepted: false }),
-    Object.freeze({ row: 'BVA every 60 s (lowest)', title: 'fbtest-rem-every-60', args: { every_seconds: EVERY_MIN_SECONDS }, accepted: true }),
-    Object.freeze({ row: 'DT two selectors', title: 'fbtest-rem-two-selectors', args: { after_seconds: LONG_SECONDS, every_seconds: EVERY_MIN_SECONDS }, accepted: false }),
-    // Last: it fires about a second later, and no scripted call may be queued while it is delivered.
-    Object.freeze({ row: 'BVA after 1 s (lowest)', title: 'fbtest-rem-fire', args: { after_seconds: FIRE_SECONDS }, accepted: true, fires: true }),
-  ]),
-  promptOf: (title) => 'fbtest reminder prompt ' + title,
-  keep: 'fbtest-rem-keep',
-  renamed: 'fbtest-rem-kept-renamed',
-  deleted: 'fbtest-rem-every-60',
-  fire: 'fbtest-rem-fire',
-  /** Created just before the stop of boot 1; its time passes while DSH is down. */
-  missed: Object.freeze({ title: 'fbtest-rem-missed', after_seconds: MISSED_SECONDS }),
-  callPrefix: 'call_fbmgr_',
 })

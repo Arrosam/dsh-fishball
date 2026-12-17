@@ -309,7 +309,7 @@ export function registerMultiCases() {
     // CONN-TOOLS: the removed names are never offered in any form.
     for (const removed of K1.TOOLS.map((t) => t.name).filter((n) => !Object.values(MCP.tools).includes(n))) assert.equal(names.some((n) => n.includes(removed)), false, 'removed tool offered: ' + removed)
     assert.equal(names.filter((name) => name === MULTI.ask).length, 1, 'bare manager ask_user')
-    for (const r of MULTI.reminderTools) assert.equal(names.filter((n) => n === r).length, 1, r)
+    for (const r of MULTI.retiredReminderTools) assert.equal(names.includes(r), false, 'retired Fishball tool offered: ' + r)
     // Framing (contracts README security amendment): toolSource(JSON.stringify(name)) inside a random-marker block before the trusted text.
     for (const v of [a.view, b.view]) {
       const t = tools.find((x) => x.name === toolNameOf(sourceOf(v), K1.TOOL.sessionsList))

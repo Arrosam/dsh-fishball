@@ -15,7 +15,7 @@ import { CORE_WORLD, NATIVE_MANAGER, bootCore, post } from './support/core-world
 const F = {
   route: '/api/fishball/session', version: 1,
   marker: 'plugin:fishball/direct-reply', start: 'turn/start', end: 'turn/end', assistant: 'assistant/message',
-  messageTool: 'message_user', unknownTool: 'fbtest_unknown_tool', cardTool: 'ask_user', listTool: 'schedule_list',
+  messageTool: 'message_user', unknownTool: 'fbtest_unknown_tool', cardTool: 'ask_user', listTool: 'private_skill_list',
   welcome: /\b(?:greet|introduce)\w*\b[^.\n]*\b(?:owner|Fishball)\b/i,
   sendMarkdown: /\bmessage_user\b[^.\n]*\bMarkdown\b/i,
   // A model failure DSH's owner continuation accepts but its automatic retry policy does not retry: one error finish

@@ -15,8 +15,6 @@ import { registerQuestionComposerCases } from './manager/question-composer.mjs'
 import { registerQuestionDeliveryCases } from './manager/question-delivery.mjs'
 import { registerQuestionLifecycleCases } from './manager/question-lifecycle.mjs'
 import { registerQuestionValidationCases } from './manager/question-validation.mjs'
-import { registerReminderDeliveryCases } from './manager/reminder-delivery.mjs'
-import { registerReminderStoreCases } from './manager/reminder-store.mjs'
 
 registerPtcCases()
 // Question cards: card lifecycle and withdrawal, batching (R8/R9, merged send), held delivery and restart (R1–R4).
@@ -25,11 +23,9 @@ registerQuestionBatchingCases()
 registerQuestionDeliveryCases()
 // The native-composer change (the owner, 2026-12-11, R7): owner chat messages ([ask:] blocks included) settle nothing, through the real manager.
 registerQuestionComposerCases()
-// R-FIX-CORE / R-FIX-CORE-2 / R3-CORE in-process rows: the manager session, the reminder store, reminder delivery.
+// R-FIX-CORE / R-FIX-CORE-2 / R3-CORE in-process rows: the manager session (local reminder engine retired in F01).
 registerManagerSessionCases()
-registerReminderStoreCases()
-registerReminderDeliveryCases()
-// F-WIRE: one booted DSH scenario (reminders, singleton, identity, model), then the persona text.
+// F-WIRE: one booted DSH scenario (singleton, identity, model, retired reminder tool absence), then the persona text.
 registerManagerCases()
 // R1 (2026-12-09): the generated identity.id helpers (storage and the settings save) at unit level.
 registerGeneratedIdCases()

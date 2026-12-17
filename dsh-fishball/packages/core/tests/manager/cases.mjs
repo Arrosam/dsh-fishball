@@ -18,11 +18,11 @@ import { scenario } from 'fishball-test-helpers/dsh-world'
 import { startFakeTarget } from 'fishball-test-helpers/fake-connector'
 import { sleep, until } from 'fishball-test-helpers/wait'
 import { CORE_EXTENSION, NATIVE_MANAGER, coreEnv, corePackages, post } from '../support/core-world.mjs'
-import { BUDGET, CONNECT_INPUT, FISHBALL_MODEL, GENERATED, HTTP, IDENTITY, MCP, MODEL, OP, PERSONA, REMINDER, ROLE, RETIRED, ROUTE, TOOLS, WATCHDOG, WORLD } from './constants.mjs'
+import { BUDGET, CONNECT_INPUT, FISHBALL_MODEL, GENERATED, HTTP, IDENTITY, MCP, MODEL, OP, PERSONA, RETIRED, ROUTE, TOOLS, WATCHDOG, WORLD } from './constants.mjs'
 import { personaText, startLine } from './persona.mjs'
 
 const SYS = Object.freeze({ timeout: 900000 })
-const isCoreTool = (name) => TOOLS.reminders.includes(name) || [TOOLS.ask, TOOLS.withdraw, TOOLS.message].includes(name) || TOOLS.privateSkill.test(name)
+const isCoreTool = (name) => [TOOLS.ask, TOOLS.withdraw, TOOLS.message].includes(name) || TOOLS.privateSkill.test(name)
 const set = (path, value) => ({ op: OP.set, path: [...path], value })
 const unset = (path) => ({ op: OP.unset, path: [...path] })
 /** Core's own settings namespace through DSH's settings service (the base world ops). */
@@ -62,34 +62,6 @@ async function newSession(h) {
   return { sessionId, requests: await turnOf(h, sessionId) }
 }
 
-/** The schedule entries ({id, title, status}) in a schedule_list result text: every object carrying both, at any depth. */
-function scheduleEntries(text) {
-  let value
-  try { value = JSON.parse(text) } catch {
-    const start = text.indexOf('[')
-    try { value = JSON.parse(text.slice(start, text.lastIndexOf(']') + 1)) } catch { return null }
-  }
-  const found = []
-  const visit = (v) => {
-    if (Array.isArray(v)) return v.forEach(visit)
-    if (v === null || typeof v !== 'object') return undefined
-    if (typeof v.id === 'string' && typeof v.title === 'string') found.push({ id: v.id, title: v.title, status: v.status })
-    return Object.values(v).forEach(visit)
-  }
-  visit(value)
-  return found
-}
-const entriesOf = (listed) => (listed?.result ? scheduleEntries(listed.result.text) : null)
-const titlesOf = (listed) => entriesOf(listed)?.map((e) => e.title) ?? null
-
-/** Whether a request of the manager carries a user-role (not tool-role) message with the reminder's prompt. */
-const delivered = (requests, title) => requests.some((r) => r.last.some((m) => m.role === ROLE.user && m.text.includes(REMINDER.promptOf(title))))
-async function waitDelivery(h, sessionId, title, since) {
-  let seen = false
-  await until(async () => { seen = delivered(await h.call('requests', { sessionId, since }), title); return seen }, BUDGET.fireMs, BUDGET.applyPollMs)
-  return seen
-}
-
 /**
  * The id core's Connect passes to the target (R-OA-22 `agent_id`, R-ID-10): one Connect press from
  * the loopback page, the approval URL read, the attempt cancelled so the next press starts anew.
@@ -115,9 +87,6 @@ async function waitModel(h, sessionId, want) {
   return last
 }
 
-const callTool = (h, sessionId, tool, args, n) => h.call('callTool', { sessionId, tool, args, id: REMINDER.callPrefix + n })
-const createArgs = (row) => ({ title: row.title, prompt: REMINDER.promptOf(row.title), ...row.args })
-
 export function registerManagerCases() {
   let target
   after(async () => target?.stop())
@@ -142,19 +111,6 @@ export function registerManagerCases() {
       for (const route of RETIRED.api) for (const method of [HTTP.get, HTTP.post]) f.retired.push({ route, method, status: (await h.request(route, { method, ...(method === HTTP.post ? { body: {} } : {}) })).status })
       f.retired.push({ route: RETIRED.embed, method: HTTP.get, status: (await h.request(RETIRED.embed)).status })
 
-      // MGR-REM: the decision-table creates, one call per turn.
-      let n = 0
-      const started = await h.call('now')
-      f.creates = {}
-      for (const row of REMINDER.rows) f.creates[row.title] = await callTool(h, id, TOOLS.reminders[0], createArgs(row), ++n)
-      f.fired = await waitDelivery(h, id, REMINDER.fire, started)
-      f.list1 = await callTool(h, id, TOOLS.reminders[1], {}, ++n)
-      const entries = scheduleEntries(f.list1.result?.text ?? '') ?? []
-      const idOf = (title) => entries.find((e) => e.title === title)?.id
-      f.update = await callTool(h, id, TOOLS.reminders[2], { id: idOf(REMINDER.keep), title: REMINDER.renamed }, ++n)
-      f.delete = await callTool(h, id, TOOLS.reminders[3], { id: idOf(REMINDER.deleted) }, ++n)
-      f.list2 = await callTool(h, id, TOOLS.reminders[1], {}, ++n)
-
       // MGR-ID: the id Connect passes, with identity.id unset.
       target = await startFakeTarget()
       // MULTI-0 withdrew `target.url`: the Connect target is added through ui.targets (a record that persists).
@@ -176,12 +132,8 @@ export function registerManagerCases() {
       f.modelUnsetAgain = await waitModel(h, id, MODEL.dshDefault.model)
       await mutate(h, [set(FISHBALL_MODEL.path, MODEL.routable)])
       f.modelBeforeStop = await waitModel(h, id, MODEL.routable.model)
-
-      // MGR-REM-ST-05: a reminder that comes due while DSH is down.
-      f.missedCreate = await callTool(h, id, TOOLS.reminders[0], { title: REMINDER.missed.title, prompt: REMINDER.promptOf(REMINDER.missed.title), after_seconds: REMINDER.missed.after_seconds }, ++n)
     },
     async (boot, f) => {
-      await sleep(BUDGET.downtimeMs)
       const h = await boot()
       // The target added in boot A is a durable record (MULTI-1 requirement 1): the same id after the restart.
       h.connectTargetId = f.targetAdded?.targetId
@@ -195,8 +147,6 @@ export function registerManagerCases() {
       f.modelOnActivation = (await turnOf(h, id))[0]?.model ?? null
       await mutate(h, [unset(FISHBALL_MODEL.path)])
       f.modelUnsetB = await waitModel(h, id, MODEL.dshDefault.model)
-      f.missedDelivered = await waitDelivery(h, id, REMINDER.missed.title, 0)
-      f.listB = await callTool(h, id, TOOLS.reminders[1], {}, 1)
       f.connectB = await waitAgentId(h, (v) => v !== null)
       await mutate(h, [set(IDENTITY.path, IDENTITY.user)])
       f.connectUser = await waitAgentId(h, (v) => v === IDENTITY.user)
@@ -274,63 +224,24 @@ export function registerManagerCases() {
   const name = (id, text) => ({ id, text })
   const test = (n, options, fn) => (typeof options === 'function' ? caseTest(n.id, '', n.text, SYS, options) : caseTest(n.id, '', n.text, { ...SYS, ...options }, fn))
 
-  // ------------------------------------------------------------------ MGR-REM: reminders (DESIGN §20)
-  test(name('MGR-REM-EP-01', 'the manager\'s model-visible tools include schedule_create/list/update/delete'), async () => {
+  // ------------------------------------------------------------------ MGR-REM: retired local reminder tools (F01)
+  test(name('MGR-REM-EP-01', 'the manager\'s model-visible tools omit retired Fishball reminder tools schedule_create/list/update/delete'), async () => {
     const f = await read('managerTurn')
     assertManagerDirectory(f.managerTurn[0])
     const tools = f.managerTurn[0]?.tools ?? []
-    for (const tool of TOOLS.reminders) assert.ok(tools.includes(tool), `${tool} missing from the manager's tools: ${tools.join(', ')}`)
+    for (const tool of TOOLS.retiredReminders) assert.equal(tools.includes(tool), false, `retired Fishball tool ${tool} still offered to the manager: ${tools.join(', ')}`)
   })
-  test(name('MGR-REM-EP-02', 'an ordinary new session sees none of core\'s tools (reminders, ask_user, message_user, private skills)'), async () => {
+  test(name('MGR-REM-EP-02', 'an ordinary new session sees none of core\'s tools (ask_user, message_user, private skills, or retired reminder tools)'), async () => {
     const f = await read('ordinary')
     assert.notEqual(f.ordinary.sessionId, f.managerA, 'the new session is the manager')
     const tools = f.ordinary.requests[0]?.tools
     assert.ok(tools, 'the ordinary session made no model request')
     assert.deepEqual(tools.filter(isCoreTool), [], 'core tools leaked outside the manager scope')
+    for (const tool of TOOLS.retiredReminders) assert.equal(tools.includes(tool), false, `retired tool ${tool} leaked outside manager`)
   })
   test(name('MGR-REM-EP-03', 'the V2 reminder page API is not served (404)'), async () => {
     const f = await read('retired')
     for (const r of f.retired) assert.equal(r.status, RETIRED.missing, `${r.method} ${r.route} answered ${r.status}`)
-  })
-  for (const row of REMINDER.rows) {
-    test(name('MGR-REM-DT-01', `schedule_create ${row.row}: ${row.accepted ? 'created' : 'refused, never listed'}`), async () => {
-      const f = await read('creates', 'list1')
-      const call = f.creates[row.title]
-      assert.ok(call.offered, 'schedule_create was not offered to the manager')
-      assert.notEqual(call.result, null, 'no tool result reached the model')
-      const titles = titlesOf(f.list1)
-      assert.ok(titles, 'schedule_list result is not readable: ' + JSON.stringify(f.list1.result))
-      // The 1 s one-shot may already have fired and ended (MGR-REM-ST-01), so it is not read from the list.
-      if (row.fires) return assert.ok(f.fired || titles.includes(row.title), 'the accepted one-shot neither fired nor is listed')
-      assert.equal(titles.includes(row.title), row.accepted, `listed titles: ${titles.join(', ')}; create result: ${call.result.text}`)
-    })
-  }
-  // V2 T10 "a one-shot task ends": after it fired it is either gone from the list or listed as no longer active.
-  test(name('MGR-REM-ST-01', 'a one-shot reminder fires into the manager as a user message, then has ended'), async () => {
-    const f = await read('fired', 'list1', 'list2')
-    assert.equal(f.fired, true, 'no manager request carried the reminder\'s prompt within the budget')
-    const active = entriesOf(f.list1)?.find((e) => e.title === REMINDER.keep)?.status
-    const fired = entriesOf(f.list2)?.find((e) => e.title === REMINDER.fire)
-    assert.ok(active !== undefined, 'precondition: a scheduled reminder lists a status: ' + f.list1.result?.text)
-    assert.ok(fired === undefined || fired.status !== active, 'still active after it fired: ' + JSON.stringify(fired))
-  })
-  test(name('MGR-REM-ST-02', 'schedule_update renames a listed reminder in place'), async () => {
-    const f = await read('update', 'list2')
-    const titles = titlesOf(f.list2)
-    assert.ok(titles?.includes(REMINDER.renamed), `after update: ${JSON.stringify(f.list2.result)}; update result: ${JSON.stringify(f.update.result)}`)
-    assert.equal(titles.includes(REMINDER.keep), false)
-  })
-  test(name('MGR-REM-ST-03', 'schedule_delete removes a reminder from the list'), async () => {
-    const f = await read('delete', 'list2')
-    assert.equal(titlesOf(f.list2)?.includes(REMINDER.deleted), false, `after delete: ${JSON.stringify(f.list2.result)}; delete result: ${JSON.stringify(f.delete.result)}`)
-  })
-  test(name('MGR-REM-ST-04', 'a reminder survives a restart of the same home'), async () => {
-    const f = await read('listB')
-    assert.ok(titlesOf(f.listB)?.includes(REMINDER.renamed), 'after restart: ' + JSON.stringify(f.listB.result))
-  })
-  test(name('MGR-REM-ST-05', 'a reminder that came due while DSH was down is delivered after the next start'), async () => {
-    const f = await read('missedCreate', 'missedDelivered')
-    assert.equal(f.missedDelivered, true)
   })
   // ------------------------------------------------------------------ MGR-SET: the manager singleton and setup
   test(name('MGR-SET-ST-01', 'POST /api/fishball/session twice at once and once more: 200 and one id; GET and the service then answer it'), async () => {

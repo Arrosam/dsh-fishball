@@ -20,10 +20,11 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { importBound } from 'fishball-test-helpers/bind'
+import { caseName } from 'fishball-test-helpers/cases'
 import { installLoader } from './traced-receiver.mjs'
 import { queuePorts } from '../support/queue-ports.mjs'
 import { importDsh } from 'fishball-test-helpers/dsh'
-import { sleep, until } from 'fishball-test-helpers/wait'
+import { until } from 'fishball-test-helpers/wait'
 
 /** fishball-core's own src/ folder (this file is packages/<core>/tests/manager/). */
 const SRC = path.join(import.meta.dirname, '..', '..', 'src')
@@ -63,15 +64,11 @@ export const INPROC = Object.freeze({
   /** Core's manager modules (their public exports only; JSDoc names them). */
   modules: Object.freeze({
     session: path.join(SRC, 'manager', 'session.js'),
-    reminders: path.join(SRC, 'manager', 'reminders.js'),
     service: path.join(SRC, 'manager', 'service.js'),
     mailGuard: path.join(SRC, 'manager', 'mail-guard.js'),
-    schedule: path.join(SRC, 'manager', 'reminder-schedule.js'),
     persona: path.join(SRC, 'manager', 'persona.js'),
     personaText: path.join(SRC, 'persona.js'),
   }),
-  /** The reminders module's documented store (`<profile home>/fishball/reminders.json`) and its bound. */
-  store: Object.freeze({ dir: 'fishball', file: 'reminders.json', maxBytes: 4_194_304 }),
   wait: Object.freeze({ settleMs: 20000, pollMs: 25, quietMs: 600 }),
 })
 
@@ -172,8 +169,8 @@ export async function openInproc(t, options = {}) {
 
   const sessionMod = await coreModule(INPROC.modules.session)
   if (options.service) await installLoader(ctx)
-  let reminders, wake
-  if (options.service || options.reminders) {
+  let wake
+  if (options.service) {
     const config = INPROC.wake
     const storage = await importDsh(config.domain)
     await ctx.plugin(await importDsh(config.json), { root: path.join(root, config.dir) }).await()
@@ -183,7 +180,7 @@ export async function openInproc(t, options = {}) {
   const service = options.service ? (await coreModule(INPROC.modules.service)).createManagerService(ctx, { ...wake, turns: wake?.driver }) : undefined
   const setupScopes = []
   const manager = sessionMod.createManagerSession(ctx, {
-    setup: async (agentCtx, live) => { setupScopes.push(agentCtx); reminders?.registerTools(agentCtx.tools); await service?.setup(agentCtx, live) },
+    setup: async (agentCtx, live) => { setupScopes.push(agentCtx); await service?.setup(agentCtx, live) },
     published: async (live) => { await service?.published(live); wake?.driver.bind(live) },
     unpublished(live) {
       service?.unpublished(live)
@@ -197,24 +194,13 @@ export async function openInproc(t, options = {}) {
     service.bind(manager)
     await service.start()
   }
-  // The order of core's main row (main/index.js): the record is read (`start()`) before the
-  // reminders are created, so their startup delivery can resolve the manager.
   await manager.start()
   service?.markReady()
-  if (options.reminders) {
-    const remindersMod = await coreModule(INPROC.modules.reminders)
-    const { driver, queue, migration } = wake
-    reminders = remindersMod.createReminders(ctx, { resolveAgent: manager.resolveAgent, deferStart: true, enqueueWake: queue.enqueue })
-    await reminders.wakeSource.ready
-    driver.registerSource(reminders.wakeSource)
-    await queue.replayOutcomes()
-    await reminders.start(migration)
-  }
   await wake?.driver.start()
 
   let closed = false
   const world = {
-    root, ctx, p, manager, service, reminders, logs, calls, state, setupScopes,
+    root, ctx, p, manager, service, logs, calls, state, setupScopes,
     /** The manager's live agent (activating it). */
     activate: () => manager.activate(),
     /** One manager tool run on behalf of the live agent; returns `{isError, json}` of the model-facing text. */
@@ -232,7 +218,6 @@ export async function openInproc(t, options = {}) {
       try { json = JSON.parse(text) } catch { json = undefined }
       return { isError: result.isError, text, json }
     },
-    storeFile: () => path.join(root, INPROC.store.dir, INPROC.store.file),
     /** The durable session log of the manager (its own JSONL persistence, read through DSH's API). */
     sessionsDir: () => path.join(root, 'sessions'),
     async sessionLog() {
@@ -258,7 +243,6 @@ export async function openInproc(t, options = {}) {
       if (closed) return
       closed = true
       await wake?.close()
-      reminders?.close()
       service?.close()
       manager.close()
       await ctx.fiber.dispose()
@@ -273,34 +257,25 @@ export async function openInproc(t, options = {}) {
 /** Waits for `predicate` (a harness wait, not an oracle). */
 export const eventually = (predicate, timeoutMs = INPROC.wait.settleMs) => until(predicate, timeoutMs, INPROC.wait.pollMs)
 
-const CRON_CLOCK = Object.freeze({ minuteMs: 60_000, leadMs: 2_000, api: 'Date' })
+export const name = (id, row, text) => caseName(id, row, text)
+export const T = Object.freeze({ timeout: 120000 })
 
-/** Freeze calendar time during setup, leaving real reminder and SDK timers running. */
-export async function reminderClock(t, world, leadMs, startAt = (now) => now) {
-  await world.activate()
-  t.mock.timers.enable({ apis: [CRON_CLOCK.api], now: startAt(Date.now()) })
-  // Close the reminder before restoring Date so its next queued turn cannot jump clocks.
-  world.defer(async () => {
-    try { await world.close() } finally { t.mock.timers.reset() }
-  })
+/** A model hook holding the turn carrying `needle` (and nothing else) until released or stopped. */
+export function busyOn(needle) {
+  const reached = Promise.withResolvers()
+  const released = Promise.withResolvers()
+  let held = false
   return {
-    // Advance calendar time only; the dispatcher is still woken by its real timer.
-    makeDue: () => t.mock.timers.tick(leadMs),
-    async eventually(predicate, timeoutMs = INPROC.wait.settleMs) {
-      const deadline = performance.now() + timeoutMs
-      for (;;) {
-        const value = await predicate()
-        if (value || performance.now() >= deadline) return value
-        await sleep(INPROC.wait.pollMs)
-      }
+    onRequest: async (options) => {
+      if (held || !JSON.stringify(options.messages ?? []).includes(needle)) return undefined
+      held = true
+      reached.resolve()
+      const aborted = new Promise((resolve) => options.signal?.addEventListener('abort', () => resolve('aborted'), { once: true }))
+      return Promise.race([released.promise.then(() => undefined), aborted])
     },
+    reached: reached.promise,
+    release: () => released.resolve(),
   }
 }
 
-/** Place the first cron occurrence one lead interval away, not the next minute by chance. */
-export function recurringClock(t, world) {
-  return reminderClock(t, world, CRON_CLOCK.leadMs, (now) => {
-    const due = Math.ceil((now + CRON_CLOCK.leadMs) / CRON_CLOCK.minuteMs) * CRON_CLOCK.minuteMs
-    return due - CRON_CLOCK.leadMs
-  })
-}
+export const userTurn = (w, agent, text) => agent.followup(w.p[INPROC.llm].freezeMessage({ id: 'fbtest-rfix-busy-' + Math.random().toString(36).slice(2), role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } }))
