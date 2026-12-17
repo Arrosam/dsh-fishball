@@ -23,6 +23,7 @@ import { newId, unpaused } from './src/board-context.js'
 import { registerPanels } from './src/panels.js'
 import { profileLanguage } from './src/language.js'
 import { createTools } from './src/tools.js'
+import { ownerWordsOf } from './src/owner-words.js'
 import { createWatchAuthor, createWatchRunner } from './src/watch-runner.js'
 import { createReturns, returnRegistration } from './src/updater.js'
 import { registerRoutes } from './src/routes.js'
@@ -192,7 +193,8 @@ export async function apply(ctx, config) {
       pollContext = pollScope
       const isManager = (exec) => exec?.agent === agent && managerScope() === pollScope
       const writeWatchHook = createWatchAuthor({ ctx: agentCtx, board: service, isManager })
-      for (const tool of createTools({ service, isManager, notManager: { ok: false, code: CODE.notManager }, writeWatchHook })) agentCtx.tools.register(tool)
+      const ownerWords = (exec) => ownerWordsOf(manager, exec)
+      for (const tool of createTools({ service, isManager, notManager: { ok: false, code: CODE.notManager }, writeWatchHook, ownerWords })) agentCtx.tools.register(tool)
       registerPrompt(agentCtx, agent, store)
       agentCtx.on(HOST.sessionEvent, (session, event) => {
         if (event.type !== HOST.userMessage || session !== agent.session || managerScope() !== pollScope) return

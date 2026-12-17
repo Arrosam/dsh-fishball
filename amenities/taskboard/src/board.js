@@ -15,6 +15,7 @@ import { armWatch, firedWatch } from './watches.js'
 import { projectById, projection, resolveProject } from './projects.js'
 import { rearmed, snapshotOf } from './procedures.js'
 import { DEFAULT_LIMITS } from './limits.js'
+import { NO_OWNER_WORDS } from './owner-words.js'
 
 const BRIEF_FIELDS = Object.freeze(['goal', 'criteria', 'background'])
 
@@ -96,10 +97,11 @@ const newTask = (newId, at) => ({
 
 /**
  * taskboard_add: `args.tasks` into one Project (an ID or exact path; omitted: Default). Any invalid
- * item refuses the whole batch. `maxOpen`: the open-task cap (config.js).
+ * item refuses the whole batch. `maxOpen`: the open-task cap (config.js). `ownerWords`: the host's snapshot of the
+ * owner's input in this call's turn (owner-words.js), stored on every task of the batch apart from the brief.
  * @returns {{doc, project: {id, project_path}, created: {id, title, project_id}[]}}
  */
-export function addTasks(doc, args, at, newId, maxOpen = DEFAULT_LIMITS.openTasks) {
+export function addTasks(doc, args, at, newId, maxOpen = DEFAULT_LIMITS.openTasks, ownerWords = NO_OWNER_WORDS) {
   checkFields(args, FIELD.addArgs)
   if (!Array.isArray(args.tasks) || args.tasks.length === 0) invalid('tasks')
   args.tasks.forEach((item, index) => checkFields(item, FIELD.addItem, itemPath('tasks', index)))
@@ -117,6 +119,9 @@ export function addTasks(doc, args, at, newId, maxOpen = DEFAULT_LIMITS.openTask
       ...newTask(newId, at), kind: workKind(given.kind, path + '.kind'), project_id: project.id,
       title: TASK_FIELD.title(fields.title, path + '.title'), note: TASK_FIELD.note(fields.note, path + '.note'),
       status: initialStatus(given.status, path + '.status'),
+      // A copy per card: the blocks are kept exactly as admitted (no trim, summary or cap), and no later edit
+      // of one card, update or reopen included, can reach another card's words.
+      ownerWords: structuredClone(ownerWords),
     }
     for (const field of BRIEF_FIELDS) {
       if (!nonblank(given[field])) invalid(path + '.' + field)
