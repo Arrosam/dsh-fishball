@@ -107,9 +107,11 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   function bindTaskSession({ taskId, taskSessionId }) {
     if (!nonblank(taskSessionId)) invalid(TASK_SESSION.field)
     return board.write((doc) => {
-      const task = taskIn(doc, taskId)
-      if (task.taskSessionId === taskSessionId) return {}
-      if (task.taskSessionId != null || ownerOf(doc, taskSessionId)) throw refusal(CODE.sessionAlreadyBound, TASK_SESSION.field)
+      const owner = ownerOf(doc, taskSessionId)
+      if (owner && owner.id === taskId) return {}
+      // Closed cards retain their pair but can be pruned in this very commit.
+      const task = openTaskIn(doc, taskId)
+      if (task.taskSessionId != null || owner) throw refusal(CODE.sessionAlreadyBound, TASK_SESSION.field)
       return { doc: withTask(doc, task, { ...task, taskSessionId }) }
     })
   }
