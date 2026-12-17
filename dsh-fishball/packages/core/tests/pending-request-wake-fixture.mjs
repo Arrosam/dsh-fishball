@@ -24,7 +24,7 @@ export const FIX = Object.freeze({
   oldGapMs: 30_000, noReminderMs: 5_000,
 })
 
-const open = multiWorld({ coreConfig: { ptc: false, wake: { quietWindowSeconds: 0, classes: { message: 'wake', [EVENT_TYPE.turnFinished]: 'wake' } } } })
+const open = multiWorld({ coreConfig: { wake: { quietWindowSeconds: 0, classes: { message: 'wake', [EVENT_TYPE.turnFinished]: 'wake' } } } })
 
 export async function fixture(t, beforeApprovals = () => {}) {
   let approvalReads = 0

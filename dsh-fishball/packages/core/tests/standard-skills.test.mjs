@@ -210,23 +210,21 @@ check('PKG', 'npm dry-run lists the shipped native document', async (t) => {
   assert.ok(pack.files.some((file) => file.path === relativeFile), 'pack omits ' + relativeFile)
 })
 
-for (const [mode, ptc] of Object.entries({ native: false, ptc: true })) {
-  check('PROMPT-' + mode, 'one persona trigger, no additional skill section or embedded workflow', async (t) => {
-    const { mount } = await combined(t, { ptc })
-    const manager = await mount()
-    const { tools, sections } = await manager.prompt()
-    assert.equal(names(tools).includes(PROMPT.program), ptc, 'wrong executor')
-    const text = sections.map((s) => s.text).join('\n')
-    assert.equal(text.match(PROMPT.exactName)?.length ?? 0, 1, 'expected exactly one trigger naming ' + name)
-    const trigger = sections.find((s) => s.name === PROMPT.persona)?.text.split('\n').find((line) => line.includes(name))
-    assert.match(trigger, PROMPT.load)
-    assert.deepEqual(names(sections.filter((s) => PROMPT.skill.test(s.name))), [CONTRACT.section.name])
-    const { content } = await shipped()
-    for (const paragraph of content.trim().split(/\n\s*\n/)) {
-      assert.ok(!text.includes(paragraph.trim()), 'workflow paragraph present in system prompt')
-    }
-  })
-}
+check('PROMPT-native', 'one persona trigger, no additional skill section or embedded workflow', async (t) => {
+  const { mount } = await combined(t)
+  const manager = await mount()
+  const { tools, sections } = await manager.prompt()
+  assert.equal(names(tools).includes(PROMPT.program), false, 'wrong executor')
+  const text = sections.map((s) => s.text).join('\n')
+  assert.equal(text.match(PROMPT.exactName)?.length ?? 0, 1, 'expected exactly one trigger naming ' + name)
+  const trigger = sections.find((s) => s.name === PROMPT.persona)?.text.split('\n').find((line) => line.includes(name))
+  assert.match(trigger, PROMPT.load)
+  assert.deepEqual(names(sections.filter((s) => PROMPT.skill.test(s.name))), [CONTRACT.section.name])
+  const { content } = await shipped()
+  for (const paragraph of content.trim().split(/\n\s*\n/)) {
+    assert.ok(!text.includes(paragraph.trim()), 'workflow paragraph present in system prompt')
+  }
+})
 
 check('ST-scope', 'only the live manager gets the standard provider, including after resume', async (t) => {
   const { ctx, dirs, mount } = await combined(t)

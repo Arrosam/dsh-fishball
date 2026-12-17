@@ -54,7 +54,7 @@ export const WITHDRAW_TOOL = 'ask_user_withdraw'
 export const options = { skip: sdkMissing, timeout: HOST.timeout }
 export const textOf = ({ content }) => content.filter(({ type }) => type === 'text').map(({ text }) => text).join('\n')
 
-/** Core mounted with {ptc} (native by default), its Fetch routes captured, the scripted model as DSH's default. */
+/** Core mounted with default settings, its Fetch routes captured, the scripted model as DSH's default. */
 export class QuestionWorld extends ManagerHostWorld {
   static tempPrefix = 'fishball-question-cards-'
   static callBudgetMs = HOST.callBudget
@@ -69,7 +69,7 @@ export class QuestionWorld extends ManagerHostWorld {
     return { ...super.hostOptions(options), registerFetch }
   }
 
-  async mount({ ctx }, { ptc = false, modelHook = () => {}, autoOpen = true, beforeMount, faultQueue = false, observeWarnings = false }, { routes }) {
+  async mount({ ctx }, { modelHook = () => {}, autoOpen = true, beforeMount, faultQueue = false, observeWarnings = false }, { routes }) {
     const requests = []
     await mountModel({ ctx, sdk: this.sdk }, HOST.model, async function* (request) {
       requests.push(request)
@@ -103,7 +103,7 @@ export class QuestionWorld extends ManagerHostWorld {
     const refuseWrite = () => this.t.mock.method(queueGlobal, 'set', async () => { throw new Error('fbtest: queue write refused') })
     const mount = async () => {
       await row?.dispose()
-      row = ctx.plugin(plugin, { ptc })
+      row = ctx.plugin(plugin, {})
       await row.await()
       caller ??= await loadCaller(ctx, HOST.model.provider)
     }
