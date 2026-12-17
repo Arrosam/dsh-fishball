@@ -117,3 +117,19 @@ row(sharedWorld('tb-brief-refuse'), 'T01-2', 'atomic refusal', 'each invalid fie
     await rejectBatch(tb, id, [incomplete, PAIR[1]], 0, field, 'note and review')
   }
 })
+
+const DEPENDENCY = Object.freeze({ reason: 'fbtest wait for preparation', hook: { kind: 'dependency', item: 0 } })
+const corrected = roundTrip('tb-brief-retry', async (tb, project) => {
+  const dependent = { ...PAIR[1], status: STATUS.blocked, block: DEPENDENCY }
+  await rejectBatch(tb, project, [PAIR[0], { ...dependent, criteria: '' }], 1, 'criteria', 'blocked before correction')
+  return [PAIR[0], dependent]
+})
+caseTest('T01-3', 'retry', 'correcting the blocked item creates only the pair with item zero resolved to its returned ID', TWO_BOOTS, async () => {
+  const { error, ids, cards } = await corrected()
+  assert.ifError(error)
+  const { reason, hook } = cards[1].block
+  assert.equal(reason, DEPENDENCY.reason)
+  assert.equal(hook.kind, DEPENDENCY.hook.kind)
+  assert.equal(hook.taskId, ids[0])
+  assert.ok(!Object.hasOwn(hook, 'item'))
+})
