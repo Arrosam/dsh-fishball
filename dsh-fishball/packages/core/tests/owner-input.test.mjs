@@ -42,11 +42,11 @@ function scenario(title, run) {
         isCurrent: ({ source }) => source === F.board, isObsolete: () => false,
         present: ({ summary }) => [text(summary)], settle: async () => {},
       })
-      async function check(label, start, expected, selected = null) {
+      async function check(label, start, expected, selected = null, target = session) {
         const { turn } = start.data
-        assert.deepEqual(await ownerInputBlocks(session, turn), expected, label)
-        assert.deepEqual(await manager.ownerInputBlocks(session, turn), expected, label)
-        const log = session.snapshotEvents(start.seq)
+        assert.deepEqual(await ownerInputBlocks(target, turn), expected, label)
+        assert.deepEqual(await manager.ownerInputBlocks(target, turn), expected, label)
+        const log = target.snapshotEvents(start.seq)
         const end = log.find(({ type }) => type === F.end)
         const inputs = log.filter(({ type, seq }) => type === HOST.userMessage && (!end || seq < end.seq))
           .map(({ seq, data, surfaceOp }) => ({
@@ -181,8 +181,19 @@ async function cardWake(world, sends) {
 }
 
 scenario('T04-2: main card POST between two board facts retains answer text and admitted files only', async (world) => {
-  const { content, source } = await cardWake(world, [[custom]])
-  const { admit } = world
+  const original = await cardWake(world, [[custom]])
+  const { admit, check, ctx, home, session } = world
+  // Keep even the message id and integrity metadata unchanged: only the receiving session differs.
+  const { agent: other } = await ctx.agents.create({ sessionId: crypto.randomUUID(), meta: { cwd: home } })
+  assert.notEqual(other.session.id, session.id)
+  other.steer(original)
+  await other.whenIdle()
+  const start = turnStart(other.session)
+  const replay = other.session.snapshotEvents(start.seq).find(({ type, data }) => type === HOST.userMessage && data.id === original.id)
+  assert.deepEqual(replay?.data, original)
+  await check('intact wake in another session', start, [], null, other.session)
+
+  const { content, source } = original
   // Perturb one fact of the real admission per control. Invalid candidates cannot displace earlier owner text.
   const edits = [
     ['wrong version', (wake) => { wake.source.version++ }],
