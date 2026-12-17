@@ -182,7 +182,7 @@ window.__ModuleLoader__.load({
       labels: Object.freeze({ copy: 'copy', copied: 'copied', code: 'codeBlock.title', wrap: 'codeBlock.wrap', unwrap: 'codeBlock.unwrap', footnotes: 'markdown.footnotes' }),
     })
     /**
-     * Reply bubble entrance motion (U02, DESIGN.md §41.4): damped spring matching the ask deck's
+     * Bubble entrance motion (U02/U03, DESIGN.md §41.4): damped spring matching the ask deck's
      * surface float-in (client.asks-resources.js MOTION.surface), run on the outer bubble only so
      * Markdown content, text selection and scroll anchoring stay untouched.
      */
@@ -228,6 +228,10 @@ window.__ModuleLoader__.load({
     /** The seat DSH draws around one message Node (ChatNodeSeat's `data-chat-flow-kind`, both SDKs). */
     const MESSAGE_ROW = `[data-chat-flow-kind="${MESSAGE.kind}"]`
     const MESSAGE_BUBBLE = `[${MESSAGE.bubble}]`
+    const OWNER = Object.freeze({
+      source: 'user', definition: 'input-message', flowKey: 'data-chat-flow-key',
+      row: '[data-chat-flow-kind="user"]', bubble: '[data-message-bubble]',
+    })
     // DSH can render a step as flat seats or inside a group with its own focusable header.
     // Fishball bubbles are turn-level siblings, never children of these process groups.
     const CHAT = Object.freeze({
@@ -240,8 +244,8 @@ window.__ModuleLoader__.load({
       hidden: 'hidden',
     })
     const HISTORY_PREVIEW = CHAT.preview
-    const CHAT_RELEVANT = `${CHAT.process},${CHAT.tail},${CHAT.tailActions},${MESSAGE_ROW},${MESSAGE_BUBBLE},${CHAT.railMark},${HISTORY_PREVIEW}`
-    const CHAT_WATCHED = Object.freeze([CHAT.flowKind, CHAT.turnOf, CHAT.hidden, CHAT.nodeKey, CHAT.railDescription, PAGE.ready, MESSAGE.final, MESSAGE.sent])
+    const CHAT_RELEVANT = `${CHAT.process},${CHAT.tail},${CHAT.tailActions},${MESSAGE_ROW},${MESSAGE_BUBBLE},${CHAT.railMark},${HISTORY_PREVIEW},${OWNER.row},${OWNER.bubble}`
+    const CHAT_WATCHED = Object.freeze([CHAT.flowKind, OWNER.flowKey, CHAT.turnOf, CHAT.hidden, CHAT.nodeKey, CHAT.railDescription, PAGE.ready, MESSAGE.final, MESSAGE.sent])
     /**
      * The reply's avatar follows the sidebar logo's theme (core's `brandStyle`, LOGO-BUTTON; the user,
      * 2026-11-21): the Fishball theme draws Fishball's fish, V1's FISH_MARK (tag v0.1.0
@@ -425,7 +429,7 @@ window.__ModuleLoader__.load({
         // the user’s own bubble left as DSH draws it, with its thin stroke.
         `${root} ${message}{position:relative;margin:6px 12% 6px 0;padding:20px 0 0 36px}`,
         `${root} ${message}::after{content:"Fishball";position:absolute;top:0;left:36px;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-tertiary)}`,
-        `${root} ${PAGE.main} [data-chat-flow-kind="user"] [class$="_bubble"]{background:var(--dsw-specific-bubble);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2)}`,
+        `${root} ${PAGE.main} ${OWNER.row} [class$="_bubble"]{background:var(--dsw-specific-bubble);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2)}`,
         `${root} ${avatarOf}{content:"";position:absolute;left:2px;top:22px;width:24px;height:24px}`,
         // Fishball's fish unless the theme is DeepSeek, so the fish also shows before the form is read.
         `${root}:not(${deepseek}) ${avatarOf}{background:${fishEye} center/contain no-repeat ${fish.bodyColor};${masked(fishBody)}}`,
@@ -714,13 +718,16 @@ window.__ModuleLoader__.load({
       return Number.isSafeInteger(seq) ? seq : null
     }
     /**
-     * The stable message key published by one durable event, or null when the event does not
-     * publish a visible Fishball reply (such as an assistant/message candidate before selection).
-     * Shared by messageDefinition and the bubble-entrance tracker so active sends and direct
-     * replies follow one deduplication rule.
+     * DSH rc.2 messageDefinition claims the admitted id, not the submission echo. Mirror
+     * conversationContextKey(kind, id), which ChatNodeSeat exposes unchanged on user rows.
+     * A next-step claim may instead produce a steering row; only a native user seat can enter.
      */
     function publishedMessageKey(event) {
       if (!event) return null
+      if (event.type === HIDDEN_INPUT.event && event.surfaceOp === MESSAGE.append
+        && event.data?.source?.kind === OWNER.source && event.data.id != null) {
+        return `${OWNER.definition.length}:${OWNER.definition}${event.data.id}`
+      }
       if (event.type === MESSAGE.event.result && isSentResult(event)) return MESSAGE.sendKey(event.seq)
       if (event.type === MESSAGE.event.programResult && isSentProgramResult(event)) return MESSAGE.sendKey(event.seq)
       if (event.type === MESSAGE.event.reply) { const seq = directReplySeq(event); return seq === null ? null : MESSAGE.directKey(seq) }
@@ -993,12 +1000,13 @@ window.__ModuleLoader__.load({
       }
     }
     /** Animate only the outer bubble wrapper once; leave Markdown children untouched. */
-    function animateBubbleEnter(element) {
+    function animateBubbleEnter(element, onFinish) {
       if (!element?.style) return () => {}
       const finish = () => {
         element.style.opacity = BUBBLE_MOTION.clearStyle
         element.style.transform = BUBBLE_MOTION.clearStyle
         element.removeAttribute?.(BUBBLE_MOTION.enteringAttr)
+        onFinish?.()
       }
       element.setAttribute?.(BUBBLE_MOTION.enteringAttr, BUBBLE_MOTION.clearStyle)
       return runMotion(BUBBLE_MOTION.ms, (t) => {
@@ -1011,10 +1019,14 @@ window.__ModuleLoader__.load({
     /**
      * Per-session bubble entrance tracker: seeds a baseline from the history snapshot and rebuilds
      * it on session switch, view re-entry or eventSource replace, so only post-baseline live
-     * publications (both active sends and selected direct replies) enter once.
+     * publications (owner inputs, active sends and selected direct replies) enter once.
      */
     function createBubbleEntrance(ctx) {
       const sessions = new Map()
+      const movingOwners = new Map()
+      function stopOwners() {
+        for (const stop of movingOwners.values()) stop()
+      }
       let activeSession = null
       let activeSource
       let lastSnapshot
@@ -1024,6 +1036,7 @@ window.__ModuleLoader__.load({
         return state
       }
       const seedBaseline = (sessionId, entries) => {
+        stopOwners()
         const state = stateOf(sessionId)
         state.pending.clear()
         if (!Array.isArray(entries)) return
@@ -1076,7 +1089,21 @@ window.__ModuleLoader__.load({
         if (sessionId === activeSession && source === activeSource) lastSnapshot = snapshot
         seedBaseline(sessionId, snapshot.entries)
       }
-      function detach() { activeSession = null; activeSource = undefined; lastSnapshot = undefined }
+      function detach() { stopOwners(); activeSession = null; activeSource = undefined; lastSnapshot = undefined }
+      function reconcileOwners(scope) {
+        if (!scope) { stopOwners(); return }
+        for (const [element, stop] of movingOwners) if (!scope.contains(element)) stop()
+        const state = sessions.get(activeSession)
+        if (!state?.pending.size) return
+        for (const seat of scope.querySelectorAll(OWNER.row)) {
+          const key = seat.getAttribute(OWNER.flowKey)
+          if (!state.pending.has(key)) continue
+          const bubble = seat.querySelector(OWNER.bubble)
+          if (!bubble) continue
+          const stop = enter(activeSession, key, bubble)
+          if (stop) movingOwners.set(bubble, stop)
+        }
+      }
       function enter(sessionId, key, element) {
         if (!sessionId || !key) return undefined
         const source = ctx.sessions.binding?.(sessionId)?.eventSource
@@ -1086,10 +1113,10 @@ window.__ModuleLoader__.load({
         state.pending.delete(key)
         state.seen.add(key)
         if (reducedMotion()) return undefined
-        return animateBubbleEnter(element)
+        return animateBubbleEnter(element, () => movingOwners.delete(element))
       }
       function dispose() { sessions.clear(); detach() }
-      return Object.freeze({ observe, resetBaseline, detach, enter, dispose })
+      return Object.freeze({ observe, resetBaseline, detach, enter, reconcileOwners, dispose })
     }
 
     /** One message Node: Fishball's bubble around DSH's own Markdown, with the chat's labels. */
@@ -1131,7 +1158,7 @@ window.__ModuleLoader__.load({
       return [...record.addedNodes].some(holdsChatRow) || [...record.removedNodes].some(holdsChatRow)
     }
 
-    function mountChatVisibility(ctx, manager) {
+    function mountChatVisibility(ctx, manager, entrance) {
       const owned = new Set()
       const anchorAliases = new Map()
       function reconcileAnchors(scope, sessionId, next) {
@@ -1196,6 +1223,7 @@ window.__ModuleLoader__.load({
           }
         }
         reconcileAnchors(scope, manager.get(), next)
+        entrance.reconcileOwners(scope)
         for (const seat of owned) if (!next.has(seat)) restoreSeat(seat, owned)
         for (const seat of next) hideSeat(seat, owned)
       }
@@ -1559,7 +1587,7 @@ window.__ModuleLoader__.load({
       function syncViewVisibility() {
         const target = manager.get()
         const activePanel = ctx.layout.panelInfo?.getSnapshot?.()?.activePanelId ?? null
-        const nextShown = target !== null && shows(target) && activePanel === null
+        const nextShown = target !== null && shows(target) && gate.get() === GATE.protected && activePanel === null
         if (nextShown && !chatShown) entrance.resetBaseline(target, eventSource)
         chatShown = nextShown
       }
@@ -1783,7 +1811,7 @@ window.__ModuleLoader__.load({
         }
         own(ctx.slots.inject(MESSAGE.slot, () => ctx.slots.register({ name: MESSAGE.slot, key: MESSAGE.kind,
           locale: MESSAGE.locale, inject: viewedSessionId => ({ viewedSessionId }) }, ManagerMessage)))
-        own(mountChatVisibility(ctx, manager))
+        own(mountChatVisibility(ctx, manager, entrance))
         own(ctx.uiConversation.userText.register(answerEnvelopeRule))
         document.documentElement.setAttribute(PAGE.root, '')
         own(() => document.documentElement.removeAttribute(PAGE.root))
