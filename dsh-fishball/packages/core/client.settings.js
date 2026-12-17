@@ -367,15 +367,17 @@ window.__ModuleLoader__.load({
     /** A card whose control saves at once, with its ✓ Saved and a failed-save line. */
     function useImmediate(card) {
       const [saved, flash] = card.kit.useSavedFlash()
-      const [failed, setFailed] = React.useState(false)
+      const [accepted, setAccepted] = React.useState(null)
       const save = async (ops) => {
+        // A second save can start before the previous Saved flash expires.
+        setAccepted(null)
         const ok = await card.write(ops)
-        setFailed(!ok)
+        setAccepted(ok)
         if (ok) flash()
         return ok
       }
-      const error = failed ? h(card.kit.FieldError, { text: card.t('saveFailed') }) : null
-      return { saved: saved && !failed, save, error }
+      const error = accepted === false ? h(card.kit.FieldError, { text: card.t('saveFailed') }) : null
+      return { saved: saved && accepted === true, save, error }
     }
 
     /** A staged card over plain text fields at nested paths (identity, links, advanced). */
