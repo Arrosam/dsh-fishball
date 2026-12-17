@@ -64,6 +64,7 @@ window.__ModuleLoader__.load({
         `.${S.root} .${S.recolor} [${HOOK.chip}]{${BOARD.cssVar.tone}:inherit;transition:none}`,
         `.${S.enter}{animation:${S.enter} ${M.enter.ms}ms ${M.enter.easing} backwards}`,
         `.${S.exit}{animation:${S.exit} ${M.exit.ms}ms ${M.exit.easing} forwards}`,
+        `li.${S.exit}:not(.${S.homeRow}){animation-duration:${M.surface.ms}ms;animation-timing-function:${M.surface.easing}}`,
         `.${S.move}{animation:${S.move} ${M.move.ms}ms ${M.move.easing}}`,
         `.${S.recolor}{animation:${S.recolor} ${M.surface.ms}ms ${M.surface.easing}}`,
         `:is(${CHANGING.join(',')}){transition-property:${BOARD.cssVar.tone},background-color,border-color,color,opacity,box-shadow,transform;transition-duration:${M.change.ms}ms}`,

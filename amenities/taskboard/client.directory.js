@@ -252,10 +252,10 @@ window.__ModuleLoader__.load({
         }
 
         /**
-         * Plays shared motion classes on a node (with their custom properties) and tracks the CSS animations they start; on
-         * their end or `stop` the classes and properties go at once, so a next motion starts afresh. Answers the end as a promise.
+         * Remove the temporary class, properties and any inert layer on completion or cancellation.
+         * Navigation stops these synchronously: no departing picture belongs on the next screen.
          */
-        playMotion(node, names, properties = {}) {
+        playMotion(node, names, properties = {}, cleanup) {
           this.animations.get(node)?.stop()
           for (const [name, value] of Object.entries(properties)) node.style.setProperty(name, value)
           node.classList.add(...names)
@@ -269,12 +269,12 @@ window.__ModuleLoader__.load({
               node.classList.remove(...names)
               for (const name of Object.keys(properties)) node.style.removeProperty(name)
               if (this.animations.get(node) === motion) this.animations.delete(node)
+              cleanup?.()
             },
           }
           this.animations.set(node, motion)
           const finished = Promise.all(running.map((animation) => animation.finished))
           void finished.then(motion.stop, motion.stop)
-          return finished
         }
 
         animateExit(root, { exit, rect }, port) {
@@ -294,8 +294,7 @@ window.__ModuleLoader__.load({
           Object.assign(exit.style, { position: 'absolute', top: rect.top - port.top + 'px', left: rect.left - port.left + 'px', width: rect.width + 'px', margin: '0', listStyle: 'none' })
           layer.append(exit)
           root.append(layer)
-          const remove = () => layer.remove()
-          void this.playMotion(exit, [S.exit]).then(remove, remove)
+          this.playMotion(exit, [S.exit], {}, () => layer.remove())
         }
 
         render() { return h(Root, { mode: BOARD.mode.view, rootRef: this.root }, this.props.children) }
