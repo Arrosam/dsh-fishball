@@ -13,6 +13,7 @@ window.__ModuleLoader__.load({
       // kit.pageRoot, client.brand.js BRAND.controlAttribute) and the root `tests/client-constants-parity.test.mjs`
       // checks the copies.
       root: 'data-fishball-page', ready: 'data-fishball-session',
+      reveal: 'data-fishball-reveal', navigation: 'navigation', restored: Object.freeze(['reload', 'back_forward']),
       hidden: 'data-fishball-hidden', label: 'aria-label',
       /**
        * Only the wide button contains the name slot; the mark alone also occurs in the rail toggle.
@@ -186,12 +187,15 @@ window.__ModuleLoader__.load({
      * surface float-in (client.asks-resources.js MOTION.surface), run on the outer bubble only so
      * Markdown content, text selection and scroll anchoring stay untouched.
      */
-    const BUBBLE_MOTION = Object.freeze({
+    const SURFACE = Object.freeze({
       // Mirrors client.asks-resources.js MOTION.surface (this classic module cannot import fishball-ui chunks).
       ms: 420, zeta: 0.9, hz: 3.2, dyPx: 16, fadeForSeconds: 0.12,
       tickMs: 20, msPerSecond: 1000,
       minElapsedMs: 0, fullProgress: 1, fullOpacity: 1,
       reducedQuery: '(prefers-reduced-motion: reduce)',
+    })
+    const BUBBLE_MOTION = Object.freeze({
+      ...SURFACE,
       change: Object.freeze({ replace: 'replace', prepend: 'prepend', append: 'append' }),
       enteringAttr: 'data-fishball-entering',
       clearStyle: '',
@@ -377,6 +381,13 @@ window.__ModuleLoader__.load({
     // remains a separate CSP integration gate. MULTI-3: the sidebar is no longer hidden: it is
     // Fishball's target list (fishball-ui), with the workspace browser shadowed (SHADOWED_SLOTS), and
     // the narrow bottom bar (barRules).
+    // Sample the same spring for CSS and Web Animations. CSS transitions reverse from their
+    // current value without a second animation or a completion callback owning layout state.
+    const samples = Math.ceil(SURFACE.ms / SURFACE.tickMs)
+    const springEase = `linear(${Array.from({ length: samples + 1 }, (_, i) =>
+      i === samples ? SURFACE.fullProgress : dampedSpring(i * SURFACE.ms / samples / SURFACE.msPerSecond, SURFACE)).join()})`
+    const springTiming = `${SURFACE.ms}ms ${springEase}`
+
     function mountStyles() {
       if (typeof CSSStyleSheet !== 'function' || !('adoptedStyleSheets' in document)) {
         throw new Error('FISHBALL_CONSTRUCTED_STYLESHEET_UNAVAILABLE')
@@ -396,7 +407,11 @@ window.__ModuleLoader__.load({
         // visible. Its New Session button is still a forbidden launcher (LABELS).
         `${root} [${PAGE.hidden}]{display:none!important}`,
         `${root} [data-conversation-header-leading],${root} [data-slot="conversation.session.header.lineage"],${root} [data-slot="conversation.hero.workspace"]{display:none!important}`,
-        `${root}:not([${PAGE.ready}]) ${PAGE.main}{visibility:hidden!important;pointer-events:none!important}`,
+        // Slot anchors can be display:contents. Gate descendants too, including native children
+        // with explicit visibility. Only the painted surface gets a one-way transition.
+        `${root}:not([${PAGE.ready}]) ${PAGE.main},${root}:not([${PAGE.ready}]) ${PAGE.main} *{visibility:hidden!important;pointer-events:none!important}`,
+        `${root}:not([${PAGE.ready}]) ${PAGE.main}>*{opacity:0!important;transition:none!important}`,
+        `@media not all and ${SURFACE.reducedQuery}{${root}[${PAGE.ready}][${PAGE.reveal}] ${PAGE.main}>*{transition:opacity ${springTiming}}}`,
         // Keep even newly mounted and search-revealed rows out of layout before reconciliation.
         // Native footer actions use display:flex, which otherwise overrides the hidden attribute.
         `${root}[${PAGE.ready}] ${PAGE.main} :is(${CHAT.process},${CHAT.tailActions}[${CHAT.hidden}]){display:none!important}`,
@@ -1542,6 +1557,8 @@ window.__ModuleLoader__.load({
       // yet", not "unavailable": the page-open lookup can be mid-POST, creating the session.
       const answered = createCell(false)
       const shows = target => source.getSnapshot().key === target
+      // Refresh/history restoration is a baseline, not a live switch back to Fishball.
+      let restoring = PAGE.restored.includes(window.performance?.getEntriesByType?.(PAGE.navigation)[0]?.type)
       /**
        * openSession throws `unknown session` for an id the session list does not carry yet
        * (session-controller resolveTarget, both SDKs), and on a fresh child origin the route can
@@ -1600,7 +1617,13 @@ window.__ModuleLoader__.load({
         watchHistory(target)
         const shown = target !== null && shows(target)
         if (shown) selectFailed.set(false)
-        document.documentElement.toggleAttribute(PAGE.ready, shown && gate.get() === GATE.protected)
+        const ready = shown && gate.get() === GATE.protected
+        const root = document.documentElement
+        if (ready !== root.hasAttribute(PAGE.ready)) {
+          root.toggleAttribute(PAGE.reveal, ready && !restoring)
+          root.toggleAttribute(PAGE.ready, ready)
+          restoring = false
+        }
         syncViewVisibility()
       }
       /** Every manager, gate or main-view change: the pending first selection, then the ready mark. */
@@ -1666,6 +1689,7 @@ window.__ModuleLoader__.load({
           selectFailed.clear()
           answered.clear()
           document.documentElement.removeAttribute(PAGE.ready)
+          document.documentElement.removeAttribute(PAGE.reveal)
         },
       }
     }
