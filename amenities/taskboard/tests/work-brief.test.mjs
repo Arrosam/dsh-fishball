@@ -113,11 +113,12 @@ row(sharedWorld('tb-brief-refuse'), 'T01-2', 'atomic refusal', 'each invalid fie
       else item[field] = value
       await rejectBatch(tb, id, [PAIR[0], item], 1, field, label)
     })
-    // Neither a task note nor acceptance evidence can replace a missing brief field.
-    const incomplete = { ...PAIR[0], note: 'fbtest note', review: AUTHORED.review }
+    const incomplete = { ...PAIR[0], note: 'fbtest note' }
     delete incomplete[field]
-    await rejectBatch(tb, id, [incomplete, PAIR[1]], 0, field, 'note and review')
+    await rejectBatch(tb, id, [incomplete, PAIR[1]], 0, field, 'note cannot replace ' + field)
   }
+  // Unknown keys are checked before item values, so isolate review from missing fields.
+  await rejectBatch(tb, id, [{ ...PAIR[0], review: AUTHORED.review }, PAIR[1]], 0, 'review', 'unsupported review')
 })
 
 const DEPENDENCY = Object.freeze({ reason: 'fbtest wait for preparation', hook: { kind: 'dependency', item: 0 } })
