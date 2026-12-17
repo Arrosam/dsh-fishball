@@ -21,7 +21,7 @@ export const ROWS = Object.freeze({
   subPackages: Object.freeze({ 'fishball-page': 'fishball-page', 'fishball-recommend-plugins': 'fishball-recommend-plugins' }),
 })
 export const CORE_SPLIT = Object.freeze({
-  guards: Object.freeze(['schedule', 'open-in-app', 'terminal-controller', 'dsh-instance']),
+  guards: Object.freeze(['open-in-app', 'terminal-controller', 'dsh-instance']),
   shippedPresets: Object.freeze(['preset-standard', 'preset-ptc', 'preset-cordis', 'preset-minimal']),
   ownPreset: 'preset-fishball',
   reorderRow: Object.freeze({ id: 'fishball-core-guards', file: path.join('src', 'guards', 'row.js') }),

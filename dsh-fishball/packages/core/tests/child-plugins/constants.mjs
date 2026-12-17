@@ -18,5 +18,15 @@ export const ROWS = Object.freeze({
   moduleName: 'fbtest-overlay-module',
 })
 
+/** §41 F05: the hosted child inherits backend services, not global schedule management. */
+export const SCHEDULER = Object.freeze({
+  enabled: Object.freeze([
+    'schedule', 'agent', 'session', 'storage-domain', 'session-controller',
+    // sessionData consumes the persistence backend; the scheduler requires sessionPersistence itself.
+    'session-persistence-jsonl', 'session-data-persisted', ROWS.instanceChild,
+  ]),
+  ui: 'ui-schedule', instance: 'dsh-instance', tools: '@deepseek-ai/dsh-tool-schedule',
+})
+
 /** Scratch overlay files under the OS temp folder (removed after each case). */
 export const SCRATCH = Object.freeze({ prefix: 'fbtest-child-plugins-', overlayFile: 'launch-overlay.yml', empty: '[]\n', insertHead: '- insert:\n' })
