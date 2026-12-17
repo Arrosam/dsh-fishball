@@ -8,6 +8,7 @@ const HOST = Object.freeze({
   module: 'fishball-page', primitives: '@deepseek-ai/dsh-client-ui-primitives', lang: 'en', ready: 'ready',
   baseURI: 'http://fishball-child.test/', route: '/api/fishball/session', notFound: 404,
   manager: 'session-a', other: 'session-b', slot: 'conversation.chat.node', steering: 'steering',
+  conversation: 'main.conversation',
   splice: 'agent/inbox/spliced', nextStep: 'next-step', html: 'html', head: 'head', body: 'body',
   session: 'data-fishball-session', data: 'data-',
   input: 'input-message', user: 'user', type: 'user/message', record: 'event', text: 'text',
@@ -111,6 +112,9 @@ function viewport(window) {
   Object.assign(document, { documentElement: document, createElement, head: createElement(HOST.head), body: createElement(HOST.body),
     baseURI: HOST.baseURI, lang: HOST.lang, adoptedStyleSheets: [] })
   document.append(document.head, document.body)
+  const main = createElement(HOST.div)
+  main.dataset.slot = HOST.conversation
+  document.body.append(main)
   const content = createElement(HOST.div)
   Object.assign(content.dataset, { conversationContent: '', conversationRegion: HOST.region, conversationSession: HOST.manager })
   const scroll = createElement(HOST.div)
@@ -118,7 +122,7 @@ function viewport(window) {
   scroll.scrollTop = HOST.scrollTop
   const editor = createElement(HOST.editor)
   content.append(scroll, editor)
-  document.body.append(content)
+  main.append(content)
   document.activeElement = editor
   const observers = new Set()
   window.MutationObserver = class {
