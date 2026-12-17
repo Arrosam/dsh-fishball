@@ -44,7 +44,7 @@ for (const runtime of [true, false]) {
     assert.doesNotMatch(first.system, F.guide)
     assert.equal(result.isError, false)
     assert.equal(result.text, marker + args.sample)
-    assert.deepEqual(calls, [args.sample])
+    assert.deepEqual(calls, [{ sample: args.sample, composedPreset: F.preset }])
     if (!runtime) return
 
     const program = { code: `await tools.${name}(${JSON.stringify(args)})`, description }

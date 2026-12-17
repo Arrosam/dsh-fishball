@@ -17,7 +17,10 @@ export function ops(input) {
         name, description,
         parameters: { sample: { type: 'string', required: true } },
         output: { schema: { type: 'string' }, render: (_args, text) => [{ type: 'text', text }] },
-        execute: ({ sample }) => { calls.push(sample); return marker + sample },
+        execute: ({ sample }, { agent }) => {
+          calls.push({ sample, composedPreset: ctx.agentPresets.composedPreset(agent.ctx) })
+          return marker + sample
+        },
       }))
       return { value, schema, runtime: Boolean(runtime) }
     },
