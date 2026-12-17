@@ -8,7 +8,7 @@ import { HOST } from './constants/host.js'
 import { STORE } from './constants/persistence.js'
 import { PROJECT } from './constants/projects.js'
 import { CODE } from './constants/transitions.js'
-import { isRecord, refusal } from './input.js'
+import { isRecord, nonblank, refusal } from './input.js'
 import { KIND_STATUSES, taskKind } from './constants/statuses.js'
 import { latchDependencyChanges } from './blocks.js'
 import { assertForest, fenceDeletion } from './projects.js'
@@ -42,7 +42,16 @@ function assertDoc(value) {
   } else if (value.outbox !== undefined || !isRecord(value.facts) || !Object.entries(value.facts).every(([key, item]) =>
     isRecord(item) && key === item.noticeId && key.length && typeof item.wake === 'boolean' && Array.isArray(item.taskIds)
     && (typeof item.text === 'string' || Array.isArray(item.units)))) broken()
-  if (!value.tasks.every(validTask)) broken()
+  // Ownership lookups must never resolve an ambiguous ID by array order, even on a cold read.
+  const taskIds = new Set()
+  const taskSessions = new Set()
+  for (const task of value.tasks) {
+    if (!validTask(task) || taskIds.has(task.id)) broken()
+    taskIds.add(task.id)
+    if (task.taskSessionId == null) continue
+    if (!nonblank(task.taskSessionId) || taskSessions.has(task.taskSessionId)) broken()
+    taskSessions.add(task.taskSessionId)
+  }
   if (!isRecord(value.updater) || !(value.paused === null || isRecord(value.paused)) || !(value.deletion === null || isRecord(value.deletion))) broken()
   // A board saved before the close journal existed has no `closing` (undefined): no close in flight.
   if (!(value.closing == null || (isRecord(value.closing) && Array.isArray(value.closing.sessions)))) broken()
