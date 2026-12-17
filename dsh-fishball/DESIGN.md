@@ -885,3 +885,154 @@ Staging row map (`C/ui/fishball-page/client.js` unless qualified):
 | 4–6 | Visibility 408–411 and `markReady` 1435–1446; `mountRemovals` 465; drawer 517, sheet 569, closed-drawer transition rule 375. |
 | 7–10 | `navStatus` 1538/1698; `C/ui/client.asks-motion.js:1–44`; language 1149–1167; streaming, scroll and input are DSH-owned. |
 | 11–14 | `C/ui/client.brand.js:308–321`, `C/ui/client.strip.js:239–245`, `amenities/taskboard/client.board.js:323–337`, `C/client.settings-kit.js` and `C/ui/client.entries.js:110–126`. Board and settings extend beyond `C/ui`. |
+
+### 41.6 Work breakdown and acceptance
+
+Each row is one review decision, not a claim of completion. **Needs** names direct prerequisites; **Needed by** names direct consumers. A dash means none. A row with unmet prerequisites is **blocked for acceptance** until those results exist. Read across groups, not in numeric order. Serialize edits to the same file even when checks are independent. Q01–Q03 are queue work; Q1–Q8 are owner decisions.
+
+For each ID record the revision, reproducible test or steps, expected and observed results and a verdict. Use an isolated DSH 0.3.0-rc.2 test home and the repository browser skill for UI evidence. A and B are distinct tasks with distinct session IDs. Seed unrelated state for a component check; never mock the behavior being accepted. For “no wake”, inspect pending records and turn starts through idle and the next quiet window, not just visible bubbles.
+
+**Open runtime gates.** Run R01–R11 first using isolated fixtures, not the finished feature. A reproducible negative result completes the investigation but does not pass the capability check. Block its listed consumers until an owner-compatible path passes the same check. No task-only history, new replacement session, host polling, disabled monitoring or model-failure threshold substitutes for a failed check.
+
+**Not standalone:** U07 and E01–E03/E06–E07 require their listed features together; a component test cannot pass them. E04–E05 require provider/usage evidence, not a performance target. E06 needs ten cases with expected outcomes fixed before the run. E07 needs the actual integrated diff, affected-package results, browser evidence and independent review. No run results are asserted here.
+
+#### Runtime checks — open until observed
+
+| ID | Purpose | Needs | Needed by | Acceptance criteria: action and observable result |
+|---|---|---|---|---|
+| R01 | Prove same-ID recovery | — | S05 | Stop an ordinary session containing a marker. Restart the isolated host and resume by ID. One follow-up sees the marker under that ID; no child or replacement session appears. |
+| R02 | Verify archive admission | — | L03 L06 | Archive a marked session with activity stopped. Delivery via the proposed Fishball path fails while archived. Unarchive, explicitly resume and deliver once; the same ID retains the marker. |
+| R03 | Find a silent history write (Q8) | — | C05 | Write distinct Q&A markers while main is idle and busy. After restart, inspect the next model request: each marker occurs once, with no turn started by either write. A pending inbox entry or log-only event fails. |
+| R04 | Check attachment portability | — | T06 | Pass an admitted image and text file to another ordinary session. Before and after restart it identifies the image and reads a marker inside the file without reusing an upload receipt. |
+| R05 | Verify effective role restrictions | — | F03 F04 | On two native role fixtures and one ordinary preset compare declarations and actual calls. Direct permitted calls succeed, Fishball rejects PTC, CUA and team calls, and the control preset is unchanged. |
+| R06 | Prove scheduler isolation | — | F06 | Use a candidate wrapper over DSH scheduling. A can manage its own schedule; B cannot list, view, edit or delete it. Attempts to target another or new session leave scheduler state unchanged. |
+| R07 | Check schedule retirement | — | L03 L06 | Fire a schedule at a busy session and observe next-turn delivery. Force archive with active and paused schedules; record surviving IDs, confirm active matching schedules are removed and no archived turn starts. |
+| R08 | Prove task-only monitoring | — | A03 | A task-role fixture writes and runs a script against a changing test endpoint and reports both values. The same write and shell actions fail in main. Host polling or a disabled check fails. |
+| R09 | Distinguish live UI from history | — | U01 U03 U06 | Record rc.2 observations for user rows, streaming, composer, scroll and disclosure. For each, identify how to distinguish live changes from refresh and remount, with a replayable example and mark unsupported cases as failures. |
+| R10 | Verify direct owner access (Q7) | — | U13 | From an owner UI fixture select a known non-main session and send a marker. Only that session receives it. Switching back restores main without copying the task transcript. |
+| R11 | Identify abnormal termination (Q6) | — | L12 | Compare an abnormal exit with normal completion, owner stop, archive and repeated model errors. Capture a host signal attributable to the affected task session that distinguishes abnormal exit from all controls. |
+
+#### Design handoff and platform changes
+
+| ID | Purpose | Needs | Needed by | Acceptance criteria: action and observable result |
+|---|---|---|---|---|
+| D01 | Keep the breaking design traceable | — | D02 D03 | Compare §§41.1–41.5 to the owner decisions: locate Q1–Q8, task-only monitoring and all W01–W23 baseline corrections, with no task-only Q&A fallback. |
+| D02 | Make board authority reviewable | D01 | T01 B01 | Check [the board contract](docs/plugins/fishball-taskboard.md) for one valid and one rejected creation example, the bound task actions, and transitions for review, discard, watch and both reopen paths. No task can approve itself. |
+| D03 | Define the motion checklist | D01 | U01 U02 U03 U04 U05 U06 U08 U09 U10 U11 | For each row 1–14 list its trigger and expected normal/reduced outcome using §41.4 and U01–U11. Mark row 3 absent, row 8 using the existing card springs and history remounts unanimated. |
+| F01 | Retire the reminder engine | — | F06 | Start with a sentinel reminders file. File-access tracing shows zero reads or writes; no Fishball reminder timer, tool implementation or wake source registers. |
+| F02 | Remove mail-only core hooks | — | F08 | Start without a mail producer. No mail policy, recovery or wake source registers; a non-mail board fact still reaches the queue. |
+| F03 | Remove PTC selection | R05 | F04 | In fresh native composition call a registered Fishball tool directly. No PTC switch or callable run_code remains. |
+| F04 | Scope tool policy to Fishball (Q1) | F03 R05 | S01 | Repeat R05 on Fishball presets. Main can invoke native ask-user, task cannot. A sample external plugin remains callable on both; general DSH skills and generic session control are refused. |
+| F05 | Enable the child scheduler | — | F06 | Compare child host rows before and after: DSH scheduling is available, nested instance remains off and no unrestricted schedule UI is enabled. |
+| F06 | Restrict schedules to their creator | F01 F05 R06 S02 Q03 | L07 L08 P01 | Repeat R06 via main and task tools, including create/edit with new-session targets. One valid firing reaches only its creator and adds no Fishball wake record. |
+| F07 | Remove heartbeat focus | — | S03 | Trigger two eligible heartbeats: same keep-warm text, no focus tool or file access. The existing cooling threshold still invokes compaction. |
+| F08 | Remove mail-triage packaging | F02 | E07 | Workspace and package inventories omit mail-triage; starting the bundle loads neither the amenity nor a replacement mail handler. |
+
+#### Brief, identity and independent delivery
+
+| ID | Purpose | Needs | Needed by | Acceptance criteria: action and observable result |
+|---|---|---|---|---|
+| T01 | Reject incomplete briefs atomically | D02 | T03 T05 | In a two-item batch omit or blank each of goal, criteria and background in turn. Error names the field; zero records are created. A valid batch stores both briefs. |
+| T02 | Preserve long task notes (Q2) | — | E07 | Round-trip a 2,001-character note with its last character intact. Titles of 200 and step notes of 1,000 pass; 201 and 1,001 respectively fail. |
+| T03 | Persist task-session identity | T01 | S02 | Store distinct session IDs for A and B. Attach then detach a work session and reload the board; each original task-session ID is unchanged. |
+| T04 | Extract owner content only | — | T05 C08 | Feed a typed reply, a mixed wake containing a card answer, and a subsequent schedule-only turn. Outputs equal the last typed text, answer blocks alone, and empty content respectively. |
+| T05 | Prevent forged own words | T01 T04 | S04 | Inspect the creation schema: no own-words parameter. Create three tasks on “yes”; all store exactly “yes”. A heartbeat-created task stores empty content, not an earlier answer. |
+| T06 | Carry attachments into the task | R04 S04 S05 | E07 | Create from the R04 message. Compare the card and first task input to the admitted parts; repeat the image and file checks from the task after restart. |
+| S01 | Create blank ordinary task agents | F04 | S02 | Create nine ordinary task fixtures with a marker only in main history. All have distinct IDs, no parent or copied marker and built-in compaction; no step-specific compaction runs. |
+| S02 | Enforce bound task IDs | S01 T03 | F06 S03 W01 | Use a registered test tool. Omit taskId, then supply B’s ID from A. Neither call reaches its handler. A’s ID reaches it once. Repeat for every Fishball task tool as it is added. |
+| S03 | Separate main and task setup | S02 F07 | Q03 B01 K01 C01 A03 | Compose main and two tasks. Only main registers bubbles and heartbeat; each task setup runs once against its own identity. |
+| Q01 | Separate durable wake identities | — | Q02 | Store the same source/key for A and B, settle A and reload. B remains pending and A does not replay. |
+| Q02 | Separate idle clocks | Q01 | Q03 | With a fake clock, hold A busy and enqueue on A and B. B fires on its own deadline; A retains its deadline and fires once when idle. |
+| Q03 | Deliver to the selected session | Q02 S03 | F06 S04 B04 W03 C02 L02 L06 | Admit a direct owner prompt while A and B have queued markers. Main receives the prompt without a queue entry; each task receives only its marker once. |
+| S04 | Hand off without blocking main | Q03 T05 | T06 S05 S06 S07 B06 L05 L12 A01 U12 E01 E02 E04 E05 | Hold the first task turns open while main creates A and B. Creation returns before either finishes. Each ID receives its own brief as its first ordinary input. Inspect the next request after compaction: no pinned or resent brief. |
+| S05 | Resume only due tasks | S04 R01 B04 | T06 L07 L08 L09 | Restart with A waiting on an unresolved hook and B due. B receives one pending input under its original ID, A starts no turn, and neither receives a second brief. |
+| S06 | Protect tasks from main Clear | S04 | E03 | Clear main with two open tasks. Main changes ID; both task IDs still accept messages and retain their pre-clear history. |
+| S07 | Synchronise model and effort | S04 | L07 L08 | Verify initial model and effort match main. Switch while A is busy and B idle to a model lacking that effort. A finishes unchanged; both next requests use the new model and its default effort. |
+
+#### Board, work sessions and skills
+
+| ID | Purpose | Needs | Needed by | Acceptance criteria: action and observable result |
+|---|---|---|---|---|
+| B01 | Separate board authority | D02 S03 | B02 B03 B06 L02 A02 P01 | Compare role manifests: main can create and administer projects; tasks lack general board reads, unrestricted updates, arbitrary attachment and owner decisions. |
+| B02 | Read only the bound card | B01 | E02 | A reads its brief, notes and progress. Requests for B or for all tasks return no records; a before/after board comparison shows no writes. |
+| B03 | Permit only explicit waits | B01 | B04 | A can block itself with one time or dependency hook. Zero hooks, two hooks and changing B are rejected without mutation. |
+| B04 | Route board facts | Q03 B03 | S05 B05 B07 A04 | Release a time hook, resolve a dependency, stop the last worker and expose an unstaffed step in separate A fixtures. Each eligible fact reaches A once, never B or main. |
+| B05 | Avoid idle wake loops | B04 | C04 | Finish a turn with runnable unattended work: one nudge to A. Repeat with an unresolved dependency, future time or active review: none after advancing the clock short of release. |
+| B06 | Append without replacing the brief | B01 S04 | L10 | Append X then Y during a busy task. The card and next input contain X then Y after the original brief; own words stay unchanged and main gets no wake. |
+| B07 | Share one task agent across steps | B04 W01 | E06 | Advance a two-stage workflow. Each new worker binds to the correct step, missing or foreign step IDs fail, and the task-session ID never changes. |
+| W01 | Confine work-session management | S02 | B07 W02 L03 L06 | A starts an auto-bound worker, sends a marker, reads its result and stops it. With A’s valid task ID, targeting B’s worker sends no connector call. |
+| W02 | Reject stale target authority | W01 | W03 | Change endpoint epoch between lookup and dispatch. The operation fails and no request or binding reaches the replacement endpoint. |
+| W03 | Route work events by binding | W02 Q03 | W04 C06 | Simultaneously send marked approval, question and result events from workers on A and B. Each marker reaches only its owning task; main starts no turn. |
+| W04 | Keep request reminders local | W03 | E02 | Leave A’s request pending through turn end; only A gets the reminder. Answer it and end another turn; no repeat. |
+| K01 | Keep private skill writes on main | S03 | P01 | Main creates a private skill. A can list/read it but cannot create, update, delete or reload; main retains all four operations. |
+
+#### Cards and approvals
+
+| ID | Purpose | Needs | Needed by | Acceptance criteria: action and observable result |
+|---|---|---|---|---|
+| C01 | Bind question issuers | S03 | C02 | Issue a Fishball card each from main, A and B. Inspect three distinct issuer IDs; A cannot withdraw B’s card. |
+| C02 | Deliver answers exactly once | C01 Q03 | C03 C04 C05 C06 C07 | Answer A and B in reverse order and retry both submissions. Each issuer receives its own answer once; stale versions fail, main starts no turn. |
+| C03 | Show multiple issuers together | C02 | C08 U07 E02 | From main’s deck answer B while A stays pending. B alone resumes and A’s card remains answerable after refresh. |
+| C04 | Wait without polling the owner | C02 B05 | E03 | Leave a card unanswered across idle checks and a simulated long delay. No nudge, timeout or failure wake occurs. Answer it and observe one continuation. |
+| C05 | Keep main informed silently (Q8) | C02 R03 | E02 | Repeat R03 with actual completed task answers and a retried submission. Each title, question and answer occurs once in main’s next model input; no main turn starts on completion. |
+| C06 | Enforce approval proof | C02 W03 | E02 | With default settings, high-risk allow rejects absent, foreign, mismatched and spent proof; matching proof succeeds once. With the switch off, the owning task decides without a card. |
+| C07 | Withdraw before closing | C02 | L06 U07 | Withdraw A’s unanswered questions while A is bound. Reload: no A questions remain, late submissions fail and B’s card is intact. |
+| C08 | Preserve free-form answers (Q2) | C03 T04 | E07 | Submit a multiline answer exceeding the former cap (record the boundary; use 10,000 characters if none existed). Compare composer, delivery and extracted answer byte for byte including a final marker. No length cap in UI or schema. |
+
+#### Review, closure and recovery
+
+| ID | Purpose | Needs | Needed by | Acceptance criteria: action and observable result |
+|---|---|---|---|---|
+| L01 | Retain acceptance evidence | — | L03 | Approve a seeded review and reload. Both review fields remain readable; neither owner decision button is active. |
+| L02 | Return review feedback to its issuer | B01 Q03 | L03 L10 | A submits, owner sends back, A resubmits. Feedback reaches A alone, main never wakes and self-approval is refused. |
+| L03 | Archive on approval | L01 L02 R02 R07 W01 | L04 L07 L13 | Approve A with a bound worker. It is stopped, detached and released, A is archived, and a queued A wake cannot start it. |
+| L04 | Batch completions | L03 | L09 E01 | Approve two tasks inside one quiet window. Main receives one turn containing both IDs exactly once and no worker transcript. |
+| L05 | Report explicit give-up (Q6) | S04 | E07 | Explicit give-up creates one main wake with task ID, title, reason and progress and no failure card. Repeated model errors or elapsed waiting time create none. |
+| L06 | Close discarded work safely | C07 W01 R02 R07 Q03 | L08 L11 | Discard a running A with a pending card. Trace activity stop, withdrawal before ownership retirement, worker stop/detach/release and archive. No outstanding wake restarts A. |
+| L07 | Resume an accepted task | L03 S05 S07 F06 | E03 | After restart reopen an approved task with an instruction. Same ID, history, current model and unchanged own words; instruction appended and delivered once, fresh review required, deleted schedules absent. |
+| L08 | Resume a discarded task (Q3) | L06 S05 S07 F06 | E03 | Repeat reopen after discard and model change. Original ID and marker return with the new model and instruction, unchanged own words and no recreated schedules. |
+| L09 | Recover an interrupted close | L04 L11 S05 | E03 | Restart between worker closure and archive for approval and discard separately. Recovery completes each archive with one terminal notification and no resurrected pending cards. |
+| L10 | Return appended reviews (Q5) | B06 L02 | E07 | Append during review without pressing Send back. Old review is unusable, status becomes in_progress, A alone receives the addition and must submit a new review. |
+| L11 | Distinguish discard initiators | L06 | L09 | Owner discard sends main one fact naming A and the board action. Main-initiated discard sends none, even when cleanup exceptions are recorded as context. |
+| L12 | Report abnormal exits (Q6) | R11 S04 | E07 | Inject the identified abnormal exit for A. Main receives one failure notice and no task failure card. Repeat the R11 controls: no failure notice. |
+| L13 | Keep completed history private | L03 | E07 | Ask main for a marker present only in an archived transcript. Main uses the board and reports missing detail. Trace shows no task transcript query, restore or reopen. |
+
+#### Watch and role instructions
+
+| ID | Purpose | Needs | Needed by | Acceptance criteria: action and observable result |
+|---|---|---|---|---|
+| A01 | Start watches before arming | S04 | A02 | Create one watch. One unarmed record and one task session exist before any hook is written; no temporary author subagent appears. |
+| A02 | Bind watch authorship | A01 B01 | A04 | A arms its own watch with a valid timer hook. Attempts by B to overwrite it fail and the original arm remains. |
+| A03 | Let tasks check external state | R08 S03 | A04 P01 | Repeat R08 with the shipping task and main roles. Trace script creation and command execution to the task itself, with no host-side substitute or PTC transport. |
+| A04 | React and rearm in the same watch | A02 A03 B04 | E06 | Trigger a watch against the changing fixture. Its original session checks, reacts and rearms once; a second trigger reaches that same ID. Neither main nor B gets a turn. |
+| P01 | Keep role instructions consistent | B01 K01 F06 A03 | E01 | Compare model requests to actual tool lists. Main directs work via task creation; task instructions name only own operations and cards. Neither recommends PTC, old reminders or heartbeat focus. |
+
+#### Dialog and owner navigation
+
+| ID | Purpose | Needs | Needed by | Acceptance criteria: action and observable result |
+|---|---|---|---|---|
+| U01 | Remove process disclosure (3) | D03 R09 | U07 | Run a tool turn with an eligible final answer but no explicit bubble. Exactly one answer bubble appears; neither mouse nor keyboard exposes process lines. |
+| U02 | Animate Fishball replies (1) | D03 | U07 | Insert a reply: one entrance. Refresh and remount: none. |
+| U03 | Animate owner messages (2) | D03 R09 | U07 | Send a new owner message: one entrance. Scroll the same row out and back: none. |
+| U04 | Animate visible chrome (4–6) | D03 | U07 | Observe readiness, a visible removal and drawer/sheet open and close. Each live change animates; no hidden DSH control or foreign session flashes. |
+| U05 | Animate status and language (7, 9) | D03 | U07 | Change status and then language. Each substitution animates once; initial preference loading does not replay it. |
+| U06 | Preserve interaction during motion (10) | D03 R09 | U07 | Stream a reply while typing and scrolling up. Live streaming, input and scroll changes animate without per-token entrance restarts, lost text or a jump to bottom. |
+| U08 | Animate branding (11) | D03 | U07 | Change live brand state. One transition occurs; initial page load does not replay it. |
+| U09 | Animate the target strip (12) | D03 | U07 | Change target status. Its label transitions once without changing selection. |
+| U10 | Animate board updates (13) | D03 | U07 | Change a task’s status and remove another visible card. Both live changes animate; returning to the board does not replay them. |
+| U11 | Animate settings (14) | D03 | U07 | Toggle a setting by keyboard. State animates once, persists on return and leaves focus on the control. |
+| U12 | Show the latest report (Q7) | S04 | U13 | Publish two distinct reports on A and one on B. After reload each board entry shows only its own latest report, without a transcript. |
+| U13 | Open the right conversation (Q7) | U12 R10 | E07 | Select A’s report. Send a marker as owner; A receives it exactly once, B and main receive nothing. Return to main and verify its conversation is intact. |
+| U07 | Verify all dialog rows (Q4) | U01 U02 U03 U04 U05 U06 U08 U09 U10 U11 C03 C07 | E07 | Record each row 1–14 in both motion modes, including answering and withdrawing cards (8). Require visible live transitions in normal mode (except removed fold), immediate final states in reduced mode, no replay, focus loss, duplicate announcements or scroll drift. |
+
+#### Integrated checks and observations
+
+| ID | Purpose | Needs | Needed by | Acceptance criteria: action and observable result |
+|---|---|---|---|---|
+| E01 | Prove the minimal handoff | S04 L04 P01 | E06 | Create, execute and approve a task without questions. Only creation and completion appear as task events in main; first task input has no main history. |
+| E02 | Prove concurrent isolation | C03 C05 C06 W04 B02 S04 | E06 | Interleave two workers, cards and proof submissions. Compare event IDs and connector calls: no cross-delivery, foreign proof or mismatched task accepted. Main gets silent Q&A only. |
+| E03 | Prove lifecycle continuity | L07 L08 L09 C04 S06 | E07 | Restart separately during work, waiting and review, then exercise both reopen paths and interrupted closure. Original task-session IDs persist; no lost or duplicate admissions, waiting/review stays idle until release, each terminal fact reaches main once. |
+| E04 | Measure cross-task cache reuse | S04 | E07 | Compare two fresh tasks with identical prefixes on DeepSeek and oMLX. Report provider, model and cache counters per request, or document which metric/provider is unavailable. No hit-rate target. |
+| E05 | Measure task cost | S04 | E07 | For a marked task, report separate main and task turn and token counts reconciled to the session usage events. Missing counters block the measurement. |
+| E06 | Assess handoff quality | E01 E02 A04 B07 | E07 | Run ten representative cases including watch, workflow, questions and review. Record brief, expected outcome, observed outcome and missing context per case. This accepts evidence, not a success-rate target. |
+| E07 | Decide feature readiness | F08 T02 T06 C08 L05 L10 L12 L13 U13 U07 E03 E06 E04 E05 | — | On the integrated candidate, verify package selection against the full feature diff, then run `npm run test:changed` in an isolated environment. Require exit 0, passing required rows, browser evidence and independent review with no unresolved blockers. |
