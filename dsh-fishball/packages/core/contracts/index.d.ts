@@ -133,7 +133,7 @@ export type TaskPortCheck = { readonly ok: true } | TaskPortRefusal
 export type TaskPortAttach = { readonly ok: true; readonly bindingId: string } | TaskPortRefusal
 
 /**
- * The task board's port. Both methods run the one validation function taskboard_attach's own path
+ * The task board's host port. Both worker methods run the validation function taskboard_attach's path
  * runs (unknown task, closed task, missing or unusable step, already bound); no second copy of the
  * rules exists. A refusal resolves as `TaskPortRefusal`; neither method rejects for one.
  * - `check`: the pre-check before a start, against the board as it is now. It writes nothing: no
@@ -146,6 +146,13 @@ export type TaskPortAttach = { readonly ok: true; readonly bindingId: string } |
 export interface FishballTaskPort {
   check(args: TaskStartArgs): Promise<TaskPortCheck>
   attach(args: TaskStartAttach): Promise<TaskPortAttach>
+  /** Bind an existing ordinary DSH session once. Retrying the pair is a no-op; neither side can be reassigned. */
+  bindTaskSession(args: { readonly taskId: string; readonly taskSessionId: string }): Promise<
+    { readonly ok: true; readonly revision: number } | TaskPortRefusal
+  >
+  /** Committed ownership only, never worker bindings. Unknown or unbound IDs return null. */
+  taskSessionIdFor(taskId: string): string | null
+  taskIdForSession(taskSessionId: string): string | null
 }
 
 // ------------------------------------------------------------------------- the wake queue
