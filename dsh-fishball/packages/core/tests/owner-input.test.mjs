@@ -36,7 +36,12 @@ function scenario(title, run) {
     await boot(async (world) => {
       const { manager: agent, ctx } = world
       const { session } = agent
-      const { instance: { manager } } = await loadCaller(ctx, F.board)
+      const { instance: { manager, boardQueue } } = await loadCaller(ctx, F.board)
+      // Board members are ineligible for a drain until the producer supplies a live view.
+      boardQueue.setSource({
+        isCurrent: ({ source }) => source === F.board, isObsolete: () => false,
+        present: ({ summary }) => [text(summary)], settle: async () => {},
+      })
       async function check(label, start, expected, selected = null) {
         const { turn } = start.data
         assert.deepEqual(await ownerInputBlocks(session, turn), expected, label)
