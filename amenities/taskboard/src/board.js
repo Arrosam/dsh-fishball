@@ -7,7 +7,7 @@ import { ID, LIMITS } from './constants/persistence.js'
 import { PROJECT } from './constants/projects.js'
 import { INITIAL_STATUSES, isClosed, isWatching, STATUS, STATUSES, TASK_DEFAULTS, TASK_KIND } from './constants/statuses.js'
 import { CODE, REMOVED_STATUS_HINT, TRANSITION_CODE, TRANSITION_HINT } from './constants/transitions.js'
-import { checkFields, checkVersion, invalid, isRecord, nonblank, refusal, revisedTask, taskText, transitionError } from './input.js'
+import { checkFields, checkVersion, invalid, isRecord, nonblank, refusal, revisedTask, taskText, transitionError, trimmedText } from './input.js'
 import { HOOK, normalizeBlock } from './blocks.js'
 import { transitionRefusal } from './rules.js'
 import { normalizeReview } from './reviews.js'
@@ -41,7 +41,8 @@ function status(value, field) {
 }
 const TASK_FIELD = Object.freeze({
   title: (value, field) => taskText(value, LIMITS.titleChars, field),
-  note: (value, field) => taskText(value, LIMITS.noteChars, field),
+  // Task-level notes carry no length cap (DESIGN.md §41 Q2), while keeping string and trim checks.
+  note: trimmedText,
   status,
 })
 
