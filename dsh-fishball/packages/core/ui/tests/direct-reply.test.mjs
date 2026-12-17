@@ -192,12 +192,14 @@ function coordinatorTurns() {
 }
 
 function assertGrouping(chat, turns) {
+  // DSH still assembles its native history. Its nodes are not evidence of a visible
+  // disclosure: the page presentation boundary is checked separately (U01).
   const flow = chat.flow()
   const kind = (node, value) => !Array.isArray(node) && node.kind === value
   const toolGroups = flow.filter(Array.isArray).flatMap((nodes) => nodes.filter((node) => node.kind === GROUPING.toolKind))
   assert.deepEqual(chat.replies(), turns.map(({ final }) => final), 'only complete final Markdown appears in bubbles')
   assert.equal(toolGroups.length, turns.reduce((count, { calls }) => count + calls.length, 0), 'actual tool rows remain in native activity groups')
-  assert.ok(flow.filter((node) => kind(node, GROUPING.processKind)).length >= turns.length, 'the native process disclosure is retained')
+  assert.ok(flow.filter((node) => kind(node, GROUPING.processKind)).length >= turns.length, 'the native group model still contains process nodes')
   assert.deepEqual(flow.filter((node) => kind(node, F.kind)).map((node) => node.location.turn.turn),
     turns.map(({ turn }) => turn), 'each bubble is a top-level reply of its own turn, not a member of a tool group')
   if (turns.length === GROUPING.turns.length) {
@@ -205,7 +207,7 @@ function assertGrouping(chat, turns) {
       && node.data.blocks.some(({ text }) => text === GROUPING.narration))
     assert.ok(narration, 'between-call narration is still available as native process text, not a Fishball bubble')
     const { spec } = chat.processOf(narration.key)
-    assert.ok(narration.anchorSeq < spec.answerAnchorSeq, 'between-call narration remains before the folded process boundary')
+    assert.ok(narration.anchorSeq < spec.answerAnchorSeq, 'native narration precedes the selected answer')
   }
 }
 
@@ -216,13 +218,13 @@ test('chat tool grouping: short and long final Markdown are bubbles outside tool
   chat.replace([])
   for (const [index, turn] of turns.entries()) {
     chat.append(turn.opening)
-    for (const call of turn.calls) {
-      chat.append(call)
-      assert.deepEqual(chat.replies(), turns.slice(0, index).map(({ final }) => final), 'a later tool call does not demote an earlier turn or publish interim text')
+    const previous = turns.slice(0, index).map(({ final }) => final)
+    const [end, selection] = turn.closed
+    for (const entry of [...turn.calls.flat(), ...turn.answer, end]) {
+      chat.append([entry])
+      assert.deepEqual(chat.replies(), previous, 'neither activity nor a completed turn alone publishes the last assistant text: ' + entry.event.type)
     }
-    chat.append(turn.answer)
-    assert.deepEqual(chat.replies(), turns.slice(0, index).map(({ final }) => final), 'a settled step is not yet a completed reply')
-    chat.append(turn.closed)
+    chat.append([selection])
     assertGrouping(chat, turns.slice(0, index + 1))
   }
   const reloaded = await projection(t, boundary, true)
@@ -231,7 +233,8 @@ test('chat tool grouping: short and long final Markdown are bubbles outside tool
 })
 
 const SEND = Object.freeze({
-  turn: Object.freeze({ first: 1, next: 2, wake: 3, fallback: 4 }),
+  turn: Object.freeze({ first: 1, next: 2, wake: 3, stopped: 4, fallback: 5 }),
+  stop: Object.freeze({ kind: 'aborted', reason: { kind: 'user' } }),
   step: Object.freeze({ tool: 1, final: 2 }),
   nestedResult: 'tool/ptc-dispatch', program: 'run_code',
   first: '**Checking now.**',
@@ -268,9 +271,9 @@ function messageTranscript() {
     return closed
   }
   const call = (id, name, args) => ({ type: GROUPING.toolKind, id, name, arguments: args })
-  const startTools = (turn, calls) => {
+  const startTools = (turn, calls, prefix = []) => {
     const step = SEND.step.tool
-    return [stepEvent(GROUPING.stepStart, turn, step), assistant(turn, step, calls), ...calls.map(({ id, name, arguments: args }) =>
+    return [stepEvent(GROUPING.stepStart, turn, step), assistant(turn, step, [...prefix, ...calls]), ...calls.map(({ id, name, arguments: args }) =>
       record(F.call, { turn, step, callId: id, name, arguments: args }))]
   }
   const nativeResult = (turn, toolCallId, { body, shown, isError = false }) => record(GROUPING.result, {
@@ -289,7 +292,7 @@ function messageTranscript() {
     const close = [stepEvent(GROUPING.stepEnd, turn, SEND.step.tool), ...final(turn, options.final ?? SEND.duplicate, options.publish)]
     return { open, tools, settlements, close }
   }
-  const { first, next, wake, fallback } = SEND.turn
+  const { first, next, wake, stopped, fallback } = SEND.turn
   const firstTurn = native(first, [{ body: SEND.first }, { body: SEND.image }, { body: SEND.image }])
   const nextTurn = native(next, [{ body: SEND.image }])
   const wakeOpen = opening(wake, SEND.taskboard, SEND.wakeText)
@@ -304,9 +307,15 @@ function messageTranscript() {
     open: wakeOpen, tools: [...programStart, nestedStart], settlements: [nestedResult],
     close: [nativeResult(wake, program.id, { shown: true }), stepEvent(GROUPING.stepEnd, wake, SEND.step.tool), ...final(wake, SEND.duplicate)],
   }
+  const lookup = call('lookup-' + stopped, GROUPING.tool, SEND.programArgs)
+  const stoppedTurn = {
+    open: opening(stopped), tools: startTools(stopped, [lookup], [text(F.draft)]),
+    settlements: [nativeResult(stopped, lookup.id, {})],
+    close: [stepEvent(GROUPING.stepEnd, stopped, SEND.step.tool), record(F.end, { turn: stopped, reason: SEND.stop })],
+  }
   const fallbackTurn = native(fallback, [{ body: SEND.failed, shown: false, isError: true }, { body: SEND.blank, shown: false }],
     { final: SEND.fallback, publish: true })
-  return [firstTurn, nextTurn, wakeTurn, fallbackTurn]
+  return [firstTurn, nextTurn, wakeTurn, stoppedTurn, fallbackTurn]
 }
 
 const historyOf = (turns) => turns.flatMap(({ open, tools, settlements, close }) => [...open, ...tools, ...settlements, ...close])
@@ -315,7 +324,7 @@ test('message_user UI: every delivered Markdown bubble survives live appends, la
   const boundary = { ...F.boundary, afterSeq: 0, lastLegacyTurn: 0 }
   const chat = await projection(t, boundary, true)
   const turns = messageTranscript()
-  const deliveries = [[SEND.first, SEND.image, SEND.image], [SEND.image], [SEND.wake], [null, null]]
+  const deliveries = [[SEND.first, SEND.image, SEND.image], [SEND.image], [SEND.wake], [null], [null, null]]
   const expected = [...deliveries.flat().filter((text) => text !== null), SEND.fallback]
   const visible = []
   chat.replace([])
@@ -328,9 +337,16 @@ test('message_user UI: every delivered Markdown bubble survives live appends, la
       if (text !== null) visible.push(text)
       assert.deepEqual(chat.replies(), visible, 'only a successful send adds a separate bubble, with exact Markdown')
     }
-    chat.append(close)
-    if (index === turns.length - 1) visible.push(SEND.fallback)
-    assert.deepEqual(chat.replies(), visible, 'same-turn finals never duplicate delivery; without delivery the final still appears')
+    for (const entry of close) {
+      chat.append([entry])
+      if (entry.event.type === F.marker) visible.push(SEND.fallback)
+      assert.deepEqual(chat.replies(), visible, 'a send suppresses the same-turn final; only the selected fallback can appear')
+    }
+    if (close.at(-1).event.data.turn === SEND.turn.stopped) {
+      const refreshed = await projection(t, boundary, true)
+      refreshed.replace(historyOf(turns.slice(0, index + 1)))
+      assert.deepEqual(refreshed.replies(), visible, 'refresh immediately after Stop preserves sent bubbles without fabricating an answer')
+    }
   }
   assert.deepEqual(chat.replies(NAV_PAGE.other), [], 'another session cannot render the coordinator bubbles')
   const topLevel = chat.flow().filter((node) => !Array.isArray(node) && node.kind === F.kind && node.visibility !== 'hidden')
