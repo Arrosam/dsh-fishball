@@ -7,7 +7,7 @@ import { ID, LIMITS } from './constants/persistence.js'
 import { PROJECT } from './constants/projects.js'
 import { INITIAL_STATUSES, isClosed, isWatching, STATUS, STATUSES, TASK_DEFAULTS, TASK_KIND } from './constants/statuses.js'
 import { CODE, REMOVED_STATUS_HINT, TRANSITION_CODE, TRANSITION_HINT } from './constants/transitions.js'
-import { checkFields, checkVersion, invalid, isRecord, refusal, revisedTask, taskText, transitionError } from './input.js'
+import { checkFields, checkVersion, invalid, isRecord, nonblank, refusal, revisedTask, taskText, transitionError } from './input.js'
 import { HOOK, normalizeBlock } from './blocks.js'
 import { transitionRefusal } from './rules.js'
 import { normalizeReview } from './reviews.js'
@@ -112,6 +112,9 @@ export function addTasks(doc, args, at, newId, maxOpen = DEFAULT_LIMITS.openTask
       title: TASK_FIELD.title(fields.title, path + '.title'), note: TASK_FIELD.note(fields.note, path + '.note'),
       status: initialStatus(given.status, path + '.status'),
       version: LIMITS.firstVersion, createdAt: at, updatedAt: at,
+    }
+    for (const field of BRIEF_FIELDS) {
+      if (!nonblank(given[field])) invalid(path + '.' + field)
     }
     // blocked needs its block and in_progress takes none: a hook-less block would never resolve or wake Fishball.
     const blockField = path + '.block'

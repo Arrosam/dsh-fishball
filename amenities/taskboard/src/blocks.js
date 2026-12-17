@@ -1,7 +1,7 @@
 /** Authored blocks are additive task data; old waiting/routine blocks have no explicit hook. */
 import { isWatching, STATUS, WATCH_STATE } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
-import { explicitInstant, extraKey, invalid, isRecord, refusal, taskText } from './input.js'
+import { explicitInstant, extraKey, invalid, isRecord, nonblank, refusal, taskText } from './input.js'
 import { revisedUnit, unitOf, unitsOf, withTask } from './tasks.js'
 import { firedWatch } from './watches.js'
 
@@ -27,7 +27,6 @@ export const dependencyStatus = (task) => (task === undefined ? null : isWatchin
 /** The resolution evidence of a met dependency. */
 const metDetails = (task) => ({ taskId: task.id, ...(isWatching(task) ? { fired: true } : {}) })
 
-const nonblank = (value) => typeof value === 'string' && value.trim() !== ''
 const optional = (value, predicate) => value === undefined || predicate(value)
 
 /** Question data only: a task block cannot grant permissions or supply its own card identity. */

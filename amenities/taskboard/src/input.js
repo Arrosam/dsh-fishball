@@ -17,6 +17,7 @@ export function refusalValue(error) {
 }
 
 export const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
+export const nonblank = (value) => typeof value === 'string' && value.trim() !== ''
 export const extraKey = (record, keys) => Object.keys(record).find((key) => !keys.includes(key))
 
 /** A record with only `keys`; a stray key is refused by name (under `field` when given) before any value is read. */
