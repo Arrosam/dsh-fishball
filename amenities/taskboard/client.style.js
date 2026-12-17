@@ -67,6 +67,7 @@ window.__ModuleLoader__.load({
         `li.${S.exit}:not(.${S.homeRow}){animation-duration:${M.surface.ms}ms;animation-timing-function:${M.surface.easing}}`,
         `.${S.move}{animation:${S.move} ${M.move.ms}ms ${M.move.easing}}`,
         `.${S.recolor}{animation:${S.recolor} ${M.surface.ms}ms ${M.surface.easing}}`,
+        `.${S.groupToggle}.${S.recolor}{${BOARD.cssVar.tone}:var(--dsw-alias-label-secondary);color:${toneVar};transition:none}`,
         `:is(${CHANGING.join(',')}){transition-property:${BOARD.cssVar.tone},background-color,border-color,color,opacity,box-shadow,transform;transition-duration:${M.change.ms}ms}`,
         // Important: the reduced-motion choice beats every motion rule above, whatever its specificity.
         `@media ${M.query}{.${S.root},.${S.root} *{animation:none!important;transition:none!important}}`,

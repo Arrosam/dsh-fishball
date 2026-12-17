@@ -170,6 +170,7 @@ window.__ModuleLoader__.load({
             if (row.hook === HOOK.homeRow || !next.has(row.value)) row.exit = exitCopyOf(row.node)
             row.tone = toneOf(row.node)
             row.status = attr(row.node, HOOK.status)
+            if (row.hook === HOOK.task) row.destination = next.get(row.value)
           }
           return { rows, visible, rect, port, active, status, offset: root.scrollTop, animate, changed, before }
         }
@@ -225,15 +226,20 @@ window.__ModuleLoader__.load({
         animateChanges(root, { rows, rect, port, before: previous }, live) {
           // Only what was in view carries its place (and a row its exit copy and colour): getSnapshotBeforeUpdate.
           const before = new Map(rows.filter((row) => row.seen).map((row) => [keyOf(row), row]))
+          const folded = new Map()
           for (const [key, old] of before) {
             const node = live.get(key)
+            // A folded group mounts no cards. Its live heading takes the single update instead;
+            // expanding it later is just a disclosure, not another status transition.
+            if (!node && old.destination && old.destination !== old.status) folded.set(old.destination, old)
             if (old.exit && (!node || !inPort(rowFace(node).getBoundingClientRect(), port))) this.animateExit(root, old, rect)
           }
           for (const [key, node] of live) {
             const mark = markOf(node)
             const row = isRow(mark)
-            const old = before.get(key)
-            const restatus = row && old && old.status !== attr(node, HOOK.status)
+            const source = !row && folded.get(mark.value)
+            const old = source || before.get(key)
+            const restatus = source || (row && old && old.status !== attr(node, HOOK.status))
             const seen = rowFace(node).getBoundingClientRect()
             if (!inPort(seen, port) && !restatus) continue
             if (!old) {
