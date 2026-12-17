@@ -16,12 +16,11 @@
  * Deterministic: the only clock is the injected `now`, sampled on the storage writer when a
  * record is added (ARCH "Input contract"); no timer lives here.
  */
-import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { WAKE_CLASS, WAKE_ORIGIN, WAKE_ORIGIN_RULE, WAKE_REFUSAL, WAKE_RELEASE, wakeClassOf } from 'fishball-shared/wake-source'
 import { WAKE_QUEUE } from '../../contracts/constants.js'
 import { journalLimits } from '../manager/journal-limits.js'
-import { MAIN_TARGET, WAKE_STORE, validRequest, wakeRefusal, wakeTarget } from './store.js'
+import { MAIN_TARGET, WAKE_STORE, digest, matchesTarget, newHash, prefixOf, validRequest, wakeRefusal, wakeTarget } from './store.js'
 
 const plain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const text = (value) => typeof value === 'string' && value !== ''
@@ -41,8 +40,6 @@ function jsonSnapshot(value) {
   return Object.freeze(Object.fromEntries(Object.keys(value).sort().map((key) => [key, jsonSnapshot(value[key])])))
 }
 
-const newHash = () => createHash(WAKE_STORE.messageIdDigest)
-const digest = (value) => newHash().update(value).digest(WAKE_STORE.messageIdDigestEncoding)
 // Bind each compact receipt to its exact member without retaining the payload itself.
 const bindingOf = ({ target, seq, origin, class: kind, source, key }, ref) =>
   digest(JSON.stringify([target.sessionId, seq, origin, kind, source, key, jsonSnapshot(ref ?? null)]))
@@ -73,11 +70,6 @@ export const inputsOf = (events) => Object.freeze((Array.isArray(events) ? event
 const SEQUENCE_SEPARATOR = ','
 const idFromDigest = (hash, prefix) => prefix + hash.slice(0, WAKE_STORE.messageIdDigestChars)
 const ordered = (seqs) => seqs.every((seq, i) => Number.isSafeInteger(seq) && seq >= WAKE_STORE.firstSeq && (!i || seq > seqs[i - 1]))
-
-const TARGET_SEPARATOR = '_'
-// The prefix lets even an untracked settlement reject a foreign message after a crash.
-const prefixOf = (target) => target.sessionId === undefined ? WAKE_STORE.messageIdPrefix
-  : WAKE_STORE.messageIdPrefix + digest(target.sessionId).slice(0, WAKE_STORE.messageIdDigestChars) + TARGET_SEPARATOR
 
 /**
  * The composite message id of a handoff: the destination prefix plus a digest of its member
@@ -319,7 +311,6 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
   })
 
   function consumer(target) {
-    const prefix = prefixOf(target)
     const here = (record) => record.target.sessionId === target.sessionId
     const trackedBy = (id) => {
       const records = handoffs.get(id)
@@ -419,7 +410,7 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
        */
       async settle(messageId, outcome, seqs, dismissed = [], request) {
         if (!text(messageId) || !Object.values(WAKE_STORE.outcome).includes(outcome)) invalid()
-        if (!messageId.startsWith(prefix) || messageId.length !== prefix.length + WAKE_STORE.messageIdDigestChars) return null
+        if (!matchesTarget(target, messageId)) return null
         const continuation = request && Object.freeze({ ...request })
         if (continuation && (continuation.messageId !== messageId || !validRequest(target, continuation))) invalid()
         const tracked = trackedBy(messageId)

@@ -15,6 +15,7 @@
  * Nothing runs on the writer but the reducer it is given: no activation, provider, producer
  * callback, journal flush, host flush or session clear (ARCH). Reducers are synchronous.
  */
+import { createHash } from 'node:crypto'
 import { WAKE_ORIGIN_RULE, WAKE_REFUSAL } from 'fishball-shared/wake-source'
 
 /**
@@ -84,8 +85,21 @@ const validTarget = (target) => plain(target) && Object.hasOwn(target, 'kind') &
 
 /** Only new producer inputs may omit a target. Stored records must always name one. */
 export function wakeTarget(target = MAIN_TARGET) {
-  if (!validTarget(target)) throw wakeRefusal(WAKE_REFUSAL.invalid)
-  return target.kind === TARGET.main ? MAIN_TARGET : Object.freeze({ kind: TARGET.task, sessionId: target.sessionId })
+  const copy = plain(target) && { ...target }
+  if (!validTarget(copy)) throw wakeRefusal(WAKE_REFUSAL.invalid)
+  return copy.kind === TARGET.main ? MAIN_TARGET : Object.freeze(copy)
+}
+
+export const newHash = () => createHash(WAKE_STORE.messageIdDigest)
+export const digest = (value) => newHash().update(value).digest(WAKE_STORE.messageIdDigestEncoding)
+const TARGET_SEPARATOR = '_'
+// The prefix lets even an untracked settlement reject a foreign message after a crash.
+export const prefixOf = (target) => target.sessionId === undefined ? WAKE_STORE.messageIdPrefix
+  : WAKE_STORE.messageIdPrefix + digest(target.sessionId).slice(0, WAKE_STORE.messageIdDigestChars) + TARGET_SEPARATOR
+
+export function matchesTarget(target, messageId) {
+  const prefix = prefixOf(target)
+  return text(messageId) && messageId.startsWith(prefix) && messageId.length === prefix.length + WAKE_STORE.messageIdDigestChars
 }
 
 /** A stored record: see queue.js `recordOf`. Its class must be one its origin's rule allows. */
@@ -96,13 +110,20 @@ const validRecord = (record) => plain(record) && validTarget(record.target) && w
   && (record.payloadRef === undefined || plain(record.payloadRef))
 const validTerminal = (entry) => plain(entry) && validTarget(entry.target) && whole(entry.seq)
   && text(entry.source) && text(entry.key) && text(entry.print) && OUTCOMES.has(entry.outcome)
-  && (entry.messageId === null || (text(entry.messageId) && text(entry.binding)))
-const validSettled = (entry) => plain(entry) && validTarget(entry.target) && text(entry.messageId) && OUTCOMES.has(entry.outcome)
+  && (entry.messageId === null || (matchesTarget(entry.target, entry.messageId) && text(entry.binding)))
+const validSettled = (entry) => plain(entry) && validTarget(entry.target) && matchesTarget(entry.target, entry.messageId) && OUTCOMES.has(entry.outcome)
   && Array.isArray(entry.members) && entry.members.length > 0
   && entry.members.every((member) => validRecord(member) && member.target.sessionId === entry.target.sessionId)
 
-export const validRequest = (target, request) => plain(request) && text(request.messageId) && text(request.sessionId)
+export const validRequest = (target, request) => plain(request) && matchesTarget(target, request.messageId) && text(request.sessionId)
   && (target.sessionId === undefined || request.sessionId === target.sessionId)
+
+// DSH returns the parsed snapshot by reference. Keep reopened records as immutable as new ones.
+function freezeTree(value) {
+  if (value === null || typeof value !== 'object' || Object.isFrozen(value)) return value
+  for (const child of Object.values(value)) freezeTree(child)
+  return Object.freeze(value)
+}
 
 /** Structural checks only: corrupt data is refused (never repaired), so nothing is guessed from it. */
 function assertState(value) {
@@ -114,11 +135,28 @@ function assertState(value) {
     if (awaiting.has(entry.target.sessionId)) broken()
     awaiting.add(entry.target.sessionId)
   }
-  if (!Array.isArray(value.pending) || !value.pending.every((record) => validRecord(record) && record.seq < value.nextSeq)) broken()
-  if (!Array.isArray(value.settled) || !value.settled.every(validSettled)) broken()
-  if (!Array.isArray(value.terminal) || !value.terminal.every(validTerminal)) broken()
+  // Claims and deletions use global seqs; a collision would affect both destinations.
+  if (!Array.isArray(value.pending) || !Array.isArray(value.terminal) || !Array.isArray(value.settled)) broken()
+  let previous = WAKE_STORE.firstSeq - 1
+  const seen = new Map()
+  for (const record of value.pending) {
+    if (!validRecord(record) || record.seq <= previous || record.seq >= value.nextSeq) broken()
+    seen.set(record.seq, null)
+    previous = record.seq
+  }
+  for (const entry of value.terminal) {
+    if (!validTerminal(entry) || entry.seq < WAKE_STORE.firstSeq || entry.seq >= value.nextSeq || seen.has(entry.seq)) broken()
+    seen.set(entry.seq, entry.messageId)
+  }
+  for (const entry of value.settled) {
+    if (!validSettled(entry)) broken()
+    for (const member of entry.members) {
+      if (seen.get(member.seq) !== entry.messageId) broken()
+      seen.delete(member.seq)
+    }
+  }
   if (!(value.migration === null || plain(value.migration))) broken()
-  return value
+  return freezeTree(value)
 }
 
 /** A schema in zod's shape (defineDomain probes `safeParse(null)` on a global, which must fail). */
