@@ -74,7 +74,9 @@ function roundTrip(label, prepare) {
 const complete = roundTrip('tb-brief-pair', async (tb) => {
   const params = await tb.call('toolParameters', { sessionId: tb.manager, name: TOOL.add })
   const tasks = params.properties.tasks
-  assert.equal(tasks.type, 'array')
+  // This parameter accepts free JSON. The work item contract belongs in its description.
+  evidence('tb-brief-description', tasks.description)
+  assert.equal(typeof tasks.description, 'string')
   for (const field of FIELDS) {
     assert.match(tasks.description, new RegExp('\\b' + field + '\\b'))
     assert.ok(!tasks.description.includes(field + '?'), field + ' is not optional')
