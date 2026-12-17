@@ -195,10 +195,10 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   function pruneLane(lane) {
     if (closed || lane.target === MAIN_TARGET) return
     if (lane.bound || lane.timer || lane.posted || lane.activating || lane.waitingGate
-      || lane.dispatchPaused || lane.backoffUntilMs > now() || lane.recovery !== undefined
+      || lane.dispatchPaused || lane.backoffUntilMs > now()
       || lane.frozen.size || lane.drained.size || lane.writes.size || lane.listeners.size) return
     try {
-      if (lane.queue.pending().length || lane.queue.awaitingRequest() || lane.queue.unapplied().length) return
+      if (needsResume(lane) || lane.queue.pending().length || lane.queue.awaitingRequest() || lane.queue.unapplied().length) return
     } catch {
       return
     }
@@ -627,7 +627,10 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     } else if (event.type === HOST.turnEnd) {
       // A live turn end (including Stop) is not a process crash.
       const request = lane.queue.awaitingRequest()
-      if (request) track(lane, lane.queue.finishRequest(request.messageId))
+      if (request) {
+        if (lane.recovery?.messageId === request.messageId) lane.recovery = undefined
+        track(lane, lane.queue.finishRequest(request.messageId))
+      }
       publish(lane, Object.freeze({
         sessionId: agent.id,
         turn: event.data?.turn ?? lane.turn?.turn,
@@ -645,6 +648,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   // DSH has completed session/flush. Commit dispatch before entering the adapter,
   // not at turn end (a crash inside the adapter must not repeat the request).
   async function* dispatch(lane, messageId, next) {
+    if (lane.recovery?.messageId === messageId) lane.recovery = undefined
     await lane.queue.finishRequest(messageId)
     yield* next()
   }
@@ -676,12 +680,14 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   return Object.freeze({
     /** A source's policy changed without a queue write (e.g. consent or a durable Stop). */
     recheck(target) {
+      if (closed) return
       if (target === undefined) postAll()
       else postLane(laneFor(target))
     },
     // A stop creates an idle edge before commit. Keep the binding and pending
     // records intact, but do not start another turn on that edge.
     pauseDispatch(paused, target = MAIN_TARGET) {
+      if (closed) return
       const lane = laneFor(target)
       lane.dispatchPaused = paused
       if (!paused) postLane(lane)
@@ -698,7 +704,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       const unregister = queue.registerSource({
         origin: view.origin,
         isCurrent: view.isCurrent,
-        settle: (record, outcome) => track(lanes.get(record.target.sessionId), view.settle(record, outcome, reasons.get(record.seq))),
+        settle: (record, outcome) => track(closed ? undefined : laneFor(record.target), view.settle(record, outcome, reasons.get(record.seq))),
       })
       views.set(view.origin, view)
       return () => { unregister(); if (views.get(view.origin) === view) views.delete(view.origin) }
@@ -761,6 +767,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     },
     /** Calls `listener(ManagerTurnEnd)` off the publication stack for every turn end of the target's bound session. Returns the unsubscribe. */
     onTurnEnd(listener, target = MAIN_TARGET) {
+      if (closed) return () => {}
       const lane = laneFor(target)
       lane.listeners.add(listener)
       return () => {
