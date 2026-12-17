@@ -111,6 +111,11 @@ class Drop extends TaskClose {
 /** The decision wakes Fishball; only a cleanup exception needs separate context. */
 class TaskApproval extends TaskClose {
   get ownerApproval() { return true }
+  apply(doc, task, _target, at) {
+    // The writer has rechecked this review and version. Keep its text, never its decision token.
+    const { whatToReview, howToVerify } = task.review
+    return withChange(doc, task, { status: this.parts.to[0], approvedReview: { whatToReview, howToVerify } }, at)
+  }
   /** A final review closes the task only after its procedure's last stage, even one filed before that was checked (step reviews are StepApproval's). */
   decisionBlock(task) {
     const refused = finalApprovalRefusal(task, this.parts.to[0], this.parts.procedureHint)
