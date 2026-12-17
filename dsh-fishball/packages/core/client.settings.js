@@ -644,9 +644,18 @@ window.__ModuleLoader__.load({
       const immediate = useImmediate(card)
       const stored = at(card.value, SHARED.path.highRisk)
       const checked = typeof stored === 'boolean' ? stored : SHARED.highRiskDefault
+      // Native disabled would blur the button. Ignore repeat activation until DSH settles
+      // the mutation; keep checked (and therefore the thumb) on the actual form value.
+      const writing = React.useRef(false)
+      const toggle = async (on) => {
+        if (writing.current || on === checked) return
+        writing.current = true
+        try { await immediate.save([op(SHARED.path.highRisk, on)]) }
+        finally { writing.current = false }
+      }
       return h(kit.Card, { k: 'fb.card.approvals', state: card.state, saved: immediate.saved, 'data-fishball-high-risk': true },
         h('style', null, APPROVAL_MOTION),
-        h(kit.Row, { k: 'fb.highRisk' }, h(kit.Line, null, h(kit.Switch, { checked, label: kit.copy.label('fb.highRisk'), disabled: card.disabled, onChange: (on) => void immediate.save([op(SHARED.path.highRisk, on)]) }))),
+        h(kit.Row, { k: 'fb.highRisk' }, h(kit.Line, null, h(kit.Switch, { checked, label: kit.copy.label('fb.highRisk'), disabled: card.disabled, onChange: toggle }))),
         immediate.error)
     }
 
