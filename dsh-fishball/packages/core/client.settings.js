@@ -367,15 +367,17 @@ window.__ModuleLoader__.load({
     /** A card whose control saves at once, with its ✓ Saved and a failed-save line. */
     function useImmediate(card) {
       const [saved, flash] = card.kit.useSavedFlash()
-      const [failed, setFailed] = React.useState(false)
+      const [accepted, setAccepted] = React.useState(null)
       const save = async (ops) => {
+        // A second save can start before the previous Saved flash expires.
+        setAccepted(null)
         const ok = await card.write(ops)
-        setFailed(!ok)
+        setAccepted(ok)
         if (ok) flash()
         return ok
       }
-      const error = failed ? h(card.kit.FieldError, { text: card.t('saveFailed') }) : null
-      return { saved, save, error }
+      const error = accepted === false ? h(card.kit.FieldError, { text: card.t('saveFailed') }) : null
+      return { saved: saved && accepted === true, save, error }
     }
 
     /** A staged card over plain text fields at nested paths (identity, links, advanced). */
@@ -633,13 +635,29 @@ window.__ModuleLoader__.load({
 
     // ---- Approvals & wake
 
+    // rc.2 Switch already moves its thumb on aria-checked changes. Retiming that transform keeps
+    // the snapshot as the sole trigger: no entrance on mount and no replay on a repeated value.
+    // Sample the ask deck push spring (ζ .58, 2.7 Hz over 640 ms) at the shorter kit duration.
+    const APPROVAL_MOTION = '[data-fishball-high-risk] [role=switch] > span{transition:transform var(--fbk-dur-3) linear(0,0.174,0.506,0.809,1.005,1.093,1.105,1.078,1.042,1.012,0.995,0.989,0.989,0.993,0.997,0.999,1)}'
+      + '@media (prefers-reduced-motion:reduce){[data-fishball-high-risk] [role=switch] > span{transition:none}}'
+
     function ApprovalsCard({ card }) {
       const { kit } = card
       const immediate = useImmediate(card)
       const stored = at(card.value, SHARED.path.highRisk)
       const checked = typeof stored === 'boolean' ? stored : SHARED.highRiskDefault
+      // Native disabled would blur the button. Ignore repeat activation until DSH settles
+      // the mutation; keep checked (and therefore the thumb) on the actual form value.
+      const writing = React.useRef(false)
+      const toggle = async (on) => {
+        if (writing.current || on === checked) return
+        writing.current = true
+        try { await immediate.save([op(SHARED.path.highRisk, on)]) }
+        finally { writing.current = false }
+      }
       return h(kit.Card, { k: 'fb.card.approvals', state: card.state, saved: immediate.saved, 'data-fishball-high-risk': true },
-        h(kit.Row, { k: 'fb.highRisk' }, h(kit.Line, null, h(kit.Switch, { checked, label: kit.copy.label('fb.highRisk'), disabled: card.disabled, onChange: (on) => void immediate.save([op(SHARED.path.highRisk, on)]) }))),
+        h('style', null, APPROVAL_MOTION),
+        h(kit.Row, { k: 'fb.highRisk' }, h(kit.Line, null, h(kit.Switch, { checked, label: kit.copy.label('fb.highRisk'), disabled: card.disabled, onChange: toggle }))),
         immediate.error)
     }
 
