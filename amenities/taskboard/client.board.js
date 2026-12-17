@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
   chunk: 'client.board.js',
   factory() {
     function part({
-      React, h, ui, BOARD, en, zh, S, HOOK, css, list, request, useLanguage, useWrite, isOpen, openOf, isCompleted,
+      React, h, ui, BOARD, en, zh, S, HOOK, css, list, marked, request, useLanguage, useWrite, isOpen, openOf, isCompleted,
       openStatusesOf, statusText, classes, joinText, countLabel, projectTarget, button, iconButton, native, Notice, Empty,
       Section, Fish, SessionList, runningOf, liveState, countText, tallyText, Glyph, FolderIcon, Root, createFeed,
       useFeed, Corner, Screen, BoardPane, usePlaces, FlowIcon, TaskFlow, ProcedureLibrary, draftOf,
@@ -243,6 +243,12 @@ window.__ModuleLoader__.load({
           },
         })
         const { screen, here, visit, go, trailTo } = places
+        // Focus belongs to the owner opening Drop, not a later live regroup that remounts its card.
+        React.useLayoutEffect(() => {
+          if (pending?.kind !== BOARD.owner.drop.name) return
+          const confirm = places.scrollport.rootRef.current?.querySelector(marked(HOOK.confirm))
+          confirm?.querySelector(marked(HOOK.action))?.focus({ preventScroll: true })
+        }, [pending])
         const clock = React.useMemo(() => clockOf(board, language), [board.timeZone, board.now, language])
         const { quote, quoteProject, tip } = useQuote({ t, write, inputActions, rootRef: places.scrollport.rootRef })
         const deletion = useProjectDelete({ t, write, forest, places, titleId: id + '-delete' })
