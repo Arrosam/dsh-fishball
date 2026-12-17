@@ -4,6 +4,7 @@
 // SCHEDULE.wakeGapMs is gone); core now owns idle timing, so here a stop
 // wakes at once however soon after the last wake; TEST_INTERVAL_MS is only test spacing.
 import assert from 'node:assert/strict'
+import { WORK_BRIEF } from './work-brief.mjs'
 import { setImmediate } from 'node:timers/promises'
 import test from 'node:test'
 import { addTasks } from '../src/board.js'
@@ -36,7 +37,7 @@ function finished(doc, taskId, stepId, newId) {
 /** Row (a): Prep done; in stage 2 A had a session and is done (released), B never had one (v4: in_progress, unstaffed). */
 function gatedBoard() {
   const newId = ids()
-  let doc = addTasks(emptyDoc(), { tasks: [{ title: TITLE, status: STATUS.inProgress, procedure: PROCEDURE }] }, START, newId).doc
+  let doc = addTasks(emptyDoc(), { tasks: [{ ...WORK_BRIEF, title: TITLE, status: STATUS.inProgress, procedure: PROCEDURE }] }, START, newId).doc
   const taskId = doc.tasks[0].id
   const stage = (i) => doc.tasks[0].procedure.stages[i].steps.map(({ id }) => id)
   const [prep] = stage(0)

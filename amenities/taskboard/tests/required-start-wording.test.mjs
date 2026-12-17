@@ -8,6 +8,7 @@
 // EP: one wake entry per unit kind that offers staffing (task unattended / unlocked / watching; step unstaffed /
 // unattended / unlocked); each pinned option, and none of the retired wordings, anywhere.
 import assert from 'node:assert/strict'
+import { WORK_BRIEF } from './work-brief.mjs'
 import path from 'node:path'
 import test from 'node:test'
 import { importBound } from 'fishball-test-helpers/bind'
@@ -110,9 +111,9 @@ const unlocked = (unit) => ({ ...unit, status: 'blocked', block: { ...TIME_BLOCK
 function board() {
   const newId = ids()
   const added = addTasks(emptyDoc(), { tasks: [
-    { title: 'fbtest unattended', status: 'in_progress' },
-    { title: 'fbtest waits', status: 'blocked', block: TIME_BLOCK },
-    { title: 'fbtest procedure', status: 'in_progress', procedure: { name: 'fbtest proc', stages: [{ steps: [{ name: 'A' }] }] } },
+    { ...WORK_BRIEF, title: 'fbtest unattended', status: 'in_progress' },
+    { ...WORK_BRIEF, title: 'fbtest waits', status: 'blocked', block: TIME_BLOCK },
+    { ...WORK_BRIEF, title: 'fbtest procedure', status: 'in_progress', procedure: { name: 'fbtest proc', stages: [{ steps: [{ name: 'A' }] }] } },
   ] }, START, newId)
   const saved = saveWatch(added.doc, WATCH, { at: START, newId })
   const watched = armWatchingTask(saved.doc, { task: { title: 'fbtest watcher' } }, saved.hook, START, newId)

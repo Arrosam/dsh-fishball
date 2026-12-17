@@ -6,6 +6,7 @@
  * last options argument; a refused write throws an error with `code: 'limit-reached'` (a returned `{ok:false, code}` also counts).
  */
 import { pruneClosedTasks } from '../../src/prune.js'
+import { WORK_BRIEF } from '../work-brief.mjs'
 import { addTasks, armWatchingTask, updateTask } from '../../src/board.js'
 import { emptyDoc } from '../../src/store.js'
 import { saveWatch } from '../../src/watches.js'
@@ -35,7 +36,7 @@ export function board(limits = LIMITS) {
     get doc() { return state.doc },
     limits,
     /** Adds `n` in_progress work tasks in one call (v4: a status is required, todo is gone); answers {code, created}. */
-    add: (n = 1, label = 'task') => attempt(() => addTasks(state.doc, { tasks: Array.from({ length: n }, (_, i) => ({ title: label + ' ' + (at + i), status: 'in_progress' })) }, tick(), newId, limits.maxOpenTasks)),
+    add: (n = 1, label = 'task') => attempt(() => addTasks(state.doc, { tasks: Array.from({ length: n }, (_, i) => ({ ...WORK_BRIEF, title: label + ' ' + (at + i), status: 'in_progress' })) }, tick(), newId, limits.maxOpenTasks)),
     /** v4: a watching task created armed with the saved hook `hookId` (`sourceTaskId` for a taskDone hook); answers {code, task}. */
     addWatching: (hookId, sourceTaskId) => attempt(() => armWatchingTask(state.doc, { task: { title: 'watching ' + at }, ...(sourceTaskId === undefined ? {} : { sourceTaskId }) }, state.doc.watchHooks.find((h) => h.id === hookId), tick(), newId, limits.maxOpenTasks)),
     /** One accepted watching task, returning its id. */

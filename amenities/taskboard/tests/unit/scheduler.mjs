@@ -3,6 +3,7 @@
  * names one settled Fishball turn end (no key re-evaluates against the last one). Shared by poll-watch and wake-persist.
  */
 import { setImmediate } from 'node:timers/promises'
+import { WORK_BRIEF } from '../work-brief.mjs'
 import { addTasks, armWatchingTask, updateTask } from '../../src/board.js'
 import { createScheduler } from '../../src/scheduler.js'
 import { emptyDoc, serialQueue } from '../../src/store.js'
@@ -174,7 +175,7 @@ export const FIXTURE_KIND = Object.freeze({ watching: 'watching', work: 'work' }
  */
 function seedTasks(doc, titles, kind, hook, at, newId) {
   if (kind === FIXTURE_KIND.work) {
-    const added = addTasks(doc, { tasks: titles.map((title) => ({ title, status: 'in_progress' })) }, at, newId)
+    const added = addTasks(doc, { tasks: titles.map((title) => ({ ...WORK_BRIEF, title, status: 'in_progress' })) }, at, newId)
     return { doc: added.doc, ids: added.created.map(({ id }) => id) }
   }
   const ids = []
