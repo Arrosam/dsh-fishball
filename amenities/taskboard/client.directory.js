@@ -166,11 +166,12 @@ window.__ModuleLoader__.load({
           if (animate) for (const row of visible) {
             row.seen = true
             if (!isRow(row)) continue
-            row.exit = exitCopyOf(row.node)
+            // A folded or off-screen destination still owns the task. Never give it a second, outgoing face.
+            if (row.hook === HOOK.homeRow || !next.has(row.value)) row.exit = exitCopyOf(row.node)
             row.tone = toneOf(row.node)
             row.status = attr(row.node, HOOK.status)
           }
-          return { rows, visible, rect, port, active, status, offset: root.scrollTop, animate, changed }
+          return { rows, visible, rect, port, active, status, offset: root.scrollTop, animate, changed, before }
         }
 
         stopMotion() {
@@ -221,26 +222,32 @@ window.__ModuleLoader__.load({
          * row recolours from its old tone, a row coming into view enters, one leaving fades out as an inert copy; a row this
          * frame did not move or restatus keeps any motion still playing (frames come in bursts).
          */
-        animateChanges(root, { rows, rect, port }, live) {
+        animateChanges(root, { rows, rect, port, before: previous }, live) {
           // Only what was in view carries its place (and a row its exit copy and colour): getSnapshotBeforeUpdate.
           const before = new Map(rows.filter((row) => row.seen).map((row) => [keyOf(row), row]))
           for (const [key, old] of before) {
             const node = live.get(key)
-            if (isRow(old) && (!node || !inPort(rowFace(node).getBoundingClientRect(), port))) this.animateExit(root, old, rect)
+            if (old.exit && (!node || !inPort(rowFace(node).getBoundingClientRect(), port))) this.animateExit(root, old, rect)
           }
           for (const [key, node] of live) {
-            const row = isRow(markOf(node))
-            const seen = rowFace(node).getBoundingClientRect()
-            if (!inPort(seen, port)) continue
+            const mark = markOf(node)
+            const row = isRow(mark)
             const old = before.get(key)
-            if (!old) { if (row && !this.animations.has(node)) this.playMotion(node, [S.enter]); continue }
-            const restatus = row && old.status !== attr(node, HOOK.status)
+            const restatus = row && old && old.status !== attr(node, HOOK.status)
+            const seen = rowFace(node).getBoundingClientRect()
+            if (!inPort(seen, port) && !restatus) continue
+            if (!old) {
+              // Scrolling, sorting or unfolding an existing card is not an arrival.
+              if (row && (mark.hook === HOOK.homeRow || !previous.has(mark.value)) && !this.animations.has(node)) this.playMotion(node, [S.enter])
+              continue
+            }
             if (seen.top === old.rect.top && !restatus) continue
             // Its layout changed: a running motion stops, and it moves on from where it was seen.
             this.animations.get(node)?.stop()
             const delta = old.rect.top - rowFace(node).getBoundingClientRect().top
-            const motions = [delta ? [S.move, { [BOARD.motion.fromY]: delta + 'px' }] : null, restatus ? [S.recolor, { [BOARD.motion.fromTone]: old.tone }] : null].filter(Boolean)
-            if (motions.length > 0) this.playMotion(node, motions.map(([name]) => name), Object.assign({}, ...motions.map(([, properties]) => properties)))
+            const position = { [BOARD.motion.fromY]: delta + 'px' }
+            if (restatus) this.playMotion(node, [S.recolor], { ...position, [BOARD.motion.fromTone]: old.tone })
+            else if (delta) this.playMotion(node, [S.move], position)
           }
         }
 

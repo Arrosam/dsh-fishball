@@ -59,12 +59,13 @@ window.__ModuleLoader__.load({
         `.${S.root} details::details-content{block-size:0;opacity:0;overflow:clip;transition:block-size ${M.exit.ms}ms ${M.exit.easing},opacity ${M.exit.ms}ms ${M.exit.easing},content-visibility ${M.exit.ms}ms ${M.exit.easing} allow-discrete}`,
         `.${S.root} details[open]::details-content{block-size:auto;opacity:1;transition-duration:${M.enter.ms}ms;transition-timing-function:${M.enter.easing}}`,
         `@keyframes ${S.move}{from{transform:translateY(var(${M.fromY}))}}`,
-        `@keyframes ${S.recolor}{from{${BOARD.cssVar.tone}:var(${M.fromTone})}}`,
+        // One timeline even when React replaced the row. The chip normally declares its own tone.
+        `@keyframes ${S.recolor}{from{transform:translateY(var(${M.fromY}));${BOARD.cssVar.tone}:var(${M.fromTone})}}`,
+        `.${S.root} .${S.recolor} [${HOOK.chip}]{${BOARD.cssVar.tone}:inherit;transition:none}`,
         `.${S.enter}{animation:${S.enter} ${M.enter.ms}ms ${M.enter.easing} backwards}`,
         `.${S.exit}{animation:${S.exit} ${M.exit.ms}ms ${M.exit.easing} forwards}`,
         `.${S.move}{animation:${S.move} ${M.move.ms}ms ${M.move.easing}}`,
-        `.${S.recolor}{animation:${S.recolor} ${M.change.ms}ms}`,
-        `.${S.move}.${S.recolor}{animation:${S.move} ${M.move.ms}ms ${M.move.easing},${S.recolor} ${M.change.ms}ms}`,
+        `.${S.recolor}{animation:${S.recolor} ${M.surface.ms}ms ${M.surface.easing}}`,
         `:is(${CHANGING.join(',')}){transition-property:${BOARD.cssVar.tone},background-color,border-color,color,opacity,box-shadow,transform;transition-duration:${M.change.ms}ms}`,
         // Important: the reduced-motion choice beats every motion rule above, whatever its specificity.
         `@media ${M.query}{.${S.root},.${S.root} *{animation:none!important;transition:none!important}}`,

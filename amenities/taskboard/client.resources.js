@@ -19,7 +19,9 @@ window.__ModuleLoader__.load({
           query: '(prefers-reduced-motion: reduce)',
           enter: Object.freeze({ ms: 160, easing: 'ease-out' }),
           exit: Object.freeze({ ms: 100, easing: 'ease-in' }),
-          move: Object.freeze({ ms: 160, easing: 'ease-out' }),
+         move: Object.freeze({ ms: 160, easing: 'ease-out' }),
+          // Samples of the ask deck surface spring (ζ = 0.9, 3.2 Hz), settled at the last frame.
+          surface: Object.freeze({ ms: 420, easing: 'linear(0,.1017,.2989,.4984,.6637,.7867,.8718,.9272,.9614,.9815,.9925,.998,1.0005,1.0014,1.0015,1.0013,1)' }),
           change: Object.freeze({ ms: 120 }),
           entryPx: 6,
           fromY: '--fb-tb-from-y', fromTone: '--fb-tb-from-tone',
