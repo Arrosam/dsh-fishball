@@ -30,6 +30,10 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   `blocked` task stays unopened until a session is attached to a first-stage step; on a watching task
   it is the reaction, opened when the watch fires. After the last stage the
   task files its final review, which the owner Accepts.
+- **Acceptance evidence**: the board and `taskboard_read` return the last accepted final review as
+  read-only `approvedReview: {whatToReview, howToVerify}` when recorded. It contains neither owner
+  feedback nor a decision ID. Only a pending `review` can be accepted or sent back; step approvals
+  and ordinary status changes do not write `approvedReview`.
 - **Host-enforced statuses**: attaching a session only records the binding; a running attached
   session forces and holds a work task `in_progress`; an attached session waiting for the owner (a question,
   plan review or permission) holds the task `blocked` ("Waiting for you") until the wait ends, then
