@@ -171,8 +171,6 @@ window.__ModuleLoader__.load({
       event: Object.freeze({ direct: 'tool/call', program: 'tool/ptc-dispatch-start', result: 'tool/result',
         programResult: 'tool/ptc-dispatch', assistant: 'assistant/message', reply: 'plugin:fishball/direct-reply' }),
       directKey: seq => `reply:${seq}`, sendKey: seq => `send:${seq}`, final: 'data-fishball-final-step', cutoverVersion: 1,
-      // DSH ui-conversation's conversationContextKey(kind, id) and assistant-step's turn:step ID.
-      nativeStepKey: (kind, turn, step) => `${kind.length}:${kind}${turn}:${step}`,
       append: 'append', textBlock: 'text', paragraph: '\n\n', phase: Object.freeze({ legacy: 'legacy', sent: 'sent', direct: 'direct', unknown: 'unknown' }),
       role: Object.freeze({ start: 'start', update: 'update' }),
       unknownTool: 'UNKNOWN_TOOL', slot: 'conversation.chat.node', locale: 'chat',
@@ -214,50 +212,20 @@ window.__ModuleLoader__.load({
     /** The seat DSH draws around one message Node (ChatNodeSeat's `data-chat-flow-kind`, both SDKs). */
     const MESSAGE_ROW = `[data-chat-flow-kind="${MESSAGE.kind}"]`
     const MESSAGE_BUBBLE = `[${MESSAGE.bubble}]`
-    const PUBLIC_REPLY = `[${MESSAGE.final}],[${MESSAGE.sent}]`
-    /**
-     * Fishball's ordinary text replies, folded by default (the user: "collapse all other assistant
-     * output, expandable on click"). The expansion is DSH's own whole-Turn control (TurnProcessNodeView,
-     * `button[data-turn-process="<turn>"]`, both SDKs), not a new disclosure: a Turn's reply seats
-     * (`data-chat-turn`) normally show while its control is open (`data-open`) or disabled. DSH
-     * forces the whole Turn open for interleaved input and disables its control without
-     * `aria-expanded` (ChatNodeSeat / TurnProcessNodeView). That is not a reveal: if the Turn already
-     * has a Fishball message, keep its replies hidden. Preserve the fallback when no message was
-     * sent, and the open/disabled controls that still declare expandable process content (e.g. a
-     * stopped Turn with tool calls). A running Turn has no control yet, so its replies stay folded.
-     * Reasoning and tool rows keep DSH's own folding.
-     * `reply` is the response half of an assistant step (ChatNodeSeat `data-chat-group-part`).
-     *
-     * A folded seat gets the `hidden` attribute, as DSH folds its own process rows (ui-chat
-     * useSearchableHidden, both SDKs): DSH's flow gaps, paging anchor, reading position and scroll
-     * anchoring all check only for the attribute's presence and skip `[hidden]` rows, so a folded reply
-     * leaves no gap and is never an anchor. React does not own the attribute (ChatNodeSeat renders no
-     * `hidden` prop). DSH's own fold writes it only for its process members (`dshHidden` marks those),
-     * as `until-found`, which keeps the seat's own box rendered (content-visibility hides only its
-     * content). So the page writes the plain value (`hiddenValue`, display none) on every reply it
-     * folds, also over DSH's `until-found`; on unfolding it gives a seat DSH still folds its
-     * `until-found` back (`dshHiddenValue`), removes only a `hidden` it set itself (`folded`), and
-     * puts its own back when DSH's fold lifts it from a reply the page still folds.
-     */
-    const REPLY_FOLD = Object.freeze({
-      flowKind: 'data-chat-flow-kind', groupPart: 'data-chat-group-part',
-      assistant: 'assistant-step', response: 'response', reasoning: 'reasoning', tool: 'tool-call', tail: 'turn-tail',
+    // DSH can render a step as flat seats or inside a group with its own focusable header.
+    // Fishball bubbles are turn-level siblings, never children of these process groups.
+    const CHAT = Object.freeze({
+      flowKind: 'data-chat-flow-kind', turnOf: 'data-chat-turn',
+      process: '[data-chat-flow-kind="assistant-step"],[data-chat-flow-kind="tool-call"],[data-chat-flow-kind="turn-process"],[data-step-process],button[data-turn-process]',
+      tail: '[data-chat-flow-kind="turn-tail"]',
       nodeKey: 'data-chat-node-key', tailActions: '[data-turn-tail] > [data-clock="end"]',
       railMark: 'nav button[data-index][aria-describedby]', railDescription: 'aria-describedby',
-      preview: 'nav:has(button[data-index]) > [role="tooltip"]', click: 'click',
-      turnOf: 'data-chat-turn',
-      control: 'button[data-turn-process]', controlTurn: 'data-turn-process', open: 'data-open', disabled: 'disabled', expandable: 'aria-expanded',
-      hidden: 'hidden', hiddenValue: '', dshHidden: 'data-turn-process-hidden', dshHiddenValue: 'until-found',
-      folded: 'data-fishball-folded',
+      preview: 'nav:has(button[data-index]) > [role="tooltip"]',
+      hidden: 'hidden',
     })
-    /** A reply seat, and any chat seat: the rows whose arrival or change can change the fold. */
-    const REPLY_SEAT = `[${REPLY_FOLD.flowKind}="${REPLY_FOLD.assistant}"][${REPLY_FOLD.groupPart}="${REPLY_FOLD.response}"]`
-    const nativeSeat = kind => `[${REPLY_FOLD.flowKind}="${kind}"]`
-    const PROCESS_SEAT = [REPLY_FOLD.assistant, REPLY_FOLD.tool].map(nativeSeat).join(',')
-    const HISTORY_PREVIEW = REPLY_FOLD.preview
-    const FOLD_RELEVANT = `[${REPLY_FOLD.flowKind}],${MESSAGE_BUBBLE},${REPLY_FOLD.control},${REPLY_FOLD.railMark},${HISTORY_PREVIEW},${REPLY_FOLD.tailActions}`
-    /** The attributes whose change can change the fold: the control's state, a seat's turn and part, and `hidden`. */
-    const FOLD_WATCHED = Object.freeze([REPLY_FOLD.open, REPLY_FOLD.disabled, REPLY_FOLD.expandable, REPLY_FOLD.turnOf, REPLY_FOLD.groupPart, REPLY_FOLD.hidden, REPLY_FOLD.nodeKey, REPLY_FOLD.railDescription, PAGE.ready, MESSAGE.final, MESSAGE.sent])
+    const HISTORY_PREVIEW = CHAT.preview
+    const CHAT_RELEVANT = `${CHAT.process},${CHAT.tail},${CHAT.tailActions},${MESSAGE_ROW},${MESSAGE_BUBBLE},${CHAT.railMark},${HISTORY_PREVIEW}`
+    const CHAT_WATCHED = Object.freeze([CHAT.flowKind, CHAT.turnOf, CHAT.hidden, CHAT.nodeKey, CHAT.railDescription, PAGE.ready, MESSAGE.final, MESSAGE.sent])
     /**
      * The reply's avatar follows the sidebar logo's theme (core's `brandStyle`, LOGO-BUTTON; the user,
      * 2026-11-21): the Fishball theme draws Fishball's fish, V1's FISH_MARK (tag v0.1.0
@@ -406,6 +374,9 @@ window.__ModuleLoader__.load({
         `${root} [${PAGE.hidden}]{display:none!important}`,
         `${root} [data-conversation-header-leading],${root} [data-slot="conversation.session.header.lineage"],${root} [data-slot="conversation.hero.workspace"]{display:none!important}`,
         `${root}:not([${PAGE.ready}]) ${PAGE.main}{visibility:hidden!important;pointer-events:none!important}`,
+        // Keep even newly mounted and search-revealed rows out of layout before reconciliation.
+        // Native footer actions use display:flex, which otherwise overrides the hidden attribute.
+        `${root}[${PAGE.ready}] ${PAGE.main} :is(${CHAT.process},${CHAT.tailActions}[${CHAT.hidden}]){display:none!important}`,
         // DSH's turn outline carries raw previews outside the chat node projection. Keep the
         // rail and its accessible turn-number navigation, not its unfiltered tooltip.
         ...(CSS.supports(PAGE.hasSupport) ? [`${root}[${PAGE.ready}] ${PAGE.main} ${HISTORY_PREVIEW}{display:none!important}`] : []),
@@ -435,8 +406,7 @@ window.__ModuleLoader__.load({
         `${root} [${WAKE_INPUT.answerRow}]{display:flex;flex-direction:column;align-items:flex-end}`,
         `${root} [${WAKE_INPUT.noticeBody}]{white-space:pre-wrap;overflow-wrap:anywhere}`,
         // Fishball's messages (MESSAGE): the theme's mark (AVATAR) and the name above Fishball's bubble,
-        // the user's own bubble left as DSH draws it, with its thin stroke. A folded reply that the user
-        // expands keeps DSH's plain look, so only a message reads as Fishball speaking.
+        // the user’s own bubble left as DSH draws it, with its thin stroke.
         `${root} ${message}{position:relative;margin:6px 12% 6px 0;padding:20px 0 0 36px}`,
         `${root} ${message}::after{content:"Fishball";position:absolute;top:0;left:36px;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-tertiary)}`,
         `${root} ${PAGE.main} [data-chat-flow-kind="user"] [class$="_bubble"]{background:var(--dsw-specific-bubble);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2)}`,
@@ -696,7 +666,7 @@ window.__ModuleLoader__.load({
     const blockTexts = blocks => blocks.filter(block => block?.type === MESSAGE.textBlock && typeof block.text === 'string')
       .map(block => block.text)
 
-    function messageNode(context, { text, visibility, turn, phase, seq, step }) {
+    function messageNode(context, { text, visibility, turn, phase, seq }) {
       if (text === null || context.start === undefined) return null
       const location = context.start.location
       const current = context.current.get(MESSAGE.target)
@@ -705,7 +675,7 @@ window.__ModuleLoader__.load({
         key: context.key, kind: MESSAGE.kind, id: context.id, target: MESSAGE.target,
         anchorSeq: phase === MESSAGE.phase.legacy ? seq + MESSAGE.anchorOffset : seq,
         location, visibility, groupTree: MESSAGE.groupTree,
-        data: Object.freeze({ text, turn, phase, seq, step }),
+        data: Object.freeze({ text, turn, phase, seq }),
       }
     }
 
@@ -716,8 +686,8 @@ window.__ModuleLoader__.load({
 
     /**
      * Restored sends use the settlement itself: its metadata survives paging without the start.
-     * Legacy calls keep start-based bubbles, with UNKNOWN_TOOL retracted. Both match beside DSH's
-     * own tool Definition so process details remain available for deliberate disclosure.
+     * Legacy calls keep start-based bubbles, with UNKNOWN_TOOL retracted. The native tool
+     * Definition still consumes the events independently of Fishball’s presentation.
      */
     function messageDefinition() {
       const match = (event) => event.data?.name === MESSAGE.tool
@@ -750,7 +720,7 @@ window.__ModuleLoader__.load({
         start: (_context, match) => {
           const { event, location } = match
           if (event.type === MESSAGE.event.assistant) return { phase: MESSAGE.phase.direct, ready: false,
-            seq: event.seq, turn: event.data.turn, step: event.data.step }
+            seq: event.seq, turn: event.data.turn }
           const settled = event.type === MESSAGE.event.result || event.type === MESSAGE.event.programResult
           return { phase: settled ? MESSAGE.phase.sent : MESSAGE.phase.legacy, ready: true,
             text: settled ? sentText(event.data) : messageOf(event.data.arguments),
@@ -818,7 +788,7 @@ window.__ModuleLoader__.load({
      * ConversationMatchResult): DSH's `input-message` then never receives it and the chat fallback
      * does not run, so no row is drawn. It builds no Node at all, from the start: DSH throws when a
      * Definition withdraws a Node it once built. On a DSH without `exclusive` support the rows still
-     * show (no failure). The message's turn keeps its process row and its message_user bubbles.
+     * show (no failure). The turn retains its message_user bubbles.
      * Two Definitions claiming one event on one target make DSH throw: no other plugin may claim
      * these sources on `chat` (DSH's own user-question-reply claim is a different source kind).
      */
@@ -944,49 +914,40 @@ window.__ModuleLoader__.load({
       // ChatView's MarkdownDelegateProvider resolves local image paths through DSH's file API.
       return h('div', { [MESSAGE.bubble]: '', [MESSAGE.textInteractionSource]: '',
         ...(node.data.phase === MESSAGE.phase.sent ? { [MESSAGE.sent]: '' } : {}),
-        ...(node.data.phase === MESSAGE.phase.direct ? { [MESSAGE.final]: MESSAGE.nativeStepKey(REPLY_FOLD.assistant, node.data.turn, node.data.step) } : {}) }, h(MarkdownText, { text: node.data.text, labels, fileMentions }))
+        ...(node.data.phase === MESSAGE.phase.direct ? { [MESSAGE.final]: '' } : {}) }, h(MarkdownText, { text: node.data.text, labels, fileMentions }))
     }
 
-    /** Fold one reply seat (REPLY_FOLD): DSH's own `hidden`, with the page's mark saying it set it. */
-    function fold(seat) {
-      if (!seat.hasAttribute(REPLY_FOLD.folded)) seat.setAttribute(REPLY_FOLD.folded, '')
-      if (seat.getAttribute(REPLY_FOLD.hidden) !== REPLY_FOLD.hiddenValue) seat.setAttribute(REPLY_FOLD.hidden, REPLY_FOLD.hiddenValue)
+    // DSH skips [hidden] rows when choosing scroll and paging anchors. Its own grouping
+    // can remove hidden or set hidden="until-found"; leave host-owned attributes intact.
+    function hideSeat(seat, owned) {
+      if (seat.hasAttribute(CHAT.hidden)) return
+      seat.setAttribute(CHAT.hidden, '')
+      owned.add(seat)
     }
-    /** Unfold one seat: drop the mark, and give `hidden` back to DSH's own fold when it still folds the seat. */
-    function unfold(seat) {
-      seat.removeAttribute(REPLY_FOLD.folded)
-      if (seat.hasAttribute(REPLY_FOLD.dshHidden)) seat.setAttribute(REPLY_FOLD.hidden, REPLY_FOLD.dshHiddenValue)
-      else seat.removeAttribute(REPLY_FOLD.hidden)
+    function restoreSeat(seat, owned) {
+      if (owned.delete(seat) && seat.getAttribute(CHAT.hidden) === '') seat.removeAttribute(CHAT.hidden)
     }
-    /** Whether an added or removed node is, or holds, a chat seat or a Turn control. */
-    const holdsFoldRow = (node) => node.nodeType === Node.ELEMENT_NODE && (node.matches(FOLD_RELEVANT) || node.querySelector(FOLD_RELEVANT) !== null)
-    /** Whether one observed change can change the fold; every other change in the page is ignored. */
-    function foldRecord(record) {
+
+    const holdsChatRow = (node) => node.nodeType === Node.ELEMENT_NODE && (node.matches(CHAT_RELEVANT) || node.querySelector(CHAT_RELEVANT) !== null)
+    function chatRecord(record) {
       if (record.type === 'attributes') return record.attributeName === PAGE.ready || record.attributeName === MESSAGE.final
-        || record.target.matches(FOLD_RELEVANT)
-      return [...record.addedNodes].some(holdsFoldRow) || [...record.removedNodes].some(holdsFoldRow)
+        || record.target.matches(CHAT_RELEVANT)
+      return [...record.addedNodes].some(holdsChatRow) || [...record.removedNodes].some(holdsChatRow)
     }
 
-    /**
-     * Apply the per-Turn reply fold (REPLY_FOLD). Synchronous in the observer, before the next paint, so
-     * a new reply never flashes. The observer watches the document, not the conversation element, because
-     * DSH replaces that element when the main view changes; only changes to seats and Turn controls
-     * (FOLD_RELEVANT, FOLD_WATCHED) run it. Its own writes are a no-op the second time: a seat that
-     * is already folded with the plain value is not written again, so marking cannot loop.
-     */
-    function mountReplyFold(ctx, manager, cutover) {
-      const marked = new Set()
+    function mountChatVisibility(ctx, manager) {
+      const owned = new Set()
       const anchorAliases = new Map()
       function reconcileAnchors(scope, sessionId, next) {
         const aliases = new Map()
-        const replies = scope?.querySelectorAll(PUBLIC_REPLY)
+        const replies = scope?.querySelectorAll(MESSAGE_BUBBLE)
         if (replies?.length && sessionId !== null && ctx.sessions.binding?.(sessionId)) {
           const chat = ctx.uiConversation.binding?.(sessionId)?.target?.(MESSAGE.target)?.getSnapshot()
           const anchors = new Map(chat?.navigation?.items().map(({ turn, anchorKey }) => [String(turn), anchorKey]))
-          const hidden = new Set([...next].map(node => node.getAttribute(REPLY_FOLD.nodeKey)))
+          const hidden = new Set([...next].map(node => node.getAttribute(CHAT.nodeKey)))
           for (const reply of replies) {
             const seat = reply.closest(MESSAGE_ROW)
-            const key = anchors.get(seat?.getAttribute(REPLY_FOLD.turnOf))
+            const key = anchors.get(seat?.getAttribute(CHAT.turnOf))
             if (seat && hidden.delete(key)) aliases.set(seat, key)
           }
         }
@@ -994,106 +955,67 @@ window.__ModuleLoader__.load({
         // lookup the first visible reply seat, without changing its exact reading/scroll key.
         for (const [seat, { original, alias }] of anchorAliases) {
           if (aliases.has(seat)) continue
-          if (seat.getAttribute(REPLY_FOLD.nodeKey) === alias) seat.setAttribute(REPLY_FOLD.nodeKey, original)
+          if (seat.getAttribute(CHAT.nodeKey) === alias) seat.setAttribute(CHAT.nodeKey, original)
           anchorAliases.delete(seat)
         }
         for (const [seat, alias] of aliases) {
-          const key = seat.getAttribute(REPLY_FOLD.nodeKey)
+          const key = seat.getAttribute(CHAT.nodeKey)
           if (key === null || key === alias) continue
           const prior = anchorAliases.get(seat)
           anchorAliases.set(seat, { original: key === prior?.alias ? prior.original : key, alias })
-          seat.setAttribute(REPLY_FOLD.nodeKey, alias)
+          seat.setAttribute(CHAT.nodeKey, alias)
         }
       }
-      const disclosed = new Set()
       const descriptions = new WeakMap()
-      let boundary = cutover.get()
       function reconcile() {
         const scope = document.documentElement.hasAttribute(PAGE.ready) ? document.querySelector(PAGE.main) : null
-        const shown = new Set()
         const next = new Set()
         if (scope !== null) {
-          const mode = cutover.get()
-          if (boundary?.sessionId !== mode?.sessionId || boundary?.afterSeq !== mode?.afterSeq) disclosed.clear()
-          boundary = mode
-          const phase = turn => phaseOf(mode, Number(turn))
           // Hidden tooltips can still supply accessible descriptions via IDREF. Drop only the
           // rail mark's reference to its raw outline preview, leaving keyboard navigation intact.
-          for (const mark of scope.querySelectorAll(REPLY_FOLD.railMark)) {
-            const id = mark.getAttribute(REPLY_FOLD.railDescription)
+          for (const mark of scope.querySelectorAll(CHAT.railMark)) {
+            const id = mark.getAttribute(CHAT.railDescription)
             const tooltip = document.getElementById(id)
             if (tooltip?.matches(HISTORY_PREVIEW)) {
               descriptions.set(mark, id)
-              mark.removeAttribute(REPLY_FOLD.railDescription)
+              mark.removeAttribute(CHAT.railDescription)
             }
           }
-          const turnOf = seat => seat?.getAttribute(REPLY_FOLD.turnOf)
-          const messaged = new Set()
+          const turnOf = seat => seat?.getAttribute(CHAT.turnOf)
+          for (const seat of scope.querySelectorAll(CHAT.process)) next.add(seat)
           // Legacy start candidates that render nothing must not leave avatars or paging anchors.
           for (const seat of scope.querySelectorAll(MESSAGE_ROW)) {
-            if (seat.querySelector(MESSAGE_BUBBLE)) messaged.add(turnOf(seat))
-            else next.add(seat)
+            if (!seat.querySelector(MESSAGE_BUBBLE)) next.add(seat)
           }
-          const finals = new Map([...scope.querySelectorAll(`[${MESSAGE.final}]`)]
-            .map(node => [turnOf(node.closest(MESSAGE_ROW)), node.getAttribute(MESSAGE.final)]))
-          for (const control of scope.querySelectorAll(REPLY_FOLD.control)) {
-            const turn = control.getAttribute(REPLY_FOLD.controlTurn)
-            if (phase(turn) === MESSAGE.phase.legacy) {
-              if (control.disabled && !control.hasAttribute(REPLY_FOLD.expandable) && messaged.has(turn)) continue
-              if (control.hasAttribute(REPLY_FOLD.open) || control.disabled) shown.add(turn)
-            } else if (phase(turn) === MESSAGE.phase.direct && !control.disabled && control.hasAttribute(REPLY_FOLD.open)
-              && disclosed.has(turn)) shown.add(turn)
-          }
-          for (const seat of scope.querySelectorAll(PROCESS_SEAT)) {
-            const turn = turnOf(seat)
-            if (phase(turn) === MESSAGE.phase.legacy && !seat.matches(REPLY_SEAT)) continue
-            if (!shown.has(turn) || (finals.has(turn) && seat.getAttribute(REPLY_FOLD.groupPart) !== REPLY_FOLD.reasoning
-              && seat.getAttribute(REPLY_FOLD.nodeKey) === finals.get(turn))) next.add(seat)
-          }
+          const finals = new Set([...scope.querySelectorAll(`[${MESSAGE.final}]`)]
+            .map(node => turnOf(node.closest(MESSAGE_ROW))))
           // DSH's footer falls back to older nonempty prose. Actions are valid only for the
           // released final (then it is also DSH's last nonempty response).
-          for (const tail of scope.querySelectorAll(nativeSeat(REPLY_FOLD.tail))) {
+          for (const tail of scope.querySelectorAll(CHAT.tail)) {
             const turn = turnOf(tail)
-            if (phase(turn) !== MESSAGE.phase.legacy && !finals.has(turn)) {
+            if (!finals.has(turn)) {
               // Leave the extension slot mounted for native action cards and deliverables.
-              for (const actions of tail.querySelectorAll(REPLY_FOLD.tailActions)) next.add(actions)
+              for (const actions of tail.querySelectorAll(CHAT.tailActions)) next.add(actions)
             }
           }
         }
         reconcileAnchors(scope, manager.get(), next)
-        for (const seat of marked) if (!next.has(seat)) unfold(seat)
-        // Every folded seat, not only new ones: DSH's fold can lift `hidden` from a reply still folded.
-        for (const seat of next) fold(seat)
-        marked.clear()
-        for (const seat of next) marked.add(seat)
+        for (const seat of owned) if (!next.has(seat)) restoreSeat(seat, owned)
+        for (const seat of next) hideSeat(seat, owned)
       }
-      // DSH can open a process automatically (for example, collapse on next input). Only an
-      // explicit activation of its enabled control gives permission to reveal diagnostic rows.
-      function disclose(event) {
-        const control = event.target?.closest?.(REPLY_FOLD.control)
-        if (!control || control.disabled || !control.closest(PAGE.main)) return
-        const turn = control.getAttribute(REPLY_FOLD.controlTurn)
-        if (phaseOf(cutover.get(), Number(turn)) !== MESSAGE.phase.direct) return
-        if (control.hasAttribute(REPLY_FOLD.open)) disclosed.delete(turn)
-        else disclosed.add(turn)
-      }
-      document.addEventListener(REPLY_FOLD.click, disclose, true)
-      const observer = new MutationObserver((records) => { if (records.some(foldRecord)) reconcile() })
-      observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: FOLD_WATCHED })
-      const off = cutover.subscribe(reconcile)
+      const observer = new MutationObserver((records) => { if (records.some(chatRecord)) reconcile() })
+      observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: CHAT_WATCHED })
       reconcile()
       return () => {
-        off()
         observer.disconnect()
-        document.removeEventListener(REPLY_FOLD.click, disclose, true)
         for (const mark of document.querySelectorAll(`${PAGE.main} nav button[data-index]`)) {
           const id = descriptions.get(mark)
-          if (id !== undefined && document.getElementById(id) && !mark.hasAttribute(REPLY_FOLD.railDescription)) {
-            mark.setAttribute(REPLY_FOLD.railDescription, id)
+          if (id !== undefined && document.getElementById(id) && !mark.hasAttribute(CHAT.railDescription)) {
+            mark.setAttribute(CHAT.railDescription, id)
           }
         }
         reconcileAnchors(null, null, new Set())
-        for (const seat of marked) unfold(seat)
+        for (const seat of owned) restoreSeat(seat, owned)
       }
     }
 
@@ -1622,9 +1544,7 @@ window.__ModuleLoader__.load({
         const brandTheme = createCell(AVATAR.brand.default)
         own(brandTheme.clear)
         own(mountBrand(ctx, brandTheme))
-        // Fishball's messages and the folded replies (MESSAGE, REPLY_FOLD). `uiConversation` is a
-        // required inject (cordis starts the page only once DSH's conversation service exists, both
-        // SDKs), so the messages can always be drawn when replies are folded.
+        // Keep the host-selected replies separate from DSH’s native process rows.
         const cutover = createCell(null)
         const manager = createCell(null)
         own(cutover.clear)
@@ -1650,7 +1570,7 @@ window.__ModuleLoader__.load({
         }
         own(ctx.slots.inject(MESSAGE.slot, () => ctx.slots.register({ name: MESSAGE.slot, key: MESSAGE.kind,
           locale: MESSAGE.locale, inject: viewedSessionId => ({ viewedSessionId }) }, ManagerMessage)))
-        own(mountReplyFold(ctx, manager, cutover))
+        own(mountChatVisibility(ctx, manager))
         own(ctx.uiConversation.userText.register(answerEnvelopeRule))
         document.documentElement.setAttribute(PAGE.root, '')
         own(() => document.documentElement.removeAttribute(PAGE.root))

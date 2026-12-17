@@ -126,8 +126,8 @@ export const AVATAR = Object.freeze({
   /**
    * MSG-USER re-baseline (the lead, 2026-11-21): the avatar, the "Fishball" label and the bubble are on
    * Fishball's message row, `[data-chat-flow-kind="fishball-message"]` (row > conversation.chat.node >
-   * div[data-fishball-message], the bubble > the Markdown block); an expanded assistant reply
-   * (`assistant-step` / `response`) keeps DSH's plain look.
+   * div[data-fishball-message], the bubble > the Markdown block); a native assistant reply
+   * (`assistant-step` / `response`) stays unbranded and, since U01, out of layout.
    */
   row: Object.freeze({
     conversation: 'main.conversation', node: 'conversation.chat.node',
