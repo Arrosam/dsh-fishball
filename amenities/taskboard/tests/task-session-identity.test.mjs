@@ -1,6 +1,6 @@
 // DESIGN §41.1 / T03: ordinary session IDs are host inputs, not sessions on a connected target.
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 import { bootWorld, newHome, removeHome } from 'fishball-test-helpers/dsh-world'
@@ -174,21 +174,25 @@ test('T03: model-supplied IDs cannot bind work or watches; the host can bind a w
 
 const DISK = 'tb-task-identity'
 test('T03-host: private ownership survives disk schema parsing and a manager edit', { timeout: WAIT.testMs }, async (t) => {
-  const w = await v4World(t)
-  const id = await w.addOne(CARD.title)
-  assert.equal((await bind(w, id, ID.a)).ok, true)
-  // Bootstrap only the unrelated reset and migration markers; the bound record comes from the host write.
+  // DSH owns the unit header. Seed the binding via the host port on a real, freshly initialized board.
   const home = newHome(DISK)
   let world
   t.after(async () => { try { await world?.stop() } finally { removeHome(home, DISK) } })
-  const dir = path.join(home, DSH.storagesDir)
-  mkdirSync(dir, { recursive: true })
-  const stamp = { at: w.now() }
-  const board = { ...w.doc(), reset: stamp, migration: { ...stamp, from: null } }
-  writeFileSync(path.join(dir, STORE.domain + DSH.json), json({ global: board }))
-  world = await bootWorld(home, worldOptions())
-  const tb = new Taskboard(world)
-  await tb.startManager()
+  async function boot() {
+    world = await bootWorld(home, worldOptions())
+    const tb = new Taskboard(world)
+    await tb.startManager()
+    return tb
+  }
+  const initial = await boot()
+  const id = await initial.addOne(CARD.title)
+  await world.stop()
+  const file = path.join(home, DSH.storagesDir, STORE.domain + DSH.json)
+  const unit = JSON.parse(readFileSync(file, 'utf8'))
+  const w = await v4World(t, { doc: unit.global })
+  assert.equal((await bind(w, id, ID.a)).ok, true)
+  writeFileSync(file, json({ ...unit, global: w.doc() }))
+  const tb = await boot()
   privateOwnership(await tb.read())
   privateOwnership(await tb.board())
   privateOwnership(await tb.ok(TOOL.update, { id, ...EDIT }))
