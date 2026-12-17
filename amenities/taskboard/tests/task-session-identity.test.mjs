@@ -1,9 +1,11 @@
 // DESIGN §41.1 / T03: ordinary session IDs are host inputs, not sessions on a connected target.
 import assert from 'node:assert/strict'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import test from 'node:test'
-import { row } from './system/cases.mjs'
-import { PROCEDURE as RULES, TOOL } from './system/constants.mjs'
-import { sharedWorld } from './system/world.mjs'
+import { bootWorld, newHome, removeHome } from 'fishball-test-helpers/dsh-world'
+import { DSH, PROCEDURE as RULES, STORE, TOOL, WAIT } from './system/constants.mjs'
+import { Taskboard, worldOptions } from './system/world.mjs'
 import { HOOK_DEF, KIND, PROCEDURE, STATUS, TEST_INTERVAL_MS, json, stepsOf, v4World } from './v4-support.mjs'
 
 const CARD = Object.freeze({ title: 'fbtest same title', status: STATUS.inProgress })
@@ -14,7 +16,13 @@ const ID = Object.freeze({
 const EDIT = Object.freeze({ note: 'fbtest revised A' })
 const bind = (w, taskId, taskSessionId) => w.service.taskPort.bindTaskSession({ taskId, taskSessionId })
 // Re-open the real reader and service with just the wire data, never references from the writing service.
-const reload = (t, w) => v4World(t, { doc: JSON.parse(json(w.doc())) })
+const reload = (t, w, limits) => v4World(t, { doc: JSON.parse(json(w.doc())), limits })
+
+function privateOwnership(value) {
+  const text = json(value)
+  assert.doesNotMatch(text, /"taskSessionId"\s*:/)
+  for (const session of [ID.a, ID.b]) assert.ok(!text.includes(session), text)
+}
 
 async function pair(w) {
   const out = await w.add([{ ...CARD, procedure: PROCEDURE() }, CARD])
@@ -32,6 +40,7 @@ function checkCard(w, taskId, expectedSession, workers = []) {
   const reverse = port.taskIdForSession(taskSessionId ?? ID.worker)
   assert.equal(reverse, taskSessionId === null ? null : taskId)
   const card = w.service.view().tasks.find((task) => task.id === taskId)
+  privateOwnership(card)
   const sessions = card.sessions.map(({ sessionId }) => sessionId)
   assert.deepEqual(sessions, workers, taskId)
   if (card.procedure) {
@@ -115,6 +124,37 @@ test('T03 uniqueness: a contested ID has one winner; neither side can be overwri
   }
 })
 
+test('T03 closure: no first binding on a pruning candidate; an existing pair replays without a write', async (t) => {
+  const w = await v4World(t)
+  const oldest = await w.addOne(CARD.title)
+  const retained = await w.addOne(CARD.title)
+  assert.equal((await bind(w, retained, ID.b)).ok, true)
+  await w.ok({ id: oldest, status: STATUS.dropped })
+  w.advance(TEST_INTERVAL_MS)
+  privateOwnership(await w.ok({ id: retained, status: STATUS.dropped }))
+  privateOwnership(await w.ok({ id: retained, status: STATUS.done }))
+  await w.tick()
+  checkCard(w, retained, ID.b)
+
+  // Lowering the cap takes effect at the next edit. A false success here could erase the very card it bound.
+  const cold = await reload(t, w, { closedTasks: 1 })
+  assert.equal(cold.task(oldest).status, STATUS.dropped)
+  assert.equal(cold.task(retained).status, STATUS.done)
+  const before = json(cold.doc())
+  const commits = cold.commits.length
+  for (const [id, session, ok] of [[oldest, ID.a, false], [retained, ID.b, true]]) {
+    const out = await bind(cold, id, session)
+    assert.equal(out.ok, ok, json(out))
+    assert.equal(cold.commits.length, commits)
+    assert.equal(json(cold.doc()), before)
+  }
+  assert.equal(cold.service.taskPort.taskIdForSession(ID.a), null)
+  checkCard(cold, retained, ID.b)
+  await cold.addOne(CARD.title)
+  assert.equal(cold.task(oldest), undefined)
+  checkCard(cold, retained, ID.b)
+})
+
 test('T03: model-supplied IDs cannot bind work or watches; the host can bind a watch', async (t) => {
   const w = await v4World(t)
   const forged = { taskSessionId: ID.b }
@@ -132,10 +172,32 @@ test('T03: model-supplied IDs cannot bind work or watches; the host can bind a w
   checkCard(cold, id, null)
 })
 
-row(sharedWorld('tb-task-identity'), 'T03-host', 'host only', 'manager tool schemas expose no task-session ID input', async (tb) => {
+const DISK = 'tb-task-identity'
+test('T03-host: private ownership survives disk schema parsing and a manager edit', { timeout: WAIT.testMs }, async (t) => {
+  const w = await v4World(t)
+  const id = await w.addOne(CARD.title)
+  assert.equal((await bind(w, id, ID.a)).ok, true)
+  // Bootstrap only the unrelated reset and migration markers; the bound record comes from the host write.
+  const home = newHome(DISK)
+  let world
+  t.after(async () => { try { await world?.stop() } finally { removeHome(home, DISK) } })
+  const dir = path.join(home, DSH.storagesDir)
+  mkdirSync(dir, { recursive: true })
+  const stamp = { at: w.now() }
+  const board = { ...w.doc(), reset: stamp, migration: { ...stamp, from: null } }
+  writeFileSync(path.join(dir, STORE.domain + DSH.json), json({ global: board }))
+  world = await bootWorld(home, worldOptions())
+  const tb = new Taskboard(world)
+  await tb.startManager()
+  privateOwnership(await tb.read())
+  privateOwnership(await tb.board())
+  privateOwnership(await tb.ok(TOOL.update, { id, ...EDIT }))
+  const cold = await v4World(t, { doc: await tb.storedBoard() })
+  assert.equal(cold.task(id).note, EDIT.note)
+  checkCard(cold, id, ID.a)
   for (const name of [TOOL.add, TOOL.update, TOOL.writeWatchHook]) {
     const schema = await tb.call('toolParameters', { sessionId: tb.manager, name })
     assert.ok(schema.properties, name)
-    assert.doesNotMatch(json(schema), /"taskSessionId"\s*:/, name)
+    privateOwnership(schema)
   }
 })
