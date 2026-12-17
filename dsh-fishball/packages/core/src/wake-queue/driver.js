@@ -34,13 +34,13 @@
  *
  * Deterministic: the clock (`now`) and timers are injected; host times come from session events.
  */
-import { decodeWakeSource, turnOutcomeOf, WAKE_ORIGIN, WAKE_ORIGIN_RULE, WAKE_REFUSAL } from 'fishball-shared/wake-source'
+import { decodeWakeSource, turnOutcomeOf, WAKE_ORIGIN, WAKE_REFUSAL } from 'fishball-shared/wake-source'
 import { REASON, WAKE_QUEUE } from '../../contracts/constants.js'
 import { HOST } from '../events/constants.js'
 import { codeOf } from '../events/diagnostics.js'
 import { createHandover } from '../events/handover.js'
 import { CONNECTOR_WAKE } from '../events/wake.js'
-import { buildWakeMessage, freezeWakeMessage, isWakeMessage, verifyAdmission, WAKE_MESSAGE } from './message.js'
+import { buildWakeMessage, completeWakeItems, freezeWakeMessage, verifyAdmission } from './message.js'
 import { isWakeMessageId } from './queue.js'
 import { MAIN_TARGET, matchesTarget, WAKE_STORE, wakeRefusal, wakeTarget } from './store.js'
 
@@ -371,17 +371,8 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   // The history decoder is deliberately tolerant. Destructive housekeeping and untracked
   // admission need the entire composite, not a valid subset of a malformed source.
   function ownedItems(lane, message) {
-    if (!isWakeMessage(message) || message.role !== WAKE_MESSAGE.role || !Array.isArray(message.content)) return
-    const items = decodeWakeSource(message)
-    if (!items.length || items.length !== message.source.items.length) return
-    let end = 0
-    for (const { origin, blocks } of items) {
-      if (WAKE_ORIGIN_RULE[origin].rendered !== Boolean(blocks)) return
-      if (!blocks) continue
-      if (blocks[0] !== end) return
-      end = blocks[1]
-    }
-    if (end === message.content.length && lane.queue.ownsCopy(message.id, items, message.source.idSeqs)) return items
+    const items = completeWakeItems(message)
+    if (items && lane.queue.ownsCopy(message.id, items, message.source.idSeqs)) return items
   }
 
   function removeOwnedCopy(lane, agent, message) {

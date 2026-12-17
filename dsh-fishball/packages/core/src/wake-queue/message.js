@@ -11,7 +11,7 @@
  */
 import { isDeepStrictEqual } from 'node:util'
 import { freezeMessage } from '@deepseek-ai/dsh-llm'
-import { decodeWakeSource, wakeSource, WAKE_SOURCE } from 'fishball-shared/wake-source'
+import { decodeWakeSource, wakeSource, WAKE_ORIGIN_RULE, WAKE_SOURCE } from 'fishball-shared/wake-source'
 import { assembleWake } from './notices.js'
 
 /** `role`: the composite's role (ARCH: a role-`user` message, never owner-sourced: its source is `WAKE_SOURCE.kind`). */
@@ -39,6 +39,24 @@ export const buildWakeMessage = (messageId, records, present) => freezeWakeMessa
 
 /** Whether `message` is a composite wake message (by its source kind; the id prefix alone is queue.js `isWakeMessageId`). */
 export const isWakeMessage = (message) => message?.source?.kind === WAKE_SOURCE.kind
+
+/** Unlike history display, attribution needs an ordered, complete partition of the admitted blocks. */
+export function completeWakeItems(message) {
+  if (!isWakeMessage(message) || message.role !== WAKE_MESSAGE.role || !Array.isArray(message.content)) return
+  const items = decodeWakeSource(message)
+  if (!items.length || items.length !== message.source.items.length) return
+  let end = 0
+  let previousSeq
+  for (const { seq, origin, blocks } of items) {
+    if (previousSeq !== undefined && seq <= previousSeq) return
+    previousSeq = seq
+    if (WAKE_ORIGIN_RULE[origin].rendered !== Boolean(blocks)) return
+    if (!blocks) continue
+    if (blocks[0] !== end) return
+    end = blocks[1]
+  }
+  if (end === message.content.length) return items
+}
 
 const blocksOf = (message, item) => item.blocks && message.content.slice(...item.blocks)
 
