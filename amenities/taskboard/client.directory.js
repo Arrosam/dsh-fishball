@@ -152,7 +152,7 @@ window.__ModuleLoader__.load({
           for (const [id, state] of next) if (state !== before.get(id)) changed.add(id)
           for (const id of before.keys()) if (!next.has(id)) changed.add(id)
           // Recovery establishes a baseline. A fresh object can also be the very same content revision.
-          const enabled = !this.props.lost && !previous.lost && motionOf(root)
+          const enabled = !this.props.lost && !this.props.recovered && motionOf(root)
           if (!enabled) this.stopMotion()
           const animate = enabled && previous.board !== this.props.board &&
             (this.props.project === BOARD.home || this.props.board.revision > previous.board.revision)
