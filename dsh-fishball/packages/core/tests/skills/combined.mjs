@@ -5,7 +5,7 @@ import path from 'node:path'
 import { importBound } from 'fishball-test-helpers/bind'
 import { packageByName, WORKSPACE_ROOT } from 'fishball-test-helpers/packages'
 import { installLoader, loadCaller } from '../manager/traced-receiver.mjs'
-import { openHost, openSdk } from '../manager/ptc-host.mjs'
+import { executeTool, ManagerHostWorld, openHost, openSdk } from '../manager/ptc-host.mjs'
 import { CONTRACT } from './constants.mjs'
 import { childBase, skModules } from './harness.mjs'
 
@@ -25,6 +25,18 @@ export async function packageCopy(t) {
   t.after(() => rm(dir, { recursive: true, force: true }))
   for (const part of HOST.copy) await cp(path.join(CORE.abs, part), path.join(dir, part), { recursive: true })
   return dir
+}
+
+// The native model catalog is a pre-step message, not a system prompt section.
+export async function catalogs(agent) {
+  const messages = []
+  const input = { agent, messages, signal: new AbortController().signal }
+  const decision = await agent.dispatch.waterfall(HOST.preStep, input, async () => ({ kind: HOST.enter, messages }))
+  return decision.messages.filter(({ source }) => source.kind === HOST.catalog)
+}
+
+export async function invokeSkill(agent, name) {
+  return (await executeTool(agent, HOST.skill, { name }, ManagerHostWorld.callBudgetMs)).result
 }
 
 /** The scoped skill harness's home and SDK, with DSH's session host for real resume and prompts.
@@ -57,15 +69,10 @@ export async function combined(t, { dirs, packageDir = CORE.abs } = {}) {
       agent,
       dispose: () => row.dispose(),
       call: (op, args = {}) => execute(CONTRACT.tool[op], args),
-      load: (name) => execute(HOST.skill, { name }),
+      // The host can discover and load providers independently of the model-facing loader.
+      snapshot: () => ctx.skills.snapshot({ scope: agent }),
+      load: (name) => ctx.skills.get(name, { scope: agent }),
       prompt: () => agent.ctx.systemPrompt.assemble(assembleContextFor(agent)),
-      async catalogs() {
-        // The native model catalog is a pre-step message, not a system prompt section.
-        const messages = []
-        const input = { agent, messages, signal: new AbortController().signal }
-        const decision = await agent.dispatch.waterfall(HOST.preStep, input, async () => ({ kind: HOST.enter, messages }))
-        return decision.messages.filter(({ source }) => source.kind === HOST.catalog)
-      },
     }
   }
   return { ctx, mount, dirs }

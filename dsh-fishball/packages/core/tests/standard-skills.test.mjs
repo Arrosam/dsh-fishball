@@ -5,8 +5,8 @@ import { stat, symlink, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { WORKSPACE_ROOT } from 'fishball-test-helpers/packages'
-import { combined, CORE, packageCopy } from './skills/combined.mjs'
-import { CONTRACT, FIXTURE, LAYOUT, SAMPLE } from './skills/constants.mjs'
+import { catalogs, combined, CORE, invokeSkill, packageCopy } from './skills/combined.mjs'
+import { CASE, CONTRACT, FIXTURE, LAYOUT, SAMPLE } from './skills/constants.mjs'
 import { placeSkill, placeSymlinkedSkill, skillDocument } from './skills/fixtures.mjs'
 import { inodeOf, traced } from './skills/fs-trace.mjs'
 import { assertCommitted, childBase, names, readsThrough, skModules, TOOL_NAMES, tree, within } from './skills/harness.mjs'
@@ -24,9 +24,7 @@ const PRIVATE = Object.freeze({ ...SAMPLE, name: name + '-x' })
 const COLLISION = Object.freeze({ name, description: FIXTURE.leak, body: FIXTURE.leakMarker })
 const PROMPT = Object.freeze({
   program: 'run_code', persona: 'deployment:persona-prefix',
-  load: /\b(?:load|invoke|use|call|read|consult|follow)\b/i,
   skill: /skill/i,
-  exactName: new RegExp('(?<![a-z0-9-])' + name + '(?![a-z0-9-])', 'g'),
 })
 const PACK = Object.freeze({ command: 'npm', args: Object.freeze(['pack', '--dry-run', '--json', '--ignore-scripts', '-w', CORE.name]) })
 const check = (id, title, run) => caseTest('STD-' + id, '', title, run)
@@ -47,30 +45,38 @@ async function expectWinner(manager) {
 }
 
 async function expectCatalog(manager, expected) {
-  const catalogs = await manager.catalogs()
-  assert.equal(catalogs.length, 1, 'expected one DSH skill catalog message')
-  const [catalog] = catalogs
-  assert.deepEqual(names(catalog.source.entries), expected.sort())
-  const summary = catalog.source.entries.find(sameName)
-  assert.notEqual(summary.description, COLLISION.description, 'private summary won the catalog slot')
-  const text = catalog.content.map((block) => block.text).join('\n')
-  assert.ok(text.includes(name))
-  assert.ok(!text.includes((await shipped()).content.trim()), 'workflow leaked into catalog')
-  assert.ok(!text.includes(PRIVATE.body), 'private body leaked into catalog')
-  return summary
+  const { skills, complete } = await manager.snapshot()
+  assert.equal(complete, true)
+  assert.deepEqual(names(skills), expected.sort())
+  const summary = skills.find(sameName)
+  assert.equal(summary.provider, SHIPPED.provider)
+  assert.ok(summary.description.trim())
+  assert.equal(summary.description, (await shipped()).description)
+  for (const entry of skills) assert.equal(entry.content, undefined)
+  assert.deepEqual(await catalogs(manager.agent), [])
 }
 
-check('EP-catalog', 'one model catalog, two providers and on-demand bodies', async (t) => {
+check('EP-catalog', 'two host providers and on-demand bodies without a model catalog', async (t) => {
   const { mount } = await combined(t)
   const manager = await mount()
   const args = { name: PRIVATE.name, document: skillDocument(PRIVATE) }
   assertCommitted(await manager.call('create', args), PRIVATE.name)
-  const summary = await expectCatalog(manager, [name, PRIVATE.name])
-  assert.ok(summary.description.trim())
+  await expectCatalog(manager, [name, PRIVATE.name])
   const privateLoad = await manager.load(PRIVATE.name)
   assert.equal(privateLoad.provider, CONTRACT.provider)
   assert.equal(privateLoad.content, PRIVATE.body)
   await expectWinner(manager)
+  for (const target of [name, PRIVATE.name]) {
+    assert.equal((await invokeSkill(manager.agent, target)).isError, true, target)
+  }
+  const key = { name: PRIVATE.name }
+  assert.deepEqual(await manager.call('read', key), { ok: true, ...PRIVATE })
+  const document = skillDocument({ ...PRIVATE, body: CASE.revisedBody })
+  assertCommitted(await manager.call('update', { ...key, document }), PRIVATE.name)
+  assert.equal((await manager.load(PRIVATE.name)).content, CASE.revisedBody)
+  assertCommitted(await manager.call('remove', key), PRIVATE.name)
+  assert.equal(await manager.load(PRIVATE.name), undefined)
+  await expectCatalog(manager, [name])
 })
 
 check('BVA-empty', 'no private library: shipped skill loads without seeding the home', async (t) => {
@@ -89,7 +95,7 @@ check('EP-readonly', 'no standard mutation path or private management of the shi
   const { calls, value: manager } = await traced(async () => {
     const manager = await mount()
     const { tools } = await manager.prompt()
-    assert.deepEqual(names(tools.filter((tool) => PROMPT.skill.test(tool.name))), [...TOOL_NAMES, 'skill'].sort())
+    assert.deepEqual(names(tools.filter((tool) => PROMPT.skill.test(tool.name))), [...TOOL_NAMES].sort())
     for (const op of ['list', 'reload']) {
       const result = await manager.call(op)
       assert.equal(result.ok, true)
@@ -119,7 +125,7 @@ for (const when of ['before-mount', 'after-mount']) {
     const manager = await mount()
     assert.deepEqual(await tree(dirs.root), before)
     if (when === 'after-mount') {
-      await manager.catalogs() // prime discovery before the out-of-band edit
+      await expectCatalog(manager, [PRIVATE.name, name]) // prime discovery before the out-of-band edit
       await put(dirs, COLLISION)
     }
     const seeded = await tree(dirs.root)
@@ -210,20 +216,46 @@ check('PKG', 'npm dry-run lists the shipped native document', async (t) => {
   assert.ok(pack.files.some((file) => file.path === relativeFile), 'pack omits ' + relativeFile)
 })
 
-check('PROMPT-native', 'one persona trigger, no additional skill section or embedded workflow', async (t) => {
+check('PROMPT-native', 'no dispatch trigger, additional skill section or embedded workflow', async (t) => {
   const { mount } = await combined(t)
   const manager = await mount()
   const { tools, sections } = await manager.prompt()
   assert.equal(names(tools).includes(PROMPT.program), false, 'wrong executor')
   const text = sections.map((s) => s.text).join('\n')
-  assert.equal(text.match(PROMPT.exactName)?.length ?? 0, 1, 'expected exactly one trigger naming ' + name)
-  const trigger = sections.find((s) => s.name === PROMPT.persona)?.text.split('\n').find((line) => line.includes(name))
-  assert.match(trigger, PROMPT.load)
+  assert.ok(sections.find((s) => s.name === PROMPT.persona)?.text.trim())
+  assert.ok(!text.includes(name), name)
   assert.deepEqual(names(sections.filter((s) => PROMPT.skill.test(s.name))), [CONTRACT.section.name])
   const { content } = await shipped()
   for (const paragraph of content.trim().split(/\n\s*\n/)) {
     assert.ok(!text.includes(paragraph.trim()), 'workflow paragraph present in system prompt')
   }
+})
+
+check('ST-control', 'ordinary skill catalog and native calls survive Fishball mount and disposal', async (t) => {
+  const { ctx, dirs, mount } = await combined(t)
+  ctx.skills.register({ name: SAMPLE.name, description: SAMPLE.description, source: CORE.name, content: FIXTURE.leakMarker })
+  const worker = await ctx.agents.create({ sessionId: crypto.randomUUID(), meta: { cwd: dirs.home } })
+  const observe = async () => {
+    const messages = await catalogs(worker.agent)
+    assert.equal(messages.length, 1)
+    const [catalog] = messages
+    assert.deepEqual(names(catalog.source.entries), [SAMPLE.name])
+    const text = catalog.content.map((block) => block.text).join('\n')
+    assert.ok(text.includes(SAMPLE.name))
+    assert.ok(!text.includes(FIXTURE.leakMarker))
+    const result = await invokeSkill(worker.agent, SAMPLE.name)
+    assert.equal(result.isError, false, JSON.stringify(result))
+    assert.ok(result.content.some((block) => block.text?.includes(FIXTURE.leakMarker)))
+    return { entries: catalog.source.entries, text, result }
+  }
+  const before = await observe()
+  const manager = await mount()
+  assert.deepEqual(await catalogs(manager.agent), [])
+  assert.equal((await invokeSkill(manager.agent, SAMPLE.name)).isError, true)
+  assert.deepEqual(await observe(), before)
+  await manager.dispose()
+  assert.deepEqual(await observe(), before)
+  await worker.dispose()
 })
 
 check('ST-scope', 'only the live manager gets the standard provider, including after resume', async (t) => {
