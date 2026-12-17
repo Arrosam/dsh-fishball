@@ -21,7 +21,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { WAKE_CLASS, WAKE_ORIGIN, WAKE_ORIGIN_RULE, WAKE_REFUSAL, WAKE_RELEASE, wakeClassOf } from 'fishball-shared/wake-source'
 import { WAKE_QUEUE } from '../../contracts/constants.js'
 import { journalLimits } from '../manager/journal-limits.js'
-import { WAKE_STORE, wakeRefusal } from './store.js'
+import { WAKE_STORE, wakeRefusal, wakeTarget } from './store.js'
 
 const plain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const text = (value) => typeof value === 'string' && value !== ''
@@ -59,11 +59,12 @@ const entryKeyOf = (entry) => JSON.stringify([entry.messageId, entry.members.map
  */
 function inputOf(raw) {
   if (!plain(raw) || !text(raw.source) || !text(raw.key) || typeof raw.summary !== 'string') invalid()
+  const target = wakeTarget(raw.target)
   const kind = wakeClassOf(raw.origin, raw.wake)
   if (kind === undefined || !(raw.payloadRef === undefined || plain(raw.payloadRef))) invalid()
   const payloadRef = raw.payloadRef === undefined ? undefined : jsonSnapshot(raw.payloadRef)
   const print = digest(JSON.stringify([raw.origin, kind, raw.summary, payloadRef ?? null]))
-  return Object.freeze({ origin: raw.origin, class: kind, source: raw.source, key: raw.key, summary: raw.summary, ...(payloadRef ? { payloadRef } : {}), print })
+  return Object.freeze({ target, origin: raw.origin, class: kind, source: raw.source, key: raw.key, summary: raw.summary, ...(payloadRef ? { payloadRef } : {}), print })
 }
 
 /** The inputs of one `enqueue` call, validated and snapshotted before any await. */
@@ -165,8 +166,9 @@ function retain(state, limits) {
 // terminal identity and replay must use the member's outcome, not just the message default.
 const outcomeOf = (member, outcome) => member.dismissed === true ? WAKE_STORE.outcome.dismissed : outcome
 const terminalOf = (outcome, messageId) => (record) => Object.freeze({
+  target: record.target, seq: record.seq,
   source: record.source, key: record.key, print: record.print, outcome: outcomeOf(record, outcome), messageId,
-  ...(messageId === null ? {} : { seq: record.seq, binding: bindingOf(record, record.payloadRef) }),
+  ...(messageId === null ? {} : { binding: bindingOf(record, record.payloadRef) }),
 })
 
 /** Removes `records` from pending and retains their terminal identities (`settled`: the outcome awaiting projections, if any). */
@@ -374,7 +376,7 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
         const members = state.pending.filter(owns).map((record) => returned.has(record.seq)
           ? Object.freeze({ ...record, dismissed: true }) : record)
         if (members.length === 0) return { state, value: null }
-        const settled = Object.freeze({ messageId, outcome, members: Object.freeze(members) })
+        const settled = Object.freeze({ target: members[0].target, messageId, outcome, members: Object.freeze(members) })
         const next = closeOut(state, members, outcome, messageId, settled)
         // One manager can have only one model step outstanding. Keep its continuation
         // independent of projection replay and terminal key retention.
