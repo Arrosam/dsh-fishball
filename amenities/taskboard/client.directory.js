@@ -142,7 +142,7 @@ window.__ModuleLoader__.load({
             return { jump: this.props.restore.current ?? 0 }
           }
           // The host can hide a kept-mounted tab without removing its layout box.
-          if (!root || !this.props.active || !previous.active || !root.clientHeight || root.ownerDocument.hidden || root.checkVisibility?.({ visibilityProperty: true }) === false) {
+          if (!root || !this.props.active || !previous.active || root.clientHeight === 0) {
             this.stopMotion()
             return null
           }
@@ -152,7 +152,8 @@ window.__ModuleLoader__.load({
           for (const [id, state] of next) if (state !== before.get(id)) changed.add(id)
           for (const id of before.keys()) if (!next.has(id)) changed.add(id)
           // Recovery establishes a baseline. A fresh object can also be the very same content revision.
-          const enabled = !this.props.lost && !this.props.recovered && motionOf(root)
+          const visiblePane = !root.ownerDocument.hidden && root.checkVisibility?.({ visibilityProperty: true }) !== false
+          const enabled = visiblePane && !this.props.lost && !this.props.recovered && motionOf(root)
           if (!enabled) this.stopMotion()
           const animate = enabled && previous.board !== this.props.board &&
             (this.props.project === BOARD.home || this.props.board.revision > previous.board.revision)
