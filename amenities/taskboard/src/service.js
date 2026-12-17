@@ -11,9 +11,9 @@ import { CODE } from './constants/transitions.js'
 import { publicWatch, saveWatch } from './watches.js'
 import { addTasks, armWatchingTask, changeMemo, readArgs, updateTask, watchHookArgs } from './board.js'
 import { defaultLimits } from './limits.js'
-import { invalid, isRecord, isTimeZone, refusal, refusalValue } from './input.js'
+import { invalid, isRecord, isTimeZone, nonblank, refusal, refusalValue } from './input.js'
 import { boardStore, newId, openTaskIn, sessionsOut, taskIn, unpaused } from './board-context.js'
-import { attach, closeBindings, sessionsOf, settleProcedure, withTasks, zoneOf } from './tasks.js'
+import { attach, closeBindings, sessionsOf, settleProcedure, withTask, withTasks, zoneOf } from './tasks.js'
 import { closeNotice, createCloseService } from './close.js'
 import { boardView } from './view.js'
 import { workersRefusal } from './reviews.js'
@@ -21,6 +21,9 @@ import { resolveProject } from './projects.js'
 import { createOwnerService } from './owner.js'
 import { createProcedureService } from './procedure-service.js'
 import { createProjectService } from './project-service.js'
+
+const TASK_SESSION = Object.freeze({ field: 'taskSessionId' })
+const ownerOf = (doc, taskSessionId) => doc.tasks.find((task) => task.taskSessionId === taskSessionId)
 
 /** `limits()`: the board's caps now (limits.js boardLimits). */
 export function createService({ store, sessions, stateOf, scheduler, instance, model, now, limits = defaultLimits }) {
@@ -99,14 +102,31 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     } catch (error) { return refusalValue(error) }
   }
 
+  // Check both ends inside the writer: concurrent assignments must see the last committed pair.
+  // Like everAttached, identity is host bookkeeping, not a user edit or a procedure claim.
+  function bindTaskSession({ taskId, taskSessionId }) {
+    if (!nonblank(taskSessionId)) invalid(TASK_SESSION.field)
+    return board.write((doc) => {
+      const owner = ownerOf(doc, taskSessionId)
+      if (owner && owner.id === taskId) return {}
+      // Closed cards retain their pair but can be pruned in this very commit.
+      const task = openTaskIn(doc, taskId)
+      if (task.taskSessionId != null || owner) throw refusal(CODE.sessionAlreadyBound, TASK_SESSION.field)
+      return { doc: withTask(doc, task, { ...task, taskSessionId }) }
+    })
+  }
+
   /**
-   * The task board's FishballTaskPort (core contracts index.d.ts) for a guarded session start; registered by a later unit.
+   * The host port keeps ordinary session ownership separate from guarded remote starts:
    * - check: the attach rules against the board as it is now, with no session yet; the next document is dropped, so it
    *   writes nothing (no binding, step claim, opened procedure, version or activity) and reserves nothing;
    * - attach: taskboard_attach itself for the started session. The target is resolved from targetId as the tool
    *   resolves its `target`, so the attach re-reads that target's sessions like any other attach.
    */
   const taskPort = Object.freeze({
+    bindTaskSession: portMethod(bindTaskSession),
+    taskSessionIdFor: (taskId) => store.read().tasks.find((task) => task.id === taskId)?.taskSessionId ?? null,
+    taskIdForSession: (taskSessionId) => nonblank(taskSessionId) ? ownerOf(store.read(), taskSessionId)?.id ?? null : null,
     check: portMethod(async ({ taskId, stepId }) => {
       attachedDoc(store.read(), { taskId, stepId }, undefined, now())
       return { ok: true }

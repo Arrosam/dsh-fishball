@@ -89,6 +89,11 @@ const opensNow = (task) => (isWatching(task) ? firedWatch(task) !== undefined : 
 
 const withRevised = (doc, index, previous, task) => (task === previous ? { doc, task } : { doc: { ...doc, tasks: doc.tasks.with(index, task) }, task })
 
+// Work and watch cards start unbound. Only the host task port may supply a session.
+const newTask = (newId, at) => ({
+  id: newId(ID.task), taskSessionId: null, version: LIMITS.firstVersion, createdAt: at, updatedAt: at,
+})
+
 /**
  * taskboard_add: `args.tasks` into one Project (an ID or exact path; omitted: Default). Any invalid
  * item refuses the whole batch. `maxOpen`: the open-task cap (config.js).
@@ -109,10 +114,9 @@ export function addTasks(doc, args, at, newId, maxOpen = DEFAULT_LIMITS.openTask
     const given = Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined))
     const fields = { ...TASK_DEFAULTS, ...given }
     const task = {
-      id: newId(ID.task), kind: workKind(given.kind, path + '.kind'), project_id: project.id,
+      ...newTask(newId, at), kind: workKind(given.kind, path + '.kind'), project_id: project.id,
       title: TASK_FIELD.title(fields.title, path + '.title'), note: TASK_FIELD.note(fields.note, path + '.note'),
       status: initialStatus(given.status, path + '.status'),
-      version: LIMITS.firstVersion, createdAt: at, updatedAt: at,
     }
     for (const field of BRIEF_FIELDS) {
       if (!nonblank(given[field])) invalid(path + '.' + field)
@@ -235,7 +239,7 @@ export function armWatchingTask(doc, args, hook, at, newId, maxOpen = DEFAULT_LI
   }
   if (args.task === undefined) return { doc }
   const fields = watchTaskOf(doc, args.task)
-  const task = { id: newId(ID.task), ...fields, version: LIMITS.firstVersion, createdAt: at, updatedAt: at }
+  const task = { ...newTask(newId, at), ...fields }
   task.watch = armWatch(doc, task, arm, { at, newId })
   if (args.task.procedure !== undefined) task.procedure = snapshotOf(doc, task.project_id, args.task.procedure, newId, 'task.procedure', false)
   const tasks = [...doc.tasks, task]

@@ -42,8 +42,8 @@ function wakeOf(doc, task, sessions, step) {
 function taskView(doc, task, { stateOf, projects = projection(doc) }) {
   const sessions = sessionsOf(doc, task.id, stateOf)
   const lock = lockView(task, sessions)
-  // `everAttached` and `statusAt` are the board's own bookkeeping (tasks.js attach, withTasks), not task fields the contract shows.
-  const { review: _privateReview, everAttached: _bookkeeping, statusAt: _statusAt, ...fields } = task
+  // Host ownership and bookkeeping are not card fields. Only remote workers appear in sessions.
+  const { taskSessionId: _owner, review: _privateReview, everAttached: _bookkeeping, statusAt: _statusAt, ...fields } = task
   const review = reviewOf(task)
   return {
     // A task saved without a kind is work (constants/statuses.js taskKind).
