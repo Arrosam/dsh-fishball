@@ -2,6 +2,7 @@ import { HOST } from '../events/constants.js'
 import { isMailNoticeMessage } from './mail-wake.js'
 
 const MAIL_GUARD = Object.freeze({
+  tools: 'tools',
   // The rule write has its own exact owner confirmation at execution; all other
   // actions fail closed, including new tools mounted after a notice was admitted.
   permittedTools: Object.freeze(['mail_triage_get_rules', 'mail_triage_set_rules']),
@@ -38,7 +39,7 @@ export const holdsMailExposure = (events) => events.some(isMailExposure)
 /** The Agent owns this guard, not the amenity: an older admitted notice can be replayed after either restarts. */
 export function installManagerMailGuard(agentCtx, live) {
   if (hasManagerMailGuard(live)) return
-  const registry = agentCtx.tools
+  const registry = agentCtx.get(MAIL_GUARD.tools)
   const { session } = live
   if (typeof session?.snapshotEvents !== 'function') return
   if (typeof registry?.guard !== 'function') {
