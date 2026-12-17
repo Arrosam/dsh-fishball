@@ -29,13 +29,14 @@ export const row = (id, part, title, fn) => caseTest(id, part, title, { timeout:
 /** Row config: both timer settings (interval in seconds), and the threshold when given. */
 export const config = (max, interval = TIME.intervalSeconds, threshold) => ({ [HEARTBEAT.config.interval]: interval, [HEARTBEAT.config.max]: max, ...(threshold === undefined ? {} : { [COMPACT.config]: threshold }) })
 
-/** The fields every heartbeat carries (pluginId, wake true, a non-empty string key, a text naming the tool). */
+/** The fields every heartbeat carries (pluginId, wake true, a non-empty string key, fixed keep-warm text). */
 export function assertNoticeShape(notice) {
   assert.equal(notice.source, HEARTBEAT.notice.pluginId, 'source')
   assert.equal(notice.wake, HEARTBEAT.notice.wake, 'wake: true')
   assert.ok(typeof notice.key === 'string' && notice.key.length > 0, 'a non-empty key')
   assert.equal(typeof notice.summary, 'string', 'text is a string')
-  assert.ok(notice.summary.includes(HEARTBEAT.tool), `the text names ${HEARTBEAT.tool}: ${show(notice.summary)}`)
+  assert.match(notice.summary, /cache/i)
+  assert.doesNotMatch(notice.summary, /focus/i)
 }
 
 export class HeartbeatScenarioHelper {
@@ -95,9 +96,9 @@ export class HeartbeatScenarioHelper {
     assert.equal(notices.length, before, `${label}: no heartbeat: ${show(notices.slice(before))}`)
   }
 
-  /** Asserts the row is enabled: its tool is in the manager scope, and a real turn arms one heartbeat `ms` later. */
+  /** Asserts the row is enabled: no legacy tool, and a real turn arms one heartbeat `ms` later. */
   async expectEnabled(label, ms = INTERVAL_MS) {
-    assert.ok(this.w.tool(), `${label}: ${HEARTBEAT.tool} is registered`)
+    assert.deepEqual(this.w.declarations, { global: [], manager: [] }, `${label}: no tool declarations`)
     await this.w.turn(TURN.real)
     return this.expectFire(ms, label)
   }

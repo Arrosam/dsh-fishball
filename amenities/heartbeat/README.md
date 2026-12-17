@@ -10,9 +10,9 @@ Keeps Fishball's prompt cache warm while it is idle, and gives each warming turn
   - `maxConsecutive`: heartbeat turns allowed in a row with no other turn between them. After that no heartbeat is sent and the cache cools until a real turn.
   - `compactThresholdTokens` (default 256000, DSH's "256K"): see **Compaction on cooling**. It has a default, so it never turns heartbeats on or off.
 - **Timer.** The keep-warm interval starts at the end of a turn that took a model step, heartbeat turns included. A new turn cancels the pending tick. When the interval expires, the heartbeat queues an immediate wake. Core decides when to deliver it without interrupting a turn.
+- **Message.** Every heartbeat sends the same keep-warm notice. The session ID and turn-end sequence identify the tick, independent of its text.
 - **Count.** A turn is a heartbeat turn when it carried the heartbeat message and no work: nothing you typed, no batch of connector events, no reminder, no other plugin's notice that Fishball acted on. A heartbeat turn adds one; any other turn resets the count to zero, except a quiet notice turn: one woken only by another plugin's notice (a task board wake, fishball-core's undecided-request reminder) in which Fishball made no tool call changed nothing and leaves the count as it was (adding one if it also carried the heartbeat). A notice turn with any tool call is real. A turn that made no model request changes neither the count nor the timer.
 - **Batched events.** A heartbeat tick ends the shared quiet window. Eligible connector events join the same turn, which counts as work rather than a heartbeat-only turn.
-- **Focus.** Fishball's `heartbeat_focus` tool sets what the next heartbeat should focus on (`{focus: string}`, at most 2000 characters, empty clears). It is stored in `<profile home>/fishball-heartbeat/focus.json`; saves land in the order they were made, and a stored focus over the limit is treated as unreadable (that heartbeat carries none). Every heartbeat message carries the focus and tells Fishball to call `heartbeat_focus` at the end of that turn, from the current state (for example its managed sessions' progress).
 - **Restart.** When Fishball's session next opens, the count and the last turn's end are read back from its log. A heartbeat that came due while DSH was down, or whose timer fires late because the machine slept, is not sent (the cache is presumed cold); the next turn re-arms the timer.
 - A failed send is logged and not retried; the next turn re-arms the timer.
 - **Compaction on cooling.** Whenever the heartbeat gives up warming the cache (the limit reached, an overdue or late heartbeat dropped, a failed send), it measures Fishball's context with DSH's token meter (`tokenMeter.measure`, the size DSH's own compaction compares against). If it is longer than `compactThresholdTokens`, it compacts it once, with DSH's idle compaction (`compaction.compactNow`, what `/compact` runs), after Fishball's turn has finished. The next real turn pays a cold cache write anyway, so this is when a shorter context costs least. Once per cooling: after an attempt (compacted, nothing to compact, or failed) nothing more is compacted until a real turn; a heartbeat turn does not reset it, and an idle compaction already in the log counts after a restart. At or below the threshold nothing happens. A failure is logged and not retried. A message arriving while it runs waits for it, as during `/compact`. It needs a `compaction` service in Fishball's composition (fishball-core's own preset carries DSH's `compaction-basic` with automatic compaction off); without one, or without the token meter, it logs that once and only keeps the heartbeats.
@@ -31,7 +31,6 @@ Each heartbeat is a real model turn over Fishball's cached context: cache-read i
 | `src/heartbeat.js` | the per-manager timer, the count and the heartbeat send |
 | `src/turns.js` | the pure fold of the session log into turn state (also used at restart) |
 | `src/compactor.js` | the one compaction on cooling |
-| `src/focus.js`, `src/tool.js` | the focus file and the `heartbeat_focus` tool |
 | `src/live-settings.js` | `settingsSnapshot` / `runWithSettings`: a volatile settings change re-runs the row without a remount |
 | `src/constants.js` | the row's values |
 | `client.js` | the settings page (Plugins Configure and Fishball settings editor), keyed `fishball-heartbeat#fishball-heartbeat` and `fishball-core#fishball-heartbeat` |
@@ -49,7 +48,8 @@ node scripts/test.mjs fishball-heartbeat --file=cooling                    # one
 |---|---|
 | `scheduling.test.mjs` | the timer, the count limit, late and overdue heartbeats, delivery |
 | `turns.test.mjs` | turn classification (the pure fold, plus one real-session case) and restart replay |
-| `focus.test.mjs` | `heartbeat_focus`, the focus file, its limit and write order |
+| `text.test.mjs` | fixed message and distinct ticks |
+| `focus.test.mjs` | no legacy file access or tool registration |
 | `binding.test.mjs` | the core seam and live settings (`src/live-settings.js`) |
 | `cooling.test.mjs` | compaction on cooling |
 | `caused.test.mjs` | what the heartbeat's own compaction causes |

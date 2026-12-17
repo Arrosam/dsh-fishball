@@ -9,7 +9,6 @@ export const NAMESPACE = Object.keys(WAKE_PRODUCER).find((id) => WAKE_PRODUCER[i
  */
 export const HOST = Object.freeze({
   ...FISHBALL_HOST,
-  profile: 'profileContext',
   /** Core queries the live X2 setup before taking a pending tick. */
   heartbeatView: 'fishball/heartbeat-view',
   /**
@@ -53,47 +52,15 @@ export const TIME = Object.freeze({
   lateToleranceMs: 5000,
 })
 
-export const FOCUS = Object.freeze({
-  /** Code points; bounds what every heartbeat message carries into Fishball's context. */
-  maxChars: 2000,
-  directory: 'fishball-heartbeat', file: 'focus.json', version: 1,
-  directoryMode: 0o700, fileMode: 0o600, encoding: 'utf8', missing: 'ENOENT',
-})
-
-export const TOOL = Object.freeze({
-  name: 'heartbeat_focus',
-  argKeys: Object.freeze(['focus']),
-  // dsh-tools schema and content words. The field is `json` (tool.js says why).
-  jsonType: 'json',
-  textBlock: 'text',
-})
-
-export const REFUSAL = Object.freeze({
-  notManager: 'not-manager',
-  invalidInput: 'invalid-input',
-  focusUnavailable: 'focus-unavailable',
-})
-
-/**
- * Model-facing words. The closing instruction is part of EVERY heartbeat (the user's requirement):
- * the next heartbeat's focus is only as good as the state Fishball saw at the end of this one.
- */
+/** Model-facing parts of the shared wake notice. */
 export const TEXT = Object.freeze({
-  toolDescription: `Set what the next heartbeat turn should focus on. Heartbeats are automatic turns sent while you are idle, to keep your context cache warm; use each one for useful work. Pass the complete focus text (it replaces the previous one); an empty string clears it. At most ${FOCUS.maxChars} characters. Only the focus can be changed: the interval and the limit are the user's settings.`,
-  focusField: 'A string: the complete focus for the next heartbeat. Empty clears it.',
-  heading: (position, limit, idleSeconds) => `Fishball heartbeat ${position} of ${limit}: you have been idle for ${idleSeconds} seconds. This turn keeps your context cache warm; use it for useful work.`,
-  focus: focus => `Focus for this heartbeat:\n${focus}`,
-  noFocus: 'No focus was set for this heartbeat: review your current work and the sessions you manage.',
-  closing: `At the end of this turn, call ${TOOL.name} to set the next heartbeat's focus from the current state (for example, the progress of the sessions you manage and what to check next).`,
-  /** The shared wake-notice parts (fishball-shared/wake-notice; design wake-prompt-optimization §8.7). */
+  headline: 'Fishball heartbeat',
   why: "the owner's heartbeat setting keeps your context cache warm while you are idle; nothing needs fixing.",
-  clears: (limit) => `by itself after ${limit} heartbeat${limit === 1 ? '' : 's'} in a row; a turn that does real work starts the count again.`,
+  clears: 'the configured heartbeat limit is reached. A turn that does real work starts the count again.',
   options: Object.freeze([
-    'Do the focus work (with no focus set: review your current work and the sessions you manage).',
+    'Use this turn for useful work.',
     'Nothing useful to do → end the turn with no message (it still counts toward the limit).',
   ]),
-  separator: '\n\n',
-  saved: focus => focus === '' ? 'Heartbeat focus cleared.' : 'Heartbeat focus saved.',
 })
 
 export const LOG = Object.freeze({
@@ -101,7 +68,6 @@ export const LOG = Object.freeze({
   coreMissing: 'fishball-core-missing',
   lateDropped: 'heartbeat dropped: its timer fired %d ms late (the machine slept?); the next turn re-arms it',
   enqueueFailed: 'heartbeat could not be queued (%s); the next turn re-arms it',
-  focusUnreadable: 'heartbeat focus could not be read (%s); this heartbeat carries none',
   compactionUnavailable: 'heartbeats stopped but Fishball\'s context cannot be compacted: no %s service',
   measureFailed: 'heartbeats stopped but Fishball\'s context could not be measured (%s); it is not compacted',
   compacted: 'heartbeats stopped with %d context tokens (over %d): compacted %d history items (~%d tokens)',

@@ -6,7 +6,7 @@
  * heartbeat turns in a row until a real turn. Only the manager session's turns count.
  *
  * Oracles: "a heartbeat" = one recorded manager.enqueueWake call; "no timer" = no notify over
- * TIME.silenceIntervals intervals of fake time; "the tool" = heartbeat_focus in the manager scope.
+ * TIME.silenceIntervals intervals of fake time.
  */
 import assert from 'node:assert/strict'
 import { HEARTBEAT, TIME, TURN } from './support/constants.mjs'
@@ -16,7 +16,7 @@ import { NOTIFY_MODE } from './support/world.mjs'
 const LIMIT = HEARTBEAT.limit
 
 // HB-EP-01 / HB-BVA-05: both settings set; the firing edge; one notice per idle gap.
-row('HB-EP-01', 4, 'both set: nothing before a first turn; a real turn arms one heartbeat at exactly the interval (none at interval - 1 ms), once per gap; the tool is in the manager scope only', async (t) => {
+row('HB-EP-01', 4, 'both set: nothing before a first turn; a real turn arms one heartbeat at exactly the interval (none at interval - 1 ms), once per gap; no tools are declared', async (t) => {
   const s = await HeartbeatScenarioHelper.open(t, config(ROOMY))
   assert.ok(s.w.active(), 'the row is active')
   assert.ok(s.w.manager.setups.includes(HEARTBEAT.name), 'registered its X2 setup under fishball-heartbeat')
@@ -47,6 +47,25 @@ for (const p of [
     await s.expectInert(p.label)
   })
 }
+
+row('F07-4', 'cancel', 'new user turn at interval − 1 ms invalidates the gap; only its own end re-arms', async (t) => {
+  const s = await HeartbeatScenarioHelper.open(t, config(ONE))
+  const start = s.lab.now()
+  const old = await s.w.turn(TURN.real)
+  await s.advance(INTERVAL_MS - EDGE_MS)
+  const turn = await s.w.beginTurn(TURN.real)
+  await s.advance(EDGE_MS)
+  const oldDue = { elapsedMs: s.lab.now() - start, seq: old.seq, calls: s.w.notices.length }
+  assert.deepEqual(s.w.notices, [])
+  await s.advance(HALF_MS)
+  const fresh = await turn.end()
+  const notice = await s.expectFire()
+  await s.expectSilent('no stale or duplicate submissions', INTERVAL_MS)
+  t.diagnostic('F07-4 ' + show({ oldDue, newDueMs: notice.at - start, calls: s.w.notices.length, notice }))
+  assert.equal(s.w.notices.length, ONE)
+  assert.equal(notice.at - start, INTERVAL_MS + HALF_MS + INTERVAL_MS)
+  assert.deepEqual(notice.payloadRef, { sessionId: s.w.session.id, turnEndSeq: fresh.seq })
+})
 
 row('HB-BVA-05', 3, 'no heartbeat while a turn is open: the timer is cleared at turn/start and re-armed at its turn/end', async (t) => {
   const s = await HeartbeatScenarioHelper.open(t, config(ROOMY))

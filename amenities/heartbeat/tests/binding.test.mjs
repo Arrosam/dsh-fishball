@@ -57,7 +57,7 @@ row('HB-EP-02', 4, 'with appReady, a core that arrives before ready is bound and
   assert.deepEqual(s.w.linesWith(HEARTBEAT.coreMissing), [], 'no line')
   await s.expectEnabled('bound')
 })
-row('HB-EP-02', 5, 'a core arriving after load is followed: X2 setup, tool and heartbeats; still one warning in total', async (t) => {
+row('HB-EP-02', 5, 'a core arriving after load is followed: X2 setup and heartbeats; still one warning in total', async (t) => {
   const s = await HeartbeatScenarioHelper.open(t, config(ROOMY), { core: null })
   await s.w.provideCore(HEARTBEAT.olderApiVersion)
   await s.w.removeCore()
@@ -66,12 +66,12 @@ row('HB-EP-02', 5, 'a core arriving after load is followed: X2 setup, tool and h
   assert.ok(s.w.manager.setups.includes(HEARTBEAT.name), 'registered with the arriving core')
   assertNoticeShape(await s.expectEnabled('late core'))
 })
-row('HB-EP-02', 6, 'the core going away while armed removes the tool and nothing is sent', async (t) => {
+row('HB-EP-02', 6, 'the core going away while armed: nothing is sent', async (t) => {
   const s = await HeartbeatScenarioHelper.open(t, config(ROOMY))
   await s.w.turn(TURN.real)
   await s.advance(HALF_MS)
   await s.w.removeCore()
-  assert.equal(s.w.tool(), undefined, 'the tool left with the core')
+  assert.equal(s.w.tool(), undefined, 'no legacy tool after removal')
   assert.ok(s.w.active(), 'the row stays up')
   await s.expectSilent('no heartbeat after the core left')
 })
@@ -82,7 +82,7 @@ row('HB-EP-02', 7, 'a core replaced mid-gap: the new instance gets the setup and
   await s.advance(HALF_MS)
   await s.w.removeCore()
   await s.w.provideCore(HEARTBEAT.apiVersion)
-  assert.ok(s.w.tool(), 'the tool is back with the new core')
+  assert.equal(s.w.tool(), undefined, 'no legacy tool with the new core')
   const notice = await s.expectFire(HALF_MS, 'the rebuilt anchor')
   assert.notEqual(notice.generation, first, 'sent to the new instance')
   assert.ok(s.w.notices.every((n) => n.generation !== first), 'the old instance got nothing')
@@ -93,12 +93,12 @@ for (const p of [
   { part: 3, label: 'disabling the row', dispose: (w) => w.disable() },
   { part: 4, label: 'disposing the X2 registration', dispose: (w) => w.disposeSetups() },
 ]) {
-  row('HB-INT', p.part, `${p.label} while armed clears the timer and removes the tool; no listener survives`, async (t) => {
+  row('HB-INT', p.part, `${p.label} while armed clears the timer without declaring a tool; no listener survives`, async (t) => {
     const s = await HeartbeatScenarioHelper.open(t, config(ROOMY))
     await s.w.turn(TURN.real)
     await s.advance(HALF_MS)
     await p.dispose(s.w)
-    assert.equal(s.w.tool(), undefined, 'tool removed')
+    assert.equal(s.w.tool(), undefined, 'no legacy tool')
     await s.expectSilent(p.label)
     await s.w.turn(TURN.real)
     await s.expectSilent('a real turn arms nothing')
@@ -124,7 +124,7 @@ for (const p of [
     assert.deepEqual(view.user, p.raw)
   })
 }
-row('HB-LC-ST-01', 1, 'off → both set live → on: heartbeat_focus appears and a real turn arms one heartbeat at intervalSeconds; not remounted', async (t) => {
+row('HB-LC-ST-01', 1, 'off → both set live → on: a real turn arms one heartbeat at intervalSeconds; not remounted', async (t) => {
   const s = await LiveScenarioHelper.open(t, {})
   await s.expectInert('off at first')
   await s.liveChange(config(ROOMY), 'both set')
@@ -138,7 +138,7 @@ row('HB-LC-ST-01', 3, 'intervalSeconds changed live (60 s → 120 s at +30 s) ap
   await s.expectFire(TWO * INTERVAL_MS - HALF_MS, 'new interval, same anchor')
 })
 for (const [part, cfg, label] of [[4, { [CFG.max]: ROOMY }, 'intervalSeconds'], [5, { [CFG.interval]: TIME.intervalSeconds }, 'maxConsecutive']]) {
-  row('HB-LC-ST-01', part, `unsetting ${label} live while armed turns it off: the tool goes, nothing is sent`, async (t) => {
+  row('HB-LC-ST-01', part, `unsetting ${label} live while armed turns it off: nothing is sent`, async (t) => {
     const s = await LiveScenarioHelper.open(t, config(ROOMY))
     await s.w.turn(TURN.real)
     await s.advance(HALF_MS)
