@@ -1,5 +1,7 @@
 # Fishball: the design decisions in force
 
+> [§41: Session split](#41-session-split-2026-12-17) governs the next breaking change. Earlier singleton rules describe the pre-split design where they conflict.
+
 This is the approved plan and decision record for Fishball ([AGENTS.md](../AGENTS.md): change it when a spike
 or the user changes the design). It holds only what is in force for the packages here: fishball-core,
 fishball-ui, fishball-heartbeat, fishball-taskboard, fishball-consultant
@@ -796,3 +798,90 @@ Two causes of prompt-cache misses (a read-only diagnosis, ~60 misses re-prefilli
 | Tool markers | Each connector tool's untrusted-block marker is derived, not drawn per registration: see §24's tool text row. The connector re-lists its tools on every token refresh (about hourly), which used to change every description |
 | Identical re-list | registers nothing again: the façade compares what the model sees (names, descriptions, parameters) with what it registered |
 | MCP first turn | the owner: "wait until all MCP services are connected before sending the first turn". Core's 'agent/created' hook for the manager's own session (DSH admits no queued input before it settles) waits until no server of DSH's MCP manager is `connecting` (manager/mcp-ready.js). A server that failed, is reconnecting, disabled or waiting for credentials does not hold it; each attempt is bounded by its `startupTimeoutMs`. The hold is on the agent's creation, so an activation (the page's open included) waits with it; it also applies to a clear's new session |
+
+## 41. Session split (2026-12-17)
+
+**Owner-approved breaking design, not shipped behaviour.** For the split, §§41.1–41.4 supersede conflicting singleton, tool, wake, card, heartbeat, reminder, mail, Clear and dialog rules above. No migration or compatibility path. §41.5 records the audited starting point separately.
+
+### 41.1 Main, task and work sessions
+
+Main talks to the owner, sends bubbles and cards, and creates and operates board tasks. Creation returns without waiting for execution. Each task, including a watch, gets one blank ordinary DSH session, not a fork or subagent. Persist its ID separately from work-session bindings. Workflow steps share it; add no concurrency quota.
+
+Main supplies goal, checkable acceptance criteria and relevant background. Reject a batch if any required field is blank and name the field. Only the host fills the owner’s own words: the last actual owner input in this turn, including short answers, admitted card-answer content, images and files. Exclude other wake content. Use the same input for every task created in the turn; leave it empty without owner input. Store the brief on the card and send it once as the first ordinary message, without main history. Never replace own words on append or reopen.
+
+**Q2 — Text limits.** Remove length limits on free-form answers (自由回答) and task-level notes. Keep step notes at 1,000 characters and titles at 200. Do not truncate the owner’s answer when capturing it in the brief.
+
+Each task can read only its own card, manage its own waits, steps and watch, and submit for acceptance, not approve itself. Every Fishball call by a task must carry its bound `taskId`; reject a missing or foreign ID before any side effect. Use Fishball’s guarded work-session tools to start, follow up, read and stop. Check the task, step where applicable, target and work-session binding. Route work approvals and questions to the owning task. With `approvals.highRiskNeedsUser` on (default), a high-risk allow requires matching single-use answered-card proof; off, the task decides.
+
+### 41.2 Cards, wakes and closure
+
+**Q1 — Asking.** Main has native DSH `ask_user_question` as well as Fishball cards. Task sessions ask the owner only via Fishball cards in the main deck. They cannot call native ask-user. Return answers to the issuing session, not to the session displaying the deck.
+
+**Q8 — History.** On completion of a task card answer, write the task title, question and answer into main’s durable, model-visible history without starting a main turn. A task-only record is not a fallback. Verify that an answer during idle or busy main survives restart exactly once and is available to main on its next turn. If the DSH write path cannot do this, the feature is blocked.
+
+Separate durable pending records, deadlines, idle state and recovery by destination. A busy task cannot delay another. Direct owner messages bypass the queue. Nudges, hook release, watch triggers, all-stopped work, steps needing sessions, work events, appends and send-backs go to the owning task only. Wait on an explicit card, time, dependency or review; do not nudge a task for an unresolved wait.
+
+**Q5 — Requirements during review.** Append in order after the brief. In `awaiting_review`, automatically send the task back to `in_progress`, close the old review and deliver the addition to the same task after its current turn. No separate owner action or main wake. Require a fresh submission.
+
+**Q6 — Failure wakes.** Only explicit give-up or abnormal process termination wakes main for failure. No wait timeout; repeated model failures do not wake main. Main decides how to tell the owner; the task does not issue a failure card.
+
+The other task-originated main wakes are final acceptance (batch simultaneous completions) and owner discard on the board (one notice identifying the task and the owner’s action). Submission alone does not wake main. Main’s own discard does not notify itself; retain non-waking cleanup exception reporting.
+
+On approval retain “what to review / how to verify” without keeping the review actionable. On discard stop task activity and withdraw unanswered cards while the issuer is still bound. Close work sessions (stop, detach, release), retire task wakes and archive the task session on either closure. Main Clear must not archive tasks. Main answers questions about completed work from the task record alone and says when detail is missing.
+
+**Q3 — Reopen.** For both discarded and accepted tasks, owner Reopen unarchives and explicitly resumes the original session ID with its history and main’s current model. Append and deliver the required owner instruction. Do not create a replacement session or recreate deleted reminders or schedules.
+
+### 41.3 Tools, monitoring and scheduling
+
+Use direct native calls, not PTC `run_code`, in both roles. Scope restrictions to Fishball rather than disabling unrelated presets. Check inherited and agent-local tools, including team and CUA. Leave external plugins unrestricted. Tasks may list/read private skills; main alone may mutate or reload them. Block the general DSH skill tool.
+
+**External monitoring — owner decision.** Task sessions can write scripts and use the command line to check external state themselves. This overrides the blanket shell and script-writing restrictions for tasks, not main. Main gets neither capability. Create the watch and its session before arming; the task writes its hook, checks the external state when due, responds and rearms or proposes discard. Neither host-side polling on its behalf nor dropping external monitoring is an acceptable fallback. Verify that a task can write and run a check against a changing fixture while main cannot.
+
+Follow main’s model and effort for open tasks after the current turn; use the new model’s default if the effort is unsupported. Use built-in DSH compaction, no inter-step compaction. Only main has the fixed keep-warm heartbeat; remove `heartbeat_focus` and its store, not cooling compaction.
+
+Remove mail-triage without replacement and remove Fishball’s reminder tools, queue source and store access. Leave old reminder files untouched. Use DSH’s scheduler with Fishball tools scoped to the creating session for reads and writes; no second clock or store. DSH delivery bypasses the Fishball queue. Keep other child restrictions.
+
+### 41.4 Dialog and troubleshooting
+
+**Q4 — Motion covers rows 1–14.** Include Fishball and owner bubbles, readiness, visible removals, drawer/sheet, status, card stack, language, streaming, scrolling and input (1–10), plus branding (11), target strip (12), board (13) and settings (14). Remove the process fold and all process lines (3), not the eligible final-reply bubble. Use the card springs as the reference for live changes. Do not replay on refresh, history load or scroll remount. Reduced motion goes directly to the end state; preserve focus, keyboard behaviour, screen-reader output and scroll anchoring.
+
+**Q7 — Troubleshooting.** Show only the latest report on the board, not an embedded process transcript. Selecting it opens the corresponding task session, where the owner can speak directly to that session. This is owner navigation, not permission for main to read task history. An owner-initiated message is distinct from a task asking a question under Q1.
+
+### 41.5 Corrected baseline for the split
+
+These are source findings at `22e4c8eba` with DSH `0.3.0-rc.2`, not runtime test results. C = `dsh-fishball/packages/core`, B = `amenities/taskboard/src`. Numbers below match the readiness report.
+
+| ID | Starting behaviour and implementation reference |
+|---|---|
+| W01 | `91e03aa` and `72fef95` are ancestors. `53d84c888` replaced the old manager-idle scheduler with board fact publication. Do not reapply either fix. |
+| W02 | `AGENTS.md:27` says to update the approved design when a spike or the user changes it. Design before code is the order chosen for this work. |
+| W03 | `C/src/events/wake.js` classifies connector events. `C/src/wake-queue/{queue,driver}.js` batch the eligible set; 10 s is the default quiet window, 20 a legacy constant, not an active cap. |
+| W04 | `B/wake.js:171–195` checks eligibility including running, waiting and unknown states. `B/board-context.js:340` sends wakes to the manager, not a task session. |
+| W05 | Cards store session IDs but `C/src/asks/questions.js:190,406` and `C/ui/client.asks-model.js:35–44` admit/display only current-manager cards. Registration alone cannot route answers. |
+| W06 | `B/tools.js:16–30`: `taskboard_add` takes a project and a work-task array of `{title, note?, status, block?, procedure?}`. A block requires a hook. Watch creation is separate. |
+| W07 | `B/tools.js:23`: updating `note` replaces it. Ordered append is new. |
+| W08 | `B/constants/statuses.js:1–34`: `waiting` describes a managed session, not a task status for card answers. Tasks have `blocked` and `awaiting_review`. |
+| W09 | `B/owner.js:38–42,243–245` requires a nonblank single-line reopen instruction. There is no no-note case. |
+| W10 | `dsh-workspace/src/index.ts:543–554`: unarchive removes the flag only. It does not validate the log, load an agent or start a turn. |
+| W11 | `B/owner.js:242–253` handles owner Reopen for both `done` and `dropped`; the manual transition table alone does not implement it. |
+| W12 | `B/board.js:60–83,188–235` rejects watches in ordinary add; `B/watch-runner.js:169–219` uses a subagent to author a hook for combined save/arm. Unarmed watches are representable (`B/owner.js:23–26`). |
+| W13 | `B/prompt.js:99–114` already supplies the live board as required dynamic runtime context, separate from the fixed guide. |
+| W14 | Owner discard records `wake: false` in `B/close.js:68–74` (`closeRecord`), not in the task mutation module. |
+| W15 | `B/close.js:23–35,68–74` distinguishes cleanup exceptions but reports them as non-waking context, not a self-wake. |
+| W16 | Fishball reminders include `C/src/manager/{reminders,reminder-schedule,reminder-tools}.js` plus startup, recovery, queue, persona and direct-reply integration (`C/src/main/index.js:272–304,382–400`). |
+| W17 | rc.2 uses `schedule_create` with `rrule`, not `recurrence`, plus `schedule_list`, `schedule_view`, `schedule_edit`. Stock targets include `this_session`, `new_once`, `new`; there is no self-only switch. |
+| W18 | `dsh-schedule/src/index.ts:344–361`: active matching schedules can prevent ordinary archive. Forced archive with `stopActivity: true` deletes applicable active schedules; paused/ended schedules are distinct. |
+| W19 | `C/cordis.patch.yml:21–37` disables host rows and shipped presets. Omitting a preset plugin does not block host-inherited or dynamically registered agent tools. |
+| W20 | `C/src/manager/ptc.js:2–28` and `session.js:184–195` select the registry programmatically, defaulting to PTC. Removing a preset row alone cannot remove `run_code`. |
+| W21 | `C/cordis.patch.yml:111–115` mounts native ask-user, but `C/src/manager/session.js:189–192` denies `ask_user_question` on the manager. Q1 requires changing effective access. |
+| W22 | `C/cordis.patch.yml:21,78` disables `schedule` and `ui-schedule` separately. These are core patch rows, not a scheduler cut in the child launcher overlay. |
+| W23 | Staging UI locations are below. The earlier offsets were from a different revision. |
+
+Staging row map (`C/ui/fishball-page/client.js` unless qualified):
+
+| Row | Location |
+|---|---|
+| 1–3 | `MessageNodeView` 937–947 and registration 1636–1652; owner styles 437–447; fold constants 242–260, implementation 951–1080 and mount 1653. |
+| 4–6 | Visibility 408–411 and `markReady` 1435–1446; `mountRemovals` 465; drawer 517, sheet 569, closed-drawer transition rule 375. |
+| 7–10 | `navStatus` 1538/1698; `C/ui/client.asks-motion.js:1–44`; language 1149–1167; streaming, scroll and input are DSH-owned. |
+| 11–14 | `C/ui/client.brand.js:308–321`, `C/ui/client.strip.js:239–245`, `amenities/taskboard/client.board.js:323–337`, `C/client.settings-kit.js` and `C/ui/client.entries.js:110–126`. Board and settings extend beyond `C/ui`. |
