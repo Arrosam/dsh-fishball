@@ -11,9 +11,17 @@ function ownerBlocks(sessionId, message) {
   if (isOwnerSource(message)) return message.content.length ? message.content : undefined
   // Only an actual answer inside a wake can speak for the owner. A source tagged
   // as a copy, a schedule or a retry cannot qualify, regardless of its text or role.
+  let submissionId
   let last
   for (const item of completeWakeItems(message) ?? []) {
-    last = admittedAnswerBlocks(sessionId, message.content, item) ?? last
+    const blocks = admittedAnswerBlocks(sessionId, message.content, item)
+    if (!blocks) continue
+    // One send may answer several questions, each rendered as a separate member.
+    if (submissionId !== item.ref.submissionId) {
+      submissionId = item.ref.submissionId
+      last = []
+    }
+    last.push(...blocks)
   }
   return last
 }

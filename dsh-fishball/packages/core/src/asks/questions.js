@@ -115,7 +115,7 @@ function matchesAnswer(key, summary, payloadRef) {
 /** Read a decoded card member after admission, even when its card and queue record are gone. */
 export function admittedAnswerBlocks(sessionId, content, { origin, source, key, ref, blocks }) {
   if (origin !== WAKE_ORIGIN.cardAnswer || source !== Q.deck.source || ref?.sessionId !== sessionId) return
-  if (ref.attachments !== undefined && !Array.isArray(ref.attachments)) return
+  if (!nonBlank(ref.submissionId) || (ref.attachments !== undefined && !Array.isArray(ref.attachments))) return
   // assembleWake prefixes every context member with one block. Never parse that heading
   // or split the answer text: the writer bound the entire text and attachment list together.
   const [, ...admitted] = content.slice(...blocks)
