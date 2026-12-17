@@ -29,7 +29,7 @@ export async function packageCopy(t) {
 
 /** The scoped skill harness's home and SDK, with DSH's session host for real resume and prompts.
  * Only the core row registers Fishball providers. No host filesystem skill roots are mounted. */
-export async function combined(t, { dirs, ptc = false, packageDir = CORE.abs } = {}) {
+export async function combined(t, { dirs, packageDir = CORE.abs } = {}) {
   dirs ??= await childBase(t)
   const { home } = dirs
   const sdk = await openSdk(t)
@@ -43,7 +43,7 @@ export async function combined(t, { dirs, ptc = false, packageDir = CORE.abs } =
   await ctx.plugin(await sdk.host(HOST.loader), {}).await()
 
   async function mount() {
-    const row = ctx.plugin(main, { ptc })
+    const row = ctx.plugin(main, {})
     await row.await()
     const { instance: { manager } } = await loadCaller(ctx, HOST.caller)
     const agent = ctx.agents.get(await manager.ensureSession())

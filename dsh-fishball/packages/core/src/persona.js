@@ -5,7 +5,6 @@ import { ASK_TOOL } from './asks/constants.js'
 import { FACADE } from './bridge/constants.js'
 import { modelNameOf } from './bridge/names.js'
 import { MESSAGE_TOOL } from './manager/message-tools.js'
-import { MANAGER_PTC } from './manager/ptc.js'
 import { TOOL as REMINDER_TOOL } from './manager/reminder-tools.js'
 import { TASK_DISPATCH_SKILL_NAME } from './skills/constants.js'
 
@@ -21,8 +20,6 @@ const START_ARG = TASK_START.args
 // guarded start already attaches the session it creates, so the persona names this tool only to
 // forbid a second attach, which the board refuses.
 const TASKBOARD_ATTACH = 'taskboard_attach'
-
-export const PTC_GUIDE = `**Batching tools.** Use ${MANAGER_PTC.transport} for new calls, not old direct tool calls. Batch independent calls; use Promise.all for independent reads. Await and check results before dependent calls; return or log needed results for your own use. Await ${TALK} for owner-facing messages; program output is not a chat reply. ${ASK_QUESTION} returns a card id, not an answer: finish without waiting; ${WITHDRAW_QUESTIONS} removes its questions that no longer matter. Check earlier effects before retrying. Never request a wider program sandbox.`
 
 const RECOMMENDATIONS = Object.entries(Object.groupBy(RECOMMENDED_PLUGINS, ({ category }) => category))
   .map(([category, entries]) => `${category}: ${entries.map(({ packageName }) => packageName).join(', ')}`).join('; ')

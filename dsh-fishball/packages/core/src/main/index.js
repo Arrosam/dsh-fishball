@@ -153,7 +153,7 @@ export async function apply(ctx, config) {
   const service = createManagerService(ctx, { queue, turns: driver, channels, migration, hasMailGuard: hasManagerMailGuard, journal })
   let published
   const session = createManagerSession(ctx, {
-    setup: service.setup, model: () => setting('model'), ptc: () => setting('ptc'),
+    setup: service.setup, model: () => setting('model'),
     prepareWake(live) {
       driver.prepare(live)
       questions.prepare(live)

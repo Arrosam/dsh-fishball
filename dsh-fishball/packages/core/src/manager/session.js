@@ -20,15 +20,16 @@ import { mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
 import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
+import { apply as installNativeRoot } from '@deepseek-ai/dsh-tool-registry-native'
 import { QUESTION_CARD } from '../asks/constants.js'
 import { applyPersona } from './persona.js'
 import { installDirectReplies } from './direct-reply.js'
-import { installManagerPtc, MANAGER_PTC } from './ptc.js'
 import { installManagerMailGuard } from './mail-guard.js'
 import { mcpSettled } from './mcp-ready.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
 
 const MANAGER_SESSION = Object.freeze({
+  preset: 'fishball',
   /** The one sandbox and approval policy Fishball's session is hard-wired to (8.4, D8). */
   policy: Object.freeze({ sandbox: 'read-only', approval: 'ask' }),
   /** The legacy Fishball session-id prefix, kept so the log is recognisable beside older ones. */
@@ -181,16 +182,20 @@ function failureDetail(error) {
 // The replacement row rebinds its contributions, but must not register a second registry.
 const agentPresentations = new WeakMap()
 
-function composePresentation(agentCtx, live, ptc, logger, options) {
+function composePresentation(agentCtx, live, logger, options) {
   let presentation = agentPresentations.get(live)
   if (presentation === undefined) {
     presentation = { ready: (async () => {
       const direct = await installDirectReplies(agentCtx, live, logger, options)
-      // A PTC root only advertises run_code. Deny the inherited registration even when
-      // it is hidden behind that root or the preset contributes it later.
-      agentCtx.get(MANAGER_PTC.tools)?.restrict({ deny: [QUESTION_CARD.nativeTool] })
-      const programmatic = await installManagerPtc(agentCtx, ptc())
-      applyPersona(agentCtx.systemPrompt, programmatic, direct.welcome)
+      // The Fishball preset already owns its root. A manager adopted without that
+      // preset needs an Agent-local root, never a change to the deployment default.
+      const tools = agentCtx.tools
+      const presets = agentCtx.get(MANAGER_SESSION.services.agentPresets)
+      if (tools?.setRoot && presets?.composedPreset(agentCtx) !== MANAGER_SESSION.preset) {
+        installNativeRoot(agentCtx)
+      }
+      tools?.restrict({ deny: [QUESTION_CARD.nativeTool] })
+      applyPersona(agentCtx.systemPrompt, direct.welcome)
       installManagerMailGuard(agentCtx, live)
       return direct.cutover
     })() }
@@ -218,7 +223,6 @@ function composePresentation(agentCtx, live, ptc, logger, options) {
  *   `unbind`), so nothing is handed to a session that is being archived.
  * @param {() => ({provider: string, model: string, reasoningEffort?: string}|undefined)} options.model
  *   - core's own Fishball model setting, or undefined when unset.
- * @param {() => (boolean|undefined)} [options.ptc] - Fishball's stored PTC setting.
  * @param {object} [options.logger] - defaults to `ctx.logger(MANAGER_SESSION.logger)`.
  * @returns {Readonly<{start(): Promise<void>, close(): void, activate(): Promise<object>,
  *   activateAttached(): Promise<object>, clear(): Promise<object>, sessionId(): string|undefined,
@@ -229,7 +233,7 @@ function composePresentation(agentCtx, live, ptc, logger, options) {
  */
 export function createManagerSession(ctx, options) {
   if (!ctx || typeof ctx.get !== 'function') throw usage(MANAGER_SESSION.message.context)
-  const { setup, published, prepareMailWake, prepareWake, unpublished, model, ptc = () => MANAGER_PTC.default } = options ?? {}
+  const { setup, published, prepareMailWake, prepareWake, unpublished, model } = options ?? {}
   if (typeof setup !== 'function' || typeof published !== 'function' || typeof model !== 'function') {
     throw usage(MANAGER_SESSION.message.options)
   }
@@ -442,7 +446,7 @@ export function createManagerSession(ctx, options) {
   function composeOwn(agentCtx, live, options) {
     let composition = compositions.get(live)
     if (composition === undefined) {
-      composition = composePresentation(agentCtx, live, ptc, logger, options).then(() => contribute(agentCtx, live))
+      composition = composePresentation(agentCtx, live, logger, options).then(() => contribute(agentCtx, live))
       compositions.set(live, composition)
       composition.catch(() => {
         if (compositions.get(live) === composition) compositions.delete(live)

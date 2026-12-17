@@ -6,7 +6,6 @@
 import { SEAM_BRAND, UI_INSTANCE } from 'fishball-shared/ui-seam'
 import { FISHBALL_MODEL, WAKE_QUEUE } from '../../contracts/constants.js'
 import { QUICK_ACCESS_FIELD, SETTINGS } from '../settings/constants.js'
-import { MANAGER_PTC } from '../manager/ptc.js'
 import { PENDING_REQUESTS } from '../manager/pending-requests.js'
 import { HIGH_RISK } from '../asks/high-risk.js'
 import { TOOL_TEXT } from '../bridge/constants.js'
@@ -51,7 +50,6 @@ export const MAIN = Object.freeze({
     name: Object.freeze(['identity', 'name']),
     quickAccessUrl: Object.freeze([QUICK_ACCESS_FIELD]),
     model: FISHBALL_MODEL.path,
-    ptc: Object.freeze([MANAGER_PTC.setting]),
     /** LOGO-BUTTON: the sidebar logo's theme (`SEAM_BRAND.setting`, a top-level scalar field). */
     brandStyle: Object.freeze([SEAM_BRAND.setting]),
     /** The high-risk approval gate (asks/high-risk.js); absent reads its default (on). */

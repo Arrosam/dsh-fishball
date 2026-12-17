@@ -1,6 +1,6 @@
 /**
  * The manager's own question cards, card by card (registration-free; the entry registers them): ask_user is offered to
- * Fishball only, returns a cardId at once (also inside a PTC program), cards survive a reload and a restart and
+ * Fishball only, returns a cardId at once, cards survive a reload and a restart and
  * settle once as ordinary user input; a refused steer leaves a question pending (R4); ask_user_withdraw (the user,
  * 2026-11-28) withdraws pending questions and reports answered / skipped / unknown ones. MGR-QUESTION rows.
  */
@@ -19,7 +19,6 @@ const WITHDRAW = Object.freeze({
   immediate: /\breturns? (?:\w+ )?immediately\b/i,
   // "ask_user cards" or "question cards": since NO-DIRECT-TO-USER part 2 (2026-11-30) they are the only cards.
   ownOnly: /\bonly\b[^.]*\b(?:own|Fishball['’]s)\b[^.]*\b(?:question|ask_user) cards?\b/i,
-  carrierDescription: 'Open a question card without waiting', namespace: 'tools',
 })
 const toolNames = async (inspect, agent) => (await inspect(agent)).tools.map(({ name }) => name)
 const expectExpired = async (answer, cardId, answers) => expectRefused(await answer(cardId, answers), CODE.expired, 'a late answer for a withdrawn question')
@@ -52,41 +51,22 @@ export function registerQuestionLifecycleCases() {
     })
   }))
 
-  caseTest(id, '', 'PTC ask_user returns a cardId inside the program before any user answer', options, (t) => withWorld(t, async ({ boot, inspect }) => {
-    // Run the installed executor and its SDK dispatch, substituting only the process carrier
-    // because a sandboxed macOS test cannot always start the Node carrier's nested Seatbelt.
-    const program = 'console.log(JSON.stringify(await tools.' + FORM.ask + '(' + JSON.stringify({ questions: freeBatch }) + ')))'
-    let sdkValue
-    const scriptedRuntime = async ({ program: received, bindings }) => {
-      assert.equal(received, program)
-      const binding = bindings.find(({ global }) => global === WITHDRAW.namespace)
-      assert.equal(typeof binding.functions[FORM.legacy], 'undefined', 'PTC must not bind the blocking question tool')
-      assert.equal(typeof binding.functions[FORM.ask], 'function', 'PTC should expose tools.ask_user')
-      // The Node carrier exposes the JSON value, not the inspection wrapper.
-      sdkValue = (await binding.functions[FORM.ask]({ questions: freeBatch })).value
-      return { output: [{ type: 'text', text: JSON.stringify(sdkValue) }] }
-    }
+  caseTest(id, '', 'native ask_user returns a cardId before any user answer', options, (t) => withWorld(t, async ({ boot }) => {
     await boot(async ({ ctx, manager, snapshot, answer }) => {
-      const tools = await toolNames(inspect, manager)
-      assert.ok(tools.includes(FORM.program), 'manager must offer the program runner')
-      assert.ok(!tools.includes(FORM.legacy), 'manager must not offer the blocking tool directly')
-      const out = await call(manager, FORM.program, { code: program, description: WITHDRAW.carrierDescription })
-      assert.equal(out.isError, false, textOf(out))
-      assert.ok(sdkValue?.cardId, 'the program did not get a card id before submission')
-      assert.deepEqual(sdkValue, { cardId: sdkValue.cardId })
-      expectPending(await snapshot(), manager.id, [{ cardId: sdkValue.cardId, questions: freeBatch }])
+      const cardId = cardIdOf(await call(manager, FORM.ask, { questions: freeBatch }))
+      expectPending(await snapshot(), manager.id, [{ cardId, questions: freeBatch }])
       assert.deepEqual(userMessages(manager), [], 'filing a question must not fabricate user input')
 
       const skip = [{ id: FORM.free.id, selected: [] }]
       const logs = []
       ctx.logger.exporter({ export: ({ name, type, args }) => logs.push({ name, type, args }) })
-      const response = await answer(sdkValue.cardId, skip)
+      const response = await answer(cardId, skip)
       assert.equal(response.ok, true, 'native empty selection means skipped, not malformed: HTTP ' + response.status + ' ' + await response.text() + '\n' + JSON.stringify(logs))
       await manager.whenIdle()
       expectPending(await snapshot(), manager.id, [])
       assert.equal(userMessages(manager).length, 1, 'one normal user message, excluding DSH context events')
-      expectUserAnswer(userMessages(manager)[0], { cardId: sdkValue.cardId, answers: skip }, freeBatch)
-    }, { ptc: true, scriptedRuntime })
+      expectUserAnswer(userMessages(manager)[0], { cardId, answers: skip }, freeBatch)
+    })
   }))
 
   caseTest(id, '', 'native cards survive reload and restart, and settle once through ordinary user input in the original session', options, (t) => withWorld(t, async ({ boot, home }) => {
@@ -200,12 +180,12 @@ export function registerQuestionLifecycleCases() {
     })
   }))
 
-  caseTest(id, 'withdraw prompt', 'the PTC manager prompt names ask_user_withdraw in Fishball\'s own guidance', options, (t) => withWorld(t, async ({ boot, inspect }) => {
+  caseTest(id, 'withdraw prompt', 'the native manager prompt names ask_user_withdraw in Fishball\'s own guidance', options, (t) => withWorld(t, async ({ boot, inspect }) => {
     await boot(async ({ manager }) => {
       const { sections } = await inspect(manager)
       const prose = sections.filter(({ name }) => !name.startsWith('tools:')).map(({ text }) => text)
       assert.equal(prose.filter((text) => text.includes(WITHDRAW_TOOL)).length > 0, true, 'no guidance line names ' + WITHDRAW_TOOL)
-    }, { ptc: true, scriptedRuntime: async () => ({ output: [] }) })
+    })
   }))
 
   caseTest(id, 'withdraw all', 'omitted questionIds withdraw every pending question: the card leaves the list at once, a repeat is idempotent, nothing reaches the manager, a late answer is expired', options, (t) => withWorld(t, async ({ boot }) => {

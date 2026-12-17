@@ -44,7 +44,7 @@ export function assertManagerDirectory(request) {
   assert.match(request?.texts ?? '', /Current working directory: "[^"\n]+\/fishball\/assistant"\./)
 }
 
-export const NATIVE_MANAGER = Object.freeze({ ptc: false })
+export const NATIVE_MANAGER = Object.freeze({})
 
 const HTTP = Object.freeze({ get: 'GET', post: 'POST', json: 'application/json', cookieEnd: ';', cookieSeparator: '; ', tokenParam: 'token', encoding: 'utf8' })
 
