@@ -88,6 +88,7 @@ export async function avatarPage(t, { style = AVATAR.absent, forms = true, value
     /** The computed pseudo-element styles of the conversation rows in Chromium. */
     measure: () => evaluateHtml(documentOf(htmlAttrs(), page.styles()), PROBE),
     measureChat: (reduced) => evaluateHtml(documentOf(htmlAttrs(), page.styles()), CHAT_PROBE, reduced, AVATAR.pageAttr),
+    measureTail: (reduced) => evaluateHtml(documentOf(htmlAttrs(), [tailStyle, ...page.styles()], tail), TAIL_PROBE, reduced),
   }
 }
 
@@ -104,15 +105,36 @@ const step = '<div data-fbtest-row="step" data-step-process data-chat-turn="1">'
   '<button data-process-activity="tool" aria-expanded="true">Called tools</button></div>'
 const conversation = row('owner', 'user') + control + reply('expanded') + step +
   row('other-part', AVATAR.row.reply, AVATAR.row.otherPart) + row('tool', 'tool-call') + message('reply')
-function documentOf(attrs, styles) {
+// The host flex rule competes with the browser's default [hidden] style.
+const tailStyle = '[data-turn-tail] > [data-clock="end"] { display: flex }'
+const tail = '<div data-chat-flow-kind="turn-tail" data-chat-turn="1"><div data-turn-tail>' +
+  '<button>Copy</button><div data-clock="end" hidden><button>Time</button></div></div></div>'
+function documentOf(attrs, styles, footer = '') {
   const html = attrs.map(([n, v]) => ' ' + n + '="' + escapeAttr(v) + '"').join('')
   // Distinct colours for the two DSH tokens the requirement names, so the painted colour is observable.
   const tokens = ':root{' + AVATAR.tokens.map(([name, colour]) => name + ':' + colour).join(';') + '}'
   return '<!doctype html><html' + html + '><head><meta charset="utf-8"><style>' + tokens + '</style>' +
     styles.map((s) => '<style>' + s + '</style>').join('') + '</head><body>' +
-    '<div data-slot="' + AVATAR.row.conversation + '">' + conversation + '</div>' +
+    '<div data-slot="' + AVATAR.row.conversation + '">' + conversation + footer + '</div>' +
     '<div>' + message('outside') + reply('plain') + '</div></body></html>'
 }
+
+const TAIL_PROBE = String(function probeTail() {
+  const clock = document.querySelector('[data-turn-tail] > [data-clock="end"][hidden]')
+  const copy = document.querySelector('[data-turn-tail] > button')
+  const time = clock.querySelector('button')
+  const snapshot = () => {
+    copy.focus()
+    const focused = document.activeElement === copy
+    time.focus()
+    return { focused, display: getComputedStyle(clock).display, timeFocused: document.activeElement === time }
+  }
+  const hidden = snapshot()
+  clock.hidden = false
+  const shown = snapshot()
+  clock.hidden = true
+  return { hidden, shown, hiddenAgain: snapshot() }
+})
 
 const CHAT_PROBE = String(function probeChat(pageAttr) {
   // A box at opacity zero still takes space and a transparent button can still take focus.

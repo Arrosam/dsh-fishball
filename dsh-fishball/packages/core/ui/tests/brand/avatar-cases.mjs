@@ -123,6 +123,13 @@ export function registerAvatar(t) {
         focus: ['process', 'step'],
       }, 'ordinary DSH must still display and focus its native controls')
     })
+    browserRow('U01-tail', reduced ? 'reduced' : 'normal', 'the hidden end clock stays out of flex layout and focus without disabling Copy', async (c) => {
+      const p = await avatarPage(c)
+      const { hidden, shown, hiddenAgain } = await p.measureTail(reduced)
+      assert.deepEqual(hidden, { focused: true, display: 'none', timeFocused: false }, 'withheld end clock')
+      assert.deepEqual(shown, { focused: true, display: 'flex', timeFocused: true }, 'selected final retains native actions')
+      assert.deepEqual(hiddenAgain, hidden)
+    })
   }
 
   // ------------------------------------------------------------------ state transitions: a live change of the setting
