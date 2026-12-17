@@ -49,7 +49,8 @@ export const NATIVE_GOAL_ROW_IDS = Object.freeze(['goal-round-driver', 'ui-goal'
 export const CORE_OWN = Object.freeze({
   inserted: Object.freeze(['preset-fishball', 'fishball-core-guards', 'fishball-core', 'fishball-core-session', 'fishball-ui', 'fishball-page', 'fishball-recommend-plugins', 'fishball-child-plugins']),
   entries: Object.freeze([
-    'schedule', 'open-in-app', 'terminal-controller', 'dsh-instance',
+    // F05 inherits the shipped scheduler; the global schedule UI stays guarded below.
+    'open-in-app', 'terminal-controller', 'dsh-instance',
     // DSH 0.3 ships a fifth preset, chat (dsh-web-app/presets/chat.patch.yml); core switches it off like the others.
     'preset-standard', 'preset-chat', 'preset-ptc', 'preset-cordis', 'preset-minimal',
     'sandbox-policy', 'approval', 'permission', 'agent-preset-registry',

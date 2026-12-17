@@ -4,7 +4,7 @@
  */
 
 export const GUARDS = Object.freeze({
-  rows: Object.freeze(['ui-subagent', 'ui-schedule', 'schedule', 'ui-permission', 'ui-agent-preset', 'entry-customization', 'ui-open-in-app', 'open-in-app', 'ui-sidebar-terminal', 'terminal-controller', 'dsh-instance', 'ui-model-selection']),
+  rows: Object.freeze(['ui-subagent', 'ui-schedule', 'ui-permission', 'ui-agent-preset', 'entry-customization', 'ui-open-in-app', 'open-in-app', 'ui-sidebar-terminal', 'terminal-controller', 'dsh-instance', 'ui-model-selection']),
   shippedPresets: Object.freeze(['preset-standard', 'preset-ptc', 'preset-cordis', 'preset-minimal']),
   /**
    * Core's preset (the default) and the consultant preset of fishball-consultant, which core bundles and
@@ -16,7 +16,7 @@ export const GUARDS = Object.freeze({
   policy: Object.freeze({ sandbox: 'read-only', approval: 'ask', permissionPresets: Object.freeze(['read-only']), defaultPermissionPreset: 'read-only', defaultAgentPreset: 'fishball' }),
   instanceRow: 'dsh-instance',
   uiRow: 'ui-subagent',
-  coreRow: 'schedule',
+  coreRow: 'open-in-app',
 })
 export const FIXTURE = Object.freeze({
   instance: 'dsh-instance', other: 'fbtest-other-plugin', deselected: 'fbtest-deselected',
