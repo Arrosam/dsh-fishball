@@ -2,6 +2,7 @@
 // the bounds, names per scope, the ceiling, availability by Project ancestry, how a task starts, copy on use, setting a
 // task's procedure before work starts (once staffed: procedure-history) and Project deletion.
 import assert from 'node:assert/strict'
+import { WORK_BRIEF } from './work-brief.mjs'
 import { AUTHORED, FIXTURE, JUDGE, JUDGE_FIXTURE, OWNER, PROCEDURE, PROJECT, ROUTE, STATUS, TOOL } from './system/constants.mjs'
 import { inputs, refusedWith, row } from './system/cases.mjs'
 import { refusedRoute } from './system/owner.mjs'
@@ -137,7 +138,7 @@ row(world, 'TBPR-UC-04', 'autoJudge on every path', 'J §1: autoJudge is accepte
   const added = await procedureTask(tb, 'aj inline', inline(ok))
   assert.equal(stepsOf(await tb.task(added)).A.autoJudge, ok)
   const count = (await tb.read()).tasks.length
-  refusedAt(await tb.tool(TOOL.add, { tasks: [{ title: FIXTURE.title('aj inline bad'), status: STATUS.inProgress, procedure: inline(bad) }] }), JUDGE.field.inline + field)
+  refusedAt(await tb.tool(TOOL.add, { tasks: [{ ...WORK_BRIEF, title: FIXTURE.title('aj inline bad'), status: STATUS.inProgress, procedure: inline(bad) }] }), JUDGE.field.inline + field)
   assert.equal((await tb.read()).tasks.length, count, 'no task created')
   const fresh = await tb.addOne(FIXTURE.title('aj update'))
   await tb.ok(TOOL.update, { id: fresh, procedure: inline(ok) })
@@ -191,7 +192,7 @@ row(world, 'TBPR-EP-01', 'availability', 'with A ⊃ B and a sibling C: list {pr
   assert.deepEqual(all.map((p) => ofA.includes(p.id)), [true, true, false, false])
   for (const p of [pa, pg]) assert.equal((await tb.task(await procedureTask(tb, 'available', p.id, b.id))).procedure?.source?.id, p.id)
   const count = (await tb.read()).tasks.length
-  for (const [procedure, project] of [[pc.id, b], [pb.id, a], [MISSING_PROCEDURE, b]]) refusedWith(await tb.tool(TOOL.add, { project: project.id, tasks: [{ title: FIXTURE.title('unavailable'), status: STATUS.inProgress, procedure }] }), code.notFound)
+  for (const [procedure, project] of [[pc.id, b], [pb.id, a], [MISSING_PROCEDURE, b]]) refusedWith(await tb.tool(TOOL.add, { project: project.id, tasks: [{ ...WORK_BRIEF, title: FIXTURE.title('unavailable'), status: STATUS.inProgress, procedure }] }), code.notFound)
   assert.equal((await tb.read()).tasks.length, count, 'no task created')
 })
 row(world, 'TBPR-EP-02', 'start', 'taskboard_add with a library ID, an inline temporary procedure and none, each in_progress (v4): every task in_progress; the library task\'s procedure is {source {id, version 1, name, project_id null}, name, stage 0, complete false} with distinct ps_ steps, (v4 §4) the first stage open (in_progress, no session), the later pending, name / instruction / review copied; the temporary one has source null and is not listed; the plain one has none; (v4) one created blocked with a hook keeps its procedure unopened (every step pending, the task blocked); a batch with one bad procedure creates no task', async (tb) => {
@@ -208,7 +209,7 @@ row(world, 'TBPR-EP-02', 'start', 'taskboard_add with a library ID, an inline te
   const held = await tb.task(await procedureTask(tb, 'held', lib.id, undefined, { status: STATUS.blocked, block: AUTHORED.block }))
   assert.deepEqual([held.status, Object.values(stepsOf(held)).map((s) => s.status), held.sessions], [STATUS.blocked, [status.pending, status.pending, status.pending], []], json(held))
   const before = await tb.read()
-  refusedWith(await tb.tool(TOOL.add, { tasks: [{ title: FIXTURE.title('batch good'), status: STATUS.inProgress, procedure: lib.id }, { title: FIXTURE.title('batch bad'), status: STATUS.inProgress, procedure: bodyOf('batch bad', []) }] }), code.invalidInput)
+  refusedWith(await tb.tool(TOOL.add, { tasks: [{ ...WORK_BRIEF, title: FIXTURE.title('batch good'), status: STATUS.inProgress, procedure: lib.id }, { ...WORK_BRIEF, title: FIXTURE.title('batch bad'), status: STATUS.inProgress, procedure: bodyOf('batch bad', []) }] }), code.invalidInput)
   assert.deepEqual([(await tb.read()).revision, (await tb.read()).tasks.length], [before.revision, before.tasks.length], 'the batch is checked whole')
 })
 row(world, 'TBPR-DT-02', 'update procedure', 'taskboard_update on a never-attached task (v4: in_progress, no binding) sets a procedure by ID, replaces it inline (source null) and removes it; on an in_progress procedure task it is PROCEDURE_STARTED and changes nothing (a reopened task: procedure-history)', async (tb) => {

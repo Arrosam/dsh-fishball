@@ -1,6 +1,7 @@
 // System rows of the board (C §3, §3.1, §4): tool scope, attach and its refusals (R3-P1-3), the host-derived in_progress
 // and its locks, detach and release, the owner's zone, the withdrawn routes and the guide. Status table: status-table.
 import assert from 'node:assert/strict'
+import { WORK_BRIEF } from './work-brief.mjs'
 import { APPROVE, AUTHORED, BOARD_EXTRA_KEYS, CLOSING, CODE, FIXTURE, INITIAL, INVENTORY, KIND, NTW, OWNER, RETIRED_STATUS, ROUTE, ROUTINE, RUN_ROWS, SESSION_STATE, STATUS, TARGET, TOOL, TOOLS, WITHDRAWN } from './system/constants.mjs'
 import { inputs, listPage, refused, refusedWith, row, sessionOf, setWorker, statusChange, worker } from './system/cases.mjs'
 import { unchanged } from './system/owner.mjs'
@@ -51,12 +52,12 @@ const initialRefusal = (out, code, i, to) => {
   assert.deepEqual([out.from, out.to, out.allowed], [null, to, INITIAL.allowed], json(out))
   assert.ok(typeof out.hint === 'string' && out.hint.trim() !== '', 'a hint: ' + json(out))
 }
-const item = (label, extra = {}) => ({ title: FIXTURE.title(label), status: STATUS.inProgress, ...extra })
+const item = (label, extra = {}) => ({ ...WORK_BRIEF, title: FIXTURE.title(label), status: STATUS.inProgress, ...extra })
 row(world, 'TBS-EP-03', 'initial status', 'v4 §3: taskboard_add without status is INITIAL_STATUS_REQUIRED (field tasks[i].status, from / to null, allowed [in_progress, blocked], a hint); with ' + NOT_INITIAL.join(' / ') + ' INITIAL_STATUS_NOT_ALLOWED (to the value); a bad later item refuses the whole batch; nothing is written', async (tb) => {
-  await refusedAdd(tb, [{ title: FIXTURE.title('no status') }], (out) => initialRefusal(out, CODE.initialRequired, 0, null))
-  await inputs(NOT_INITIAL.map((status) => [status]), (status) => refusedAdd(tb, [{ title: FIXTURE.title('initial ' + status), status }], (out) => initialRefusal(out, CODE.initialNotAllowed, 0, status)))
-  await refusedAdd(tb, [item('batch ok'), { title: FIXTURE.title('batch todo'), status: RETIRED_STATUS.todo }], (out) => initialRefusal(out, CODE.initialNotAllowed, 1, RETIRED_STATUS.todo))
-  await refusedAdd(tb, [item('batch ok'), item('batch ok 2'), { title: FIXTURE.title('batch none') }], (out) => initialRefusal(out, CODE.initialRequired, 2, null))
+  await refusedAdd(tb, [{ ...WORK_BRIEF, title: FIXTURE.title('no status') }], (out) => initialRefusal(out, CODE.initialRequired, 0, null))
+  await inputs(NOT_INITIAL.map((status) => [status]), (status) => refusedAdd(tb, [{ ...WORK_BRIEF, title: FIXTURE.title('initial ' + status), status }], (out) => initialRefusal(out, CODE.initialNotAllowed, 0, status)))
+  await refusedAdd(tb, [item('batch ok'), { ...WORK_BRIEF, title: FIXTURE.title('batch todo'), status: RETIRED_STATUS.todo }], (out) => initialRefusal(out, CODE.initialNotAllowed, 1, RETIRED_STATUS.todo))
+  await refusedAdd(tb, [item('batch ok'), item('batch ok 2'), { ...WORK_BRIEF, title: FIXTURE.title('batch none') }], (out) => initialRefusal(out, CODE.initialRequired, 2, null))
 })
 /** v4 §3 decision table: status × block (× hook) × kind of one item, [label, item fields, code, field] (refusals only). */
 const ADD_REFUSALS = Object.freeze([
@@ -67,18 +68,18 @@ const ADD_REFUSALS = Object.freeze([
   ['kind watching (blocked with a block)', { status: STATUS.blocked, block: AUTHORED.block, kind: KIND.watching }, CODE.taskKindWatching, INITIAL.kind(0)],
 ])
 row(world, 'TBS-DT-03', 'add decision table', 'v4 §3: ' + ADD_REFUSALS.map(([label, , code, field]) => label + ' → ' + code + ' ' + field).join('; ') + ' (TASK_KIND_WATCHING\'s hint names taskboard_write_watch_hook); nothing is written. Accepted: in_progress (kind omitted or "work") and blocked with block {reason, hook}, each kind work at version 1, the blocked one carrying its block', async (tb) => {
-  await inputs(ADD_REFUSALS, (label, fields, code, field) => refusedAdd(tb, [{ title: FIXTURE.title(label), ...fields }], (out) => {
+  await inputs(ADD_REFUSALS, (label, fields, code, field) => refusedAdd(tb, [{ ...WORK_BRIEF, title: FIXTURE.title(label), ...fields }], (out) => {
     refusedWith(out, code, field)
     if (code === CODE.taskKindWatching) assert.match(out.hint ?? '', new RegExp(INITIAL.writeWatchHook), 'the hint names the tool: ' + json(out))
   }))
-  const { created } = await tb.ok(TOOL.add, { tasks: [item('accepted plain'), item('accepted work', { kind: KIND.work }), { title: FIXTURE.title('accepted blocked'), status: STATUS.blocked, block: AUTHORED.block }] })
+  const { created } = await tb.ok(TOOL.add, { tasks: [item('accepted plain'), item('accepted work', { kind: KIND.work }), { ...WORK_BRIEF, title: FIXTURE.title('accepted blocked'), status: STATUS.blocked, block: AUTHORED.block }] })
   const tasks = await Promise.all(created.map((c) => tb.task(c.id)))
   assert.deepEqual(tasks.map((t) => [t.kind, t.status, t.version]), [[KIND.work, STATUS.inProgress, 1], [KIND.work, STATUS.inProgress, 1], [KIND.work, STATUS.blocked, 1]], json(tasks))
   assert.deepEqual([tasks[2].block?.reason, tasks[2].block?.hook?.kind], [AUTHORED.block.reason, AUTHORED.block.hook.kind], 'the block as given: ' + json(tasks[2].block))
   assert.equal(tasks[0].block, undefined)
 })
 /** v4 §3 batch-local dependency: item k of item i; BVA around "earlier" (k = i - 1 accepted; k = i, i + 1, -1 refused). */
-const dependsOn = (label, k) => ({ title: FIXTURE.title(label), status: STATUS.blocked, block: { reason: 'fbtest after ' + k, hook: { kind: 'dependency', item: k } } })
+const dependsOn = (label, k) => ({ ...WORK_BRIEF, title: FIXTURE.title(label), status: STATUS.blocked, block: { reason: 'fbtest after ' + k, hook: { kind: 'dependency', item: k } } })
 row(world, 'TBS-DT-04', 'batch dependency', 'v4 §3: a chain M0 in_progress, M1–M3 blocked on {kind: "dependency", item: i - 1} in one call creates four tasks with each hook stored as hook.taskId = the previous item\'s new id (no item key); item = its own index, a later index or -1 refuses the whole batch invalid-input "tasks[i].block.hook.item"', async (tb) => {
   const { created } = await tb.ok(TOOL.add, { tasks: [item('M0'), ...[1, 2, 3].map((i) => dependsOn('M' + i, i - 1))] })
   const ids = created.map((c) => c.id)

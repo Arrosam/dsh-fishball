@@ -4,6 +4,7 @@
  * Waits are harness timing only.
  */
 import assert from 'node:assert/strict'
+import { WORK_BRIEF } from '../work-brief.mjs'
 import path from 'node:path'
 import { after } from 'node:test'
 import { bootWorld, newHome, removeHome } from 'fishball-test-helpers/dsh-world'
@@ -80,7 +81,7 @@ export class Taskboard {
    * taskboard_add of one task into `project` (an ID or exact path; omitted: Default). v4: a status is required; this
    * helper sends in_progress (work started now, which wakes Fishball while no session runs) unless `extra.status` is given.
    */
-  async addOne(title, extra = {}, project) { return (await this.ok(TOOL.add, { ...opt('project', project), tasks: [{ title, status: STATUS.inProgress, ...extra }] })).created[0].id }
+  async addOne(title, extra = {}, project) { return (await this.ok(TOOL.add, { ...opt('project', project), tasks: [{ ...WORK_BRIEF, title, status: STATUS.inProgress, ...extra }] })).created[0].id }
   /** v4: a quiet work task: created blocked on a pending time hook (AUTHORED.block; `extra.block` replaces it). */
   addBlocked(title, extra = {}, project) { return this.addOne(title, { status: STATUS.blocked, block: AUTHORED.block, ...extra }, project) }
   /**

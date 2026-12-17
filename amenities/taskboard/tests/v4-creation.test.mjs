@@ -2,6 +2,7 @@
 // whole-batch atomicity with no revision on refusal, the batch-local dependency's item boundaries (-1, 0, i-1, i,
 // i+1, non-integer) and a procedure given with either status. System rows on the real manager tool.
 import assert from 'node:assert/strict'
+import { withBrief } from './work-brief.mjs'
 import { inputs, row } from './system/cases.mjs'
 import { TOOL } from './system/constants.mjs'
 import { sharedWorld } from './system/world.mjs'
@@ -11,7 +12,7 @@ const world = sharedWorld('tb-v4-creation')
 let n = 0
 /** Test data: a unique title. */
 const title = (label) => 'fbtest v4 add ' + label + ' ' + Date.now().toString(36) + '-' + ++n
-const add = (tb, tasks, project) => tb.tool(TOOL.add, { ...(project === undefined ? {} : { project }), tasks })
+const add = (tb, tasks, project) => tb.tool(TOOL.add, { ...(project === undefined ? {} : { project }), tasks: tasks.map(withBrief) })
 /** A refused add wrote nothing: the same revision and the same task ids. */
 async function refusedWhole(tb, tasks, check) {
   const before = await tb.read()

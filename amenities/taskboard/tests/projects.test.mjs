@@ -1,6 +1,7 @@
 // V3 Projects through the manager tools (docs/design/taskboard-v3/README.md; the lead's contract of 2026-12-04): create,
 // rename, list, add by project, the removed task-tree language, moves, the read filter, the board view and the guide.
 import assert from 'node:assert/strict'
+import { WORK_BRIEF } from './work-brief.mjs'
 import { until } from 'fishball-test-helpers/wait'
 import { CODE, DEFAULT_DESTINATION, FAKE_CORE, FIXTURE, GUIDE_V3, OWNER, PROJECT, REMOVED, SESSION_STATE, STATUS, TOOL, WAIT, WATCH } from './system/constants.mjs'
 import { inProgressUnattached, inputs, keysDeep, refusedWith, row, sessionOf, setWorker, sortedKeys } from './system/cases.mjs'
@@ -14,7 +15,7 @@ const pathOf = (...names) => names.join(PROJECT.separator)
 const counts = (byStatus = {}) => ({ ...Object.fromEntries(Object.values(STATUS).map((s) => [s, 0])), ...byStatus })
 const create = (tb, args) => tb.project({ action: action.create, ...args })
 const rename = (tb, args) => tb.project({ action: action.rename, ...args })
-const titled = (label) => [{ title: FIXTURE.title(label), status: STATUS.inProgress }]
+const titled = (label) => [{ ...WORK_BRIEF, title: FIXTURE.title(label), status: STATUS.inProgress }]
 const snapshot = async (tb) => ({ ...(await tb.read()), projectCount: (await tb.projects()).size, mark: await tb.noticeMark() })
 /** A refused call changed nothing: the same revision, project and task counts, and no new notice. */
 async function nothingChanged(tb, before, why) {
@@ -105,7 +106,7 @@ row(world, 'TBP-EP-03', 'add selectors', 'add by Project ID or exact path; null 
   assert.deepEqual(typo.near_matches, [{ id: fishball.id, project_path: fishball.project_path }])
   const root = (await tb.tool(TOOL.add, { project: FIXTURE.name('nowhere'), tasks: titled('root miss') })).near_matches ?? []
   assert.ok(root.some((m) => m.id === PROJECT.defaultId) && root.some((m) => m.id === work.id) && root.every((m) => m.id !== fishball.id), 'Home\'s children: ' + json(root))
-  refusedWith(await tb.tool(TOOL.add, { project: work.id, tasks: [...titled('batch ok'), { title: FIXTURE.title('batch done'), status: STATUS.done }] }), CODE.initialNotAllowed)
+  refusedWith(await tb.tool(TOOL.add, { project: work.id, tasks: [...titled('batch ok'), { ...WORK_BRIEF, title: FIXTURE.title('batch done'), status: STATUS.done }] }), CODE.initialNotAllowed)
   await nothingChanged(tb, before, 'refused adds')
 })
 
@@ -118,7 +119,7 @@ row(world, 'TBP-DT-02', 'removed keys', 'taskboard_add (top and tasks[1]), taskb
     const value = REMOVED.values[key]
     return [
       ['add ' + key, () => tb.tool(TOOL.add, { project, [key]: value, tasks: titled(key) }), key],
-      ['add tasks[1].' + key, () => tb.tool(TOOL.add, { project, tasks: [...titled(key), { title: FIXTURE.title(key), [key]: value }] }), REMOVED.itemField(1, key)],
+      ['add tasks[1].' + key, () => tb.tool(TOOL.add, { project, tasks: [...titled(key), { ...WORK_BRIEF, title: FIXTURE.title(key), [key]: value }] }), REMOVED.itemField(1, key)],
       ['update ' + key, () => tb.tool(TOOL.update, { id, title, [key]: value }), key],
       ['update of an unknown task ' + key, () => tb.tool(TOOL.update, { id: FIXTURE.oldId(998), [key]: value }), key],
       ['read ' + key, () => tb.tool(TOOL.read, { [key]: value }), key],

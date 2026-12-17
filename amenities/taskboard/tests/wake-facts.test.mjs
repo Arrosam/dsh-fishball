@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { WORK_BRIEF } from './work-brief.mjs'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { createBoardFacts } from '../src/board-context.js'
@@ -40,7 +41,7 @@ async function board(t, intercept) {
   const evaluate = async (fact) => { await facts.evaluate(fact); await setImmediate() }
   async function add(titles, options) {
     if (titles.length) await store.change((doc) => addTasks(doc, {
-      tasks: titles.map((title) => ({ title, status: STATUS.inProgress, ...options })),
+      tasks: titles.map((title) => ({ ...WORK_BRIEF, title, status: STATUS.inProgress, ...options })),
     }, START, newId))
     await evaluate()
   }

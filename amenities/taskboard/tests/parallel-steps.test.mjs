@@ -3,6 +3,7 @@
  * wakes. v4: the task is created in_progress (a status is required), so stage 1 opens at once. Scheduler and memory wake host over a board built with the board's own pure operations.
  */
 import { test } from 'node:test'
+import { WORK_BRIEF } from './work-brief.mjs'
 import assert from 'node:assert/strict'
 import { addTasks } from '../src/board.js'
 import { stepped } from '../src/procedures.js'
@@ -16,7 +17,7 @@ const PROCEDURE = { name: 'Two-way review', stages: [{ steps: [step('Draft')] },
 /** A task in stage 2 (both parallel steps open); `staff` attaches one session per named step. */
 function board(staff) {
   const newId = ids()
-  let doc = addTasks(emptyDoc(), { tasks: [{ title: 'Parallel task', status: 'in_progress', procedure: PROCEDURE }] }, START, newId).doc
+  let doc = addTasks(emptyDoc(), { tasks: [{ ...WORK_BRIEF, title: 'Parallel task', status: 'in_progress', procedure: PROCEDURE }] }, START, newId).doc
   const taskId = doc.tasks[0].id
   const draft = doc.tasks[0].procedure.stages[0].steps[0].id
   doc = attach(doc, { taskId, targetId: 't', endpointEpoch: 1, sessionId: 's-draft', title: '', stepId: draft }, { at: START, newId }).doc

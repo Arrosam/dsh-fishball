@@ -9,6 +9,7 @@
  * (fires, hooks, wakes) and src/tasks.js attach (a verified attach, as the attach tool commits it).
  */
 import assert from 'node:assert/strict'
+import { withBrief } from './work-brief.mjs'
 import { setImmediate } from 'node:timers/promises'
 import { createScheduler } from '../src/scheduler.js'
 import { createService } from '../src/service.js'
@@ -187,7 +188,7 @@ export async function v4World(t, { limits = {}, states = {}, runPoll = async () 
     wakes: (from = 0) => notices.slice(from).filter((n) => n.wake === true),
     /** The wake texts from index from naming id. */
     wakesOf: (id, from = 0) => w.wakes(from).filter((n) => String(n.text).includes(id)).map((n) => String(n.text)),
-    add: (tasks, project) => answer(() => service.add({ ...(project === undefined ? {} : { project }), tasks })),
+    add: (tasks, project) => answer(() => service.add({ ...(project === undefined ? {} : { project }), tasks: tasks.map(withBrief) })),
     async addOne(title, extra = { status: STATUS.inProgress }) {
       const out = await w.add([{ title, ...extra }])
       assert.equal(out.ok, true, 'precondition: add ' + title + ': ' + json(out))

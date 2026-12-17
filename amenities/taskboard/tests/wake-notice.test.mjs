@@ -18,6 +18,7 @@
 //   removed when the unit is no longer due, persisted (a scheduler restart keeps it); wake timing unchanged.
 // See USE-CASES.md (TBWN-*).
 import assert from 'node:assert/strict'
+import { WORK_BRIEF } from './work-brief.mjs'
 import test from 'node:test'
 import { addTasks, armWatchingTask, updateTask } from '../src/board.js'
 import { attach, closeBindings } from '../src/tasks.js'
@@ -43,7 +44,7 @@ const json = (value) => JSON.stringify(value)
  */
 function boardOf(specs) {
   const newId = ids()
-  let doc = addTasks(emptyDoc(), { tasks: specs.map(({ title }) => ({ title, status: STATUS.inProgress })) }, START, newId).doc
+  let doc = addTasks(emptyDoc(), { tasks: specs.map(({ title }) => ({ ...WORK_BRIEF, title, status: STATUS.inProgress })) }, START, newId).doc
   const taskIds = doc.tasks.map(({ id }) => id)
   specs.forEach(({ session, kind }, i) => {
     doc = attach(doc, { taskId: taskIds[i], ...TARGET, sessionId: session, title: '' }, { at: START, newId }).doc
@@ -178,7 +179,7 @@ test('TBWN-DT-02: one fire, one wake, two tasks, so grouped: under the one headi
   const armed = armWatchingTask(saved.doc, { task: { title: 'fbtest release mail', note: FIRED.note } }, saved.hook, START, newId)
   const watcherId = armed.task.id
   let doc = attach(armed.doc, { taskId: watcherId, ...TARGET, sessionId: 's-fbtest-watcher', title: '' }, { at: START, newId }).doc
-  const added = addTasks(doc, { tasks: [{ title: 'fbtest publish', status: STATUS.blocked, block: { reason: 'fbtest waits for the mail', hook: { kind: 'dependency', taskId: watcherId } } }] }, START, newId)
+  const added = addTasks(doc, { tasks: [{ ...WORK_BRIEF, title: 'fbtest publish', status: STATUS.blocked, block: { reason: 'fbtest waits for the mail', hook: { kind: 'dependency', taskId: watcherId } } }] }, START, newId)
   doc = added.doc
   const dependentId = added.created[0].id
   const f = boardScheduler(t, doc, { newId, runPoll: async () => true })
