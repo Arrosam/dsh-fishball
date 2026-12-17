@@ -375,7 +375,7 @@ window.__ModuleLoader__.load({
         return ok
       }
       const error = failed ? h(card.kit.FieldError, { text: card.t('saveFailed') }) : null
-      return { saved, save, error }
+      return { saved: saved && !failed, save, error }
     }
 
     /** A staged card over plain text fields at nested paths (identity, links, advanced). */
