@@ -9,7 +9,7 @@
  * the same setup runs on create and resume, so a resumed session receives the current text.
  */
 import { PERSONA_PREFIX_SECTION, PERSONA_SUFFIX_SECTION } from '@deepseek-ai/dsh-system-prompt'
-import { FIRST_OWNER_CONTEXT, HIDDEN_PROMPT_ENTRIES, PERSONA_ROW, PTC_GUIDE } from '../persona.js'
+import { FIRST_OWNER_CONTEXT, HIDDEN_PROMPT_ENTRIES, PERSONA_ROW } from '../persona.js'
 
 /** The text a hidden entry is shadowed with: empty, so it contributes nothing. */
 const HIDDEN_TEXT = ''
@@ -27,15 +27,14 @@ const WELCOME = Object.freeze({ name: 'fishball:first-owner', order: 'WEB_SURFAC
  * context shadows the global one of the same name, and empty text contributes nothing
  * (dsh-system-prompt, both SDKs).
  * @param systemPrompt - the agent-scoped systemPrompt service.
- * @param programmatic - whether Fishball mounted DSH's PTC executor.
  * @param welcome - whether the current step is part of the first owner conversation.
  */
-export function applyPersona(systemPrompt, programmatic, welcome) {
+export function applyPersona(systemPrompt, welcome) {
   const { prefix, suffix, includeRuntimeContext } = PERSONA_ROW.config
   systemPrompt.section({
     name: PERSONA_PREFIX_SECTION,
     order: systemPrompt.getSectionOrder(SECTION_ORDER.prefix),
-    text: programmatic ? [prefix, PTC_GUIDE].join('\n\n') : prefix,
+    text: prefix,
   })
   systemPrompt.section({
     name: PERSONA_SUFFIX_SECTION,

@@ -1,6 +1,5 @@
 import { HOST } from '../events/constants.js'
 import { isMailNoticeMessage } from './mail-wake.js'
-import { MANAGER_PTC } from './ptc.js'
 
 const MAIL_GUARD = Object.freeze({
   // The rule write has its own exact owner confirmation at execution; all other
@@ -39,7 +38,7 @@ export const holdsMailExposure = (events) => events.some(isMailExposure)
 /** The Agent owns this guard, not the amenity: an older admitted notice can be replayed after either restarts. */
 export function installManagerMailGuard(agentCtx, live) {
   if (hasManagerMailGuard(live)) return
-  const registry = agentCtx.get(MANAGER_PTC.tools)
+  const registry = agentCtx.tools
   const { session } = live
   if (typeof session?.snapshotEvents !== 'function') return
   if (typeof registry?.guard !== 'function') {
@@ -55,8 +54,6 @@ export function installManagerMailGuard(agentCtx, live) {
   let offset = 0
   let exposed = false
   registry.guard((call) => {
-    // Native and nested PTC share this pipeline. Do not exempt outer run_code:
-    // the stock runtime can use Node globals/imports without an inner tool call.
     if (call.agent !== live || MAIL_GUARD.permittedTools.includes(call.name)) return
     if (!exposed) {
       const end = session.seq

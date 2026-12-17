@@ -81,14 +81,9 @@
     "@deepseek-ai/dsh-storage-domain": "*",
     "@deepseek-ai/dsh-system-prompt": "*",
     "@deepseek-ai/dsh-tool-registry-native": "*",
-    "@deepseek-ai/dsh-tool-registry-ptc": "*",
     "@deepseek-ai/dsh-tools": "*",
     "@deepseek-ai/dsh-user-approval": "*",
     "@deepseek-ai/schemastery": "*"
-  },
-  "peerDependenciesMeta": {
-    "@deepseek-ai/dsh-tool-registry-native": { "optional": true },
-    "@deepseek-ai/dsh-tool-registry-ptc": { "optional": true }
   },
   "dsh": {
     "bundle": {

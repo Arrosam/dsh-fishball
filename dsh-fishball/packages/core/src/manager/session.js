@@ -24,7 +24,6 @@ import { apply as installNativeRoot } from '@deepseek-ai/dsh-tool-registry-nativ
 import { QUESTION_CARD } from '../asks/constants.js'
 import { applyPersona } from './persona.js'
 import { installDirectReplies } from './direct-reply.js'
-import { MANAGER_PTC } from './ptc.js'
 import { installManagerMailGuard } from './mail-guard.js'
 import { mcpSettled } from './mcp-ready.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
@@ -190,13 +189,13 @@ function composePresentation(agentCtx, live, logger, options) {
       const direct = await installDirectReplies(agentCtx, live, logger, options)
       // The Fishball preset already owns its root. A manager adopted without that
       // preset needs an Agent-local root, never a change to the deployment default.
-      const tools = agentCtx.get(MANAGER_PTC.tools)
+      const tools = agentCtx.tools
       const presets = agentCtx.get(MANAGER_SESSION.services.agentPresets)
       if (tools?.setRoot && presets?.composedPreset(agentCtx) !== MANAGER_SESSION.preset) {
         installNativeRoot(agentCtx)
       }
       tools?.restrict({ deny: [QUESTION_CARD.nativeTool] })
-      applyPersona(agentCtx.systemPrompt, false, direct.welcome)
+      applyPersona(agentCtx.systemPrompt, direct.welcome)
       installManagerMailGuard(agentCtx, live)
       return direct.cutover
     })() }

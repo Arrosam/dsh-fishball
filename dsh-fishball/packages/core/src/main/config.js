@@ -1,6 +1,6 @@
 /**
  * The main row's settings (F-WIRE; F-SETTINGS `SETTINGS`, K3a `CONNECT.setting`, `FISHBALL_MODEL`).
- * PTC is selected at manager composition, not hot-switched. The other settings are volatile:
+ * Settings are volatile:
  * saves from core's settings page or instance onboarding take effect without a restart. DSH's
  * loader commits a volatile-only change into the running fiber's references and emits
  * `loader/volatile-update` (cordis-plugin-loader, both SDKs), and the row reads each value live
@@ -41,7 +41,6 @@ import Schema from '@deepseek-ai/schemastery'
 import { SEAM_BRAND } from 'fishball-shared/ui-seam'
 import { WAKE_QUEUE } from '../../contracts/constants.js'
 import { QUICK_ACCESS_FIELD } from '../settings/constants.js'
-import { MANAGER_PTC } from '../manager/ptc.js'
 import { HIGH_RISK } from '../asks/high-risk.js'
 import { TOOL_TEXT } from '../bridge/constants.js'
 import { NOTICE_JOURNAL } from '../manager/journal-limits.js'
@@ -51,7 +50,6 @@ const text = () => Schema.string().volatile()
 const wholeAtLeast = (min, fallback) => Schema.natural().min(min).default(fallback).loose().volatile()
 
 export const Config = Schema.object({
-  [MANAGER_PTC.setting]: Schema.boolean().default(MANAGER_PTC.default),
   connect: Schema.object({ clientMetadataUrl: text() }),
   identity: Schema.object({ id: text(), name: text() }),
   [QUICK_ACCESS_FIELD]: text(),
