@@ -9,8 +9,8 @@
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { CARD, CATALOG, CORE, MARK, PATH, TAB, WORD } from './constants.mjs'
-import { set, settingsPage, show, textOf } from './page.mjs'
+import { CARD, CATALOG, CORE, DSH, MARK, PATH, TAB, WORD } from './constants.mjs'
+import { loadSettings, set, settingsPage, settingsWorld, show, textOf } from './page.mjs'
 
 const [GROUP] = CATALOG.groups
 const MODEL = GROUP.models[1]
@@ -40,7 +40,7 @@ const CONTROLS = Object.freeze({
   highRisk: Object.freeze({
     tab: TAB.approvals, card: CARD.approvals,
     find: (page) => page.within(page.byAttr(MARK.highRisk)[0], (n) => n.props[MARK.primitive] === MARK.switch)[0],
-    choose: async (page, node) => { node.props.onChange(false); await page.settled() },
+    choose: async (page, node, checked = false) => { node.props.onChange(checked); await page.settled() },
     op: set(PATH.highRisk, false),
     read: (_page, node) => node.props.checked,
   }),
@@ -92,4 +92,52 @@ export function registerImmediateCases() {
     assert.equal(page.phrases(cardOf(page, 'highRisk')).length, 1)
     assert.equal(page.coreValue().approvals, undefined)
   })
+
+  // U11: the scripted page stops at DSH’s Switch contract. Keyboard, focus and motion need the browser.
+  for (const [part, core, initial, retry] of [
+    ['default on → off', {}, true, false],
+    ['stored off → on', { approvals: { highRiskNeedsUser: false } }, false, false],
+    ['refusal → retry', {}, true, true],
+  ]) {
+    caseTest('U11-IMM-ST-01', part, 'one write per attempt; Plugins reopens the saved switch without writing again', async (t) => {
+      const page = await loadSettings(t, settingsWorld({ core }))
+      await page.openWindow()
+      await page.selectTab(TAB.approvals)
+      const control = CONTROLS.highRisk
+      const card = () => page.card(control.card)
+      const target = !initial
+      const write = { ns: CORE.namespace, ops: [set(PATH.highRisk, target)] }
+      const change = async () => {
+        const node = control.find(page)
+        assert.ok(page.shown(node) && !node.props.disabled)
+        assert.equal(node.props.checked, initial)
+        await control.choose(page, node, target)
+      }
+      assert.deepEqual(page.writes(), [])
+      if (retry) {
+        const accepted = page.world.mutateAnswer
+        page.world.mutateAnswer = false
+        await change()
+        assert.deepEqual(page.writes(), [write])
+        assert.equal(page.saved(card()), false)
+        assert.ok(page.phrases(card()).some(Boolean))
+        assert.equal(page.coreValue().approvals, undefined)
+        page.world.mutateAnswer = accepted
+      }
+      await change()
+      const attempts = retry ? [write, write] : [write]
+      assert.deepEqual(page.writes(), attempts)
+      assert.equal(page.coreValue().approvals.highRiskNeedsUser, target)
+      assert.equal(control.find(page).props.checked, target)
+      assert.ok(page.saved(card()))
+      assert.deepEqual(page.phrases(card()), [])
+
+      await page.unmount(DSH.settingsSection)
+      await page.openPlugin()
+      await page.selectTab(TAB.approvals)
+      assert.equal(control.find(page).props.checked, target)
+      assert.equal(page.saved(card()), false)
+      assert.deepEqual(page.writes(), attempts)
+    })
+  }
 }
