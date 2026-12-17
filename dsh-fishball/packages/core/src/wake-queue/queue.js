@@ -21,7 +21,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { WAKE_CLASS, WAKE_ORIGIN, WAKE_ORIGIN_RULE, WAKE_REFUSAL, WAKE_RELEASE, wakeClassOf } from 'fishball-shared/wake-source'
 import { WAKE_QUEUE } from '../../contracts/constants.js'
 import { journalLimits } from '../manager/journal-limits.js'
-import { MAIN_TARGET, WAKE_STORE, wakeRefusal, wakeTarget } from './store.js'
+import { MAIN_TARGET, WAKE_STORE, validRequest, wakeRefusal, wakeTarget } from './store.js'
 
 const plain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const text = (value) => typeof value === 'string' && value !== ''
@@ -327,6 +327,8 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
     }
     const available = () => closed ? [] : store.read().pending.filter((record) => here(record) && !handed.has(record.seq))
     const unapplied = () => Object.freeze(store.read().settled.filter(here))
+    const awaiting = (state) => state.awaitingRequests.find(here)?.request
+    const otherRequests = (state) => state.awaitingRequests.filter((entry) => !here(entry))
     const selected = (include) => eligibility(available().filter((record) => current(record) && include(record)))
     const all = () => true
 
@@ -412,11 +414,14 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
        * track (a copy restored from before a restart) the pending, unhanded records of `seqs`.
        * Members no longer pending are skipped. Resolves to the settled entry, or null when none was.
        * @param {string} outcome - a `WAKE_STORE.outcome` value.
+       * @param {object} [request] - admitted step `{messageId, sessionId, createdAt?}` until dispatch.
        * @param {readonly number[]} dismissed - subset of seqs to return for correction on admission.
        */
       async settle(messageId, outcome, seqs, dismissed = [], request) {
         if (!text(messageId) || !Object.values(WAKE_STORE.outcome).includes(outcome)) invalid()
         if (!messageId.startsWith(prefix) || messageId.length !== prefix.length + WAKE_STORE.messageIdDigestChars) return null
+        const continuation = request && Object.freeze({ ...request })
+        if (continuation && (continuation.messageId !== messageId || !validRequest(target, continuation))) invalid()
         const tracked = trackedBy(messageId)
         if (tracked === undefined && seqs === undefined) return null
         const chosen = new Set(seqs ?? tracked.map((record) => record.seq))
@@ -429,20 +434,18 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
           if (members.length === 0) return { state, value: null }
           const settled = Object.freeze({ target, messageId, outcome, members: Object.freeze(members) })
           const next = closeOut(state, members, outcome, messageId, settled)
-          // One manager can have only one model step outstanding. Keep its continuation
-          // independent of projection replay and terminal key retention.
-          if (request) next.awaitingRequest = request
+          // Replace only this destination’s step, on the same writer as settlement.
+          if (continuation) next.awaitingRequests = [...otherRequests(state), { target, request: continuation }]
           return { state: next, value: settled }
         })
         if (entry !== null && tracked !== undefined) release(messageId, seqSet(entry.members))
         if (entry !== null) project(entry).catch(warn)
         return entry
       },
-      awaitingRequest: () => store.read().awaitingRequest,
+      awaitingRequest: () => awaiting(store.read()),
       finishRequest: (messageId) => update((state) => {
-        if (state.awaitingRequest?.messageId !== messageId) return { state }
-        const { awaitingRequest, ...rest } = state
-        return { state: rest }
+        if (awaiting(state)?.messageId !== messageId) return { state }
+        return { state: { ...state, awaitingRequests: otherRequests(state) } }
       }),
       /** Settled outcomes whose domain projections are not yet recorded as applied, oldest first (replayed after a restart). */
       unapplied,

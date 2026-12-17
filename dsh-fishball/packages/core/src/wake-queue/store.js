@@ -63,9 +63,10 @@ export function wakeRefusal(code, cause) {
  *   applied, each `{target, messageId, outcome, members}`; replayed after a restart;
  * - `terminal`: compact receipts `{target, seq, source, key, print, outcome, messageId, binding?}`,
  *   oldest first, kept for idempotency;
+ * - `awaitingRequests`: one admitted but undispatched step per destination, independent of projections;
  * - `migration`: null until the one-time import recorded its first source (migration.js).
  */
-export const emptyQueueState = () => ({ nextSeq: WAKE_STORE.firstSeq, pending: [], settled: [], terminal: [], migration: null })
+export const emptyQueueState = () => ({ nextSeq: WAKE_STORE.firstSeq, pending: [], settled: [], terminal: [], awaitingRequests: [], migration: null })
 
 const plain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const text = (value) => typeof value === 'string' && value !== ''
@@ -100,11 +101,19 @@ const validSettled = (entry) => plain(entry) && validTarget(entry.target) && tex
   && Array.isArray(entry.members) && entry.members.length > 0
   && entry.members.every((member) => validRecord(member) && member.target.sessionId === entry.target.sessionId)
 
+export const validRequest = (target, request) => plain(request) && text(request.messageId) && text(request.sessionId)
+  && (target.sessionId === undefined || request.sessionId === target.sessionId)
+
 /** Structural checks only: corrupt data is refused (never repaired), so nothing is guessed from it. */
 function assertState(value) {
   if (!plain(value) || !whole(value.nextSeq) || value.nextSeq < WAKE_STORE.firstSeq) broken()
-  const request = value.awaitingRequest
-  if (request !== undefined && (!plain(request) || !text(request.messageId) || !text(request.sessionId))) broken()
+  if (!Array.isArray(value.awaitingRequests)) broken()
+  const awaiting = new Set()
+  for (const entry of value.awaitingRequests) {
+    if (!plain(entry) || !validTarget(entry.target) || !validRequest(entry.target, entry.request)) broken()
+    if (awaiting.has(entry.target.sessionId)) broken()
+    awaiting.add(entry.target.sessionId)
+  }
   if (!Array.isArray(value.pending) || !value.pending.every((record) => validRecord(record) && record.seq < value.nextSeq)) broken()
   if (!Array.isArray(value.settled) || !value.settled.every(validSettled)) broken()
   if (!Array.isArray(value.terminal) || !value.terminal.every(validTerminal)) broken()
