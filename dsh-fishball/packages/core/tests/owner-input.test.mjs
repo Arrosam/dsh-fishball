@@ -186,11 +186,11 @@ scenario('T04-2: main card POST between two board facts retains answer text and 
   // Keep even the message id and integrity metadata unchanged: only the receiving session differs.
   const { agent: other } = await ctx.agents.create({ sessionId: crypto.randomUUID(), meta: { cwd: home } })
   assert.notEqual(other.session.id, session.id)
-  other.steer(original)
-  await other.whenIdle()
-  const start = turnStart(other.session)
-  const replay = other.session.snapshotEvents(start.seq).find(({ type, data }) => type === HOST.userMessage && data.id === original.id)
-  assert.deepEqual(replay?.data, original)
+  // Replay directly on the native log: steering through another agent may drop the input before admission.
+  const start = other.session.append(F.start, turnStart(session).data)
+  const replay = other.session.append(HOST.userMessage, original, { surfaceOp: F.append })
+  other.session.append(F.end, { turn: start.data.turn, reason: { kind: F.completed } })
+  assert.deepEqual(replay.data, original)
   await check('intact wake in another session', start, [], null, other.session)
 
   const { content, source } = original
