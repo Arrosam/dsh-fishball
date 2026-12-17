@@ -115,6 +115,7 @@ export function addTasks(doc, args, at, newId, maxOpen = DEFAULT_LIMITS.openTask
     }
     for (const field of BRIEF_FIELDS) {
       if (!nonblank(given[field])) invalid(path + '.' + field)
+      task[field] = given[field]
     }
     // blocked needs its block and in_progress takes none: a hook-less block would never resolve or wake Fishball.
     const blockField = path + '.block'
