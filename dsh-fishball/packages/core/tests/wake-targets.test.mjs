@@ -18,6 +18,7 @@ const WAKE = Object.freeze({ origin: 'plugin', source: 'board', key: 'same', wak
 const REF = Object.freeze({ targetId: 'connector-only' })
 const ADMIT = 'admitted'
 const INVALID = { code: 'wake-invalid' }
+const UNAVAILABLE = { code: 'wake-unavailable' }
 const CONFLICT = 'wake-conflict'
 const SECOND = 'second'
 const STAMP = 1_800_000_000_000
@@ -45,7 +46,7 @@ async function fixture(t) {
     ctx = storage.ctx
     const store = await openWakeStore(ctx, storage.helpers)
     queue = createWakeQueue({ store, now: () => STAMP, delaySeconds: () => NO_DELAY })
-    return { queue, a: queue.forTarget(A), b: queue.forTarget(B), reopen }
+    return { store, queue, a: queue.forTarget(A), b: queue.forTarget(B), reopen }
   }
   return reopen()
 }
@@ -138,14 +139,16 @@ test('Q01-2: identical retries deduplicate; conflicts cannot replace a record or
   t.diagnostic('Q01-2 ' + JSON.stringify({ before, conflicts, after }))
 })
 
+function admit(port, { sessionId }, { messageId, members }) {
+  return port.settle(messageId, ADMIT, seqs(members), [], { messageId, sessionId })
+}
+
 test('Q01-3: concurrent admissions keep their own members and only B resumes after finishing A', async (t) => {
   const { queue, a, b, reopen } = await fixture(t)
   await queue.enqueue([...pair(), event(B, SECOND), event(A, SECOND)])
   const keys = [WAKE.key, SECOND]
   const first = claim(a, A, keys)
   const second = claim(b, B, keys)
-  const admit = (port, { sessionId }, { messageId, members }) =>
-    port.settle(messageId, ADMIT, seqs(members), [], { messageId, sessionId })
   await Promise.all([admit(a, A, first), admit(b, B, second)])
   const before = { a: snapshot(a, first), b: snapshot(b, second) }
   for (const [state, target] of [[before.a, A], [before.b, B]]) {
@@ -253,4 +256,64 @@ test('Q01: failed projections survive independently; replay and acknowledgement 
   const final = await reopen()
   assert.deepEqual(final.a.unapplied(), [])
   assert.deepEqual(final.b.unapplied(), [])
+})
+
+// Only corrupt a private copy, so a rejected commit cannot change the fixture by reference.
+async function rejectCorruption(store, corrupt) {
+  let submitted = false
+  await assert.rejects(async () => store.commit((original) => {
+    const state = structuredClone(original)
+    corrupt(state)
+    submitted = true
+    return { state, value: null }
+  }), UNAVAILABLE)
+  assert.ok(submitted)
+}
+
+test('Q01: storage refuses a pending sequence duplicated across task targets', async (t) => {
+  const { store, queue, a, b, reopen } = await fixture(t)
+  await queue.enqueue(pair())
+  const pending = ({ a, b }) => [a.pending().map(identity), b.pending().map(identity)]
+  const before = pending({ a, b })
+  await rejectCorruption(store, ({ pending: [first, second] }) => {
+    assert.notDeepEqual(first.target, second.target)
+    assert.notEqual(first.seq, second.seq)
+    second.seq = first.seq
+  })
+  assert.deepEqual(pending(await reopen()), before)
+})
+
+test('Q01: storage refuses a task continuation relabeled as main', async (t) => {
+  const { store, queue, a, reopen } = await fixture(t)
+  await queue.enqueue(event(A))
+  const copy = claim(a, A)
+  await admit(a, A, copy)
+  const before = snapshot(a, copy)
+  assert.equal(before.continuation.sessionId, A.sessionId)
+  await rejectCorruption(store, ({ awaitingRequests: [entry] }) => {
+    assert.deepEqual(entry.target, A)
+    assert.equal(entry.request.messageId, copy.messageId)
+    entry.target = MAIN
+  })
+  const next = await reopen()
+  assert.equal(next.queue.awaitingRequest(), undefined)
+  assert.deepEqual(snapshot(next.a, copy), before)
+})
+
+test('Q01: references from a reopened pending list cannot rewrite or redirect the stored wake', async (t) => {
+  const { queue, reopen } = await fixture(t)
+  await queue.enqueue(event(A))
+  const next = await reopen()
+  const [record] = next.a.pending()
+  const original = structuredClone(record)
+  // This checks queue state whether the API freezes the view or returns a defensive copy.
+  Reflect.set(record, 'key', SECOND)
+  Reflect.set(record.target, 'sessionId', B.sessionId)
+  assert.deepEqual(next.a.pending(), [original])
+  assert.deepEqual(next.b.pending(), [])
+  await next.queue.enqueue(event(B))
+  const final = await reopen()
+  assert.deepEqual(final.a.pending(), [original])
+  claim(final.a, A)
+  claim(final.b, B)
 })
