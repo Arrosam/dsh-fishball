@@ -1,8 +1,8 @@
 /**
  * The one wake queue (owner-approved design docs/design/wake-queue, decisions D1-D6; ARCH "One
  * rule", "The only driver", "Persistence and failure boundaries"): the durable ordered set of
- * pending wake records of one manager instance, its single resettable deadline, the synchronous
- * take of the whole eligible set and the one-update settlement of its members. It decides nothing
+ * pending wake records across main and task sessions, the synchronous
+ * take of one destination’s eligible set and the one-update settlement of its members. It decides nothing
  * about idleness, activation or sending: the driver asks `dueAt` and `take`; the host observations
  * call `settle`, `restore` and `applied`.
  *
@@ -16,12 +16,11 @@
  * Deterministic: the only clock is the injected `now`, sampled on the storage writer when a
  * record is added (ARCH "Input contract"); no timer lives here.
  */
-import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { WAKE_CLASS, WAKE_ORIGIN, WAKE_ORIGIN_RULE, WAKE_REFUSAL, WAKE_RELEASE, wakeClassOf } from 'fishball-shared/wake-source'
 import { WAKE_QUEUE } from '../../contracts/constants.js'
 import { journalLimits } from '../manager/journal-limits.js'
-import { WAKE_STORE, wakeRefusal } from './store.js'
+import { MAIN_TARGET, WAKE_STORE, digest, matchesTarget, newHash, prefixOf, validRequest, wakeRefusal, wakeTarget } from './store.js'
 
 const plain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const text = (value) => typeof value === 'string' && value !== ''
@@ -41,12 +40,10 @@ function jsonSnapshot(value) {
   return Object.freeze(Object.fromEntries(Object.keys(value).sort().map((key) => [key, jsonSnapshot(value[key])])))
 }
 
-const newHash = () => createHash(WAKE_STORE.messageIdDigest)
-const digest = (value) => newHash().update(value).digest(WAKE_STORE.messageIdDigestEncoding)
 // Bind each compact receipt to its exact member without retaining the payload itself.
-const bindingOf = ({ seq, origin, class: kind, source, key }, ref) =>
-  digest(JSON.stringify([seq, origin, kind, source, key, jsonSnapshot(ref ?? null)]))
-const identityOf = (record) => JSON.stringify([record.source, record.key])
+const bindingOf = ({ target, seq, origin, class: kind, source, key }, ref) =>
+  digest(JSON.stringify([target.sessionId, seq, origin, kind, source, key, jsonSnapshot(ref ?? null)]))
+const identityOf = (record) => JSON.stringify([record.target.sessionId, record.source, record.key])
 const seqSet = (records) => new Set(records.map((record) => record.seq))
 /** One settled entry's identity: its message and member seqs (a member settles once, so no two entries share one). */
 const entryKeyOf = (entry) => JSON.stringify([entry.messageId, entry.members.map((member) => member.seq)])
@@ -59,36 +56,37 @@ const entryKeyOf = (entry) => JSON.stringify([entry.messageId, entry.members.map
  */
 function inputOf(raw) {
   if (!plain(raw) || !text(raw.source) || !text(raw.key) || typeof raw.summary !== 'string') invalid()
+  const target = wakeTarget(raw.target)
   const kind = wakeClassOf(raw.origin, raw.wake)
   if (kind === undefined || !(raw.payloadRef === undefined || plain(raw.payloadRef))) invalid()
   const payloadRef = raw.payloadRef === undefined ? undefined : jsonSnapshot(raw.payloadRef)
   const print = digest(JSON.stringify([raw.origin, kind, raw.summary, payloadRef ?? null]))
-  return Object.freeze({ origin: raw.origin, class: kind, source: raw.source, key: raw.key, summary: raw.summary, ...(payloadRef ? { payloadRef } : {}), print })
+  return Object.freeze({ target, origin: raw.origin, class: kind, source: raw.source, key: raw.key, summary: raw.summary, ...(payloadRef ? { payloadRef } : {}), print })
 }
 
 /** The inputs of one `enqueue` call, validated and snapshotted before any await. */
 export const inputsOf = (events) => Object.freeze((Array.isArray(events) ? events : [events]).map(inputOf))
 
 const SEQUENCE_SEPARATOR = ','
-const idFromDigest = (hash) => WAKE_STORE.messageIdPrefix + hash.slice(0, WAKE_STORE.messageIdDigestChars)
+const idFromDigest = (hash, prefix) => prefix + hash.slice(0, WAKE_STORE.messageIdDigestChars)
 const ordered = (seqs) => seqs.every((seq, i) => Number.isSafeInteger(seq) && seq >= WAKE_STORE.firstSeq && (!i || seq > seqs[i - 1]))
 
 /**
- * The composite message id of a handoff: `WAKE_STORE.messageIdPrefix` plus a digest of its member
+ * The composite message id of a handoff: the destination prefix plus a digest of its member
  * sequence numbers. The same members give the same id (a retry of an unadmitted handoff, as the
  * legacy batches were redelivered under their id); other members another id.
  * @param {readonly number[]} seqs - in `seq` order.
  */
-export const messageIdOf = (seqs) => idFromDigest(digest(seqs.join(SEQUENCE_SEPARATOR)))
+export const messageIdOf = (seqs, target = MAIN_TARGET) => idFromDigest(digest(seqs.join(SEQUENCE_SEPARATOR)), prefixOf(target))
 
 // Before explicit idSeqs, later arrivals extended the original ordered prefix. Check only
 // prefixes (never arbitrary subsets), incrementally so a large batch stays linear.
-function matchesOriginalId(id, seqs) {
-  if (messageIdOf(seqs) === id) return true
+function matchesOriginalId(id, seqs, target) {
+  if (messageIdOf(seqs, target) === id) return true
   const hash = newHash()
   for (const seq of seqs.slice(0, -1)) {
     hash.update(String(seq))
-    if (idFromDigest(hash.copy().digest(WAKE_STORE.messageIdDigestEncoding)) === id) return true
+    if (idFromDigest(hash.copy().digest(WAKE_STORE.messageIdDigestEncoding), prefixOf(target)) === id) return true
     hash.update(SEQUENCE_SEPARATOR)
   }
   return false
@@ -165,8 +163,9 @@ function retain(state, limits) {
 // terminal identity and replay must use the member's outcome, not just the message default.
 const outcomeOf = (member, outcome) => member.dismissed === true ? WAKE_STORE.outcome.dismissed : outcome
 const terminalOf = (outcome, messageId) => (record) => Object.freeze({
+  target: record.target, seq: record.seq,
   source: record.source, key: record.key, print: record.print, outcome: outcomeOf(record, outcome), messageId,
-  ...(messageId === null ? {} : { seq: record.seq, binding: bindingOf(record, record.payloadRef) }),
+  ...(messageId === null ? {} : { binding: bindingOf(record, record.payloadRef) }),
 })
 
 /** Removes `records` from pending and retains their terminal identities (`settled`: the outcome awaiting projections, if any). */
@@ -220,15 +219,11 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
     if (kept.length === 0) handoffs.delete(messageId)
     else handoffs.set(messageId, Object.freeze(kept))
   }
-  const available = () => (closed ? [] : store.read().pending.filter((record) => !handed.has(record.seq)))
   /** Whether a record's source view (if any) still holds it current; a throwing view fails closed. */
   function current(record) {
     const view = views.get(record.origin)
     try { return view === undefined || view.isCurrent(record) === true } catch (error) { warn(error); return false }
   }
-  const selected = (include) => eligibility(available().filter((record) => current(record) && include(record)))
-  const all = () => true
-
   /** Drops the settled entries `match` accepts from the outcomes awaiting their projections. */
   function appliedWhere(match) {
     return update((state) => {
@@ -236,7 +231,6 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
       return { state: settled.length === state.settled.length ? state : { ...state, settled }, value: undefined }
     })
   }
-  const applied = (messageId) => appliedWhere((entry) => entry.messageId === messageId)
   /**
    * Applies one settled outcome to the registered source views of its members (outside the writer,
    * ARCH "Settle"), then records it applied. A failed view (a rejection: a view must reject, never
@@ -256,148 +250,36 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
     if (complete) await appliedWhere((settled) => entryKeyOf(settled) === own)
   }
 
+  // Producers share one writer and sequence space. A consumer sees just its destination,
+  // including during restart, before any handoffs exist in memory.
+  const forTarget = (target) => consumer(wakeTarget(target))
+
   return Object.freeze({
+    ...forTarget(MAIN_TARGET),
+    forTarget,
     /**
      * Durably records one occurrence or an array of them (one storage update, all or none, in order).
      * Resolves once recorded or already known; rejects with a `WAKE_REFUSAL` code.
-     * @param {object|readonly object[]} events - `CoreWakeInput`s.
+     * @param {object|readonly object[]} events - `CoreWakeInput`s with optional `target`:
+     *   `{kind: "main"}` (default) or `{kind: "task", sessionId}`.
      */
     async enqueue(events) {
       const inputs = inputsOf(events)
       await update((state, { nowMs, delayMs }) => appendTo(state, inputs, { timeMs: nowMs, dueAtMs: nowMs + delayMs }))
     },
     /**
-     * Withdraws pending, unhanded records by identity (`{source, key}`), recording them as terminal
+     * Withdraws pending, unhanded records by identity (`{target, source, key}`), recording them as terminal
      * `discarded` (a later replay of the same key stays a duplicate); a handed record is never
      * rewritten. Resolves to the discarded records.
      */
     discard(identities) {
-      const wanted = new Set(identities.map(identityOf))
+      const wanted = new Set(identities.map(({ target, source, key }) => identityOf({ target: wakeTarget(target), source, key })))
       return update((state) => {
         const gone = state.pending.filter((record) => wanted.has(identityOf(record)) && !handed.has(record.seq))
         if (gone.length === 0) return { state, value: Object.freeze([]) }
         return { state: closeOut(state, gone, WAKE_STORE.outcome.discarded, null), value: Object.freeze(gone) }
       })
     },
-    /** The pending records not handed, in `seq` order (read-only). */
-    pending: () => Object.freeze(available()),
-    /**
-     * When the eligible set is due, in clock milliseconds, or null when nothing triggers (empty,
-     * context only, or answers of open decks): the earliest arrival of an immediate record (D1, D3,
-     * D6: it ends the delay), else the highest-seq ordinary record's stored deadline (ARCH "The only
-     * driver"; a changed setting moves no stored deadline).
-     * @param include - `(record) => boolean`: the driver's source eligibility (holds, safety); an
-     *   excluded record keeps its durable deadline outside the runnable set.
-     */
-    dueAt(include = all) {
-      const { triggers } = selected(include)
-      let due = null
-      for (const record of triggers) if (record.class === WAKE_CLASS.immediate && (due === null || record.timeMs < due)) due = record.timeMs
-      if (due !== null || triggers.length === 0) return due
-      return triggers[triggers.length - 1].dueAtMs
-    },
-    /**
-     * Synchronously detaches every eligible record `include` accepts into one handoff and returns
-     * `{messageId, members}`, or null when none is eligible. With the `messageId` of a handoff still
-     * tracked it extends that handoff (a direct step already carrying a queue message). Records
-     * committed later belong to the next take. No I/O: the driver calls it on its synchronous
-     * linearization path; whether the set is due is the driver's question (`dueAt`).
-     */
-    take({ include = all, messageId } = {}) {
-      const { eligible } = selected(include)
-      if (eligible.length === 0) return null
-      const id = messageId !== undefined && handoffs.has(messageId) ? messageId : messageIdOf(eligible.map((record) => record.seq))
-      const members = Object.freeze([...(handoffs.get(id) ?? []), ...eligible].sort((a, b) => a.seq - b.seq))
-      handoffs.set(id, members)
-      for (const record of eligible) handed.add(record.seq)
-      emit()
-      return Object.freeze({ messageId: id, members })
-    },
-    /** The members a handoff still tracks, or an empty list. */
-    members: (messageId) => handoffs.get(messageId) ?? Object.freeze([]),
-    /**
-     * Prove every decoded member against durable state, including terminal members under this id.
-     * Old compact receipts without a sequence binding cannot authorize deletion.
-     */
-    ownsCopy(messageId, items, idSeqs) {
-      if (closed || !isWakeMessageId(messageId) || !items.length) return false
-      const seqs = items.map((item) => item.seq)
-      if (!ordered(seqs)) return false
-      const { pending, terminal } = store.read()
-      const stored = new Map(pending.map((record) => [record.seq, record]))
-      const ended = new Map(terminal.filter((entry) => entry.messageId === messageId).map((entry) => [entry.seq, entry]))
-      if (!items.every((item) => {
-        const record = stored.get(item.seq)
-        const receipt = record ?? ended.get(item.seq)
-        if (!receipt || identityOf(receipt) !== identityOf(item)) return false
-        if (!record) return receipt.binding === bindingOf(item, item.ref)
-        return record.origin === item.origin && record.class === item.class && isDeepStrictEqual(record.payloadRef, item.ref)
-      })) return false
-      if (idSeqs === undefined) return matchesOriginalId(messageId, seqs)
-      // A direct step can insert a previously held (lower seq) record, or withhold guarded mail.
-      if (!Array.isArray(idSeqs) || !idSeqs.length || !ordered(idSeqs) || messageIdOf(idSeqs) !== messageId) return false
-      const present = new Set(seqs)
-      return idSeqs.some((seq) => present.has(seq))
-        && idSeqs.every((seq) => present.has(seq) || stored.get(seq)?.origin === WAKE_ORIGIN.mail)
-    },
-    /**
-     * Returns a handoff's members (those of `seqs`, default all) to pending with their stored
-     * deadlines, not a fresh debounce: no admission happened. Returns the restored records.
-     */
-    restore(messageId, seqs) {
-      const tracked = handoffs.get(messageId) ?? []
-      const chosen = seqs === undefined ? undefined : new Set(seqs)
-      const restored = tracked.filter((record) => chosen === undefined || chosen.has(record.seq))
-      if (restored.length === 0) return Object.freeze([])
-      release(messageId, seqSet(restored))
-      emit()
-      return Object.freeze(restored)
-    },
-    /**
-     * Settles members of a message in ONE durable update: removes them from pending, records their
-     * terminal identities and the outcome awaiting its domain projections (`unapplied`). Members:
-     * the tracked handoff's (those of `seqs`, default all); for a message this process does not
-     * track (a copy restored from before a restart) the pending, unhanded records of `seqs`.
-     * Members no longer pending are skipped. Resolves to the settled entry, or null when none was.
-     * @param {string} outcome - a `WAKE_STORE.outcome` value.
-     * @param {readonly number[]} dismissed - subset of seqs to return for correction on admission.
-     */
-    async settle(messageId, outcome, seqs, dismissed = [], request) {
-      if (!text(messageId) || !Object.values(WAKE_STORE.outcome).includes(outcome)) invalid()
-      const tracked = handoffs.get(messageId)
-      if (tracked === undefined && seqs === undefined) return null
-      const chosen = new Set(seqs ?? tracked.map((record) => record.seq))
-      const returned = new Set(dismissed)
-      const ours = tracked === undefined ? undefined : seqSet(tracked)
-      const owns = (record) => chosen.has(record.seq) && (ours === undefined ? !handed.has(record.seq) : ours.has(record.seq))
-      const entry = await update((state) => {
-        const members = state.pending.filter(owns).map((record) => returned.has(record.seq)
-          ? Object.freeze({ ...record, dismissed: true }) : record)
-        if (members.length === 0) return { state, value: null }
-        const settled = Object.freeze({ messageId, outcome, members: Object.freeze(members) })
-        const next = closeOut(state, members, outcome, messageId, settled)
-        // One manager can have only one model step outstanding. Keep its continuation
-        // independent of projection replay and terminal key retention.
-        if (request) next.awaitingRequest = request
-        return { state: next, value: settled }
-      })
-      if (entry !== null && tracked !== undefined) release(messageId, seqSet(entry.members))
-      if (entry !== null) project(entry).catch(warn)
-      return entry
-    },
-    awaitingRequest: () => store.read().awaitingRequest,
-    finishRequest: (messageId) => update((state) => {
-      if (state.awaitingRequest?.messageId !== messageId) return { state }
-      const { awaitingRequest, ...rest } = state
-      return { state: rest }
-    }),
-    /** Settled outcomes whose domain projections are not yet recorded as applied, oldest first (replayed after a restart). */
-    unapplied: () => Object.freeze([...store.read().settled]),
-    /**
-     * Records that a message's outcome projections are durable (those no source view applies); its
-     * terminal identities may then be compacted.
-     */
-    applied,
     /**
      * Registers a core-internal source view `{origin, isCurrent(record), settle(record, outcome)}`:
      * `isCurrent` (synchronous, no I/O) keeps an obsolete record out of `dueAt` and `take` while it
@@ -410,13 +292,6 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
       views.set(view.origin, view)
       emit()
       return () => { if (views.get(view.origin) === view) views.delete(view.origin) }
-    },
-    /**
-     * Applies every outcome settled but not yet applied, oldest first (ARCH "Restart": replay
-     * unapplied outcomes before reconstructing pending work). Register the source views first.
-     */
-    async replayOutcomes() {
-      for (const entry of store.read().settled) await project(entry)
     },
     /**
      * Runs a reducer `(state, {nowMs, delayMs}) => {state, value}` on the writer: the one-time
@@ -434,4 +309,149 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
       return store.close()
     },
   })
+
+  function consumer(target) {
+    const here = (record) => record.target.sessionId === target.sessionId
+    const trackedBy = (id) => {
+      const records = handoffs.get(id)
+      return records && here(records[0]) ? records : undefined
+    }
+    const available = () => closed ? [] : store.read().pending.filter((record) => here(record) && !handed.has(record.seq))
+    const unapplied = () => Object.freeze(store.read().settled.filter(here))
+    const awaiting = (state) => state.awaitingRequests.find(here)?.request
+    const otherRequests = (state) => state.awaitingRequests.filter((entry) => !here(entry))
+    const selected = (include) => eligibility(available().filter((record) => current(record) && include(record)))
+    const all = () => true
+
+    return Object.freeze({
+      /** The pending records not handed, in `seq` order (read-only). */
+      pending: () => Object.freeze(available()),
+      /**
+       * When the eligible set is due, in clock milliseconds, or null when nothing triggers (empty,
+       * context only, or answers of open decks): the earliest arrival of an immediate record (D1, D3,
+       * D6: it ends the delay), else the highest-seq ordinary record's stored deadline (ARCH "The only
+       * driver"; a changed setting moves no stored deadline).
+       * @param include - `(record) => boolean`: the driver's source eligibility (holds, safety); an
+       *   excluded record keeps its durable deadline outside the runnable set.
+       */
+      dueAt(include = all) {
+        const { triggers } = selected(include)
+        let due = null
+        for (const record of triggers) if (record.class === WAKE_CLASS.immediate && (due === null || record.timeMs < due)) due = record.timeMs
+        if (due !== null || triggers.length === 0) return due
+        return triggers[triggers.length - 1].dueAtMs
+      },
+      /**
+       * Synchronously detaches every eligible record `include` accepts into one handoff and returns
+       * `{messageId, members}`, or null when none is eligible. With the `messageId` of a handoff still
+       * tracked it extends that handoff (a direct step already carrying a queue message). Records
+       * committed later belong to the next take. No I/O: the driver calls it on its synchronous
+       * linearization path; whether the set is due is the driver's question (`dueAt`).
+       */
+      take({ include = all, messageId } = {}) {
+        const { eligible } = selected(include)
+        if (eligible.length === 0) return null
+        const id = trackedBy(messageId) ? messageId : messageIdOf(eligible.map((record) => record.seq), target)
+        const members = Object.freeze([...(trackedBy(id) ?? []), ...eligible].sort((a, b) => a.seq - b.seq))
+        handoffs.set(id, members)
+        for (const record of eligible) handed.add(record.seq)
+        emit()
+        return Object.freeze({ messageId: id, members })
+      },
+      /** The members a handoff still tracks, or an empty list. */
+      members: (messageId) => trackedBy(messageId) ?? Object.freeze([]),
+      /**
+       * Prove every decoded member against durable state, including terminal members under this id.
+       * Old compact receipts without a sequence binding cannot authorize deletion.
+       */
+      ownsCopy(messageId, items, idSeqs) {
+        if (closed || !isWakeMessageId(messageId) || !items.length) return false
+        const seqs = items.map((item) => item.seq)
+        if (!ordered(seqs)) return false
+        const { pending, terminal } = store.read()
+        const stored = new Map(pending.filter(here).map((record) => [record.seq, record]))
+        const ended = new Map(terminal.filter((entry) => here(entry) && entry.messageId === messageId).map((entry) => [entry.seq, entry]))
+        if (!items.every((item) => {
+          const record = stored.get(item.seq)
+          const receipt = record ?? ended.get(item.seq)
+          if (!receipt || receipt.source !== item.source || receipt.key !== item.key) return false
+          if (!record) return receipt.binding === bindingOf({ ...item, target }, item.ref)
+          return record.origin === item.origin && record.class === item.class && isDeepStrictEqual(record.payloadRef, item.ref)
+        })) return false
+        if (idSeqs === undefined) return matchesOriginalId(messageId, seqs, target)
+        // A direct step can insert a previously held (lower seq) record, or withhold guarded mail.
+        if (!Array.isArray(idSeqs) || !idSeqs.length || !ordered(idSeqs) || messageIdOf(idSeqs, target) !== messageId) return false
+        const present = new Set(seqs)
+        return idSeqs.some((seq) => present.has(seq))
+          && idSeqs.every((seq) => present.has(seq) || stored.get(seq)?.origin === WAKE_ORIGIN.mail)
+      },
+      /**
+       * Returns a handoff's members (those of `seqs`, default all) to pending with their stored
+       * deadlines, not a fresh debounce: no admission happened. Returns the restored records.
+       */
+      restore(messageId, seqs) {
+        const tracked = trackedBy(messageId) ?? []
+        const chosen = seqs === undefined ? undefined : new Set(seqs)
+        const restored = tracked.filter((record) => chosen === undefined || chosen.has(record.seq))
+        if (restored.length === 0) return Object.freeze([])
+        release(messageId, seqSet(restored))
+        emit()
+        return Object.freeze(restored)
+      },
+      /**
+       * Settles members of a message in ONE durable update: removes them from pending, records their
+       * terminal identities and the outcome awaiting its domain projections (`unapplied`). Members:
+       * the tracked handoff's (those of `seqs`, default all); for a message this process does not
+       * track (a copy restored from before a restart) the pending, unhanded records of `seqs`.
+       * Members no longer pending are skipped. Resolves to the settled entry, or null when none was.
+       * @param {string} outcome - a `WAKE_STORE.outcome` value.
+       * @param {object} [request] - admitted step `{messageId, sessionId, createdAt?}` until dispatch.
+       * @param {readonly number[]} dismissed - subset of seqs to return for correction on admission.
+       */
+      async settle(messageId, outcome, seqs, dismissed = [], request) {
+        if (!text(messageId) || !Object.values(WAKE_STORE.outcome).includes(outcome)) invalid()
+        if (!matchesTarget(target, messageId)) return null
+        const continuation = request && Object.freeze({ ...request })
+        if (continuation && (continuation.messageId !== messageId || !validRequest(target, continuation))) invalid()
+        const tracked = trackedBy(messageId)
+        if (tracked === undefined && seqs === undefined) return null
+        const chosen = new Set(seqs ?? tracked.map((record) => record.seq))
+        const returned = new Set(dismissed)
+        const ours = tracked === undefined ? undefined : seqSet(tracked)
+        const owns = (record) => here(record) && chosen.has(record.seq) && (ours === undefined ? !handed.has(record.seq) : ours.has(record.seq))
+        const entry = await update((state) => {
+          const members = state.pending.filter(owns).map((record) => returned.has(record.seq)
+            ? Object.freeze({ ...record, dismissed: true }) : record)
+          if (members.length === 0) return { state, value: null }
+          const settled = Object.freeze({ target, messageId, outcome, members: Object.freeze(members) })
+          const next = closeOut(state, members, outcome, messageId, settled)
+          // Replace only this destination’s step, on the same writer as settlement.
+          if (continuation) next.awaitingRequests = [...otherRequests(state), { target, request: continuation }]
+          return { state: next, value: settled }
+        })
+        if (entry !== null && tracked !== undefined) release(messageId, seqSet(entry.members))
+        if (entry !== null) project(entry).catch(warn)
+        return entry
+      },
+      awaitingRequest: () => awaiting(store.read()),
+      finishRequest: (messageId) => update((state) => {
+        if (awaiting(state)?.messageId !== messageId) return { state }
+        return { state: { ...state, awaitingRequests: otherRequests(state) } }
+      }),
+      /** Settled outcomes whose domain projections are not yet recorded as applied, oldest first (replayed after a restart). */
+      unapplied,
+      /**
+       * Records that a message's outcome projections are durable (those no source view applies); its
+       * terminal identities may then be compacted.
+       */
+      applied: (messageId) => appliedWhere((entry) => here(entry) && entry.messageId === messageId),
+      /**
+       * Applies every outcome settled but not yet applied, oldest first (ARCH "Restart": replay
+       * unapplied outcomes before reconstructing pending work). Register the source views first.
+       */
+      async replayOutcomes() {
+        for (const entry of unapplied()) await project(entry)
+      },
+    })
+  }
 }
