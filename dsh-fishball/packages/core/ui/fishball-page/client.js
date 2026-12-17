@@ -212,7 +212,6 @@ window.__ModuleLoader__.load({
     /** The seat DSH draws around one message Node (ChatNodeSeat's `data-chat-flow-kind`, both SDKs). */
     const MESSAGE_ROW = `[data-chat-flow-kind="${MESSAGE.kind}"]`
     const MESSAGE_BUBBLE = `[${MESSAGE.bubble}]`
-    const PUBLIC_REPLY = `[${MESSAGE.final}],[${MESSAGE.sent}]`
     // DSH can render a step as flat seats or inside a group with its own focusable header.
     // Fishball bubbles are turn-level siblings, never children of these process groups.
     const CHAT = Object.freeze({
@@ -935,12 +934,12 @@ window.__ModuleLoader__.load({
       return [...record.addedNodes].some(holdsChatRow) || [...record.removedNodes].some(holdsChatRow)
     }
 
-    function mountChatVisibility(ctx, manager, cutover) {
+    function mountChatVisibility(ctx, manager) {
       const owned = new Set()
       const anchorAliases = new Map()
       function reconcileAnchors(scope, sessionId, next) {
         const aliases = new Map()
-        const replies = scope?.querySelectorAll(PUBLIC_REPLY)
+        const replies = scope?.querySelectorAll(MESSAGE_BUBBLE)
         if (replies?.length && sessionId !== null && ctx.sessions.binding?.(sessionId)) {
           const chat = ctx.uiConversation.binding?.(sessionId)?.target?.(MESSAGE.target)?.getSnapshot()
           const anchors = new Map(chat?.navigation?.items().map(({ turn, anchorKey }) => [String(turn), anchorKey]))
@@ -971,7 +970,6 @@ window.__ModuleLoader__.load({
         const scope = document.documentElement.hasAttribute(PAGE.ready) ? document.querySelector(PAGE.main) : null
         const next = new Set()
         if (scope !== null) {
-          const mode = cutover.get()
           // Hidden tooltips can still supply accessible descriptions via IDREF. Drop only the
           // rail mark's reference to its raw outline preview, leaving keyboard navigation intact.
           for (const mark of scope.querySelectorAll(CHAT.railMark)) {
@@ -994,7 +992,7 @@ window.__ModuleLoader__.load({
           // released final (then it is also DSH's last nonempty response).
           for (const tail of scope.querySelectorAll(CHAT.tail)) {
             const turn = turnOf(tail)
-            if (phaseOf(mode, Number(turn)) !== MESSAGE.phase.legacy && !finals.has(turn)) {
+            if (!finals.has(turn)) {
               // Leave the extension slot mounted for native action cards and deliverables.
               for (const actions of tail.querySelectorAll(CHAT.tailActions)) next.add(actions)
             }
@@ -1006,10 +1004,8 @@ window.__ModuleLoader__.load({
       }
       const observer = new MutationObserver((records) => { if (records.some(chatRecord)) reconcile() })
       observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: CHAT_WATCHED })
-      const off = cutover.subscribe(reconcile)
       reconcile()
       return () => {
-        off()
         observer.disconnect()
         for (const mark of document.querySelectorAll(`${PAGE.main} nav button[data-index]`)) {
           const id = descriptions.get(mark)
@@ -1573,7 +1569,7 @@ window.__ModuleLoader__.load({
         }
         own(ctx.slots.inject(MESSAGE.slot, () => ctx.slots.register({ name: MESSAGE.slot, key: MESSAGE.kind,
           locale: MESSAGE.locale, inject: viewedSessionId => ({ viewedSessionId }) }, ManagerMessage)))
-        own(mountChatVisibility(ctx, manager, cutover))
+        own(mountChatVisibility(ctx, manager))
         own(ctx.uiConversation.userText.register(answerEnvelopeRule))
         document.documentElement.setAttribute(PAGE.root, '')
         own(() => document.documentElement.removeAttribute(PAGE.root))
