@@ -27,6 +27,14 @@ export const FAKE_CORE = Object.freeze({
   /** CORE manager/service.js ExtensionError code a closed notice path throws. */
   refused: 'closed',
   mailbox: 'mbx-fbtest', assignment: 'asg-fbtest', digest: 'digest-fbtest', fishball: 'fishball', frameUrl: 'http://127.0.0.1/api/fishball/page/events',
+  /**
+   * CORE manager.ownerInputBlocks (T04): how the fake answers (ext.mjs coreOwnerInput). `contract` restates the
+   * contract over the session's real events; `answer` resolves the case's blocks (a stand-in for core admitting a card
+   * answer with attachments); `throw` throws synchronously; `reject` answers a rejected promise. `noMemberEnv` set
+   * boots a core without the member at all. Test data and harness switches only.
+   */
+  ownerInput: Object.freeze({ contract: 'contract', answer: 'answer', throw: 'throw', reject: 'reject' }),
+  ownerInputThrown: 'fbtest ownerInputBlocks failed', ownerInputNoMemberEnv: 'FBTEST_FAKE_CORE_NO_OWNER_INPUT',
 })
 /** Test data: the targets and remote sessions the fake connector reports. */
 export const TARGET = Object.freeze({
@@ -35,7 +43,7 @@ export const TARGET = Object.freeze({
 })
 /** DSH: the world's scripted provider/model (fishball-test-helpers/fake-llm FAKE) and DSH's user cancel. */
 export const MODEL = Object.freeze({ provider: 'fishball-test', model: 'test-model' })
-export const DSH = Object.freeze({ sessionEvent: 'session/event', turnStart: 'turn/start', userKind: 'user', textBlock: 'text', turnEnd: 'turn/end', userMessage: 'user/message', storagesDir: 'storages', json: '.json' })
+export const DSH = Object.freeze({ sessionEvent: 'session/event', turnStart: 'turn/start', userKind: 'user', textBlock: 'text', turnEnd: 'turn/end', userMessage: 'user/message', toolCall: 'tool/call', toolResult: 'tool/result', storagesDir: 'storages', json: '.json' })
 /** Test data. */
 let counter = 0
 /** A per-process unique suffix of test data (owner.mjs and judge.mjs build their own data with it). */
