@@ -1,5 +1,9 @@
-/** The toggle-specific HTTP boundary (README "Plugins for Fishball" and child-plugin-routes.js). */
+/** The plugin HTTP boundary. */
 import assert from 'node:assert/strict'
+import { IncomingMessage, ServerResponse } from 'node:http'
+import { Socket } from 'node:net'
+import { cordisOf, importSdk } from '@dsh-instance/test-helpers/sdk'
+import { ROUTES } from '../child-plugin-updates/constants.mjs'
 import { caseTest, eachSdk } from '@dsh-instance/test-helpers/cases'
 import { callRoute } from '@dsh-instance/test-helpers/routes'
 import { FIXTURE, K3, ROUTE, TOGGLE } from './constants.mjs'
@@ -31,6 +35,41 @@ async function toggleWorld(sdk, { admit = fence, answer } = {}) {
 }
 
 eachSdk((sdk) => {
+  caseTest(sdk, 'CP-DT-LIST', 'HTTP bridge', 'an authorized owner can list plugins only from the same origin', async (t) => {
+    const Context = await cordisOf(sdk)
+    const bridge = await importSdk(sdk, '@deepseek-ai/dsh-client-connection')
+    const { inject } = await load(sdk, 'host')
+    const { registerChildPluginRoutes } = await load(sdk, 'childPluginRoutes')
+    const ctx = new Context()
+    t.after(() => ctx.fiber.dispose())
+    const routes = []
+    const url = new URL(ROUTES.plugins, ROUTE_ORIGIN)
+    ctx.provide('webServer', { host: url.hostname, protocol: url.protocol, register(route) { routes.push(route); return () => {} } })
+    await ctx.plugin(bridge, {})
+    const owner = ctx.connection.createPeer({ principal: { kind: 'owner' } })
+    ctx.connection.authentication.register({ authenticate: () => owner })
+    // Only the plugin context enforces the host's declared service access.
+    for (const name of inject) if (!ctx.get(name)) ctx.provide(name, {})
+    const answer = { ok: true, bundles: [{ name: TOGGLE.name }] }
+    await ctx.plugin({ name: 'instance-routes', inject, apply(row) { registerChildPluginRoutes(row, { list: () => answer }) } })
+    const api = routes.find(route => route.path === bridge.API_PATH)
+    const headers = { host: url.host, origin: ROUTE_ORIGIN, 'sec-fetch-site': 'same-origin' }
+    const authorize = headers => ctx.bail('webserver/authorize', { headers, method: 'GET', url }, api.auth)
+    assert.deepEqual(await authorize({ ...headers, origin: TOGGLE.crossOrigin }), { kind: 'deny', status: TOGGLE.forbidden })
+    const { peer } = await authorize(headers)
+    assert.equal(peer.principal.kind, 'owner')
+    const req = new IncomingMessage(new Socket())
+    t.after(() => req.socket.destroy())
+    Object.assign(req, { method: 'GET', url: url.pathname, headers })
+    req.push(null)
+    const res = new ServerResponse(req)
+    let body = ''
+    res.write = chunk => { body += Buffer.from(chunk); return true }
+    await api.handler(req, res, peer)
+    assert.equal(res.statusCode, ROUTE.ok, body)
+    assert.deepEqual(JSON.parse(body), answer)
+  })
+
   caseTest(sdk, 'CP-EP-TOGGLE', 'delegation', 'POST toggle delegates a trimmed name and either boolean; a service refusal is also HTTP 200', async () => {
     const w = await toggleWorld(sdk)
     assert.equal(w.path, TOGGLE.route)

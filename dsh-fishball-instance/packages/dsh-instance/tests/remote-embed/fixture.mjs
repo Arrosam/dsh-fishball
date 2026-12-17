@@ -250,6 +250,7 @@ export async function createPluginHost(t, sdk) {
     workspaceRegistry: { list: () => [] },
     appReady: { onReady: () => () => {} },
     connection: { ...services.connection, fetch: registry.fetch },
+    'connection.authentication': {},
     webServer: { ...services.webServer, getOrigin: () => d.publicOrigin },
     llm: { listConfigurableProviders: async () => [] },
     settings: { describe: async () => [] },

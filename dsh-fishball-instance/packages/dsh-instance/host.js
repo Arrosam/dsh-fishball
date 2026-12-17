@@ -46,6 +46,9 @@ const PLUGIN = Object.freeze({
   // binding's `sessions`, `sessionController` and `agents` left with it (I-HOST); the model-sync
   // source never calls the catalog read `verify`, which only the child's target runs.
   dependencies: ['profileContext', 'workspaceRegistry', 'appReady', 'connection', 'webServer',
+    // Cordis checks connection.admit() against the calling plugin, including the authentication
+    // service it reads when rechecking owner requests for plugins and model sync.
+    'connection.authentication',
     // B9: the provider-sync source host is built on this row's ctx (createChildProviderSync) and
     // reads llm, settings, configEditor, credentials and authorization (src/lib/provider-sync-host.js).
     // dsh-base turns settings/configEditor off only without profileContext, which is required
