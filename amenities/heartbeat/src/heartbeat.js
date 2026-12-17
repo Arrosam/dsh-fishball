@@ -3,12 +3,8 @@ import { HOST, LOG, NAMESPACE, SESSION, TEXT, TIME, dedupeKey, reasonOf } from '
 import { createCompactor } from './compactor.js'
 import { foldTurn, initialTurns } from './turns.js'
 
-export function heartbeatText({ position, limit, idleSeconds }) {
-  return wakeNotice({
-    headline: TEXT.heading(position, limit, idleSeconds), why: TEXT.why, clears: TEXT.clears(limit),
-    options: TEXT.options,
-  })
-}
+// Only the session and turn-end key identify a tick; the keep-warm prompt never varies.
+const HEARTBEAT_TEXT = wakeNotice(TEXT)
 
 /**
  * One manager agent's heartbeat timer, for the life of one X2 setup fiber.
@@ -73,11 +69,10 @@ export function startHeartbeat({ agentCtx, agent, config, enqueueWake, logger, n
       logger.warn(LOG.lateDropped, late)
       return cool(gap)
     }
-    const idleSeconds = Math.round((now() - end.time) / TIME.millisecondsPerSecond)
     // The queue can check currency before enqueue resolves. A late result only affects its own gap.
     gap.tick = {
       source: NAMESPACE, key: dedupeKey(session.id, end.seq), wake: true,
-      summary: heartbeatText({ position: state.consecutive + 1, limit: config.maxConsecutive, idleSeconds }),
+      summary: HEARTBEAT_TEXT,
       payloadRef: { sessionId: session.id, turnEndSeq: end.seq },
     }
     try {

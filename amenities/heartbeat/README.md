@@ -10,6 +10,7 @@ Keeps Fishball's prompt cache warm while it is idle, and gives each warming turn
   - `maxConsecutive`: heartbeat turns allowed in a row with no other turn between them. After that no heartbeat is sent and the cache cools until a real turn.
   - `compactThresholdTokens` (default 256000, DSH's "256K"): see **Compaction on cooling**. It has a default, so it never turns heartbeats on or off.
 - **Timer.** The keep-warm interval starts at the end of a turn that took a model step, heartbeat turns included. A new turn cancels the pending tick. When the interval expires, the heartbeat queues an immediate wake. Core decides when to deliver it without interrupting a turn.
+- **Message.** Every heartbeat sends the same keep-warm notice. The session ID and turn-end sequence identify the tick, independent of its text.
 - **Count.** A turn is a heartbeat turn when it carried the heartbeat message and no work: nothing you typed, no batch of connector events, no reminder, no other plugin's notice that Fishball acted on. A heartbeat turn adds one; any other turn resets the count to zero, except a quiet notice turn: one woken only by another plugin's notice (a task board wake, fishball-core's undecided-request reminder) in which Fishball made no tool call changed nothing and leaves the count as it was (adding one if it also carried the heartbeat). A notice turn with any tool call is real. A turn that made no model request changes neither the count nor the timer.
 - **Batched events.** A heartbeat tick ends the shared quiet window. Eligible connector events join the same turn, which counts as work rather than a heartbeat-only turn.
 - **Restart.** When Fishball's session next opens, the count and the last turn's end are read back from its log. A heartbeat that came due while DSH was down, or whose timer fires late because the machine slept, is not sent (the cache is presumed cold); the next turn re-arms the timer.
@@ -47,6 +48,7 @@ node scripts/test.mjs fishball-heartbeat --file=cooling                    # one
 |---|---|
 | `scheduling.test.mjs` | the timer, the count limit, late and overdue heartbeats, delivery |
 | `turns.test.mjs` | turn classification (the pure fold, plus one real-session case) and restart replay |
+| `text.test.mjs` | fixed message and distinct ticks |
 | `focus.test.mjs` | no legacy file access or tool registration |
 | `binding.test.mjs` | the core seam and live settings (`src/live-settings.js`) |
 | `cooling.test.mjs` | compaction on cooling |

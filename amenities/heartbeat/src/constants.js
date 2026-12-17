@@ -54,9 +54,9 @@ export const TIME = Object.freeze({
 
 /** Model-facing parts of the shared wake notice. */
 export const TEXT = Object.freeze({
-  heading: (position, limit, idleSeconds) => `Fishball heartbeat ${position} of ${limit}: you have been idle for ${idleSeconds} seconds. This turn keeps your context cache warm; use it for useful work.`,
+  headline: 'Fishball heartbeat',
   why: "the owner's heartbeat setting keeps your context cache warm while you are idle; nothing needs fixing.",
-  clears: (limit) => `by itself after ${limit} heartbeat${limit === 1 ? '' : 's'} in a row; a turn that does real work starts the count again.`,
+  clears: 'the configured heartbeat limit is reached. A turn that does real work starts the count again.',
   options: Object.freeze([
     'Use this turn for useful work.',
     'Nothing useful to do → end the turn with no message (it still counts toward the limit).',
