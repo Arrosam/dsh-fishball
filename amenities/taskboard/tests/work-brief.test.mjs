@@ -3,8 +3,9 @@ import assert from 'node:assert/strict'
 import { isDeepStrictEqual } from 'node:util'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { scenario } from 'fishball-test-helpers/dsh-world'
-import { FAKE_CORE, FIXTURE, KIND, STATUS, TOOL, WAIT } from './system/constants.mjs'
-import { Taskboard, pick, worldOptions } from './system/world.mjs'
+import { inputs, refusedWith, row } from './system/cases.mjs'
+import { AUTHORED, CODE, FAKE_CORE, FIXTURE, KIND, STATUS, TOOL, WAIT } from './system/constants.mjs'
+import { Taskboard, pick, sharedWorld, worldOptions } from './system/world.mjs'
 
 const FIELDS = Object.freeze(['goal', 'criteria', 'background'])
 const PAIR = Object.freeze([
@@ -82,4 +83,37 @@ const complete = roundTrip('tb-brief-pair', async (tb) => {
 })
 caseTest('T01-1', 'work brief', 'the tasks description names all required fields; one project, two IDs and six markers survive reload', TWO_BOOTS, async () => {
   assert.ifError((await complete()).error)
+})
+
+// Missing/blank boundaries and non-string JSON partitions, including values that coerce to nonempty text.
+const INVALID = Object.freeze([
+  ['missing', undefined], ['empty', ''], ['whitespace', '  \n'], ['null', null],
+  ['number', 1], ['boolean', true], ['array', ['text']], ['object', { text: 'text' }],
+])
+async function rejectBatch(tb, project, tasks, index, field, label) {
+  const before = summary(await tb.read())
+  const original = await tb.storedBoard()
+  const out = await tb.tool(TOOL.add, { project, tasks })
+  const after = summary(await tb.read())
+  const stored = await tb.storedBoard()
+  evidence(label, { project, code: out.code, field: out.field, before, after, changedKeys: changes(original, stored) })
+  refusedWith(out, CODE.invalidInput, 'tasks[' + index + '].' + field)
+  assert.deepEqual(after, before)
+  assert.deepEqual(stored, original)
+}
+
+row(sharedWorld('tb-brief-refuse'), 'T01-2', 'atomic refusal', 'each invalid field of item 1 rejects both items without changing the board', async (tb) => {
+  const { id } = await tb.createProject(FIXTURE.name('brief refusal'))
+  for (const field of FIELDS) {
+    await inputs(INVALID, async (label, value) => {
+      const item = { ...PAIR[1] }
+      if (value === undefined) delete item[field]
+      else item[field] = value
+      await rejectBatch(tb, id, [PAIR[0], item], 1, field, label)
+    })
+    // Neither a task note nor acceptance evidence can replace a missing brief field.
+    const incomplete = { ...PAIR[0], note: 'fbtest note', review: AUTHORED.review }
+    delete incomplete[field]
+    await rejectBatch(tb, id, [incomplete, PAIR[1]], 0, field, 'note and review')
+  }
 })
