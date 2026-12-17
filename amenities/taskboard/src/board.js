@@ -16,9 +16,11 @@ import { projectById, projection, resolveProject } from './projects.js'
 import { rearmed, snapshotOf } from './procedures.js'
 import { DEFAULT_LIMITS } from './limits.js'
 
+const BRIEF_FIELDS = Object.freeze(['goal', 'criteria', 'background'])
+
 /** Every accepted key: anything else (a withdrawn `parentId` or `progress`) is refused by name before any value is read. */
 const FIELD = Object.freeze({
-  addItem: Object.freeze(['title', 'note', 'status', 'block', 'procedure', 'kind']),
+  addItem: Object.freeze(['title', ...BRIEF_FIELDS, 'note', 'status', 'block', 'procedure', 'kind']),
   /** taskboard_write_watch_hook's own task: what a watching task is created with (its hook comes from the subagent). */
   watchTask: Object.freeze(['title', 'note', 'project', 'procedure']),
   watchHookArgs: Object.freeze(['instruction', 'task', 'taskId', 'sourceTaskId']),
