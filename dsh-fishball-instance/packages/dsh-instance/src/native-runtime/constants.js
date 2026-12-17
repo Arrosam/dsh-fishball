@@ -495,7 +495,7 @@ export const CHILD_MODEL = Object.freeze({
   settingsNamespace: 'fishball-core',
   path: Object.freeze(['model']),
   mutateOp: 'set',
-  catalogService: 'sessionController',
+  catalogService: 'modelController',
   op: Object.freeze({ read: 'read', set: 'set' }),
   code: Object.freeze({
     unavailable: 'CHILD_MODEL_CHANNEL_UNAVAILABLE',

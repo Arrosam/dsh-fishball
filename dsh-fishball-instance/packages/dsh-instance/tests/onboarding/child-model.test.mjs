@@ -206,7 +206,7 @@ eachSdk((sdk) => {
         let catalogCalls = 0
         const receiver = createChildModelReceiver({
           settings,
-          getCatalog: () => { catalogCalls += 1; return FIXTURE.catalog },
+          getCatalog: async () => { catalogCalls += 1; return FIXTURE.catalog },
         })
         receiver.attach(wire.child)
         const client = createChildModelClient(wire.host, { timeoutMs: FIXTURE.replyBoundMs })

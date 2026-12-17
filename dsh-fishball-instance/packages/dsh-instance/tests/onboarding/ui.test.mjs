@@ -123,6 +123,7 @@ eachSdk((sdk) => {
         // Verify check -> add(all missing ids) -> state refresh
         assert.ok(await page.until(() => page.requestsOf('POST', INSTANCE_ROUTES.modelsAdd).length === 1), 'expected models/add POST')
         assert.equal(page.requestsOf('POST', INSTANCE_ROUTES.modelsCheck).length, 1)
+        assert.deepEqual(page.world.hostCatalogCalls, [[]], 'sync reads remote.models.catalog() without session arguments')
         const addReq = page.requestsOf('POST', INSTANCE_ROUTES.modelsAdd)[0]
         assert.equal(addReq.body.checkId, FIXTURE.checkId)
         assert.deepEqual(addReq.body.ids, FIXTURE.missingProviders.map((p) => p.id))

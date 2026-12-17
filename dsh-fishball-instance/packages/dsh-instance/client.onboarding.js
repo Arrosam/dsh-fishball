@@ -39,7 +39,7 @@ window.__ModuleLoader__.load({
       styleId: 'dsh-instance-onboarding-style',
       portalService: 'dshConnectorUiPortal',
       portalVersion: 1,
-      remoteSession: 'remote.session',
+      remoteModels: 'remote.models',
       settingsSchema: 'settingsSchema',
       pluginNavigation: 'pluginNavigation',
       watchdogNs: 'dsh-connector-watchdog',
@@ -1131,7 +1131,7 @@ window.__ModuleLoader__.load({
           if (gate.status !== GATE.active) return undefined
           let live = true
           Promise.resolve()
-            .then(() => ctx.get?.(FEATURE.remoteSession)?.modelCatalog?.())
+            .then(() => ctx.get?.(FEATURE.remoteModels)?.catalog?.())
             .then((answer) => {
               if (!live) return
               setMainCatalog(answer?.ok === true ? { status: MODEL.catalog.ready, value: answer.value } : { status: MODEL.catalog.failed, value: null })

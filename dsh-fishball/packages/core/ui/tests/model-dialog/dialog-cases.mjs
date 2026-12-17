@@ -19,7 +19,7 @@ export function registerDialogCases() {
       let catalogReads = 0
       const p = await modelPage(t, {
         lang,
-        modelCatalog: async () => {
+        readCatalog: async () => {
           catalogReads += 1
           return { ok: true, value: structuredClone(CATALOG.wire) }
         },

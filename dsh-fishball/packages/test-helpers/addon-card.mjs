@@ -5,7 +5,7 @@
  * - DSH's plugin manager as the 'remote.pluginManager' service (dsh-plugin-manager: listBundles rows carry
  *   {rowId, entryId}, listPlugins entries {entryId, enabled}, setPluginEnabled(entryId, on) answers
  *   {application}); every call is recorded in world.manager.calls, the answer is world.manager.application;
- * - DSH's model catalog (remote.session.modelCatalog) answering world.catalog;
+ * - DSH's model catalog (remote.models.catalog) answering world.catalog;
  * - the host page's slot props {registry, hosted, requestRestart} for an add-on slot entry: registry.report
  *   calls are recorded in world.reports, requestRestart() calls counted in world.restarts;
  * - queries over one rendered card: its shown text (outside aria-hidden collapses), fields by their label,
@@ -69,7 +69,7 @@ function pluginManager(world) {
 export function addonWorld({ client, rows = [], namespaces = {}, catalog = { groups: [] }, ...options }) {
   const world = createWorld({
     base: ADDON_PAGE.base, hostRefs: true, ...options, clients: [client],
-    remoteSession: { modelCatalog: async () => ({ ok: true, value: world.catalog }) },
+    remoteModels: { catalog: async () => ({ ok: true, value: world.catalog }) },
     services: { [ADDON_PAGE.pluginManager]: {} },
   })
   world.catalog = catalog

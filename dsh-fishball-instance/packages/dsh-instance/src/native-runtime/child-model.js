@@ -4,7 +4,7 @@
  * chosen `{provider, model, reasoningEffort?}` selection.
  *
  * No Fishball-side code is imported: the child end talks only to DSH's own `settings` service
- * (namespace `fishball-core`, path `['model']`) and `sessionController.modelCatalog()`.
+ * (namespace `fishball-core`, path `['model']`) and `modelController.catalog()`.
  */
 import { CHILD_MODEL, REFUSAL, NativeRuntimeError } from './constants.js'
 import { createChannelClient, createChannelReceiver, isRecord } from './channel-rpc.js'

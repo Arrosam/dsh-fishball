@@ -4,7 +4,7 @@
  * Techniques: UC for the settings flow (open → edit → save), DT for the write answer (applied /
  * refused / transport failure) and the fetch routing (route × method × fallback), ST for
  * `whileServed` (none → one → both → one → none → one served), EP for the locale lookup
- * (active, fallback, missing), the page's error kinds and Cordis's inject rule on `remote.session`,
+ * (active, fallback, missing), the page's error kinds and Cordis's inject rule on `remote.models`,
  * BVA for settingsTextField's parse at the blank edge.
  */
 import assert from 'node:assert/strict'
@@ -214,16 +214,16 @@ test(`HLP-PAGE-DT-03 [DSH ${DSH_VERSION}] page services are on by default, can b
   }
 })
 
-test(`HLP-PAGE-EP-06 [DSH ${DSH_VERSION}] remoteSession: Cordis's rule holds — without remote.session in inject ctx.remote.session throws, with it the face; ctx.get answers the face`, async (t) => {
-  const face = { modelCatalog: async () => ({ ok: true, value: { groups: [] } }) }
-  const world = createWorld({ remoteSession: face })
+test(`HLP-PAGE-EP-06 [DSH ${DSH_VERSION}] remoteModels: Cordis's rule holds — without remote.models in inject ctx.remote.models throws, with it the face; ctx.get answers the face`, async (t) => {
+  const face = { catalog: async () => ({ ok: true, value: { groups: [] } }) }
+  const world = createWorld({ remoteModels: face })
   await loadPage(t, world)
   const seen = {}
   const probe = (key, inject) => world.root.plugin({ name: 'fbtest-probe-' + key, inject, apply(ctx) {
-    try { seen[key] = { value: ctx.remote.session } } catch (error) { seen[key] = { error: String(error?.message ?? error) } }
-    seen[key].get = ctx.get(DSH_PAGE.remoteSession)
+    try { seen[key] = { value: ctx.remote.models } } catch (error) { seen[key] = { error: String(error?.message ?? error) } }
+    seen[key].get = ctx.get(DSH_PAGE.remoteModels)
   } })
-  const fibers = [probe('without', [DSH_PAGE.remoteName]), probe('with', [DSH_PAGE.remoteName, DSH_PAGE.remoteSession])]
+  const fibers = [probe('without', [DSH_PAGE.remoteName]), probe('with', [DSH_PAGE.remoteName, DSH_PAGE.remoteModels])]
   await Promise.all(fibers)
   t.after(async () => { for (const f of fibers) await f.dispose?.() })
   assert.ok(seen.without?.error, 'without inject: no throw ' + JSON.stringify(seen.without))

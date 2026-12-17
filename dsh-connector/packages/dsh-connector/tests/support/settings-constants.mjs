@@ -31,7 +31,7 @@ export const WORLD = Object.freeze({
   post: 'POST',
   json: 'application/json',
   http: Object.freeze({ ok: 200, conflict: 409, notFound: 404 }),
-  service: Object.freeze({ plugins: 'remote.pluginManager', session: 'remote.session' }),
+  service: Object.freeze({ plugins: 'remote.pluginManager', models: 'remote.models' }),
   readmeFound: 'found',
   readmeMissing: 'missing',
   /** Fixture: the approval listener as the state route answers it. */

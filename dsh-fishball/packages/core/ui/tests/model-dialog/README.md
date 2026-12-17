@@ -13,7 +13,7 @@ Entry: [`../model-dialog.test.mjs`](<../model-dialog.test.mjs>). Ported from `te
   what core would serve is scripted — the page connection's frames (`/api/fishball/page/events`, topics
   `strip` and `asks`, through the helpers' EventSource stand-in), core's owner-only target routes and the ask
   answer route (the page's fetch), core's settings namespace `fishball-core` (DSH's configForms), and DSH's
-  `remote.session.modelCatalog()`.
+  `remote.models.catalog()`.
 - Support: [`../support/b-model.mjs`](<../support/b-model.mjs>) (the dialog's page: `<html data-fishball-page>`,
   the catalog read, DSH's Modal stand-in, DSH's native Settings launcher), [`../support/b-sidebar.mjs`](<../support/b-sidebar.mjs>)
   (the `sidebar.workspaces` winner, row / item finders), [`../support/b-targets.mjs`](<../support/b-targets.mjs>)

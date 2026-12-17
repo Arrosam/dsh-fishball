@@ -51,6 +51,7 @@ export async function openOnboardingPage(t, sdk, {
     failState,
     status: { ...instanceStatus },
     hostCatalog: structuredClone(hostCatalog),
+    hostCatalogCalls: [],
     installedFishballBundles: structuredClone(installedFishballBundles),
     mainBundles: structuredClone(mainBundles),
     mainPlugins: structuredClone(mainPlugins),
@@ -290,16 +291,19 @@ export async function openOnboardingPage(t, sdk, {
       remoteListeners.get(event).add(fn)
       return () => remoteListeners.get(event)?.delete(fn)
     },
-    session: {
-      modelCatalog: async () => ({
-        ok: true,
-        value: {
-          default: FIXTURE.modelA,
-          routableProviders: world.hostCatalog.groups.map((g) => g.id),
-          groups: structuredClone(world.hostCatalog.groups),
-          failures: [],
-        },
-      }),
+    models: {
+      catalog: async (...args) => {
+        world.hostCatalogCalls.push(args)
+        return {
+          ok: true,
+          value: {
+            default: FIXTURE.modelA,
+            routableProviders: world.hostCatalog.groups.map((g) => g.id),
+            groups: structuredClone(world.hostCatalog.groups),
+            failures: [],
+          },
+        }
+      },
     },
   }
   if (strictRemoteProxy) {
@@ -353,7 +357,7 @@ export async function openOnboardingPage(t, sdk, {
     },
     decorateLocale,
     services: () => ({
-      configForms, remote, 'remote.session': remote.session, [PORTAL.serviceName]: portal,
+    configForms, remote, 'remote.models': remote.models, [PORTAL.serviceName]: portal,
       ...(pluginManagerFace === undefined ? {} : { 'remote.pluginManager': pluginManagerFace }),
     }),
   })

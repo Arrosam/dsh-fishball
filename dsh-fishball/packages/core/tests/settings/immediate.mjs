@@ -48,6 +48,19 @@ const CONTROLS = Object.freeze({
 const cardOf = (page, control) => page.card(CONTROLS[control].card)
 
 export function registerImmediateCases() {
+  caseTest('SET4-IMM-EP-02', 'catalog refused', 'a failed remote.models.catalog read leaves the stored choice intact', async (t) => {
+    const model = { provider: GROUP.id, model: MODEL.id }
+    let requested = false
+    const remoteModels = { async catalog() {
+      requested = true
+      return { ok: false, error: { code: 'models/provider-models-unavailable' } }
+    } }
+    const page = await settingsPage(t, { core: { model }, remoteModels }, TAB.general)
+    assert.ok(requested)
+    assert.ok(page.card(CARD.model))
+    assert.deepEqual(page.coreValue().model, model)
+    assert.deepEqual(page.writes(), [])
+  })
   for (const [name, control] of Object.entries(CONTROLS)) {
     caseTest('SET4-IMM-DT-01', name, 'changing the ' + name + ' control writes ' + show(control.op) + ' through core\'s form at once (one mutate, no Save) and shows ✓ Saved in its card, with no staged footer', async (t) => {
       const page = await settingsPage(t, {}, control.tab)

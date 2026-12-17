@@ -9,7 +9,7 @@
  * - `configForms`: per served namespace a form `{status, value, revision, writable}`; `mutate(ops, revision)` is
  *   refused (false) on a stale revision, while not writable, or when the case says so (`refuseNext`); otherwise it
  *   applies the set / unset ops, bumps the revision and notifies. `whileServed` and `describe()` follow the served set;
- * - `remote.pluginManager` (listBundles, readBundleDetail) and `remote.session` (modelCatalog);
+ * - `remote.pluginManager` (listBundles, readBundleDetail) and `remote.models` (catalog);
  * - the primitives: dsh-test-support's DSH stand-ins (Modal, Tag, StateDot, Tooltip, Checkbox, Button) plus Switch
  *   (a role=switch button), SegmentedControl (a radiogroup of role=radio buttons) and Menu (its anchor, and while
  *   open a role=menu of role=menuitem buttons carrying `data-fbtest-menu-item`);
@@ -274,7 +274,7 @@ export async function settingsWorld(t, { sdk, lang = WORLD.lang, connector = {},
     listBundles: async () => ({ ok: true, value: bundles }),
     readBundleDetail: async () => { world.readmeCalls += 1; return { ok: true, value: readme === null ? { status: WORLD.readmeMissing } : { status: WORLD.readmeFound, markdown: readme } } },
   })
-  root.provide(WORLD.service.session, { modelCatalog: async () => ({ ok: true, value: catalog }) })
+  root.provide(WORLD.service.models, { catalog: async () => ({ ok: true, value: catalog }) })
   const plugins = applyPlugins(root, loaded.graph, loaded.table, world.errors)
   const settle = async () => { await loaded.settleChunks(settleRounds) }
   await settle()

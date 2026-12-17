@@ -217,7 +217,7 @@ export const viewOf = (targetId, extra = {}) => Object.freeze({
 })
 export const parentView = () => viewOf(TARGET.parentId, { kind: TARGET.kind.parent, url: FIXTURE.parentUrl, name: FIXTURE.parentName, serverName: FIXTURE.parentName, removable: false, urlEditable: false, order: 0 })
 
-/** DSH's model catalog (remote.session.modelCatalog() value; test data). */
+/** DSH's model catalog (remote.models.catalog() value; test data). */
 export const CATALOG = Object.freeze({
   groups: Object.freeze([Object.freeze({ id: 'fbtest-p1', name: 'Fbtest Provider', models: Object.freeze([Object.freeze({ id: 'm-alpha', name: 'Fbtest Alpha' }), Object.freeze({ id: 'm-beta', name: 'Fbtest Beta' })]) })]),
 })

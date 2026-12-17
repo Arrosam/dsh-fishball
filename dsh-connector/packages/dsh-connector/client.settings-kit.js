@@ -52,7 +52,7 @@ window.__ModuleLoader__.load({
       digits: /^\d+$/,
       escape: 'Escape',
       /** DSH's remote faces, looked up on use (a page that did not inject them must still render). */
-      service: Object.freeze({ session: 'remote.session', plugins: 'remote.pluginManager' }),
+      service: Object.freeze({ models: 'remote.models', plugins: 'remote.pluginManager' }),
       catalog: Object.freeze({ loading: 'loading', ready: 'ready', failed: 'failed' }),
       /** The model select's empty option: no model saved (the owner's default, or the feature off). */
       unset: '',
@@ -1157,12 +1157,12 @@ window.__ModuleLoader__.load({
 
       // ---- models (one picker for every model field: Fishball, consultant, watchdog, triage, task board)
 
-      /** DSH's model catalog (remote.session.modelCatalog, both SDKs), read once per mount. */
+      /** DSH's model catalog (remote.models.catalog), read once per mount. */
       function useModelCatalog() {
         const [catalog, setCatalog] = React.useState({ status: KIT.catalog.loading })
         React.useEffect(() => {
           let live = true
-          Promise.resolve().then(() => ctx.get(KIT.service.session).modelCatalog()).then((answer) => {
+          Promise.resolve().then(() => ctx.get(KIT.service.models).catalog()).then((answer) => {
             if (live) setCatalog(answer?.ok === true ? { status: KIT.catalog.ready, value: answer.value } : { status: KIT.catalog.failed })
           }, () => { if (live) setCatalog({ status: KIT.catalog.failed }) })
           return () => { live = false }

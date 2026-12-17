@@ -24,11 +24,11 @@ export const CATALOG = Object.freeze({
 })
 export const emptyCatalog = () => ({ ...CATALOG.wire, groups: [], routableProviders: [] })
 
-export async function modelPage(t, { catalog = CATALOG.wire, lang, modelCatalog } = {}) {
+export async function modelPage(t, { catalog = CATALOG.wire, lang, readCatalog } = {}) {
   let launcherPresses = 0
-  const session = { modelCatalog: modelCatalog ?? (async () => ({ ok: true, value: structuredClone(catalog) })), $on: () => () => {} }
+  const models = { catalog: readCatalog ?? (async () => ({ ok: true, value: structuredClone(catalog) })) }
   const p = await uiPage(t, {
-    lang, modal: true, remoteSession: session, namespaces: { [MODEL.namespace]: {} },
+    lang, modal: true, remoteModels: models, namespaces: { [MODEL.namespace]: {} },
     prepareWorld(world) {
       world.onDocument = (_document, dom) => {
         const launcher = dom.createElement(MODEL.launcherTag)

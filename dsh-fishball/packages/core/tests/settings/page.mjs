@@ -5,7 +5,7 @@
  * - core's namespace (core: null serves nothing) and, for a hosted child, the instance's child-side row
  *   namespace (dsh-instance-child), listed in configForms.describe() as DSH 0.2.2-rc.3 lists namespaces
  *   (rows {ns, ...});
- * - remote.session.modelCatalog (CATALOG) and DSH's plugin manager (remote.pluginManager: listBundles,
+ * - remote.models.catalog (CATALOG) and DSH's plugin manager (remote.pluginManager: listBundles,
  *   listPlugins, setBundleEnabled, setPluginEnabled; every call recorded in world.manager.calls);
  * - core's routes: the target list (world.targets: a list of views, or a function answering
  *   {status, json} or a promise of one), every target POST (world.answers[route](body), default {ok: true}),
@@ -97,8 +97,9 @@ function coreRoutes(world) {
  */
 export function settingsWorld({ core = {}, hosted = false, ...options } = {}) {
   const world = createWorld({
-    base: FIXTURE.base, modal: true, hostRefs: true, ...options, clients: [CORE_CLIENT],
-    remoteSession: { async modelCatalog() { return { ok: true, value: CATALOG } } },
+    base: FIXTURE.base, modal: true, hostRefs: true,
+    remoteModels: { async catalog() { return { ok: true, value: CATALOG } } },
+    ...options, clients: [CORE_CLIENT],
     services: { [DSH.pluginManager]: {} },
   })
   completeReact(world.React)
