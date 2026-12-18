@@ -1,0 +1,77 @@
+/**
+ * The task role's guarded tools (DESIGN §41.1, split task S02): every Fishball tool a task session calls must
+ * carry the id of the task that session is bound to, and a missing or foreign id is refused before the tool's
+ * own work starts.
+ *
+ * The guard sits inside the registered definition's `execute`, so every way DSH runs it passes it: a model's
+ * tool step, `ctx.tools.execute`, or a direct call of the definition. Hiding a tool from a declaration alone
+ * would not stop a direct execution, and a policy outside the definition could be left out of one registry
+ * path; a wrapped `execute` cannot. The declaration shows the requirement too: `taskId` is a required
+ * parameter, so the model is asked for it rather than learning it from refusals.
+ *
+ * Identity is the calling Agent DSH sets on the execution (`exec.agent.id`, the ordinary task session's id),
+ * never an argument. The binding is the task board's persisted pair (T03), read through the one port core
+ * holds (`fishballInstance.taskPort`, `taskIdForSession`) on every call, because the board registers and
+ * withdraws it at any time. The id is compared exactly: nothing is trimmed and nothing is filled in.
+ */
+import { HarnessError } from '@deepseek-ai/dsh-llm'
+import { TASK_TOOL } from '../contracts/constants.js'
+import { withRequired } from './tool-schema.js'
+
+/** Model-facing texts. */
+const TEXT = Object.freeze({
+  argument: 'Your own task id (t_…): the task this session is bound to. Required on every call; another task\'s id is refused.',
+  taskIdRequired: 'taskId is required: pass the id of the task this session is bound to. Nothing was done.',
+  notOwned: 'taskId does not name the task this session is bound to, or that binding cannot be read now. Nothing was done.',
+  definition: 'fishball-core taskTools: a tool definition with an execute function is required',
+})
+
+const ARGUMENT = Object.freeze({ [TASK_TOOL.argument]: Object.freeze({ type: 'string', description: TEXT.argument }) })
+
+/**
+ * A refused task call (`code`: one of TASK_TOOL.refusal). Thrown, not returned: DSH turns a thrown HarnessError into
+ * a failed call carrying `{name, code}` whatever the tool's output schema is, whereas a returned refusal value
+ * would have to fit each guarded tool's own output schema.
+ */
+export class TaskToolRefusal extends HarnessError {
+  constructor(code, message) { super(message, code) }
+}
+
+/**
+ * @param {{port(): {taskIdForSession(sessionId: string): string | null} | undefined}} options
+ *   `port`: the task board's port held now (main/index.js `taskPortHolder`), read on every call.
+ * @returns {Readonly<{guard(definition: object): object, register(tools: {register(definition: object): () => void}, definition: object): () => void}>}
+ *   `guard`: a copy of the DSH ToolDefinition with `taskId` required in its parameters and its `execute` refusing
+ *   (TaskToolRefusal) before the original runs, which is then called once with the same arguments and execution
+ *   and whose result is returned unchanged. Throws a TypeError for a definition without `execute`.
+ *   `register`: `tools.register` of the guarded copy, returning its disposer.
+ */
+export function createTaskTools({ port }) {
+  /** The task the calling session is bound to, or null: no Agent, no port, or a lookup that failed proves nothing. */
+  function boundTask(exec) {
+    const sessionId = exec?.agent?.id
+    if (typeof sessionId !== 'string') return null
+    try { return port()?.taskIdForSession(sessionId) ?? null } catch { return null }
+  }
+
+  function verify(args, exec) {
+    const taskId = args?.[TASK_TOOL.argument]
+    if (typeof taskId !== 'string' || taskId.trim() === '') throw new TaskToolRefusal(TASK_TOOL.refusal.taskIdRequired, TEXT.taskIdRequired)
+    if (boundTask(exec) !== taskId) throw new TaskToolRefusal(TASK_TOOL.refusal.notOwned, TEXT.notOwned)
+  }
+
+  function guard(definition) {
+    if (typeof definition?.execute !== 'function') throw new TypeError(TEXT.definition)
+    const { execute } = definition
+    return {
+      ...definition,
+      parameters: withRequired(definition.parameters, ARGUMENT, [TASK_TOOL.argument]),
+      async execute(args, exec) {
+        verify(args, exec)
+        return execute.call(definition, args, exec)
+      },
+    }
+  }
+
+  return Object.freeze({ guard, register: (tools, definition) => tools.register(guard(definition)) })
+}

@@ -57,6 +57,7 @@ import { HOST, LOG as EVENTS_LOG } from '../events/constants.js'
 import { createEvents, messageIdOf, openLedger } from '../events/index.js'
 import { acceptId, openRecords } from '../identity/index.js'
 import { createWebCallback } from '../link/web-callback.js'
+import { createTaskTools } from '../task-tools.js'
 import { isLegacyScheduleOccurrence } from '../manager/legacy-schedule.js'
 import { isPluginNoticeFrom } from '../manager/notice-source.js'
 import { registerMessageTools } from '../manager/message-user.js'
@@ -206,6 +207,8 @@ export async function apply(ctx, config) {
     return info?.inputModalities === undefined || info.inputModalities.includes(MAIN.imageModality)
   }
   const taskPorts = taskPortHolder()
+  // A task session's tools are refused unless their taskId is the caller's own binding, read from that port (S02).
+  const taskTools = createTaskTools({ port: taskPorts.port })
   const bridgeOptions = Object.freeze({
     logger: ctx.logger(BRIDGE_LOG.name),
     attachments: () => ctx.get(MAIN.attachments),
@@ -321,6 +324,8 @@ export async function apply(ctx, config) {
     waiting: Object.freeze({ register: waiting.register }),
     // Additive in apiVersion 2: the task board's one port (contracts `taskPort`).
     taskPort: Object.freeze({ register: taskPorts.register }),
+    // Additive in apiVersion 2: register a task-role tool behind the bound-task guard (contracts `taskTools`).
+    taskTools: Object.freeze({ register: taskTools.register }),
     bridge: targets.targetBound.bridge,
     attention: targets.targetBound.attention,
     // Additive in apiVersion 2: the page stream's topic registry (SEAM_PAGE_STREAM.member).

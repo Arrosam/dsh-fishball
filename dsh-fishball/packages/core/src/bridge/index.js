@@ -54,6 +54,7 @@ import { isEventType } from '../link/schema.js'
 import { CODE, FACADE, LOG, MARKER, MISUSE, TASK, TEXT, TOOL_OUTPUT, TOOL_TEXT } from './constants.js'
 import { imageContent } from './image.js'
 import { offerOf } from './names.js'
+import { withProperties, withRequired } from '../tool-schema.js'
 
 export { FACADE, MODEL_NAME, TEXT as FACADE_TEXT, TOOL_TEXT } from './constants.js'
 export { modelNameOf, offerOf } from './names.js'
@@ -117,9 +118,6 @@ function raced(promise, signal) {
   })
 }
 
-/** `schema` with `properties` added; a listed property of the same name is replaced by core's own. */
-const withProperties = (schema, properties) => ({ ...schema, properties: { ...schema?.properties, ...properties } })
-
 /** `schema` with a guard's own optional argument added (the connector never sees it: the guard strips it). */
 const withArgument = (schema, guard) => withProperties(schema, { [guard.argument]: guard.schema })
 
@@ -127,10 +125,7 @@ const withArgument = (schema, guard) => withProperties(schema, { [guard.argument
  * `schema` with the task start's own arguments added (`TASK.schema`): `taskId` joins the listed `required` names,
  * `stepId` stays optional. The connector never sees them: `withoutTaskArguments` strips both before the call.
  */
-const withTaskArguments = (schema) => {
-  const listed = Array.isArray(schema?.required) ? schema.required : []
-  return { ...withProperties(schema, TASK.schema.properties), required: [...new Set([...listed, ...TASK.schema.required])] }
-}
+const withTaskArguments = (schema) => withRequired(schema, TASK.schema.properties, TASK.schema.required)
 
 /** `args` without the task start's own arguments: the connector never sees them. */
 const withoutTaskArguments = ({ [TASK.args.taskId]: _taskId, [TASK.args.stepId]: _stepId, ...rest }) => rest
