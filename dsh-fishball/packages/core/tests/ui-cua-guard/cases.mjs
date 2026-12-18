@@ -1,9 +1,10 @@
 /**
- * RC4-CUA: fishball-core's bundle patch switches DSH's computer use off in the Fishball profile (the
- * lead's requirement R1–R4, 2026-12-19; constants.mjs). Level: integration, offline: core's
- * cordis.patch.yml and an owner profile patch are parsed by the current DSH's dsh-app-boot
- * (loadOverlayPatches) and composed over DSH's shipped bundles (dsh-base, dsh-web-app) by its
- * composeEntries, which is cordis-plugin-include's applyEntryPatches; the effective ui-cua config is
+ * RC4-CUA: fishball-core's bundle patch switches DSH's computer use off in the Fishball profile
+ * (DESIGN.md §25 row "Computer use (2026-12-19, DSH 0.3.0-rc.4)"; R1–R4 below). Level: integration,
+ * offline: core's cordis.patch.yml and an owner profile patch are parsed by the current DSH's
+ * dsh-app-boot (loadOverlayPatches) and composed over DSH's shipped bundles (dsh-base, dsh-web-app) by
+ * its composeEntries (cordis-plugin-include's applyEntryPatches), both through the shared DshPatchHelper,
+ * whose compose hooks leave out cua.patch.yml and collect skip warnings; the effective ui-cua config is
  * validated by the installed @deepseek-ai/dsh-cua's own exported Config. Nothing of core's code is loaded.
  *
  * | Case | Technique | Input | Expected |
@@ -20,41 +21,39 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { dshPackageDir, importDsh } from 'fishball-test-helpers/dsh'
-import { DshPatchHelper } from 'fishball-test-helpers/dsh-patch'
+import { DSH_PATCH, DshPatchHelper } from 'fishball-test-helpers/dsh-patch'
 import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
 import { corePatchRows } from '../support/core-static.mjs'
-import { CUA, DSH, GUARD, ID, ORDER, OWNER, SCRATCH } from './constants.mjs'
+import { BASE, CUA, DSH, GUARD, ID, ORDER, OWNER, SCRATCH } from './constants.mjs'
 
 const json = (value) => JSON.stringify(value)
 const patches = new DshPatchHelper({ label: SCRATCH.label })
 const temp = new TempDirsHelper()
 
-/** Which entry list core's patch is composed over: DSH's shipped bundles with or without the Web CUA rows, or nothing. */
-const BASE = Object.freeze({
-  full: Object.freeze({ shipped: true, withCua: true }),
-  noCua: Object.freeze({ shipped: true, withCua: false }),
-  empty: Object.freeze({ shipped: false, withCua: false }),
-})
+/**
+ * The shared helper over one BASE: DSH's shipped bundles (or none), dsh-web-app's cua.patch.yml left out
+ * when the base has no Web CUA rows, and the warnings of the patches DSH's applier skipped.
+ */
+class CuaComposition extends DshPatchHelper {
+  warnings = []
+  constructor(base) {
+    super({ label: SCRATCH.label, shipped: base.shipped ? DSH_PATCH.shipped : [] })
+    this.base = base
+  }
 
-const cuaPatchFile = () => path.resolve(dshPackageDir(CUA.webBundle), CUA.patchFile)
-/** Every patch file of DSH's shipped bundles, in the order a profile composes them (their manifests' dsh.bundle). */
-async function shippedPatchFiles() {
-  const boot = await importDsh(DSH.boot)
-  return DSH.shipped.flatMap((name) => {
-    const dir = dshPackageDir(name)
-    const manifest = JSON.parse(fs.readFileSync(path.join(dir, DSH.manifest), DSH.encoding))
-    return boot.bundlePatchPaths(dir, manifest.dsh.bundle).map((file) => path.resolve(file))
-  })
+  cuaPatchFile() { return path.resolve(this.dshPackageDir(CUA.webBundle), CUA.patchFile) }
+  async bundlePatchFiles(name) {
+    const files = (await super.bundlePatchFiles(name)).map((file) => path.resolve(file))
+    return this.base.withCua ? files : files.filter((file) => file !== this.cuaPatchFile())
+  }
+
+  skippedPatch(message) { this.warnings.push(message) }
 }
 
 /** DSH's composed entry list over `base`, then `layers` (patch lists) in order, with the warnings of skipped patches. */
 async function compose(base, layers = []) {
-  const boot = await importDsh(DSH.boot)
-  const files = base.shipped ? (await shippedPatchFiles()).filter((file) => base.withCua || file !== cuaPatchFile()) : []
-  const warnings = []
-  const rows = boot.composeEntries([...files.map((file) => boot.loadOverlayPatches(SCRATCH.label, file)), ...layers], (message) => warnings.push(message))
-  return { rows, warnings }
+  const helper = new CuaComposition(base)
+  return { rows: await helper.compose(...layers), warnings: helper.warnings }
 }
 
 /** The one ui-cua row of a composed list. */
@@ -70,7 +69,7 @@ const isCuaNotFound = (warning) => warning.includes(json(CUA.rowId)) && warning.
 
 /** `enabled` as the installed dsh-cua's own Config validates a row config (a volatile cell is read as dsh-cua's apply reads it). */
 async function validatedEnabled(config) {
-  const schema = (await importDsh(CUA.configPackage))[CUA.configExport]
+  const schema = (await patches.dshModule(CUA.configPackage))[CUA.configExport]
   const value = schema(structuredClone(config))[GUARD.enabledKey]
   return typeof value?.[CUA.volatileRead] === 'function' ? value[CUA.volatileRead]() : value
 }
@@ -80,9 +79,9 @@ async function ownerLayer(t, config) {
   const dir = temp.make(SCRATCH.prefix)
   t.after(() => temp.remove(dir))
   const file = path.join(dir, SCRATCH.ownerFile)
-  const [{ stringifyEntryYaml }, boot] = await Promise.all([importDsh(DSH.include), importDsh(DSH.boot)])
+  const { stringifyEntryYaml } = await patches.dshModule(DSH.include)
   fs.writeFileSync(file, stringifyEntryYaml([{ id: CUA.rowId, [GUARD.configKey]: config }]))
-  return boot.loadOverlayPatches(SCRATCH.label, file)
+  return patches.load(file)
 }
 /** The layers after DSH's shipped bundles: core's patch and, when given, the owner's on its side of core. */
 async function layersOf(t, core, owner, order) {
@@ -115,19 +114,17 @@ export function registerUiCuaGuardCases() {
       const shipped = cuaRow((await compose(BASE.full)).rows)
       const effective = cuaRow((await compose(BASE.full, await layersOf(t, core, owner, order))).rows)
       assert.equal(shipped.name, CUA.moduleName, "DSH's shipped row")
+      // Strict deep equality also proves `enabled` is in the row itself: dsh-cua's default differs between DSH releases.
       assert.deepEqual(effective[GUARD.configKey], expected)
-      // dsh-cua's default for enabled differs between DSH releases, so the value must be in the row itself.
-      assert.ok(Object.hasOwn(effective[GUARD.configKey], GUARD.enabledKey), 'enabled is carried explicitly: ' + json(effective[GUARD.configKey]))
       assert.deepEqual(withoutKey(effective, GUARD.configKey), withoutKey(shipped, GUARD.configKey), 'name, disabled and every other field are the shipped row\'s')
-      assert.equal(await patches.resolve(effective.disabled, null), await patches.resolve(shipped.disabled, null), 'the platform test resolves as shipped')
       assert.equal(await validatedEnabled(effective[GUARD.configKey]), expected[GUARD.enabledKey], CUA.moduleName + ' Config')
     })
   }
 
   caseTest(ID.r4Web, 'no Web CUA rows', `over a DSH without ${CUA.webBundle}'s ${CUA.patchFile} core's patch composes without throwing, only adds the ${CUA.rowId} not-found warning, and every other row is as with the CUA rows`, async () => {
-    const boot = await importDsh(DSH.boot)
     const core = await corePatchRows()
-    assert.ok((await shippedPatchFiles()).includes(cuaPatchFile()), CUA.patchFile + ' is one of the shipped patch files')
+    const withCua = new CuaComposition(BASE.full)
+    assert.ok((await withCua.bundlePatchFiles(CUA.webBundle)).includes(withCua.cuaPatchFile()), CUA.patchFile + ' is one of the shipped patch files')
     assert.deepEqual(patches.findRows((await compose(BASE.noCua)).rows, CUA.rowId), [], 'precondition: no ' + CUA.rowId + ' row')
     const full = await compose(BASE.full, [core])
     const guarded = await compose(BASE.noCua, [core])
@@ -135,7 +132,7 @@ export function registerUiCuaGuardCases() {
     const added = guarded.warnings.filter((warning) => !full.warnings.includes(warning))
     assert.equal(added.length, 1, 'new warnings: ' + json(added))
     assert.ok(isCuaNotFound(added[0]), added[0])
-    const cuaIds = new Set(topInsertedIds(boot.loadOverlayPatches(SCRATCH.label, cuaPatchFile())))
+    const cuaIds = new Set(topInsertedIds(await withCua.load(withCua.cuaPatchFile())))
     assert.deepEqual(guarded.rows, full.rows.filter((row) => !cuaIds.has(row?.id)))
   })
 

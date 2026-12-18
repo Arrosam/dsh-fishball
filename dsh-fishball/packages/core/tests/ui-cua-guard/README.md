@@ -1,7 +1,7 @@
 # fishball-core tests: ui-cua guard (RC4-CUA)
 
-Core's bundle patch switches DSH's computer use off in the Fishball profile (the lead's requirement
-RC4-CUA R1–R4, 2026-12-19, for DSH 0.3.0-rc.4 whose dsh-cua defaults `enabled` to true): a non-insert
+Core's bundle patch switches DSH's computer use off in the Fishball profile ([DESIGN.md](<../../../../DESIGN.md>)
+§25 row "Computer use (2026-12-19, DSH 0.3.0-rc.4)"; rc.4's dsh-cua defaults `enabled` to true): a non-insert
 patch on DSH's existing `ui-cua` row whose config is exactly `{ enabled: false }` and nothing else, so
 the row keeps its plugin name and platform `disabled` test; the owner's later profile patch still wins;
 a DSH without the Web CUA rows only warns. Entry [../ui-cua-guard.test.mjs](<../ui-cua-guard.test.mjs>);
@@ -10,7 +10,8 @@ rows in [cases.mjs](<cases.mjs>), values in [constants.mjs](<constants.mjs>).
 **How it is observed.** Core's `cordis.patch.yml` and a scratch owner profile patch (written with
 cordis-plugin-include's `stringifyEntryYaml`) are parsed by the current DSH's dsh-app-boot
 `loadOverlayPatches` and composed over dsh-base's and dsh-web-app's shipped bundle patches by its
-`composeEntries` (cordis-plugin-include's `applyEntryPatches`), whose skip warnings are collected. The
+`composeEntries` (cordis-plugin-include's `applyEntryPatches`), through the shared `DshPatchHelper` whose
+`bundlePatchFiles` and `skippedPatch` hooks leave out `cua.patch.yml` and collect the skip warnings. The
 composed config is validated by the installed `@deepseek-ai/dsh-cua`'s exported `Config`. A DSH without
 the Web CUA rows is the same composition without dsh-web-app's `cua.patch.yml`. No core code is loaded.
 

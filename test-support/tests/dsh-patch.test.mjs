@@ -5,7 +5,8 @@
  * receive), cordis (a Context recording provide and its fiber's dispose), cordis-plugin-loader
  * (interpolate answers the context and value it was given), and shipped bundle folders whose
  * manifests name their bundle.
- * Techniques: DT for binding (unbound / bound) × operation (load, compose, resolve); DT for rowFile's
+ * Techniques: DT for binding (unbound / bound) × operation (load, compose, resolve); DT for compose's
+ * hooks (bundlePatchFiles, skippedPatch: default / overridden); DT for rowFile's
  * input kind (file: URL, absolute path, package name, subpath, non-string, missing); EP for the
  * row shapes walked (plain, group, preset, insert op, non-insert op); DT for contextFor's
  * profileContext (an object / null) × override (none / super plus a service).
@@ -31,6 +32,8 @@ const T = Object.freeze({
   profileKey: 'profileContext',
   started: Object.freeze(['dsh-base']),
   overlays: Object.freeze(['/tstest/overlay.yml']),
+  /** A diagnostic the stub composeEntries reports for a skipped patch. */
+  skipped: 'tstest: patch skipped',
   unbound: /dshModule[\s\S]*dshPackageDir|dshPackageDir[\s\S]*dshModule/,
 })
 
@@ -53,7 +56,7 @@ function stubDsh() {
     'dsh-app-boot': {
       loadOverlayPatches: (label, file) => [{ label, file }],
       bundlePatchPaths: (dir, bundle) => [path.join(dir, bundle)],
-      composeEntries: (layers) => ({ composed: layers }),
+      composeEntries: (layers, warn) => { warn(T.skipped); return { composed: layers } },
     },
     cordis: { Context },
     'cordis-plugin-loader': { interpolate: (ctx, { value }) => ({ value: { ctx, value } }) },
@@ -82,6 +85,18 @@ test('TS-PATCH-DT-02 bound, load parses with the label; compose is the shipped b
   assert.deepEqual(await helper.load(T.patch), [{ label: T.label, file: T.patch }])
   const shippedLayers = T.shipped.map((name) => [{ label: T.label, file: path.join(packages, name, T.bundle) }])
   assert.deepEqual(await helper.compose(...T.layers), { composed: [...shippedLayers, ...T.layers] })
+})
+
+test('TS-PATCH-DT-06 compose\'s hooks: an overridden bundlePatchFiles leaves a bundle\'s files out; an overridden skippedPatch receives composeEntries\' diagnostics', async () => {
+  class Hooked extends StubbedPatch {
+    skipped = []
+    async bundlePatchFiles(name) { return name === T.shipped[0] ? [] : super.bundlePatchFiles(name) }
+    skippedPatch(message) { this.skipped.push(message) }
+  }
+  const helper = new Hooked(stubDsh(), { label: T.label, shipped: T.shipped })
+  const kept = [{ label: T.label, file: path.join(packages, T.shipped[1], T.bundle) }]
+  assert.deepEqual(await helper.compose(...T.layers), { composed: [[], kept, ...T.layers] })
+  assert.deepEqual(helper.skipped, [T.skipped])
 })
 
 // ------------------------------------------------------------------------------- pure row queries
