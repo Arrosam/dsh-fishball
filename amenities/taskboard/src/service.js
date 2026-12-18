@@ -23,7 +23,12 @@ import { createOwnerService } from './owner.js'
 import { createProcedureService } from './procedure-service.js'
 import { createProjectService } from './project-service.js'
 
-const TASK_SESSION = Object.freeze({ field: 'taskSessionId' })
+/**
+ * - `field`: the card's committed task Session;
+ * - `generationField`, `firstGeneration` (Q04): the card's generation, which a reopen of the task advances (split
+ *   tasks L07/L08); a card that never recorded one is in its first. No board write sets it yet.
+ */
+const TASK_SESSION = Object.freeze({ field: 'taskSessionId', generationField: 'generation', firstGeneration: 1 })
 /** The worker arguments the attach and the task port's workSession read. */
 const WORKER = Object.freeze({ sessionField: 'sessionId', stepField: 'stepId', taskField: 'taskId', targetField: 'target' })
 /** The target (or its epoch) is not connected or no longer current; nothing was read on it or written. */
@@ -189,6 +194,22 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     bindTaskSession: portMethod(bindTaskSession),
     taskSessionIdFor: (taskId) => store.read().tasks.find((task) => task.id === taskId)?.taskSessionId ?? null,
     taskIdForSession: (taskSessionId) => nonblank(taskSessionId) ? ownerOf(store.read(), taskSessionId)?.id ?? null : null,
+    /**
+     * Q04: what core re-reads before each hand-over to a task's Session (contracts `TaskStanding`): its committed
+     * Session, its generation and whether it still takes deliveries: not while done or dropped, nor while a close of the
+     * whole task is in flight (the close journal; a step's close, `step`, leaves the task open). Synchronous like the
+     * session lookups above; reads only. null for an unknown task.
+     */
+    taskStanding(taskId) {
+      const doc = store.read()
+      const task = doc.tasks.find((item) => item.id === taskId)
+      if (task === undefined) return null
+      return {
+        taskSessionId: task.taskSessionId ?? null,
+        generation: task[TASK_SESSION.generationField] ?? TASK_SESSION.firstGeneration,
+        open: !CLOSED_STATUSES.includes(task.status) && !(doc.closing?.taskId === taskId && doc.closing.step !== true),
+      }
+    },
     check: portMethod(async ({ taskId, stepId }) => {
       attachedDoc(store.read(), { taskId, stepId }, undefined, now())
       return { ok: true }

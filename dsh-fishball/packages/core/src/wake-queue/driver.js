@@ -32,9 +32,16 @@
  *   settlement writes.
  * - Turn facts: every turn end of the bound session is published once to `onTurnEnd` listeners,
  *   off the publication stack; a turn end this binding did not see is never invented (ruling c).
+ * - Standing (Q04): before a task lane activates, after each wait returns (idle, activation), inside the maintenance
+ *   job right before `followup`, at the pre-step admission point and in the continuation branch, the lane's delivery
+ *   standing (`standing(target)`, recipients.js) is read again; the judgement made when a batch was taken is never
+ *   carried over. `held` delivers, resumes and settles nothing (it may change back); `retired`, or a record or claim
+ *   of another delivery identity, is withdrawn as `REASON.deliveryRetired`: never admitted, never re-queued for the
+ *   new binding or main. A handoff records the identity it was claimed under, and so does its continuation request.
  *
  * Deterministic: the clock (`now`) and timers are injected; host times come from session events.
  */
+import { isDeepStrictEqual } from 'node:util'
 import { decodeWakeSource, turnOutcomeOf, WAKE_ORIGIN, WAKE_REFUSAL } from 'fishball-shared/wake-source'
 import { REASON, WAKE_QUEUE } from '../../contracts/constants.js'
 import { HOST } from '../events/constants.js'
@@ -71,6 +78,14 @@ export const WAKE_DRIVER = Object.freeze({
    * another destination.
    */
   awaitBinding: Symbol('fishball-core-wake: await binding'),
+  /**
+   * A lane's delivery standing (Q04), as `standing(target)` answers `{state, identity?, reason?}`: `current` (hand
+   * over records of `identity`; main has none), `held` (temporarily not deliverable: nothing is handed, resumed or
+   * withdrawn) or `retired` (this Session never receives the lane's records again: they are withdrawn).
+   */
+  standing: Object.freeze({ current: 'current', held: 'held', retired: 'retired' }),
+  /** The log's reason for withdrawing records of a current lane: they carry another delivery identity. */
+  identityChanged: 'identity-changed',
   log: Object.freeze({
     name: 'fishball-core-wake',
     activateFailed: 'the wake queue could not activate Fishball (%s); it checks again later',
@@ -79,10 +94,24 @@ export const WAKE_DRIVER = Object.freeze({
     settleFailed: 'wake %s: its outcome could not be recorded (%s)',
     restoredKept: 'restored message %s carries the wake id prefix but no proof the queue owns it; it is left in place',
     listenerFailed: 'a turn-end listener failed (%s)',
+    isolated: 'wake %s: %d member(s) this session no longer receives were withdrawn (%s)',
   }),
 })
 
 const { outcome: OUTCOME } = WAKE_STORE
+const { standing: STANDING } = WAKE_DRIVER
+const CURRENT = Object.freeze({ state: STANDING.current })
+const HELD = Object.freeze({ state: STANDING.held })
+const STANDINGS = new Set(Object.values(STANDING))
+// Identities are small JSON objects (recipients.js); stored copies come back with sorted keys, so compare by value.
+const sameDelivery = (a, b) => isDeepStrictEqual(a ?? null, b ?? null)
+const both = (first, second) => (first === undefined ? second : (record) => first(record) && second(record))
+/** A record the lane's standing may deliver: stamped with exactly its identity (none on main). */
+const deliverable = (standing) => (record) => sameDelivery(record.delivery, standing.identity)
+/** A continuation credential still names the lane's current identity (Q04). */
+const continues = (request, standing) => standing.state === STANDING.current && sameDelivery(request.delivery, standing.identity)
+/** …and the very Session incarnation it was admitted in. */
+const sameIncarnation = (request, agent) => agent.id === request.sessionId && agent.session.header?.createdAt === request.createdAt
 const isDeck = ({ origin }) => origin === WAKE_ORIGIN.cardAnswer || origin === WAKE_ORIGIN.deckClose
 const isMail = (record) => record.origin === WAKE_ORIGIN.mail
 const withoutMail = (record) => !isMail(record)
@@ -126,8 +155,11 @@ export function connectorSourceView(source) {
  * @param options.logger - `{warn}` background log.
  * @param options.isDirectInput - `(message) => boolean`: the registry's owner or registered-channel
  *   check. Without a registry no input may drain the queue.
+ * @param options.standing - `(target) => {state, identity?, reason?}` (`WAKE_DRIVER.standing`): the lane's delivery
+ *   standing now (recipients.js `standing`). Default: every lane current with no identity, which delivers only
+ *   unstamped records, as before Q04. A throw or an unknown state holds the lane.
  */
-export function createWakeDriver({ queue, activate, now, timers = globalThis, logger, isDirectInput = () => false }) {
+export function createWakeDriver({ queue, activate, now, timers = globalThis, logger, isDirectInput = () => false, standing: readStanding = () => CURRENT }) {
   let ready = false
   let closed = false
   /** target.sessionId (`undefined` for main, sessionId string for task) → per-target driver state. */
@@ -168,6 +200,8 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       frozen: new Map(),
       /** messageId → the seqs a direct step drained into it (`preStep`), as opposed to an automatic claim. */
       drained: new Map(),
+      /** messageId → the delivery identity its handoff was claimed under (Q04), checked again at admission. */
+      claims: new Map(),
       /** Settlement writes in flight for this target; DSH's checkpoint waits for them. */
       writes: new Set(),
       listeners: new Set(),
@@ -228,6 +262,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   function forgetMessage(lane, messageId) {
     lane.frozen.delete(messageId)
     lane.drained.delete(messageId)
+    lane.claims.delete(messageId)
   }
 
   function track(lane, promise) {
@@ -237,6 +272,40 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       void write.finally(() => { lane.writes.delete(write); pruneLane(lane) })
     }
     return promise
+  }
+
+  /** The lane's delivery standing now (Q04); an unreadable or unknown answer holds the lane, never delivers. */
+  function standingOf(lane) {
+    let value
+    try { value = readStanding(lane.target) } catch { return HELD }
+    return STANDINGS.has(value?.state) ? value : HELD
+  }
+
+  /** Settles members of `messageId` unadmitted (`outcome`, default dismissed), each source view told `reason`. */
+  function dismiss(lane, messageId, seqs, reason, outcome = OUTCOME.dismissed, ordinary = []) {
+    for (const seq of seqs) reasons.set(seq, reason)
+    const forget = () => { for (const seq of seqs) reasons.delete(seq) }
+    track(lane, lane.queue.settle(messageId, outcome, seqs, ordinary)).then(forget, forget)
+    postLane(lane)
+  }
+
+  /**
+   * Q04: withdraws the lane's pending records its standing can never deliver: every one once retired, else those
+   * stamped with another identity (an earlier generation, another task). Taking them first keeps a concurrent check
+   * from handing them meanwhile; their sources hear `REASON.deliveryRetired`, so nothing re-queues them.
+   */
+  function isolate(lane, standing) {
+    const stale = standing.state === STANDING.retired ? undefined : (record) => !deliverable(standing)(record)
+    const handoff = lane.queue.take({ include: stale })
+    if (handoff === null) return
+    warn(WAKE_DRIVER.log.isolated, handoff.messageId, handoff.members.length, standing.reason ?? WAKE_DRIVER.identityChanged)
+    dismiss(lane, handoff.messageId, handoff.members.map(({ seq }) => seq), REASON.deliveryRetired)
+  }
+
+  /** An admitted step's continuation is given up: no resume input will be sent for it. */
+  function dropRequest(lane, messageId) {
+    if (lane.recovery?.messageId === messageId) lane.recovery = undefined
+    track(lane, lane.queue.finishRequest(messageId))
   }
 
   // ------------------------------------------------------------------ timer and posted checks
@@ -310,7 +379,17 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
 
   async function checkLane(lane) {
     if (!canDispatch(lane)) return
-    const dueAt = needsResume(lane) ? now() : lane.queue.dueAt(automatic(lane))
+    const standing = standingOf(lane)
+    // Held waits for its next change (a queue write, a publication, an idle edge, a recheck): no retry timer.
+    if (standing.state === STANDING.held) return
+    isolate(lane, standing)
+    if (needsResume(lane) && !continues(lane.recovery, standing)) dropRequest(lane, lane.recovery.messageId)
+    if (standing.state === STANDING.retired) {
+      disarmLane(lane)
+      return pruneLane(lane)
+    }
+    const include = both(automatic(lane), deliverable(standing))
+    const dueAt = needsResume(lane) ? now() : lane.queue.dueAt(include)
     if (dueAt === null) {
       disarmLane(lane)
       pruneLane(lane)
@@ -360,15 +439,17 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
 
   /**
    * Synchronously takes every eligible member (into `messageId`'s handoff when given) and freezes
-   * the message; undefined when none is eligible. A failure to build gives the members back.
+   * the message, recording the delivery `identity` it is claimed under; undefined when none is eligible. A failure to
+   * build gives the members back.
    */
-  function takeFrozen(lane, include, messageId) {
+  function takeFrozen(lane, include, messageId, identity) {
     const handoff = lane.queue.take({ include, messageId })
     if (handoff === null) return undefined
     disarmLane(lane)
     try {
       const message = underOriginalId(buildWakeMessage(handoff.messageId, handoff.members, present), lane.frozen.get(messageId))
       lane.frozen.set(handoff.messageId, message)
+      lane.claims.set(handoff.messageId, identity)
       return message
     } catch (error) {
       // Back off before the giving back posts its check, so a build that keeps failing cannot loop.
@@ -408,13 +489,13 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
         if (!canDispatch(lane, agent, gate)) return
         release = mail()?.maintenance(agent, signal)
         if (!canDispatch(lane, agent, gate) || signal.aborted) return
+        // The last standing check before followup, on its synchronous path (Q04). Not current: the lane's own check
+        // withdraws what a retired standing cannot deliver, and a held one waits.
+        const standing = standingOf(lane)
+        if (standing.state !== STANDING.current) return postLane(lane)
         if (needsResume(lane)) {
-          const { sessionId, createdAt, messageId } = lane.recovery
-          if (agent.id !== sessionId || agent.session.header?.createdAt !== createdAt) {
-            lane.recovery = undefined
-            track(lane, lane.queue.finishRequest(messageId))
-            return
-          }
+          const { messageId } = lane.recovery
+          if (!sameIncarnation(lane.recovery, agent) || !continues(lane.recovery, standing)) return dropRequest(lane, messageId)
           const id = WAKE_DRIVER.resumePrefix + messageId
           if (!restoredMessages(agent).some((copy) => copy.id === id)) {
             agent.followup(freezeWakeMessage(id, { items: [], content: [WAKE_DRIVER.resumeBlock] }))
@@ -425,11 +506,11 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
         }
         // Re-read available records and dueAt synchronously before claiming so colliding idle
         // notifications and timer callbacks never double-claim or claim ahead of an extended deadline.
-        const include = agent.inbox?.nextTurn?.length || agent.inbox?.nextStep?.length ? withoutMail : automatic(lane)
+        const include = both(agent.inbox?.nextTurn?.length || agent.inbox?.nextStep?.length ? withoutMail : automatic(lane), deliverable(standing))
         const dueAt = lane.queue.dueAt(include)
         if (dueAt === null) return disarmLane(lane)
         if (dueAt > now()) return armLane(lane, dueAt)
-        message = takeFrozen(lane, include)
+        message = takeFrozen(lane, include, undefined, standing.identity)
         if (message === undefined) return
         const collision = restoredMessages(agent).find((copy) => copy.id === message.id)
         if (collision && !removeOwnedCopy(lane, agent, collision)) {
@@ -471,13 +552,18 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     if (decision?.kind !== HOST.enter) return decision
     const current = canDispatch(lane, agent, gate)
     decision = filterMail(lane, agent, payload.messages, decision, current)
+    if (decision.kind !== HOST.enter) return decision
+    decision = admitCurrent(lane, agent, decision)
     if (!current || decision.kind !== HOST.enter || !decision.messages.some(isDirectInput)) return decision
+    // A direct input always enters; it carries queued work only while the lane is current, and only work of its identity.
+    const standing = standingOf(lane)
+    if (standing.state !== STANDING.current) return decision
     const carried = decision.messages.find((message) => lane.frozen.has(message.id))
     // Never turn a foreign or edited same-id input back into the frozen message.
     if (carried && !ownedItems(lane, carried)) return decision
     const claimedBefore = new Set(lane.queue.members(carried?.id).map(({ seq }) => seq))
     let message
-    try { message = takeFrozen(lane, withoutMail, carried?.id) } catch (error) {
+    try { message = takeFrozen(lane, both(withoutMail, deliverable(standing)), carried?.id, standing.identity) } catch (error) {
       warn(WAKE_DRIVER.log.handOverFailed, carried?.id ?? '-', codeOf(error))
       return decision
     }
@@ -487,6 +573,44 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     if (carried !== undefined) return { ...decision, messages: decision.messages.map((entry) => (entry === carried ? message : entry)) }
     handover.claim(agent, message.id)
     return { ...decision, messages: [message, ...decision.messages] }
+  }
+
+  /**
+   * Q04, the admission point: a step keeps a message this lane handed (or the lane's continuation input) only while
+   * the lane is current and the message was claimed under exactly the identity the lane has now (a continuation: and
+   * in the same Session incarnation). Any other such message leaves the step before a request is made; the step is
+   * rejected when no input is left (DSH then closes the turn without a step). A held lane's members wait again; any
+   * other refusal withdraws them (`withhold`) and gives up the continuation.
+   */
+  function admitCurrent(lane, agent, decision) {
+    let request
+    try { request = lane.queue.awaitingRequest() } catch { request = undefined }
+    const resumeId = request && WAKE_DRIVER.resumePrefix + request.messageId
+    const ours = (message) => lane.frozen.has(message.id) || message.id === resumeId
+    if (!decision.messages.some(ours)) return decision
+    const standing = standingOf(lane)
+    const messages = decision.messages.filter((message) => {
+      if (!ours(message)) return true
+      if (message.id === resumeId) {
+        if (sameIncarnation(request, agent) && continues(request, standing)) return true
+        if (standing.state !== STANDING.held) dropRequest(lane, request.messageId)
+        return false
+      }
+      if (standing.state === STANDING.current && sameDelivery(lane.claims.get(message.id), standing.identity)) return true
+      withhold(lane, message.id, standing)
+      return false
+    })
+    if (messages.length === decision.messages.length) return decision
+    return messages.some(hasInput) ? { ...decision, messages } : WAKE_DRIVER.reject
+  }
+
+  /** A handed message refused at admission (`admitCurrent`): back to pending while held, else withdrawn. */
+  function withhold(lane, messageId, standing) {
+    handover.forget(messageId)
+    if (standing.state === STANDING.held) return giveBack(lane, messageId)
+    const seqs = lane.queue.members(messageId).map(({ seq }) => seq)
+    forgetMessage(lane, messageId)
+    dismiss(lane, messageId, seqs, REASON.deliveryRetired)
   }
 
   // The host can claim our automatic message beside a steer. Never cancel that joint claim.
@@ -532,6 +656,8 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     const lane = laneOf(admittedAgent)
     if (!lane) return
     let message = lane.frozen.get(messageId)
+    // Untracked (a restored copy): no claim this process made, so no identity a continuation could prove.
+    const claim = lane.claims.get(messageId)
     if (message === undefined) {
       const items = ownedItems(lane, admittedMessage)
       if (!items) return
@@ -549,7 +675,9 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     if (retry.length) giveBack(lane, messageId, retry)
     if (verified.length || dismissed.length) {
       const agent = admittedAgent ?? lane.bound?.agent
-      const request = verified.length && agent ? { messageId, sessionId: agent.id, createdAt: agent.session.header?.createdAt } : undefined
+      const request = verified.length && agent
+        ? { messageId, sessionId: agent.id, createdAt: agent.session.header?.createdAt, ...(claim === undefined ? {} : { delivery: claim }) }
+        : undefined
       const write = track(lane, lane.queue.settle(messageId, OUTCOME.admitted, [...verified, ...dismissed], dismissed, request))
       mail()?.admission(messageId, write)
     }
@@ -571,14 +699,11 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     forgetMessage(lane, messageId)
     if (returned.length > 0) giveBack(lane, messageId, returned)
     if (seqs.length === 0) return
-    for (const seq of seqs) reasons.set(seq, reason)
-    const forget = () => { for (const seq of seqs) reasons.delete(seq) }
     // Stop retires the answers without admission. Persist that distinction in the same
     // commit as the ordinary dismissals so restart cannot turn Stop into a return.
     const stopped = reason === REASON.userStopped && records.some(isDeck)
     const ordinary = stopped ? records.filter((record) => !isDeck(record)).map(({ seq }) => seq) : []
-    track(lane, lane.queue.settle(messageId, stopped ? OUTCOME.discarded : OUTCOME.dismissed, seqs, ordinary)).then(forget, forget)
-    postLane(lane)
+    dismiss(lane, messageId, seqs, reason, stopped ? OUTCOME.discarded : OUTCOME.dismissed, ordinary)
   }
 
   const handover = createHandover({

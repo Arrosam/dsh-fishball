@@ -97,6 +97,12 @@ export const REASON = Object.freeze({
    * presented.
    */
   supersededOffer: 'superseded-offer',
+  /**
+   * Q04: an event queued for a task's Session that this Session no longer receives: the task's binding moved to
+   * another Session, the task entered another generation, or the Session is no task's any more. It is withdrawn
+   * from that Session's lane without admission and never handed to the new binding or to main.
+   */
+  deliveryRetired: 'delivery-retired',
 })
 
 /**

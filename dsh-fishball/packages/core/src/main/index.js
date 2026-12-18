@@ -164,15 +164,22 @@ export async function apply(ctx, config) {
   // Recipients need the driver, so the driver's activate reaches them by a forward reference: it is only called
   // after `driver.start()` (recovery, below), long after both exist.
   const wakeLog = ctx.logger(WAKE_DRIVER.log.name)
-  const driver = createWakeDriver({ queue, now, activate: (target) => recipients.activate(target), logger: wakeLog, isDirectInput: channels.isDirect })
+  // Q04: every hand-over to a task Session re-reads that lane's standing through the recipients (forward reference too).
+  const driver = createWakeDriver({
+    queue, now, activate: (target) => recipients.activate(target), logger: wakeLog, isDirectInput: channels.isDirect,
+    standing: (target) => recipients.standing(target),
+  })
   // W03: a registered board port can tell the owners of work events that waited for it (events/delivery.js). The board
   // registers only through the published instance, after `events` below exists, so this never runs before it.
-  const taskPorts = taskPortHolder(() => { void events.republish() })
+  // Q04: task lanes held while no port could answer their standing are checked again once one is registered.
+  const taskPorts = taskPortHolder(() => { driver.recheck(); void events.republish() })
   // W03: a live board that opened its queue capability (below) registers its task port soon; until then the owner of
   // a work event is not read as "no board" (wake-queue/recipients.js `ownerOfWork`).
   const boardOpening = { isLive: () => false }
   const recipients = createWakeRecipients({
     driver, queue, port: taskPorts.port, activateMain: () => session.activate(), logger: wakeLog, boardStarting: () => boardOpening.isLive(),
+    // Q04: DSH's workspace registry, read on use (see MAIN.inject); without one no Session is archived.
+    archived: (sessionId) => ctx.get(MAIN.workspaceRegistry)?.[MAIN.archivedSessions]?.includes(sessionId) === true,
   })
   const service = createManagerService(ctx, { queue, turns: driver, channels, migration, journal })
   let published

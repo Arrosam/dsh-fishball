@@ -16,6 +16,11 @@
  * lane and checks it.
  * W03: a connector work event is addressed by the board's active binding of the worker that raised it
  * (`ownerOfWork`), then by that task's Session as above.
+ * Q04: an address is not a permission to deliver. Each task record is stamped at enqueue with the task's delivery
+ * identity (`{taskId, generation}`, the board port's `taskStanding`), and `standing(target)` answers, every time the
+ * driver is about to activate, hand over, admit or resume on a task lane, whether that Session still receives that
+ * identity: the binding, the generation, closure and DSH's archive are read again then, never carried over from the
+ * moment a batch was taken.
  */
 import { WAKE_REFUSAL } from 'fishball-shared/wake-source'
 import { codeOf } from '../events/diagnostics.js'
@@ -26,11 +31,28 @@ import { MAIN_TARGET, taskTarget, wakeRefusal } from './store.js'
 /**
  * - `unbindLabel`: the effect that unbinds a task Agent's lane when that Agent is disposed;
  * - `bindFailed`: background log line (printf) of a publication that could not bind; never a payload.
+ * - `reason` (Q04): why a task lane is not current (`standing`): its standing could not be read (`unavailable`), the
+ *   Session is no longer its task's (`unbound`: the binding moved, or no task holds it), the task is closed or closing
+ *   (`closed`), or DSH archived the Session (`archived`).
  */
 export const WAKE_RECIPIENTS = Object.freeze({
   unbindLabel: 'fishball-core: task wake binding',
   bindFailed: 'a task session could not be bound to its wake lane (%s); its wakes wait unbound',
+  reason: Object.freeze({ unavailable: 'unavailable', unbound: 'unbound', closed: 'closed', archived: 'archived' }),
 })
+
+const { standing: STANDING } = WAKE_DRIVER
+const MAIN_STANDING = Object.freeze({ state: STANDING.current })
+const heldFor = (reason) => Object.freeze({ state: STANDING.held, reason })
+const UNAVAILABLE = heldFor(WAKE_RECIPIENTS.reason.unavailable)
+const CLOSED = heldFor(WAKE_RECIPIENTS.reason.closed)
+const ARCHIVED = heldFor(WAKE_RECIPIENTS.reason.archived)
+const UNBOUND = Object.freeze({ state: STANDING.retired, reason: WAKE_RECIPIENTS.reason.unbound })
+
+/** A well-formed `taskStanding` answer (contracts `TaskStanding`), or null; anything else is not one. */
+const validStanding = (task) => task === null || (typeof task === 'object'
+  && (task.taskSessionId === null || typeof task.taskSessionId === 'string')
+  && Number.isSafeInteger(task.generation) && typeof task.open === 'boolean')
 
 /**
  * @param options.driver - the wake driver (driver.js `createWakeDriver`).
@@ -40,9 +62,11 @@ export const WAKE_RECIPIENTS = Object.freeze({
  * @param [options.logger] - `{warn}` background log (the driver's).
  * @param [options.boardStarting] - `() => boolean`: whether a live board opened its queue capability (board.js
  *   `opened`), so its task port is coming; default never.
+ * @param [options.archived] - `(sessionId) => boolean`: whether DSH archived that Session (its workspace registry);
+ *   default never. DSH's own pre-step gate is not relied on: an archived Session can still be driven directly.
  * @returns {Readonly<{activate(target: object): Promise<object>, prepareTask(agentCtx: object, live: object): void,
  *   publishTask(live: object): void, targetOfTask(taskId: string): object, enqueueForTask(taskId: string, events: object|object[]): Promise<void>,
- *   ownerOfWork(event: object): {taskId: string, stepId: string|null, bindingId: string}|null}>}
+ *   ownerOfWork(event: object): {taskId: string, stepId: string|null, bindingId: string}|null, standing(target: object): object}>}
  *   - `activate`: the driver's `activate` port. Main activates the manager; a task target resolves
  *     `WAKE_DRIVER.awaitBinding` (S05 resumes task Sessions) and never activates main.
  *   - `prepareTask`: in the task role setup of `live` (agentCtx: its Agent scope), after `setupTask`: the driver's
@@ -56,7 +80,9 @@ export const WAKE_RECIPIENTS = Object.freeze({
  *     is held or its read throws.
  *   - `enqueueForTask`: records one CoreWakeInput or an array (queue.js `enqueue`, all or none) for `taskId`'s
  *     Session. Rejects with the refusals above, `wake-invalid` when an input names a target of its own (the
- *     destination is the binding's alone), or the queue's own refusal.
+ *     destination is the binding's alone) or a delivery identity of its own, `wake-unavailable` when the port's
+ *     `taskStanding` is missing, throws or does not confirm that binding, or the queue's own refusal. Each record is
+ *     stamped `delivery: {taskId, generation}` (Q04), the identity the driver later requires of the lane.
  *   - `ownerOfWork(event)` (W03): the task owning the worker that raised a connector `event` (`sourceSessionId` on
  *     the event's own target epoch, the held port's `workOwner`), as `{taskId, stepId, bindingId}`, or null for
  *     main: no worker, an unbound one, or a task without its own Session (until S04 gives every task one, such a
@@ -65,8 +91,14 @@ export const WAKE_RECIPIENTS = Object.freeze({
  *     board is starting but has not registered its port yet (`boardStarting`; the board registers it only after
  *     core's connector recovery), or the port's read throws or answers malformed: the owner is then not guessed
  *     (events/delivery.js waits for the port).
+ *   - `standing(target)` (Q04): the driver's `standing` port, read anew at each use. Main is always current. A task
+ *     lane is `retired` (`unbound`) when its Session is no task's or its task now names another Session: its
+ *     records can never be delivered there; `held` while the task is closed or closing, the Session is archived, or
+ *     the standing cannot be read (no port, a missing method, a throw, a malformed answer): each of these can change
+ *     back (a refused close, a reopen, an unarchive, the port's registration), so nothing is withdrawn for it;
+ *     otherwise `current` with `identity: {taskId, generation}`.
  */
-export function createWakeRecipients({ driver, queue, port, activateMain, logger, boardStarting = () => false }) {
+export function createWakeRecipients({ driver, queue, port, activateMain, logger, boardStarting = () => false, archived = () => false }) {
   /** Task Agents prepared by their role setup and not yet disposed: the only Agents a task lane accepts. */
   const tasks = new WeakSet()
 
@@ -79,6 +111,32 @@ export function createWakeRecipients({ driver, queue, port, activateMain, logger
     try { sessionId = held.taskSessionIdFor(taskId) } catch (error) { throw wakeRefusal(WAKE_REFUSAL.unavailable, error) }
     // null (unknown or unbound) and anything that is not an id are refused by taskTarget: no destination, never main.
     return taskTarget(sessionId)
+  }
+
+  /** The held port's `taskStanding(taskId)`, checked (`validStanding`); throws `wake-unavailable` when it cannot answer. */
+  function standingOfTask(held, taskId) {
+    if (typeof held?.taskStanding !== 'function') throw wakeRefusal(WAKE_REFUSAL.unavailable)
+    let task
+    try { task = held.taskStanding(taskId) } catch (error) { throw wakeRefusal(WAKE_REFUSAL.unavailable, error) }
+    if (!validStanding(task)) throw wakeRefusal(WAKE_REFUSAL.unavailable)
+    return task
+  }
+
+  function taskLaneStanding(sessionId) {
+    const held = port()
+    if (typeof held?.taskIdForSession !== 'function') return UNAVAILABLE
+    let taskId
+    try { taskId = held.taskIdForSession(sessionId) } catch { return UNAVAILABLE }
+    if (taskId === null) return UNBOUND
+    if (!isTaskId(taskId)) return UNAVAILABLE
+    let task
+    try { task = standingOfTask(held, taskId) } catch { return UNAVAILABLE }
+    if (task === null || task.taskSessionId !== sessionId) return UNBOUND
+    if (!task.open) return CLOSED
+    let gone
+    try { gone = archived(sessionId) === true } catch { return UNAVAILABLE }
+    if (gone) return ARCHIVED
+    return Object.freeze({ state: STANDING.current, identity: Object.freeze({ taskId, generation: task.generation }) })
   }
 
   return Object.freeze({
@@ -129,8 +187,15 @@ export function createWakeRecipients({ driver, queue, port, activateMain, logger
     async enqueueForTask(taskId, events) {
       const target = targetOfTask(taskId)
       const inputs = Array.isArray(events) ? events : [events]
-      if (inputs.some((event) => event?.target !== undefined)) throw wakeRefusal(WAKE_REFUSAL.invalid)
-      await queue.enqueue(inputs.map((event) => ({ ...event, target })))
+      if (inputs.some((event) => event?.target !== undefined || event?.delivery !== undefined)) throw wakeRefusal(WAKE_REFUSAL.invalid)
+      // Read in the same synchronous run as the binding above, so both describe one board state.
+      const task = standingOfTask(port(), taskId)
+      if (task?.taskSessionId !== target.sessionId) throw wakeRefusal(WAKE_REFUSAL.unavailable)
+      const delivery = Object.freeze({ taskId, generation: task.generation })
+      await queue.enqueue(inputs.map((event) => ({ ...event, target, delivery })))
+    },
+    standing(target) {
+      return target === MAIN_TARGET ? MAIN_STANDING : taskLaneStanding(target.sessionId)
     },
   })
 }
