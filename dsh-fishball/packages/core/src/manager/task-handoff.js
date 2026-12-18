@@ -29,8 +29,16 @@ export const TASK_HANDOFF = Object.freeze({
   /** A user-role message; its id (one per task, so DSH refuses a second pending copy) and source are TASK_BRIEF's. */
   role: 'user',
   agent: Object.freeze({ running: 'running' }),
-  services: Object.freeze({ persistence: 'sessionPersistence' }),
+  services: Object.freeze({ persistence: 'sessionPersistence', workspaceRegistry: 'workspaceRegistry', archivedSessions: 'archivedSessionIds' }),
   error: Object.freeze({ logMissing: 'SessionPersistenceNotFoundError' }),
+  /** L07: a controlled owner reopen resumes the original task Session or fails without a replacement. */
+  reopen: Object.freeze({
+    error: Object.freeze({
+      unavailable: 'reopen-unavailable', logMissing: 'reopen-log-missing', mismatch: 'reopen-mismatch',
+      closing: 'reopen-closing', notClosed: 'reopen-not-closed', failed: 'reopen-failed',
+    }),
+    unarchive: 'unarchiveSession', archive: 'archiveSession', archiveOptions: Object.freeze({ stopActivity: true }),
+  }),
   state: Object.freeze({ admitted: 'admitted', queued: 'queued' }),
   text: Object.freeze({
     prefix: 'fishball task handoff: ',
@@ -51,7 +59,7 @@ export const TASK_HANDOFF = Object.freeze({
 const usage = (text) => new TypeError(TASK_HANDOFF.text.prefix + text)
 
 /** A task id names its own folder, so it must not climb out of or alias the tasks folder. */
-const isFolderName = (taskId) => isTaskId(taskId) && path.basename(taskId) === taskId && taskId !== '.' && taskId !== '..' && !taskId.includes(path.win32.sep)
+export const isFolderName = (taskId) => isTaskId(taskId) && path.basename(taskId) === taskId && taskId !== '.' && taskId !== '..' && !taskId.includes(path.win32.sep)
 
 /** The bind refusal as a typed error: the board's own code when it gave one. */
 function unbound(answer) {
@@ -79,12 +87,18 @@ async function eventsOf(live) {
  * @param {() => object|undefined} options.port - the task board port core holds now (main/index.js).
  * @param {object} [options.gate] - task-brief-gate.js (main/index.js); created here when omitted.
  * @param {{warn: Function}} [options.logger]
+ * @param {{enter(sessionId: string, taskId: string): void, leave(sessionId: string, taskId: string): void}} [options.reopenGuard]
+ *   - L07: lets the host delivery gate admit the one controlled resume of a closed task Session (default no-op).
+ * @param {(live: object) => number} [options.purgePending] - removes old-generation pending inbox input from an already
+ *   live reopened Agent (default leaves it to the host gate).
  */
-export function createTaskHandoff(ctx, { sessions, port, gate = createTaskBriefGate(), logger }) {
+export function createTaskHandoff(ctx, { sessions, port, gate = createTaskBriefGate(), logger, reopenGuard = NO_REOPEN_GUARD, purgePending = () => 0 }) {
   /** Handles this row created or resumed: only they may be disposed when a fresh Session cannot be bound. */
   const handles = new Map()
   /** S05: one in-flight resume per Session, shared by a handoff retry and a wake-lane activation. */
   const resuming = new Map()
+  /** L07: one in-flight controlled reopen per task/Session, shared by concurrent owner replays. */
+  const reopening = new Map()
 
   function tasksFolder() {
     const directory = fishballDirectoryOf(ctx)
@@ -167,6 +181,102 @@ export function createTaskHandoff(ctx, { sessions, port, gate = createTaskBriefG
     return work
   }
 
+  const reopenError = (taskId, sessionId, code) => ({ ok: false, code, taskId, sessionId })
+
+  /** DSH's workspace registry, read on use (undefined without one or outside a row). */
+  function workspaceRegistry() {
+    try { return ctx.get(TASK_HANDOFF.services.workspaceRegistry) } catch { return undefined }
+  }
+  const archivedIn = (registry, sessionId) => {
+    try { return Array.isArray(registry?.[TASK_HANDOFF.services.archivedSessions]) && registry[TASK_HANDOFF.services.archivedSessions].includes(sessionId) } catch { return false }
+  }
+  /** Shared stored-log check (L07 and S05): no log, a foreign header or a missing brief credential refuses the task Session. */
+  async function storedLogRefusal(taskId, sessionId, evidence) {
+    if (!evidence.available) return undefined
+    if (!evidence.exists) return TASK_HANDOFF.reopen.error.logMissing
+    try { await verifyHeader(evidence.header, sessionId, path.join(tasksFolder(), taskId)) } catch { return TASK_HANDOFF.reopen.error.mismatch }
+    return briefCredentialIn(evidence.events, taskId) ? undefined : TASK_HANDOFF.reopen.error.mismatch
+  }
+
+  /** The held board port confirms this closed, non-closing task is still bound to the original Session. */
+  function reopenBinding(taskId, sessionId) {
+    const held = port()
+    if (typeof held?.taskSessionIdFor !== 'function' || typeof held?.taskIdForSession !== 'function' || typeof held?.taskStanding !== 'function') {
+      return TASK_HANDOFF.reopen.error.unavailable
+    }
+    let bound, owner, standing
+    try { bound = held.taskSessionIdFor(taskId); owner = held.taskIdForSession(sessionId); standing = held.taskStanding(taskId) }
+    catch { return TASK_HANDOFF.reopen.error.unavailable }
+    if (bound !== sessionId || owner !== taskId) return TASK_HANDOFF.reopen.error.mismatch
+    if (standing === null || standing === undefined || standing.taskSessionId !== sessionId || !Number.isSafeInteger(standing.generation)) {
+      return TASK_HANDOFF.reopen.error.unavailable
+    }
+    if (standing.closing === true) return TASK_HANDOFF.reopen.error.closing
+    if (standing.open !== false) return TASK_HANDOFF.reopen.error.notClosed
+    return undefined
+  }
+
+  /** L07: drop the durable archive flag for `sessionId`, reporting whether it was archived first. */
+  async function unarchiveSession(sessionId) {
+    const registry = workspaceRegistry()
+    if (typeof registry?.[TASK_HANDOFF.reopen.unarchive] !== 'function') return { ok: false, code: TASK_HANDOFF.reopen.error.unavailable }
+    const wasArchived = archivedIn(registry, sessionId)
+    try { await registry[TASK_HANDOFF.reopen.unarchive](sessionId) }
+    catch { return { ok: false, code: TASK_HANDOFF.reopen.error.failed } }
+    if (archivedIn(registry, sessionId)) return { ok: false, code: TASK_HANDOFF.reopen.error.failed }
+    return { ok: true, wasArchived }
+  }
+
+  /** Best effort: a failed resume must not leave a formerly accepted task Session unarchived. */
+  async function restoreArchive(sessionId) {
+    const registry = workspaceRegistry()
+    if (typeof registry?.[TASK_HANDOFF.reopen.archive] !== 'function') return
+    try { await registry[TASK_HANDOFF.reopen.archive](sessionId, TASK_HANDOFF.reopen.archiveOptions) } catch { /* the board's closed restriction still holds */ }
+  }
+
+  /** L07: the one controlled reopen of a closed task's original Session, before the board opens its new generation. */
+  async function performReopen(taskId, sessionId) {
+    if (typeof sessionId !== 'string' || !sessionId.startsWith(TASK_SESSION.sessionPrefix)) return reopenError(taskId, sessionId, TASK_HANDOFF.reopen.error.mismatch)
+    const refused = reopenBinding(taskId, sessionId)
+    if (refused !== undefined) return reopenError(taskId, sessionId, refused)
+    let evidence
+    try { evidence = await storedEvidence(sessionId) } catch { return reopenError(taskId, sessionId, TASK_HANDOFF.reopen.error.failed) }
+    const refusal = await storedLogRefusal(taskId, sessionId, evidence)
+    if (refusal !== undefined) return reopenError(taskId, sessionId, refusal)
+    const live = liveOf(sessionId)
+    if (live !== undefined) {
+      const held = handles.get(sessionId)
+      if (held === undefined || held.agent !== live) return reopenError(taskId, sessionId, TASK_HANDOFF.reopen.error.unavailable)
+      const unarchived = await unarchiveSession(sessionId)
+      if (!unarchived.ok) return reopenError(taskId, sessionId, unarchived.code)
+      purgePending(live)
+      return { ok: true, taskId, sessionId }
+    }
+    const unarchived = await unarchiveSession(sessionId)
+    if (!unarchived.ok) return reopenError(taskId, sessionId, unarchived.code)
+    reopenGuard.enter(sessionId, taskId)
+    try {
+      await resumeSession(taskId, sessionId)
+      return { ok: true, taskId, sessionId }
+    } catch (error) {
+      if (unarchived.wasArchived) await restoreArchive(sessionId)
+      const code = error?.name === TASK_HANDOFF.error.logMissing ? TASK_HANDOFF.reopen.error.logMissing : TASK_HANDOFF.reopen.error.failed
+      return reopenError(taskId, sessionId, code)
+    } finally { reopenGuard.leave(sessionId, taskId) }
+  }
+
+  function reopen(request) {
+    const taskId = request?.taskId
+    const sessionId = request?.sessionId
+    if (!isFolderName(taskId)) throw usage(TASK_HANDOFF.text.taskId)
+    const key = JSON.stringify([taskId, sessionId])
+    const running = reopening.get(key)
+    if (running !== undefined) return running
+    const work = performReopen(taskId, sessionId).finally(() => { if (reopening.get(key) === work) reopening.delete(key) })
+    reopening.set(key, work)
+    return work
+  }
+
   /**
    * S05: activate a task's original Session for its wake lane, or for admitting an answer's attachments, without
    * creating a replacement or sending its brief again. The board binding must still name this task/Session pair
@@ -189,12 +299,7 @@ export function createTaskHandoff(ctx, { sessions, port, gate = createTaskBriefG
     const live = liveOf(sessionId)
     if (live !== undefined) return live
     const evidence = await storedEvidence(sessionId)
-    if (evidence.available) {
-      if (!evidence.exists) return undefined
-      const cwd = path.join(tasksFolder(), taskId)
-      try { await verifyHeader(evidence.header, sessionId, cwd) } catch { return undefined }
-      if (!briefCredentialIn(evidence.events, taskId)) return undefined
-    }
+    if (await storedLogRefusal(taskId, sessionId, evidence) !== undefined) return undefined
     if (typeof sessions?.resume !== 'function') return undefined
     try {
       return await resumeSession(taskId, sessionId)
@@ -340,5 +445,7 @@ export function createTaskHandoff(ctx, { sessions, port, gate = createTaskBriefG
     return { sessionId: done.sessionId, admitted: done.admitted, state: done.state }
   }
 
-  return Object.freeze({ create, reserve, ensure, resumeForTask })
+  return Object.freeze({ create, reserve, ensure, resumeForTask, reopen })
 }
+
+const NO_REOPEN_GUARD = Object.freeze({ enter() {}, leave() {} })

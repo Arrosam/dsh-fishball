@@ -456,7 +456,7 @@ for each attached session, in order, `session_stop`, detach (one commit with the
 cannot move it under the closer. A stop or release that fails (the session unreachable, a refusal) still closes the task and detaches the
 session; the result names its outcome (`released`, `stopped`, `detached`, `failed`) and Fishball gets
 a notice naming it. So a closed task never has attachments, attaching to one is refused `TASK_CLOSED`,
-and a reopened task starts with no session. A session the close planned and stopped stays the close's
+and a reopened task starts with no work-session attachment (its own original task Session is resumed by L07). A session the close planned and stopped stays the close's
 until its release, even if a detach ended its binding meanwhile: it is released once and reported. The
 detach commit journals every planned session (`closing`); a restart before the record commit reports
 them once in Fishball's close notice, a session whose release was pending as `unknown`, and never
@@ -502,6 +502,28 @@ delivery without editing or deleting the schedule. A whole-task close also calls
 `restoreInput(taskId, true)` on a refused or overtaken close (restoring held same-generation foreign input)
 or `restoreInput(taskId, false)` when the close stands. Only a verified owner reopen (L07/L08) changes the
 board's open state and advances the generation.
+
+**Controlled reopen (split task L07).** The owner's Reopen first validates the closed task at its
+`expectedVersion`, its required instruction and its committed `taskSessionId` against the stored board,
+without changing state. For a task with its original Session, the board then calls core's board-only
+`fishballInstance.taskSessions.reopen({taskId, sessionId})` before writing any new generation. Core
+re-reads the held port's binding and `taskStanding` (the task must still be closed and not closing),
+checks that the original Session's stored log exists and its header/history belong to that task without
+opening or creating another Session, unarchives only that Session id with
+`workspaceRegistry.unarchiveSession(sessionId)`, and explicitly resumes it by the same id through the
+task role composition at main's current model and effort (the S05/S07 resume path). The host delivery
+gate admits only that controlled resume of the still-closed Session, removes old pending inbox input,
+and keeps refusing every ordinary send until the board commits. On success the board commits the
+reopen in one write: status `in_progress` (or `watching` with no arm), generation advanced by one, old
+wake/admission state cleared, an `owner` activity line, and one instruction fact addressed to the same
+task Session (never main) naming the task and the owner's instruction quoted on its own line. Own words,
+brief and history are untouched; the new generation's delivery identity makes old queued records
+obsolete, and old continuation input cannot revive. Old `approvedReview` stays as history but the old
+review id cannot decide the new round: a fresh submission and approval are required. A missing or
+mismatched original log, an unavailable or closing reopen, or a failed resume answers `{ok: false, code,
+taskId, sessionId}` and the board rejects `TASK_REOPEN_FAILED` without changing status, version,
+generation, archive or queued instruction. No replacement Session is created and no schedule is
+recreated, resumed, paused or deleted by the reopen; DSH's native schedule lifecycle is untouched.
 
 **Work task:**
 
@@ -596,12 +618,17 @@ or its review ID, never the board revision. Edits to unrelated tasks do not inva
   Refusals: `invalid-input`, `not-found`, `stale`, and `STATUS_TRANSITION_NOT_ALLOWED` for a done or
   dropped task.
 - **Reopen** (a `done` or `dropped` task, `POST …/reopen {taskId, expectedVersion, instruction}`):
-  status `in_progress` (a work task) or `watching` with no arm (a watching task), with no session
-  attached, an `owner` activity line, and one owner instruction (repeated while the task awaits
-  Fishball, §5) reserved in the same commit: the task's wake entry, then the owner's instruction JSON-quoted on its
-  own line. `instruction`: required (the user, 2026-11-30: a reopen says why and how to go on), one
+  first resumes the task's original Session by id through core's `taskSessions.reopen` (L07, above).
+  Only when that succeeds, one commit sets status `in_progress` (a work task) or `watching` with no arm
+  (a watching task), advances the task generation by one, clears its old wake state, adds an `owner`
+  activity line and reserves one owner instruction fact addressed to that task Session (repeated on its
+  own lane while the task awaits Fishball, §5): the task's wake entry, then the owner's instruction
+  JSON-quoted on its own line. No work-session attachment is made; the original task Session keeps its
+  own words and history. A failed or unavailable resume rejects `TASK_REOPEN_FAILED` and changes
+  nothing. `instruction`: required (the user, 2026-11-30: a reopen says why and how to go on), one
   line, 1 to 500 code points after trimming; missing, blank, multi-line or longer is `invalid-input`
-  field `instruction`. An open task is refused `STATUS_TRANSITION_NOT_ALLOWED`.
+  field `instruction`. An open task is refused `STATUS_TRANSITION_NOT_ALLOWED`; a closed card without
+  its own committed task Session is refused `TASK_SESSION_UNAVAILABLE`.
 - **Send back** (`POST …/send-back {taskId, reviewId, feedback}`; an `expectedVersion` is ignored):
   the owner answers that review, not the roster of workers that filed it. `feedback` is the owner's
   reason or question, 1–500 code points after trimming (else `invalid-input` field `feedback`). The
@@ -726,7 +753,7 @@ Reopen, Send back and deleting a Project. The approved mockup is the
 | `POST /api/fishball-taskboard/approve` | `{taskId, expectedVersion, reviewId, feedback?}` → `{ok, revision, task, sessions, archive?}` (§3.1; `archive: {sessionId, outcome: 'archived'}` when the whole task's Session was archived) |
 | `POST /api/fishball-taskboard/send-back` | `{taskId, reviewId, feedback}` → `{ok, revision, task}` (§3.1) |
 | `POST /api/fishball-taskboard/drop` | `{taskId, expectedVersion}` → `{ok, revision, task, sessions:[{bindingId, sessionId, targetId, outcome}]}` with outcome `released`, `stopped`, `detached` or `failed` (§3.1) |
-| `POST /api/fishball-taskboard/reopen` | `{taskId, expectedVersion, instruction}` → `{ok, revision, task}` (§3.1) |
+| `POST /api/fishball-taskboard/reopen` | `{taskId, expectedVersion, instruction}` → `{ok, revision, task}` (§3.1); 409 `TASK_SESSION_UNAVAILABLE` for a closed card without its committed task Session; 503 `TASK_REOPEN_FAILED` with `sessionId` and `reason` when core's controlled resume fails |
 | `POST /api/fishball-taskboard/project/delete` | `{id}` → `{ok, revision, preview}`; `{id, confirm_token}` → `{ok, revision, deleted}` (the shapes of §3 Projects) |
 | `POST /api/fishball-taskboard/settings` | exactly one of `{updaterModel: null|{provider, model}}`, `{resume: true}` |
 | `GET /api/fishball-taskboard/models` | `{ok, models:[{provider, model, providerName, name}]}` (Fishball's own DSH catalog) |
@@ -735,8 +762,9 @@ Reopen, Send back and deleting a Project. The approved mockup is the
 
 Errors: 400 `invalid-input`/`limit-reached` with `field`, and `DEFAULT_PROJECT`; 404 `not-found` and
 `PROJECT_NOT_FOUND`; 409 `stale`, the transition codes of §3.1, the review codes above and
-`PROJECT_DELETING`; 503 `board-unavailable` without compatible core or with an unwritable board, and
-`TASK_ARCHIVE_INCOMPLETE` when an approval cannot archive its task Session (with `sessionId`, `outcome` and `archiveCode`). The
+`PROJECT_DELETING` and `TASK_SESSION_UNAVAILABLE`; 503 `board-unavailable` without compatible core or with an unwritable board,
+`TASK_ARCHIVE_INCOMPLETE` when an approval cannot archive its task Session (with `sessionId`, `outcome` and `archiveCode`), and
+`TASK_REOPEN_FAILED` when a reopen cannot resume the original task Session (with `sessionId` and `reason`). The
 board is also the page-stream topic `fishball-taskboard`, frame `{managerSessionId, board}`; any
 content change, an empty new Project included, raises the revision and publishes a frame.
 

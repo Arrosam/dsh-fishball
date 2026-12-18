@@ -123,7 +123,7 @@ await importFacts(seed)
 export const completed = (seq) => seq == null ? undefined : { sessionId: 'fbtest-manager', seq, outcome: 'completed' }
 
 /** Memory manager: accept occurrences, then render and settle through the board's live source. */
-export function wakeHost(notices, { attempts = [], refuse = () => false, deliverable = () => true, settled = () => true, now, taskSessionOf = () => undefined } = {}) {
+export function wakeHost(notices, { attempts = [], refuse = () => false, deliverable = () => true, settled = () => true, now, taskSessionOf = () => undefined, taskGenerationOf = () => 1 } = {}) {
   let source
   let seq = 0
   const accepted = new Set()
@@ -175,7 +175,7 @@ export function wakeHost(notices, { attempts = [], refuse = () => false, deliver
     if (!sessionId) throw Object.assign(new Error('wake-invalid'), { code: 'wake-invalid' })
     for (const event of events) {
       if (laneRecords.some((record) => record.delivery.taskId === taskId && record.key === event.key)) continue
-      laneRecords.push({ ...event, seq: ++seq, target: { kind: 'task', sessionId }, delivery: { taskId, generation: 1 } })
+      laneRecords.push({ ...event, seq: ++seq, target: { kind: 'task', sessionId }, delivery: { taskId, generation: taskGenerationOf(taskId) } })
     }
   }
   return {

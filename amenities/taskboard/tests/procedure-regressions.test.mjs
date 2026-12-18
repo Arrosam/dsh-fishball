@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
 import { AUTHORED, BLOCKED_REASON, FAKE_CORE, FIXTURE, PARALLEL, PROCEDURE, ROUTE, SEND_BACK, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WATCH_WAKE } from './system/constants.mjs'
 import { inputs, refusedWith, row, sessionOf, setWorker } from './system/cases.mjs'
-import { approve, bodyOf as ownerBodyOf, drop, openTask, reopen, reopenBodyOf } from './system/owner.mjs'
+import { approve, bodyOf as ownerBodyOf, drop, ensureTaskSession, openTask, reopen, reopenBodyOf } from './system/owner.mjs'
 import {
   assertHeading, assertStatuses, assertStepEntry, entriesOfTask, inReview, waitingRow, reviewStep, staff, startedTask, stepIdOf, stepOk,
   stepsOf, taskWith,
@@ -69,27 +69,28 @@ row(world, 'TBPS-R-02', 'decision and sibling', 'P1-B with A (review) awaiting_r
 })
 
 // ---------------------------------------------------------------- R3 (P2): Reopen of a never-attached procedure task
-row(world, 'TBPS-R-03', 'reopen never attached', 'P2 (v4): a never-attached procedure task dropped and reopened by the owner: the task and its open steps in_progress with no session; the Reopen instruction is delivered at once and repeated (a new key, "repeat 1") after the next settled stop while no session works on it, like a plain task\'s Reopen; the repeat also carries each unstaffed step\'s own entry (v4: such steps wake)', async (tb) => {
+row(world, 'TBPS-R-03', 'reopen never attached', 'P2/L07: a never-attached procedure task with its own committed task Session dropped and reopened by the owner: the task and its open steps in_progress with no session; the Reopen instruction is addressed to that task Session on its own lane once (new generation), never waking main', async (tb) => {
   const id = await taskWith(tb, 'R3', [['A', 'B']])
+  const own = await ensureTaskSession(tb, id)
   assert.equal((await drop(tb, await ownerBodyOf(tb, id))).status, ROUTE.status.ok, 'precondition: dropped')
   await tb.quiet()
-  const mark = await tb.noticeMark()
+  const [mark, queueFrom] = [await tb.noticeMark(), await tb.call('coreTaskQueueCount')]
   const body = await reopenBodyOf(tb, id)
   assert.equal((await reopen(tb, body)).status, ROUTE.status.ok, 'reopened')
-  assert.ok(await until(async () => (await tb.wakesOf(id, mark)).length > 0, WAIT.untilMs, WAIT.pollMs), 'the instruction is delivered')
   await tb.quiet()
-  await tb.ownerTurn()
-  const wakes = await tb.wakesOf(id, mark)
-  assert.equal(wakes.length, 2, 'delivered, then repeated after the stop: ' + json(wakes.map((n) => n.text)))
-  assert.notEqual(wakes[1].dedupeKey, wakes[0].dedupeKey, 'a new key')
+  assert.deepEqual((await tb.wakesOf(id, mark)).map((n) => n.text), [], 'an own-Session task\'s reopen does not wake main')
+  const calls = (await tb.call('coreTaskQueue', { from: queueFrom })).filter((c) => c.taskId === id)
+  const instructionCalls = calls.filter((c) => c.events.some((e) => String(e.summary).includes(JSON.stringify(body.instruction))))
+  assert.equal(instructionCalls.length, 1, 'one instruction fact: ' + json(calls))
+  const event = instructionCalls[0].events.find((e) => String(e.summary).includes(JSON.stringify(body.instruction)))
+  assert.equal(String(event.summary).split(JSON.stringify(body.instruction)).length - 1, 1, 'the owner\'s instruction quoted once: ' + event.summary)
+  const record = (await tb.call('coreTaskLane', { taskId: id })).find((x) => x.key === event.key)
+  assert.ok(record, 'the instruction is on the task lane: ' + json(event.key))
+  assert.deepEqual(record.target, { kind: FAKE_CORE.wake.taskLane, sessionId: own }, 'addressed to the task\'s own Session')
+  assert.equal(record.delivery.generation, 2, 'new generation delivery identity')
   const t = await tb.task(id)
   assertStatuses(t, { A: status.inProgress, B: status.inProgress })
   assert.deepEqual([t.status, t.sessions], [STATUS.inProgress, []])
-  for (const n of wakes) assert.ok(n.text.includes(body.instruction), 'the owner\'s instruction: ' + n.text)
-  assert.ok(wakes[1].text.includes(WATCH_WAKE.ownerRepeat(1)), 'the repeat: ' + wakes[1].text)
-  // The steps' own entries come before the repeated instruction, whose entry lists the steps as facts.
-  const own = { ...wakes[1], text: wakes[1].text.split(WATCH_WAKE.ownerRepeat(1))[0] }
-  for (const name of ['A', 'B']) assertStepEntry(own, t, name)
 })
 
 // ---------------------------------------------------------------- R4 (P2): attach retries use the bound step

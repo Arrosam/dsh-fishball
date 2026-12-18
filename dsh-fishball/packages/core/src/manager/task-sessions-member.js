@@ -8,12 +8,13 @@
  */
 import { WAKE_REFUSAL } from 'fishball-shared/wake-source'
 import { boardCallerOf } from '../wake-queue/board.js'
+import { isFolderName } from './task-handoff.js'
 import { NOTICES, observeProducers } from '../wake-queue/notices.js'
 import { wakeRefusal } from '../wake-queue/store.js'
 
 export const TASK_SESSIONS = Object.freeze({
   member: 'taskSessions', create: 'taskSessions.create', reserve: 'taskSessions.reserve', ensure: 'taskSessions.ensure',
-  withdrawInput: 'taskSessions.withdrawInput', restoreInput: 'taskSessions.restoreInput', archive: 'taskSessions.archive',
+  withdrawInput: 'taskSessions.withdrawInput', restoreInput: 'taskSessions.restoreInput', archive: 'taskSessions.archive', reopen: 'taskSessions.reopen',
   services: Object.freeze({ agents: 'agents', workspaceRegistry: 'workspaceRegistry', archivedSessions: 'archivedSessionIds' }),
   registryArchive: 'archiveSession',
   /** L03: DSH's forced archive stops the task Session's own turn, jobs, subagents and active schedules; paused/ended schedules stay. */
@@ -25,7 +26,8 @@ export const TASK_SESSIONS = Object.freeze({
  * @param {object} ctx - core main's row context (caller tracing).
  * @param {{create(request: {taskId: string, brief: object[]}): Promise<{sessionId: string, handle: object}>,
  *   reserve(request: {requestId: string, position: number}): {sessionId: string},
- *   ensure(request: {taskId: string, sessionId: string, requestId: string, position: number, brief: object[]}): Promise<{sessionId: string, admitted: boolean, state: string}>}} handoff
+ *   ensure(request: {taskId: string, sessionId: string, requestId: string, position: number, brief: object[]}): Promise<{sessionId: string, admitted: boolean, state: string}>,
+ *   reopen(request: {taskId: string, sessionId: string}): Promise<{ok: true, taskId: string, sessionId: string} | {ok: false, code: string, taskId: string, sessionId: string}>}} handoff
  *   - task-handoff.js createTaskHandoff.
  * @param {(taskId: string) => number} [withdrawInput] - L00: suspends the task Session's pending inbox input for a
  *   whole-task close (main/index.js composes it with the gate/wake driver); default removes nothing.
@@ -75,6 +77,23 @@ export function createTaskSessionsMember(ctx, handoff, withdrawInput = () => 0, 
       if (typeof taskId !== 'string' || taskId === '') throw wakeRefusal(WAKE_REFUSAL.invalid)
       if (typeof restore !== 'boolean') throw wakeRefusal(WAKE_REFUSAL.invalid)
       return restoreInput(taskId, restore)
+    },
+    /**
+     * L07: controlled reopen of a closed task's original Session, after the board verified the owner's request and
+     * before the board commits its new generation. Board-only (the traced caller must be the board producer). It
+     * validates the board's closed, non-closing binding to this Session, unarchives only that id, and resumes the
+     * original id through the task role at main's current model; it never creates a replacement Session.
+     * @param {{taskId: string, sessionId: string}} request - the original committed task Session id, never a worker's.
+     * @returns {Promise<{ok: true, taskId: string, sessionId: string}
+     *   | {ok: false, code: string, taskId: string, sessionId: string}>}
+     */
+    async reopen(request) {
+      boardCallerOf(ctx, member, this, TASK_SESSIONS.reopen)
+      const taskId = request?.taskId
+      const sessionId = request?.sessionId
+      if (!isFolderName(taskId)) throw wakeRefusal(WAKE_REFUSAL.invalid)
+      if (typeof sessionId !== 'string' || sessionId.trim() === '') throw wakeRefusal(WAKE_REFUSAL.invalid)
+      return handoff.reopen({ taskId, sessionId })
     },
     /**
      * L03: archive one task's original Session with DSH's native archive, forcing activity to stop, then verify the

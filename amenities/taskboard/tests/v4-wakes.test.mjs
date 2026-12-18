@@ -172,30 +172,32 @@ async function ownerInstruction(w, id, instruction, mark) {
   return first[0]
 }
 
-test('TB4-WK-ST-06: Reopen of a done work task: in_progress, its instruction wakes at once and repeats (repeat 1, 2) after each stop beside its entry; once a session runs on it the instruction ends (an idle session later wakes the plain entry)', async (t) => {
+test('TB4-WK-ST-06 (L07): Reopen of a done work task with its own task Session: in_progress, one owner instruction addressed to that Session on its task lane in the new generation (never waking main); a running attached worker keeps the task quiet', async (t) => {
   const w = await v4World(t)
   const id = await w.addOne('fbtest wk reopen')
+  const own = await w.bindTask(id)
   await w.ok({ id, status: STATUS.done })
   const instruction = 'fbtest redo the tables'
   const mark = w.notices.length
   const out = await w.reopen(id, instruction)
   assert.equal(out.ok, true, json(out))
   assert.equal(w.task(id).status, STATUS.inProgress)
-  const first = await ownerInstruction(w, id, instruction, mark)
-  assert.ok(WAKE.entryOf(first, id)[0]?.startsWith(WAKE.head(id, 'fbtest wk reopen', STATUS.inProgress)), first)
+  await w.tick()
+  assert.deepEqual(w.wakesOf(id, mark), [], 'the instruction does not wake main: ' + json(w.notices.slice(mark)))
+  const records = w.laneOf(id).filter((record) => w.present(record).includes(JSON.stringify(instruction)))
+  assert.equal(records.length, 1, 'one instruction on the task lane: ' + json(w.laneOf(id)))
+  const [record] = records
+  assert.deepEqual([record.target.sessionId, record.delivery.taskId, record.delivery.generation, w.isCurrent(record), w.isObsolete(record)], [own, id, 2, true, false], 'task-lane delivery identity: ' + json(record))
+  assert.equal(w.laneCalls.filter((call) => call.taskId === id && call.events.some((event) => String(event.summary).includes(JSON.stringify(instruction)))).length, 1, 'one instruction publication to the task lane')
   const session = await w.attach(id, { state: SESSION_STATE.running })
   await stopsWake(w, id, false, 'a running session')
-  w.states[session] = SESSION_STATE.idle
-  await w.tick()
-  const at = w.notices.length
-  await w.stop()
-  const [text] = w.wakesOf(id, at)
-  assert.ok(text && !text.includes(JSON.stringify(instruction)), 'the instruction ended: ' + text)
+  assert.equal(w.task(id).status, STATUS.inProgress, 'a running worker keeps the task in_progress')
 })
 
-test('TB4-WK-ST-07: Reopen of a dropped watching task: watching with no arm; it wakes at once with the instruction and "no armed watch", repeats, and a re-arm ends it', async (t) => {
+test('TB4-WK-ST-07 (L07): Reopen of a dropped watching task with its own task Session: watching with no arm, one owner instruction addressed to that Session on its task lane (never waking main); re-armed it stays quiet', async (t) => {
   const w = await v4World(t)
   const id = await w.watching('fbtest wk reopen watch', HOOK_DEF.timer('fbtest reopen hook', 86_400_000))
+  const own = await w.bindTask(id)
   const hookId = w.task(id).watch.hookId
   await w.ok({ id, status: STATUS.dropped })
   const instruction = 'fbtest keep watching the mail'
@@ -203,8 +205,11 @@ test('TB4-WK-ST-07: Reopen of a dropped watching task: watching with no arm; it 
   assert.equal((await w.reopen(id, instruction)).ok, true)
   const task = w.task(id)
   assert.deepEqual([task.kind, task.status, task.watch?.state === WATCH_STATE.armed], ['watching', STATUS.watching, false], json(task))
-  const first = await ownerInstruction(w, id, instruction, mark)
-  assert.ok(first.includes(WAKE.unarmedWhy), first)
+  await w.tick()
+  assert.deepEqual(w.wakesOf(id, mark), [], 'the instruction does not wake main: ' + json(w.notices.slice(mark)))
+  const records = w.laneOf(id).filter((record) => w.present(record).includes(JSON.stringify(instruction)))
+  assert.equal(records.length, 1, 'one instruction on the task lane: ' + json(w.laneOf(id)))
+  assert.deepEqual([records[0].target.sessionId, records[0].delivery.generation, w.isCurrent(records[0])], [own, 2, true], 'task-lane delivery identity: ' + json(records[0]))
   // Updated, A02: only the card's own task Session may arm it; the re-arm, a precondition here, is seeded.
   await w.seedArm(id, { hookId })
   await stopsWake(w, id, false, 're-armed')

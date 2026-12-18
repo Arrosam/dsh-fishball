@@ -4,16 +4,18 @@
  * freshly refreshed workers.
  */
 import { APPROVE, END_REASON, OWNER } from './constants/closes.js'
+import { HOST } from './constants/host.js'
+import { TASK_SESSION } from './constants/persistence.js'
 import { ACTIVITY, TEXT } from './constants/presentation.js'
 import { PROCEDURE } from './constants/procedures.js'
 import { COMPLETION, FACT_RECIPIENT, SCHEDULE } from './constants/scheduling.js'
 import { isWatching, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { CODE, TRANSITION_CODE } from './constants/transitions.js'
 import { finalApprovalRefusal } from './rules.js'
-import { checkVersion, codePoints, invalid, isRecord, refusalValue, revisedTask, taskText, transitionError } from './input.js'
-import { activeBindings, factAddress, sessionsOf, settleProcedure, withActivity, withChange, withNotice, withStatus, withTask } from './tasks.js'
+import { checkVersion, codePoints, invalid, isRecord, refusal, refusalValue, revisedTask, taskText, transitionError } from './input.js'
+import { activeBindings, factAddress, hasTaskSession, settleProcedure, withActivity, withChange, withNotice, withStatus, withTask } from './tasks.js'
 import { closeNotice, isClosed, stepCloseNotice } from './close.js'
-import { completionFact, OWNER_TEXT, wakeEntry } from './wake.js'
+import { completionFact, OWNER_TEXT } from './wake.js'
 import { newId, sessionsOut, taskAt, taskIn } from './board-context.js'
 import { REVIEW, decisionRefusal } from './reviews.js'
 import { approvedStep, sentBackStep, stepReviewOf } from './procedures.js'
@@ -141,7 +143,7 @@ const OWNER_CLOSE = Object.freeze({
   drop: new Drop(OWNER_CLOSE_KIND.drop), approve: new TaskApproval(OWNER_CLOSE_KIND.approve), approveStep: new StepApproval(OWNER_CLOSE_KIND.approveStep),
 })
 
-export function createOwnerService({ board, inventory, closes, sessionsFor, stateOf, taskOut }) {
+export function createOwnerService({ board, inventory, closes, sessionsFor, taskOut, instance = () => undefined }) {
   /** Refresh the decided task's live workers until the set is stable, then check the decision (a failed refresh: unknown). */
   async function verifyDecision(args) {
     const refreshed = new Map()
@@ -266,18 +268,46 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
     return { ...result, task: taskOut(args.taskId) }
   }
 
-  /** Reopen (reopenedChange); the owner's instruction wakes Fishball, repeated after each turn while the task stays due. */
+  const reopenFailure = (sessionId, answer, reason = typeof answer?.code === 'string' && answer.code !== '' ? answer.code : OWNER.reopenFailure) =>
+    refusal(CODE.taskReopenFailed, 'taskId', undefined, { sessionId, reason })
+
+  /**
+   * L07: the owner's Reopen of a closed task resumes its original task Session first (core's board-only
+   * taskSessions.reopen: unarchive and explicit resume by id, no replacement); only that success commits the board's
+   * new generation, status and one instruction fact addressed to that same task Session. A failed resume leaves the
+   * task closed at the same version/generation with no new instruction. Old approval notes stay as history; the new
+   * round still needs a fresh submission and approval.
+   */
   async function reopen(body) {
     const args = ownerArgs(body)
     const instruction = instructionOf(args.instruction)
+    // Validate the owner request against persisted state before any external side effect.
+    const checked = taskAt(board.read(), args.taskId, args.expectedVersion)
+    if (!isClosed(checked)) throw notAllowed(checked, [reopenedChange(checked).status], OWNER.hint.open)
+    if (!hasTaskSession(checked)) throw refusal(CODE.taskSessionUnavailable, 'taskId')
+    const sessionId = checked.taskSessionId
+    const sessions = instance()?.[HOST.taskSessions]
+    if (typeof sessions?.reopen !== 'function') throw reopenFailure(sessionId, undefined, OWNER.reopenUnavailable)
+    let answer
+    try { answer = await sessions.reopen({ taskId: checked.id, sessionId }) } catch { answer = undefined }
+    if (answer?.ok !== true || answer.taskId !== checked.id || answer.sessionId !== sessionId) throw reopenFailure(sessionId, answer)
     const done = await board.write((doc, at) => {
       const task = taskAt(doc, args.taskId, args.expectedVersion)
       if (!isClosed(task)) throw notAllowed(task, [reopenedChange(task).status], OWNER.hint.open)
-      let next = withChange(doc, task, reopenedChange(task), at)
-      const reopened = next.tasks[doc.tasks.indexOf(task)]
+      if (task.taskSessionId !== sessionId) throw reopenFailure(sessionId, undefined, OWNER.reopenBindingChanged)
+      const generation = (task[TASK_SESSION.generationField] ?? TASK_SESSION.firstGeneration) + 1
+      let next = withChange(doc, task, { ...reopenedChange(task), [TASK_SESSION.generationField]: generation }, at)
+      // Old-generation wake/admission state must not carry into the reopened generation.
+      const wakes = { ...(next.wakes ?? {}) }
+      delete wakes[task.id]
+      next = { ...next, wakes }
+      const reopened = next.tasks.find((item) => item.id === task.id)
       next = withActivity(next, task.id, ACTIVITY.owner, OWNER_TEXT.reopenActivity(instruction), at)
-      const text = OWNER_TEXT.reopenNotice(wakeEntry({ task: reopened, sessions: sessionsOf(next, task.id, stateOf) }), instruction)
-      return { doc: withNotice(next, { noticeId: newId(SCHEDULE.notice.wake), taskIds: [task.id], text, wake: true, instruction: true, repeatText: OWNER_TEXT.reopenInstruction(instruction) }) }
+      const text = OWNER_TEXT.reopenNotice(reopened, instruction)
+      return { doc: withNotice(next, {
+        noticeId: newId(SCHEDULE.notice.wake), taskIds: [task.id], text, wake: true, instruction: true,
+        repeatText: OWNER_TEXT.reopenInstruction(instruction), recipient: FACT_RECIPIENT.task,
+      }) }
     })
     return { ...done, task: taskOut(args.taskId) }
   }

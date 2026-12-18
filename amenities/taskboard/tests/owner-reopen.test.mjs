@@ -3,9 +3,9 @@
 // in_progress; a reopened watching task is watching with no arm and wakes with the owner's instruction. Reopen after a Drop of a task with sessions is
 // owner-waiting.test.mjs TBOW-ST-01; the wake's delivery is owner-action-delivery.test.mjs. See USE-CASES.md (TBO-*).
 import assert from 'node:assert/strict'
-import { CODE, FIXTURE, KIND, OPEN_STATUSES, OWNER, ROUTE, STATUS, TOOL, WAKE_ENTRY, WATCH, WATCH_WAKE, codePoints } from './system/constants.mjs'
+import { CODE, FAKE_CORE, FIXTURE, KIND, OPEN_STATUSES, OWNER, ROUTE, STATUS, TOOL, WAKE_ENTRY, WATCH, WATCH_WAKE, codePoints } from './system/constants.mjs'
 import { inputs, row } from './system/cases.mjs'
-import { activityHas, assertOneReopenWake, bodyOf, closedTask, openTask, refusedRoute, reopen, reopenBodyOf, unchanged, versionedWriteRefusals } from './system/owner.mjs'
+import { activityHas, bodyOf, closedTask, ensureTaskSession, openTask, refusedRoute, reopen, reopenBodyOf, unchanged, versionedWriteRefusals } from './system/owner.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-owner-reopen')
@@ -62,13 +62,14 @@ const VALID_INSTRUCTIONS = Object.freeze([
   ['500 code points padded with spaces', '  ' + longOf(OWNER.instructionMax) + '  ', longOf(OWNER.instructionMax)],
   ['quotes and markup', OWNER.hostileInstruction, OWNER.hostileInstruction],
 ])
-row(world, 'TBO-BVA-13', 'valid instructions', 'POST reopen of a done task with an instruction of ' + VALID_INSTRUCTIONS.map(([label]) => label).join(' / ') + ': 200 {ok, revision, task} in_progress (v4) at version + 1, activity status line and the owner line "reopened by the owner: <instruction>"; one wake with the in_progress entry and the instruction on its own line', async (tb) => {
+row(world, 'TBO-BVA-13', 'valid instructions', 'POST reopen of a done task with its own task Session and an instruction of ' + VALID_INSTRUCTIONS.map(([label]) => label).join(' / ') + ': 200 {ok, revision, task} in_progress (v4) at version + 1, activity status line and the owner line "reopened by the owner: <instruction>"; one instruction fact addressed to the task Session on its own lane (never main) with the new generation and the trimmed instruction quoted once', async (tb) => {
   await inputs(VALID_INSTRUCTIONS, async (label, instruction, effective) => {
     assert.ok(codePoints(effective) <= OWNER.instructionMax, 'test data within the bound')
     const id = await closedTask(tb, 'reopen ' + label, STATUS.done)
+    const own = await ensureTaskSession(tb, id)
     await tb.quiet()
     const before = await tb.task(id)
-    const mark = await tb.noticeMark()
+    const [mark, queueFrom] = [await tb.noticeMark(), await tb.call('coreTaskQueueCount')]
     const r = await reopen(tb, await bodyOf(tb, id, { instruction }))
     assert.equal(r.status, ROUTE.status.ok, r.text)
     assert.deepEqual([r.json?.ok, typeof r.json?.revision, r.json?.task?.id, r.json?.task?.status], [true, 'number', id, STATUS.inProgress], r.text)
@@ -76,30 +77,49 @@ row(world, 'TBO-BVA-13', 'valid instructions', 'POST reopen of a done task with 
     assert.deepEqual([after.status, after.version, after.sessions], [STATUS.inProgress, before.version + 1, []], json(after))
     assert.ok(activityHas(after, OWNER.statusLine(STATUS.done, STATUS.inProgress)), 'status line: ' + json(after.activity))
     assert.ok(activityHas(after, OWNER.reopenedLine(effective), OWNER.ownerKind), 'the owner line "' + OWNER.reopenedLine('…') + '": ' + json(after.activity))
-    await assertOneReopenWake(tb, id, mark, effective)
+    await tb.quiet()
+    assert.deepEqual((await tb.wakesOf(id, mark)).map((n) => n.text), [], 'an own-Session task\'s Reopen does not wake main')
+    const calls = (await tb.call('coreTaskQueue', { from: queueFrom })).filter((c) => c.taskId === id)
+    assert.equal(calls.length, 1, 'one task-lane instruction publication: ' + json(calls))
+    assert.equal(calls[0].taskId, id, 'directed to the reopened task: ' + json(calls[0]))
+    assert.equal(calls[0].events.length, 1, 'one instruction fact: ' + json(calls[0].events))
+    const [event] = calls[0].events
+    assert.equal(event.wake, true, 'the instruction is a waking fact: ' + json(event))
+    assert.equal(String(event.summary).includes(JSON.stringify(effective)), true, 'the instruction JSON-quoted: ' + event.summary)
+    assert.equal(String(event.summary).split(JSON.stringify(effective)).length - 1, 1, 'the instruction is quoted once: ' + event.summary)
+    const record = (await tb.call('coreTaskLane', { taskId: id })).find((x) => x.key === event.key)
+    assert.ok(record, 'the instruction sits on the task\'s own lane: ' + json(event.key))
+    assert.deepEqual(record.target, { kind: FAKE_CORE.wake.taskLane, sessionId: own }, 'addressed to the task\'s original Session: ' + json(record.target))
+    assert.deepEqual(record.delivery, { taskId: id, generation: 2 }, 'stamped with the reopened generation: ' + json(record.delivery))
+    assert.equal(record.current, true, 'current on the reopened task: ' + json(record))
   })
 })
 // v4 "Decisions taken in the build": the owner may reopen a dropped watching task; it is watching with no arm and wakes
 // Fishball with the instruction until Fishball re-arms or drops it.
 row(world, 'TBO-ST-14', 'reopen watching', 'v4: POST reopen of a dropped watching task: 200, kind watching and status watching with no armed watch (watch absent or not armed), version + 1, the owner line; one wake whose entry is the watching head with the Why "' + WATCH_WAKE.unarmed + '" and the instruction; re-armed (updated, A02: a seeded re-arm, as only its own task Session may arm it) it is armed and wakes no more', async (tb) => {
   const made = await tb.watchTask({ title: FIXTURE.title('reopen watching') })
+  const own = await ensureTaskSession(tb, made.id)
   await tb.ok(TOOL.update, { id: made.id, status: STATUS.dropped })
   await tb.quiet()
   const before = await tb.task(made.id)
   const mark = await tb.noticeMark()
   const instruction = OWNER.instruction('watch again')
+  const queueFrom = await tb.call('coreTaskQueueCount')
   const r = await reopen(tb, await bodyOf(tb, made.id, { instruction }))
   assert.equal(r.status, ROUTE.status.ok, r.text)
   const after = await tb.task(made.id)
   assert.deepEqual([after.kind, after.status, after.version, after.watch?.state === WATCH.state.armed], [KIND.watching, STATUS.watching, before.version + 1, false], json(after))
   assert.ok(activityHas(after, OWNER.reopenedLine(instruction), OWNER.ownerKind), 'the owner line: ' + json(after.activity))
   await tb.quiet()
-  const wakes = await tb.wakesOf(made.id, mark)
-  assert.equal(wakes.length, 1, 'one reopen wake: ' + json(wakes.map((n) => n.text)))
-  const [lines] = WAKE_ENTRY.ofTask(wakes[0].text, made.id)
-  assert.ok(lines?.[0].startsWith(WATCH_WAKE.head(made.id, after.title)), 'the watching head: ' + wakes[0].text)
-  assert.ok(lines.some((l) => l.includes(WATCH_WAKE.unarmed)), 'the Why of an unarmed watching task: ' + wakes[0].text)
-  assert.ok(wakes[0].text.includes(JSON.stringify(instruction)), 'the instruction: ' + wakes[0].text)
+  assert.deepEqual((await tb.wakesOf(made.id, mark)).map((n) => n.text), [], 'a reopened own-Session watching task does not wake main')
+  const calls = await tb.call('coreTaskQueue', { from: queueFrom })
+  assert.equal(calls.length, 1, 'one instruction fact on the task lane: ' + json(calls))
+  const [event] = calls[0].events
+  assert.equal(event.wake, true, 'waking instruction: ' + json(event))
+  const record = (await tb.call('coreTaskLane', { taskId: made.id })).find((x) => x.key === event.key)
+  assert.ok(record, 'the instruction is on the task lane: ' + json(event.key))
+  assert.deepEqual(record.target, { kind: FAKE_CORE.wake.taskLane, sessionId: own }, 'addressed to the watching task\'s Session')
+  assert.equal(record.text.includes(JSON.stringify(instruction)), true, 'the instruction is in the rendered lane text: ' + record.text)
   // Updated, A02: only the card's own task Session may arm it (main's re-arm is refused task-not-owned); the re-arm, a
   // precondition here, is seeded in the stored board.
   await tb.rearmByHook(made.id, { hookId: made.hook.id })

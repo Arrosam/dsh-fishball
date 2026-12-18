@@ -34,6 +34,8 @@
  * - Hand-over identity (2026-12-18, Q04): the board port's `taskStanding`, re-read before every hand-over to a task.
  * - Withdraw before closing (2026-12-19, C07): `fishballInstance.taskCards`, the board's withdrawal of a closing task's cards (below).
  * - Approved close archive (2026-12-19, L03): `taskSessions.archive`, the board-only native archive of a task's own Session.
+ * - Controlled reopen (2026-12-19, L07): `taskSessions.reopen`, the board-only unarchive and same-id resume of a closed
+ *   task's original Session before the board commits its new generation and instruction.
  */
 export type {
   FishballInstanceEvents, InterceptRegistration, InterceptHandler, InterceptControl, InterceptedEvent,
@@ -153,6 +155,17 @@ export interface FishballInstance extends FishballTargetBound {
    * `{ok: false, code, taskId, sessionId}` with `archive-unavailable` (no registry), `archive-failed` (the call
    * rejected) or `archive-unverified` (the id is not listed afterwards). DSH's forced archive stops the Session's
    * running turn, jobs, subagents and active matching schedules; paused and ended schedules keep their native state.
+   * L07 additive `reopen({taskId, sessionId})`: board-only (the same traced caller check, else `wake-invalid` before
+   * any side effect); blank ids are `wake-invalid`. It re-reads the held port's committed binding and `taskStanding`:
+   * the task must still be closed, not closing, and bound to that original Session id. It verifies the stored log exists
+   * with that task's header and admitted brief credential, unarchives only that id with
+   * `workspaceRegistry.unarchiveSession(sessionId)` and explicitly resumes the same id through the task role
+   * composition at main's current model and effort, without creating a replacement Session. It answers
+   * `{ok: true, taskId, sessionId}` only after that resume succeeds; otherwise `{ok: false, code, taskId, sessionId}`
+   * with a non-empty code (`reopen-log-missing`, `reopen-mismatch`, `reopen-closing`, `reopen-not-closed`,
+   * `reopen-unavailable`, `reopen-failed`), never changing the board, whose closed admission still refuses input.
+   * The instruction and new generation are the board's own later commit; this capability neither sends an instruction
+   * nor edits/creates/pauses/deletes DSH schedules.
    */
   readonly taskSessions?: {
     /** S04a: deterministic reserved Session id of one item (`requestId`, `position`) of one host request; pure. */
@@ -162,6 +175,10 @@ export interface FishballInstance extends FishballTargetBound {
     restoreInput?(taskId: string, restore?: boolean): number
     archive?(request: { readonly taskId: string; readonly sessionId: string }): Promise<
       { readonly ok: true; readonly taskId: string; readonly sessionId: string; readonly archived: true }
+      | { readonly ok: false; readonly code: string; readonly taskId: string; readonly sessionId: string }
+    >
+    reopen?(request: { readonly taskId: string; readonly sessionId: string }): Promise<
+      { readonly ok: true; readonly taskId: string; readonly sessionId: string }
       | { readonly ok: false; readonly code: string; readonly taskId: string; readonly sessionId: string }
     >
     /**

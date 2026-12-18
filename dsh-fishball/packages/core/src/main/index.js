@@ -98,7 +98,7 @@ import { createWakeQueue } from '../wake-queue/queue.js'
 import { createWakeRecipients } from '../wake-queue/recipients.js'
 import { MAIN_TARGET, openWakeStore, taskTarget, WAKE_STORE, wakeRefusal } from '../wake-queue/store.js'
 import { createTaskAdmission } from '../task-admission.js'
-import { installTaskDeliveryGate } from '../task-delivery-gate.js'
+import { createReopenGuard, installTaskDeliveryGate } from '../task-delivery-gate.js'
 import { Config, valueAt } from './config.js'
 import { openGeneratedId, saveGeneratedId } from './identity.js'
 import { MAIN } from './constants.js'
@@ -220,7 +220,8 @@ export async function apply(ctx, config) {
   })
   // L00: the DSH-level gates for input that does not pass the wake driver: native schedules, raw resume and input
   // already in a task Session's inbox.
-  const taskGate = installTaskDeliveryGate(ctx, { admission, logger, driver })
+  const reopenGuard = createReopenGuard()
+  const taskGate = installTaskDeliveryGate(ctx, { admission, logger, driver, reopening: (sessionId, taskId) => reopenGuard.allows(sessionId, taskId) })
   const service = createManagerService(ctx, { queue, turns: driver, channels, migration, journal })
   // C05a: one gate serializes main's Clear switch (the recorded main-id rename) with a task round's formal send
   // (storing its copies and committing its close), so the main a copy pins has a decidable order against the switch.
@@ -310,6 +311,8 @@ export async function apply(ctx, config) {
     port: taskPorts.port,
     gate: briefGate,
     logger,
+    reopenGuard,
+    purgePending: (live) => taskGate.purgePending(live),
   })
   const taskSessions = createTaskSessionsMember(ctx, taskHandoff, suspendTaskInput, restoreTaskInput)
   ctx.effect(() => () => { briefGate.close(); driver.close(); session.close(); service.close() })

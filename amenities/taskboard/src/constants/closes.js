@@ -26,6 +26,10 @@ export const OWNER = Object.freeze({
   instructionChars: 500,
   lineBreak: /[\r\n]/,
   reason: 'The owner dropped the task this session worked on.',
+  /** L07: reopen failures reported when core's controlled reopen capability is missing or changes the binding. */
+  reopenFailure: 'reopen-failed',
+  reopenUnavailable: 'reopen-unavailable',
+  reopenBindingChanged: 'reopen-binding-changed',
   outcome: SESSION_OUTCOME,
   hint: Object.freeze({
     closed: 'This task is already done or dropped. Reopen it instead.',

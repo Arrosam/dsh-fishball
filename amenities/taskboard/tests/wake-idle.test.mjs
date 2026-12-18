@@ -87,21 +87,18 @@ row(world, 'TBWI-ST-02', 'back-to-back turns', '(new, wake idle trigger) three c
 // The lead, 2026-12-10 (87126df8): a board wake core accepted (a stop's wake or the owner's first Reopen / Send back
 // delivery) makes Fishball busy for the board: no further board wake until a manager turn ends, however much time goes by
 // (in production core's followup starts that turn at once).
-row(world, 'TBWI-ST-03', 'an accepted wake waits for a turn', '(updated, wake idle trigger) a Reopen\'s first delivery is accepted at once while Fishball is idle: no further board wake with no manager turn (a quiet spell and a margin later); the next completed turn wakes once as soon as Fishball is idle after it, repeating the instruction', async (tb) => {
-  const reopened = await closedTask(tb, 'accepted reopen', STATUS.done)
+row(world, 'TBWI-ST-03', 'an accepted wake waits for a turn', '(updated, wake idle trigger) an unattended in_progress task\'s first wake is accepted at once while Fishball is idle: no further board wake with no manager turn (a quiet spell and a margin later); the next completed turn wakes once as soon as Fishball is idle after it', async (tb) => {
+  const id = await inProgressUnattached(tb, 'accepted wake')
   await tb.quiet()
   const mark = await tb.noticeMark()
-  const instruction = OWNER.instruction('waits for a turn')
-  const r = await reopen(tb, await reopenBodyOf(tb, reopened, { instruction }))
-  assert.equal(r.status, ROUTE.status.ok, r.text)
-  await tb.quiet()
-  await assertWakes(tb, reopened, mark, 1)
+  await tb.ownerTurn()
+  await assertWakes(tb, id, mark, 1)
   await sleep(WAIT.gapMarginMs)
   await tb.quiet()
-  await assertWakes(tb, reopened, mark, 1)
+  await assertWakes(tb, id, mark, 1)
   await tb.ownerTurn()
-  const wakes = await assertWakes(tb, reopened, mark, 2)
-  assert.ok(wakes[1].text.includes(JSON.stringify(instruction)) && wakes[1].at - tb.endedAt < OLD_GAP_MS, wakes[1].text)
+  const wakes = await assertWakes(tb, id, mark, 2)
+  assert.ok(wakes[1].at - tb.endedAt < OLD_GAP_MS, 'the next wake follows the completed turn immediately: ' + wakes[1].at + ' vs ' + tb.endedAt)
 })
 
 // ---------------------------------------------------------------- no gap of its own (static, this package's source)

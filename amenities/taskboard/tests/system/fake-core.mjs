@@ -302,6 +302,23 @@ export function apply(ctx) {
   // A core without ownerInputBlocks (FAKE_CORE.ownerInputNoMemberEnv): the member is absent from the start.
   const owner = process.env[FAKE_CORE.ownerInputNoMemberEnv] ? {} : { ownerInputBlocks }
   const roles = taskRoles()
+  // L07 test stand-ins: the default fake core still hands off nothing (no taskSessions.create/ensure), so every
+  // pre-existing card stays unbound; it offers the optional close/reopen members a task with its own committed
+  // taskSessionId calls (the card is bound through the board's real port by boardEnsureTaskSession in ext.mjs).
+  const baseTaskPort = Object.freeze({
+    register(port) {
+      if (state.taskPort) throw new TypeError(FAKE_CORE.portHeld)
+      state.taskPort = port
+      return () => { if (state.taskPort === port) state.taskPort = null }
+    },
+  })
+  const baseTaskSessions = Object.freeze({
+    async reopen(request) { return { ok: true, taskId: request?.taskId, sessionId: request?.sessionId } },
+    async archive(request) { return { ok: true, taskId: request?.taskId, sessionId: request?.sessionId, archived: true } },
+    withdrawInput: () => 0,
+    restoreInput: () => 0,
+  })
+  const baseTaskCards = Object.freeze({ withdrawTask: async (taskId) => ({ ok: true, taskId, cards: [] }) })
   const manager = Object.freeze({
     ...owner, ...roles.manager,
     enqueueWake, onTurnEnd,
@@ -369,6 +386,9 @@ export function apply(ctx) {
     // override it through the environment to stand for a core of another version.
     apiVersion: process.env[FAKE_CORE.apiVersionEnv] === undefined ? FISHBALL_HOST.apiVersion : Number(process.env[FAKE_CORE.apiVersionEnv]),
     manager, boardQueue, events, bridge, ...roles.instance,
+    taskPort: roles.instance.taskPort ?? baseTaskPort,
+    taskSessions: baseTaskSessions,
+    taskCards: baseTaskCards,
     waiting: registry(state.waitingProviders),
     page: registry(state.topics),
     ui: Object.freeze({

@@ -56,7 +56,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   const taskOut = (taskId) => view({ taskIds: [taskId] }).tasks[0]
 
   const closes = createCloseService({ board, instance, scheduler })
-  const reviews = createOwnerService({ board, inventory: sessions, closes, sessionsFor, stateOf, taskOut })
+  const reviews = createOwnerService({ board, inventory: sessions, closes, sessionsFor, taskOut, instance })
   const procedures = createProcedureService({ board, closes, sessionsFor, taskOut, cards })
   const projects = createProjectService({ board, closes, scheduler })
 

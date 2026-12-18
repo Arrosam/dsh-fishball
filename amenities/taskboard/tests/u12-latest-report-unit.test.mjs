@@ -204,6 +204,8 @@ test('U12-U3 ST ordinary updates: note, title, procedure, block, review, close a
   const w = await v4World(t)
   const A = await fresh(w, 'state A')
   const B = await fresh(w, 'state B')
+  await w.bindTask(A.id, A.agent.id)
+  await w.bindTask(B.id, B.agent.id)
   const marker = DATA.marker('process')
   const text = DATA.marker('report')
   await reportOk(w, A, text)

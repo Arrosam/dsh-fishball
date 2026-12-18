@@ -176,6 +176,19 @@ export const ops = ({ ctx, model, world }) => {
     coreTaskRefuse({ value }) { core().taskRefuse = value; return true },
     /** L02: the records queued for `taskId`'s lane, each judged by the board's registered view ({current, obsolete, text}). */
     coreTaskLane: ({ taskId }) => core().taskLaneOf?.(taskId) ?? [],
+    /**
+     * L07 precondition: ensure taskId has a committed taskSessionId through the board's real port (idempotent for an
+     * already bound card). Without taskSessionId a fresh one is derived from taskId; answers {ok, taskSessionId}.
+     */
+    async boardEnsureTaskSession({ taskId, taskSessionId }) {
+      const port = core().taskPort ?? core().s04?.port ?? null
+      if (!port || typeof port.bindTaskSession !== 'function') return { ok: false, code: 'task-port-unavailable' }
+      const current = port.taskSessionIdFor?.(taskId) ?? null
+      if (current !== null) return { ok: true, taskSessionId: current }
+      const want = taskSessionId ?? ('session-fbtest-l07-' + taskId)
+      const out = await port.bindTaskSession({ taskId, taskSessionId: want })
+      return out?.ok === true ? { ok: true, taskSessionId: want } : out
+    },
     coreTaskRoles: () => ({ taskSetups: core().taskSetups.map((s) => s.pluginId), taskTools: core().taskToolCalls, port: Boolean(core().taskPort) }),
     // ---- the fake core's ownerInputBlocks (FAKE_CORE.ownerInput)
     coreOwnerInput({ mode = FAKE_CORE.ownerInput.contract, blocks = [] } = {}) { core().ownerInput = { mode, blocks }; return true },
