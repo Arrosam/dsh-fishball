@@ -56,6 +56,8 @@ row(world, 'TB4-WH-ST-01', 'arm a created card', '(updated, A01) a card created 
   assert.deepEqual([out.hook.title, out.hook.kind], [output.title, output.kind])
   const task = await tb.task(id)
   assertArmed(task, out.hook, 'read')
+  assertArmed(out.task, out.hook, 'answer')
+  assert.equal(out.task.id, id, 'the answer\'s task is the armed card')
   assert.equal(typeof task.watch.dueAt, 'number', 'a timer arm has dueAt')
   assert.equal(task.note, 'fbtest then follow up')
   assert.deepEqual(stepsOf(task).map((s) => s.status), ['pending'], 'the reaction procedure is unopened while armed')

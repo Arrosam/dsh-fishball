@@ -89,14 +89,15 @@ export class Taskboard {
    * longer creates tasks, so the card (fields `task`: title, note?, procedure?, project?) is created by taskboard_add
    * with kind and status watching (unarmed), then armed by taskboard_write_watch_hook {instruction, taskId,
    * sourceTaskId?}, whose scripted subagent answers `output` (default WATCH.armedOutput: a far timer that stays
-   * armed). Answers the arm's result {ok, revision, hook, …}, `task` (the armed card) and `id`.
+   * armed). Answers the arm's result {ok, revision, hook, task} (task: the armed card) and `id`.
    */
   async watchTask(task, { output = WATCH.armedOutput(task.title + ' hook'), sourceTaskId, instruction = WATCH.instruction } = {}) {
     const { project, ...fields } = task
     const added = await this.ok(TOOL.add, { ...opt('project', project), tasks: [{ ...WORK_BRIEF, ...fields, kind: KIND.watching, status: STATUS.watching }] })
     const id = added.created[0].id
     const out = await this.rearmByHook(id, { output, sourceTaskId, instruction })
-    return { ...out, id, task: out.task ?? await this.task(id) }
+    // The answer's task is the armed card ({ok, revision, hook, task?}: task with taskId); a missing one fails the caller.
+    return { ...out, id }
   }
   /** v4: taskboard_write_watch_hook {instruction, taskId} re-arming the watching task `taskId` with a new hook. */
   async rearmByHook(taskId, { output = WATCH.armedOutput('rearm hook ' + taskId), sourceTaskId, instruction = WATCH.instruction } = {}) {

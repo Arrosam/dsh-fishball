@@ -43,14 +43,23 @@
  * (./v4-support.mjs v4World) with a small cap. Techniques: decision table (kind × status × block), EP/BVA (title length,
  * required fields, note blank/one character/long, project selectors, cap-1/cap/cap+1), state transitions (created
  * unarmed → armed by taskId or by a saved hook), whole-batch atomicity.
+ *
+ * Row ids are A01-R<n> (not the split task's acceptance ids). The acceptance cases of .agents/split-handoff/tasks/A01.md:
+ * - A01-1 (a watch with a unique reaction note, its first turn held → the add returned; one unarmed watching card, one
+ *   task Session, its first input carries the note): A01-R1, A01-R13 (held create), A01-R2 (the note's partitions).
+ * - A01-2 (subagents.startActivation and the definition list recorded from before the add until the first input: zero
+ *   calls, no new definition or due time): A01-R1, A01-R13 (checked while the create is held), A01-R2, A01-R3.
+ * - A01-3 (an unknown project: no card, Session or definition; the corrected retry makes one binding): A01-R8.
+ * Plan step 3 (an unarmed watching card awaits main, and that wake does not overtake the brief): A01-R13.
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import test, { after } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { bootWorld, newHome, removeHome } from 'fishball-test-helpers/dsh-world'
+import { until } from 'fishball-test-helpers/wait'
 import { inputs, refusedWith, row } from './system/cases.mjs'
-import { AUTHORED, CODE, DSH, FAKE_CORE, FIXTURE, INITIAL, KIND, PROJECT, STATUS, SUBJECT, TOOL, WATCH, unique } from './system/constants.mjs'
+import { AUTHORED, CODE, DSH, FAKE_CORE, FIXTURE, INITIAL, KIND, PROJECT, STATUS, SUBJECT, TOOL, WAIT, WATCH, WATCH_WAKE, unique } from './system/constants.mjs'
 import { Taskboard, json, sharedWorld } from './system/world.mjs'
 import { S04_CORE } from './s04/fake-core-sessions.mjs'
 import { refused, v4World } from './v4-support.mjs'
@@ -66,6 +75,8 @@ const A01 = Object.freeze({
   titleMax: 200,
   limitReached: 'limit-reached', limitField: 'tasks',
   taskField: 'task', sourceField: 'sourceTaskId',
+  /** The tool a refusal's hint names for creating a watching task, and the status word a watching item's hint names. */
+  addTool: TOOL.add, watchingWord: 'watching',
   briefFields: Object.freeze(['goal', 'criteria', 'background']),
   instruction: 'fbtest a01 write a watch for the fixture',
 })
@@ -201,7 +212,7 @@ async function addWatching(tb, label, extra = {}, project) {
 }
 
 // ================================================================= R3 R4 R5: one watching card, Default Project
-a01Row('A01-1', 'create and hand off', 'one watching item (note given, project omitted) outside an owner turn: created in Default, kind and status watching, no watch; watchHooks unchanged; no subagent start; exactly one create {taskId, brief} whose brief is head, Goal, Acceptance criteria, Background and the reaction; handoff {ok: true, taskSessionId}; bound; created entry {id, title, project_id, handoff}', async (tb) => {
+a01Row('A01-R1', 'create and hand off', 'one watching item (note given, project omitted) outside an owner turn: created in Default, kind and status watching, no watch; watchHooks unchanged; no subagent start; exactly one create {taskId, brief} whose brief is head, Goal, Acceptance criteria, Background and the reaction; handoff {ok: true, taskSessionId}; bound; created entry {id, title, project_id, handoff}', async (tb) => {
   const it = watchItem('one', { note: 'fbtest react ' + unique() + '\nthen report' })
   const before = await observe(tb)
   const result = await tb.ok(TOOL.add, { tasks: [it.task] })
@@ -226,7 +237,7 @@ const NOTES = Object.freeze([
   ['note of one character', 'y', true],
   ['note of 10,000 characters', 'fbtest long reaction ' + 'n'.repeat(10_000 - 'fbtest long reaction '.length - 2) + '\n末', true],
 ])
-a01Row('A01-2', 'reaction section', 'one batch of watching cards with ' + NOTES.map(([l, , s]) => l + (s ? ' → a reaction section' : ' → none')).join('; ') + '; each create gets only its own card\'s brief', async (tb) => {
+a01Row('A01-R2', 'reaction section', 'one batch of watching cards with ' + NOTES.map(([l, , s]) => l + (s ? ' → a reaction section' : ' → none')).join('; ') + '; each create gets only its own card\'s brief', async (tb) => {
   const items = NOTES.map(([label, note]) => watchItem(label, { note }))
   const before = await observe(tb)
   const created = assertShape(await tb.ok(TOOL.add, { tasks: items.map((i) => i.task) }), NOTES.length)
@@ -243,7 +254,7 @@ a01Row('A01-2', 'reaction section', 'one batch of watching cards with ' + NOTES.
 })
 
 // ================================================================= R1 R5: a mixed batch in a Project given by path
-a01Row('A01-3', 'mixed batch', 'one call into a Project given by its exact path: a work card with a note, a watching card with a note, and a work card blocked on {kind: "dependency", item: 1}: three cards in that Project, three creates and bindings; the work briefs have no reaction section (unchanged, despite the note); the dependency is stored as the watching card\'s id; no subagent', async (tb) => {
+a01Row('A01-R3', 'mixed batch', 'one call into a Project given by its exact path: a work card with a note, a watching card with a note, and a work card blocked on {kind: "dependency", item: 1}: three cards in that Project, three creates and bindings; the work briefs have no reaction section (unchanged, despite the note); the dependency is stored as the watching card\'s id; no subagent', async (tb) => {
   const project = await tb.createProject(FIXTURE.name('a01 mixed'))
   const items = [
     workItem('work with note', { note: 'fbtest work note ' + unique() }),
@@ -266,7 +277,7 @@ a01Row('A01-3', 'mixed batch', 'one call into a Project given by its exact path:
 })
 
 // ================================================================= R5: owner words follow the reaction
-a01Row('A01-4', 'owner words', 'a watching and a work card added in one owner turn: each brief is its own first block (the watching one with its reaction, the work one without), then "Owner\'s words:" and the owner\'s text, the same for both', async (tb) => {
+a01Row('A01-R4', 'owner words', 'a watching and a work card added in one owner turn: each brief is its own first block (the watching one with its reaction, the work one without), then "Owner\'s words:" and the owner\'s text, the same for both', async (tb) => {
   const said = marker('owner said') + '\n  第二行  '
   const items = [watchItem('owner watch', { note: 'fbtest owner reaction ' + unique() }), workItem('owner work')]
   const from = await tb.call('s04CallCount')
@@ -297,10 +308,12 @@ const REFUSALS = Object.freeze([
   ['kind empty string', { kind: '', status: STATUS.inProgress }, CODE.invalidInput, INITIAL.kind(0)],
   ['kind a number', { kind: 1, status: STATUS.inProgress }, CODE.invalidInput, INITIAL.kind(0)],
 ])
-a01Row('A01-5', 'decision table', 'refused whole, nothing written, no create, no subagent: ' + REFUSALS.map(([l, , c, f]) => l + ' → ' + c + ' ' + f).join('; ') + '. Accepted in one call: kind watching + status watching (a watching card), kind work + in_progress, kind omitted + blocked with a block (work cards)', async (tb) => {
+a01Row('A01-R5', 'decision table', 'refused whole, nothing written, no create, no subagent: ' + REFUSALS.map(([l, , c, f]) => l + ' → ' + c + ' ' + f).join('; ') + '. Accepted in one call: kind watching + status watching (a watching card), kind work + in_progress, kind omitted + blocked with a block (work cards)', async (tb) => {
   await inputs(REFUSALS, (label, fields, code, field, allowed) => refusedAdd(tb, [watchItem(label, fields).task], (out) => {
     refusedWith(out, code, field)
     if (allowed !== undefined) assert.deepEqual(out.allowed, allowed, 'allowed: ' + json(out))
+    // A watching item's initial-status refusal hints at its one initial status.
+    if (!Object.hasOwn(fields, 'kind') && [CODE.initialNotAllowed, CODE.initialRequired].includes(code)) assert.ok(String(out.hint ?? '').includes(A01.watchingWord), 'the hint names "watching": ' + json(out))
   }))
   const items = [watchItem('accepted watching'), workItem('accepted work', { kind: KIND.work }), workItem('accepted blocked', { status: STATUS.blocked, block: AUTHORED.block })]
   const before = await observe(tb)
@@ -312,7 +325,7 @@ a01Row('A01-5', 'decision table', 'refused whole, nothing written, no create, no
 })
 
 // ================================================================= R2: whole-batch atomicity
-a01Row('A01-6', 'whole batch', 'one bad item anywhere refuses the whole mixed batch and names its index: a watching item with status in_progress at index 2 (after a valid watching and work item), a watching item with a block at index 1, an unknown kind at index 0 before a valid watching item, a watching item without goal at index 2 after a work item blocked on item 0; nothing written, no create, no subagent', async (tb) => {
+a01Row('A01-R6', 'whole batch', 'one bad item anywhere refuses the whole mixed batch and names its index: a watching item with status in_progress at index 2 (after a valid watching and work item), a watching item with a block at index 1, an unknown kind at index 0 before a valid watching item, a watching item without goal at index 2 after a work item blocked on item 0; nothing written, no create, no subagent', async (tb) => {
   const noGoal = watchItem('no goal').task
   delete noGoal.goal
   await inputs([
@@ -334,7 +347,7 @@ const TITLES = Object.freeze([
   ['missing', undefined, false],
 ])
 const MISSING = Object.freeze([['missing', undefined], ['empty', ''], ['blank', '  \n'], ['null', null], ['a number', 1]])
-a01Row('A01-7', 'fields', 'a watching item\'s title ' + TITLES.map(([l, , ok]) => l + (ok ? ' accepted' : ' invalid-input')).join(', ') + '; each of goal, criteria, background ' + MISSING.map(([l]) => l).join(' / ') + ' is invalid-input; refusals write nothing; a procedure is optional and accepted', async (tb) => {
+a01Row('A01-R7', 'fields', 'a watching item\'s title ' + TITLES.map(([l, , ok]) => l + (ok ? ' accepted' : ' invalid-input')).join(', ') + '; each of goal, criteria, background ' + MISSING.map(([l]) => l).join(' / ') + ' is invalid-input; refusals write nothing; a procedure is optional and accepted', async (tb) => {
   await inputs(TITLES, async (label, title, accepted) => {
     const task = watchItem(label, { title }).task
     if (!accepted) { await refusedAdd(tb, [task], (out) => refusedWith(out, CODE.invalidInput)); return }
@@ -354,7 +367,7 @@ a01Row('A01-7', 'fields', 'a watching item\'s title ' + TITLES.map(([l, , ok]) =
 })
 
 // ================================================================= R6: an unknown project, then a retry
-a01Row('A01-8', 'unknown project', 'a watching item into a well-formed unknown Project ID or an unknown path is PROJECT_NOT_FOUND: no card, no create, no hook, no subagent; the retry with a valid Project ID makes exactly one card in it, one create call and one binding', async (tb) => {
+a01Row('A01-R8', 'unknown project', 'a watching item into a well-formed unknown Project ID or an unknown path is PROJECT_NOT_FOUND: no card, no create, no hook, no subagent; the retry with a valid Project ID makes exactly one card in it, one create call and one binding', async (tb) => {
   const it = watchItem('project retry', { note: 'fbtest reaction ' + unique() })
   await inputs([['unknown ID', PROJECT.missingId], ['unknown path', FIXTURE.name('a01 nowhere') + PROJECT.separator + FIXTURE.name('child')]], (label, project) => refusedAdd(tb, [it.task], (out) => refusedWith(out, PROJECT.code.notFound), project))
   const project = await tb.createProject(FIXTURE.name('a01 retry'))
@@ -369,7 +382,7 @@ a01Row('A01-8', 'unknown project', 'a watching item into a well-formed unknown P
 })
 
 // ================================================================= R7: write_watch_hook no longer creates tasks
-a01Row('A01-9', 'write_watch_hook task refused', 'taskboard_write_watch_hook with task {title} / {} / {title, note, procedure} / {title} and sourceTaskId is invalid-input on "task", task with taskId is invalid-input, sourceTaskId without taskId is invalid-input on sourceTaskId; each before any subagent starts (no start, no child call although an output is ready) and with nothing written', async (tb) => {
+a01Row('A01-R9', 'write_watch_hook task refused', 'taskboard_write_watch_hook with task {title} / {} / {title, note, procedure} / {title} and sourceTaskId is invalid-input on "task", task with taskId is invalid-input, sourceTaskId without taskId is invalid-input on sourceTaskId, taskId of a work task is TASK_KIND_WATCHING with a hint naming taskboard_add; each before any subagent starts (no start, no child call although an output is ready) and with nothing written', async (tb) => {
   const work = await tb.addOne(FIXTURE.title('a01 source'))
   const watching = await addWatching(tb, 'a01 existing')
   const task = { title: FIXTURE.title('a01 never created') }
@@ -380,10 +393,13 @@ a01Row('A01-9', 'write_watch_hook task refused', 'taskboard_write_watch_hook wit
     ['task {title} with sourceTaskId', { task, sourceTaskId: work }, A01.taskField],
     ['task with taskId', { task, taskId: watching }, undefined],
     ['sourceTaskId without taskId', { sourceTaskId: work }, A01.sourceField],
-  ], async (label, args, field) => {
+    ['taskId of a work task', { taskId: work }, undefined, CODE.taskKindWatching],
+  ], async (label, args, field, code = CODE.invalidInput) => {
     const before = await observe(tb)
     const out = await writeHook(tb, args, WATCH.armedOutput('fbtest a01 never used'))
-    refusedWith(out, CODE.invalidInput, field)
+    refusedWith(out, code, field)
+    // A01: a watching task is created by taskboard_add, so the kind refusal points there.
+    if (code === CODE.taskKindWatching) assert.ok(String(out.hint ?? '').includes(A01.addTool), 'the hint names taskboard_add: ' + json(out))
     await assertUnchanged(tb, before, label)
     assert.equal((await tb.read()).tasks.some((t) => t.title === task.title), false, 'no task created')
   })
@@ -391,7 +407,7 @@ a01Row('A01-9', 'write_watch_hook task refused', 'taskboard_write_watch_hook wit
 })
 
 // ================================================================= R7 state transitions: created unarmed → armed
-a01Row('A01-10', 'arm after create', 'a card created by taskboard_add (unarmed) is armed by write_watch_hook {instruction, taskId}: one subagent start and child call, a new saved hook, the arm on that card (state armed, hookId the hook), no new task; neither target saves a definition only (a start, no task changed); taskboard_update {status watching, watch {hookId}} arms a second created card with it; {taskId, sourceTaskId} arms with a taskDone watch on that source', async (tb) => {
+a01Row('A01-R10', 'arm after create', 'a card created by taskboard_add (unarmed) is armed by write_watch_hook {instruction, taskId}: one subagent start and child call, a new saved hook, the arm on that card (state armed, hookId the hook), no new task; neither target saves a definition only (a start, no task changed); taskboard_update {status watching, watch {hookId}} arms a second created card with it; {taskId, sourceTaskId} arms with a taskDone watch on that source', async (tb) => {
   const note = 'fbtest a01 reaction ' + unique()
   const id = await addWatching(tb, 'arm by id', { note })
   let before = await observe(tb)
@@ -425,8 +441,49 @@ a01Row('A01-10', 'arm after create', 'a card created by taskboard_add (unarmed) 
   assert.deepEqual([doneCard.watch?.kind, doneCard.watch?.taskId, doneCard.watch?.state], ['taskDone', source, WATCH.state.armed], json(doneCard.watch))
 })
 
+// ================================================================= plan step 3: a new unarmed card awaits main, after its brief
+a01Row('A01-R13', 'held handoff, then main', 'with the watching card\'s taskSessions.create held: the card is stored unarmed (no watch, no new hook), its create is in flight with its brief, it is not bound yet, taskboard_add has not returned and no subagent started; released, taskboard_add returns handoff {ok: true, taskSessionId} with the card bound; at main\'s next stop the board wakes main for it with the Why "' + WATCH_WAKE.unarmed + '"', async (tb) => {
+  const it = watchItem('held', { note: 'fbtest held reaction ' + unique() })
+  await tb.call('s04Script', { entries: [[it.mark, { kind: S04_CORE.answer.ok, hold: true }]] })
+  const before = await observe(tb)
+  const mark = await tb.noticeMark()
+  const key = 'a01-held-' + unique()
+  await tb.call('s04ToolStart', { key, sessionId: tb.manager, name: TOOL.add, args: { tasks: [it.task] } })
+  assert.ok(await until(async () => (await tb.call('s04Held')).length === 1, WAIT.untilMs, WAIT.pollMs), 'the card\'s create is in flight and held')
+  const stored = (await tb.storedBoard()).tasks.filter((t) => t.title === it.task.title)
+  assert.equal(stored.length, 1, 'the card was committed before its handoff: ' + json(stored))
+  const id = stored[0].id
+  const [call] = await tb.call('s04Calls', { from: before.creates })
+  assert.deepEqual([call?.request?.taskId, call?.settled], [id, false], 'its create carries its id and has not answered: ' + json(call))
+  assert.ok(json(call.request.brief).includes(it.task.note), 'the held brief carries the reaction')
+  const held = await observe(tb)
+  assert.deepEqual([held.starts, held.children, held.hooks], [before.starts, before.children, before.hooks], 'while held: no subagent start, no child call, no new hook')
+  assertUnarmed(await tb.task(id), 'while held')
+  assert.equal(await tb.call('s04Bound', { taskId: id }), null, 'not bound before its create answers')
+  assert.equal(await tb.call('s04ToolDone', { key }), false, 'taskboard_add waits for the handoff')
+  // Whether main may be woken while it is still inside taskboard_add is core's wake driver's to decide (DESIGN §41.3 A01:
+  // a board wake reaches main only when it is idle or with a later step's input). This harness's fake core records every
+  // queued notice and runs no real main turn around the call, so it cannot show that withholding; the board side may
+  // already queue the card's wake at the commit, and that is not asserted either way here.
+  assert.equal(await tb.call('s04Release', { marker: it.mark }), 1)
+  const out = await tb.call('s04ToolSettled', { key })
+  assert.ok(!out.missing && !out.threw, json(out))
+  const [entry] = assertShape(out.value, 1)
+  const after = await tb.call('s04Calls', { from: before.creates })
+  assert.deepEqual([entry.id, entry.handoff], [id, { ok: true, taskSessionId: after[0].sessionId }], 'handoff: ' + json(entry))
+  assert.equal(await tb.call('s04Bound', { taskId: id }), after[0].sessionId, 'bound to its task Session')
+  assertUnarmed(await tb.task(id), 'after the handoff')
+  const stop = await tb.noticeMark()
+  await tb.ownerTurn()
+  const wakes = await tb.wakesOf(id, stop)
+  assert.ok(wakes.some((n) => String(n.text).includes(WATCH_WAKE.unarmed)), 'main\'s next stop wakes it for the new unarmed card: ' + json(wakes.map((n) => n.text)))
+  assert.ok((await tb.wakesOf(id, mark)).every((n) => String(n.text).includes(WATCH_WAKE.unarmed)), 'every wake naming the card gives the unarmed Why')
+  const final = await observe(tb)
+  assert.deepEqual([final.starts, final.hooks], [before.starts, before.hooks], 'still no subagent start and no hook')
+})
+
 // ================================================================= R8: no taskSessions member
-row(sharedWorld('tb-a01-no-sessions'), 'A01-11', 'no taskSessions', 'without the core member taskSessions, a watching and a work card are created and each handoff is {ok: false, code: task-session-unavailable}; the watching card is unarmed', async (tb) => {
+row(sharedWorld('tb-a01-no-sessions'), 'A01-R11', 'no taskSessions', 'without the core member taskSessions, a watching and a work card are created and each handoff is {ok: false, code: task-session-unavailable}; the watching card is unarmed', async (tb) => {
   const items = [watchItem('unavailable watch', { note: 'fbtest reaction' }), workItem('unavailable work')]
   const created = assertShape(await tb.ok(TOOL.add, { tasks: items.map((i) => i.task) }), 2)
   for (const entry of created) assert.deepEqual(entry.handoff, { ok: false, code: A01.unavailable }, entry.id)
@@ -436,7 +493,7 @@ row(sharedWorld('tb-a01-no-sessions'), 'A01-11', 'no taskSessions', 'without the
 })
 
 // ================================================================= R3: the open-task cap (the board's service over its real store)
-test('A01-12: open-task cap 2 with one open work task: two watching cards in one call (cap + 1) are limit-reached on tasks; one (exactly the cap) is accepted, unarmed, no hook; then a watching or a work card (cap + 1) is limit-reached; nothing is written by a refusal; dropping the watching card makes room', async (t) => {
+test('A01-R12: open-task cap 2 with one open work task: two watching cards in one call (cap + 1) are limit-reached on tasks; one (exactly the cap) is accepted, unarmed, no hook; then a watching or a work card (cap + 1) is limit-reached; nothing is written by a refusal; dropping the watching card makes room', async (t) => {
   const w = await v4World(t, { limits: { openTasks: 2 } })
   await w.addOne('fbtest a01 cap work')
   const watching = (label) => watchItem(label).task

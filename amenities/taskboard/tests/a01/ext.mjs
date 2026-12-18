@@ -3,7 +3,8 @@
  * taskSessions.create, its recorded calls and the board's port bindings) plus a counter of DSH subagent starts.
  * The counter wraps the host's own subagents service method (startActivation, on the service's class prototype, since
  * ctx.get answers a tracing proxy whose methods are re-bound on each read) and calls through to it unchanged: it
- * observes whether the board starts a subagent, it never answers in its place. Harness only.
+ * observes whether the board starts a subagent, it never answers in its place. Harness only. The wrap is never
+ * uninstalled: it lives only in this test file's own child DSH world, which stops with the file.
  */
 import { ops as s04Ops } from '../s04/ext.mjs'
 
