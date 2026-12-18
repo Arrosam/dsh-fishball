@@ -35,7 +35,8 @@
  * not wait for its wake migration (fishball-taskboard's `boardQueue.open()` resolves only after this
  * recovery) to register. A change of the client metadata URL or `identity.id` reconnects every link;
  * a change of `identity.name` asks every pairing to send it (R-NAME-03); a change of the instance's
- * target reconnects the parent; a change of `model` is applied to the live manager; a change of the
+ * target reconnects the parent; a change of `model` is applied to the live manager and to every open
+ * task Session after its current turn (S07, manager/task-model.js); a change of the
  * quick access URL is offered to every target, the parent included (targets/offer.js).
  */
 import path from 'node:path'
@@ -65,6 +66,7 @@ import { createManagerService, RETIRED_MAIL } from '../manager/service.js'
 import { createManagerSession } from '../manager/session.js'
 import { createTaskSessions } from '../manager/task-session.js'
 import { createTaskHandoff } from '../manager/task-handoff.js'
+import { createTaskModels } from '../manager/task-model.js'
 import { TASK_SESSIONS, createTaskSessionsMember } from '../manager/task-sessions-member.js'
 import { PENDING_REQUESTS, watchPendingRequests } from '../manager/pending-requests.js'
 import { attachPrivateSkills } from '../manager/skills.js'
@@ -218,12 +220,15 @@ export async function apply(ctx, config) {
   // service's task setup with the id the board preset, then bound to its card through the board's port and given
   // its brief (task-handoff.js). Only the board reaches it (task-sessions-member.js).
   // Its wake lane (Q03) is prepared in that setup, before DSH releases input, and bound once DSH published it.
+  // Its model follows main's effective selection from that setup on, before its first input (S07).
+  const taskModels = createTaskModels({ effective: session.effectiveModel, sync: session.syncModel })
   const taskSessions = createTaskSessionsMember(ctx, createTaskHandoff(ctx, {
     sessions: createTaskSessions(ctx, {
       model: () => session.currentModel(),
       async setup(agentCtx, live, request) {
         await service.setupTask(agentCtx, live, request)
         recipients.prepareTask(agentCtx, live)
+        await taskModels.follow(agentCtx, live)
       },
       published: recipients.publishTask,
     }),
@@ -450,7 +455,7 @@ export async function apply(ctx, config) {
   ctx.provide(MAIN.service, instance)
   ctx.provide(STATUS_MODEL.serviceName, status)
 
-  followSettings(ctx, { targets, session, setting, clientId, warn })
+  followSettings(ctx, { targets, session, taskModels, setting, clientId, warn })
 
   // The instance must be discoverable for plugins to register. Publication to the driver is
   // separate: do not dispatch while the ledger, journal or legacy answer claims are restoring.
@@ -638,7 +643,7 @@ function idInForce(read, generated, logger) {
  * fields through DSH's loader event, the instance's child settings through the settings document
  * event. Each change is compared with the last value seen, so an unrelated save changes nothing.
  */
-function followSettings(ctx, { targets, session, setting, clientId, warn }) {
+function followSettings(ctx, { targets, session, taskModels, setting, clientId, warn }) {
   // The effective id, so saving the generated one at the first start is no change.
   const snapshot = () => JSON.stringify([setting('metadataUrl'), clientId()])
   let linkKey = snapshot()
@@ -655,7 +660,11 @@ function followSettings(ctx, { targets, session, setting, clientId, warn }) {
     // The instance's target (the parent's URL) and its presence are read by the collection itself.
     targets.settingsChanged({ link, name, quickAccess: quickAccessChanged() })
     const nextModel = JSON.stringify(setting('model'))
-    if (nextModel !== modelKey) { modelKey = nextModel; void session.applyModel().catch(warn(MAIN.text.model)) }
+    if (nextModel !== modelKey) {
+      modelKey = nextModel
+      void session.applyModel().catch(warn(MAIN.text.model))
+      void taskModels.changed().catch(warn(MAIN.text.model))
+    }
   }
   ctx.on(MAIN.event.volatileUpdate, changed)
   ctx.on(MAIN.event.settingsUpdated, changed)

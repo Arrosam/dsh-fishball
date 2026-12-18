@@ -112,8 +112,9 @@ export function createTaskSessions(ctx, options) {
   /**
    * DSH's default model, followed live as DSH's controller does for an ordinary session
    * (`agentOptions`): `agents.create` itself applies no default. These accessors are read until the
-   * Session records its first request, after which it keeps that model like any DSH session; later
-   * model changes are S07's (follow main).
+   * Session records its first request or a selection. Core's task setup selects main's effective model
+   * before the first input and follows later changes (S07, task-model.js), so these accessors only
+   * cover a composition without that setup.
    */
   function followDefault() {
     const current = () => ctx.get(TASK_SESSION.services.defaultModel)?.currentSelection()
