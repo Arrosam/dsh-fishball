@@ -55,6 +55,18 @@ export function settleCompletion(doc, taskId, reviewId) {
   const { [COMPLETION.pending]: _pending, ...settled } = fact
   return { ...doc, facts: { ...doc.facts, [noticeId]: settled } }
 }
+/**
+ * L09: a displaced approval journal names its own original review id; when recovery finally records that close it
+ * settles that fact even if a later close of the same task (e.g. its Project deletion) has since cleared the task's
+ * current approval wake marker. The fact key and task id still pin it to this one approved decision.
+ */
+export function settleRecoveredCompletion(doc, taskId, reviewId) {
+  const noticeId = SCHEDULE.notice.owner + reviewId
+  const fact = doc.facts?.[noticeId]
+  if (fact?.[COMPLETION.pending] !== true || fact.taskIds?.[0] !== taskId) return doc
+  const { [COMPLETION.pending]: _pending, ...settled } = fact
+  return { ...doc, facts: { ...doc.facts, [noticeId]: settled } }
+}
 /** Legacy approval journals predate the stored review id: settle only the task's current pending approval fact. */
 export function settlePendingCompletion(doc, taskId) {
   const noticeId = doc.wakes?.[taskId]?.approval

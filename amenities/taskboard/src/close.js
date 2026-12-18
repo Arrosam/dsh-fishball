@@ -16,7 +16,7 @@ import { newId } from './board-context.js'
 import { TASK_SESSION } from './constants/persistence.js'
 import { claimOf } from './projects.js'
 import { serialQueue } from './store.js'
-import { CLOSE_INTENT, applyCloseIntent, settleCompletion, settlePendingCompletion } from './whole-close.js'
+import { CLOSE_INTENT, applyCloseIntent, settlePendingCompletion, settleRecoveredCompletion } from './whole-close.js'
 import { CLOSE_TEXT, OWNER_TEXT } from './wake.js'
 
 export { isClosed }
@@ -694,7 +694,7 @@ export function createCloseService({ board, instance, scheduler }) {
         if (!outcome.overtaken) recorded = withActivity(recorded, taskId, ACTIVITY.owner, OWNER_TEXT.dropActivity(outcome.results), outcome.at)
       } else if (intentNow?.kind === CLOSE_SOURCE.ownerApprove) {
         if (!outcome.overtaken) recorded = withActivity(recorded, taskId, ACTIVITY.owner, OWNER_TEXT.approveActivity(outcome.results), outcome.at)
-        recorded = settleCompletion(recorded, taskId, intentNow.reviewId)
+        recorded = settleRecoveredCompletion(recorded, taskId, intentNow.reviewId)
       }
       if (approvalSettled && intentNow?.kind !== CLOSE_SOURCE.ownerApprove) recorded = settlePendingCompletion(recorded, taskId)
       return recorded
