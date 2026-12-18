@@ -34,7 +34,7 @@ export function ops(input) {
   const { ctx, world, model } = input
   const base = coreOps(input)
   const instance = () => ctx.get(CORE_WORLD.services.instance)
-  const state = { board: null, bindings: new Map(), port: false, handles: new Map() }
+  const state = { board: null, bindings: new Map(), port: false }
 
   /** The stand-in board: binds what core asks it to and answers T03's lookups and Q04's standing from that table. */
   function ensurePort() {
@@ -54,7 +54,6 @@ export function ops(input) {
     state.board ??= loadCaller(await rootContext(ctx), F06A.board)
     const { instance: board } = await state.board
     const { sessionId, handle } = await board.taskSessions.create({ taskId, brief: F06A.brief(taskId) })
-    state.handles.set(sessionId, handle)
     const ended = await until(async () => (await world.logEvents(sessionId)).some((e) => e.type === D.turnEnd), F06A.budget.turnMs, F06A.budget.pollMs)
     if (!ended) throw new Error('the brief turn of ' + sessionId + ' did not end')
     await world.whenIdle(handle.agent)
@@ -85,7 +84,7 @@ export function ops(input) {
       ensurePort()
       const tasks = {}
       for (const taskId of taskIds) tasks[taskId] = await createTask(taskId)
-      return { mainId, tasks, bindings: Object.fromEntries(state.bindings) }
+      return { mainId, tasks }
     },
     /** One own_schedule_create call by `sessionId`'s own Agent on DSH's native tool entry. */
     async ownCreate({ sessionId, args }) {

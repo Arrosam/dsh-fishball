@@ -15,6 +15,10 @@ export const F06A = Object.freeze({
   /** The stand-in board's Q04 standing: generation 1, open (fixture data). */
   generation: 1,
   brief: (taskId) => [{ type: 'text', text: 'fbtest F06a harness brief for task ' + taskId }],
-  dsh: Object.freeze({ idle: 'idle', userMessage: 'user/message', turnStart: 'turn/start', turnEnd: 'turn/end', toolRole: 'tool', callType: 'tool-call', encoding: 'utf8' }),
+  /** DSH's words: Agent and schedule status, schedule target kind, log event types, message roles. */
+  dsh: Object.freeze({
+    idle: 'idle', active: 'active', ended: 'ended', sessionTarget: 'session',
+    userMessage: 'user/message', turnStart: 'turn/start', turnEnd: 'turn/end', toolRole: 'tool', userRole: 'user', callType: 'tool-call', encoding: 'utf8',
+  }),
   budget: Object.freeze({ turnMs: 60_000, pollMs: 50 }),
 })
