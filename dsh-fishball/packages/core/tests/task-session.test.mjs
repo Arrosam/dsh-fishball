@@ -50,6 +50,15 @@ const S01 = Object.freeze({
   /** Steps of S01-3: plain user turns, one turn with a tool step, then more turns. */
   steps: 4, unknownTool: 'fbtest_s01_no_such_tool',
   root: 'fbtest-s01',
+  /** IPC stand-ins for model() answering no selection (task-session-world.mjs TASK_WORLD.modelValue). */
+  modelValue: Object.freeze({ undefined: '$undefined', null: '$null' }),
+  /** The task preset's own row in core's patch (cordis.patch.yml), switched off as the owner's Plugins page would. */
+  presetRow: 'preset-fishball-task',
+  /**
+   * fishball-heartbeat switched on for this world (both timer settings set; an hour, so no tick fires
+   * during the file): the positive control that main gets a heartbeat view while a task never does.
+   */
+  heartbeat: Object.freeze({ id: 'fishball-heartbeat', config: Object.freeze({ intervalSeconds: 3600, maxConsecutive: 1 }) }),
 })
 const OPTIONS = Object.freeze({ timeout: 240_000 })
 const ROUTABLE = Object.freeze({ provider: FAKE.provider, model: FAKE_MODELS.b })
@@ -62,7 +71,7 @@ const userTexts = (events, kind) => events.filter((e) => e.type === S01.userMess
 /** One world for the file: main activated, then given a turn whose user message carries MAIN only. */
 const W = {}
 before(async () => {
-  W.h = await bootCore(undefined, { extension: S01.extension })
+  W.h = await bootCore(undefined, { extension: S01.extension, homePatch: [S01.heartbeat] })
   W.cwd = (await W.h.call('info')).cwd
   W.mainId = (await W.h.call('ensure')).id
   W.mainMarker = marker('main')
@@ -158,7 +167,8 @@ test('S01 DT factory: a ctx without get() or options without a model function th
 test('S01-1 nine concurrent creates: nine distinct ordinary sessions without a parent; main id and chat.json byte-identical', OPTIONS, async () => {
   await assertMainUnchanged('before')
   const { cwd, ids } = await createNine('s01-1')
-  assert.deepEqual(await W.h.call('fileFacts', { file: cwd }), { exists: true, dir: true, real: (await W.h.call('fileFacts', { file: cwd })).real }, 'the missing folder was made')
+  const made = await W.h.call('fileFacts', { file: cwd })
+  assert.deepEqual([made.exists, made.dir], [true, true], 'the missing folder was made')
   for (const id of ids) await assertOrdinaryHeader(id, cwd, id)
   for (const id of ids) {
     const facts = await W.h.call('presetFacts', { sessionId: id })
@@ -281,12 +291,29 @@ test('S01 EP/BVA cwd: missing, empty, relative or non-string → TypeError rejec
   await W.h.call('mkdir', { dir: existing })
   const missing = dir('missing', 'a', 'b', 'c')
   assert.equal((await W.h.call('fileFacts', { file: dir('missing') })).exists, false, 'harness: missing starts missing')
-  for (const [label, cwd] of [['existing folder', existing], ['missing nested folder', missing]]) {
+  // Non-canonical spellings of an absolute folder: the header records the canonical (real) path.
+  const target = dir('link-target')
+  await W.h.call('mkdir', { dir: target })
+  const link = dir('links', 'to-target')
+  assert.equal(await W.h.call('symlink', { target, link }), true, 'harness: a symlinked folder')
+  const dotsBase = dir('dots', 'x')
+  await W.h.call('mkdir', { dir: dotsBase })
+  const dotsExisting = dir('dots', 'y-existing')
+  await W.h.call('mkdir', { dir: dotsExisting })
+  // path.join would normalise the '..' away, so the spelling is concatenated.
+  const viaDots = (name) => dotsBase + path.sep + '..' + path.sep + name
+  const rows = [
+    ['existing folder', existing], ['missing nested folder', missing], ['symlinked folder', link],
+    ["'x/../y' to an existing folder", viaDots('y-existing')], ["'x/../y' to a missing folder", viaDots('y-missing')],
+  ]
+  for (const [label, cwd] of rows) {
     const { results: [out] } = await W.h.call('create', { cwd })
     assertCreated(out, label)
     assert.equal((await W.h.call('fileFacts', { file: cwd })).dir, true, `${label}: the folder exists`)
-    await assertOrdinaryHeader(out.sessionId, cwd, label)
+    const header = await assertOrdinaryHeader(out.sessionId, cwd, label)
+    assert.ok(!header.cwd.includes(path.sep + '..' + path.sep) && header.cwd !== link, `${label}: header cwd ${header.cwd} is canonical`)
   }
+  assert.equal((await W.h.call('fileFacts', { file: dir('dots', 'y-missing') })).dir, true, "the 'x/../y' folder was made at y")
   await assertMainUnchanged('after the cwd rows')
 })
 
@@ -347,6 +374,69 @@ test("S01 model: main's selection is the task's model, read again on each create
   assert.deepEqual(models, [[ROUTABLE.model], [DEFAULT_ROUTE.model], [ROUTABLE.model]])
 })
 
-test("S01 model: model() answering undefined leaves DSH's default model (the world's default is the scripted test-model)", OPTIONS, async () => {
-  assert.deepEqual(await modelsOf('default', [null]), [[FAKE.model]])
+test("S01 model EP: model() answering undefined or null leaves DSH's default model (the world's default is the scripted test-model)", OPTIONS, async () => {
+  assert.deepEqual(await modelsOf('default', [S01.modelValue.undefined, S01.modelValue.null]), [[FAKE.model], [FAKE.model]])
+})
+
+// DSH's own sessions record the model on their first turn: a session that already ran one keeps it after
+// the default changes (observed on 0.3.0-rc.2 for a session DSH's controller made), so the requirement
+// is read as create → change the default → the next (first) turn.
+test("S01 model ST: a task created on DSH's default (undefined or null) runs its next turn on agentDefaultModel's selection changed after create", OPTIONS, async () => {
+  const DEFAULT_ROUTE = Object.freeze({ provider: FAKE.provider, model: FAKE.model })
+  assert.deepEqual(await W.h.call('defaultModel', {}), DEFAULT_ROUTE, "harness: the world's default")
+  const ids = []
+  for (const selection of Object.values(S01.modelValue)) {
+    const { results: [out] } = await W.h.call('create', { cwd: dir('model', 'follow'), selection })
+    assertCreated(out, `follow ${selection}`)
+    ids.push(out.sessionId)
+  }
+  const modelOf = async (id, label) => {
+    const { requests, ends } = await W.h.call('taskTurn', { sessionId: id, text: marker(label) })
+    assert.ok(requests.length > 0, `${id} ${label}: reached no model; the turn ended ${json(ends)}`)
+    return [...new Set(requests.map((r) => r.model))]
+  }
+  // Control: an ordinary session DSH's own controller made without a model, over the same change.
+  const control = await W.h.call('dshSession', { cwd: dir('model', 'control') })
+  const controlModel = async (label) => [...new Set((await W.h.call('turn', { sessionId: control, text: marker(label) })).map((r) => r.model))]
+  try {
+    assert.deepEqual(await W.h.call('defaultModel', { selection: ROUTABLE }), ROUTABLE, 'harness: DSH took the new default')
+    const controlAfter = await controlModel('control-after')
+    for (const id of ids) assert.deepEqual(await modelOf(id, 'after'), [ROUTABLE.model], `${id} follows the new default (DSH's own session made before the change: ${json(controlAfter)})`)
+  } finally {
+    await W.h.call('defaultModel', { selection: DEFAULT_ROUTE })
+  }
+})
+
+test('S01 heartbeat: with fishball-heartbeat on, main answers the heartbeat view and no task Agent ever does', OPTIONS, async () => {
+  assert.deepEqual(await W.h.call('heartbeatView', {}), { present: true, isCurrent: 'function' }, "control: main's heartbeat view")
+  const { results } = await W.h.call('create', { count: 2, cwd: dir('heartbeat'), selection: ROUTABLE })
+  for (const out of results) {
+    assertCreated(out, 'heartbeat')
+    assert.deepEqual(await W.h.call('heartbeatView', { sessionId: out.sessionId }), { present: false, isCurrent: 'undefined' }, `${out.sessionId} fresh`)
+    // A finished turn is what arms a heartbeat; still none attaches to the task.
+    await W.h.call('taskTurn', { sessionId: out.sessionId, text: marker('heartbeat-turn') })
+    assert.deepEqual(await W.h.call('heartbeatView', { sessionId: out.sessionId }), { present: false, isCurrent: 'undefined' }, `${out.sessionId} after a turn`)
+  }
+  assert.deepEqual(await W.h.call('heartbeatView', {}), { present: true, isCurrent: 'function' }, "main's view is unchanged")
+})
+
+// Last in the file: it switches the task preset row off and on again.
+test('S01 ST preset: while fishball-task cannot be resolved create rejects and makes no folder; once it resolves again create succeeds', OPTIONS, async () => {
+  const off = dir('preset-off', 'missing')
+  try {
+    assert.equal(await W.h.call('setRowEnabled', { id: S01.presetRow, enabled: false }), true)
+    const resolved = await W.h.call('presetResolves', { id: S01.preset })
+    assert.equal(resolved.resolves, false, `harness: fishball-task unresolvable after its row is off: ${json(resolved)}`)
+    const { results: [out], before: liveBefore, after: liveAfter } = await W.h.call('create', { cwd: off, selection: ROUTABLE })
+    assert.equal(out.status, 'rejected', `create without the preset: ${json(out)}`)
+    assert.equal(out.sync, false, 'a rejection, not a throw')
+    assert.equal(liveAfter, liveBefore, 'no session was created')
+    assert.equal((await W.h.call('fileFacts', { file: dir('preset-off') })).exists, false, 'the missing folder was not made')
+  } finally {
+    await W.h.call('setRowEnabled', { id: S01.presetRow, enabled: true })
+  }
+  assert.equal((await W.h.call('presetResolves', { id: S01.preset })).resolves, true, 'harness: fishball-task resolves again')
+  const { results: [again] } = await W.h.call('create', { cwd: off, selection: ROUTABLE })
+  assertCreated(again, 'preset back')
+  await assertOrdinaryHeader(again.sessionId, off, 'preset back')
 })

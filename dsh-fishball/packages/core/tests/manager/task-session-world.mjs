@@ -26,6 +26,12 @@ export const TASK_WORLD = Object.freeze({
   record: Object.freeze(['fishball', 'chat.json']),
   nativeQuestion: 'user-questions/request', callType: 'tool-call', idle: 'idle', userKind: 'user',
   sessionEvent: 'session/event', turnEnd: 'turn/end',
+  /** core main's heartbeat bail (src/main/index.js WAKE.heartbeatView), answered by fishball-heartbeat's attached view. */
+  heartbeatView: 'fishball/heartbeat-view',
+  /** The world's launch overlay (fishball-test-helpers dsh-world WORLD.overlay) and DSH's default-model row in it. */
+  overlayFile: 'fbtest-world.overlay.yml', defaultModelRow: 'agent-default-model',
+  /** IPC stand-ins for what model() answers when it answers no selection. */
+  modelValue: Object.freeze({ undefined: '$undefined', null: '$null' }),
   /** IPC stand-ins for values JSON cannot carry. */
   omit: Object.freeze({ request: 'request', cwd: 'cwd' }),
   ctxKind: Object.freeze({ row: 'row', undefined: 'undefined', null: 'null', empty: 'empty', getNotFunction: 'get-not-function' }),
@@ -50,7 +56,9 @@ export function ops(input) {
   const load = async () => (mod ??= await importBound(W.module))
   const row = () => [...ctx.loader.entries()].find((e) => e.options?.name === W.mainRow && !e.disabled).fiber.ctx
   const liveCount = () => ctx.agents.list().length
-  const modelFn = (selection) => () => (selection ?? undefined)
+  /** What model() answers for one IPC selection (a stand-in, or a {provider, model} object). */
+  const selectionOf = (selection) => selection === W.modelValue.null ? null : selection === W.modelValue.undefined || selection === undefined ? undefined : selection
+  const modelFn = (selection) => () => selectionOf(selection)
 
   /** The settled outcome of one create(request): never throws; records a synchronous throw apart. */
   async function settle(tasks, request) {
@@ -134,7 +142,7 @@ export function ops(input) {
      * `count` concurrent create({cwd}) calls through ONE factory over the row context (minus `hidden`
      * services); `omit` drops the request or its cwd. Answers each outcome and the live Agent counts.
      */
-    async create({ count = 1, cwd, omit = null, selection = null, hidden = [] }) {
+    async create({ count = 1, cwd, omit = null, selection = W.modelValue.undefined, hidden = [] }) {
       const m = await load()
       const tasks = m.createTaskSessions(isolated(hidden), { model: modelFn(selection) })
       const request = omit === W.omit.request ? undefined : omit === W.omit.cwd ? {} : { cwd }
@@ -152,7 +160,7 @@ export function ops(input) {
       const tasks = m.createTaskSessions(row(), { model: () => current.value })
       const results = []
       for (const selection of selections) {
-        current.value = selection ?? undefined
+        current.value = selectionOf(selection)
         results.push(await settle(tasks, { cwd }))
       }
       return results
@@ -210,6 +218,39 @@ export function ops(input) {
     },
     fileFacts: ({ file }) => ({ exists: fs.existsSync(file), dir: fs.existsSync(file) && fs.statSync(file).isDirectory(), real: fs.existsSync(file) ? fs.realpathSync(file) : null }),
     mkdir({ dir }) { fs.mkdirSync(dir, { recursive: true }); return fs.realpathSync(dir) },
+    symlink({ target, link }) { fs.mkdirSync(path.dirname(link), { recursive: true }); fs.symlinkSync(target, link); return fs.lstatSync(link).isSymbolicLink() },
+    /** The heartbeat view core main asks for, on a task's Agent or (no sessionId) on main's. */
+    heartbeatView({ sessionId }) {
+      const agent = sessionId === undefined ? ctx.agents.get(base.managerId()) : agentOf(sessionId)
+      const view = agent.ctx.bail(W.heartbeatView, agent)
+      return { present: view !== undefined && view !== null, isCurrent: typeof view?.isCurrent }
+    },
+    /**
+     * DSH's default model selection (agentDefaultModel). With `selection`, the world's launch overlay
+     * (which pins the default row, so DSH's own saveSelection refuses) is rewritten and DSH reconciles
+     * that row from disk, as it does after an overlay or config file edit; answers the live selection.
+     */
+    async defaultModel({ selection }) {
+      if (selection !== undefined) {
+        const file = path.join(world.home, W.overlayFile)
+        const rows = JSON.parse(fs.readFileSync(file, CORE_WORLD.encoding))
+        const row = rows.find((entry) => entry.id === W.defaultModelRow)
+        row.config = { ...row.config, ...selection }
+        fs.writeFileSync(file, JSON.stringify(rows, null, 2))
+        const { loadProfileDirectory, readProfilePatches, reconcileProfilePatches } = await importRuntime(CORE_WORLD.appBoot)
+        const { Context } = await importRuntime('cordis')
+        const context = ctx.profileContext
+        await reconcileProfilePatches(ctx[Context.root], readProfilePatches(CORE_WORLD.dshName, context, loadProfileDirectory(CORE_WORLD.dshName, context.dir, context.installAnchor)), CORE_WORLD.dshName, [W.defaultModelRow])
+        await until(() => ctx.agentDefaultModel?.currentSelection().model === selection.model, W.budget.settleMs, W.budget.pollMs)
+      }
+      return ctx.agentDefaultModel.currentSelection()
+    },
+    /** An ordinary session made by DSH's own session controller (no explicit model), as the GUI's New session does. */
+    async dshSession({ cwd }) { fs.mkdirSync(cwd, { recursive: true }); return (await ctx.sessionController.create({ cwd })).sessionId },
+    /** Whether DSH's preset registry resolves `id` now (a rejection or a reported failure is unresolvable). */
+    async presetResolves({ id }) {
+      try { const preset = await ctx.agentPresets.resolve(id); return { resolves: !preset?.failure, failure: preset?.failure ?? null } } catch (error) { return { resolves: false, failure: world.errorInfo(error) } }
+    },
     managerAgentId: () => ctx.agents.get(base.managerId())?.id ?? null,
   }
 }
