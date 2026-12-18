@@ -1754,14 +1754,27 @@ window.__ModuleLoader__.load({
         else entrance.detach()
         offEventSource = next?.subscribe(() => {
           entrance.observe(target, next)
-          if (next.getSnapshot().change.kind === BUBBLE_MOTION.change.replace) invalidateHistory()
+          if (next.getSnapshot().change.kind === BUBBLE_MOTION.change.replace) rereadHistory()
         })
       }
-      function invalidateHistory() {
+      /**
+       * The same Session's event window was replaced (DSH reopens it after a reconnect, buffers it
+       * when the view is left, or rebaselines its assistant stream mid-turn). Row 10 (U06, the owner,
+       * 2026-12-18: adopt what is already shown, respond only to later increments): the replies on
+       * screen stay, because the boundary that selects them is one durable record per Session id
+       * (core's direct-reply.js writes it once), so a replacement window of the same Session cannot
+       * change it; clearing it here made every direct reply vanish until the re-read answered, and the
+       * reader's place jump. The re-read still runs, and a response issued before the replacement is
+       * dropped (historyGeneration), so only an answer for the new window is applied.
+       */
+      function rereadHistory() {
         historyGeneration += 1
-        cutover.set(null)
-        // A response issued for an older event window must not classify a replacement log.
         void (lookup ?? Promise.resolve()).then(() => refresh())
+      }
+      /** Another Session or event source: its replies must not be classified with this boundary. */
+      function invalidateHistory() {
+        cutover.set(null)
+        rereadHistory()
       }
       function syncViewVisibility() {
         const target = manager.get()
@@ -1809,7 +1822,11 @@ window.__ModuleLoader__.load({
           // A successful answer from the child's own route proves this document is the
           // child's origin; only then may the child's shortcut preferences be written.
           shortcuts.start()
-          cutover.set(value.boundary)
+          // One frozen boundary per Session id (core's direct-reply.js): a null answer for the Session
+          // whose boundary is already known means "not published yet" (the core row is still activating
+          // after a reconnect), never "changed", so it must not hide the replies already shown (row 10).
+          const known = cutover.get()
+          cutover.set(value.boundary ?? (known?.sessionId === value.id ? known : null))
           manager.set(value.id)
           answered.set(true)
           mark()
