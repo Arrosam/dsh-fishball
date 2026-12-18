@@ -171,6 +171,15 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
     })
   }
 
+  /** L04: only the approval's own fully recorded close (after any required archive verified) releases its completion fact. */
+  function settleCompletion(doc, taskId, reviewId) {
+    const noticeId = SCHEDULE.notice.owner + reviewId
+    const fact = doc.facts?.[noticeId]
+    if (fact?.[COMPLETION.pending] !== true || fact.taskIds?.[0] !== taskId || doc.wakes?.[taskId]?.approval !== noticeId) return doc
+    const { [COMPLETION.pending]: _pending, ...settled } = fact
+    return { ...doc, facts: { ...doc.facts, [noticeId]: settled } }
+  }
+
   /** Drop or Approve (`decision`: a review decision) as the shared close; the answer names what was done to each session. */
   async function ownerClose(close, args, decision) {
     let refused
@@ -201,7 +210,10 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
           return undefined
         }
       },
-      record: (doc, outcome) => close.record(doc, args.taskId, outcome),
+      record: (doc, outcome) => {
+        const recorded = close.record(doc, args.taskId, outcome)
+        return decision?.closed ? settleCompletion(recorded, args.taskId, args.reviewId) : recorded
+      },
       notice: (closed) => close.notice(closed),
     })
     const sessions = sessionsOut(done.results)
