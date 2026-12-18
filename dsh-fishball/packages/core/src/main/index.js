@@ -289,15 +289,18 @@ export async function apply(ctx, config) {
   // A tool registered through the agent's own `tools` goes with the X2 fiber (dsh-tools traces the
   // caller); every target's façade re-registers on its `tools/list`, so the mount's disposer is an
   // effect of that fiber.
-  ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.bridge, (agentCtx) => { agentCtx.effect(() => targets.mount(agentCtx.tools)) }))
+  /** A setup that mounts tools into the setup's own scope; `mount(tools)` returns their disposer. */
+  const mountingTools = (mount) => (agentCtx) => { agentCtx.effect(() => mount(agentCtx.tools)) }
+  ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.bridge, mountingTools(targets.mount)))
   ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.message, (agentCtx) => { registerMessageTools(agentCtx.tools) }))
   ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.questions, (agentCtx, live) => {
     agentCtx.tools.register(questions.toolFor(live.id))
     agentCtx.tools.register(questions.withdrawToolFor(live.id))
   }))
   ctx.effect(() => attachPrivateSkills(ctx, service.coreSetup))
-  ctx.effect(() => service.coreSetup.registerSetup(OWN_SCHEDULE.setupId, (agentCtx) => { agentCtx.effect(() => ownSchedules.mountMain(agentCtx.tools)) }))
-  ctx.effect(() => service.coreSetup.registerTaskSetup(OWN_SCHEDULE.setupId, (agentCtx) => { agentCtx.effect(() => ownSchedules.mountTask(agentCtx.tools)) }))
+  // Each role's own schedules (F06): main's copies here; a task's in its task role setup (S03), behind the guard.
+  ctx.effect(() => service.coreSetup.registerSetup(OWN_SCHEDULE.setupId, mountingTools(ownSchedules.mountMain)))
+  ctx.effect(() => service.coreSetup.registerTaskSetup(OWN_SCHEDULE.setupId, mountingTools(ownSchedules.mountTask)))
   // Undecided managed-session requests at a turn end: one reminder to Fishball, never the user. It
   // names each target's callable answer tool, and leaves out requests an open card asks about.
   ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.pendingRequests, (agentCtx, live) => {
