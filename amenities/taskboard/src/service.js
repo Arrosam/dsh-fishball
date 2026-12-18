@@ -145,7 +145,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     /**
      * A task's follow-up on a worker (W01): only that task's active binding of exactly this worker on exactly this
      * target epoch, read from the board as it is now, before core sends anything. Every other case is one code, so a
-     * task learns nothing about another task's workers. A given step must be the binding's own (null when it has none).
+     * task learns nothing about another task's workers. The call's step must be the binding's own: a binding on a step
+     * needs that step named on every call (owner, 2026-12-18), and a binding without one takes none (absent or null).
      */
     workSession: portMethod(async ({ taskId, stepId, targetId, endpointEpoch, sessionId }) => {
       // Without a task id activeBindings would answer every task's bindings.
@@ -155,7 +156,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       const binding = activeBindings(store.read(), taskId).find((item) => sessionKey(item) === key)
       if (binding === undefined) throw refusal(CODE.workSessionNotBound, WORKER.sessionField)
       const boundStep = binding.stepId ?? null
-      if (stepId !== undefined && stepId !== boundStep) throw refusal(CODE.workSessionNotBound, WORKER.stepField)
+      if ((stepId ?? null) !== boundStep) throw refusal(CODE.workSessionNotBound, WORKER.stepField)
       return { ok: true, bindingId: binding.bindingId, stepId: boundStep }
     }),
   })

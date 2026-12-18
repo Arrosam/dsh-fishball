@@ -240,9 +240,10 @@ export interface FishballTaskSessionPort extends FishballTaskPort {
   taskIdForSession(taskSessionId: string): string | null
   /**
    * W01: whether the worker `sessionId` on `targetId`'s epoch `endpointEpoch` is an active work binding of
-   * `taskId` (and, when `stepId` is given, of that step; a binding without a step has step null). Reads only:
-   * no write, no remote call. Any other worker, an ended or detached binding, another target or epoch, or an
-   * unknown task is `TASK_WORK.refusal.notBound` (field `sessionId`, or `stepId` for a step mismatch), so
+   * `taskId` on exactly the call's step: a binding on a step needs that `stepId` on every call, and a binding
+   * without one takes none (absent or null). Reads only: no write, no remote call. Any other worker, an ended or
+   * detached binding, another target or epoch, or an unknown task is `TASK_WORK.refusal.notBound` (field
+   * `sessionId`; field `stepId` for a missing, extra or different step), so
    * the answer never tells one task about another's workers. A malformed `sessionId` is refused as
    * taskboard_attach refuses it.
    */
