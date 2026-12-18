@@ -152,6 +152,8 @@ function realShortcuts(page) {
  * - `react(React)` (FOOTER-LOGO) runs on the page's React before the page loads (e.g. brand-shell's withFishLogo);
  * - `session(method)` (UX-POLISH R3) answers the page's `/api/fishball/session` requests (GET, POST):
  *   a Response or a promise of one (a pending promise holds the lookup); the default answers the manager.
+ * - `element(path, tag)` (U06) makes the stand-in element a host ref receives (kept per render path); it may
+ *   answer undefined for the default stand-in. `rendered(path)` (U06) hears every host-with-ref path on each render.
  *
  * R4 (2026-11-30): each `log.conversationDefinitions` entry also holds the registered `definition`.
  *
@@ -163,16 +165,17 @@ function realShortcuts(page) {
  * calls), `styles()` (the text of every style rule or sheet the page mounted, through
  * `CSSStyleSheet` or a `<style>` element) and `html` (the `<html>` element's attributes).
  */
-export async function navPage(t, { lang = NAV_PAGE.langs[0], openFails = 0, holdConfig = false, failEdits = false, launcher = {}, width = NAV_PAGE.wideWidth, shell, translate, primitives: extraPrimitives = {}, prepare = () => {}, session, owner = {}, react = () => {} } = {}) {
+export async function navPage(t, { lang = NAV_PAGE.langs[0], openFails = 0, holdConfig = false, failEdits = false, launcher = {}, width = NAV_PAGE.wideWidth, shell, translate, primitives: extraPrimitives = {}, prepare = () => {}, session, owner = {}, react = () => {}, element, rendered } = {}) {
   // Host refs: a host element with a ref gets a stable stand-in element (React's commit does the
   // same), so a component that portals into another's element (the Settings launcher into the
   // nav's seat) can find it. `createPortal(node, container)` renders an `fbtest-portal` host node
   // carrying its container; `composed()` puts each portal's content where its container is.
   const elements = new Map()
   const hostRef = (at, tag, props) => {
+    rendered?.(at)
     const known = elements.get(at)
     // The stand-in holds no DOM descendants of its own (the shim's tree does), so its queries find none.
-    const el = known?.el ?? { tagName: tag.toUpperCase(), fbtestAt: at, contains: () => false, querySelector: () => null, querySelectorAll: () => [], getBoundingClientRect: () => ({ x: 0, y: 0, width: 0, height: 0 }), focus() {}, blur() {}, addEventListener() {}, removeEventListener() {} }
+    const el = known?.el ?? element?.(at, tag) ?? { tagName: tag.toUpperCase(), fbtestAt: at, contains: () => false, querySelector: () => null, querySelectorAll: () => [], getBoundingClientRect: () => ({ x: 0, y: 0, width: 0, height: 0 }), focus() {}, blur() {}, addEventListener() {}, removeEventListener() {} }
     if (known?.ref === props.ref) return
     elements.set(at, { el, ref: props.ref })
     if (typeof props.ref === 'function') queueMicrotask(() => props.ref(el))

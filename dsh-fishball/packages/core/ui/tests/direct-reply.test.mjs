@@ -390,12 +390,15 @@ test('message_user UI: already delivered bubbles remain visible while replacemen
   for (const notify of subscribers) notify()
   await chat.settle()
   assert.equal(requests, 1, 'replacing native history initiates a new cutoff lookup')
-  assert.deepEqual(chat.replies(), published, 'the lookup cannot hide settled sends or expose unverified direct replies')
+  // U06 D3 (2026-12-18): a replacement of the same Session's window on the same source keeps every reply
+  // already shown, the selected direct fallback included, while the cutoff is rechecked.
+  assert.deepEqual(chat.replies(), complete, 'the lookup hides neither settled sends nor the direct reply already shown')
   assert.deepEqual(chat.replies(NAV_PAGE.other), [], 'known settlements are still scoped to the manager')
 
   refresh.resolve(managerResponse(boundary))
   await chat.settle()
-  assert.deepEqual(chat.replies(), complete, 'rechecking the cutoff restores the fallback without re-sending messages')
+  assert.equal(requests, 1, 'the recheck is one lookup')
+  assert.deepEqual(chat.replies(), complete, 'rechecking the cutoff keeps the transcript complete without re-sending messages')
 })
 
 test('message_user UI: a copied tool result from compaction is not a separate send', async (t) => {
