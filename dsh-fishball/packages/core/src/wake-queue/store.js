@@ -122,10 +122,10 @@ const validSettled = (entry) => plain(entry) && validTarget(entry.target) && mat
   && Array.isArray(entry.members) && entry.members.length > 0
   && entry.members.every((member) => validRecord(member) && member.target.sessionId === entry.target.sessionId)
 
-/** An admitted, undispatched step: `delivery` (Q04) is the identity its handoff was claimed under, if any. */
+/** An admitted, undispatched step: `delivery` (Q04) is the identity a task handoff was claimed under, if any. */
 export const validRequest = (target, request) => plain(request) && matchesTarget(target, request.messageId) && text(request.sessionId)
   && (target.sessionId === undefined || request.sessionId === target.sessionId)
-  && (request.delivery === undefined || plain(request.delivery))
+  && (request.delivery === undefined || (plain(request.delivery) && target.sessionId !== undefined))
 
 // DSH returns the parsed snapshot by reference. Keep reopened records as immutable as new ones.
 function freezeTree(value) {

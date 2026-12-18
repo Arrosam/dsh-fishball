@@ -285,7 +285,7 @@ export interface FishballTaskSessionPort extends FishballTaskPort {
  * - `taskSessionId`: the committed Session (`taskSessionIdFor`), null while unbound;
  * - `generation`: the task's generation, a safe integer a reopen advances (not a model turn, not a Session's
  *   creation time); a card that never recorded one is in generation 1;
- * - `open`: false while the card is done or dropped, or while a close of it is in flight.
+ * - `open`: false while the task takes no deliveries: its card is done or dropped (a close in flight is L00's to mark).
  */
 export interface TaskStanding {
   readonly taskSessionId: string | null

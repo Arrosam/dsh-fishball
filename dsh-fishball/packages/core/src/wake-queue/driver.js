@@ -86,6 +86,8 @@ export const WAKE_DRIVER = Object.freeze({
   standing: Object.freeze({ current: 'current', held: 'held', retired: 'retired' }),
   /** The log's reason for withdrawing records of a current lane: they carry another delivery identity. */
   identityChanged: 'identity-changed',
+  /** The log's reason for giving up a continuation admitted in another Session incarnation (id or creation time). */
+  sessionChanged: 'session-changed',
   log: Object.freeze({
     name: 'fishball-core-wake',
     activateFailed: 'the wake queue could not activate Fishball (%s); it checks again later',
@@ -95,6 +97,8 @@ export const WAKE_DRIVER = Object.freeze({
     restoredKept: 'restored message %s carries the wake id prefix but no proof the queue owns it; it is left in place',
     listenerFailed: 'a turn-end listener failed (%s)',
     isolated: 'wake %s: %d member(s) this session no longer receives were withdrawn (%s)',
+    withheld: 'wake %s was withheld from its step at admission (%s)',
+    continuationDropped: 'the interrupted wake %s will not be resumed (%s)',
   }),
 })
 
@@ -112,6 +116,12 @@ const deliverable = (standing) => (record) => sameDelivery(record.delivery, stan
 const continues = (request, standing) => standing.state === STANDING.current && sameDelivery(request.delivery, standing.identity)
 /** …and the very Session incarnation it was admitted in. */
 const sameIncarnation = (request, agent) => agent.id === request.sessionId && agent.session.header?.createdAt === request.createdAt
+/** Whether `agent` may resume the continuation `request` now; else why not (a log reason). */
+function resumeRefusal(request, standing, agent) {
+  if (!sameIncarnation(request, agent)) return WAKE_DRIVER.sessionChanged
+  if (!continues(request, standing)) return standing.reason ?? WAKE_DRIVER.identityChanged
+  return undefined
+}
 const isDeck = ({ origin }) => origin === WAKE_ORIGIN.cardAnswer || origin === WAKE_ORIGIN.deckClose
 const isMail = (record) => record.origin === WAKE_ORIGIN.mail
 const withoutMail = (record) => !isMail(record)
@@ -202,6 +212,11 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       drained: new Map(),
       /** messageId → the delivery identity its handoff was claimed under (Q04), checked again at admission. */
       claims: new Map(),
+      /**
+       * The continuation request whose resume input a held lane took back out of a step (`admitCurrent`): that step's
+       * rejected turn must not finish it (`fold`), so it resumes once the lane is current again.
+       */
+      withheldRequest: undefined,
       /** Settlement writes in flight for this target; DSH's checkpoint waits for them. */
       writes: new Set(),
       listeners: new Set(),
@@ -302,8 +317,9 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     dismiss(lane, handoff.messageId, handoff.members.map(({ seq }) => seq), REASON.deliveryRetired)
   }
 
-  /** An admitted step's continuation is given up: no resume input will be sent for it. */
-  function dropRequest(lane, messageId) {
+  /** An admitted step's continuation is given up (`reason`, logged): no resume input will be sent for it. */
+  function dropRequest(lane, messageId, reason) {
+    warn(WAKE_DRIVER.log.continuationDropped, messageId, reason)
     if (lane.recovery?.messageId === messageId) lane.recovery = undefined
     track(lane, lane.queue.finishRequest(messageId))
   }
@@ -383,7 +399,9 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     // Held waits for its next change (a queue write, a publication, an idle edge, a recheck): no retry timer.
     if (standing.state === STANDING.held) return
     isolate(lane, standing)
-    if (needsResume(lane) && !continues(lane.recovery, standing)) dropRequest(lane, lane.recovery.messageId)
+    if (needsResume(lane) && !continues(lane.recovery, standing)) {
+      dropRequest(lane, lane.recovery.messageId, standing.reason ?? WAKE_DRIVER.identityChanged)
+    }
     if (standing.state === STANDING.retired) {
       disarmLane(lane)
       return pruneLane(lane)
@@ -495,7 +513,8 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
         if (standing.state !== STANDING.current) return postLane(lane)
         if (needsResume(lane)) {
           const { messageId } = lane.recovery
-          if (!sameIncarnation(lane.recovery, agent) || !continues(lane.recovery, standing)) return dropRequest(lane, messageId)
+          const refusal = resumeRefusal(lane.recovery, standing, agent)
+          if (refusal !== undefined) return dropRequest(lane, messageId, refusal)
           const id = WAKE_DRIVER.resumePrefix + messageId
           if (!restoredMessages(agent).some((copy) => copy.id === id)) {
             agent.followup(freezeWakeMessage(id, { items: [], content: [WAKE_DRIVER.resumeBlock] }))
@@ -580,7 +599,8 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
    * the lane is current and the message was claimed under exactly the identity the lane has now (a continuation: and
    * in the same Session incarnation). Any other such message leaves the step before a request is made; the step is
    * rejected when no input is left (DSH then closes the turn without a step). A held lane's members wait again; any
-   * other refusal withdraws them (`withhold`) and gives up the continuation.
+   * other refusal withdraws them (`withhold`) and gives up the continuation. A held continuation is kept: it becomes
+   * the lane's recovery again and the rejected turn's end does not finish it (`withheldRequest`).
    */
   function admitCurrent(lane, agent, decision) {
     let request
@@ -592,8 +612,15 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     const messages = decision.messages.filter((message) => {
       if (!ours(message)) return true
       if (message.id === resumeId) {
-        if (sameIncarnation(request, agent) && continues(request, standing)) return true
-        if (standing.state !== STANDING.held) dropRequest(lane, request.messageId)
+        const refusal = resumeRefusal(request, standing, agent)
+        if (refusal === undefined) return true
+        if (standing.state !== STANDING.held) {
+          dropRequest(lane, request.messageId, refusal)
+          return false
+        }
+        warn(WAKE_DRIVER.log.withheld, message.id, refusal)
+        lane.recovery = request
+        lane.withheldRequest = request.messageId
         return false
       }
       if (standing.state === STANDING.current && sameDelivery(lane.claims.get(message.id), standing.identity)) return true
@@ -606,6 +633,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
 
   /** A handed message refused at admission (`admitCurrent`): back to pending while held, else withdrawn. */
   function withhold(lane, messageId, standing) {
+    warn(WAKE_DRIVER.log.withheld, messageId, standing.reason ?? WAKE_DRIVER.identityChanged)
     handover.forget(messageId)
     if (standing.state === STANDING.held) return giveBack(lane, messageId)
     const seqs = lane.queue.members(messageId).map(({ seq }) => seq)
@@ -753,7 +781,10 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     } else if (event.type === HOST.turnEnd) {
       // A live turn end (including Stop) is not a process crash.
       const request = lane.queue.awaitingRequest()
-      if (request) {
+      // A continuation a held lane took back out of this turn's step was not resumed in it (Q04 `admitCurrent`).
+      const withheld = request !== undefined && lane.withheldRequest === request.messageId
+      lane.withheldRequest = undefined
+      if (request && !withheld) {
         if (lane.recovery?.messageId === request.messageId) lane.recovery = undefined
         track(lane, lane.queue.finishRequest(request.messageId))
       }
