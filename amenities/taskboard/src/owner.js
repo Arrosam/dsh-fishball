@@ -7,10 +7,10 @@ import { APPROVE, CLOSE_SOURCE, END_REASON, OWNER } from './constants/closes.js'
 import { HOST } from './constants/host.js'
 import { ACTIVITY, TEXT } from './constants/presentation.js'
 import { PROCEDURE } from './constants/procedures.js'
-import { TASK_SESSION } from './constants/persistence.js'
+import { LIMITS, TASK_SESSION } from './constants/persistence.js'
 import { COMPLETION, FACT_RECIPIENT, SCHEDULE } from './constants/scheduling.js'
 import { isWatching, SESSION_STATE, STATUS } from './constants/statuses.js'
-import { CODE, TRANSITION_CODE } from './constants/transitions.js'
+import { CODE, REOPEN_REASON, TRANSITION_CODE } from './constants/transitions.js'
 import { finalApprovalRefusal } from './rules.js'
 import { checkVersion, codePoints, invalid, isRecord, refusal, refusalValue, revisedTask, taskText, transitionError } from './input.js'
 import { activeBindings, factAddress, hasTaskSession, sessionsOf, settleProcedure, withActivity, withChange, withNotice, withStatus, withTask } from './tasks.js'
@@ -33,6 +33,9 @@ const reopenedChange = (task, advanceGeneration = false) => ({
 })
 /** L08: one stable owner-operation identity per task at the version the owner saw, so a replay cannot queue twice. */
 const reopenNoticeId = (taskId, expectedVersion) => [SCHEDULE.notice.reopen + taskId, expectedVersion].join(SCHEDULE.notice.separator)
+/** U13a: one settled first-message reopen per submission id, kept until the newest LIMITS.ownerReopens. */
+const ownerReopenOf = (doc, submissionId) => (doc.ownerReopens ?? []).find((record) => record.submissionId === submissionId)
+const withOwnerReopen = (doc, receipt) => ({ ...doc, ownerReopens: [...(doc.ownerReopens ?? []), receipt].slice(-LIMITS.ownerReopens) })
 /** L08: an undelivered old-generation board fact must not be retried under the reopened generation. */
 const withoutTaskFacts = (doc, taskId) => {
   if (!isRecord(doc.facts)) return doc
@@ -59,6 +62,14 @@ function instructionOf(value) {
   const text = value.trim()
   if (text === '' || OWNER.lineBreak.test(text) || codePoints(text) > OWNER.instructionChars) invalid('instruction')
   return text
+}
+
+/** U13a: the first-message reopen's stable submission identity: trimmed, 1–OWNER.submissionChars code points. */
+function submissionIdOf(value) {
+  if (typeof value !== 'string') invalid('submissionId')
+  const id = value.trim()
+  if (id === '' || codePoints(id) > OWNER.submissionChars) invalid('submissionId')
+  return id
 }
 
 const notAllowed = (task, to, hint, code = TRANSITION_CODE.notAllowed) => transitionError({
@@ -307,8 +318,9 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
     return { ...done, task: taskOut(args.taskId) }
   }
 
-  function reopenFailed(code) {
-    return refusal(CODE.reopenFailed, undefined, undefined, typeof code === 'string' && code !== '' ? { reason: code } : undefined)
+  function reopenFailed(sessionId, code, fallback = REOPEN_REASON.resumeFailed) {
+    const reason = typeof code === 'string' && code !== '' ? code : fallback
+    return refusal(CODE.reopenFailed, undefined, undefined, { sessionId, reason })
   }
 
   /**
@@ -317,11 +329,29 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
    * dropped task without them keeps the legacy path. Only a verified restore advances the generation, clears the
    * old generation's wake facts/latch and addresses the owner's new instruction to the task itself.
    */
-  async function reopenControlled(args, instruction) {
+  async function reopenControlled(args, instruction, submission = undefined) {
     const doc = board.read()
+    if (submission !== undefined) {
+      const prior = ownerReopenOf(doc, submission.id)
+      if (prior) {
+        if (prior.taskId !== args.taskId || prior.sessionId !== submission.sessionId
+          || prior.expectedVersion !== args.expectedVersion || prior.instruction !== instruction) {
+          throw refusal(CODE.stale, 'submissionId')
+        }
+        return {
+          ok: true, revision: doc.revision, task: taskOut(args.taskId),
+          submissionId: submission.id, noticeId: prior.noticeId,
+        }
+      }
+    }
     const task = taskAt(doc, args.taskId, args.expectedVersion)
     if (!isClosed(task)) throw notAllowed(task, [reopenedChange(task).status], OWNER.hint.open)
     const member = instance()?.[HOST.taskSessions]
+    if (submission !== undefined) {
+      if (!hasTaskSession(task)) throw refusal(CODE.taskSessionUnavailable, 'taskId')
+      if (task.taskSessionId !== submission.sessionId) throw refusal(CODE.stale, 'sessionId')
+      if (typeof member?.reopen !== 'function') throw reopenFailed(task.taskSessionId, REOPEN_REASON.unavailable)
+    }
     if (!hasTaskSession(task)) {
       if (task.status === STATUS.dropped) return legacyReopen(args, instruction)
       throw refusal(CODE.taskSessionUnavailable, 'taskId')
@@ -330,13 +360,14 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
     if (typeof member?.reopen !== 'function') return legacyReopen(args, instruction)
     const sessionId = task.taskSessionId
     const generation = taskGeneration(task)
+    const noticeId = reopenNoticeId(task.id, args.expectedVersion)
     if (closes.closingFor(task.id, { taskSessionId: sessionId, generation }, doc)) throw refusal(CODE.unavailable)
     let answer
     try { answer = await member.reopen({ taskId: task.id, sessionId, generation }) }
-    catch (error) { throw reopenFailed(typeof error?.code === 'string' ? error.code : undefined) }
-    if (answer?.ok !== true) throw reopenFailed(answer?.code)
+    catch (error) { throw reopenFailed(sessionId, typeof error?.code === 'string' ? error.code : undefined) }
+    if (answer?.ok !== true) throw reopenFailed(sessionId, answer?.code)
     if ((answer.taskId !== undefined && answer.taskId !== task.id) || (answer.sessionId !== undefined && answer.sessionId !== sessionId)
-      || (answer.generation !== undefined && answer.generation !== generation + TASK_SESSION.generationStep)) throw reopenFailed()
+      || (answer.generation !== undefined && answer.generation !== generation + TASK_SESSION.generationStep)) throw reopenFailed(sessionId, REOPEN_REASON.mismatch)
     const done = await board.write((liveDoc, at) => {
       const current = taskAt(liveDoc, args.taskId, args.expectedVersion)
       if (!isClosed(current)) throw notAllowed(current, [reopenedChange(current).status], OWNER.hint.open)
@@ -353,13 +384,19 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
       next = withActivity(next, current.id, ACTIVITY.owner, OWNER_TEXT.reopenActivity(instruction), at)
       const text = OWNER_TEXT.reopenTaskNotice(instruction)
       const noticed = withNotice(withoutTaskFacts(next, current.id), {
-        noticeId: reopenNoticeId(current.id, args.expectedVersion), taskIds: [current.id], text, wake: true, instruction: true,
+        noticeId, taskIds: [current.id], text, wake: true, instruction: true,
         repeatText: OWNER_TEXT.reopenInstruction(instruction), ...factAddress(reopened),
       })
       // A verified reopen starts a new generation; the old generation's owner-Stop latch must not hold its instruction.
-      return { doc: taskResumed(noticed, current.id, sessionId).doc ?? noticed }
+      const resumed = taskResumed(noticed, current.id, sessionId).doc ?? noticed
+      return { doc: submission === undefined ? resumed : withOwnerReopen(resumed, {
+        submissionId: submission.id, taskId: current.id, sessionId, expectedVersion: args.expectedVersion, instruction, noticeId,
+      }) }
     })
-    return { ...done, task: taskOut(args.taskId) }
+    return {
+      ...done, task: taskOut(args.taskId),
+      ...(submission === undefined ? {} : { submissionId: submission.id, noticeId }),
+    }
   }
 
   /** Reopen (reopenedChange); the owner's instruction wakes the task's own Session, else Fishball, once. */
@@ -369,6 +406,22 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
     return reopenQueue(() => reopenControlled(args, instruction))
   }
 
+  /**
+   * U13a: the owner's first formal message sent from a closed task's own session view. The message itself is
+   * the formal reopen instruction (no second prompt), and submissionId makes the reopen and its single
+   * instruction delivery idempotent across a lost response. The chat first-send never takes the legacy
+   * main-wake path: the view was opened for the task's committed Session, so only its controlled restore is valid.
+   */
+  async function reopenMessage(body) {
+    if (!isRecord(body)) invalid()
+    const args = ownerArgs(body)
+    const sessionId = body.sessionId
+    if (typeof sessionId !== 'string' || !HOST.sessionIdPattern.test(sessionId)) invalid('sessionId')
+    const submissionId = submissionIdOf(body.submissionId)
+    const instruction = instructionOf(body.message)
+    return reopenQueue(() => reopenControlled(args, instruction, { id: submissionId, sessionId }))
+  }
 
-  return Object.freeze({ drop: (body) => ownerClose(OWNER_CLOSE.drop, ownerArgs(body)), approve, sendBack, reopen })
+
+  return Object.freeze({ drop: (body) => ownerClose(OWNER_CLOSE.drop, ownerArgs(body)), approve, sendBack, reopen, reopenMessage })
 }

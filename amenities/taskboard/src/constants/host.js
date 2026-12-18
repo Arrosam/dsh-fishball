@@ -42,6 +42,8 @@ export const ROUTE = Object.freeze({
   approve: '/api/fishball-taskboard/approve',
   sendBack: '/api/fishball-taskboard/send-back',
   reopen: '/api/fishball-taskboard/reopen',
+  /** U13a: the owner's first formal message in a closed task session opens it through the formal reopen. */
+  reopenMessage: '/api/fishball-taskboard/reopen-message',
   projectDelete: '/api/fishball-taskboard/project/delete',
   procedure: '/api/fishball-taskboard/procedure',
   models: '/api/fishball-taskboard/models',

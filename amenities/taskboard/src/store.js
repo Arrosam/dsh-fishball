@@ -69,6 +69,18 @@ function assertDoc(value) {
       }
     }
   }
+  // U13a: owner first-message reopen receipts are optional for boards saved before them. Each is keyed by its
+  // submission id and names the closed task/session/version it opened; a replay answers without reopening.
+  if (value.ownerReopens !== undefined) {
+    if (!Array.isArray(value.ownerReopens)) broken()
+    const submissions = new Set()
+    for (const record of value.ownerReopens) {
+      if (!isRecord(record) || !nonblank(record.submissionId) || submissions.has(record.submissionId)
+        || !nonblank(record.taskId) || !nonblank(record.sessionId) || !Number.isSafeInteger(record.expectedVersion)
+        || typeof record.instruction !== 'string' || !nonblank(record.noticeId)) broken()
+      submissions.add(record.submissionId)
+    }
+  }
   // A board saved before the close journal existed has no `closing` (undefined): no close in flight. An L00 early marker
   // names its phase, the covered binding and generation; a journal (phase absent) only needs its sessions.
   if (!(value.closing == null || (isRecord(value.closing) && Array.isArray(value.closing.sessions)
