@@ -5,7 +5,7 @@
  * this is not a boot of the DSH app.
  */
 import { startLiteEnvironment } from '../support/lite-env.mjs'
-import { DRAWER_LAYOUT, LAYOUT_PROBE, drawerWidth, frameDocument, sidebarTrack } from './frame-layout.mjs'
+import { DRAWER_LAYOUT, LAYOUT_PROBE, drawerWidth, frameDocument, sidebarRootAttrs, sidebarTrack } from './frame-layout.mjs'
 import { FRAME_LAYOUT as L } from './polish-constants.mjs'
 
 let environment
@@ -37,7 +37,9 @@ const FRAME_DICTS = Object.freeze(Object.fromEntries(['sidebar', 'chat', 'conver
 // AppFrame.tsx): below 1024px a toggle flips the narrow override, which only a crossing of 1024px or
 // 768px drops; a toggle eases the tracks (data-animating) while a viewport change lands instantly;
 // a drawer that closes from closed (entering drawer mode collapsed) is data-sidebar-instant.
-function mountFrame({ html, drawerTemplate, railTemplate, widths, dims, drawerLayout, hooks, collapseSettleMs, viewport: startWidth }, drawerWidth, sidebarTrack) {
+// SidebarRoot's root attributes are written like React writes props: only the ones whose value
+// changed, so a value the page set on the root survives until DSH's own value changes.
+function mountFrame({ html, drawerTemplate, railTemplate, widths, dims, drawerLayout, hooks, collapseSettleMs, viewport: startWidth }, drawerWidth, sidebarTrack, sidebarRootAttrs) {
   const host = new DOMParser().parseFromString(html, 'text/html')
   document.head.append(...host.head.querySelectorAll('style'))
   document.body.replaceChildren(...host.body.children)
@@ -59,6 +61,7 @@ function mountFrame({ html, drawerTemplate, railTemplate, widths, dims, drawerLa
   let viewport = startWidth, instant = true
   let narrowExpanded = viewport < widths.collapse && !collapsed, wideCollapsed = viewport >= widths.collapse && collapsed
   let settleTimer, animatingTimer
+  let rootAttrs = sidebarRootAttrs({ drawer, collapsed }, dims)
   const animate = (on) => {
     clearTimeout(animatingTimer)
     frame.toggleAttribute(animatingAttr, on)
@@ -109,6 +112,13 @@ function mountFrame({ html, drawerTemplate, railTemplate, widths, dims, drawerLa
     column.inert = drawer && collapsed
     if (drawer) column.style.width = `${drawerWidth(viewport, dims)}px`
     else column.style.removeProperty('width')
+    const nextAttrs = sidebarRootAttrs({ drawer, collapsed }, dims)
+    for (const [name, value] of Object.entries(nextAttrs)) {
+      if (value === rootAttrs[name]) continue
+      if (value === null) root.removeAttribute(name)
+      else root.setAttribute(name, value)
+    }
+    rootAttrs = nextAttrs
     root.classList.toggle(root.dataset.fbtestCollapseClass, collapsed && !drawer && !root.classList.contains(root.dataset.fbtestFadeClass))
     frame.style.gridTemplateColumns = `${sidebarTrack({ drawer, collapsed }, dims)}px minmax(0px,1fr) minmax(0px,0px)`
     for (const selector of ['[data-sidebar-mask]', '[data-shell-leading]']) {
@@ -157,16 +167,17 @@ export async function liveFrame(t, {
   const tab = await env.openChild()
   t.after(() => tab.close())
   const state = { drawer: drawerLayout && width < L.drawerBelow }
-  if (motion) {
-    const features = [{ name: 'prefers-reduced-motion', value: motion }]
-    await env.devtools.send('Emulation.setEmulatedMedia', { features }, tab.sessionId)
-  }
+  /** A DevTools command on this tab (e.g. Input.imeSetComposition). */
+  const send = (method, params) => env.devtools.send(method, params, tab.sessionId)
+  /** The user's motion preference (prefers-reduced-motion), also mid-scenario. */
+  const emulateMotion = (value) => send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] })
+  if (motion) await emulateMotion(motion)
   const htmlFor = (s) => frameDocument({ panels, mark: false, pageRules: [], viewport: width, ...s })
   const html = htmlFor({ ...state, collapsed })
   await tab.resize(width, L.height)
   const fixture = { html, collapseSettleMs, railTemplate: htmlFor({ drawer: false, collapsed: true }), drawerTemplate: state.drawer ? html : htmlFor({ drawer: true, collapsed: true }),
     widths: { rail: L.railWidth, wide: L.wideWidth, drawer: L.drawerBelow, collapse: L.autoCollapseBelow }, dims: L, viewport: width, drawerLayout, hooks: frameProbeArg }
-  await tab.evaluate(`window.__lite.mountHost = () => (${mountFrame})(${JSON.stringify(fixture)}, ${drawerWidth}, ${sidebarTrack}); true`)
+  await tab.evaluate(`window.__lite.mountHost = () => (${mountFrame})(${JSON.stringify(fixture)}, ${drawerWidth}, ${sidebarTrack}, ${sidebarRootAttrs}); true`)
   await tab.evaluate(`__lite.start(${JSON.stringify({ dicts: FRAME_DICTS, ...start })}, ${prepareShell})`)
   const probe = async () => {
     await tab.evaluate(settleFrames)
@@ -178,5 +189,5 @@ export async function liveFrame(t, {
   }
   /** Wait until every transition the last action started (the page's or the host's) has ended. */
   const settle = () => tab.evaluate(`(${settleMotion})(${JSON.stringify(L.settle)})`)
-  return { tab, probe, click, settle, resize: (w) => tab.resize(w, L.height) }
+  return { tab, probe, click, settle, send, emulateMotion, resize: (w) => tab.resize(w, L.height) }
 }

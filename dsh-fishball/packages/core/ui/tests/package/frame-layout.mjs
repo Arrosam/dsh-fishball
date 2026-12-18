@@ -70,6 +70,14 @@ const esc = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').
 export const drawerWidth = (viewport, dims = L) => Math.min(dims.wideWidth, Math.max(0, viewport - dims.drawerEdgeGap))
 /** AppFrame's first grid track: 0 for a drawer (the column floats), else the rail or the wide column. */
 export const sidebarTrack = ({ drawer, collapsed }, dims = L) => drawer ? dims.drawerTrack : collapsed ? dims.railWidth : dims.wideWidth
+/** SidebarRoot's own root attributes (null: not rendered): role, aria-modal, aria-label, tabindex of a drawer. */
+export const sidebarRootAttrs = ({ drawer, collapsed }, dims = L) => ({
+  role: drawer ? dims.sidebarRoot.role : null,
+  'data-shortcut-modal': drawer ? dims.sidebarRoot.shortcutModal : null,
+  'aria-modal': drawer && !collapsed ? dims.sidebarRoot.modal : null,
+  'aria-label': drawer ? dims.sidebarRoot.label : null,
+  tabindex: drawer ? dims.sidebarRoot.tabIndex : null,
+})
 
 /**
  * The frame's HTML. `panels`: [{id, label}]; `collapsed` / `drawer` the layout's own attributes
@@ -88,7 +96,8 @@ export function frameDocument({ panels, collapsed, drawer = false, mark, pageRul
   const brand = `<button type="button" data-fbtest-wide-brand ${HOOK.control} aria-label="${LABEL.brand}" class="${side.brand} ${side.wide}"><span class="${side.brandIdentity}" aria-hidden="true"><span class="${side.brandMark}">${slot(SLOT.mark, `<svg ${HOOK.mark} width="24" height="24"></svg>`)}</span><span class="${side.brandName}">${slot(SLOT.name, `<span ${HOOK.name}>${WORDMARK.text}</span>`)}</span></span></button>`
   const newSession = `<button type="button" class="${side.newSession}" ${L.newSessionHook} aria-label="New session"><span>+</span></button>`
   const railMark = `<span class="${side.railMark}" aria-hidden="true">${slot(L.slot.brandMark, '<svg width="24" height="24"></svg>')}</span>`
-  const root = `<div class="${side.root}${collapsed && !drawer ? ' ' + side.collapsed : ''}" data-fbtest-collapse-class="${side.collapsed}" data-fbtest-fade-class="${side.fading}">`
+  const rootAttrs = Object.entries(sidebarRootAttrs({ drawer, collapsed })).filter(([, v]) => v !== null).map(([k, v]) => ` ${k}="${esc(v)}"`).join('')
+  const root = `<div${rootAttrs} class="${side.root}${collapsed && !drawer ? ' ' + side.collapsed : ''}" data-fbtest-collapse-class="${side.collapsed}" data-fbtest-fade-class="${side.fading}">`
     + `<div class="${side.logoRow}">${wide ? brand : ''}<button type="button" class="${side.iconButton} ${side.toggle}" data-fbtest-toggle${DRAWER_LAYOUT ? ' data-sidebar-toggle' : ''} aria-label="toggle">${wide ? '' : railMark}<svg width="18" height="18"></svg></button></div>`
     // DSH 0.2.2-rc.5's SidebarRoot wraps New Session in `div.<newSessionRow>` (flex: none); earlier ones render the button alone.
     + (side.newSessionRow ? `<div class="${side.newSessionRow}">${newSession}</div>` : newSession)

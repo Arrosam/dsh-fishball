@@ -62,6 +62,8 @@ export const FRAME_LAYOUT = Object.freeze({
   drawerBelow: 768,
   /** AppFrame: an open or closed drawer sizes its column min(sidebar preference, viewport − 48); its grid track is 0. */
   drawerEdgeGap: 48, drawerTrack: 0,
+  /** SidebarRoot (dsh-client-ui-sidebar 0.3.0): a drawer's root is a labelled dialog (modal only while open); other roots carry none of these. */
+  sidebarRoot: Object.freeze({ role: 'dialog', modal: 'true', shortcutModal: 'sidebar', label: 'Navigation', tabIndex: '-1' }),
   /** AppFrame: data-animating eases a toggle's tracks until their transitionend, or this fallback timer. */
   animatingSettleMs: 600,
   /** Observation budget for "motion has settled": consecutive frames without a running finite animation, within a deadline. Not an expected duration. */
