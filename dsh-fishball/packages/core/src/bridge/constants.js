@@ -15,7 +15,7 @@
  */
 import { NOTIFY_TOOL } from 'fishball-shared/notify-transport'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
-import { LINK, MCP, TASK_START } from '../../contracts/constants.js'
+import { LINK, MCP, TASK_START, TASK_WORK } from '../../contracts/constants.js'
 
 const TOOL = MCP.tools
 const NAMESPACE = MCP.namespace
@@ -145,11 +145,20 @@ export const TASK = Object.freeze({
   cleanupReason: 'Started for a task, but the task board refused to attach it, so it is stopped and released.',
   text: Object.freeze({
     taskIdRequired: 'taskId is required: name the task-board task this session works for. Nothing was sent.',
-    boardNotLoaded: 'The task board is not loaded, so no session can be started for a task now. Nothing was sent; try again later.',
+    boardNotLoaded: 'The task board is not loaded, so no session can be started or used for a task now. Nothing was sent; try again later.',
     /** `sessionId` and `cleanup` are fields of the same answer. */
     undone: 'The session started, but attaching it to the task was refused (see code), so it was stopped and then released (see sessionId and cleanup).',
     leftover: 'The session started, but attaching it to the task was refused (see code), and stopping or releasing it failed (see cleanup): the session in sessionId may still be running and managed by you. Check it before you start another.',
   }),
+})
+
+/**
+ * A task scope's work-session tools (contracts `TASK_WORK`; bridge/index.js `mountWork`): `offered`, the listed tools
+ * a task scope is offered (the start among them keeps `TASK`'s policy); every other one of them is a follow-up on a
+ * worker the task already holds, sent only after the task port's `workSession` admits it (`workTask`).
+ */
+export const WORK = Object.freeze({
+  offered: Object.freeze(Object.values(TASK_WORK.tools)),
 })
 
 /** Model-facing texts the façade adds (PROPOSED wording). */
@@ -239,6 +248,7 @@ export const LOG = Object.freeze({
   portLookup: 'lookup',
   portCheck: 'check',
   portAttach: 'attach',
+  portWork: 'workSession',
   /** SEC-M1: the reason is `reason.schemaTooLarge`; the tool's name is usable, its schema is not offered. */
   schemaTooLarge: 'tool %s is not offered to the model as %s: its input schema is longer than the setting allows (%s)',
   /**

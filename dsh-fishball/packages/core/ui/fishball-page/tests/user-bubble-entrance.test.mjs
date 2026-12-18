@@ -6,6 +6,7 @@ import { runInNewContext } from 'node:vm'
 
 const HOST = Object.freeze({
   module: 'fishball-page', primitives: '@deepseek-ai/dsh-client-ui-primitives', lang: 'en', ready: 'ready',
+  localeForm: 'locale', loading: 'loading',
   baseURI: 'http://fishball-child.test/', route: '/api/fishball/session', notFound: 404,
   manager: 'session-a', other: 'session-b', slot: 'conversation.chat.node', steering: 'steering',
   conversation: 'main.conversation',
@@ -193,7 +194,9 @@ function mountPage(host, bindings, sessionId) {
       config: store({ status: HOST.ready, revision: 1 }),
       describeBinding: (binding) => ({ binding, conflicts: [], issue: null }),
     },
-    configForms: { get: () => undefined },
+    // DSH answers a ConfigForm for every namespace; only the locale form is loaded (its saved preference).
+    configForms: { get: (namespace) => store(namespace === HOST.localeForm
+      ? { status: HOST.ready, value: { preference: HOST.lang } } : { status: HOST.loading }) },
   })
   return () => { for (const cleanup of effects.reverse()) if (typeof cleanup === 'function') cleanup() }
 }

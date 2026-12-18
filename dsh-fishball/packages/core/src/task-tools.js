@@ -14,8 +14,8 @@
  * holds (`fishballInstance.taskPort`, `taskIdForSession`) on every call, because the board registers and
  * withdraws it at any time. The id is compared exactly: nothing is trimmed and nothing is filled in.
  */
-import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { TASK_TOOL } from '../contracts/constants.js'
+import { ToolRefusal } from './refusal.js'
 import { withRequired } from './tool-schema.js'
 
 /** Model-facing texts. */
@@ -30,14 +30,8 @@ const ARGUMENT = Object.freeze({ [TASK_TOOL.argument]: Object.freeze({ type: 'st
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 
-/**
- * A refused task call (`code`: one of TASK_TOOL.refusal). Thrown, not returned: DSH turns a thrown HarnessError into
- * a failed call carrying `{name, code}` whatever the tool's output schema is, whereas a returned refusal value
- * would have to fit each guarded tool's own output schema.
- */
-export class TaskToolRefusal extends HarnessError {
-  constructor(code, message) { super(message, code) }
-}
+/** A refused task call (`code`: one of TASK_TOOL.refusal), thrown before the tool's own work (refusal.js). */
+export class TaskToolRefusal extends ToolRefusal {}
 
 /**
  * @param {{port(): {taskIdForSession(sessionId: string): string | null} | undefined}} options

@@ -74,7 +74,9 @@ export async function avatarPage(t, { style = AVATAR.absent, forms = true, value
     prepare(sandbox, ctx) {
       recordWrites(sandbox.document.documentElement, names)
       if (withSection) section = settingsSection(sandbox)
-      if (forms) ctx.configForms = { get: (entryId) => (entryId === AVATAR.namespace ? form.face : undefined) }
+      // Every other namespace keeps nav-page's forms (DSH answers a form for each, the page reads `locale`).
+      const native = ctx.configForms
+      if (forms) ctx.configForms = { get: (entryId) => (entryId === AVATAR.namespace ? form.face : native.get(entryId)) }
     },
   })
   const htmlAttrs = () => [...names].filter((n) => page.html.hasAttribute(n)).map((n) => [n, page.html.getAttribute(n)])
