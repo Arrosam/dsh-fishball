@@ -19,12 +19,14 @@ the build" win) on the [v3 design](<../../../docs/design/taskboard-v3/README.md>
   session is identified by `(targetId, endpointEpoch, sessionId)`: core's local target id and epoch
   and the remote root session id. Each session may be attached to only one live task.
 - **Two task kinds** (v4, the owner 2026-12-09). A **work** task is worked by sessions. A **watching**
-  task keeps monitoring something that keeps happening and wakes Fishball to take its reaction each
-  time it does. There is no backlog status: `todo` and the `watching` status of a work task are gone.
+  task keeps monitoring something that keeps happening; each time its watch fires, its own task
+  Session is told why and takes its reaction (A04). There is no backlog status: `todo` and the
+  `watching` status of a work task are gone.
 - **Host-enforced statuses** (§3.1). No model approves or infers a transition.
-- **Wakes** (§5): no status is passive. Unattended In progress work, unlocked blocks and fired
-  watching tasks wake Fishball, and so do the owner's instructions. Every condition keeps waking
-  Fishball after each of its turns until it is resolved. Routines and wake limits are removed.
+- **Wakes** (§5): no status is passive. Unattended In progress work, unlocked blocks, watching tasks
+  with no arm, and the owner's instructions wake Fishball; a fired watch notice goes to its own
+  task Session alone (A04). Every condition keeps waking Fishball after each of its turns until it
+  is resolved. Routines and wake limits are removed.
 - **Auto-update model = step judge** (§7): when an attached session of a procedure step with auto-judge
   instructions returns, one request to the model the owner picked from Fishball's own DSH must answer with one
   `step_transition` call (done, redo or unsure). Task statuses stay host rules; it writes no notes.
@@ -67,6 +69,7 @@ The stored value:
 Project = { id: 'p_default' | 'p_<uuid>', name, parent_project_id: string | null }   // null: a root under Home
 Task    = { id: 't_<uuid>', kind: 'work' | 'watching', project_id, title, note, status, version, createdAt, updatedAt,
             blockedReason?: 'waiting_for_owner', block?, review?, procedure?,
+            additions?: [{ id: 'ad_<uuid>', text, at }],  // ordered requirement additions after the brief (B06)
             watch?,                 // watching tasks only: {id: 'wa_…', hookId, title, kind, state: 'armed'|'fired', armedAt, dueAt?, taskId?, firedAt?}
             migratedFrom?: 'todo' } // a v3.2 todo task, until its first status change (§8)
 Binding = { bindingId, taskId, targetId, endpointEpoch, sessionId, title, attachedAt,
@@ -157,6 +160,7 @@ returns the new `revision`. An unknown key is refused first, before any other ch
 | `taskboard_read` | `taskIds?` (subset), `project?` (ID or exact path) | `{ok, revision, managerSessionId, timeZone, now, paused, updater, targets:[{targetId, name, state}], unassigned:[{targetId, sessionId, title, state}], unfinished, memos, watchHooks, defaultProjectId, projects, home, scope?, tasks:[TaskView]}` (`home`: the Home scope's counts per status, every task on the board) |
 | `taskboard_add` | `tasks` (1+ `{title, goal, criteria, background, note?, status, block?, procedure?, kind?}`), `project?` (ID or exact path) | `{ok, revision, project:{id, project_path}, created:[{id, title, project_id, handoff}]}` (`handoff`: `{ok: true, taskSessionId}` or `{ok: false, code}`, Add below) |
 | `taskboard_update` | `id`, `expectedVersion?`, and either edits (`title, note, status, block?, review?, watch?, procedure?`) or a move (`project_id` alone); `watch` only with `status: watching` on a watching task (a re-arm), else `invalid-input` field `watch`; that re-arm is the card's own task Session's alone (A02), so main's is `task-not-owned`, checked before the write and again in it | `{ok, revision, task}` |
+| `taskboard_append` | `id`, `text`, `expectedVersion?` (B06): append one requirement addition in order; the brief, owner words and note are never replaced | `{ok, revision, addition, task}` |
 | `taskboard_project` | `action`: `create {name, parent_project_id?}`, `rename {id, name}`, `list`, `delete {id, confirm_token?}` | see Projects below |
 | `taskboard_memo` | `id?`, `text?`, `delete?`: no `id` adds a memo (`text`); `id` + `text` replaces its text; `id` + `delete: true` deletes it | `{ok, revision, memo}`; a delete answers `{ok, revision, deleted: id}` |
 | `taskboard_attach` | `taskId`, `sessionId`, `target?` (targetId or target name; optional when exactly one target is connected), `expectedVersion?` | `{ok, revision, bindingId, sessionState, from, to}` |
@@ -246,7 +250,7 @@ The board tells main from a task by the identity core hands each role setup (`ma
 
 A task Session gets only the operations in `TASK_OPERATIONS` (`src/task-entries.js`), registered through core's
 `taskTools.register` (S02: `taskId` required and equal to the caller's binding). B01 left that table **empty** (the
-owner, 2026-12-18); each own operation is added by its own task, B02's being `taskboard_read_own`, B03's `taskboard_block_own`, L02's `taskboard_submit_own` and A02's `taskboard_watch_own`. Every entry passes one guard before its work, in
+owner, 2026-12-18); each own operation is added by its own task, B02's being `taskboard_read_own`, B03's `taskboard_block_own`, L02's `taskboard_submit_own`, A02's `taskboard_watch_own` and B06's `taskboard_append_own`. Every entry passes one guard before its work, in
 this order: another Agent than the setup's, or a `taskId` that is not exactly the setup identity's, is
 `task-not-owned`; any argument other than `taskId` and its declared fields (the main tools' card selector `id`, a
 self-declared manager flag) is `invalid-input` naming it; a `status` of `done` or `dropped` is
@@ -263,6 +267,8 @@ version, procedure steps, review, block, its work sessions, wake, allowed moves,
 record and writes nothing. Dynamic context is split the same way: the guide, the live board context and the
 post-compaction memo reminder are registered in main's setup only; a task Session registers no board context, so
 neither its requests nor its first one after a compaction carry another card.
+
+**Incremental append (split task B06).** `taskboard_append {id, text, expectedVersion?}` (main only) and `taskboard_append_own {taskId, text, expectedVersion?}` (a task's own card only; another id is `task-not-owned` before any write) append one ordered requirement addition without replacing the brief, the owner's words or the note. All checks run in one write: unknown keys and nonblank `text` (`invalid-input` naming the key or `text`), then the open card at `expectedVersion` (`not-found`, `stale`, `TASK_CLOSED`). Success stores `{id: 'ad_…', text, at}` on `task.additions` in commit order and raises the task version; the card view lists them after the original requirements. Each committed addition of a card with its own task Session creates one task-addressed queue fact (`recipient: task`, key `addition:<additionId>`, never main), published like any board fact. The task's next input carries only the not-yet-delivered additions in commit order, each as one text block of its exact text (no brief, owner words or other task); while its current turn runs the queue waits, and after a batch is admitted a later append delivers only the new additions. An ordinary `taskboard_update` note edit creates no addition and queues nothing. A refusal writes no addition, version, activity or queue fact.
 
 **Own block (split task B03).** `taskboard_block_own {taskId, block: {reason, hook}, expectedVersion?}` blocks the
 caller's own card, never another: the outer `taskId` is the guard's, `block.hook.taskId` only names the task waited
@@ -326,7 +332,7 @@ goes to that Session alone (§3.1 Send back).
 | Read its own card (`taskboard_read_own`) | no | yes (B02) |
 | Block its own card with one time or dependency hook (`taskboard_block_own`) | no | yes (B03), or on its own open question card (C04) |
 | Create tasks, Projects, procedures, memos (`taskboard_add`, `_project`, `_procedure`, `_memo`) | yes | no |
-| Update any task (`taskboard_update`), incl. done and dropped under §3.1 (an `awaiting_review` task is approved by the owner only) | yes | no (own block: `taskboard_block_own`, B03; own note append: B06) |
+| Update any task (`taskboard_update`), incl. done and dropped under §3.1 (an `awaiting_review` task is approved by the owner only) | yes | no (own block: `taskboard_block_own`, B03; own append: `taskboard_append_own`, B06) |
 | Request acceptance (`awaiting_review` with a review) | yes | own card only (`taskboard_submit_own`, L02) |
 | Drop a task (`taskboard_update` dropped), delete a Project (`taskboard_project` delete with `confirm_token`) | yes | no |
 | Approve a review, send back, reopen (the owner's HTTP routes only) | no | no |
@@ -366,7 +372,9 @@ goes to that Session alone (§3.1 Send back).
 
 `taskboard_write_watch_hook({instruction, taskId?, sourceTaskId?})` starts the local DSH `spawn` subagent in the manager's normal composition and saves its validated structured definition. With `taskId` it would arm (or re-arm) that existing watching task with the new hook in the same commit (a work task is `TASK_KIND_WATCHING`), but arming is the watching task's own task Session's alone (split task A02, below), so main's call with `taskId` is `task-not-owned` before the subagent starts. Without it it only saves a reusable definition. It creates no task: a **watching task** is created unarmed by `taskboard_add` (split task A01, superseding the owner's 2026-12-09 one-step creation here), so its own task Session exists before anything decides its trigger; a `task` argument is `invalid-input` before the subagent starts. `sourceTaskId` names the source of a `taskDone` hook and needs `taskId`. It returns `{ok, revision, hook, task?}`. If any part is refused (invalid subagent output or the hook cap), nothing is saved; `WATCH_NOT_WRITTEN` and `WATCH_AUTHOR_UNAVAILABLE` keep their meaning. The host accepts a positive delay from each arm (`timer`), a future instant with an explicit UTC offset or epoch milliseconds (`time`), a real transition of another board task to Done (`taskDone`), or a sampled condition (`poll`). Saved definitions appear in `taskboard_read.watchHooks` until pruned under `maxWatchHooks` (Caps, §2); since A02 no path arms a card with a saved definition's id (main's re-arm is refused and `taskboard_watch_own` takes a whole definition). The board shows poll metadata, not its Bash source. The source is stored as data in the board; never embed credentials. Remote worker lifecycle subscriptions are not supported.
 
-A watching task's purpose is to keep monitoring something that keeps happening and take a specified reaction when it does: its note, and optionally a procedure (§9). It may carry sessions, but they never change its status (§3.1). Only its own task Session arms or re-arms it, with `taskboard_watch_own` (A02, below); main's `taskboard_update({id, status: 'watching', watch: {hookId, taskId?}, expectedVersion?})` (a saved hook) and `taskboard_write_watch_hook({instruction, taskId})` (a new one) pass the same author rule and are therefore `task-not-owned`. `watch` is accepted only there; on a work task it is `invalid-input` field `watch`. `taskId` is required only for a `taskDone` source, which cannot be the watching task or be Done already. Fishball can inspect the arm in `task.watch`. Only an armed watching task is checked or fired. When its arm fires, in one commit the task **stays `watching`** with `watch.state: 'fired'`, `firedAt` and the evidence; dependency hooks on it resolve (Authored blocks); and one durable wake cause is reserved. It then wakes Fishball with what it watched for and its reaction (§5) until Fishball re-arms or drops it. This uses the board's merged stop/idle delivery, not a second scheduler or session. The saved definition is not consumed.
+A watching task's purpose is to keep monitoring something that keeps happening and take a specified reaction when it does: its note, and optionally a procedure (§9). It may carry sessions, but they never change its status (§3.1). Only its own task Session arms or re-arms it, with `taskboard_watch_own` (A02, below); main's `taskboard_update({id, status: 'watching', watch: {hookId, taskId?}, expectedVersion?})` (a saved hook) and `taskboard_write_watch_hook({instruction, taskId})` (a new one) pass the same author rule and are therefore `task-not-owned`. `watch` is accepted only there; on a work task it is `invalid-input` field `watch`. `taskId` is required only for a `taskDone` source, which cannot be the watching task or be Done already. Fishball can inspect the arm in `task.watch`. Only an armed watching task is checked or fired. When its arm fires, in one commit the task **stays `watching`** with `watch.state: 'fired'`, `firedAt` and the evidence; dependency hooks on it resolve (Authored blocks); and one durable wake cause is reserved. It then publishes that trigger fact to its own task Session (§5 and below). This uses the board's merged stop/idle delivery, not a second scheduler or session. The saved definition is not consumed.
+
+The fire is delivered only to that card's own task Session, addressed by its card id through core's task queue; a missing binding is refused and retried there, never falling back to main (split task A04). Its notice carries why it fired (watch title, kind and evidence) and the card's response requirement (its reaction note). The projection reuses `watchNoticeCurrent` before handoff, so a notice whose watch was re-armed or whose card closed is obsolete: replaying the old notice or re-observing the board before the new deadline neither delivers it again nor replaces the new arm. The task checks external state itself (A03), writes its response, and re-arms with `taskboard_watch_own` (A02): `armWatch` mints a new arm id and replaces the fired state with one new armed deadline. A later expiry fires the same card and Session again. An attached worker running or waiting does not clear the current fire or derive a second follow-up when it goes idle; only that task Session's own completed turns follow up a fire it has not handled (B05), so no second generic nudge starts a duplicate check or re-arm. This uses the board's existing deadline chain and merged stop/idle delivery, not a second scheduler, scanner, timeout, failure threshold or session. The saved definition is not consumed.
 
 **Own watch (split task A02).** Only a watching card's own task Session arms it (the owner: neither main nor a temporary subagent sets it on the task's behalf). `taskboard_watch_own {taskId, hook, expectedVersion?}` takes the whole definition, never a saved hook id (an id grants nothing): `hook` is `{title, kind: 'timer', delayMs}` or `{title, kind: 'time', at}`; any other kind (`taskDone`, `poll`) is `invalid-input` on `hook.kind`, and `watch`, `hookId`, `status`, `id` or any other argument is `invalid-input` naming it. The author is the calling Agent (`exec.agent.id`), never an argument. All checks run in one write, in this order: the card (`not-found`, `stale`, `TASK_CLOSED` on `taskId`), the hook kind, the saved-definition checks (`hook`, `hook.title` 1–200, `hook.delayMs` a positive whole number, `hook.at` an explicit instant later than the write's clock; the `maxWatchHooks` cap), the card's kind (`TASK_KIND_WATCHING`) and the author against the card's binding in that write (`task-not-owned` when it no longer names the caller). Success saves the definition and replaces the card's arm with a new one (`{id: 'wa_…', hookId, title, kind, state: 'armed', armedAt, dueAt}`; `dueAt` is the write's clock plus `delayMs`, or `at`) in one commit, also after a fire, and answers `{ok: true, task}` like `taskboard_read_own`. A refusal writes nothing: neither a definition nor an arm, version or activity. The same author rule (`watches.js` `checkWatchAuthor`) guards every arming path, main's included (above).
 
@@ -668,7 +676,8 @@ wake the coordinator, for any task with no running, waiting or unknown attached 
 | A work task `in_progress`, including one just created, reopened, sent back or migrated | a session runs or waits, or the status changes |
 | A current procedure step (§9), by the rows above on its own sessions; a step with no session in its current run wakes as "Needs a session" | the step's session runs or waits, it changes status or ends, or the task closes |
 | Blocked with a resolved hook (time, completed dependency or **fired watch**, user feedback answer): "constraint lifted, task still blocked" | a session runs or waits, or the task leaves Blocked or is re-blocked |
-| A **fired** watching task, or one with no arm (new, A01, or reopened): it wakes with what it watched for and its reaction (its note) | Fishball re-arms it (`watching` + `watch`, or `taskboard_write_watch_hook {instruction, taskId}`) or drops it |
+| A **fired** watching task: its own task Session receives the trigger notice with what it watched for and its reaction (its note) (A04); main is not woken | that task Session re-arms it (`taskboard_watch_own`), or the task is dropped |
+| A watching task with no arm (new, A01, or reopened): it wakes with what it watched for and its reaction (its note) (a new card's brief still precedes any wake; only its own task Session can arm it, A02) | Fishball drops it, or the owner re-plans it |
 
 The owner's Reopen or Send back instruction leads its unit's entry and stands while the unit is due
 by these rows (no longer "while todo"). **Quiet:** `blocked` with a pending hook or `waiting_for_owner`,
@@ -699,7 +708,7 @@ and lettered `Options:` that offer only what applies now: status moves only whil
 is the same-status write), and only the actions of the unit's kind: In progress with or without a session (a task migrated from `todo` adds
 "it was To do before Task Board v4 …" to its Why until its first status change), a finished procedure (file the review), an in_progress step
 with or without a session ("Needs a session" when none has worked on it) or an unlocked-blocked step, a blocked task with a resolved hook, and a
-fired watching task. A fired watching task's entry reads, for example:
+watching task with no arm. A watching task's entry reads, for example:
 
 ```
 - Task t_w1 "Release mail" (watching for 2d; woken 1× since 1m ago):
@@ -710,8 +719,9 @@ fired watching task. A fired watching task's entry reads, for example:
   c. No longer wanted → status "dropped".
 ```
 
-A dependency change that rides as context has its Why and no options. A fired watch's own notice still comes last; its task's entry rides
-beside it under the notice's identity.
+A dependency change that rides as context has its Why and no options. A fired watch's own notice is no longer part of main's wake: it is
+delivered to the task's own lane with the trigger reason and reaction (A04). A legacy fired notice still resolves by `watchNoticeCurrent`
+before handoff and turns obsolete once the task re-arms or closes.
 
 **Streaks.** `wakes[unitId].streak = {since, count}`: each reserved wake a unit is part of (an entry, or the owner's instruction) adds one, keeping
 `since`; the plan removes it once the unit is no longer due (not eligible and no standing owner instruction), so a later wake counts from one.

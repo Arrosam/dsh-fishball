@@ -36,7 +36,7 @@ export function boardScheduler(t, doc, { newId, states = {}, runPoll = async () 
   const store = memoryStore(doc)
   const notices = []
   let at = START
-  const host = wakeHost(notices, { settled, now: () => at })
+  const host = wakeHost(notices, { settled, now: () => at, taskSessionOf: (taskId) => store.read().tasks.find((task) => task.id === taskId)?.taskSessionId })
   let scheduler
   const make = () => {
     scheduler = createScheduler({
@@ -48,6 +48,7 @@ export function boardScheduler(t, doc, { newId, states = {}, runPoll = async () 
   t.after(() => scheduler.dispose())
   return {
     store, notices, states,
+    laneOf: host.laneOf, laneCalls: host.laneCalls, present: host.present, isCurrent: host.isCurrent, isObsolete: host.isObsolete, settle: host.settle,
     now: () => at,
     advance: (ms) => { at += ms; t.mock.timers.tick(ms) },
     async evaluate(stop) { await scheduler.evaluate(host.end(stop)); await setImmediate(); await scheduler.evaluate() },
@@ -122,11 +123,14 @@ await importFacts(seed)
 export const completed = (seq) => seq == null ? undefined : { sessionId: 'fbtest-manager', seq, outcome: 'completed' }
 
 /** Memory manager: accept occurrences, then render and settle through the board's live source. */
-export function wakeHost(notices, { attempts = [], refuse = () => false, deliverable = () => true, settled = () => true, now } = {}) {
+export function wakeHost(notices, { attempts = [], refuse = () => false, deliverable = () => true, settled = () => true, now, taskSessionOf = () => undefined } = {}) {
   let source
   let seq = 0
   const accepted = new Set()
   const pending = new Map()
+  // A04: core's directed task lanes (boardQueue.enqueueForTask), restated: by card id, a bound Session or wake-invalid.
+  const laneCalls = []
+  const laneRecords = []
   // One idle handoff can carry several distinct, independently settled records.
   function drain() {
     if (!source || !deliverable() || !settled()) return
@@ -164,7 +168,25 @@ export function wakeHost(notices, { attempts = [], refuse = () => false, deliver
     ends.set(key, ends.size + 1)
     return completed(ends.get(key))
   }
-  return { manager, end, changed(current) { source = current; drain() } }
+  async function enqueueForTask(taskId, input) {
+    const events = structuredClone([input].flat())
+    laneCalls.push({ taskId, events })
+    const sessionId = taskSessionOf(taskId)
+    if (!sessionId) throw Object.assign(new Error('wake-invalid'), { code: 'wake-invalid' })
+    for (const event of events) {
+      if (laneRecords.some((record) => record.delivery.taskId === taskId && record.key === event.key)) continue
+      laneRecords.push({ ...event, seq: ++seq, target: { kind: 'task', sessionId }, delivery: { taskId, generation: 1 } })
+    }
+  }
+  return {
+    manager, end, changed(current) { source = current; drain() },
+    enqueueForTask, laneCalls, laneRecords,
+    laneOf: (taskId) => laneRecords.filter((record) => record.delivery.taskId === taskId),
+    present: (record) => (source ? source.present(record, [record]).map((part) => part.text).join('\n') : ''),
+    isCurrent: (record) => source?.isCurrent(record) ?? false,
+    isObsolete: (record) => source?.isObsolete(record) ?? false,
+    settle: async (record, outcome) => { await source?.settle(record, outcome); drain() },
+  }
 }
 
 
@@ -219,7 +241,7 @@ export function schedulerFixture(t, { titles = ['Watchable task'], kind = FIXTUR
   const notices = []
   const attempts = []
   let at = START
-  const host = wakeHost(notices, { attempts, refuse, deliverable, settled, now: () => at })
+  const host = wakeHost(notices, { attempts, refuse, deliverable, settled, now: () => at, taskSessionOf: (taskId) => store.read().tasks.find((task) => task.id === taskId)?.taskSessionId })
   const makeScheduler = () => {
     const made = createScheduler({
       store,
@@ -257,6 +279,11 @@ export function schedulerFixture(t, { titles = ['Watchable task'], kind = FIXTUR
   }
   return {
     taskIds, calls, notices, attempts, read, update, evaluate,
+    /** A04: bind taskId to its own task Session in the stored board (a precondition). */
+    async bind(taskId, sessionId) {
+      await store.change((doc) => ({ doc: { ...doc, tasks: doc.tasks.map((task) => (task.id === taskId ? { ...task, taskSessionId: sessionId } : task)) } }))
+    },
+    laneOf: host.laneOf, laneCalls: host.laneCalls, present: host.present, isCurrent: host.isCurrent, isObsolete: host.isObsolete, settle: host.settle,
     /** One evaluation of a settled stop as the host makes it, with no draining re-evaluation (cf. `evaluate`). */
     evaluateOnce: (stop) => scheduler.evaluate(host.end(stop)),
     /** The stored board, including facts awaiting queue acceptance. */

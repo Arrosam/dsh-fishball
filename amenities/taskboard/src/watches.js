@@ -1,5 +1,6 @@
 /** A saved definition is immutable; each task arm has its own ID and one consumption. */
 import { LIMITS } from './constants/persistence.js'
+import { FACT_RECIPIENT } from './constants/scheduling.js'
 import { isWatching, STATUS, WATCH_STATE } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { explicitInstant, extraKey, invalid, isRecord, nonblank, refusal, revisedTask, taskText } from './input.js'
@@ -38,6 +39,11 @@ export const armedWatch = (task) => isWatching(task) && task.status === STATUS.w
 /** An open watching task whose watch fired, or that has no arm (new, A01, or reopened): it waits on Fishball to arm, re-arm or drop it. */
 export const unarmedWatching = (task) => isWatching(task) && task.status === STATUS.watching && armedWatch(task) === undefined
 export const firedWatch = (task) => (unarmedWatching(task) && task.watch?.state === WATCH_STATE.fired ? task.watch : undefined)
+/** Notice id of `task`'s current fired watch arm; undefined unless the watch fired and awaits its reaction. */
+export const firedWatchNotice = (task) => {
+  const watch = firedWatch(task)
+  return watch === undefined ? undefined : WATCH.noticePrefix + watch.id
+}
 /** Fences notices superseded by another arm or an intervening status change. */
 export const watchNoticeCurrent = (item, task) => !item.watchId || firedWatch(task)?.id === item.watchId
 export const validPollScript = (script) => typeof script === 'string' && script.trim() !== ''
@@ -171,10 +177,15 @@ export function nextPoll(doc, held, armId) {
  * while it was still in flight then) is reset here as a re-arm resets it, so this fire opens its next run; one still
  * in flight continues (review 2026-12-12). Like the re-arm's reset, this pure scheduler write stops no session: a
  * rework binding (no step) attached after the reaction finished stays bound until it is detached or the task closes.
+ *
+ * The fire fact is addressed to the card's own task Session alone (split task A04), never main: the publisher hands
+ * it to core's task queue by card id, which refuses a missing binding and retries it rather than falling back. The
+ * projection's watchNoticeCurrent rule rejects it before handoff once the watch was re-armed or the card closed.
+ * The text carries the trigger reason and the card's reaction/response requirement (its note).
  */
 function fire(task, watch, now, evidence) {
   const text = WATCH.notice(task, watch, evidence)
-  const notice = { noticeId: WATCH.noticePrefix + watch.id, taskIds: [task.id], watchId: watch.id, text, wake: true }
+  const notice = { noticeId: WATCH.noticePrefix + watch.id, taskIds: [task.id], watchId: watch.id, text, wake: true, recipient: FACT_RECIPIENT.task }
   const procedure = task.procedure && opened(rearmed(task.procedure))
   return { notice, task: revisedTask(task, { watch: { ...watch, state: WATCH_STATE.fired, firedAt: now, evidence }, ...(procedure ? { procedure } : {}) }, now) }
 }

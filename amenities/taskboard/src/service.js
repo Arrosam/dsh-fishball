@@ -10,7 +10,7 @@ import { SCHEDULE } from './constants/scheduling.js'
 import { CLOSED_STATUSES, isClosed, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { checkOwnWatch, publicWatch, saveWatch } from './watches.js'
-import { addTasks, armWatchingTask, changeMemo, checkUpdateArm, readArgs, updateTask, watchHookArgs } from './board.js'
+import { addTasks, appendTask, armWatchingTask, changeMemo, checkUpdateArm, readArgs, updateTask, watchHookArgs } from './board.js'
 import { answeredBlock, checkNoOwnerQuestion, checkOwnBlock, linkedCard, linkedFeedback, pendingHook } from './blocks.js'
 import { defaultLimits } from './limits.js'
 import { invalid, isRecord, isTimeZone, nonblank, refusal, refusalValue } from './input.js'
@@ -165,6 +165,27 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       checkNoOwnerQuestion(openTaskIn(doc, taskId, expectedVersion))
       return { doc: filedDoc(doc, { id: taskId, status: STATUS.awaitingReview, review }, at) }
     })
+    return readOwn({ taskId })
+  }
+
+  /**
+   * Main's explicit requirement addition (split task B06): append one text entry after the brief in commit order,
+   * leaving brief, owner words and note untouched. The card is the target (id); a closed card is TASK_CLOSED. A
+   * task with its own Session gets one task-addressed queue fact keyed by the addition id, so only undelivered
+   * additions are handed over, in order, and an admitted batch is never sent again. Returns the addition and the card.
+   */
+  async function append(args) {
+    const done = await board.write((doc, at) => appendTask(doc, args, at, newId))
+    return { ok: true, revision: done.revision, addition: done.addition, task: taskOut(args.id) }
+  }
+
+  /**
+   * A task's own requirement addition (split task B06): the task board entry guard has already pinned taskId to
+   * the caller's binding (S02), and the write applies the same append rules as main's append. Answers its own
+   * card as readOwn does; a refusal writes nothing, so a foreign id reaches no card and no queue record.
+   */
+  async function appendOwn({ taskId, text, expectedVersion }) {
+    await board.write((doc, at) => appendTask(doc, { taskId, text, expectedVersion }, at, newId, { own: true }))
     return readOwn({ taskId })
   }
 
@@ -441,21 +462,13 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
 
   /**
    * taskboard_add: the batch is committed first, then each created card is handed off to its own Session
-   * (handoff.js, split task S04). The call waits for those handoffs, never for a task's turn, and each created card
-   * answers its own `handoff`; a failed one leaves the card created. `ownerWords`: the host's snapshot for this call
-   * (owner-words.js), never a tool argument.
-   * A watching card (split task A01) is created and handed off the same way, unarmed: no subagent, hook or arm is made
-   * here, so its own Session is briefed before anything decides its trigger. Main's own wake for it (wake.js
-   * awaitsFishball: an unarmed watching task) cannot overtake that brief: main is inside this very call until every
-   * handoff answered, and core's wake driver hands main a board wake only once main is idle or with a later step's
-   * direct input (core wake-queue/driver.js).
-   */
-  /**
-   * taskboard_add: the batch is committed first, then each created card is handed off to its own Session
    * (handoff.js, split tasks S04/S04a). `options.requestId` is the host-stable identity of this request
    * (the tool's call id): replaying the same request finds the journaled cards, creates none, and retries only
    * the items whose handoff is not yet admitted. Without core's `reserve`/`ensure` members it falls back to
    * S04's one-shot `create` handoff. `ownerWords`: the host's snapshot for this call (owner-words.js).
+    * A watching card (split task A01) is created and handed off the same way, unarmed: no subagent, hook or arm
+    * is made here, so its own Session is briefed before anything decides its trigger, and the brief gate keeps
+    * every later input behind the first brief.
    */
   async function add(args, ownerWords, options = {}) {
     const supportsJournal = (() => {
@@ -510,7 +523,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   }
 
   return Object.freeze({
-    view, read, readOwn, blockOwn, submitOwn, watchOwn, setZone, saveWatchHook,
+    view, read, readOwn, blockOwn, submitOwn, watchOwn, append, appendOwn, setZone, saveWatchHook,
     checkWatchHook: (args, author) => watchHookArgs(store.read(), args, author),
     add, recoverHandoffs,
     update: updateTaskTool,

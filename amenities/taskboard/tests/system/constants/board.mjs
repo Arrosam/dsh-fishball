@@ -14,6 +14,8 @@ export const TOOL = Object.freeze({
   attach: 'taskboard_attach', detach: 'taskboard_detach', writeWatchHook: 'taskboard_write_watch_hook', project: 'taskboard_project',
   /** TBP3 (the lead's implementation decisions, 2026-12-05): the procedure library and the step tool. */
   procedure: 'taskboard_procedure', step: 'taskboard_step',
+  /** B06 (the lead's requirements, 2026-12-19): one ordered requirement addition appended to a card's brief. */
+  append: 'taskboard_append',
 })
 export const TOOLS = Object.freeze(Object.values(TOOL))
 export const AUTHORED = Object.freeze({

@@ -28,6 +28,8 @@ export const ID = Object.freeze({
   binding: 'b_',
   procedure: 'pr_',
   step: 'ps_',
+  /** One committed requirement addition on a card (split task B06); also its stable queue identity. */
+  addition: 'ad_',
   /** The UI's short session label: 'S-' and the first characters of the remote id. */
   shortSessionPrefix: 'S-',
 })

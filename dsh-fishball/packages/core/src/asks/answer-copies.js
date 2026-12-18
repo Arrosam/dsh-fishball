@@ -1,10 +1,10 @@
 /**
- * Main's silent copy of a task's closed card answers (DESIGN §41.2 Q8, split task C05).
+ * Main's silent copy of a task's closed card answers (DESIGN §41.2 Q8, split tasks C05/C05a).
  *
  * A task's card answer goes to that task alone (C02); main only learns it, silently, in two phases:
  * 1. When the task's round is sent (its close commits, questions.js `commitRound`), each answered question becomes one
  *    copy, kept in core's card table beside the round (it counts once that round's close exists), and written at once
- *    as a DSH plugin record into the main Session recorded at that send, then flushed. A plugin record is durable
+ *    as a DSH plugin record into the main Session pinned at that send, then flushed. A plugin record is durable
  *    history that is never model-visible and starts nothing. Not a native message: R03 found that appending a
  *    synthetic user/message to a Session outside a step made a later resume fail (SessionPersistenceCorruptionError),
  *    and a queued inbox entry would itself start a step or a turn.
@@ -12,11 +12,18 @@
  *    input as one ordinary user message, so main's model reads it once, with a request DSH makes anyway; DSH appends
  *    it to the log with the step, which converts it.
  * Both phases dedupe by the copy's stable id (task Session, round, card, question): a record is written only while the
- * log has neither that record nor its native message, and a native message only once per record. Main's log is the
- * only state: each main Agent keeps a fold of it (read once with `readEvents` at setup, then kept current from
- * `session/event`, which DSH publishes synchronously on append), so a restart between or after the phases resumes
+ * log has neither that record nor its native message, and a native message only once per record. The target main's
+ * log is the only state: each main Agent keeps a fold of it (read once with `readEvents` at setup, then kept current
+ * from `session/event`, which DSH publishes synchronously on append), so a restart between or after the phases resumes
  * from the log. DSH's projection registry is not used for the fold: its units need zod schemas, which core does not
  * depend on.
+ *
+ * C05a: a copy's main is the main recorded at its round's first successful send (the send's durable queue commit
+ * serialized with main's Clear switch by the shared commit gate, main/index.js). Copies already sent stay with that
+ * old main after a Clear, whether or not old main has read them; copies sent after a Clear go to the new main only.
+ * Retries, restart backfill and native conversion never re-read the active main to choose a target. A target that is
+ * not live has its missing records appended directly through session persistence, so an archived old main is never
+ * resumed or woken just to backfill its history.
  *
  * The native message's source is TASK_ANSWER_COPY (owner-input.js), never DSH's `user`, so owner-words extraction
  * (T04) and direct-reply never read a copy as the owner's input.
@@ -39,6 +46,14 @@ export const ANSWER_COPY = Object.freeze({
   role: 'user',
   /** DSH numbers a turn's steps from 1; a later step with nothing claimed continues after tool calls. */
   firstStep: 1,
+  /** Session persistence access and error names for writing a non-live main's stored log (DSH 0.3.0-rc.2). */
+  persistence: Object.freeze({
+    accessWrite: 'write',
+    notFound: 'SessionPersistenceNotFoundError',
+    alreadyOwned: 'SessionAlreadyOwnedError',
+  }),
+  /** A stored plugin record is ignored by readers that do not know its type, so it stays out of the model surface. */
+  stored: Object.freeze({ ignorable: true }),
   /** The native message's lines: who asked, that the task already has the answer, then the answer's line. */
   text: Object.freeze({
     heading: (taskId, title) => `Fishball task ${taskId}${title === null ? '' : `: ${title}`}`,
@@ -49,7 +64,7 @@ export const ANSWER_COPY = Object.freeze({
     noQuestion: 'a sent answer of task %s names no question its card still holds; main gets no copy of it',
     untitled: 'the task board did not give task %s a title for main\'s copy of its answers (%s)',
     writeFailed: 'main\'s copy of a task\'s card answers could not be written (%s); the next main start writes it',
-    unfolded: 'main Session %s has no copy fold yet; its copies are written when its setup has run',
+    noLog: 'main Session %s has no stored log yet; the task answer copies pinned to it wait for its creation',
   }),
 })
 
@@ -85,11 +100,21 @@ function createFold() {
   }
 }
 
-/** A fold of `session`'s own events (from `inheritedEventCount`, the range every reader here uses). */
-async function foldOf(session, fold = createFold()) {
-  for (const event of await session.readEvents(session.inheritedEventCount)) fold.observe(event)
+/** Folds already-read events into `fold` (setup and stored-log reconciliation). */
+function observeAll(events, fold = createFold()) {
+  for (const event of events) fold.observe(event)
   return fold
 }
+
+/** A fold of `session`'s own events (from `inheritedEventCount`, the range every reader here uses). */
+async function foldOf(session, fold = createFold()) {
+  return observeAll(await session.readEvents(session.inheritedEventCount), fold)
+}
+
+/** One plugin-record event for a non-live main's stored log, with the envelope `appendPluginRecord` commits on a Session. */
+const storedRecordOf = (copy, seq, time) => ({
+  type: ANSWER_COPY.record, seq, time, data: copy, ignorable: ANSWER_COPY.stored.ignorable,
+})
 
 /** A copy's native message: one text block naming the task and the question with its answer. */
 function nativeOf(copy) {
@@ -126,16 +151,18 @@ export async function answerCopies(session) {
  * @param {() => object[]} options.known every copy of the task rounds sent (questions.js `answerCopies`)
  * @param {() => string|undefined} options.mainOf the main Session recorded now (session.js `recordedId`)
  * @param {() => Promise<object>} options.activateMain the recorded main's live Agent, opened without a turn (session.js
- *   `activate`); its open also runs `recover` (main/index.js `published`)
+ *   `activate`); used only when that current main has no stored log yet, never to wake an archived old main
  * @param {(taskId: string) => string|null|undefined} options.titleOf the card's title on the board now (port `taskTitle`)
  * @param {(...parts: unknown[]) => string} options.idOf a stable digest of its parts (questions.js `digest`)
  * @param {() => Promise<unknown>} options.flush DSH's session persistence flush
+ * @param {(id: string) => object|undefined} [options.agentOf] the live Agent of a main id (agents.get), never activating
+ * @param {(id: string, access: 'write') => Promise<object>} [options.openLog] session persistence open for a main's log
  * @param {{warn: Function}} [options.logger]
  * @returns {Readonly<{of: Function, sent: Function, recover(live: object): Promise<void>, install(agentCtx: object, live: object): Promise<void>}>}
  */
-export function createAnswerCopies({ known, mainOf, activateMain, titleOf, idOf, flush, logger }) {
-  /** Each main Agent's fold (install); a reload's setup replaces it. */
-  const folds = new WeakMap()
+export function createAnswerCopies({ known, mainOf, activateMain, titleOf, idOf, flush, agentOf = () => undefined, openLog, logger }) {
+  /** Per-target write chains: two reconciles of one main never read and append the same seq concurrently. */
+  const chains = new Map()
 
   /** The card's title now, or null (the board's answer is only kept when it is a string). */
   function titleNow(taskId) {
@@ -172,35 +199,132 @@ export function createAnswerCopies({ known, mainOf, activateMain, titleOf, idOf,
     })
   }
 
-  /**
-   * Writes each known copy addressed to `live` that its log lacks (neither record nor native message), then flushes.
-   * The fold is current at every append (DSH publishes `session/event` synchronously), so two reconciles never write one
-   * copy twice.
-   */
-  async function reconcile(live) {
-    const wanted = known().map(copyOf).filter((copy) => copy?.mainSessionId === live.id)
-    if (wanted.length === 0) return
-    const fold = folds.get(live)
-    if (fold === undefined) {
-      logger?.warn(ANSWER_COPY.log.unfolded, live.id)
-      return
+  /** Known copies of closed rounds pinned to `mainSessionId`, once per copy id, in send order. */
+  function wantedFor(mainSessionId) {
+    const unique = new Map()
+    for (const raw of known()) {
+      const copy = copyOf(raw)
+      if (copy?.mainSessionId === mainSessionId && !unique.has(copy.copyId)) unique.set(copy.copyId, copy)
     }
-    const missing = wanted.filter(({ copyId }) => !fold.has(copyId))
-    for (const copy of missing) appendPluginRecord(live.session, ANSWER_COPY.record, copy)
-    if (missing.length > 0) await flush()
+    return [...unique.values()]
   }
 
-  /** Logs a failed write: the copy stays known, and the next main publication (`recover`) writes it. Never rejects. */
-  const recover = (live) => reconcile(live).catch((error) => logger?.warn(ANSWER_COPY.log.writeFailed, codeOf(error)))
+  /** The copies `wanted` a log folded as `fold` lacks (neither a record nor its native message). */
+  const missingFrom = (fold, wanted) => wanted.filter(({ copyId }) => !fold.has(copyId))
 
   /**
-   * Phase 1 at the send: the copies go into the main they name while it is still the recorded main (activated without a
-   * turn when cold). One addressed to a main a Clear has replaced meanwhile is not written here (which main it belongs to
-   * is C05a's).
+   * Appends missing records to a live Agent's Session (its fold hears them through `session/event`), then flushes.
+   * `alwaysFlush` retries a flush after an earlier append already put the record in the live log.
    */
-  function sent(copies) {
-    if (!copies.some(({ mainSessionId }) => mainSessionId === mainOf())) return
-    void activateMain().then(recover, (error) => logger?.warn(ANSWER_COPY.log.writeFailed, codeOf(error)))
+  async function appendLive(live, wanted, alwaysFlush = false) {
+    const missing = missingFrom(await foldOf(live.session), wanted)
+    if (missing.length === 0 && !alwaysFlush) return
+    for (const copy of missing) appendPluginRecord(live.session, ANSWER_COPY.record, copy)
+    await flush()
+  }
+
+  /**
+   * Appends missing records straight to the stored log. Opening the persistence write handle resumes no Agent, starts
+   * no turn and asks for no inbox entry, so an archived old main is left asleep while its history gets the copy.
+   */
+  async function appendStored(mainSessionId, wanted) {
+    const handle = await openLog(mainSessionId, ANSWER_COPY.persistence.accessWrite)
+    try {
+      const { events } = await handle.read(0)
+      const own = events.filter((event) => event.seq >= handle.inheritedEventCount)
+      const missing = missingFrom(observeAll(own), wanted)
+      if (missing.length === 0) return
+      const nextSeq = events.length === 0 ? 0 : events[events.length - 1].seq + 1
+      const time = Date.now()
+      const batch = missing.map((copy, index) => storedRecordOf(copy, nextSeq + index, time))
+      await handle.append(batch)
+      await handle.flush()
+    } finally {
+      await handle.close()
+    }
+  }
+
+  /** Schedules opening the current recorded main (no turn) to create its missing log; publication then reconciles. */
+  function activateMissing(mainSessionId) {
+    if (typeof activateMain !== 'function') return
+    void Promise.resolve().then(activateMain)
+      .then((live) => reconcileSerial(mainSessionId, live?.session?.id === mainSessionId ? { live } : {}))
+      .catch((error) => logger?.warn(ANSWER_COPY.log.writeFailed, codeOf(error)))
+  }
+
+  /** Writes every copy pinned to `mainSessionId` that its own log lacks; never activates an archived old main. */
+  async function reconcile(mainSessionId, { activate = false, live } = {}) {
+    const wanted = wantedFor(mainSessionId)
+    if (wanted.length === 0) return
+    const agent = live?.session?.id === mainSessionId ? live : agentOf(mainSessionId)
+    if (agent?.session?.id === mainSessionId) {
+      try {
+        await appendLive(agent, wanted)
+        return
+      } catch {
+        // The Agent may have been disposed or its Session detached between lookup and append: fall back to its log;
+        // a live owner still holding it is named by the open below and retried through that Agent.
+      }
+    }
+    try {
+      await appendStored(mainSessionId, wanted)
+    } catch (error) {
+      if (error?.name === ANSWER_COPY.persistence.alreadyOwned) {
+        const retry = agentOf(mainSessionId)
+        if (retry?.session?.id === mainSessionId) {
+          await appendLive(retry, wanted, true)
+          return
+        }
+        if (activate && mainSessionId === mainOf()) {
+          activateMissing(mainSessionId)
+          return
+        }
+      }
+      if (error?.name === ANSWER_COPY.persistence.notFound) {
+        if (activate && mainSessionId === mainOf()) activateMissing(mainSessionId)
+        else logger?.warn(ANSWER_COPY.log.noLog, mainSessionId)
+        return
+      }
+      throw error
+    }
+  }
+
+  /** Runs `reconcile` for one target after any earlier reconcile of the same target, so appends never overlap. */
+  function reconcileSerial(mainSessionId, options) {
+    const previous = chains.get(mainSessionId) ?? Promise.resolve()
+    const result = previous.then(() => reconcile(mainSessionId, options))
+    const tail = result.catch(() => {})
+    chains.set(mainSessionId, tail)
+    void tail.then(() => { if (chains.get(mainSessionId) === tail) chains.delete(mainSessionId) })
+    return result
+  }
+
+  /** Reconciles every distinct main id named by a valid copy in `copies`; one failure never stops another target. */
+  async function reconcileEach(copies, optionsOf) {
+    const targets = new Set()
+    for (const raw of copies) {
+      const copy = copyOf(raw)
+      if (copy !== undefined) targets.add(copy.mainSessionId)
+    }
+    await Promise.all([...targets].map((id) => reconcileSerial(id, optionsOf(id))
+      .catch((error) => logger?.warn(ANSWER_COPY.log.writeFailed, codeOf(error)))))
+  }
+
+  /**
+   * C05a: backfills every known copy into the main it is pinned to, using `live` directly for its own log. Other
+   * targets are written through their stored logs without activation. Never rejects; a failure is logged and the
+   * next publication retries it.
+   */
+  async function recover(live) {
+    await reconcileEach(known(), (id) => (live?.id === id ? { live } : {}))
+  }
+
+  /**
+   * Phase 1 at the send: each copy goes only into the main pinned at that send, whether it is still live, cold, or
+   * has already been cleared into retirement. Never decides ownership from the main active now, and never rejects.
+   */
+  async function sent(copies) {
+    await reconcileEach(copies, () => ({ activate: true }))
   }
 
   /**
@@ -212,7 +336,6 @@ export function createAnswerCopies({ known, mainOf, activateMain, titleOf, idOf,
     const fold = createFold()
     agentCtx.on(HOST.sessionEvent, (subject, event) => { if (subject === live.session) fold.observe(event) })
     await foldOf(live.session, fold)
-    folds.set(live, fold)
     agentCtx.on(HOST.preStep, async (payload, next) => {
       const decision = await next()
       if (payload?.agent !== live || decision?.kind !== HOST.enter || !natural(payload, decision)) return decision

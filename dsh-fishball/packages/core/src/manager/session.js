@@ -27,6 +27,7 @@ import { applyPersona } from './persona.js'
 import { installDirectReplies } from './direct-reply.js'
 import { mcpSettled } from './mcp-ready.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
+import { NO_COMMIT_GATE } from './commit-gate.js'
 
 const MANAGER_SESSION = Object.freeze({
   preset: 'fishball',
@@ -237,6 +238,9 @@ export function fishballDirectoryOf(ctx) {
  * @param {(live: object) => void} [options.unpublished] - told synchronously that `live` stops being
  *   the manager, before a clear stops its turn and archives it and on close (the wake driver's
  *   `unbind`), so nothing is handed to a session that is being archived.
+ * @param {{run(work: Function): Promise<any>}} [options.commitGate] - serializes this switch's durable main-id
+ *   commit with a task card round's formal send (C05a; main/index.js passes one shared gate to both), so the
+ *   main recorded at the send and the Clear that changes it have a decidable order; defaults to no gate.
  * @param {() => ({provider: string, model: string, reasoningEffort?: string}|undefined)} options.model
  *   - core's own Fishball model setting, or undefined when unset.
  * @param {object} [options.logger] - defaults to `ctx.logger(MANAGER_SESSION.logger)`.
@@ -252,7 +256,7 @@ export function fishballDirectoryOf(ctx) {
  */
 export function createManagerSession(ctx, options) {
   if (!ctx || typeof ctx.get !== 'function') throw usage(MANAGER_SESSION.message.context)
-  const { setup, published, prepareRestored, prepareWake, unpublished, model } = options ?? {}
+  const { setup, published, prepareRestored, prepareWake, unpublished, model, commitGate = NO_COMMIT_GATE } = options ?? {}
   if (typeof setup !== 'function' || typeof published !== 'function' || typeof model !== 'function') {
     throw usage(MANAGER_SESSION.message.options)
   }
@@ -884,15 +888,21 @@ export function createManagerSession(ctx, options) {
     const next = newSessionId()
     const retired = [...new Set([...retiring, old])].filter((id) => id !== undefined)
     let writeFailure
-    try { await record(next, retired) } catch (error) {
-      // A lost rename acknowledgement is still a commit. Only a confirmed
-      // new id permits retirement; preserve the reported error for the caller.
-      if ((await readRecord())?.sessionId !== next) throw error
-      writeFailure = error
-    }
-    sessionId = unborn = next
-    unpublish()
-    announce()
+    // C05a: the record rename and the in-memory id change are the switch's commit point. Holding the shared gate
+    // across them keeps a task round's formal send from deciding its main while this switch is half committed:
+    // whichever durable commit runs first is the earlier one for the copies' ownership.
+    await commitGate.run(async () => {
+      if (closed || old !== sessionId) unavailable()
+      try { await record(next, retired) } catch (error) {
+        // A lost rename acknowledgement is still a commit. Only a confirmed
+        // new id permits retirement; preserve the reported error for the caller.
+        if ((await readRecord())?.sessionId !== next) throw error
+        writeFailure = error
+      }
+      sessionId = unborn = next
+      unpublish()
+      announce()
+    })
     const failed = []
     for (const id of retired) {
       if (!await archive(registry, id)) failed.push(id)
