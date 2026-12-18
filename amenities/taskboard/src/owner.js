@@ -6,7 +6,7 @@
 import { APPROVE, END_REASON, OWNER } from './constants/closes.js'
 import { ACTIVITY, TEXT } from './constants/presentation.js'
 import { PROCEDURE } from './constants/procedures.js'
-import { FACT_RECIPIENT, SCHEDULE } from './constants/scheduling.js'
+import { COMPLETION, FACT_RECIPIENT, SCHEDULE } from './constants/scheduling.js'
 import { isWatching, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { CODE, TRANSITION_CODE } from './constants/transitions.js'
 import { finalApprovalRefusal } from './rules.js'
@@ -164,6 +164,7 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
     const next = withActivity(doc, taskId, ACTIVITY.review, feedback === undefined ? action : action + ': ' + feedback, at)
     return withNotice(next, {
       noticeId: SCHEDULE.notice.owner + reviewId, taskIds: [taskId], reviewId, ...cause,
+      ...(cause.closed ? { [COMPLETION.pending]: true } : {}),
       // L04: a final approval records its completion fact for main; send-back and step approval keep the
       // review-decision notice, and submit-only records no owner fact at all.
       text: cause.closed ? completionFact(task) : REVIEW.notice(task, action, detail, feedback), wake,

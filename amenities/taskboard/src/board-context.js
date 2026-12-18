@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { TURN_OUTCOME, WAKE_CLASS, WAKE_ORIGIN, WAKE_PRODUCER } from 'fishball-shared/wake-source'
 import { WAKE_NOTICE } from 'fishball-shared/wake-notice'
 import { ID } from './constants/persistence.js'
-import { FACT_RECIPIENT, PAUSE_REASON, SCHEDULE } from './constants/scheduling.js'
+import { COMPLETION, FACT_RECIPIENT, PAUSE_REASON, SCHEDULE } from './constants/scheduling.js'
 import { isClosed, isWatching, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { checkVersion, invalid, refusal } from './input.js'
@@ -119,7 +119,7 @@ const FACT = Object.freeze({
 export const boardEventKey = FACT.journalKey
 
 /** A safe, stable caption for a reference; only present() reads the task as it is now. The recipient is the publisher's alone. */
-export function boardEvent({ noticeId, text, wake, recipient: _recipient, ...payloadRef }) {
+export function boardEvent({ noticeId, text, wake, recipient: _recipient, [COMPLETION.pending]: _pending, ...payloadRef }) {
   const [taskId] = payloadRef.taskIds
   return { source: FACT.source, key: noticeId, wake, summary: text ?? FACT.followUp(taskId), payloadRef }
 }
@@ -520,10 +520,11 @@ function publisher({ store, manager, enqueueForTask, warn, setTimer, clearTimer 
     const groups = new Map()
     for (const item of Object.values(doc.facts)) {
       if (busy.has(item.noticeId) || failed.has(item.noticeId)) continue
-      // L04: a final approval's completion fact stays durable but unpublished while its close is unfinished
-      // (including a failed archive), so a failed approval never announces completion; recovery (L09) settles
-      // the close and the same fact then publishes under its original key.
-      if (item.closed === true && item.taskIds?.[0] === doc.closing?.taskId) continue
+      // L04: a final approval's durable completion fact stays unpublished until its own close is fully recorded
+      // (closeRecord clears the marker after a verified archive), so a failed or interrupted approval never announces
+      // completion, even when another task's close has since replaced doc.closing; recovery (L09) settles it under
+      // this original key.
+      if (item[COMPLETION.pending] === true) continue
       busy.add(item.noticeId)
       const id = item.turn ?? item.noticeId
       if (!groups.has(id)) groups.set(id, [])

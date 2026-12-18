@@ -625,7 +625,8 @@ or its review ID, never the board revision. Edits to unrelated tasks do not inva
   chat, tool output, owner feedback and follow-up instructions never enter it. Approvals inside one quiet
   window are taken as one main batch by the wake queue, so main gets one turn with each task's ID once; a retry
   reuses the same `owner:<reviewId>` key, and each member settles separately. A failed archive or unfinished
-  close leaves the fact durable but unpublished for L09 recovery, never announcing completion early. On success the accepted
+  close keeps the fact durable (`completionPending`) but unpublished until the close record commit; another task's
+  close never releases it, and L09 recovery settles it under the same key, never announcing completion early. On success the accepted
   `whatToReview`/`howToVerify` stay readable as `approvedReview`; a failed archive rejects
   `TASK_ARCHIVE_INCOMPLETE` with the unfinished close journal kept.
 - There is no hard delete of a task: an abandoned task is dropped and keeps its history.

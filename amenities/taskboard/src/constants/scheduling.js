@@ -20,6 +20,9 @@ export const BOARD_QUEUE = Object.freeze({ member: 'boardQueue' })
  */
 export const FACT_RECIPIENT = Object.freeze({ main: 'main', task: 'task' })
 
+/** L04: internal marker on a final approval's fact until its close is fully recorded (including a verified archive). */
+export const COMPLETION = Object.freeze({ pending: 'completionPending' })
+
 export const SCHEDULE = Object.freeze({
   /** Recheck a distant deadline in steps so a woken machine sees clock changes. */
   maxTimerMs: 3_600_000,

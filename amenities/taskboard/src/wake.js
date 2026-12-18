@@ -11,6 +11,7 @@ import { PROCEDURE } from './constants/procedures.js'
 import { TASK_START_TEXT as START } from './constants/transitions.js'
 import { isWatching, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { HOOK } from './blocks.js'
+import { REVIEW } from './reviews.js'
 import { allowedTargets, transitionRefusal } from './rules.js'
 import { firedWatch, unarmedWatching } from './watches.js'
 import { anyIn, runsProcedure, unitSessions, unitsOf } from './tasks.js'
@@ -28,7 +29,7 @@ export const GROUP = Object.freeze({ minTasks: 2, countFrom: 2 })
  * the fact that its final review was approved; worker transcripts, chat, tool output, owner feedback and
  * follow-up instructions never belong in a completion notice.
  */
-export const completionFact = (task) => `Task board: task ${task.id} ${JSON.stringify(task.title)} is done (final review approved by the owner).`
+export const completionFact = (task) => REVIEW.notice(task, REVIEW.approved, REVIEW.approvedDetail)
 /** An entry's own lines (sessions, steps, Why, options) sit under its `- Task` line. */
 const INDENT = '  '
 /** " <age> ago" from `at` to `now`, or nothing when either is unknown (an owner notice is composed without a clock). */

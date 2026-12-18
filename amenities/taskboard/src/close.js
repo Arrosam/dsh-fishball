@@ -5,7 +5,7 @@
  */
 import { CLOSING, END_REASON, SESSION_OUTCOME, TASK_ARCHIVE } from './constants/closes.js'
 import { HOST, NAMESPACE } from './constants/host.js'
-import { SCHEDULE } from './constants/scheduling.js'
+import { COMPLETION, SCHEDULE } from './constants/scheduling.js'
 import { isClosed } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { refusal } from './input.js'
@@ -100,8 +100,23 @@ const archivePhase = (doc, taskId, phase) => {
 /** A normal close journal is reported once after a restart only when no task Session archive is still pending/failed. */
 const archiveSettled = (journal) => journal.archive === undefined || journal.archive.outcome === TASK_ARCHIVE.outcome.archived
 
+/** L04: only a close whose record commit is reached (after any required archive verified) releases its completion fact. */
+function settleCompletionFacts(doc, taskId) {
+  if (!doc.facts) return doc
+  let changed = false
+  const facts = {}
+  for (const [noticeId, fact] of Object.entries(doc.facts)) {
+    if (fact[COMPLETION.pending] === true && fact.taskIds?.[0] === taskId) {
+      const { [COMPLETION.pending]: _pending, ...settled } = fact
+      facts[noticeId] = settled
+      changed = true
+    } else facts[noticeId] = fact
+  }
+  return changed ? { ...doc, facts } : doc
+}
+
 function closeRecord(doc, { taskId, before, results, overtaken, at, record, notice }) {
-  const next = { ...record(doc, { results, overtaken, at }), closing: null }
+  const next = { ...settleCompletionFacts(record(doc, { results, overtaken, at }), taskId), closing: null }
   const text = before && notice({ before, task: next.tasks.find((item) => item.id === taskId), results, overtaken })
   if (!text) return next
   // Pre-queue close journals did not have a notice ID.
