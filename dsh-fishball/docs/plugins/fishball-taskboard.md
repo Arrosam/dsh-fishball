@@ -620,7 +620,12 @@ or its review ID, never the board revision. Edits to unrelated tasks do not inva
 - **Approve** (`POST …/approve {taskId, expectedVersion, reviewId, feedback?}`): the same review and
   session checks as Send back, plus the task version; then `done` via the shared close (L03: its
   original task Session archived with `stopActivity: true` and verified, answer `archive` when so)
-  and one information-only notice in Fishball's next wake. On success the accepted
+  and one information-only completion fact for main (`owner:<reviewId>`, `recipient: 'main'`, `closed: true`).
+  Its rendered form names only the finished task and that its final review was approved: worker transcripts,
+  chat, tool output, owner feedback and follow-up instructions never enter it. Approvals inside one quiet
+  window are taken as one main batch by the wake queue, so main gets one turn with each task's ID once; a retry
+  reuses the same `owner:<reviewId>` key, and each member settles separately. A failed archive or unfinished
+  close leaves the fact durable but unpublished for L09 recovery, never announcing completion early. On success the accepted
   `whatToReview`/`howToVerify` stay readable as `approvedReview`; a failed archive rejects
   `TASK_ARCHIVE_INCOMPLETE` with the unfinished close journal kept.
 - There is no hard delete of a task: an abandoned task is dropped and keeps its history.

@@ -6,14 +6,14 @@
 import { APPROVE, END_REASON, OWNER } from './constants/closes.js'
 import { ACTIVITY, TEXT } from './constants/presentation.js'
 import { PROCEDURE } from './constants/procedures.js'
-import { SCHEDULE } from './constants/scheduling.js'
+import { FACT_RECIPIENT, SCHEDULE } from './constants/scheduling.js'
 import { isWatching, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { CODE, TRANSITION_CODE } from './constants/transitions.js'
 import { finalApprovalRefusal } from './rules.js'
 import { checkVersion, codePoints, invalid, isRecord, refusalValue, revisedTask, taskText, transitionError } from './input.js'
 import { activeBindings, factAddress, sessionsOf, settleProcedure, withActivity, withChange, withNotice, withStatus, withTask } from './tasks.js'
 import { closeNotice, isClosed, stepCloseNotice } from './close.js'
-import { OWNER_TEXT, wakeEntry } from './wake.js'
+import { completionFact, OWNER_TEXT, wakeEntry } from './wake.js'
 import { newId, sessionsOut, taskAt, taskIn } from './board-context.js'
 import { REVIEW, decisionRefusal } from './reviews.js'
 import { approvedStep, sentBackStep, stepReviewOf } from './procedures.js'
@@ -164,7 +164,9 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
     const next = withActivity(doc, taskId, ACTIVITY.review, feedback === undefined ? action : action + ': ' + feedback, at)
     return withNotice(next, {
       noticeId: SCHEDULE.notice.owner + reviewId, taskIds: [taskId], reviewId, ...cause,
-      text: REVIEW.notice(task, action, detail, feedback), wake,
+      // L04: a final approval records its completion fact for main; send-back and step approval keep the
+      // review-decision notice, and submit-only records no owner fact at all.
+      text: cause.closed ? completionFact(task) : REVIEW.notice(task, action, detail, feedback), wake,
     })
   }
 
@@ -218,7 +220,7 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
     const step = stepReviewOf(board.read().tasks.find((task) => task.id === args.taskId), args.reviewId)
     // Not a task close: Fishball hears it once, as information; the gate or completion wakes it.
     if (step) return ownerClose(OWNER_CLOSE.approveStep, args, { action: REVIEW.step.approved, detail: REVIEW.step.approvedDetail(step), stepId: step.id, feedback, wake: false })
-    return ownerClose(OWNER_CLOSE.approve, args, { action: REVIEW.approved, detail: REVIEW.approvedDetail, feedback, closed: true })
+    return ownerClose(OWNER_CLOSE.approve, args, { action: REVIEW.approved, detail: REVIEW.approvedDetail, feedback, closed: true, recipient: FACT_RECIPIENT.main })
   }
 
   /**

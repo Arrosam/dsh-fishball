@@ -23,6 +23,12 @@ const HOLDING_STATES = Object.freeze([SESSION_STATE.running, SESSION_STATE.waiti
  * with its wake count (from `countFrom` on) and its unprocessed age.
  */
 export const GROUP = Object.freeze({ minTasks: 2, countFrom: 2 })
+/**
+ * L04: one final approval's completion fact for main. It carries only what identifies the finished task and
+ * the fact that its final review was approved; worker transcripts, chat, tool output, owner feedback and
+ * follow-up instructions never belong in a completion notice.
+ */
+export const completionFact = (task) => `Task board: task ${task.id} ${JSON.stringify(task.title)} is done (final review approved by the owner).`
 /** An entry's own lines (sessions, steps, Why, options) sit under its `- Task` line. */
 const INDENT = '  '
 /** " <age> ago" from `at` to `now`, or nothing when either is unknown (an owner notice is composed without a clock). */
