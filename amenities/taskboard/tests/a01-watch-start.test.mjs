@@ -24,7 +24,7 @@
  * - R6: an unknown project → PROJECT_NOT_FOUND, nothing written, created, handed off or started; a retry with a valid
  *   project makes exactly one card, one create call and one binding.
  * - R7: taskboard_write_watch_hook's `task` → invalid-input (field "task") before any subagent starts, nothing written;
- *   taskId (arm an existing watching task) and neither (save only) keep working; sourceTaskId without taskId →
+ *   neither target (save only) keeps working, taskId no longer arms (A02: task-not-owned); sourceTaskId without taskId →
  *   invalid-input (field sourceTaskId).
  * - R8: without the core member taskSessions the card's handoff is {ok: false, code: 'task-session-unavailable'} and the
  *   card stays created.
@@ -42,7 +42,7 @@
  * structured-output child (fakeWatchCalls) is a second witness. The cap row runs the board's service over its real store
  * (./v4-support.mjs v4World) with a small cap. Techniques: decision table (kind × status × block), EP/BVA (title length,
  * required fields, note blank/one character/long, project selectors, cap-1/cap/cap+1), state transitions (created
- * unarmed → armed by taskId or by a saved hook), whole-batch atomicity.
+ * unarmed; updated, A02: main's arm by taskId or by a saved hook is refused), whole-batch atomicity.
  *
  * Row ids are A01-R<n> (not the split task's acceptance ids). The acceptance cases of .agents/split-handoff/tasks/A01.md:
  * - A01-1 (a watch with a unique reaction note, its first turn held → the add returned; one unarmed watching card, one
@@ -79,6 +79,8 @@ const A01 = Object.freeze({
   addTool: TOOL.add, watchingWord: 'watching',
   briefFields: Object.freeze(['goal', 'criteria', 'background']),
   instruction: 'fbtest a01 write a watch for the fixture',
+  /** A02 (2026-12-19): only a watching card's own task Session arms it; main's arming paths are refused with this code. */
+  notOwned: 'task-not-owned',
 })
 
 const text = (value) => ({ type: DSH.textBlock, text: value })
@@ -406,39 +408,33 @@ a01Row('A01-R9', 'write_watch_hook task refused', 'taskboard_write_watch_hook wi
   assertUnarmed(await tb.task(watching), 'the existing watching card is untouched')
 })
 
-// ================================================================= R7 state transitions: created unarmed → armed
-a01Row('A01-R10', 'arm after create', 'a card created by taskboard_add (unarmed) is armed by write_watch_hook {instruction, taskId}: one subagent start and child call, a new saved hook, the arm on that card (state armed, hookId the hook), no new task; neither target saves a definition only (a start, no task changed); taskboard_update {status watching, watch {hookId}} arms a second created card with it; {taskId, sourceTaskId} arms with a taskDone watch on that source', async (tb) => {
+// ================================================================= R7 state transitions: created unarmed → (A02) main cannot arm
+// Updated, A02 (a watching task arms only its own watch, 2026-12-19): main's write_watch_hook {taskId} and its update
+// {status watching, watch {hookId}} no longer arm a card; only the card's own task Session does (a02-watch-own).
+a01Row('A01-R10', 'main cannot arm a created card', '(updated, A02) a card created by taskboard_add (unarmed) is NOT armed by main: write_watch_hook {instruction, taskId} and {taskId, sourceTaskId} are task-not-owned before any subagent starts (no start, no child call, no hook, nothing written); neither target still saves a definition only (a start, no task changed); taskboard_update {status watching, watch {hookId}} with that saved definition is task-not-owned, nothing written; the card stays unarmed with its reaction note', async (tb) => {
   const note = 'fbtest a01 reaction ' + unique()
   const id = await addWatching(tb, 'arm by id', { note })
+  const source = await tb.addOne(FIXTURE.title('a01 done source'))
+  await inputs([
+    ['taskId', { taskId: id }, WATCH.armedOutput('fbtest a01 arm hook')],
+    ['taskId and sourceTaskId', { taskId: id, sourceTaskId: source }, WATCH.doneOutput('fbtest a01 done hook')],
+  ], async (label, args, output) => {
+    const before = await observe(tb)
+    refusedWith(await writeHook(tb, args, output), A01.notOwned)
+    await assertUnchanged(tb, before, label)
+  })
   let before = await observe(tb)
-  const armed = await writeHook(tb, { taskId: id }, WATCH.armedOutput('fbtest a01 arm hook'))
-  assert.equal(armed?.ok, true, json(armed))
-  let after = await observe(tb)
-  assert.deepEqual([after.starts, after.children, after.tasks.length], [before.starts + 1, before.children + 1, before.tasks.length], 'one subagent start and child call (the counter sees a start), no new task')
-  assert.ok(armed.hook?.id?.startsWith(WATCH.hookPrefix) && after.hooks.includes(armed.hook.id), 'the hook is saved: ' + json(armed.hook))
-  const card = await tb.task(id)
-  assert.deepEqual([card.kind, card.status, card.note, card.watch?.state, card.watch?.hookId, card.watch?.id?.startsWith(WATCH.armPrefix)], [KIND.watching, STATUS.watching, note, WATCH.state.armed, armed.hook.id, true], 'armed: ' + json(card))
-
-  before = await observe(tb)
   const saved = await writeHook(tb, {}, WATCH.armedOutput('fbtest a01 saved hook'))
   assert.equal(saved?.ok, true, json(saved))
   assert.equal(saved.task, undefined, 'no task: ' + json(saved))
-  after = await observe(tb)
+  const after = await observe(tb)
   assert.deepEqual([after.tasks, after.starts, after.hooks.includes(saved.hook.id)], [before.tasks, before.starts + 1, true], 'a definition only')
-
-  const second = await addWatching(tb, 'arm by update')
   before = await observe(tb)
-  await tb.ok(TOOL.update, { id: second, status: STATUS.watching, watch: { hookId: saved.hook.id } })
-  const byUpdate = await tb.task(second)
-  assert.deepEqual([byUpdate.status, byUpdate.watch?.state, byUpdate.watch?.hookId], [STATUS.watching, WATCH.state.armed, saved.hook.id], json(byUpdate.watch))
-  assert.equal((await observe(tb)).starts, before.starts, 'arming by a saved hook starts no subagent')
-
-  const source = await tb.addOne(FIXTURE.title('a01 done source'))
-  const third = await addWatching(tb, 'arm on done')
-  const onDone = await writeHook(tb, { taskId: third, sourceTaskId: source }, WATCH.doneOutput('fbtest a01 done hook'))
-  assert.equal(onDone?.ok, true, json(onDone))
-  const doneCard = await tb.task(third)
-  assert.deepEqual([doneCard.watch?.kind, doneCard.watch?.taskId, doneCard.watch?.state], ['taskDone', source, WATCH.state.armed], json(doneCard.watch))
+  refusedWith(await tb.tool(TOOL.update, { id, status: STATUS.watching, watch: { hookId: saved.hook.id } }), A01.notOwned)
+  await assertUnchanged(tb, before, 'arming by a saved hook')
+  const card = await tb.task(id)
+  assertUnarmed(card, 'after every refused arm')
+  assert.deepEqual([card.kind, card.status, card.note], [KIND.watching, STATUS.watching, note], json(card))
 })
 
 // ================================================================= plan step 3: a new unarmed card awaits main, after its brief

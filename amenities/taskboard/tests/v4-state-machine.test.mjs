@@ -91,7 +91,7 @@ test('TB4-SM-ST-02: re-block blocked → blocked replaces the hook and stays blo
   assert.equal(w.task(other).status, STATUS.inProgress)
 })
 
-test('TB4-SM-ST-03: a watching task: watching → watching needs a watch {hookId} (a re-arm with a new arm id, armed again); without one, or with an unknown hook, it is refused and the arm is kept; watching → dropped; dropped → watching refused', async (t) => {
+test('TB4-SM-ST-03: a watching task: watching → watching without a watch, or with an unknown hook, is refused and the arm is kept; (A02) main\'s re-arm with its saved hook is task-not-owned, the arm kept; watching → dropped; dropped → watching refused', async (t) => {
   const w = await v4World(t)
   const id = await w.watching('fbtest rearm')
   const first = w.task(id).watch
@@ -100,11 +100,14 @@ test('TB4-SM-ST-03: a watching task: watching → watching needs a watch {hookId
     assert.equal(out.ok, false, json(bad) + ': ' + json(out))
     assert.deepEqual(w.task(id).watch, first, 'the arm is kept')
   }
-  await w.ok({ id, status: STATUS.watching, watch: { hookId: first.hookId } })
-  const second = w.task(id).watch
-  assert.deepEqual([w.task(id).status, second.state, second.hookId, second.id !== first.id, second.id.startsWith('wa_')], [STATUS.watching, WATCH_STATE.armed, first.hookId, true, true], json(second))
+  // Updated, A02: main's re-arm with a saved hook is refused task-not-owned (only the card's own task Session arms it,
+  // through taskboard_watch_own: the re-arm with a new arm id is a02-watch-own's A02-U3/U9) and the arm is kept.
+  const before = w.doc()
+  refused(await w.update({ id, status: STATUS.watching, watch: { hookId: first.hookId } }), CODE.taskNotOwned)
+  assert.equal(w.doc(), before, 'nothing written')
   await w.ok({ id, status: STATUS.dropped })
-  refused(await w.update({ id, status: STATUS.watching, watch: { hookId: first.hookId } }), CODE.notAllowed)
+  const reopened = await w.update({ id, status: STATUS.watching, watch: { hookId: first.hookId } })
+  assert.ok(reopened?.ok === false && [CODE.notAllowed, CODE.taskNotOwned].includes(reopened.code), 'dropped → watching refused: ' + json(reopened))
   assert.equal(w.task(id).status, STATUS.dropped)
 })
 

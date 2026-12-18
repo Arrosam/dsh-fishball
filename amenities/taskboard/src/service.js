@@ -8,8 +8,8 @@ import { HOST, ROUTE } from './constants/host.js'
 import { SCHEDULE } from './constants/scheduling.js'
 import { CLOSED_STATUSES, isClosed, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
-import { publicWatch, saveWatch } from './watches.js'
-import { addTasks, armWatchingTask, changeMemo, readArgs, updateTask, watchHookArgs } from './board.js'
+import { checkOwnWatch, publicWatch, saveWatch } from './watches.js'
+import { addTasks, armWatchingTask, changeMemo, checkUpdateArm, readArgs, updateTask, watchHookArgs } from './board.js'
 import { checkNoOwnerQuestion, checkOwnBlock } from './blocks.js'
 import { defaultLimits } from './limits.js'
 import { invalid, isRecord, isTimeZone, nonblank, refusal, refusalValue } from './input.js'
@@ -72,11 +72,14 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     return { ok: true, task: taskView(doc, taskIn(doc, taskId), { stateOf }) }
   }
 
-  /** One task changed under taskboard_update's rules (board.js updateTask), with its status activity (withTasks). */
-  const updatedDoc = (doc, args, at) => withTasks(doc, updateTask(doc, args, at, sessionsFor(doc), { newId }).doc.tasks, { at })
+  /**
+   * One task changed under taskboard_update's rules (board.js updateTask), with its status activity (withTasks).
+   * `author`: the calling Session's id, which an arm (status watching) needs to be the card's own (A02).
+   */
+  const updatedDoc = (doc, args, at, author) => withTasks(doc, updateTask(doc, args, at, sessionsFor(doc), { newId, author }).doc.tasks, { at })
   /** updatedDoc, where filing a review (awaiting_review) also needs every attached worker verified idle (reviews.js workersRefusal). */
-  function filedDoc(doc, args, at) {
-    const next = updatedDoc(doc, args, at)
+  function filedDoc(doc, args, at, author) {
+    const next = updatedDoc(doc, args, at, author)
     if (args.status === STATUS.awaitingReview) {
       const refused = workersRefusal(sessionsFor(doc)(args.id))
       if (refused) throw refused
@@ -119,6 +122,26 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     await board.write((doc, at) => {
       checkNoOwnerQuestion(openTaskIn(doc, taskId, expectedVersion))
       return { doc: filedDoc(doc, { id: taskId, status: STATUS.awaitingReview, review }, at) }
+    })
+    return readOwn({ taskId })
+  }
+
+  /**
+   * A watching task arming its own watch (split task A02): `hook` is the structured definition its own Session submits
+   * (a timer or an instant, watches.js OWN_WATCH_KINDS), `author` the calling Agent's id from the execution
+   * (task-entries.js), never an argument. One write, in this order: the open card at `expectedVersion` (`stale`,
+   * `TASK_CLOSED`), the hook kind, then savedAndArmed: saveWatch's definition checks (title, a positive delay, an
+   * instant later than this write's clock), the card's kind (`TASK_KIND_WATCHING`) and the author against the card's
+   * binding as it is in this write (`task-not-owned` when it changed while the call waited). Success saves the
+   * definition and replaces the card's arm with a new one (its own id, `armed`, the due time armWatch computes); a
+   * refusal writes nothing, so no definition is left without its arm. Answers the own card as readOwn does, its
+   * `watch` carrying the arm's id, state and due time.
+   */
+  async function watchOwn({ taskId, hook, expectedVersion }, author) {
+    await board.write((doc, at) => {
+      openTaskIn(doc, taskId, expectedVersion)
+      checkOwnWatch(hook)
+      return { doc: savedAndArmed(doc, { taskId }, hook, at, author).doc }
     })
     return readOwn({ taskId })
   }
@@ -291,9 +314,14 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     })
   }
 
-  /** Fishball's taskboard_update: a change to done or dropped is a close (closeApplying); filing a review needs every worker verified idle. */
-  async function updateTaskTool(args) {
-    const apply = (doc, at) => ({ doc: filedDoc(doc, args, at) })
+  /**
+   * Fishball's taskboard_update: a change to done or dropped is a close (closeApplying); filing a review needs every
+   * worker verified idle; an arm is the watching card's own Session's (A02), so main's is refused before the write.
+   */
+  async function updateTaskTool(args, exec) {
+    const author = exec?.agent?.id
+    checkUpdateArm(store.read(), args, author)
+    const apply = (doc, at) => ({ doc: filedDoc(doc, args, at, author) })
     const closing = isRecord(args) && CLOSED_STATUSES.includes(args.status) && typeof args.id === 'string'
       && store.read().tasks.some((task) => task.id === args.id && task.status !== args.status)
     if (!closing) {
@@ -322,15 +350,27 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   }
 
   /**
-   * taskboard_write_watch_hook's commit (the subagent has written `output`): the hook saved and, with `args.taskId`, that
-   * watching task re-armed in the same commit; any refusal saves nothing. It creates no task (taskboard_add does, A01).
+   * One commit's definition and arm: `definition` saved (saveWatch) and, with `args.taskId`, that watching card armed
+   * with it by `author` (board.js armWatchingTask, whose updateTask holds A02's author rule). A refusal throws, so the
+   * write saves neither.
    */
-  async function saveWatchHook(args, output, isCurrent) {
+  function savedAndArmed(doc, args, definition, at, author) {
+    const saved = saveWatch(doc, definition, { at, newId, maxHooks: limits().watchHooks })
+    const armed = armWatchingTask(saved.doc, args, saved.hook, at, newId, author)
+    return { doc: withTasks(saved.doc, armed.doc.tasks, { at }), hook: saved.hook, task: armed.task }
+  }
+
+  /**
+   * taskboard_write_watch_hook's commit (the subagent has written `output`): the hook saved and, with `args.taskId`, that
+   * watching task re-armed in the same commit, which only its own task Session (`author`) may (A02; main's call is
+   * refused before its subagent starts, checkWatchHook); any refusal saves nothing. It creates no task (taskboard_add
+   * does, A01).
+   */
+  async function saveWatchHook(args, output, isCurrent, author) {
     const done = await board.write((doc, at) => {
       if (!isCurrent()) throw refusal(CODE.notManager)
-      const saved = saveWatch(doc, output, { at, newId, maxHooks: limits().watchHooks })
-      const armed = armWatchingTask(saved.doc, args, saved.hook, at, newId)
-      return { doc: withTasks(saved.doc, armed.doc.tasks, { at }), hook: publicWatch(saved.hook), taskId: armed.task?.id }
+      const { doc: next, hook, task } = savedAndArmed(doc, args, output, at, author)
+      return { doc: next, hook: publicWatch(hook), taskId: task?.id }
     })
     const { taskId, ...result } = done
     return { ...result, ...(taskId === undefined ? {} : { task: taskOut(taskId) }) }
@@ -360,8 +400,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   }
 
   return Object.freeze({
-    view, read, readOwn, blockOwn, submitOwn, setZone, saveWatchHook,
-    checkWatchHook: (args) => watchHookArgs(store.read(), args),
+    view, read, readOwn, blockOwn, submitOwn, watchOwn, setZone, saveWatchHook,
+    checkWatchHook: (args, author) => watchHookArgs(store.read(), args, author),
     add,
     update: updateTaskTool,
     memo: (args) => board.write((doc, at) => changeMemo(doc, args, at, newId)),

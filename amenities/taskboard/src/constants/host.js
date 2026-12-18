@@ -19,6 +19,8 @@ export const TOOL = Object.freeze({
   blockOwn: 'taskboard_block_own',
   /** The task role's submission of its own card for the owner's final acceptance (split task L02, task-entries.js). */
   submitOwn: 'taskboard_submit_own',
+  /** The task role's arm of its own watching card with a definition it submits (split task A02, task-entries.js). */
+  watchOwn: 'taskboard_watch_own',
 })
 
 /** The guide's prompt section, right after the persona prefix (past core's private-skills section). */

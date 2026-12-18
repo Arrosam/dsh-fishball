@@ -7,10 +7,14 @@
 // {kind: "watching", status: "watching"} and then armed here with taskId. The rows that created an armed watching task
 // with `task` now create the card by taskboard_add and arm it with taskId; the full A01 contract is in
 // a01-watch-start.test.mjs.
+// Updated, A02 (a watching task arms only its own watch, 2026-12-19): main's write_watch_hook {taskId} is refused
+// task-not-owned before its subagent starts, so the rows that armed with taskId now assert that refusal, and the rows
+// that only need an armed card seed its arm in the stored board (system/world.mjs rearmByHook, v4-support seedArm);
+// arming by a task's own Session is a02-watch-own.test.mjs.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { inputs, row } from './system/cases.mjs'
-import { TOOL } from './system/constants.mjs'
+import { CODE as SYS_CODE, TOOL } from './system/constants.mjs'
 import { sharedWorld } from './system/world.mjs'
 import { withBrief } from './work-brief.mjs'
 import { registerPrompt } from '../src/prompt.js'
@@ -29,12 +33,20 @@ async function write(tb, args, output) {
 const calls = async (tb) => (await tb.call('fakeWatchCalls')).length
 /** A01: a watching card created unarmed by taskboard_add (kind and status watching); answers its id. */
 const addWatching = async (tb, label, extra = {}) => tb.addOne(title(label), { kind: KIND.watching, status: STATUS.watching, ...extra })
-/** A01: an armed watching task: the card by taskboard_add, then armed by write_watch_hook {taskId}; answers {id, out}. */
-async function armedWatching(tb, label, output = ARMED(label), extra = {}) {
+/** An armed watching task: the card by taskboard_add (A01), its arm seeded (A02); answers {id, out: {hook, task}}. */
+async function armedWatching(tb, label, output = ARMED(label), { sourceTaskId } = {}) {
   const id = await addWatching(tb, label)
-  const out = await write(tb, { taskId: id, ...extra }, output)
-  assert.equal(out?.ok, true, 'precondition: armed: ' + json(out))
+  const out = await tb.rearmByHook(id, { output, sourceTaskId })
   return { id, out }
+}
+/** A02: main's write_watch_hook (args, output) is refused task-not-owned before the subagent starts and saves nothing. */
+async function notOwned(tb, args, output) {
+  const [before, callsBefore] = [await tb.read(), await calls(tb)]
+  const out = await write(tb, args, output)
+  assert.deepEqual([out?.ok, out?.code], [false, SYS_CODE.taskNotOwned], json(out))
+  const after = await tb.read()
+  assert.deepEqual([after.revision, await calls(tb), after.watchHooks.length], [before.revision, callsBefore, before.watchHooks.length], 'no subagent, no revision, no hook')
+  return out
 }
 /** The arm a created watching task carries (README §2.1; LEAD). */
 function assertArmed(task, hook, label) {
@@ -44,36 +56,19 @@ function assertArmed(task, hook, label) {
   assert.deepEqual([w.hookId, w.title, w.kind, w.state, typeof w.armedAt], [hook.id, hook.title, hook.kind, WATCH_STATE.armed, 'number'], label + ': ' + json(w))
 }
 
-row(world, 'TB4-WH-ST-01', 'arm a created card', '(updated, A01) a card created by taskboard_add {kind watching, status watching, note, procedure} is armed by write_watch_hook {instruction, taskId}: one subagent call and ONE revision save the hook (wh_…) and arm the task (kind watching, status watching, watch {wa_…, hookId, title, kind, state armed, armedAt, dueAt}); no new task; its procedure stays unopened; the read lists the hook', async (tb) => {
+row(world, 'TB4-WH-ST-01', 'arm a created card refused', '(updated, A01, A02) a card created by taskboard_add {kind watching, status watching, note, procedure} is NOT armed by main\'s write_watch_hook {instruction, taskId}: task-not-owned before the subagent starts, no revision, no hook, the card unarmed with its note and its procedure unopened', async (tb) => {
   const id = await addWatching(tb, 'create', { note: 'fbtest then follow up', procedure: PROCEDURE([['R']]) })
-  const before = await tb.read()
-  const callsBefore = await calls(tb)
-  const output = ARMED('create')
-  const out = await write(tb, { taskId: id }, output)
-  assert.equal(out?.ok, true, json(out))
-  assert.deepEqual([out.revision, await calls(tb) - callsBefore, (await tb.read()).tasks.length], [before.revision + 1, 1, before.tasks.length], 'one revision, one subagent call, no new task: ' + json(out))
-  assert.ok(out.hook?.id?.startsWith(PREFIX.hook), json(out.hook))
-  assert.deepEqual([out.hook.title, out.hook.kind], [output.title, output.kind])
+  await notOwned(tb, { taskId: id }, ARMED('create'))
   const task = await tb.task(id)
-  assertArmed(task, out.hook, 'read')
-  assertArmed(out.task, out.hook, 'answer')
-  assert.equal(out.task.id, id, 'the answer\'s task is the armed card')
-  assert.equal(typeof task.watch.dueAt, 'number', 'a timer arm has dueAt')
-  assert.equal(task.note, 'fbtest then follow up')
-  assert.deepEqual(stepsOf(task).map((s) => s.status), ['pending'], 'the reaction procedure is unopened while armed')
-  assert.ok((await tb.read()).watchHooks.some((h) => h.id === out.hook.id))
+  assert.deepEqual([task.kind, task.status, task.watch ?? null, task.note], [KIND.watching, STATUS.watching, null, 'fbtest then follow up'], json(task))
+  assert.deepEqual(stepsOf(task).map((s) => s.status), ['pending'], 'the reaction procedure is unopened')
 })
 
-row(world, 'TB4-WH-ST-02', 're-arm and neither', 'with taskId: a new hook and a new arm on that watching task in one revision (no new task); with neither: only a saved definition (no task created or changed); a taskDone hook with sourceTaskId arms on that task', async (tb) => {
+row(world, 'TB4-WH-ST-02', 're-arm refused and neither', '(updated, A02) with taskId of an armed watching task: task-not-owned before the subagent, the arm kept; with neither: only a saved definition (no task created or changed); a taskDone hook with taskId and sourceTaskId: task-not-owned, nothing saved', async (tb) => {
   const { id } = await armedWatching(tb, 'rearm', ARMED('rearm a'))
-  const created = { task: await tb.task(id) }
-  const before = await tb.read()
-  const out = await write(tb, { taskId: id }, ARMED('rearm b'))
-  assert.equal(out?.ok, true, json(out))
-  const task = await tb.task(id)
-  assert.deepEqual([out.revision, (await tb.read()).tasks.length], [before.revision + 1, before.tasks.length], 'one revision, no new task')
-  assertArmed(task, out.hook, 're-armed')
-  assert.notEqual(task.watch.id, created.task.watch.id, 'a new arm')
+  const arm = (await tb.task(id)).watch
+  await notOwned(tb, { taskId: id }, ARMED('rearm b'))
+  assert.deepEqual((await tb.task(id)).watch, arm, 'the arm is kept')
   const saved = await tb.read()
   const only = await write(tb, {}, ARMED('neither'))
   assert.equal(only?.ok, true, json(only))
@@ -81,9 +76,9 @@ row(world, 'TB4-WH-ST-02', 're-arm and neither', 'with taskId: a new hook and a 
   const after = await tb.read()
   assert.deepEqual([after.tasks.map((t) => [t.id, t.version]), after.watchHooks.some((h) => h.id === only.hook.id)], [saved.tasks.map((t) => [t.id, t.version]), true])
   const source = await tb.addOne(title('source'))
-  const { id: onDone } = await armedWatching(tb, 'on done', HOOK_DEF.taskDone(title('done hook')), { sourceTaskId: source })
-  const doneTask = await tb.task(onDone)
-  assert.deepEqual([doneTask.watch.kind, doneTask.watch.taskId, doneTask.watch.state], ['taskDone', source, WATCH_STATE.armed], json(doneTask))
+  const onDone = await addWatching(tb, 'on done')
+  await notOwned(tb, { taskId: onDone, sourceTaskId: source }, HOOK_DEF.taskDone(title('done hook')))
+  assert.equal((await tb.task(onDone)).watch ?? null, null, 'still unarmed')
 })
 
 row(world, 'TB4-WH-EP-01', 'arguments first', 'refused before the subagent starts (no call, no revision): task and taskId together, taskId of a work task (TASK_KIND_WATCHING), of an unknown task (not-found), sourceTaskId without taskId, and (updated, A01) any task argument: a valid title, a bad title or an unknown key', async (tb) => {
@@ -118,6 +113,7 @@ const BAD_OUTPUT = Object.freeze([
 row(world, 'TB4-WH-EP-02', 'bad output', 'a subagent output the host refuses (' + BAD_OUTPUT.map(([l]) => l).join(', ') + ') saves nothing: refused, the same revision, hooks and tasks, with taskId (the arm is kept) and (updated, A01: no task creation any more) with neither target', async (tb) => {
   const { id } = await armedWatching(tb, 'keep')
   const arm = (await tb.task(id)).watch
+  // Updated, A02: with taskId the call is refused (task-not-owned) before the output is read; either way nothing is saved.
   await inputs(BAD_OUTPUT, async (label, output) => {
     for (const args of [{}, { taskId: id }]) {
       const before = await tb.read()
@@ -145,30 +141,28 @@ row(world, 'TB4-WH-EP-03', 'add takes the kind', '(updated, A01: taskboard_add n
 })
 
 // ---- unit: the caps of the one commit (README §2.2 2: any refused part saves nothing)
-test('TB4-WH-BVA-01: the saved-hook cap: with every saved hook in use by an armed task, a new hook is limit-reached and neither the hook nor the arm (of a created card or a re-arm) is saved; cap - 1 in use is accepted', async (t) => {
+test('TB4-WH-BVA-01: the saved-hook cap: with every saved hook in use by an armed task, a new hook is limit-reached and nothing is saved; cap - 1 in use is accepted', async (t) => {
   const w = await v4World(t, { limits: { watchHooks: 2 } })
-  const first = await w.watching('fbtest cap a')
-  // Updated, A01: watching cards are created by taskboard_add and armed with taskId.
-  const second = await w.addOne('fbtest cap b', { kind: KIND.watching, status: STATUS.watching })
-  const accepted = await w.writeWatch({ taskId: second }, HOOK_DEF.timer('fbtest cap b'))
+  await w.watching('fbtest cap a')
+  // Updated, A01: watching cards are created by taskboard_add. Updated, A02: only a card's own task Session arms it,
+  // so the arms filling the cap are seeded and the new hook is a definition-only write (main's taskId is refused).
+  const accepted = await w.writeWatch({}, HOOK_DEF.timer('fbtest cap b'))
   assert.equal(accepted.ok, true, 'one more hook up to the cap: ' + json(accepted))
-  const third = await w.addOne('fbtest cap c', { kind: KIND.watching, status: STATUS.watching })
-  for (const args of [{ taskId: third }, { taskId: first }]) {
-    const before = w.doc()
-    refused(await w.writeWatch(args, HOOK_DEF.timer('fbtest cap c')), CODE.limitReached)
-    assert.equal(w.doc(), before, 'nothing saved: ' + json(args))
-  }
+  const second = await w.addOne('fbtest cap b', { kind: KIND.watching, status: STATUS.watching })
+  await w.seedArm(second, { hookId: accepted.hook.id })
+  const before = w.doc()
+  refused(await w.writeWatch({}, HOOK_DEF.timer('fbtest cap c')), CODE.limitReached)
+  assert.equal(w.doc(), before, 'nothing saved')
 })
-test('TB4-WH-BVA-02: the open-task cap: at cap - 1 open tasks a new watching task is accepted; at the cap (updated, A01) taskboard_add of a watching card is limit-reached and nothing is saved; a re-arm at the cap creates no task and is accepted', async (t) => {
+test('TB4-WH-BVA-02: the open-task cap: at cap - 1 open tasks a new watching task is accepted; at the cap (updated, A01) taskboard_add of a watching card is limit-reached and nothing is saved; (A02) main\'s re-arm at the cap is task-not-owned, not limit-reached, and creates nothing', async (t) => {
   const w = await v4World(t, { limits: { openTasks: 2 } })
   await w.addOne('fbtest open a')
   const id = await w.watching('fbtest open b')
   const before = w.doc()
   refused(await w.add([{ title: 'fbtest open c', kind: KIND.watching, status: STATUS.watching }]), CODE.limitReached)
   assert.equal(w.doc(), before, 'nothing saved')
-  const rearm = await w.writeWatch({ taskId: id }, HOOK_DEF.timer('fbtest open d'))
-  assert.equal(rearm.ok, true, json(rearm))
-  assert.equal(w.doc().tasks.length, 2)
+  refused(await w.writeWatch({ taskId: id }, HOOK_DEF.timer('fbtest open d')), CODE.taskNotOwned)
+  assert.equal(w.doc(), before, 'nothing saved')
 })
 /** The live board context as the manager's prompt assembles it (a fake prompt registry collecting registerPrompt's contexts). */
 function liveContext(store) {
