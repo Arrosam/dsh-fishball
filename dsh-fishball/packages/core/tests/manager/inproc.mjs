@@ -128,7 +128,10 @@ function fakeModel(LlmAdapter, state) {
  * - `mcpManager`: provided as DSH's `mcpManager` service (a fake of dsh-mcp-manager's `list()`; its status events are
  *   the world ctx's own `mcp-manager/status`); omitted, the world composes none;
  * - `service`: also compose core's manager service around the session as core's main row does (its setup,
- *   bind and start; F02: the service has no mail hooks to publish or prepare), marked ready after the session starts (`world.service`).
+ *   bind and start; F02: the service has no mail hooks to publish or prepare), marked ready after the session starts (`world.service`);
+ *   its real wake queue and driver are `world.wake` (`{queue, driver}`);
+ * - `turns(driver)`: with `service`, the turn port handed to the service instead of the driver itself (a recording
+ *   wrapper that forwards to it; S06 observes which lanes a clear pauses).
  * `world.close()` closes everything; `t.after` removes the root.
  */
 export async function openInproc(t, options = {}) {
@@ -179,7 +182,7 @@ export async function openInproc(t, options = {}) {
     await ctx.plugin(storage, { backend: config.backend, routes: {} }).await()
     wake = await queuePorts({ ctx, storage, delaySeconds: () => config.quietSeconds, activate: () => manager.activate() })
   }
-  const service = options.service ? (await coreModule(INPROC.modules.service)).createManagerService(ctx, { ...wake, turns: wake?.driver }) : undefined
+  const service = options.service ? (await coreModule(INPROC.modules.service)).createManagerService(ctx, { ...wake, turns: options.turns?.(wake.driver) ?? wake?.driver }) : undefined
   const setupScopes = []
   const manager = sessionMod.createManagerSession(ctx, {
     setup: async (agentCtx, live) => { setupScopes.push(agentCtx); await service?.setup(agentCtx, live) },
@@ -201,7 +204,7 @@ export async function openInproc(t, options = {}) {
 
   let closed = false
   const world = {
-    root, ctx, p, manager, service, logs, calls, state, setupScopes,
+    root, ctx, p, manager, service, wake, logs, calls, state, setupScopes,
     /** The manager's live agent (activating it). */
     activate: () => manager.activate(),
     /** One manager tool run on behalf of the live agent; returns `{isError, json}` of the model-facing text. */

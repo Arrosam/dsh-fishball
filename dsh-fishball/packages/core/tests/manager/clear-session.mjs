@@ -18,7 +18,7 @@ import { INPROC, T, busyOn, coreModule, eventually, gate, name, openInproc, user
 import { callerHost, loadCaller, publishInstance, rejectedCalls } from './traced-receiver.mjs'
 import { NOTICE_WORLD } from './notice-fixture.mjs'
 
-const CLEAR = Object.freeze({
+export const CLEAR = Object.freeze({
   record: Object.freeze({ dir: 'fishball', file: 'chat.json', tempSuffix: '.tmp', blocked: 'EISDIR', retries: 48, cwd: 'assistant' }),
   prefix: 'session-fishball-',
   /** A hook cause (update 2d1ff891), not the owner's Stop. */
@@ -49,23 +49,22 @@ const CLEAR = Object.freeze({
   }),
 })
 const S = CLEAR.step
-const recordPath = (root) => path.join(root, CLEAR.record.dir, CLEAR.record.file)
+export const recordPath = (root) => path.join(root, CLEAR.record.dir, CLEAR.record.file)
 const folderOf = (root) => path.join(root, CLEAR.record.dir, CLEAR.record.cwd)
 /** The durable record's text (undefined when absent). */
-async function recordText(root) {
+export async function recordText(root) {
   try { return await readFile(recordPath(root), CLEAR.encoding) } catch (e) { if (e.code === CLEAR.missingFile) return undefined; throw e }
 }
-const recordedId = async (root) => { const text = await recordText(root); return text === undefined ? undefined : JSON.parse(text).sessionId }
-const idOf = (agent) => agent?.id ?? agent?.session?.id
+export const recordedId = async (root) => { const text = await recordText(root); return text === undefined ? undefined : JSON.parse(text).sessionId }
+export const idOf = (agent) => agent?.id ?? agent?.session?.id
 const failure = (errorName) => Object.assign(new Error('fbtest-clr archive failure'), { name: errorName })
-const sorted = (ids) => [...ids].sort()
 
 /**
  * A fake of dsh-workspace's registry: one workspace whose sessionIds start as `members` and grow by attachSession;
  * every call is appended to `order` with the record's id at that moment. `archiveFails(id)` names the error a call
  * rejects with (undefined = resolves); `archiveHold` (a promise) is awaited by every archive call; `omit` drops members.
  */
-function fakeRegistry({ members = [], archiveFails = () => undefined, omit } = {}) {
+export function fakeRegistry({ members = [], archiveFails = () => undefined, omit } = {}) {
   const ids = [...members]
   const order = []
   const fake = { order, root: undefined, archiveHold: undefined }
@@ -94,7 +93,7 @@ function fakeRegistry({ members = [], archiveFails = () => undefined, omit } = {
 }
 
 /** A world over a fake registry (options as fakeRegistry); `worldOptions` go to openInproc (root, faults, service). */
-async function clearWorld(t, registryOptions = {}, worldOptions = {}) {
+export async function clearWorld(t, registryOptions = {}, worldOptions = {}) {
   const fake = fakeRegistry(registryOptions)
   const w = await openInproc(t, { ...worldOptions, workspaceRegistry: fake.registry })
   fake.root = w.root
@@ -116,7 +115,7 @@ async function holdBusy(w, agent) {
 }
 
 /** Spies on the live agent's cancel and whenIdle; entries go to `fake.order`. `idleHold` delays whenIdle. */
-function spyAgent(fake, agent, idleHold) {
+export function spyAgent(fake, agent, idleHold) {
   const cancels = []
   const baseCancel = agent.cancel.bind(agent)
   const baseIdle = agent.whenIdle.bind(agent)
@@ -131,19 +130,24 @@ function spyAgent(fake, agent, idleHold) {
 }
 
 /** Activates the manager (attached) and returns `{old, oldId}`. */
-async function activated(w) {
+export async function activated(w) {
   const old = await w.manager.activateAttached()
   const oldId = idOf(old)
   assert.equal(await recordedId(w.root), oldId, 'harness: the record does not name the activated manager')
   return { old, oldId }
 }
-/** Oracles of every completed clear: the new id, record, create, attach, sessionId(), activate(). */
-async function assertSwitched(w, fake, fresh, oldId) {
+/**
+ * Oracles of every completed clear: the new id, record, create, attach, sessionId(), activate(). S06: once every
+ * archive succeeded (or found no session) chat.json is exactly {sessionId}; while a main id awaits a retry
+ * (`retryPending`) it may carry more, whose shape is not pinned.
+ */
+async function assertSwitched(w, fake, fresh, oldId, { retryPending = false } = {}) {
   const newId = idOf(fresh)
   assert.equal(typeof newId, 'string', 'clear did not resolve to a live agent')
   assert.ok(newId.startsWith(CLEAR.prefix), 'the new id does not start with ' + CLEAR.prefix + ': ' + newId)
   assert.notEqual(newId, oldId, 'the new id is the old one')
-  assert.deepEqual(JSON.parse(await recordText(w.root)), { sessionId: newId }, 'chat.json')
+  if (retryPending) assert.equal(await recordedId(w.root), newId, 'chat.json sessionId')
+  else assert.deepEqual(JSON.parse(await recordText(w.root)), { sessionId: newId }, 'chat.json')
   assert.ok(w.calls.create.includes(newId), 'agents.create was not called with the new id')
   assert.ok(fake.attached().includes(newId), 'the fresh session was not attached to the workspace')
   assert.equal(w.manager.sessionId(), newId, 'sessionId() after clear')
@@ -158,7 +162,7 @@ export function registerClearSessionCases() {
 
 // ================================================================== session.clear()
 function registerSessionClear() {
-  test(name('CLR-ST-01', 'running', 'a running turn is cancelled {kind: hook, reason: fishball-clear} and awaited idle before chat.json changes; the record names the new id before any archive; the old manager and every workspace member are archived once with {stopActivity: true}; the fresh session is created, attached and returned'), T, async (t) => {
+  test(name('CLR-ST-01', 'running', 'a running turn is cancelled {kind: hook, reason: fishball-clear} and awaited idle before chat.json changes; the record names the new id before any archive; only the old manager is archived, once, with {stopActivity: true} (S06: workspace members are never archived); the fresh session is created, attached and returned'), T, async (t) => {
     const { w, fake } = await clearWorld(t, { members: CLEAR.members })
     const { old, oldId } = await activated(w)
     await holdBusy(w, old)
@@ -178,7 +182,7 @@ function registerSessionClear() {
       assert.equal(a.recorded, newId, 'archive of ' + a.id + ' before the record named the new id')
       assert.deepEqual({ ...a.options }, CLEAR.archive, 'archive options of ' + a.id)
     }
-    assert.deepEqual(sorted(archives.map((a) => a.id)), sorted([oldId, ...CLEAR.members]), 'archived ids (each once)')
+    assert.deepEqual(archives.map((a) => a.id), [oldId], 'archived ids (the old manager once)')
     assert.ok(steps.findIndex((o) => o.step === S.attach && o.id === newId) > steps.indexOf(archives.at(-1)), 'the fresh session was attached before the archives')
   })
 
@@ -197,22 +201,22 @@ function registerSessionClear() {
     await assertSwitched(w, fake, await clearing, oldId)
   })
 
-  test(name('CLR-DT-01', 'idle', 'an idle manager is not cancelled; it and the members are archived and a fresh session opens'), T, async (t) => {
+  test(name('CLR-DT-01', 'idle', 'an idle manager is not cancelled; it alone is archived (never the members) and a fresh session opens'), T, async (t) => {
     const { w, fake } = await clearWorld(t, { members: CLEAR.members })
     const { old, oldId } = await activated(w)
     await old.whenIdle()
     const cancels = spyAgent(fake, old)
     await assertSwitched(w, fake, await w.manager.clear(), oldId)
     assert.deepEqual(cancels, [], 'an idle agent was cancelled')
-    assert.deepEqual(sorted(fake.archived().map((a) => a.id)), sorted([oldId, ...CLEAR.members]))
+    assert.deepEqual(fake.archived().map((a) => a.id), [oldId])
   })
 
-  test(name('CLR-DT-01', 'no previous manager', 'on a fresh home (no chat.json, no manager folder), clear makes <home>/fishball/assistant before workspaceRegistry.create, archives its workspace members and opens a fresh session'), T, async (t) => {
+  test(name('CLR-DT-01', 'no previous manager', 'on a fresh home (no chat.json, no manager folder), clear opens a fresh session whose attach makes <home>/fishball/assistant before workspaceRegistry.create; no id is provably main, so nothing is archived (never its workspace members)'), T, async (t) => {
     const { w, fake } = await clearWorld(t, { members: CLEAR.members })
     assert.equal(await recordText(w.root), undefined, 'harness: a record exists')
     assert.equal(fs.existsSync(folderOf(w.root)), false, 'harness: the manager folder exists')
     await assertSwitched(w, fake, await w.manager.clear(), undefined)
-    assert.deepEqual(sorted(fake.archived().map((a) => a.id)), sorted(CLEAR.members))
+    assert.deepEqual(fake.archived().map((a) => a.id), [], 'archived ids')
     const folders = fake.order.filter((o) => o.step === S.create).map((o) => o.folder)
     assert.ok(folders.length > 0, 'workspaceRegistry.create was not called')
     for (const folder of folders) assert.equal(folder, folderOf(w.root), 'workspace folder')
@@ -225,7 +229,7 @@ function registerSessionClear() {
     [CLEAR.membership.oldAndOthers, (oldId) => [oldId, ...CLEAR.members, oldId]],
   ]
   for (const [label, membersOf] of memberships) {
-    test(name('CLR-BVA-01', label, 'workspace members: ' + label + ' → the old manager and each member archived exactly once, never the new id'), T, async (t) => {
+    test(name('CLR-BVA-01', label, 'workspace members: ' + label + ' → only the old manager archived, exactly once; never a member or the new id'), T, async (t) => {
       const { w, fake } = await clearWorld(t)
       const { oldId } = await activated(w)
       // Members are set after the manager exists; the fake's attach only adds an id it does not hold.
@@ -234,7 +238,7 @@ function registerSessionClear() {
       const fresh = await w.manager.clear()
       const newId = await assertSwitched(w, fake, fresh, oldId)
       const archived = fake.archived().map((a) => a.id)
-      assert.deepEqual(sorted(archived), sorted(new Set([oldId, ...members])), 'archived ids')
+      assert.deepEqual(archived, [oldId], 'archived ids')
       assert.equal(archived.includes(newId), false, 'the new id was archived')
     })
   }
@@ -266,13 +270,16 @@ function registerSessionClear() {
     [CLEAR.otherFailure, true],
   ]
   for (const [errorName, warned] of archiveFailures) {
-    test(name('CLR-DT-02', errorName, 'archiveSession rejecting with ' + errorName + (warned ? ' is logged (warn)' : ' is ignored silently') + ' and does not fail the clear; the other archives run and the fresh session opens'), T, async (t) => {
-      const failing = CLEAR.members[0]
-      const { w, fake } = await clearWorld(t, { members: CLEAR.members, archiveFails: (id) => (id === failing ? errorName : undefined) })
+    test(name('CLR-DT-02', errorName, 'the old manager\'s archiveSession rejecting with ' + errorName + (warned ? ' is logged (warn)' : ' is ignored silently') + ' and does not fail the clear; the fresh session opens and no member is archived'), T, async (t) => {
+      // S06: only the old manager is archived, so its own archive is the one that fails.
+      const fails = { id: undefined }
+      const { w, fake } = await clearWorld(t, { members: CLEAR.members, archiveFails: (id) => (id === fails.id ? errorName : undefined) })
       const { oldId } = await activated(w)
+      fails.id = oldId
+      const failing = oldId
       const from = w.logs.length
-      await assertSwitched(w, fake, await w.manager.clear(), oldId)
-      assert.deepEqual(sorted(fake.archived().map((a) => a.id)), sorted([oldId, ...CLEAR.members]), 'archived ids')
+      await assertSwitched(w, fake, await w.manager.clear(), oldId, { retryPending: warned })
+      assert.deepEqual(fake.archived().map((a) => a.id), [oldId], 'archived ids')
       // Only warnings naming the failing id are this row's: opening the fresh session may log on its own.
       const warns = w.logs.slice(from).filter((l) => l.name === CLEAR.logger && l.type === CLEAR.warn && l.text.includes(failing))
       if (warned) assert.ok(warns.length > 0, 'no warning names ' + failing)
@@ -282,7 +289,7 @@ function registerSessionClear() {
   test(name('CLR-DT-02', 'every archive fails', 'every archive rejecting (not unknown-session) still opens and returns the fresh session'), T, async (t) => {
     const { w, fake } = await clearWorld(t, { members: CLEAR.members, archiveFails: () => CLEAR.otherFailure })
     const { oldId } = await activated(w)
-    await assertSwitched(w, fake, await w.manager.clear(), oldId)
+    await assertSwitched(w, fake, await w.manager.clear(), oldId, { retryPending: true })
   })
 
   for (const omit of Object.values(CLEAR.missing)) {
@@ -310,7 +317,7 @@ function registerSessionClear() {
     assert.equal(await w.activate(), old)
   })
 
-  test(name('CLR-ST-04', 'concurrent clears', 'two clear() calls started together resolve to the same fresh agent; one fresh session created, one record switch, each id archived once'), T, async (t) => {
+  test(name('CLR-ST-04', 'concurrent clears', 'two clear() calls started together resolve to the same fresh agent; one fresh session created, one record switch, only the old manager archived, once'), T, async (t) => {
     const { w, fake } = await clearWorld(t, { members: CLEAR.members })
     const { oldId } = await activated(w)
     const createdBefore = w.calls.create.length
@@ -318,7 +325,7 @@ function registerSessionClear() {
     assert.equal(a, b, 'the two clears resolved to different agents')
     const newId = await assertSwitched(w, fake, a, oldId)
     assert.deepEqual(w.calls.create.slice(createdBefore), [newId], 'fresh sessions created')
-    assert.deepEqual(sorted(fake.archived().map((x) => x.id)), sorted([oldId, ...CLEAR.members]), 'archived ids')
+    assert.deepEqual(fake.archived().map((x) => x.id), [oldId], 'archived ids')
     assert.deepEqual([...new Set(fake.archived().map((x) => x.recorded))], [newId], 'records seen by the archives')
   })
 
@@ -618,16 +625,20 @@ function registerServiceClear() {
       const intact = { published: oldId, owned: true, scopes: 1, retired: 0, disposed: [], acquired: [oldId],
         cancelled: [CLEAR.stop], idle: true, archives: 0 }
       let second, write
+      // S06: a switch may write chat.json again after it committed (its retry list); only the switching write is
+      // observed, and any write while it is still in flight is interleaved.
+      let switched = false
       const mock = t.mock.method(fs.promises, 'rename', async (from, to) => {
-        if (to !== recordPath(w.root)) return rename(from, to)
+        if (to !== recordPath(w.root) || switched) return rename(from, to)
         assert.equal(snapshots.length, 0, 'interleaved record writes')
         snapshots.push(snapshot())
-        if (fails) throw error
+        if (fails) { switched = true; throw error }
         await rename(from, to)
         // Disk has switched, but the rename promise has not yet released its caller.
         snapshots.push(snapshot())
         second = w.manager.clear()
         await assert.rejects(write(), { code: CLEAR.unavailable })
+        switched = true
       })
       syncBuiltinESMExports()
       let fresh
