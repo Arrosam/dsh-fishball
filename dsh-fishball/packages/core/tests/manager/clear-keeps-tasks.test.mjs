@@ -25,7 +25,7 @@ const K = Object.freeze({
   task: Object.freeze({ a: 'session-fishball-task-fbtest-s06-a', b: 'session-fishball-task-fbtest-s06-b' }),
   unknownMember: 'fbtest-s06-unknown-member',
   cwd: 'fbtest-s06-tasks',
-  text: Object.freeze({ history: 'FBTEST-S06 history ', held: 'FBTEST-S06 held request ', mainHeld: 'FBTEST-S06 main held', brief: 'FBTEST-S06 first brief ', during: 'FBTEST-S06 during clear ', after: 'FBTEST-S06 after clear ', again: 'FBTEST-S06 after second clear ' }),
+  text: Object.freeze({ mainHistory: 'FBTEST-S06 main history', history: 'FBTEST-S06 history ', held: 'FBTEST-S06 held request ', mainHeld: 'FBTEST-S06 main held', brief: 'FBTEST-S06 first brief ', during: 'FBTEST-S06 during clear ', after: 'FBTEST-S06 after clear ', again: 'FBTEST-S06 after second clear ' }),
   wake: Object.freeze({ source: 'fbtest-s06-source' }),
   userMessage: 'user/message',
   turnEnd: 'turn/end',
@@ -269,6 +269,8 @@ test(name('S06-RT-ST', 'restart', 'the old main archive fails, DSH restarts: the
   assert.deepEqual(archivedIds(fake), [oldId], 'harness: clear 1 attempted the old main')
   await w.close()
   const { w: second, fake: secondFake } = await clearWorld(t, { members: [...TASK_IDS, K.unknownMember] }, { root: w.root })
+  // The restarted world closes in w's teardown, before w removes the shared home.
+  w.defer(() => second.close())
   assert.equal(await recordedId(second.root), first, 'after restart chat.json names')
   const next = idOf(await second.manager.clear())
   await assertNewMain(second, next, first)
@@ -318,6 +320,28 @@ test(name('S06-2', 'lanes', 'Clear pauses only main (pauseDispatch(true, MAIN) b
   }
   assertTasksUntouched(w, tasks)
   noTaskArchived(fake)
+})
+
+
+test(name('S06-2', 'model requests', 'after Clear, each task\'s next model request carries its own pre-clear history and its new marker, and none of the other task\'s or main\'s markers'), T, async (t) => {
+  const { w, fake } = await serviceWorld(t)
+  const tasks = await openTasks(w)
+  const { old, oldId } = await activated(w)
+  for (const id of TASK_IDS) await fake.workspace.attachSession(id)
+  await completedTurn(w, old, K.text.mainHistory)
+  for (const task of Object.values(tasks)) await completedTurn(w, task.agent, K.text.history + task.id)
+  await assertNewMain(w, await w.service.clearSession(), oldId)
+  const from = w.state.requests.length
+  for (const task of Object.values(tasks)) await enqueue(w, taskTarget(task.id), K.text.after + task.id)
+  const requestOf = (task) => w.state.requests.slice(from).find((r) => r.messages.includes(K.text.after + task.id))
+  for (const task of Object.values(tasks)) await eventually(() => requestOf(task) !== undefined)
+  for (const task of Object.values(tasks)) {
+    const messages = requestOf(task).messages
+    assert.ok(messages.includes(K.text.history + task.id), task.id + '\'s request lost its pre-clear history')
+    const foreign = [K.text.mainHistory, ...Object.values(tasks).filter((x) => x !== task).flatMap((x) => [K.text.history + x.id, K.text.after + x.id])]
+    assert.deepEqual(foreign.filter((m) => messages.includes(m)), [], task.id + '\'s request carries another session\'s markers')
+  }
+  assertTasksUntouched(w, tasks)
 })
 
 // ================================================================== S06-3: clear again
@@ -401,6 +425,7 @@ test(name('S06-RG', 'legacy record', 'a legacy chat.json holding only {sessionId
   await w.close()
   fs.writeFileSync(recordPath(w.root), JSON.stringify({ sessionId: oldId }))
   const { w: second, fake } = await clearWorld(t, { members: [...TASK_IDS] }, { root: w.root })
+  w.defer(() => second.close())
   assert.equal(idOf(await second.manager.activate()), oldId, 'the legacy record was not read')
   assert.equal(second.calls.create.includes(oldId), false, 'the legacy main was created instead of resumed')
   const fresh = await second.manager.clear()
