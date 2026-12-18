@@ -456,6 +456,58 @@ test('S01 heartbeat: with fishball-heartbeat on, main answers the heartbeat view
   assert.deepEqual(await W.h.call('heartbeatView', {}), { present: true, isCurrent: 'function' }, "main's view is unchanged")
 })
 
+// Q03 option `published` (createTaskSessions(ctx, {model, setup, published?})): optional; a given non-function is a
+// TypeError at factory creation; a function is told once per created Session, synchronously once DSH published it
+// (agents.create resolved, so after setup and while the registry holds the Agent), before create resolves.
+const PUBLISHED_KIND = Object.freeze({
+  omitted: 'omitted', undefined: 'undefined', function: 'function',
+  null: 'null', string: 'string', object: 'object', number: 'number', boolean: 'boolean',
+})
+const PUBLISHED_TABLE = Object.freeze([
+  ...[PUBLISHED_KIND.omitted, PUBLISHED_KIND.undefined, PUBLISHED_KIND.function].map((kind) => ({ kind, ok: true })),
+  ...[PUBLISHED_KIND.null, PUBLISHED_KIND.string, PUBLISHED_KIND.object, PUBLISHED_KIND.number, PUBLISHED_KIND.boolean].map((kind) => ({ kind, ok: false })),
+])
+
+test('Q03 DT published: omitted, undefined or a function builds the factory; any other given value throws TypeError synchronously', OPTIONS, async () => {
+  for (const { kind, ok } of PUBLISHED_TABLE) {
+    const out = await W.h.call('publishedFactory', { kind })
+    const where = `published ${kind}: ${json(out)}`
+    if (ok) assert.deepEqual(out, { threw: false, create: 'function' }, where)
+    else assert.deepEqual([out.threw, out.isTypeError], [true, true], where)
+  }
+})
+
+test('Q03 published: three concurrent creates tell published once each, with the handle\'s Agent, after its setup and DSH\'s publication, before create answers', OPTIONS, async () => {
+  const taskIds = ['task-q03-p1', 'task-q03-p2', 'task-q03-p3']
+  const { results, publications, same } = await W.h.call('createPublished', { count: taskIds.length, cwd: dir('q03-published'), taskIds })
+  results.forEach((r, i) => assertCreated(r, taskIds[i]))
+  const ids = results.map((r) => r.sessionId)
+  assert.deepEqual(publications.map((p) => p.sessionId).sort(), [...ids].sort(), `one publication per created Session: ${json(publications)}`)
+  for (const p of publications) {
+    const where = `${p.sessionId}: ${json(p)}`
+    assert.equal(p.argCount, 1, `${where}: published(agent)`)
+    assert.equal(p.registered, true, `${where}: DSH's registry already holds the Agent (published)`)
+    assert.equal(p.setupRan, true, `${where}: after the task setup`)
+    assert.equal(p.answered, false, `${where}: before create answered`)
+  }
+  for (const id of ids) assert.equal(same[id], true, `${id}: published got the handle's Agent`)
+})
+
+test('Q03 published: a create refused before any Session exists (blank taskId, relative cwd, no request) tells published nothing', OPTIONS, async () => {
+  const rows = [
+    { label: 'blank taskId', cwd: dir('q03-refused'), taskId: ' ' },
+    { label: 'relative cwd', cwd: path.join(S01.root, 'q03-relative') },
+    { label: 'no request', omit: S01.omit.request },
+  ]
+  for (const row of rows) {
+    const { results: [out], publications, before: liveBefore, after: liveAfter } = await W.h.call('createPublished', row)
+    const where = `${row.label}: ${json(out)}`
+    assert.equal(out.status, 'rejected', where)
+    assert.equal(liveAfter, liveBefore, `${where}: no Session`)
+    assert.deepEqual(publications, [], `${where}: published was not told`)
+  }
+})
+
 // Last in the file: it switches the task preset row off and on again.
 test('S01 ST preset: while fishball-task cannot be resolved create rejects and makes no folder; once it resolves again create succeeds', OPTIONS, async () => {
   const off = dir('preset-off', 'missing')
