@@ -19,7 +19,8 @@
  * resolved once and recorded in the header (`meta.agentPreset`), and setup installs DSH's
  * model-switch notice before mounting the preset. The preset is always Fishball's task preset
  * (core's cordis.patch.yml `preset-fishball-task`): it mounts the task tool root
- * (fishball-core/task-tool-registry, F04a) and DSH's built-in compaction, and nothing else adds
+ * (fishball-core/task-tool-registry, F04a), main's read-only file tools (`read`, `read_image`; T06, so the
+ * task can open the files and images its brief carries) and DSH's built-in compaction, and nothing else adds
  * compaction here. Fishball's keep-warm heartbeat and its cooling compaction attach through the
  * manager's setup only (fishball-heartbeat `manager.registerSetup`), so a task never gets them.
  */
