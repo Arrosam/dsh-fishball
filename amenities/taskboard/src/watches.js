@@ -2,7 +2,7 @@
 import { LIMITS } from './constants/persistence.js'
 import { isWatching, STATUS, WATCH_STATE } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
-import { explicitInstant, extraKey, invalid, isRecord, refusal, revisedTask, taskText } from './input.js'
+import { explicitInstant, extraKey, invalid, isRecord, nonblank, refusal, revisedTask, taskText } from './input.js'
 import { withNotice, withTask, withTasks } from './tasks.js'
 import { opened, rearmed } from './procedures.js'
 import { DEFAULT_LIMITS } from './limits.js'
@@ -11,7 +11,7 @@ export const WATCH_KIND = Object.freeze({ timer: 'timer', time: 'time', taskDone
 export const POLL = Object.freeze({ minIntervalMs: 60_000, maxIntervalMs: 86_400_000, maxScriptBytes: 16_384, attemptPrefix: 'wp_' })
 export { WATCH_STATE }
 const FIELD = Object.freeze({
-  output: 'hook', arm: 'watch', hookId: 'watch.hookId', taskId: 'watch.taskId', hooks: 'watchHooks',
+  output: 'hook', kind: 'hook.kind', arm: 'watch', hookId: 'watch.hookId', taskId: 'watch.taskId', hooks: 'watchHooks',
   delay: 'hook.delayMs', at: 'hook.at', title: 'hook.title', script: 'hook.script', interval: 'hook.intervalMs',
 })
 const WATCH = Object.freeze({
@@ -44,6 +44,32 @@ export const validPollScript = (script) => typeof script === 'string' && script.
   && !script.includes('\0') && Buffer.byteLength(script) <= POLL.maxScriptBytes
 const validPollInterval = (ms) => Number.isSafeInteger(ms) && ms >= POLL.minIntervalMs && ms <= POLL.maxIntervalMs
 export const publicWatch = ({ script: _script, ...definition }) => definition
+
+/**
+ * The hook kinds a watching task's own Session may arm itself with (split task A02): a delay or an instant, the time
+ * triggers A02's acceptance asks for. A poll is a check the host runs on the task's behalf, which the owner ruled out
+ * (DESIGN §41.3 "External monitoring": the task checks external state itself). A taskDone hook (another card's
+ * completion) is left out only because no requirement asks a task for it yet; offering it is the owner's call.
+ */
+export const OWN_WATCH_KINDS = Object.freeze([WATCH_KIND.timer, WATCH_KIND.time])
+
+/** A task's own definition (A02) of another kind than OWN_WATCH_KINDS is refused on `hook.kind`; saveWatch checks the rest. */
+export function checkOwnWatch(output) {
+  if (isRecord(output) && !OWN_WATCH_KINDS.includes(output.kind)) invalid(FIELD.kind)
+}
+
+/**
+ * Who may arm a watching task (split task A02, the owner: neither main nor a temporary subagent sets it on the task's
+ * behalf): only the task Session its card is bound to (`taskSessionId`). `author` is the calling Agent's id taken
+ * from the tool's execution, never an argument, so neither a task id nor a saved hook id authorises an arm. Main is
+ * never a card's task Session, so every arm main or its watch-writing subagent asks for is refused, before its work
+ * starts. The write that arms checks it again (board.js updateTask), against the card as it is then, so a binding that
+ * changed while the call waited refuses the arm; for taskboard_watch_own that in-write check is the only one beyond
+ * core's guard of the caller's binding (S02) and the task entry's guard of its setup (task-entries.js).
+ */
+export function checkWatchAuthor(task, author) {
+  if (!nonblank(author) || task.taskSessionId !== author) throw refusal(CODE.taskNotOwned)
+}
 
 /** Hook IDs a task's watch (armed, or fired and still shown on its in_progress task) names: never pruned. */
 const hooksInUse = (doc) => new Set(doc.tasks.map((task) => task.watch?.hookId).filter((id) => id !== undefined))

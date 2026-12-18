@@ -73,7 +73,8 @@ row; in a standalone DSH you install it yourself, last (see the [Fishball instal
   `/compact` command (2026-12-09); fishball-heartbeat's `compactNow` on cooling (DESIGN §30)
   runs beside them.
 - Guard rows: the session-creating service rows (`schedule`, `open-in-app`, `terminal-controller`),
-  `dsh-instance` (no nested hosted Fishball), every DSH-shipped agent preset (switched off, never
+  `dsh-instance` (no nested hosted Fishball), `ui-cua` with `enabled: false` (no computer use, which DSH
+  0.3.0-rc.4 turns on by default), every DSH-shipped agent preset (switched off, never
   deleted), and the read-only sandbox, `ask` approval and read-only permission preset. fishball-ui's UI
   guard rows (`ui-*`, `entry-customization`) and the hosted child's Preview Notice acknowledgement are
   here too, and apply whenever core does: fishball-ui ships inside this package and its row is inserted

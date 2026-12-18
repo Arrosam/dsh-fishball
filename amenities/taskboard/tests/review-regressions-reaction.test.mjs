@@ -3,13 +3,22 @@
 // (run 1). A re-arm while the reaction is still in flight keeps it. When the next arm fires, a finished reaction is reset
 // and its first stage opens again (run 2, a first-stage step accepts an attach), while a reaction still in flight at the
 // fire is preserved. Covered: finishing between the re-arm and the fire by step done, step skip and the owner's Approve
-// of a review step, each re-armed by taskboard_update (watching + watch) and by taskboard_write_watch_hook {taskId};
+// of a review step, each re-armed by the watching task's own Session (taskboard_watch_own; updated, A02 2026-12-19: main's
+// taskboard_update (watching + watch) and taskboard_write_watch_hook {taskId} no longer arm, so the card is bound to its
+// own task Session and re-arms itself; its first arm is seeded, ./watch-seed.mjs);
 // the already-working path (finished before the re-arm); a reaction still in flight at the fire. Unit-integration rows
 // over the board's own services (v4-support.mjs). Techniques: state transitions (armed → fired → in flight → re-armed →
 // finished → fired), a decision table (finish action × re-arm surface), boundary on "finished" (in flight at the fire).
 import assert from 'node:assert/strict'
+import path from 'node:path'
 import test from 'node:test'
+import { importBound } from 'fishball-test-helpers/bind'
 import { HOOK_DEF, REVIEW, STATUS, WATCH_STATE, answer, json, stepNamed, stepsOf, v4World } from './v4-support.mjs'
+
+// The task table module imports DSH's own packages (peers), so it is imported bound to the current DSH like the row.
+const { taskEntries } = await importBound(path.join(import.meta.dirname, '..', 'src', 'task-entries.js'))
+/** A02: the own watch tool of a watching task's own task Session (test data: its session id and call id). */
+const OWN = Object.freeze({ watch: 'taskboard_watch_own', role: 'task', session: (id) => 'session-fbtest-rr-' + id, callId: 'fbtest-rr-call' })
 
 /** C §9: a step's run counts its openings (absent: 1). */
 const runOf = (step) => step.run ?? 1
@@ -37,6 +46,8 @@ async function fire(w, id) {
 async function reacting(t, review = false) {
   const w = await v4World(t)
   const id = await w.watching('fbtest rr reaction task', HOOK_DEF.timer('fbtest rr reaction hook', DELAY_MS), { procedure: reaction(review) })
+  const bound = await w.service.taskPort.bindTaskSession({ taskId: id, taskSessionId: OWN.session(id) })
+  assert.equal(bound?.ok, true, 'precondition: bound to its own task Session: ' + json(bound))
   assert.ok(stepsOf(w.task(id)).every((s) => s.status === PENDING), 'precondition: unopened while armed')
   await fire(w, id)
   const r = stepNamed(w.task(id), 'R')
@@ -45,11 +56,12 @@ async function reacting(t, review = false) {
   return { w, id, session }
 }
 
-/** The re-arm surfaces: [label, rearm(w, id)]. */
+/** The re-arm surfaces: [label, rearm(w, id)]. Updated, A02: the one surface left is the task's own Session. */
 const REARM = Object.freeze([
-  ['taskboard_update watching + watch', (w, id) => w.ok({ id, status: STATUS.watching, watch: { hookId: w.task(id).watch.hookId } })],
-  ['taskboard_write_watch_hook {taskId}', async (w, id) => {
-    const out = await w.writeWatch({ taskId: id }, HOOK_DEF.timer('fbtest rr rearm hook', DELAY_MS))
+  ['taskboard_watch_own (its own Session)', async (w, id) => {
+    const agent = Object.freeze({ id: OWN.session(id) })
+    const entry = taskEntries({ service: w.service, agent, identity: { role: OWN.role, sessionId: agent.id, taskId: id } }).find((e) => e.name === OWN.watch)
+    const out = await entry.execute({ taskId: id, hook: HOOK_DEF.timer('fbtest rr rearm hook', DELAY_MS) }, { callId: OWN.callId, rootCallId: OWN.callId, agent, signal: new AbortController().signal })
     assert.equal(out?.ok, true, 'precondition: re-armed: ' + json(out))
   }],
 ])

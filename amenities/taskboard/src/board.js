@@ -11,7 +11,7 @@ import { checkFields, checkVersion, invalid, isRecord, nonblank, refusal, revise
 import { HOOK, normalizeBlock } from './blocks.js'
 import { transitionRefusal } from './rules.js'
 import { normalizeReview } from './reviews.js'
-import { armWatch, firedWatch } from './watches.js'
+import { armWatch, checkWatchAuthor, firedWatch } from './watches.js'
 import { projectById, projection, resolveProject } from './projects.js'
 import { rearmed, snapshotOf } from './procedures.js'
 import { DEFAULT_LIMITS } from './limits.js'
@@ -176,8 +176,12 @@ function replacedProcedure(doc, task, value, newId) {
   return value === null ? undefined : snapshotOf(doc, task.project_id, value, newId, 'procedure', opensNow(task))
 }
 
-/** `feedback`: how a userFeedback block is taken (blocks.js normalizeBlock; main's projected question unless given). */
-export function updateTask(doc, args, at, sessionsOf, { newId, feedback } = {}) {
+/**
+ * One task's edits or move. `author`: the id of the Session making the call, from its execution (never an argument);
+ * an arm (status watching) is refused unless it is the card's own task Session (watches.js checkWatchAuthor, A02).
+ * `feedback`: how a userFeedback block is taken (blocks.js normalizeBlock; main's projected question unless given, C04).
+ */
+export function updateTask(doc, args, at, sessionsOf, { newId, author, feedback } = {}) {
   checkFields(args, FIELD.updateArgs)
   if (Object.hasOwn(args, 'project_id')) return moveTask(doc, args, at)
   const names = FIELD.update.filter((name) => Object.hasOwn(args, name))
@@ -199,6 +203,8 @@ export function updateTask(doc, args, at, sessionsOf, { newId, feedback } = {}) 
   else if (Object.hasOwn(args, 'review')) invalid('review')
   if (changes.status === STATUS.watching) {
     // A re-arm (only a watching task reaches here): its reaction procedure, if finished, waits for the next fire.
+    // Every arm passes here, so this is the one in-write check of its author against the card's latest binding.
+    checkWatchAuthor(previous, author)
     changes.watch = armWatch(doc, previous, args.watch, { at, newId })
     const procedure = rearmed(Object.hasOwn(changes, 'procedure') ? changes.procedure : previous.procedure)
     if (procedure !== previous.procedure) changes.procedure = procedure
@@ -207,10 +213,23 @@ export function updateTask(doc, args, at, sessionsOf, { newId, feedback } = {}) 
   return withRevised(doc, index, previous, task)
 }
 
-/** taskboard_write_watch_hook's arguments, checked before its subagent starts: `taskId` re-arms, without it the hook is only saved. */
-export function watchHookArgs(doc, args) {
+/**
+ * taskboard_update's arm of a watching card (status watching), checked before its write starts (A02): `author` must be
+ * the card's own task Session. Any other case is left to updateTask, which checks the arm's author again in the write.
+ */
+export function checkUpdateArm(doc, args, author) {
+  if (!isRecord(args) || args.status !== STATUS.watching) return
+  const task = doc.tasks.find((item) => item.id === args.id)
+  if (task !== undefined && isWatching(task)) checkWatchAuthor(task, author)
+}
+
+/**
+ * taskboard_write_watch_hook's arguments, checked before its subagent starts: `taskId` re-arms, which only that
+ * watching card's own task Session (`author`) may (A02); without it the hook is only saved.
+ */
+export function watchHookArgs(doc, args, author) {
   checkFields(args, FIELD.watchHookArgs)
-  if (args.taskId !== undefined) watchingTaskIn(doc, args.taskId)
+  if (args.taskId !== undefined) checkWatchAuthor(watchingTaskIn(doc, args.taskId), author)
   if (args.sourceTaskId !== undefined && (typeof args.sourceTaskId !== 'string' || args.taskId === undefined)) invalid('sourceTaskId')
   return args
 }
@@ -226,14 +245,15 @@ function watchingTaskIn(doc, taskId) {
 
 /**
  * The second half of taskboard_write_watch_hook, in the commit that saved `hook` (the owner, 2026-12-09: one step):
- * the watching task `args.taskId` armed with it. Creating a watching task is taskboard_add's (split task A01), so the
- * arm never makes a card. @returns {{doc, task?}}
+ * the watching task `args.taskId` armed with it by `author` (the calling Session's id; updateTask refuses any but the
+ * card's own task Session, A02). Creating a watching task is taskboard_add's (split task A01), so the arm never makes
+ * a card. Also the arm of a task's own definition (service.js watchOwn). @returns {{doc, task?}}
  */
-export function armWatchingTask(doc, args, hook, at, newId) {
+export function armWatchingTask(doc, args, hook, at, newId, author) {
   if (args.taskId === undefined) return { doc }
   const arm = { hookId: hook.id, ...(args.sourceTaskId === undefined ? {} : { taskId: args.sourceTaskId }) }
   watchingTaskIn(doc, args.taskId)
-  const next = updateTask(doc, { id: args.taskId, status: STATUS.watching, watch: arm }, at, () => [], { newId })
+  const next = updateTask(doc, { id: args.taskId, status: STATUS.watching, watch: arm }, at, () => [], { newId, author })
   return { doc: next.doc, task: next.task }
 }
 

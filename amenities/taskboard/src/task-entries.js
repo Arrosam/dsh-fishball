@@ -12,6 +12,7 @@
  */
 import { HOST, TOOL } from './constants/host.js'
 import { CLOSED_STATUSES } from './constants/statuses.js'
+import { LIMITS } from './constants/persistence.js'
 import { BLOCK } from './blocks.js'
 import { CODE } from './constants/transitions.js'
 import { extraKey, isRecord, refusal } from './input.js'
@@ -24,15 +25,17 @@ const OWN_FIELD = Object.freeze({
 })
 
 /**
- * The task role's operations: `{name, description, fields: {[field]: description}, run(service, args)}`. Empty in
+ * The task role's operations: `{name, description, fields: {[field]: description}, run(service, args, exec)}`. Empty in
  * B01 (the owner, 2026-12-18): each own operation (reading its card, blocking itself, submitting for review, arming
  * its watch, appending to its note) is added by its own split task, with that task's rules and negative checks.
  * B02 added the read of its card.
  * B03 added its block: one time or dependency hook on itself, never another card's status.
  * C04 let that block wait for the owner's decision: a link to a question its own Session filed with ask_user.
  * L02 added its submission for the owner's final acceptance; deciding it (approve, send back) stays the owner's.
+ * A02 added a watching task's arm of its own watch with a definition it submits.
  * Declare flat fields: the guard checks top-level arguments only, so an operation must not pass caller data on to
- * `service.update` (or any write) unfiltered; its `run` keeps the board's own rules for what it changes.
+ * `service.update` (or any write) unfiltered; its `run` keeps the board's own rules for what it changes. `exec` is
+ * the call's execution, already proven to be the setup's own Agent: who is calling is read from it, never from args.
  */
 export const TASK_OPERATIONS = Object.freeze([
   /**
@@ -72,6 +75,20 @@ export const TASK_OPERATIONS = Object.freeze([
     }),
     run: (service, { taskId, review, expectedVersion }) => service.submitOwn({ taskId, review, expectedVersion }),
   }),
+  /**
+   * A02: a watching task arms (or re-arms) its own watch. It declares no `watch`, `hookId` or `status`: the definition
+   * is submitted whole and saved with the arm in one write, so a saved hook id, which grants nothing, is never taken;
+   * the arm's author is the calling Session (`exec.agent.id`), re-checked against the card's binding in that write.
+   */
+  Object.freeze({
+    name: TOOL.watchOwn,
+    description: 'Arm your own watching task with the trigger you choose, or replace its current trigger: it is saved and armed in one step, and your task stays watching with exactly this one arm. A refusal changes nothing, and your previous arm stays in effect. It changes only your own watching task; a work task is refused.',
+    fields: Object.freeze({
+      hook: `Required: {title, kind: "timer", delayMs} (fires delayMs milliseconds from now, a whole number above 0) or {title, kind: "time", at} (fires at a future instant: ISO with time zone, or epoch milliseconds). title: what it waits for, 1–${LIMITS.titleChars.max} characters.`,
+      expectedVersion: OWN_FIELD.expectedVersion,
+    }),
+    run: (service, { taskId, hook, expectedVersion }, exec) => service.watchOwn({ taskId, hook, expectedVersion }, exec.agent.id),
+  }),
 ])
 
 const TASK_ENTRY = Object.freeze({
@@ -94,7 +111,8 @@ const TASK_ENTRY = Object.freeze({
  *   `task-not-owned` for another Agent than `agent` or a `taskId` that is not exactly `identity.taskId`;
  *   `invalid-input` naming the first argument that is neither `taskId` nor a declared field; `SELF_CLOSE_NOT_ALLOWED`
  *   for a `status` of done or dropped. Otherwise it calls `run` once with `{taskId: identity.taskId}` and the
- *   declared fields passed, and answers its value (a refusal it throws is answered as the refusal value).
+ *   declared fields passed, and the execution, and answers its value (a refusal it throws is answered as the refusal
+ *   value).
  * @throws {TypeError} for an operation without a `fields` record or declaring a `taskId` or `id` field, before any
  *   definition is made.
  */
@@ -112,6 +130,6 @@ export function taskEntries({ service, agent, identity }, operations = TASK_OPER
       const passed = declared.filter((field) => Object.hasOwn(args, field)).map((field) => [field, args[field]])
       return { [HOST.taskIdArgument]: identity.taskId, ...Object.fromEntries(passed) }
     }
-    return boardTool(name, description, fieldsOf(fields), async (args, exec) => run(service, admitted(args, exec)))
+    return boardTool(name, description, fieldsOf(fields), async (args, exec) => run(service, admitted(args, exec), exec))
   })
 }

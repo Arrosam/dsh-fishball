@@ -87,22 +87,27 @@ export class Taskboard {
   /**
    * An armed watching task. Updated, A01 (create the watching task before its trigger): taskboard_write_watch_hook no
    * longer creates tasks, so the card (fields `task`: title, note?, procedure?, project?) is created by taskboard_add
-   * with kind and status watching (unarmed), then armed by taskboard_write_watch_hook {instruction, taskId,
-   * sourceTaskId?}, whose scripted subagent answers `output` (default WATCH.armedOutput: a far timer that stays
-   * armed). Answers the arm's result {ok, revision, hook, task} (task: the armed card) and `id`.
+   * with kind and status watching (unarmed). Updated, A02: only the card's own task Session may arm it (main's
+   * write_watch_hook {taskId} and update are refused), so the arm of `output` (default WATCH.armedOutput: a far timer
+   * that stays armed; `sourceTaskId`: a taskDone source) is seeded in the stored board (rearmByHook). Answers the
+   * seed's result {ok, revision, hook, task} (task: the armed card) and `id`.
    */
-  async watchTask(task, { output = WATCH.armedOutput(task.title + ' hook'), sourceTaskId, instruction = WATCH.instruction } = {}) {
+  async watchTask(task, { output = WATCH.armedOutput(task.title + ' hook'), sourceTaskId } = {}) {
     const { project, ...fields } = task
     const added = await this.ok(TOOL.add, { ...opt('project', project), tasks: [{ ...WORK_BRIEF, ...fields, kind: KIND.watching, status: STATUS.watching }] })
     const id = added.created[0].id
-    const out = await this.rearmByHook(id, { output, sourceTaskId, instruction })
-    // The answer's task is the armed card ({ok, revision, hook, task?}: task with taskId); a missing one fails the caller.
+    const out = await this.rearmByHook(id, { output, sourceTaskId })
     return { ...out, id }
   }
-  /** v4: taskboard_write_watch_hook {instruction, taskId} re-arming the watching task `taskId` with a new hook. */
-  async rearmByHook(taskId, { output = WATCH.armedOutput('rearm hook ' + taskId), sourceTaskId, instruction = WATCH.instruction } = {}) {
-    await this.call('fakeWatchOutput', { output })
-    return this.ok(TOOL.writeWatchHook, { instruction, taskId, ...opt('sourceTaskId', sourceTaskId) })
+  /**
+   * v4: the watching task `taskId` re-armed with a new hook from `output`, or with the saved `hookId`. Updated, A02:
+   * seeded in the stored board (ext boardSeedArm, ../watch-seed.mjs), a precondition only; the arming rule itself is
+   * a02-watch-own's.
+   */
+  async rearmByHook(taskId, { output = WATCH.armedOutput('rearm hook ' + taskId), hookId, sourceTaskId } = {}) {
+    const out = await this.call('boardSeedArm', { taskId, ...(hookId === undefined ? { output } : { hookId }), ...opt('sourceTaskId', sourceTaskId) })
+    assert.equal(out?.ok, true, 'precondition: the seeded arm: ' + json(out))
+    return out
   }
   /**
    * v4: a watching task (fields `task`) whose taskDone watch fires: a new in_progress source task is marked done, and

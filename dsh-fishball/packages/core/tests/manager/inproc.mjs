@@ -132,6 +132,11 @@ function fakeModel(LlmAdapter, state) {
  *   its real wake queue and driver are `world.wake` (`{queue, driver}`);
  * - `turns(driver)`: with `service`, the turn port handed to the service instead of the driver itself (a recording
  *   wrapper that forwards to it; S06 observes which lanes a clear pauses).
+ * - `wake(ports, manager)`: with `service`, composes the wake ports instead of ../support/queue-ports.mjs alone, before
+ *   the service, the manager session and the driver's start (C03a adds the recipients and the question cards the way
+ *   main/index.js composes them). `ports` are queuePorts' arguments ({ctx, storage, delaySeconds, activate}: main's
+ *   activation), `manager()` answers the manager session once it exists (call it only after this world opened); it
+ *   answers at least queuePorts' {driver, queue, migration, close}.
  * `world.close()` closes everything; `t.after` removes the root.
  */
 export async function openInproc(t, options = {}) {
@@ -180,7 +185,8 @@ export async function openInproc(t, options = {}) {
     const storage = await importDsh(config.domain)
     await ctx.plugin(await importDsh(config.json), { root: path.join(root, config.dir) }).await()
     await ctx.plugin(storage, { backend: config.backend, routes: {} }).await()
-    wake = await queuePorts({ ctx, storage, delaySeconds: () => config.quietSeconds, activate: () => manager.activate() })
+    const ports = { ctx, storage, delaySeconds: () => config.quietSeconds, activate: () => manager.activate() }
+    wake = await (options.wake ? options.wake(ports, () => manager) : queuePorts(ports))
   }
   const service = options.service ? (await coreModule(INPROC.modules.service)).createManagerService(ctx, { ...wake, turns: options.turns?.(wake.driver) ?? wake?.driver }) : undefined
   const setupScopes = []
