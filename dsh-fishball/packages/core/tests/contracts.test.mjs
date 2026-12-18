@@ -8,6 +8,7 @@ import { registerK3aTargetCases } from './contracts/targets-cases.mjs'
 import { registerManagedAskContractCases } from './contracts/managed-ask-cases.mjs'
 import { registerWorkspaceCreateContractCases } from './contracts/workspace-create-cases.mjs'
 import { registerTaskStartContractCases } from './contracts/task-start-cases.mjs'
+import { registerTaskToolContractCases } from './contracts/task-tool-cases.mjs'
 
 registerK3aCases()
 registerK3aTargetCases()
@@ -16,3 +17,4 @@ registerOwnSchemaCases()
 registerManagedAskContractCases()
 registerWorkspaceCreateContractCases()
 registerTaskStartContractCases()
+registerTaskToolContractCases()

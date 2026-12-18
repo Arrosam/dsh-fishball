@@ -20,6 +20,8 @@
  *   `fishball-shared/wake-source` (wire words, decoder) and `constants.js` `WAKE_QUEUE` (core's delay).
  * - Required task start (2026-12-16): `fishballInstance.taskPort` and the task board's port, its
  *   pre-check and its attach after a start (below). Runtime values: `constants.js` `TASK_START`.
+ * - Bound task ids (2026-12-18, S02): `fishballInstance.taskTools`, the one registration of a task
+ *   session's guarded tools (below). Runtime values: `constants.js` `TASK_TOOL`.
  * - Role setup (S03, 2026-12-18): `fishballInstance.taskSessions`, `SessionIdentity` and the role
  *   setup registrations `FishballRoleSetups` (below).
  */
@@ -106,6 +108,33 @@ export interface FishballInstance extends FishballTargetBound {
   readonly taskSessions?: {
     create(request: { readonly cwd: string; readonly taskId: string }): Promise<{ readonly sessionId: string; readonly handle: { readonly agent: { readonly id: string }; dispose(): Promise<void> } }>
   }
+  /**
+   * Additive in v2 (bound task ids, DESIGN §41.1): register a tool of a task session's role. `tools` is
+   * the DSH `tools` service of the scope it belongs to (a task Agent's `agentCtx.tools`); the returned
+   * function is that registration's disposer. The registered copy declares `TASK_TOOL.argument`
+   * (`taskId`) as a required string, and its `execute` refuses a call, before the definition's own
+   * `execute` runs, unless that argument is exactly the task the calling Agent's session is bound to
+   * (`FishballTaskSessionPort.taskIdForSession` of the port held now). A refusal is thrown as a DSH
+   * HarnessError named `TaskToolRefusal` whose `code` is one of `TASK_TOOL.refusal`. An accepted call
+   * runs the definition's `execute` once with the same arguments and returns its result unchanged.
+   * Only an own data property `taskId` counts (a getter or an inherited one reads as absent).
+   * A definition without an `execute` function or a `parameters` object throws a `TypeError` and
+   * registers nothing.
+   */
+  readonly taskTools?: {
+    register(tools: { register(definition: TaskToolDefinition): () => void }, definition: TaskToolDefinition): () => void
+  }
+}
+
+/** `TASK_TOOL.refusal`: the `code` of a thrown `TaskToolRefusal`. */
+export type TaskToolRefusalCode = 'task-id-required' | 'task-not-owned'
+
+/** The part of a DSH ToolDefinition (`@deepseek-ai/dsh-tools`) the task-tool guard reads; the rest is kept as given. */
+export interface TaskToolDefinition {
+  readonly name: string
+  readonly parameters: { readonly properties?: object; readonly required?: readonly string[] }
+  execute(args: unknown, exec: { readonly agent?: { readonly id: string } }): Promise<unknown>
+  readonly [member: string]: unknown
 }
 
 // ------------------------------------------------------------------------- role setup (S03)

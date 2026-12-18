@@ -13,6 +13,7 @@ window.__ModuleLoader__.load({
       // kit.pageRoot, client.brand.js BRAND.controlAttribute) and the root `tests/client-constants-parity.test.mjs`
       // checks the copies.
       root: 'data-fishball-page', ready: 'data-fishball-session',
+      reveal: 'data-fishball-reveal', navigation: 'navigation', restored: Object.freeze(['reload', 'back_forward']),
       hidden: 'data-fishball-hidden', label: 'aria-label',
       /**
        * Only the wide button contains the name slot; the mark alone also occurs in the rail toggle.
@@ -54,7 +55,7 @@ window.__ModuleLoader__.load({
        * titlebar mode supplies caption controls instead of a collapsed rail on both SDKs.
        */
       hasSupport: 'selector(:has(a))',
-      narrow: Object.freeze({ query: '(max-width: 480px)', clearancePx: 44, sheetGutterPx: 48, layer: 25 }),
+      narrow: Object.freeze({ query: '(max-width: 480px)', clearancePx: 44, sheetGutterPx: 48, layer: 25, instant: 'data-fishball-narrow-instant', settleFrames: 2 }),
       css: Object.freeze({ iconButton: 'fishball-page-icon-button', rail: 'fishball-page-rail-button', status: 'fishball-page-status', footer: 'fishball-page-footer', row: 'fishball-page-row', hidden: 'fishball-page-visually-hidden' }),
       // The active-locale prefix that selects TEXT.zh; every other language reads TEXT.en.
       chinese: 'zh',
@@ -72,7 +73,7 @@ window.__ModuleLoader__.load({
         column: '>:has(>[data-slot="sidebar"])',
         sidebar: '[data-slot="sidebar"]>*', workspaces: ':has(>[data-slot="sidebar.workspaces"])',
         foot: ':has([data-slot="sidebar.settings"])', regions: ':has(>[data-slot="sidebar.footer.action"]),:has(>[data-slot="sidebar.settings"])',
-        handle: '[data-side="sidebar"]', windows: '[data-windows-titlebar]', centre: ':has([data-slot="main"])', rightbar: '[data-rightbar-col]',
+        handle: '[data-side="sidebar"]', mask: '[data-sidebar-mask]', instant: '[data-sidebar-instant]', windows: '[data-windows-titlebar]', centre: ':has([data-slot="main"])', rightbar: '[data-rightbar-col]',
       }),
       // Window focus re-reads the manager (GET only, never ensure); see refresh.
       reread: 'focus',
@@ -182,16 +183,20 @@ window.__ModuleLoader__.load({
       labels: Object.freeze({ copy: 'copy', copied: 'copied', code: 'codeBlock.title', wrap: 'codeBlock.wrap', unwrap: 'codeBlock.unwrap', footnotes: 'markdown.footnotes' }),
     })
     /**
-     * Bubble entrance motion (U02/U03, DESIGN.md §41.4): damped spring matching the ask deck's
-     * surface float-in (client.asks-resources.js MOTION.surface), run on the outer bubble only so
-     * Markdown content, text selection and scroll anchoring stay untouched.
+     * The live-change spring (DESIGN.md §41.4): damped spring matching the ask deck's surface
+     * float-in (client.asks-resources.js MOTION.surface). Shared by the bubble entrance (U02/U03,
+     * outer bubble only so Markdown, selection and scroll anchoring stay untouched) and the page's
+     * readiness, removal and drawer/sheet transitions (U04).
      */
-    const BUBBLE_MOTION = Object.freeze({
+    const SURFACE = Object.freeze({
       // Mirrors client.asks-resources.js MOTION.surface (this classic module cannot import fishball-ui chunks).
       ms: 420, zeta: 0.9, hz: 3.2, dyPx: 16, fadeForSeconds: 0.12,
       tickMs: 20, msPerSecond: 1000,
       minElapsedMs: 0, fullProgress: 1, fullOpacity: 1,
-      reducedQuery: '(prefers-reduced-motion: reduce)',
+      reducedQuery: '(prefers-reduced-motion: reduce)', motionQuery: '(prefers-reduced-motion: no-preference)',
+    })
+    const BUBBLE_MOTION = Object.freeze({
+      ...SURFACE,
       change: Object.freeze({ replace: 'replace', prepend: 'prepend', append: 'append' }),
       enteringAttr: 'data-fishball-entering',
       clearStyle: '',
@@ -292,7 +297,15 @@ window.__ModuleLoader__.load({
      */
     const SHEET = Object.freeze({
       pointerdown: 'pointerdown', click: 'click', keydown: 'keydown', escape: 'Escape',
+      toggle: '[data-sidebar-toggle]',
       focusable: 'button:not([disabled]),[href],[tabindex]:not([tabindex="-1"])',
+    })
+    const REMOVAL = Object.freeze({
+      tag: 'div', marker: 'data-fishball-departure', ariaHidden: 'aria-hidden', hiddenValue: 'true',
+      // Above the conversation and the narrow bar; its own value, not tied to PAGE.narrow.layer.
+      layer: 25, fill: 'forwards', change: 'change',
+      visibility: Object.freeze({ checkOpacity: true, checkVisibilityCSS: true }),
+      frames: Object.freeze([{ opacity: 1, scale: '1' }, { opacity: 0, scale: '0' }]),
     })
     const BRAND_ACTIVATION = Object.freeze({
       pointerEvents: Object.freeze(['click', 'pointerdown', 'pointerup']),
@@ -327,6 +340,9 @@ window.__ModuleLoader__.load({
       const rail = `${frame}${hook.collapsed}${hook.column} ${hook.sidebar}`
       const sheet = `${frame}:not(${hook.collapsed})${hook.column}`
       const drawer = `${closed}${hook.drawer}${hook.column}`
+      const slide = `${base}${hook.drawer}:not(${hook.instant})`
+      const drawerOpen = `${slide}:not(${hook.collapsed})${hook.column}`
+      const drawerClosed = `${slide}${hook.collapsed}${hook.column}`
       const drawerRoot = `${drawer} ${hook.sidebar}`
       const each = (prefix, list) => list.split(',').map((one) => `${prefix}${one}`).join(',')
       const sidebar = `${bar} ${hook.sidebar}`
@@ -342,7 +358,7 @@ window.__ModuleLoader__.load({
         `${frame}>${hook.rightbar}{grid-column:3;grid-row:1}`,
         `${root} ${hook.handle}{display:none}`,
         `${bar}{position:fixed;left:0;right:0;bottom:0;top:auto;height:${narrow.clearancePx}px;width:auto;z-index:${narrow.layer};box-sizing:border-box;border-right:none;border-top:.5px solid var(--dsw-alias-border-l3);background:var(--dsw-specific-sidebar-fill)}`,
-        `${sidebar}{flex-direction:row!important;align-items:center;gap:4px;width:100%!important;height:100%;padding:4px 0 4px 8px!important;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}`,
+        `${sidebar}{flex-direction:row!important;align-items:center;gap:4px;width:100%!important;height:${narrow.clearancePx}px!important;flex-shrink:0;margin-top:auto;padding:4px 0 4px 8px!important;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}`,
         `${sidebar}>*{display:flex;flex-direction:row!important;align-items:center!important;flex:none!important;gap:4px!important;height:auto!important;margin:0!important;padding:0!important}`,
         // Keep focus scrolling native. If the entire row scrolls, Chromium considers a panel
         // behind the sticky foot visible and won't scroll it into view on Tab. Use the actual
@@ -361,15 +377,30 @@ window.__ModuleLoader__.load({
         // Hide it from layout and focus as soon as the bar closes. The mark-only toggle has no name slot.
         `${sidebar} :is(button,span):has(${PAGE.brandName}){display:none!important}`,
         `${closed} ${PAGE.main}>*{padding-bottom:${narrow.clearancePx}px;box-sizing:border-box}`,
-        // AppFrame supplies an inline drawer width and an off-screen transform. Only its CLOSED
-        // presentation changes; the open drawer still uses the host's geometry and modal layer.
-        `${drawer}{width:100%!important;visibility:visible;transform:none;transition:none}`,
+        // Both narrow variants borrow the same column. Keep the bar at the bottom while
+        // its backing shrinks; only the live controls change role, never a cloned sidebar.
+        `${drawer}{width:100%!important;visibility:visible;transform:none}`,
+        `${base}:not(${hook.collapsed})${hook.column}{height:100%;top:auto;bottom:0}`,
+        `${bar}{display:flex;flex-direction:column;justify-content:flex-end}`,
         `${drawerRoot} :is(nav>button,[data-sidebar-toggle]){width:36px;height:36px;justify-content:center;gap:0;border-inline:0;padding:0}`,
         `${drawerRoot} nav>button>span[aria-hidden]+span{display:none}`,
         `${drawerRoot} :is(nav>button>span[aria-hidden]>[data-slot="sidebar.panellist"],[data-sidebar-toggle])>svg{width:18px;height:18px}`,
-        `${sheet}{position:fixed;top:0;bottom:0;left:0;width:calc(100vw - ${narrow.sheetGutterPx}px);z-index:${narrow.layer};box-shadow:var(--dsw-elevation-panel)}`,
+        `${sheet}{position:fixed;left:0;width:calc(100vw - ${narrow.sheetGutterPx}px);z-index:${narrow.layer};box-shadow:var(--dsw-elevation-panel)}`,
         `${sheet} ${hook.sidebar}{width:100%!important}`,
-      ].map((rule) => `@media ${narrow.query}{${rule}}`)
+      ].map((rule) => `@media ${narrow.query}{${rule}}`).concat([
+        // DSH's own drawer slide, retimed to the spring: the same properties and delayed visibility
+        // as AppFrame.module.css, set on the column and mask only. Overriding DSH's --ds-* tokens
+        // instead would leak through inheritance into the sidebar's own content transitions.
+        // data-sidebar-instant (entering drawer mode closed) stays instant, as in DSH.
+        `@media ${SURFACE.motionQuery}{${drawerOpen}{transition:transform ${springTiming}}${drawerClosed}{transition:transform ${springTiming},visibility 0s linear ${SURFACE.ms}ms}${base}${hook.drawer}>${hook.mask}{transition:opacity ${springTiming}}}`,
+        // On the bar itself there is no offscreen transform to interpolate: its backing height moves.
+        `@media ${narrow.query} and ${SURFACE.motionQuery}{${base}${hook.column}{transition:height ${springTiming}!important}}`,
+        // A breakpoint crossing restyles the same column (bar, drawer, sheet); it is not an open or
+        // close. As DSH keeps its own viewport updates instant, this cancels any running slide too.
+        // DSH's own track easing (data-animating) can still be armed from a toggle whose grid
+        // transition the narrow rules pinned, so the frame and its handle are included.
+        `${each(`${root}[${narrow.instant}]:not(${hook.windows}) ${hook.frame}`, `,${hook.column}, ${hook.handle}`)}{transition:none!important}`,
+      ])
     }
 
     // Browser CSSOM, not a style element: shipped precedent in both SDKs' sidebar-documentpreview
@@ -377,6 +408,13 @@ window.__ModuleLoader__.load({
     // remains a separate CSP integration gate. MULTI-3: the sidebar is no longer hidden: it is
     // Fishball's target list (fishball-ui), with the workspace browser shadowed (SHADOWED_SLOTS), and
     // the narrow bottom bar (barRules).
+    // Sample the same spring for CSS and Web Animations. CSS transitions reverse from their
+    // current value without a second animation or a completion callback owning layout state.
+    const samples = Math.ceil(SURFACE.ms / SURFACE.tickMs)
+    const springEase = `linear(${Array.from({ length: samples + 1 }, (_, i) =>
+      i === samples ? SURFACE.fullProgress : dampedSpring(i * SURFACE.ms / samples / SURFACE.msPerSecond, SURFACE)).join()})`
+    const springTiming = `${SURFACE.ms}ms ${springEase}`
+
     function mountStyles() {
       if (typeof CSSStyleSheet !== 'function' || !('adoptedStyleSheets' in document)) {
         throw new Error('FISHBALL_CONSTRUCTED_STYLESHEET_UNAVAILABLE')
@@ -395,8 +433,13 @@ window.__ModuleLoader__.load({
         // Keep rc.1's native drawer opener in the shell's leading seat, also when the bar is
         // visible. Its New Session button is still a forbidden launcher (LABELS).
         `${root} [${PAGE.hidden}]{display:none!important}`,
+        `${root} [${REMOVAL.marker}]{position:fixed;pointer-events:none;z-index:${REMOVAL.layer};border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-border-l2)}`,
         `${root} [data-conversation-header-leading],${root} [data-slot="conversation.session.header.lineage"],${root} [data-slot="conversation.hero.workspace"]{display:none!important}`,
-        `${root}:not([${PAGE.ready}]) ${PAGE.main}{visibility:hidden!important;pointer-events:none!important}`,
+        // Slot anchors can be display:contents. Gate descendants too, including native children
+        // with explicit visibility. Only the painted surface gets a one-way transition.
+        `${root}:not([${PAGE.ready}]) ${PAGE.main},${root}:not([${PAGE.ready}]) ${PAGE.main} *{visibility:hidden!important;pointer-events:none!important}`,
+        `${root}:not([${PAGE.ready}]) ${PAGE.main}>*{opacity:0!important;transition:none!important}`,
+        `@media ${SURFACE.motionQuery}{${root}[${PAGE.ready}][${PAGE.reveal}] ${PAGE.main}>*{transition:opacity ${springTiming}}}`,
         // Keep even newly mounted and search-revealed rows out of layout before reconciliation.
         // Native footer actions use display:flex, which otherwise overrides the hidden attribute.
         `${root}[${PAGE.ready}] ${PAGE.main} :is(${CHAT.process},${CHAT.tailActions}[${CHAT.hidden}]){display:none!important}`,
@@ -457,27 +500,80 @@ window.__ModuleLoader__.load({
     // a tabIndex 0 context-menu trigger for Fork/Archive/Rename/Pin (ui-workspace session menus).
     function mountRemovals(ctx) {
       const marked = new Set()
+      // Observation happens after layout. A launcher born forbidden (including a remount)
+      // never earns an exit, even if it has a box during this mutation microtask.
+      const visible = new WeakSet()
+      const tracked = new Set()
+      const exits = new Map()
+      const painted = node => node.checkVisibility?.(REMOVAL.visibility) && !document.hidden
+      // Intersection is geometry only; paint is checked when the label is removed. An opacity or
+      // visibility change (the readiness fade starts at 0) fires no later intersection entry.
+      const visibility = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
+        for (const { target, intersectionRatio } of entries) {
+          if (tracked.has(target) && intersectionRatio > 0) visible.add(target)
+          else visible.delete(target)
+        }
+      }) : null
+      // Never copy a newly forbidden label, icon or handler. Only the old footprint recedes;
+      // the control itself leaves layout, hit testing and the accessibility tree immediately.
+      function depart(node, box) {
+        const layer = document.createElement(REMOVAL.tag)
+        layer.inert = true
+        layer.setAttribute(REMOVAL.marker, '')
+        layer.setAttribute(REMOVAL.ariaHidden, REMOVAL.hiddenValue)
+        Object.assign(layer.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` })
+        document.body.append(layer)
+        const animation = layer.animate(REMOVAL.frames, { duration: SURFACE.ms, easing: springEase, fill: REMOVAL.fill })
+        const clear = () => { layer.remove(); exits.delete(node) }
+        exits.set(node, () => { animation.cancel(); clear() })
+        animation.onfinish = clear
+      }
+      const reduced = window.matchMedia(SURFACE.reducedQuery)
+      const clearExits = () => { for (const stop of exits.values()) stop() }
+      reduced.addEventListener(REMOVAL.change, clearExits)
       const text = ({ namespace, key }) => ctx.locale.bind(namespace)(key)
       function reconcile() {
         const next = new Set()
+        const candidates = new Set()
+        const ready = document.documentElement.hasAttribute(PAGE.ready)
         // One query per element kind, not per label: this runs on every observed mutation.
         for (const { selector, keys } of LABELS) {
           const labels = new Set(keys.map(text))
           for (const node of document.querySelectorAll(selector)) {
-            if (!labels.has(node.getAttribute(PAGE.label))) continue
             // DSH can rewrite the label even while the brand still owns the click.
-            if (node.hasAttribute(PAGE.brandControl)) continue
-            next.add(node)
+            if (labels.has(node.getAttribute(PAGE.label)) && !node.hasAttribute(PAGE.brandControl)) next.add(node)
+            else if (visibility && (ready || !node.closest(PAGE.main))) candidates.add(node)
           }
         }
-        for (const node of marked) if (!next.has(node)) node.removeAttribute(PAGE.hidden)
+        const retiring = new Map()
+        for (const node of next) {
+          if (!visible.has(node) || reduced.matches || !painted(node)) continue
+          retiring.set(node, node.getBoundingClientRect())
+        }
+        for (const node of tracked) if (!candidates.has(node)) {
+          tracked.delete(node)
+          visible.delete(node)
+          visibility.unobserve(node)
+        }
+        for (const node of candidates) if (!tracked.has(node)) {
+          tracked.add(node)
+          visibility.observe(node)
+        }
+        for (const node of marked) if (!next.has(node)) {
+          exits.get(node)?.()
+          node.removeAttribute(PAGE.hidden)
+        }
         for (const node of next) if (!marked.has(node)) node.setAttribute(PAGE.hidden, '')
+        for (const [node, box] of retiring) depart(node, box)
         marked.clear()
         for (const node of next) marked.add(node)
         // MULTI-3: the rc.1 drawer is no longer forced closed: it is how the target list is reached
         // below 768px there (the user's choice, PLAN-MULTI §6.4).
       }
       const observer = new MutationObserver(reconcile)
+      // visibility:hidden does not change intersection geometry. Start watching the main
+      // controls only when the gate opens, not while their ancestor is still hidden.
+      observer.observe(document.documentElement, { attributes: true, attributeFilter: [PAGE.ready] })
       observer.observe(document.body, { subtree: true, childList: true, characterData: true,
         attributes: true, attributeFilter: [PAGE.label, PAGE.brandControl] })
       const unsubscribe = ctx.locale.subscribe(reconcile)
@@ -498,6 +594,9 @@ window.__ModuleLoader__.load({
       return () => {
         for (const type of events) document.removeEventListener(type, blockUnownedBrand, true)
         observer.disconnect()
+        visibility?.disconnect()
+        reduced.removeEventListener(REMOVAL.change, clearExits)
+        clearExits()
         unsubscribe()
         for (const node of marked) node.removeAttribute(PAGE.hidden)
       }
@@ -579,6 +678,8 @@ window.__ModuleLoader__.load({
         // A press that ended without a click (a drag) must not swallow a later, unrelated click.
         swallowClick = false
         if (!open() || !frame()?.contains(event.target) || column()?.contains(event.target) !== false) return
+        event.preventDefault()
+        event.stopPropagation()
         swallowClick = true
         close()
       }
@@ -592,12 +693,9 @@ window.__ModuleLoader__.load({
       // that handles its Escape first marks it handled, and the sheet stays.
       const key = (event) => {
         const focus = document.activeElement
-        if (event.key !== SHEET.escape || event.defaultPrevented || !open() || !(focus === document.body || column()?.contains(focus))) return
+        if (event.key !== SHEET.escape || event.isComposing || event.defaultPrevented || !open() || !(focus === document.body || column()?.contains(focus))) return
         event.preventDefault()
         close()
-        // The list collapses into the bar, where it is not shown: focus goes to the bar's first
-        // control (DSH's own sidebar toggle) instead of falling to <body>.
-        requestAnimationFrame(() => column()?.querySelector(SHEET.focusable)?.focus())
       }
       // Chromium leaves a partially visible panel clipped on Tab. Reveal only that button
       // in its own scrollport, without moving the page or intercepting the host's keys.
@@ -611,19 +709,42 @@ window.__ModuleLoader__.load({
       }
       document.addEventListener('focusin', reveal)
       const releaseDrawerBar = mountDrawerBar(media, drawerBar)
+      // Hold barRules' instant mark past the frame that restyles the column: a resize handler can
+      // flush style before this change event, and the mark must also cover the following frame.
+      let settle = 0
+      const instant = () => {
+        const root = document.documentElement
+        root.setAttribute(PAGE.narrow.instant, '')
+        cancelAnimationFrame(settle)
+        const after = left => { settle = requestAnimationFrame(() => left > 1 ? after(left - 1) : root.removeAttribute(PAGE.narrow.instant)) }
+        after(PAGE.narrow.settleFrames)
+      }
+      media.addEventListener('change', instant)
       let wasOpen = open()
-      const observer = new MutationObserver(() => {
+      const syncSheet = () => {
         const now = open()
-        // Opening moves focus to the sheet's first control, unless focus is already inside it.
-        if (now && !wasOpen && column()?.contains(document.activeElement) === false) column()?.querySelector(SHEET.focusable)?.focus()
+        if (now === wasOpen) return
         wasOpen = now
-      })
+        // Respond to committed state, not a queued frame which can outlive a reversal.
+        const col = column()
+        if (!col || !media.matches || col.closest(PAGE.hook.drawer)) return
+        if (now && col.contains(document.activeElement)) return
+        if (!now && document.activeElement !== document.body && !col.contains(document.activeElement)) return
+        const toggle = col.querySelector(SHEET.toggle) ?? col.querySelector(SHEET.focusable)
+        toggle?.focus({ preventScroll: true })
+      }
+      const observer = new MutationObserver(syncSheet)
+      media.addEventListener('change', syncSheet)
       observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-sidebar-collapsed', 'data-sidebar-drawer'] })
       document.addEventListener(SHEET.pointerdown, pointer, true)
       document.addEventListener(SHEET.click, click, true)
       document.addEventListener(SHEET.keydown, key)
       return () => {
         observer.disconnect()
+        media.removeEventListener('change', syncSheet)
+        media.removeEventListener('change', instant)
+        cancelAnimationFrame(settle)
+        document.documentElement.removeAttribute(PAGE.narrow.instant)
         releaseDrawerBar()
         document.removeEventListener('focusin', reveal)
         document.removeEventListener(SHEET.pointerdown, pointer, true)
@@ -1544,6 +1665,8 @@ window.__ModuleLoader__.load({
       // yet", not "unavailable": the page-open lookup can be mid-POST, creating the session.
       const answered = createCell(false)
       const shows = target => source.getSnapshot().key === target
+      // Refresh/history restoration is a baseline, not a live switch back to Fishball.
+      let restoring = PAGE.restored.includes(window.performance?.getEntriesByType?.(PAGE.navigation)[0]?.type)
       /**
        * openSession throws `unknown session` for an id the session list does not carry yet
        * (session-controller resolveTarget, both SDKs), and on a fresh child origin the route can
@@ -1602,7 +1725,13 @@ window.__ModuleLoader__.load({
         watchHistory(target)
         const shown = target !== null && shows(target)
         if (shown) selectFailed.set(false)
-        document.documentElement.toggleAttribute(PAGE.ready, shown && gate.get() === GATE.protected)
+        const ready = shown && gate.get() === GATE.protected
+        const root = document.documentElement
+        if (ready !== root.hasAttribute(PAGE.ready)) {
+          root.toggleAttribute(PAGE.reveal, ready && !restoring)
+          root.toggleAttribute(PAGE.ready, ready)
+          restoring = false
+        }
         syncViewVisibility()
       }
       /** Every manager, gate or main-view change: the pending first selection, then the ready mark. */
@@ -1668,6 +1797,7 @@ window.__ModuleLoader__.load({
           selectFailed.clear()
           answered.clear()
           document.documentElement.removeAttribute(PAGE.ready)
+          document.documentElement.removeAttribute(PAGE.reveal)
         },
       }
     }

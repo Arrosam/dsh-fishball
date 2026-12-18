@@ -463,6 +463,22 @@ export const TASK_START = Object.freeze({
   cleanup: Object.freeze([MCP.tools.sessionStop, MCP.tools.sessionRelease]),
 })
 
+// ------------------------------------------------------------------------- bound task ids (index.d.ts)
+
+/**
+ * A task session's guarded Fishball tools (index.d.ts `fishballInstance.taskTools`; DESIGN §41.1, split task S02).
+ * - `argument`: the id every call must carry, the task the calling session is bound to. It is the name a
+ *   guarded start already takes (`TASK_START.args.taskId`), so a task names its task one way everywhere;
+ * - `refusal`: `taskIdRequired` for an argument that is absent, not a string, or blank; `notOwned` for every
+ *   other id that is not exactly the caller's binding, and for a binding that cannot be read now. One code covers
+ *   another task's id, an unknown id and an unbound caller alike, so a refusal never tells a task whether some
+ *   other task exists.
+ */
+export const TASK_TOOL = Object.freeze({
+  argument: TASK_START.args.taskId,
+  refusal: Object.freeze({ taskIdRequired: 'task-id-required', notOwned: 'task-not-owned' }),
+})
+
 /**
  * fishball-consultant's manager tool the persona names (amenities/consultant/src/constants.js
  * TOOL.ask; core does not import the amenity). The amenity is optional, so the persona tells
