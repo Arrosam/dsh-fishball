@@ -38,6 +38,8 @@ export const CLOSE = Object.freeze({
 /** The owner's Drop and Reopen (the user, 2026-11-30); a Reopen's one line is bounded in code points after trimming. */
 export const OWNER = Object.freeze({
   instructionChars: 500,
+  /** U13a: the client's stable submission identity for one first-message reopen; bounded like an id. */
+  submissionChars: 128,
   lineBreak: /[\r\n]/,
   reason: 'The owner dropped the task this session worked on.',
   outcome: SESSION_OUTCOME,

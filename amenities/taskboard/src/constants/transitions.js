@@ -137,3 +137,8 @@ export const CODE = Object.freeze({
   reopenFailed: 'TASK_REOPEN_FAILED',
   ...TRANSITION_CODE,
 })
+
+/** L07/L08/U13a: reason fallbacks core's reopenError names (task-sessions-member.js), for a failed controlled reopen. */
+export const REOPEN_REASON = Object.freeze({
+  unavailable: 'task-reopen-unavailable', mismatch: 'task-reopen-mismatch', resumeFailed: 'task-reopen-resume-failed',
+})

@@ -7,7 +7,7 @@ import { CODE } from './constants/transitions.js'
 import { isRecord, refusal, refusalValue } from './input.js'
 
 /** Each owner write's route key → the service method it calls. */
-const OWNER_WRITES = Object.freeze({ drop: 'drop', approve: 'approve', sendBack: 'sendBack', reopen: 'reopen', settings: 'settings', projectDelete: 'deleteProject', procedure: 'ownerProcedure' })
+const OWNER_WRITES = Object.freeze({ drop: 'drop', approve: 'approve', sendBack: 'sendBack', reopen: 'reopen', reopenMessage: 'reopenMessage', settings: 'settings', projectDelete: 'deleteProject', procedure: 'ownerProcedure' })
 const statusOf = (status, codes) => codes.map((code) => [code, status])
 const STATUS_OF = Object.freeze(Object.fromEntries([
   ...statusOf(ROUTE.status.badRequest, [CODE.invalidInput, CODE.limitReached, CODE.defaultProject]),

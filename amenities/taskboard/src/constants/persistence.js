@@ -14,6 +14,8 @@ export const LIMITS = Object.freeze({
   deletionReceipts: 64,
   /** Settled card-creation handoff requests kept for idempotent replay (incomplete ones are never dropped). */
   handoffRequests: 64,
+  /** U13a: settled owner first-message reopen receipts kept for lost-receipt replay (newest kept). */
+  ownerReopens: 64,
   /** A report is quoted to the activity at most this long. */
   reportChars: 400,
   firstVersion: 1,
