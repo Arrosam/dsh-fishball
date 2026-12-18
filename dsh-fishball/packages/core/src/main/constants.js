@@ -85,6 +85,8 @@ export const MAIN = Object.freeze({
     saveId: 'saving Fishball\'s generated id to its settings',
     /** The TypeError of a second `fishballInstance.taskPort.register` while a port is held. */
     taskPortHeld: 'fishball-core: a task port is already registered; withdraw it before registering another',
+    /** The TypeError of `fishballInstance.taskTools.mountWork` without a DSH `tools` service (W01). */
+    workToolsService: 'fishball-core: taskTools.mountWork needs a tools service with register(definition)',
   }),
 })
 

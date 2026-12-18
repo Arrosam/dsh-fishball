@@ -122,8 +122,9 @@ export interface FishballInstance extends FishballTargetBound {
      *   on that target epoch, or undone;
      * - a follow-up (message, read, stop) asks the held port's `workSession` with the tool's own target epoch
      *   and the call's `sessionId` before anything is sent; only `{ok: true}` sends it, without `taskId` and
-     *   `stepId`. Otherwise it answers the port's refusal unchanged, `board-not-loaded` while no port with
-     *   `workSession` is held, or `operation-failed` for a port that throws or answers malformed. Stopping a
+     *   `stepId`. Otherwise it answers the port's refusal unchanged, `board-not-loaded` while the held port has no
+     *   `workSession`, or `operation-failed` for a port that throws or answers malformed. With no port at all the
+     *   guard above refuses first (`task-not-owned`: no binding can be read). Stopping a
      *   worker is only the connector's stop: it neither detaches the binding nor closes the task.
      * Returns the disposer that withdraws every tool this call registered.
      */
@@ -171,7 +172,7 @@ export interface TaskStartAttach extends TaskStartArgs {
  */
 export interface TaskPortRefusal {
   readonly ok: false
-  readonly code: TaskStartRefusal | (string & {})
+  readonly code: TaskStartRefusal | TaskWorkRefusal | (string & {})
   readonly field?: string
 }
 

@@ -467,7 +467,9 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
 
   /**
    * A task scope's definition of a `WORK.offered` tool: the start is main's own (`TASK`'s policy, its arguments
-   * already declared); a follow-up declares the same task arguments and runs `workTask`.
+   * already declared); a follow-up declares the same task arguments and runs `workTask`. Replacing `execute` is
+   * sound only while no follow-up is an image tool (`FACADE.imageTools`) or a high-risk guard tool, whose wrappers
+   * `definitionOf` adds around `execute`: revisit this if either list ever names one.
    */
   function workDefinitionOf(entry) {
     const definition = definitionOf(entry)
@@ -542,6 +544,8 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
         // A rename registers all of its new names or none (see the header): no mixed set. The
         // target's tools stay unavailable, the failure shows in its view (`renameFailed`), and every
         // later list or rename tries the whole set again, atomically, until one succeeds.
+        // `renameFailed` is the façade's, not this mount's: one task scope's failure re-registers every mount (main's
+        // included) atomically on the next refresh. Accepted (W01): it only retries what failed, at a re-list's cost.
         if (atomic) { withdraw(mount); renameFailed = true; return }
       }
     }

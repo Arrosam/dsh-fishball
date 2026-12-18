@@ -329,7 +329,11 @@ export async function apply(ctx, config) {
     // façade's board check always runs for the caller's own task.
     taskTools: Object.freeze({
       register: taskTools.register,
-      mountWork: (tools) => targets.mountWork({ register: (definition) => taskTools.register(tools, definition) }),
+      mountWork(tools) {
+        // Checked here: a later per-tool failure would only be logged, leaving the task scope silently without tools.
+        if (typeof tools?.register !== 'function') throw new TypeError(MAIN.text.workToolsService)
+        return targets.mountWork({ register: (definition) => taskTools.register(tools, definition) })
+      },
     }),
     bridge: targets.targetBound.bridge,
     attention: targets.targetBound.attention,

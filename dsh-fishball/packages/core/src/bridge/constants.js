@@ -145,7 +145,7 @@ export const TASK = Object.freeze({
   cleanupReason: 'Started for a task, but the task board refused to attach it, so it is stopped and released.',
   text: Object.freeze({
     taskIdRequired: 'taskId is required: name the task-board task this session works for. Nothing was sent.',
-    boardNotLoaded: 'The task board is not loaded, so no session can be started for a task now. Nothing was sent; try again later.',
+    boardNotLoaded: 'The task board is not loaded, so no session can be started or used for a task now. Nothing was sent; try again later.',
     /** `sessionId` and `cleanup` are fields of the same answer. */
     undone: 'The session started, but attaching it to the task was refused (see code), so it was stopped and then released (see sessionId and cleanup).',
     leftover: 'The session started, but attaching it to the task was refused (see code), and stopping or releasing it failed (see cleanup): the session in sessionId may still be running and managed by you. Check it before you start another.',
