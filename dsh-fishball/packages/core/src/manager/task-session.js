@@ -1,0 +1,112 @@
+/**
+ * Blank ordinary task sessions (DESIGN §41.1, split task S01).
+ *
+ * Each board task, a watch included, owns one ordinary DSH Session: never a fork, a subagent or the
+ * manager. This module only creates such a Session; binding it to a card, its first input (S04),
+ * role setup (S03) and recovery are the callers'. It deliberately shares nothing with
+ * manager/session.js beyond DSH's own services: the manager's create path writes the manager's
+ * durable record and replaces its one sessionId, and its setup mounts the persona, direct replies
+ * and every manager contribution, so reusing it would make each task compete for the manager's
+ * identity (task book S01 §2).
+ *
+ * The composition mirrors DSH's own ordinary session creation (dsh-api-session-controller
+ * `createAgent`/`composeAgent`, 0.3.0-rc.2): the project directory is ensured, the preset is
+ * resolved once and recorded in the header (`meta.agentPreset`), and setup installs DSH's
+ * model-switch notice before mounting the preset. The preset is always Fishball's task preset
+ * (core's cordis.patch.yml `preset-fishball-task`): it mounts the task tool root
+ * (fishball-core/task-tool-registry, F04a) and DSH's built-in compaction, and nothing else adds
+ * compaction here. Fishball's keep-warm heartbeat and its cooling compaction attach through the
+ * manager's setup only (fishball-heartbeat `manager.registerSetup`), so a task never gets them.
+ */
+import path from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { mkdir } from 'node:fs/promises'
+import { installModelSelection } from '@deepseek-ai/dsh-agent'
+
+export const TASK_SESSION = Object.freeze({
+  /** Core's task preset (cordis.patch.yml); never the default, which stays main's `fishball`. */
+  preset: 'fishball-task',
+  /** Recognisable beside the manager's `session-fishball-` logs, and never one of them. */
+  sessionPrefix: 'session-fishball-task-',
+  services: Object.freeze({ agents: 'agents', agentPresets: 'agentPresets' }),
+  error: Object.freeze({ unavailable: 'task-session-unavailable' }),
+  message: Object.freeze({
+    prefix: 'fishball task session: ',
+    context: 'a Cordis context with get() is required',
+    model: 'a model function is required',
+    cwd: 'an absolute working directory is required',
+    unavailable: 'Fishball cannot create a task session: DSH agents or agent presets are not available.',
+  }),
+})
+
+/** A typed creation refusal; `code` is one of TASK_SESSION.error. */
+export class TaskSessionError extends Error {
+  constructor(code, message) {
+    super(message)
+    this.name = 'TaskSessionError'
+    this.code = code
+  }
+}
+
+function usage(message) { return new TypeError(TASK_SESSION.message.prefix + message) }
+
+/**
+ * Create the task-session factory over one row context.
+ *
+ * @param {object} ctx - the owning row's Cordis context. `agents` and `agentPresets` are read on
+ *   each create, so a row that loads later is picked up; the created Agents are owned by this
+ *   context (DSH binds an Agent's lifecycle to the context that calls `agents.create`).
+ * @param {object} options
+ * @param {() => ({provider: string, model: string, reasoningEffort?: string}|undefined)} options.model
+ *   - main's current model (the manager session's `currentModel`). Undefined leaves DSH's default.
+ * @returns {Readonly<{create(request: {cwd: string}): Promise<{sessionId: string, handle: object}>}>}
+ *   `create` makes one new Session per call and may be called concurrently. It resolves to the
+ *   new id and DSH's AgentHandle (`handle.agent.id === sessionId`; `handle.dispose()` tears it
+ *   down). It rejects with a TypeError for a missing or relative `cwd`, with TaskSessionError
+ *   (`task-session-unavailable`) when DSH's agents or preset registry is absent, and otherwise with
+ *   DSH's own creation error. It never touches the manager's record or session id.
+ */
+export function createTaskSessions(ctx, options) {
+  if (!ctx || typeof ctx.get !== 'function') throw usage(TASK_SESSION.message.context)
+  const { model } = options ?? {}
+  if (typeof model !== 'function') throw usage(TASK_SESSION.message.model)
+
+  /**
+   * Fails closed without the preset registry: a task composed without its preset would run on
+   * whatever the deployment inherits, without the task tool root's denials (F04a).
+   */
+  function requireServices() {
+    const agents = ctx.get(TASK_SESSION.services.agents)
+    const presets = ctx.get(TASK_SESSION.services.agentPresets)
+    if (agents === undefined || presets === undefined) {
+      throw new TaskSessionError(TASK_SESSION.error.unavailable, TASK_SESSION.message.unavailable)
+    }
+    return { agents, presets }
+  }
+
+  async function create(request) {
+    const cwd = request?.cwd
+    if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) throw usage(TASK_SESSION.message.cwd)
+    const { agents, presets } = requireServices()
+    // Read once, before any await, so the task starts on the model main runs at the request.
+    const selection = model()
+    // As DSH's controller does for an ordinary session: the header records an existing directory.
+    await mkdir(cwd, { recursive: true })
+    const presetId = (await presets.resolve(TASK_SESSION.preset)).id
+    const sessionId = TASK_SESSION.sessionPrefix + randomUUID()
+    // Only the metadata this Session needs: no parentSession, seed or fork marker, so it starts
+    // blank with no lineage to main or another task (§41.1).
+    const handle = await agents.create({
+      sessionId,
+      meta: { cwd, agentPreset: presetId },
+      agentOptions: selection === undefined ? {} : { ...selection },
+      setup: async (agentCtx) => {
+        installModelSelection(agentCtx)
+        await presets.mount(agentCtx, presetId)
+      },
+    })
+    return { sessionId: handle.agent.id, handle }
+  }
+
+  return Object.freeze({ create })
+}
