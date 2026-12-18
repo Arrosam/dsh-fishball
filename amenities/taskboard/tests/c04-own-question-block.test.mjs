@@ -38,6 +38,7 @@
  * | C04-2b | ST (R4, main's kind) | C blocked by main's userFeedback, its worker waiting then idle | block identical, question still projected, blocked, no waiting_for_owner |
  * | C04-2c | ST (R4 unchanged) | in_progress with a worker; a time hook with a worker; waiting then idle | blocked waiting_for_owner, then in_progress |
  * | C04-2d | ST (R4 unchanged) | A pending on its own question, its worker running | in_progress |
+ * | C04-2e | ST (R4b, lead's clarification from review) | A's worker waits (host holds A blocked waiting_for_owner); A blocks on its own open card link; the worker idles; then exactly that question is answered | the own block is accepted over the hold; idle: still blocked, hook / requestId / card unchanged, no nudge; the answer: resolved true, no board record on A's lane or main right after, the block no longer pending (blocked and unlocked, or moved to in_progress) |
  * | C04-3 | ST/DT (acceptance) | mismatch rows; the matching answer; its replay; A's next completed turn ends; a new own block | resolved false per row, no change; resolved true once: unlocked, resolution with the answer, blocked; no record on A's lane or main; replay resolved false, nothing; exactly one follow-up per completed turn end; re-block accepted with a new id |
  * | C04-3b | BVA (custom) | answer without custom | resolution answer {selected} only |
  * | C04-3c | DT (non-linked units) | main's projected question by its own ids; in_progress without hook; time hook; dropped task | resolved false, nothing changes |
@@ -395,6 +396,30 @@ test('C04-2d (ST R4 unchanged): a running worker still forces in_progress, also 
   await blockOn(w, a, fileOwn(w, a))
   await w.setState(worker, LANE_DATA.state.running)
   assert.equal(stored(w, a).status, STATUS.inProgress, 'running forces in_progress: ' + json(stored(w, a)))
+})
+
+test('C04-2e (ST R4b): over the host\'s waiting_for_owner hold A blocks on its own card link; the worker idles: the link stands, no nudge; the answer to exactly that question resolves it with no board fact right after and the block no longer pending', async (t) => {
+  const w = await world(t)
+  const { id: a, worker } = await withWorker(w, 'A')
+  await w.setState(worker, LANE_DATA.state.waiting)
+  const held = stored(w, a)
+  assert.deepEqual([held.status, held.blockedReason], [STATUS.blocked, C04.waitingForOwner], 'precondition: the host holds A blocked waiting_for_owner: ' + json(held))
+  const q = fileOwn(w, a)
+  const linkedBlock = await blockOn(w, a, q)
+  await w.setState(worker, LANE_DATA.state.idle)
+  const idle = stored(w, a)
+  assert.deepEqual([idle.status, idle.block], [STATUS.blocked, linkedBlock.block], 'the worker idle: still blocked, the link unchanged: ' + json(idle))
+  await quietTurns(w, a, 'linked over the hold, worker idle')
+
+  const m = w.mark()
+  await resolves(w, answered(q), true, 'exactly that question')
+  await w.advance(DATA.minuteMs)
+  const s = w.since(m)
+  assert.deepEqual(s.lane(a), [], 'no board record on A\'s lane right after the answer: ' + show(s))
+  mainNothingAbout(s, a, 'the answer')
+  const after = stored(w, a)
+  const unlocked = after.status === STATUS.blocked && after.block?.id === linkedBlock.block.id && typeof after.block?.unlockedAt === 'number'
+  assert.ok(unlocked || after.status === STATUS.inProgress, 'no longer pending: blocked and unlocked, or in_progress: ' + json(after))
 })
 
 // ----------------------------------------------------------------------------------- R5: the answer's unlock

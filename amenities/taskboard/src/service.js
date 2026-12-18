@@ -13,7 +13,7 @@ import { addTasks, armWatchingTask, changeMemo, readArgs, updateTask, watchHookA
 import { answeredBlock, checkNoOwnerQuestion, checkOwnBlock, linkedCard, linkedFeedback, pendingHook } from './blocks.js'
 import { defaultLimits } from './limits.js'
 import { invalid, isRecord, isTimeZone, nonblank, refusal, refusalValue } from './input.js'
-import { boardStore, newId, openTaskIn, sessionsOut, taskIn, toldByAnswer, unpaused } from './board-context.js'
+import { boardStore, boundTask, newId, openTaskIn, sessionsOut, taskIn, toldByAnswer, unpaused } from './board-context.js'
 import { activeBindings, attach, closeBindings, sessionKey, sessionsOf, settleProcedure, unitsOf, withTask, withTasks, zoneOf } from './tasks.js'
 import { closeNotice, createCloseService } from './close.js'
 import { boardView, taskView } from './view.js'
@@ -130,7 +130,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     if (!nonblank(sessionId)) invalid(WORKER.sessionField)
     if (!isRecord(answer) || !Array.isArray(answer.selected)) invalid(ANSWER.field)
     return board.write((doc, at) => {
-      const task = doc.tasks.find((item) => item.id === taskId && item.taskSessionId === sessionId)
+      const task = boundTask(doc, taskId, sessionId)
       const waits = (unit) => {
         const card = linkedCard(pendingHook(unit))
         return card?.cardId === cardId && card.questionId === questionId

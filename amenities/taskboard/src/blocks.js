@@ -16,6 +16,8 @@ export const OWN_HOOKS = Object.freeze([HOOK.time, HOOK.dependency, HOOK.feedbac
 export const BLOCK = Object.freeze({
   idPrefix: 'block:', reasonChars: Object.freeze({ min: 1, max: 500 }),
   fields: Object.freeze(['reason', 'hook']),
+  /** Where a task's own block (B03) names its hook in a refusal. */
+  ownHookField: 'block.hook',
   /** The fields of the hooks the board resolves by itself; a userFeedback hook's are its way's (projectedFeedback, linkedFeedback). */
   hookFields: Object.freeze({ [HOOK.time]: ['kind', 'at'], [HOOK.dependency]: ['kind', 'taskId'] }),
 })
@@ -65,7 +67,7 @@ export function checkNoOwnerQuestion(task) {
 export function checkOwnBlock(task, input) {
   checkNoOwnerQuestion(task)
   const hook = isRecord(input) && isRecord(input.hook) ? input.hook : undefined
-  if (hook && (!OWN_HOOKS.includes(hook.kind) || (hook.kind === HOOK.feedback && extraKey(hook, FEEDBACK.linkedHook)))) invalid('block.hook')
+  if (hook && (!OWN_HOOKS.includes(hook.kind) || (hook.kind === HOOK.feedback && extraKey(hook, FEEDBACK.linkedHook)))) invalid(BLOCK.ownHookField)
 }
 
 /** Question data only: a task block cannot grant permissions or supply its own card identity. */

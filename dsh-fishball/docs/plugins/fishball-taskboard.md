@@ -268,8 +268,10 @@ queued, withdrawn, or a core without `taskCards`) is `QUESTION_NOT_OPEN` on `blo
 stored hook is `{kind: "userFeedback", requestId: <the block id>, card: {cardId, questionId}}`: the request id maps to
 that card question, which stays the only card for the decision (the board projects no second one into main's deck).
 While it is pending the task is quiet (no follow-up at its turn ends, after a restart or ever: no timeout), its
-re-block and submission are `OWNER_QUESTION_PENDING`, and a waiting worker leaves it in place (§3.1 rule 0). It
-resolves only on core's report of the owner's answer admitted in that Session (port `feedbackAnswered`, below). A
+re-block and submission are `OWNER_QUESTION_PENDING`, and a waiting worker leaves it in place, also when the task
+blocked over the host's `waiting_for_owner` hold (§3.1 rule 0); a running worker still supersedes it (rule 1), and
+main or the owner may still move the task. Otherwise it resolves only on core's report of the owner's answer admitted
+in that Session (port `feedbackAnswered`, below). A
 pending ordinary card without such a block stops nothing: an `in_progress` task is followed up as before.
 
 **Answer report (split task C04).** The port's `feedbackAnswered({taskId, sessionId, cardId, questionId, answer:

@@ -27,7 +27,11 @@ export const blockedForWaiting = (task) => task.status === STATUS.blocked && tas
 const awaitsOwnerAnswer = (unit) => pendingHook(unit)?.kind === HOOK.feedback
 export const forcedBlocked = (task, sessions) => hostDriven(task) && !blockedForWaiting(task) && !awaitsOwnerAnswer(task)
   && anyIn(sessions, SESSION_STATE.waiting)
-export const waitEnded = (task, sessions) => blockedForWaiting(task)
+/**
+ * A host-held wait ends when no session waits and none is unknown. A task may re-block over that hold (the same-status
+ * write keeps its waiting_for_owner reason): a pending owner question it filed so stays when the wait ends (C04).
+ */
+export const waitEnded = (task, sessions) => blockedForWaiting(task) && !awaitsOwnerAnswer(task)
   && !anyIn(sessions, SESSION_STATE.waiting) && !anyIn(sessions, SESSION_STATE.unknown)
 
 export const forcedInProgress = (task, sessions) => hostDriven(task) && task.status !== STATUS.inProgress

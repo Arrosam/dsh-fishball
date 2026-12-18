@@ -56,7 +56,7 @@ export function boardStore({ store, scheduler, now }) {
 export const unpaused = (doc) => (doc.paused ? { doc: { ...doc, paused: null } } : {})
 
 /** `taskId`'s task when the board binds it to its own Session `sessionId`, else undefined. */
-const boundTask = (doc, taskId, sessionId) => doc.tasks.find((task) => task.id === taskId && hasTaskSession(task) && task.taskSessionId === sessionId)
+export const boundTask = (doc, taskId, sessionId) => doc.tasks.find((task) => task.id === taskId && hasTaskSession(task) && task.taskSessionId === sessionId)
 /** `doc` with `taskId`'s own wake record (`doc.wakes[taskId]`) changed by `change(record)`; an emptied record is removed. */
 function withTaskWake(doc, taskId, change) {
   const { [taskId]: record, ...others } = doc.wakes
