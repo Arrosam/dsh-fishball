@@ -324,8 +324,13 @@ export async function apply(ctx, config) {
     waiting: Object.freeze({ register: waiting.register }),
     // Additive in apiVersion 2: the task board's one port (contracts `taskPort`).
     taskPort: Object.freeze({ register: taskPorts.register }),
-    // Additive in apiVersion 2: register a task-role tool behind the bound-task guard (contracts `taskTools`).
-    taskTools: Object.freeze({ register: taskTools.register }),
+    // Additive in apiVersion 2: register a task-role tool behind the bound-task guard (contracts `taskTools`), and
+    // (W01) mount a task scope's work-session tools of every target, each registered behind that same guard, so the
+    // façade's board check always runs for the caller's own task.
+    taskTools: Object.freeze({
+      register: taskTools.register,
+      mountWork: (tools) => targets.mountWork({ register: (definition) => taskTools.register(tools, definition) }),
+    }),
     bridge: targets.targetBound.bridge,
     attention: targets.targetBound.attention,
     // Additive in apiVersion 2: the page stream's topic registry (SEAM_PAGE_STREAM.member).

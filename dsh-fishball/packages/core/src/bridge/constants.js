@@ -15,7 +15,7 @@
  */
 import { NOTIFY_TOOL } from 'fishball-shared/notify-transport'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
-import { LINK, MCP, TASK_START } from '../../contracts/constants.js'
+import { LINK, MCP, TASK_START, TASK_WORK } from '../../contracts/constants.js'
 
 const TOOL = MCP.tools
 const NAMESPACE = MCP.namespace
@@ -152,6 +152,15 @@ export const TASK = Object.freeze({
   }),
 })
 
+/**
+ * A task scope's work-session tools (contracts `TASK_WORK`; bridge/index.js `mountWork`): `offered`, the listed tools
+ * a task scope is offered (the start among them keeps `TASK`'s policy); every other one of them is a follow-up on a
+ * worker the task already holds, sent only after the task port's `workSession` admits it (`workTask`).
+ */
+export const WORK = Object.freeze({
+  offered: Object.freeze(Object.values(TASK_WORK.tools)),
+})
+
 /** Model-facing texts the façade adds (PROPOSED wording). */
 export const TEXT = Object.freeze({
   /** A call that failed after it was sent: it may have reached the connector (link.js callTool). */
@@ -239,6 +248,7 @@ export const LOG = Object.freeze({
   portLookup: 'lookup',
   portCheck: 'check',
   portAttach: 'attach',
+  portWork: 'workSession',
   /** SEC-M1: the reason is `reason.schemaTooLarge`; the tool's name is usable, its schema is not offered. */
   schemaTooLarge: 'tool %s is not offered to the model as %s: its input schema is longer than the setting allows (%s)',
   /**

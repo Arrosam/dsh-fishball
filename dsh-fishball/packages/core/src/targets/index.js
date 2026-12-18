@@ -181,7 +181,7 @@ export function createTargets(ctx, { tables, identityRecords, events, recovered,
     })
     runtimes.set(record.id, runtime)
     runtime.onChange(refresh)
-    for (const tools of mounts) tools.disposers.set(runtime, runtime.bridge.mount(tools.tools))
+    for (const tools of mounts) tools.disposers.set(runtime, tools.offer(runtime.bridge, tools.tools))
     runtime.start()
     return runtime
   }
@@ -450,12 +450,15 @@ export function createTargets(ctx, { tables, identityRecords, events, recovered,
     }),
   })
 
-  /** Offers every current and future target's tools into one DSH `tools` service (the manager's scope). */
-  function mount(tools) {
+  /**
+   * Offers every current and future target's tools into one DSH `tools` service; `offer(bridge, tools)` mounts one
+   * target's façade there and answers its disposer.
+   */
+  function mountWith(tools, offer) {
     if (closed) return () => {}
-    const entry = { tools, disposers: new Map() }
+    const entry = { tools, offer, disposers: new Map() }
     mounts.add(entry)
-    for (const runtime of runtimes.values()) entry.disposers.set(runtime, runtime.bridge.mount(tools))
+    for (const runtime of runtimes.values()) entry.disposers.set(runtime, offer(runtime.bridge, tools))
     return () => {
       if (!mounts.delete(entry)) return
       for (const dispose of entry.disposers.values()) dispose()
@@ -488,7 +491,10 @@ export function createTargets(ctx, { tables, identityRecords, events, recovered,
     service,
     beginVia,
     targetBound,
-    mount,
+    /** Every target's tools into the manager's scope (bridge `mount`). */
+    mount: (tools) => mountWith(tools, (bridge, into) => bridge.mount(into)),
+    /** W01: every target's work-session tools into a task scope (bridge `mountWork`); `tools` registers through the S02 guard. */
+    mountWork: (tools) => mountWith(tools, (bridge, into) => bridge.mountWork(into)),
     settingsChanged,
     live: (source) => runtimeOf(source) !== undefined,
     callTool,
