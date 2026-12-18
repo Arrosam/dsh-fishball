@@ -90,6 +90,9 @@ export function wakeTarget(target = MAIN_TARGET) {
   return copy.kind === TARGET.main ? MAIN_TARGET : Object.freeze(copy)
 }
 
+/** The destination of a task's original ordinary Session `sessionId`; refused `wake-invalid` for a blank id. */
+export const taskTarget = (sessionId) => wakeTarget({ kind: TARGET.task, sessionId })
+
 export const newHash = () => createHash(WAKE_STORE.messageIdDigest)
 export const digest = (value) => newHash().update(value).digest(WAKE_STORE.messageIdDigestEncoding)
 const TARGET_SEPARATOR = '_'
