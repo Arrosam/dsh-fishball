@@ -89,6 +89,17 @@ export function taskResumed(doc, taskId, sessionId) {
   return { doc: withoutTaskStop(doc, taskId) }
 }
 
+/**
+ * `doc` with `unitId` of `task` (bound to its own Session) told about its resolved hook by the owner's admitted answer
+ * itself (split task C04): its wake edge, addressed to the task (factAddress), is recorded without a fact. The answer
+ * was delivered to that Session and continued it, so derive, which runs in the same commit as the unlock, finds the
+ * edge already there and tells nothing more: one decision continues the task once. A unit still unlocked afterwards is
+ * followed up like any task-addressed one, only at its own Session's completed turn ends (B05 laneTurn).
+ */
+export const toldByAnswer = (doc, task, unitId) => ({
+  ...doc, wakes: { ...doc.wakes, [unitId]: { ...doc.wakes[unitId], edge: newId(SCHEDULE.notice.wake), ...factAddress(task) } },
+})
+
 /** Stable data only. The board never chooses a wake class, delivery time or message id. */
 const FACT = Object.freeze({
   source: Object.keys(WAKE_PRODUCER).find((id) => WAKE_PRODUCER[id] === WAKE_ORIGIN.board),

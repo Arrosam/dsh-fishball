@@ -1,27 +1,36 @@
 /** Authored blocks are additive task data; old waiting/routine blocks have no explicit hook. */
 import { isWatching, STATUS, WATCH_STATE } from './constants/statuses.js'
+import { ACTIVITY } from './constants/presentation.js'
 import { CODE } from './constants/transitions.js'
 import { explicitInstant, extraKey, invalid, isRecord, nonblank, refusal, taskText } from './input.js'
-import { revisedUnit, unitOf, unitsOf, withTask } from './tasks.js'
+import { revisedUnit, unitOf, unitsOf, withActivity, withTask } from './tasks.js'
 import { firedWatch } from './watches.js'
 
 export const HOOK = Object.freeze({ time: 'time', dependency: 'dependency', feedback: 'userFeedback' })
 /**
- * The hooks a task may set on its own card (split task B03): a future time or an unmet dependency, each a condition the
- * board resolves by itself. A wait on the owner's decision (userFeedback) is not among them: tying a task's wait to a
- * card answer is its own split task's, and a task must not dress that wait up as a timed retry either.
+ * The hooks a task may set on its own card: a future time or an unmet dependency (split task B03), each a condition the
+ * board resolves by itself, and (split task C04) the owner's decision, only as a link to a question card the task's own
+ * Session already filed (linkedFeedback), never as a question the board projects into main's deck: one decision, one card.
  */
-export const OWN_HOOKS = Object.freeze([HOOK.time, HOOK.dependency])
+export const OWN_HOOKS = Object.freeze([HOOK.time, HOOK.dependency, HOOK.feedback])
 export const BLOCK = Object.freeze({
   idPrefix: 'block:', reasonChars: Object.freeze({ min: 1, max: 500 }),
   fields: Object.freeze(['reason', 'hook']),
-  hookFields: Object.freeze({ [HOOK.time]: ['kind', 'at'], [HOOK.dependency]: ['kind', 'taskId'], [HOOK.feedback]: ['kind', 'question'] }),
+  /** The fields of the hooks the board resolves by itself; a userFeedback hook's are its way's (projectedFeedback, linkedFeedback). */
+  hookFields: Object.freeze({ [HOOK.time]: ['kind', 'at'], [HOOK.dependency]: ['kind', 'taskId'] }),
 })
 
 const FEEDBACK = Object.freeze({
   fields: Object.freeze(['question', 'header', 'options', 'multi_select']),
   optionFields: Object.freeze(['label', 'description']),
   field: '.hook.question',
+  hookField: '.hook',
+  projectedHook: Object.freeze(['kind', 'question']),
+  linkedHook: Object.freeze(['kind', 'cardId', 'questionId']),
+  /** Where a linked hook keeps the card question it waits on: `{cardId, questionId}`. */
+  cardField: 'card',
+  /** The activity line of an owner's answer that resolved a block. */
+  received: 'User feedback received',
 })
 /**
  * What a dependency hook waits for (Task Board v4): a work task being done, or a watching task's watch firing (the
@@ -38,7 +47,8 @@ const optional = (value, predicate) => value === undefined || predicate(value)
 /**
  * A task's own move away from its block (B03's re-block, L02's submission) must not replace a pending userFeedback hook
  * on its card: that is main's question, a card in the owner's deck, and replacing the block would withdraw it (the
- * owner, 2026-12-18: OWNER_QUESTION_PENDING).
+ * owner, 2026-12-18: OWNER_QUESTION_PENDING). A task's own linked question (C04) is held the same way: a task cannot
+ * give up a wait for the owner's decision itself; only the owner's admitted answer resolves it.
  */
 export function checkNoOwnerQuestion(task) {
   if (pendingHook(task)?.kind === HOOK.feedback) throw refusal(CODE.ownerQuestionPending, 'taskId')
@@ -49,7 +59,7 @@ export function checkNoOwnerQuestion(task) {
  * - no pending owner question (checkNoOwnerQuestion);
  * - a hook record of a kind outside OWN_HOOKS is refused on `block.hook`.
  * Every other check (shape, reason, the one hook's own fields, time, dependency) stays normalizeBlock's, so both roles
- * share them.
+ * share them; a task's userFeedback hook is taken there only as linkedFeedback (service.js blockOwn).
  */
 export function checkOwnBlock(task, input) {
   checkNoOwnerQuestion(task)
@@ -78,12 +88,44 @@ function normalizeFeedbackQuestion(input, field) {
   }
 }
 
-/** A block {reason, hook} checked and stamped; `field` names it in a refusal (`tasks[i].block` in taskboard_add). */
-export function normalizeBlock(doc, task, input, at, newId, field = 'block') {
+/**
+ * One way to wait for the owner's decision: `fields`, the hook's only fields; `hook(input, field, id)`, the stored hook
+ * (`id`: the block's, which is also its request id; `field`: the block's path in a refusal).
+ * Main's (projectedFeedback): a question the board projects as a card into main's deck (panels.js) and resolves there.
+ */
+export const projectedFeedback = Object.freeze({
+  fields: FEEDBACK.projectedHook,
+  hook: (input, field, id) => ({ kind: HOOK.feedback, requestId: id, question: normalizeFeedbackQuestion(input.question, field + FEEDBACK.field) }),
+})
+/**
+ * A task's own wait for the owner's decision (split task C04): its request id linked to one question of a card the
+ * task's own Session filed with ask_user (`{cardId, questionId}`). `isOpen(card)` is core's answer for that question
+ * now (core main/index.js `taskCards.isOpen`): it must still wait in the owner's deck (not answered, withdrawn, settled
+ * or with an answer already queued), else nothing could ever resolve the wait; QUESTION_NOT_OPEN otherwise. The card is
+ * core's, so the board projects no second one for it (panels.js) and resolves it only on core's report of the admitted
+ * answer (service.js feedbackAnswered).
+ */
+export const linkedFeedback = (isOpen) => Object.freeze({
+  fields: FEEDBACK.linkedHook,
+  hook({ cardId, questionId }, field, id) {
+    if (!nonblank(cardId) || !nonblank(questionId) || !isOpen({ cardId, questionId })) throw refusal(CODE.questionNotOpen, field + FEEDBACK.hookField)
+    return { kind: HOOK.feedback, requestId: id, [FEEDBACK.cardField]: { cardId, questionId } }
+  },
+})
+/** The card question `hook` waits on when it is a task's linked userFeedback hook (linkedFeedback), else undefined. */
+export const linkedCard = (hook) => (hook?.kind === HOOK.feedback ? hook[FEEDBACK.cardField] : undefined)
+
+/**
+ * A block {reason, hook} checked and stamped; `field` names it in a refusal (`tasks[i].block` in taskboard_add).
+ * `feedback`: how a userFeedback hook is taken, main's projectedFeedback unless the caller passes another way (a task's
+ * own block: linkedFeedback).
+ */
+export function normalizeBlock(doc, task, input, at, newId, field = 'block', feedback = projectedFeedback) {
   if (!isRecord(input) || extraKey(input, BLOCK.fields) || !isRecord(input.hook)) invalid(field)
   const reason = taskText(input.reason, BLOCK.reasonChars, field + '.reason')
   const { hook } = input
-  if (!Object.hasOwn(BLOCK.hookFields, hook.kind) || extraKey(hook, BLOCK.hookFields[hook.kind])) invalid(field + '.hook')
+  const fields = hook.kind === HOOK.feedback ? feedback.fields : Object.hasOwn(BLOCK.hookFields, hook.kind) ? BLOCK.hookFields[hook.kind] : undefined
+  if (fields === undefined || extraKey(hook, fields)) invalid(field + FEEDBACK.hookField)
   const id = newId(BLOCK.idPrefix)
   if (hook.kind === HOOK.time) {
     const due = explicitInstant(hook.at)
@@ -109,7 +151,7 @@ export function normalizeBlock(doc, task, input, at, newId, field = 'block') {
     }
     return { id, reason, hook: { kind: hook.kind, taskId: dependency.id } }
   }
-  return { id, reason, createdAt: at, hook: { kind: HOOK.feedback, requestId: id, question: normalizeFeedbackQuestion(hook.question, field + FEEDBACK.field) } }
+  return { id, reason, createdAt: at, hook: feedback.hook(hook, field, id) }
 }
 
 export const pendingHook = (task) => task.status === STATUS.blocked && task.block?.unlockedAt === undefined ? task.block?.hook : undefined
@@ -122,6 +164,15 @@ export function unlockBlock(doc, taskId, unitId, at, details = {}) {
   if (!hook) return doc
   const block = { ...unit.block, unlockedAt: at, resolution: { kind: hook.kind, at, ...details } }
   return withTask(doc, task, revisedUnit(task, unit, { block }, at))
+}
+
+/**
+ * The owner's answer `{selected, custom?}` resolving the unit's pending userFeedback hook, main's projected question
+ * (panels.js) or a task's linked one (service.js feedbackAnswered): unlocked with the answer as its evidence, and logged.
+ */
+export function answeredBlock(doc, taskId, unitId, at, { selected, custom }) {
+  const answer = { selected: [...selected], ...(custom === undefined ? {} : { custom }) }
+  return withActivity(unlockBlock(doc, taskId, unitId, at, { answer }), taskId, ACTIVITY.owner, FEEDBACK.received, at)
 }
 
 /** Preserve a dependency transition even if another writer changes its status before the scheduler runs. */

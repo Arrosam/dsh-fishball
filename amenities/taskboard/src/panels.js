@@ -4,10 +4,10 @@
  */
 import { createNotifyTransport } from 'fishball-shared/notify-transport'
 import { NAMESPACE } from './constants/host.js'
-import { ACTIVITY, LOG, REVIEW_CARD } from './constants/presentation.js'
+import { LOG, REVIEW_CARD } from './constants/presentation.js'
 import { STATUS } from './constants/statuses.js'
-import { HOOK, pendingHook, unlockBlock } from './blocks.js'
-import { activeBindings, unitsOf, withActivity } from './tasks.js'
+import { answeredBlock, HOOK, linkedCard, pendingHook } from './blocks.js'
+import { activeBindings, unitsOf } from './tasks.js'
 import { refusalValue } from './input.js'
 import { CODE } from './constants/transitions.js'
 import { REVIEW, reviewOf } from './reviews.js'
@@ -49,10 +49,10 @@ function watchStatusNotices({ store, instance, logger, reviewsInPanel = false })
 }
 
 const FEEDBACK_SOURCE = NAMESPACE + ':feedback'
-const FEEDBACK = Object.freeze({ received: 'User feedback received' })
+/** Main's projected questions only: a task's linked one (C04) is already a card of its own Session's, never shown twice. */
 const requestOf = (unit) => {
   const hook = pendingHook(unit)
-  return hook?.kind === HOOK.feedback && !hook.native ? hook.requestId : undefined
+  return hook?.kind === HOOK.feedback && !hook.native && linkedCard(hook) === undefined ? hook.requestId : undefined
 }
 /** Each pending owner question of a task or of a step of its running procedure (a step is blocked like a task). */
 const questionsOf = ({ tasks }) => tasks.flatMap((task) => unitsOf(task).flatMap((unit) => (requestOf(unit) ? [{ task, unit, cardId: requestOf(unit) }] : [])))
@@ -74,11 +74,8 @@ function feedbackProvider(store, now) {
           // A closed, replaced or already resolved block is not a current question; replay is a no-op.
           const found = questionsOf(doc).find((item) => item.cardId === cardId)
           if (!found) return {}
-          const at = now()
-          const answer = { selected: [...selected], ...(custom === undefined ? {} : { custom }) }
           // Core calls only after durable admission, so this resolution never queues a second wake.
-          const next = unlockBlock(doc, found.task.id, found.unit.id, at, { answer })
-          return { doc: withActivity(next, found.task.id, ACTIVITY.owner, FEEDBACK.received, at) }
+          return { doc: answeredBlock(doc, found.task.id, found.unit.id, now(), { selected, custom }) }
         })
       },
     },

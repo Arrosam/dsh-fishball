@@ -29,6 +29,7 @@ const OWN_FIELD = Object.freeze({
  * its watch, appending to its note) is added by its own split task, with that task's rules and negative checks.
  * B02 added the read of its card.
  * B03 added its block: one time or dependency hook on itself, never another card's status.
+ * C04 let that block wait for the owner's decision: a link to a question its own Session filed with ask_user.
  * L02 added its submission for the owner's final acceptance; deciding it (approve, send back) stays the owner's.
  * Declare flat fields: the guard checks top-level arguments only, so an operation must not pass caller data on to
  * `service.update` (or any write) unfiltered; its `run` keeps the board's own rules for what it changes.
@@ -51,9 +52,9 @@ export const TASK_OPERATIONS = Object.freeze([
    */
   Object.freeze({
     name: TOOL.blockOwn,
-    description: 'Block your own task when you cannot go on: say why and give the one condition that lets you continue. Your task becomes blocked with that reason and hook, and is not nudged until the hook resolves. Exactly one hook: {kind: "time", at: a future instant (ISO with time zone, or epoch milliseconds)} or {kind: "dependency", taskId: another unfinished task you wait for}. A dependency on yourself, or one that would wait in a circle, is refused. It changes only your own task; a refusal changes nothing.',
+    description: 'Block your own task when you cannot go on: say why and give the one condition that lets you continue. Your task becomes blocked with that reason and hook, and is not nudged until the hook resolves. Exactly one hook: {kind: "time", at: a future instant (ISO with time zone, or epoch milliseconds)}, {kind: "dependency", taskId: another unfinished task you wait for}, or {kind: "userFeedback", cardId, questionId} when you cannot continue without the owner\'s decision: first ask it with ask_user, then name that card and question here (it must still be unanswered; one card per decision, never a second one). A question card alone does not stop your reminders; this block does, until the owner\'s answer reaches you, which unlocks it. While it waits you cannot re-block or submit. A dependency on yourself, or one that would wait in a circle, is refused. It changes only your own task; a refusal changes nothing.',
     fields: Object.freeze({
-      block: `Required: {reason, hook}. reason: why you cannot continue (nonblank, up to ${BLOCK.reasonChars.max} characters). hook: exactly one {kind: "time", at} or {kind: "dependency", taskId}.`,
+      block: `Required: {reason, hook}. reason: why you cannot continue (nonblank, up to ${BLOCK.reasonChars.max} characters). hook: exactly one {kind: "time", at}, {kind: "dependency", taskId} or {kind: "userFeedback", cardId, questionId} (an unanswered question of your own ask_user card).`,
       expectedVersion: OWN_FIELD.expectedVersion,
     }),
     run: (service, { taskId, block, expectedVersion }) => service.blockOwn({ taskId, block, expectedVersion }),

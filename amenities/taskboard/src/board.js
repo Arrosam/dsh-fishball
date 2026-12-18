@@ -176,7 +176,8 @@ function replacedProcedure(doc, task, value, newId) {
   return value === null ? undefined : snapshotOf(doc, task.project_id, value, newId, 'procedure', opensNow(task))
 }
 
-export function updateTask(doc, args, at, sessionsOf, { newId } = {}) {
+/** `feedback`: how a userFeedback block is taken (blocks.js normalizeBlock; main's projected question unless given). */
+export function updateTask(doc, args, at, sessionsOf, { newId, feedback } = {}) {
   checkFields(args, FIELD.updateArgs)
   if (Object.hasOwn(args, 'project_id')) return moveTask(doc, args, at)
   const names = FIELD.update.filter((name) => Object.hasOwn(args, name))
@@ -192,7 +193,7 @@ export function updateTask(doc, args, at, sessionsOf, { newId } = {}) {
     const refused = transitionRefusal({ task, to: changes.status, sessions: sessionsOf(previous.id) })
     if (refused) throw transitionError(refused)
   }
-  if (changes.status === STATUS.blocked) changes.block = normalizeBlock(doc, previous, args.block, at, newId)
+  if (changes.status === STATUS.blocked) changes.block = normalizeBlock(doc, previous, args.block, at, newId, undefined, feedback)
   else if (Object.hasOwn(args, 'block')) invalid('block')
   if (changes.status === STATUS.awaitingReview) changes.review = normalizeReview(args.review, at, newId)
   else if (Object.hasOwn(args, 'review')) invalid('review')

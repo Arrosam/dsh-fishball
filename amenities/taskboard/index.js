@@ -168,7 +168,8 @@ export async function apply(ctx, config) {
       if (before !== after) void scheduler.evaluate()
     }).catch((error) => logger.warn(SCHEDULE.factFailed, error?.code ?? error?.name))
     disposers.push(...registerPanels({ instance, current, store, onBoard, stateOf, now, logger, owner: () => bound, language }))
-    const service = createService({ store, sessions, stateOf, scheduler, instance: current, model, now, limits })
+    // C04: a task's own block on its question card asks core's task cards whether that question is still open.
+    const service = createService({ store, sessions, stateOf, scheduler, instance: current, model, now, limits, cards: () => current()?.taskCards })
     // First on the close queue, before any route or tool can start a close over its journal.
     void service.recoverClose().catch(() => {})
     bound = service
