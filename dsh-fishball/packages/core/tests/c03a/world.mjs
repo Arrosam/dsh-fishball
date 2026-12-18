@@ -71,6 +71,7 @@ function composeWake(holder) {
       table: opened.table, queue: base.queue, logger: SILENT, waiting: () => waiting,
       ownsSession: (id) => manager().ownsSession(id), managerSessionId: () => manager().sessionId(),
       taskOf: taskTools.taskOf,
+      // Mirrors main/index.js: createQuestionCards' `enqueueForTask` option (the binding must still name the issuer).
       async enqueueForTask(taskId, events, sessionId) {
         if (recipients.targetOfTask(taskId).sessionId !== sessionId) throw wakeRefusal(WAKE_REFUSAL.unavailable)
         return recipients.enqueueForTask(taskId, events)
@@ -94,28 +95,43 @@ async function callTool(agent, name, args) {
   return { isError: Boolean(result.isError), text, value: parse(text) }
 }
 
-/** The first SSE frame of a streaming route's response (a page (re)opening the asks stream reads exactly this). */
-async function firstFrame(response) {
+/** One SSE event's frame (its `data:` line), or undefined. */
+function frameOfEvent(text) {
+  const line = text.split(C03A.sse.line).find((l) => l.startsWith(C03A.sse.data))
+  return line === undefined ? undefined : JSON.parse(line.slice(C03A.sse.data.length).trim())
+}
+
+/**
+ * Reads an SSE response in the background: `frames` grows with every frame the route sends, in order (what an open page
+ * receives); `stop()` cancels the stream and waits for the reader.
+ */
+function streamFrames(response) {
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
-  let text = ''
-  try {
-    while (!text.includes(C03A.sse.end)) {
+  const frames = []
+  let buffer = ''
+  const reading = (async () => {
+    for (;;) {
       const { value, done } = await reader.read()
-      if (done) break
-      text += decoder.decode(value, { stream: true })
+      if (done) return
+      buffer += decoder.decode(value, { stream: true })
+      for (let end = buffer.indexOf(C03A.sse.end); end >= 0; end = buffer.indexOf(C03A.sse.end)) {
+        const frame = frameOfEvent(buffer.slice(0, end))
+        buffer = buffer.slice(end + C03A.sse.end.length)
+        if (frame !== undefined) frames.push(frame)
+      }
     }
-  } finally { await reader.cancel().catch(() => {}) }
-  const line = text.split(C03A.sse.end)[0].split(C03A.sse.line).find((l) => l.startsWith(C03A.sse.data))
-  assert.ok(line, 'harness: no SSE frame on the events route: ' + json(text))
-  return JSON.parse(line.slice(C03A.sse.data.length).trim())
+  })()
+  return { frames, async stop() { await reader.cancel().catch(() => {}); await reading.catch(() => {}) } }
 }
 
 /**
  * One case's world: main activated (M1), task Sessions A and B live, published and bound on the board. Answers `w`:
  * - `oldMain` / `oldId`: main's Agent and id before any clear; `clear()`: the private owner reset (S06), its new id;
  * - `ask(label, questions)`: a card filed by main ('M') or task A/B through its own ask_user tool; answers the cardId;
- * - `reload()`: the frame a (re)opened page reads first, over the events route; `post(route, body)`: an owner POST;
+ * - `reload()`: the frame a (re)opened page reads first, over the events route; `watch()`: every frame an open page
+ *   receives from now on (`{frames, stop}`); `post(route, body)`: an owner POST;
+ * - `onManagerChange(fn)`: hears main's id change (core's manager session `onChange`, the frame's own trigger);
  * - `listed(cardId)`, `record(cardId)`: the owner's view of a card and its durable table record;
  * - `pending(who)`: the pending (held included) records of a lane ('M' = main's lane, 'A', 'B');
  * - `cardItems(agent)`: card-answer / deck-close items each admitted user message of `agent`'s Session carried;
@@ -143,6 +159,7 @@ export async function openWorld(t) {
     tasks[label] = handle.agent
   }
 
+  // Mirrors main/index.js: the asks `frame` and its `onChange` (card changes and the manager session's id changes).
   const frame = () => ({ managerSessionId: w.manager.sessionId() ?? null, ...questions.deck(), cards: questions.list() })
   const onChange = (fn) => { const offCards = questions.onChange(fn); const offManager = w.manager.onChange(() => fn()); return () => { offCards(); offManager() } }
   const routes = new Map()
@@ -165,7 +182,15 @@ export async function openWorld(t) {
       return result.value.cardId
     },
     frame,
-    async reload() { return firstFrame(await request(C03A.route.events, { method: C03A.route.get })) },
+    async watch() { return streamFrames(await request(C03A.route.events, { method: C03A.route.get })) },
+    async reload() {
+      const stream = await out.watch()
+      try {
+        assert.ok(await eventually(() => stream.frames.length > 0), 'harness: no SSE frame on the events route')
+        return stream.frames[0]
+      } finally { await stream.stop() }
+    },
+    onManagerChange: (fn) => w.manager.onChange(fn),
     async post(route, body) {
       const response = await request(route, { method: C03A.route.post, body: json(body), headers: { 'content-type': C03A.route.json } })
       return { status: response.status, json: parse(await response.text()) }

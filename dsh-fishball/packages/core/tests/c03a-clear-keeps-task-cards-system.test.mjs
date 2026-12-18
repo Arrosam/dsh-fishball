@@ -25,7 +25,8 @@
  * | C03a-R1 | DT | after clear: A's card answered under the old main id / the new main id; deck-close naming the old main | 409 expired; A's round unchanged, nothing queued |
  * | C03a-R2 | BVA | after clear: A's card with a stale version vs its listed version | stale 409 expired, nothing staged; listed version held |
  * | C03a-R3 | ST | q1 held before the clear; clear; reload; q2 held; close | the frame keeps A's round with q1 counted; SA admits q1 and q2 + one close, once |
- * | C03a-R4 | ST | q1 answered while the clear runs; then close | q1 held; SA admits it + one close, once; main nothing |
+ * | C03a-R4 | ST | the clear held in its null-manager gap (archive gate); q1 posted from main's id change to none; then close | posted and answered while the frame names no main; held; SA admits it + one close, once; B and both mains nothing |
+ * | C03a-R8 | ST | the asks stream open through a clear | frames: old main, then none (null), then the new main; every frame lists A's and B's cards once, unchanged, with unchanged rounds |
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -257,20 +258,65 @@ caseTest('C03a-R3', 'clear between two answers', 'A\'s q1 held before the clear;
   assertOnlyA(x, cleared, [first, second], 'across the clear')
 })
 
-caseTest('C03a-R4', 'answer during the clear', 'A\'s q1 posted while the clear runs → held (200, closed:false); after the clear the close delivers it to SA once with one close marker; B and both mains nothing', K.options, async (t) => {
+caseTest('C03a-R4', 'answer in the null-manager gap', 'the clear held inside its switch (the old main unpublished, its archive waiting, no new main yet); A\'s q1 posted from main\'s id change to none, while the frame names no main, and answered before any main is named again → held (200, closed:false); after the clear the close delivers it to SA once with one close marker; B and both mains nothing', K.options, async (t) => {
   const { x, cards } = await threeIssuers(t)
   const before = x.frame()
-  const text = marker('during-clear')
+  const text = marker('null-manager-gap')
   const oldTurns = x.turnStarts(x.oldMain)
-  const [newId, out] = await Promise.all([x.clear(), x.post(R.answer, bodyOf(before, cards.A, [[C03A.question.one, text]]))])
+  // The fake registry's archive waits on this gate: the clear stays in the gap after the old main is unpublished.
+  const gap = Promise.withResolvers()
+  x.fake.archiveHold = gap.promise
+  const seen = {}
+  const off = x.onManagerChange((id) => {
+    if (id !== undefined || seen.post) return
+    seen.frame = x.frame()
+    seen.post = x.post(R.answer, bodyOf(before, cards.A, [[C03A.question.one, text]])).then((out) => { seen.out = out; seen.frameAfter = x.frame() })
+  })
+  const clearing = x.clear()
+  clearing.catch(() => {})
+  try {
+    assert.ok(await x.eventually(() => seen.out !== undefined), 'the answer posted in the gap was answered while the clear was held there')
+  } finally { off(); gap.resolve() }
+  const newId = await clearing
   assert.notEqual(newId, x.oldId, 'the main id changed')
-  assert.deepEqual(reply(out), { status: R.status.ok, json: C03A.accepted.held }, 'the answer is held in A\'s round')
+  assert.equal(seen.frame.managerSessionId, null, 'posted while the frame named no main')
+  assert.equal(seen.frameAfter.managerSessionId, null, 'answered before any main was named again')
+  assert.deepEqual(reply(seen.out), { status: R.status.ok, json: C03A.accepted.held }, 'the answer is held in A\'s round')
   const newMain = await x.agent('M')
   const cleared = { newId, newMain, turns: { old: oldTurns, new: x.turnStarts(newMain) } }
   const f = await x.reload()
   assert.deepEqual(roundOf(f, 'A'), { ...roundOf(before, 'A'), queuedCount: 1 }, 'A\'s round holds it')
   assert.deepEqual(reply(await x.post(R.deckClose, { sessionId: C03A.session.A, deckId: roundOf(f, 'A').deckId })), { status: R.status.ok, json: C03A.close.closed })
   await deliveredToA(x)
-  assertDeliveredOnceToA(x, cards.A, [C03A.question.one], [text], 'during the clear')
-  assertOnlyA(x, cleared, [text], 'during the clear')
+  assertDeliveredOnceToA(x, cards.A, [C03A.question.one], [text], 'in the null-manager gap')
+  assertOnlyA(x, cleared, [text], 'in the null-manager gap')
+})
+
+caseTest('C03a-R8', 'every frame through the clear', 'a page with the asks stream open through a clear receives the old main\'s frame, then a frame naming no main, then the new main\'s; EVERY frame lists A\'s and B\'s cards once and unchanged (ids, texts, pending questions, issuer, version) and their rounds\' unchanged deckIds', K.options, async (t) => {
+  const { x, cards } = await threeIssuers(t)
+  const before = await x.reload()
+  const kept = Object.fromEntries(['A', 'B'].map((label) => [label, { card: cardIn(before, cards[label]), round: roundOf(before, label) }]))
+  for (const label of ['A', 'B']) assert.ok(kept[label].card && kept[label].round, 'precondition: ' + label + '\'s card and round: ' + json(before))
+  const stream = await x.watch()
+  let newId
+  try {
+    assert.ok(await x.eventually(() => stream.frames.length > 0), 'precondition: the open page has its first frame')
+    newId = await x.clear()
+    assert.ok(await x.eventually(() => stream.frames.some((f) => f.managerSessionId === newId)), 'the open page hears the new main')
+    await x.quiet()
+  } finally { await stream.stop() }
+  const ids = stream.frames.map((f) => f.managerSessionId)
+  assert.equal(ids[0], x.oldId, 'the first frame names the old main: ' + json(ids))
+  const gapAt = ids.indexOf(null)
+  assert.ok(gapAt > 0, 'a frame names no main while the clear switches: ' + json(ids))
+  assert.ok(ids.indexOf(newId, gapAt) > gapAt, 'then a frame names the new main: ' + json(ids))
+  assert.deepEqual(ids.filter((id) => ![x.oldId, null, newId].includes(id)), [], 'no other main named: ' + json(ids))
+  for (const [i, f] of stream.frames.entries()) {
+    const at = 'frame ' + i + ' (main ' + json(f.managerSessionId) + ')'
+    for (const label of ['A', 'B']) {
+      assert.equal(f.cards.filter((card) => card.cardId === cards[label]).length, 1, at + ': ' + label + '\'s card listed once')
+      assert.deepEqual(cardIn(f, cards[label]), kept[label].card, at + ': ' + label + '\'s card unchanged')
+      assert.deepEqual(roundOf(f, label), kept[label].round, at + ': ' + label + '\'s round unchanged')
+    }
+  }
 })
