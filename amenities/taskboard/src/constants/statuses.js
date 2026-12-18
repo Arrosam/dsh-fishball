@@ -23,7 +23,7 @@ export const KIND_STATUSES = Object.freeze({
   [TASK_KIND.work]: Object.freeze([STATUS.inProgress, STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
   [TASK_KIND.watching]: Object.freeze([STATUS.watching, STATUS.dropped]),
 })
-/** What taskboard_add may create (there is no backlog status): work started now, or work waiting on a hook. */
+/** The work statuses taskboard_add may create (there is no backlog status): work started now, or work waiting on a hook. */
 export const INITIAL_STATUSES = Object.freeze([STATUS.inProgress, STATUS.blocked])
 /**
  * taskboard_add's statuses per kind (split task A01): a watching task is created watching with no trigger yet, so its

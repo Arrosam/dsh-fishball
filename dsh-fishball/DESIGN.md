@@ -655,7 +655,7 @@ existing `todo` tasks become `in_progress`; a watching task keeps monitoring som
 happening and takes a set reaction when it does, may carry sessions and a procedure, and has only the
 statuses `watching` and `dropped`; `taskboard_write_watch_hook({instruction, task})` writes its hook
 with a subagent and creates the armed task in one step, and `taskboard_add` refuses the watching
-kind; a fired watch stays `watching`, shows **Fired** and wakes Fishball with what it watched for and
+kind (both superseded by §41.3 Implementation (A01): `taskboard_add` creates it unarmed); a fired watch stays `watching`, shows **Fired** and wakes Fishball with what it watched for and
 the reaction until Fishball re-arms or drops it; watching tasks are a separate Home count and are not
 in the stacked bar (no hatched segment). Work tasks are created `in_progress` or `blocked` with a
 hook, and no status is passive. The board moves to `fishball_task_scopes_v4` by a board-preserving
