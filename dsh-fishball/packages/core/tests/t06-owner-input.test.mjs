@@ -26,7 +26,7 @@ import { WAKE_ORIGIN, decodeWakeSource } from 'fishball-shared/wake-source'
 import { contextBlock, submission, accepted } from './asks/submission.mjs'
 import { FOUR, HOST, LONG, answerText, arrived, fileCards, options, withWorld } from './manager/question-fixture.mjs'
 import { loadCaller } from './manager/traced-receiver.mjs'
-import { T06, assertDurable, emptyFilePart, filePart, imagePart, text } from './t06/data.mjs'
+import { T06, assertDurable, emptyFilePart, filePart, imagePart, storedBlocks, text } from './t06/data.mjs'
 
 const F = Object.freeze({
   start: 'turn/start', llm: 'dsh-llm', storage: 'dsh-attachment-local', uploads: 'dsh-client-file-upload', commands: 'commands',
@@ -50,17 +50,9 @@ function scenario(title, run) {
       await ctx.plugin((await sdk.host(F.uploads)).default).await()
       // The manager member as a Fishball producer reaches it (the board's traced row, as T04 does).
       const { instance: { manager: member } } = await loadCaller(ctx, F.board)
-      /** Parts (t06/data.mjs) → durable blocks through DSH's attachment store. */
+      /** Parts (t06/data.mjs) → durable blocks through DSH's attachment store (the shared storedBlocks). */
       async function blocksOf(parts) {
-        const out = []
-        for (const part of parts) {
-          if (part.type === T06.kind.text) { out.push(text(part.text)); continue }
-          const data = new Uint8Array(Buffer.from(part.data, T06.encoding))
-          const named = part.name === undefined ? {} : { name: part.name }
-          out.push(part.type === T06.kind.image
-            ? { type: T06.kind.image, attachment: await ctx.attachments.saveImage({ data, mediaType: part.mediaType, ...named }) }
-            : { type: T06.kind.file, attachment: await ctx.attachments.saveFile({ data, ...named }) })
-        }
+        const out = await storedBlocks(ctx.attachments, parts)
         assertDurable(out, 'harness: DSH\'s refs')
         return out
       }

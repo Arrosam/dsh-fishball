@@ -40,6 +40,24 @@ export const imagePart = (name, width = 1, height = 1, rgba) => ({ type: T06.kin
 export const filePart = (name, body) => ({ type: T06.kind.file, name, data: Buffer.from(body, 'utf8').toString(T06.encoding) })
 export const emptyFilePart = (name) => ({ type: T06.kind.file, name, data: '' })
 
+/**
+ * One part description → its durable block through DSH's attachment store `attachments` (an AttachmentStore):
+ * text as is, an image through saveImage, a file through saveFile. The one helper both T06 worlds use.
+ */
+export async function storedBlock(attachments, part) {
+  if (part.type === T06.kind.text) return text(part.text)
+  const data = new Uint8Array(Buffer.from(part.data, T06.encoding))
+  const named = part.name === undefined ? {} : { name: part.name }
+  if (part.type === T06.kind.image) return { type: T06.kind.image, attachment: await attachments.saveImage({ data, mediaType: part.mediaType, ...named }) }
+  return { type: T06.kind.file, attachment: await attachments.saveFile({ data, ...named }) }
+}
+/** `parts` in order → their durable blocks (saved one after another). */
+export async function storedBlocks(attachments, parts) {
+  const blocks = []
+  for (const part of parts) blocks.push(await storedBlock(attachments, part))
+  return blocks
+}
+
 /** Every image/file block is durable: {type, attachment} with a sha256 content id, a size, and no receipt anywhere. */
 export function assertDurable(blocks, where) {
   assert.ok(Array.isArray(blocks), where + ': blocks')

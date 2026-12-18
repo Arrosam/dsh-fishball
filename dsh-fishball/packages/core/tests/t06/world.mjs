@@ -2,18 +2,22 @@
  * T06 world ops (child side of ../t06-attachments.test.mjs): the S04 world (../manager/task-brief-world.mjs: the board's
  * taskSessions.create through a traced board row, the stand-in task port, first turns, request digests) plus what T06
  * needs to carry REAL attachments: DSH's own attachment store (`attachments`, dsh-attachment-local in the booted profile)
- * saves images and files and answers their durable content-addressed refs; a step-less tool call on any live Agent
- * (a task's or main's), the way DSH's batch runs a model's call; and the store's host path of an image. The scripted
- * model declares image input (DSH's read_image refuses on a text-only model).
- * Every fact is read from a public surface: DSH's `attachments` and `agents` services, the tools the Agent resolves.
+ * saves images and files and answers their durable content-addressed refs (./data.mjs storedBlocks); a step-less tool
+ * call on any live Agent (a task's or main's), the way DSH's batch runs a model's call; the store's host path of an
+ * image; and, per conversation request, the image blocks the scripted model itself was handed (the fake-llm digest keeps
+ * text only). The scripted model declares image input (DSH's read_image refuses on a text-only model, and DSH sends an
+ * image natively only to an image-capable model).
+ * Every fact is read from a public surface: DSH's `attachments` and `agents` services, the tools the Agent resolves, the
+ * request DSH hands the model adapter.
  */
+import { createHash } from 'node:crypto'
 import { ops as s04Ops, prepare as s04Prepare } from '../manager/task-brief-world.mjs'
+import { T06, storedBlocks } from './data.mjs'
 export { ready } from '../manager/task-brief-world.mjs'
 
 export const T06_WORLD = Object.freeze({
-  attachments: 'attachments', callType: 'tool-call', encoding: 'base64',
-  kind: Object.freeze({ text: 'text', image: 'image', file: 'file' }),
-  /** The scripted model takes images too, so DSH's read_image (which needs an image-capable model) can run. */
+  attachments: 'attachments', callType: 'tool-call',
+  /** The scripted model takes images too. */
   modalities: Object.freeze(['text', 'image']),
   /** Harness bound: a direct tool call still running after this is reported unsettled. */
   settleMs: 15_000,
@@ -27,31 +31,53 @@ export function prepare(input) {
 }
 
 const toolText = (result) => (result?.content ?? []).map((block) => block.text ?? '').join('\n')
+/** The bytes an image block carries inline, whatever field DSH put them in (base64 text or bytes); null: none. */
+function inlineBytes(block) {
+  const data = block.data ?? block.source?.data ?? block.image?.data
+  if (typeof data === 'string') return Buffer.from(data, T06.encoding)
+  if (data instanceof Uint8Array) return Buffer.from(data)
+  return null
+}
+/** What one image block the model was handed carries: its keys, its ref id and media type, the sha256 of inline bytes. */
+function imageFacts(block) {
+  const bytes = inlineBytes(block)
+  return {
+    keys: Object.keys(block).sort(), attachmentId: block.attachment?.attachmentId ?? null,
+    mediaType: block.mediaType ?? block.attachment?.mediaType ?? block.source?.mediaType ?? null,
+    dataSha256: bytes ? 'sha256:' + createHash('sha256').update(bytes).digest('hex') : null, dataBytes: bytes?.length ?? null,
+  }
+}
 
 export function ops(input) {
-  const { ctx } = input
+  const { ctx, model } = input
   const base = s04Ops(input)
   const store = () => ctx.get(W.attachments)
-  /** One part description → its durable block: text as is, an image or a file saved through DSH's store. */
-  async function blockOf(part) {
-    if (part.type === W.kind.text) return { type: W.kind.text, text: part.text }
-    const data = new Uint8Array(Buffer.from(part.data, W.encoding))
-    const named = part.name === undefined ? {} : { name: part.name }
-    if (part.type === W.kind.image) return { type: W.kind.image, attachment: await store().saveImage({ data, mediaType: part.mediaType, ...named }) }
-    return { type: W.kind.file, attachment: await store().saveFile({ data, ...named }) }
+  /** Per conversation request (in order): its session and the image blocks of its messages, message by message. */
+  const seen = []
+  const respond = model.respond
+  model.respond = function (options) {
+    seen.push({
+      sessionId: options.sessionId ?? null,
+      images: (options.messages ?? []).flatMap((m, index) => (Array.isArray(m.content) ? m.content : [])
+        .filter((b) => b?.type === T06.kind.image).map((b) => ({ index, role: m.role, ...imageFacts(b) }))),
+    })
+    return respond.call(this, options)
   }
   return {
     ...base,
     /** Whether DSH's attachment store is mounted in this profile (a harness precondition). */
     t06Store: () => store() !== undefined,
-    /** `parts` ({type: text, text} | {type: image, data, mediaType, name?} | {type: file, data, name?}; data base64) → blocks in order. */
-    async t06Blocks({ parts }) {
-      const blocks = []
-      for (const part of parts) blocks.push(await blockOf(part))
-      return blocks
-    },
+    /** `parts` (./data.mjs part descriptions) → their durable blocks, saved through DSH's store. */
+    t06Blocks: ({ parts }) => storedBlocks(store(), parts),
     /** The store's host path of an image ref (undefined: not host-file-backed). */
     t06ImagePath: ({ attachment }) => store().imageHostPath(attachment) ?? null,
+    /** The image blocks of each conversation request of `sessionId` the model was handed, in request order. */
+    t06ModelImages: ({ sessionId }) => seen.filter((r) => r.sessionId === sessionId).map((r) => r.images),
+    /** The sha256 of an image ref's stored bytes (DSH's store host path), so inline bytes can be matched to it. */
+    async t06StoredSha256({ attachment }) {
+      const { readFile } = await import('node:fs/promises')
+      return 'sha256:' + createHash('sha256').update(await readFile(store().imageHostPath(attachment))).digest('hex')
+    },
     /** One step-less tools.execute of `tool` on the live Agent of `sessionId`; resolved: whether the Agent's scope resolves it. */
     async t06Direct({ sessionId, tool, args }) {
       const agent = ctx.agents.get(sessionId)
