@@ -58,7 +58,6 @@ const CLIENT_COPIES = Object.freeze([
   kitCopy('.', 'dsh-fishball-bundle'),
   kitCopy('amenities/heartbeat', 'fishball-heartbeat'),
   kitCopy('amenities/consultant', 'fishball-consultant'),
-  kitCopy('amenities/mail-triage', 'fishball-mail-triage'),
 ])
 
 function pendingCopies(root) {

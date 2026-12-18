@@ -1,5 +1,0 @@
-# Standalone opt-in row; the Fishball bundle does not include it.
-- insert:
-    - id: fishball-mail-triage
-      name: fishball-mail-triage
-      config: {}
