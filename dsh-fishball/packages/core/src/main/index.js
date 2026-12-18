@@ -180,7 +180,8 @@ export async function apply(ctx, config) {
   // registers only through the published instance, after `events` below exists, so this never runs before it.
   // Q04: task lanes held while no port could answer their standing are checked again once one is registered.
   // C01: which task cards are current is read through the port, so the owner's card list changes with it.
-  const taskPorts = taskPortHolder(() => { driver.recheck(); void events.republish(); questions.bindingsChanged() }, () => questions.bindingsChanged())
+  // C04: a task's admitted card answer whose report to the board waited for a port is replayed once one is registered.
+  const taskPorts = taskPortHolder(() => { driver.recheck(); void events.republish(); questions.bindingsChanged(); questions.replayAnswers() }, () => questions.bindingsChanged())
   // W03: a live board that opened its queue capability (below) registers its task port soon; until then the owner of
   // a work event is not read as "no board" (wake-queue/recipients.js `ownerOfWork`).
   const boardOpening = { isLive: () => false }
@@ -311,6 +312,15 @@ export async function apply(ctx, config) {
     async enqueueForTask(taskId, events, sessionId) {
       if (recipients.targetOfTask(taskId).sessionId !== sessionId) throw wakeRefusal(WAKE_REFUSAL.unavailable)
       return recipients.enqueueForTask(taskId, events)
+    },
+    // C04: the owner's answer to a task's card, admitted in its Session, goes to the board's port so a block of that task
+    // waiting on exactly that question unlocks. No port yet, or a refusal: rejected, so the outcome waits for a replay
+    // (registered above). A port without the method (a board before C04) has no such block to unlock.
+    async feedbackAnswered(answered) {
+      const port = taskPorts.port()
+      if (port === undefined) throw wakeRefusal(WAKE_REFUSAL.unavailable)
+      if (typeof port.feedbackAnswered !== 'function') return
+      if ((await port.feedbackAnswered(answered))?.ok !== true) throw wakeRefusal(WAKE_REFUSAL.unavailable)
     },
     // An answer's attachments are admitted for the Agent it goes to: the manager's (resumed on demand), or a task
     // Session's live Agent (a cold task Session is not resumed here: S05).
@@ -480,6 +490,8 @@ export async function apply(ctx, config) {
     waiting: Object.freeze({ register: waiting.register }),
     // Additive in apiVersion 2: the task board's one port (contracts `taskPort`).
     taskPort: Object.freeze({ register: taskPorts.register }),
+    // Additive in apiVersion 2 (C04): whether a task's own card question still waits for the owner (contracts `taskCards`).
+    taskCards: Object.freeze({ isOpen: (query) => questions.taskQuestionOpen(query) }),
     // Additive in apiVersion 2: register a task-role tool behind the bound-task guard (contracts `taskTools`), and
     // (W01) mount a task scope's work-session tools of every target, each registered behind that same guard, so the
     // façade's board check always runs for the caller's own task.

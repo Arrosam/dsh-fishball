@@ -52,6 +52,7 @@ Counts are the pre-merge baseline for entries present before the staging port. S
 | `skills.test.mjs` | [skills/](<skills/README.md>) | private Skills tools, provider and confined store | SK-UC/EP/BVA/DT/ST-* (one row per scenario, every id named) | 45 |
 | `start-panels.test.mjs` | — | Fishball Start entries and workspace-files guards against real DSH | START-PANELS-DT-01 | 3 scenarios |
 | `status.test.mjs` | [status/](<status/README.md>) | the status snapshot, strip line, set check, guards notice, gentle tools notice | UC-STATUS-*, F-STATUS-*, MULTI-STATUS-*, TOOLS-*, PLAT-*, HOST-DT, REM-DT | 42 |
+| [ui-cua-guard.test.mjs](ui-cua-guard.test.mjs) | [ui-cua-guard/](<ui-cua-guard/README.md>) | RC4-CUA: core's patch keeps DSH's computer use off through the `ui-cua` row's config only (`{enabled:false}`, name and `disabled` as shipped), composed over DSH's shipped bundles and validated by dsh-cua's `Config`; the owner's later profile patch wins; a DSH without the Web CUA rows (or an empty list) only warns `ui-cua` not found | RC4-CUA-R1-EP-01, R2-EP-01/02, R3-DT-01…04, R4-EP-01, R4-BVA-01 | 7 |
 | `wire.test.mjs` | [wire/](<wire/README.md>) | the main row in a booted standalone DSH, multiple targets, hosted lifecycle, retirement, running sessions, brand config, wake from the manager | WIRE-*, MULTI-TGT/HOST/CRED/NAME/TOOL/CONN/SVC/EVT-SYS/ASK-SYS-*, MULTI-LIFE-*, MULTI-1-FIX, SESSIONS(-WATCH), BRAND-CONFIG-*, WAKE-SYS-*, PERMISSION-NODIRECT, GUARD-*, CORE-WIRE-B1 | 128 |
 
 ## Regression rows

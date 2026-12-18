@@ -158,10 +158,14 @@ export function admittedAnswerBlocks(sessionId, content, { origin, source, key, 
  *   sent(copies: object[]): void}} [options.copies] main's silent copy of a task round's answers (C05, answer-copies.js
  *   `createAnswerCopies`): `of` makes them when the round's close is sent; they are stored before the close and count
  *   once it exists (`answerCopies`); `sent` is told once the close is queued. Without it no copy is made.
+ * @param {(answered: {taskId: string, sessionId: string, cardId: string, questionId: string, answer: object}) => Promise<void>} [options.feedbackAnswered]
+ *   C04: reports an owner's answer to a task's card, admitted in the issuing Session, to the task board (its port's
+ *   `feedbackAnswered`), so a block of that task waiting on exactly that question unlocks; it rejects while the board
+ *   cannot take the report, and the answer's outcome then stays unapplied (see settleAnswer)
  */
 export function createQuestionCards({ table, resolveAgent, ownsSession, queue, logger, waiting, managerSessionId, imageDirectory,
   admitAttachments = async () => refusal(REFUSAL.operationFailed), taskOf = () => null,
-  enqueueForTask = () => Promise.reject(new Error(Q.answerUnavailable)), copies }) {
+  enqueueForTask = () => Promise.reject(new Error(Q.answerUnavailable)), feedbackAnswered = async () => {}, copies }) {
   const listeners = new Set()
   const images = createImageStore(imageDirectory)
   const warnFailed = (error) => logger?.warn(ASK_LOG.commitFailed, Q.kind, codeOf(error))
@@ -324,6 +328,20 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   }
   /** The questions the panel lists: a current issuer's open ones (issuerCurrent). */
   const pendingOf = (record) => (record && issuerCurrent(record) ? openOf(record) : [])
+  /**
+   * Whether `questionId` of card `cardId` waits in the owner's deck for exactly the issuer `{sessionId, taskId}` (C04,
+   * the task board's check before a task's block waits on it): a stored card that Session filed for that task, not
+   * settled, with that question neither answered, withdrawn nor holding a queued answer (openOf). False for anything
+   * else, malformed input included; it reads only.
+   */
+  function taskQuestionOpen(query) {
+    if (!isRecord(query)) return false
+    const { sessionId, taskId, cardId, questionId } = query
+    if (![sessionId, taskId, cardId, questionId].every(nonBlank)) return false
+    const record = table.get(cardId)
+    if (!record || record.deckId !== undefined || record.source || !sameIssuer(record, { sessionId, taskId })) return false
+    return openOf(record).some(({ id }) => id === questionId)
+  }
 
   /**
    * The cards the panel may show: the stored cards (main's and the tasks'; pendingOf keeps only current issuers'), then
@@ -596,6 +614,10 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     // The driver verified the actual admitted item and its blocks. Independently check the
     // durable content and question version before spending any authority on this answer.
     if (outcome === WAKE_STORE.outcome.admitted && matchesAnswer(key, summary, payloadRef) && version === versionOf(record)) {
+      // C04: a task's admitted answer is the board's to know first, before the card's own write: the question stays
+      // claimed (not open to a second answer, nor to a new block on it) until both landed, and a report that fails leaves
+      // this outcome unapplied for replayAnswers, so the board never misses it. A repeated report is a no-op there.
+      if (record.taskId !== undefined) await feedbackAnswered({ taskId: record.taskId, sessionId, cardId, questionId, answer })
       if (!await settle(record, [answer], { receipts, returnedAnswers })) throw new Error(Q.answerUnavailable)
     } else if (outcome === WAKE_STORE.outcome.discarded) {
       // User Stop is terminal but never approves a request or calls a provider.
@@ -627,6 +649,17 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     { origin: WAKE_ORIGIN.deckClose, isCurrent,
       settle: ({ seq, payloadRef }) => serialize(() => table.put(receiptKey(payloadRef), { ...payloadRef, seq })) },
   ])
+  /**
+   * Replays the answer outcomes not yet applied on every lane (main's and each task's): a provider that came back
+   * (providerChanged), or the task board's port registered again (C04: an admitted task answer waits for its report).
+   */
+  function replayAnswers() {
+    for (const lane of lanes()) {
+      if (lane.unapplied().some(({ members }) => members.some(({ origin }) => origin === WAKE_ORIGIN.cardAnswer))) {
+        void lane.replayOutcomes().catch(warnFailed)
+      }
+    }
+  }
 
   // Pre-queue outboxes are reconciliation evidence only. Never turn them into a new submission
   // or infer a close from a restart. Keep the original share order when checking the log hash.
@@ -874,15 +907,14 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       if (!rebound.length) return
       for (const source of rebound) missingProviders.delete(source)
       if (outstanding.size) void recover().catch(warnFailed)
-      if (queue?.unapplied().some(({ members }) => members.some(({ origin }) => origin === WAKE_ORIGIN.cardAnswer))) {
-        void queue.replayOutcomes().catch(warnFailed)
-      }
+      replayAnswers()
     },
     onChange: (fn) => subscribe(listeners, fn),
     /** Main's silent copies of every task round sent so far (C05): only closed rounds'; unchecked stored data. */
     answerCopies: () => [...copied].flatMap(([key, kept]) => (ended.has(key) && Array.isArray(kept) ? kept : [])),
     /** The board's task bindings may have changed (its port came or went): which task cards are listed may differ (C01). */
     bindingsChanged: publish,
+    replayAnswers, taskQuestionOpen,
     answer, closeDeck, deck, wakeSources, prepare, recover,
     /**
      * Image n (1-based) of an unsettled listed card (a current issuer's): `{bytes, type}`, or undefined for an

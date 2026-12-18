@@ -19,6 +19,15 @@
 - { id: terminal-controller, disabled: true }
 # No nested hosted Fishball (UIM-DT-01 row 10b).
 - { id: dsh-instance, disabled: true }
+# No computer use (DSH 0.3.0-rc.4 compatibility): Fishball's roots already deny `cua` and `cua_run_code`
+# (src/tool-registry.js), but rc.4 turns ui-cua's `enabled` on by default (rc.2: off), which mounts the
+# native helper and the `computer-use` skill in this read-only profile. `enabled` is ui-cua's own switch
+# (DSH's settings form writes it): while it is off, its runtime group leaves every row that injects
+# `cuaEnabled` unmounted, and the row itself (its platform `disabled` test, its settings) stays. The row
+# (dsh-web-app's cua.patch.yml, rc.2 and rc.4) ships no config, so this one key is all of it. A DSH
+# without the row only warns "entry not found" and skips this patch (cordis-plugin-include 1.2.1).
+- id: ui-cua
+  config: { enabled: false }
 
 # Agent presets (Q-S6-2 decided B, amended; requirements 1.24). The session-creating tools live inside
 # each shipped preset's `config.plugins`, which no patch can reach (S6 §3.2), so every DSH-shipped

@@ -40,15 +40,27 @@ export class DshPatchHelper {
   /** One patch file as the bound DSH parses it. */
   async load(file) { return (await this.dshModule('dsh-app-boot')).loadOverlayPatches(this.label, file) }
 
-  /** The entry list DSH composes from its shipped bundles, then `layers` (patch lists) in order. */
+  /** The patch files one shipped bundle composes (its manifest's `dsh.bundle`), in order. Override to leave some out. */
+  async bundlePatchFiles(name) {
+    const boot = await this.dshModule('dsh-app-boot')
+    const dir = this.dshPackageDir(name)
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, DSH_PATCH.manifest), DSH_PATCH.encoding))
+    return boot.bundlePatchPaths(dir, manifest.dsh.bundle)
+  }
+
+  /** One diagnostic of a patch DSH's applier skipped during `compose` (e.g. its target entry is missing). Ignored; override to keep. */
+  skippedPatch() {}
+
+  /**
+   * The entry list DSH composes from its shipped bundles, then `layers` (patch lists) in order. It reads each
+   * bundle's files through `bundlePatchFiles` and `load`, and reports skipped patches to `skippedPatch`, so an
+   * override of any of them changes what `compose` returns.
+   */
   async compose(...layers) {
     const boot = await this.dshModule('dsh-app-boot')
-    const shipped = this.shipped.map((name) => {
-      const dir = this.dshPackageDir(name)
-      const manifest = JSON.parse(fs.readFileSync(path.join(dir, DSH_PATCH.manifest), DSH_PATCH.encoding))
-      return boot.bundlePatchPaths(dir, manifest.dsh.bundle).flatMap((file) => boot.loadOverlayPatches(this.label, file))
-    })
-    return boot.composeEntries([...shipped, ...layers])
+    const bundlePatches = async (name) => (await Promise.all((await this.bundlePatchFiles(name)).map((file) => this.load(file)))).flat()
+    const shipped = await Promise.all(this.shipped.map(bundlePatches))
+    return boot.composeEntries([...shipped, ...layers], (message) => this.skippedPatch(message))
   }
 
   /** Every row of `rows` matching `predicate`, depth first, nested group and preset rows included. */
