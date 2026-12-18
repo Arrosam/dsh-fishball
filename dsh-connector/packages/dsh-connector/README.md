@@ -260,12 +260,13 @@ For an agent that runs without a browser.
 For a client that signs in through a person's browser, such as
 [`dsh-connector-adapter`](https://www.npmjs.com/package/dsh-connector-adapter).
 
-- The client is public (no secret). Its client id is the https URL of a **Client ID Metadata
+- The client is public (no secret) or authenticates with `private_key_jwt`. Its client id is the https URL of a **Client ID Metadata
   Document (CIMD)** that you host. The connector fetches that document over https only, from a
   public address (private and loopback addresses are refused), with no redirects and a 5 KiB limit.
   The document needs `client_id` equal to its own URL, a `client_name` and `redirect_uris`. It must
-  hold no secret, and `token_endpoint_auth_method` must be `none` or absent. Loopback redirects
-  (`http://127.0.0.1/...`) may use any port.
+  hold no secret, and `token_endpoint_auth_method` must be `none`, absent, or `private_key_jwt`
+  (with an https `jwks_uri`; token requests then carry a signed `client_assertion` verified
+  against that key set, RFC 7523). Loopback redirects (`http://127.0.0.1/...`) may use any port.
 - The flow is the authorization code grant with PKCE `S256`. The authorization endpoint is the
   approval page. There a person enters a token and, optionally, a name for the agent, then presses
   **Authorize**. The page shows the client's name (marked unverified), the redirect host and this

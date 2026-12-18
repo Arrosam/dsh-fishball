@@ -137,7 +137,7 @@ export const GRANT_DISPATCH = Object.freeze({
   formField: 'grant_type',
   builtIn: Object.freeze([GRANT.clientCredentials]),
 })
-export const CLIENT_AUTH = Object.freeze({ basic: 'client_secret_basic', post: 'client_secret_post', none: 'none' })
+export const CLIENT_AUTH = Object.freeze({ basic: 'client_secret_basic', post: 'client_secret_post', privateKeyJwt: 'private_key_jwt', none: 'none' })
 export const RESPONSE_TYPE = Object.freeze({ code: 'code' })
 export const PKCE = Object.freeze({ method: 'S256' })
 export const TOKEN_TYPE = 'Bearer'
@@ -233,7 +233,7 @@ export const OAUTH_METADATA = Object.freeze({
     grant_types_supported: Object.freeze([GRANT.clientCredentials, GRANT.authorizationCode, GRANT.refreshToken]),
     response_types_supported: Object.freeze([RESPONSE_TYPE.code]),
     code_challenge_methods_supported: Object.freeze([PKCE.method]),
-    token_endpoint_auth_methods_supported: Object.freeze([CLIENT_AUTH.basic, CLIENT_AUTH.post, CLIENT_AUTH.none]),
+    token_endpoint_auth_methods_supported: Object.freeze([CLIENT_AUTH.basic, CLIENT_AUTH.post, CLIENT_AUTH.privateKeyJwt, CLIENT_AUTH.none]),
     client_id_metadata_document_supported: true,
     authorization_response_iss_parameter_supported: true,
     scopes_supported: Object.freeze([SCOPE.full, SCOPE.pair]),

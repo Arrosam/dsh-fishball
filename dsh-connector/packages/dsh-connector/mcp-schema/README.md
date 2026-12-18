@@ -302,7 +302,9 @@ changes this object in the same change.
 
 - **Scopes:** `agent`, `agent:pair`; never `offline_access` [spec].
 - **Grants:** `client_credentials` (`client_secret_basic`, `client_secret_post`),
-  `authorization_code` with PKCE `S256`, `refresh_token`; public clients use `none`.
+  `authorization_code` with PKCE `S256`, `refresh_token`; public clients use `none`, and
+  metadata-document clients may use `private_key_jwt` (a signed `client_assertion` verified
+  against the document's `jwks_uri`).
 - **Token responses** carry `Cache-Control: no-store` and `Pragma: no-cache`
   (`TOKEN_RESPONSE_HEADERS`) [spec: RFC 6749 §5.1].
 - **Documents:** `protectedResourceMetadata(origin)`, `authorizationServerMetadata(origin,
@@ -324,6 +326,7 @@ changes this object in the same change.
 | unknown / disabled / deleted / duplicated token, invalid or missing client id | 401 `invalid_client` (`WWW-Authenticate: Basic` when Basic was used) |
 | missing or foreign `resource` | 400 `invalid_target` |
 | a client secret on a public grant | 401 `invalid_client` |
+| invalid `private_key_jwt` assertion | 401 `invalid_client` (counted); missing or wrong `client_assertion_type` / missing `client_assertion` is 400 `invalid_request` |
 | `client_secret` or `access_token` in the URL query | 400 `invalid_request`, even with a valid header or form [spec: RFC 6750 §2.3, a client MUST NOT use two methods] |
 | wrong `code_verifier` or `redirect_uri` | 400 `invalid_grant`; the code is **not** consumed and stays bound by its 60 s life (PROPOSED: S7b's behaviour) |
 | rate limit | 429, `Retry-After`, `{error: "temporarily_unavailable"}` (DECIDED #1: RFC 6749 §5.2 has no rate-limit code; this one is from §4.1.2.1) |

@@ -5,7 +5,7 @@
  * `../../../mcp-schema`; this file holds only this module's own wire names, protocol grammars,
  * page copy and log lines.
  */
-import { AUTHORIZE_EXTENSION } from '../../../mcp-schema/index.js'
+import { AUTHORIZE_EXTENSION, CIMD_LIMITS } from '../../../mcp-schema/index.js'
 
 /**
  * The query parameters of `GET /authorize` [spec: RFC 6749 §4.1.1, RFC 7636 §4.3, RFC 8707 §2],
@@ -94,11 +94,12 @@ export const CIMD_HTTP = Object.freeze({
   clientNameField: 'client_name',
   redirectUrisField: 'redirect_uris',
   authMethodField: 'token_endpoint_auth_method',
+  jwksUriField: 'jwks_uri',
 })
 
 /**
- * Addresses a CIMD fetch never connects to, checked after resolution (R-OA-13; [spec] CIMD draft
- * §6.5; S7b's list): unspecified, private (RFC 1918), shared CGNAT, loopback, link-local,
+ * Addresses a CIMD or JWKS fetch never connects to, checked after resolution (R-OA-13; [spec] CIMD
+ * draft §6.5; S7b's list): unspecified, private (RFC 1918), shared CGNAT, loopback, link-local,
  * IETF-protocol, benchmarking, multicast and reserved IPv4; unspecified, loopback, unique-local,
  * link-local and multicast IPv6. Node's BlockList also matches an IPv4-mapped IPv6 address against
  * the IPv4 rules, so `::ffff:127.0.0.1` is refused too. The IPv6 forms that carry an IPv4 address
@@ -136,6 +137,66 @@ export const CIMD_REFUSAL = Object.freeze({
   clientNameMissing: 'client-name-missing',
   redirectUrisInvalid: 'redirect-uris-invalid',
   secretNotAllowed: 'secret-not-allowed',
+  jwksUriInvalid: 'jwks-uri-invalid',
+})
+
+/**
+ * The JWKS fetch (RFC 7523 §3, RFC 7517): a key set can be larger than a CIMD document, but uses
+ * the same 3 s time bound, 1 day cache cap and 256-entry cache as CIMD. `maxKeys` caps signature
+ * attempts on an attacker-supplied key set.
+ */
+export const JWKS_LIMITS = Object.freeze({
+  maxBytes: 64 * 1024,
+  timeoutMs: CIMD_LIMITS.timeoutMs,
+  maxCacheMs: CIMD_LIMITS.maxCacheMs,
+  cacheEntriesMax: CIMD_LIMITS.cacheEntriesMax,
+  maxKeys: 32,
+})
+
+/** Why a JWKS fetch or validation failed (internal diagnostics only, never shown to a client). */
+export const JWKS_REFUSAL = Object.freeze({
+  urlInvalid: 'jwks-url-invalid',
+  unresolvable: 'jwks-unresolvable',
+  privateAddress: 'jwks-private-address',
+  redirect: 'jwks-redirect',
+  status: 'jwks-status',
+  notJson: 'jwks-not-json',
+  tooLarge: 'jwks-too-large',
+  timeout: 'jwks-timeout',
+  fetchFailed: 'jwks-fetch-failed',
+  documentInvalid: 'jwks-invalid',
+})
+
+/**
+ * `private_key_jwt` client assertions (RFC 7523 §2.2, §3; OIDC Core §9; RFC 7515/7517/7519).
+ * Only asymmetric JWS algorithms tied to a JWK key type are accepted: `none` and HMAC are refused
+ * so a published public key can never be used as a shared verification secret.
+ */
+export const ASSERTION_RULES = Object.freeze({
+  type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
+  parts: 3,
+  segment: Object.freeze({ header: 0, payload: 1, signature: 2 }),
+  base64url: Object.freeze(/^[A-Za-z0-9_-]+$/),
+  encoding: 'base64url',
+  textEncoding: 'utf8',
+  algorithms: Object.freeze({
+    RS256: Object.freeze({ kty: 'RSA', hash: 'sha256' }),
+    RS384: Object.freeze({ kty: 'RSA', hash: 'sha384' }),
+    RS512: Object.freeze({ kty: 'RSA', hash: 'sha512' }),
+    PS256: Object.freeze({ kty: 'RSA', hash: 'sha256', pss: true }),
+    PS384: Object.freeze({ kty: 'RSA', hash: 'sha384', pss: true }),
+    PS512: Object.freeze({ kty: 'RSA', hash: 'sha512', pss: true }),
+    ES256: Object.freeze({ kty: 'EC', hash: 'sha256', crv: 'P-256', dsaEncoding: 'ieee-p1363' }),
+    ES384: Object.freeze({ kty: 'EC', hash: 'sha384', crv: 'P-384', dsaEncoding: 'ieee-p1363' }),
+    ES512: Object.freeze({ kty: 'EC', hash: 'sha512', crv: 'P-521', dsaEncoding: 'ieee-p1363' }),
+    EdDSA: Object.freeze({ kty: 'OKP', hash: null, crv: Object.freeze(['Ed25519', 'Ed448']) }),
+  }),
+  keyUse: 'sig',
+  keyOp: 'verify',
+  claims: Object.freeze({ issuer: 'iss', subject: 'sub', audience: 'aud', expires: 'exp', jti: 'jti', issuedAt: 'iat' }),
+  header: Object.freeze({ alg: 'alg', kid: 'kid' }),
+  // Replay cache bound: at most this many live jtis are remembered, expired ones pruned first.
+  maxJtiEntries: 4096,
 })
 
 /** URL facts of the redirect and approval-origin rules. */
@@ -229,6 +290,7 @@ export const LOG = Object.freeze({
   bindFailed: 'approval listener: could not bind its port; status approval-port-in-use',
   handlerFailed: 'approval listener: a request failed',
   listenerFailed: 'approval listener: a bind or close failed',
+  assertionRefused: 'client assertion: refused',
 })
 
 /** Programming-error messages (wiring misuse, never shown to a client). */
