@@ -88,7 +88,8 @@ function stashOf(agent) {
 export function installTaskDeliveryGate(ctx, { admission, logger, driver }) {
   const warn = (line, ...args) => logger?.warn(line, ...args)
   const agents = () => ctx.get?.(TASK_DELIVERY_GATE.services.agents)
-  const refuseSession = (sessionId) => admission.admitSession(sessionId, { taskSession: true })
+  const refuseSession = (sessionId, reopening = false) => admission.admitSession(sessionId,
+    reopening ? { taskSession: true, reopening: true } : { taskSession: true })
   /** Remove pending input matching `match` permanently (old generation): handed copies return pending, foreign input is removed. */
   function removeStale(agent, match) {
     if (typeof driver?.suspendInbox === 'function') return driver.suspendInbox(agent, { match, foreign: 'remove' })
@@ -244,7 +245,9 @@ export function installTaskDeliveryGate(ctx, { admission, logger, driver }) {
   ctx.on(TASK_DELIVERY_GATE.events.created, ({ agent, source } = {}) => {
     if (agent === undefined || !admission.isTaskSession(agent.id)) return
     if (source !== TASK_DELIVERY_GATE.source.startup) {
-      const verdict = refuseSession(agent.id)
+      // The board's controlled owner reopen (L07/L08) authorises exactly this resume under the next generation;
+      // the rest of the gate still reads the board's closed state and refuses ordinary delivery until it commits.
+      const verdict = refuseSession(agent.id, true)
       if (!verdict.ok) {
         warn(TASK_ADMISSION.log.refused, agent.id, verdict.reason)
         throw taskAdmissionError(verdict, 'resume refused')

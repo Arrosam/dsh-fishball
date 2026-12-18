@@ -15,12 +15,18 @@ import { TASK_SESSION } from './task-session.js'
 export const TASK_SESSIONS = Object.freeze({
   member: 'taskSessions', create: 'taskSessions.create', reserve: 'taskSessions.reserve', ensure: 'taskSessions.ensure',
   withdrawInput: 'taskSessions.withdrawInput', restoreInput: 'taskSessions.restoreInput', archive: 'taskSessions.archive',
-  stopActivity: 'taskSessions.stopActivity', archiveTask: 'taskSessions.archiveTask',
+  stopActivity: 'taskSessions.stopActivity', archiveTask: 'taskSessions.archiveTask', reopen: 'taskSessions.reopen',
   services: Object.freeze({ agents: 'agents', workspaceRegistry: 'workspaceRegistry', archivedSessions: 'archivedSessionIds' }),
   registryArchive: 'archiveSession',
   /** L03/L06: DSH's forced archive stops the task Session's own turn, jobs, subagents and active schedules; paused/ended schedules stay. */
   archiveOptions: Object.freeze({ stopActivity: true }),
   archiveError: Object.freeze({ unavailable: 'archive-unavailable', failed: 'archive-failed', unverified: 'archive-unverified' }),
+  /** L07/L08: why a controlled owner reopen could not restore the original task Session. */
+  reopenError: Object.freeze({
+    unavailable: 'task-reopen-unavailable', mismatch: 'task-reopen-mismatch', logMissing: 'task-reopen-log-missing',
+    logUnavailable: 'task-reopen-log-unavailable', logUnreadable: 'task-reopen-log-unreadable',
+    archiveFailed: 'task-reopen-unarchive-failed', resumeFailed: 'task-reopen-resume-failed',
+  }),
   /** L06: the hook cancel cause a closing task's live turn is stopped with (never the user's Stop). */
   cancel: Object.freeze({ kind: 'hook', reason: 'fishball-task-close' }),
   agent: Object.freeze({ running: 'running' }),
@@ -52,6 +58,8 @@ const NO_LIFECYCLE = Object.freeze({
  *   - L06: main/index.js's task-session close controls: stop the bound original Session's live running turn, and
  *   retire this generation's task wakes/continuation then force-archive that Session. Defaults are no-ops that report
  *   nothing stopped and an un-attempted archive.
+ *   L08 `reopen(request)` on the same lifecycle is main/index.js's controlled owner reopen; without it the optional
+ *   `reopen` member is not exposed, so an older composition keeps the board's legacy reopen.
  *   L03 `archive`: board-only forced archive of the task's original Session through DSH's workspace registry.
  *   An optional `retireWakes(taskId)` on the same lifecycle retires the task generation's wakes before the L03 archive.
  * @returns {Readonly<{reserve(request: {requestId: string, position: number}): {sessionId: string},
@@ -61,6 +69,7 @@ const NO_LIFECYCLE = Object.freeze({
  *   stopActivity(taskId: string): Promise<{ok: true, taskId: string, sessionId: string|null, stopped: boolean}>,
  *   archiveTask(taskId: string): Promise<{ok: true, taskId: string, sessionId: string|null, generation: number,
  *     cleared: {pending: number, continuation: boolean}, archive: {attempted: boolean, archived: boolean, code?: string}}>,
+ *   reopen?(request: {taskId: string, sessionId: string, generation: number}): Promise<{ok: true, taskId: string, sessionId: string, generation: number} | {ok: false, taskId: string, sessionId: string, code: string}>,
  *   archive(request: {taskId: string, sessionId: string}): Promise<object>}>}
  *   `create` authenticates its traced caller as the board producer (board.js boardCallerOf) and
  *   refuses anything else `wake-invalid` before any Session exists; it passes only `taskId` and `brief`
@@ -77,6 +86,7 @@ export function createTaskSessionsMember(ctx, handoff, withdrawInput = () => 0, 
   const archiveTask = typeof lifecycle?.archiveTask === 'function'
     ? (taskId) => lifecycle.archiveTask(taskId) : (taskId) => NO_LIFECYCLE.archiveTask(taskId)
   const retireWakes = typeof lifecycle?.retireWakes === 'function' ? (taskId) => lifecycle.retireWakes(taskId) : undefined
+  const reopen = typeof lifecycle?.reopen === 'function' ? (request) => lifecycle.reopen(request) : undefined
   const member = Object.freeze({
     [NOTICES.tracker]: NOTICES.trackerOptions,
     /** S04a: the deterministic Session id of one item of a host request; pure, creates nothing. */
@@ -119,6 +129,23 @@ export function createTaskSessionsMember(ctx, handoff, withdrawInput = () => 0, 
       if (typeof taskId !== 'string' || taskId.trim() === '') throw wakeRefusal(WAKE_REFUSAL.invalid)
       return archiveTask(taskId)
     },
+    /**
+     * L08: board-only controlled owner reopen of a closed task's original Session: unarchive it and explicitly load
+     * that same ID under a new generation, or fail without creating a replacement. The board commits the new
+     * status/generation only after `{ok: true}` so ordinary delivery stays closed while restoration is in doubt.
+     */
+    ...(reopen === undefined ? {} : {
+      async reopen(request) {
+        boardCallerOf(ctx, member, this, TASK_SESSIONS.reopen)
+        const taskId = request?.taskId
+        const sessionId = request?.sessionId
+        const generation = request?.generation
+        if (typeof taskId !== 'string' || taskId.trim() === '') throw wakeRefusal(WAKE_REFUSAL.invalid)
+        if (typeof sessionId !== 'string' || sessionId.trim() === '') throw wakeRefusal(WAKE_REFUSAL.invalid)
+        if (!Number.isSafeInteger(generation) || generation < TASK_SESSION.firstGeneration) throw wakeRefusal(WAKE_REFUSAL.invalid)
+        return reopen({ taskId, sessionId, generation })
+      },
+    }),
     /**
      * L03: archive one task's original Session with DSH's native archive, forcing activity to stop, then verify the
      * durable archive set names that same id. Resolution of archiveSession is not proof enough: a provider may reject

@@ -208,6 +208,8 @@ export const OWNER_TEXT = Object.freeze({
   reopenHeading: 'Task board: the owner reopened a task. It is open again (a work task in_progress, a watching task watching with no arm) and the host started no session for it. Re-plan it.',
   reopenInstruction: (text) => `  The owner's instruction (their words, quoted): ${JSON.stringify(text)}`,
   reopenNotice: (entry, instruction) => [OWNER_TEXT.reopenHeading, entry, OWNER_TEXT.reopenInstruction(instruction), WAKE_TEXT.closing].join('\n'),
+  reopenTaskHeading: 'Task board: the owner reopened this task. Its original session and history are restored; continue from them and carry out the instruction below.',
+  reopenTaskNotice: (instruction) => [OWNER_TEXT.reopenTaskHeading, OWNER_TEXT.reopenInstruction(instruction)].join('\n'),
   reopenActivity: (instruction) => 'reopened by the owner: ' + instruction,
   /** A Project deletion, never a wake: the owner's is always told; Fishball's own only for a session it must check. */
   deleteNotice: ({ project_path, task_ids, destination, sessions }) => [

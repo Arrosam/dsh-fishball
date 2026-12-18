@@ -334,6 +334,11 @@ export async function apply(ctx, config) {
       return { pending: 0, continuation: false }
     }
   }
+  const reopenFailureCode = (error) => {
+    const code = error?.code
+    return typeof code === 'string' && Object.values(TASK_SESSIONS.reopenError).includes(code)
+      ? code : TASK_SESSIONS.reopenError.resumeFailed
+  }
   const taskClose = Object.freeze({
     async stopActivity(taskId) {
       const sessionId = boundTaskSession(taskId)
@@ -377,6 +382,58 @@ export async function apply(ctx, config) {
       const sessionId = boundTaskSession(taskId)
       if (sessionId === null) return { pending: 0, continuation: false }
       return retireTaskWakes(taskId, sessionId, taskGeneration(taskId))
+    },
+    /**
+     * L08: controlled owner reopen of a dropped task's original Session. The board still shows it closed at
+     * `generation`; verification happens before unarchiving, then the explicit resume runs with one admission
+     * grant for the next generation. Only success returns `{ok: true}`; the board alone opens the card afterwards.
+     */
+    async reopen({ taskId, sessionId, generation }) {
+      const failure = (code) => ({ ok: false, taskId, sessionId, code })
+      let standing
+      try { standing = taskPorts.port()?.taskStanding?.(taskId) } catch { return failure(TASK_SESSIONS.reopenError.unavailable) }
+      if (boundTaskSession(taskId) !== sessionId || standing?.taskSessionId !== sessionId
+        || standing?.generation !== generation || standing?.closing === true || standing?.open !== false) {
+        return failure(TASK_SESSIONS.reopenError.mismatch)
+      }
+      let registry
+      try { registry = ctx.get(TASK_SESSIONS.services.workspaceRegistry) } catch { return failure(TASK_SESSIONS.reopenError.unavailable) }
+      if (typeof registry?.unarchiveSession !== 'function') return failure(TASK_SESSIONS.reopenError.unavailable)
+      try { await taskHandoff.checkReopen({ taskId, sessionId, generation }) }
+      catch (error) { return failure(reopenFailureCode(error)) }
+      let before
+      try { before = registry[TASK_SESSIONS.services.archivedSessions] }
+      catch { return failure(TASK_SESSIONS.reopenError.archiveFailed) }
+      if (!Array.isArray(before)) return failure(TASK_SESSIONS.reopenError.archiveFailed)
+      const wasArchived = before.includes(sessionId)
+      const restoreArchive = async () => {
+        if (wasArchived && typeof registry.archiveSession === 'function') {
+          try { await registry.archiveSession(sessionId, TASK_SESSIONS.archiveOptions) } catch { /* card stays closed either way */ }
+        }
+      }
+      try { await registry.unarchiveSession(sessionId) }
+      catch { return failure(TASK_SESSIONS.reopenError.archiveFailed) }
+      let archived
+      try { archived = registry[TASK_SESSIONS.services.archivedSessions] } catch { await restoreArchive(); return failure(TASK_SESSIONS.reopenError.archiveFailed) }
+      if (!Array.isArray(archived)) { await restoreArchive(); return failure(TASK_SESSIONS.reopenError.archiveFailed) }
+      if (archived.includes(sessionId)) return failure(TASK_SESSIONS.reopenError.archiveFailed)
+      const nextGeneration = generation + TASK_SESSION.generationStep
+      const releaseGrant = admission.grantReopen({ taskId, sessionId, fromGeneration: generation, toGeneration: nextGeneration })
+      let failed
+      try {
+        await taskHandoff.resumeReopen({ taskId, sessionId, generation })
+      } catch (error) {
+        failed = failure(reopenFailureCode(error))
+      } finally {
+        releaseGrant()
+      }
+      if (failed !== undefined) {
+        // A failed explicit resume must not leave the archive lifted; best effort restores the native archive.
+        await restoreArchive()
+        return failed
+      }
+      await retireTaskWakes(taskId, sessionId, generation)
+      return { ok: true, taskId, sessionId, generation: nextGeneration }
     },
   })
   const taskHandoff = createTaskHandoff(ctx, {
