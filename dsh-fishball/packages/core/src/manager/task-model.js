@@ -7,11 +7,12 @@
  *   Session and so before S04's brief is delivered;
  * - after a change of the setting (`changed`): a task that is idle gets it at once, which only records
  *   DSH's model selection and never wakes it; a task in a turn keeps the selection that turn started
- *   with and gets the new one when the turn is about to close (`agent/turn-stopping`), before its next
- *   turn's first request. A turn that closes without that boundary (an error or a cancel) gets it when
- *   the Agent turns idle.
+ *   with and gets the new one once the turn has closed (its `turn/end`, however it ended), before its
+ *   next turn's first request.
  * DSH's `agent.model.select` replaces the selection of the next step, including the next step of a
- * running turn, which is why a busy task is not selected at once.
+ * running turn, which is why a busy task is not selected at once. `agent/turn-stopping` is not the
+ * boundary either: steering that arrives while its listeners run makes DSH run another step of the
+ * same turn (dsh-agent runtime types), so only `turn/end` proves no step of the turn is left.
  *
  * The selection is applied through the manager session's own `syncModel`, so a task selects only a
  * change, as main does. Nothing here is task configuration: tasks have no model setting of their own
@@ -19,8 +20,10 @@
  */
 
 export const TASK_MODEL = Object.freeze({
-  /** DSH agent events (dsh-agent runtime types), both delivered to the Agent's own scope only. */
-  event: Object.freeze({ turnStopping: 'agent/turn-stopping', status: 'agent/status' }),
+  /** DSH's post-commit Session log feed (dsh-session), delivered to the Agent's own scope only. */
+  sessionEvent: 'session/event',
+  /** The durable event that closes a turn, whatever its outcome (dsh-agent-loop). */
+  turnEnd: 'turn/end',
   /** The Agent status in which no turn runs (dsh-agent `AgentStatus`). */
   idle: 'idle',
   /** The effect that stops following an Agent when its scope is disposed. */
@@ -47,7 +50,7 @@ export function createTaskModels({ effective, sync }) {
   /**
    * The newest change whose selection is known. Kept resolved, so a turn end applies it without waiting for the
    * catalog: a task's turn never waits on a model check, and a change still being checked when a turn closes reaches
-   * that task when it is idle again or at its next turn end.
+   * that task when the check answers if it is idle then, else at its next turn end.
    */
   let known = { change: 0, selection: undefined }
 
@@ -66,9 +69,13 @@ export function createTaskModels({ effective, sync }) {
     const follower = { applied: changes }
     agentCtx.effect(() => () => { if (followed(live, follower)) followers.delete(live) }, TASK_MODEL.label)
     followers.set(live, follower)
-    agentCtx.on(TASK_MODEL.event.turnStopping, () => { if (followed(live, follower)) catchUp(live, follower) })
-    agentCtx.on(TASK_MODEL.event.status, ({ status }) => {
-      if (status === TASK_MODEL.idle && followed(live, follower)) catchUp(live, follower)
+    agentCtx.on(TASK_MODEL.sessionEvent, (session, event) => {
+      if (session !== live.session || event.type !== TASK_MODEL.turnEnd) return
+      // DSH refuses an append while it is still publishing one, so the selection is recorded in a
+      // microtask: it runs before the loop resumes from the closed turn, so before the next turn's
+      // first step reads the model (dsh-agent-loop: turn/end is appended synchronously before the
+      // turn returns, and the next turn starts only after the loop awaits that return).
+      queueMicrotask(() => { if (followed(live, follower)) catchUp(live, follower) })
     })
     const selection = await effective()
     if (followed(live, follower)) sync(live, selection)

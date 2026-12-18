@@ -86,11 +86,14 @@ const MANAGER_SESSION = Object.freeze({
   error: Object.freeze({ unavailable: 'chat-unavailable', session: 'chat-session' }),
   /** The one log code for a Fishball model setting this DSH cannot route (never the setting's text). */
   modelUnroutable: 'model-unavailable',
+  /** The one log code for a setting whose effort its model does not support (S07: the model is kept). */
+  effortDropped: 'effort-unsupported',
   unknownErrorName: 'Error',
   ellipsis: '…',
   /** Background log lines (printf format); never a setting's text, a token or a message. */
   log: Object.freeze({
     modelUnroutable: 'Fishball\'s model setting is not routable here; DSH\'s default is used (%s)',
+    effortDropped: 'Fishball\'s model setting names an effort its model does not support; the model\'s default effort is used (%s)',
     settingUnreadable: 'Fishball\'s model setting could not be read (%s)',
     recordUnreadable: 'the manager session record could not be read (%s)',
     recordTooLarge: 'the manager session record is too large; it is ignored',
@@ -260,7 +263,8 @@ export function createManagerSession(ctx, options) {
   const recordPath = path.join(directory, MANAGER_SESSION.record.file)
   const cwd = path.join(directory, MANAGER_SESSION.record.cwd)
   const listeners = new Set()
-  // Distinct unroutable settings already logged, so a setting is reported once, not per activation.
+  // Distinct unroutable settings (and settings whose effort was dropped) already logged, so a setting is reported
+  // once, not per activation or per following task.
   const reported = new Set()
   let sessionId
   // The live agent this module composed and published. Publication does not wait for the workspace
@@ -349,11 +353,12 @@ export function createManagerSession(ctx, options) {
     }
   }
 
-  function reportUnroutable(selection) {
-    const key = JSON.stringify([selection.provider, selection.model, selection.reasoningEffort ?? null])
+  /** Log `code` (with its `line`) once per distinct setting; never the setting's text. */
+  function reportOnce(selection, line, code) {
+    const key = JSON.stringify([code, selection.provider, selection.model, selection.reasoningEffort ?? null])
     if (reported.has(key)) return
     reported.add(key)
-    logger?.warn(MANAGER_SESSION.log.modelUnroutable, MANAGER_SESSION.modelUnroutable)
+    logger?.warn(line, code)
   }
 
   /**
@@ -361,13 +366,17 @@ export function createManagerSession(ctx, options) {
    * Only an unsupported effort is not a reason to leave the chosen model (S07, task book step 1): the
    * effort is dropped and the model's route checked again without it, so the model runs on its own
    * default effort, as a session that chose none does. No effort level is assumed here; the model's
-   * catalog entry and DSH's prepared call decide.
+   * catalog entry and DSH's prepared call decide. `routable` reads any failure as not routable, so a
+   * failed effort lookup (resolveModelInfo) also keeps the model without the effort, while a failed
+   * provider or model lookup still answers `undefined` on the second check.
    */
   async function routeOf(selection) {
     if (await routable(selection)) return selection
     if (selection.reasoningEffort === undefined) return undefined
     const route = { provider: selection.provider, model: selection.model }
-    return await routable(route) ? route : undefined
+    if (!await routable(route)) return undefined
+    reportOnce(selection, MANAGER_SESSION.log.effortDropped, MANAGER_SESSION.effortDropped)
+    return route
   }
 
   /**
@@ -381,7 +390,7 @@ export function createManagerSession(ctx, options) {
     try { chosen = selectionOf(model()) } catch (error) { logger?.warn(MANAGER_SESSION.log.settingUnreadable, failureDetail(error).name) }
     if (chosen === undefined) return undefined
     const route = await routeOf(chosen)
-    if (route === undefined) reportUnroutable(chosen)
+    if (route === undefined) reportOnce(chosen, MANAGER_SESSION.log.modelUnroutable, MANAGER_SESSION.modelUnroutable)
     return route
   }
 
