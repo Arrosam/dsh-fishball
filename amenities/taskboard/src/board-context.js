@@ -11,7 +11,7 @@ import { checkVersion, invalid, refusal } from './input.js'
 import { claimOf } from './projects.js'
 import { runOf } from './procedures.js'
 import { followsSteps } from './rules.js'
-import { anyIn, hasTaskSession, sessionsOf, unitOf, unitSessions, withWakeActivity } from './tasks.js'
+import { anyIn, factAddress, hasTaskSession, sessionsOf, unitOf, unitSessions, withWakeActivity } from './tasks.js'
 import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, GROUP, isEligible, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
 import { watchNoticeCurrent } from './watches.js'
 
@@ -91,9 +91,6 @@ const eligible = (task, unit, sessions, owner) => (unit === task && followsSteps
  * actual progress, not by the admission recorded here).
  */
 const toTaskOnly = (wake) => wake.recipient === FACT_RECIPIENT.task || wake.owner?.recipient === FACT_RECIPIENT.task
-/** Where a task's derived facts go (split task B04): its own Session once bound (tasks.js hasTaskSession), else main. */
-const recipientOf = (task) => (hasTaskSession(task) ? FACT_RECIPIENT.task : undefined)
-const addressed = (recipient) => (recipient === undefined ? {} : { recipient })
 /**
  * A derived edge told to main before its task's own Session was bound: S04 binds a new card only after the add commit,
  * which already derived the card's first edge. It is withdrawn and derived again for the task's Session, so main's
@@ -101,6 +98,9 @@ const addressed = (recipient) => (recipient === undefined ? {} : { recipient })
  * card, is handed it. A binding never changes, so this happens at most once per edge. Not withdrawn: an owner
  * instruction (it keeps the lane it was given), and a watching task's edge, which is its fire notice (watches.js),
  * not a derived one.
+ * The re-derived fact stays behind the task's brief (core task-handoff.js hands the brief over in the bind answer's
+ * continuation): this fact reaches core only from the publisher's microtask through core's durable queue write, and
+ * as an ordinary record it then waits out the quiet window before its lane takes it.
  */
 const misrouted = (task, wake) => hasTaskSession(task) && wake.edge !== undefined && wake.recipient === undefined
   && wake.owner === undefined && !isWatching(task)
@@ -119,11 +119,13 @@ function derive(doc, { stateOf, held, newId, restart }, turn) {
   const holds = held(doc)
   for (const task of doc.tasks) {
     const sessions = sessionsOf(doc, task.id, stateOf)
-    const recipient = recipientOf(task)
+    const address = factAddress(task)
     const due = []
     const ownerKey = wakes[task.id]?.owner?.noticeId
-    // Reopening a procedure already announces the task. Its newly open steps join the
-    // next follow-up, rather than starting separate turns alongside the instruction.
+    // Reopening a procedure already announces the task. Its newly open steps join main's
+    // next follow-up, rather than starting separate turns alongside the instruction; a task
+    // with its own Session is told of them on its own lane at once instead (B04: its units
+    // never join main's follow-ups), while the reopen instruction itself still goes to main.
     const reopening = ownerKey && facts[ownerKey]?.instruction && followsSteps(task)
     let recovery
     for (const unit of taskUnits(task)) {
@@ -148,19 +150,19 @@ function derive(doc, { stateOf, held, newId, restart }, turn) {
       if (wake.dependency?.pending && wake.dependency.id === unit.block?.id && unit.block.unlockedAt == null) {
         const noticeId = newId(SCHEDULE.notice.wake)
         facts[noticeId] = { noticeId, taskIds: [task.id], wake: false, blockId: unit.block.id,
-          units: [{ id }], text: WAKE_TEXT.dependencyChanged, ...addressed(recipient) }
+          units: [{ id }], text: WAKE_TEXT.dependencyChanged, ...address }
         wake.dependency = { ...wake.dependency, pending: false }
       }
       if (!blocked && eligible(task, unit, own, wake.owner)) {
         if (!wake.edge) {
           wake.edge = newId(SCHEDULE.notice.wake)
-          Object.assign(wake, addressed(recipient))
+          Object.assign(wake, address)
           // Main's new edges at its turn end join that turn's follow-up below; a task's never do, so it is told now.
-          if (recipient || (!turn && !reopening)) {
+          if (address.recipient || (!turn && !reopening)) {
             const noticeId = wake.edge
             wake.pendingKey = noticeId
             wake.latest = noticeId
-            facts[noticeId] = { noticeId, taskIds: [task.id], wake: true, units: [{ id, edge: noticeId }], ...addressed(recipient) }
+            facts[noticeId] = { noticeId, taskIds: [task.id], wake: true, units: [{ id, edge: noticeId }], ...address }
           }
         }
         if ((turn || !wake.pendingKey) && !toTaskOnly(wake)) {
