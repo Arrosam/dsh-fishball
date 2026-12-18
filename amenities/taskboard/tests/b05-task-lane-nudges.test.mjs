@@ -46,7 +46,7 @@ import { WAKE_CLASS, WAKE_ORIGIN, decodeWakeSource, wakeClassOf, wakeSource } fr
 import { QUEUE_PORTS, row } from './row-host.mjs'
 import { emptyDoc } from '../src/store.js'
 import { WORK_BRIEF } from './work-brief.mjs'
-import { BLOCK, PROCEDURE, REVIEW, START, STATUS, json } from './v4-support.mjs'
+import { BLOCK, PROCEDURE, REVIEW, START, STATUS, WITHDRAWING_CORE, json } from './v4-support.mjs'
 
 /** The B05 oracle (the lead's requirements, 2026-12-19) and core's published names it relies on. */
 const B05 = Object.freeze({
@@ -223,6 +223,8 @@ function fakeCore({ taskTurnEnds = true } = {}) {
     boardQueue,
     taskPort: { register(port) { core.port = port; return () => { if (core.port === port) core.port = undefined } } },
     taskTools: { register: (tools, definition) => tools.register(definition) },
+    // C07: a whole task's close withdraws its cards through core first; this harness's core answers that it did.
+    taskCards: WITHDRAWING_CORE.taskCards,
     /** CORE S04: creates the task's Session, binds it through the board's port, then runs the task setups on it. */
     taskSessions: {
       async create({ taskId }) {
