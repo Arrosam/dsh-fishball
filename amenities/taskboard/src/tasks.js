@@ -233,7 +233,8 @@ export function forceHostStatuses(doc, stateOf, { at, held = new Set() }) {
   const closedReviews = []
   const tasks = doc.tasks.map((original) => {
     if (held.has(original.id)) return original
-    const sessions = sessionsOf(doc, original.id, stateOf)
+    // A task's own Session is not its worker (workersOf): its waiting on the owner never forces the task blocked.
+    const sessions = workersOf(doc, original, stateOf)
     let task = original
     for (const unit of unitsOf(original)) {
       const change = hostChange(unit, unitSessions(original, unit, sessions))

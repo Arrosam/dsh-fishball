@@ -67,11 +67,19 @@ function withTaskWake(doc, taskId, change) {
  * The owner's Stop of a task's own turn (split task B05): a latch on that task alone (`wakes[taskId].paused`, the shape
  * of main's board-wide `doc.paused`), written only for the Session the board binds the task to. It is durable, so
  * a repeated observation, another Session's turn end, the clock or re-mounting the board never lifts it; only the
- * owner's own message or card answer admitted in that Session does (taskResumed). Main's pause stays board-wide.
+ * task being told does (owner decision 2026-12-19): the same commit records a non-waking notice (WAKE_TEXT.ownerStopped)
+ * for that Session, and its admission lifts the latch (settleFact), as does the owner's own message or card answer
+ * admitted there (taskResumed). The task then decides itself whether to go on or ask the owner why. While latched, the
+ * task's waking records are held (projection), so nothing the board queued, before or after, restarts it.
+ * Main's pause stays board-wide.
  */
-function taskStopped(doc, { taskId, sessionId }, at) {
-  if (!boundTask(doc, taskId, sessionId)) return doc
-  return withTaskWake(doc, taskId, (record) => ({ ...record, paused: { reason: PAUSE_REASON.ownerStop, at } }))
+function taskStopped(doc, { taskId, sessionId }, at, newId) {
+  const task = boundTask(doc, taskId, sessionId)
+  // A latch not yet lifted already has its notice waiting for the task: one more Stop adds nothing.
+  if (!task || isStopped(doc, taskId)) return doc
+  const noticeId = newId(SCHEDULE.notice.stop)
+  const next = withTaskWake(doc, taskId, (record) => ({ ...record, paused: { reason: PAUSE_REASON.ownerStop, at, noticeId } }))
+  return { ...next, facts: { ...next.facts, [noticeId]: { noticeId, taskIds: [taskId], wake: false, text: WAKE_TEXT.ownerStopped, ...factAddress(task) } } }
 }
 /** The owner's message or card answer admitted in `sessionId`, the Session the board binds `taskId` to, lifts that task's Stop latch (B05). */
 export function taskResumed(doc, taskId, sessionId) {
@@ -251,7 +259,9 @@ function projection(doc, { stateOf, held, stopping }, available) {
   const holds = held(doc)
   const tasks = new Map(doc.tasks.map((task) => [task.id, { task, sessions: workersOf(doc, task, stateOf) }]))
   const stopped = new Set(doc.tasks.filter((task) => hasTaskSession(task) && isStopped(doc, task.id)).map((task) => task.taskSessionId))
-  const laneHeld = ({ target }) => target?.sessionId !== undefined && (stopped.has(target.sessionId) || stopping(target.sessionId))
+  // Only what would wake a stopped task is held: its context (the stop notice above all) still rides its next input.
+  const laneHeld = (record) => record.target?.sessionId !== undefined && !isContext(record)
+    && (stopped.has(record.target.sessionId) || stopping(record.target.sessionId))
   function resolve(key, ref) {
     const [taskId] = ref.taskIds ?? []
     if (!taskId) return { ref, ready: true }
@@ -375,6 +385,8 @@ function settleFact(doc, record, outcome, at) {
       const { approval: _approval, ...rest } = prior
       next = { ...next, wakes: { ...next.wakes, [taskId]: rest } }
     }
+    // The stopped task was told of its owner's Stop (B05, taskStopped): it decides now, so the latch lifts.
+    if (outcome === FACT.admitted && prior?.paused?.noticeId === key) next = withTaskWake(next, taskId, ({ paused: _told, ...rest }) => rest)
     for (const { id } of ref.units ?? [{ id: ref.stepId ?? taskId }]) {
       const current = next.wakes[id]
       if (current?.pendingKey !== key) continue
@@ -526,7 +538,7 @@ export function createBoardFacts({ store, manager, enqueueForTask, stateOf, held
     const { before, after } = await store.change((doc) => {
       if (closed) return {}
       if (stopping) {
-        return { doc: taskId === undefined ? { ...doc, paused: { reason: PAUSE_REASON.ownerStop, at: now() } } : taskStopped(doc, fact, now()) }
+        return { doc: taskId === undefined ? { ...doc, paused: { reason: PAUSE_REASON.ownerStop, at: now() } } : taskStopped(doc, fact, now(), issue) }
       }
       const repeat = !doc.paused && fact?.outcome === TURN_OUTCOME.completed && (taskId === undefined || !isStopped(doc, taskId))
       return { doc: derive(doc, options, repeat ? { key: end, sessionId: fact.sessionId, taskId } : undefined) }
