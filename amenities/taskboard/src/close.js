@@ -86,13 +86,17 @@ function closeCommit(doc, { taskId, endReason, noticePrefix, at, change, select 
 }
 
 /** L03: the journal's archive stage for an approved task Session; pending/failed stay visible to recovery. */
+const archiveJournal = (doc, taskId) => (doc.closing?.taskId === taskId && doc.closing.archive !== undefined ? doc.closing : undefined)
 const journalArchive = (doc, taskId, archive, phase) => {
-  if (doc.closing?.taskId !== taskId || doc.closing.archive === undefined) return doc
-  const { phase: _phase, ...closing } = doc.closing
+  const current = archiveJournal(doc, taskId)
+  if (current === undefined) return doc
+  const { phase: _phase, ...closing } = current
   return { ...doc, closing: { ...closing, ...(phase === undefined ? {} : { phase }), archive } }
 }
-const archivePhase = (doc, taskId, phase) => (doc.closing?.taskId === taskId && doc.closing.archive !== undefined
-  ? { ...doc, closing: { ...doc.closing, phase } } : doc)
+const archivePhase = (doc, taskId, phase) => {
+  const current = archiveJournal(doc, taskId)
+  return current === undefined ? doc : { ...doc, closing: { ...current, phase } }
+}
 /** A normal close journal is reported once after a restart only when no task Session archive is still pending/failed. */
 const archiveSettled = (journal) => journal.archive === undefined || journal.archive.outcome === TASK_ARCHIVE.outcome.archived
 
@@ -125,11 +129,12 @@ async function controlSession(instance, binding, name, reason) {
 }
 
 /** L03: core's board-only native archive of the original task Session; a missing capability is a failed stage, never success. */
+const failureCode = (value) => (typeof value?.code === 'string' && value.code !== '' ? value.code : TASK_ARCHIVE.failure)
 async function archiveTaskSession(instance, taskId, sessionId) {
   try {
     return await instance()?.[HOST.taskSessions]?.archive?.({ taskId, sessionId })
   } catch (error) {
-    return { ok: false, code: typeof error?.code === 'string' && error.code !== '' ? error.code : TASK_ARCHIVE.failure }
+    return { ok: false, code: failureCode(error) }
   }
 }
 
@@ -246,7 +251,7 @@ export function createCloseService({ board, instance, scheduler }) {
         } else {
           const failed = {
             sessionId: pending.sessionId, outcome: TASK_ARCHIVE.outcome.failed,
-            code: typeof answer?.code === 'string' && answer.code !== '' ? answer.code : TASK_ARCHIVE.failure,
+            code: failureCode(answer),
           }
           try { await board.change((doc) => ({ doc: journalArchive(doc, taskId, failed, CLOSING.phase.archiveFailed), operationId })) } catch { /* the pending archive in the journal still marks the unfinished close */ }
           // `code` stays the refusal's own code; the archive capability's failure code is a detail.

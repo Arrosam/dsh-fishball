@@ -463,9 +463,9 @@ original committed task Session id; core calls DSH's
 `workspaceRegistry.archiveSession(sessionId, {stopActivity: true})` and verifies the id is listed
 in `archivedSessionIds` afterwards. DSH stops the Session's running turn, jobs, subagents and
 active matching schedules natively; paused and ended schedules are left to their native lifecycle
-and are never paused, resumed, rebuilt or deleted by the board. The close journal records the
-archive stage before the call (`phase: 'archiving'`, `archive: {sessionId, outcome: 'pending'}`,
-with the already-recorded work-session outcomes) and on success records `outcome: 'archived'` and
+and are never paused, resumed, rebuilt or deleted by the board. The detach commit records the
+archive stage as `archive: {sessionId, outcome: 'pending'}` with the work-session outcomes; just
+before the call the journal records `phase: 'archiving'`, and on success records `outcome: 'archived'` and
 clears the journal with the final record. A refused, unavailable or unverified archive leaves the
 task done but the close incomplete: the approval rejects with `TASK_ARCHIVE_INCOMPLETE` and the
 journal keeps `phase: 'archive-failed'` and `archive: {sessionId, outcome: 'failed', code}` (the
