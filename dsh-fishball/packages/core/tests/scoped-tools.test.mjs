@@ -171,3 +171,113 @@ test('F04-1 native Team policy and generic skill catalog follow admission', OPTI
     assert.equal(request.texts.includes(F.skill.description), visible, `${role}: skill catalog`)
   }
 })
+
+// ---- F04 retraction of guidance the denied providers wrote themselves (requirements R1–R4) ----
+// Real host rows: generic session query, subagent control and both delegation tools, Team.
+// CUA cannot run in the fixture, so its section is contributed under its exact name through
+// DSH's own systemPrompt.section. maxDepth 0 (the lower bound) makes both depth contexts
+// non-empty for a root Agent, so their absence is observable.
+const R = Object.freeze({
+  rows: [
+    { insert: [{ id: 'tool-session-query', name: '@deepseek-ai/dsh-tool-session-query' }] },
+    { id: 'tool-subagent-control', disabled: false },
+    { id: 'tool-subagent', disabled: false, config: { provider: 'spawn', toolName: 'subagent', maxDepth: 0 } },
+    { id: 'tool-subagent-fork', disabled: false, config: { provider: 'fork', toolName: 'subagent_fork', maxDepth: 0 } },
+  ],
+  denied: [
+    { name: 'tool:session-query', text: 'Use session_search to find relevant work from prior sessions' },
+    { name: 'computer-use:dsh-cua', text: 'F04 CUA operation guidance marker', order: 'TOOL_COMPUTER_USE' },
+    { name: 'team:policy', text: F.teamPolicy },
+  ],
+  contexts: ['subagent:identity', 'tool:subagent:depth', 'tool:subagent_fork:depth'],
+  unrelated: {
+    section: { name: 'fixture:unrelated-section', text: 'F04 unrelated section marker', order: 'TOOL_COMPUTER_USE' },
+    context: { name: 'fixture:unrelated-context', text: 'F04 unrelated context marker' },
+  },
+  externalOwn: 'fixture_external_own',
+  turns: 2,
+})
+const notice = name => `The earlier instructions from ${name} no longer apply.`
+const occurrences = (text, part) => text.split(part).length - 1
+
+async function retractionWorld(t, extra = []) {
+  const h = await boot(t, [...R.rows, ...extra])
+  const cua = R.denied.find(({ order }) => order)
+  await h.call('contribute', { key: crypto.randomUUID(), sections: [cua, R.unrelated.section], contexts: [R.unrelated.context] })
+  return h
+}
+
+/** A live session with Team mode on, so the Team provider writes its policy for it. */
+async function teamSession(h, preset) {
+  const sessionId = await session(h, preset)
+  assert.equal(await h.call('setManagerTeamMode', { sessionId, enabled: true }), true)
+  return sessionId
+}
+
+/** One turn: the cumulative system messages of its first request and the newest admitted context names. */
+async function observe(h, sessionId) {
+  const [request] = await h.call('turn', { sessionId })
+  return { system: request.system, contexts: await h.call('contextNames', { sessionId }) }
+}
+
+// Section states: 'admitted' (in effect, never retracted), 'retracted' (admitted once, then exactly
+// one retraction notice after it), 'never' (neither the text nor a notice ever reached the session).
+const SECTION_STATE = Object.freeze({
+  admitted: ({ system }, { name, text }) => system.includes(text) && occurrences(system, notice(name)) === 0,
+  retracted: ({ system }, { name, text }) => system.includes(text) && occurrences(system, notice(name)) === 1
+    && system.lastIndexOf(text) < system.lastIndexOf(notice(name)),
+  never: ({ system }, { name, text }) => !system.includes(text) && occurrences(system, notice(name)) === 0,
+})
+
+function expect(view, label, { sections, contexts }) {
+  for (const section of R.denied) assert.ok(SECTION_STATE[sections](view, section), `${label}: ${section.name} should be ${sections}`)
+  assert.ok(SECTION_STATE.admitted(view, R.unrelated.section), `${label}: unrelated section`)
+  assert.ok(view.contexts.includes(R.unrelated.context.name), `${label}: unrelated context`)
+  assert.deepEqual(R.contexts.filter(name => view.contexts.includes(name)), contexts ? R.contexts : [], `${label}: subagent contexts in ${JSON.stringify(view.contexts)}`)
+}
+
+test('F04-R1/R2/R3 fresh scopes: Fishball never admits denied guidance or subagent contexts; ordinary keeps them', OPTIONS, async t => {
+  const h = await retractionWorld(t)
+  for (const role of [F.ordinary, F.main, F.task]) {
+    const sessionId = await teamSession(h, role)
+    const ordinary = role === F.ordinary
+    // never admitted → still never admitted on the next step, with no spurious notice
+    for (let step = 0; step < R.turns; step++) {
+      expect(await observe(h, sessionId), `${role} step ${step}`, { sections: ordinary ? 'admitted' : 'never', contexts: ordinary })
+    }
+  }
+})
+
+test('F04-R1/R2/R3 adopted Agent: admitted → retracted once → stays retracted; ordinary peer unchanged', OPTIONS, async t => {
+  const h = await retractionWorld(t)
+  const adopted = await teamSession(h, F.ordinary)
+  const peer = await teamSession(h, F.ordinary)
+  for (const id of [adopted, peer]) expect(await observe(h, id), 'before adoption', { sections: 'admitted', contexts: true })
+  await h.call('adoptRegistry', { sessionId: adopted, key: crypto.randomUUID() })
+  for (let step = 0; step < R.turns; step++) {
+    expect(await observe(h, adopted), `adopted step ${step}`, { sections: 'retracted', contexts: false })
+    expect(await observe(h, peer), `peer step ${step}`, { sections: 'admitted', contexts: true })
+  }
+})
+
+test('F04-R4 a shared section keeps allowed tools\' guidance when the Fishball root takes over', OPTIONS, async t => {
+  const h = await retractionWorld(t)
+  const shared = { section: 'fixture:shared', guide: 'shared-admission:', shared: true }
+  const names = [F.external, 'cua']
+  await mount(h, probes('shared', names).map(probe => ({ ...probe, ...shared })))
+  // A second external tool with its own section, unrelated to every denied provider.
+  const [own] = probes('own', [R.externalOwn])
+  await mount(h, [own])
+  const adopted = await session(h, F.ordinary)
+  // DSH lists a shared section's tools in name order.
+  const admitted = list => shared.guide + JSON.stringify(list.toSorted())
+  const before = await observe(h, adopted)
+  assert.ok(before.system.includes(admitted(names)), 'ordinary scope names every tool')
+  await h.call('adoptRegistry', { sessionId: adopted, key: crypto.randomUUID() })
+  for (let step = 0; step < R.turns; step++) {
+    const { system } = await observe(h, adopted)
+    assert.equal(occurrences(system, notice(shared.section)), 0, `step ${step}: shared section must not be retracted`)
+    assert.ok(system.lastIndexOf(admitted([F.external])) > system.lastIndexOf(admitted(names)), `step ${step}: allowed guidance in effect`)
+    assertGuide(system, own, true)
+  }
+})

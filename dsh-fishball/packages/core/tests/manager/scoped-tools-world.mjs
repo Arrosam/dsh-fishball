@@ -3,7 +3,10 @@ import { CORE_WORLD } from '../support/core-world-names.mjs'
 import { ops as coreOps } from '../support/core-world-ext.mjs'
 export { prepare, ready } from '../support/core-world-ext.mjs'
 
-const FIXTURE = Object.freeze({ order: 'TOOL_SESSION_QUERY', callType: 'tool-call', source: 'runtime' })
+const FIXTURE = Object.freeze({
+  order: 'TOOL_SESSION_QUERY', callType: 'tool-call', source: 'runtime',
+  registry: 'fishball-core/tool-registry', contextOrder: 'PLUGIN_CLIS', runtimeContext: 'runtime-context', userMessage: 'user/message',
+})
 
 export function ops(input) {
   const { ctx, world, model } = input
@@ -13,11 +16,12 @@ export function ops(input) {
     for (const dispose of mounts.get(key)) await dispose()
     mounts.delete(key)
   }
+  const scopeOf = async sessionId => sessionId ? (await world.agentOf(sessionId)).ctx : ctx
   return {
     ...coreOps(input),
     async mount({ sessionId, probes, key }) {
       const { defineTool } = await importRuntime(CORE_WORLD.tools)
-      const scope = sessionId ? (await world.agentOf(sessionId)).ctx : ctx
+      const scope = await scopeOf(sessionId)
       const disposers = probes.map(({ name, marker, guide, section, shared }) => scope.tools.register(defineTool({
         name, description: marker, parameters: {},
         guidance: { section, text: shared ? names => guide + JSON.stringify(names) : guide, order: FIXTURE.order },
@@ -30,6 +34,27 @@ export function ops(input) {
       mounts.set(key, disposers)
     },
     unmount,
+    /** A prompt section or runtime context under a provider's exact name, through DSH's own registry. */
+    async contribute({ sessionId, key, sections = [], contexts = [] }) {
+      const { systemPrompt } = await scopeOf(sessionId)
+      mounts.set(key, [
+        ...sections.map(({ name, order, text }) => systemPrompt.section({ name, order: systemPrompt.getSectionOrder(order), text })),
+        ...contexts.map(({ name, text }) => systemPrompt.context({ name, order: systemPrompt.getContextOrder(FIXTURE.contextOrder), text })),
+      ])
+    },
+    /** The Fishball root mounted Agent-locally on a live Agent, as the adopted-manager composition does. */
+    async adoptRegistry({ sessionId, key }) {
+      const { ctx: scope } = await world.agentOf(sessionId)
+      const fork = scope.plugin(await import(FIXTURE.registry))
+      await fork.await()
+      mounts.set(key, [() => fork.dispose()])
+    },
+    /** The context names of the newest runtime-context snapshot DSH admitted to the session. */
+    async contextNames({ sessionId }) {
+      const events = await world.logEvents(sessionId)
+      const snapshot = events.findLast(({ type, data }) => type === FIXTURE.userMessage && data?.source?.kind === FIXTURE.runtimeContext)
+      return snapshot?.data.source.sections?.map(({ name }) => name) ?? null
+    },
     async disposeDuringAssembly({ sessionId, key }) {
       const { ctx } = await world.agentOf(sessionId)
       const off = ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {
