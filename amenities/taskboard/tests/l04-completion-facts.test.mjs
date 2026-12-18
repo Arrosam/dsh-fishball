@@ -415,3 +415,76 @@ test('L04-B7: a transient publication failure retries the original owner:<review
   assert.equal(w.attempts.length, 2, 'a published fact is not published again')
   assert.equal(w.notices.length, 1)
 })
+
+test('L04-B8: a failed-archive completion stays unpublished across an unrelated Drop and a later close, without being confused with either', async (t) => {
+  let failArchiveFor = null
+  const w = await boardWorld(t, {
+    archive: (request) => request.taskId === failArchiveFor
+      ? { ok: false, code: 'archive-failed', taskId: request.taskId, sessionId: request.sessionId }
+      : { ok: true, taskId: request.taskId, sessionId: request.sessionId, archived: true },
+  })
+  // A: bound task whose final approval will reject on archive failure.
+  const A = await w.add('L04 A failed archive then closes')
+  await w.bindTask(A, 'session-fbtest-l04-task-a-late')
+  const reviewA = await w.fileReview(A, DATA.review('late-a'))
+  // B: unrelated bound task with an idle worker, awaiting review and quiet, to be closed by the owner's Drop.
+  const B = await w.add('L04 B unrelated drop')
+  await w.bindTask(B, 'session-fbtest-l04-task-b-late')
+  await w.attach(B, 'session-fbtest-l04-worker-b-late')
+  await w.fileReview(B, DATA.review('late-b'))
+  // C: a later approval/whole-task close whose archive succeeds.
+  const C = await w.add('L04 C later approval')
+  await w.bindTask(C, 'session-fbtest-l04-task-c-late')
+  const reviewC = await w.fileReview(C, DATA.review('late-c'))
+  await w.tick()
+  await w.stop()
+  await w.deliver(true)
+  w.mark()
+  const archiveBefore = w.archiveCalls.length
+  failArchiveFor = A
+  const failedA = await w.approve(A, reviewA)
+  assert.equal(failedA?.ok, false, 'approve A rejects: ' + json(failedA))
+  assert.equal(failedA.code, 'TASK_ARCHIVE_INCOMPLETE')
+  assert.equal(w.archiveCalls.length, archiveBefore + 1, 'only A\'s archive was attempted')
+  await w.flush()
+  assert.deepEqual(w.attempts.filter((event) => event.key === keyOf(reviewA)), [], 'A\'s failed completion publishes nothing yet')
+  // An unrelated whole-task close: owner Drop of B with its worker attached succeeds and runs the board's publisher.
+  const dropped = await answer(() => w.service.drop({ taskId: B, expectedVersion: w.task(B).version }))
+  assert.equal(dropped?.ok, true, 'unrelated Drop succeeds: ' + json(dropped))
+  assert.equal(w.task(B).status, STATUS.dropped, 'B is dropped by its own close')
+  assert.equal(w.doc().bindings.filter((binding) => binding.taskId === B && binding.endedAt === null).length, 0, 'B\'s worker was detached by its close')
+  // A later whole-task close: approve C with a successful archive; its own completion fact publishes under its key.
+  const approvedC = await w.approve(C, reviewC)
+  assert.equal(approvedC?.ok, true, 'later approval succeeds: ' + json(approvedC))
+  assert.equal(approvedC.archive?.outcome, 'archived', 'C\'s archive succeeded')
+  assert.equal(w.task(C).status, STATUS.done)
+  await w.flush()
+  await w.tick()
+  await w.stop()
+  w.elapse(DATA.retryMs * 4)
+  await w.flush()
+  await w.tick()
+  await w.stop()
+  // A's failed-archive completion was never published, despite the later closes clearing the in-flight close journal.
+  assert.deepEqual(w.attempts.filter((event) => event.key === keyOf(reviewA)), [], 'A\'s failed-archive completion is never published: ' + json(w.attempts))
+  assert.deepEqual(w.notices.filter((notice) => (notice.keys ?? []).includes(keyOf(reviewA))), [], 'no notice carries A\'s failed-archive key')
+  assert.ok(!w.notices.some((notice) => String(notice.text).includes(A)), 'no notice names A as a completion: ' + json(w.notices))
+  // C's later close publishes its own completion once, not A's, and not B's close.
+  const cFacts = w.attempts.filter((event) => event.key === keyOf(reviewC))
+  assert.equal(cFacts.length, 1, 'C\'s completion is published once: ' + json(w.attempts))
+  assert.equal(cFacts[0].wake, true)
+  assert.equal(countOf(cFacts[0].summary, C), 1)
+  assert.ok(!json(cFacts[0]).includes(A), 'C\'s completion does not carry A')
+  const cNotices = w.notices.filter((notice) => (notice.keys ?? []).includes(keyOf(reviewC)))
+  assert.equal(cNotices.length, 1, 'C appears in one notice once: ' + json(w.notices))
+  assert.equal(countOf(cNotices[0].text, C), 1)
+  assert.ok(!cNotices[0].text.includes(A), 'C\'s notice does not include A')
+  // A remains unpublished after further retry-timer/scheduler windows; B and C keep their own outcomes.
+  await w.tick()
+  w.elapse(DATA.retryMs * 4)
+  await w.flush()
+  assert.deepEqual(w.attempts.filter((event) => event.key === keyOf(reviewA)), [], 'A stays unpublished')
+  assert.ok(!w.notices.some((notice) => String(notice.text).includes(A)), 'no later notice names A')
+  assert.equal(w.task(B).status, STATUS.dropped)
+  assert.equal(w.task(C).status, STATUS.done)
+})
