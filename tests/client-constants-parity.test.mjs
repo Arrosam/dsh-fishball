@@ -19,14 +19,26 @@ const read = {
   asks: () => sourceOf(PKG + 'core/src/asks/constants.js'),
   contracts: () => sourceOf(PKG + 'core/contracts/constants.js'),
   notice: () => sourceOf(PKG + 'core/src/manager/notice-source.js'),
-  pending: () => sourceOf(PKG + 'core/src/manager/pending-requests.js'),
-  heartbeat: () => sourceOf('amenities/heartbeat/src/constants.js'),
   taskboard: () => sourceOf('amenities/taskboard/src/constants/host.js'),
-  mailTriage: () => sourceOf('amenities/mail-triage/src/config-values.js'),
+  wakeSource: () => sourceOf(PKG + 'shared/wake-source.js'),
   shell: () => sourceOf('dsh-connector/packages/dsh-connector/ui/src/client/client.shell.js'),
 }
 /** `const NAME = 'literal'` (a bare string constant). */
 const bare = (source, name) => new RegExp(`\\bconst ${name} = '([^']*)'`).exec(source)?.[1]
+/**
+ * The producer (plugin) id fishball-shared's WAKE_PRODUCER maps to `WAKE_ORIGIN[origin]`: the owner of
+ * core's pending-request id and fishball-heartbeat's NAMESPACE (both read it from there) and, since F08
+ * removed the fishball-mail-triage package, the only owner of its id, kept so stored history decodes. Exactly one
+ * producer is expected; otherwise every match is returned, so the row fails. WAKE_PRODUCER names the
+ * origins through a local alias of WAKE_ORIGIN, read from the same file.
+ */
+function producerOf(source, origin) {
+  const origins = constantOf(source, 'WAKE_ORIGIN')
+  const alias = /\bconst (\w+) = WAKE_ORIGIN\b/.exec(source)?.[1]
+  const producers = constantOf(source, 'WAKE_PRODUCER', alias ? { [alias]: origins } : {})
+  const matches = Object.keys(producers).filter((producer) => producers[producer] === origins[origin])
+  return matches.length === 1 ? matches[0] : matches
+}
 
 test('HOST-PARITY-01 fishball-ui restates fishball-page\'s PAGE.root and PAGE.brandControl', () => {
   const page = read.page()
@@ -88,12 +100,13 @@ test('HOST-PARITY-05 ANSWER_ENVELOPE separator and prefix equal core\'s QUESTION
 
 test('HOST-PARITY-06 HIDDEN_INPUT sources equal their owners', () => {
   const sources = constantOf(read.page(), 'HIDDEN_INPUT').sources
-  const notice = constantOf(read.notice(), 'PLUGIN_NOTICE_SOURCE')
+  // Core's PLUGIN_NOTICE_SOURCE spells its words through fishball-shared's WAKE_SOURCE.legacy, their one record.
+  const notice = constantOf(read.notice(), 'PLUGIN_NOTICE_SOURCE', { WAKE_SOURCE: constantOf(read.wakeSource(), 'WAKE_SOURCE') })
   const ids = {
-    pending: stringKeyOf(read.pending(), 'PENDING_REQUESTS', 'pluginId'),
-    heartbeat: bare(read.heartbeat(), 'NAMESPACE'),
+    pending: producerOf(read.wakeSource(), 'pendingRequest'),
+    heartbeat: producerOf(read.wakeSource(), 'heartbeat'),
     taskboard: bare(read.taskboard(), 'NAMESPACE'),
-    mail: bare(read.mailTriage(), 'PLUGIN_ID'),
+    mail: producerOf(read.wakeSource(), 'mail'),
   }
   const expected = [
     { kind: stringKeyOf(read.contracts(), 'MESSAGE', 'sourceKind') },
