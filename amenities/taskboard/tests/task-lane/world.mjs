@@ -17,6 +17,7 @@ import { QUEUE_PORTS, row } from '../row-host.mjs'
 import { emptyDoc } from '../../src/store.js'
 import { WORK_BRIEF } from '../work-brief.mjs'
 import { START, STATUS, json } from '../v4-support.mjs'
+import { archiveStandIn } from '../l03/archive-standin.mjs'
 
 /** The board's and core's published names the lane world relies on (restated from B05, 2026-12-19). */
 export const LANE = Object.freeze({
@@ -75,8 +76,9 @@ const summaryOf = (sessionId, state) => ({
  * `createSessions` false: taskSessions.create refuses, so the next added card stays main's (no own Session).
  */
 function fakeCore({ taskTurnEnds = true, taskCards = true, waiting = false } = {}) {
+  const archive = archiveStandIn()
   const core = {
-    instance: undefined, view: undefined, port: undefined, createSessions: true, hostEmit: () => {},
+    instance: undefined, view: undefined, port: undefined, createSessions: true, hostEmit: () => {}, archive,
     main: { calls: [], records: [] }, lanes: [], laneCalls: [],
     turnEnds: new Set(), taskTurnEnds: new Set(), setups: [], taskSetups: [], scopes: [], agents: new Map(),
     taskSessions: new Map(), sessionCount: 0, seq: 0, turns: new Map(),
@@ -186,6 +188,7 @@ function fakeCore({ taskTurnEnds = true, taskCards = true, waiting = false } = {
     taskTools: { register: (tools, definition) => tools.register(definition) },
     /** CORE S04: creates the task's Session, binds it through the board's port, then runs the task setups on it. */
     taskSessions: {
+      ...archive.taskSessions,
       async create({ taskId }) {
         if (!core.createSessions) throw Object.assign(new Error('fbtest: no task Session'), { code: 'task-session-unavailable' })
         const sessionId = LANE_DATA.taskSession(++core.sessionCount)

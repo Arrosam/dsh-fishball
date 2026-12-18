@@ -19,6 +19,7 @@ import { seedArm } from './watch-seed.mjs'
 import { refusalValue } from '../src/input.js'
 import { START, ids, completed, importFacts, wakeHost } from './unit/scheduler.mjs'
 import { BOARD_WAKE, WATCH_WAKE } from './system/constants/wake.mjs'
+import { archiveStandIn } from './l03/archive-standin.mjs'
 
 export { START }
 export const json = (value) => JSON.stringify(value)
@@ -130,7 +131,13 @@ const TARGET = Object.freeze({ targetId: 't-fbtestv4aaaaaaaaaa', endpointEpoch: 
  * answers {ok: true, taskId, cards: []}, so a whole-task close of a task with its own Session may proceed (C07 refuses
  * it board-unavailable without that answer); it offers no other member, as the null core these worlds had before.
  */
-export const WITHDRAWING_CORE = Object.freeze({ taskCards: Object.freeze({ withdrawTask: async (taskId) => ({ ok: true, taskId, cards: [] }) }) })
+const WITHDRAWING_ARCHIVE = archiveStandIn()
+export const WITHDRAWING_CORE = Object.freeze({
+  taskCards: Object.freeze({ withdrawTask: async (taskId) => ({ ok: true, taskId, cards: [] }) }),
+  taskSessions: WITHDRAWING_ARCHIVE.taskSessions,
+})
+/** L03: the simulated archives recorded by WITHDRAWING_CORE's stand-in taskSessions.archive. */
+export const WITHDRAWING_CORE_ARCHIVE = WITHDRAWING_ARCHIVE
 
 /** A tool's answer: its value, or the refusal it returns instead of throwing. */
 export async function answer(fn) {

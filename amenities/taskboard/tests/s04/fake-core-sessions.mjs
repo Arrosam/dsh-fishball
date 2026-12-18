@@ -27,7 +27,7 @@ export const S04_CORE = Object.freeze({
 export const name = base.name
 
 /** The shared S04 state (on the fake core's global state, so ./ext.mjs reads the same object). */
-export const s04State = () => (base.state.s04 ??= { calls: [], script: [], holds: [], sessions: 0, port: null, inputCalls: [] })
+export const s04State = () => (base.state.s04 ??= { calls: [], script: [], holds: [], sessions: 0, port: null, inputCalls: [], archivedSessions: new Set() })
 
 async function answer(spec, call, request) {
   const s = s04State()
@@ -68,6 +68,13 @@ function recordInput(op, taskId, argCount, extra) {
 }
 function withdrawInput(taskId) { recordInput('withdrawInput', taskId, arguments.length, {}); return 0 }
 function restoreInput(taskId, restore) { recordInput('restoreInput', taskId, arguments.length, { restore }); return 0 }
+/** L03: the board's whole-task approval archives the committed task Session; the stand-in records it and answers ok. */
+function archive(request) {
+  const sessionId = request?.sessionId
+  const taskId = request?.taskId
+  if (typeof sessionId === 'string') s04State().archivedSessions.add(sessionId)
+  return { ok: true, taskId, sessionId, archived: true }
+}
 
 export function apply(ctx) {
   const s = s04State()
@@ -80,7 +87,7 @@ export function apply(ctx) {
   const kind = process.env[S04_CORE.env] ?? S04_CORE.member.create
   const taskSessions = Object.freeze({
     ...(kind === S04_CORE.member.noCreate ? {} : { create: kind === S04_CORE.member.notFunction ? S04_CORE.member.create : create }),
-    withdrawInput, restoreInput,
+    withdrawInput, restoreInput, archive,
   })
   // Only the provide of fishballInstance changes; every other member of the row context is the real one.
   const view = new Proxy(ctx, {

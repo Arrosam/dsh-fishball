@@ -8,6 +8,7 @@
  */
 import { openStore, emptyDoc } from '../../src/store.js'
 import { createService } from '../../src/service.js'
+import { archiveStandIn } from '../l03/archive-standin.mjs'
 
 export const S04A = Object.freeze({
   briefPrefix: 'fb_brief_',
@@ -42,7 +43,10 @@ export function reservedSessionId(requestId, position) {
  */
 export function fakeCore() {
   const state = { port: undefined, plan: () => ({}), reserveCalls: [], ensureCalls: [], binds: [] }
+  const archive = archiveStandIn()
+  state.archive = archive
   const taskSessions = Object.freeze({
+    ...archive.taskSessions,
     reserve(request) {
       const call = { request: clone(request), argCount: arguments.length }
       state.reserveCalls.push(call)
