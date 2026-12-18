@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { TURN_OUTCOME, WAKE_CLASS, WAKE_ORIGIN, WAKE_PRODUCER } from 'fishball-shared/wake-source'
 import { WAKE_NOTICE } from 'fishball-shared/wake-notice'
 import { ID } from './constants/persistence.js'
-import { FACT_RECIPIENT, PAUSE_REASON, SCHEDULE } from './constants/scheduling.js'
+import { COMPLETION, FACT_RECIPIENT, PAUSE_REASON, SCHEDULE } from './constants/scheduling.js'
 import { isClosed, isWatching, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { checkVersion, invalid, refusal } from './input.js'
@@ -13,7 +13,7 @@ import { claimOf } from './projects.js'
 import { runOf } from './procedures.js'
 import { followsSteps } from './rules.js'
 import { anyIn, factAddress, hasTaskSession, unitOf, unitSessions, withWakeActivity, workersOf } from './tasks.js'
-import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, GROUP, isEligible, isStopped, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
+import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, completionFact, GROUP, isEligible, isStopped, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
 import { firedWatchNotice, watchNoticeCurrent } from './watches.js'
 
 export const newId = (prefix) => prefix + randomUUID()
@@ -119,7 +119,7 @@ const FACT = Object.freeze({
 export const boardEventKey = FACT.journalKey
 
 /** A safe, stable caption for a reference; only present() reads the task as it is now. The recipient is the publisher's alone. */
-export function boardEvent({ noticeId, text, wake, recipient: _recipient, ...payloadRef }) {
+export function boardEvent({ noticeId, text, wake, recipient: _recipient, [COMPLETION.pending]: _pending, ...payloadRef }) {
   const [taskId] = payloadRef.taskIds
   return { source: FACT.source, key: noticeId, wake, summary: text ?? FACT.followUp(taskId), payloadRef }
 }
@@ -310,7 +310,7 @@ function projection(doc, { stateOf, held, stopping }, available) {
     const { task, sessions } = current
     const open = !holds.has(taskId)
     const wake = doc.wakes[ref.stepId ?? taskId]
-    if (ref.closed) return task.status === STATUS.done && wake?.approval === key ? { ref, ready: open } : undefined
+    if (ref.closed) return task.status === STATUS.done && wake?.approval === key ? { ref, task, ready: open } : undefined
     if (ref.instruction) {
       const unit = unitOf(task, ref.stepId)
       if (wake?.latest && wake.latest !== key) return undefined
@@ -363,6 +363,8 @@ function projection(doc, { stateOf, held, stopping }, available) {
       // A requirement addition is its own exact text, one block per committed addition, in queue order;
       // no board entry, brief, owner words or other task rides with it (B06).
       if (ref.additionId) return task.additions?.find((addition) => addition.id === ref.additionId)?.text ?? ''
+      // L04: a final approval is rendered as the completion fact alone, never grouped into follow-up instructions.
+      if (ref.closed) return completionFact(task)
       if (!units) {
         const watched = grouped && ref.watchId ? tasks.get(ref.taskIds[0]) : undefined
         return watched ? wakeEntry({ ...watched, now: at, tally: tallyOf(watched.task.id, record, at) }) : ref.text ?? record.summary
@@ -383,8 +385,11 @@ function projection(doc, { stateOf, held, stopping }, available) {
   function groupOf(siblings) {
     if (!groups.has(siblings)) {
       const waking = siblings.filter((member) => !isContext(member))
-      const woken = new Set(waking.flatMap((member) => runnable(member).map(({ ref }) => ref.taskIds?.[0]).filter(Boolean)))
-      groups.set(siblings, { waking, woken })
+      // L04: completion facts are standalone information, not tasks needing follow-up; only actionable
+      // waking members count toward the grouped follow-up head/tail.
+      const actionable = waking.filter((member) => runnable(member).some(({ ref }) => !ref.closed))
+      const woken = new Set(actionable.flatMap((member) => runnable(member).filter(({ ref }) => !ref.closed).map(({ ref }) => ref.taskIds?.[0]).filter(Boolean)))
+      groups.set(siblings, { waking, actionable, woken })
     }
     return groups.get(siblings)
   }
@@ -402,11 +407,11 @@ function projection(doc, { stateOf, held, stopping }, available) {
      * Fishball for GROUP.minTasks tasks or more, the head goes on the first waking member and the tail on the last.
      */
     present(record, at, siblings = [record]) {
-      const { waking, woken } = groupOf(siblings)
+      const { actionable, woken } = groupOf(siblings)
       const grouped = woken.size >= GROUP.minTasks
       const entries = entriesOf(record, at, grouped)
-      if (grouped && waking[0]?.seq === record.seq) entries.unshift(boardHead(woken.size))
-      if (grouped && waking.at(-1)?.seq === record.seq) entries.push(boardTail())
+      if (grouped && actionable[0]?.seq === record.seq) entries.unshift(boardHead(woken.size))
+      if (grouped && actionable.at(-1)?.seq === record.seq) entries.push(boardTail())
       return [{ type: FACT.text, text: entries.join(WAKE_NOTICE.lineSeparator) }]
     },
   }
@@ -515,6 +520,11 @@ function publisher({ store, manager, enqueueForTask, warn, setTimer, clearTimer 
     const groups = new Map()
     for (const item of Object.values(doc.facts)) {
       if (busy.has(item.noticeId) || failed.has(item.noticeId)) continue
+      // L04: a final approval's durable completion fact stays unpublished until its own close is fully recorded
+      // (closeRecord clears the marker after a verified archive), so a failed or interrupted approval never announces
+      // completion, even when another task's close has since replaced doc.closing; recovery (L09) settles it under
+      // this original key.
+      if (item[COMPLETION.pending] === true) continue
       busy.add(item.noticeId)
       const id = item.turn ?? item.noticeId
       if (!groups.has(id)) groups.set(id, [])
