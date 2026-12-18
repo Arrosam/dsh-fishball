@@ -1920,7 +1920,7 @@ window.__ModuleLoader__.load({
       const last = React.useRef(null)
       const before = React.useRef(undefined)
       const stop = React.useRef(null)
-      if (measure && last.current !== null && !Object.is(last.current.value, value)) before.current = measure()
+      if (measure && last.current?.live && !Object.is(last.current.value, value)) before.current = measure()
       React.useLayoutEffect(() => {
         const previous = last.current
         last.current = { value, live }
@@ -1942,7 +1942,8 @@ window.__ModuleLoader__.load({
      * are not animated. `settled` turns true, once and for good, when the first lookup has
      * answered and the load has an outcome: the page is ready, the gate failed, or the session is
      * unavailable. Status changes after that are live, a later return to pending (e.g. a binding
-     * reset) included.
+     * reset) included. The first selection belongs to the load, so a protected page whose manager is
+     * not yet on screen (the owner opened another session first) is still loading.
      */
     function mountStatusLoad(session, manager, gate) {
       const settled = createCell(false)
