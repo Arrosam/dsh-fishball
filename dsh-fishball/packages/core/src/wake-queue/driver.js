@@ -614,7 +614,8 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       if (message.id === resumeId) {
         const refusal = resumeRefusal(request, standing, agent)
         if (refusal === undefined) return true
-        if (standing.state !== STANDING.held) {
+        // Another Session incarnation can never resume it, held or not.
+        if (standing.state !== STANDING.held || refusal === WAKE_DRIVER.sessionChanged) {
           dropRequest(lane, request.messageId, refusal)
           return false
         }
@@ -911,6 +912,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       lane.backoffUntilMs = 0
       lane.waitingGate = undefined
       lane.turn = undefined
+      lane.withheldRequest = undefined
       agentTargets.set(agent, normalized)
       postLane(lane)
     },
@@ -921,6 +923,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       lane.bound = undefined
       lane.waitingGate = undefined
       lane.turn = undefined
+      lane.withheldRequest = undefined
       disarmLane(lane)
       pruneLane(lane)
     },
