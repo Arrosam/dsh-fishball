@@ -5,14 +5,16 @@
  * routes; F-WIRE calls this from core's row in the Fishball DSH only, never in a main DSH.
  * They are core's published routes, the seam fishball-ui's card reads (F-UI, R-FB-14).
  *
- * - GET `ASK_ROUTE.events`: an SSE stream; each frame is `{managerSessionId, deckId, queuedCount, cards}`, the first at
+ * - GET `ASK_ROUTE.events`: an SSE stream; each frame is `{managerSessionId, deckId, queuedCount, decks, cards}`, the first at
  *   once and then one per change of the card list or of the manager session's id. The manager id
  *   tells the page which conversation is Fishball's, so the card shows there only; a frame on its
  *   change is what shows cards already stored when the page connected before the manager existed.
+ *   `decks` names each current issuer's round (C02: main's and each bound task Session's).
  *   Its lifetime is core's `StreamingRouteHelper` (http/routes.js).
  * - POST answer (FishballQuestionSend) or deck-close (FishballDeckClose) on this same owner-only
- *   surface. 200 means durable acceptance, not delivery. A client without a live round must refresh:
- *   400 malformed, 404 unknown card, 409 stale session, conflicting retry or other refusal.
+ *   surface, for the round of the issuing Session the body names (C02), never the page's. 200 means durable
+ *   acceptance, not delivery. A client without a live round must refresh:
+ *   400 malformed, 404 unknown card, 409 stale session or round, another issuer's card, conflicting retry or other refusal.
  * - GET `ASK_ROUTE.image` `?card=<cardId>&n=<n>`: `service.image`, core's copy of a pending card's
  *   image n (1-based) with the type core sniffed, nosniff and a private cache header; 404 for an
  *   unknown card or index, a settled card or a copy gone from disk.
