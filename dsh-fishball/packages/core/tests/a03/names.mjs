@@ -17,8 +17,10 @@ export const A03 = Object.freeze({
   rootDenied: Object.freeze(['subagent', 'subagent_fork', 'list_agents', 'send_message', 'wait_agent', 'skill', 'cua']),
   mode: Object.freeze({ readOnly: 'read-only', workspaceWrite: 'workspace-write' }),
   event: Object.freeze({ sandboxMode: 'sandbox/mode', assistant: 'assistant/message', toolResult: 'tool/result', toolCall: 'tool-call' }),
-  services: Object.freeze({ policy: 'sandboxPolicy', shell: 'shell' }),
+  services: Object.freeze({ policy: 'sandboxPolicy', shell: 'shell', fs: 'fs' }),
   toolRole: 'tool',
+  /** dsh-sandbox's workspace-write temp grants: '/tmp' and (null) the DSH process's os.tmpdir(). */
+  tempAreas: Object.freeze(['/tmp', null]),
   /** dsh-tool-bash renders a non-zero exit as this marker after the output. */
   exitMarker: /\[exit code: (-?\d+)\]/,
   /** What DSH answers when its confined shell cannot start a process here (dsh-sandbox SANDBOX_UNAVAILABLE, a

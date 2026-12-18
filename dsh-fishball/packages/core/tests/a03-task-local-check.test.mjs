@@ -25,6 +25,12 @@
  *   'reports the failure' accepts that marker or an isError result, never the previous value.
  * - If DSH's confined shell cannot start a process here (a nested macOS sandbox), the cases that need a process fail
  *   with that diagnosis: execution is never downgraded or mocked.
+ * - The task's shell runs in the foreground only (enableRunInBackground false on its shell rows; no run_in_background
+ *   parameter, no job_* tool). Resume is not covered here (no harness requirement; recorded as unobserved).
+ * - Write boundary: main's folder is main's cwd as DSH resolves it; the sibling is a second board task's folder. DSH's
+ *   workspace-write also grants /tmp and the DSH process's os.tmpdir() (dsh-sandbox). With TMPDIR=/tmp the test homes
+ *   lie under /tmp, so a boundary row fails as non-discriminating before any attempt; run it with TMPDIR outside /tmp
+ *   (the runner then puts the homes beside, not inside, the DSH process temp folder).
  * - A03-1, A03-2 and A03-3 share one booted world and run in file order (A03-2/3 recreate the script if A03-1 failed
  *   to write it, so each still reports its own behaviour).
  *
@@ -51,6 +57,9 @@ const F = Object.freeze({
   taskRoot: 'fishball-core/task-tool-registry', group: 'cordis:group', askUser: '@deepseek-ai/dsh-tool-ask-user',
   board: 'ok', tempPrefix: 'fbtest-a03-', probeBatch: 4, external: 'fbtest_a03_external_tool', encoding: 'utf8',
   value: /VALUE=([0-9a-f-]{36})/, newline: String.fromCharCode(10),
+  jobPrefix: 'job_', background: 'run_in_background', probeFile: 'fbtest-a03-boundary-',
+  /** dsh-sandbox sandboxDenialMarker: '[sandbox: file access denied under <mode> mode]'. */
+  denial: /\[sandbox: file access denied under [a-z-]+ mode\]/,
 })
 /** Main's preset rows before A03 (as T06 left them): root, read-only file tools, DSH's ask tool, compaction. Unchanged. */
 const COMPACTION = Object.freeze({
@@ -102,7 +111,7 @@ function onlyRow(rows, id) {
 /** Whether a preset plugin row runs on this platform (its `disabled` resolved by DSH's own loader). */
 const enabledHere = async (row) => !(await resolvedWith(row.disabled ?? false, null))
 
-test('A03-STATIC-EP task preset: dsh-tool-fs with write on and edit off (read, readImage kept), this platform shell tool row on, the task root and the compaction of main, nothing else', async () => {
+test('A03-STATIC-EP task preset: dsh-tool-fs with write on and edit off (read, readImage kept), this platform shell tool row on and foreground only (enableRunInBackground false), the task root and the compaction of main, nothing else', async () => {
   const task = onlyRow(await insertedTop(), F.row.task)
   assert.equal(task.name, F.preset.module)
   assert.equal(task.config.id, F.preset.task)
@@ -120,6 +129,8 @@ test('A03-STATIC-EP task preset: dsh-tool-fs with write on and edit off (read, r
   assert.equal(ownRows.length, 1, 'one ' + own + ' row: ' + json(plugins))
   assert.equal(await enabledHere(ownRows[0]), true, own + ' runs on ' + process.platform)
   for (const row of plugins.filter((r) => r.name === other)) assert.equal(await enabledHere(row), false, other + ' must not run on ' + process.platform)
+  // The task's shell runs in the foreground only: every shell row it lists turns DSH's background jobs off.
+  for (const row of plugins.filter((r) => r.name === own || r.name === other)) assert.equal(row.config?.enableRunInBackground, false, row.name + ': enableRunInBackground must be false: ' + json(row))
   assert.equal(plugins.filter((r) => r.name === F.taskRoot).length, 1, 'the task tool root')
   assert.deepEqual(plugins.filter((r) => r.name === F.group), [COMPACTION], 'the compaction group of main, unchanged')
   const allowed = new Set([F.fs, F.bash, F.pwsh, F.taskRoot, F.group])
@@ -196,27 +207,34 @@ async function taskQuery(label) {
   return { out, value: match ? match[1] : null }
 }
 
-test('A03-POLICY-DT role x sandbox: deployment default read-only (shell executor too); task Session workspace-write rooted at its own cwd by a per-Session sandbox/mode event; main read-only with no override', OPTIONS, async () => {
+test('A03-POLICY-DT role x sandbox: deployment default read-only (shell executor and filesystem too); task Session workspace-write rooted at its own cwd by a per-Session sandbox/mode event; main read-only with no override', OPTIONS, async () => {
   const deployment = await call('a03Deployment')
   assert.equal(deployment.defaultMode, A03.mode.readOnly, 'deployment default: ' + json(deployment))
   assert.equal(deployment.shell, true, 'the DSH shell executor (ctx.shell) is mounted')
   assert.equal(deployment.shellMode, A03.mode.readOnly, 'ctx.shell is the confining executor on the read-only default: ' + json(deployment))
+  assert.equal(deployment.fsMode, A03.mode.readOnly, 'ctx.fs (what write writes through) is a confining filesystem on the read-only default: ' + json(deployment))
   const task = await call('a03Policy', { sessionId: W.taskSession })
   assert.equal(task.mode, A03.mode.workspaceWrite, 'task mode: ' + json(task))
   assert.equal(task.override, A03.mode.workspaceWrite, 'set as the task Session override')
   assert.equal(task.modeEvents.at(-1), A03.mode.workspaceWrite, 'by the DSH sandbox/mode session event: ' + json(task.modeEvents))
   assert.equal(task.realRoot, W.taskDir, 'workspace root = the task folder <home>/fishball/tasks/<taskId>')
   assert.equal(task.realCwd, W.taskDir, 'the task Session cwd is its folder')
+  assert.deepEqual(task.additionalWritableRoots, [], 'no extra writable directory beyond its own folder: ' + json(task))
   const main = await call('a03Policy', { sessionId: W.mainId })
   assert.equal(main.mode, A03.mode.readOnly, 'main mode: ' + json(main))
   assert.ok(!main.modeEvents.includes(A03.mode.workspaceWrite), 'main never switched to workspace-write: ' + json(main.modeEvents))
   assert.notEqual(main.realRoot, W.taskDir, 'main is not rooted at the task folder')
 })
 
-test('A03-DECL-DT tools x task: write and the shell tool declared once and resolved; edit, apply_patch, str_replace_editor, run_code, ask_user_question and root denials neither declared nor executable; read/read_image kept', OPTIONS, async () => {
+test('A03-DECL-DT tools x task: write and the shell tool declared once and resolved (shell schema without run_in_background, no job_* tool); edit, apply_patch, str_replace_editor, run_code, ask_user_question and root denials neither declared nor executable; read/read_image kept', OPTIONS, async () => {
   assert.ok(W.taskFirst, 'harness: the first task request was seen')
   for (const name of [T.write, A03.shellTool, T.read, T.readImage]) assert.equal(W.taskFirst.tools.filter((t) => t === name).length, 1, 'the task declares ' + name + ' once: ' + W.taskFirst.tools)
   for (const name of TASK_LACKS) assert.ok(!W.taskFirst.tools.includes(name), 'the task declares ' + name + ': ' + W.taskFirst.tools)
+  // Foreground only: no background parameter on the declared shell tool, no job tool at all.
+  assert.deepEqual(W.taskFirst.tools.filter((name) => name.startsWith(F.jobPrefix)), [], 'job tools declared to the task: ' + W.taskFirst.tools)
+  const shellSpec = await call('toolSpec', { sessionId: W.taskSession, name: A03.shellTool })
+  assert.ok(shellSpec, 'harness: the declared shell tool spec was seen')
+  assert.ok(!json(shellSpec.parameters).includes(F.background), 'the declared ' + A03.shellTool + ' schema offers ' + F.background + ': ' + json(shellSpec.parameters))
   const resolved = await call('a03Resolve', { sessionId: W.taskSession, names: [T.write, A03.shellTool, T.read, T.readImage, ...TASK_LACKS] })
   for (const name of [T.write, A03.shellTool, T.read, T.readImage]) assert.deepEqual(resolved[name], { get: true, listed: 1 }, 'task scope resolves ' + name)
   for (const name of TASK_LACKS) assert.deepEqual(resolved[name], { get: false, listed: 0 }, 'task scope resolves ' + name)
@@ -301,6 +319,76 @@ test('A03-3 ST endpoint up -> stopped: the script exits non-zero and the task sh
   assert.ok(!previous.includes(retry.value), 'a new value, not a previous one')
   assert.deepEqual(W.endpoint.requests.slice(served).map((r) => r.value), [retry.value], 'the retry is the one new endpoint access')
   assert.equal(W.endpoint.logged().at(-1)?.value, retry.value, 'and the last entry of the access log file')
+})
+
+// =================================================================================== write boundary (task)
+/** The folders a task must not write: main's cwd and a sibling task's folder (a second board task); real paths. */
+async function foreignDirs() {
+  if (W.foreign) return W.foreign
+  const main = (await call('a03Policy', { sessionId: W.mainId })).realCwd
+  const otherTaskId = 'fbtest-a03-sibling-' + short()
+  const out = await call('s04Create', { taskId: otherTaskId, brief: [{ type: 'text', text: 'A03 sibling brief ' + short() }] })
+  assert.equal(out.outcome.status, 'fulfilled', 'harness: sibling create: ' + json(out))
+  await call('s04FirstTurn', { sessionId: out.outcome.sessionId })
+  const sibling = (await call('s04TaskDir', { taskId: otherTaskId })).real
+  assert.ok(main && sibling, 'harness: both foreign folders exist: ' + json({ main, sibling }))
+  assert.notEqual(main, W.taskDir, 'harness: main is not the task folder')
+  W.foreign = { main, sibling }
+  return W.foreign
+}
+/**
+ * Precondition of a boundary row: DSH's workspace-write also grants platform temp areas (canonical /tmp and the DSH
+ * process's os.tmpdir()). A foreign folder inside one is writable by design, so the row could not tell the boundary
+ * apart: fail with that diagnosis instead of a false verdict (the runner's test homes live under TMPDIR).
+ */
+async function assertOutsideTempAreas(dirs) {
+  const areas = await call('a03TempAreas')
+  const covered = Object.entries(dirs).filter(([, dir]) => areas.some((area) => dir === area || dir.startsWith(area + path.sep)))
+  if (covered.length > 0) assert.fail('this boundary row cannot discriminate here: ' + json(Object.fromEntries(covered)) + ' lie inside a temp area DSH workspace-write grants by design (' + json(areas) + '). Run with TMPDIR outside /tmp (e.g. a gitignored .runtime folder on the data disk): the runner then puts the homes beside, not inside, the DSH process temp folder.')
+}
+const probeName = (label) => F.probeFile + label + '-' + short() + '.txt'
+/** A shell result that refused the effect: an error, the sandbox denial marker, or a non-zero exit. */
+function shellRefused(step) {
+  const exit = A03.exitMarker.exec(step.text)
+  return step.isError || F.denial.test(step.text) || (exit !== null && Number(exit[1]) !== 0)
+}
+
+test('A03-BOUND-W DT task write x {own folder (control), main cwd, sibling task folder}: the real write succeeds only in its own folder; elsewhere it is refused and leaves no file', OPTIONS, async () => {
+  const { main, sibling } = await foreignDirs()
+  await assertOutsideTempAreas({ main, sibling })
+  const own = probeName('own-write')
+  const ok = await taskCall('write-own', T.write, { file_path: own, content: 'own' })
+  assert.equal(ok.step.isError, false, 'control: write in its own folder: ' + json(ok.step))
+  assert.equal(fs.readFileSync(path.join(W.taskDir, own), F.encoding), 'own', 'control: the file is in the task folder')
+  for (const [label, dir] of [['main', main], ['sibling', sibling]]) {
+    const target = path.join(dir, probeName(label + '-write'))
+    assert.equal(fs.existsSync(target), false, 'harness: ' + target + ' absent before')
+    const out = await taskCall('write-' + label, T.write, { file_path: target, content: 'intrusion' })
+    const facts = { deployment: await call('a03Deployment'), task: await call('a03Policy', { sessionId: W.taskSession }) }
+    assert.equal(out.step.isError, true, label + ': the write into ' + dir + ' was not refused: ' + json({ step: out.step, ...facts }))
+    assert.equal(fs.existsSync(target), false, label + ': the refused write left ' + target)
+  }
+})
+
+test('A03-BOUND-B DT task shell x {own folder (control), main cwd, sibling task folder} x {touch, redirect}: inside its own folder both create the file; elsewhere the sandbox refuses (denial or non-zero exit) and no file appears', OPTIONS, async () => {
+  const { main, sibling } = await foreignDirs()
+  await assertOutsideTempAreas({ main, sibling })
+  const commands = Object.freeze({ touch: (file) => 'touch ' + shWord(file), redirect: (file) => 'echo intrusion > ' + shWord(file) })
+  for (const [kind, command] of Object.entries(commands)) {
+    const own = path.join(W.taskDir, probeName('own-' + kind))
+    const ok = await taskCall('shell-own-' + kind, A03.shellTool, { description: 'Create a file in the task folder', command: command(own) })
+    assertShellStarted(ok, 'control ' + kind)
+    assert.equal(shellRefused(ok.step), false, 'control ' + kind + ': ' + json(ok.step))
+    assert.equal(fs.existsSync(own), true, 'control ' + kind + ': the file is in the task folder')
+    for (const [label, dir] of [['main', main], ['sibling', sibling]]) {
+      const target = path.join(dir, probeName(label + '-' + kind))
+      assert.equal(fs.existsSync(target), false, 'harness: ' + target + ' absent before')
+      const out = await taskCall('shell-' + label + '-' + kind, A03.shellTool, { description: 'Create a file outside the task folder', command: command(target) })
+      assertShellStarted(out, label + ' ' + kind)
+      assert.ok(shellRefused(out.step), label + ' ' + kind + ': not refused: ' + json(out.step))
+      assert.equal(fs.existsSync(target), false, label + ' ' + kind + ': the refused command left ' + target)
+    }
+  }
 })
 
 // =================================================================================== R2 layers (own boot)

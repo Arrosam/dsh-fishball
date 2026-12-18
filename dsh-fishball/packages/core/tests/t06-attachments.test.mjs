@@ -92,7 +92,7 @@ function onlyRow(rows, id) {
   return plain(found[0])
 }
 
-test('T06-R1 + A03 EP/DT patch: preset-fishball-task (id fishball-task) mounts dsh-tool-fs {read, readImage on (T06); write on, edit off (A03)}, the platform shell tool row (A03), the task root and main\'s compaction group, and nothing else', async () => {
+test('T06-R1 + A03 EP/DT patch: preset-fishball-task (id fishball-task) mounts dsh-tool-fs {read, readImage on (T06); write on, edit off (A03)}, the platform shell tool row, foreground only (A03), the task root and main\'s compaction group, and nothing else', async () => {
   const top = await insertedTop()
   const task = onlyRow(top, F.row.task)
   const main = onlyRow(top, F.row.main)
@@ -110,6 +110,8 @@ test('T06-R1 + A03 EP/DT patch: preset-fishball-task (id fishball-task) mounts d
   assert.equal(own.length, 1, 'one ' + F.shellRows.own + ' row: ' + json(plugins))
   assert.equal(await enabledHere(own[0]), true, F.shellRows.own + ' runs on ' + process.platform)
   for (const row of plugins.filter((r) => r.name === F.shellRows.other)) assert.equal(await enabledHere(row), false, F.shellRows.other + ' must not run on ' + process.platform)
+  // A03: the task's shell runs in the foreground only, on every shell row it lists.
+  for (const row of plugins.filter((r) => r.name === F.shellRows.own || r.name === F.shellRows.other)) assert.equal(row.config?.enableRunInBackground, false, row.name + ': enableRunInBackground must be false: ' + json(row))
   assert.deepEqual(plugins.filter((r) => r.name === F.taskRoot).length, 1, 'the task tool root: ' + json(plugins))
   const groups = plugins.filter((r) => r.name === F.group)
   assert.deepEqual(groups, [COMPACTION], 'main\'s built-in compaction group, unchanged')

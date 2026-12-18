@@ -8,6 +8,7 @@
  * model-driven tool call traced in the Session's own log (the assistant message's call id → its tool/result).
  */
 import fs from 'node:fs'
+import os from 'node:os'
 import { ops as t06Ops } from '../t06/world.mjs'
 import { ops as scopedOps } from '../manager/scoped-tools-world.mjs'
 import { A03 } from './names.mjs'
@@ -23,14 +24,24 @@ export function ops(input) {
     ...scopedOps(input),
     ...t06Ops(input),
     /** The deployment: the sandbox policy's default mode and the mounted shell executor's (a confining one has one). */
-    a03Deployment: () => ({ defaultMode: policy()?.defaultMode ?? null, shell: ctx.get(A03.services.shell) !== undefined, shellMode: ctx.get(A03.services.shell)?.sandboxMode ?? null }),
+    a03Deployment: () => ({
+      defaultMode: policy()?.defaultMode ?? null,
+      shell: ctx.get(A03.services.shell) !== undefined, shellMode: ctx.get(A03.services.shell)?.sandboxMode ?? null,
+      /** DSH's filesystem service (ctx.fs) the file tools write through: a confining one reports its sandboxMode. */
+      fs: ctx.get(A03.services.fs) !== undefined, fsMode: ctx.get(A03.services.fs)?.sandboxMode ?? null,
+    }),
+    /**
+     * The platform temp areas DSH's workspace-write grants besides the workspace (dsh-sandbox: canonical /tmp and this
+     * process's os.tmpdir(); dsh-sandbox-local Seatbelt/bwrap the same): a folder inside one cannot show the boundary.
+     */
+    a03TempAreas: () => [...new Set(A03.tempAreas.map((dir) => (dir === null ? os.tmpdir() : dir)).filter((dir) => fs.existsSync(dir)).map((dir) => fs.realpathSync(dir)))],
     /** The policy DSH resolves for one Session, its own override, its `sandbox/mode` events, and its working directory. */
     async a03Policy({ sessionId }) {
       const agent = await world.agentOf(sessionId)
       const resolved = policy().resolve({ session: agent.session })
       const events = (await world.logEvents(sessionId)).filter((e) => e.type === A03.event.sandboxMode).map((e) => e.data?.mode ?? null)
       const cwd = agent.session.header?.cwd ?? null
-      return { mode: resolved.mode, workspaceRoot: resolved.workspaceRoot, realRoot: real(resolved.workspaceRoot), cwd, realCwd: real(cwd), override: policy().overrideOf(agent.session) ?? null, modeEvents: events }
+      return { mode: resolved.mode, workspaceRoot: resolved.workspaceRoot, realRoot: real(resolved.workspaceRoot), cwd, realCwd: real(cwd), override: policy().overrideOf(agent.session) ?? null, modeEvents: events, additionalWritableRoots: resolved.additionalWritableRoots ?? [] }
     },
     /** Per name: whether the Agent's scope resolves it (registry get) and how often its getAll lists it. */
     async a03Resolve({ sessionId, names }) {
