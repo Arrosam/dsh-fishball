@@ -26,7 +26,7 @@ import { installDirectReplies } from './direct-reply.js'
 import { mcpSettled } from './mcp-ready.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
 
-const MANAGER_SESSION = Object.freeze({
+export const MANAGER_SESSION = Object.freeze({
   preset: 'fishball',
   /** The one sandbox and approval policy Fishball's session is hard-wired to (8.4, D8). */
   policy: Object.freeze({ sandbox: 'read-only', approval: 'ask' }),

@@ -103,14 +103,19 @@ export interface FishballInstance extends FishballTargetBound {
    */
   readonly taskPort?: { register(port: FishballTaskPort): () => void }
   /**
-   * Additive in v2 (S03): the one ordinary Session of a board task, created only by the task board
-   * (its traced caller must be the board producer, else `wake-invalid`). `cwd` must be absolute and
-   * `taskId` non-blank (TypeError before any Session exists). Every `manager.registerTaskSetup` setup
-   * runs once on the new Session with `{role: 'task', sessionId, taskId}`; main-only setups never do.
-   * `handle.dispose()` (DSH's AgentHandle) releases that task's setups and no other session's.
+   * Additive in v2 (S03, S04): hand a new board task to its one ordinary Session, only for the task board
+   * (its traced caller must be the board producer, else `wake-invalid`). `taskId` must be one non-blank path
+   * segment and `brief` a non-empty array of content blocks (TypeError before any Session exists). Core creates
+   * the Session in `<home>/fishball/tasks/<taskId>`; every `manager.registerTaskSetup` setup runs once on it
+   * with `{role: 'task', sessionId, taskId}` (main-only setups never do). Core then binds the card through the
+   * held port's `bindTaskSession` and, once bound, hands the Session `brief` as its first ordinary user message
+   * (`TASK_BRIEF`), resolving without waiting for that turn. A bind that fails (no port: `task-session-unavailable`;
+   * a port refusal: its code; anything else: `task-session-unbound`) rejects with that `code` after disposing the
+   * new Agent, which gets no brief. `handle.dispose()` (DSH's AgentHandle) releases that task's setups and no
+   * other session's.
    */
   readonly taskSessions?: {
-    create(request: { readonly cwd: string; readonly taskId: string }): Promise<{ readonly sessionId: string; readonly handle: { readonly agent: { readonly id: string }; dispose(): Promise<void> } }>
+    create(request: { readonly taskId: string; readonly brief: readonly unknown[] }): Promise<{ readonly sessionId: string; readonly handle: { readonly agent: { readonly id: string }; dispose(): Promise<void> } }>
   }
   /**
    * Additive in v2 (bound task ids, DESIGN §41.1): register a tool of a task session's role. `tools` is
