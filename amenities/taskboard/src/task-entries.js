@@ -64,7 +64,7 @@ export const TASK_OPERATIONS = Object.freeze([
    */
   Object.freeze({
     name: TOOL.submitOwn,
-    description: 'Submit your own task for the owner\'s final acceptance when its work is finished. Your task becomes awaiting_review with your review; only the owner approves it or sends it back, and a send-back reaches you with their reason, after which you continue and submit again. Refused, changing nothing, while a procedure step is unfinished, while an attached work session is running, waiting or in an unknown state, or on a closed task. It changes only your own task.',
+    description: 'Submit your own task for the owner\'s final acceptance when its work is finished. Your task becomes awaiting_review with your review; only the owner approves it or sends it back, and a send-back reaches you with their reason, after which you continue and submit again. Submitting again while it awaits review replaces your pending review, and the owner\'s decision on the earlier one is then refused. Refused, changing nothing, while a procedure step is unfinished, while an attached work session is running, waiting or in an unknown state, or on a closed task. It changes only your own task.',
     fields: Object.freeze({
       review: `Required: {whatToReview, howToVerify}. whatToReview: what the owner is accepting; howToVerify: the steps or evidence they can use to check it (each nonblank, up to ${REVIEW.text.max} characters).`,
       expectedVersion: OWN_FIELD.expectedVersion,

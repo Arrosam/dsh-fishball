@@ -261,7 +261,8 @@ unfinished or unopened procedure `PROCEDURE_INCOMPLETE`, a running, waiting or u
 review (`review`, `review.whatToReview`, `review.howToVerify`: each 1–2000 code points after trimming) and every
 attached work session verified idle (`REVIEW_SESSION_BUSY`, `REVIEW_UNAVAILABLE`). The task Session's own running turn
 is not a work session. Success answers `{ok: true, task}` like `taskboard_read_own`, the card `awaiting_review` with a
-new review id; it wakes nobody. A refusal writes nothing. The owner's Send back of a card with its own task Session
+new review id; it wakes nobody. A submission while the card already awaits review re-files it, as `taskboard_update`
+does: the new id replaces the pending one, whose owner decision is then `REVIEW_REPLACED`. A refusal writes nothing. The owner's Send back of a card with its own task Session
 goes to that Session alone (§3.1 Send back).
 
 | Operation | Main | Task |
