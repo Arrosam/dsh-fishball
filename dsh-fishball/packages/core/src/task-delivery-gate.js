@@ -192,8 +192,11 @@ export function installTaskDeliveryGate(ctx, { admission, logger, driver }) {
       if (message?.id === undefined || !hasInput(message)) return
       const verdict = refuseSession(agent.id)
       if (verdict.ok) {
-        tracked.set(message.id, identityKey(verdict))
-        tagInserted(agent, message.id, verdict)
+        const key = identityKey(verdict)
+        const known = tracked.get(message.id)
+        tracked.set(message.id, key)
+        // A suspended message restored on rollback keeps its existing tag; only a fresh insertion is tagged.
+        if (known !== key) tagInserted(agent, message.id, verdict)
         return
       }
       if (verdict.reason === TASK_ADMISSION.reason.absent) return
@@ -327,7 +330,17 @@ export function installTaskDeliveryGate(ctx, { admission, logger, driver }) {
   }, { prepend: true })
   return Object.freeze({
     suspend,
-    restore: (agent) => restoreStash(agent, undefined, true),
-    discard: (agent) => { stashOf(agent).clear(); return 0 },
+    restore: (agent) => {
+      const verdict = refuseSession(agent.id)
+      const key = typeof verdict.taskId === 'string' && Number.isSafeInteger(verdict.generation) ? identityKey(verdict) : undefined
+      return key === undefined ? 0 : restoreStash(agent, key)
+    },
+    discard: (agent) => {
+      const stash = stashOf(agent)
+      let discarded = 0
+      for (const entries of stash.values()) discarded += entries.length
+      stash.clear()
+      return discarded
+    },
   })
 }

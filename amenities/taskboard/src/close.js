@@ -178,7 +178,8 @@ export function createCloseService({ board, instance, scheduler }) {
       const withdrawal = select === undefined ? await withdrawCards(instance, board.read().tasks.find((task) => task.id === taskId)) : undefined
       if (select === undefined) {
         // L00: suspend the task Session's pending inbox input before the first stop (handed queue work returns to pending;
-        // parked foreign input is removed). Older cores have no member; the admission gates still refuse old input.
+        // parked foreign input is held and restored by restoreInput below when the close refuses or is overtaken).
+        // Older cores have no member; the admission gates still refuse old input.
         try { await instance()?.[HOST.taskSessions]?.withdrawInput?.(taskId) } catch { /* fail-closed gates still apply */ }
       }
       const plan = closePlan(board.read(), taskId, select)

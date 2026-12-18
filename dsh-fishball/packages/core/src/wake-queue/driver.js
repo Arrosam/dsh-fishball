@@ -947,8 +947,9 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
      * L00: suspend a task Session's pending undelivered input (its next-turn/next-step inbox) without admitting it.
      * A message this lane handed is removed from the inbox silently and returned to the lane's pending set with its
      * stored deadline (the Q04 held contract: never dismissed as a user Stop, so a refused/overtaken close keeps it);
-     * any other pending input (a schedule notice, a restored copy or a direct message already in the inbox) is removed.
-     * `match(messageId)` limits which pending messages are suspended. Returns how many were removed.
+     * foreign pending input (a schedule notice, a restored copy or a direct message in the inbox) is left for the
+     * caller's own suspension by default and removed only with `foreign: 'remove'`. `match(messageId)` limits which
+     * pending messages are handled. Returns how many were removed from the inbox.
      */
     suspendInbox(agent, { match = () => true, foreign = 'keep' } = {}) {
       const lane = existingLaneOf(agent)
