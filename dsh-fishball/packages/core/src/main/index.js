@@ -9,7 +9,8 @@
  * Composition, in order:
  * 1. the durable tables (identity records, acceptance ledger, question cards, target records and
  *    tool bindings), each closed with the row;
- * 2. the durable wake queue, driver and one manager session, before anything that reads its model;
+ * 2. the durable wake queue, driver and one manager session, before anything that reads its model, and
+ *    the board's task-session factory, whose Sessions run the task role's setups (S03);
  * 3. the interception service (F-INTERCEPT) and Fishball's own question cards, once for every target;
  * 4. the target collection (src/targets/, MULTI-1): one link with its credentials, Connect, pairing,
  *    façade and poll pipeline per target epoch (PLAN-MULTI D01), the web callback (Q-A3 B) shared
@@ -62,6 +63,8 @@ import { isPluginNoticeFrom } from '../manager/notice-source.js'
 import { registerMessageTools } from '../manager/message-user.js'
 import { createManagerService, RETIRED_MAIL } from '../manager/service.js'
 import { createManagerSession } from '../manager/session.js'
+import { createTaskSessions } from '../manager/task-session.js'
+import { TASK_SESSIONS, createTaskSessionsMember } from '../manager/task-sessions-member.js'
 import { PENDING_REQUESTS, watchPendingRequests } from '../manager/pending-requests.js'
 import { attachPrivateSkills } from '../manager/skills.js'
 import { createPageStream } from '../page/stream.js'
@@ -183,6 +186,9 @@ export async function apply(ctx, config) {
     },
   })
   service.bind(session)
+  // Board tasks' Sessions (DESIGN §41.1, S01/S03): on main's current model, each role-initialised by the
+  // service's task setup with the id the board preset. Only the board reaches it (task-sessions-member.js).
+  const taskSessions = createTaskSessionsMember(ctx, createTaskSessions(ctx, { model: () => session.currentModel(), setup: service.setupTask }))
   ctx.effect(() => () => { driver.close(); session.close(); service.close() })
   await service.start()
   const legacy = service.legacyJournal()
@@ -318,6 +324,8 @@ export async function apply(ctx, config) {
     get events() { return events.service },
     get [BOARD_QUEUE.member]() { return boardQueue },
     get [DIRECT_CHANNELS.member]() { return channels.service },
+    // Additive in apiVersion 2 (S03): the board's task-session creation (task-sessions-member.js).
+    get [TASK_SESSIONS.member]() { return taskSessions },
     waiting: Object.freeze({ register: waiting.register }),
     // Additive in apiVersion 2: the task board's one port (contracts `taskPort`).
     taskPort: Object.freeze({ register: taskPorts.register }),

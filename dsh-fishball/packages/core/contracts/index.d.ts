@@ -20,6 +20,7 @@
  *   `fishball-shared/wake-source` (wire words, decoder) and `constants.js` `WAKE_QUEUE` (core's delay).
  * - Required task start (2026-12-16): `fishballInstance.taskPort` and the task board's port, its
  *   pre-check and its attach after a start (below). Runtime values: `constants.js` `TASK_START`.
+ * - Role setup (S03, 2026-12-18): `fishballInstance.taskSessions` (below).
  */
 export type {
   FishballInstanceEvents, InterceptRegistration, InterceptHandler, InterceptControl, InterceptedEvent,
@@ -94,6 +95,16 @@ export interface FishballInstance extends FishballTargetBound {
    * (`TASK_START.tools`) is refused `board-not-loaded`, which is retryable; it is never let through.
    */
   readonly taskPort?: { register(port: FishballTaskPort): () => void }
+  /**
+   * Additive in v2 (S03): the one ordinary Session of a board task, created only by the task board
+   * (its traced caller must be the board producer, else `wake-invalid`). `cwd` must be absolute and
+   * `taskId` non-blank (TypeError before any Session exists). Every `manager.registerTaskSetup` setup
+   * runs once on the new Session with `{role: 'task', sessionId, taskId}`; main-only setups never do.
+   * `handle.dispose()` (DSH's AgentHandle) releases that task's setups and no other session's.
+   */
+  readonly taskSessions?: {
+    create(request: { readonly cwd: string; readonly taskId: string }): Promise<{ readonly sessionId: string; readonly handle: { readonly agent: { readonly id: string }; dispose(): Promise<void> } }>
+  }
 }
 
 // ------------------------------------------------------------------------- required task start
