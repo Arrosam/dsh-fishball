@@ -228,18 +228,20 @@ const FRESH = { sessionId: U06.manager, directReply: boundaryOf(U06.manager) }
 /** Bound on lookup rounds while answering everything pending (a page that never stops looking up fails). */
 const MAX_ROUNDS = 4
 
-/** Answer every held lookup, including ones issued in reply, oldest first unless `pick` chooses; `body(call)` answers each. */
-async function drain(h, body, pick = (pending) => pending[0]) {
+/** Answer every held lookup oldest first, including ones issued in reply; `body(call)` answers each, `before()` runs before each answer. */
+async function drain(h, body, before = () => {}) {
   for (let round = 0; h.pending().length > 0; round += 1) {
     assert.ok(round < MAX_ROUNDS, 'the page settles on one lookup answer')
-    const call = pick(h.pending())
+    before()
+    const [call] = h.pending()
     await h.answer(call, body(call))
   }
 }
-// Decision table for a lookup issued before the latest replacement (stale) and the one for the new window (fresh).
+// The body of a lookup issued before the latest replacement (stale), answered in issue order: the page keeps one
+// lookup in flight, so the stale answer always arrives before the one for the new window (fresh).
 const STALE = Object.freeze([
-  Object.freeze({ id: 'another Session with no boundary, answered first', body: () => ({ sessionId: U06.other, directReply: null }), staleFirst: true }),
-  Object.freeze({ id: 'a later cutoff that would hide the direct reply, answered last when possible', body: (lastSeq) => ({ sessionId: U06.manager, directReply: boundaryOf(U06.manager, lastSeq, C.turn.later) }), staleFirst: false }),
+  Object.freeze({ id: 'another Session with no boundary', body: () => ({ sessionId: U06.other, directReply: null }) }),
+  Object.freeze({ id: 'a later cutoff that would hide the direct reply', body: (lastSeq) => ({ sessionId: U06.manager, directReply: boundaryOf(U06.manager, lastSeq, C.turn.later) }) }),
 ])
 
 for (const stale of STALE) {
@@ -252,12 +254,7 @@ for (const stale of STALE) {
     const issuedBefore = h.gets()
     await replace('second replacement, with the first re-read still in flight')
     const isStale = (call) => h.lookup.calls.indexOf(call) < issuedBefore
-    // Whichever order the answers can arrive in (a page may hold its next re-read until the in-flight one answers).
-    const pick = (pending) => pending.find((call) => isStale(call) === stale.staleFirst) ?? pending[0]
-    await drain(h, (call) => (isStale(call) ? stale.body(j.lastSeq()) : FRESH), (pending) => {
-      continuous('before answering a lookup')
-      return pick(pending)
-    })
+    await drain(h, (call) => (isStale(call) ? stale.body(j.lastSeq()) : FRESH), () => continuous('before answering a lookup'))
     continuous('after every answer')
     assert.equal(h.gets() - issuedBefore, 1, 'the second replacement is re-read exactly once')
     h.lookup.hold = false

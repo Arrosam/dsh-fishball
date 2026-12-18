@@ -74,7 +74,8 @@ export function eventSource(initial = []) {
     getSnapshot: () => snapshot,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
     replace(next, hasMore = false) { entries = [...next]; publish(hasMore, { kind: 'replace', entries: [...next] }) },
-    append(...added) { entries = [...entries, ...added]; publish(snapshot.hasMore, { kind: 'append', entries: added }) },
+    /** Appends each entry as its own change, as DSH's MutableSessionEventSource.append publishes one entry per change. */
+    append(...added) { for (const entry of added) { entries = [...entries, entry]; publish(snapshot.hasMore, { kind: 'append', entries: [entry] }) } },
     /** DSH's settle-assistant change: a streamed assistant attempt settles (optionally into a durable entry). */
     settleAssistant(attemptId, entry) {
       if (entry) entries = [...entries, entry]
