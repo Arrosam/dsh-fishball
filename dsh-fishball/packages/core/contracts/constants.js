@@ -485,8 +485,15 @@ export const TASK_TOOL = Object.freeze({
  * A task session's work-session tools (index.d.ts `taskTools.mountWork`, `FishballTaskSessionPort.workSession`;
  * DESIGN §41.1, split task W01).
  * - `tools`: the connector tools a task is offered on each target, and no others: the guarded start
- *   (`TASK_START`) and the three follow-ups on a worker it already holds. No session list, release, redirect
- *   or raw tool: knowing a worker's id never grants control of it;
+ *   (`TASK_START`), the three follow-ups on a worker it already holds and (W03) the two answers to a request
+ *   one of its workers raised. No session list, release, redirect, prompt or raw tool: knowing a worker's id
+ *   never grants control of it;
+ * - `answers`: each answer tool's argument naming the request it answers (the connector's `approvalId` /
+ *   `questionId`, both the request's `payload.approvalId`), and `offerArgument`, the offer id it names. A task's
+ *   answer is sent only for the latest revision Fishball received of a request it routed to that task under the
+ *   worker's current binding, still unanswered, unsettled and unretired; otherwise it is refused `MCP.refusal.expired`
+ *   (not that offer, not the caller's, an earlier binding's) or `MCP.refusal.alreadySettled` (answered, settled or
+ *   retired), with nothing sent;
  * - `refusal.notBound`: the board port's answer when the named worker is not an active binding of that task on
  *   that target epoch, or the call's step is not exactly the binding's (missing, extra or different). Spelled as fishball-taskboard spells it (its
  *   constants/transitions.js `CODE.workSessionNotBound`), because the port passes it on unchanged.
@@ -497,7 +504,11 @@ export const TASK_WORK = Object.freeze({
     sessionMessage: MCP.tools.sessionMessage,
     sessionRead: MCP.tools.sessionRead,
     sessionStop: MCP.tools.sessionStop,
+    approvalAnswer: MCP.tools.approvalAnswer,
+    questionAnswer: MCP.tools.questionAnswer,
   }),
+  answers: Object.freeze({ [MCP.tools.approvalAnswer]: 'approvalId', [MCP.tools.questionAnswer]: 'questionId' }),
+  offerArgument: 'offerId',
   refusal: Object.freeze({ notBound: 'WORK_SESSION_NOT_BOUND' }),
 })
 

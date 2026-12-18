@@ -192,6 +192,18 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       if ((stepId ?? null) !== boundStep) throw refusal(CODE.workSessionNotBound, WORKER.stepField)
       return { ok: true, bindingId: binding.bindingId, stepId: boundStep }
     }),
+    /**
+     * The task that owns a worker (W03): the one active binding of exactly this worker on exactly this target epoch
+     * (a worker key has at most one, tasks.js attach), read from the board as it is now, or null. Core routes each
+     * connector event a worker raises to that task's own Session by it. Synchronous like the session lookups above,
+     * since core asks it on its delivery path; malformed arguments answer null, as an unbound worker does.
+     */
+    workOwner(args) {
+      if (!isRecord(args)) return null
+      const key = sessionKey(args)
+      const binding = activeBindings(store.read()).find((item) => sessionKey(item) === key)
+      return binding === undefined ? null : { taskId: binding.taskId, stepId: binding.stepId ?? null, bindingId: binding.bindingId }
+    },
   })
 
   function detachSession(args) {

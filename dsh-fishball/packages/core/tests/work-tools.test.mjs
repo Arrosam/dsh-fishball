@@ -51,6 +51,12 @@ import { WORK_WORLD as WW } from './work-tools/names.mjs'
 const RAW = Object.freeze({ start: 'session_start', message: 'session_message', read: 'session_read', stop: 'session_stop' })
 const FOLLOW_UPS = Object.freeze([RAW.message, RAW.read, RAW.stop])
 const WORK_TOOLS = Object.freeze(Object.values(RAW))
+/**
+ * W03 (R4, 2026-12-18) widened the task's offer: the four work tools plus the target's two answer tools. The call rows
+ * below still exercise the four W01 tools; only the offered-set rows (K, MOUNT-EP-01, MOUNT-ST-01) read this list.
+ */
+const ANSWER_TOOLS = Object.freeze([K1.TOOL.approvalAnswer, K1.TOOL.questionAnswer])
+const TASK_TOOLS = Object.freeze([...WORK_TOOLS, ...ANSWER_TOOLS])
 const CODE = Object.freeze({
   required: 'task-id-required', notOwned: 'task-not-owned', notBound: 'WORK_SESSION_NOT_BOUND',
   boardNotLoaded: 'board-not-loaded', failed: 'operation-failed',
@@ -67,7 +73,7 @@ const W01 = Object.freeze({
   nobody: 'fbtest-w01-nobody', oldEpoch: 'e-fbtestw01oldepochaa',
   refusalName: 'TaskToolRefusal',
   /** Connector tools besides the four that a task must never be offered (requirement item 1). */
-  withheld: Object.freeze([K1.TOOL.sessionsList, K1.TOOL.sessionRelease, K1.TOOL.sessionRedirect, K1.TOOL.approvalAnswer, K1.TOOL.attachmentRead, K1.TOOL.approvalsList, K1.TOOL.attachmentPut, K1.TOOL.workspacesList]),
+  withheld: Object.freeze([K1.TOOL.sessionsList, K1.TOOL.sessionRelease, K1.TOOL.sessionRedirect, K1.TOOL.attachmentRead, K1.TOOL.approvalsList, K1.TOOL.attachmentPut, K1.TOOL.workspacesList]),
   budget: Object.freeze({ connectMs: 60_000, toolsMs: 30_000, quietMs: 700, quietBudgetMs: 15_000, pollMs: 100 }),
 })
 const OPTIONS = Object.freeze({ timeout: 300_000 })
@@ -250,23 +256,23 @@ async function waitNames(sessionId, wanted) {
 
 // ---------------------------------------------------------------------------------------- contract
 
-test('W01-K contract: fishball-core/contracts TASK_WORK names the four connector tools and the WORK_SESSION_NOT_BOUND refusal', async () => {
+test('W01-K contract (updated, W03 R4): fishball-core/contracts TASK_WORK names the four work tools and the two answer tools, and the WORK_SESSION_NOT_BOUND refusal', async () => {
   const { TASK_WORK } = await import('fishball-core/contracts')
   assert.equal(TASK_WORK?.refusal?.notBound, CODE.notBound)
-  assert.deepEqual({ ...TASK_WORK.tools }, { sessionStart: RAW.start, sessionMessage: RAW.message, sessionRead: RAW.read, sessionStop: RAW.stop })
+  assert.deepEqual({ ...TASK_WORK.tools }, { sessionStart: RAW.start, sessionMessage: RAW.message, sessionRead: RAW.read, sessionStop: RAW.stop, approvalAnswer: K1.TOOL.approvalAnswer, questionAnswer: K1.TOOL.questionAnswer })
 })
 
 // ------------------------------------------------------------------------------------------- mount
 
-test('W01-MOUNT-EP-01 offered set: A, B and U are each offered exactly the four work tools of X and Y (nothing else of a connector), named as main names them; mountWork answers a disposer', OPTIONS, async () => {
+test('W01-MOUNT-EP-01 offered set (updated, W03 R4): A, B and U are each offered exactly the four work tools and the two answer tools of X and Y (nothing else of a connector), named as main names them; mountWork answers a disposer', OPTIONS, async () => {
   ready()
-  const wanted = expectedNames(['x', 'y'])
+  const wanted = expectedNames(['x', 'y'], TASK_TOOLS)
   for (const [who, id] of [['A', W.A], ['B', W.B], ['U', W.U]]) {
     const m = W.mounted[who]
     assert.equal(m.dispose, 'function', who + ': mountWork answers the disposer')
     const now = await waitNames(id, wanted)
     const offered = now.filter((n) => !m.before.includes(n))
-    assert.deepEqual([...offered].sort(), [...wanted].sort(), who + ': the mounted tools are exactly the four of each current target')
+    assert.deepEqual([...offered].sort(), [...wanted].sort(), who + ': the mounted tools are exactly the six of each current target')
     for (const key of ['x', 'y']) for (const raw of W01.withheld) assert.equal(now.includes(nameOf(key, raw)), false, who + ': ' + raw + ' of ' + key + ' is not offered')
     for (const n of wanted) assert.ok(W.mainBefore.includes(n), who + ': ' + n + ' is the name main\'s scope gets for that tool')
   }
@@ -291,15 +297,15 @@ test('W01-MOUNT-EP-02 declaration: each work tool declares taskId as a required 
   }
 })
 
-test('W01-MOUNT-ST-01 future target, unlisted tools: P connected after the mount (listing only session_start and session_message) adds exactly those two to A; main offers the same two', OPTIONS, async () => {
+test('W01-MOUNT-ST-01 future target, unlisted tools (updated, W03 R4): P connected after the mount (listing every connector tool but session_read and session_stop) adds exactly its listed task tools to A (session_start, session_message, approval_answer, question_answer); main offers the same', OPTIONS, async () => {
   ready()
   const listed = connectorTools(K1.TOOLS).filter((t) => ![RAW.read, RAW.stop].includes(t.name))
   W.fakes.p = await fakeTarget(W01.target.p, listed)
   W.views.p = await connect(W.fakes.p)
-  const wanted = expectedNames(['p'], [RAW.start, RAW.message])
+  const wanted = expectedNames(['p'], [RAW.start, RAW.message, ...ANSWER_TOOLS])
   const now = await waitNames(W.A, wanted)
   const offered = now.filter((n) => !W.mounted.A.before.includes(n))
-  assert.deepEqual([...offered].sort(), [...expectedNames(['x', 'y']), ...wanted].sort(), 'A: X, Y and P\'s two listed tools')
+  assert.deepEqual([...offered].sort(), [...expectedNames(['x', 'y'], TASK_TOOLS), ...wanted].sort(), 'A: X\'s and Y\'s six and P\'s listed four (its two work tools and the two answer tools)')
   for (const raw of [RAW.read, RAW.stop]) assert.equal(now.includes(nameOf('p', raw)), false, raw + ' of P is not listed, so not offered')
   const main = names(await W.h.call('managerTools'))
   for (const n of wanted) assert.ok(main.includes(n), 'main offers ' + n)

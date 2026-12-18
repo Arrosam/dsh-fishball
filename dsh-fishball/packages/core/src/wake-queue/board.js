@@ -50,8 +50,11 @@ export function boardCallerOf(ctx, service, self, member) {
  * - `setSource(view)`: registers, replaces or (undefined) withdraws the board's source view. A
  *   registered view is also withdrawn when the registering plugin's context goes away.
  * A missing view must defer board work, not authorize it or acknowledge its outcomes.
+ * `opened(isLive)` (W03) is told of each authenticated `open()` call, with that caller's liveness: the board is then
+ * starting and will register its task port, so work events wait for it instead of going to main
+ * (wake-queue/recipients.js `ownerOfWork`).
  */
-export function createBoardQueue({ ctx, driver, queue, migration, journal, imported, warn }) {
+export function createBoardQueue({ ctx, driver, queue, migration, journal, imported, warn, opened = () => {} }) {
   observeProducers(ctx)
   const board = (record) => record.origin === WAKE_ORIGIN.board
   const pendingOwned = (dedupeKey) => queue.pending().some((record) => board(record) && record.key === dedupeKey)
@@ -96,7 +99,8 @@ export function createBoardQueue({ ctx, driver, queue, migration, journal, impor
   const service = Object.freeze({
     [NOTICES.tracker]: NOTICES.trackerOptions,
     async open() {
-      const { caller, assertLive } = boardCaller(this, BOARD_QUEUE.open)
+      const { caller, assertLive, isLive } = boardCaller(this, BOARD_QUEUE.open)
+      opened(isLive)
       await imported
       assertLive()
       const guarded = (fn) => (...args) => { assertLive(); return fn(...args) }

@@ -24,9 +24,20 @@
  *   replays it (ARCH "Settle": retain terminal keys until the projections are durable), instead of
  *   acknowledging a ledger move that never landed.
  *
+ * W03 (DESIGN §41.1): a work event goes to the task that owns its worker, never main. Before a record is first
+ * queued, its owner is decided once by `ownerOf` (the board's active binding of `sourceSessionId` on the record's
+ * target epoch) and written to its ledger record (`WORK_ROUTE.field`): a task-owned record is queued only on that
+ * task's lane (`enqueueForTask`), any other on main's (`enqueueWake`). Because the owner is durable before the
+ * queue write, a replay, a recovery or a later binding change re-queues it under the same owner (the queue's
+ * identity includes the lane), never a second copy elsewhere. A record queued on main's lane before owners were
+ * decided (no owner in the ledger) and now routed to a task has that main item withdrawn by the `enqueueForTask`
+ * port (main/index.js), and `inLane` keeps it from showing meanwhile. An owner that cannot be read yet (the board
+ * is starting and has no port yet) is not guessed: the record waits in `unpublished` until `republish` or the
+ * next record.
+ *
  * One request, one wake (the user, 2026-12-08; ARCH "Connector": request validity, not wake
  * supersession): an answerable event (one with an `offer`) is matched to the others of its request
- * by its target epoch and `payload.approvalId`:
+ * by its target epoch, its worker (`sourceSessionId`, W03) and `payload.approvalId`:
  * - a revision Fishball already holds (queued, handed or admitted), or an older one, is not new
  *   work: it is discarded (`REASON.duplicateOffer`) and never enqueued;
  * - a newer revision replaces every older one still queued and unhanded: those are discarded
@@ -45,9 +56,9 @@
  * `recover`; without it, `recover` enqueues every live `fishball` record as before.
  */
 import { REASON, STATE, TEXT } from '../../contracts/constants.js'
-import { LOG } from './constants.js'
+import { LOG, WORK_ROUTE } from './constants.js'
 import { codeOf } from './diagnostics.js'
-import { CONNECTOR_WAKE, wakes, wakeInputOf } from './wake.js'
+import { CONNECTOR_WAKE, taskOwnerOf, wakes, wakeInputOf } from './wake.js'
 
 const OUTCOME = CONNECTOR_WAKE.outcome
 /**
@@ -57,13 +68,14 @@ const OUTCOME = CONNECTOR_WAKE.outcome
 const LEGACY_IMPORT = Object.freeze({ source: 'connector-ledger' })
 
 /**
- * An answerable record's request key (the header's "one request, one wake"): its target epoch and
- * the descriptor's `approvalId`, which every revision keeps (K1 offer id `<approvalId>.r<revision>`);
- * undefined for any other event.
+ * An answerable record's request key (the header's "one request, one wake"): its target epoch, the worker that
+ * raised it (W03) and the descriptor's `approvalId`, which every revision keeps (K1 offer id
+ * `<approvalId>.r<revision>`); undefined for any other event.
  */
-function requestKeyOf(record) {
+export function requestKeyOf(record) {
   const request = record.event.offer !== undefined ? record.event.payload?.approvalId : undefined
-  return typeof request === 'string' ? JSON.stringify([record.event.source.targetId, record.event.source.endpointEpoch, request]) : undefined
+  return typeof request === 'string'
+    ? JSON.stringify([record.event.source.targetId, record.event.source.endpointEpoch, record.event.sourceSessionId, request]) : undefined
 }
 const revisionOf = (record) => record.event.offer.revision
 const textBlock = (text) => [{ type: TEXT.blockType, text }]
@@ -73,13 +85,17 @@ const textBlock = (text) => [{ type: TEXT.blockType, text }]
  * `recordKeyOf`); the raw `eventId` is only logged and shown.
  * @param options.ledger - the acceptance ledger (ledger.js).
  * @param options.enqueueWake - core's queue port, `(CoreWakeInput) => Promise<void>`: resolves once
- *   the occurrence is durably recorded (an idempotent replay included).
+ *   the occurrence is durably recorded on main's lane (an idempotent replay included).
+ * @param options.enqueueForTask - `(taskId, CoreWakeInput) => Promise<void>`: the same on that task's own lane
+ *   (wake-queue/recipients.js); rejects when the task has no Session to address.
+ * @param options.ownerOf - `(event) => TaskWorkOwner | null`: the task owning the event's worker now, or null
+ *   for main (no worker, an unbound one, or a task without its own Session); throws when it cannot be told yet.
  * @param options.present - `(event) => ContentBlock[]`: the model-facing framing of one event (the
  *   bridge's untrusted block; owned by the wiring, not by this module).
  * @param options.live - `(source) => boolean`: whether an event's target epoch is current.
  * @param options.logger - `{info, warn}` background log; never given payloads.
  */
-export function createDelivery({ ledger, enqueueWake, present, live = () => true, logger }) {
+export function createDelivery({ ledger, enqueueWake, enqueueForTask, present, ownerOf = () => null, live = () => true, logger }) {
   /**
    * Keys this run enqueued (or is enqueuing) and not settled for good, so one record is published
    * once even when the interception's recovery moves it here before `recover` reads the ledger.
@@ -180,10 +196,28 @@ export function createDelivery({ ledger, enqueueWake, present, live = () => true
     return false
   }
 
-  /** Enqueue one record; on failure it waits in `unpublished` for the next attempt. */
+  const routed = (record) => Object.hasOwn(record, WORK_ROUTE.field)
+
+  /**
+   * The record of `key` with its owner decided (the header): read once and written before any queue write. A
+   * record that left `fishball` meanwhile keeps none and is answered as it is (the caller skips it).
+   */
+  async function withOwner(key) {
+    const record = ledger.get(key)
+    if (routed(record)) return record
+    const owner = ownerOf(record.event)
+    await ledger.move(key, (current) => current.state === STATE.fishball && !routed(current), () => ({ [WORK_ROUTE.field]: owner }))
+    return ledger.get(key)
+  }
+
+  /** Enqueue one record on its owner's lane; on failure (an owner not readable yet included) it waits in `unpublished`. */
   async function enqueue(key) {
     try {
-      await enqueueWake(wakeInputOf(ledger.get(key)))
+      const record = await withOwner(key)
+      if (!routed(record)) return true
+      const taskId = taskOwnerOf(record)
+      const input = wakeInputOf(record)
+      await (taskId === undefined ? enqueueWake(input) : enqueueForTask(taskId, input))
       return true
     } catch (error) {
       logger?.warn(LOG.deliverFailed, ledger.get(key)?.eventId, codeOf(error))
@@ -191,8 +225,19 @@ export function createDelivery({ ledger, enqueueWake, present, live = () => true
     }
   }
 
+  /**
+   * Flushes run one at a time (W03): a record a running flush puts back in `unpublished` (its owner not readable yet)
+   * is then seen by the next one, `republish` included, instead of being missed by a flush that started meanwhile.
+   */
+  let flushing = Promise.resolve()
+  function flush(keys) {
+    const run = flushing.then(() => flushNow(keys))
+    flushing = run.catch(() => {})
+    return run
+  }
+
   /** Enqueue earlier failures first (in arrival order), then `keys`; a failure keeps the rest's order. */
-  async function flush(keys) {
+  async function flushNow(keys) {
     const waiting = [...unpublished.splice(0), ...keys]
     for (const key of waiting) {
       // After close the rest stays `fishball` in the ledger; the next start's recovery queues it.
@@ -226,11 +271,24 @@ export function createDelivery({ ledger, enqueueWake, present, live = () => true
   const eligibleRecord = (record) => record?.state === STATE.fishball && !superseded.has(record.key) && live(record.event.source)
 
   /**
+   * W03: whether an item may be shown in the lane `target` (the queue record's own target; none: no lane check): an
+   * item whose reference names the task its ledger record names only in a task lane, any other only in main's. Which
+   * task's lane is the queue's (each lane takes only its own records, and a task's lane was addressed by that task);
+   * this keeps a record's content out of main's lane once it is a task's, and out of every task's lane while it is
+   * main's, even if a reference and its record ever disagreed (a pre-W03 main item of a record now routed to a task).
+   */
+  const inLane = (record, ref, target) => target === undefined
+    || (ref[WORK_ROUTE.taskRef] === taskOwnerOf(record) && (taskOwnerOf(record) === undefined) === (target.sessionId === undefined))
+
+  /**
    * Durable facts only (the ledger and the target epochs), never this run's memory but the
    * superseded offers, so a queue item restored from an earlier run is judged the same. Meaningful
    * once `recover` resolved: before that a target epoch may not be live yet.
    */
-  const eligible = (ref) => eligibleRecord(ofRef(ref))
+  const eligible = (ref, target) => {
+    const record = ofRef(ref)
+    return eligibleRecord(record) && inLane(record, ref, target)
+  }
 
   /**
    * The live, eligible legacy work, read without changing the ledger (the coordinator's `collect`).
@@ -255,8 +313,8 @@ export function createDelivery({ ledger, enqueueWake, present, live = () => true
     return { events }
   }
 
-  function render(ref) {
-    if (!eligible(ref)) return undefined
+  function render(ref, target) {
+    if (!eligible(ref, target)) return undefined
     const record = ofRef(ref)
     handed.add(record.key)
     if (!wakes(record.event.type)) return textBlock(TEXT.silentSummary([TEXT.silentLine(record.event)]))
@@ -342,6 +400,13 @@ export function createDelivery({ ledger, enqueueWake, present, live = () => true
     },
     eligible,
     render,
+    /**
+     * W03: queue the records waiting in `unpublished` now (the board's task port was registered, so owners that
+     * could not be read can be). Resolves once tried; never rejects.
+     */
+    async republish() {
+      if (!closed) await flush([])
+    },
     /**
      * @param {readonly object[]} refs - the items' `payloadRef`s.
      * @param {string} outcome - `CONNECTOR_WAKE.outcome`.

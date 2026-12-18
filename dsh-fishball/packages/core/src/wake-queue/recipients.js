@@ -14,6 +14,8 @@
  * A cold task lane is not activated here: resuming a task's Session by its id is S05's. Until then its wakes
  * stay pending and the lane waits quietly (`WAKE_DRIVER.awaitBinding`); the Session's publication binds the
  * lane and checks it.
+ * W03: a connector work event is addressed by the board's active binding of the worker that raised it
+ * (`ownerOfWork`), then by that task's Session as above.
  */
 import { WAKE_REFUSAL } from 'fishball-shared/wake-source'
 import { codeOf } from '../events/diagnostics.js'
@@ -36,8 +38,11 @@ export const WAKE_RECIPIENTS = Object.freeze({
  * @param options.port - `() => FishballTaskSessionPort|undefined`: the task port core holds now (main/index.js).
  * @param options.activateMain - `() => Promise<object>`: the manager's background activation.
  * @param [options.logger] - `{warn}` background log (the driver's).
+ * @param [options.boardStarting] - `() => boolean`: whether a live board opened its queue capability (board.js
+ *   `opened`), so its task port is coming; default never.
  * @returns {Readonly<{activate(target: object): Promise<object>, prepareTask(agentCtx: object, live: object): void,
- *   publishTask(live: object): void, targetOfTask(taskId: string): object, enqueueForTask(taskId: string, events: object|object[]): Promise<void>}>}
+ *   publishTask(live: object): void, targetOfTask(taskId: string): object, enqueueForTask(taskId: string, events: object|object[]): Promise<void>,
+ *   ownerOfWork(event: object): {taskId: string, stepId: string|null, bindingId: string}|null}>}
  *   - `activate`: the driver's `activate` port. Main activates the manager; a task target resolves
  *     `WAKE_DRIVER.awaitBinding` (S05 resumes task Sessions) and never activates main.
  *   - `prepareTask`: in the task role setup of `live` (agentCtx: its Agent scope), after `setupTask`: the driver's
@@ -52,8 +57,16 @@ export const WAKE_RECIPIENTS = Object.freeze({
  *   - `enqueueForTask`: records one CoreWakeInput or an array (queue.js `enqueue`, all or none) for `taskId`'s
  *     Session. Rejects with the refusals above, `wake-invalid` when an input names a target of its own (the
  *     destination is the binding's alone), or the queue's own refusal.
+ *   - `ownerOfWork(event)` (W03): the task owning the worker that raised a connector `event` (`sourceSessionId` on
+ *     the event's own target epoch, the held port's `workOwner`), as `{taskId, stepId, bindingId}`, or null for
+ *     main: no worker, an unbound one, or a task without its own Session (until S04 gives every task one, such a
+ *     task's workers stay main's, as before W03); also null with no board at all (no port, none starting) or a
+ *     port without `workOwner`, since no worker can then be bound to a task. Throws `wake-unavailable` while the
+ *     board is starting but has not registered its port yet (`boardStarting`; the board registers it only after
+ *     core's connector recovery), or the port's read throws or answers malformed: the owner is then not guessed
+ *     (events/delivery.js waits for the port).
  */
-export function createWakeRecipients({ driver, queue, port, activateMain, logger }) {
+export function createWakeRecipients({ driver, queue, port, activateMain, logger, boardStarting = () => false }) {
   /** Task Agents prepared by their role setup and not yet disposed: the only Agents a task lane accepts. */
   const tasks = new WeakSet()
 
@@ -91,6 +104,28 @@ export function createWakeRecipients({ driver, queue, port, activateMain, logger
       try { driver.bind(live, target) } catch (error) { logger?.warn(WAKE_RECIPIENTS.bindFailed, codeOf(error)) }
     },
     targetOfTask,
+    ownerOfWork(event) {
+      const sessionId = event?.sourceSessionId
+      if (typeof sessionId !== 'string' || sessionId === '') return null
+      const held = port()
+      if (held === undefined && boardStarting()) throw wakeRefusal(WAKE_REFUSAL.unavailable)
+      if (typeof held?.workOwner !== 'function' || typeof held.taskSessionIdFor !== 'function') return null
+      let owner
+      try { owner = held.workOwner({ targetId: event.source.targetId, endpointEpoch: event.source.endpointEpoch, sessionId }) } catch (error) {
+        throw wakeRefusal(WAKE_REFUSAL.unavailable, error)
+      }
+      if (owner === null) return null
+      if (!isTaskId(owner?.taskId) || typeof owner.bindingId !== 'string' || !(owner.stepId === null || typeof owner.stepId === 'string')) {
+        throw wakeRefusal(WAKE_REFUSAL.unavailable)
+      }
+      // The one rule for "has its own Session" is the addressing one: a task `targetOfTask` refuses `wake-invalid` has
+      // none, so its worker stays main's; an unreadable port (`wake-unavailable`) is passed on.
+      try { targetOfTask(owner.taskId) } catch (error) {
+        if (error?.code === WAKE_REFUSAL.invalid) return null
+        throw error
+      }
+      return Object.freeze({ taskId: owner.taskId, stepId: owner.stepId, bindingId: owner.bindingId })
+    },
     async enqueueForTask(taskId, events) {
       const target = targetOfTask(taskId)
       const inputs = Array.isArray(events) ? events : [events]
