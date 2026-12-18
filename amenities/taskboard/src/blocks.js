@@ -108,7 +108,8 @@ export const projectedFeedback = Object.freeze({
 export const linkedFeedback = (isOpen) => Object.freeze({
   fields: FEEDBACK.linkedHook,
   hook({ cardId, questionId }, field, id) {
-    if (!nonblank(cardId) || !nonblank(questionId) || !isOpen({ cardId, questionId })) throw refusal(CODE.questionNotOpen, field + FEEDBACK.hookField)
+    if (!nonblank(cardId) || !nonblank(questionId)) invalid(field + FEEDBACK.hookField)
+    if (!isOpen({ cardId, questionId })) throw refusal(CODE.questionNotOpen, field + FEEDBACK.hookField)
     return { kind: HOOK.feedback, requestId: id, [FEEDBACK.cardField]: { cardId, questionId } }
   },
 })
