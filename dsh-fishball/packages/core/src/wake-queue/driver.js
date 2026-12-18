@@ -3,9 +3,10 @@
  * driver", "Linearization point", "Direct-message drain"): the ONE place that decides when Fishball
  * is idle and starts an automatic turn. Producers only enqueue (queue.js); nothing else sends.
  *
- * - Binding: it follows only the current published manager agent (`bind` from the session's
- *   publication, `unbind` before a clear stops it). Callbacks of an older binding change nothing
- *   but the outcome of their own messages.
+ * - Binding: each destination follows only its current published Agent (`bind` from its
+ *   publication, `unbind` before a clear stops it or the Agent is disposed): main's manager session,
+ *   or a task's original Session (which Agent may occupy a lane: recipients.js). Callbacks of an
+ *   older binding change nothing but the outcome of their own messages.
  *   Each destination (`main` or a task's original session) has its own independent binding, timer,
  *   idle wait, activation state, failure backoff, recovery marker and turn-end listeners.
  * - Check: posted per destination off the publication stack (one coalesced microtask per target)
