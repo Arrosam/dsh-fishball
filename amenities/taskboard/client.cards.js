@@ -208,13 +208,20 @@ window.__ModuleLoader__.load({
       ]
       /** A task's latest published report, or undefined: the host stores only the latest and never fabricates one. */
       const reportOf = (task) => (typeof task.latestReport?.text === 'string' && task.latestReport.text.trim() !== '' ? task.latestReport : undefined)
-      /** The latest report text and its task identifier (for later selection), never a history or process transcript. */
+      /**
+       * The latest report as its own native button (U13): keyboard activation opens the card's current task
+       * session through the page's view service, after the board has verified the binding by task id. It is a
+       * native button, so the card's plain-click quote never fires (and its click stops at the entry itself).
+       */
       function Report({ task, view }) {
         const report = reportOf(task)
         if (!report) return null
-        return h('div', { className: S.reportBox, [HOOK.report]: true, [HOOK.reportTask]: task.id },
+        return native({
+          className: S.reportBox, [HOOK.report]: true, [HOOK.reportTask]: task.id,
+          onClick: (event) => { event.stopPropagation(); view.openReport(task) },
+        },
           h('span', { className: S.reportLabel }, view.t('reportLabel')),
-          h('p', { className: S.report }, report.text))
+          h('span', { className: S.report }, report.text))
       }
 
       /** A step's sessions, or "No session". */

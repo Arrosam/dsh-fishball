@@ -45,6 +45,9 @@ export const ROUTE = Object.freeze({
   projectDelete: '/api/fishball-taskboard/project/delete',
   procedure: '/api/fishball-taskboard/procedure',
   models: '/api/fishball-taskboard/models',
+  /** The owner page's report navigation lookup (split task U13): one card's current task-session binding. */
+  taskSession: '/api/fishball-taskboard/task-session',
+  taskIdParam: 'taskId',
   zoneParam: 'tz',
   get: 'GET',
   post: 'POST',

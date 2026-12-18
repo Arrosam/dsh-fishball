@@ -113,6 +113,8 @@ export const CODE = Object.freeze({
   questionNotOpen: 'QUESTION_NOT_OPEN',
   sessionNotManaged: 'SESSION_NOT_MANAGED',
   sessionAlreadyBound: 'SESSION_ALREADY_BOUND',
+  /** Report navigation asked for a card whose current binding has no task Session (U13): never a fallback. */
+  taskSessionUnavailable: 'TASK_SESSION_UNAVAILABLE',
   /** The task port's workSession (core contracts TASK_WORK.refusal.notBound): the worker is not an active binding of that task. */
   workSessionNotBound: 'WORK_SESSION_NOT_BOUND',
   targetUnavailable: 'TARGET_UNAVAILABLE',
