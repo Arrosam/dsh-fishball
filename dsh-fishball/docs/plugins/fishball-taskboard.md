@@ -583,7 +583,10 @@ outcome. The detach commit replaces it with the effective journal, keeping the i
 identity and cards report and recording each session's `endpointEpoch` so missing releases can be addressed after
 a restart. `service.recoverClose` runs before any new close: a Project deletion's claimed close and a step close
 keep their own paths. For a whole task it verifies the task's committed binding and generation against the marker;
-a mismatch, or an early marker with no reconstructible intent, is kept unfinished. Recovery resumes only missing
+a mismatch, an early marker with no reconstructible or valid intent, is kept unfinished. A later whole-task close
+never discards an unfinished journal: the earlier one is displaced into `closings` and stays held while the new
+close takes the `closing` slot; startup recovery finishes the current journal first and then promotes each displaced
+one independently. Recovery resumes only missing
 stages: an early marker re-checks card withdrawal through the idempotent `withdrawCards` call, stops only work
 bindings with no recorded stop, then commits the original decision through the shared intent apply/record/notice
 rules; an effective journal releases only sessions still recorded `unknown` (using the recorded endpoint epoch),
@@ -592,10 +595,13 @@ the same Session id; abandonment journals call `taskSessions.archiveTask` and re
 when the task has its own Session. A failed, unverified or unavailable archive stays in the journal (approval's
 `archive-failed` / abandonment's unverified `taskSession.archive`) and sends no completion notice. Only after the
 archive and results are confirmed does one `closeRecord` write settle the approval's completion fact under its
-original `owner:<reviewId>` key (or the legacy pending fact), record the owner Drop activity/notice or close cleanup
-notice under the stable notice id, and clear `closing`. Restarting again repeats none of the recorded stops,
-releases or notices, and another task's S05 recovery state is untouched. Runtime acceptance remains for the
-batch session.
+original `owner:<reviewId>` key (or the legacy pending fact), settle the input suspension (`restoreInput`: false when
+the close stands, true when overtaken), and record the owner Drop activity/notice or close cleanup context. A
+session whose release was still pending at the crash is still named as interrupted context under the journal's
+original notice id even when the resumed release now succeeds; a tool drop whose releases had already completed
+records no notice. The same commit clears the journal.
+Restarting again repeats none of the recorded stops, releases or notices, and another task's S05 recovery state
+is untouched. Runtime acceptance remains for the batch session.
 
 **Work task:**
 
