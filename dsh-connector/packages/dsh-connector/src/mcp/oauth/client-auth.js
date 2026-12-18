@@ -24,22 +24,37 @@ function basicCredentials(credentials) {
  * How the client authenticated.
  * - Basic: the header's raw id and secret (see `secretCandidates` for the decoding).
  * - `client_secret_post`: the form's `client_id` and `client_secret`.
+ * - `private_key_jwt`: the form's `client_assertion_type` and `client_assertion` (RFC 7523 §2.2);
+ *   the grant verifies the assertion against the client's CIMD `jwks_uri`.
  * - `none`: the form's `client_id` only (a public client, or a client that sent no secret).
  * An `Authorization` header of another scheme authenticates nothing and is ignored here.
  * @returns `{client}` (K1 ClientAuthentication) or `{twoMethods: true}`: Basic together with a form
- *   `client_secret`, or a form `client_id` that differs from the Basic one, which RFC 6749 §2.3
- *   forbids ("MUST NOT use more than one authentication method"): 400 `invalid_request`
- *   (Fishball 2026-11-14, #8).
+ *   `client_secret` or assertion, a secret together with an assertion, or a form `client_id` that
+ *   differs from the Basic one, which RFC 6749 §2.3 forbids ("MUST NOT use more than one
+ *   authentication method"): 400 `invalid_request` (Fishball 2026-11-14, #8).
  */
 export function clientAuthOf(authorization, form) {
   const credentials = credentialsOf(authorization, BEARER_CHALLENGE.basicScheme)
+  const assertion = form[FIELD.clientAssertion]
+  const assertionType = form[FIELD.clientAssertionType]
   if (credentials !== undefined) {
     const basic = basicCredentials(credentials)
-    if (form[FIELD.clientSecret] !== undefined) return TWO_METHODS
+    if (form[FIELD.clientSecret] !== undefined || assertion !== undefined || assertionType !== undefined) return TWO_METHODS
     if (form[FIELD.clientId] !== undefined && form[FIELD.clientId] !== basic.clientId) return TWO_METHODS
     return { client: Object.freeze({ method: CLIENT_AUTH.basic, ...basic }) }
   }
   const secret = form[FIELD.clientSecret]
+  if (secret !== undefined && (assertion !== undefined || assertionType !== undefined)) return TWO_METHODS
+  if (assertion !== undefined || assertionType !== undefined) {
+    return {
+      client: Object.freeze({
+        method: CLIENT_AUTH.privateKeyJwt,
+        ...present('clientId', form[FIELD.clientId]),
+        ...present('assertion', assertion),
+        ...present('assertionType', assertionType),
+      }),
+    }
+  }
   return {
     client: Object.freeze({
       method: secret === undefined ? CLIENT_AUTH.none : CLIENT_AUTH.post,
