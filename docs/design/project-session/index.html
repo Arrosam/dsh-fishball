@@ -106,7 +106,7 @@
 <header class="top">
   <h1>Project sessions · PS1 UI draft</h1>
   <p><span class="badge draft">Design draft · revised after owner review</span> Static local fixture. No build, server, live board or browser acceptance; runtime and visual evidence are deferred to the batch test session.</p>
-  <p><strong>Owner answer:</strong> reuse Fishball's existing conversation/session styling; change only the <strong>avatar</strong> and the <strong>name</strong>. The avatar is the Project's icon — a small set of distinct SVG icons, editable at any time — and the name is the Project's name.</p>
+  <p><strong>Owner answers:</strong> reuse Fishball's existing conversation/session styling. On the Project side change only the <strong>avatar</strong> and the <strong>name</strong>: the avatar is the Project's icon — a small set of distinct SVG icons, editable at any time — and the name is the Project's name. In the Project conversation the <strong>user's avatar and user name are not displayed at all</strong> — the user is always simply the user (owner rows show only the owner bubble).</p>
 </header>
 <main>
 
@@ -168,12 +168,12 @@
 </section>
 
 <section class="screen" id="project-session">
-  <div class="screen-head"><h2>3 · Project session conversation + scoped card deck</h2><span>Same Fishball conversation/session styles, bubbles, composer, deck dock and motions as main — only the avatar (Project icon SVG) and name (Project name) differ.</span></div>
+  <div class="screen-head"><h2>3 · Project session conversation + scoped card deck</h2><span>Same Fishball conversation/session styles, bubbles, composer, deck dock and motions as main. Project side: Project icon + Project name. User side: no avatar and no user name/label — owner rows are just the owner bubble.</span></div>
   <div class="screen-body">
     <div class="grid2">
       <div class="chat" aria-label="Fishball-conversation-styled Project session">
-        <div class="small-note" style="margin-bottom:8px">Same Fishball conversation component/styles as main · avatar = Project icon · name = Project name</div>
-        <div class="msg owner"><div class="avatar">你</div><div class="bubble"><div class="who">Owner</div>先把发布说明写出来，迁移检查单独给我确认。</div></div>
+        <div class="small-note" style="margin-bottom:8px">Same Fishball conversation component/styles as main · Project side: avatar = Project icon, name = Project name · User side: no avatar, no user name</div>
+        <div class="msg owner" aria-label="Owner message"><div class="bubble">先把发布说明写出来，迁移检查单独给我确认。</div></div>
         <div class="msg project"><div class="avatar" aria-label="Project 发布 v3 avatar"><svg class="picon"><use href="#icon-rocket"/></svg></div><div class="bubble"><div class="who">发布 v3</div>我拆成了一个正在写的发布说明任务，和一个等待你验收的迁移检查任务。迁移检查的验收点我放在下面的卡片里；有不确定的地方我会用卡片问你。</div></div>
         <div class="msg project"><div class="avatar" aria-label="Project 发布 v3 avatar"><svg class="picon"><use href="#icon-rocket"/></svg></div><div class="bubble"><div class="who">发布 v3</div>还有一个问题需要你定：这次发布的版本号用 3.0 还是 3.0-rc？</div></div>
         <div class="deck" aria-label="Cards for this Project">
@@ -192,13 +192,14 @@ How to verify: Read the checklist card; the task's latest report is on its recor
           </div>
         </div>
         <div class="composer" role="textbox" aria-label="Reply or answer the expanded card">Reply, or answer the open card…</div>
-        <div class="hint">Same bubbles, composer, deck dock and motions as Fishball's main conversation; only the avatar (Project icon) and name (Project name) are swapped. Answers return only to the card's issuer.</div>
+        <div class="hint">Same bubbles, composer, deck dock and motions as Fishball's main conversation. Project messages keep the Project icon avatar and Project name; owner messages show no user avatar and no user name at all. Answers return only to the card's issuer.</div>
       </div>
       <div class="chat">
         <div class="who" style="font-weight:600;color:var(--ink)">Styling and scoping rules</div>
         <ul>
           <li>Reuse Fishball's existing conversation/session styling — message rows, bubbles/Markdown, owner bubble, composer, process/disclosure handling and motions. No plain DSH chat look and no bespoke Project layout.</li>
-          <li>Avatar = Project's current SVG icon in the Fishball avatar seat (shown here as rocket); displayed name = Project's current name (shown here as 发布 v3).</li>
+          <li>Project side avatar = Project's current SVG icon in the Fishball avatar seat (shown here as rocket); displayed name = Project's current name (shown here as 发布 v3).</li>
+          <li>User side: no user avatar and no user name/label at all — owner messages are only the existing owner bubble, with no fallback "Owner"/"You" row, because the user is always simply the user. Main's existing owner presentation is unchanged.</li>
           <li>The header/avatar icon picker is available here too, and at any Project lifecycle state. Changing icon or renaming updates this conversation live without restarting its session or touching its history.</li>
           <li>Project card answers go to the Project session; task card answers go to the issuing task session, never to the Project conversation that displays them, and never to main.</li>
           <li>Cards from another Project never appear here; task conversations have no owner deck.</li>
