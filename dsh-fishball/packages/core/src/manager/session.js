@@ -26,7 +26,7 @@ import { installDirectReplies } from './direct-reply.js'
 import { mcpSettled } from './mcp-ready.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
 
-export const MANAGER_SESSION = Object.freeze({
+const MANAGER_SESSION = Object.freeze({
   preset: 'fishball',
   /** The one sandbox and approval policy Fishball's session is hard-wired to (8.4, D8). */
   policy: Object.freeze({ sandbox: 'read-only', approval: 'ask' }),
@@ -202,6 +202,16 @@ function composePresentation(agentCtx, live, logger, options) {
 }
 
 /**
+ * Fishball's own folder under DSH's profile home, `<home>/fishball` (the manager's record and folder, and each task's
+ * folder, task-handoff.js), or undefined while the profile has no absolute home.
+ * @param {object} ctx - a Cordis context; `profileContext` is read now.
+ */
+export function fishballDirectoryOf(ctx) {
+  const home = ctx.get(MANAGER_SESSION.services.profileContext)?.home
+  return typeof home === 'string' && path.isAbsolute(home) ? path.join(home, MANAGER_SESSION.record.directory) : undefined
+}
+
+/**
  * Create the Fishball manager session over one row context.
  *
  * @param {object} ctx - the owning row's Cordis context. `ctx.get` reads agents, profileContext,
@@ -236,11 +246,10 @@ export function createManagerSession(ctx, options) {
   if (typeof setup !== 'function' || typeof published !== 'function' || typeof model !== 'function') {
     throw usage(MANAGER_SESSION.message.options)
   }
-  const profile = ctx.get(MANAGER_SESSION.services.profileContext)
-  if (typeof profile?.home !== 'string' || !path.isAbsolute(profile.home)) throw usage(MANAGER_SESSION.message.home)
+  const directory = fishballDirectoryOf(ctx)
+  if (directory === undefined) throw usage(MANAGER_SESSION.message.home)
   const logger = options.logger ?? (typeof ctx.logger === 'function' ? ctx.logger(MANAGER_SESSION.logger) : undefined)
   const { limits, services } = MANAGER_SESSION
-  const directory = path.join(profile.home, MANAGER_SESSION.record.directory)
   const recordPath = path.join(directory, MANAGER_SESSION.record.file)
   const cwd = path.join(directory, MANAGER_SESSION.record.cwd)
   const listeners = new Set()

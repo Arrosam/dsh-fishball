@@ -267,7 +267,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   async function add(args, ownerWords) {
     const done = await board.write((doc, at) => addTasks(doc, args, at, newId, limits().openTasks, ownerWords))
     const handoffs = await handOff(store, instance(), done.created)
-    return { ...done, created: done.created.map((task, index) => ({ ...task, handoff: handoffs[index] })) }
+    // Each bind is a board write of its own, so the answer names the board's revision after them.
+    return { ...done, revision: store.read().revision, created: done.created.map((task, index) => ({ ...task, handoff: handoffs[index] })) }
   }
 
   function setZone(zone) {

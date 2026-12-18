@@ -197,7 +197,8 @@ attached to no task (shown, never turned into tasks). `unfinished` counts tasks 
     the card stores owner words, by an `Owner's words:` block and those blocks unchanged. The call waits
     for every handoff but never for a task's turn. Each created entry answers its `handoff`: `{ok: true,
     taskSessionId}`, or `{ok: false, code}` with core's code (`task-session-unavailable` without core's
-    member, `handoff-failed` for an error without one); a failed handoff leaves its card created.
+    member, `task-brief-undelivered` for a card bound but without its brief, `handoff-failed` for an error
+    without a code); a failed handoff leaves its card created. `revision` is the board's after the handoffs' binds.
 - **Move** is exactly `{id, project_id, expectedVersion?}`; `project_id` with any other edit field is
   `invalid-input` naming that field. `project_id` must be an existing Project ID (a path is
   `PROJECT_NOT_FOUND`). Same destination is a no-op. A move changes only `project_id`, `version` and

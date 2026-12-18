@@ -17,7 +17,7 @@
  */
 import path from 'node:path'
 import { freezeMessage } from '@deepseek-ai/dsh-llm'
-import { MANAGER_SESSION } from './session.js'
+import { fishballDirectoryOf } from './session.js'
 import { TaskSessionError } from './task-session.js'
 import { isTaskId } from './roles.js'
 import { TASK_BRIEF } from '../../contracts/constants.js'
@@ -34,6 +34,7 @@ export const TASK_HANDOFF = Object.freeze({
     unavailable: 'Fishball cannot hand off a task: no task board port with bindTaskSession is registered.',
     home: 'Fishball cannot hand off a task: DSH\'s profile home is not available.',
     unbound: 'the task board did not bind the new task session',
+    undelivered: 'the bound task session did not take its brief',
     disposeFailed: 'a task session that could not be bound was not disposed (%s)',
   }),
 })
@@ -61,14 +62,15 @@ function unbound(answer) {
  *   It rejects with a TypeError for a `taskId` that is not one path segment or an empty or missing `brief` (before
  *   any Session exists); with TaskSessionError `task-session-unavailable` without the profile home, or without a
  *   held port that binds; with TaskSessionError carrying the port's refusal code (else `task-session-unbound`) when
- *   the bind fails; otherwise with the Session's own creation error. After a failed bind the new Agent is disposed
- *   and nothing is handed to it.
+ *   the bind fails; with TaskSessionError `task-brief-undelivered` when DSH refuses the brief after the bind;
+ *   otherwise with the Session's own creation error. After a failed bind the new Agent is disposed and nothing is
+ *   handed to it.
  */
 export function createTaskHandoff(ctx, { sessions, port, logger }) {
   function tasksFolder() {
-    const home = ctx.get(MANAGER_SESSION.services.profileContext)?.home
-    if (typeof home !== 'string' || !path.isAbsolute(home)) throw new TaskSessionError(TASK_BRIEF.refusal.unavailable, TASK_HANDOFF.text.home)
-    return path.join(home, MANAGER_SESSION.record.directory, TASK_HANDOFF.folder)
+    const directory = fishballDirectoryOf(ctx)
+    if (directory === undefined) throw new TaskSessionError(TASK_BRIEF.refusal.unavailable, TASK_HANDOFF.text.home)
+    return path.join(directory, TASK_HANDOFF.folder)
   }
 
   /** The held port's bind, or a typed refusal; never a rejection of its own. */
@@ -92,10 +94,17 @@ export function createTaskHandoff(ctx, { sessions, port, logger }) {
       await created.handle.dispose().catch((error) => logger?.warn(TASK_HANDOFF.text.disposeFailed, error?.code ?? error?.name))
       throw refused
     }
-    created.handle.agent.followup(freezeMessage({
-      id: TASK_BRIEF.messageIdPrefix + taskId, role: TASK_HANDOFF.role, content: structuredClone(brief),
-      source: { kind: TASK_BRIEF.sourceKind, taskId },
-    }))
+    // Handed over in the same continuation as the bind's answer. The bind's board write starts the board's own
+    // evaluation, so a later producer that routes board wakes to task Sessions must keep the brief ahead of them.
+    try {
+      created.handle.agent.followup(freezeMessage({
+        id: TASK_BRIEF.messageIdPrefix + taskId, role: TASK_HANDOFF.role, content: brief, source: { kind: TASK_BRIEF.sourceKind, taskId },
+      }))
+    } catch {
+      // DSH refused it (the Agent was disposed meanwhile, or a copy is already pending). The card stays bound to the
+      // Session; the typed code lets the board report it and recovery (S04a) find it.
+      throw new TaskSessionError(TASK_BRIEF.refusal.undelivered, TASK_HANDOFF.text.undelivered)
+    }
     return created
   }
 
