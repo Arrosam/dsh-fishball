@@ -6,12 +6,12 @@
 import { APPROVE, END_REASON, OWNER } from './constants/closes.js'
 import { ACTIVITY, TEXT } from './constants/presentation.js'
 import { PROCEDURE } from './constants/procedures.js'
-import { SCHEDULE } from './constants/scheduling.js'
+import { FACT_RECIPIENT, SCHEDULE } from './constants/scheduling.js'
 import { isWatching, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { CODE, TRANSITION_CODE } from './constants/transitions.js'
 import { finalApprovalRefusal } from './rules.js'
 import { checkVersion, codePoints, invalid, isRecord, refusalValue, revisedTask, taskText, transitionError } from './input.js'
-import { activeBindings, sessionsOf, settleProcedure, withActivity, withChange, withNotice, withStatus, withTask } from './tasks.js'
+import { activeBindings, hasTaskSession, sessionsOf, settleProcedure, withActivity, withChange, withNotice, withStatus, withTask } from './tasks.js'
 import { closeNotice, isClosed, stepCloseNotice } from './close.js'
 import { OWNER_TEXT, wakeEntry } from './wake.js'
 import { newId, sessionsOut, taskAt, taskIn } from './board-context.js'
@@ -221,7 +221,13 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
     return ownerClose(OWNER_CLOSE.approve, args, { action: REVIEW.approved, detail: REVIEW.approvedDetail, feedback, closed: true })
   }
 
-  /** Send back by review ID (no version): in_progress, review closed and one owner instruction in one commit; idle workers stay attached. */
+  /**
+   * Send back by review ID (no version): in_progress, review closed and one owner instruction in one commit; idle workers
+   * stay attached. The instruction's fact is keyed by this review (`owner:<reviewId>`), so a refiled review is a new
+   * decision and this one's id is then refused (decisionRefusal) and queues nothing. Split task L02: a task with its own
+   * Session is told alone (FACT_RECIPIENT.task: core's queue for that Session; main gets no wake); a task without one
+   * keeps telling main, as its work returns do (W03).
+   */
   async function sendBack(body) {
     const args = ownerArgs(body, false)
     reviewIdOf(args)
@@ -239,7 +245,8 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
       const decision = step
         ? { action: REVIEW.step.sentBack, detail: REVIEW.step.sentBackDetail(step), stepId: step.id }
         : { action: REVIEW.sentBack, detail: REVIEW.sentBackDetail }
-      return { doc: recordDecision(next, args, { ...decision, feedback, instruction: true }, at) }
+      const recipient = hasTaskSession(task) ? { recipient: FACT_RECIPIENT.task } : {}
+      return { doc: recordDecision(next, args, { ...decision, feedback, instruction: true, ...recipient }, at) }
     })
     return { ...result, task: taskOut(args.taskId) }
   }

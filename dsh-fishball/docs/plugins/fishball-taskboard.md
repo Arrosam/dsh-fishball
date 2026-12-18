@@ -219,7 +219,7 @@ The board tells main from a task by the identity core hands each role setup (`ma
 
 A task Session gets only the operations in `TASK_OPERATIONS` (`src/task-entries.js`), registered through core's
 `taskTools.register` (S02: `taskId` required and equal to the caller's binding). B01 left that table **empty** (the
-owner, 2026-12-18); each own operation is added by its own task, B02's being `taskboard_read_own` and B03's `taskboard_block_own`. Every entry passes one guard before its work, in
+owner, 2026-12-18); each own operation is added by its own task, B02's being `taskboard_read_own`, B03's `taskboard_block_own` and L02's `taskboard_submit_own`. Every entry passes one guard before its work, in
 this order: another Agent than the setup's, or a `taskId` that is not exactly the setup identity's, is
 `task-not-owned`; any argument other than `taskId` and its declared fields (the main tools' card selector `id`, a
 self-declared manager flag) is `invalid-input` naming it; a `status` of `done` or `dropped` is
@@ -252,6 +252,17 @@ new hook, an answered question's or a host-held `waiting_for_owner` block includ
 the task's wakes). A refusal writes nothing; success answers `{ok: true, task}` like `taskboard_read_own`, with the
 card `blocked` and its block `{id, reason, hook}`. The pending hook wakes nobody and resolves like any block.
 
+**Own submit (split task L02).** `taskboard_submit_own {taskId, review: {whatToReview, howToVerify}, expectedVersion?}`
+requests the owner's final acceptance of the caller's own card; `status` or `id` is `invalid-input`, and nothing a
+task holds approves or sends back. All checks run in one write, in this order: the card (`not-found`, `stale`,
+`TASK_CLOSED`); then `taskboard_update`'s awaiting_review move: the status table (`STATUS_TRANSITION_NOT_ALLOWED`, an
+unfinished or unopened procedure `PROCEDURE_INCOMPLETE`, a running, waiting or unknown work session its lock), the
+review (`review`, `review.whatToReview`, `review.howToVerify`: each 1–2000 code points after trimming) and every
+attached work session verified idle (`REVIEW_SESSION_BUSY`, `REVIEW_UNAVAILABLE`). The task Session's own running turn
+is not a work session. Success answers `{ok: true, task}` like `taskboard_read_own`, the card `awaiting_review` with a
+new review id; it wakes nobody. A refusal writes nothing. The owner's Send back of a card with its own task Session
+goes to that Session alone (§3.1 Send back).
+
 | Operation | Main | Task |
 |---|---|---|
 | Read the whole board or filter it (`taskboard_read`) | yes | no |
@@ -259,7 +270,7 @@ card `blocked` and its block `{id, reason, hook}`. The pending hook wakes nobody
 | Block its own card with one time or dependency hook (`taskboard_block_own`) | no | yes (B03) |
 | Create tasks, Projects, procedures, memos (`taskboard_add`, `_project`, `_procedure`, `_memo`) | yes | no |
 | Update any task (`taskboard_update`), incl. done and dropped under §3.1 (an `awaiting_review` task is approved by the owner only) | yes | no (own block: `taskboard_block_own`, B03; own note append: B06) |
-| Request acceptance (`awaiting_review` with a review) | yes | no (own submit: L02) |
+| Request acceptance (`awaiting_review` with a review) | yes | own card only (`taskboard_submit_own`, L02) |
 | Drop a task (`taskboard_update` dropped), delete a Project (`taskboard_project` delete with `confirm_token`) | yes | no |
 | Approve a review, send back, reopen (the owner's HTTP routes only) | no | no |
 | Attach / detach any session (`taskboard_attach`, `_detach`) | yes | no (own work sessions via core's work-session tools: W01, mounted by core's task role setup since W02) |
@@ -462,7 +473,7 @@ or its review ID, never the board revision. Edits to unrelated tasks do not inva
 
   | At decision time | Answer |
   |---|---|
-  | Same pending review; no attached session, or all verified idle (even a different set than at filing) | Accept: `in_progress`, review closed, feedback in the activity, one coordinator wake (dedupe key ending `owner:<reviewId>`; repeated while the task awaits Fishball, §5). Idle bindings stay attached; no session is started. |
+  | Same pending review; no attached session, or all verified idle (even a different set than at filing) | Accept: `in_progress`, review closed, feedback in the activity, one wake (dedupe key ending `owner:<reviewId>`): for a card with its own task Session (split task L02) only on that Session's lane (core's `boardQueue.enqueueForTask`; main gets no wake, a failed publication is retried there), else the coordinator's (repeated while the task awaits Fishball, §5). Idle bindings stay attached; no session is started. |
   | The task left `awaiting_review` | 409 `REVIEW_STATUS_CHANGED` with its current `status` |
   | Still awaiting review, but a newer review was filed | 409 `REVIEW_REPLACED` |
   | An attached session runs or waits for the owner | 409 `REVIEW_SESSION_BUSY` with `sessionId`, `targetId`, `state`; nothing is stopped |

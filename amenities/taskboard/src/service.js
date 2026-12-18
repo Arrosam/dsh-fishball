@@ -74,6 +74,15 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
 
   /** One task changed under taskboard_update's rules (board.js updateTask), with its status activity (withTasks). */
   const updatedDoc = (doc, args, at) => withTasks(doc, updateTask(doc, args, at, sessionsFor(doc), { newId }).doc.tasks, { at })
+  /** updatedDoc, where filing a review (awaiting_review) also needs every attached worker verified idle (reviews.js workersRefusal). */
+  function filedDoc(doc, args, at) {
+    const next = updatedDoc(doc, args, at)
+    if (args.status === STATUS.awaitingReview) {
+      const refused = workersRefusal(sessionsFor(doc)(args.id))
+      if (refused) throw refused
+    }
+    return next
+  }
 
   /**
    * A task blocking itself (split task B03): taskboard_update's blocked move, on the caller's own card only. `taskId`
@@ -90,6 +99,25 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     await board.write((doc, at) => {
       checkOwnBlock(openTaskIn(doc, taskId, expectedVersion), block)
       return { doc: updatedDoc(doc, { id: taskId, status: STATUS.blocked, block }, at) }
+    })
+    return readOwn({ taskId })
+  }
+
+  /**
+   * A task submitting itself for the owner's final acceptance (split task L02): taskboard_update's awaiting_review move,
+   * on the caller's own card only (`taskId` is the verified binding, task-entries.js), in one write: the open card at
+   * `expectedVersion` (`stale`, `TASK_CLOSED`), then the board's own checks: the status table (a running procedure or
+   * an unfinished one refuses PROCEDURE_INCOMPLETE, a running or waiting worker its lock), both review texts
+   * (normalizeReview) and every attached worker idle (workersRefusal). Only work-session bindings count as workers: the
+   * task Session's own turn, still running while it calls this, is not one. Success stores a new review id, the
+   * decision token the owner's Approve or Send back must name, so a resubmission makes an earlier decision stale. It is
+   * a pending decision only: it publishes no fact and wakes nobody (an awaiting_review card is quiet, wake.js). A
+   * refusal writes nothing. Answers the own card as readOwn does.
+   */
+  async function submitOwn({ taskId, review, expectedVersion }) {
+    await board.write((doc, at) => {
+      openTaskIn(doc, taskId, expectedVersion)
+      return { doc: filedDoc(doc, { id: taskId, status: STATUS.awaitingReview, review }, at) }
     })
     return readOwn({ taskId })
   }
@@ -264,14 +292,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
 
   /** Fishball's taskboard_update: a change to done or dropped is a close (closeApplying); filing a review needs every worker verified idle. */
   async function updateTaskTool(args) {
-    const apply = (doc, at) => {
-      const next = updatedDoc(doc, args, at)
-      if (args.status === STATUS.awaitingReview) {
-        const refused = workersRefusal(sessionsFor(doc)(args.id))
-        if (refused) throw refused
-      }
-      return { doc: next }
-    }
+    const apply = (doc, at) => ({ doc: filedDoc(doc, args, at) })
     const closing = isRecord(args) && CLOSED_STATUSES.includes(args.status) && typeof args.id === 'string'
       && store.read().tasks.some((task) => task.id === args.id && task.status !== args.status)
     if (!closing) {
@@ -333,7 +354,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   }
 
   return Object.freeze({
-    view, read, readOwn, blockOwn, setZone, saveWatchHook,
+    view, read, readOwn, blockOwn, submitOwn, setZone, saveWatchHook,
     checkWatchHook: (args) => watchHookArgs(store.read(), args),
     add,
     update: updateTaskTool,

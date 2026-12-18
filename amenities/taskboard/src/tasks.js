@@ -9,7 +9,7 @@ import { ACTIVITY, TEXT } from './constants/presentation.js'
 import { BLOCKED_REASON, CLOSED_STATUSES, DERIVED_ORDER, isWatching, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { forcedBlocked, forcedInProgress, waitEnded } from './rules.js'
-import { refusal, revisedTask } from './input.js'
+import { nonblank, refusal, revisedTask } from './input.js'
 import { firedWatch, recordWatchEvents } from './watches.js'
 import { advanced, changedStep, claimStep, currentSteps, isComplete, isUnopened, opened, resetSteps, runOf, stepReviews, unendedSteps, withStep } from './procedures.js'
 
@@ -17,6 +17,12 @@ export const isActive = (binding) => binding.endedAt === null
 export const activeBindings = (doc, taskId) => doc.bindings.filter((binding) => isActive(binding) && (taskId === undefined || binding.taskId === taskId))
 export const sessionKey = ({ targetId, endpointEpoch, sessionId }) => JSON.stringify([targetId, endpointEpoch, sessionId])
 export const anyIn = (sessions, state) => sessions.some((session) => session.state === state)
+/**
+ * Whether a task has its own task Session (its committed `taskSessionId`, service.js bindTaskSession): the one rule by
+ * which its work returns (W03) and the owner's send-back (L02) go to that Session instead of main. A bound pair never
+ * changes, so the answer for a task only ever turns from false to true.
+ */
+export const hasTaskSession = (task) => nonblank(task?.taskSessionId)
 
 /**
  * A task working through its procedure's steps (the owner, m06870): an open task with an opened, incomplete procedure.

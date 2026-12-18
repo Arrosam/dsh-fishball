@@ -9,6 +9,13 @@ export const PAUSE_REASON = Object.freeze({ ownerStop: 'owner-stop' })
  */
 export const BOARD_QUEUE = Object.freeze({ member: 'boardQueue' })
 
+/**
+ * Who a board fact is published to, kept on the fact (its `recipient`) in the same commit that records it, so a retried
+ * publication goes where the first attempt went. Absent: main, through `manager.enqueueWake`. `task` (split task L02):
+ * only the fact's task's own Session, through core's `boardQueue.enqueueForTask`; never main, not even on a failure.
+ */
+export const FACT_RECIPIENT = Object.freeze({ task: 'task' })
+
 export const SCHEDULE = Object.freeze({
   /** Recheck a distant deadline in steps so a woken machine sees clock changes. */
   maxTimerMs: 3_600_000,

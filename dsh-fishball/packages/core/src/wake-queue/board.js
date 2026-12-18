@@ -1,7 +1,8 @@
 /**
  * The board's queue capability (owner-approved design docs/design/wake-queue, card O; audit B2):
  * what fishball-taskboard, a separate package, may do with core's wake queue beyond the public
- * `manager.enqueueWake`: its one-time import of pre-queue board notices and its source view.
+ * `manager.enqueueWake`: its one-time import of pre-queue board notices, its source view and (L02) its facts
+ * addressed to one task's own Session.
  */
 import { WAKE_ORIGIN, WAKE_PRODUCER, WAKE_REFUSAL } from 'fishball-shared/wake-source'
 import { NOTICES, observeProducers, WakeRefusal, callerOf, mapInputs, wakeInputOf } from './notices.js'
@@ -11,7 +12,7 @@ import { wakeRefusal } from './store.js'
  * The board's queue capability (createBoardQueue), an additive `fishballInstance` member (apiVersion 2)
  * that fishball-taskboard restates (its BOARD_QUEUE). Only the board producer may use it; core fixes
  * what it can write:
- * - `member`: the instance member's name; `open`/`setSource` its methods, named in refusals;
+ * - `member`: the instance member's name; `open`/`setSource`/`enqueueForTask` its methods, named in refusals;
  * - `producer`: the board's producer id (fishball-shared WAKE_PRODUCER), which the caller's real
  *   package must be;
  * - `migration`: the name its one-time import is recorded under in the queue (the board store's
@@ -20,7 +21,7 @@ import { wakeRefusal } from './store.js'
  */
 export const BOARD_QUEUE = Object.freeze({
   member: 'boardQueue',
-  open: 'boardQueue.open', setSource: 'boardQueue.setSource',
+  open: 'boardQueue.open', setSource: 'boardQueue.setSource', enqueueForTask: 'boardQueue.enqueueForTask',
   producer: Object.keys(WAKE_PRODUCER).find((id) => WAKE_PRODUCER[id] === WAKE_ORIGIN.board),
   migration: 'fishball_task_scopes_v4',
   viewLabel: 'fishball-core: board source view',
@@ -50,22 +51,29 @@ export function boardCallerOf(ctx, service, self, member) {
  * - `setSource(view)`: registers, replaces or (undefined) withdraws the board's source view. A
  *   registered view is also withdrawn when the registering plugin's context goes away.
  * A missing view must defer board work, not authorize it or acknowledge its outcomes.
+ * - `enqueueForTask(taskId, events)` (split task L02): the board's facts for one task's own Session, such as the owner's
+ *   send-back. Each occurrence is checked as the board's own public input exactly as `manager.enqueueWake` checks it
+ *   (`wakeInputOf`), so an input naming a target or delivery identity of its own is `wake-invalid`; the queue write is
+ *   Q03's one task entry (recipients.js `enqueueForTask`, passed in as `enqueueForTask`): addressed by the board's
+ *   committed binding and stamped with the task's delivery identity, all or none, never main's lane.
  * `opened(isLive)` (W03) is told of each authenticated `open()` call, with that caller's liveness: the board is then
  * starting and will register its task port, so work events wait for it instead of going to main
  * (wake-queue/recipients.js `ownerOfWork`).
  */
-export function createBoardQueue({ ctx, driver, queue, migration, journal, imported, warn, opened = () => {} }) {
+export function createBoardQueue({ ctx, driver, queue, migration, journal, imported, warn, enqueueForTask, opened = () => {} }) {
   observeProducers(ctx)
   const board = (record) => record.origin === WAKE_ORIGIN.board
   const pendingOwned = (dedupeKey) => queue.pending().some((record) => board(record) && record.key === dedupeKey)
   const boardCaller = (self, member) => boardCallerOf(ctx, service, self, member)
+  /** One occurrence as the board's own public input (`wakeInputOf`: its source is the caller), refused unless board-origin. */
+  function boardInputOf(event, caller, member) {
+    const input = wakeInputOf(event, { caller, member })
+    if (!board(input)) throw new WakeRefusal(WAKE_REFUSAL.invalid, member)
+    return input
+  }
   /** A collected board source with each occurrence checked as the board's own input; the coordinator checks the rest. */
   function boardOnly(collected, caller) {
-    const inputOf = (event) => {
-      const input = wakeInputOf(event, { caller, member: BOARD_QUEUE.open })
-      if (!board(input)) throw new WakeRefusal(WAKE_REFUSAL.invalid, BOARD_QUEUE.open)
-      return input
-    }
+    const inputOf = (event) => boardInputOf(event, caller, BOARD_QUEUE.open)
     const { events, quarantined } = collected ?? {}
     if (!Array.isArray(events)) throw new WakeRefusal(WAKE_REFUSAL.invalid, BOARD_QUEUE.open)
     return { events: mapInputs(events, BOARD_QUEUE.open, (item) => ({ legacyId: item?.legacyId, event: inputOf(item?.event) })), quarantined }
@@ -136,6 +144,14 @@ export function createBoardQueue({ ctx, driver, queue, migration, journal, impor
         if (registration === mine) changed(undefined)
       }, BOARD_QUEUE.viewLabel)
       changed(mine)
+    },
+    async enqueueForTask(taskId, events) {
+      // Authenticated and checked synchronously, before any await, as manager.enqueueWake does.
+      const { caller, assertLive } = boardCaller(this, BOARD_QUEUE.enqueueForTask)
+      const inputOf = (event) => boardInputOf(event, caller, BOARD_QUEUE.enqueueForTask)
+      const inputs = Array.isArray(events) ? mapInputs(events, BOARD_QUEUE.enqueueForTask, inputOf) : inputOf(events)
+      assertLive()
+      return enqueueForTask(taskId, inputs)
     },
   })
   return service
