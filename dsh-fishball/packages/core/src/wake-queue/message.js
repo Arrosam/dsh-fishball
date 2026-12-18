@@ -13,6 +13,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { freezeMessage } from '@deepseek-ai/dsh-llm'
 import { decodeWakeSource, wakeSource, WAKE_ORIGIN_RULE, WAKE_SOURCE } from 'fishball-shared/wake-source'
 import { assembleWake } from './notices.js'
+import { digest } from './store.js'
 
 /** `role`: the composite's role (ARCH: a role-`user` message, never owner-sourced: its source is `WAKE_SOURCE.kind`). */
 export const WAKE_MESSAGE = Object.freeze({ role: 'user' })
@@ -36,6 +37,24 @@ export function freezeWakeMessage(messageId, { content, items }) {
  * @param {(record: object) => object[]|undefined} present - a source's own blocks for a member, or undefined for its summary.
  */
 export const buildWakeMessage = (messageId, records, present) => freezeWakeMessage(messageId, assembleWake(records, present))
+
+/** Canonical JSON (sorted object keys) so a persisted copy of a message hashes identically. */
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map((item) => item === undefined ? 'null' : canonical(item)).join(',')}]`
+  if (value !== null && typeof value === 'object') {
+    return `{${Object.keys(value).filter((key) => value[key] !== undefined).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`
+  }
+  return JSON.stringify(value)
+}
+
+/**
+ * Fingerprint of what the queue froze for a handoff (Q05): rendered content, original member order
+ * (`source.idSeqs`, when a direct step extended it) and decoded source items. Sources such as connector
+ * events render a fresh fence and the board renders relative ages, so recovery cannot re-render them;
+ * the driver records this digest in the Session log before the message can be admitted (or in the
+ * queue's fallback state) and compares it with the persisted `user/message` at reconciliation.
+ */
+export const wakeDigest = (message) => digest(canonical([message.content, message.source?.idSeqs ?? null, decodeWakeSource(message)]))
 
 /** Whether `message` is a composite wake message (by its source kind; the id prefix alone is queue.js `isWakeMessageId`). */
 export const isWakeMessage = (message) => message?.source?.kind === WAKE_SOURCE.kind
