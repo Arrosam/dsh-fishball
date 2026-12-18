@@ -216,6 +216,10 @@ export async function apply(ctx, config) {
     // A task Session gets only its own operations (task-entries.js), each registered through core's guarded
     // registration (S02), which requires and checks the caller's bound taskId. Without both members nothing is
     // registered for tasks, since a task entry is never registered unguarded; the board still binds for main.
+    // Dynamic context is split by role too (split task B02): registerPrompt stays in main's setup only, because its
+    // live board (every card's watch, dependencies and owner answers) and post-compaction memo reminder are
+    // board-wide. A task gets no board context, so neither a request nor its first one after a compaction carries
+    // another card; what it knows of the board is taskboard_read_own's answer about its own card.
     const { taskTools } = instance
     if (typeof manager.registerTaskSetup === 'function' && typeof taskTools?.register === 'function') {
       disposers.push(manager.registerTaskSetup(NAMESPACE, (agentCtx, agent, identity) => {

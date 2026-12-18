@@ -10,7 +10,7 @@
  * `taskTools.register`) first proves the call's `taskId` is the calling Session's persisted binding; this guard then
  * re-checks the caller against the setup it was registered for and narrows the arguments the operation receives.
  */
-import { HOST } from './constants/host.js'
+import { HOST, TOOL } from './constants/host.js'
 import { CLOSED_STATUSES } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { extraKey, isRecord, refusal } from './input.js'
@@ -20,10 +20,22 @@ import { boardTool, fieldsOf } from './tools.js'
  * The task role's operations: `{name, description, fields: {[field]: description}, run(service, args)}`. Empty in
  * B01 (the owner, 2026-12-18): each own operation (reading its card, blocking itself, submitting for review, arming
  * its watch, appending to its note) is added by its own split task, with that task's rules and negative checks.
+ * B02 added the read of its card.
  * Declare flat fields: the guard checks top-level arguments only, so an operation must not pass caller data on to
  * `service.update` (or any write) unfiltered; its `run` keeps the board's own rules for what it changes.
  */
-export const TASK_OPERATIONS = Object.freeze([])
+export const TASK_OPERATIONS = Object.freeze([
+  /**
+   * B02: the caller's own card, nothing else. It declares no field, so the guard refuses main's selectors (`taskIds`,
+   * `project`, `id`) by name: the read cannot be widened to another card, a mix of cards, a Project or the board.
+   */
+  Object.freeze({
+    name: TOOL.readOwn,
+    description: 'Read your own task card: its goal, acceptance criteria, background, the owner\'s words, note, status, version, procedure steps, review, block, attached work sessions, wake state, allowed status changes and recent activity. It reads only the task this session is bound to; no other task and no board-wide data.',
+    fields: Object.freeze({}),
+    run: (service, { taskId }) => service.readOwn({ taskId }),
+  }),
+])
 
 const TASK_ENTRY = Object.freeze({
   /**

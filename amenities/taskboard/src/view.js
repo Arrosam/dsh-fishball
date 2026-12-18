@@ -39,7 +39,11 @@ function wakeOf(doc, task, sessions, step) {
   const hook = pendingHook(unit)
   return hook ? at(WAKE_STATE.waiting, hook.kind === HOOK.time ? hook.at : undefined) : at(WAKE_STATE.notActionable)
 }
-function taskView(doc, task, { stateOf, projects = projection(doc) }) {
+/**
+ * One card as the board shows it, computed from that card's own data: its bindings, procedure, review, wake and
+ * activity. Nothing of another task enters it, so it is also the task role's whole read of itself (split task B02).
+ */
+export function taskView(doc, task, { stateOf, projects = projection(doc) }) {
   const sessions = sessionsOf(doc, task.id, stateOf)
   const lock = lockView(task, sessions)
   // Host ownership and bookkeeping are not card fields. Only remote workers appear in sessions.
