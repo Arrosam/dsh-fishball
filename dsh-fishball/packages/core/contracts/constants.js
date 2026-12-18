@@ -479,6 +479,28 @@ export const TASK_TOOL = Object.freeze({
   refusal: Object.freeze({ taskIdRequired: 'task-id-required', notOwned: 'task-not-owned' }),
 })
 
+// ------------------------------------------------------------------------- a task's own work sessions (index.d.ts)
+
+/**
+ * A task session's work-session tools (index.d.ts `taskTools.mountWork`, `FishballTaskSessionPort.workSession`;
+ * DESIGN §41.1, split task W01).
+ * - `tools`: the connector tools a task is offered on each target, and no others: the guarded start
+ *   (`TASK_START`) and the three follow-ups on a worker it already holds. No session list, release, redirect
+ *   or raw tool: knowing a worker's id never grants control of it;
+ * - `refusal.notBound`: the board port's answer when the named worker is not an active binding of that task on
+ *   that target epoch (or not on the named step). Spelled as fishball-taskboard spells it (its
+ *   constants/transitions.js `CODE.workSessionNotBound`), because the port passes it on unchanged.
+ */
+export const TASK_WORK = Object.freeze({
+  tools: Object.freeze({
+    sessionStart: MCP.tools.sessionStart,
+    sessionMessage: MCP.tools.sessionMessage,
+    sessionRead: MCP.tools.sessionRead,
+    sessionStop: MCP.tools.sessionStop,
+  }),
+  refusal: Object.freeze({ notBound: 'WORK_SESSION_NOT_BOUND' }),
+})
+
 /**
  * fishball-consultant's manager tool the persona names (amenities/consultant/src/constants.js
  * TOOL.ask; core does not import the amenity). The amenity is optional, so the persona tells
