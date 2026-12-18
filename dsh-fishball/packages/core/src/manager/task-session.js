@@ -44,6 +44,7 @@ export const TASK_SESSION = Object.freeze({
     context: 'a Cordis context with get() is required',
     model: 'a model function is required',
     setup: 'a role setup function is required',
+    published: 'published must be a function when given',
     cwd: 'an absolute working directory is required',
     taskId: 'a non-blank taskId is required',
     unavailable: 'Fishball cannot create a task session: DSH agents or agent presets are not available.',
@@ -74,6 +75,10 @@ function usage(message) { return new TypeError(TASK_SESSION.message.prefix + mes
  * @param {(agentCtx: object, agent: object, request: {taskId: string}) => Promise<void>} options.setup -
  *   the task role's setup (the manager service's `setupTask`), awaited inside DSH's creation setup after
  *   the preset, before the Session is published; a rejection rolls the creation back as DSH does.
+ * @param {(agent: object) => void} [options.published] - told synchronously once DSH has published the new
+ *   Session (`agents.create` resolved: setup done, its loop started), before `create` resolves. Work that may
+ *   drive the Agent belongs here, never in setup: the wake recipients bind its lane here (wake-queue/recipients.js).
+ *   It must not throw: the Session already exists, and `create` would reject without returning its handle.
  * @returns {Readonly<{create(request: {cwd: string, taskId: string}): Promise<{sessionId: string, handle: object}>}>}
  *   `create` makes one new Session per call and may be called concurrently. It resolves to the
  *   new id and DSH's AgentHandle (`handle.agent.id === sessionId`; `handle.dispose()` tears it
@@ -84,9 +89,10 @@ function usage(message) { return new TypeError(TASK_SESSION.message.prefix + mes
  */
 export function createTaskSessions(ctx, options) {
   if (!ctx || typeof ctx.get !== 'function') throw usage(TASK_SESSION.message.context)
-  const { model, setup } = options ?? {}
+  const { model, setup, published } = options ?? {}
   if (typeof model !== 'function') throw usage(TASK_SESSION.message.model)
   if (typeof setup !== 'function') throw usage(TASK_SESSION.message.setup)
+  if (published !== undefined && typeof published !== 'function') throw usage(TASK_SESSION.message.published)
 
   /**
    * Fails closed without the preset registry: a task composed without its preset would run on
@@ -151,6 +157,7 @@ export function createTaskSessions(ctx, options) {
         await setup(agentCtx, agent, { taskId })
       },
     })
+    published?.(handle.agent)
     return { sessionId: handle.agent.id, handle }
   }
 

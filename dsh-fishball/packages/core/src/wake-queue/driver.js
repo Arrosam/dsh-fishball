@@ -3,9 +3,10 @@
  * driver", "Linearization point", "Direct-message drain"): the ONE place that decides when Fishball
  * is idle and starts an automatic turn. Producers only enqueue (queue.js); nothing else sends.
  *
- * - Binding: it follows only the current published manager agent (`bind` from the session's
- *   publication, `unbind` before a clear stops it). Callbacks of an older binding change nothing
- *   but the outcome of their own messages.
+ * - Binding: each destination follows only its current published Agent (`bind` from its
+ *   publication, `unbind` before a clear stops it or the Agent is disposed): main's manager session,
+ *   or a task's original Session (which Agent may occupy a lane: recipients.js). Callbacks of an
+ *   older binding change nothing but the outcome of their own messages.
  *   Each destination (`main` or a task's original session) has its own independent binding, timer,
  *   idle wait, activation state, failure backoff, recovery marker and turn-end listeners.
  * - Check: posted per destination off the publication stack (one coalesced microtask per target)
@@ -63,6 +64,13 @@ export const WAKE_DRIVER = Object.freeze({
   directDismissals: Object.freeze([REASON.userStopped]),
   reject: Object.freeze({ kind: 'reject' }),
   runtimeContext: 'runtime-context',
+  /**
+   * What `activate(target)` resolves to for a destination it cannot activate on demand (a task Session that
+   * is not live: resuming it by id is S05's): the lane then waits for that Session's publication (`bind`
+   * posts it) or its next queue change, without a retry timer or a warning. Never a reason to activate
+   * another destination.
+   */
+  awaitBinding: Symbol('fishball-core-wake: await binding'),
   log: Object.freeze({
     name: 'fishball-core-wake',
     activateFailed: 'the wake queue could not activate Fishball (%s); it checks again later',
@@ -110,7 +118,8 @@ export function connectorSourceView(source) {
 /**
  * @param options.queue - the open queue (queue.js `createWakeQueue`).
  * @param options.activate - `(target) => Promise<agent>`: the target's background activation
- *   (manager/session.js `activate`); its publication calls `bind`.
+ *   (manager/session.js `activate`); its publication calls `bind`. Resolving `WAKE_DRIVER.awaitBinding`
+ *   instead leaves the lane waiting for its publication (recipients.js).
  * @param options.now - `() => number`: the clock, milliseconds (the queue's).
  * @param options.timers - `{setTimeout, clearTimeout}`; default the global ones.
  * @param options.logger - `{warn}` background log.
@@ -319,8 +328,9 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   async function wakeLane(lane) {
     if (lane.activating) return
     lane.activating = true
+    let activated
     try {
-      await activate(lane.target)
+      activated = await activate(lane.target)
     } catch (error) {
       if (closed) return
       warn(WAKE_DRIVER.log.activateFailed, codeOf(error))
@@ -328,7 +338,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     } finally {
       lane.activating = false
     }
-    if (closed) return
+    if (closed || activated === WAKE_DRIVER.awaitBinding) return
     if (lane.bound === undefined) {
       warn(WAKE_DRIVER.log.notBound)
       return retryLater(lane)
@@ -736,13 +746,15 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
         throw wakeRefusal(WAKE_REFUSAL.invalid)
       }
       const lane = laneFor(normalized)
+      // Wire the Agent's events first: their listeners act only for a bound Agent, and a throw here then leaves
+      // no binding behind, so a half-wired Agent never takes wakes it could not report (all or nothing).
+      handover.watch(agent)
+      follow(agent)
       lane.bound = Object.freeze({ agent })
       lane.backoffUntilMs = 0
       lane.waitingGate = undefined
       lane.turn = undefined
       agentTargets.set(agent, normalized)
-      handover.watch(agent)
-      follow(agent)
       postLane(lane)
     },
     /** `agent` stops being the target's live binding (a clear or close): nothing more is handed to it. */

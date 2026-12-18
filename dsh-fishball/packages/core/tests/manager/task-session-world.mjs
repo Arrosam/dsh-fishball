@@ -39,6 +39,9 @@ export const TASK_WORLD = Object.freeze({
     valid: 'valid', undefined: 'undefined', empty: 'empty', modelObject: 'model-object', modelString: 'model-string',
     noSetup: 'no-setup', setupObject: 'setup-object', setupString: 'setup-string',
   }),
+  /** Q03: kinds of the `published` option (IPC stand-ins) and the value each passes. */
+  publishedKind: Object.freeze({ omitted: 'omitted', undefined: 'undefined', function: 'function', null: 'null', string: 'string', object: 'object', number: 'number', boolean: 'boolean' }),
+  publishedValue: Object.freeze({ undefined: () => undefined, function: () => () => {}, null: () => null, string: () => 'published', object: () => ({}), number: () => 1, boolean: () => true }),
   /** The task id a create sends when a case names none (S03: create requires one). */
   taskId: 'task-s01',
   budget: Object.freeze({ turnMs: 60_000, settleMs: 15_000, pollMs: 50 }),
@@ -203,6 +206,43 @@ export function ops(input) {
       await withdraw()
       const withdrawn = await step('withdrawn')
       return [absent, provided, withdrawn]
+    },
+    /**
+     * Q03 `published` option: createTaskSessions(row, {model, setup, published}) with `published` one IPC kind
+     * (W.publishedKind); answers whether the factory threw (and how) or was made.
+     */
+    async publishedFactory({ kind }) {
+      const m = await load()
+      const options = factoryOptions(null)
+      if (kind !== W.publishedKind.omitted) options.published = W.publishedValue[kind]?.()
+      try {
+        const tasks = m.createTaskSessions(row(), options)
+        return { threw: false, create: typeof tasks?.create }
+      } catch (error) { return { threw: true, ...failureOf(error, m.TaskSessionError) } }
+    },
+    /**
+     * Q03: `count` concurrent creates through ONE factory whose `published` records each call: the Agent's id, the
+     * argument count, whether DSH's registry already holds that Agent, whether its setup already ran and whether
+     * create had already answered. Answers the outcomes, the publications and, per created id, whether the
+     * published Agent is the handle's Agent.
+     */
+    async createPublished({ count = 1, cwd, taskId = W.taskId, taskIds, omit = null }) {
+      const m = await load()
+      const publications = []
+      const agents = new Map()
+      const published = function (agent) {
+        agents.set(agent?.id, agent)
+        publications.push({
+          sessionId: agent?.id ?? null, argCount: arguments.length, registered: agent !== undefined && ctx.agents.get(agent.id) === agent,
+          setupRan: setups.some((s) => s.sessionId === agent?.id), answered: answered.has(agent?.id),
+        })
+      }
+      const tasks = m.createTaskSessions(row(), { ...factoryOptions(null), published })
+      const requestOf = (id) => omit === W.omit.request ? undefined : omit === W.omit.cwd ? { taskId: id } : omit === W.omit.taskId ? { cwd } : { cwd, taskId: id }
+      const before = liveCount()
+      const results = await Promise.all(Array.from({ length: count }, (_, i) => settle(tasks, requestOf(taskIds ? taskIds[i] : taskId))))
+      const same = Object.fromEntries(results.filter((r) => r.status === 'fulfilled').map((r) => [r.sessionId, agents.get(r.sessionId) === handles.get(r.sessionId)?.agent]))
+      return { before, after: liveCount(), results, publications, same }
     },
     taskTurn,
     /** The preset facts of a task session's live Agent and of the registry. */

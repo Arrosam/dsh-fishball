@@ -86,7 +86,8 @@ import { createDirectChannels, DIRECT_CHANNELS } from '../wake-queue/channels.js
 import { createMigration } from '../wake-queue/migration.js'
 import { NOTICES, observeProducers, NO_LEGACY_EVIDENCE, noticeRecord } from '../wake-queue/notices.js'
 import { createWakeQueue } from '../wake-queue/queue.js'
-import { openWakeStore, WAKE_STORE, wakeRefusal } from '../wake-queue/store.js'
+import { createWakeRecipients } from '../wake-queue/recipients.js'
+import { MAIN_TARGET, openWakeStore, WAKE_STORE, wakeRefusal } from '../wake-queue/store.js'
 import { Config, valueAt } from './config.js'
 import { openGeneratedId, saveGeneratedId } from './identity.js'
 import { MAIN } from './constants.js'
@@ -158,13 +159,20 @@ export async function apply(ctx, config) {
   // Which step inputs are direct (native owner input, or a registered adapter's) is the registry's
   // decision (wake-queue/channels.js). `isDirectInput` is the driver's classification port.
   const channels = createDirectChannels(ctx)
-  const driver = createWakeDriver({ queue, now, activate: () => session.activate(), logger: ctx.logger(WAKE_DRIVER.log.name), isDirectInput: channels.isDirect })
+  // Each destination's lane is activated by its own recipient: main by the manager session, a task never through
+  // main (wake-queue/recipients.js). Task wakes are addressed through the board's port held in `taskPorts`.
+  // Recipients need the driver, so the driver's activate reaches them by a forward reference: it is only called
+  // after `driver.start()` (recovery, below), long after both exist.
+  const wakeLog = ctx.logger(WAKE_DRIVER.log.name)
+  const driver = createWakeDriver({ queue, now, activate: (target) => recipients.activate(target), logger: wakeLog, isDirectInput: channels.isDirect })
+  const taskPorts = taskPortHolder()
+  const recipients = createWakeRecipients({ driver, queue, port: taskPorts.port, activateMain: () => session.activate(), logger: wakeLog })
   const service = createManagerService(ctx, { queue, turns: driver, channels, migration, journal })
   let published
   const session = createManagerSession(ctx, {
     setup: service.setup, model: () => setting('model'),
     prepareWake(live) {
-      driver.prepare(live)
+      driver.prepare(live, MAIN_TARGET)
       questions.prepare(live)
       removeLegacyCopies(live, ledger)
     },
@@ -179,7 +187,7 @@ export async function apply(ctx, config) {
     async published(live) {
       if (!session.ownsSession(live.id)) return
       published = live
-      driver.bind(live)
+      driver.bind(live, MAIN_TARGET)
       if (queue.unapplied().some(({ members }) => members.some((record) => noticeRecord(record)))) {
         await queue.replayOutcomes()
       }
@@ -187,13 +195,21 @@ export async function apply(ctx, config) {
     unpublished(live) {
       service.unpublished(live)
       if (published === live) published = undefined
-      driver.unbind(live)
+      driver.unbind(live, MAIN_TARGET)
     },
   })
   service.bind(session)
   // Board tasks' Sessions (DESIGN §41.1, S01/S03): on main's current model, each role-initialised by the
   // service's task setup with the id the board preset. Only the board reaches it (task-sessions-member.js).
-  const taskSessions = createTaskSessionsMember(ctx, createTaskSessions(ctx, { model: () => session.currentModel(), setup: service.setupTask }))
+  // Its wake lane (Q03) is prepared in that setup, before DSH releases input, and bound once DSH published it.
+  const taskSessions = createTaskSessionsMember(ctx, createTaskSessions(ctx, {
+    model: () => session.currentModel(),
+    async setup(agentCtx, live, request) {
+      await service.setupTask(agentCtx, live, request)
+      recipients.prepareTask(agentCtx, live)
+    },
+    published: recipients.publishTask,
+  }))
   ctx.effect(() => () => { driver.close(); session.close(); service.close() })
   await service.start()
   const legacy = service.legacyJournal()
@@ -216,7 +232,6 @@ export async function apply(ctx, config) {
     const info = await ctx.get(MAIN.llm)?.resolveModelInfo(selection.provider, selection.model).catch(() => undefined)
     return info?.inputModalities === undefined || info.inputModalities.includes(MAIN.imageModality)
   }
-  const taskPorts = taskPortHolder()
   // A task session's tools are refused unless their taskId is the caller's own binding, read from that port (S02).
   const taskTools = createTaskTools({ port: taskPorts.port })
   // Each session manages only the schedules it created (F06): main's copies and each task's (behind the guard
