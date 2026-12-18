@@ -70,8 +70,9 @@ row; in a standalone DSH you install it yourself, last (see the [Fishball instal
   instead, which also denies `ask_user_question` in declaration and execution. Main's root also denies
   local writes and command lines (`write`, `edit`, `apply_patch`, `str_replace_editor`, `bash`, `pwsh`,
   `terminal_*`); the task preset (`preset-fishball-task`) adds `write` and DSH's `bash` (`pwsh` on
-  Windows) and each task Session alone runs in `workspace-write` inside its own folder, so a task
-  can write and run its own external-state check (DESIGN §41.3 A03). Both roots deny DSH's
+  Windows) and each task Session alone runs in `workspace-write`, writing only under its own folder
+  (plus DSH's temp areas), so a task can write and run its own external-state check (DESIGN §41.3
+  A03). Both roots deny DSH's
   Host-wide `schedule_*` tools; main and each task manage only their own session's schedules with
   `own_schedule_*` (`src/schedule/`, DESIGN §41.3 F06). It uses DSH's `compaction-basic` with automatic compaction on and DSH's
   `/compact` command (2026-12-09); fishball-heartbeat's `compactNow` on cooling (DESIGN §30)

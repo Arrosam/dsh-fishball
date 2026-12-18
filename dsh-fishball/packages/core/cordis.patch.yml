@@ -157,10 +157,11 @@
     # chooses). `edit`/`apply_patch` stay off. Both run under DSH's file sandbox and confined process
     # execution (the Host plane's executor, shell environment and sandbox-policy); the task's Session alone is
     # switched to workspace-write when it is created (src/manager/task-session.js), so the deployment default
-    # and main stay read-only and the writable boundary is the task's own folder. Main's root denies these
-    # tools by name (src/tool-registry.js). Background runs are off: this preset mounts no `job_*` tools, so a
-    # backgrounded or timeout-promoted command could never be collected; a check runs in the foreground under
-    # the executor's own deadline.
+    # and main stay read-only and the task writes only under its own folder (plus DSH's platform temp areas);
+    # reads and network are not confined by DSH's file sandbox. Main's root denies these tools by name
+    # (src/tool-registry.js). Background runs are off (which also turns off DSH's timeout promotion): this
+    # preset mounts no `job_*` tools, so a background job could never be collected; a check runs in the
+    # foreground under the executor's own deadline.
     - id: preset-fishball-task
       name: '@deepseek-ai/dsh-agent-preset'
       config:
@@ -177,7 +178,7 @@
           - id: tool-bash
             name: '@deepseek-ai/dsh-tool-bash'
             disabled: !!js process.platform === 'win32'
-            config: &task-shell { enableRunInBackground: false, promoteOnTimeout: false }
+            config: &task-shell { enableRunInBackground: false }
           - id: tool-pwsh
             name: '@deepseek-ai/dsh-tool-pwsh'
             disabled: !!js process.platform !== 'win32'

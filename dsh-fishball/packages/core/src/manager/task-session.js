@@ -45,7 +45,9 @@ export const TASK_SESSION = Object.freeze({
   /**
    * The task Session's own DSH file-sandbox mode (A03, §41.3): the task writes and runs its check script in
    * its folder (the Session's cwd, DSH's workspace-write boundary). Recorded on this Session only, so the
-   * deployment default and main (manager/session.js) stay read-only.
+   * deployment default and main (manager/session.js) stay read-only. The boundary is whatever `cwd` the
+   * caller passes; it is the task's own folder because the one caller, task-handoff.js, passes
+   * `<home>/fishball/tasks/<taskId>`. A new caller must keep the cwd per task.
    */
   sandbox: 'workspace-write',
   services: Object.freeze({ agents: 'agents', agentPresets: 'agentPresets', defaultModel: 'agentDefaultModel', fs: 'fs' }),
@@ -166,9 +168,10 @@ export function createTaskSessions(ctx, options) {
       agentOptions: selection == null ? followDefault() : { ...selection },
       setup: async (agentCtx, agent) => {
         installModelSelection(agentCtx)
-        // Logged once at creation, as the manager's own mode is: DSH replays the 'sandbox/mode' event on every
-        // resume, so a restarted task keeps it and nothing appends it again. Before the preset, so no tool call
-        // of this Session can resolve the deployment's read-only default.
+        // Logged once at creation, as the manager's own mode is: DSH folds the 'sandbox/mode' event from the log
+        // on every resume, so a restarted task keeps it and nothing appends it again. It must precede
+        // 'agent/created', where DSH's permission presets pin the deployment's read-only default into a Session
+        // that has no mode yet.
         setSandboxMode(agent.session, TASK_SESSION.sandbox)
         await presets.mount(agentCtx, presetId)
         await setup(agentCtx, agent, { taskId })
