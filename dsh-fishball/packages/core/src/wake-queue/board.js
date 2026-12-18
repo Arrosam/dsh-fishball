@@ -2,10 +2,10 @@
  * The board's queue capability (owner-approved design docs/design/wake-queue, card O; audit B2):
  * what fishball-taskboard, a separate package, may do with core's wake queue beyond the public
  * `manager.enqueueWake`: its one-time import of pre-queue board notices, its source view and (L02) its facts
- * addressed to one task's own Session.
+ * addressed to one task's own Session, and (B05) the turn ends of every task Session's own lane.
  */
 import { WAKE_ORIGIN, WAKE_PRODUCER, WAKE_REFUSAL } from 'fishball-shared/wake-source'
-import { NOTICES, observeProducers, WakeRefusal, callerOf, mapInputs, wakeInputOf } from './notices.js'
+import { NOTICES, observeProducers, ownedRegistration, WakeRefusal, callerOf, mapInputs, wakeInputOf } from './notices.js'
 import { wakeRefusal } from './store.js'
 
 /**
@@ -18,13 +18,16 @@ import { wakeRefusal } from './store.js'
  * - `migration`: the name its one-time import is recorded under in the queue (the board store's
  *   domain, fishball-taskboard STORE.domain), never the caller's choice;
  * - `viewLabel`: the effect that drops its source view with the board plugin.
+ * - `turnEndLabel`: the effect that drops its task turn-end listener with the board plugin (B05).
  */
 export const BOARD_QUEUE = Object.freeze({
   member: 'boardQueue',
-  open: 'boardQueue.open', setSource: 'boardQueue.setSource', enqueueForTask: 'boardQueue.enqueueForTask',
+  open: 'boardQueue.open', setSource: 'boardQueue.setSource', enqueueForTask: 'boardQueue.enqueueForTask', onTaskTurnEnd: 'boardQueue.onTaskTurnEnd',
   producer: Object.keys(WAKE_PRODUCER).find((id) => WAKE_PRODUCER[id] === WAKE_ORIGIN.board),
   migration: 'fishball_task_scopes_v4',
   viewLabel: 'fishball-core: board source view',
+  turnEndLabel: 'fishball-core: board task turn-end listener',
+  listenerMessage: 'boardQueue.onTaskTurnEnd requires a listener function',
   viewMethods: Object.freeze(['isCurrent', 'isObsolete', 'present', 'settle']),
 })
 
@@ -37,6 +40,28 @@ export function boardCallerOf(ctx, service, self, member) {
   const options = callerOf(ctx, service, self, member)
   if (options.caller !== BOARD_QUEUE.producer) throw new WakeRefusal(WAKE_REFUSAL.invalid, member)
   return options
+}
+
+/**
+ * The turn ends of every task Session's own lane, each tagged with that task's id (B05): core's task role setup
+ * `publish`es each lane's driver turn fact (`ManagerTurnEnd`) with the setup identity's `taskId`, and the board
+ * subscribes through `boardQueue.onTaskTurnEnd`. Main's turn ends never pass here (they stay `manager.onTurnEnd`'s).
+ * A throwing listener is logged with `warn` and never keeps the fact from another listener.
+ */
+export function createTaskTurns(warn) {
+  const listeners = new Set()
+  return Object.freeze({
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    publish(taskId, fact) {
+      const tagged = Object.freeze({ ...fact, taskId })
+      for (const listener of listeners) {
+        try { listener(tagged) } catch (error) { warn(error) }
+      }
+    },
+  })
 }
 
 /**
@@ -59,8 +84,11 @@ export function boardCallerOf(ctx, service, self, member) {
  * `opened(isLive)` (W03) is told of each authenticated `open()` call, with that caller's liveness: the board is then
  * starting and will register its task port, so work events wait for it instead of going to main
  * (wake-queue/recipients.js `ownerOfWork`).
+ * - `onTaskTurnEnd(listener)` (B05): `listener({...ManagerTurnEnd, taskId})` for every turn end of each task Session's
+ *   own lane (`taskTurns`, createTaskTurns), while the registering board context lives; returns the unsubscribe. The
+ *   board's follow-ups and Stop for one task come only from that task's own turn ends, never another Session's.
  */
-export function createBoardQueue({ ctx, driver, queue, migration, journal, imported, warn, enqueueForTask, opened = () => {} }) {
+export function createBoardQueue({ ctx, driver, queue, migration, journal, imported, warn, enqueueForTask, taskTurns, opened = () => {} }) {
   observeProducers(ctx)
   const board = (record) => record.origin === WAKE_ORIGIN.board
   const pendingOwned = (dedupeKey) => queue.pending().some((record) => board(record) && record.key === dedupeKey)
@@ -152,6 +180,14 @@ export function createBoardQueue({ ctx, driver, queue, migration, journal, impor
       const inputs = Array.isArray(events) ? mapInputs(events, BOARD_QUEUE.enqueueForTask, inputOf) : inputOf(events)
       assertLive()
       return enqueueForTask(taskId, inputs)
+    },
+    onTaskTurnEnd(listener) {
+      const owner = boardCaller(this, BOARD_QUEUE.onTaskTurnEnd)
+      if (typeof listener !== 'function') throw new TypeError(BOARD_QUEUE.listenerMessage)
+      if (typeof taskTurns?.subscribe !== 'function') throw new WakeRefusal(WAKE_REFUSAL.unavailable, BOARD_QUEUE.onTaskTurnEnd)
+      return ownedRegistration(owner, BOARD_QUEUE.turnEndLabel, () => taskTurns.subscribe((fact) => {
+        if (owner.isLive()) listener(fact)
+      }))
     },
   })
   return service
