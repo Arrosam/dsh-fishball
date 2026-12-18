@@ -232,8 +232,8 @@ caller's own card, never another: the outer `taskId` is the guard's, `block.hook
 for, and `status` or `id` is `invalid-input`. The hook is exactly one `{kind: "time", at}` (a future instant, ISO with
 an offset or epoch milliseconds) or `{kind: "dependency", taskId}` (an existing, unmet task); `userFeedback` or any
 other kind is `invalid-input` on `block.hook`. All checks run in one write, in this order: the card (`not-found`,
-`stale`, `TASK_CLOSED`); a pending owner question on it, main's `userFeedback` block whose card is in the owner's
-deck, is `OWNER_QUESTION_PENDING` on `taskId` (the owner, 2026-12-18: a re-block would withdraw that card); the
+`stale`, `TASK_CLOSED`); any pending `userFeedback` hook on it (main's question, whose card is in the owner's deck)
+is `OWNER_QUESTION_PENDING` on `taskId` (the owner, 2026-12-18: a re-block would withdraw that card); the
 hook kind; then `taskboard_update`'s blocked move: the status table's refusals (a running work session,
 `awaiting_review`), a missing, non-record or extra-keyed block or hook (`block`, `block.hook`), a blank or
 over-long reason (`block.reason`), a time not later than now (`block.hook.at`), a missing or met dependency

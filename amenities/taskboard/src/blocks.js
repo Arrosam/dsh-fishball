@@ -37,7 +37,7 @@ const optional = (value, predicate) => value === undefined || predicate(value)
 
 /**
  * What a task's own block (B03) must pass beyond normalizeBlock, checked on its open card in the same write:
- * - a pending owner question on the card (main's userFeedback block, a card in the owner's deck) is the owner's to
+ * - any pending userFeedback hook on the card (main's question, a card in the owner's deck) is the owner's to
  *   answer: a re-block would replace it and so withdraw the card (the owner, 2026-12-18: OWNER_QUESTION_PENDING);
  * - a hook record of a kind outside OWN_HOOKS is refused on `block.hook`.
  * Every other check (shape, reason, the one hook's own fields, time, dependency) stays normalizeBlock's, so both roles
