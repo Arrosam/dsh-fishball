@@ -213,6 +213,16 @@ window.__ModuleLoader__.load({
       fade: Object.freeze([{ opacity: 0 }, { opacity: SURFACE.fullOpacity }]),
       rise: Object.freeze([{ transform: `translateY(${SURFACE.dyPx}${SURFACE.transformUnit})` }, { transform: `translateY(0${SURFACE.transformUnit})` }]),
     })
+    /**
+     * A leaving status is measured without the opacity check: its only transparency is its own
+     * float-in, which a quick second change (unavailable -> pending -> none within a frame or two)
+     * cancels; the footprint of the status the owner saw must still recede.
+     */
+    const STATUS_LEAVING = Object.freeze({
+      visibility: Object.freeze({ checkVisibilityCSS: true }),
+      // A status still inside its float-in's fade (SURFACE.fadeForSeconds) is not yet seen.
+      faintMs: SURFACE.fadeForSeconds * SURFACE.msPerSecond,
+    })
     // Classic page scripts cannot import fishball-shared/wake-source. Mirror only the v1
     // projection vocabulary and assembleWake's model-only context header (wake-queue/notices.js).
     const WAKE_INPUT = Object.freeze({
@@ -440,7 +450,7 @@ window.__ModuleLoader__.load({
       return () => { for (const animation of animations) animation.cancel() }
     }
     /** Whether a node is actually painted for the owner, as a removal's departure requires. */
-    const painted = node => node.checkVisibility?.(REMOVAL.visibility) && !document.hidden
+    const painted = (node, visibility = REMOVAL.visibility) => node.checkVisibility?.(visibility) && !document.hidden
     /**
      * One receding footprint over a box that was visible (row 5's removal motion, also the status
      * row's exit): never a copy of the label, icon or handler, and inert, aria-hidden and
@@ -2137,14 +2147,22 @@ window.__ModuleLoader__.load({
           const footer = React.useRef(null)
           const status = navStatus(text, { starting: !answered, unavailable: sessionUnavailable({ lookupFailed, selectFailed, assigned }), gate: state })
           const parts = () => Array.from(footer.current?.querySelectorAll(STATUS_PARTS) ?? [])
+          // The footprint of the status the owner last saw, kept while its successor still fades in.
+          const seen = React.useRef(null)
           // Row 7: a change of status kind or presence, never of its translated text. The new status
           // and Retry float in where they stand (from one kind to another the live region stays the
           // same node, so its new text is announced once, not re-inserted); a status that leaves
-          // recedes as row 5's footprint, which takes no click. Only a leaving status is measured.
-          // Nothing plays while the page is still loading (mountStatusLoad).
-          useLiveChange(status?.kind ?? null, (boxes) => status !== null ? floatIn(parts())
-            : stopAll(boxes.map(box => departFootprint(box))), {
-            measure: () => status === null ? parts().filter(painted).map(part => part.getBoundingClientRect()) : [],
+          // recedes as row 5's footprint, which takes no click. A status replaced again before it has
+          // faded in was never really seen: the footprint stays the one the owner last saw (e.g. a
+          // Retry that passes unavailable -> pending -> none within a frame recedes where
+          // "unavailable" stood). Nothing plays while the page is still loading (mountStatusLoad).
+          useLiveChange(status?.kind ?? null, (outgoing) => {
+            const faint = seen.current !== null && nowMs() - seen.current.since < STATUS_LEAVING.faintMs
+            const boxes = faint ? seen.current.boxes : outgoing
+            seen.current = status === null ? null : { boxes, since: nowMs() }
+            return status !== null ? floatIn(parts()) : stopAll(boxes.map(box => departFootprint(box)))
+          }, {
+            measure: () => parts().filter(part => painted(part, STATUS_LEAVING.visibility)).map(part => part.getBoundingClientRect()),
             live: settled,
           })
           // Row 9: the entry's copy changes as one unit, whatever status it shows. A status change in
