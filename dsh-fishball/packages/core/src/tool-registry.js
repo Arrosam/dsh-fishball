@@ -1,10 +1,11 @@
 /** Native tool boundary shared by Fishball main and task presets (§41.3). */
 import { scopeOf } from '@deepseek-ai/dsh-scope'
 import { NativeToolRegistry } from '@deepseek-ai/dsh-tool-registry-native'
+import { QUESTION_CARD } from './asks/constants.js'
 
 // Exact rc.2 entry names, not prefixes: private skills, guarded work tools and
 // unrelated plugin contributions must continue to resolve normally.
-const DENIED = new Set([
+const DENIED = Object.freeze([
   // dsh-tool-session-control, dsh-tool-session-list and dsh-tool-session-query
   'list_session',
   'session_send_message', 'session_search', 'session_event_search', 'session_trace', 'session_event_trace', 'session_event_read',
@@ -16,6 +17,17 @@ const DENIED = new Set([
   // dsh-tool-skill, dsh-cua (raw and program), dsh-tool-registry-ptc
   'skill', 'cua', 'cua_run_code', 'run_code',
 ])
+
+/**
+ * Denials per Fishball role (§41.2 Q1). Main keeps DSH's native ask-user beside
+ * Fishball cards; a task asks the owner only through cards. The role is fixed by
+ * which entry the trusted preset or Agent composition mounts (apply or applyTask),
+ * never by anything the model sends.
+ */
+const ROLE_DENIED = Object.freeze({
+  main: new Set(DENIED),
+  task: new Set([...DENIED, QUESTION_CARD.nativeTool]),
+})
 
 // These providers write their own instructions outside ToolDefinition.guidance.
 const SECTIONS = new Set(['tool:session-query', 'computer-use:dsh-cua', 'team:policy'])
@@ -44,12 +56,19 @@ function withText(section, text) {
 // setRoot includes a live view of the viewer's registrations. Keep native shadowing,
 // disposal and definition identity for ToolStep; never cache the first enumeration.
 class FishballToolRegistry extends NativeToolRegistry {
+  #denied
+
+  constructor(denied) {
+    super()
+    this.#denied = denied
+  }
+
   getAll(scope) {
-    return super.getAll(scope).filter(tool => !DENIED.has(tool.name))
+    return super.getAll(scope).filter(tool => !this.#denied.has(tool.name))
   }
 
   get(name, scope) {
-    return DENIED.has(name) ? undefined : super.get(name, scope)
+    return this.#denied.has(name) ? undefined : super.get(name, scope)
   }
 
   guidanceChanges(scope) {
@@ -57,7 +76,7 @@ class FishballToolRegistry extends NativeToolRegistry {
     const groups = Map.groupBy(guided, tool => tool.guidance.section ?? HOST.defaultSectionPrefix + tool.name)
     const changes = new Map()
     for (const [section, tools] of groups) {
-      const allowed = tools.filter(tool => !DENIED.has(tool.name))
+      const allowed = tools.filter(tool => !this.#denied.has(tool.name))
       if (allowed.length === tools.length) continue
       // rc.2 shares a section between registrations. Only a callback can
       // separate its instructions by name; never forward mixed literal text.
@@ -74,8 +93,8 @@ class FishballToolRegistry extends NativeToolRegistry {
 export const name = 'fishball-tool-registry'
 export const inject = ['tools', 'systemPrompt']
 
-/** Mount once per Fishball preset revision, or on an adopted Agent without that preset. */
-export function apply(ctx) {
+/** Mount a Fishball root denying `denied` (one of ROLE_DENIED) in the mounting preset or Agent scope. */
+function mountRoot(ctx, denied) {
   if (scopeOf(ctx) === undefined) throw new Error(HOST.missingScope)
   // Registered before the root: a same-scope duplicate throws here, leaving no
   // half-applied root. It fails closed either way, since the tools are denied.
@@ -84,7 +103,7 @@ export function apply(ctx) {
     order: ctx.systemPrompt.getContextOrder(IDENTITY_CONTEXT.orderName),
     text: HOST.emptyText,
   })
-  const root = new FishballToolRegistry()
+  const root = new FishballToolRegistry(denied)
   ctx.tools.setRoot(root)
 
   // rc.2 renders guidance from registrations *before* root selection. Resolve
@@ -112,4 +131,14 @@ export function apply(ctx) {
     const messages = decision.messages.filter(message => message.source?.kind !== HOST.skillCatalog)
     return messages.length === decision.messages.length ? decision : { ...decision, messages }
   }, { prepend: true })
+}
+
+/** The main root: mount once per Fishball preset revision, or on an adopted Agent without that preset. */
+export function apply(ctx) {
+  mountRoot(ctx, ROLE_DENIED.main)
+}
+
+/** The task root, published as its own entry (task-tool-registry.js). */
+export function applyTask(ctx) {
+  mountRoot(ctx, ROLE_DENIED.task)
 }

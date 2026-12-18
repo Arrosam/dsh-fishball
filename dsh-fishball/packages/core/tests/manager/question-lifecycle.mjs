@@ -20,6 +20,8 @@ const WITHDRAW = Object.freeze({
   // "ask_user cards" or "question cards": since NO-DIRECT-TO-USER part 2 (2026-11-30) they are the only cards.
   ownOnly: /\bonly\b[^.]*\b(?:own|Fishball['’]s)\b[^.]*\b(?:question|ask_user) cards?\b/i,
 })
+/** DSH's native question waterfall, where a human end answers ask_user_question (F04a). FORM is the shared card data. */
+const NATIVE_ASK = Object.freeze({ request: 'user-questions/request' })
 const toolNames = async (inspect, agent) => (await inspect(agent)).tools.map(({ name }) => name)
 const expectExpired = async (answer, cardId, answers) => expectRefused(await answer(cardId, answers), CODE.expired, 'a late answer for a withdrawn question')
 
@@ -36,7 +38,9 @@ async function withdrawLive(withAsksStream, agent, args, remaining) {
 }
 
 export function registerQuestionLifecycleCases() {
-  caseTest(id, '', 'native Fishball offers only its own ask_user; an ordinary DSH session retains its native question tool', options, (t) => withWorld(t, async ({ boot, home, inspect }) => {
+  // F04a (DESIGN §41.2 Q1): main keeps DSH's native ask_user_question beside its own ask_user cards; the native
+  // call reaches DSH's user-questions service for the manager and files no Fishball card.
+  caseTest(id, '', 'native Fishball offers its own ask_user and DSH\'s ask_user_question; an ordinary DSH session retains only its native question tool', options, (t) => withWorld(t, async ({ boot, home, inspect }) => {
     await boot(async ({ ctx, manager, snapshot }) => {
       const { agent: other } = await ctx.agents.create({ sessionId: crypto.randomUUID(), meta: { cwd: home } })
       const otherTools = await toolNames(inspect, other)
@@ -45,8 +49,15 @@ export function registerQuestionLifecycleCases() {
       assert.equal((await call(other, FORM.ask, { questions: freeBatch })).isError, true, 'ordinary direct invocation must be refused')
       const fishballTools = await toolNames(inspect, manager)
       assert.ok(fishballTools.includes(FORM.ask), 'native Fishball must advertise ask_user')
-      assert.ok(!fishballTools.includes(FORM.legacy), 'Fishball must not advertise the blocking question tool')
-      assert.equal((await call(manager, FORM.legacy, { questions: freeBatch })).isError, true, 'Fishball must reject invocation of the legacy tool')
+      assert.ok(fishballTools.includes(FORM.legacy), 'native Fishball must advertise DSH\'s ask_user_question')
+      // The human end of DSH's own waterfall answers; the answer is the manager's tool result.
+      const asked = []
+      const answer = { answers: [{ id: FORM.free.id, selected: [], custom: FORM.text }] }
+      t.after(ctx.on(NATIVE_ASK.request, (request) => { asked.push(request.agent?.id); return answer }, { prepend: true }))
+      const native = await call(manager, FORM.legacy, { questions: freeBatch })
+      assert.equal(native.isError, false, textOf(native))
+      assert.deepEqual(JSON.parse(textOf(native)), answer, 'the native answer returns to the manager')
+      assert.deepEqual(asked, [manager.id], 'one native request, owned by the manager')
       expectPending(await snapshot(), manager.id, [])
     })
   }))

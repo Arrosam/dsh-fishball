@@ -52,6 +52,8 @@ export const HTTP = Object.freeze({ get: 'GET', post: 'POST', ok: 200 })
 /** The manager's model-visible tools (R-FB-02 base set; interface "Manager scope tools"). */
 export const TOOLS = Object.freeze({
   base: Object.freeze(['read', 'read_image']),
+  /** DSH's native ask_user_question from the Fishball preset's tool-ask-user row: main keeps it (F04a, DESIGN §41.2 Q1). */
+  nativeAsk: Object.freeze(['ask_user_question']),
   /** The bundled fishball-consultant's tool on the manager's scope (packaging-bundle; the persona asks it first). */
   member: Object.freeze([CONTRACTS.CONSULTANT.tools.ask]),
   /** Retired local Fishball reminder tools (F01): never offered by Fishball core. */

@@ -14,7 +14,7 @@ function assertOffered(request, extra) {
   assert.ok(request, 'the scripted model did not receive the probe turn')
   assertManagerDirectory(request)
   const nonCore = request.tools.filter((name) => !C.coreTools.includes(name) && !C.privateSkill.test(name)).sort()
-  assert.deepEqual(nonCore, [...C.baseTools, ...C.memberTools, ...extra].sort())
+  assert.deepEqual(nonCore, [...C.baseTools, ...C.nativeAskTools, ...C.memberTools, ...extra].sort())
 }
 
 export function registerGuardAdmissionCases() {

@@ -94,8 +94,8 @@
 
 - insert:
     # Core's own agent preset for the manager: `read` and `read_image` (tool-fs with no write or
-    # edit); DSH provides the directory in required runtime context. Keep DSH's native ask tool in
-    # the preset for other sessions. Core masks it on the singleton manager's own tool scope.
+    # edit); DSH provides the directory in required runtime context. DSH's native ask tool stays:
+    # main keeps it (DESIGN §41.2 Q1); only the task root (fishball-core/task-tool-registry) denies it.
     # No persona row: core composes the manager's persona in code on
     # create and on every resume (src/manager/persona.js).
     - id: preset-fishball
