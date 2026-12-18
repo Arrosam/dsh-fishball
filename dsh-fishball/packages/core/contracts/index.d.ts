@@ -144,7 +144,8 @@ export interface FishballInstance extends FishballTargetBound {
      *   worker is only the connector's stop: it neither detaches the binding nor closes the task;
      * - W03: an answer (`approval_answer`, `question_answer`) is a follow-up on the worker that raised the request,
      *   and after `workSession` admits it, it must name the latest offer Fishball received of a request routed to the
-     *   caller's task and not yet answered, settled or retired (`TASK_WORK.answers`), else `expired` or
+     *   caller's task under the binding `workSession` admitted, and not yet answered, settled or retired
+     *   (`TASK_WORK.answers`), else `expired` or
      *   `already-settled` with nothing sent. Fishball's high-risk gate applies to it as to main's.
      * Returns the disposer that withdraws every tool this call registered.
      */
@@ -266,9 +267,10 @@ export interface FishballTaskSessionPort extends FishballTaskPort {
    * W03: the task whose one active work binding holds the worker `sessionId` on exactly `targetId`'s epoch
    * `endpointEpoch`, as the board is now; null for no such binding (none, ended or detached, another target or
    * epoch) and for malformed arguments. Reads only. Core asks it once per connector event it delivers, to route
-   * the event to that task's own Session (DESIGN §41.1, W03).
+   * the event to that task's own Session (DESIGN §41.1, W03). Optional: a port without it routes every work event
+   * to main, as before W03.
    */
-  workOwner(args: { readonly targetId: TargetId; readonly endpointEpoch: EndpointEpoch; readonly sessionId: string }): TaskWorkOwner | null
+  workOwner?(args: { readonly targetId: TargetId; readonly endpointEpoch: EndpointEpoch; readonly sessionId: string }): TaskWorkOwner | null
 }
 
 /** `workOwner`'s answer: the owning task, the binding's step (null without one) and the binding. */

@@ -455,21 +455,23 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
     const admitted = await askPort(LOG.portWork, () => port.workSession(worker), { message: TEXT.notSent })
     if (admitted.ok !== true) return admitted
     const sent = withoutTaskArguments(args)
-    return Object.hasOwn(WORK.answers, name) ? answerTask(name, task.taskId, sent, exec) : call(name, sent, exec)
+    return Object.hasOwn(WORK.answers, name) ? answerTask(name, { taskId: task.taskId, bindingId: admitted.bindingId }, sent, exec) : call(name, sent, exec)
   }
 
   /**
-   * W03: a task's answer to a request of a worker `workTask` admitted as its own. Core's `workAnswers` checks it on
-   * this façade's target epoch first (the latest offer of a request routed to this task, not yet answered, settled
-   * or retired; events/answers.js), and its refusal (`expired`, `already-settled`) ends the call with nothing sent.
-   * Then `call`, so Fishball's high-risk gate still judges an allow. An answer the connector accepted is recorded,
-   * so a repeat is refused here; a failure to record it is only logged (the connector refuses a repeat itself).
+   * W03: a task's answer to a request of a worker `workTask` admitted as its own (`owner`: the task and the binding the
+   * board admitted). Core's `workAnswers` checks it on this façade's target epoch first (the latest offer of a request
+   * routed to this task under that binding, not yet answered, settled or retired; events/answers.js), and its refusal
+   * (`expired`, `already-settled`) ends the call with nothing sent. Then `call`, so Fishball's high-risk gate still
+   * judges an allow. An answer the connector accepted is recorded, so a repeat is refused here; a failure to record it
+   * is only logged. Two answers to one offer in flight at once both pass the check: the connector settles the first
+   * and refuses the second `already-settled` itself (its offers are first-answer-wins).
    */
-  async function answerTask(name, taskId, args, exec) {
+  async function answerTask(name, owner, args, exec) {
     let checked
     try {
       checked = workAnswers?.check({
-        taskId, targetId: target.targetId, endpointEpoch: target.endpointEpoch,
+        ...owner, targetId: target.targetId, endpointEpoch: target.endpointEpoch,
         sessionId: args[FACADE.sessionArgument], requestId: args[WORK.answers[name]], offerId: args[WORK.offerArgument],
       })
     } catch (error) { logger?.warn(LOG.answerCheckFailed, codeOf(error)) }

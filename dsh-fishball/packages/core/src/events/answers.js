@@ -5,13 +5,16 @@
  * itself: a task answers only
  * - the latest revision Fishball received of the request (its target epoch, its worker and its `approvalId`, as
  *   delivery.js `requestKeyOf` matches revisions), in a state Fishball holds (`fishball`: queued, or `admitted`);
- * - a request delivery.js routed to that very task (`WORK_ROUTE.field`);
+ * - a request delivery.js routed to that very task under the very binding the call's worker holds now (the caller
+ *   passes the binding the board's `workSession` admitted): a worker detached and attached again, even to the same
+ *   task or step, does not answer what it raised under its earlier binding;
  * - one Fishball has not answered through these tools, whose `settlement` (by the user or a delegate) and whose
  *   offer's `retirement` it has not received.
  * Which worker the call names is checked before this, by the board's `workSession` (bridge/index.js `workTask`).
  * Every other request is one answer, so a refusal never tells a task about another task's requests.
  */
 import { MCP, STATE } from '../../contracts/constants.js'
+import { WORK_ROUTE } from './constants.js'
 import { requestKeyOf } from './delivery.js'
 import { taskOwnerOf } from './wake.js'
 
@@ -32,26 +35,28 @@ const refused = (code) => Object.freeze({ ok: false, code })
  * @param options.ledger - the acceptance ledger (ledger.js).
  * @param options.now - the clock, epoch milliseconds.
  * @returns {{check: Function, answered: Function}}
- *   - `check({taskId, targetId, endpointEpoch, sessionId, requestId, offerId})`: `{ok: true, key}` (the offer's
+ *   - `check({taskId, bindingId, targetId, endpointEpoch, sessionId, requestId, offerId})`: `{ok: true, key}` (the offer's
  *     ledger key) or `{ok: false, code}` (`WORK_ANSWERS.refusal`). Synchronous, writes nothing.
  *   - `answered(key)`: records that the answer to the offer `key` was accepted; resolves once written.
  */
 export function createWorkAnswers({ ledger, now }) {
-  /** A settlement of the request, or a retirement of this very offer event, on the same target epoch. */
+  /** A settlement of the request (the same worker's), or a retirement of this very offer event, on the same target epoch. */
   function ended(records, offer, requestId) {
-    return records.some(({ event }) => (event.type === MCP.eventTypes.settlement && event.payload?.approvalId === requestId)
+    return records.some(({ event }) => (event.type === MCP.eventTypes.settlement && event.payload?.approvalId === requestId
+      && event.sourceSessionId === offer.event.sourceSessionId)
       || (event.type === MCP.eventTypes.retirement && event.payload?.retiredEventId === offer.eventId))
   }
 
   return Object.freeze({
-    check({ taskId, targetId, endpointEpoch, sessionId, requestId, offerId }) {
+    check({ taskId, bindingId, targetId, endpointEpoch, sessionId, requestId, offerId }) {
       const onEpoch = ledger.records().filter(({ event }) => event.source.targetId === targetId && event.source.endpointEpoch === endpointEpoch)
       const request = JSON.stringify([targetId, endpointEpoch, sessionId, requestId])
       const revisions = onEpoch.filter((record) => requestKeyOf(record) === request)
       const offer = revisions.find((record) => record.event.offer.offerId === offerId && WORK_ANSWERS.held.includes(record.state))
       // Every revision counts for the latest, held or not: an older offer never answers once a newer one arrived.
       const latest = Math.max(...revisions.map((record) => record.event.offer.revision))
-      if (offer === undefined || offer.event.offer.revision !== latest || taskOwnerOf(offer) !== taskId) return refused(WORK_ANSWERS.refusal.expired)
+      if (offer === undefined || offer.event.offer.revision !== latest || taskOwnerOf(offer) !== taskId
+        || offer[WORK_ROUTE.field].bindingId !== bindingId) return refused(WORK_ANSWERS.refusal.expired)
       if (offer[WORK_ANSWERS.answeredField] !== undefined || ended(onEpoch, offer, requestId)) return refused(WORK_ANSWERS.refusal.settled)
       return Object.freeze({ ok: true, key: offer.key })
     },

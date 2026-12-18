@@ -29,8 +29,11 @@
  * target epoch) and written to its ledger record (`WORK_ROUTE.field`): a task-owned record is queued only on that
  * task's lane (`enqueueForTask`), any other on main's (`enqueueWake`). Because the owner is durable before the
  * queue write, a replay, a recovery or a later binding change re-queues it under the same owner (the queue's
- * identity includes the lane), never a second copy elsewhere. An owner that cannot be read yet (no board port while
- * the board starts) is not guessed: the record waits in `unpublished` until `republish` or the next record.
+ * identity includes the lane), never a second copy elsewhere. A record queued on main's lane before owners were
+ * decided (no owner in the ledger) and now routed to a task has that main item withdrawn by the `enqueueForTask`
+ * port (main/index.js), and `inLane` keeps it from showing meanwhile. An owner that cannot be read yet (the board
+ * is starting and has no port yet) is not guessed: the record waits in `unpublished` until `republish` or the
+ * next record.
  *
  * One request, one wake (the user, 2026-12-08; ARCH "Connector": request validity, not wake
  * supersession): an answerable event (one with an `offer`) is matched to the others of its request
@@ -222,8 +225,19 @@ export function createDelivery({ ledger, enqueueWake, enqueueForTask, present, o
     }
   }
 
+  /**
+   * Flushes run one at a time (W03): a record a running flush puts back in `unpublished` (its owner not readable yet)
+   * is then seen by the next one, `republish` included, instead of being missed by a flush that started meanwhile.
+   */
+  let flushing = Promise.resolve()
+  function flush(keys) {
+    const run = flushing.then(() => flushNow(keys))
+    flushing = run.catch(() => {})
+    return run
+  }
+
   /** Enqueue earlier failures first (in arrival order), then `keys`; a failure keeps the rest's order. */
-  async function flush(keys) {
+  async function flushNow(keys) {
     const waiting = [...unpublished.splice(0), ...keys]
     for (const key of waiting) {
       // After close the rest stays `fishball` in the ledger; the next start's recovery queues it.
@@ -257,10 +271,11 @@ export function createDelivery({ ledger, enqueueWake, enqueueForTask, present, o
   const eligibleRecord = (record) => record?.state === STATE.fishball && !superseded.has(record.key) && live(record.event.source)
 
   /**
-   * W03: whether an item may be shown in the lane `target` (the queue record's own target; none: no lane check):
-   * a task-routed item only in a task lane and for the task its ledger record names, any other only in main's. The
-   * queue already keeps each lane to its own records; this keeps a record's content out of any lane but its owner's
-   * even if a reference and its record ever disagreed.
+   * W03: whether an item may be shown in the lane `target` (the queue record's own target; none: no lane check): an
+   * item whose reference names the task its ledger record names only in a task lane, any other only in main's. Which
+   * task's lane is the queue's (each lane takes only its own records, and a task's lane was addressed by that task);
+   * this keeps a record's content out of main's lane once it is a task's, and out of every task's lane while it is
+   * main's, even if a reference and its record ever disagreed (a pre-W03 main item of a record now routed to a task).
    */
   const inLane = (record, ref, target) => target === undefined
     || (ref[WORK_ROUTE.taskRef] === taskOwnerOf(record) && (taskOwnerOf(record) === undefined) === (target.sessionId === undefined))

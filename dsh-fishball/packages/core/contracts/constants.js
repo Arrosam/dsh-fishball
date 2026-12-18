@@ -490,9 +490,10 @@ export const TASK_TOOL = Object.freeze({
  *   never grants control of it;
  * - `answers`: each answer tool's argument naming the request it answers (the connector's `approvalId` /
  *   `questionId`, both the request's `payload.approvalId`), and `offerArgument`, the offer id it names. A task's
- *   answer is sent only for the latest revision Fishball received of a request it routed to that task, still
- *   unanswered, unsettled and unretired; otherwise it is refused `MCP.refusal.expired` (not that offer, not the
- *   caller's) or `MCP.refusal.alreadySettled` (answered, settled or retired), with nothing sent;
+ *   answer is sent only for the latest revision Fishball received of a request it routed to that task under the
+ *   worker's current binding, still unanswered, unsettled and unretired; otherwise it is refused `MCP.refusal.expired`
+ *   (not that offer, not the caller's, an earlier binding's) or `MCP.refusal.alreadySettled` (answered, settled or
+ *   retired), with nothing sent;
  * - `refusal.notBound`: the board port's answer when the named worker is not an active binding of that task on
  *   that target epoch, or the call's step is not exactly the binding's (missing, extra or different). Spelled as fishball-taskboard spells it (its
  *   constants/transitions.js `CODE.workSessionNotBound`), because the port passes it on unchanged.

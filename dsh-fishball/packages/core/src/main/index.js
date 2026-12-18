@@ -165,8 +165,9 @@ export async function apply(ctx, config) {
   // after `driver.start()` (recovery, below), long after both exist.
   const wakeLog = ctx.logger(WAKE_DRIVER.log.name)
   const driver = createWakeDriver({ queue, now, activate: (target) => recipients.activate(target), logger: wakeLog, isDirectInput: channels.isDirect })
-  // W03: a registered board port can tell the owners of work events that waited for it (events/delivery.js).
-  const taskPorts = taskPortHolder(() => { void events?.republish() })
+  // W03: a registered board port can tell the owners of work events that waited for it (events/delivery.js). The board
+  // registers only through the published instance, after `events` below exists, so this never runs before it.
+  const taskPorts = taskPortHolder(() => { void events.republish() })
   // W03: a live board that opened its queue capability (below) registers its task port soon; until then the owner of
   // a work event is not read as "no board" (wake-queue/recipients.js `ownerOfWork`).
   const boardOpening = { isLive: () => false }
@@ -293,11 +294,19 @@ export async function apply(ctx, config) {
   ctx.effect(() => () => notices.close())
   const waiting = createWaitingRows(notices)
   ctx.effect(() => waiting.onChange(questions.providerChanged))
+  /**
+   * W03: a connector record queued on `taskId`'s lane. A record queued on main's lane before owners were decided (an
+   * upgrade) must not stay pending there too: its unhanded main item is withdrawn, a no-op for every other record.
+   */
+  async function enqueueWorkForTask(taskId, input) {
+    await recipients.enqueueForTask(taskId, input)
+    await queue.discard([{ target: MAIN_TARGET, source: input.source, key: input.key }])
+  }
   const events = createEvents({
     table: ledger,
     link: ports,
     // W03: a work event goes to the task owning its worker (wake-queue/recipients.js `ownerOfWork`), on that task's lane.
-    fishball: { enqueueWake: queue.enqueue, enqueueForTask: recipients.enqueueForTask, ownerOf: recipients.ownerOfWork, present: presentOf },
+    fishball: { enqueueWake: queue.enqueue, enqueueForTask: enqueueWorkForTask, ownerOf: recipients.ownerOfWork, present: presentOf },
     logger: ctx.logger(EVENTS_LOG.name),
   })
   ctx.effect(() => () => events.close())

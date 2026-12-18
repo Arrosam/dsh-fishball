@@ -34,8 +34,10 @@ const boundAt = (doc, event) => activeBindings(doc).filter((binding) => binding.
 
 /**
  * W03: whether core delivers this return to its task (released) instead of a main notice: every task `bindings` names
- * has its own task Session. The pair never changes once bound (service.js bindTaskSession), so a re-offered return
- * after a restart decides the same way as its first offer did.
+ * has its own task Session. Core applies the same rule when it routes the released event (recipients.js
+ * `ownerOfWork`). A bound pair never changes (service.js bindTaskSession), so a re-offered return after a restart
+ * decides as its first offer did, unless its task gained a Session in between (then both a main notice and a task
+ * delivery are possible; tasks get their Session at creation, before any worker, so this is not expected).
  */
 const toOwnSessions = (doc, bindings) => bindings.every((binding) => nonblank(doc.tasks.find((task) => task.id === binding.taskId)?.taskSessionId))
 
@@ -196,12 +198,17 @@ export function createReturns({ store, sessions, scheduler, model, judgeStep, in
     async intercept(event, ctl) {
       if (!await ctl.accept()) return
       const outcome = await record(event)
-      sessions.stopped(event.source.targetId, event.source.endpointEpoch, event.payload.sessionId)
-      void scheduler.evaluate()
-      // W03: the release moves the event to core once (its acceptance ledger fences a second move); a refused release
-      // (the handler no longer holds it) falls back to main's notice, the owner's rule, so the report is not lost.
-      if (outcome?.toTask && !await ctl.release(event, { toFishball: true })) {
-        await store.change((doc) => ({ doc: withNotice(doc, outcome.notice) }))
+      // W03: released at once, before anything else here can change the board, because core reads the worker's binding
+      // again to route it: the release moves the event to core once (its acceptance ledger fences a second move). A
+      // refused release (the handler no longer holds it) falls back to main's notice, the owner's rule, so the report
+      // is not lost.
+      try {
+        if (outcome?.toTask && !await ctl.release(event, { toFishball: true })) {
+          await store.change((doc) => ({ doc: withNotice(doc, outcome.notice) }))
+        }
+      } finally {
+        sessions.stopped(event.source.targetId, event.source.endpointEpoch, event.payload.sessionId)
+        void scheduler.evaluate()
       }
     },
     async observe(event) {

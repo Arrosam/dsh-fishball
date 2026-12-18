@@ -110,16 +110,21 @@ export function createWakeRecipients({ driver, queue, port, activateMain, logger
       const held = port()
       if (held === undefined && boardStarting()) throw wakeRefusal(WAKE_REFUSAL.unavailable)
       if (typeof held?.workOwner !== 'function' || typeof held.taskSessionIdFor !== 'function') return null
-      let owner, taskSessionId
-      try {
-        owner = held.workOwner({ targetId: event.source.targetId, endpointEpoch: event.source.endpointEpoch, sessionId })
-        if (owner === null) return null
-        if (!isTaskId(owner?.taskId) || typeof owner.bindingId !== 'string' || !(owner.stepId === null || typeof owner.stepId === 'string')) {
-          throw wakeRefusal(WAKE_REFUSAL.unavailable)
-        }
-        taskSessionId = held.taskSessionIdFor(owner.taskId)
-      } catch (error) { throw error?.code === WAKE_REFUSAL.unavailable ? error : wakeRefusal(WAKE_REFUSAL.unavailable, error) }
-      return typeof taskSessionId !== 'string' || taskSessionId === '' ? null : Object.freeze({ taskId: owner.taskId, stepId: owner.stepId, bindingId: owner.bindingId })
+      let owner
+      try { owner = held.workOwner({ targetId: event.source.targetId, endpointEpoch: event.source.endpointEpoch, sessionId }) } catch (error) {
+        throw wakeRefusal(WAKE_REFUSAL.unavailable, error)
+      }
+      if (owner === null) return null
+      if (!isTaskId(owner?.taskId) || typeof owner.bindingId !== 'string' || !(owner.stepId === null || typeof owner.stepId === 'string')) {
+        throw wakeRefusal(WAKE_REFUSAL.unavailable)
+      }
+      // The one rule for "has its own Session" is the addressing one: a task `targetOfTask` refuses `wake-invalid` has
+      // none, so its worker stays main's; an unreadable port (`wake-unavailable`) is passed on.
+      try { targetOfTask(owner.taskId) } catch (error) {
+        if (error?.code === WAKE_REFUSAL.invalid) return null
+        throw error
+      }
+      return Object.freeze({ taskId: owner.taskId, stepId: owner.stepId, bindingId: owner.bindingId })
     },
     async enqueueForTask(taskId, events) {
       const target = targetOfTask(taskId)
