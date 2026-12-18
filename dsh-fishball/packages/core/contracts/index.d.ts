@@ -22,6 +22,8 @@
  *   pre-check and its attach after a start (below). Runtime values: `constants.js` `TASK_START`.
  * - Bound task ids (2026-12-18, S02): `fishballInstance.taskTools`, the one registration of a task
  *   session's guarded tools (below). Runtime values: `constants.js` `TASK_TOOL`.
+ * - Own schedules (2026-12-18, F06): `fishballInstance.taskSchedules`, which core's task preset entry
+ *   (`fishball-core/task-schedules`) mounts (below).
  */
 export type {
   FishballInstanceEvents, InterceptRegistration, InterceptHandler, InterceptControl, InterceptedEvent,
@@ -111,6 +113,15 @@ export interface FishballInstance extends FishballTargetBound {
    */
   readonly taskTools?: {
     register(tools: { register(definition: TaskToolDefinition): () => void }, definition: TaskToolDefinition): () => void
+  }
+  /**
+   * Additive in v2 (own schedules, DESIGN §41.3, F06): register a task's `own_schedule_create`, `_list`, `_view` and
+   * `_edit` into `tools` (a task scope's DSH `tools` service), each through `taskTools.register`, and return their
+   * disposer. Each call manages only schedules its calling session created through these tools; core's task preset
+   * entry is the one caller.
+   */
+  readonly taskSchedules?: {
+    mount(tools: { register(definition: TaskToolDefinition): () => void }): () => void
   }
 }
 

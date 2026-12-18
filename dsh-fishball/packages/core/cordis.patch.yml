@@ -135,7 +135,7 @@
     # mounts the task tool root (the main root's denials plus a denial of DSH's native ask_user_question)
     # and the same built-in compaction as main, automatic compaction included. Nothing else compacts a task:
     # fishball-heartbeat's keep-warm and cooling compaction attach through the manager's setup only.
-    # Not the default (agent-preset-registry above keeps `fishball`); the task tools come later (S03).
+    # Not the default (agent-preset-registry above keeps `fishball`); its other task tools come later (S03).
     - id: preset-fishball-task
       name: '@deepseek-ai/dsh-agent-preset'
       config:
@@ -146,6 +146,10 @@
         plugins:
           - id: tool-registry-native
             name: fishball-core/task-tool-registry
+          # The task's own schedules (F06, src/schedule/): the own_schedule_* tools behind the bound-task guard.
+          # Main's copies come through the manager's setup instead, so an adopted manager gets them too.
+          - id: task-schedules
+            name: fishball-core/task-schedules
           - *compaction
     # Core's one-time bundle self-reorder (src/guards/).
     - id: fishball-core-guards

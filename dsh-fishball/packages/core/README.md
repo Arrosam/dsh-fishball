@@ -67,7 +67,9 @@ row; in a standalone DSH you install it yourself, last (see the [Fishball instal
 - `preset-fishball`: core's agent preset. It includes `read`, `read_image` and DSH's
   `ask_user_question`, which the main session keeps (DESIGN §41.2 Q1). Its native root is
   `fishball-core/tool-registry`; a task session's composition mounts `fishball-core/task-tool-registry`
-  instead, which also denies `ask_user_question` in declaration and execution. It uses DSH's `compaction-basic` with automatic compaction on and DSH's
+  instead, which also denies `ask_user_question` in declaration and execution. Both roots deny DSH's
+  Host-wide `schedule_*` tools; main and each task manage only their own session's schedules with
+  `own_schedule_*` (`src/schedule/`, DESIGN §41.3 F06). It uses DSH's `compaction-basic` with automatic compaction on and DSH's
   `/compact` command (2026-12-09); fishball-heartbeat's `compactNow` on cooling (DESIGN §30)
   runs beside them.
 - Guard rows: the session-creating service rows (`schedule`, `open-in-app`, `terminal-controller`),
