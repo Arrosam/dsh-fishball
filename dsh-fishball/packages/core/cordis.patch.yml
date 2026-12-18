@@ -107,7 +107,9 @@
           # Select once per preset revision so no Agent inherits the deployment root.
           - id: tool-registry-native
             name: fishball-core/tool-registry
-          - id: tool-fs
+          # Anchored: the task preset below mounts this same read-only file set (T06).
+          - &read-only-fs
+            id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
             config: { read: true, readImage: true, write: false, edit: false }
           - id: tool-ask-user
@@ -137,6 +139,10 @@
     # fishball-heartbeat's keep-warm and cooling compaction attach through the manager's setup only.
     # Not the default (agent-preset-registry above keeps `fishball`). Task-role tools attach through core's task
     # role setup (registerTaskSetup, S03), not this preset.
+    # It also mounts main's read-only file tools (T06): the owner's words a brief carries can hold file and image
+    # attachments, which DSH hands the model only as a handle with a readable path (dsh-llm projects every file
+    # block to text; an image omitted for request limits too), so without `read`/`read_image` a task could never
+    # open what the owner attached. Reads are not sandbox-gated, writes and edits stay off.
     - id: preset-fishball-task
       name: '@deepseek-ai/dsh-agent-preset'
       config:
@@ -147,6 +153,7 @@
         plugins:
           - id: tool-registry-native
             name: fishball-core/task-tool-registry
+          - *read-only-fs
           - *compaction
     # Core's one-time bundle self-reorder (src/guards/).
     - id: fishball-core-guards
