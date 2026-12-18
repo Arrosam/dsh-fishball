@@ -438,7 +438,6 @@ export const PAYLOAD_LIMITS = Object.freeze({
   hostRefTtlMs: 10 * MINUTE_MS,
   reasonChars: 500,
   feedbackChars: 500,
-  customChars: 500,
   labelChars: 200,
   titleChars: 200,
   quoteBytes: 2048,

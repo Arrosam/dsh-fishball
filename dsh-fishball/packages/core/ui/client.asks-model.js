@@ -342,15 +342,16 @@ window.__ModuleLoader__.load({
          * selectionOf): the options it picks become `selected` with each label exactly as core gave it, so an approving
          * option still approves; the text is `custom`, which never approves by itself. A single-choice approval or review
          * answer is the selected option plus the text as its note (one answer, the owner 2026-12-15); any other
-         * single-choice text is the one option it still IS, else custom (singleOf); a multi-select text lists its labels,
-         * its free items joined as one custom text. Built from the text without the selection mark (every rule reads
-         * plainOf), so the mark never reaches an answer.
+          * single-choice text is the one option it still IS, else custom (singleOf); a multi-select text lists its labels,
+          * its free items joined as one custom text. Repeated free items stay: a duplicated paragraph is still the
+          * owner's words and must reach the structured answer unchanged. Built from the text without the selection mark
+          * (every rule reads plainOf), so the mark never reaches an answer.
          */
         wireAnswerOf(text, chosen) {
           const options = this.question.options ?? []
           const { picks, rest } = this.selectionOf(text, chosen)
           const selected = [...new Set(picks)].map((index) => options[index].label)
-          const custom = [...new Set(rest.filter(Boolean))].join(SEPARATOR)
+          const custom = rest.filter(Boolean).join(SEPARATOR)
           return { id: this.question.id, selected, ...(custom ? { custom } : {}) }
         }
         /**
