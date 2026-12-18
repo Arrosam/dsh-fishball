@@ -68,7 +68,10 @@ export const QUESTION = Object.freeze({
   /** DSH's error shape for a rejection the gateway forwards to the session's card. */
   errorName: 'UserQuestionError',
   aborted: 'ASK_ABORTED',
-  /** The service that holds a timed question's foreground wait (attachWait, S36). */
+  /**
+   * The service that holds a timed question's foreground wait (attachWait, S36) and, from DSH
+   * 0.3.0-rc.4, a blocking question's Host deadline (holdTimeout; absent on rc.2).
+   */
   service: 'userQuestions',
   /**
    * A cancelled turn (Stop, session_stop, session_redirect) aborts its calls with the turn's cause,
@@ -248,6 +251,7 @@ export const LOG = Object.freeze({
   grantWriteFailed: 'domain: a grant could not be written',
   grantExpiryFailed: 'domain: a grant expiry failed',
   holdFailed: 'domain: a timed question\'s wait could not be held',
+  deadlineHoldFailed: 'domain: a question\'s Host deadline could not be held',
   noticeFailed: 'domain: the manager could not be told that a question\'s call ended',
   lateAnswerFailed: 'domain: an ended question\'s answer could not be delivered into its session',
   frozenRequest: 'domain: a request could not be routed: its signal cannot be replaced',
