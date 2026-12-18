@@ -184,6 +184,30 @@ export function callerOf(host, service, self, member) {
   return { caller, member, fiber, isLive, assertLive, onDispose }
 }
 
+/**
+ * A callback registration owned by an authenticated caller (`callerOf`): cleanup is installed on the caller's context
+ * before `register()` publishes the callback, since registration can synchronously unload the owner before its disposer
+ * has even been returned. `register()` returns its release. @returns the unsubscribe, which also removes the cleanup.
+ */
+export function ownedRegistration(owner, label, register) {
+  let release
+  const dispose = () => {
+    const off = release
+    release = undefined
+    return off?.()
+  }
+  const unbind = owner.onDispose(dispose, label)
+  try {
+    release = register()
+    owner.assertLive()
+  } catch (error) {
+    unbind()
+    dispose()
+    throw error
+  }
+  return () => unbind()
+}
+
 /** Copy by index: an extension's map, iterator or species must not choose which inputs
  * get validated or substitute an unchecked result. Holes are checked as missing items. */
 export function mapInputs(items, member, validate) {

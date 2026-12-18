@@ -79,6 +79,8 @@ export const MAIN = Object.freeze({
     message: 'fishball-core-message-user', pendingRequests: PENDING_REQUESTS.pluginId,
     /** The task-role setup (`registerTaskSetup`) that mounts a task Session's work-session tools. */
     work: 'fishball-core-work-sessions',
+    /** The task-role setup that publishes the task Session's own turn ends to the board (B05, `boardQueue.onTaskTurnEnd`). */
+    taskTurns: 'fishball-core-task-turns',
   }),
   /** The image input modality of a model (dsh-llm `inputModalities`, 0.2.2; absent = unknown, allowed, as the V2 image gate judged it). */
   imageModality: 'image',
@@ -87,6 +89,7 @@ export const MAIN = Object.freeze({
     failed: '%s failed (%s)',
     recover: 'recovering the acceptance ledger',
     resume: 'resuming pending notices',
+    taskTurnEnd: 'publishing a task turn end',
     questionRecovery: 'recovering pending question replies',
     model: 'applying Fishball\'s model',
     id: 'applying Fishball\'s id setting',

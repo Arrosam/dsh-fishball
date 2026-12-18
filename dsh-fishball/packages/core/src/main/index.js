@@ -85,7 +85,7 @@ import { openScheduleOwners } from '../schedule/store.js'
 import { createOwnSchedules } from '../schedule/tools.js'
 import { TASK_TOOL } from '../../contracts/constants.js'
 import { connectorSourceView, createWakeDriver, restoredMessages, WAKE_DRIVER } from '../wake-queue/driver.js'
-import { BOARD_QUEUE, createBoardQueue } from '../wake-queue/board.js'
+import { BOARD_QUEUE, createBoardQueue, createTaskTurns } from '../wake-queue/board.js'
 import { createDirectChannels, DIRECT_CHANNELS } from '../wake-queue/channels.js'
 import { createMigration } from '../wake-queue/migration.js'
 import { NOTICES, observeProducers, NO_LEGACY_EVIDENCE, noticeRecord } from '../wake-queue/notices.js'
@@ -440,10 +440,17 @@ export async function apply(ctx, config) {
 
   // Board migration needs journal ownership (including terminal keys), not just queue membership.
   const journalReady = Promise.withResolvers()
+  // B05: each task Session's own turn ends, tagged with the task the role setup initialised it as (never a lookup), for
+  // the board's follow-ups and Stop on that task's lane.
+  const taskTurns = createTaskTurns(warn(MAIN.text.taskTurnEnd))
+  ctx.effect(() => service.coreSetup.registerTaskSetup(MAIN.setupId.taskTurns, (agentCtx, live, { taskId }) => {
+    agentCtx.effect(() => driver.onTurnEnd((fact) => taskTurns.publish(taskId, fact), taskTarget(live.id)))
+  }))
   const boardQueue = createBoardQueue({
     ctx, driver, queue, migration, imported: journalReady.promise, journal: service.journal, warn: warn(WAKE.projection),
     // L02: the board's facts for one task (the owner's send-back) go only to that task's Session, through Q03's entry.
     enqueueForTask: recipients.enqueueForTask,
+    taskTurns,
     opened: (isLive) => { boardOpening.isLive = isLive },
   })
 

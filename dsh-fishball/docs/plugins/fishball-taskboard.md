@@ -72,7 +72,8 @@ Binding = { bindingId, taskId, targetId, endpointEpoch, sessionId, title, attach
             endedAt: null | number, endReason: null | 'detached'|'released'|'retired'|'dropped'|'closed',
             lastReport?: { at, outcome, text, truncated } }
 WakeState = { lastAt?: number, dependency?: {id, status, pending},
-              owner?: {text} }      // owner: a Reopen or Send back notice that stands while the task (or step) awaits Fishball (§5); keyed by task or step ID (§9)
+              owner?: {text},       // owner: a Reopen or Send back notice that stands while the task (or step) awaits Fishball (§5); keyed by task or step ID (§9)
+              paused?: { reason: 'owner-stop', at, noticeId } }  // by task ID only: the owner stopped the task's own Session (split B05, DESIGN §41)
 ```
 
 A fresh board holds one Project, `p_default` named **Default Project**, at Home; it is identified by
@@ -621,6 +622,11 @@ completed turn, including a turn that only handled board notices and did not cha
 Conditions from the same turn are queued together. Board wakes are ordinary events: they restart
 core's shared quiet window. Core waits for idle before starting an automatic turn; the board
 has no separate idle check or timer. See [the wake queue](<../../DESIGN.md#29-one-wake-queue-per-manager-2026-12-14>).
+A task with its own Session (split B05, DESIGN §41) is submitted again only after each completed turn of that
+Session (core's `boardQueue.onTaskTurnEnd`), on its own lane; main's and other tasks' turns never re-submit it.
+The owner's Stop of that Session's turn latches the task alone (`wakes[taskId].paused`): its waking board records are
+held and its turns re-submit nothing, and one non-waking notice tells the Session that the owner stopped it manually.
+The notice's admission, or the owner's own message or card answer in that Session, lifts the latch; the task decides.
 A dependency status change that does not resolve the hook never starts a turn on its own; it rides
 as context in a wake that happens anyway. Consecutive wakes of a
 task keep one activity line, the latest. A Project create, rename, move or deletion is never a wake.

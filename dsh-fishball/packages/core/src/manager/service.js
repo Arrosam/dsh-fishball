@@ -16,7 +16,7 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { open, rename, writeFile } from 'node:fs/promises'
 import { WAKE_ORIGIN, WAKE_PRODUCER, WAKE_REFUSAL } from 'fishball-shared/wake-source'
-import { NOTICES, observeProducers, NO_LEGACY_EVIDENCE, WakeRefusal, callerOf, coreWakeInputOf, journalImports, mapInputs, noticeEventOf, noticeInputOf, wakeInputOf } from '../wake-queue/notices.js'
+import { NOTICES, observeProducers, NO_LEGACY_EVIDENCE, WakeRefusal, callerOf, coreWakeInputOf, journalImports, mapInputs, noticeEventOf, noticeInputOf, ownedRegistration, wakeInputOf } from '../wake-queue/notices.js'
 import { PENDING_REQUESTS, reminderKeyOfLegacy } from './pending-requests.js'
 import { journalLimits } from './journal-limits.js'
 import { ownerInputBlocks } from './owner-input.js'
@@ -735,26 +735,6 @@ export function createManagerService(ctx, { journal = () => undefined, queue, tu
     const inputs = Array.isArray(raw) ? mapInputs(raw, MEMBER.enqueue, (event) => wakeInputOf(event, options)) : wakeInputOf(raw, options)
     options.assertLive()
     return enqueue(inputs, MEMBER.enqueue)
-  }
-  // Install cleanup before publishing a callback. Registration can synchronously unload
-  // the owner before its disposer has even been returned.
-  function ownedRegistration(owner, label, register) {
-    let release
-    const dispose = () => {
-      const off = release
-      release = undefined
-      return off?.()
-    }
-    const unbind = owner.onDispose(dispose, label)
-    try {
-      release = register()
-      owner.assertLive()
-    } catch (error) {
-      unbind()
-      dispose()
-      throw error
-    }
-    return () => unbind()
   }
   // Integrity among trusted plugins: onTurnEnd belongs to the traced activation.
   // Cordis identifies the service context, not the executing code.

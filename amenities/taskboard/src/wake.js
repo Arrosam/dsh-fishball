@@ -38,6 +38,11 @@ const resolvedText = (resolution) => RESOLVED[resolution?.kind]?.(resolution) ??
 
 export const WAKE_TEXT = Object.freeze({
   dependencyChanged: 'Dependency status changed; check current Task Board context before deciding what to do.',
+  /**
+   * A task's own Session is told that its owner pressed Stop on its turn (split task B05, owner decision 2026-12-19):
+   * the board holds its reminders until the notice is read, and the task decides itself whether to go on or ask the owner why.
+   */
+  ownerStopped: 'Task board: the owner manually stopped your turn (Stop). The board held its reminders for this task since then and resumes them once you have read this. Decide yourself: continue if the work should go on, or ask the owner with a question card why they stopped it.',
   step: (step, sessions) => `  · step ${step.id} ${JSON.stringify(step.name)} (${step.status}): ${sessions.length ? sessions.map((session) => 'session ' + session.sessionId).join(TEXT.listSeparator) : 'no session'}`
     + [step.run > PROCEDURE.firstRun && 'run ' + step.run, step.autoJudge && 'auto-judge ' + JSON.stringify(step.autoJudge), step.note && 'redo note ' + JSON.stringify(step.note),
       step.handoff && 'step judge: ' + step.handoff.verdict + ' ' + JSON.stringify(step.handoff.note) + (step.handoff.redoStepId ? ' (redo ' + step.handoff.redoStepId + ')' : '')].filter(Boolean).map((fact) => ' · ' + fact).join(''),
@@ -196,6 +201,9 @@ export const dueUnits = ({ task, sessions }) => wokenUnits(task).filter((unit) =
 
 /** The committed instruction stands independently of whether its event has reached core. */
 export const ownerStands = (doc, task, unit = task) => awaitsFishball(task, unit) && doc.wakes[unit.id]?.owner !== undefined
+
+/** Whether the owner's Stop of `taskId`'s own turn is latched (split task B05, board-context.js taskStopped). */
+export const isStopped = (doc, taskId) => doc.wakes[taskId]?.paused != null
 
 /** The kind of a woken unit: the task (a watching task's fire, a resolved hook, a finished procedure, in_progress work) or a step by its status. */
 function kindOf(task, unit, own) {
