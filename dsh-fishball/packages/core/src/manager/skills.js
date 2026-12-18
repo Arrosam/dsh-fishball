@@ -27,7 +27,9 @@
  * Every tool returns `{ok: true, ...}` or `{ok: false, code, committed, ...}`, never a thrown
  * error, so Fishball decides what to do about a failure itself. `committed` states the known
  * outcome: false means nothing was written; true with SKILL_RESULT.refreshFailed means the write is
- * on disk but the catalog could not be confirmed, and a later reload converges.
+ * on disk but the catalog could not be confirmed, and a later reload converges. The one exception
+ * is a task's copies: S02's guard wraps them and throws its TaskToolRefusal for a missing or foreign
+ * taskId before the tool runs (task-tools.js), as it does for every task tool.
  */
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { FileSystemSkillProvider } from '@deepseek-ai/dsh-skill-filesystem'
@@ -35,7 +37,7 @@ import { createSkillStore, assertSkillName, SkillError, SKILL_ERROR, FS_SERVICE 
 import { isStandardSkill, standardLibrary } from './standard-skills.js'
 import { renderJson } from '../tool-output.js'
 
-/** Composition names: the registerSetup plugin id, the provider name in the manager's skill layer, services. */
+/** Composition names: the setup plugin id (both roles), the provider name in each Agent's skill layer, services. */
 export const PRIVATE_SKILLS = Object.freeze({
   pluginId: 'fishball-private-skills',
   provider: 'fishball-private',
@@ -97,7 +99,7 @@ const TEXT = Object.freeze({
   /** A task's read-only copies (K01): Fishball's main session keeps the skills and alone changes them. */
   taskListDescription: 'List Fishball\'s private skills: the lessons kept about the user\'s preferences and ways of working. You can list and read them; you cannot change them.',
   taskReadDescription: 'Read one of Fishball\'s private skills: its name, description and instruction body. Read only.',
-  guardRequired: 'fishball-core private skills: the task-tool guard (taskTools.register) is required',
+  guardRequired: 'fishball-core private skills: the task-tool guard (taskTools.register) and the argument it adds are required',
   nameArg: 'The skill name: lowercase letters and digits in groups joined by single hyphens, for example preferred-test-cycle. A name, never a path.',
   documentArg: 'The complete SKILL.md text: front matter (name, description) between --- lines, then the body.',
   notManagerScope: 'private skills were not mounted: this agent is not the Fishball manager',
@@ -386,17 +388,19 @@ class PrivateProvider extends LazyRootProvider {
  * @param {{home: string, guard: (tools: object, definition: object) => () => void, taskArgument: string}} options -
  *   the child's own DSH home; the S02 task-tool registration (`taskTools.register`) and the argument it adds (TASK_TOOL.argument).
  * @returns {() => Promise<unknown>} disposer of both registrations.
- * @throws {TypeError} before registering anything when `guard` is not a function: a task's tools must not exist unguarded.
+ * @throws {TypeError} before registering anything when `guard` is not a function or `taskArgument` not a string: a
+ *   task's tools must not exist unguarded.
  */
 export function registerPrivateSkills(manager, { home, guard, taskArgument }) {
-  if (typeof guard !== 'function') throw new TypeError(TEXT.guardRequired)
+  if (typeof guard !== 'function' || typeof taskArgument !== 'string') throw new TypeError(TEXT.guardRequired)
   const store = createSkillStore({ home })
   const disposeMain = manager.registerSetup(PRIVATE_SKILLS.pluginId, (agentCtx, live) => { mountPrivateSkills(agentCtx, live, { manager, store }) })
   let disposeTask
   try {
     disposeTask = manager.registerTaskSetup(PRIVATE_SKILLS.pluginId, (agentCtx, live, identity) => { mountTaskSkills(agentCtx, live, identity, { store, guard, taskArgument }) })
   } catch (error) {
-    disposeMain()
+    // Its own rejection is not this caller's error; the registration error is.
+    Promise.try(disposeMain).catch(() => {})
     throw error
   }
   return () => Promise.all([disposeMain(), disposeTask()])
@@ -408,8 +412,8 @@ export function registerPrivateSkills(manager, { home, guard, taskArgument }) {
  * boot warning instead of a failing setup callback on every manager generation.
  * @param ctx - the app row's context (profileContext and the skill registry).
  * @param manager - the private core setup port.
- * @param {{guard: Function, taskArgument: string}} task - the task role's guard, as registerPrivateSkills.
- * @returns {() => void} disposer.
+ * @param {{guard: Function, taskArgument: string}} options - the task role's guard and its argument, as registerPrivateSkills.
+ * @returns {() => unknown} disposer (registerPrivateSkills' own, or a no-op without a registry).
  */
 export function attachPrivateSkills(ctx, manager, { guard, taskArgument }) {
   // Relies on dsh-base composing the skill registry as a core host service, provided before any
