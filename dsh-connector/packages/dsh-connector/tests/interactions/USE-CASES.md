@@ -192,7 +192,8 @@ the code, the offer still listed, the call still waiting.
 | PLN-09 ×6 | DT | answers on plan; approve on question; approve+feedback; note alone; empty; unknown id | bad-answer ×3, invalid-arguments (note: undeclared since 2026-11-30; empty: C-TOOLS payload rule), expired; stays open |
 | VAL-02 ×5 | DT | unoffered label; two labels single; unknown id; empty batch; id twice | bad-answer ×3 / limit-exceeded / invalid-arguments (C-TOOLS payload rules first); then a good batch |
 | VAL-03 / VAL-04 ×10 | BVA | single: 1 label, label+custom, custom, none, 2 labels; multi: 0, 1, all, all+custom, label twice | accepted / bad-answer |
-| VAL-06 ×4 | BVA | customChars, labelChars at and one over (noteChars removed 2026-11-30) | accepted / limit-exceeded |
+| VAL-06 ×2 | BVA | labelChars at and one over (customChars removed 2026-12-19, C08; noteChars removed 2026-11-30) | accepted / limit-exceeded |
+| C08-VAL-06 ×3 | BVA / DT | answers[].custom at 501 and 10,001 (no length cap), and custom: false refused (C08) | accepted; result equals the batch / limit-exceeded unchanged |
 | VAL-07 ×4 | BVA | questionsPerRequest 32 / 33; selectedLabelsPerAnswer 32 / 33 | accepted / limit-exceeded |
 | VAL-08 ×2 | EP | another session's id; Q | refused; stays open |
 | CHD-01 | EP | subagent's question | refused by DSH; no event, no card |
