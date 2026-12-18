@@ -113,15 +113,7 @@ function closeCommit(doc, { taskId, endReason, noticePrefix, at, change, select 
   const changed = before === undefined ? undefined : change(next, at)
   const overtaken = changed === undefined
   // The closed bindings may have staffed a procedure step: its hold applies in this same commit.
-  const { doc: result, ...extra } = overtaken ? { doc: settleProcedure(next, taskId, at) } : changed
-  // L09: keep the closed task's generation explicitly on its identity (first generation included) so recovery and
-  // readers identify the same generation without inferring it from an absent field. Host bookkeeping, not an edit.
-  const closed = (() => {
-    if (overtaken || select !== ALL || identity === undefined || identity.generation === undefined) return result
-    const task = result.tasks.find((item) => item.id === taskId)
-    if (task === undefined || task[TASK_SESSION.generationField] === identity.generation) return result
-    return { ...result, tasks: result.tasks.with(result.tasks.indexOf(task), { ...task, [TASK_SESSION.generationField]: identity.generation }) }
-  })()
+  const { doc: closed, ...extra } = overtaken ? { doc: settleProcedure(next, taskId, at) } : changed
   const closing = journalOf({
     taskId, select, handled, stopped, overtaken, source,
     identity: select === ALL ? identity : undefined, taskSession: select === ALL ? taskSession : undefined,
