@@ -26,6 +26,8 @@
  *   port's `workSession` (below). Runtime values: `constants.js` `TASK_WORK`.
  * - Role setup (S03, 2026-12-18): `fishballInstance.taskSessions`, `SessionIdentity` and the role
  *   setup registrations `FishballRoleSetups` (below).
+ * - Own schedules (2026-12-18, F06): no member. Core registers each role's `own_schedule_*` tools through
+ *   its own role setups (main: `registerSetup`; task: `registerTaskSetup` behind `taskTools`).
  */
 export type {
   FishballInstanceEvents, InterceptRegistration, InterceptHandler, InterceptControl, InterceptedEvent,

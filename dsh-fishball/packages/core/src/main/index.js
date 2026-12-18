@@ -76,6 +76,10 @@ import { openTargets } from '../targets/store.js'
 import { EXPOSURE } from '../exposure/constants.js'
 import { registerExposureRoutes } from '../exposure/routes.js'
 import { createTaskTools } from '../task-tools.js'
+import { OWN_SCHEDULE } from '../schedule/constants.js'
+import { openScheduleOwners } from '../schedule/store.js'
+import { createOwnSchedules } from '../schedule/tools.js'
+import { TASK_TOOL } from '../../contracts/constants.js'
 import { connectorSourceView, createWakeDriver, restoredMessages, WAKE_DRIVER } from '../wake-queue/driver.js'
 import { BOARD_QUEUE, createBoardQueue } from '../wake-queue/board.js'
 import { createDirectChannels, DIRECT_CHANNELS } from '../wake-queue/channels.js'
@@ -138,8 +142,8 @@ export async function apply(ctx, config) {
   // 1. tables, and the generated id (identity.js)
   let targets, questions
   const own = ownedHandles(ctx, () => Promise.all([targets?.close(), questions?.close()]))
-  const [{ table: records }, { table: ledger }, { table: questionTable }, targetTables, generated] = await Promise.all([
-    own(openRecords), own(openLedger), own(openQuestionCards), own(openTargets), own(openGeneratedId),
+  const [{ table: records }, { table: ledger }, { table: questionTable }, targetTables, generated, scheduleOwners] = await Promise.all([
+    own(openRecords), own(openLedger), own(openQuestionCards), own(openTargets), own(openGeneratedId), own(openScheduleOwners),
   ])
   const clientId = idInForce(() => setting('id'), generated.id, logger)
 
@@ -215,6 +219,11 @@ export async function apply(ctx, config) {
   const taskPorts = taskPortHolder()
   // A task session's tools are refused unless their taskId is the caller's own binding, read from that port (S02).
   const taskTools = createTaskTools({ port: taskPorts.port })
+  // Each session manages only the schedules it created (F06): main's copies and each task's (behind the guard
+  // above) mount through the role setups below. DSH's scheduler is read on use.
+  const ownSchedules = createOwnSchedules({
+    owners: scheduleOwners, schedule: () => ctx.get(OWN_SCHEDULE.service), guard: taskTools.register, taskArgument: TASK_TOOL.argument, logger,
+  })
   const bridgeOptions = Object.freeze({
     logger: ctx.logger(BRIDGE_LOG.name),
     attachments: () => ctx.get(MAIN.attachments),
@@ -286,15 +295,20 @@ export async function apply(ctx, config) {
   // A tool registered through the agent's own `tools` goes with the X2 fiber (dsh-tools traces the
   // caller); every target's façade re-registers on its `tools/list`, so the mount's disposer is an
   // effect of that fiber.
-  ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.bridge, (agentCtx) => { agentCtx.effect(() => targets.mount(agentCtx.tools)) }))
+  /** A setup that mounts tools into the setup's own scope; `mount(tools)` returns their disposer. */
+  const mountingTools = (mount) => (agentCtx) => { agentCtx.effect(() => mount(agentCtx.tools)) }
+  ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.bridge, mountingTools(targets.mount)))
   // A task Session's own work-session tools (DESIGN §41.1, W01/W02): every target's, each behind the bound-task guard.
-  ctx.effect(() => service.coreSetup.registerTaskSetup(MAIN.setupId.work, (agentCtx) => { agentCtx.effect(() => mountWork(agentCtx.tools)) }))
+  ctx.effect(() => service.coreSetup.registerTaskSetup(MAIN.setupId.work, mountingTools(mountWork)))
   ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.message, (agentCtx) => { registerMessageTools(agentCtx.tools) }))
   ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.questions, (agentCtx, live) => {
     agentCtx.tools.register(questions.toolFor(live.id))
     agentCtx.tools.register(questions.withdrawToolFor(live.id))
   }))
   ctx.effect(() => attachPrivateSkills(ctx, service.coreSetup))
+  // Each role's own schedules (F06): main's copies here; a task's in its task role setup (S03), behind the guard.
+  ctx.effect(() => service.coreSetup.registerSetup(OWN_SCHEDULE.setupId, mountingTools(ownSchedules.mountMain)))
+  ctx.effect(() => service.coreSetup.registerTaskSetup(OWN_SCHEDULE.setupId, mountingTools(ownSchedules.mountTask)))
   // Undecided managed-session requests at a turn end: one reminder to Fishball, never the user. It
   // names each target's callable answer tool, and leaves out requests an open card asks about.
   ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.pendingRequests, (agentCtx, live) => {

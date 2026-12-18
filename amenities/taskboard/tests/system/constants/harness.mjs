@@ -35,6 +35,11 @@ export const FAKE_CORE = Object.freeze({
    */
   ownerInput: Object.freeze({ contract: 'contract', answer: 'answer', throw: 'throw', reject: 'reject' }),
   ownerInputThrown: 'fbtest ownerInputBlocks failed', ownerInputNoMemberEnv: 'FBTEST_FAKE_CORE_NO_OWNER_INPUT',
+  /**
+   * CORE S02/S03 (contracts/index.d.ts SessionIdentity, taskTools, taskPort): the setup roles, and the switch that boots
+   * a core offering registerTaskSetup, taskTools and taskPort (unset: a core without them). Harness switch only.
+   */
+  role: Object.freeze({ main: 'main', task: 'task' }), taskRolesEnv: 'FBTEST_FAKE_CORE_TASK_ROLES', portHeld: 'fbtest a task port is already held',
 })
 /** Test data: the targets and remote sessions the fake connector reports. */
 export const TARGET = Object.freeze({

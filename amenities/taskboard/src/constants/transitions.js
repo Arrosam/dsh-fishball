@@ -95,6 +95,13 @@ export const CODE = Object.freeze({
   /** A write to a folder, task or binding that a Project deletion has claimed. */
   projectDeleting: 'PROJECT_DELETING',
   notManager: 'not-manager',
+  /**
+   * A task-role entry called by another Agent than the one it was set up for, or for another task than that
+   * Session's own (task-entries.js); the same word as core's guard refusal, so a task reads one meaning either way.
+   */
+  taskNotOwned: 'task-not-owned',
+  /** A task-role entry asked to set its own task done (the owner's approval) or dropped (a discard): never a task's. */
+  selfCloseNotAllowed: 'SELF_CLOSE_NOT_ALLOWED',
   watchAuthorUnavailable: 'WATCH_AUTHOR_UNAVAILABLE',
   watchNotWritten: 'WATCH_NOT_WRITTEN',
   dependencyCycle: 'DEPENDENCY_CYCLE',

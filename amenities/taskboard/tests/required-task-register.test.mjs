@@ -7,73 +7,16 @@
 // transitions (bind -> unbind, bind -> row disposed, bind -> replaced by another core, unbound while attach is still
 // opening the queue). Written by the implementing agent at the user's instruction.
 import assert from 'node:assert/strict'
-import path from 'node:path'
 import test from 'node:test'
-import { FISHBALL_HOST } from 'fishball-shared/instance-follower'
-import { rowModule } from 'fishball-test-helpers/bind'
 import { deferred, settle, untilOrFail } from 'fishball-test-helpers/wait'
-import { emptyDoc } from '../src/store.js'
-
-const row = await rowModule(path.join(import.meta.dirname, '..', 'index.js'))
+import { CORE, QUEUE_PORTS, applyRow, fakeCore, fakeHost } from './row-host.mjs'
 
 /** Test data and harness timing. */
 const FAKE = Object.freeze({
-  stamp: Object.freeze({ at: 1 }),
   bindMs: 5_000,
   /** A well-formed task ID no task holds; the board's port refuses it as taskboard_attach does. */
   missingTask: 't_00000000-0000-4000-8000-0000000000ff',
   notFound: 'not-found',
-})
-/** The members of core's instance this row reads (core contracts index.d.ts), restated as the oracle. */
-const CORE = Object.freeze({ boardQueue: 'boardQueue', taskPort: 'taskPort' })
-
-/** A Cordis context of one row: one service slot, service events, effects and a log of warnings. */
-function fakeHost() {
-  let doc = { ...emptyDoc(), reset: FAKE.stamp, migration: { from: null, ...FAKE.stamp } }
-  const domain = { global: { get: () => doc, set: async (next) => { doc = next } }, close: () => {} }
-  const listeners = []
-  const effects = []
-  const warnings = []
-  let instance
-  const ctx = {
-    logger: () => ({ warn: (...line) => warnings.push(line), error: (...line) => warnings.push(line), info: () => {}, debug: () => {} }),
-    storage: { domain: { open: async () => domain } },
-    connection: { fetch: { register: () => () => {} } },
-    get: (name) => (name === FISHBALL_HOST.service ? instance : undefined),
-    on: (name, fn) => { listeners.push({ name, fn }); return () => {} },
-    effect: (fn) => { const dispose = fn(); if (typeof dispose === 'function') effects.push(dispose); return dispose },
-  }
-  return {
-    ctx, warnings,
-    /** Core publishes `next` (undefined: core is gone), as Cordis tells it: one service event. */
-    provide(next) {
-      instance = next
-      for (const { name, fn } of [...listeners]) if (name === FISHBALL_HOST.serviceEvent) fn(FISHBALL_HOST.service)
-    },
-    disposeRow() { for (const dispose of effects.splice(0).reverse()) dispose() },
-  }
-}
-
-/** A core of the current apiVersion; `taskPort` is spread as given (omitted: the member is absent). */
-function fakeCore(member = {}, { open = async () => QUEUE_PORTS } = {}) {
-  const core = { setups: 0 }
-  core.instance = {
-    apiVersion: FISHBALL_HOST.apiVersion,
-    manager: {
-      enqueueWake: async () => {}, onTurnEnd: () => () => {}, sessionId: () => undefined,
-      // Registered after the port in attach: the case's signal that the binding finished.
-      registerSetup: () => { core.setups += 1; return () => {} },
-    },
-    events: { intercept: () => () => {}, observeTurnFinished: () => () => {} },
-    [CORE.boardQueue]: { open, setSource: () => {} },
-    ...member,
-  }
-  return core
-}
-/** The board queue's ports over an empty board: nothing to import. */
-const QUEUE_PORTS = Object.freeze({
-  migration: { async importSource({ collect, cleanup }) { const { quarantined } = await collect(); await cleanup({ mapping: [], quarantined }) } },
-  journal: () => false, pendingOwned: () => false,
 })
 
 /** A taskPort member recording each registration and each withdrawal. */
@@ -83,11 +26,6 @@ function portRecorder() {
   return rec
 }
 
-/** The row applied over `host`, disposed when the case ends. */
-async function applyRow(t, host) {
-  t.after(() => host.disposeRow())
-  await row.apply(host.ctx, {})
-}
 const bound = (core, what) => untilOrFail(() => core.setups > 0, FAKE.bindMs, what)
 
 test('TBREG-ST-01: a core with taskPort.register gets the board port once after the bind; the port is the live board\'s', async (t) => {
