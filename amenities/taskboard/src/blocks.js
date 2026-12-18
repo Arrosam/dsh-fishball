@@ -57,13 +57,15 @@ export function checkNoOwnerQuestion(task) {
 /**
  * What a task's own block (B03) must pass beyond normalizeBlock, checked on its open card in the same write:
  * - no pending owner question (checkNoOwnerQuestion);
- * - a hook record of a kind outside OWN_HOOKS is refused on `block.hook`.
+ * - a hook record of a kind outside OWN_HOOKS, or (C04) a userFeedback hook in another form than a card link (main's
+ *   projected question above all), is refused on `block.hook`, before the status table as B03 orders it.
  * Every other check (shape, reason, the one hook's own fields, time, dependency) stays normalizeBlock's, so both roles
  * share them; a task's userFeedback hook is taken there only as linkedFeedback (service.js blockOwn).
  */
 export function checkOwnBlock(task, input) {
   checkNoOwnerQuestion(task)
-  if (isRecord(input) && isRecord(input.hook) && !OWN_HOOKS.includes(input.hook.kind)) invalid('block.hook')
+  const hook = isRecord(input) && isRecord(input.hook) ? input.hook : undefined
+  if (hook && (!OWN_HOOKS.includes(hook.kind) || (hook.kind === HOOK.feedback && extraKey(hook, FEEDBACK.linkedHook)))) invalid('block.hook')
 }
 
 /** Question data only: a task block cannot grant permissions or supply its own card identity. */
