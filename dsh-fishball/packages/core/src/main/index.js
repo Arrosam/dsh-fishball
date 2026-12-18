@@ -320,7 +320,8 @@ export async function apply(ctx, config) {
     agentCtx.tools.register(questions.toolFor(live.id))
     agentCtx.tools.register(questions.withdrawToolFor(live.id))
   }))
-  ctx.effect(() => attachPrivateSkills(ctx, service.coreSetup))
+  // Private skills (K01): all six tools for main; list and read for each task, behind the bound-task guard.
+  ctx.effect(() => attachPrivateSkills(ctx, service.coreSetup, { guard: taskTools.register, taskArgument: TASK_TOOL.argument }))
   // Each role's own schedules (F06): main's copies here; a task's in its task role setup (S03), behind the guard.
   ctx.effect(() => service.coreSetup.registerSetup(OWN_SCHEDULE.setupId, mountingTools(ownSchedules.mountMain)))
   ctx.effect(() => service.coreSetup.registerTaskSetup(OWN_SCHEDULE.setupId, mountingTools(ownSchedules.mountTask)))
