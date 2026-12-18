@@ -34,7 +34,9 @@ const coversIdentity = (mark, identity) => (mark.taskSessionId === undefined || 
 const validCloseIntent = (intent, taskId) => isRecord(intent) && intent.taskId === taskId && (
   (intent.kind === CLOSE_SOURCE.ownerDrop && Number.isSafeInteger(intent.expectedVersion))
   || (intent.kind === CLOSE_SOURCE.ownerApprove && Number.isSafeInteger(intent.expectedVersion) && typeof intent.reviewId === 'string'
-    && intent.reviewId !== '' && isRecord(intent.decision) && typeof intent.decision.action === 'string' && typeof intent.decision.detail === 'string')
+    && intent.reviewId !== '' && isRecord(intent.decision) && intent.decision.closed === true
+    && typeof intent.decision.action === 'string' && typeof intent.decision.detail === 'string'
+    && (intent.decision.feedback === undefined || typeof intent.decision.feedback === 'string'))
   || (intent.kind === CLOSE_INTENT.toolUpdate && isRecord(intent.args))
 )
 /**
@@ -42,26 +44,30 @@ const validCloseIntent = (intent, taskId) => isRecord(intent) && intent.taskId =
  * effective journal in closeCommit. It carries the original task identity, identity/generation, trusted source, the
  * serializable decision intent, the stable notice key and the stage progress so a restart can finish the same close.
  */
-const markClosing = (doc, taskId, identity, at, source, { reason, noticeId, intent, before } = {}) => {
-  // L09: never discard an earlier unfinished journal. A displaced journal stays in `closings` for startup recovery
-  // while the new close takes the single `closing` slot, so neither task loses its independent recovery.
-  const displaced = doc.closing === null || doc.closing === undefined ? undefined : doc.closing
+const displaceClosing = (doc, taskId, closing, keepPrior) => {
+  const prior = doc.closing
   const closings = Array.isArray(doc.closings) ? doc.closings : []
+  const displaced = keepPrior && prior !== null && prior !== undefined
   return {
     ...doc,
-    ...(displaced === undefined ? {} : { closings: [...closings, displaced] }),
-    closing: {
-      taskId, step: false, overtaken: false, sessions: [], phase: CLOSING.phase.closing,
-      ...(source === undefined ? {} : { source }), ...identity, at,
-      ...(reason === undefined ? {} : { reason }),
-      ...(noticeId === undefined ? {} : { noticeId }),
-      ...(before === undefined ? {} : { before }),
-      ...(intent === undefined ? {} : { intent }),
-      progress: {},
-    },
+    ...(displaced ? { closings: [...closings, prior] } : {}),
+    closing,
   }
 }
-/** The early marker of taskId while it is still in progress (not yet an effective detach journal). */
+const markClosing = (doc, taskId, identity, at, source, { reason, noticeId, intent, before } = {}) => {
+  // L09: never discard another task's unfinished journal. It is displaced into `closings` for startup recovery while
+  // the new close takes the single `closing` slot. A re-close of the same task supersedes its own earlier journal.
+  const keepPrior = doc.closing !== null && doc.closing !== undefined && doc.closing.taskId !== taskId
+  return displaceClosing(doc, taskId, {
+    taskId, step: false, overtaken: false, sessions: [], phase: CLOSING.phase.closing,
+    ...(source === undefined ? {} : { source }), ...identity, at,
+    ...(reason === undefined ? {} : { reason }),
+    ...(noticeId === undefined ? {} : { noticeId }),
+    ...(before === undefined ? {} : { before }),
+    ...(intent === undefined ? {} : { intent }),
+    progress: {},
+  }, keepPrior)
+}
 const earlyClosing = (doc, taskId) => (doc.closing?.taskId === taskId && doc.closing.phase === CLOSING.phase.closing ? doc.closing : undefined)
 const journalProgress = (doc, taskId, patch) => {
   const closing = earlyClosing(doc, taskId)
@@ -145,7 +151,11 @@ function closeCommit(doc, { taskId, endReason, noticePrefix, at, change, select 
   if (!overtaken && archiveSessionId !== undefined) {
     closing.archive = { sessionId: archiveSessionId, outcome: TASK_ARCHIVE.outcome.pending }
   }
-  return { doc: { ...closed, closing }, before, handled, overtaken, extra }
+  // A step close has no early marker of its own: displace an existing unfinished whole-task journal too, never
+  // overwriting it (L09). The detach commit of a whole task already displaced another task's journal at markClosing.
+  const keepPrior = select !== ALL && doc.closing !== null && doc.closing !== undefined
+  const journalDoc = keepPrior ? displaceClosing(closed, taskId, closing, true) : { ...closed, closing }
+  return { doc: journalDoc, before, handled, overtaken, extra }
 }
 
 /** L03: the journal's archive stage for an approved task Session; pending/failed stay visible to recovery. */

@@ -583,10 +583,12 @@ outcome. The detach commit replaces it with the effective journal, keeping the i
 identity and cards report and recording each session's `endpointEpoch` so missing releases can be addressed after
 a restart. `service.recoverClose` runs before any new close: a Project deletion's claimed close and a step close
 keep their own paths. For a whole task it verifies the task's committed binding and generation against the marker;
-a mismatch, an early marker with no reconstructible or valid intent, is kept unfinished. A later whole-task close
-never discards an unfinished journal: the earlier one is displaced into `closings` and stays held while the new
-close takes the `closing` slot; startup recovery finishes the current journal first and then promotes each displaced
-one independently. Recovery resumes only missing
+a mismatch, an early marker with no reconstructible or valid intent, is kept unfinished. A later close (whole-task
+or step) never discards another task's unfinished journal: the earlier one is displaced into `closings` and stays
+held while the new close takes the `closing` slot; startup recovery finishes the current journal first and then
+promotes each displaced one independently. A re-close of the same task (for example a Project deletion's recovery
+re-closing its claimed task) supersedes and drops that task's own stale journal instead of displacing it. Recovery
+resumes only missing
 stages: an early marker re-checks card withdrawal through the idempotent `withdrawCards` call, stops only work
 bindings with no recorded stop, then commits the original decision through the shared intent apply/record/notice
 rules; an effective journal releases only sessions still recorded `unknown` (using the recorded endpoint epoch),
