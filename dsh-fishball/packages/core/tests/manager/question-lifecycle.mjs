@@ -20,6 +20,8 @@ const WITHDRAW = Object.freeze({
   // "ask_user cards" or "question cards": since NO-DIRECT-TO-USER part 2 (2026-11-30) they are the only cards.
   ownOnly: /\bonly\b[^.]*\b(?:own|Fishball['’]s)\b[^.]*\b(?:question|ask_user) cards?\b/i,
 })
+/** DSH's native question waterfall, where a human end answers ask_user_question (F04a). FORM is the shared card data. */
+const NATIVE_ASK = Object.freeze({ request: 'user-questions/request' })
 const toolNames = async (inspect, agent) => (await inspect(agent)).tools.map(({ name }) => name)
 const expectExpired = async (answer, cardId, answers) => expectRefused(await answer(cardId, answers), CODE.expired, 'a late answer for a withdrawn question')
 
@@ -51,7 +53,7 @@ export function registerQuestionLifecycleCases() {
       // The human end of DSH's own waterfall answers; the answer is the manager's tool result.
       const asked = []
       const answer = { answers: [{ id: FORM.free.id, selected: [], custom: FORM.text }] }
-      t.after(ctx.on('user-questions/request', (request) => { asked.push(request.agent?.id); return answer }, { prepend: true }))
+      t.after(ctx.on(NATIVE_ASK.request, (request) => { asked.push(request.agent?.id); return answer }, { prepend: true }))
       const native = await call(manager, FORM.legacy, { questions: freeBatch })
       assert.equal(native.isError, false, textOf(native))
       assert.deepEqual(JSON.parse(textOf(native)), answer, 'the native answer returns to the manager')

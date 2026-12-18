@@ -198,14 +198,12 @@ test('F04a-3 late same-name definitions: never declared or executed in the task 
 
   // Host-late: a definition DSH accepts on the host after both sessions exist.
   const host = { key: crypto.randomUUID(), description: marker('host-late') }
-  const registered = await h.call('define', host)
-  if (registered.ok) {
-    for (const via of VIAS) await askRefused(h, { sessionId: task, via, args: argsOf(questionOf(marker('task-host-call'))), label: 'task-host-late' })
-    assert.deepEqual(await h.call('handled'), [], 'the host-late handler ran for the task')
-    const tools = await declared(h, main)
-    assert.equal(tools.filter(name => name === F.native).length, 1, `main ${main} with a host-late definition: ${tools}`)
-    await h.call('undefine', { key: host.key })
-  } else t.diagnostic(`DSH refused a host-late ${F.native}: ${JSON.stringify(registered.error)}`)
+  assert.deepEqual(await h.call('define', host), { ok: true }, `DSH must accept a host-late ${F.native} for this row to run`)
+  for (const via of VIAS) await askRefused(h, { sessionId: task, via, args: argsOf(questionOf(marker('task-host-call'))), label: 'task-host-late' })
+  assert.deepEqual(await h.call('handled'), [], 'the host-late handler ran for the task')
+  const tools = await declared(h, main)
+  assert.equal(tools.filter(name => name === F.native).length, 1, `main ${main} with a host-late definition: ${tools}`)
+  await h.call('undefine', { key: host.key })
 
   // The same Agent-local approach in main resolves as an ordinary DSH shadow, then main asks natively again.
   const mainLocal = { key: crypto.randomUUID(), description: marker('main-local') }
