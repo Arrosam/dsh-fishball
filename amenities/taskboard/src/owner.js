@@ -208,7 +208,7 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
       if (!refused) throw close.refusal(task, sessions)
       throw sessions.length ? transitionError({ ...refusalValue(refused), sessions }) : refused
     }
-    return { ok: true, revision: done.revision, task, sessions }
+    return { ok: true, revision: done.revision, task, sessions, ...(done.archive === undefined ? {} : { archive: done.archive }) }
   }
 
   function approve(body) {

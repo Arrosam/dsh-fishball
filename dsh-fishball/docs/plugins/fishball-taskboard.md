@@ -460,6 +460,25 @@ detach commit journals every planned session (`closing`); a restart before the r
 them once in Fishball's close notice, a session whose release was pending as `unknown`, and never
 repeats a stop or release.
 
+**Approved close archive (split task L03).** Only an owner Approve of the whole task (not a step
+review, and only once its version, review and final procedure checks pass and its status change
+applies) closes the task Session as well as its workers. After the work-session releases, the
+close calls core's board-only `fishballInstance.taskSessions.archive({taskId, sessionId})` with the
+original committed task Session id; core calls DSH's
+`workspaceRegistry.archiveSession(sessionId, {stopActivity: true})` and verifies the id is listed
+in `archivedSessionIds` afterwards. DSH stops the Session's running turn, jobs, subagents and
+active matching schedules natively; paused and ended schedules are left to their native lifecycle
+and are never paused, resumed, rebuilt or deleted by the board. The detach commit records the
+archive stage as `archive: {sessionId, outcome: 'pending'}` with the work-session outcomes; just
+before the call the journal records `phase: 'archiving'`, and on success records `outcome: 'archived'` and
+clears the journal with the final record. A refused, unavailable or unverified archive leaves the
+task done but the close incomplete: the approval rejects with `TASK_ARCHIVE_INCOMPLETE` and the
+journal keeps `phase: 'archive-failed'` and `archive: {sessionId, outcome: 'failed', code}` (the
+answer carries `sessionId`, `outcome: 'failed'` and `archiveCode`); close
+recovery does not clear or report a pending/failed archive as complete. On success the owner
+approve answer carries `archive: {sessionId, outcome: 'archived'}`; step approvals and stale
+approvals never archive the task Session and leave other tasks untouched.
+
 **Closing admission (split task L00).** After the close's qualification check passes and before its first
 asynchronous stop, a whole-task close writes a durable early marker in `closing` (`phase: 'closing'`, the
 task's committed Session binding and generation, no session outcomes yet); a refusal before the detach
@@ -599,8 +618,11 @@ or its review ID, never the board revision. Edits to unrelated tasks do not inva
   is refused (the task is `in_progress` now) and queues no second notice. A Project move or a title or note
   edit does not make it refuse.
 - **Approve** (`POST …/approve {taskId, expectedVersion, reviewId, feedback?}`): the same review and
-  session checks as Send back, plus the task version; then `done` via the shared close and one
-  information-only notice in Fishball's next wake.
+  session checks as Send back, plus the task version; then `done` via the shared close (L03: its
+  original task Session archived with `stopActivity: true` and verified, answer `archive` when so)
+  and one information-only notice in Fishball's next wake. On success the accepted
+  `whatToReview`/`howToVerify` stay readable as `approvedReview`; a failed archive rejects
+  `TASK_ARCHIVE_INCOMPLETE` with the unfinished close journal kept.
 - There is no hard delete of a task: an abandoned task is dropped and keeps its history.
 
 ## 4. The UI (Fishball page only)
@@ -688,7 +710,7 @@ Reopen, Send back and deleting a Project. The approved mockup is the
 | Route | Body → answer |
 |---|---|
 | `GET /api/fishball-taskboard/board?tz=<IANA>` | the board view (the same value as `taskboard_read` of the whole board); a valid `tz` is stored as the owner's zone |
-| `POST /api/fishball-taskboard/approve` | `{taskId, expectedVersion, reviewId, feedback?}` → `{ok, revision, task, sessions}` (§3.1) |
+| `POST /api/fishball-taskboard/approve` | `{taskId, expectedVersion, reviewId, feedback?}` → `{ok, revision, task, sessions, archive?}` (§3.1; `archive: {sessionId, outcome: 'archived'}` when the whole task's Session was archived) |
 | `POST /api/fishball-taskboard/send-back` | `{taskId, reviewId, feedback}` → `{ok, revision, task}` (§3.1) |
 | `POST /api/fishball-taskboard/drop` | `{taskId, expectedVersion}` → `{ok, revision, task, sessions:[{bindingId, sessionId, targetId, outcome}]}` with outcome `released`, `stopped`, `detached` or `failed` (§3.1) |
 | `POST /api/fishball-taskboard/reopen` | `{taskId, expectedVersion, instruction}` → `{ok, revision, task}` (§3.1) |
@@ -699,7 +721,8 @@ Reopen, Send back and deleting a Project. The approved mockup is the
 
 Errors: 400 `invalid-input`/`limit-reached` with `field`, and `DEFAULT_PROJECT`; 404 `not-found` and
 `PROJECT_NOT_FOUND`; 409 `stale`, the transition codes of §3.1, the review codes above and
-`PROJECT_DELETING`; 503 `board-unavailable` without compatible core or with an unwritable board. The
+`PROJECT_DELETING`; 503 `board-unavailable` without compatible core or with an unwritable board, and
+`TASK_ARCHIVE_INCOMPLETE` when an approval cannot archive its task Session (with `sessionId`, `outcome` and `archiveCode`). The
 board is also the page-stream topic `fishball-taskboard`, frame `{managerSessionId, board}`; any
 content change, an empty new Project included, raises the revision and publishes a frame.
 
