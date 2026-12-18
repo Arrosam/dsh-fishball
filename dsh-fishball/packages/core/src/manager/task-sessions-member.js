@@ -10,15 +10,32 @@ import { WAKE_REFUSAL } from 'fishball-shared/wake-source'
 import { boardCallerOf } from '../wake-queue/board.js'
 import { NOTICES, observeProducers } from '../wake-queue/notices.js'
 import { wakeRefusal } from '../wake-queue/store.js'
+import { TASK_SESSION } from './task-session.js'
 
 export const TASK_SESSIONS = Object.freeze({
   member: 'taskSessions', create: 'taskSessions.create', reserve: 'taskSessions.reserve', ensure: 'taskSessions.ensure',
   withdrawInput: 'taskSessions.withdrawInput', restoreInput: 'taskSessions.restoreInput', archive: 'taskSessions.archive',
+  stopActivity: 'taskSessions.stopActivity', archiveTask: 'taskSessions.archiveTask',
   services: Object.freeze({ agents: 'agents', workspaceRegistry: 'workspaceRegistry', archivedSessions: 'archivedSessionIds' }),
   registryArchive: 'archiveSession',
-  /** L03: DSH's forced archive stops the task Session's own turn, jobs, subagents and active schedules; paused/ended schedules stay. */
+  /** L03/L06: DSH's forced archive stops the task Session's own turn, jobs, subagents and active schedules; paused/ended schedules stay. */
   archiveOptions: Object.freeze({ stopActivity: true }),
   archiveError: Object.freeze({ unavailable: 'archive-unavailable', failed: 'archive-failed', unverified: 'archive-unverified' }),
+  /** L06: the hook cancel cause a closing task's live turn is stopped with (never the user's Stop). */
+  cancel: Object.freeze({ kind: 'hook', reason: 'fishball-task-close' }),
+  agent: Object.freeze({ running: 'running' }),
+})
+
+/** The no-op lifecycle when the member is composed without task-session close controls (tests, older rows). */
+const NO_LIFECYCLE = Object.freeze({
+  stopActivity(taskId) { return Object.freeze({ ok: true, taskId, sessionId: null, stopped: false }) },
+  archiveTask(taskId) {
+    return Object.freeze({
+      ok: true, taskId, sessionId: null, generation: TASK_SESSION.firstGeneration,
+      cleared: Object.freeze({ pending: 0, continuation: false }),
+      archive: Object.freeze({ attempted: false, archived: false, code: TASK_SESSIONS.archiveError.unavailable }),
+    })
+  },
 })
 
 /**
@@ -31,21 +48,35 @@ export const TASK_SESSIONS = Object.freeze({
  *   whole-task close (main/index.js composes it with the gate/wake driver); default removes nothing.
  * @param {(taskId: string, restore: boolean) => number} [restoreInput] - L00: settles that suspension with the close's
  *   outcome: true restores same-generation foreign input on a refused/overtaken close, false discards it.
+ * @param {{stopActivity?: (taskId: string) => Promise<object>, archiveTask?: (taskId: string) => Promise<object>}} [lifecycle]
+ *   - L06: main/index.js's task-session close controls: stop the bound original Session's live running turn, and
+ *   retire this generation's task wakes/continuation then force-archive that Session. Defaults are no-ops that report
+ *   nothing stopped and an un-attempted archive.
  *   L03 `archive`: board-only forced archive of the task's original Session through DSH's workspace registry.
+ *   An optional `retireWakes(taskId)` on the same lifecycle retires the task generation's wakes before the L03 archive.
  * @returns {Readonly<{reserve(request: {requestId: string, position: number}): {sessionId: string},
  *   create(request: {taskId: string, brief: object[]}): Promise<{sessionId: string, handle: object}>,
  *   ensure(request: {taskId: string, sessionId: string, requestId: string, position: number, brief: object[]}): Promise<{sessionId: string, admitted: boolean, state: string}>,
  *   withdrawInput(taskId: string): number, restoreInput(taskId: string, restore?: boolean): number,
+ *   stopActivity(taskId: string): Promise<{ok: true, taskId: string, sessionId: string|null, stopped: boolean}>,
+ *   archiveTask(taskId: string): Promise<{ok: true, taskId: string, sessionId: string|null, generation: number,
+ *     cleared: {pending: number, continuation: boolean}, archive: {attempted: boolean, archived: boolean, code?: string}}>,
  *   archive(request: {taskId: string, sessionId: string}): Promise<object>}>}
  *   `create` authenticates its traced caller as the board producer (board.js boardCallerOf) and
  *   refuses anything else `wake-invalid` before any Session exists; it passes only `taskId` and `brief`
  *   on (core chooses the directory), and answers the handoff's result (the handle's `dispose()` releases the
  *   task) or rejection. `withdrawInput` and `restoreInput` are board-only too: a blank task id (or a non-boolean
  *   `restore`) is `wake-invalid`; they answer how many pending inbox messages were suspended/restored/discarded
- *   (0 for a cold or unknown task Session).
+ *   (0 for a cold or unknown task Session). `stopActivity` and `archiveTask` are board-only and validate a non-blank
+ *   task id (`wake-invalid` otherwise) before answering the lifecycle result unchanged.
  */
-export function createTaskSessionsMember(ctx, handoff, withdrawInput = () => 0, restoreInput = () => 0) {
+export function createTaskSessionsMember(ctx, handoff, withdrawInput = () => 0, restoreInput = () => 0, lifecycle = undefined) {
   observeProducers(ctx)
+  const stopActivity = typeof lifecycle?.stopActivity === 'function'
+    ? (taskId) => lifecycle.stopActivity(taskId) : (taskId) => NO_LIFECYCLE.stopActivity(taskId)
+  const archiveTask = typeof lifecycle?.archiveTask === 'function'
+    ? (taskId) => lifecycle.archiveTask(taskId) : (taskId) => NO_LIFECYCLE.archiveTask(taskId)
+  const retireWakes = typeof lifecycle?.retireWakes === 'function' ? (taskId) => lifecycle.retireWakes(taskId) : undefined
   const member = Object.freeze({
     [NOTICES.tracker]: NOTICES.trackerOptions,
     /** S04a: the deterministic Session id of one item of a host request; pure, creates nothing. */
@@ -76,6 +107,18 @@ export function createTaskSessionsMember(ctx, handoff, withdrawInput = () => 0, 
       if (typeof restore !== 'boolean') throw wakeRefusal(WAKE_REFUSAL.invalid)
       return restoreInput(taskId, restore)
     },
+    /** L06: stop the task's own live turn (hook cancel, inbox discarded) before its cards are withdrawn. */
+    async stopActivity(taskId) {
+      boardCallerOf(ctx, member, this, TASK_SESSIONS.stopActivity)
+      if (typeof taskId !== 'string' || taskId.trim() === '') throw wakeRefusal(WAKE_REFUSAL.invalid)
+      return stopActivity(taskId)
+    },
+    /** L06: retire this generation's task wakes/continuation, then force-archive the original task Session. */
+    async archiveTask(taskId) {
+      boardCallerOf(ctx, member, this, TASK_SESSIONS.archiveTask)
+      if (typeof taskId !== 'string' || taskId.trim() === '') throw wakeRefusal(WAKE_REFUSAL.invalid)
+      return archiveTask(taskId)
+    },
     /**
      * L03: archive one task's original Session with DSH's native archive, forcing activity to stop, then verify the
      * durable archive set names that same id. Resolution of archiveSession is not proof enough: a provider may reject
@@ -94,6 +137,9 @@ export function createTaskSessionsMember(ctx, handoff, withdrawInput = () => 0, 
       let registry
       try { registry = ctx.get(TASK_SESSIONS.services.workspaceRegistry) } catch { registry = undefined }
       if (typeof registry?.[TASK_SESSIONS.registryArchive] !== 'function') return refused(TASK_SESSIONS.archiveError.unavailable)
+      if (retireWakes !== undefined) {
+        try { await retireWakes(taskId) } catch { /* the archive still proceeds; closing/archived admission refuses old wakes */ }
+      }
       try { await registry[TASK_SESSIONS.registryArchive](sessionId, TASK_SESSIONS.archiveOptions) }
       catch { return refused(TASK_SESSIONS.archiveError.failed) }
       let archived = false

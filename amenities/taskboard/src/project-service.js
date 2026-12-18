@@ -1,5 +1,5 @@
 /** Fishball's taskboard_project and the owner's deletion route: create, rename, list, and a deletion that closes each task as a Drop does. */
-import { END_REASON, SESSION_OUTCOME } from './constants/closes.js'
+import { CLOSE_SOURCE, END_REASON, SESSION_OUTCOME } from './constants/closes.js'
 import { ID, LIMITS } from './constants/persistence.js'
 import { ACTIVITY } from './constants/presentation.js'
 import { PROJECT } from './constants/projects.js'
@@ -120,6 +120,7 @@ export function createProjectService({ board, closes, scheduler }) {
         if (board.read().deletion.closed.includes(taskId)) continue
         await closes.closeTask({
           taskId, operationId: claim.operation_id, reason: PROJECT.reason, endReason: END_REASON.dropped, noticePrefix: SCHEDULE.notice.close,
+          source: CLOSE_SOURCE.projectDelete,
           check: () => {},
           change: (doc, at) => {
             const task = taskIn(doc, taskId)

@@ -466,7 +466,8 @@ repeats a stop or release.
 review, and only once its version, review and final procedure checks pass and its status change
 applies) closes the task Session as well as its workers. After the work-session releases, the
 close calls core's board-only `fishballInstance.taskSessions.archive({taskId, sessionId})` with the
-original committed task Session id; core calls DSH's
+original committed task Session id; core first retires that task generation's queued wakes and continuation
+(the same `retireDelivery` path L06 uses for abandonment) and then calls DSH's
 `workspaceRegistry.archiveSession(sessionId, {stopActivity: true})` and verifies the id is listed
 in `archivedSessionIds` afterwards. DSH stops the Session's running turn, jobs, subagents and
 active matching schedules natively; paused and ended schedules are left to their native lifecycle
@@ -502,6 +503,32 @@ delivery without editing or deleting the schedule. A whole-task close also calls
 `restoreInput(taskId, true)` on a refused or overtaken close (restoring held same-generation foreign input)
 or `restoreInput(taskId, false)` when the close stands. Only a verified owner reopen (L07/L08) changes the
 board's open state and advances the generation.
+
+**Closing a task's own Session (split task L06).** A whole-task close through either abandonment entry — the
+owner's Drop (`source: 'owner-drop'`) and Fishball's `taskboard_update` to `dropped` (`source: 'tool-drop'`) — keeps
+its own permission, state and `expectedVersion` checks, then records that trusted `source`, the committed
+`taskSessionId` and the `generation` in the early closing marker and the detach journal. While still closing it
+first suspends the task Session's inbox (`taskSessions.withdrawInput`), then stops its current activity through the
+board-only `fishballInstance.taskSessions.stopActivity(taskId)` (a bound original Session's live running Agent is
+cancelled with a hook cause, its inbox discarded, and idleness awaited; `{ok: true, taskId, sessionId, stopped}`,
+`stopped: false` for idle and `sessionId: null` for cold or no Session), and only then withdraws the task's open
+cards (`taskCards.withdrawTask`) while the task still owns its binding; a late answer is refused `expired`. The
+work sessions then follow the shared stop → detach commit → release order above (each binding stopped by its
+`targetId` and `endpointEpoch`, released only after detach when its stop succeeded; a failed release leaves the
+outcome `stopped`, never `released`). When the detach commit stands for an abandonment close, core's board-only
+`taskSessions.archiveTask(taskId)` first retires this generation's queued wakes and `awaitingRequest` continuation
+(`delivery {taskId, generation}`; other tasks, generations and main stay untouched; replays of the retired keys
+cannot re-queue) and then calls DSH's native `workspaceRegistry.archiveSession(sessionId, {stopActivity: true})`,
+answering `{ok: true, taskId, sessionId, generation, cleared: {pending, continuation}, archive: {attempted, archived,
+code?}}`; `archived` is true only when DSH's `archivedSessionIds` names the Session, and a failed, unlisted or
+unavailable archive is never reported as archived. The close journals the task-session `stop`, `cleared` and
+`archive` results separately from the work bindings (`closing.taskSession`) and returns them as `taskSession`
+beside `sessions`; a task without its own Session reports `stop: 'unbound'` and an un-attempted archive without
+calling the members (a bound but cold Session, which core answers with `sessionId: null`, reports `idle`), and an
+older core without them records `unknown` / un-attempted instead of failing or
+claiming success. The dropped card keeps its original `taskSessionId`, history and id; an overtaken or refused
+close archives nothing. DSH stops active plans itself during the forced archive (paused and ended native plans
+stay as DSH leaves them; Fishball does not edit or delete schedules).
 
 **Work task:**
 
