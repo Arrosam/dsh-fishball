@@ -67,6 +67,8 @@ window.__ModuleLoader__.load({
         const approval = entry.kind === ASKS_UI.kinds.approval
         const askedAt = card?.askedAt
         const chips = [
+          // A task's card names its task (C03): the one deck draws every issuer's cards, so the owner can tell whose it is.
+          ...(card?.taskId ? [h('span', { key: 'task', className: C.chip, [HOOK.task]: card.taskId }, copy.task(card.taskId))] : []),
           ...(approval ? [h('span', { key: 'risk', className: C.chip + ' ' + C.shield }, h(Shield), copy.highRisk)] : []),
           ...(entry.kind === ASKS_UI.kinds.review ? [h('span', { key: 'review', className: C.chip }, copy.review)] : []),
         ]
