@@ -69,8 +69,8 @@ const spin = () => new Promise((resolve) => setImmediate(resolve))
 const camel = (name) => (name.startsWith('--') ? name : name.replace(/-(\w)/g, (_m, c) => c.toUpperCase()))
 const kebab = (name) => (name.startsWith('--') ? name : name.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase()))
 
-/** The page's virtual time: frames and timers run only when a case advances it. */
-function virtualClock() {
+/** The page's virtual time: frames and timers run only when a case advances it (shared with ./target-strip-motion.mjs). */
+export function virtualClock() {
   const clock = { now: U08.clock.startMs, nextId: 1, rafs: new Map(), timers: new Map(), errors: [] }
   const run = (fn, ...args) => { try { fn(...args) } catch (error) { clock.errors.push(String(error?.stack ?? error)) } }
   const schedule = (fn, ms, args, every) => { const id = clock.nextId++; clock.timers.set(id, { fn, args, at: clock.now + Math.max(0, Number(ms) || 0), every }); return id }
@@ -142,8 +142,8 @@ function styleDeclaration(element, write) {
   })
 }
 
-/** Log every attribute change and inline style write on the page's elements (before any script runs). */
-function instrument(dom, log, clock) {
+/** Log every attribute change and inline style write on the page's elements (before any script runs; shared with ./target-strip-motion.mjs). */
+export function instrument(dom, log, clock) {
   const proto = dom.Element.prototype
   const set = proto.setAttribute
   const remove = proto.removeAttribute
