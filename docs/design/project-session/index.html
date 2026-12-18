@@ -105,12 +105,12 @@
 <header class="top">
   <h1>Project sessions · PS1 UI draft</h1>
   <p><span class="badge draft">Design draft · revised after owner review</span> Static local fixture. No build, server, live board or browser acceptance; runtime and visual evidence are deferred to the batch test session.</p>
-  <p><strong>Owner answers:</strong> reuse Fishball's existing conversation/session styling. On the Project side change only the <strong>avatar</strong> and the <strong>name</strong>: the avatar is the Project's icon — a small set of distinct SVG icons, editable at any time — and the name is the Project's name. In <strong>every Fishball conversation UI (main chat and Project conversation alike)</strong> the <strong>user's avatar and user name are not displayed at all</strong> — the user is always simply the user; owner rows show only the owner bubble.</p>
+  <p><strong>Owner answers:</strong> reuse Fishball's existing conversation/session styling. On the Project side change only the <strong>avatar</strong> and the <strong>name</strong>: the avatar is the Project's icon — a small set of distinct SVG icons, editable at any time — and the name is the Project's name. In <strong>every Fishball conversation UI (main chat and Project conversation alike)</strong> the <strong>user's avatar and user name are not displayed at all</strong> — the user is always simply the user; owner rows show only the owner bubble. Main remains the overall coordinator (总管): it creates Projects and reads the index, keeps talking with the owner across Projects, and then messages/steers the corresponding Project sessions rather than mutating their tasks. Archiving simply suspends the current Project and sub-Projects' Project sessions via DSH's existing archive.</p>
 </header>
 <main>
 
 <section class="screen" id="main-create">
-  <div class="screen-head"><h2>1 · Main chat after creating a Project</h2><span>Existing Fishball conversation style. Main only creates the Project + starts its Project session with one brief, then points the owner there.</span></div>
+  <div class="screen-head"><h2>1 · Main chat after creating a Project</h2><span>Existing Fishball conversation style. Main creates the Project + starts its Project session with one brief, then points the owner there; later it keeps coordinating with the owner and messages the relevant Project sessions.</span></div>
   <div class="screen-body">
     <div class="chat" style="max-width: 760px">
       <div class="msg owner"><div class="bubble">帮我建一个「发布 v3」Project，把发布说明和迁移检查拆成任务推进。</div></div>
@@ -119,7 +119,7 @@
         <div class="hint">The clickable Open Project session action lives on Fishball-controlled surfaces (the Project page strip / Home tile shortcut), backed by the verified project-session lookup; main's reply is plain text, never a model-written session link.</div>
       </div></div>
     </div>
-    <p class="legend">Main uses the existing Fishball conversation style and read-only index. Owner rows in main chat show only the owner bubble — no user avatar and no user name/label, here and in the Project conversation alike. The Project page, Home tile and Project conversation show the Project's icon and name from the live Project record — here the icon is <svg class="picon" style="display:inline-block;vertical-align:-3px;color:var(--accent)"><use href="#icon-rocket"/></svg> (rocket) and the name is 「发布 v3」.</p>
+    <p class="legend">Main uses the existing Fishball conversation style and read-only index. Owner rows in main chat show only the owner bubble — no user avatar and no user name/label, here and in the Project conversation alike. Main stays the overall coordinator (总管): the owner can keep chatting with main to advance tasks across different Projects; main then messages/steers the corresponding Project sessions (`taskboard_project_message`) instead of changing tasks directly. The Project page, Home tile and Project conversation show the Project's icon and name from the live Project record — here the icon is <svg class="picon" style="display:inline-block;vertical-align:-3px;color:var(--accent)"><use href="#icon-rocket"/></svg> (rocket) and the name is 「发布 v3」.</p>
   </div>
 </section>
 
