@@ -38,7 +38,7 @@ import { MAIN_TARGET, taskTarget, wakeRefusal } from './store.js'
 export const WAKE_RECIPIENTS = Object.freeze({
   unbindLabel: 'fishball-core: task wake binding',
   bindFailed: 'a task session could not be bound to its wake lane (%s); its wakes wait unbound',
-  reason: Object.freeze({ unavailable: 'unavailable', unbound: 'unbound', closed: 'closed', archived: 'archived', brief: 'brief-pending' }),
+  reason: Object.freeze({ unavailable: 'unavailable', unbound: 'unbound', closed: 'closed', archived: 'archived' }),
 })
 
 const { standing: STANDING } = WAKE_DRIVER
@@ -48,8 +48,9 @@ const UNAVAILABLE = heldFor(WAKE_RECIPIENTS.reason.unavailable)
 const CLOSED = heldFor(WAKE_RECIPIENTS.reason.closed)
 const ARCHIVED = heldFor(WAKE_RECIPIENTS.reason.archived)
 const UNBOUND = Object.freeze({ state: STANDING.retired, reason: WAKE_RECIPIENTS.reason.unbound })
-/** S04a: the brief is not yet admitted in the task Session; later input waits behind it. */
-const BRIEF_PENDING = heldFor(WAKE_RECIPIENTS.reason.brief)
+/** S04a: the brief is not yet admitted in the task Session; later input waits behind it (kept outside the Q04 enum). */
+const BRIEF_REASON = 'brief-pending'
+const BRIEF_PENDING = heldFor(BRIEF_REASON)
 
 /** A well-formed `taskStanding` answer (contracts `TaskStanding`), or null; anything else is not one. */
 const validStanding = (task) => task === null || (typeof task === 'object'
