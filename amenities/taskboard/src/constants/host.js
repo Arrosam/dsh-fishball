@@ -15,6 +15,8 @@ export const TOOL = Object.freeze({
   step: 'taskboard_step',
   /** The task role's read of its own card only (split task B02, task-entries.js). */
   readOwn: 'taskboard_read_own',
+  /** The task role's block of its own card with one time or dependency hook (split task B03, task-entries.js). */
+  blockOwn: 'taskboard_block_own',
 })
 
 /** The guide's prompt section, right after the persona prefix (past core's private-skills section). */

@@ -209,7 +209,7 @@ The board tells main from a task by the identity core hands each role setup (`ma
 
 A task Session gets only the operations in `TASK_OPERATIONS` (`src/task-entries.js`), registered through core's
 `taskTools.register` (S02: `taskId` required and equal to the caller's binding). B01 left that table **empty** (the
-owner, 2026-12-18); each own operation is added by its own task, B02's being `taskboard_read_own`. Every entry passes one guard before its work, in
+owner, 2026-12-18); each own operation is added by its own task, B02's being `taskboard_read_own` and B03's `taskboard_block_own`. Every entry passes one guard before its work, in
 this order: another Agent than the setup's, or a `taskId` that is not exactly the setup identity's, is
 `task-not-owned`; any argument other than `taskId` and its declared fields (the main tools' card selector `id`, a
 self-declared manager flag) is `invalid-input` naming it; a `status` of `done` or `dropped` is
@@ -227,12 +227,24 @@ record and writes nothing. Dynamic context is split the same way: the guide, the
 post-compaction memo reminder are registered in main's setup only; a task Session registers no board context, so
 neither its requests nor its first one after a compaction carry another card.
 
+**Own block (split task B03).** `taskboard_block_own {taskId, block: {reason, hook}, expectedVersion?}` blocks the
+caller's own card, never another: the outer `taskId` is the guard's, `block.hook.taskId` only names the task waited
+for, and `status` or `id` is `invalid-input`. The hook is exactly one `{kind: "time", at}` (a future instant, ISO with
+an offset or epoch milliseconds) or `{kind: "dependency", taskId}` (an existing, unmet task); `userFeedback` or any
+other kind is `invalid-input` on `block.hook`. Everything else is `taskboard_update`'s blocked move in one write: a
+missing, non-record or extra-keyed block or hook (`block`, `block.hook`), a blank or over-long reason
+(`block.reason`), a time not later than now (`block.hook.at`), a missing or met dependency (`block.hook.taskId`), a
+self or circular wait (`DEPENDENCY_CYCLE`), `stale`, `TASK_CLOSED` and the status table's refusals (a running work
+session, `awaiting_review`). A refusal writes nothing; success answers `{ok: true, task}` like `taskboard_read_own`,
+with the card `blocked` and its block `{id, reason, hook}`. The pending hook wakes nobody and resolves like any block.
+
 | Operation | Main | Task |
 |---|---|---|
 | Read the whole board or filter it (`taskboard_read`) | yes | no |
 | Read its own card (`taskboard_read_own`) | no | yes (B02) |
+| Block its own card with one time or dependency hook (`taskboard_block_own`) | no | yes (B03) |
 | Create tasks, Projects, procedures, memos (`taskboard_add`, `_project`, `_procedure`, `_memo`) | yes | no |
-| Update any task (`taskboard_update`), incl. done and dropped under §3.1 (an `awaiting_review` task is approved by the owner only) | yes | no (own block: B03; own note append: B06) |
+| Update any task (`taskboard_update`), incl. done and dropped under §3.1 (an `awaiting_review` task is approved by the owner only) | yes | no (own block: `taskboard_block_own`, B03; own note append: B06) |
 | Request acceptance (`awaiting_review` with a review) | yes | no (own submit: L02) |
 | Drop a task (`taskboard_update` dropped), delete a Project (`taskboard_project` delete with `confirm_token`) | yes | no |
 | Approve a review, send back, reopen (the owner's HTTP routes only) | no | no |

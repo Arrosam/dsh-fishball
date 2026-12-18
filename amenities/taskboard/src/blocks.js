@@ -6,6 +6,12 @@ import { revisedUnit, unitOf, unitsOf, withTask } from './tasks.js'
 import { firedWatch } from './watches.js'
 
 export const HOOK = Object.freeze({ time: 'time', dependency: 'dependency', feedback: 'userFeedback' })
+/**
+ * The hooks a task may set on its own card (split task B03): a future time or an unmet dependency, each a condition the
+ * board resolves by itself. A wait on the owner's decision (userFeedback) is not among them: tying a task's wait to a
+ * card answer is its own split task's, and a task must not dress that wait up as a timed retry either.
+ */
+export const OWN_HOOKS = Object.freeze([HOOK.time, HOOK.dependency])
 export const BLOCK = Object.freeze({
   idPrefix: 'block:', reasonChars: Object.freeze({ min: 1, max: 500 }),
   fields: Object.freeze(['reason', 'hook']),
@@ -28,6 +34,15 @@ export const dependencyStatus = (task) => (task === undefined ? null : isWatchin
 const metDetails = (task) => ({ taskId: task.id, ...(isWatching(task) ? { fired: true } : {}) })
 
 const optional = (value, predicate) => value === undefined || predicate(value)
+
+/**
+ * A task's own block input (B03): a hook record of a kind outside OWN_HOOKS is refused on `field.hook`. Every other
+ * check (shape, reason, the one hook's own fields, time, dependency) stays normalizeBlock's, so both roles share them.
+ */
+export function checkOwnHook(input, field = 'block') {
+  if (isRecord(input) && isRecord(input.hook) && !OWN_HOOKS.includes(input.hook.kind)) invalid(field + '.hook')
+  return input
+}
 
 /** Question data only: a task block cannot grant permissions or supply its own card identity. */
 function normalizeFeedbackQuestion(input, field) {

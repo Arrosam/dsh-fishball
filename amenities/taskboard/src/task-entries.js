@@ -12,6 +12,7 @@
  */
 import { HOST, TOOL } from './constants/host.js'
 import { CLOSED_STATUSES } from './constants/statuses.js'
+import { BLOCK } from './blocks.js'
 import { CODE } from './constants/transitions.js'
 import { extraKey, isRecord, refusal } from './input.js'
 import { boardTool, fieldsOf } from './tools.js'
@@ -21,6 +22,7 @@ import { boardTool, fieldsOf } from './tools.js'
  * B01 (the owner, 2026-12-18): each own operation (reading its card, blocking itself, submitting for review, arming
  * its watch, appending to its note) is added by its own split task, with that task's rules and negative checks.
  * B02 added the read of its card.
+ * B03 added its block: one time or dependency hook on itself, never another card's status.
  * Declare flat fields: the guard checks top-level arguments only, so an operation must not pass caller data on to
  * `service.update` (or any write) unfiltered; its `run` keeps the board's own rules for what it changes.
  */
@@ -34,6 +36,20 @@ export const TASK_OPERATIONS = Object.freeze([
     description: 'Read your own task card: its goal, acceptance criteria, background, the owner\'s words, note, status, version, procedure steps, review, block, attached work sessions, wake state, allowed status changes and recent activity. It reads only the task this session is bound to; no other task and no board-wide data.',
     fields: Object.freeze({}),
     run: (service, { taskId }) => service.readOwn({ taskId }),
+  }),
+  /**
+   * B03: the caller blocks its own card. It declares no `status` or `id`, so it can neither move another card nor
+   * set any status but blocked; `block.hook.taskId` names only what it waits for, while the card written is always
+   * the guard's `taskId`.
+   */
+  Object.freeze({
+    name: TOOL.blockOwn,
+    description: 'Block your own task when you cannot go on: say why and give the one condition that lets you continue. Your task becomes blocked with that reason and hook, and is not nudged until the hook resolves. Exactly one hook: {kind: "time", at: a future instant (ISO with time zone, or epoch milliseconds)} or {kind: "dependency", taskId: another unfinished task you wait for}. A dependency on yourself, or one that would wait in a circle, is refused. It changes only your own task; a refusal changes nothing.',
+    fields: Object.freeze({
+      block: `Required: {reason, hook}. reason: why you cannot continue (nonblank, up to ${BLOCK.reasonChars.max} characters). hook: exactly one {kind: "time", at} or {kind: "dependency", taskId}.`,
+      expectedVersion: 'Optional: your task version as you read it; a changed task is refused stale.',
+    }),
+    run: (service, { taskId, block, expectedVersion }) => service.blockOwn({ taskId, block, expectedVersion }),
   }),
 ])
 
