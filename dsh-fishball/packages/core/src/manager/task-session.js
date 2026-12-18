@@ -28,7 +28,7 @@ export const TASK_SESSION = Object.freeze({
   preset: 'fishball-task',
   /** Recognisable beside the manager's `session-fishball-` logs, and never one of them. */
   sessionPrefix: 'session-fishball-task-',
-  services: Object.freeze({ agents: 'agents', agentPresets: 'agentPresets' }),
+  services: Object.freeze({ agents: 'agents', agentPresets: 'agentPresets', defaultModel: 'agentDefaultModel' }),
   error: Object.freeze({ unavailable: 'task-session-unavailable' }),
   message: Object.freeze({
     prefix: 'fishball task session: ',
@@ -58,7 +58,7 @@ function usage(message) { return new TypeError(TASK_SESSION.message.prefix + mes
  *   context (DSH binds an Agent's lifecycle to the context that calls `agents.create`).
  * @param {object} options
  * @param {() => ({provider: string, model: string, reasoningEffort?: string}|undefined)} options.model
- *   - main's current model (the manager session's `currentModel`). Undefined leaves DSH's default.
+ *   - main's current model (the manager session's `currentModel`). Undefined follows DSH's default.
  * @returns {Readonly<{create(request: {cwd: string}): Promise<{sessionId: string, handle: object}>}>}
  *   `create` makes one new Session per call and may be called concurrently. It resolves to the
  *   new id and DSH's AgentHandle (`handle.agent.id === sessionId`; `handle.dispose()` tears it
@@ -84,6 +84,20 @@ export function createTaskSessions(ctx, options) {
     return { agents, presets }
   }
 
+  /**
+   * DSH's default model, followed live as DSH's controller does for an ordinary session
+   * (`agentOptions`): `agents.create` itself applies no default, and a Session that records no
+   * selection reads these accessors on each request.
+   */
+  function followDefault() {
+    const current = () => ctx.get(TASK_SESSION.services.defaultModel)?.currentSelection()
+    return {
+      get provider() { return current()?.provider },
+      get model() { return current()?.model },
+      get reasoningEffort() { return current()?.reasoningEffort },
+    }
+  }
+
   async function create(request) {
     const cwd = request?.cwd
     if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) throw usage(TASK_SESSION.message.cwd)
@@ -99,7 +113,7 @@ export function createTaskSessions(ctx, options) {
     const handle = await agents.create({
       sessionId,
       meta: { cwd, agentPreset: presetId },
-      agentOptions: selection === undefined ? {} : { ...selection },
+      agentOptions: selection === undefined ? followDefault() : { ...selection },
       setup: async (agentCtx) => {
         installModelSelection(agentCtx)
         await presets.mount(agentCtx, presetId)
