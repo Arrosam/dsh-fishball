@@ -15,8 +15,10 @@
  *   whole-task close journal/archive.
  * - Failure stage: an archive answer that is not ok (archive-failed / archive-unverified) rejects the approval with
  *   TASK_ARCHIVE_INCOMPLETE and leaves doc.closing in phase 'archive-failed' with archive outcome 'failed', the
- *   original sessionId and the already-completed session outcomes preserved. Close recovery over a journal whose
- *   archive is pending or failed must not clear it or claim the close complete.
+ *   original sessionId and the already-completed session outcomes preserved. L09: startup close recovery over a
+ *   pending/failed approval archive journal with a working core resumes the missing archive, clears the journal,
+ *   keeps the task done with its original taskSessionId and settles its pending completion fact once under the
+ *   original owner:<reviewId> key; repeated recovery archives and notifies nothing again.
  *
  * Level: system, a booted DSH with this package and ./l03/fake-core-archive.mjs (the C07 fake core plus a configurable
  * stand-in taskSessions.archive at the core boundary; no board behaviour is faked). The close recovery rows use the
@@ -128,24 +130,44 @@ function recoveryCore() {
   return { state, instance, calls }
 }
 
-/** Close recovery over a captured document must not clear a pending/failed archive journal nor close its task. */
-async function assertRecoveryKeepsJournal(t, doc, label) {
+/** L09: recovery over a captured pending/failed approval journal with a working core completes its missing archive once. */
+async function assertRecoveryCompletesArchive(t, doc, label, expected) {
   const before = doc.closing
   assert.ok(before, label + ': precondition: a close journal to recover')
+  assert.equal(before.taskId, expected.taskId, label + ': precondition: journal names the approved task')
+  assert.equal(before.archive?.sessionId, expected.taskSessionId, label + ': precondition: journal names the original taskSessionId')
+  const key = 'owner:' + expected.reviewId
+  const factBefore = doc.facts?.[key]
   const core = recoveryCore()
   const w = await openBoard(t, memoryDomain(JSON.parse(json(doc))), core)
   assert.equal(typeof w.service.recoverClose, 'function', 'the service exports recoverClose()')
   await w.service.recoverClose()
   const after = w.doc()
-  assert.ok(after.closing, label + ': close recovery did not clear the incomplete archive journal: ' + json(after.closing))
-  assert.equal(after.closing.taskId, before.taskId, label + ': the journal still names its task')
-  assert.equal(after.closing.phase, before.phase, label + ': the journal keeps its incomplete phase')
-  assert.equal(after.closing.archive?.sessionId, before.archive.sessionId, label + ': the journal keeps the original sessionId')
-  assert.equal(after.closing.archive?.outcome, before.archive.outcome, label + ': the journal keeps its incomplete archive outcome')
-  assert.notEqual(after.closing.archive?.outcome, L.outcome.archived, label + ': recovery did not claim the archive complete')
-  assert.deepEqual(after.closing.sessions, before.sessions, label + ': completed session outcomes are preserved')
-  const task = storedTask(after, before.taskId)
+  assert.equal(core.calls.length, 1, label + ': recovery resumes the missing archive once: ' + json(core.calls))
+  assert.deepEqual({ taskId: core.calls[0]?.taskId, sessionId: core.calls[0]?.sessionId }, { taskId: expected.taskId, sessionId: expected.taskSessionId }, label + ': recovery archive call names the original taskSessionId')
+  assert.equal(after.closing ?? null, null, label + ': journal cleared after archive and record confirmed: ' + json(after.closing))
+  const task = storedTask(after, expected.taskId)
   assert.ok(task, label + ': the task remains on the board')
+  assert.equal(task.status, STATUS.done, label + ': task stays done: ' + json({ status: task.status }))
+  assert.equal(task.taskSessionId, expected.taskSessionId, label + ': task keeps its original taskSessionId')
+  assert.equal(task.generation ?? 1, 1, label + ': first generation remains implicit/unchanged')
+  const fact = after.facts?.[key]
+  if (factBefore !== undefined || fact !== undefined) {
+    assert.ok(fact, label + ': original completion fact under owner:<reviewId> is present/settled: ' + key)
+    assert.equal(fact.noticeId, key, label + ': completion fact keeps the original key: ' + json(fact))
+    assert.notEqual(fact.completionPending, true, label + ': completion fact is settled (no longer pending): ' + json(fact))
+    assert.equal(fact.wake, true, label + ': completion fact is waking: ' + json(fact))
+    assert.ok((fact.taskIds ?? []).includes(expected.taskId), label + ': completion fact names the approved task: ' + json(fact))
+  }
+  const sameTaskFacts = Object.values(after.facts ?? {}).filter((item) => item.noticeId === key || (item.closed === true && (item.taskIds ?? []).includes(expected.taskId)))
+  assert.ok(sameTaskFacts.length <= 1, label + ': at most one completion fact/notice for the original key: ' + json(sameTaskFacts))
+
+  await w.service.recoverClose()
+  const again = w.doc()
+  assert.equal(core.calls.length, 1, label + ': repeated recoverClose does not archive again: ' + json(core.calls))
+  assert.equal(again.closing ?? null, null, label + ': repeated recoverClose leaves the journal cleared')
+  assert.deepEqual(storedTask(again, expected.taskId), task, label + ': repeated recoverClose leaves the task unchanged')
+  assert.deepEqual(again.facts ?? {}, after.facts ?? {}, label + ': repeated recoverClose adds no duplicate completion fact/notice')
   return after
 }
 
@@ -326,7 +348,7 @@ async function failureStage(t, code) {
     assert.equal(journal.archive?.sessionId, t0.own, code + ': pending journal archive sessionId is the original task Session')
     assert.equal(journal.archive?.outcome, L.outcome.pending, code + ': pending journal archive outcome pending')
     assert.equal(journal.sessions.find((x) => x.sessionId === t0.s)?.outcome, 'released', code + ': completed worker outcome already in the journal')
-    await assertRecoveryKeepsJournal(t, pendingDoc, code + ' pending')
+    await assertRecoveryCompletesArchive(t, pendingDoc, code + ' pending', { taskId: t0.id, taskSessionId: t0.own, reviewId: t0.before.review.id })
 
     // Let the failure answer: approval rejects TASK_ARCHIVE_INCOMPLETE and the journal keeps the failed stage.
     await tb.call('l03ArchiveRelease')
@@ -345,7 +367,7 @@ async function failureStage(t, code) {
     const afterTask = storedTask(failedDoc, t0.id)
     assert.equal(afterTask.taskSessionId, before.taskSessionId, code + ': taskSessionId unchanged')
     assert.equal(await tb.call('l03ArchiveCount'), 1, code + ': one archive call')
-    await assertRecoveryKeepsJournal(t, failedDoc, code + ' failed')
+    await assertRecoveryCompletesArchive(t, failedDoc, code + ' failed', { taskId: t0.id, taskSessionId: t0.own, reviewId: t0.before.review.id })
   })
 }
 

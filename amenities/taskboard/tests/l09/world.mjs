@@ -56,6 +56,7 @@ export function createFakeCore(state, spec = {}) {
     archiveTask: { mode: CORE_MODE.ok, ...(spec.archiveTask ?? {}) },
     withdrawTask: { mode: CORE_MODE.ok, ...(spec.withdrawTask ?? {}) },
     stopActivity: { mode: CORE_MODE.ok, ...(spec.stopActivity ?? {}) },
+    bridge: { holdOps: [], ...(spec.bridge ?? {}) },
   }
   const calls = { archive: [], archiveTask: [], withdrawTask: [], withdrawInput: [], restoreInput: [], stopActivity: [], bridge: [], reopen: [] }
   const recordArchived = (taskId, sessionId) => {
@@ -137,8 +138,15 @@ export function createFakeCore(state, spec = {}) {
   taskSessions.reopen = async (request) => { calls.reopen.push(clone(request)); return { ok: false, code: 'fbtest-l09-unexpected-reopen' } }
 
   const taskCards = Object.freeze({ withdrawTask })
+  const bridgeHolds = []
   const bridge = () => Object.freeze({
-    async call(op, args) { calls.bridge.push({ op, args: clone(args) }); return { ok: true } },
+    async call(op, args) {
+      calls.bridge.push({ op, args: clone(args) })
+      if (Array.isArray(options.bridge.holdOps) && options.bridge.holdOps.includes(op)) {
+        await new Promise((resolve) => { bridgeHolds.push(resolve) })
+      }
+      return { ok: true }
+    },
   })
   const instance = Object.freeze({
     manager: Object.freeze({ sessionId: () => L09.manager }),
@@ -146,7 +154,10 @@ export function createFakeCore(state, spec = {}) {
     taskCards,
     taskSessions: Object.freeze(taskSessions),
   })
-  return { instance, calls, options, state }
+  return {
+    instance, calls, options, state,
+    releaseBridge() { for (const resolve of bridgeHolds.splice(0)) resolve() },
+  }
 }
 
 /**
@@ -270,6 +281,15 @@ export async function openL09(t, { doc = emptyDoc(), state = createCoreState(), 
       }
       throw new Error('fbtest l09: no ' + kind + ' call for ' + taskId)
     },
+    async waitForBridge(op) {
+      for (let i = 0; i < 1000; i += 1) {
+        const call = core.calls.bridge.find((item) => item.op === op)
+        if (call !== undefined) return call
+        await setImmediate()
+      }
+      throw new Error('fbtest l09: no bridge call ' + op)
+    },
+    releaseBridge() { core.releaseBridge() },
     dispose() {
       if (disposed) return
       disposed = true
