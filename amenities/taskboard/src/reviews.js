@@ -60,7 +60,10 @@ export function decisionRefusal(task, reviewId, sessions) {
   const step = stepReviewOf(task, reviewId)
   const workers = workersRefusal(step ? sessions.filter((session) => session.stepId === step.id) : sessions)
   if (workers?.code === CODE.reviewSessionBusy) return workers
+  // reviewOf is the same final-review identity appendTask invalidates on an addition (L10): a task whose status
+  // left awaiting_review, or whose final review was replaced/closed, refuses the old decision token here.
+  const review = reviewOf(task)
   if (!step && task.status !== STATUS.awaitingReview) return refusal(CODE.reviewStatusChanged, undefined, undefined, { status: task.status })
-  if (!step && task.review?.id !== reviewId) return refusal(CODE.reviewReplaced, 'reviewId')
+  if (!step && review?.id !== reviewId) return refusal(CODE.reviewReplaced, 'reviewId')
   return workers
 }
