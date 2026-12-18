@@ -96,3 +96,9 @@ export const isLoopbackOnly = (registered) => registered.every((value) => isLoop
 /** The document's `client_name` and registered redirect URIs, by their field names. */
 export const clientNameOf = (doc) => doc[CIMD_HTTP.clientNameField]
 export const redirectUrisOf = (doc) => doc[CIMD_HTTP.redirectUrisField]
+/**
+ * The authentication method a CIMD document declares for its token requests: private_key_jwt when
+ * named, else the public none path (the document rule has already refused every other method).
+ */
+export const authMethodOf = (doc) =>
+  (doc[CIMD_HTTP.authMethodField] === CLIENT_AUTH.privateKeyJwt ? CLIENT_AUTH.privateKeyJwt : CLIENT_AUTH.none)

@@ -126,18 +126,21 @@ function createReplayCache(maxEntries) {
  */
 export function createClientAssertionVerifier({ cimd, jwks, logger = SILENT_LOGGER }) {
   const replay = createReplayCache(ASSERTION_RULES.maxJtiEntries)
-  const refuse = (reason) => {
-    logger.warn(LOG.format, LOG.assertionRefused, reason)
+  const refuse = (reason, cause) => {
+    logger.warn(LOG.format, LOG.assertionRefused, cause === undefined ? reason : `${reason}: ${cause}`)
     return Object.freeze({ ok: false, reason })
   }
 
   return Object.freeze({
     async verify(client, { origin, now }) {
+      if (client.method !== CLIENT_AUTH.privateKeyJwt) return refuse(CLIENT_ASSERTION_REFUSAL.methodNotPrivateKeyJwt)
       if (client.assertionType !== ASSERTION_RULES.type) return refuse(CLIENT_ASSERTION_REFUSAL.assertionTypeInvalid)
       if (typeof client.assertion !== 'string' || client.assertion === '') return refuse(CLIENT_ASSERTION_REFUSAL.assertionMissing)
       const parsed = parseAssertion(client.assertion)
       if (parsed === undefined) return refuse(CLIENT_ASSERTION_REFUSAL.malformed)
       const { header, payload, signingInput, signature } = parsed
+      // RFC 7515 §4.1.11: no critical extension is understood here, so any crit header is refused.
+      if (Object.hasOwn(header, 'crit')) return refuse(CLIENT_ASSERTION_REFUSAL.malformed)
       if (typeof header.alg !== 'string' || !Object.hasOwn(ASSERTION_RULES.algorithms, header.alg)) {
         return refuse(CLIENT_ASSERTION_REFUSAL.algorithmUnsupported)
       }
@@ -153,9 +156,8 @@ export function createClientAssertionVerifier({ cimd, jwks, logger = SILENT_LOGG
       if (!isClientIdUrl(issuer)) return refuse(CLIENT_ASSERTION_REFUSAL.clientMetadataInvalid)
       if (!audienceMatches(payload[claims.audience], oauthUrls(origin).tokenEndpoint)) return refuse(CLIENT_ASSERTION_REFUSAL.audienceInvalid)
       const expires = payload[claims.expires]
-      if (typeof expires !== 'number' || !Number.isFinite(expires) || now >= expires * TIME_UNIT.msPerSecond) {
-        return refuse(CLIENT_ASSERTION_REFUSAL.expired)
-      }
+      const expiresMs = typeof expires === 'number' ? expires * TIME_UNIT.msPerSecond : NaN
+      if (!Number.isFinite(expiresMs) || now >= expiresMs) return refuse(CLIENT_ASSERTION_REFUSAL.expired)
       const jti = payload[claims.jti]
       if (typeof jti !== 'string' || jti === '') return refuse(CLIENT_ASSERTION_REFUSAL.jtiInvalid)
       const issuedAt = payload[claims.issuedAt]
@@ -166,7 +168,7 @@ export function createClientAssertionVerifier({ cimd, jwks, logger = SILENT_LOGG
       if (replay.has(replayKey, now)) return refuse(CLIENT_ASSERTION_REFUSAL.replayed)
 
       const fetched = await cimd.fetch(issuer)
-      if (!fetched.ok) return refuse(CLIENT_ASSERTION_REFUSAL.clientMetadataInvalid)
+      if (!fetched.ok) return refuse(CLIENT_ASSERTION_REFUSAL.clientMetadataInvalid, fetched.reason)
       const doc = fetched.doc
       if (!isPlainObject(doc)) return refuse(CLIENT_ASSERTION_REFUSAL.clientMetadataInvalid)
       if (doc[CIMD_HTTP.authMethodField] !== CLIENT_AUTH.privateKeyJwt) return refuse(CLIENT_ASSERTION_REFUSAL.methodNotPrivateKeyJwt)
@@ -174,13 +176,13 @@ export function createClientAssertionVerifier({ cimd, jwks, logger = SILENT_LOGG
       if (!isJwksUri(jwksUri)) return refuse(CLIENT_ASSERTION_REFUSAL.clientMetadataInvalid)
 
       let keySet = await jwks.fetch(jwksUri)
-      if (!keySet.ok) return refuse(CLIENT_ASSERTION_REFUSAL.jwksUnavailable)
+      if (!keySet.ok) return refuse(CLIENT_ASSERTION_REFUSAL.jwksUnavailable, keySet.reason)
       const keysOf = (jwks) => (isPlainObject(jwks) && Array.isArray(jwks.keys) ? jwks.keys : [])
       let candidates = candidateKeys(keysOf(keySet.doc), header, spec)
       if (candidates.length === 0) {
         // A cached key set can predate a rotation: refresh once before refusing an unknown key.
         keySet = await jwks.fetch(jwksUri, { refresh: true })
-        if (!keySet.ok) return refuse(CLIENT_ASSERTION_REFUSAL.jwksUnavailable)
+        if (!keySet.ok) return refuse(CLIENT_ASSERTION_REFUSAL.jwksUnavailable, keySet.reason)
         candidates = candidateKeys(keysOf(keySet.doc), header, spec)
       }
       if (candidates.length === 0) return refuse(CLIENT_ASSERTION_REFUSAL.keyNotFound)
@@ -196,7 +198,7 @@ export function createClientAssertionVerifier({ cimd, jwks, logger = SILENT_LOGG
         } catch { /* a malformed key or signature: try the next candidate */ }
       }
       if (!verified) return refuse(attempted ? CLIENT_ASSERTION_REFUSAL.signatureInvalid : CLIENT_ASSERTION_REFUSAL.keyNotFound)
-      if (!replay.remember(replayKey, expires * TIME_UNIT.msPerSecond, now)) return refuse(CLIENT_ASSERTION_REFUSAL.replayed)
+      if (!replay.remember(replayKey, expiresMs, now)) return refuse(CLIENT_ASSERTION_REFUSAL.replayed)
       return Object.freeze({ ok: true, clientId: issuer })
     },
   })

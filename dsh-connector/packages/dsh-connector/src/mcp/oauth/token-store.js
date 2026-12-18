@@ -29,7 +29,7 @@
  * 2026-11-14): a sweep run while the registry is still loading could revoke every chain.
  */
 import { z } from 'zod'
-import { LIFETIME, REVOCATION_KIND } from '../../../mcp-schema/index.js'
+import { CLIENT_AUTH, LIFETIME, REVOCATION_KIND } from '../../../mcp-schema/index.js'
 import { diagnosticOf } from '../../errors.js'
 import { serialChain } from '../../serial.js'
 import { LOG, MISUSE, NO_GENERATION_FLOOR, OAUTH_STORE, SILENT_LOGGER } from './constants.js'
@@ -47,6 +47,8 @@ const refreshRecord = z.object({
   audience: key,
   generation,
   spentAt: time.optional(),
+  // Only private_key_jwt clients' refresh records carry it; public records keep the original shape.
+  authMethod: z.literal(CLIENT_AUTH.privateKeyJwt).optional(),
 }).strict()
 
 const chainRecord = z.object({

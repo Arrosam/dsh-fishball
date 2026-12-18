@@ -3,7 +3,7 @@
  * minting one chain link (R-OA-05, R-OA-14, R-OA-16). The stores are K1's `TokenRegistry`,
  * `PairStore` and `OAuthTokenStore`; nothing here holds a token value after it returns.
  */
-import { ENTRY_STATUS, SCOPE, tokenResponse } from '../../../mcp-schema/index.js'
+import { CLIENT_AUTH, ENTRY_STATUS, SCOPE, tokenResponse } from '../../../mcp-schema/index.js'
 import { digestOf, mintOpaque } from './secrets.js'
 
 /**
@@ -31,15 +31,18 @@ export function liveBinding({ tokens, pairs }, entryKey, clientIdUrl, generation
  *   (Fishball 2026-11-14, item 2, agreed with C-OAUTH);
  * - `scope` is `agent`: a browser client is bound before its first token (R-OA-18).
  * @param chain `{chainId}`: a new chain's at a code redemption, the presented record's at a rotation
+ * @param clientAuthMethod the client's declared method; private_key_jwt records remember it so a
+ *   later refresh token cannot be presented as the public none path (public records omit it, as before)
  * @returns `{body, refreshDigest}`: the token response, and the new refresh token's store key, by
  *   which the refresh grant later sees whether the chain was revoked since
  */
-export async function issueLink(store, { entry, pair }, clientIdUrl, audience, chain, now) {
+export async function issueLink(store, { entry, pair }, clientIdUrl, audience, chain, now, clientAuthMethod) {
   const accessToken = mintOpaque()
   const refreshToken = mintOpaque()
   const refreshDigest = digestOf(refreshToken)
   await store.putRefresh(refreshDigest, {
     chainId: chain.chainId, entryKey: entry.entryKey, clientId: clientIdUrl, audience, generation: entry.generation,
+    ...(clientAuthMethod === CLIENT_AUTH.privateKeyJwt ? { authMethod: CLIENT_AUTH.privateKeyJwt } : {}),
   })
   store.putAccess(digestOf(accessToken), {
     entryKey: entry.entryKey, clientId: pair.id, audience, generation: entry.generation, issuedAt: now, chainId: chain.chainId,

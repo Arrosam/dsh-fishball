@@ -73,7 +73,7 @@ export const SECRET_ENCODING = Object.freeze({
   digest: 'hex',
 })
 
-/** The CIMD request and response facts (R-OA-13; [spec] CIMD draft §4.4: the document is JSON). */
+/** The HTTP request and response facts of the CIMD and JWKS JSON fetches (R-OA-13; CIMD draft §4.4). */
 export const CIMD_HTTP = Object.freeze({
   method: 'GET',
   accept: 'application/json',

@@ -765,6 +765,20 @@ workspace folder, with no approval card and no wait for the user. One full-scope
   exists and is not a directory is `conflict`; a DSH without the workspace commands or without a
   Documents folder is `feature-off`; anything else DSH throws is `operation-failed`.
 
+## private_key_jwt amendment (2026-12-19): browser client authentication
+
+Additive, the owner's option 1: a browser client may authenticate with `private_key_jwt`; the
+public `none` + PKCE path stays. No tool, event or other document changes.
+
+- **`CLIENT_AUTH.privateKeyJwt`** is `private_key_jwt` (alongside `basic`, `post`, `none`) and is
+  listed in `OAUTH_METADATA.authorizationServer.token_endpoint_auth_methods_supported`.
+- **`ClientAuthentication`** carries `assertionType` (`client_assertion_type`) and `assertion`
+  (`client_assertion`) for a `private_key_jwt` token request.
+- A CIMD document may declare `token_endpoint_auth_method: "private_key_jwt"` with an https
+  `jwks_uri`. The token endpoint verifies the assertion's RFC 7523 claims (`iss`, `sub`, `aud`,
+  `exp`, `jti`, one use) and asymmetric JWS signature against that key set on both browser grants;
+  a code or refresh record issued under `private_key_jwt` refuses redemption through `none`.
+
 ## Left to a task (not frozen here)
 
 | What (case rows flagged `K`) | Task |

@@ -31,7 +31,7 @@ import {
 import { diagnosticOf } from '../../errors.js'
 import { requestedAgentId } from './agent-id.js'
 import { liveBinding } from './issue.js'
-import { clientNameOf, isAllowedRedirect, isLoopbackOnly, redirectUrisOf } from './client-rules.js'
+import { authMethodOf, clientNameOf, isAllowedRedirect, isLoopbackOnly, redirectUrisOf } from './client-rules.js'
 import {
   ADDRESS, AUTHORIZE_PARAM, FORM_ACTION, FORM_FIELD, LOG, PAGE_HTTP, PAGE_TEXT, RESPONSE_PARAM,
   URL_RULES,
@@ -274,6 +274,7 @@ export function createApprovalHandler(deps) {
     const code = mintOpaque()
     store.putCode(digestOf(code), {
       entryKey: entry.entryKey, clientId: request.clientId, redirectUri: request.redirectUri, codeChallenge: request.challenge, audience: request.resource, issuedAt: at,
+      clientAuthMethod: authMethodOf(request.doc),
     })
     pending.delete(request.id)
     redirect(res, request.redirectUri, { [RESPONSE_PARAM.code]: code }, request)
