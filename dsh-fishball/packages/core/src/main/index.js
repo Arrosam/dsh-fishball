@@ -72,6 +72,7 @@ import { registerTargetRoutes } from '../targets/routes.js'
 import { openTargets } from '../targets/store.js'
 import { EXPOSURE } from '../exposure/constants.js'
 import { registerExposureRoutes } from '../exposure/routes.js'
+import { createTaskTools } from '../task-tools.js'
 import { connectorSourceView, createWakeDriver, restoredMessages, WAKE_DRIVER } from '../wake-queue/driver.js'
 import { BOARD_QUEUE, createBoardQueue } from '../wake-queue/board.js'
 import { createDirectChannels, DIRECT_CHANNELS } from '../wake-queue/channels.js'
@@ -206,6 +207,8 @@ export async function apply(ctx, config) {
     return info?.inputModalities === undefined || info.inputModalities.includes(MAIN.imageModality)
   }
   const taskPorts = taskPortHolder()
+  // A task session's tools are refused unless their taskId is the caller's own binding, read from that port (S02).
+  const taskTools = createTaskTools({ port: taskPorts.port })
   const bridgeOptions = Object.freeze({
     logger: ctx.logger(BRIDGE_LOG.name),
     attachments: () => ctx.get(MAIN.attachments),
@@ -321,6 +324,8 @@ export async function apply(ctx, config) {
     waiting: Object.freeze({ register: waiting.register }),
     // Additive in apiVersion 2: the task board's one port (contracts `taskPort`).
     taskPort: Object.freeze({ register: taskPorts.register }),
+    // Additive in apiVersion 2: register a task-role tool behind the bound-task guard (contracts `taskTools`).
+    taskTools: Object.freeze({ register: taskTools.register }),
     bridge: targets.targetBound.bridge,
     attention: targets.targetBound.attention,
     // Additive in apiVersion 2: the page stream's topic registry (SEAM_PAGE_STREAM.member).
