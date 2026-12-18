@@ -240,6 +240,7 @@ export function forceHostStatuses(doc, stateOf, { at, held = new Set() }) {
     for (const unit of unitsOf(original)) {
       const change = hostChange(unit, unitSessions(original, unit, sessions))
       // Trusted session state supersedes an authored block, even blocked → blocked; dropping it fences stale feedback replies.
+      // A waiting session never supersedes a pending owner question, though (rules.js forcedBlocked, split task C04).
       if (change) task = unit === original ? (({ block: _superseded, ...next }) => next)(revisedTask(task, change, at)) : revisedUnit(task, unitOf(task, unit.id), change, at, true)
     }
     const settled = procedureChange(task)

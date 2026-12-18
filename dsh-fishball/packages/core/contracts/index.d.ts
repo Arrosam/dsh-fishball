@@ -107,6 +107,13 @@ export interface FishballInstance extends FishballTargetBound {
    */
   readonly taskPort?: { register(port: FishballTaskPort): () => void }
   /**
+   * Additive in v2 (C04): `isOpen` answers whether question `questionId` of card `cardId` still waits in the owner's
+   * deck for exactly the issuer `{sessionId, taskId}`: a stored card (ask_user) that task Session filed for that task,
+   * not settled, with that question neither answered, withdrawn nor holding a queued answer. Synchronous, reads only;
+   * false for anything else, malformed input included. The task board asks it before a task's own block waits on it.
+   */
+  readonly taskCards?: { isOpen(query: TaskQuestion): boolean }
+  /**
    * Additive in v2 (S03, S04): hand a new board task to its one ordinary Session, only for the task board
    * (its traced caller must be the board producer, else `wake-invalid`). `taskId` must be one non-blank path
    * segment and `brief` a non-empty array of content blocks (TypeError before any Session exists). Core creates
@@ -294,6 +301,26 @@ export interface FishballTaskSessionPort extends FishballTaskPort {
    * to main, as before W03.
    */
   workOwner?(args: { readonly targetId: TargetId; readonly endpointEpoch: EndpointEpoch; readonly sessionId: string }): TaskWorkOwner | null
+  /**
+   * C04: core's report that the owner's answer to a task's card question was admitted in the Session that filed it,
+   * sent before the card settles and again on a replay of that outcome (so a repeat must change nothing). The board
+   * unlocks the block of that task, still bound to that Session, that waits on exactly that question, with the answer
+   * as its evidence and without a wake of its own (the delivered answer already continued the task), and answers
+   * `resolved`. Anything else changes nothing (`resolved: false`). A refusal, a rejection, or no port at all leaves the
+   * outcome unapplied, so the question stays claimed and the report is retried when a port is registered and at start.
+   * Optional: without it a task's answer settles as before C04.
+   */
+  feedbackAnswered?(args: TaskQuestion & { readonly answer: { readonly id: string; readonly selected: readonly string[]; readonly custom?: string } }): Promise<
+    { readonly ok: true; readonly resolved: boolean } | TaskPortRefusal
+  >
+}
+
+/** One question of a task's own card: the issuing task Session, its task, the card and the question (C04). */
+export interface TaskQuestion {
+  readonly sessionId: string
+  readonly taskId: string
+  readonly cardId: string
+  readonly questionId: string
 }
 
 /**

@@ -245,8 +245,8 @@ neither its requests nor its first one after a compaction carry another card.
 **Own block (split task B03).** `taskboard_block_own {taskId, block: {reason, hook}, expectedVersion?}` blocks the
 caller's own card, never another: the outer `taskId` is the guard's, `block.hook.taskId` only names the task waited
 for, and `status` or `id` is `invalid-input`. The hook is exactly one `{kind: "time", at}` (a future instant, ISO with
-an offset or epoch milliseconds) or `{kind: "dependency", taskId}` (an existing, unmet task); `userFeedback` or any
-other kind is `invalid-input` on `block.hook`. All checks run in one write, in this order: the card (`not-found`,
+an offset or epoch milliseconds) or `{kind: "dependency", taskId}` (an existing, unmet task); `userFeedback` other than
+C04's card link (below) or any other kind is `invalid-input` on `block.hook`. All checks run in one write, in this order: the card (`not-found`,
 `stale`, `TASK_CLOSED`); any pending `userFeedback` hook on it (main's question, whose card is in the owner's deck)
 is `OWNER_QUESTION_PENDING` on `taskId` (the owner, 2026-12-18: a re-block would withdraw that card); the
 hook kind; then `taskboard_update`'s blocked move: the status table's refusals (a running work session,
@@ -256,6 +256,34 @@ over-long reason (`block.reason`), a time not later than now (`block.hook.at`), 
 new hook, an answered question's or a host-held `waiting_for_owner` block included (the waiting worker still holds
 the task's wakes). A refusal writes nothing; success answers `{ok: true, task}` like `taskboard_read_own`, with the
 card `blocked` and its block `{id, reason, hook}`. The pending hook wakes nobody and resolves like any block.
+
+**Own question block (split task C04).** `taskboard_block_own` also takes the owner's decision as its hook, but only
+as `{kind: "userFeedback", cardId, questionId}`: a link to one question of a card the task's own Session filed with
+core's `ask_user`, never a question for the board to project (main's `{question}` form, or any other field, is
+`invalid-input` on `block.hook`, as are a missing, blank or non-string `cardId` or `questionId`). In the same write
+the board asks core (`fishballInstance.taskCards.isOpen`) whether that question still waits in the owner's deck for
+exactly this card's Session and task: a stored card it filed for this task, not settled, the question neither
+answered, withdrawn nor holding a queued answer; anything else (another task's or main's card, unknown, answered,
+queued, withdrawn, or a core without `taskCards`) is `QUESTION_NOT_OPEN` on `block.hook` and writes nothing. The
+stored hook is `{kind: "userFeedback", requestId: <the block id>, card: {cardId, questionId}}`: the request id maps to
+that card question, which stays the only card for the decision (the board projects no second one into main's deck).
+While it is pending the task is quiet (no follow-up at its turn ends, after a restart or ever: no timeout), its
+re-block and submission are `OWNER_QUESTION_PENDING`, and a waiting worker leaves it in place, also when the task
+blocked over the host's `waiting_for_owner` hold (§3.1 rule 0); a running worker still supersedes it (rule 1), and
+main or the owner may still move the task. Otherwise it resolves only on core's report of the owner's answer admitted
+in that Session (port `feedbackAnswered`, below). A
+pending ordinary card without such a block stops nothing: an `in_progress` task is followed up as before.
+
+**Answer report (split task C04).** The port's `feedbackAnswered({taskId, sessionId, cardId, questionId, answer:
+{id, selected, custom?}})` is core's report, sent before the card settles and again on a replay of that outcome.
+When the task is bound to exactly `sessionId` and one of its units has a pending hook linked to exactly that card
+question, that block unlocks in place (`resolution: {kind: "userFeedback", at, answer: {selected, custom?}}`, activity
+"User feedback received") and the unit counts as told by the delivered answer: its wake edge is recorded for the task
+without a fact, so the unlock wakes nothing more; if the task leaves it unlocked, it is followed up only at its own
+Session's completed turn ends (B05). It answers `{ok: true, revision, resolved}`; anything else, a repeat included,
+changes nothing (`resolved: false`), so no other task's answer or step resolves it. A malformed `sessionId` or
+`answer` is `invalid-input`. Core leaves the answer's outcome unapplied (the question claimed) while no port takes the
+report, and replays it when a port registers and at start.
 
 **Own submit (split task L02).** `taskboard_submit_own {taskId, review: {whatToReview, howToVerify}, expectedVersion?}`
 requests the owner's final acceptance of the caller's own card; `status` or `id` is `invalid-input`, and nothing a
@@ -274,7 +302,7 @@ goes to that Session alone (§3.1 Send back).
 |---|---|---|
 | Read the whole board or filter it (`taskboard_read`) | yes | no |
 | Read its own card (`taskboard_read_own`) | no | yes (B02) |
-| Block its own card with one time or dependency hook (`taskboard_block_own`) | no | yes (B03) |
+| Block its own card with one time or dependency hook (`taskboard_block_own`) | no | yes (B03), or on its own open question card (C04) |
 | Create tasks, Projects, procedures, memos (`taskboard_add`, `_project`, `_procedure`, `_memo`) | yes | no |
 | Update any task (`taskboard_update`), incl. done and dropped under §3.1 (an `awaiting_review` task is approved by the owner only) | yes | no (own block: `taskboard_block_own`, B03; own note append: B06) |
 | Request acceptance (`awaiting_review` with a review) | yes | own card only (`taskboard_submit_own`, L02) |
@@ -355,6 +383,7 @@ A `taskboard_update` with `status: 'blocked'` on a work task, and a `taskboard_a
 - `{kind: 'time', at}`: a future epoch millisecond timestamp or an ISO 8601 time with an explicit zone offset. It resolves when that instant is reached.
 - `{kind: 'dependency', taskId}`: an existing work task that is not already done, or a watching task whose watch has not fired (one fired and not re-armed is refused like a done task). It resolves when that work task becomes `done`, or when that watching task's watch **fires** (v4: the event happening is the dependency being met). Self-dependencies and dependency cycles are refused. In `taskboard_add` it may name an earlier item of the call (`item`, §3 Add).
 - `{kind: 'userFeedback', question: {question, header?, options?: [{label, description?}], multi_select?}}`: shows an ordinary question card in the manager's waiting panel. The owner must answer; the normal question reply carries their choices and/or text to the manager. After durable admission it resolves only the matching block.
+- A task's own block only (`taskboard_block_own`, split task C04): `{kind: 'userFeedback', cardId, questionId}`, a link to an open question of its own Session's card; it resolves on core's report of the answer admitted there (§3 Own question block).
 
 Each hook unlocks the task in place: status stays `blocked`, and `block.unlockedAt` and `block.resolution` retain the time and evidence (`taskId` for dependency, plus `fired: true` for a watching task, `answer: {selected, custom?}` for feedback). A repeated observation or reply cannot replace that evidence. Leaving `blocked` clears that block. Setting `blocked` again on a `blocked` task (the same-status write §3.1 accepts) or `taskboard_step` block on a blocked step replaces the block with the new one, without `unlockedAt`: a resolved hook whose wait continues stops waking Fishball until the new hook resolves. The stored `block` is optional: a host-held waiting block has none.
 
@@ -413,6 +442,9 @@ replacement.
    attached session waits any more and none is `unknown`, the task returns to `in_progress` and the
    usual rules apply (with nothing running it wakes Fishball; an unknown session moves nothing, so the
    task stays blocked until its state is known).
+   Except (split task C04): a unit whose pending hook waits for the owner's decision (`userFeedback`, main's
+   question or a task's linked one) keeps its block, hook and request id while a session waits and after it
+   returns to idle; only that wait's answer (or an explicit move, or rule 1) ends it.
 1. **Running forces `in_progress`.** A confirmed running attachment moves its open work task to
    `in_progress`, including from `blocked` or `awaiting_review`, unless another
    attachment is waiting (rule 0). This retires any earlier authored block or pending review: late

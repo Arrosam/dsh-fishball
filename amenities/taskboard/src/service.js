@@ -10,11 +10,11 @@ import { CLOSED_STATUSES, isClosed, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { checkOwnWatch, publicWatch, saveWatch } from './watches.js'
 import { addTasks, armWatchingTask, changeMemo, checkUpdateArm, readArgs, updateTask, watchHookArgs } from './board.js'
-import { checkNoOwnerQuestion, checkOwnBlock } from './blocks.js'
+import { answeredBlock, checkNoOwnerQuestion, checkOwnBlock, linkedCard, linkedFeedback, pendingHook } from './blocks.js'
 import { defaultLimits } from './limits.js'
 import { invalid, isRecord, isTimeZone, nonblank, refusal, refusalValue } from './input.js'
-import { boardStore, newId, openTaskIn, sessionsOut, taskIn, unpaused } from './board-context.js'
-import { activeBindings, attach, closeBindings, sessionKey, sessionsOf, settleProcedure, withTask, withTasks, zoneOf } from './tasks.js'
+import { boardStore, boundTask, newId, openTaskIn, sessionsOut, taskIn, toldByAnswer, unpaused } from './board-context.js'
+import { activeBindings, attach, closeBindings, sessionKey, sessionsOf, settleProcedure, unitsOf, withTask, withTasks, zoneOf } from './tasks.js'
 import { closeNotice, createCloseService } from './close.js'
 import { boardView, taskView } from './view.js'
 import { workersRefusal } from './reviews.js'
@@ -32,12 +32,17 @@ import { handOff } from './handoff.js'
 const TASK_SESSION = Object.freeze({ field: 'taskSessionId', generationField: 'generation', firstGeneration: 1 })
 /** The worker arguments the attach and the task port's workSession read. */
 const WORKER = Object.freeze({ sessionField: 'sessionId', stepField: 'stepId', taskField: 'taskId', targetField: 'target' })
+/** The owner's answer core reports to feedbackAnswered (C04): `{id, selected, custom?}`, as core's question cards admit it. */
+const ANSWER = Object.freeze({ field: 'answer' })
 /** The target (or its epoch) is not connected or no longer current; nothing was read on it or written. */
 const targetUnavailable = () => refusal(CODE.targetUnavailable, WORKER.targetField)
 const ownerOf = (doc, taskSessionId) => doc.tasks.find((task) => task.taskSessionId === taskSessionId)
 
-/** `limits()`: the board's caps now (limits.js boardLimits). */
-export function createService({ store, sessions, stateOf, scheduler, instance, model, now, limits = defaultLimits }) {
+/**
+ * `limits()`: the board's caps now (limits.js boardLimits). `cards()`: core's task question cards
+ * (`fishballInstance.taskCards`, split task C04), or undefined without them, read on use.
+ */
+export function createService({ store, sessions, stateOf, scheduler, instance, model, now, limits = defaultLimits, cards = () => undefined }) {
   const board = boardStore({ store, scheduler, now })
   const sessionsFor = (doc) => (taskId) => sessionsOf(doc, taskId, stateOf)
 
@@ -74,12 +79,13 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
 
   /**
    * One task changed under taskboard_update's rules (board.js updateTask), with its status activity (withTasks).
-   * `author`: the calling Session's id, which an arm (status watching) needs to be the card's own (A02).
+   * `author`: the calling Session's id, which an arm (status watching) needs to be the card's own (A02);
+   * `feedback`: how a userFeedback block is taken (main's projected question unless given, C04).
    */
-  const updatedDoc = (doc, args, at, author) => withTasks(doc, updateTask(doc, args, at, sessionsFor(doc), { newId, author }).doc.tasks, { at })
+  const updatedDoc = (doc, args, at, { author, feedback } = {}) => withTasks(doc, updateTask(doc, args, at, sessionsFor(doc), { newId, author, feedback }).doc.tasks, { at })
   /** updatedDoc, where filing a review (awaiting_review) also needs every attached worker verified idle (reviews.js workersRefusal). */
   function filedDoc(doc, args, at, author) {
-    const next = updatedDoc(doc, args, at, author)
+    const next = updatedDoc(doc, args, at, { author })
     if (args.status === STATUS.awaitingReview) {
       const refused = workersRefusal(sessionsFor(doc)(args.id))
       if (refused) throw refused
@@ -92,18 +98,49 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    * is the verified binding (task-entries.js); `block.hook.taskId` only names the task waited for. Every check runs in
    * one write, in this order: the open card at `expectedVersion`, no pending owner question and an own hook kind
    * (blocks.js checkOwnBlock), then the board's own: the status table, the trimmed reason, the one hook's fields, a time
-   * later than this write's clock, and a dependency that exists, is unmet and closes no cycle. A refusal therefore
-   * writes nothing (version, activity, wakes). A pending hook wakes nobody (wake.js awaitsFishball); it resolves
-   * through resolveBlocks and latchDependencyChanges like any block.
+   * later than this write's clock, a dependency that exists, is unmet and closes no cycle, and (split task C04) a
+   * userFeedback link to a question its own Session's card still holds open (blocks.js linkedFeedback, asked of core
+   * inside this write, so an answer core settles meanwhile is either refused here or reported to feedbackAnswered
+   * after it). A refusal therefore writes nothing (version, activity, wakes). A pending hook wakes nobody (wake.js
+   * awaitsFishball); a time or dependency hook resolves through resolveBlocks and latchDependencyChanges like any block,
+   * a linked question only through feedbackAnswered.
    * Answers the own card as readOwn does, read after the write like taskboard_update's answer, so a later concurrent
    * write may already show in it.
    */
   async function blockOwn({ taskId, block, expectedVersion }) {
     await board.write((doc, at) => {
-      checkOwnBlock(openTaskIn(doc, taskId, expectedVersion), block)
-      return { doc: updatedDoc(doc, { id: taskId, status: STATUS.blocked, block }, at) }
+      const task = openTaskIn(doc, taskId, expectedVersion)
+      checkOwnBlock(task, block)
+      // Asked of core for this card's own Session: never a question of main's or of another task's.
+      const isOpen = (card) => cards()?.isOpen?.({ sessionId: task.taskSessionId, taskId, ...card }) === true
+      return { doc: updatedDoc(doc, { id: taskId, status: STATUS.blocked, block }, at, { feedback: linkedFeedback(isOpen) }) }
     })
     return readOwn({ taskId })
+  }
+
+  /**
+   * Core's report (split task C04) that the owner's answer `answer` (`{id, selected, custom?}`) to `questionId` of card
+   * `cardId`, which `sessionId` filed for `taskId`, was admitted in that Session. When the task is still bound to that
+   * very Session and one of its units waits on exactly that card question (a pending linked hook, blocks.js
+   * linkedFeedback), that block unlocks with the answer as its evidence, and the unit counts as told by the answer itself
+   * (board-context.js toldByAnswer), so the unlock queues no second wake. Anything else (another task, Session, card or
+   * question, main's projected question, no pending hook, a closed task, a repeat) changes nothing: a replay of the same
+   * outcome is a no-op, and no other task's answer or step can resolve it. Answers `{resolved}`.
+   */
+  function feedbackAnswered({ taskId, sessionId, cardId, questionId, answer }) {
+    if (!nonblank(sessionId)) invalid(WORKER.sessionField)
+    if (!isRecord(answer) || !Array.isArray(answer.selected)) invalid(ANSWER.field)
+    return board.write((doc, at) => {
+      const task = boundTask(doc, taskId, sessionId)
+      const waits = (unit) => {
+        const card = linkedCard(pendingHook(unit))
+        return card?.cardId === cardId && card.questionId === questionId
+      }
+      const unit = task && unitsOf(task).find(waits)
+      if (!unit) return { resolved: false }
+      const answered = answeredBlock(doc, task.id, unit.id, at, answer)
+      return { doc: toldByAnswer(answered, task, unit.id), resolved: true }
+    })
   }
 
   /**
@@ -247,6 +284,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     bindTaskSession: portMethod(bindTaskSession),
     taskSessionIdFor: (taskId) => store.read().tasks.find((task) => task.id === taskId)?.taskSessionId ?? null,
     taskIdForSession: (taskSessionId) => nonblank(taskSessionId) ? ownerOf(store.read(), taskSessionId)?.id ?? null : null,
+    feedbackAnswered: portMethod(feedbackAnswered),
     /**
      * Q04: what core re-reads before each hand-over to a task's Session (contracts `TaskStanding`): its committed
      * Session, its generation and whether it still takes deliveries (not while done or dropped). Synchronous like the
