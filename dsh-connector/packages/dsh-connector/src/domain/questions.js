@@ -38,6 +38,11 @@
  * claim ends with the question, and when the session leaves management (release, Take back,
  * revocation): DSH's timer then ends the wait at once if its deadline passed, as for any user's
  * question. A live child's question DSH refuses before the waterfall (S36 Q5).
+ *
+ * A blocking question with a Host deadline (DSH 0.3.0-rc.4: CUA approvals and the first-use notice
+ * carry `timeout: {id}`, 30 s by default) is held too, with `holdTimeout`, so the deadline cannot
+ * end a question its manager holds. That hold is permanent (DSH offers no release), so unlike the
+ * attachWait claim it outlives the session leaving management: the card then waits untimed.
  */
 import { APPROVAL_KIND, EVENT_TYPE, NOTICE, OFFER_ID, PLAN_REVIEW, REFUSAL, SETTLED_BY, SETTLEMENT_OUTCOME, formatOfferId } from '../../mcp-schema/index.js'
 import { RefusalError, diagnosticOf } from '../errors.js'
@@ -172,6 +177,22 @@ export function createQuestions(ctx, { routing, managerOf, deliver, titleOf, now
     }
   }
 
+  /**
+   * Holds a blocking question's Host deadline (module comment). Only reached for a managed
+   * session. A false result (the deadline already ended the question) needs no action: the
+   * request's signal aborts it. On rc.2 neither `timeout` nor `holdTimeout` exists, so an absent
+   * method is skipped silently rather than logged on every question.
+   */
+  function holdDeadline(req) {
+    const id = req.timeout?.id
+    if (id === undefined) return
+    try {
+      ctx.get(QUESTION.service)?.holdTimeout?.(req.agent, id)
+    } catch (error) {
+      warn(LOG.deadlineHoldFailed)(error)
+    }
+  }
+
   async function route(req, next) {
     if (req.agent === undefined) return next()
     const sessionId = rootSessionOf(ctx, req.agent.id)
@@ -206,6 +227,7 @@ export function createQuestions(ctx, { routing, managerOf, deliver, titleOf, now
     }
     live.set(id, entry)
     if (await hold(entry, req.agent)) req.wait = { ...req.wait, timed: false }
+    holdDeadline(req)
     const downstream = Promise.resolve().then(next)
     downstream.then((value) => entry.settle({ user: value }), (error) => entry.settle({ error }))
     const onAbort = () => entry.settle({ error: original.reason ?? questionError(QUESTION_TEXT.aborted) })
