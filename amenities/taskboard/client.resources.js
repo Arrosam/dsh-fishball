@@ -296,8 +296,8 @@ window.__ModuleLoader__.load({
         openByStatus: 'Open tasks by status', clean: 'Well done, board clean',
         // A card.
         quoteTask: 'Quote {title} in Fishball chat', quoteLabel: 'Task', quotedTip: 'Quoted',
-          quoteRefused: "Can't add a quote to this composer right now.",
-          openTaskUnavailable: 'Not done: this task session is not available right now.',
+        quoteRefused: "Can't add a quote to this composer right now.",
+        openTaskUnavailable: 'Not done: this task session is not available right now.',
         running1: '1 session running', runningN: '{n} sessions running',
         sessionsOf: 'Sessions attached to {title}', untitledSession: 'Untitled session',
         'session.running': 'running', 'session.waiting': 'waiting for you', 'session.idle': 'idle', 'session.unknown': 'unknown', unassigned: 'Unassigned sessions',
