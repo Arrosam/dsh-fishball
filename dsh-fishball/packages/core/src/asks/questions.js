@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { WAKE_ORIGIN } from 'fishball-shared/wake-source'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
-import { MCP } from '../../contracts/constants.js'
+import { MCP, TASK_TOOL } from '../../contracts/constants.js'
 import { codeOf } from '../events/diagnostics.js'
 import { WAKE_STORE } from '../wake-queue/store.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
@@ -104,7 +104,8 @@ const issuerOf = ({ sessionId, taskId }) => (taskId === undefined ? { sessionId 
  * bound-task guard (task-tools.js) has already matched to that session's binding; undefined without a usable task id, so
  * a definition called outside the guard can never file or withdraw as main.
  */
-const taskCaller = (input, exec) => (nonBlank(input?.taskId) ? { sessionId: exec?.agent?.id, taskId: input.taskId } : undefined)
+const taskCaller = (input, exec) => (nonBlank(input?.[TASK_TOOL.argument])
+  ? { sessionId: exec?.agent?.id, taskId: input[TASK_TOOL.argument] } : undefined)
 const claimId = ({ sessionId, cardId, questionId }) => keyOf(sessionId, cardId, questionId)
 const retryId = ({ sessionId, submissionId }) => keyOf(sessionId, submissionId)
 const answerKey = ({ sessionId, deckId, submissionId, cardId, questionId }) => keyOf(sessionId, deckId, submissionId, cardId, questionId)
@@ -263,11 +264,14 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     ...[...claims.values()].filter((ref) => ref.sessionId === sessionId && ref.cardId === cardId).map(({ answer }) => answer),
   ]
   const queuedIds = (record) => claimedAnswers(record).map(({ id }) => id)
-  function pendingOf(record) {
-    if (!record || record.settled || !issuerCurrent(record)) return []
+  /** A stored card's questions still open to an answer, whether or not its issuer is current now. */
+  function openOf(record) {
+    if (!record || record.settled) return []
     const claimed = new Set([...(record.answeredIds ?? []), ...(record.withdrawnIds ?? []), ...queuedIds(record)])
     return record.questions.filter(({ id }) => !claimed.has(id))
   }
+  /** The questions the panel lists: a current issuer's open ones (issuerCurrent). */
+  const pendingOf = (record) => (record && issuerCurrent(record) ? openOf(record) : [])
 
   /**
    * The cards the panel may show: the stored cards (main's and the tasks'; pendingOf keeps only current issuers'), then
@@ -717,6 +721,21 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     },
   })
 
+  /** `record`'s panel item with its `pending` questions as given, or none when there are none (list, openStored). */
+  function cardItem(record, pending) {
+    const { cardId, askedAt, [Q.invalid.contextField]: context, [QUESTION_IMAGE.field]: kept } = record
+    // Answers DSH did not deliver come back marked; projected feedback can't be skipped.
+    const returned = (record.returnedAnswers ?? []).filter(({ id }) => pending.some((question) => question.id === id))
+    return pending.length === 0 ? [] : [{
+      kind: Q.kind, handle: cardId, cardId, ...issuerOf(record), version: versionOf(record), questions: pending, askedAt, state: CARD_STATE.open,
+      ...(context === undefined ? {} : { [Q.invalid.contextField]: context }),
+      ...(kept === undefined ? {} : { [QUESTION_IMAGE.field]: listedImages(cardId, kept) }),
+      // A projected card names its source, so the deck can tag it (a Task Board review reads as Review).
+      ...(record.source ? { requiresAnswer: true, source: record.source } : {}),
+      ...(returned.length > 0 ? { returnedAnswers: returned } : {}),
+    }]
+  }
+
   return Object.freeze({
     /**
      * The panel's cards, oldest first: every card with a pending question of a current issuer (the manager's, and each
@@ -730,21 +749,16 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       // as core persisted it (liveCards).
       const display = new Map(live.map(({ card, shown }) => [card.cardId, shown]))
       const shownOf = (cardId, question) => (display.get(cardId)?.id === question.id ? display.get(cardId) : question)
-      return Object.freeze(visibleRecords(live.map(({ card }) => card)).flatMap((record) => {
-        const { cardId, askedAt, [Q.invalid.contextField]: context, [QUESTION_IMAGE.field]: kept } = record
-        const pending = pendingOf(record).map((question) => (record.source ? shownOf(cardId, question) : question))
-        // Answers DSH did not deliver come back marked; projected feedback can't be skipped.
-        const returned = (record.returnedAnswers ?? []).filter(({ id }) => pending.some((question) => question.id === id))
-        return pending.length === 0 ? [] : [{
-          kind: Q.kind, handle: cardId, cardId, ...issuerOf(record), version: versionOf(record), questions: pending, askedAt, state: CARD_STATE.open,
-          ...(context === undefined ? {} : { [Q.invalid.contextField]: context }),
-          ...(kept === undefined ? {} : { [QUESTION_IMAGE.field]: listedImages(cardId, kept) }),
-          // A projected card names its source, so the deck can tag it (a Task Board review reads as Review).
-          ...(record.source ? { requiresAnswer: true, source: record.source } : {}),
-          ...(returned.length > 0 ? { returnedAnswers: returned } : {}),
-        }]
-      }).sort((a, b) => a.askedAt - b.askedAt))
+      return Object.freeze(visibleRecords(live.map(({ card }) => card)).flatMap((record) =>
+        cardItem(record, pendingOf(record).map((question) => (record.source ? shownOf(record.cardId, question) : question))))
+        .sort((a, b) => a.askedAt - b.askedAt))
     },
+    /**
+     * Every stored own card with an open question as list() would show it, also those it does not list now because
+     * their issuer is not current (C01: a task's card before the board's port registers, or while it is away). Only the
+     * notices' memory reads it (notices.js), so a card listed again is not announced as new; never shown, never a tool result.
+     */
+    openStored: () => records().filter(({ source }) => !source).flatMap((record) => cardItem(record, openOf(record))),
     providerChanged() {
       publish()
       void run(() => finishIfComplete(managerSessionId?.()))
