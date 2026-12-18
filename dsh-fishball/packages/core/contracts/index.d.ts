@@ -105,17 +105,22 @@ export interface FishballInstance extends FishballTargetBound {
    * (`FishballTaskSessionPort.taskIdForSession` of the port held now). A refusal is thrown as a DSH
    * HarnessError named `TaskToolRefusal` whose `code` is one of `TASK_TOOL.refusal`. An accepted call
    * runs the definition's `execute` once with the same arguments and returns its result unchanged.
-   * A definition without an `execute` function throws a `TypeError` and registers nothing.
+   * Only an own data property `taskId` counts (a getter or an inherited one reads as absent).
+   * A definition without an `execute` function or a `parameters` object throws a `TypeError` and
+   * registers nothing.
    */
   readonly taskTools?: {
     register(tools: { register(definition: TaskToolDefinition): () => void }, definition: TaskToolDefinition): () => void
   }
 }
 
+/** `TASK_TOOL.refusal`: the `code` of a thrown `TaskToolRefusal`. */
+export type TaskToolRefusalCode = 'task-id-required' | 'task-not-owned'
+
 /** The part of a DSH ToolDefinition (`@deepseek-ai/dsh-tools`) the task-tool guard reads; the rest is kept as given. */
 export interface TaskToolDefinition {
   readonly name: string
-  readonly parameters?: { readonly properties?: object; readonly required?: readonly string[] }
+  readonly parameters: { readonly properties?: object; readonly required?: readonly string[] }
   execute(args: unknown, exec: { readonly agent?: { readonly id: string } }): Promise<unknown>
   readonly [member: string]: unknown
 }

@@ -20,13 +20,15 @@ import { withRequired } from './tool-schema.js'
 
 /** Model-facing texts. */
 const TEXT = Object.freeze({
-  argument: 'Your own task id (t_…): the task this session is bound to. Required on every call; another task\'s id is refused.',
+  argument: 'Your own task id: the task this session is bound to. Required on every call; another task\'s id is refused.',
   taskIdRequired: 'taskId is required: pass the id of the task this session is bound to. Nothing was done.',
   notOwned: 'taskId does not name the task this session is bound to, or that binding cannot be read now. Nothing was done.',
-  definition: 'fishball-core taskTools: a tool definition with an execute function is required',
+  definition: 'fishball-core taskTools: a tool definition with an execute function and a parameters object is required',
 })
 
 const ARGUMENT = Object.freeze({ [TASK_TOOL.argument]: Object.freeze({ type: 'string', description: TEXT.argument }) })
+
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 
 /**
  * A refused task call (`code`: one of TASK_TOOL.refusal). Thrown, not returned: DSH turns a thrown HarnessError into
@@ -40,11 +42,11 @@ export class TaskToolRefusal extends HarnessError {
 /**
  * @param {{port(): {taskIdForSession(sessionId: string): string | null} | undefined}} options
  *   `port`: the task board's port held now (main/index.js `taskPortHolder`), read on every call.
- * @returns {Readonly<{guard(definition: object): object, register(tools: {register(definition: object): () => void}, definition: object): () => void}>}
- *   `guard`: a copy of the DSH ToolDefinition with `taskId` required in its parameters and its `execute` refusing
- *   (TaskToolRefusal) before the original runs, which is then called once with the same arguments and execution
- *   and whose result is returned unchanged. Throws a TypeError for a definition without `execute`.
- *   `register`: `tools.register` of the guarded copy, returning its disposer.
+ * @returns {Readonly<{register(tools: {register(definition: object): () => void}, definition: object): () => void}>}
+ *   `register`: `tools.register` of a guarded copy of the DSH ToolDefinition, returning its disposer. The copy has
+ *   `taskId` required in its parameters, and its `execute` refuses (TaskToolRefusal) before the original runs, which
+ *   is then called once with the same arguments and execution and whose result is returned unchanged. Throws a
+ *   TypeError, registering nothing, for a definition without an `execute` function or a `parameters` object.
  */
 export function createTaskTools({ port }) {
   /** The task the calling session is bound to, or null: no Agent, no port, or a lookup that failed proves nothing. */
@@ -55,17 +57,22 @@ export function createTaskTools({ port }) {
   }
 
   function verify(args, exec) {
-    const taskId = args?.[TASK_TOOL.argument]
+    // Only an own data property counts. DSH hands a model's call a frozen snapshot, but in-process code calling the
+    // definition directly could pass a getter (one value for this check, another for the handler) or an inherited id.
+    const own = args === null || typeof args !== 'object' ? undefined : Object.getOwnPropertyDescriptor(args, TASK_TOOL.argument)
+    const taskId = own?.value
     if (typeof taskId !== 'string' || taskId.trim() === '') throw new TaskToolRefusal(TASK_TOOL.refusal.taskIdRequired, TEXT.taskIdRequired)
     if (boundTask(exec) !== taskId) throw new TaskToolRefusal(TASK_TOOL.refusal.notOwned, TEXT.notOwned)
   }
 
   function guard(definition) {
-    if (typeof definition?.execute !== 'function') throw new TypeError(TEXT.definition)
+    // DSH requires parameters; without an object here the copy would declare a schema with no object type.
+    if (typeof definition?.execute !== 'function' || !isObject(definition.parameters)) throw new TypeError(TEXT.definition)
     const { execute } = definition
     return {
       ...definition,
       parameters: withRequired(definition.parameters, ARGUMENT, [TASK_TOOL.argument]),
+      // DSH's ToolDefinition.execute takes exactly (args, exec); nothing else is forwarded.
       async execute(args, exec) {
         verify(args, exec)
         return execute.call(definition, args, exec)
@@ -73,5 +80,5 @@ export function createTaskTools({ port }) {
     }
   }
 
-  return Object.freeze({ guard, register: (tools, definition) => tools.register(guard(definition)) })
+  return Object.freeze({ register: (tools, definition) => tools.register(guard(definition)) })
 }
