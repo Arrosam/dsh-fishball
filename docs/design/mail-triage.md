@@ -1,5 +1,7 @@
 # Mail triage for Fishball
 
+**Retired:** the owner removed mail triage without replacement in the session split ([Fishball design §41.3](<../../dsh-fishball/DESIGN.md>)); F02 removed core's mail hooks and F08 deleted `amenities/mail-triage`. This document is kept as history only.
+
 **Status:** The [As built](#as-built-2026-12-08) section describes the code and governs where the sections after it differ; those keep the original design and its reasons. Original status: revised to reflect Samuel’s decisions. This is a design only; the settings UI below is for Samuel’s approval before any UI work. Current behavior was checked against staging at `1bd1d599` and the installed DSH 0.2.2-rc.3 SDK. The Gmail setup (child home `~/.dsh/fishball/runtime/dsh-home`, MCP row `gmail-imap`, account `personal`, IMAP/SMTP with an app password) is supplied context, not a live configuration audit.
 
 ## Goal and scope

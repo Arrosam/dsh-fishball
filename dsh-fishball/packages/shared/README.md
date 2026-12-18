@@ -16,9 +16,9 @@ shared across the two sides.
 | module | what | users |
 |---|---|---|
 | `ui-seam` | the frozen fishball-core / fishball-ui contract: status words, the `fishballInstance.ui` seam, `SEAM_TARGETS` and its routes, `SEAM_BRAND`, `SEAM_PAIRING`, the page's one live connection `SEAM_PAGE_STREAM` | fishball-core, fishball-ui |
-| `instance-follower` | `FISHBALL_HOST` (the v2 `fishballInstance` host contract), `FOLLOWER_LOG`, `followCore` (bind and report in one call), `followInstance`, `reportCoreMissing` | the amenities (heartbeat, taskboard, consultant, mail-triage), fishball-ui's Node row and its view streams |
+| `instance-follower` | `FISHBALL_HOST` (the v2 `fishballInstance` host contract), `FOLLOWER_LOG`, `followCore` (bind and report in one call), `followInstance`, `reportCoreMissing` | the amenities (heartbeat, taskboard, consultant), fishball-ui's Node row and its view streams |
 | `session-running` | `sessionRunning`, `sessionWaiting`, `SESSION_RUNNING`: whether a `sessions_list` summary runs (DSH's spinner) or waits on the owner (DSH's warning dot, which beats running) | fishball-core's session sidebar, fishball-taskboard's session state |
-| `wall-clock` | calendar arithmetic over IANA zones: plain dates, local wall-clock instants (gap → none, overlap → earlier) | fishball-core's reminders, fishball-mail-triage's digests |
+| `wall-clock` | calendar arithmetic over IANA zones: plain dates, local wall-clock instants (gap → none, overlap → earlier) | fishball-core's reminders (fishball-mail-triage's digests were its other user until F08 removed that package) |
 | `notify-transport` | best-effort sidebar notices over embed-UI: parent or connected targets, epoch-bound, no retry, clipped to 4000 code points | fishball-core's asks, fishball-taskboard's notices |
 | `recommended` | Fishball's curated recommended plugins: `RECOMMENDED_PLUGINS`, `RECOMMENDED_CATEGORY`, `recommendedList()` | fishball-core's persona, fishball-ui's Recommended tab |
 | `wake-notice` | the one shape of a repeating wake (`wakeNotice`: headline, Why now, Clears when, items, lettered options, quiet exit), `letteredOptions`, `ageText`, `WAKE_NOTICE` labels | fishball-core's undecided-request reminder, fishball-taskboard's wakes, fishball-heartbeat's text |
