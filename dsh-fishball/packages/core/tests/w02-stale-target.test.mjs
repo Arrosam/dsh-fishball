@@ -55,7 +55,8 @@ import { W02_WORLD as WW } from './w02/names.mjs'
 const RAW = Object.freeze({ start: 'session_start', message: 'session_message', read: 'session_read', stop: 'session_stop' })
 const FOLLOW_UPS = Object.freeze([RAW.message, RAW.read, RAW.stop])
 const WORK_TOOLS = Object.freeze(Object.values(RAW))
-const CODE = Object.freeze({ stale: 'unknown-target', alreadyBound: 'SESSION_ALREADY_BOUND' })
+/** lostAnswer: core's code for a call that failed after it was sent (the W02-3 system row's answer lost with the old link). */
+const CODE = Object.freeze({ stale: 'unknown-target', alreadyBound: 'SESSION_ALREADY_BOUND', lostAnswer: 'operation-failed' })
 const W02 = Object.freeze({
   extension: path.join(import.meta.dirname, 'w02', 'world.mjs'),
   overlay: Object.freeze([Object.freeze({ id: 'fishball-taskboard', disabled: true })]),
@@ -382,8 +383,8 @@ test('W02-3 the old endpoint accepted session_start but its answer is delayed; t
   assert.deepEqual(await board(), boardBefore, 'no binding')
   assert.ok(replacement.box.managed.has(worker) && old.box.managed.has(worker), 'nothing released the worker on either side')
   assert.equal(value?.ok, false, 'the start is refused, never reported as a started worker: ' + json(value))
-  assert.equal(typeof value.code, 'string', 'a refusal code: ' + json(value))
-  if (value.code === CODE.stale || Object.hasOwn(value, 'sessionId')) assert.equal(value.sessionId, worker, 'a stale refusal names the started session: ' + json(value))
+  assert.ok([CODE.stale, CODE.lostAnswer].includes(value.code), 'the refusal is unknown-target (answer seen) or operation-failed (answer lost with the link): ' + json(value))
+  if (value.code === CODE.stale) assert.equal(value.sessionId, worker, 'a stale refusal names the started session: ' + json(value))
   assert.equal(typeof value.message, 'string', 'a model-facing message: ' + json(value))
   assert.notEqual(value.message.trim(), '', 'the message is not empty')
 })
