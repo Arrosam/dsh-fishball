@@ -59,7 +59,7 @@ export const WAKE_TEXT = Object.freeze({
   why: 'Why: ',
   /** A watching task's Why (the owner, 2026-12-09): what it watched for and fired on, then its reaction (its note). */
   watchFired: (watch, now) => `its watch ${JSON.stringify(watch.title)} (${watch.kind}) fired${ago(watch.firedAt, now)}${watch.evidence ? ': ' + watch.evidence : ''}.`,
-  watchUnarmed: 'it has no armed watch (the owner reopened it).',
+  watchUnarmed: 'it has no armed watch (it is new, or the owner reopened it).',
   reaction: (note) => (note ? ` Your reaction when it fires (quoted): ${JSON.stringify(note)}` : ' It has no reaction note: react as its title says.'),
   /** A task migrated from v3.2's todo (docs/design/taskboard-v4 §6) says so until its first status change. */
   migrated: `it was To do before Task Board v4 (no backlog status): start it, block it with a hook, or drop it; `,
@@ -84,7 +84,7 @@ const OPTION = Object.freeze({
   attach: option(`Not finished → ${START.fresh('its taskId')}, or ${START.existing()}, and brief it (a running session keeps it quiet).`),
   ask: option(`Needs the owner's decision → status "${STATUS.blocked}" with block {reason, hook: {kind: "${HOOK.feedback}", question}} (quiet until they answer).`, STATUS.blocked),
   wait: option(`Must wait for a time or another task → status "${STATUS.blocked}" with block {reason, hook} of kind "${HOOK.time}" {at} or "${HOOK.dependency}" {taskId} (quiet until it resolves).`, STATUS.blocked),
-  event: option(`Must wait for an outside event → ${TOOL.writeWatchHook} {instruction, task} for a watching task, then status "${STATUS.blocked}" with a "${HOOK.dependency}" hook on it (quiet until it fires).`, STATUS.blocked),
+  event: option(`Must wait for an outside event → ${TOOL.add} a watching task (kind and status "${STATUS.watching}"), then status "${STATUS.blocked}" with a "${HOOK.dependency}" hook on it (quiet until it fires).`, STATUS.blocked),
   drop: option(`No longer wanted → status "${STATUS.dropped}".`, STATUS.dropped),
   resume: option(`Resume the work → prompt its attached session, ${START.fresh('its taskId')}, or ${START.existing()} (it returns to ${STATUS.inProgress} when a session runs).`),
   // blocked → blocked is the same-status write rules.js accepts: the new block replaces the resolved one, so it stops waking.

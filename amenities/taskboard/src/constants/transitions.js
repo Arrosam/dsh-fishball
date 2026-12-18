@@ -52,7 +52,7 @@ export const TRANSITION_CODE = Object.freeze({
   waitingForOwner: 'SESSIONS_WAITING_FOR_OWNER',
   stateUnknown: 'SESSION_STATE_UNKNOWN',
   notAllowed: 'STATUS_TRANSITION_NOT_ALLOWED',
-  /** taskboard_add (v4): the status is required and is in_progress or blocked; a watching task comes only from taskboard_write_watch_hook. */
+  /** taskboard_add (v4): the status is required and is one of its kind's (statuses.js INITIAL_STATUSES_BY_KIND). */
   initialRequired: 'INITIAL_STATUS_REQUIRED',
   initialNotAllowed: 'INITIAL_STATUS_NOT_ALLOWED',
   taskKindWatching: 'TASK_KIND_WATCHING',
@@ -67,9 +67,9 @@ export const TRANSITION_HINT = Object.freeze({
   [TRANSITION_CODE.waitingForOwner]: 'An attached session is waiting for the owner (a question, plan review or permission), which keeps this task blocked. Once the owner answers, the task returns to in_progress by itself; then change the status if needed. Marking it done or dropped is allowed now: that stops, releases and detaches its sessions (withdrawing the pending question).',
   [TRANSITION_CODE.stateUnknown]: 'An attached session\'s state is unknown (its DSH is not connected). Wait until it is known, or detach it, then change the status. Marking it done or dropped is allowed now: its sessions are detached (one that cannot be reached is named in the result).',
   [TRANSITION_CODE.notAllowed]: 'Pick one of the allowed statuses. The table: ' + MANUAL_TABLE_TEXT + '. For rework on an awaiting_review task, prompt its attached session: once it runs, the task is in_progress again.',
-  [TRANSITION_CODE.initialRequired]: 'Give each new task a status. ' + CREATE_HINT,
-  [TRANSITION_CODE.initialNotAllowed]: `A new task starts ${STATUS.inProgress} or ${STATUS.blocked}. ` + CREATE_HINT,
-  [TRANSITION_CODE.taskKindWatching]: `A watching task is created only by taskboard_write_watch_hook {instruction, task}: a subagent writes its hook and the host creates the armed task in the same commit. It is watching or dropped; it is never blocked, in review or done.`,
+  [TRANSITION_CODE.initialRequired]: `Give each new task a status (a watching task, kind "${TASK_KIND.watching}": ${STATUS.watching}). ` + CREATE_HINT,
+  [TRANSITION_CODE.initialNotAllowed]: `A new work task starts ${STATUS.inProgress} or ${STATUS.blocked}; a watching task (kind "${TASK_KIND.watching}") starts ${STATUS.watching}. ` + CREATE_HINT,
+  [TRANSITION_CODE.taskKindWatching]: `Only a watching task takes a watch. A watching task is created by ${TOOL.add} with kind and status "${STATUS.watching}", with no hook yet. It is watching or dropped; it is never blocked, in review or done.`,
   [TRANSITION_CODE.procedureIncomplete]: `This task follows a procedure: its status follows its current steps until the last stage ends, and its final review waits for that end, even before the procedure opens. Change a step instead: staff it (${TASK_START_TEXT.fresh('its taskId and stepId')}, or ${TASK_START_TEXT.existing('with its stepId')}; staffing a first-stage step opens an unopened procedure) or taskboard_step (done, skip, redo, block); the last done may carry the review that moves it to awaiting_review. A procedure task is never set done by hand: the owner approves its review. You can always set dropped.`,
 })
 /** Statuses removed in v4, refused invalid-input on `status` with the replacement named. */

@@ -1,6 +1,7 @@
 // Watching tasks (Task Board v4 §1.2, §2, "Owner's final answers" and "Decisions taken in the build", 2026-12-09) through the
-// native structured child and the public manager tools: one taskboard_write_watch_hook call writes the hook and creates
-// the armed watching task; an armed watch is quiet; the fire keeps the status watching (state fired), unlocks the work
+// native structured child and the public manager tools. Updated, A01 (2026-12-19): taskboard_add creates the watching
+// card unarmed and one taskboard_write_watch_hook {instruction, taskId} call writes the hook and arms it (the tool no
+// longer creates tasks); an armed watch is quiet; the fire keeps the status watching (state fired), unlocks the work
 // that depends on it in the same commit and wakes Fishball with what it watched for and the reaction until Fishball
 // re-arms or drops it. Not scheduler internals.
 import assert from 'node:assert/strict'
@@ -15,7 +16,7 @@ const subagentCalls = async (tb) => (await tb.call('fakeWatchCalls')).length
 const dependsOn = (taskId) => ({ reason: 'fbtest waits for the watch', hook: { kind: 'dependency', taskId } })
 const entryOf = (notice, id) => WAKE_ENTRY.ofTask(notice?.text ?? '', id)[0] ?? []
 
-row(world, 'TBPICK-WATCH-ST', 'write → fire → re-arm', 'v4: write_watch_hook {instruction, task, sourceTaskId} authors in a native child (manager-only tool) and in one revision saves the hook (wh_…) and creates the watching task (kind watching, status watching, watch wa_… armed, taskId the source); armed it is quiet and its dependent stays pending; the source\'s Done fires it: still watching, state fired with firedAt and the evidence, the dependent unlocked in the same commit (resolution dependency, fired true), one wake naming both; the fired task wakes again after each settled turn; blocking on it while fired is refused block.hook.taskId; a re-arm (watching + watch {hookId, taskId}) arms it again without a new child, keeps the dependent unlocked, goes quiet and fires again on the next Done', async (tb) => {
+row(world, 'TBPICK-WATCH-ST', 'write → fire → re-arm', '(updated, A01) taskboard_add creates the watching card, then write_watch_hook {instruction, taskId, sourceTaskId} authors in a native child (manager-only tool) and in one revision saves the hook (wh_…) and arms the watching task (kind watching, status watching, watch wa_… armed, taskId the source); armed it is quiet and its dependent stays pending; the source\'s Done fires it: still watching, state fired with firedAt and the evidence, the dependent unlocked in the same commit (resolution dependency, fired true), one wake naming both; the fired task wakes again after each settled turn; blocking on it while fired is refused block.hook.taskId; a re-arm (watching + watch {hookId, taskId}) arms it again without a new child, keeps the dependent unlocked, goes quiet and fires again on the next Done', async (tb) => {
   const [source, nextSource] = [await inProgressUnattached(tb, 'first watch source'), await inProgressUnattached(tb, 'second watch source')]
   const outsider = await tb.session()
   assert.equal((await tb.call('visibleTools', { sessionId: outsider, names: [TOOL.writeWatchHook] }))[TOOL.writeWatchHook], false, 'manager-only authoring')
@@ -25,7 +26,7 @@ row(world, 'TBPICK-WATCH-ST', 'write → fire → re-arm', 'v4: write_watch_hook
   const activations = await tb.call('fakeWatchCalls')
   assert.equal(activations.length, calls + 1, 'one native child call')
   assert.ok(activations.at(-1).sessionId && activations.at(-1).sessionId !== tb.manager, 'the structured output comes from a child session')
-  assert.equal(made.revision, revision + 1, 'one revision saves the hook and creates the task')
+  assert.equal(made.revision, revision + 2, 'one revision creates the card (taskboard_add, no task Session member in this world), one saves the hook and arms it')
   assert.ok(made.hook.id.startsWith(WATCH.hookPrefix) && made.hook.title === DATA.hook && made.hook.kind === 'taskDone', json(made.hook))
   const { id } = made
   const armed = await tb.task(id)
@@ -115,8 +116,10 @@ const BAD_ARGS = Object.freeze([
   ['taskId of a work task', (task, id, work) => ({ instruction: DATA.instruction, taskId: work })],
   ['taskId unknown', () => ({ instruction: DATA.instruction, taskId: FIXTURE.oldId(404) })],
   ['task without a title', () => ({ instruction: DATA.instruction, task: { note: DATA.note } })],
+  // Updated, A01: the tool no longer creates tasks; any task argument is refused before the child starts.
+  ['task with a title', (task) => ({ instruction: DATA.instruction, task })],
 ])
-row(world, 'TBPICK-WATCH-EP', 'refusals', 'v4: write_watch_hook with ' + BAD_ARGS.map(([label]) => label).join(' / ') + ' is refused before the child starts (no child call, no revision); a child output the host refuses (a timer of 0 ms) saves neither hook nor task; a watch payload on a work task and an unknown hookId on a watching task are refused', async (tb) => {
+row(world, 'TBPICK-WATCH-EP', 'refusals', 'v4: write_watch_hook with ' + BAD_ARGS.map(([label]) => label).join(' / ') + ' is refused before the child starts (no child call, no revision); a child output the host refuses (a timer of 0 ms) saves nothing (updated, A01: a definition-only write, as no write creates a task any more); a watch payload on a work task and an unknown hookId on a watching task are refused', async (tb) => {
   const made = await tb.watchTask({ title: FIXTURE.title('refusal subject') })
   const work = await inProgressUnattached(tb, 'refusal work')
   await inputs(BAD_ARGS, async (label, args) => {
@@ -128,7 +131,7 @@ row(world, 'TBPICK-WATCH-EP', 'refusals', 'v4: write_watch_hook with ' + BAD_ARG
   const before = await tb.read()
   await tb.call('fakeWatchOutput', { output: WATCH.soonOutput('fbtest zero timer', 0) })
   const title = FIXTURE.title('bad output')
-  const out = await tb.tool(TOOL.writeWatchHook, { instruction: DATA.instruction, task: { title } })
+  const out = await tb.tool(TOOL.writeWatchHook, { instruction: DATA.instruction })
   assert.equal(out?.ok, false, 'a refused output: ' + json(out))
   const after = await tb.read()
   assert.deepEqual([after.revision, after.watchHooks.length, after.tasks.some((t) => t.title === title)], [before.revision, before.watchHooks.length, false], 'neither hook nor task')

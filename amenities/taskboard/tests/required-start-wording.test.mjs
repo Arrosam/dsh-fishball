@@ -12,14 +12,14 @@ import { WORK_BRIEF } from './work-brief.mjs'
 import path from 'node:path'
 import test from 'node:test'
 import { importBound } from 'fishball-test-helpers/bind'
-import { addTasks, armWatchingTask } from '../src/board.js'
+import { addTasks } from '../src/board.js'
 import { REMOVED_STATUS_HINT, TRANSITION_CODE, TRANSITION_HINT } from '../src/constants/transitions.js'
 import { currentSteps, runOf } from '../src/procedures.js'
 import { registerPrompt } from '../src/prompt.js'
 import { emptyDoc } from '../src/store.js'
 import { wakeEntry } from '../src/wake.js'
 import { saveWatch } from '../src/watches.js'
-import { START, WATCH, ids } from './unit/scheduler.mjs'
+import { START, WATCH, addArmedWatching, ids } from './unit/scheduler.mjs'
 
 // tools.js reads DSH's defineTool, so it is imported bound to the current DSH (as unit/subject.mjs does).
 const { createTools } = await importBound(path.join(import.meta.dirname, '..', 'src', 'tools.js'))
@@ -116,7 +116,7 @@ function board() {
     { ...WORK_BRIEF, title: 'fbtest procedure', status: 'in_progress', procedure: { name: 'fbtest proc', stages: [{ steps: [{ name: 'A' }] }] } },
   ] }, START, newId)
   const saved = saveWatch(added.doc, WATCH, { at: START, newId })
-  const watched = armWatchingTask(saved.doc, { task: { title: 'fbtest watcher' } }, saved.hook, START, newId)
+  const watched = addArmedWatching(saved.doc, { title: 'fbtest watcher' }, saved.hook, START, newId)
   const byId = (id) => watched.doc.tasks.find((task) => task.id === id)
   const [work, waiting, procedure] = added.created.map(({ id }) => byId(id))
   return { work, waiting, procedure, step: currentSteps(procedure.procedure)[0], watcher: byId(watched.task.id) }

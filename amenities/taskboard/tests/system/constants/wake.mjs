@@ -145,13 +145,16 @@ export const WATCH_WAKE = Object.freeze({
     keep: 'Reacted, keep watching → status "watching" with watch {hookId',
     drop: 'No longer wanted → status "dropped".',
   }),
-  /** A reopened watching task (no arm). */
-  unarmed: 'it has no armed watch (the owner reopened it).',
+  /** A watching task without an arm. Updated, A01 (the lead, 2026-12-19): new (created unarmed by taskboard_add) or reopened. */
+  unarmed: 'it has no armed watch (it is new, or the owner reopened it).',
   /** A work task (or step) unlocked by the fire of watching task <id>. */
   lifted: 'the constraint you set was lifted',
   liftedBy: (id) => '(watching task ' + id + ' fired), but it is still blocked.',
-  /** A work task's option for an outside event (it replaced the watching option). */
-  workWaitOption: 'Must wait for an outside event → taskboard_write_watch_hook {instruction, task} for a watching task, then status "blocked" with a "dependency" hook on it',
+  /**
+   * A work task's option for an outside event (it replaced the watching option). Updated, A01 (the lead, 2026-12-19):
+   * the watching task is created by taskboard_add, no longer by taskboard_write_watch_hook {task}.
+   */
+  workWaitOption: 'Must wait for an outside event → taskboard_add a watching task (kind and status "watching"), then status "blocked" with a "dependency" hook on it',
   /** The Why of a task migrated from todo begins with this. */
   migratedTodo: 'it was To do before Task Board v4 (no backlog status): start it, block it with a hook, or drop it; ',
   /** The owner's instruction repeated after each settled stop while its unit awaits Fishball. */

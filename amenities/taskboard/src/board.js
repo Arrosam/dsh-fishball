@@ -5,7 +5,7 @@
  */
 import { ID, LIMITS } from './constants/persistence.js'
 import { PROJECT } from './constants/projects.js'
-import { INITIAL_STATUSES, isClosed, isWatching, STATUS, STATUSES, TASK_DEFAULTS, TASK_KIND } from './constants/statuses.js'
+import { INITIAL_STATUSES_BY_KIND, isClosed, isWatching, STATUS, STATUSES, TASK_DEFAULTS, TASK_KIND } from './constants/statuses.js'
 import { CODE, REMOVED_STATUS_HINT, TRANSITION_CODE, TRANSITION_HINT } from './constants/transitions.js'
 import { checkFields, checkVersion, invalid, isRecord, nonblank, refusal, revisedTask, taskText, transitionError, trimmedText } from './input.js'
 import { HOOK, normalizeBlock } from './blocks.js'
@@ -22,9 +22,8 @@ const BRIEF_FIELDS = Object.freeze(['goal', 'criteria', 'background'])
 /** Every accepted key: anything else (a withdrawn `parentId` or `progress`) is refused by name before any value is read. */
 const FIELD = Object.freeze({
   addItem: Object.freeze(['title', ...BRIEF_FIELDS, 'note', 'status', 'block', 'procedure', 'kind']),
-  /** taskboard_write_watch_hook's own task: what a watching task is created with (its hook comes from the subagent). */
-  watchTask: Object.freeze(['title', 'note', 'project', 'procedure']),
-  watchHookArgs: Object.freeze(['instruction', 'task', 'taskId', 'sourceTaskId']),
+  /** taskboard_write_watch_hook saves a hook and, with taskId, re-arms that watching task; it creates none (A01). */
+  watchHookArgs: Object.freeze(['instruction', 'taskId', 'sourceTaskId']),
   addArgs: Object.freeze(['project', 'tasks']),
   update: Object.freeze(['title', 'note', 'status', 'procedure']),
   updateArgs: Object.freeze(['id', 'title', 'note', 'status', 'expectedVersion', 'block', 'review', 'watch', 'project_id', 'procedure']),
@@ -58,20 +57,24 @@ function checkMemos(memos) {
 }
 
 /**
- * A new task's status is explicit (Task Board v4: there is no backlog status and no default): in_progress, work
- * started now, or blocked, work waiting on a hook. Creation is the only way to choose in_progress directly.
+ * A new task's status is explicit (Task Board v4: there is no backlog status and no default), one of its kind's
+ * (INITIAL_STATUSES_BY_KIND): work in_progress, started now, or blocked, waiting on a hook; a watching task watching.
+ * Creation is the only way to choose in_progress directly.
  */
-function initialStatus(value, field) {
-  if (INITIAL_STATUSES.includes(value)) return value
+function initialStatus(value, kind, field) {
+  const allowed = INITIAL_STATUSES_BY_KIND[kind]
+  if (allowed.includes(value)) return value
   const code = value === undefined ? TRANSITION_CODE.initialRequired : TRANSITION_CODE.initialNotAllowed
-  throw transitionError({ ok: false, code, field, from: null, to: value ?? null, allowed: INITIAL_STATUSES, hint: TRANSITION_HINT[code] })
+  throw transitionError({ ok: false, code, field, from: null, to: value ?? null, allowed, hint: TRANSITION_HINT[code] })
 }
 
-/** taskboard_add makes work tasks only; a watching task needs a subagent-written hook (taskboard_write_watch_hook). */
-function workKind(value, field) {
-  if (value === undefined || value === TASK_KIND.work) return TASK_KIND.work
-  if (value === TASK_KIND.watching) throw refusal(CODE.taskKindWatching, field, undefined, { hint: TRANSITION_HINT[TRANSITION_CODE.taskKindWatching] })
-  return invalid(field)
+/**
+ * An add item's kind (omitted: work). A watching task is made here like work (split task A01, DESIGN §41.3 "External
+ * monitoring": the watch and its Session exist before it is armed), unarmed: no subagent, saved hook or arm.
+ */
+function itemKind(value, field) {
+  if (value === undefined) return TASK_KIND.work
+  return Object.values(TASK_KIND).includes(value) ? value : invalid(field)
 }
 
 /** A batch-local dependency `{kind: "dependency", item: i}` names an earlier item of the same call; it is stored as that task's ID. */
@@ -85,7 +88,7 @@ function batchBlock(block, created, field) {
 }
 const BATCH_ITEM = 'item'
 
-/** Whether a procedure given now opens at once: on work started now, or on a watching task whose watch fired (its reaction). */
+/** Whether a procedure given now opens at once: on work started now, or on a watching task whose watch fired (its reaction; never a new one). */
 const opensNow = (task) => (isWatching(task) ? firedWatch(task) !== undefined : task.status === STATUS.inProgress)
 
 const withRevised = (doc, index, previous, task) => (task === previous ? { doc, task } : { doc: { ...doc, tasks: doc.tasks.with(index, task) }, task })
@@ -99,6 +102,7 @@ const newTask = (newId, at) => ({
  * taskboard_add: `args.tasks` into one Project (an ID or exact path; omitted: Default). Any invalid
  * item refuses the whole batch. `maxOpen`: the open-task cap (config.js). `ownerWords`: the host's snapshot of the
  * owner's input in this call's turn (owner-words.js), stored on every task of the batch apart from the brief.
+ * A watching item is stored with no `watch`: it is armed later, and its note is the reaction its brief carries.
  * @returns {{doc, project: {id, project_path}, created: {id, title, project_id}[]}}
  */
 export function addTasks(doc, args, at, newId, maxOpen = DEFAULT_LIMITS.openTasks, ownerWords = NO_OWNER_WORDS) {
@@ -115,10 +119,11 @@ export function addTasks(doc, args, at, newId, maxOpen = DEFAULT_LIMITS.openTask
     // An explicit `undefined` (a field the model left empty) reads as omitted.
     const given = Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined))
     const fields = { ...TASK_DEFAULTS, ...given }
+    const kind = itemKind(given.kind, path + '.kind')
     const task = {
-      ...newTask(newId, at), kind: workKind(given.kind, path + '.kind'), project_id: project.id,
+      ...newTask(newId, at), kind, project_id: project.id,
       title: TASK_FIELD.title(fields.title, path + '.title'), note: TASK_FIELD.note(fields.note, path + '.note'),
-      status: initialStatus(given.status, path + '.status'),
+      status: initialStatus(given.status, kind, path + '.status'),
       // A copy per card: the blocks are kept exactly as admitted (no trim, summary or cap), and no later edit
       // of one card, update or reopen included, can reach another card's words.
       ownerWords: structuredClone(ownerWords),
@@ -127,7 +132,7 @@ export function addTasks(doc, args, at, newId, maxOpen = DEFAULT_LIMITS.openTask
       if (!nonblank(given[field])) invalid(path + '.' + field)
       task[field] = given[field]
     }
-    // blocked needs its block and in_progress takes none: a hook-less block would never resolve or wake Fishball.
+    // blocked needs its block and in_progress or watching takes none: a hook-less block would never resolve or wake Fishball.
     const blockField = path + '.block'
     if ((task.status === STATUS.blocked) !== (given.block !== undefined)) invalid(blockField)
     if (given.block !== undefined) task.block = normalizeBlock(working, task, batchBlock(given.block, added, blockField), at, newId, blockField)
@@ -201,24 +206,12 @@ export function updateTask(doc, args, at, sessionsOf, { newId } = {}) {
   return withRevised(doc, index, previous, task)
 }
 
-/** taskboard_write_watch_hook's arguments, checked before its subagent starts: `task` creates, `taskId` re-arms, neither only saves. */
+/** taskboard_write_watch_hook's arguments, checked before its subagent starts: `taskId` re-arms, without it the hook is only saved. */
 export function watchHookArgs(doc, args) {
   checkFields(args, FIELD.watchHookArgs)
-  if (args.task !== undefined && args.taskId !== undefined) invalid('taskId')
-  if (args.task !== undefined) watchTaskOf(doc, args.task)
   if (args.taskId !== undefined) watchingTaskIn(doc, args.taskId)
-  if (args.sourceTaskId !== undefined && (typeof args.sourceTaskId !== 'string' || (args.task === undefined && args.taskId === undefined))) invalid('sourceTaskId')
+  if (args.sourceTaskId !== undefined && (typeof args.sourceTaskId !== 'string' || args.taskId === undefined)) invalid('sourceTaskId')
   return args
-}
-
-/** A watching task's own fields and Project (the arm is added once the hook is saved). */
-function watchTaskOf(doc, input) {
-  checkFields(input, FIELD.watchTask, 'task')
-  const project = Object.hasOwn(input, 'project') ? resolveProject(doc, input.project, 'task.project') : projection(doc).byId.get(PROJECT.defaultId)
-  return {
-    kind: TASK_KIND.watching, project_id: project.id, title: TASK_FIELD.title(input.title, 'task.title'),
-    note: TASK_FIELD.note(input.note ?? TASK_DEFAULTS.note, 'task.note'), status: STATUS.watching,
-  }
 }
 
 /** The open watching task `taskId` names (a re-arm by taskboard_write_watch_hook). */
@@ -232,24 +225,15 @@ function watchingTaskIn(doc, taskId) {
 
 /**
  * The second half of taskboard_write_watch_hook, in the commit that saved `hook` (the owner, 2026-12-09: one step):
- * a new watching task armed with it (`args.task`), or an existing one re-armed (`args.taskId`). Its procedure, the
- * reaction, stays unopened until the watch fires. @returns {{doc, task?}}
+ * the watching task `args.taskId` armed with it. Creating a watching task is taskboard_add's (split task A01), so the
+ * arm never makes a card. @returns {{doc, task?}}
  */
-export function armWatchingTask(doc, args, hook, at, newId, maxOpen = DEFAULT_LIMITS.openTasks) {
+export function armWatchingTask(doc, args, hook, at, newId) {
+  if (args.taskId === undefined) return { doc }
   const arm = { hookId: hook.id, ...(args.sourceTaskId === undefined ? {} : { taskId: args.sourceTaskId }) }
-  if (args.taskId !== undefined) {
-    watchingTaskIn(doc, args.taskId)
-    const next = updateTask(doc, { id: args.taskId, status: STATUS.watching, watch: arm }, at, () => [], { newId })
-    return { doc: next.doc, task: next.task }
-  }
-  if (args.task === undefined) return { doc }
-  const fields = watchTaskOf(doc, args.task)
-  const task = { ...newTask(newId, at), ...fields }
-  task.watch = armWatch(doc, task, arm, { at, newId })
-  if (args.task.procedure !== undefined) task.procedure = snapshotOf(doc, task.project_id, args.task.procedure, newId, 'task.procedure', false)
-  const tasks = [...doc.tasks, task]
-  checkOpenTasks(tasks, maxOpen)
-  return { doc: { ...doc, tasks }, task }
+  watchingTaskIn(doc, args.taskId)
+  const next = updateTask(doc, { id: args.taskId, status: STATUS.watching, watch: arm }, at, () => [], { newId })
+  return { doc: next.doc, task: next.task }
 }
 
 export const readArgs = (args) => { checkFields(args, FIELD.readArgs); return args }

@@ -322,14 +322,14 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   }
 
   /**
-   * taskboard_write_watch_hook's commit (the subagent has written `output`): the hook saved and, with `args.task` or
-   * `args.taskId`, the watching task created or re-armed in the same commit; any refusal saves nothing.
+   * taskboard_write_watch_hook's commit (the subagent has written `output`): the hook saved and, with `args.taskId`, that
+   * watching task re-armed in the same commit; any refusal saves nothing. It creates no task (taskboard_add does, A01).
    */
   async function saveWatchHook(args, output, isCurrent) {
     const done = await board.write((doc, at) => {
       if (!isCurrent()) throw refusal(CODE.notManager)
       const saved = saveWatch(doc, output, { at, newId, maxHooks: limits().watchHooks })
-      const armed = armWatchingTask(saved.doc, args, saved.hook, at, newId, limits().openTasks)
+      const armed = armWatchingTask(saved.doc, args, saved.hook, at, newId)
       return { doc: withTasks(saved.doc, armed.doc.tasks, { at }), hook: publicWatch(saved.hook), taskId: armed.task?.id }
     })
     const { taskId, ...result } = done
@@ -341,6 +341,11 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    * (handoff.js, split task S04). The call waits for those handoffs, never for a task's turn, and each created card
    * answers its own `handoff`; a failed one leaves the card created. `ownerWords`: the host's snapshot for this call
    * (owner-words.js), never a tool argument.
+   * A watching card (split task A01) is created and handed off the same way, unarmed: no subagent, hook or arm is made
+   * here, so its own Session is briefed before anything decides its trigger. Main's own wake for it (wake.js
+   * awaitsFishball: an unarmed watching task) cannot overtake that brief: main is inside this very call until every
+   * handoff answered, and core's wake driver hands main a board wake only once main is idle or with a later step's
+   * direct input (core wake-queue/driver.js).
    */
   async function add(args, ownerWords) {
     const done = await board.write((doc, at) => addTasks(doc, args, at, newId, limits().openTasks, ownerWords))

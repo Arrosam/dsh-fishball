@@ -20,12 +20,12 @@
 import assert from 'node:assert/strict'
 import { WORK_BRIEF } from './work-brief.mjs'
 import test from 'node:test'
-import { addTasks, armWatchingTask, updateTask } from '../src/board.js'
+import { addTasks, updateTask } from '../src/board.js'
 import { attach, closeBindings } from '../src/tasks.js'
 import { emptyDoc } from '../src/store.js'
 import { saveWatch } from '../src/watches.js'
 import { BOARD_WAKE, HOSTILE_TITLE, SESSION_STATE, STATUS, TABLE, WAKE_ENTRY, TEST_INTERVAL_MS, WATCH_TABLE } from './unit/constants.mjs'
-import { START, WATCH, boardScheduler, ids, schedulerFixture } from './unit/scheduler.mjs'
+import { START, WATCH, addArmedWatching, boardScheduler, ids, schedulerFixture } from './unit/scheduler.mjs'
 import { WATCH as WATCH_TEXT, WATCH_WAKE } from './system/constants.mjs'
 
 /** Harness: mocked timers; test data: the target, the sessions, the clock steps and the hook's delay. */
@@ -176,7 +176,7 @@ test('TBWN-DT-02: one fire, one wake, two tasks, so grouped: under the one headi
   t.mock.timers.enable({ apis: SEAM.mockApis })
   const newId = ids()
   const saved = saveWatch(emptyDoc(), WATCH, { at: START, newId })
-  const armed = armWatchingTask(saved.doc, { task: { title: 'fbtest release mail', note: FIRED.note } }, saved.hook, START, newId)
+  const armed = addArmedWatching(saved.doc, { title: 'fbtest release mail', note: FIRED.note }, saved.hook, START, newId)
   const watcherId = armed.task.id
   let doc = attach(armed.doc, { taskId: watcherId, ...TARGET, sessionId: 's-fbtest-watcher', title: '' }, { at: START, newId }).doc
   const added = addTasks(doc, { tasks: [{ ...WORK_BRIEF, title: 'fbtest publish', status: STATUS.blocked, block: { reason: 'fbtest waits for the mail', hook: { kind: 'dependency', taskId: watcherId } } }] }, START, newId)

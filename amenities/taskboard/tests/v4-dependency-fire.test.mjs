@@ -4,7 +4,7 @@
 // leaves them pending. Unit rows over the scheduler and the service.
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { BLOCK, CODE, EVIDENCE, HOOK_DEF, REVIEW, START, STATUS, WAKE, TEST_INTERVAL_MS, WATCH_CAUSE, WATCH_STATE, json, refused, v4World } from './v4-support.mjs'
+import { BLOCK, CODE, EVIDENCE, HOOK_DEF, KIND, REVIEW, START, STATUS, WAKE, TEST_INTERVAL_MS, WATCH_CAUSE, WATCH_STATE, json, refused, v4World } from './v4-support.mjs'
 
 /** A watching task with a dependent blocked on it and a bystander blocked on a far time hook. */
 async function watched(w, hook, extra = {}) {
@@ -169,7 +169,10 @@ test('TB4-DF-EP-02: a taskDone watch cannot take a watching task as its source (
   const other = await w.watching('fbtest df source watching')
   const id = await w.watching('fbtest df rearm target')
   const hook = await w.saveHook(HOOK_DEF.taskDone('fbtest df bad source'))
-  for (const args of [{ task: { title: 'fbtest df bad' }, sourceTaskId: other }, { taskId: id, sourceTaskId: other }]) {
+  // Updated, A01: creation is taskboard_add of an unarmed card; its first arm by write_watch_hook {taskId} stands for
+  // the creation path the old {task} argument had.
+  const created = await w.addOne('fbtest df bad', { kind: KIND.watching, status: STATUS.watching })
+  for (const args of [{ taskId: created, sourceTaskId: other }, { taskId: id, sourceTaskId: other }]) {
     const before = w.doc()
     refused(await w.writeWatch(args, HOOK_DEF.taskDone('fbtest df bad source 2')), CODE.invalidInput, 'watch.taskId')
     assert.equal(w.doc(), before, json(args))

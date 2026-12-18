@@ -120,7 +120,9 @@ test('TB4-WK-ST-05: a fired watching task without a note says it has none (alone
   assert.ok(entry.includes(WAKE.reactWithSessions(session)), 'prompts its attached session: ' + entry)
   const [workEntry] = entriesOf(w, work, mark, 1)
   assert.ok(workEntry.includes(WAKE.mustWait), workEntry)
-  assert.ok(!workEntry.includes('status "watching"'), 'no watching option on a work task: ' + workEntry)
+  // Updated, A01: the outside-event option itself names a new watching card's "kind and status" (taskboard_add); apart
+  // from it, nothing offers to move this work task to status "watching".
+  assert.ok(!workEntry.replace(WAKE.mustWait, '').includes('status "watching"'), 'no watching option on a work task: ' + workEntry)
   w.states[session] = SESSION_STATE.running
   await w.tick()
   assert.equal(w.task(id).status, STATUS.watching, 'its session never moves it')

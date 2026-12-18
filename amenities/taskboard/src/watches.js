@@ -35,7 +35,7 @@ const WATCH = Object.freeze({
 export const savedWatches = (doc) => doc.watchHooks ?? []
 /** An open watching task's live arm (only a watching task is ever armed, Task Board v4). */
 export const armedWatch = (task) => isWatching(task) && task.status === STATUS.watching && task.watch?.state === WATCH_STATE.armed ? task.watch : undefined
-/** An open watching task whose watch fired, or that has no arm (reopened): it waits on Fishball to re-arm or drop it. */
+/** An open watching task whose watch fired, or that has no arm (new, A01, or reopened): it waits on Fishball to arm, re-arm or drop it. */
 export const unarmedWatching = (task) => isWatching(task) && task.status === STATUS.watching && armedWatch(task) === undefined
 export const firedWatch = (task) => (unarmedWatching(task) && task.watch?.state === WATCH_STATE.fired ? task.watch : undefined)
 /** Fences notices superseded by another arm or an intervening status change. */
