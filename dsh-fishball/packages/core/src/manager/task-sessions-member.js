@@ -13,7 +13,7 @@ import { wakeRefusal } from '../wake-queue/store.js'
 
 export const TASK_SESSIONS = Object.freeze({
   member: 'taskSessions', create: 'taskSessions.create', withdrawInput: 'taskSessions.withdrawInput',
-  services: Object.freeze({ agents: 'agents' }),
+  restoreInput: 'taskSessions.restoreInput', services: Object.freeze({ agents: 'agents' }),
 })
 
 /**
@@ -21,16 +21,19 @@ export const TASK_SESSIONS = Object.freeze({
  * @param {{create(request: {taskId: string, brief: object[]}): Promise<{sessionId: string, handle: object}>}} handoff
  *   - task-handoff.js createTaskHandoff.
  * @param {(taskId: string) => number} [withdrawInput] - L00: suspends the task Session's pending inbox input for a
- *   whole-task close (main/index.js composes it with the wake driver); default removes nothing.
+ *   whole-task close (main/index.js composes it with the gate/wake driver); default removes nothing.
+ * @param {(taskId: string, restore: boolean) => number} [restoreInput] - L00: settles that suspension with the close's
+ *   outcome: true restores same-generation foreign input on a refused/overtaken close, false discards it.
  * @returns {Readonly<{create(request: {taskId: string, brief: object[]}): Promise<{sessionId: string, handle: object}>,
- *   withdrawInput(taskId: string): number}>}
+ *   withdrawInput(taskId: string): number, restoreInput(taskId: string, restore?: boolean): number}>}
  *   `create` authenticates its traced caller as the board producer (board.js boardCallerOf) and
  *   refuses anything else `wake-invalid` before any Session exists; it passes only `taskId` and `brief`
  *   on (core chooses the directory), and answers the handoff's result (the handle's `dispose()` releases the
- *   task) or rejection. `withdrawInput` is board-only too: a blank task id is `wake-invalid`; it answers how many
- *   pending inbox messages were suspended/removed (0 for a cold or unknown task Session).
+ *   task) or rejection. `withdrawInput` and `restoreInput` are board-only too: a blank task id (or a non-boolean
+ *   `restore`) is `wake-invalid`; they answer how many pending inbox messages were suspended/restored/discarded
+ *   (0 for a cold or unknown task Session).
  */
-export function createTaskSessionsMember(ctx, handoff, withdrawInput = () => 0) {
+export function createTaskSessionsMember(ctx, handoff, withdrawInput = () => 0, restoreInput = () => 0) {
   observeProducers(ctx)
   const member = Object.freeze({
     [NOTICES.tracker]: NOTICES.trackerOptions,
@@ -44,6 +47,12 @@ export function createTaskSessionsMember(ctx, handoff, withdrawInput = () => 0) 
       boardCallerOf(ctx, member, this, TASK_SESSIONS.withdrawInput)
       if (typeof taskId !== 'string' || taskId === '') throw wakeRefusal(WAKE_REFUSAL.invalid)
       return withdrawInput(taskId)
+    },
+    restoreInput(taskId, restore = true) {
+      boardCallerOf(ctx, member, this, TASK_SESSIONS.restoreInput)
+      if (typeof taskId !== 'string' || taskId === '') throw wakeRefusal(WAKE_REFUSAL.invalid)
+      if (typeof restore !== 'boolean') throw wakeRefusal(WAKE_REFUSAL.invalid)
+      return restoreInput(taskId, restore)
     },
   })
   return member

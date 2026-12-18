@@ -950,7 +950,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
      * any other pending input (a schedule notice, a restored copy or a direct message already in the inbox) is removed.
      * `match(messageId)` limits which pending messages are suspended. Returns how many were removed.
      */
-    suspendInbox(agent, match = () => true) {
+    suspendInbox(agent, { match = () => true, foreign = 'keep' } = {}) {
       const lane = existingLaneOf(agent)
       let removed = 0
       for (const message of restoredMessages(agent)) {
@@ -963,13 +963,19 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
           removed++
           continue
         }
-        try { if (agent.inbox.remove(message.id)) removed++ } catch { /* a rejected copy stays for the pre-step gate */ }
+        if (foreign === 'remove') {
+          try { if (agent.inbox.remove(message.id)) removed++ } catch { /* a rejected copy stays for the pre-step gate */ }
+        }
       }
       return removed
     },
     /** Whether this driver holds a lane for `agent` (L00: its lane applies admission at pre-step; another gate does not). */
     tracks(agent) {
       return existingLaneOf(agent) !== undefined
+    },
+    /** Whether `messageId` is a message this driver handed to `agent` (its frozen copy; L00 identity filter keeps it). */
+    ownsMessage(agent, messageId) {
+      return existingLaneOf(agent)?.frozen.has(messageId) === true
     },
     /** Calls `listener(ManagerTurnEnd)` off the publication stack for every turn end of the target's bound session. Returns the unsubscribe. */
     onTurnEnd(listener, target = MAIN_TARGET) {

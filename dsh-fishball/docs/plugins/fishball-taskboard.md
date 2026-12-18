@@ -427,8 +427,10 @@ inbox at `agent/pre-step` without blocking a continuation step of an already-adm
 inbox input at turn end (handed queue work returns to pending, parked foreign input is removed), removes
 restored old-generation input on an admitted reopened resume, and refuses DSH's `schedule/resolve-agent`
 delivery without editing or deleting the schedule. A whole-task close also calls the board-only
-`fishballInstance.taskSessions.withdrawInput(taskId)` before its first stop. Only a verified owner reopen
-(L07/L08) changes the board's open state and advances the generation.
+`fishballInstance.taskSessions.withdrawInput(taskId)` before its first stop and settles it with
+`restoreInput(taskId, true)` on a refused or overtaken close (restoring held same-generation foreign input)
+or `restoreInput(taskId, false)` when the close stands. Only a verified owner reopen (L07/L08) changes the
+board's open state and advances the generation.
 
 **Work task:**
 

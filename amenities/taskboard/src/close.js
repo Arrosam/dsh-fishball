@@ -205,10 +205,23 @@ export function createCloseService({ board, instance, scheduler }) {
       }
       const { overtaken, before, extra } = closed
       const done = await board.write((doc, at) => ({ doc: closeRecord(doc, { taskId, before, results, overtaken, at, record, notice }), operationId }))
+      if (select === undefined) {
+        // L00: an overtaken close returns the task open in the same generation, so input suspended by withdrawInput
+        // is restored; a close that stands discards it.
+        try { await instance()?.[HOST.taskSessions]?.restoreInput?.(taskId, overtaken) } catch { /* fail-closed gates still apply */ }
+      }
       return { ...extra, ok: true, revision: done.revision, results, overtaken, ...(withdrawal === undefined ? {} : { withdrawal }) }
     } catch (error) {
       if (marked && !committed) {
-        try { await board.change((doc) => ({ doc: clearEarlyClosing(doc, taskId), operationId })) } catch { /* the store's own failure is reported by the close's error */ }
+        let cleared = false
+        try { await board.change((doc) => ({ doc: clearEarlyClosing(doc, taskId), operationId })); cleared = true } catch { /* the store's own failure is reported by the close's error */ }
+        // L00: a close refused before its detach commit leaves the task open in the same generation; restore the
+        // suspended same-generation input it did not close.
+        if (cleared && select === undefined) {
+          try { await instance()?.[HOST.taskSessions]?.restoreInput?.(taskId, true) } catch { /* fail-closed gates still apply */ }
+        }
+      } else if (committed && select === undefined) {
+        try { await instance()?.[HOST.taskSessions]?.restoreInput?.(taskId, false) } catch { /* fail-closed gates still apply */ }
       }
       throw error
     } finally {

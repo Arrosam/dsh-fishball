@@ -140,13 +140,16 @@ export interface FishballInstance extends FishballTargetBound {
    * new Agent, which gets no brief. A brief DSH refuses after the bind rejects `task-brief-undelivered`, leaving the
    * card bound. `handle.dispose()` (DSH's AgentHandle) releases that task's setups and no other session's.
    * L00 additive `withdrawInput(taskId)`: board-only (the same traced caller check); suspends the task Session's
-   * pending inbox input for a whole-task close (handed queue work returns to pending, parked foreign input is removed)
-   * and answers how many inbox messages were suspended/removed (0 for a cold or unknown task Session); a blank task id
-   * is `wake-invalid`.
+   * pending inbox input for a whole-task close (handed queue work returns to pending, parked foreign input is held for
+   * the close outcome) and answers how many inbox messages were suspended (0 for a cold or unknown task Session); a
+   * blank task id is `wake-invalid`. `restoreInput(taskId, restore = true)` is board-only too: `true` returns the held
+   * same-generation foreign input on a refused or overtaken close, `false` discards it when the close stands; a
+   * non-boolean `restore` is `wake-invalid`.
    */
   readonly taskSessions?: {
     create(request: { readonly taskId: string; readonly brief: readonly TaskBriefBlock[] }): Promise<{ readonly sessionId: string; readonly handle: { readonly agent: { readonly id: string }; dispose(): Promise<void> } }>
     withdrawInput?(taskId: string): number
+    restoreInput?(taskId: string, restore?: boolean): number
   }
   /**
    * Additive in v2 (bound task ids, DESIGN §41.1): register a tool of a task session's role. `tools` is

@@ -198,7 +198,7 @@ export async function apply(ctx, config) {
   })
   // L00: the DSH-level gates for input that does not pass the wake driver: native schedules, raw resume and input
   // already in a task Session's inbox.
-  installTaskDeliveryGate(ctx, { admission, logger, driver })
+  const taskGate = installTaskDeliveryGate(ctx, { admission, logger, driver })
   const service = createManagerService(ctx, { queue, turns: driver, channels, migration, journal })
   // C05: main's silent copy of each task card round sent (asks/answer-copies.js). The question cards store the copies with
   // the round they close (below); they are written into the main recorded at the send and join main's next natural step.
@@ -246,6 +246,12 @@ export async function apply(ctx, config) {
   // Its wake lane (Q03) is prepared in that setup, before DSH releases input, and bound once DSH published it.
   // Its model follows main's effective selection from that setup on, before its first input (S07).
   const taskModels = createTaskModels({ effective: session.effectiveModel, sync: session.syncModel })
+  /** The live Agent of `taskId`'s committed task Session, or undefined when cold/unknown. */
+  const liveTaskAgent = (taskId) => {
+    const sessionId = taskPorts.port()?.taskSessionIdFor?.(taskId)
+    if (typeof sessionId !== 'string' || sessionId === '') return undefined
+    return ctx.get(TASK_SESSIONS.services.agents)?.get?.(sessionId)
+  }
   const taskSessions = createTaskSessionsMember(ctx, createTaskHandoff(ctx, {
     sessions: createTaskSessions(ctx, {
       model: () => session.currentModel(),
@@ -259,12 +265,14 @@ export async function apply(ctx, config) {
     port: taskPorts.port,
     logger,
   }), (taskId) => {
-    // L00: a whole-task close suspends pending inbox input of the task's live Session before stopping anything; queue
-    // work handed by the driver goes back to pending, and foreign parked input is removed.
-    const sessionId = taskPorts.port()?.taskSessionIdFor?.(taskId)
-    if (typeof sessionId !== 'string' || sessionId === '') return 0
-    const live = ctx.get(TASK_SESSIONS.services.agents)?.get?.(sessionId)
-    return live === undefined ? 0 : driver.suspendInbox(live)
+    // L00: a whole-task close suspends pending inbox input of the task's live Session before stopping anything; handed
+    // queue work returns to pending and foreign input is held for the close outcome (restoreInput below).
+    const live = liveTaskAgent(taskId)
+    return live === undefined ? 0 : taskGate.suspend(live)
+  }, (taskId, restore) => {
+    const live = liveTaskAgent(taskId)
+    if (live === undefined) return 0
+    return restore ? taskGate.restore(live) : taskGate.discard(live)
   })
   ctx.effect(() => () => { driver.close(); session.close(); service.close() })
   await service.start()
