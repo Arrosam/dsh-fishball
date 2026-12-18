@@ -7,10 +7,8 @@ export const OWN_SCHEDULE = Object.freeze({
   tool: Object.freeze({ create: 'own_schedule_create', list: 'own_schedule_list', view: 'own_schedule_view', edit: 'own_schedule_edit' }),
   /** DSH's Host schedule service (dsh-schedule `ctx.schedule`), read on use: Fishball runs without it. */
   service: 'schedule',
-  /** The manager setup id main's copies register under (manager/service.js `coreSetup`). */
+  /** The role setup id both roles' copies register under (manager/service.js `coreSetup`, main and task ledgers). */
   setupId: 'fishball-core-own-schedules',
-  /** The `fishballInstance` member the task preset's entry mounts through (task-entry.js). */
-  member: 'taskSchedules',
   /**
    * Thrown refusals (ScheduleRefusal `code`). `notOwned` covers an unknown id, another session's schedule, one
    * made outside these tools, a deleted one and one retargeted away alike, so a refusal never tells whether an

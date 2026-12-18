@@ -6,9 +6,12 @@
  *
  * Requirement facts restated (never read from the implementation):
  * - TASK_SESSION is frozen and TASK_SESSION.preset is 'fishball-task'; the default preset stays 'fishball'.
- * - createTaskSessions(ctx, {model}) throws TypeError synchronously without ctx.get() or a model function;
- *   it answers a frozen {create}. 'agents' and 'agentPresets' are read on each create.
- * - create({cwd}) needs an absolute path string (else a TypeError rejection); a missing directory is made.
+ * - createTaskSessions(ctx, {model, setup}) throws TypeError synchronously without ctx.get(), a model
+ *   function or (S03) a setup function; it answers a frozen {create}. 'agents' and 'agentPresets' are read
+ *   on each create.
+ * - create({cwd, taskId}) needs an absolute path string and (S03) a non-blank string taskId (else a
+ *   TypeError rejection, no session, no setup); a missing directory is made. S03: setup(agentCtx, agent,
+ *   {taskId}) is awaited once per create, after the task preset is mounted and before create answers.
  *   Each call mints a new id 'session-fishball-task-…' with header agentPreset 'fishball-task', no
  *   parentSession, not seeded, no seed history; handle.agent.id === sessionId. Concurrent calls are
  *   independent. Main's record (<home>/fishball/chat.json) and main's session id are never touched.
@@ -42,9 +45,12 @@ const S01 = Object.freeze({
   denied: Object.freeze(['ask_user_question', 'run_code', 'subagent', 'subagent_fork', 'list_agents', 'send_message', 'wait_agent', 'skill', 'cua']),
   denyDirect: Object.freeze(['ask_user_question', 'run_code', 'subagent']),
   services: Object.freeze({ agents: 'agents', agentPresets: 'agentPresets' }),
-  omit: Object.freeze({ request: 'request', cwd: 'cwd' }),
+  omit: Object.freeze({ request: 'request', cwd: 'cwd', taskId: 'taskId' }),
   ctxKind: Object.freeze({ row: 'row', undefined: 'undefined', null: 'null', empty: 'empty', getNotFunction: 'get-not-function' }),
-  optionsKind: Object.freeze({ valid: 'valid', undefined: 'undefined', empty: 'empty', modelObject: 'model-object', modelString: 'model-string' }),
+  optionsKind: Object.freeze({
+    valid: 'valid', undefined: 'undefined', empty: 'empty', modelObject: 'model-object', modelString: 'model-string',
+    noSetup: 'no-setup', setupObject: 'setup-object', setupString: 'setup-string',
+  }),
   userMessage: 'user/message', ownerSource: 'user', compactionEvent: 'compaction/', compactionPurpose: 'compaction',
   origins: Object.freeze({ subagent: 'subagent', side: 'side' }),
   /** Steps of S01-3: plain user turns, one turn with a tool step, then more turns. */
@@ -144,7 +150,7 @@ test('S01 contract: frozen TASK_SESSION names the fishball-task preset, TaskSess
   assert.equal(facts.composed, S01.mainPreset, 'main runs the fishball preset')
 })
 
-// Decision table ctx × options: only (row ctx, model function) builds a factory; every other row throws a TypeError at once.
+// Decision table ctx × options: only (row ctx, model function, setup function) builds a factory; every other row throws a TypeError at once.
 const FACTORY_TABLE = Object.freeze([
   ...Object.values(S01.ctxKind).filter((k) => k !== S01.ctxKind.row).map((ctxKind) => ({ ctxKind, optionsKind: S01.optionsKind.valid, ok: false })),
   ...Object.values(S01.optionsKind).filter((k) => k !== S01.optionsKind.valid).map((optionsKind) => ({ ctxKind: S01.ctxKind.row, optionsKind, ok: false })),
@@ -152,7 +158,7 @@ const FACTORY_TABLE = Object.freeze([
   { ctxKind: S01.ctxKind.row, optionsKind: S01.optionsKind.valid, ok: true },
 ])
 
-test('S01 DT factory: a ctx without get() or options without a model function throws TypeError synchronously', OPTIONS, async () => {
+test('S01/S03 DT factory: a ctx without get() or options without a model or setup function throws TypeError synchronously', OPTIONS, async () => {
   for (const row of FACTORY_TABLE) {
     const out = await W.h.call('factory', row)
     const where = `ctx=${row.ctxKind} options=${row.optionsKind}: ${json(out)}`
@@ -315,6 +321,36 @@ test('S01 EP/BVA cwd: missing, empty, relative or non-string → TypeError rejec
   }
   assert.equal((await W.h.call('fileFacts', { file: dir('dots', 'y-missing') })).dir, true, "the 'x/../y' folder was made at y")
   await assertMainUnchanged('after the cwd rows')
+})
+
+// S03 EP/BVA over taskId: every class but a non-blank string is a TypeError rejection that creates nothing and runs no setup.
+const INVALID_TASK_ID = Object.freeze([
+  { label: 'no taskId', omit: S01.omit.taskId }, { label: 'empty', taskId: '' }, { label: 'one space', taskId: ' ' },
+  { label: 'whitespace', taskId: ' \t\n ' }, { label: 'number', taskId: 7 }, { label: 'null', taskId: null },
+  { label: 'boolean', taskId: false }, { label: 'object', taskId: {} }, { label: 'array of an id', taskId: ['task-x'] },
+])
+
+test('S03 EP/BVA taskId: missing, blank or non-string → TypeError rejection, no session, no setup; a non-blank string → setup awaited once with it', OPTIONS, async () => {
+  for (const row of INVALID_TASK_ID) {
+    const { results: [out], before: liveBefore, after: liveAfter, setups } = await W.h.call('create', { cwd: dir('task-id'), ...row })
+    const where = `${row.label}: ${json(out)}`
+    assert.equal(out.sync, false, `${where}: create rejects, it does not throw`)
+    assert.equal(out.status, 'rejected', where)
+    assert.equal(out.isTypeError, true, where)
+    assert.equal(liveAfter, liveBefore, `${where}: no session was created`)
+    assert.deepEqual(setups, [], `${where}: no setup ran`)
+  }
+  for (const taskId of ['x', ' x ', 'task-s03']) {
+    const { results: [out], setups } = await W.h.call('create', { cwd: dir('task-id'), taskId })
+    assertCreated(out, `taskId ${json(taskId)}`)
+    assert.equal(setups.length, 1, `taskId ${json(taskId)}: one setup: ${json(setups)}`)
+    const [call] = setups
+    assert.equal(call.sessionId, out.sessionId, 'setup gets the task agent')
+    assert.equal(call.argCount, 3, 'setup(agentCtx, agent, {taskId})')
+    assert.deepEqual(call.request, { taskId }, 'the third argument carries the taskId')
+    assert.equal(call.composed, S01.preset, 'the task preset is mounted when setup runs')
+    assert.equal(call.answered, false, 'setup ran before create answered')
+  }
 })
 
 // Decision table agents × agentPresets: both present creates; any absent fails closed.

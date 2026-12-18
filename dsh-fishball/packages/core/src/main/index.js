@@ -9,7 +9,8 @@
  * Composition, in order:
  * 1. the durable tables (identity records, acceptance ledger, question cards, target records and
  *    tool bindings), each closed with the row;
- * 2. the durable wake queue, driver and one manager session, before anything that reads its model;
+ * 2. the durable wake queue, driver and one manager session, before anything that reads its model, and
+ *    the board's task-session factory, whose Sessions run the task role's setups (S03);
  * 3. the interception service (F-INTERCEPT) and Fishball's own question cards, once for every target;
  * 4. the target collection (src/targets/, MULTI-1): one link with its credentials, Connect, pairing,
  *    façade and poll pipeline per target epoch (PLAN-MULTI D01), the web callback (Q-A3 B) shared
@@ -62,6 +63,8 @@ import { isPluginNoticeFrom } from '../manager/notice-source.js'
 import { registerMessageTools } from '../manager/message-user.js'
 import { createManagerService, RETIRED_MAIL } from '../manager/service.js'
 import { createManagerSession } from '../manager/session.js'
+import { createTaskSessions } from '../manager/task-session.js'
+import { TASK_SESSIONS, createTaskSessionsMember } from '../manager/task-sessions-member.js'
 import { PENDING_REQUESTS, watchPendingRequests } from '../manager/pending-requests.js'
 import { attachPrivateSkills } from '../manager/skills.js'
 import { createPageStream } from '../page/stream.js'
@@ -188,6 +191,9 @@ export async function apply(ctx, config) {
     },
   })
   service.bind(session)
+  // Board tasks' Sessions (DESIGN §41.1, S01/S03): on main's current model, each role-initialised by the
+  // service's task setup with the id the board preset. Only the board reaches it (task-sessions-member.js).
+  const taskSessions = createTaskSessionsMember(ctx, createTaskSessions(ctx, { model: () => session.currentModel(), setup: service.setupTask }))
   ctx.effect(() => () => { driver.close(); session.close(); service.close() })
   await service.start()
   const legacy = service.legacyJournal()
@@ -213,8 +219,8 @@ export async function apply(ctx, config) {
   const taskPorts = taskPortHolder()
   // A task session's tools are refused unless their taskId is the caller's own binding, read from that port (S02).
   const taskTools = createTaskTools({ port: taskPorts.port })
-  // Each session manages only the schedules it created (F06): main's copies mount below, a task's through its
-  // preset's entry (schedule/task-entry.js) behind the guard above. DSH's scheduler is read on use.
+  // Each session manages only the schedules it created (F06): main's copies and each task's (behind the guard
+  // above) mount through the role setups below. DSH's scheduler is read on use.
   const ownSchedules = createOwnSchedules({
     owners: scheduleOwners, schedule: () => ctx.get(OWN_SCHEDULE.service), guard: taskTools.register, taskArgument: TASK_TOOL.argument, logger,
   })
@@ -291,6 +297,7 @@ export async function apply(ctx, config) {
   }))
   ctx.effect(() => attachPrivateSkills(ctx, service.coreSetup))
   ctx.effect(() => service.coreSetup.registerSetup(OWN_SCHEDULE.setupId, (agentCtx) => { agentCtx.effect(() => ownSchedules.mountMain(agentCtx.tools)) }))
+  ctx.effect(() => service.coreSetup.registerTaskSetup(OWN_SCHEDULE.setupId, (agentCtx) => { agentCtx.effect(() => ownSchedules.mountTask(agentCtx.tools)) }))
   // Undecided managed-session requests at a turn end: one reminder to Fishball, never the user. It
   // names each target's callable answer tool, and leaves out requests an open card asks about.
   ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.pendingRequests, (agentCtx, live) => {
@@ -331,13 +338,13 @@ export async function apply(ctx, config) {
     get events() { return events.service },
     get [BOARD_QUEUE.member]() { return boardQueue },
     get [DIRECT_CHANNELS.member]() { return channels.service },
+    // Additive in apiVersion 2 (S03): the board's task-session creation (task-sessions-member.js).
+    get [TASK_SESSIONS.member]() { return taskSessions },
     waiting: Object.freeze({ register: waiting.register }),
     // Additive in apiVersion 2: the task board's one port (contracts `taskPort`).
     taskPort: Object.freeze({ register: taskPorts.register }),
     // Additive in apiVersion 2: register a task-role tool behind the bound-task guard (contracts `taskTools`).
     taskTools: Object.freeze({ register: taskTools.register }),
-    // Additive in apiVersion 2 (F06): mount a task's own_schedule_* tools into the task preset's scope.
-    [OWN_SCHEDULE.member]: Object.freeze({ mount: ownSchedules.mountTask }),
     bridge: targets.targetBound.bridge,
     attention: targets.targetBound.attention,
     // Additive in apiVersion 2: the page stream's topic registry (SEAM_PAGE_STREAM.member).

@@ -20,6 +20,7 @@ import { NOTICES, observeProducers, NO_LEGACY_EVIDENCE, WakeRefusal, callerOf, c
 import { PENDING_REQUESTS, reminderKeyOfLegacy } from './pending-requests.js'
 import { journalLimits } from './journal-limits.js'
 import { ownerInputBlocks } from './owner-input.js'
+import { isTaskId, sessionIdentity } from './roles.js'
 
 const MANAGER_SERVICE = Object.freeze({
   logger: 'fishballInstance',
@@ -45,12 +46,17 @@ const MANAGER_SERVICE = Object.freeze({
   /** ExtensionError codes and members. */
   code: Object.freeze({ queueUnavailable: 'durable-queue-unavailable', closed: 'closed' }),
   member: Object.freeze({
-    setup: 'manager.registerSetup', notify: 'manager.notify', ensure: 'manager.ensureSession', clear: 'manager.clearSession',
+    setup: 'manager.registerSetup', taskSetup: 'manager.registerTaskSetup', setupTask: 'service.setupTask', notify: 'manager.notify', ensure: 'manager.ensureSession', clear: 'manager.clearSession',
     enqueue: 'manager.enqueueWake', turnEnd: 'manager.onTurnEnd', importLegacy: 'service.importLegacy',
   }),
   boundsMessage: 'userTexts requires nonnegative integer bounds',
   listenerMessage: 'onTurnEnd requires a listener function',
   setupLabel: 'fishball-core-manager: setup',
+  taskReleaseLabel: 'fishball-core-manager: task release',
+  taskIdMessage: 'setupTask requires a non-blank taskId',
+  taskReleaseFailed: 'task setup disposal rejected (%s, task %s); other sessions keep theirs',
+  abstractCurrent: 'SetupState.current is defined by each role',
+  taskChangedMessage: 'setupTask cannot change the task of an initialised task session',
   releaseFailed: 'manager setup disposal rejected (%s); registration withdrawn',
   turnEndLabel: 'fishball-core-manager: turn-end listener',
   /** The notice journal's name in the queue's migration record (migration.js importSource). */
@@ -105,13 +111,15 @@ function createSerial() {
  * @param {{onTurnEnd(listener: Function): () => void, pauseDispatch?(paused: boolean): void}} [options.turns] the driver's turn facts
  *   (S/wake-queue/driver.js); without it `onTurnEnd` is refused `wake-unavailable`.
  * @returns {{manager: Readonly<object>, coreSetup: Readonly<object>, clearSession(): Promise<string>, setup(agentCtx: object, live: object): Promise<void>,
+ *   setupTask(agentCtx: object, live: object, request: {taskId: string}): Promise<void>, releaseTask(live: object): Promise<void>,
  *   unpublished(live: object): void, start(): Promise<void>, close(): void,
  *   markReady(): void, resumePending(): Promise<void>, importLegacy(options?: {evidence?: {admitted, parked, removed, interrupted?}}): Promise<string[]>,
  *   journal(key: string): boolean|null, legacyKey(notificationId: string): string|undefined,
  *   legacyJournal(): readonly Readonly<{notificationId: string, pluginId: string}>[]|null,
  *   bind(session: {activate: Function, activateAttached: Function, clear: Function, sessionId: Function, ownsSession?: Function, exclusivePrincipalKind?: Function}): void}}
- *   setup is the manager session's option of the same name; bind takes that
- *   session (src/manager/session.js) before anything activates it.
+ *   setup is the manager session's option of the same name (main role); setupTask is the task-session
+ *   factory's (task-session.js, task role); bind takes the manager session (src/manager/session.js)
+ *   before anything activates it.
  */
 export function createManagerService(ctx, { journal = () => undefined, queue, turns, channels, migration } = {}) {
   observeProducers(ctx)
@@ -119,6 +127,9 @@ export function createManagerService(ctx, { journal = () => undefined, queue, tu
   const filename = path.join(ctx.get(MANAGER_SERVICE.services.profileContext).home, MANAGER_SERVICE.file)
   const logger = ctx.logger?.(MANAGER_SERVICE.logger)
   const registrations = new Set()
+  const taskRegistrations = new Set()
+  /** Live task Agents and their setup ledgers (TaskState), one per Agent instance. */
+  const tasks = new Map()
   const warned = new Set()
   const notices = new Map()
   const evictable = new Set()
@@ -269,56 +280,124 @@ export function createManagerService(ctx, { journal = () => undefined, queue, tu
   }
   /** A pre-queue entry's stable notification id was its message's id; a new entry has its own. */
   const withNotificationId = (entry) => (entry.notificationId !== undefined ? entry : { ...entry, notificationId: entry.message?.id })
-  function warn(pluginId) {
-    if (warned.has(pluginId)) return
-    warned.add(pluginId)
-    logger?.warn('extension callback failed (%s, %s)', pluginId, MEMBER.setup)
+  function warn(pluginId, member) {
+    const key = JSON.stringify([pluginId, member])
+    if (warned.has(key)) return
+    warned.add(key)
+    logger?.warn('extension callback failed (%s, %s)', pluginId, member)
   }
-  // I1: a pending handoff follows the registration across any number of resets.
-  // Never put it on the shared setup path. Only the latest generation may resume.
+  /**
+   * One Agent instance's setup ledger (split task S03): the identity its callbacks receive, its mounts
+   * by registration (each slot holds its in-flight cancel and its scope fiber) and whether its initial
+   * loop still runs. Mounting, disposal and late cleanup are shared; the subclasses differ only in
+   * when the instance is current and in how a disposal hands off to a later mount.
+   * The base behaviour is a task's: task instances live side by side, so one instance's disposal never
+   * defers another's mount (they are separate Agents and scopes).
+   */
+  class SetupState {
+    constructor(agentCtx, live, identity) {
+      this.ctx = agentCtx
+      this.live = live
+      this.identity = identity
+      this.mounts = new Map()
+      this.settingUp = true
+    }
+    /** Abstract: whether this ledger is still its role's ledger for the instance. */
+    current() { throw new TypeError(MANAGER_SERVICE.abstractCurrent) }
+    /** Whether the instance may still mount (its role authority included); by default whether it is current. */
+    active() { return this.current() }
+    /** Whether `registration` must wait for an earlier disposal before mounting here. */
+    defer() { return false }
+    /** The disposal still pending for a slot that never got a scope. */
+    pending() { return undefined }
+    /**
+     * A rejected scope disposal or cleanup. A task's is logged and stays with that task: the
+     * registration keeps its scopes on the other live tasks and still mounts on new ones, because
+     * releasing A must never take down B's or main's setups (task book S03 §4 step 3).
+     */
+    failed(registration) { logger?.warn(MANAGER_SERVICE.taskReleaseFailed, registration.pluginId, this.identity.taskId) }
+    /** Track a scope's disposal; a rejection is `failed`. */
+    track(registration, disposal) { return disposal.catch(() => this.failed(registration)) }
+  }
+  /** Main's ledger: one current generation, retired on every reset (`retire`). */
+  class ManagerState extends SetupState {
+    current() { return current === this }
+    // Initial setup precedes publication and workspace attachment. Check the
+    // composition itself and the session authority, not public sessionId().
+    active() { return this.current() && session?.ownsSession?.(this.live.id) !== false }
+    // I1: a pending handoff follows the registration across any number of resets.
+    // Never put it on the shared setup path. Only the latest generation may resume.
+    defer(registration) {
+      if (!registration.disposing) return false
+      registration.resume = this
+      return true
+    }
+    pending(registration) { return registration.disposing }
+    // Only the owner can confirm release and register again after a rejection.
+    failed(registration) { releaseFailed(registration) }
+    track(registration, disposal) { return trackDisposal(registration, super.track(registration, disposal)) }
+  }
+  /** A task's ledger: current while it is the one recorded for its Agent (`tasks`). */
+  class TaskState extends SetupState {
+    current() { return tasks.get(this.live) === this }
+  }
+  /** Where each role's registrations live and which instances they mount on. */
+  const ledgers = Object.freeze({
+    main: Object.freeze({ registrations, member: MEMBER.setup, states: () => current ? [current] : [] }),
+    task: Object.freeze({ registrations: taskRegistrations, member: MEMBER.taskSetup, states: () => tasks.values() }),
+  })
   function mount(registration, state) {
     if (state.mounts.has(registration)) return
-    if (registration.disposing) {
-      registration.resume = state
-      return
-    }
+    if (state.defer(registration)) return
     const cancelled = Promise.withResolvers()
     const slot = { cancel: cancelled.resolve }
     state.mounts.set(registration, slot)
     // I2: releasing the loop does not abandon the late-cleanup continuation.
     return Promise.race([apply(registration, state, slot), cancelled.promise])
   }
+  /** The initial loop over `registrations` (a live Set: it visits additions in order and skips withdrawals). */
+  async function mountAll(ledger, state) {
+    try {
+      for (const registration of ledger.registrations) {
+        if (!state.current()) break
+        await mount(registration, state)
+      }
+    } finally { state.settingUp = false }
+  }
   // Only the owner can confirm release and register again after a rejection.
   function releaseFailed(registration) {
     removeSetup(registration)
     logger?.warn(MANAGER_SERVICE.releaseFailed, registration.pluginId)
   }
-  function dispose(registration, slot) {
+  function dispose(registration, slot, state) {
     slot.cancel()
-    if (!slot.fiber) return registration.disposing
+    if (!slot.fiber) return state.pending(registration)
     const fiber = slot.fiber
     slot.fiber = undefined
-    return trackDisposal(registration, Promise.try(() => fiber.dispose()))
+    return state.track(registration, Promise.try(() => fiber.dispose()))
   }
-  function trackDisposal(registration, disposal) {
+  /** Fence first (the caller has made `state` not current), then dispose every mount of it. */
+  function disposeMounts(state) {
+    const disposals = [...state.mounts].map(([registration, slot]) => dispose(registration, slot, state))
+    state.mounts.clear()
+    return disposals
+  }
+  function trackDisposal(registration, guarded) {
     // Late cleanup can overlap fiber disposal. Only the last joined wait may resume setup.
-    const guarded = disposal.catch(() => releaseFailed(registration))
     const pending = registration.disposing ? Promise.all([registration.disposing, guarded]) : guarded
     const handoff = pending.then(() => {
       if (registration.disposing !== handoff) return
       registration.disposing = undefined
       const state = registration.resume
       registration.resume = undefined
-      if (state && current === state && !registration.disposed) mountLate(registration)
+      if (state && current === state && !registration.disposed) mountLate(registration, state)
     })
     registration.disposing = handoff
     return handoff
   }
   async function apply(registration, state, slot) {
     const { ctx: agentCtx, live } = state
-    // Initial setup precedes publication and workspace attachment. Check the
-    // composition itself and the session authority, not public sessionId().
-    const active = () => !closed && current === state && agentCtx.fiber.uid != null && session?.ownsSession?.(live.id) !== false
+    const active = () => !closed && state.active() && agentCtx.fiber.uid != null
       && !registration.disposed && (!registration.owner || registration.owner.isLive())
     if (!active()) return
     let failed = false
@@ -329,68 +408,119 @@ export function createManagerService(ctx, { journal = () => undefined, queue, tu
       const { ctx: scope } = await fiber
       const mounted = () => active() && scope.fiber.uid != null
       if (!mounted()) return
-      const cleanup = await registration.fn(scope, live)
+      const cleanup = await registration.fn(scope, live, state.identity)
       if (cleanup == null) return
       // Cordis can absorb effect errors; late cleanup has no scope. Guard both here.
-      const release = () => Promise.try(cleanup).catch(() => releaseFailed(registration))
+      const release = () => Promise.try(cleanup).catch(() => state.failed(registration))
       if (mounted()) scope.effect(() => release, MANAGER_SERVICE.setupLabel)
-      else await trackDisposal(registration, release())
-    } catch { failed = true; warn(registration.pluginId) }
+      else await state.track(registration, release())
+    } catch { failed = true; warn(registration.pluginId, registration.ledger.member) }
     finally {
-      if (failed || !active()) dispose(registration, slot)
+      if (failed || !active()) dispose(registration, slot, state)
     }
   }
   function registerSetup(pluginId, fn) {
-    const owner = callerOf(ctx, manager, this, MEMBER.setup)
-    if (owner.caller !== pluginId || typeof fn !== 'function') throw new WakeRefusal(WAKE_REFUSAL.invalid, MEMBER.setup)
-    if (closed) throw new WakeRefusal(WAKE_REFUSAL.closed, MEMBER.setup)
-    return ownedRegistration(owner, MANAGER_SERVICE.setupLabel, () => addSetup(pluginId, fn, owner))
+    return registerFor(this, MEMBER.setup, ledgers.main, pluginId, fn)
   }
-  function addSetup(pluginId, fn, owner) {
-    const registration = { pluginId, fn, owner, disposed: false }
+  /**
+   * `manager.registerTaskSetup` (split task S03): the task-role counterpart of registerSetup, with
+   * the same caller authentication and disposal. `fn(scope, live, identity)` runs once for every task
+   * Agent setupTask initialises, never for main, with identity `{role: 'task', sessionId, taskId}`
+   * (roles.js); a registration made while task Agents are live mounts on each of them at once.
+   */
+  function registerTaskSetup(pluginId, fn) {
+    return registerFor(this, MEMBER.taskSetup, ledgers.task, pluginId, fn)
+  }
+  function registerFor(self, member, ledger, pluginId, fn) {
+    const owner = callerOf(ctx, manager, self, member)
+    if (owner.caller !== pluginId || typeof fn !== 'function') throw new WakeRefusal(WAKE_REFUSAL.invalid, member)
+    if (closed) throw new WakeRefusal(WAKE_REFUSAL.closed, member)
+    return ownedRegistration(owner, MANAGER_SERVICE.setupLabel, () => addSetup(ledger, pluginId, fn, owner))
+  }
+  function addSetup(ledger, pluginId, fn, owner) {
+    const registration = { pluginId, fn, owner, ledger, disposed: false }
     // Loader.remove starts disposal synchronously but does not await owner effects.
     // Start withdrawing the separate manager scope on that same disposal event.
     if (owner) registration.unwatch = ctx.on(NOTICES.registration, (fiber) => {
       if (fiber.uid == null && fiber.entry === owner.fiber.entry && !owner.isLive()) return removeSetup(registration)
     }, { global: true })
-    registrations.add(registration)
-    if (current && !current.settingUp) mountLate(registration)
+    ledger.registrations.add(registration)
+    for (const state of ledger.states()) if (!state.settingUp) mountLate(registration, state)
     return () => removeSetup(registration)
   }
-  function mountLate(registration) {
-    void mount(registration, current)?.catch(() => { warn(registration.pluginId) })
+  function mountLate(registration, state) {
+    void mount(registration, state)?.catch(() => { warn(registration.pluginId, registration.ledger.member) })
   }
   function removeSetup(registration) {
-    if (!registrations.delete(registration)) return registration.disposing
+    const { ledger } = registration
+    if (!ledger.registrations.delete(registration)) return registration.disposing
     registration.disposed = true
     registration.unwatch?.()
     registration.resume = undefined
-    const slot = current?.mounts.get(registration)
-    current?.mounts.delete(registration)
-    return slot ? dispose(registration, slot) : registration.disposing
+    const disposals = []
+    for (const state of ledger.states()) {
+      const slot = state.mounts.get(registration)
+      state.mounts.delete(registration)
+      if (slot) disposals.push(dispose(registration, slot, state))
+    }
+    // One disposal (main's only case) is returned as itself, as before task ledgers existed.
+    return disposals.length > 1 ? Promise.all(disposals) : disposals[0] ?? registration.disposing
   }
   async function setup(agentCtx, live) {
     if (closed) throw new WakeRefusal(WAKE_REFUSAL.closed, MEMBER.setup)
     retire()
-    // The live Set visits additions in registration order and skips withdrawals.
-    // Until it drains only this loop mounts; afterwards additions use the same ledger.
-    const state = { ctx: agentCtx, live, mounts: new Map(), settingUp: true }
+    // Until the loop drains only it mounts; afterwards additions use the same ledger.
+    const state = new ManagerState(agentCtx, live, sessionIdentity(live))
     current = state
-    try {
-      for (const registration of registrations) {
-        if (current !== state) break
-        await mount(registration, state)
-      }
-      if (closed || current !== state) throw new WakeRefusal(WAKE_REFUSAL.closed, MEMBER.setup)
-    } finally { state.settingUp = false }
+    await mountAll(ledgers.main, state)
+    if (closed || current !== state) throw new WakeRefusal(WAKE_REFUSAL.closed, MEMBER.setup)
   }
   // Fence before disposing: even reentrant registrations cannot target a retired scope.
   function retire() {
     const state = current
     current = undefined
-    if (!state) return
-    for (const [registration, slot] of state.mounts) dispose(registration, slot)
-    state.mounts.clear()
+    if (state) disposeMounts(state)
+  }
+  /**
+   * Role-initialise one task Agent (split task S03): run every task registration once in its own
+   * scope with identity `{role: 'task', sessionId: live.id, taskId}`. `taskId` is the trusted id
+   * its creator preset (task-session.js), never read from input. Each Agent instance has its own
+   * ledger, so a task never retires main's current setup or another task's, and main's resets never
+   * reach a task. Re-entry for the same instance, concurrent or later, joins its one initialisation.
+   * The instance is released by releaseTask or when its Agent scope is disposed.
+   * Throws synchronously: TypeError for a blank or changed taskId, `wake-invalid` for the manager's own
+   * session (its composition is main's only), `wake-closed` for a closed service. Otherwise returns the
+   * instance's one promise, which rejects `wake-closed` when it is released before its loop drains.
+   */
+  function setupTask(agentCtx, live, { taskId } = {}) {
+    if (closed) throw new WakeRefusal(WAKE_REFUSAL.closed, MEMBER.setupTask)
+    if (!isTaskId(taskId)) throw new TypeError(MANAGER_SERVICE.taskIdMessage)
+    const known = tasks.get(live)
+    if (known !== undefined) {
+      if (known.identity.taskId !== taskId) throw new TypeError(MANAGER_SERVICE.taskChangedMessage)
+      return known.ready
+    }
+    if (session?.ownsSession?.(live.id) === true) throw new WakeRefusal(WAKE_REFUSAL.invalid, MEMBER.setupTask)
+    const state = new TaskState(agentCtx, live, sessionIdentity(live, taskId))
+    // The Agent's own disposal (its handle's dispose, a core-row unload) releases the instance too.
+    // Installed before the instance is recorded: Cordis refuses an effect on a disposed scope, and a
+    // throw here must not leave an unreleasable ledger behind.
+    agentCtx.effect(() => () => releaseTask(live, state), MANAGER_SERVICE.taskReleaseLabel)
+    tasks.set(live, state)
+    state.ready = mountAll(ledgers.task, state).then(() => {
+      if (closed || !state.current()) throw new WakeRefusal(WAKE_REFUSAL.closed, MEMBER.setupTask)
+    })
+    return state.ready
+  }
+  /**
+   * Release one task instance: dispose its scopes (their cleanups run) and forget it; main and other
+   * tasks keep theirs. With `state`, only that ledger is released, so the effect of an Agent set up
+   * again after an explicit release never releases its successor. Resolves once its scopes are disposed.
+   */
+  function releaseTask(live, state = tasks.get(live)) {
+    if (state === undefined || tasks.get(live) !== state) return Promise.resolve()
+    tasks.delete(live)
+    return Promise.all(disposeMounts(state)).then(() => {})
   }
   function userTexts({ limit, maxChars }) {
     if (!Number.isSafeInteger(limit) || limit < 0 || !Number.isSafeInteger(maxChars) || maxChars < 0) throw new TypeError(MANAGER_SERVICE.boundsMessage)
@@ -639,20 +769,25 @@ export function createManagerService(ctx, { journal = () => undefined, queue, tu
     closed = true
     for (const retire of releases) retire()
     releases.clear()
-    for (const registration of registrations) removeSetup(registration)
+    for (const registration of [...registrations, ...taskRegistrations]) removeSetup(registration)
     retire()
+    for (const live of [...tasks.keys()]) releaseTask(live)
   }
   // Bind wake methods to this service and host, not to a receiver-supplied plugin name.
   // Core's own producers and recovery use the private queue port, never this object.
   const manager = Object.freeze({
     [NOTICES.tracker]: NOTICES.trackerOptions,
-    sessionId: () => session?.sessionId(), directReply: () => session?.directReply?.(), ensureSession, clearSession, registerSetup, notify, userTexts,
+    sessionId: () => session?.sessionId(), directReply: () => session?.directReply?.(), ensureSession, clearSession, registerSetup, registerTaskSetup, notify, userTexts,
     ownerInputBlocks, enqueueWake, onTurnEnd,
   })
   return {
     // Only composition holds this port. Core contributions use internal ids, not loader names.
-    coreSetup: Object.freeze({ registerSetup: addSetup, sessionId: manager.sessionId }),
-    manager, start, setup, close, clearSession: () => resetSession(), importLegacy,
+    coreSetup: Object.freeze({
+      registerSetup: (pluginId, fn) => addSetup(ledgers.main, pluginId, fn),
+      registerTaskSetup: (pluginId, fn) => addSetup(ledgers.task, pluginId, fn),
+      sessionId: manager.sessionId,
+    }),
+    manager, start, setup, setupTask, releaseTask, close, clearSession: () => resetSession(), importLegacy,
     // Composition only: even terminal dedupe receipts own their key. A refused journal is
     // unknown, not empty; the board must quarantine rather than send those notices again.
     journal(key) { return refused ? null : notices.has(key) },
