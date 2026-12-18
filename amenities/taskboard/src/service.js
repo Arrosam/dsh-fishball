@@ -3,7 +3,7 @@
  * set (contract §3–§4). Task operations live here; closes, owner decisions, procedures and Projects
  * are their own services, each given only the interfaces it needs.
  */
-import { CLOSE, END_REASON } from './constants/closes.js'
+import { CLOSE, CLOSE_SOURCE, END_REASON } from './constants/closes.js'
 import { HOST, ROUTE } from './constants/host.js'
 import { ID } from './constants/persistence.js'
 import { SCHEDULE } from './constants/scheduling.js'
@@ -16,7 +16,7 @@ import { defaultLimits } from './limits.js'
 import { TASK_SESSION } from './constants/persistence.js'
 import { invalid, isRecord, isTimeZone, nonblank, refusal, refusalValue } from './input.js'
 import { boardStore, boundTask, newId, openTaskIn, sessionsOut, taskIn, toldByAnswer, unpaused } from './board-context.js'
-import { activeBindings, attach, closeBindings, sessionKey, sessionsOf, settleProcedure, unitsOf, withTask, withTasks, zoneOf } from './tasks.js'
+import { activeBindings, attach, closeBindings, hasTaskSession, sessionKey, sessionsOf, settleProcedure, unitsOf, withTask, withTasks, zoneOf } from './tasks.js'
 import { closeNotice, createCloseService } from './close.js'
 import { boardView, taskView } from './view.js'
 import { workersRefusal } from './reviews.js'
@@ -75,6 +75,19 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   function readOwn({ taskId }) {
     const doc = store.read()
     return { ok: true, task: taskView(doc, taskIn(doc, taskId), { stateOf }) }
+  }
+
+  /**
+   * One card's current task-session binding for the owner page's report entry (split task U13). Read by the
+   * task id from the committed board only: a card with no binding is TASK_SESSION_UNAVAILABLE, never a work
+   * session, another card or main. A missing/blank task id is invalid input; an unknown or unbound card is
+   * the same refusal so the browser can show one outcome and navigate nowhere.
+   */
+  function taskSession({ taskId }) {
+    if (!nonblank(taskId)) invalid('taskId')
+    const task = store.read().tasks.find((candidate) => candidate.id === taskId)
+    if (task === undefined || !hasTaskSession(task)) throw refusal(CODE.taskSessionUnavailable, 'taskId')
+    return { ok: true, taskId: task.id, sessionId: task.taskSessionId }
   }
 
   /**
@@ -417,8 +430,12 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     // Refused in the commit (the task changed meanwhile): the sessions' handling stands and the notice names it.
     const done = await closes.closeApplying({
       taskId: args.id, reason: CLOSE.reason.fishball, endReason: END_REASON.closed, noticePrefix: SCHEDULE.notice.close, apply, notice: closeNotice,
+      source: args.status === STATUS.dropped ? CLOSE_SOURCE.toolDrop : CLOSE_SOURCE.toolDone,
     })
-    return { ok: true, revision: done.revision, task: taskOut(args.id), sessions: sessionsOut(done.results) }
+    return {
+      ok: true, revision: done.revision, task: taskOut(args.id), sessions: sessionsOut(done.results),
+      ...(done.taskSession === undefined ? {} : { taskSession: done.taskSession }),
+    }
   }
 
   async function settings(body) {
@@ -525,7 +542,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   }
 
   return Object.freeze({
-    view, read, readOwn, blockOwn, submitOwn, watchOwn, append, appendOwn, reportOwn, setZone, saveWatchHook,
+    view, read, readOwn, taskSession, blockOwn, submitOwn, watchOwn, append, appendOwn, reportOwn, setZone, saveWatchHook,
     checkWatchHook: (args, author) => watchHookArgs(store.read(), args, author),
     add, recoverHandoffs,
     update: updateTaskTool,

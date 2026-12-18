@@ -58,7 +58,7 @@ import { codeOf } from '../events/diagnostics.js'
 import { createHandover } from '../events/handover.js'
 import { CONNECTOR_WAKE } from '../events/wake.js'
 import { buildWakeMessage, completeWakeItems, freezeWakeMessage, verifyAdmission, wakeDigest } from './message.js'
-import { isWakeMessageId } from './queue.js'
+import { isWakeMessageId, messageIdOf } from './queue.js'
 import { MAIN_TARGET, matchesTarget, WAKE_STORE, wakeRefusal, wakeTarget } from './store.js'
 
 const HELD_REASON = Object.freeze({ unavailable: 'unavailable', briefPending: 'brief-pending' })
@@ -1119,6 +1119,60 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       return lane.bound === undefined && !lane.activating && !lane.reconciling && !lane.waitingGate && lane.backoffUntilMs <= now()
         && lane.turn === undefined && lane.frozen.size === 0 && lane.drained.size === 0 && lane.claims.size === 0
         && lane.recovery === undefined && lane.withheldRequest === undefined && lane.writes.size === 0
+    },
+    /**
+     * L06: retires one task delivery identity's queued work when its task closes: every pending, unhanded
+     * record stamped with `delivery` is settled `dismissed` with `reason` (terminal, so a replay never
+     * re-queues it), as is any still-handed handoff of that identity; an awaiting continuation of that
+     * identity is finished and its recovery forgotten. Other identities, other tasks and main are left
+     * untouched. Resolves after the durable writes with how many records and whether a continuation were
+     * cleared.
+     */
+    async retireDelivery(rawTarget, delivery, reason = REASON.deliveryRetired) {
+      if (closed) return Object.freeze({ pending: 0, continuation: false })
+      const target = wakeTarget(rawTarget)
+      const lane = lanes.get(target.sessionId)
+      const consumer = targetQueueOf(target)
+      const match = (record) => sameDelivery(record.delivery, delivery)
+      const settle = async (messageId, seqs) => {
+        if (seqs.length === 0) return 0
+        for (const seq of seqs) reasons.set(seq, reason)
+        const write = consumer.settle(messageId, OUTCOME.dismissed, seqs)
+        track(lane, write)
+        let entry
+        try { entry = await write } finally { for (const seq of seqs) reasons.delete(seq) }
+        return entry === null || entry === undefined ? 0 : entry.members.length
+      }
+      let pending = 0
+      const unhanded = consumer.pending().filter(match)
+      if (unhanded.length > 0) {
+        const seqs = unhanded.map(({ seq }) => seq)
+        pending += await settle(messageIdOf(seqs, target), seqs)
+      }
+      if (lane !== undefined) {
+        for (const messageId of [...lane.frozen.keys()]) {
+          const members = lane.queue.members(messageId)
+          const seqs = members.filter(match).map(({ seq }) => seq)
+          if (seqs.length === 0) continue
+          pending += await settle(messageId, seqs)
+          if (lane.queue.members(messageId).length === 0) forgetMessage(lane, messageId)
+        }
+      }
+      let continuation = false
+      const request = consumer.awaitingRequest()
+      if (request !== undefined && sameDelivery(request.delivery, delivery)) {
+        if (lane?.recovery?.messageId === request.messageId) lane.recovery = undefined
+        if (lane?.withheldRequest === request.messageId) lane.withheldRequest = undefined
+        const write = consumer.finishRequest(request.messageId)
+        track(lane, write)
+        await write
+        continuation = true
+      } else if (lane?.recovery !== undefined && sameDelivery(lane.recovery.delivery, delivery)) {
+        lane.recovery = undefined
+        continuation = true
+      }
+      if (lane !== undefined) postLane(lane)
+      return Object.freeze({ pending, continuation })
     },
     // A stop creates an idle edge before commit. Keep the binding and pending
     // records intact, but do not start another turn on that edge.

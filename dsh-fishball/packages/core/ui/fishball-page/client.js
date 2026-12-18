@@ -13,6 +13,11 @@ window.__ModuleLoader__.load({
       // kit.pageRoot, client.brand.js BRAND.controlAttribute) and the root `tests/client-constants-parity.test.mjs`
       // checks the copies.
       root: 'data-fishball-page', ready: 'data-fishball-session',
+      /** Root attribute while the approved view is main (not an approved task session, U13). */
+      mainView: 'data-fishball-main-view',
+      /** The client service through which the task board asks the page to show a verified task target (U13). */
+      service: 'fishballPageView',
+      view: Object.freeze({ main: 'main', task: 'task', none: 'none' }),
       reveal: 'data-fishball-reveal', navigation: 'navigation', restored: Object.freeze(['reload', 'back_forward']),
       hidden: 'data-fishball-hidden', label: 'aria-label',
       /**
@@ -266,7 +271,7 @@ window.__ModuleLoader__.load({
     })
     const HISTORY_PREVIEW = CHAT.preview
     const CHAT_RELEVANT = `${CHAT.process},${CHAT.tail},${CHAT.tailActions},${MESSAGE_ROW},${MESSAGE_BUBBLE},${CHAT.railMark},${HISTORY_PREVIEW},${OWNER_ROWS},${OWNER.bubble},${OWNER.attachments}`
-    const CHAT_WATCHED = Object.freeze([CHAT.flowKind, OWNER.flowKey, CHAT.turnOf, CHAT.hidden, CHAT.nodeKey, CHAT.railDescription, PAGE.ready, MESSAGE.final, MESSAGE.sent])
+    const CHAT_WATCHED = Object.freeze([CHAT.flowKind, OWNER.flowKey, CHAT.turnOf, CHAT.hidden, CHAT.nodeKey, CHAT.railDescription, PAGE.ready, PAGE.mainView, MESSAGE.final, MESSAGE.sent])
     /**
      * The reply's avatar follows the sidebar logo's theme (core's `brandStyle`, LOGO-BUTTON; the user,
      * 2026-11-21): the Fishball theme draws Fishball's fish, V1's FISH_MARK (tag v0.1.0
@@ -489,10 +494,10 @@ window.__ModuleLoader__.load({
         `@media ${SURFACE.motionQuery}{${root}[${PAGE.ready}][${PAGE.reveal}] ${PAGE.main}>*{transition:opacity ${springTiming}}}`,
         // Keep even newly mounted and search-revealed rows out of layout before reconciliation.
         // Native footer actions use display:flex, which otherwise overrides the hidden attribute.
-        `${root}[${PAGE.ready}] ${PAGE.main} :is(${CHAT.process},${CHAT.tailActions}[${CHAT.hidden}]){display:none!important}`,
+        `${root}[${PAGE.ready}][${PAGE.mainView}] ${PAGE.main} :is(${CHAT.process},${CHAT.tailActions}[${CHAT.hidden}]){display:none!important}`,
         // DSH's turn outline carries raw previews outside the chat node projection. Keep the
         // rail and its accessible turn-number navigation, not its unfiltered tooltip.
-        ...(CSS.supports(PAGE.hasSupport) ? [`${root}[${PAGE.ready}] ${PAGE.main} ${HISTORY_PREVIEW}{display:none!important}`] : []),
+        ...(CSS.supports(PAGE.hasSupport) ? [`${root}[${PAGE.ready}][${PAGE.mainView}] ${PAGE.main} ${HISTORY_PREVIEW}{display:none!important}`] : []),
         // Square icon buttons: DSH's sm Button is 28px high; in the rail and the bar 36px, as DSH's
         // own rail rows. Restated, not shared, with fishball-ui's `fb-ui-icon-button` (client.js):
         // this page is its own package and loads no chunk of fishball-ui's client.
@@ -1317,7 +1322,7 @@ window.__ModuleLoader__.load({
 
     const holdsChatRow = (node) => node.nodeType === Node.ELEMENT_NODE && (node.matches(CHAT_RELEVANT) || node.querySelector(CHAT_RELEVANT) !== null)
     function chatRecord(record) {
-      if (record.type === 'attributes') return record.attributeName === PAGE.ready || record.attributeName === MESSAGE.final
+      if (record.type === 'attributes') return record.attributeName === PAGE.ready || record.attributeName === PAGE.mainView || record.attributeName === MESSAGE.final
         || record.target.matches(CHAT_RELEVANT)
       return [...record.addedNodes].some(holdsChatRow) || [...record.removedNodes].some(holdsChatRow)
     }
@@ -1355,7 +1360,7 @@ window.__ModuleLoader__.load({
       }
       const descriptions = new WeakMap()
       function reconcile() {
-        const scope = document.documentElement.hasAttribute(PAGE.ready) ? document.querySelector(PAGE.main) : null
+        const scope = document.documentElement.hasAttribute(PAGE.ready) && document.documentElement.hasAttribute(PAGE.mainView) ? document.querySelector(PAGE.main) : null
         const next = new Set()
         if (scope !== null) {
           // Hidden tooltips can still supply accessible descriptions via IDREF. Drop only the
@@ -1693,6 +1698,14 @@ window.__ModuleLoader__.load({
     function mountSession(ctx, manager, gate, shortcuts, cutover, entrance) {
       const abort = new AbortController()
       const source = ctx.uiSession.adapter.current
+      // The owner-approved target being viewed when it is not main (U13): `{taskId, sessionId}` or null.
+      // It is kept apart from `manager` (always main), so the task board and manager presentation never
+      // treat a task session as the manager. Only a verified, listed session can be approved here.
+      const approved = createCell(null)
+      // The task target whose openSession has not yet been observed on screen; while one is in flight
+      // the page stays unready instead of falling back to the main view.
+      let opening = null
+      let selectionGeneration = 0
       let disposed = false
       let lookup = null
       let eventSource
@@ -1715,6 +1728,17 @@ window.__ModuleLoader__.load({
       // Whether the page is ready (PAGE.ready): the manager shown behind a protected gate.
       const ready = createCell(false)
       const shows = target => source.getSnapshot().key === target
+      const nonblank = value => typeof value === 'string' && value.trim() !== ''
+      /** Which approved view the main surface currently shows: main, an approved task session, or none. */
+      function viewOf() {
+        const shown = source.getSnapshot().key
+        const task = approved.get()
+        const mainId = manager.get()
+        if (opening !== null) return task !== null && shown === task.sessionId ? PAGE.view.task : PAGE.view.none
+        if (task !== null && shown === task.sessionId) return PAGE.view.task
+        if (mainId !== null && shown === mainId) return PAGE.view.main
+        return PAGE.view.none
+      }
       // Refresh/history restoration is a baseline, not a live switch back to Fishball.
       let restoring = PAGE.restored.includes(window.performance?.getEntriesByType?.(PAGE.navigation)[0]?.type)
       /**
@@ -1734,9 +1758,80 @@ window.__ModuleLoader__.load({
         if (disposed || target === null || gate.get() !== GATE.protected || !listed(target)) return
         selectedFor = target
         selectFailed.set(false)
+        // Explicit return to main: drop any approved task target and supersede a pending selection.
+        approved.set(null)
+        opening = null
+        selectionGeneration += 1
+        const generation = selectionGeneration
         ctx.layout.selectPanel(null)
         if (shows(target)) return
-        Promise.resolve().then(() => ctx.uiWorkspace.openSession(target)).catch(() => { if (!disposed && !shows(manager.get())) selectFailed.set(true) })
+        Promise.resolve().then(() => {
+          if (disposed || generation !== selectionGeneration) return
+          return ctx.uiWorkspace.openSession(target)
+        }).catch(() => { if (!disposed && generation === selectionGeneration && !shows(manager.get())) selectFailed.set(true) })
+      }
+      /**
+       * Show a task session the owner chose from its report (U13, Q7). `target.taskId`/`sessionId` is
+       * the board's verified current binding; the page does not locate it from titles, report text or
+       * work sessions. Approval is recorded apart from `manager`; DSH's own `openSession` is reused.
+       * An unlisted/unknown session, a closed gate or a target equal to main is refused and changes
+       * nothing: there is no fallback to main. The latest selection wins over a pending async one.
+       */
+      function openTask(target) {
+        const taskId = target?.taskId
+        const sessionId = target?.sessionId
+        if (disposed || gate.get() !== GATE.protected) return false
+        const mainId = manager.get()
+        if (!nonblank(taskId) || !nonblank(sessionId) || mainId === null || sessionId === mainId) return false
+        if (!listed(sessionId)) return false
+        const previous = approved.get()
+        const mine = Object.freeze({ taskId, sessionId })
+        approved.set(mine)
+        selectionGeneration += 1
+        ctx.layout.selectPanel(null)
+        /** The attempt failed before showing its target: restore the prior approval if it is still the owner's view. */
+        const restore = () => {
+          if (disposed || approved.get() !== mine) return false
+          approved.set(previous)
+          if (opening === mine) opening = null
+          mark()
+          return false
+        }
+        if (shows(sessionId)) {
+          opening = null
+        } else {
+          opening = mine
+          // Do not leave the previous view ready while the new target is pending: main must not accept
+          // input in the task's place if a promise-returning open has not shown the target yet.
+          mark()
+          let pending
+          try {
+            pending = ctx.uiWorkspace.openSession(sessionId)
+          } catch {
+            return restore()
+          }
+          // DSH's real openSession is synchronous; a test/renderer double may return a promise. Handle
+          // both so a refusal never leaves the target approved or reports success.
+          if (pending !== null && typeof pending === 'object' && typeof pending.then === 'function') {
+            const stillMine = () => approved.get() === mine
+            return Promise.resolve(pending).then(() => {
+              if (disposed) return false
+              if (!stillMine()) return true
+              if (!shows(sessionId)) return restore()
+              if (opening === mine) opening = null
+              mark()
+              return true
+            }, () => {
+              if (disposed) return false
+              if (!stillMine()) return true
+              return restore()
+            })
+          }
+          if (!shows(sessionId)) return restore()
+          opening = null
+        }
+        mark()
+        return true
       }
       /** The first selection of a newly known manager; select() itself waits for protection. */
       function selectOnce() {
@@ -1788,8 +1883,12 @@ window.__ModuleLoader__.load({
         watchHistory(target)
         const shown = target !== null && shows(target)
         if (shown) selectFailed.set(false)
-        const isReady = shown && gate.get() === GATE.protected
+        if (opening !== null && shows(opening.sessionId)) opening = null
+        const view = viewOf()
+        if (view === PAGE.view.main && approved.get() !== null && opening === null) approved.set(null)
+        const isReady = view !== PAGE.view.none && gate.get() === GATE.protected
         const root = document.documentElement
+        root.toggleAttribute(PAGE.mainView, view === PAGE.view.main)
         if (isReady !== root.hasAttribute(PAGE.ready)) {
           root.toggleAttribute(PAGE.reveal, isReady && !restoring)
           root.toggleAttribute(PAGE.ready, isReady)
@@ -1855,7 +1954,14 @@ window.__ModuleLoader__.load({
           // the previous manager. select() skips openSession when the main view already shows it.
           return refresh(true).then(() => { selectedFor = null; mark() })
         },
-        back() { select() },
+        back() {
+          if (manager.get() !== null) { select(); return }
+          // A transient route failure can leave main unknown while an approved task is shown; the explicit
+          // return re-reads the manager (read-only, never ensure) and selects it once known; an unavailable
+          // route waits for Retry as elsewhere on the page.
+          void refresh().then(() => { selectedFor = null; mark() })
+        },
+        openTask,
         dispose() {
           disposed = true
           abort.abort()
@@ -1866,8 +1972,10 @@ window.__ModuleLoader__.load({
           selectFailed.clear()
           answered.clear()
           ready.clear()
+          approved.clear()
           document.documentElement.removeAttribute(PAGE.ready)
           document.documentElement.removeAttribute(PAGE.reveal)
+          document.documentElement.removeAttribute(PAGE.mainView)
         },
       }
     }
@@ -2113,6 +2221,12 @@ window.__ModuleLoader__.load({
         own(shortcuts.dispose)
         const session = mountSession(ctx, manager, gate, shortcuts, cutover, entrance)
         own(session.dispose)
+        // The task board's report entry asks the page for the verified target it may show (U13); the
+        // page remains the only owner of DSH selection and of the approved-view projection.
+        const viewService = Object.freeze({ openTask: target => session.openTask(target) })
+        const provide = typeof ctx.provide === 'function' ? ctx.provide.bind(ctx)
+          : typeof ctx.reflect?.provide === 'function' ? (name, value) => ctx.reflect.provide(name, value) : null
+        if (provide) own(provide(PAGE.service, viewService))
         const statusLoad = mountStatusLoad(session, manager, gate)
         own(statusLoad.dispose)
         own(mountRemovals(ctx))

@@ -276,6 +276,8 @@ neither its requests nor its first one after a compaction carry another card.
 
 **Latest report (split task U12).** `taskboard_report_own {taskId, text, expectedVersion?}` is the task-role entry's explicit report publish. Its `taskId` is the caller's verified bound card (core's S02 guard and task-entries.js; never inferred from a session list or its order), and unknown keys, a non-string `taskId` or blank `text` are `invalid-input`. All checks run in one board write: the open card at `expectedVersion` (`not-found`, `stale`, `TASK_CLOSED`), then `task.latestReport = {text, at}` replaces only that task's previous latest report (exact text kept; no history or list) and raises the task version. Ordinary updates (note, title, status, procedure, owner decisions) spread the task and never create, replace or clear it; cards saved before U12 carry no `latestReport` and none is fabricated from notes, reviews, chat, sessions, activity or tool results. A refusal writes nothing. Success answers `{ok: true, task}` like `taskboard_read_own`, and the board view includes `latestReport` on open and closed cards. The card shows only the latest report text (with its task identifier for selection) in the open card and in the closed condensed row's details, even when there is no note; no transcript or old reports are shown.
 
+**Report navigation (split task U13).** The report on a card is its own native button, outside the card's quote action: Enter or Space opens it, a click stops at the entry and never quotes the task. The browser first asks `GET /api/fishball-taskboard/task-session?taskId=<taskId>` (owner-only connection.fetch, `service.js` `taskSession`), which reads only that card's committed `taskSessionId` from the board document and answers `{ok: true, taskId, sessionId}`; a missing/blank task id is 400 `invalid-input`, and an unknown card or a card without a current task-session binding is 409 `TASK_SESSION_UNAVAILABLE`. Nothing is located from work sessions, task titles or report text, and a refusal or failed lookup shows one outcome line and changes no session. Only the latest click's answer is used, and an unmounted board ignores it. The verified `{taskId, sessionId}` is passed to fishball-page's client service `fishballPageView.openTask`; it is a separate approved target, never the manager id. The page reuses `ctx.uiWorkspace.openSession`, supersedes any earlier pending selection, and marks the page ready only when the gate is protected and the actually displayed session is either the manager or that approved task session (`data-fishball-main-view` marks the manager view). Approved task views keep DSH's native conversation presentation and composer; the main-only process hiding, history-preview hiding and manager chat filters do not apply there. A task session is never registered as main, and the board tab and its header entry remain main-only. The page's explicit return to main (its Fishball footer control, or any selection of the manager) clears the approved target and reuses the manager selection and history subscription. Acceptance of the browser navigation and direct send is deferred to the batch run with U12's report rendering.
+
 **Own block (split task B03).** `taskboard_block_own {taskId, block: {reason, hook}, expectedVersion?}` blocks the
 caller's own card, never another: the outer `taskId` is the guard's, `block.hook.taskId` only names the task waited
 for, and `status` or `id` is `invalid-input`. The hook is exactly one `{kind: "time", at}` (a future instant, ISO with
@@ -460,6 +462,26 @@ detach commit journals every planned session (`closing`); a restart before the r
 them once in Fishball's close notice, a session whose release was pending as `unknown`, and never
 repeats a stop or release.
 
+**Approved close archive (split task L03).** Only an owner Approve of the whole task (not a step
+review, and only once its version, review and final procedure checks pass and its status change
+applies) closes the task Session as well as its workers. After the work-session releases, the
+close calls core's board-only `fishballInstance.taskSessions.archive({taskId, sessionId})` with the
+original committed task Session id; core first retires that task generation's queued wakes and continuation
+(the same `retireDelivery` path L06 uses for abandonment) and then calls DSH's
+`workspaceRegistry.archiveSession(sessionId, {stopActivity: true})` and verifies the id is listed
+in `archivedSessionIds` afterwards. DSH stops the Session's running turn, jobs, subagents and
+active matching schedules natively; paused and ended schedules are left to their native lifecycle
+and are never paused, resumed, rebuilt or deleted by the board. The detach commit records the
+archive stage as `archive: {sessionId, outcome: 'pending'}` with the work-session outcomes; just
+before the call the journal records `phase: 'archiving'`, and on success records `outcome: 'archived'` and
+clears the journal with the final record. A refused, unavailable or unverified archive leaves the
+task done but the close incomplete: the approval rejects with `TASK_ARCHIVE_INCOMPLETE` and the
+journal keeps `phase: 'archive-failed'` and `archive: {sessionId, outcome: 'failed', code}` (the
+answer carries `sessionId`, `outcome: 'failed'` and `archiveCode`); close
+recovery does not clear or report a pending/failed archive as complete. On success the owner
+approve answer carries `archive: {sessionId, outcome: 'archived'}`; step approvals and stale
+approvals never archive the task Session and leave other tasks untouched.
+
 **Closing admission (split task L00).** After the close's qualification check passes and before its first
 asynchronous stop, a whole-task close writes a durable early marker in `closing` (`phase: 'closing'`, the
 task's committed Session binding and generation, no session outcomes yet); a refusal before the detach
@@ -481,6 +503,32 @@ delivery without editing or deleting the schedule. A whole-task close also calls
 `restoreInput(taskId, true)` on a refused or overtaken close (restoring held same-generation foreign input)
 or `restoreInput(taskId, false)` when the close stands. Only a verified owner reopen (L07/L08) changes the
 board's open state and advances the generation.
+
+**Closing a task's own Session (split task L06).** A whole-task close through either abandonment entry — the
+owner's Drop (`source: 'owner-drop'`) and Fishball's `taskboard_update` to `dropped` (`source: 'tool-drop'`) — keeps
+its own permission, state and `expectedVersion` checks, then records that trusted `source`, the committed
+`taskSessionId` and the `generation` in the early closing marker and the detach journal. While still closing it
+first suspends the task Session's inbox (`taskSessions.withdrawInput`), then stops its current activity through the
+board-only `fishballInstance.taskSessions.stopActivity(taskId)` (a bound original Session's live running Agent is
+cancelled with a hook cause, its inbox discarded, and idleness awaited; `{ok: true, taskId, sessionId, stopped}`,
+`stopped: false` for idle and `sessionId: null` for cold or no Session), and only then withdraws the task's open
+cards (`taskCards.withdrawTask`) while the task still owns its binding; a late answer is refused `expired`. The
+work sessions then follow the shared stop → detach commit → release order above (each binding stopped by its
+`targetId` and `endpointEpoch`, released only after detach when its stop succeeded; a failed release leaves the
+outcome `stopped`, never `released`). When the detach commit stands for an abandonment close, core's board-only
+`taskSessions.archiveTask(taskId)` first retires this generation's queued wakes and `awaitingRequest` continuation
+(`delivery {taskId, generation}`; other tasks, generations and main stay untouched; replays of the retired keys
+cannot re-queue) and then calls DSH's native `workspaceRegistry.archiveSession(sessionId, {stopActivity: true})`,
+answering `{ok: true, taskId, sessionId, generation, cleared: {pending, continuation}, archive: {attempted, archived,
+code?}}`; `archived` is true only when DSH's `archivedSessionIds` names the Session, and a failed, unlisted or
+unavailable archive is never reported as archived. The close journals the task-session `stop`, `cleared` and
+`archive` results separately from the work bindings (`closing.taskSession`) and returns them as `taskSession`
+beside `sessions`; a task without its own Session reports `stop: 'unbound'` and an un-attempted archive without
+calling the members (a bound but cold Session, which core answers with `sessionId: null`, reports `idle`), and an
+older core without them records `unknown` / un-attempted instead of failing or
+claiming success. The dropped card keeps its original `taskSessionId`, history and id; an overtaken or refused
+close archives nothing. DSH stops active plans itself during the forced archive (paused and ended native plans
+stay as DSH leaves them; Fishball does not edit or delete schedules).
 
 **Work task:**
 
@@ -599,8 +647,17 @@ or its review ID, never the board revision. Edits to unrelated tasks do not inva
   is refused (the task is `in_progress` now) and queues no second notice. A Project move or a title or note
   edit does not make it refuse.
 - **Approve** (`POST …/approve {taskId, expectedVersion, reviewId, feedback?}`): the same review and
-  session checks as Send back, plus the task version; then `done` via the shared close and one
-  information-only notice in Fishball's next wake.
+  session checks as Send back, plus the task version; then `done` via the shared close (L03: its
+  original task Session archived with `stopActivity: true` and verified, answer `archive` when so)
+  and one information-only completion fact for main (`owner:<reviewId>`, `recipient: 'main'`, `closed: true`).
+  Its rendered form names only the finished task and that its final review was approved: worker transcripts,
+  chat, tool output, owner feedback and follow-up instructions never enter it. Approvals inside one quiet
+  window are taken as one main batch by the wake queue, so main gets one turn with each task's ID once; a retry
+  reuses the same `owner:<reviewId>` key, and each member settles separately. A failed archive or unfinished
+  close keeps the fact durable (`completionPending`) but unpublished until the close record commit; another task's
+  close never releases it, and L09 recovery settles it under the same key, never announcing completion early. On success the accepted
+  `whatToReview`/`howToVerify` stay readable as `approvedReview`; a failed archive rejects
+  `TASK_ARCHIVE_INCOMPLETE` with the unfinished close journal kept.
 - There is no hard delete of a task: an abandoned task is dropped and keeps its history.
 
 ## 4. The UI (Fishball page only)
@@ -663,6 +720,11 @@ Reopen, Send back and deleting a Project. The approved mockup is the
   as a Markdown blockquote of the sent message. A click never sends, never navigates and never
   changes the task; a refusal says "Can't add a quote to this composer right now." Fishball's guide
   says how to read such a quote (§3).
+- **Latest report.** A card (open or closed details) with a published report shows its one latest
+  report as a native button. Clicking it, or pressing Enter/Space while it has focus, looks up that
+  card's current task-session binding by task id and opens that session in Fishball's page so the owner
+  can speak to it directly; an invalid, missing or unlisted binding shows a refusal line and never
+  opens another task or main. The button does not quote the card (U13).
 - **Drop** (open cards) and **Reopen** (closed tasks): a quiet icon button that becomes **Cancel** in
   the very same slot while its short confirmation (Drop) or its one-line "Why reopen / how to continue
   (required)" field (Reopen, disabled while it is blank; Enter confirms, Escape cancels) is open (§3.1).
@@ -688,18 +750,20 @@ Reopen, Send back and deleting a Project. The approved mockup is the
 | Route | Body → answer |
 |---|---|
 | `GET /api/fishball-taskboard/board?tz=<IANA>` | the board view (the same value as `taskboard_read` of the whole board); a valid `tz` is stored as the owner's zone |
-| `POST /api/fishball-taskboard/approve` | `{taskId, expectedVersion, reviewId, feedback?}` → `{ok, revision, task, sessions}` (§3.1) |
+| `POST /api/fishball-taskboard/approve` | `{taskId, expectedVersion, reviewId, feedback?}` → `{ok, revision, task, sessions, archive?}` (§3.1; `archive: {sessionId, outcome: 'archived'}` when the whole task's Session was archived) |
 | `POST /api/fishball-taskboard/send-back` | `{taskId, reviewId, feedback}` → `{ok, revision, task}` (§3.1) |
 | `POST /api/fishball-taskboard/drop` | `{taskId, expectedVersion}` → `{ok, revision, task, sessions:[{bindingId, sessionId, targetId, outcome}]}` with outcome `released`, `stopped`, `detached` or `failed` (§3.1) |
 | `POST /api/fishball-taskboard/reopen` | `{taskId, expectedVersion, instruction}` → `{ok, revision, task}` (§3.1) |
 | `POST /api/fishball-taskboard/project/delete` | `{id}` → `{ok, revision, preview}`; `{id, confirm_token}` → `{ok, revision, deleted}` (the shapes of §3 Projects) |
 | `POST /api/fishball-taskboard/settings` | exactly one of `{updaterModel: null|{provider, model}}`, `{resume: true}` |
 | `GET /api/fishball-taskboard/models` | `{ok, models:[{provider, model, providerName, name}]}` (Fishball's own DSH catalog) |
+| `GET /api/fishball-taskboard/task-session?taskId=<id>` | `{ok, taskId, sessionId}`: that card's current committed task-session binding (U13); 400 `invalid-input` for a blank/missing id, 409 `TASK_SESSION_UNAVAILABLE` for an unknown or unbound card |
 | `GET /api/fishball-taskboard/events` | SSE board frames (fallback when the page stream is absent): each frame is the board view itself, carrying `managerSessionId` at its top level (the page stream's frame wraps it as `{managerSessionId, board}`) |
 
 Errors: 400 `invalid-input`/`limit-reached` with `field`, and `DEFAULT_PROJECT`; 404 `not-found` and
 `PROJECT_NOT_FOUND`; 409 `stale`, the transition codes of §3.1, the review codes above and
-`PROJECT_DELETING`; 503 `board-unavailable` without compatible core or with an unwritable board. The
+`PROJECT_DELETING`; 503 `board-unavailable` without compatible core or with an unwritable board, and
+`TASK_ARCHIVE_INCOMPLETE` when an approval cannot archive its task Session (with `sessionId`, `outcome` and `archiveCode`). The
 board is also the page-stream topic `fishball-taskboard`, frame `{managerSessionId, board}`; any
 content change, an empty new Project included, raises the revision and publishes a frame.
 

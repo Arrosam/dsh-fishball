@@ -70,7 +70,7 @@ import { createManagerService, RETIRED_MAIL } from '../manager/service.js'
 import { createManagerSession } from '../manager/session.js'
 import { applyTaskPersona } from '../manager/persona.js'
 import { createCommitGate } from '../manager/commit-gate.js'
-import { createTaskSessionResumer, createTaskSessions } from '../manager/task-session.js'
+import { TASK_SESSION, createTaskSessionResumer, createTaskSessions } from '../manager/task-session.js'
 import { createTaskHandoff } from '../manager/task-handoff.js'
 import { TASK_BRIEF_GATE, createTaskBriefGate } from '../manager/task-brief-gate.js'
 import { createTaskModels } from '../manager/task-model.js'
@@ -89,7 +89,7 @@ import { createTaskTools } from '../task-tools.js'
 import { OWN_SCHEDULE } from '../schedule/constants.js'
 import { openScheduleOwners } from '../schedule/store.js'
 import { createOwnSchedules } from '../schedule/tools.js'
-import { MCP, TASK_TOOL } from '../../contracts/constants.js'
+import { MCP, REASON, TASK_TOOL } from '../../contracts/constants.js'
 import { connectorSourceView, createWakeDriver, restoredMessages, WAKE_DRIVER } from '../wake-queue/driver.js'
 import { BOARD_QUEUE, createBoardQueue, createTaskTurns } from '../wake-queue/board.js'
 import { createDirectChannels, DIRECT_CHANNELS } from '../wake-queue/channels.js'
@@ -306,13 +306,86 @@ export async function apply(ctx, config) {
     if (live === undefined) return 0
     return restore ? taskGate.restore(live) : taskGate.discard(live)
   }
+  // L06: a whole-task close's task-session lifecycle through the board-only taskSessions member. The task's original
+  // Session is the binding the board committed (never a looked-up worker); its turn is cancelled with a hook cause,
+  // and its archive is DSH's own forced archive (stopActivity:true), after this generation's wakes are retired.
+  /** The committed task Session id of `taskId` from the held board port, or null when unbound/unreadable. */
+  const boundTaskSession = (taskId) => {
+    try {
+      const held = taskPorts.port()
+      const sessionId = typeof held?.taskSessionIdFor === 'function' ? held.taskSessionIdFor(taskId) : null
+      return typeof sessionId === 'string' && sessionId !== '' ? sessionId : null
+    } catch { return null }
+  }
+  /** The task's committed generation from the held board port, else the first generation. */
+  const taskGeneration = (taskId) => {
+    try {
+      const held = taskPorts.port()
+      const standing = typeof held?.taskStanding === 'function' ? held.taskStanding(taskId) : null
+      return Number.isSafeInteger(standing?.generation) ? standing.generation : TASK_SESSION.firstGeneration
+    } catch { return TASK_SESSION.firstGeneration }
+  }
+  /** Retire this task generation's pending wakes and continuation; a queue failure is logged and leaves old wakes gated. */
+  const retireTaskWakes = async (taskId, sessionId, generation) => {
+    try {
+      return await driver.retireDelivery(taskTarget(sessionId), { taskId, generation }, REASON.deliveryRetired)
+    } catch (error) {
+      wakeLog?.warn(MAIN.text.failed, MAIN.text.taskWakeRetire, codeOf(error))
+      return { pending: 0, continuation: false }
+    }
+  }
+  const taskClose = Object.freeze({
+    async stopActivity(taskId) {
+      const sessionId = boundTaskSession(taskId)
+      if (sessionId === null) return { ok: true, taskId, sessionId: null, stopped: false }
+      const live = liveTaskAgent(taskId)
+      if (live === undefined) return { ok: true, taskId, sessionId: null, stopped: false }
+      if (live.status !== TASK_SESSIONS.agent.running) return { ok: true, taskId, sessionId, stopped: false }
+      live.cancel(TASK_SESSIONS.cancel)
+      await live.whenIdle()
+      return { ok: true, taskId, sessionId, stopped: true }
+    },
+    async archiveTask(taskId) {
+      const sessionId = boundTaskSession(taskId)
+      const generation = taskGeneration(taskId)
+      if (sessionId === null) {
+        return {
+          ok: true, taskId, sessionId: null, generation, cleared: { pending: 0, continuation: false },
+          archive: { attempted: false, archived: false, code: TASK_SESSIONS.archiveError.unavailable },
+        }
+      }
+      const cleared = await retireTaskWakes(taskId, sessionId, generation)
+      const archive = { attempted: false, archived: false }
+      const registry = ctx.get(TASK_SESSIONS.services.workspaceRegistry)
+      if (typeof registry?.archiveSession === 'function') {
+        archive.attempted = true
+        try {
+          await registry.archiveSession(sessionId, TASK_SESSIONS.archiveOptions)
+          const archived = registry.archivedSessionIds
+          archive.archived = Array.isArray(archived) && archived.includes(sessionId)
+          if (!archive.archived) archive.code = TASK_SESSIONS.archiveError.unverified
+        } catch (error) {
+          archive.code = error?.code ?? error?.name ?? TASK_SESSIONS.archiveError.failed
+        }
+      } else {
+        archive.code = TASK_SESSIONS.archiveError.unavailable
+      }
+      return { ok: true, taskId, sessionId, generation, cleared: { pending: cleared.pending, continuation: cleared.continuation === true }, archive }
+    },
+    /** L03: retire the approved task generation's wakes before the native approval archive runs. */
+    async retireWakes(taskId) {
+      const sessionId = boundTaskSession(taskId)
+      if (sessionId === null) return { pending: 0, continuation: false }
+      return retireTaskWakes(taskId, sessionId, taskGeneration(taskId))
+    },
+  })
   const taskHandoff = createTaskHandoff(ctx, {
     sessions: taskSessionControls,
     port: taskPorts.port,
     gate: briefGate,
     logger,
   })
-  const taskSessions = createTaskSessionsMember(ctx, taskHandoff, suspendTaskInput, restoreTaskInput)
+  const taskSessions = createTaskSessionsMember(ctx, taskHandoff, suspendTaskInput, restoreTaskInput, taskClose)
   ctx.effect(() => () => { briefGate.close(); driver.close(); session.close(); service.close() })
   await service.start()
   const legacy = service.legacyJournal()

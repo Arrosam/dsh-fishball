@@ -12,12 +12,16 @@ export const BOARD_QUEUE = Object.freeze({ member: 'boardQueue' })
 
 /**
  * Who a board fact is published to, kept on the fact (its `recipient`) in the same commit that records it, so a retried
- * publication goes where the first attempt went. Absent: main, through `manager.enqueueWake`. `task` (split task L02):
+ * publication goes where the first attempt went. `main` (L04: a final approval's completion fact) or absent: main,
+ * through `manager.enqueueWake`. `task` (split task L02):
  * only the fact's task's own Session, through core's `boardQueue.enqueueForTask`; never main, not even on a failure.
  * Split task B04: every fact the board derives for a task with its own Session (board-context.js derive) is `task`.
  * Split task A04: a watch fire notice (watches.js fire) is `task` too, addressed by card id with no main fallback.
  */
-export const FACT_RECIPIENT = Object.freeze({ task: 'task' })
+export const FACT_RECIPIENT = Object.freeze({ main: 'main', task: 'task' })
+
+/** L04: internal marker on a final approval's fact until its close is fully recorded (including a verified archive). */
+export const COMPLETION = Object.freeze({ pending: 'completionPending' })
 
 export const SCHEDULE = Object.freeze({
   /** Recheck a distant deadline in steps so a woken machine sees clock changes. */

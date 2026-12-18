@@ -8,11 +8,13 @@
  */
 import * as base from '../system/fake-core.mjs'
 import { FAKE_CORE } from '../system/constants.mjs'
+import { archiveStandIn } from '../l03/archive-standin.mjs'
 
 export const name = base.name
 
-function taskSessions() {
+function taskSessions(archive) {
   return Object.freeze({
+    ...archive.taskSessions,
     async create(request) {
       const state = globalThis[FAKE_CORE.stateKey]?.b07
       if (typeof state?.create !== 'function') throw new Error('fbtest B07 taskSessions.create is not ready')
@@ -34,11 +36,12 @@ function taskCards() {
 }
 
 export function apply(ctx) {
+  const archive = archiveStandIn()
   // Only the provide of fishballInstance changes; every other member of the row context stays the real one.
   const view = new Proxy(ctx, {
     get(target, key) {
       if (key !== 'provide') return Reflect.get(target, key)
-      return (service, value, ...rest) => target.provide(service, service === FAKE_CORE.service ? Object.freeze({ ...value, taskSessions: taskSessions(), taskCards: taskCards() }) : value, ...rest)
+      return (service, value, ...rest) => target.provide(service, service === FAKE_CORE.service ? Object.freeze({ ...value, taskSessions: taskSessions(archive), taskCards: taskCards() }) : value, ...rest)
     },
   })
   return base.apply(view)

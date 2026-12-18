@@ -145,10 +145,13 @@ test('P01-TB-GROUP-MAIN grouped main wake on two session-bound task owner notice
   }
   const approvals = w.core.main.records.filter((record) => String(record.key).startsWith('owner:review:'))
   assert.equal(approvals.length, 2, 'two owner approval notices on main\'s lane: ' + json(w.core.main.records.map((r) => r.key)))
+  const approvalTexts = approvals.map((record) => presentBatch([record]))
   const approvalText = presentBatch(approvals)
+  assert.equal(approvalTexts.every((text) => /Review approved|approved|acceptance/i.test(text) && /information only/i.test(text)), true, 'each approval renders as a standalone completion fact: ' + json(approvalTexts))
   assert.match(approvalText, /approved|acceptance/i, 'approval notice text: ' + approvalText)
-  assert.equal(/Call taskboard_read_own|taskboard_submit_own|taskboard_block_own|taskboard_watch_own/.test(approvalText), false, 'main approval notice offers no task-only operations: ' + approvalText)
-  assert.match(approvalText, /Call taskboard_read for the whole board|Call taskboard_read\b/, 'main approval notice carries main\'s tail: ' + approvalText)
+  assert.equal(/^Task board: \d+ tasks? needs? your follow-up\./m.test(approvalText), false, 'L04 approval completion facts are standalone, with no grouped main head: ' + approvalText)
+  assert.equal(/Call taskboard_read/.test(approvalText), false, 'L04 approval completion facts carry no taskboard_read closing: ' + approvalText)
+  assert.equal(/Call taskboard_read_own|taskboard_submit_own|taskboard_block_own|taskboard_watch_own|taskboard_update|session_start|Options:/.test(approvalText), false, 'approval completion facts carry no task role text or options: ' + approvalText)
 
   // Two session-bound tasks dropped then reopened by the owner: two waking owner instruction records on main's lane.
   const a = await w.add('reopen A')
