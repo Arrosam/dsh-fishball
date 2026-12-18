@@ -151,7 +151,7 @@ row(world, 'TBT-EP-03', 'watch on work', 'v4: a watch payload on a work task (in
 
 // v4 §1.2: a watching task has two statuses; its table refuses every work status, and sessions never move or lock it.
 const WATCH_CELLS = Object.freeze([STATUS.inProgress, STATUS.blocked, STATUS.awaitingReview, STATUS.done].map((to) => ['watching → ' + to, to, CODE.notAllowed]))
-row(world, 'TBT-DT-05', 'watching table', 'v4: a watching task lists kind watching and allowed = ' + json(WATCH_TABLE.watching) + ' in the view and taskboard_read; ' + WATCH_CELLS.map(([label]) => label).join(', ') + ' are STATUS_TRANSITION_NOT_ALLOWED and change nothing; watching → watching without a watch is refused; with watch {hookId} it re-arms (a new arm, state armed, version + 1); → dropped is allowed; a dropped one lists allowed [] and refuses watching / done', async (tb) => {
+row(world, 'TBT-DT-05', 'watching table', 'v4: a watching task lists kind watching and allowed = ' + json(WATCH_TABLE.watching) + ' in the view and taskboard_read; ' + WATCH_CELLS.map(([label]) => label).join(', ') + ' are STATUS_TRANSITION_NOT_ALLOWED and change nothing; watching → watching without a watch is refused; (A02) main\'s watching → watching with watch {hookId} is task-not-owned and changes nothing; → dropped is allowed; a dropped one lists allowed [] and refuses watching / done', async (tb) => {
   const made = await tb.watchTask({ title: FIXTURE.title('watching table') })
   const { id } = made
   assert.deepEqual([made.task.kind, made.task.status, made.task.watch?.state], [KIND.watching, STATUS.watching, WATCH.state.armed], 'created armed: ' + json(made.task))
@@ -168,17 +168,20 @@ row(world, 'TBT-DT-05', 'watching table', 'v4: a watching task lists kind watchi
   const before = await tb.task(id)
   assert.equal((await tb.tool(TOOL.update, { id, status: STATUS.watching }))?.ok, false, 'watching → watching needs a watch')
   assert.equal((await tb.task(id)).version, before.version, 'that refusal changes nothing')
-  await tb.ok(TOOL.update, { id, status: STATUS.watching, watch: { hookId: made.hook.id } })
-  const rearmed = await tb.task(id)
-  assert.deepEqual([rearmed.status, rearmed.watch?.state, rearmed.watch?.hookId, rearmed.version], [STATUS.watching, WATCH.state.armed, made.hook.id, before.version + 1], json(rearmed))
-  assert.notEqual(rearmed.watch.id, before.watch.id, 'a re-arm is a new arm')
+  // Updated, A02: main's watching → watching with watch {hookId} is refused task-not-owned (only the card's own task
+  // Session re-arms it, through taskboard_watch_own: a02-watch-own) and changes nothing.
+  const out = await tb.tool(TOOL.update, { id, status: STATUS.watching, watch: { hookId: made.hook.id } })
+  assert.deepEqual([out?.ok, out?.code], [false, CODE.taskNotOwned], 'main\'s re-arm: ' + json(out))
+  const kept = await tb.task(id)
+  assert.deepEqual([kept.version, kept.watch?.id, kept.watch?.state], [before.version, before.watch.id, WATCH.state.armed], 'nothing changes: ' + json(kept.watch))
   await tb.ok(TOOL.update, { id, status: STATUS.dropped })
   const dropped = (await tb.board()).tasks.find((t) => t.id === id)
   assert.deepEqual([dropped.status, dropped.allowed], [STATUS.dropped, WATCH_TABLE.dropped], json(dropped))
-  for (const to of [STATUS.watching, STATUS.done]) {
-    const out = await tb.tool(TOOL.update, to === STATUS.watching ? { id, status: to, watch: { hookId: made.hook.id } } : { id, status: to })
-    refused(out, CODE.notAllowed, { taskId: id, from: STATUS.dropped, to })
-  }
+  refused(await tb.tool(TOOL.update, { id, status: STATUS.done }), CODE.notAllowed, { taskId: id, from: STATUS.dropped, to: STATUS.done })
+  // A02 names no order between its rule and the table here: a dropped card's re-arm is refused either way.
+  const rearm = await tb.tool(TOOL.update, { id, status: STATUS.watching, watch: { hookId: made.hook.id } })
+  assert.ok(rearm?.ok === false && [CODE.notAllowed, CODE.taskNotOwned].includes(rearm.code), 'dropped → watching refused: ' + json(rearm))
+  assert.equal((await tb.task(id)).status, STATUS.dropped)
 })
 row(world, 'TBT-DT-06', 'watching × sessions', 'v4: sessions never move a watching task: an attached session that runs, then waits on the owner, leaves it watching (no in_progress, no blocked / waiting_for_owner, version unchanged) and locks nothing (allowed stays [dropped], no lock); dropping it while one runs is allowed', async (tb) => {
   const { id } = await tb.watchTask({ title: FIXTURE.title('watching sessions') })

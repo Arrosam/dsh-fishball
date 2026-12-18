@@ -1,10 +1,11 @@
 // A dependency on a watching task (README "Decisions taken in the build", §2.4; LEAD): it resolves when the watch
 // fires (timer, time, taskDone, poll), in the fire's own commit and wake; blocking on a fired (not re-armed) watch is
 // refused like blocking on a done task; a re-arm does not block unlocked dependents again; a dropped watching task
-// leaves them pending. Unit rows over the scheduler and the service.
+// leaves them pending. Unit rows over the scheduler and the service. Updated, A02: the arms and re-arms these rows
+// need are seeded (./watch-seed.mjs), since only a watching card's own task Session may arm it.
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { BLOCK, CODE, EVIDENCE, HOOK_DEF, KIND, REVIEW, START, STATUS, WAKE, TEST_INTERVAL_MS, WATCH_CAUSE, WATCH_STATE, json, refused, v4World } from './v4-support.mjs'
+import { BLOCK, CODE, EVIDENCE, HOOK_DEF, KIND, REVIEW, START, STATUS, WAKE, TEST_INTERVAL_MS, WATCH_CAUSE, WATCH_STATE, answer, json, refused, v4World } from './v4-support.mjs'
 
 /** A watching task with a dependent blocked on it and a bystander blocked on a far time hook. */
 async function watched(w, hook, extra = {}) {
@@ -121,7 +122,9 @@ test('TB4-DF-EP-01: blocking on a watching task: armed is accepted; fired and no
     refused(await w.add([{ title: 'fbtest df ep c', status: STATUS.blocked, block: BLOCK.dependency(target) }]), CODE.invalidInput, 'tasks[0].block.hook.taskId')
     assert.equal(w.doc(), before, 'nothing written')
   }
-  await w.ok({ id: watchId, status: STATUS.watching, watch: { hookId: w.task(watchId).watch.hookId } })
+  // Updated, A02: only the card's own task Session may arm it (main's re-arm is refused task-not-owned); the re-arm,
+  // a precondition here, is seeded in the stored board.
+  await w.seedArm(watchId, { hookId: w.task(watchId).watch.hookId })
   await w.ok({ id: b, status: STATUS.blocked, block: BLOCK.dependency(watchId) })
   assert.equal(w.task(b).block.unlockedAt, undefined, 'pending on the re-armed watch')
 })
@@ -132,7 +135,9 @@ test('TB4-DF-ST-04: a re-arm does not block an unlocked dependent again: it stay
   await w.stop()
   const unlockedAt = w.task(f.dependent).block.unlockedAt
   assert.ok(unlockedAt != null, 'precondition: unlocked')
-  await w.ok({ id: f.watchId, status: STATUS.watching, watch: { hookId: w.task(f.watchId).watch.hookId } })
+  // Updated, A02: only the card's own task Session may arm it (main's re-arm is refused task-not-owned); the re-arm,
+  // a precondition here, is seeded in the stored board.
+  await w.seedArm(f.watchId, { hookId: w.task(f.watchId).watch.hookId })
   const mark = w.notices.length
   await w.stop()
   assert.equal(w.task(f.dependent).block.unlockedAt, unlockedAt)
@@ -172,10 +177,17 @@ test('TB4-DF-EP-02: a taskDone watch cannot take a watching task as its source (
   // Updated, A01: creation is taskboard_add of an unarmed card; its first arm by write_watch_hook {taskId} stands for
   // the creation path the old {task} argument had.
   const created = await w.addOne('fbtest df bad', { kind: KIND.watching, status: STATUS.watching })
+  // Updated, A02: main may arm no watching card, so main's paths are refused task-not-owned before the source is looked
+  // at; no tool arms a taskDone watch any more, so the source rule is shown on the board's own arm (the seeded arm).
   for (const args of [{ taskId: created, sourceTaskId: other }, { taskId: id, sourceTaskId: other }]) {
     const before = w.doc()
-    refused(await w.writeWatch(args, HOOK_DEF.taskDone('fbtest df bad source 2')), CODE.invalidInput, 'watch.taskId')
+    refused(await w.writeWatch(args, HOOK_DEF.taskDone('fbtest df bad source 2')), CODE.taskNotOwned)
     assert.equal(w.doc(), before, json(args))
   }
-  refused(await w.update({ id, status: STATUS.watching, watch: { hookId: hook.id, taskId: other } }), CODE.invalidInput, 'watch.taskId')
+  refused(await w.update({ id, status: STATUS.watching, watch: { hookId: hook.id, taskId: other } }), CODE.taskNotOwned)
+  for (const target of [created, id]) {
+    const before = w.doc()
+    refused(await answer(() => w.seedArm(target, { hookId: hook.id, sourceTaskId: other })), CODE.invalidInput, 'watch.taskId')
+    assert.equal(w.doc(), before, 'nothing saved: ' + target)
+  }
 })

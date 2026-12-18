@@ -74,6 +74,8 @@ const { taskEntries } = await importBound(path.join(import.meta.dirname, '..', '
 /** The L02 oracle (the lead's requirements of 2026-12-19; docs Roles). */
 const L02 = Object.freeze({
   tool: 'taskboard_submit_own', read: 'taskboard_read_own', block: 'taskboard_block_own',
+  /** A02: the task table's fourth entry, the own watch of a watching task. */
+  watch: 'taskboard_watch_own',
   /** Declared fields; board tool fields are free JSON, never schema-required (the lead): a missing review is refused at run time. */
   parameters: Object.freeze(['expectedVersion', 'review', 'taskId']),
   reviewIdPrefix: 'review:', kind: 'final', textMax: 2000, feedbackMax: SEND_BACK.feedbackMax,
@@ -527,7 +529,7 @@ row(world, 'L02-1', 'submit, send back, resubmit', 'ST awaiting_review → in_pr
   assert.deepEqual(await tb.noticesOf(A.id, m.notices), [], 'and still nothing after the resubmission')
 })
 
-row(world, 'L02-2', 'refusals and tool set', 'EP: A\'s submit with B\'s taskId, no taskId, a status (awaiting_review, done, dropped) or an id is refused and writes, wakes and queues nothing; a task sees exactly the own read, block and submit (no approve), main none of them', async (tb) => {
+row(world, 'L02-2', 'refusals and tool set', 'EP: A\'s submit with B\'s taskId, no taskId, a status (awaiting_review, done, dropped) or an id is refused and writes, wakes and queues nothing; a task sees exactly the own read, block, submit and (A02) watch (no approve), main none of them', async (tb) => {
   const A = await boundTask(tb, 'l02 A')
   const B = await boundTask(tb, 'l02 B')
   await tb.quiet()
@@ -554,9 +556,9 @@ row(world, 'L02-2', 'refusals and tool set', 'EP: A\'s submit with B\'s taskId, 
 
   const params = await tb.call('toolParameters', { sessionId: A.session, name: L02.tool })
   assert.deepEqual(Object.keys(params?.properties ?? {}).sort(), [...L02.parameters], json(params))
-  const ownTools = [L02.read, L02.block, L02.tool]
+  const ownTools = [L02.read, L02.block, L02.tool, L02.watch]
   const names = [...TOOLS, ...ownTools]
-  assert.deepEqual(await tb.call('visibleTools', { sessionId: A.session, names }), Object.fromEntries(names.map((n) => [n, ownTools.includes(n)])), 'a task: the own read, block and submit only')
+  assert.deepEqual(await tb.call('visibleTools', { sessionId: A.session, names }), Object.fromEntries(names.map((n) => [n, ownTools.includes(n)])), 'a task: the own read, block, submit and (A02) watch only')
   assert.deepEqual(await tb.call('visibleTools', { sessionId: tb.manager, names }), Object.fromEntries(names.map((n) => [n, !ownTools.includes(n)])), 'main: the ten tools, no own tool')
   assert.deepEqual([...new Set((await tb.call('coreTaskRoles')).taskTools)].sort(), [...ownTools].sort(), 'every task tool registration (no approve operation exists)')
 })

@@ -89,7 +89,8 @@ test('TB4-WK-ST-04: an armed watching task is quiet; when it fires, alone, it wa
     assert.ok(entry.includes(part), 'the fired entry has ' + json(part) + ':\n' + entry)
   }
   await stopsWake(w, id, true, 'fired')
-  await w.ok({ id, status: STATUS.watching, watch: { hookId: task.watch.hookId } })
+  // Updated, A02: only the card's own task Session may arm it; the re-arm, a precondition here, is seeded.
+  await w.seedArm(id, { hookId: task.watch.hookId })
   assert.equal(w.task(id).watch.state, WATCH_STATE.armed)
   await stopsWake(w, id, false, 're-armed (due after three gaps)')
   await w.stop()
@@ -183,7 +184,8 @@ test('TB4-WK-ST-07: Reopen of a dropped watching task: watching with no arm; it 
   assert.deepEqual([task.kind, task.status, task.watch?.state === WATCH_STATE.armed], ['watching', STATUS.watching, false], json(task))
   const first = await ownerInstruction(w, id, instruction, mark)
   assert.ok(first.includes(WAKE.unarmedWhy), first)
-  await w.ok({ id, status: STATUS.watching, watch: { hookId } })
+  // Updated, A02: only the card's own task Session may arm it; the re-arm, a precondition here, is seeded.
+  await w.seedArm(id, { hookId })
   await stopsWake(w, id, false, 're-armed')
 })
 

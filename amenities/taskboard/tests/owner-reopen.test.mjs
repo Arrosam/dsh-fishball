@@ -81,7 +81,7 @@ row(world, 'TBO-BVA-13', 'valid instructions', 'POST reopen of a done task with 
 })
 // v4 "Decisions taken in the build": the owner may reopen a dropped watching task; it is watching with no arm and wakes
 // Fishball with the instruction until Fishball re-arms or drops it.
-row(world, 'TBO-ST-14', 'reopen watching', 'v4: POST reopen of a dropped watching task: 200, kind watching and status watching with no armed watch (watch absent or not armed), version + 1, the owner line; one wake whose entry is the watching head with the Why "' + WATCH_WAKE.unarmed + '" and the instruction; re-armed by Fishball (status watching + watch {hookId}) it is armed and wakes no more', async (tb) => {
+row(world, 'TBO-ST-14', 'reopen watching', 'v4: POST reopen of a dropped watching task: 200, kind watching and status watching with no armed watch (watch absent or not armed), version + 1, the owner line; one wake whose entry is the watching head with the Why "' + WATCH_WAKE.unarmed + '" and the instruction; re-armed (updated, A02: a seeded re-arm, as only its own task Session may arm it) it is armed and wakes no more', async (tb) => {
   const made = await tb.watchTask({ title: FIXTURE.title('reopen watching') })
   await tb.ok(TOOL.update, { id: made.id, status: STATUS.dropped })
   await tb.quiet()
@@ -100,7 +100,9 @@ row(world, 'TBO-ST-14', 'reopen watching', 'v4: POST reopen of a dropped watchin
   assert.ok(lines?.[0].startsWith(WATCH_WAKE.head(made.id, after.title)), 'the watching head: ' + wakes[0].text)
   assert.ok(lines.some((l) => l.includes(WATCH_WAKE.unarmed)), 'the Why of an unarmed watching task: ' + wakes[0].text)
   assert.ok(wakes[0].text.includes(JSON.stringify(instruction)), 'the instruction: ' + wakes[0].text)
-  await tb.ok(TOOL.update, { id: made.id, status: STATUS.watching, watch: { hookId: made.hook.id } })
+  // Updated, A02: only the card's own task Session may arm it (main's re-arm is refused task-not-owned); the re-arm, a
+  // precondition here, is seeded in the stored board.
+  await tb.rearmByHook(made.id, { hookId: made.hook.id })
   assert.equal((await tb.task(made.id)).watch?.state, WATCH.state.armed, 're-armed')
   await tb.quiet()
   const rearmed = await tb.noticeMark()

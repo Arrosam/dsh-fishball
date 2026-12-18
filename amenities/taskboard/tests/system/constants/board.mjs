@@ -54,6 +54,8 @@ export const CODE = Object.freeze({
   notFound: 'not-found',
   /** ST31 (the user, 2026-11-30; C §3.1): taskboard_attach to a done or dropped task. */
   taskClosed: 'TASK_CLOSED', alreadyBound: 'SESSION_ALREADY_BOUND',
+  /** A02 (the lead, 2026-12-19): only a watching card's own task Session may arm it; main's arming paths are refused. */
+  taskNotOwned: 'task-not-owned',
 })
 /** TBP3 §0 (the owner, 2026-12-06): next_step and step_review are gone, and no host value replaces them. */
 export const BLOCKED_REASON = Object.freeze({ routineExpired: 'routine_expired', waitingForOwner: 'waiting_for_owner' })
