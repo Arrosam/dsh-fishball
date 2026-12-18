@@ -160,10 +160,13 @@ export async function apply(ctx, config) {
   // decision (wake-queue/channels.js). `isDirectInput` is the driver's classification port.
   const channels = createDirectChannels(ctx)
   // Each destination's lane is activated by its own recipient: main by the manager session, a task never through
-  // main (wake-queue/recipients.js). Task wakes are addressed through the board's port (`taskPorts`, below).
-  const driver = createWakeDriver({ queue, now, activate: (target) => recipients.activate(target), logger: ctx.logger(WAKE_DRIVER.log.name), isDirectInput: channels.isDirect })
+  // main (wake-queue/recipients.js). Task wakes are addressed through the board's port held in `taskPorts`.
+  // Recipients need the driver, so the driver's activate reaches them by a forward reference: it is only called
+  // after `driver.start()` (recovery, below), long after both exist.
+  const wakeLog = ctx.logger(WAKE_DRIVER.log.name)
+  const driver = createWakeDriver({ queue, now, activate: (target) => recipients.activate(target), logger: wakeLog, isDirectInput: channels.isDirect })
   const taskPorts = taskPortHolder()
-  const recipients = createWakeRecipients({ driver, queue, port: taskPorts.port, activateMain: () => session.activate() })
+  const recipients = createWakeRecipients({ driver, queue, port: taskPorts.port, activateMain: () => session.activate(), logger: wakeLog })
   const service = createManagerService(ctx, { queue, turns: driver, channels, migration, journal })
   let published
   const session = createManagerSession(ctx, {

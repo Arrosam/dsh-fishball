@@ -64,6 +64,13 @@ export const WAKE_DRIVER = Object.freeze({
   directDismissals: Object.freeze([REASON.userStopped]),
   reject: Object.freeze({ kind: 'reject' }),
   runtimeContext: 'runtime-context',
+  /**
+   * What `activate(target)` resolves to for a destination it cannot activate on demand (a task Session that
+   * is not live: resuming it by id is S05's): the lane then waits for that Session's publication (`bind`
+   * posts it) or its next queue change, without a retry timer or a warning. Never a reason to activate
+   * another destination.
+   */
+  awaitBinding: Symbol('fishball-core-wake: await binding'),
   log: Object.freeze({
     name: 'fishball-core-wake',
     activateFailed: 'the wake queue could not activate Fishball (%s); it checks again later',
@@ -111,7 +118,8 @@ export function connectorSourceView(source) {
 /**
  * @param options.queue - the open queue (queue.js `createWakeQueue`).
  * @param options.activate - `(target) => Promise<agent>`: the target's background activation
- *   (manager/session.js `activate`); its publication calls `bind`.
+ *   (manager/session.js `activate`); its publication calls `bind`. Resolving `WAKE_DRIVER.awaitBinding`
+ *   instead leaves the lane waiting for its publication (recipients.js).
  * @param options.now - `() => number`: the clock, milliseconds (the queue's).
  * @param options.timers - `{setTimeout, clearTimeout}`; default the global ones.
  * @param options.logger - `{warn}` background log.
@@ -320,8 +328,9 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   async function wakeLane(lane) {
     if (lane.activating) return
     lane.activating = true
+    let activated
     try {
-      await activate(lane.target)
+      activated = await activate(lane.target)
     } catch (error) {
       if (closed) return
       warn(WAKE_DRIVER.log.activateFailed, codeOf(error))
@@ -329,7 +338,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     } finally {
       lane.activating = false
     }
-    if (closed) return
+    if (closed || activated === WAKE_DRIVER.awaitBinding) return
     if (lane.bound === undefined) {
       warn(WAKE_DRIVER.log.notBound)
       return retryLater(lane)

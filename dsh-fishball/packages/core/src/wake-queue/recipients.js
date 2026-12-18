@@ -12,28 +12,40 @@
  * binding the enqueue is refused. Each lane then takes, builds and settles only its own records (driver.js), so
  * a direct owner input drains only the lane of the Session it was typed into and stays native input itself.
  * A cold task lane is not activated here: resuming a task's Session by its id is S05's. Until then its wakes
- * stay pending and the driver retries; the Session's publication binds the lane and checks it.
+ * stay pending and the lane waits quietly (`WAKE_DRIVER.awaitBinding`); the Session's publication binds the
+ * lane and checks it.
  */
 import { WAKE_REFUSAL } from 'fishball-shared/wake-source'
+import { codeOf } from '../events/diagnostics.js'
 import { isTaskId } from '../manager/roles.js'
+import { WAKE_DRIVER } from './driver.js'
 import { MAIN_TARGET, taskTarget, wakeRefusal } from './store.js'
 
-/** `unbindLabel`: the effect that unbinds a task Agent's lane when that Agent is disposed. */
-export const WAKE_RECIPIENTS = Object.freeze({ unbindLabel: 'fishball-core: task wake binding' })
+/**
+ * - `unbindLabel`: the effect that unbinds a task Agent's lane when that Agent is disposed;
+ * - `bindFailed`: background log line (printf) of a publication that could not bind; never a payload.
+ */
+export const WAKE_RECIPIENTS = Object.freeze({
+  unbindLabel: 'fishball-core: task wake binding',
+  bindFailed: 'a task session could not be bound to its wake lane (%s); its wakes wait unbound',
+})
 
 /**
  * @param options.driver - the wake driver (driver.js `createWakeDriver`).
  * @param options.queue - the open queue (queue.js `createWakeQueue`).
  * @param options.port - `() => FishballTaskSessionPort|undefined`: the task port core holds now (main/index.js).
  * @param options.activateMain - `() => Promise<object>`: the manager's background activation.
+ * @param [options.logger] - `{warn}` background log (the driver's).
  * @returns {Readonly<{activate(target: object): Promise<object>, prepareTask(agentCtx: object, live: object): void,
  *   publishTask(live: object): void, targetOfTask(taskId: string): object, enqueueForTask(taskId: string, events: object|object[]): Promise<void>}>}
- *   - `activate`: the driver's `activate` port. Main activates the manager; a task target rejects `wake-unavailable`
- *     (S05 resumes task Sessions) and never activates main.
+ *   - `activate`: the driver's `activate` port. Main activates the manager; a task target resolves
+ *     `WAKE_DRIVER.awaitBinding` (S05 resumes task Sessions) and never activates main.
  *   - `prepareTask`: in the task role setup of `live` (agentCtx: its Agent scope), after `setupTask`: the driver's
- *     restored-input housekeeping for its lane, and its unbinding when the Agent is disposed.
+ *     restored-input housekeeping for its lane, and its unbinding when the Agent is disposed. It throws what that
+ *     housekeeping throws (a queue refusal), which rolls the creation back as any setup rejection does.
  *   - `publishTask`: once DSH has published `live`, binds it to its own lane; an Agent `prepareTask` never saw (or
- *     one already disposed) is not bound.
+ *     one already disposed) is not bound. Never throws (createTaskSessions `published`): a failed bind is logged
+ *     and leaves the lane unbound, so its wakes stay pending for that Session and never go to main.
  *   - `targetOfTask`: the destination of `taskId`'s original Session. Throws `wake-invalid` for a blank id, an
  *     unknown or unbound task (null) or a malformed answer, `wake-unavailable` while no port that reads bindings
  *     is held or its read throws.
@@ -41,7 +53,7 @@ export const WAKE_RECIPIENTS = Object.freeze({ unbindLabel: 'fishball-core: task
  *     Session. Rejects with the refusals above, `wake-invalid` when an input names a target of its own (the
  *     destination is the binding's alone), or the queue's own refusal.
  */
-export function createWakeRecipients({ driver, queue, port, activateMain }) {
+export function createWakeRecipients({ driver, queue, port, activateMain, logger }) {
   /** Task Agents prepared by their role setup and not yet disposed: the only Agents a task lane accepts. */
   const tasks = new WeakSet()
 
@@ -59,7 +71,7 @@ export function createWakeRecipients({ driver, queue, port, activateMain }) {
   return Object.freeze({
     async activate(target) {
       if (target === MAIN_TARGET) return activateMain()
-      throw wakeRefusal(WAKE_REFUSAL.unavailable)
+      return WAKE_DRIVER.awaitBinding
     },
     prepareTask(agentCtx, live) {
       const target = taskTarget(live.id)
@@ -73,7 +85,8 @@ export function createWakeRecipients({ driver, queue, port, activateMain }) {
       tasks.add(live)
     },
     publishTask(live) {
-      if (tasks.has(live)) driver.bind(live, taskTarget(live.id))
+      if (!tasks.has(live)) return
+      try { driver.bind(live, taskTarget(live.id)) } catch (error) { logger?.warn(WAKE_RECIPIENTS.bindFailed, codeOf(error)) }
     },
     targetOfTask,
     async enqueueForTask(taskId, events) {
