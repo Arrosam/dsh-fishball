@@ -14,8 +14,12 @@ export function ops(input) {
   const state = { withdraw: null }
   return {
     ...base,
-    /** Withdraws any held port, then registers one over `bindings` ({taskId: sessionId}) with taskStanding (generation 1, open). */
-    async portStanding({ bindings = {} }) {
+    /**
+     * Withdraws any held port, then registers one over `bindings` ({taskId: sessionId}) with taskStanding (generation 1,
+     * open). `sessionFor` ({taskId: sessionId|null}) skews the task-side reads only: taskSessionIdFor and taskStanding name
+     * that Session while taskIdForSession still answers from `bindings` (N2's inconsistent board).
+     */
+    async portStanding({ bindings = {}, sessionFor = {} }) {
       await base.portWithdraw?.()
       state.withdraw?.()
       const map = new Map(Object.entries(bindings))
@@ -23,9 +27,9 @@ export function ops(input) {
         async check() { return { ok: true } },
         async attach() { return { ok: true, bindingId: 'fbtest-c02-binding' } },
         async bindTaskSession({ taskId, taskSessionId }) { map.set(taskId, taskSessionId); return { ok: true, revision: map.size } },
-        taskSessionIdFor: (taskId) => map.get(taskId) ?? null,
+        taskSessionIdFor: (taskId) => (Object.hasOwn(sessionFor, taskId) ? sessionFor[taskId] : map.get(taskId) ?? null),
         taskIdForSession(sessionId) { for (const [taskId, owner] of map) if (owner === sessionId) return taskId; return null },
-        taskStanding: (taskId) => (map.has(taskId) ? { taskSessionId: map.get(taskId), generation: 1, open: true } : null),
+        taskStanding: (taskId) => (map.has(taskId) ? { taskSessionId: port.taskSessionIdFor(taskId), generation: 1, open: true } : null),
       }
       try { state.withdraw = instance().taskPort.register(port) } catch (error) { return { ok: false, error: String(error?.message ?? error) } }
       return { ok: true }

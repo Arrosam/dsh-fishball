@@ -42,6 +42,8 @@ export const C02 = Object.freeze({
     turnStart: 'turn/start', turnEnd: 'turn/end', userMessage: 'user/message',
     idle: 'idle', running: 'running', enterStep: 'enter', nextTurn: 'next-turn',
     completed: Object.freeze({ kind: 'completed' }),
+    /** A turn aborted, and the owner's Stop as its cause. */
+    aborted: 'aborted', userStop: 'user',
     ownerSource: Object.freeze({ kind: 'user' }),
   }),
   /** Harness timing only, never an oracle. */

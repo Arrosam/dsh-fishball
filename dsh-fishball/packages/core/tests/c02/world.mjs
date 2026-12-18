@@ -32,6 +32,7 @@ const D = C02.dsh
 const S = C02.session
 const T = C02.task
 const SILENT = Object.freeze({ debug() {}, info() {}, warn() {}, error() {} })
+const TABLE_WRITES = new Set(['put', 'update', 'delete', 'deleteMany'])
 export const json = (value) => JSON.stringify(value)
 const clone = (value) => (value === undefined ? undefined : JSON.parse(json(value)))
 
@@ -150,6 +151,18 @@ function fakeAgent(id, clock, bus) {
       events.push(entry)
       return bus.emit(D.sessionEvent, session, entry)
     },
+    /** A turn that claims `messages` and is aborted (DSH turn/end aborted with cause `kind`, e.g. the owner's Stop) before admitting them. */
+    async stopTurn(messages, kind) {
+      await agent.setBusy()
+      turn += 1
+      await agent.sessionEvent(D.turnStart, { turn })
+      for (const message of messages) {
+        agent.inbox.remove(message.id)
+        await emitLocal(D.inboxClaimed, { agent, message, turn })
+      }
+      await agent.sessionEvent(D.turnEnd, { turn, reason: { kind: D.aborted, reason: { kind } } })
+      await agent.setIdle()
+    },
     async completeTurn(messages) {
       await agent.setBusy()
       turn += 1
@@ -205,7 +218,7 @@ export async function openWorld(t, { noTaskLane = false, admit } = {}) {
   const root = dirs.make(C02.tempPrefix)
   const clock = fakeClock()
   const port = boardPort({ [T.A]: { taskSessionId: S.A }, [T.B]: { taskSessionId: S.B } })
-  const w = { root, clock, port, holder: { port }, main: S.M, life: undefined, mainActivations: [], admitCalls: [], hooks: { duringAdmit: undefined } }
+  const w = { root, clock, port, holder: { port }, main: S.M, life: undefined, mainActivations: [], admitCalls: [], hooks: { duringAdmit: undefined, failTable: false } }
   async function close() {
     const life = w.life
     w.life = undefined
@@ -235,7 +248,7 @@ export async function openWorld(t, { noTaskLane = false, admit } = {}) {
     })
     const waiting = createWaitingRows({ watchRows: () => () => {} })
     const questions = createQuestionCards({
-      table: opened.table, queue, logger: SILENT, waiting: () => waiting,
+      table: faultable(opened.table), queue, logger: SILENT, waiting: () => waiting,
       ownsSession: (id) => id === w.main, managerSessionId: () => w.main,
       taskOf: (sessionId) => w.holder.port?.taskIdForSession(sessionId) ?? null,
       resolveAgent: async (id) => agents.get(id),
@@ -253,9 +266,23 @@ export async function openWorld(t, { noTaskLane = false, admit } = {}) {
     driver.prepare(main, MAIN_TARGET)
     driver.bind(main, MAIN_TARGET)
     for (const id of [S.A, S.B]) publish(id)
+    // Main's start order (main/index.js recover): replay settled outcomes, recover the cards, then start the driver.
+    await queue.replayOutcomes()
+    await questions.recover((id) => agents.get(id))
     await driver.start()
     await settle()
     return w
+  }
+  /**
+   * The question table as the cards see it: while `w.hooks.failTable` is set every write rejects (a crash window: the
+   * queue has settled an outcome whose projection onto the card never landed).
+   */
+  function faultable(table) {
+    return new Proxy(table, { get(target, name) {
+      const value = Reflect.get(target, name)
+      if (typeof value !== 'function') return value
+      return (...args) => (w.hooks.failTable && TABLE_WRITES.has(name) ? Promise.reject(new Error('fbtest: the table write failed')) : value.apply(target, args))
+    } })
   }
   /** A task Session as task-session.js makes it: role setup prepares it, publication binds it to its lane. */
   function publish(id) {
@@ -289,7 +316,10 @@ export async function openWorld(t, { noTaskLane = false, admit } = {}) {
   Object.assign(w, {
     settle, publish, entries, listed, listedIds, inputs,
     agent: (id) => w.life.agents.get(id),
-    async restart() { await close(); await open() },
+    /** Closes this life and opens the next over the same storage; `between()` runs while nothing is open (a crash and its aftermath). */
+    async restart(between) { await close(); await between?.(); await open() },
+    /** The board's port is replaced (undefined: none registered); core re-reads bindings as main/index.js does. */
+    setPort(next) { w.holder.port = next; w.life.questions.bindingsChanged?.(); w.life.driver.recheck() },
     /** A card filed by `sessionId`: main's own ask_user, or a task's copy with its bound task; answers the cardId. */
     async ask(sessionId, questions) {
       const args = { questions: clone(questions) }

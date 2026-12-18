@@ -47,6 +47,7 @@
  * | SOURCES | DT/ST | wakeSources isCurrent over bound/unbound/cleared issuers | current only while the issuer is current |
  * | ATTACH | ST | task answer with attachments; unbinding during admission | admitted for A's own Agent; re-checked: expired, nothing written |
  * | ROUTES | DT | the routes over each result | 200/400/404/409 |
+ * | B1 | DT/ST | A's answer admitted / stopped, card projection lost in a crash; restart with no port / A unbound; port registers; restart again | settled exactly once by the start replay; q1 not open; second answer already-settled; A never handed it again |
  * | DECKS | EP | deck() with no cards, main only, tasks | one entry per current issuer with open or staged; main's fields as before |
  */
 import assert from 'node:assert/strict'
@@ -645,3 +646,60 @@ caseTest(ID, 'DECKS', 'deck(): main\'s {deckId, queuedCount} as before plus deck
   assert.deepEqual(w.deckOf(S.A), { sessionId: S.A, taskId: T.A, deckId: a.body.deckId, queuedCount: 1 }, 'the staged answer is counted in A\'s current round')
   assert.equal(w.questions.deck().queuedCount, 0, 'main\'s own count does not include A\'s staged answer')
 })
+
+// ============================================================================ B1: replay at start without the board's port
+
+/** The stored card record of `cardId` (deep copy). */
+const storedCard = (w, cardId) => w.entries().find(([, value]) => value?.cardId === cardId && value?.deckId === undefined)?.[1] ?? null
+/** How often the card records the outcome of member `seq` (its receipts). */
+const receiptsOf = (w, cardId, seq) => (storedCard(w, cardId)?.receipts ?? []).filter((receipt) => receipt.seq === seq).length
+/** The settled-but-unprojected entry of handed message `id`, if the queue still holds one. */
+const unprojected = (w, id) => w.store.read().settled.some((entry) => entry.messageId === id)
+
+for (const [outcome, endTurn] of [
+  ['admitted', (A, wake) => A.completeTurn([wake])],
+  ['stopped by the owner', (A, wake) => A.stopTurn([wake], C02.dsh.userStop)],
+]) {
+  for (const [absence, away] of [
+    ['no port registered', (w) => { w.holder.port = undefined }],
+    ['A not bound (taskOf null)', (w) => { w.holder.port = w.port; w.port.drop(T.A) }],
+  ]) {
+    caseTest(ID, 'B1 ' + outcome + ', ' + absence, 'A\'s delivered answer is ' + outcome + ' but the crash comes before its card projection; Fishball restarts with ' + absence + ': the replay settles the card exactly once; once A is bound again q1 is not open, a second answer is already-settled and A is never handed it again; the same after another restart', OPTIONS, async (t) => {
+      const { w, card } = await withCards(t, { main: false })
+      const a = await stage(w, S.A, card.A)
+      assert.deepEqual(await w.closeDeck({ sessionId: S.A, deckId: a.body.deckId }), CLOSE.closed)
+      const wake = oneCardWake(w, S.A, 'B1 handed')
+      const seq = itemsOf(wake).find(({ origin }) => origin === WAKE_ORIGIN.cardAnswer)?.seq
+      assert.equal(typeof seq, 'number', 'precondition: the wake names its answer member')
+
+      // The crash window: the queue settles the outcome, its projection onto the card fails and the process dies.
+      w.hooks.failTable = true
+      await endTurn(w.agent(S.A), wake)
+      await w.settle()
+      assert.ok(await w.eventually(() => unprojected(w, wake.id)), 'precondition: the outcome is settled but not projected: ' + json(w.store.read().settled))
+      assert.equal(receiptsOf(w, card.A, seq), 0, 'precondition: the card does not record it yet')
+      await w.restart(() => { w.hooks.failTable = false; away(w) })
+
+      assert.ok(await w.eventually(() => !unprojected(w, wake.id)), 'the replay at start projected the outcome while A is not current')
+      assert.equal(receiptsOf(w, card.A, seq), 1, 'the card records the outcome exactly once: ' + json(storedCard(w, card.A)))
+
+      const check = async (label) => {
+        assert.deepEqual(w.listedIds(card.A), [Q.two], label + ': q1 is not open again')
+        const second = w.body(S.A, [{ cardId: card.A, answers: [custom(Q.one, marker('second'))] }])
+        assert.deepEqual(await unchanged(w, label + ' second answer', () => w.questions.answer(second)), refused(CODE.alreadySettled), label + ': a second answer')
+        await w.clock.advance(C02.clock.windowMs)
+        await w.settle()
+        assert.deepEqual(w.cardWakes(S.A), [], label + ': A is not handed the answer again')
+        assert.ok(!json(w.agent(S.A).requests).includes(a.text), label + ': A admits nothing of it again')
+        assert.equal(receiptsOf(w, card.A, seq), 1, label + ': still one receipt')
+        assertMainUntouched(w, label)
+      }
+      w.port.set(T.A, { taskSessionId: S.A })
+      w.setPort(w.port)
+      await w.settle()
+      await check('port registered')
+      await w.restart()
+      await check('after another restart')
+    })
+  }
+}

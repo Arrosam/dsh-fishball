@@ -6,6 +6,7 @@
  * | id | technique | input | expected |
  * |---|---|---|---|
  * | C02-SYS-1 | ST | A files a 2-question card; POST answer for one question; then POST deck-close for A's round | staged (200, closed:false), A's round in the asks frame's decks with queuedCount 1; nothing enters A's or main's Session; after the close A's Session admits its answer, main's never does; the question leaves the view |
+ * | C02-SYS-3 | DT | the board's taskSessionIdFor(t_A) names another Session / none while taskIdForSession(A) still names t_A; POST answer for A's card | refused (not 200, ok:false), nothing queued: A's staged count unchanged; once the board agrees again the same question is accepted (count 1) and A's Session admits only that later answer |
  * | C02-SYS-2 | DT | POST answer naming main's session for A's card; B's session for A's card | 409 expired; the frame's decks unchanged |
  */
 import assert from 'node:assert/strict'
@@ -98,4 +99,38 @@ describe('C02 system: a booted DSH with core', () => {
     }
     assert.equal(json((await frame()).decks), decks, 'no round changed')
   })
+
+  for (const [row, other] of [['another Session', 'fbtest-c02-elsewhere'], ['no Session', null]]) {
+    test('C02-SYS-3 ' + row + ': a task round is refused and nothing is queued when taskSessionIdFor(task) no longer names the issuing Session though taskIdForSession(session) still names the task', OPTIONS, async () => {
+      const bound = { [C02.task.A]: H.A, [C02.task.B]: H.B }
+      const cardId = await taskAsk('A', [{ id: C02.question.one, question: marker('n2-q1') }, { id: C02.question.two, question: marker('n2-q2') }])
+      const f = await frame()
+      const card = f.cards.find((c) => c.cardId === cardId)
+      const entry = (f.decks ?? []).find((d) => d.sessionId === H.A)
+      assert.ok(card && entry, 'precondition: A\'s card and round: ' + json(f))
+      const refusedText = marker('n2-refused')
+      assert.deepEqual(await H.h.call('portStanding', { bindings: bound, sessionFor: { [C02.task.A]: other } }), { ok: true })
+      try {
+        const body = { sessionId: H.A, deckId: entry.deckId, submissionId: randomUUID(), cards: [{ cardId, version: card.version, answers: [{ id: C02.question.one, selected: [], custom: refusedText }] }] }
+        const out = await H.h.request(R.answer, { method: R.post, body })
+        assert.notEqual(out.status, R.status.ok, 'refused: ' + json(out.json))
+        assert.equal(out.json?.ok, false, 'refused: ' + json(out.json))
+      } finally {
+        assert.deepEqual(await H.h.call('portStanding', { bindings: bound }), { ok: true })
+      }
+      const now = (await frame()).decks?.find((d) => d.sessionId === H.A)
+      assert.equal(now?.queuedCount, entry.queuedCount, 'nothing was staged for A: ' + json(now))
+      const text = marker('n2-accepted')
+      const fresh = await frame()
+      const body = { sessionId: H.A, deckId: entry.deckId, submissionId: randomUUID(), cards: [{ cardId, version: fresh.cards.find((c) => c.cardId === cardId).version, answers: [{ id: C02.question.one, selected: [], custom: text }] }] }
+      const ok = await H.h.request(R.answer, { method: R.post, body })
+      assert.deepEqual({ status: ok.status, json: ok.json }, { status: R.status.ok, json: C02.accepted.staged }, 'the question was not claimed by the refused send')
+      assert.equal((await frame()).decks?.find((d) => d.sessionId === H.A)?.queuedCount, entry.queuedCount + 1, 'exactly the later answer is staged')
+      const closed = await H.h.request(R.deckClose, { method: R.post, body: { sessionId: H.A, deckId: entry.deckId } })
+      assert.deepEqual({ status: closed.status, json: closed.json }, { status: R.status.ok, json: C02.close.closed })
+      assert.ok(await until(async () => (await inputText(H.A)).includes(text), SYS.turnMs), 'A\'s Session admits the later answer')
+      assert.ok(!(await inputText(H.A)).includes(refusedText), 'A never admits the refused answer')
+      assert.ok(!(await inputText(H.M)).includes(refusedText) && !(await inputText(H.M)).includes(text), 'main admits neither')
+    })
+  }
 })
