@@ -101,6 +101,7 @@ const MANAGER_SESSION = Object.freeze({
     modelFailed: 'Fishball session %s could not apply its model (%s: %s)',
     restartRequired: 'Fishball session %s needs a quiescent restart before changing its presentation',
     archiveFailed: 'Fishball session %s could not be archived (%s: %s); the next clear tries again',
+    retiringUnsaved: 'the manager session record could not drop archived sessions (%s: %s); the next clear retries them harmlessly',
     retiringDropped: 'Fishball session %s is not kept for a later archive retry: the record has no room for it',
   }),
   message: Object.freeze({
@@ -860,6 +861,16 @@ export function createManagerSession(ctx, options) {
       if (!await archive(registry, id)) failed.push(id)
     }
     retiring = failed
+    // Shrink the durable list to what is still unarchived, so a settled clear leaves the plain
+    // `{sessionId}` record. A failed rewrite only keeps archived ids listed: their retry is a no-op.
+    if (failed.length < retired.length) {
+      try {
+        await record(next, failed)
+      } catch (error) {
+        const detail = failureDetail(error)
+        logger?.warn(MANAGER_SESSION.log.retiringUnsaved, detail.name, detail.message)
+      }
+    }
     if (writeFailure) throw writeFailure
   }
 
