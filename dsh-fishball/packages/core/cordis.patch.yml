@@ -118,7 +118,9 @@
           # 2026-12-09): with `auto: false` the manager's one session grew past every model window
           # and then could neither answer nor compact. fishball-heartbeat's compaction on cooling
           # (DESIGN §30) still runs beside it.
-          - id: compaction
+          # Anchored: the task preset below mounts this same built-in compaction (§41.3).
+          - &compaction
+            id: compaction
             name: cordis:group
             group: true
             isolate:
@@ -128,6 +130,23 @@
                 name: '@deepseek-ai/dsh-compaction-basic'
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
+    # Core's task preset (DESIGN §41.1, §41.3; S01): every task session (src/manager/task-session.js)
+    # is composed with it, never with `fishball`, whose root grants main's permissions (F04a). It
+    # mounts the task tool root (the main root's denials plus a denial of DSH's native ask_user_question)
+    # and the same built-in compaction as main, automatic compaction included. Nothing else compacts a task:
+    # fishball-heartbeat's keep-warm and cooling compaction attach through the manager's setup only.
+    # Not the default (agent-preset-registry above keeps `fishball`); the task tools come later (S03).
+    - id: preset-fishball-task
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: fishball-task
+        name: Fishball Task
+        description: A Fishball board task's own session.
+        order: 900
+        plugins:
+          - id: tool-registry-native
+            name: fishball-core/task-tool-registry
+          - *compaction
     # Core's one-time bundle self-reorder (src/guards/).
     - id: fishball-core-guards
       name: ./src/guards/row.js
