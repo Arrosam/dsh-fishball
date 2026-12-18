@@ -438,6 +438,8 @@ export interface RefreshRecord {
   readonly generation: number
   /** Set once spent; within LIFETIME.refreshGraceMs a repeat gets `successor` (R-OA-16 (4a)). */
   readonly spentAt?: EpochMs
+  /** Only a private_key_jwt client's refresh record carries it; public records keep the original shape. */
+  readonly authMethod?: typeof CLIENT_AUTH.privateKeyJwt
 }
 export interface CodeRecord {
   readonly entryKey: EntryKey
@@ -446,6 +448,8 @@ export interface CodeRecord {
   readonly codeChallenge: string
   readonly audience: string
   readonly issuedAt: EpochMs
+  /** The CIMD document's declared method at issuance; absent on legacy/fake public records. */
+  readonly clientAuthMethod?: typeof CLIENT_AUTH.privateKeyJwt | typeof CLIENT_AUTH.none
 }
 /**
  * The OAuth token store (R-OA-05, R-OA-14, R-OA-16).
