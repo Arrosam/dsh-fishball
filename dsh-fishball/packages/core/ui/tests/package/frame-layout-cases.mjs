@@ -63,7 +63,7 @@ export function registerFrameLayoutCases() {
   const layoutAt = hostState
   const probe = async (t, { width, mark, rules = true, panels = L.panels, collapsed, drawer }) => {
     const state = layoutAt(width)
-    const html = frameDocument({ panels, mark, collapsed: collapsed ?? state.collapsed, drawer: drawer ?? state.drawer, pageRules: rules ? await pageRules(t) : [] })
+    const html = frameDocument({ panels, mark, viewport: width, collapsed: collapsed ?? state.collapsed, drawer: drawer ?? state.drawer, pageRules: rules ? await pageRules(t) : [] })
     return measure(html, LAYOUT_PROBE, frameProbeArg, { width, height: L.height })
   }
   const assertBar = (r, why) => {
@@ -185,11 +185,14 @@ export function registerFrameLayoutCases() {
       const live = await liveFrame(t, { width })
       await checkLayout(t, live, width, L.panels)
       await live.click(drawerLayout ? '[data-sidebar-opener]' : '[data-fbtest-toggle]')
+      // U04-3: open and close are animated now; read each end state only after its motion ends.
+      await live.settle()
       const opened = await live.probe()
       assertNoBar(opened, 'opened')
       assert.ok(opened.rows.every(b => b.shown) && opened.settings.shown && opened.workspaces, 'expanded sidebar contents unreachable')
       if (!drawerLayout) assert.ok(near(width - opened.column.w, L.sheetGutter), 'expanded sheet gutter')
       await live.click('[data-fbtest-toggle]')
+      await live.settle()
       await checkLayout(t, live, width, L.panels)
     })
   }
@@ -277,10 +280,12 @@ export function registerFrameLayoutCases() {
     }
     await assertClosed()
     await live.click(drawerLayout ? '[data-sidebar-opener]' : '[data-fbtest-toggle]')
+    await live.settle()
     const opened = await live.probe()
     assertNoBar(opened, 'opened at 480px')
     await assertOpenBrand(live, opened)
     await live.click('[data-fbtest-toggle]')
+    await live.settle()
     await assertClosed()
     await assertNoBrowserErrors(live.tab)
   })
