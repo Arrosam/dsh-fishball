@@ -137,6 +137,17 @@ export const ops = ({ ctx, model, world }) => {
       return true
     },
     coreBudget({ turns }) { core().turnBudget = turns; return true },
+    // ---- the fake core's role setups (FAKE_CORE.taskRolesEnv)
+    /** A task Session as core's taskSessions makes it: bound to `taskId` through the board's port, then its task setups run. */
+    async coreTaskSession({ sessionId, taskId }) {
+      const bound = await core().taskPort?.bindTaskSession({ taskId, taskSessionId: sessionId }) ?? null
+      await core().api.runTaskSetups(await world.agentOf(sessionId), taskId)
+      return bound
+    },
+    /** The main setups on another session with `identity` (null: none at all), as a wrongly routed core would. */
+    async coreSetupAs({ sessionId, identity }) { await core().api.runSetupsAs(await world.agentOf(sessionId), identity ?? undefined); return true },
+    /** The plugin ids of the task setups, each taskTools.register call's definition name and whether a port is held. */
+    coreTaskRoles: () => ({ taskSetups: core().taskSetups.map((s) => s.pluginId), taskTools: core().taskToolCalls, port: Boolean(core().taskPort) }),
     // ---- the fake core's ownerInputBlocks (FAKE_CORE.ownerInput)
     coreOwnerInput({ mode = FAKE_CORE.ownerInput.contract, blocks = [] } = {}) { core().ownerInput = { mode, blocks }; return true },
     coreOwnerInputCalls: ({ from = 0 } = {}) => core().ownerInputCalls.slice(from),
@@ -255,12 +266,14 @@ export const ops = ({ ctx, model, world }) => {
     /**
      * `callId`/`rootCallId` (default: a fresh harness id, its own root) let a row stand in for a nested program call
      * (DSH 0.3.0-rc.2 PTC: callId "<outer>:ptc:<n>", rootCallId the model's outer call).
+     * `asSessionId`: a forced call, the definition of `sessionId`'s scope executed with that other session's Agent.
      */
-    async tool({ sessionId, name, args, callId = EXT.callPrefix + ++callSeq, rootCallId = callId }) {
+    async tool({ sessionId, name, args, callId = EXT.callPrefix + ++callSeq, rootCallId = callId, asSessionId }) {
       const agent = await world.agentOf(sessionId)
       const definition = ctx.tools.get(name, agent)
       if (!definition) return { missing: true }
-      try { return { value: await definition.execute(args, { callId, rootCallId, name, arguments: args, agent, signal: new AbortController().signal }) } } catch (error) { return { threw: world.errorInfo(error) } }
+      const caller = asSessionId === undefined ? agent : await world.agentOf(asSessionId)
+      try { return { value: await definition.execute(args, { callId, rootCallId, name, arguments: args, agent: caller, signal: new AbortController().signal }) } } catch (error) { return { threw: world.errorInfo(error) } }
     },
     async toolDescription({ sessionId, name }) { const d = ctx.tools.get(name, await world.agentOf(sessionId)); return d ? String(d.description ?? '') : null },
     async toolParameters({ sessionId, name }) { return ctx.tools.get(name, await world.agentOf(sessionId))?.parameters ?? null },

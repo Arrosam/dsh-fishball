@@ -9,6 +9,7 @@ import { importRuntime } from 'fishball-test-helpers/runtime'
 import { FISHBALL_HOST } from 'fishball-shared/instance-follower'
 import { decodeWakeSource, turnOutcomeOf, WAKE_ORIGIN, wakeClassOf, wakeSource } from 'fishball-shared/wake-source'
 import { DSH, FAKE_CORE, SUMMARY } from './constants.mjs'
+import { guardTaskTool } from './task-tools.mjs'
 
 const { createUserMessage } = await importRuntime('dsh-llm')
 const { isAppendSurfaceEvent } = await importRuntime('dsh-session')
@@ -19,20 +20,69 @@ export const state = (globalThis[FAKE_CORE.stateKey] ??= {
   observers: new Set(), intercepts: [], dispatched: [], currentWork: true, currentWorkHold: false, heldChecks: [], bridgeCalls: [],
   targets: [], sessions: {}, sessionOps: {}, heldOps: [], listHold: false, heldLists: [], targetListeners: new Set(), cards: [], asksOffered: false, cardListeners: new Set(), topics: new Map(), waitingProviders: new Map(),
   ownerInput: { mode: FAKE_CORE.ownerInput.contract, blocks: [] }, ownerInputCalls: [], ownerInputAnswers: [],
+  taskSetups: [], taskToolCalls: [], taskPort: null,
 })
 export const name = FAKE_CORE.row
 
-/** Runs every registered setup not yet run on this manager agent. */
-export async function runSetups(agent) {
-  if (!agent || agent.id !== state.manager) return
+/** CORE SessionIdentity (S03): the frozen third argument of every setup, main or (with a taskId) task. */
+const identityOf = (agent, taskId) => Object.freeze(taskId === undefined
+  ? { role: FAKE_CORE.role.main, sessionId: agent.id }
+  : { role: FAKE_CORE.role.task, sessionId: agent.id, taskId })
+
+/** Runs each of `setups` not yet run on `agent`, in its own child scope, with `identity` as its third argument. */
+async function applySetups(agent, setups, identity) {
   let done = state.applied.get(agent)
   if (!done) state.applied.set(agent, done = new Set())
-  for (const setup of state.setups) {
+  for (const setup of setups) {
     if (done.has(setup)) continue
     done.add(setup)
-    const fiber = agent.ctx.plugin({ name: 'fbtest-setup-' + setup.pluginId, apply: (scope) => setup.fn(scope, agent) })
+    const fiber = agent.ctx.plugin({ name: 'fbtest-setup-' + setup.pluginId, apply: (scope) => setup.fn(scope, agent, identity) })
     setup.fibers.add(fiber)
     await fiber
+  }
+}
+/** Runs every registered setup not yet run on this manager agent, with the main identity (as core since S03). */
+export async function runSetups(agent) {
+  if (!agent || agent.id !== state.manager) return
+  await applySetups(agent, state.setups, identityOf(agent))
+}
+/** CORE taskSessions (S03): every registerTaskSetup setup once on a task Session's Agent, with its task identity. */
+export const runTaskSetups = (agent, taskId) => applySetups(agent, state.taskSetups, identityOf(agent, taskId))
+/** Not core's: the main setups on any Agent with any identity (undefined: none), to show what a wrong role registers. */
+export const runSetupsAs = (agent, identity) => applySetups(agent, state.setups, identity)
+
+/** One setup registration in `state[key]`; the disposer withdraws it and disposes the scopes it composed. */
+function registerIn(key, pluginId, fn) {
+  const setup = { pluginId, fn, fibers: new Set() }
+  state[key].push(setup)
+  return () => { state[key] = state[key].filter((s) => s !== setup); for (const fiber of setup.fibers) fiber.dispose(); setup.fibers.clear() }
+}
+
+/**
+ * CORE's S02/S03 members (manager.registerTaskSetup, taskTools, taskPort), offered only when the case boots the world
+ * with FAKE_CORE.taskRolesEnv; otherwise the fake stays a core without them (every other file's world).
+ */
+function taskRoles() {
+  if (!process.env[FAKE_CORE.taskRolesEnv]) return { manager: {}, instance: {} }
+  const boundTaskOf = (sessionId) => state.taskPort?.taskIdForSession(sessionId) ?? null
+  return {
+    manager: { registerTaskSetup: (pluginId, fn) => registerIn('taskSetups', pluginId, fn) },
+    instance: {
+      taskTools: Object.freeze({
+        register(tools, definition) {
+          state.taskToolCalls.push(definition?.name ?? null)
+          return tools.register(guardTaskTool(definition, boundTaskOf))
+        },
+      }),
+      // CORE taskPort: at most one port is held; a registration while one is held is a TypeError.
+      taskPort: Object.freeze({
+        register(port) {
+          if (state.taskPort) throw new TypeError(FAKE_CORE.portHeld)
+          state.taskPort = port
+          return () => { if (state.taskPort === port) state.taskPort = null }
+        },
+      }),
+    },
   }
 }
 
@@ -210,21 +260,21 @@ function boardPorts(ctx) {
 
 export function apply(ctx) {
   // ext.mjs reaches these through the shared state (the row and the extension may be two module instances).
-  state.api = { runSetups, targetsChanged, cardsChanged, agents: () => ctx.get('agents') }
+  state.api = { runSetups, runTaskSetups, runSetupsAs, targetsChanged, cardsChanged, agents: () => ctx.get('agents') }
   ctx.on('agent/created', ({ agent }) => runSetups(agent))
   const { boardQueue, enqueueWake, onTurnEnd } = boardPorts(ctx)
   // A core without ownerInputBlocks (FAKE_CORE.ownerInputNoMemberEnv): the member is absent from the start.
   const owner = process.env[FAKE_CORE.ownerInputNoMemberEnv] ? {} : { ownerInputBlocks }
+  const roles = taskRoles()
   const manager = Object.freeze({
-    ...owner,
+    ...owner, ...roles.manager,
     enqueueWake, onTurnEnd,
     sessionId: () => state.manager,
     registerSetup(pluginId, fn) {
-      const setup = { pluginId, fn, fibers: new Set() }
-      state.setups.push(setup)
+      const dispose = registerIn('setups', pluginId, fn)
       const live = state.manager ? ctx.get('agents')?.get(state.manager) : undefined
       if (live) void runSetups(live)
-      return () => { state.setups = state.setups.filter((s) => s !== setup); for (const fiber of setup.fibers) fiber.dispose(); setup.fibers.clear() }
+      return dispose
     },
     async notify(input) {
       const copy = JSON.parse(JSON.stringify(input))
@@ -282,7 +332,7 @@ export function apply(ctx) {
     // The core publishes the version the shared binding constant names (FISHBALL_HOST), never its own literal; a case may
     // override it through the environment to stand for a core of another version.
     apiVersion: process.env[FAKE_CORE.apiVersionEnv] === undefined ? FISHBALL_HOST.apiVersion : Number(process.env[FAKE_CORE.apiVersionEnv]),
-    manager, boardQueue, events, bridge,
+    manager, boardQueue, events, bridge, ...roles.instance,
     waiting: registry(state.waitingProviders),
     page: registry(state.topics),
     ui: Object.freeze({

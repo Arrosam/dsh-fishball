@@ -86,4 +86,11 @@ export const HOST = Object.freeze({
    */
   settings: 'settings', settingsUpdated: 'settings/document-updated',
   localeSetting: Object.freeze({ ns: 'locale', field: 'preference', chinese: 'zh' }),
+  /**
+   * fishball-core's role setups (contracts index.d.ts `SessionIdentity`): the role in the identity core hands each
+   * setup callback, and the task role's own task id argument, which core's guarded registration requires on every
+   * task call (contracts constants.js `TASK_TOOL.argument`).
+   */
+  role: Object.freeze({ main: 'main', task: 'task' }),
+  taskIdArgument: 'taskId',
 })
