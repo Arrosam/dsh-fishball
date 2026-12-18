@@ -208,8 +208,8 @@ The board tells main from a task by the identity core hands each role setup (`ma
 `execute` with a task's Agent) reaches no close, stop or release, managed-session query, board write or notice.
 
 A task Session gets only the operations in `TASK_OPERATIONS` (`src/task-entries.js`), registered through core's
-`taskTools.register` (S02: `taskId` required and equal to the caller's binding). In B01 that table is **empty** (the
-owner, 2026-12-18); each own operation is added by its own task. Every entry passes one guard before its work, in
+`taskTools.register` (S02: `taskId` required and equal to the caller's binding). B01 left that table **empty** (the
+owner, 2026-12-18); each own operation is added by its own task, B02's being `taskboard_read_own`. Every entry passes one guard before its work, in
 this order: another Agent than the setup's, or a `taskId` that is not exactly the setup identity's, is
 `task-not-owned`; any argument other than `taskId` and its declared fields (the main tools' card selector `id`, a
 self-declared manager flag) is `invalid-input` naming it; a `status` of `done` or `dropped` is
@@ -218,9 +218,19 @@ self-declared manager flag) is `invalid-input` naming it; a `status` of `done` o
 its main setup mounts nothing and logs `role-setup-missing`, and without `registerTaskSetup` and `taskTools` it
 registers nothing for tasks.
 
+**Own card (split task B02).** `taskboard_read_own {taskId}` declares no other field, so `taskIds`, `project`, `id`
+or any other key is `invalid-input` naming it, and S02 refuses a missing or foreign `taskId` first. It answers
+`{ok: true, task}`: the same card view `taskboard_read` gives for that task (brief, owner's words, note, status and
+version, procedure steps, review, block, its work sessions, wake, allowed moves, activity), with no board shell (no
+`revision`, counts, memos, Projects, procedures, targets, watch hooks or unassigned sessions). A refusal carries no
+record and writes nothing. Dynamic context is split the same way: the guide, the live board context and the
+post-compaction memo reminder are registered in main's setup only; a task Session registers no board context, so
+neither its requests nor its first one after a compaction carry another card.
+
 | Operation | Main | Task |
 |---|---|---|
-| Read the whole board or filter it (`taskboard_read`) | yes | no (own card: B02) |
+| Read the whole board or filter it (`taskboard_read`) | yes | no |
+| Read its own card (`taskboard_read_own`) | no | yes (B02) |
 | Create tasks, Projects, procedures, memos (`taskboard_add`, `_project`, `_procedure`, `_memo`) | yes | no |
 | Update any task (`taskboard_update`), incl. done and dropped under §3.1 (an `awaiting_review` task is approved by the owner only) | yes | no (own block: B03; own note append: B06) |
 | Request acceptance (`awaiting_review` with a review) | yes | no (own submit: L02) |

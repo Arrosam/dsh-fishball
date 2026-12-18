@@ -19,6 +19,8 @@ const EXT = Object.freeze({
   dshPurposes: Object.freeze(['compaction', 'session-title']), defaultAnswer: 'fbtest no verdict', userRole: 'user', judgeTool: 'step_transition',
   locale: Object.freeze({ ns: 'locale', field: 'preference' }),
   usage: 'usage', finish: 'finish', callPrefix: 'fbtest-tb-call-', rawChars: 70000, userKind: 'user', turnEnd: 'turn/end', userMessage: 'user/message',
+  /** DSH's compaction service name (ctx.compaction, agentPresets.serviceFor(agent, name)). */
+  compaction: 'compaction',
 })
 const STORAGE = Object.freeze({ dir: 'storages', ext: '.json' })
 /** failSessionRead: each faulted session's own readEvents descriptor before the fault (null: it had none). */
@@ -177,6 +179,19 @@ export const ops = ({ ctx, model, world }) => {
     coreBridgeCalls: ({ from = 0 } = {}) => core().bridgeCalls.slice(from),
     coreBridgeCount: () => core().bridgeCalls.length,
     async promptSections({ sessionId }) { return (await ctx.get('systemPrompt').assemble({ scope: await world.agentOf(sessionId) })).sections.map((s) => ({ name: s.name, text: s.text })) },
+    /** The dynamic contexts DSH's prompt registry assembles for the session's scope (name and resolved text). */
+    async promptContexts({ sessionId }) { return (await ctx.get('systemPrompt').assemble({ scope: await world.agentOf(sessionId) })).contexts.map((c) => ({ name: c.name, text: c.text })) },
+    /**
+     * One explicit idle compaction through DSH's compaction seam (the agent's preset engine, else ctx.compaction), as
+     * /compact runs it: answers whether an engine exists, whether it compacted (a null result: nothing useful) or its error.
+     */
+    async compactNow({ sessionId }) {
+      const agent = await world.agentOf(sessionId)
+      await world.whenIdle(agent)
+      const engine = ctx.get('agentPresets')?.serviceFor?.(agent, EXT.compaction) ?? ctx.get(EXT.compaction)
+      if (!engine) return { engine: false }
+      try { return { engine: true, compacted: (await engine.compactNow(agent, new AbortController().signal)) != null } } catch (error) { return { engine: true, error: world.errorInfo(error) } }
+    },
     coreWaitingRows: ({ source }) => core().waitingProviders.get(source)?.list() ?? [],
     /** The registered waiting-provider sources (a removed source is no longer among them). */
     coreWaitingSources: () => [...core().waitingProviders.keys()],

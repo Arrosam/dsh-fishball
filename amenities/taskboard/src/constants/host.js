@@ -13,6 +13,8 @@ export const TOOL = Object.freeze({
   detach: 'taskboard_detach',
   procedure: 'taskboard_procedure',
   step: 'taskboard_step',
+  /** The task role's read of its own card only (split task B02, task-entries.js). */
+  readOwn: 'taskboard_read_own',
 })
 
 /** The guide's prompt section, right after the persona prefix (past core's private-skills section). */

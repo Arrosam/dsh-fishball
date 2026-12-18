@@ -2,6 +2,7 @@
  * The manager's prompt: the task board guide (contract §3: when to use the tools and what the host
  * decides; the tool descriptions say how), the live board context (passive, never a turn) and the
  * compaction reminder (contract §1: Fishball's memos once after a successful compaction).
+ * Main role only: all three are board-wide, so a task Session never registers them (split task B02, index.js).
  */
 import { GUIDE, HOST, NAMESPACE, TOOL } from './constants/host.js'
 import { LOG, MEMO_CONTEXT } from './constants/presentation.js'

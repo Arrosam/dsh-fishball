@@ -15,7 +15,7 @@ import { invalid, isRecord, isTimeZone, nonblank, refusal, refusalValue } from '
 import { boardStore, newId, openTaskIn, sessionsOut, taskIn, unpaused } from './board-context.js'
 import { activeBindings, attach, closeBindings, sessionKey, sessionsOf, settleProcedure, withTask, withTasks, zoneOf } from './tasks.js'
 import { closeNotice, createCloseService } from './close.js'
-import { boardView } from './view.js'
+import { boardView, taskView } from './view.js'
 import { workersRefusal } from './reviews.js'
 import { resolveProject } from './projects.js'
 import { createOwnerService } from './owner.js'
@@ -53,6 +53,16 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     const { taskIds, project } = args
     if (taskIds !== undefined && !(Array.isArray(taskIds) && taskIds.every((id) => typeof id === 'string'))) invalid('taskIds')
     return view({ taskIds, project: project === undefined ? undefined : resolveProject(store.read(), project, 'project') })
+  }
+
+  /**
+   * A task's read of its own card (split task B02): `taskId` is the caller's verified binding (task-entries.js), never a
+   * selector. Only that card's view, without the board shell (revision, counts, memos, Projects, targets, unassigned
+   * sessions), since those carry every other task's work. A missing card is `not-found` and names nothing else.
+   */
+  function readOwn({ taskId }) {
+    const doc = store.read()
+    return { ok: true, task: taskView(doc, taskIn(doc, taskId), { stateOf }) }
   }
 
   function resolveTarget(target) {
@@ -253,7 +263,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   }
 
   return Object.freeze({
-    view, read, setZone, saveWatchHook,
+    view, read, readOwn, setZone, saveWatchHook,
     checkWatchHook: (args) => watchHookArgs(store.read(), args),
     /** `ownerWords`: the host's snapshot for this call (owner-words.js), never a tool argument. */
     add: (args, ownerWords) => board.write((doc, at) => addTasks(doc, args, at, newId, limits().openTasks, ownerWords)),
