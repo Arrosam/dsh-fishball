@@ -41,8 +41,10 @@
  *
  * A blocking question with a Host deadline (DSH 0.3.0-rc.4: CUA approvals and the first-use notice
  * carry `timeout: {id}`, 30 s by default) is held too, with `holdTimeout`, so the deadline cannot
- * end a question its manager holds. That hold is permanent (DSH offers no release), so unlike the
- * attachWait claim it outlives the session leaving management: the card then waits untimed.
+ * end a question its manager holds. It is taken where the attachWait claim is, before the offer is
+ * made, so the card never shows a countdown. That hold is permanent (DSH offers no release), so
+ * unlike the attachWait claim it outlives an offer that failed and the session leaving
+ * management: the card then waits untimed.
  */
 import { APPROVAL_KIND, EVENT_TYPE, NOTICE, OFFER_ID, PLAN_REVIEW, REFUSAL, SETTLED_BY, SETTLEMENT_OUTCOME, formatOfferId } from '../../mcp-schema/index.js'
 import { RefusalError, diagnosticOf } from '../errors.js'
@@ -179,9 +181,11 @@ export function createQuestions(ctx, { routing, managerOf, deliver, titleOf, now
 
   /**
    * Holds a blocking question's Host deadline (module comment). Only reached for a managed
-   * session. A false result (the deadline already ended the question) needs no action: the
-   * request's signal aborts it. On rc.2 neither `timeout` nor `holdTimeout` exists, so an absent
-   * method is skipped silently rather than logged on every question.
+   * session. rc.2 sends no `timeout`, so it returns at once there. The optional call covers a Host
+   * whose service has no `holdTimeout`; it is skipped silently rather than logged on every
+   * question. A false result needs no action: either the deadline already ended the question (the
+   * request's signal aborts it), or the deadline is not this agent's, which cannot happen for the
+   * agent DSH dispatched the request with.
    */
   function holdDeadline(req) {
     const id = req.timeout?.id
@@ -324,7 +328,8 @@ export function createQuestions(ctx, { routing, managerOf, deliver, titleOf, now
   /**
    * The session left management (release, Take back, revocation; routing retired the offer) or the
    * connector is closing: the manager no longer holds the question. A waiting call's card stays and
-   * answers it as any user's question; an ended call's question has nothing left to answer.
+   * answers it as any user's question (a held Host deadline stays held: module comment); an ended
+   * call's question has nothing left to answer.
    */
   function handOff(id) {
     const entry = live.get(id)
@@ -368,7 +373,8 @@ export function createQuestions(ctx, { routing, managerOf, deliver, titleOf, now
 
     /**
      * Stops answering DSH, and every open question goes to its card alone, its timed-wait hold
-     * released (the MCP endpoint is closing; V2's router did the same on unload).
+     * released (the MCP endpoint is closing; V2's router did the same on unload). A held Host
+     * deadline cannot be released and stays held.
      */
     close() {
       dispose?.()
