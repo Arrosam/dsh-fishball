@@ -11,6 +11,7 @@
  * active binding of that task to exactly that worker on exactly that target epoch; no steps are used in W02). Every port
  * call is logged in order with its arguments and time; connector calls are counted in the parent on the fake targets.
  */
+import { until } from 'fishball-test-helpers/wait'
 import { CORE_WORLD } from '../support/core-world-names.mjs'
 import { loadCaller, rootContext } from '../manager/traced-receiver.mjs'
 import { ops as workOps } from '../work-tools/world.mjs'
@@ -85,11 +86,17 @@ export function ops(input) {
     w02Board: () => state.work.map((b) => ({ ...b })),
     /** A work binding as the board holds it (e.g. on an epoch the parent names). */
     w02Seed({ binding }) { const bindingId = W.bindingPrefix + ++state.bindings; state.work.push({ stepId: null, active: true, ...binding, bindingId }); return bindingId },
-    /** fishballInstance.taskSessions.create({cwd, taskId}) by the traced board row; answers the session id or the failure. */
-    async w02CreateTask({ cwd, taskId }) {
+    /**
+     * fishballInstance.taskSessions.create({taskId, brief}) by the traced board row (S04: core binds the new Session through
+     * this world's port, then hands it the brief, which starts its first turn); waits until that turn ended and the Agent
+     * is idle, so the case starts from a quiet task. Answers the session id or the failure.
+     */
+    async w02CreateTask({ taskId }) {
       try {
-        const out = await (await board()).instance.taskSessions.create({ cwd, taskId })
+        const out = await (await board()).instance.taskSessions.create({ taskId, brief: W.brief(taskId) })
         handles.set(out.sessionId, out.handle)
+        await until(async () => (await world.logEvents(out.sessionId)).some((e) => e.type === W.turnEnd), W.budget.turnMs, W.budget.pollMs)
+        await world.whenIdle(out.handle.agent)
         return { ok: true, sessionId: out.sessionId }
       } catch (error) { return { ok: false, error: failureOf(error) } }
     },

@@ -479,6 +479,23 @@ export const TASK_TOOL = Object.freeze({
   refusal: Object.freeze({ taskIdRequired: 'task-id-required', notOwned: 'task-not-owned' }),
 })
 
+// ------------------------------------------------------------------------- a task's first input (index.d.ts)
+
+/**
+ * The brief core hands a new task Session as its first ordinary user message (index.d.ts `taskSessions.create`;
+ * DESIGN §41.1, split task S04): its id is `messageIdPrefix` + the task id, its source `{kind: sourceKind, taskId}`.
+ * Fishball's own source kind, never DSH's `user`, so the brief is never read as the owner's input.
+ * - `refusal`: the `code` of a failed bind: `unavailable` while no held board port can bind (the task-session
+ *   factory's own code, src/manager/task-session.js), `unbound` for a port answer that is neither `{ok: true}`
+ *   nor a refusal with a code, or a port call that failed. A port refusal keeps its own code. `undelivered`: the
+ *   bind succeeded but DSH refused the brief, so the card is bound to a Session without its brief.
+ */
+export const TASK_BRIEF = Object.freeze({
+  messageIdPrefix: 'fb_brief_',
+  sourceKind: 'fishball-task-brief',
+  refusal: Object.freeze({ unavailable: 'task-session-unavailable', unbound: 'task-session-unbound', undelivered: 'task-brief-undelivered' }),
+})
+
 // ------------------------------------------------------------------------- a task's own work sessions (index.d.ts)
 
 /**

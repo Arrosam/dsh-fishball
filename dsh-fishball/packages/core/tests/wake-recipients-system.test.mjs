@@ -34,7 +34,6 @@ const Q03 = Object.freeze({
   notifier: 'fbtest-legacy-notifier',
   profileConfig: Object.freeze({ wake: Object.freeze({ quietWindowSeconds: 1 }) }),
   taskIds: Object.freeze(['task-q03-A', 'task-q03-B']),
-  root: 'fbtest-q03-sys',
   userMessage: 'user/message',
   /** How long the queue file is watched while the owner inputs run, and how long main's delivery may take. */
   watchMs: 4_000, deliveryMs: 30_000, pollMs: 100,
@@ -46,9 +45,9 @@ const marker = (label) => 'q03sys:' + label + ':' + crypto.randomUUID()
 const H = {}
 before(async () => {
   H.h = await bootCore(undefined, { extension: Q03.extension, profileConfig: Q03.profileConfig })
-  H.cwd = (await H.h.call('info')).cwd
   H.mainId = (await H.h.call('ensure')).id
-  const { results } = await H.h.call('createTasks', { cwd: path.join(H.cwd, Q03.root), count: Q03.taskIds.length, taskIds: [...Q03.taskIds] })
+  // S04: the world binds each task through its stand-in board port and waits for the brief's first turn before answering.
+  const { results } = await H.h.call('createTasks', { count: Q03.taskIds.length, taskIds: [...Q03.taskIds] })
   for (const r of results) assert.equal(r.status, 'fulfilled', 'harness: the board creates its task Sessions: ' + json(r))
   ;[H.a, H.b] = results.map((r) => r.sessionId)
   assert.ok(H.mainId && H.a && H.b && new Set([H.mainId, H.a, H.b]).size === 3, 'harness: three distinct Sessions')
