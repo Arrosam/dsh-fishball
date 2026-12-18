@@ -64,6 +64,7 @@ import { registerMessageTools } from '../manager/message-user.js'
 import { createManagerService, RETIRED_MAIL } from '../manager/service.js'
 import { createManagerSession } from '../manager/session.js'
 import { createTaskSessions } from '../manager/task-session.js'
+import { createTaskHandoff } from '../manager/task-handoff.js'
 import { TASK_SESSIONS, createTaskSessionsMember } from '../manager/task-sessions-member.js'
 import { PENDING_REQUESTS, watchPendingRequests } from '../manager/pending-requests.js'
 import { attachPrivateSkills } from '../manager/skills.js'
@@ -207,16 +208,21 @@ export async function apply(ctx, config) {
     },
   })
   service.bind(session)
-  // Board tasks' Sessions (DESIGN §41.1, S01/S03): on main's current model, each role-initialised by the
-  // service's task setup with the id the board preset. Only the board reaches it (task-sessions-member.js).
+  // Board tasks' Sessions (DESIGN §41.1, S01/S03/S04): on main's current model, each role-initialised by the
+  // service's task setup with the id the board preset, then bound to its card through the board's port and given
+  // its brief (task-handoff.js). Only the board reaches it (task-sessions-member.js).
   // Its wake lane (Q03) is prepared in that setup, before DSH releases input, and bound once DSH published it.
-  const taskSessions = createTaskSessionsMember(ctx, createTaskSessions(ctx, {
-    model: () => session.currentModel(),
-    async setup(agentCtx, live, request) {
-      await service.setupTask(agentCtx, live, request)
-      recipients.prepareTask(agentCtx, live)
-    },
-    published: recipients.publishTask,
+  const taskSessions = createTaskSessionsMember(ctx, createTaskHandoff(ctx, {
+    sessions: createTaskSessions(ctx, {
+      model: () => session.currentModel(),
+      async setup(agentCtx, live, request) {
+        await service.setupTask(agentCtx, live, request)
+        recipients.prepareTask(agentCtx, live)
+      },
+      published: recipients.publishTask,
+    }),
+    port: taskPorts.port,
+    logger,
   }))
   ctx.effect(() => () => { driver.close(); session.close(); service.close() })
   await service.start()
@@ -347,7 +353,8 @@ export async function apply(ctx, config) {
   ctx.effect(() => service.coreSetup.registerTaskSetup(MAIN.setupId.questions, (agentCtx) => {
     for (const definition of questions.taskToolDefinitions()) taskTools.register(agentCtx.tools, definition)
   }))
-  ctx.effect(() => attachPrivateSkills(ctx, service.coreSetup))
+  // Private skills (K01): all six tools for main; list and read for each task, behind the bound-task guard.
+  ctx.effect(() => attachPrivateSkills(ctx, service.coreSetup, { guard: taskTools.register, taskArgument: TASK_TOOL.argument }))
   // Each role's own schedules (F06): main's copies here; a task's in its task role setup (S03), behind the guard.
   ctx.effect(() => service.coreSetup.registerSetup(OWN_SCHEDULE.setupId, mountingTools(ownSchedules.mountMain)))
   ctx.effect(() => service.coreSetup.registerTaskSetup(OWN_SCHEDULE.setupId, mountingTools(ownSchedules.mountTask)))

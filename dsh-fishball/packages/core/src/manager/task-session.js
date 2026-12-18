@@ -28,6 +28,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
 import { isTaskId } from './roles.js'
+import { TASK_BRIEF } from '../../contracts/constants.js'
 
 export const TASK_SESSION = Object.freeze({
   /** Core's task preset (cordis.patch.yml); never the default, which stays main's `fishball`. */
@@ -38,7 +39,8 @@ export const TASK_SESSION = Object.freeze({
    */
   sessionPrefix: 'session-fishball-task-',
   services: Object.freeze({ agents: 'agents', agentPresets: 'agentPresets', defaultModel: 'agentDefaultModel', fs: 'fs' }),
-  error: Object.freeze({ unavailable: 'task-session-unavailable' }),
+  /** The same code a handoff answers without a binding port (contracts TASK_BRIEF): one task-session refusal. */
+  error: Object.freeze({ unavailable: TASK_BRIEF.refusal.unavailable }),
   message: Object.freeze({
     prefix: 'fishball task session: ',
     context: 'a Cordis context with get() is required',

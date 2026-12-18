@@ -149,7 +149,7 @@ returns the new `revision`. An unknown key is refused first, before any other ch
 | Tool | Parameters | Success |
 |---|---|---|
 | `taskboard_read` | `taskIds?` (subset), `project?` (ID or exact path) | `{ok, revision, managerSessionId, timeZone, now, paused, updater, targets:[{targetId, name, state}], unassigned:[{targetId, sessionId, title, state}], unfinished, memos, watchHooks, defaultProjectId, projects, home, scope?, tasks:[TaskView]}` (`home`: the Home scope's counts per status, every task on the board) |
-| `taskboard_add` | `tasks` (1+ `{title, note?, status, block?, procedure?, kind?}`), `project?` (ID or exact path) | `{ok, revision, project:{id, project_path}, created:[{id, title, project_id}]}` |
+| `taskboard_add` | `tasks` (1+ `{title, note?, status, block?, procedure?, kind?}`), `project?` (ID or exact path) | `{ok, revision, project:{id, project_path}, created:[{id, title, project_id, handoff}]}` (`handoff`: `{ok: true, taskSessionId}` or `{ok: false, code}`, Add below) |
 | `taskboard_update` | `id`, `expectedVersion?`, and either edits (`title, note, status, block?, review?, watch?, procedure?`) or a move (`project_id` alone); `watch` only with `status: watching` on a watching task (a re-arm), else `invalid-input` field `watch` | `{ok, revision, task}` |
 | `taskboard_project` | `action`: `create {name, parent_project_id?}`, `rename {id, name}`, `list`, `delete {id, confirm_token?}` | see Projects below |
 | `taskboard_memo` | `id?`, `text?`, `delete?`: no `id` adds a memo (`text`); `id` + `text` replaces its text; `id` + `delete: true` deletes it | `{ok, revision, memo}`; a delete answers `{ok, revision, deleted: id}` |
@@ -189,6 +189,16 @@ attached to no task (shown, never turned into tasks). `unfinished` counts tasks 
   - `kind` is omitted or `"work"`. `"watching"` is `TASK_KIND_WATCHING`, with a hint naming
     `taskboard_write_watch_hook`.
   - `procedure` is allowed with either status (§9).
+  - **Handoff (split task S04).** Once the batch is committed, each created card is handed to its own
+    ordinary task Session, independently and concurrently: core's `taskSessions.create({taskId, brief})`
+    creates it in `<home>/fishball/tasks/<taskId>`, binds the card to it through this board's port and
+    gives it the brief as its first ordinary user message. The brief is one text block (`Fishball task
+    <id>: <title>`, then the Goal, Acceptance criteria and Background sections), followed, only when
+    the card stores owner words, by an `Owner's words:` block and those blocks unchanged. The call waits
+    for every handoff but never for a task's turn. Each created entry answers its `handoff`: `{ok: true,
+    taskSessionId}`, or `{ok: false, code}` with core's code (`task-session-unavailable` without core's
+    member, `task-brief-undelivered` for a card bound but without its brief, `handoff-failed` for an error
+    without a code); a failed handoff leaves its card created. `revision` is the board's after the handoffs' binds.
 - **Move** is exactly `{id, project_id, expectedVersion?}`; `project_id` with any other edit field is
   `invalid-input` naming that field. `project_id` must be an existing Project ID (a path is
   `PROJECT_NOT_FOUND`). Same destination is a no-op. A move changes only `project_id`, `version` and
@@ -209,7 +219,7 @@ The board tells main from a task by the identity core hands each role setup (`ma
 
 A task Session gets only the operations in `TASK_OPERATIONS` (`src/task-entries.js`), registered through core's
 `taskTools.register` (S02: `taskId` required and equal to the caller's binding). B01 left that table **empty** (the
-owner, 2026-12-18); each own operation is added by its own task, B02's being `taskboard_read_own`. Every entry passes one guard before its work, in
+owner, 2026-12-18); each own operation is added by its own task, B02's being `taskboard_read_own` and B03's `taskboard_block_own`. Every entry passes one guard before its work, in
 this order: another Agent than the setup's, or a `taskId` that is not exactly the setup identity's, is
 `task-not-owned`; any argument other than `taskId` and its declared fields (the main tools' card selector `id`, a
 self-declared manager flag) is `invalid-input` naming it; a `status` of `done` or `dropped` is
@@ -227,12 +237,28 @@ record and writes nothing. Dynamic context is split the same way: the guide, the
 post-compaction memo reminder are registered in main's setup only; a task Session registers no board context, so
 neither its requests nor its first one after a compaction carry another card.
 
+**Own block (split task B03).** `taskboard_block_own {taskId, block: {reason, hook}, expectedVersion?}` blocks the
+caller's own card, never another: the outer `taskId` is the guard's, `block.hook.taskId` only names the task waited
+for, and `status` or `id` is `invalid-input`. The hook is exactly one `{kind: "time", at}` (a future instant, ISO with
+an offset or epoch milliseconds) or `{kind: "dependency", taskId}` (an existing, unmet task); `userFeedback` or any
+other kind is `invalid-input` on `block.hook`. All checks run in one write, in this order: the card (`not-found`,
+`stale`, `TASK_CLOSED`); any pending `userFeedback` hook on it (main's question, whose card is in the owner's deck)
+is `OWNER_QUESTION_PENDING` on `taskId` (the owner, 2026-12-18: a re-block would withdraw that card); the
+hook kind; then `taskboard_update`'s blocked move: the status table's refusals (a running work session,
+`awaiting_review`), a missing, non-record or extra-keyed block or hook (`block`, `block.hook`), a blank or
+over-long reason (`block.reason`), a time not later than now (`block.hook.at`), a missing or met dependency
+(`block.hook.taskId`), a self or circular wait (`DEPENDENCY_CYCLE`). A blocked card may otherwise be re-blocked with a
+new hook, an answered question's or a host-held `waiting_for_owner` block included (the waiting worker still holds
+the task's wakes). A refusal writes nothing; success answers `{ok: true, task}` like `taskboard_read_own`, with the
+card `blocked` and its block `{id, reason, hook}`. The pending hook wakes nobody and resolves like any block.
+
 | Operation | Main | Task |
 |---|---|---|
 | Read the whole board or filter it (`taskboard_read`) | yes | no |
 | Read its own card (`taskboard_read_own`) | no | yes (B02) |
+| Block its own card with one time or dependency hook (`taskboard_block_own`) | no | yes (B03) |
 | Create tasks, Projects, procedures, memos (`taskboard_add`, `_project`, `_procedure`, `_memo`) | yes | no |
-| Update any task (`taskboard_update`), incl. done and dropped under §3.1 (an `awaiting_review` task is approved by the owner only) | yes | no (own block: B03; own note append: B06) |
+| Update any task (`taskboard_update`), incl. done and dropped under §3.1 (an `awaiting_review` task is approved by the owner only) | yes | no (own block: `taskboard_block_own`, B03; own note append: B06) |
 | Request acceptance (`awaiting_review` with a review) | yes | no (own submit: L02) |
 | Drop a task (`taskboard_update` dropped), delete a Project (`taskboard_project` delete with `confirm_token`) | yes | no |
 | Approve a review, send back, reopen (the owner's HTTP routes only) | no | no |

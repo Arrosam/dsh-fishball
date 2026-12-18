@@ -12,10 +12,13 @@
  *   order, in its own child scope (removed with it); a registration made while tasks are live applies to
  *   each at once; a returned cleanup runs when that task's scope is released; a throwing callback is logged
  *   and disposed and the others still apply. Main and task registrations never cross.
- * - fishballInstance.taskSessions.create({cwd, taskId}): only the fishball-taskboard caller; others are
- *   refused (rejection, 'wake-invalid') with no Session. One blank fishball-task Session, task setups run
- *   once with that taskId; answers {sessionId, handle}. cwd absolute and taskId non-blank string, else a
- *   TypeError rejection before any Session exists. handle.dispose() releases only that task's scopes.
+ * - fishballInstance.taskSessions.create({taskId, brief}) (S04 since 2026-12-18; a cwd is ignored): only the
+ *   fishball-taskboard caller; others are refused (rejection, 'wake-invalid') with no Session. One fishball-task
+ *   Session, task setups run once with that taskId; answers {sessionId, handle}. taskId a non-blank single path
+ *   segment and brief a non-empty array, else a TypeError rejection before any Session exists. handle.dispose()
+ *   releases only that task's scopes. (S04: core binds the Session through the board's port and hands it the brief
+ *   as its first message; the world registers a binding stand-in port and waits for that first turn, see
+ *   manager/role-setup-world.mjs.)
  * - service.setupTask(agentCtx, live, {taskId}): one initialisation per live instance (re-entry, concurrent
  *   or later, reuses it); another taskId for the same live or a blank one → TypeError; main's own session →
  *   'wake-invalid'; after close → 'wake-closed'. releaseTask(live) disposes only that instance; the
@@ -54,7 +57,7 @@ const S03 = Object.freeze({
   /** How long the heartbeat window is watched: several 1 s intervals past every turn end. */
   heartbeatWatchMs: 5_000,
   root: 'fbtest-s03',
-  omit: Object.freeze({ request: 'request', cwd: 'cwd', taskId: 'taskId' }),
+  omit: Object.freeze({ request: 'request', taskId: 'taskId', brief: 'brief' }),
   fnKind: Object.freeze({ undefined: 'undefined', null: 'null', string: 'string', object: 'object' }),
   receiver: Object.freeze({ detached: 'detached', disposed: 'disposed', root: 'root' }),
   kind: Object.freeze({ effect: 'effect', returned: 'returned' }),
@@ -355,19 +358,17 @@ test('S03 service ST close: after close registerTaskSetup is refused wake-closed
 const H = {}
 before(async () => {
   H.h = await bootCore(undefined, { extension: S03.extension, homePatch: [{ id: S03.heartbeat.id, config: S03.heartbeat.idle }] })
-  H.cwd = (await H.h.call('info')).cwd
   for (const [role, label, tool] of [[S03.role.main, 'main-reg', S03.tools.main], [S03.role.task, 'task-reg', S03.tools.task]]) {
     const out = await H.h.call('register', { caller: S03.ext, role, label, tool })
     assert.deepEqual(out, { ok: true, disposer: 'function' }, `harness: ${label} registers: ${json(out)}`)
   }
   // S03-1's action: main, A and B initialised together.
-  H.init = await H.h.call('initialiseTogether', { cwd: dir('init'), taskIds: ['task-A', 'task-B'] })
+  H.init = await H.h.call('initialiseTogether', { taskIds: ['task-A', 'task-B'] })
   H.mainId = H.init.mainId
   ;[H.a, H.b] = H.init.results.map((r) => r.sessionId)
 })
 after(() => H.h?.stop())
 
-const dir = (...parts) => path.join(H.cwd, S03.root, ...parts)
 const calls = (label) => H.h.call('calls', { label })
 const cleanups = (label) => H.h.call('cleanups', { label })
 const byLive = (list, id) => list.filter((c) => c.liveId === id)
@@ -474,7 +475,7 @@ test('S03 system ST: a task registration made while B is live applies to B at on
   assert.equal(await H.h.call('withdraw', { label: 'late' }), true)
   assert.ok(await until(async () => (await cleanups('late')).length === 2, 15_000, 50), 'its cleanups ran on B')
   assert.equal(once((await H.h.call('turnOn', { sessionId: H.b, text: marker('late-off') })).requests[0].tools, S03.tools.late), 0, 'withdrawn from B')
-  const { results: [c] } = await H.h.call('createTasks', { cwd: dir('late'), taskId: 'task-C' })
+  const { results: [c] } = await H.h.call('createTasks', { taskId: 'task-C' })
   assertCreated(c, 'task C')
   assert.deepEqual(byLive(await calls('late'), c.sessionId), [], 'a new task never gets a withdrawn registration')
   assert.deepEqual(byLive(await calls('task-reg'), c.sessionId).map((x) => x.identity), [taskIdentity(c.sessionId, 'task-C')])
@@ -485,7 +486,7 @@ test('S03 system: a throwing task callback is logged and disposed, creation stil
   const logFrom = (await H.h.call('logs', {})).length
   assert.equal((await H.h.call('register', { caller: S03.other, role: S03.role.task, label: 'thrower', throws: thrown })).ok, true)
   assert.equal((await H.h.call('register', { caller: S03.ext, role: S03.role.task, label: 'after-thrower' })).ok, true)
-  const { results: [d] } = await H.h.call('createTasks', { cwd: dir('thrower'), taskId: 'task-D' })
+  const { results: [d] } = await H.h.call('createTasks', { taskId: 'task-D' })
   assertCreated(d, 'task D')
   assert.equal(byLive(await calls('after-thrower'), d.sessionId).length, 1, 'the later registration applied')
   assert.ok(await until(async () => byLive(await cleanups('thrower'), d.sessionId).some((c) => c.kind === S03.kind.effect), 15_000, 50), "the thrower's scope was disposed")
@@ -501,7 +502,7 @@ test('S03 system DT taskSessions.create: any non-board caller, a detached or unl
   ]
   const before = (await calls('task-reg')).length
   for (const row of rows) {
-    const { results: [out], before: liveBefore, after: liveAfter } = await H.h.call('createTasks', { ...row, cwd: dir('refused', row.label), taskId: 'task-refused' })
+    const { results: [out], before: liveBefore, after: liveAfter } = await H.h.call('createTasks', { ...row, taskId: 'task-refused' })
     const where = `${row.label}: ${json(out)}`
     assert.equal(out.status, 'rejected', where)
     assert.equal(out.code, S03.refusal.invalid, where)
@@ -509,16 +510,19 @@ test('S03 system DT taskSessions.create: any non-board caller, a detached or unl
     assert.equal(liveAfter, liveBefore, `${where}: no session`)
   }
   assert.equal((await calls('task-reg')).length, before, 'no task setup ran')
-  const { results: [control] } = await H.h.call('createTasks', { cwd: dir('refused', 'control'), taskId: 'task-control' })
+  const { results: [control] } = await H.h.call('createTasks', { taskId: 'task-control' })
   assertCreated(control, 'control: the board creates')
 })
 
-test('S03 system EP/BVA taskSessions.create: a missing request, cwd or taskId, a blank or non-string taskId or a non-absolute cwd → TypeError rejection before any Session; non-blank ids create', OPTIONS, async () => {
-  const cwd = dir('ep')
+// S04 superseded S03's cwd rule (a cwd is now ignored) and added the brief; the taskId classes are S03's plus S04's
+// single-path-segment rule.
+const INVALID_SEGMENTS = Object.freeze([{ label: "'.'", value: '.' }, { label: "'..'", value: '..' }, { label: 'a/b', value: 'a/b' }, { label: 'a\\b', value: 'a\\b' }])
+const INVALID_BRIEFS = Object.freeze([{ label: 'empty array', value: [] }, { label: 'null', value: null }, { label: 'a string', value: 'brief' }, { label: 'one block, not an array', value: { type: 'text', text: 'brief' } }])
+test('S03/S04 system EP/BVA taskSessions.create: a missing request, taskId or brief, a blank, non-string or multi-segment taskId, or a non-array or empty brief → TypeError rejection before any Session; non-blank ids create, whatever cwd is sent', OPTIONS, async () => {
   const rows = [
-    { label: 'no request', omit: S03.omit.request }, { label: 'no cwd', omit: S03.omit.cwd, taskId: 'task-ep' }, { label: 'no taskId', omit: S03.omit.taskId, cwd },
-    ...INVALID_TASK_IDS.map(({ label, value }) => ({ label: 'taskId ' + label, cwd, taskId: value })),
-    ...[['empty', ''], ['relative', path.join(S03.root, 'rel')], ['number', 42], ['null', null]].map(([label, value]) => ({ label: 'cwd ' + label, cwd: value, taskId: 'task-ep' })),
+    { label: 'no request', omit: S03.omit.request }, { label: 'no taskId', omit: S03.omit.taskId }, { label: 'no brief', omit: S03.omit.brief, taskId: 'task-ep' },
+    ...[...INVALID_TASK_IDS, ...INVALID_SEGMENTS].map(({ label, value }) => ({ label: 'taskId ' + label, taskId: value })),
+    ...INVALID_BRIEFS.map(({ label, value }) => ({ label: 'brief ' + label, taskId: 'task-ep', brief: value })),
   ]
   const setupsBefore = (await calls('task-reg')).length
   for (const row of rows) {
@@ -530,16 +534,18 @@ test('S03 system EP/BVA taskSessions.create: a missing request, cwd or taskId, a
     assert.equal(liveAfter, before, `${where}: no session`)
   }
   assert.equal((await calls('task-reg')).length, setupsBefore, 'no task setup ran')
-  for (const { label, value } of VALID_TASK_IDS) {
-    const { results: [out] } = await H.h.call('createTasks', { cwd, taskId: value })
-    assertCreated(out, label)
+  // Each valid id once with a cwd class S03 refused (S04 ignores any cwd): absent, relative, number.
+  const cwds = [undefined, path.join(S03.root, 'rel'), 42]
+  for (const [i, { label, value }] of VALID_TASK_IDS.entries()) {
+    const { results: [out] } = await H.h.call('createTasks', { taskId: value, ...(cwds[i] === undefined ? {} : { cwd: cwds[i] }) })
+    assertCreated(out, label + ' cwd ' + json(cwds[i] ?? null))
     assert.deepEqual(byLive(await calls('task-reg'), out.sessionId).map((c) => c.identity), [taskIdentity(out.sessionId, value)], label)
   }
 })
 
 test('S03 system: concurrent board creates with distinct taskIds → distinct sessions, each task setup once with its own identity', OPTIONS, async () => {
   const taskIds = ['task-P', 'task-Q', 'task-R']
-  const { results, before, after: liveAfter } = await H.h.call('createTasks', { cwd: dir('concurrent'), count: taskIds.length, taskIds })
+  const { results, before, after: liveAfter } = await H.h.call('createTasks', { count: taskIds.length, taskIds })
   results.forEach((r, i) => assertCreated(r, taskIds[i]))
   assert.equal(new Set(results.map((r) => r.sessionId)).size, taskIds.length)
   assert.equal(liveAfter - before, taskIds.length)

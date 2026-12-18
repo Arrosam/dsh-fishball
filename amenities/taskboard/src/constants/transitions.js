@@ -105,6 +105,8 @@ export const CODE = Object.freeze({
   watchAuthorUnavailable: 'WATCH_AUTHOR_UNAVAILABLE',
   watchNotWritten: 'WATCH_NOT_WRITTEN',
   dependencyCycle: 'DEPENDENCY_CYCLE',
+  /** A task's own block (B03) over its card's pending owner question, which only the owner's answer resolves. */
+  ownerQuestionPending: 'OWNER_QUESTION_PENDING',
   sessionNotManaged: 'SESSION_NOT_MANAGED',
   sessionAlreadyBound: 'SESSION_ALREADY_BOUND',
   /** The task port's workSession (core contracts TASK_WORK.refusal.notBound): the worker is not an active binding of that task. */

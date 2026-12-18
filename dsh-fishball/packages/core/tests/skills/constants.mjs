@@ -20,6 +20,9 @@ export const CONTRACT = Object.freeze({
   modules: Object.freeze({
     skills: path.join(PACKAGE_DIR, 'src', 'manager', 'skills.js'),
     store: path.join(PACKAGE_DIR, 'src', 'manager', 'skills-store.js'),
+    /** S02's guard (createTaskTools) and S03's identities (sessionIdentity): the composition a task setup gets. */
+    taskTools: path.join(PACKAGE_DIR, 'src', 'task-tools.js'),
+    roles: path.join(PACKAGE_DIR, 'src', 'manager', 'roles.js'),
   }),
   provider: 'fishball-private',
   /** The S4 prompt section's name (implementer's contract note; S4/S2/decision 2). */
@@ -36,6 +39,8 @@ export const CONTRACT = Object.freeze({
     invalidName: 'invalid-name', invalidDocument: 'invalid-document', conflict: 'conflict', notFound: 'not-found',
     unsafeEntry: 'unsafe-entry', writeFailed: 'write-failed', cancelled: 'cancelled', refreshFailed: 'refresh-failed',
     catalogIncomplete: 'catalog-incomplete', invalidArguments: 'invalid-arguments', notManager: 'not-manager', failed: 'failed',
+    /** K01: a task tool run by an Agent, or for a task id, other than the live task scope it was set up for. */
+    notOwnScope: 'not-own-scope',
   }),
   field: Object.freeze({ name: 'name', description: 'description', body: 'body' }),
   /** Stock read-only sandbox vocabulary (dsh-fs-sandbox / dsh-sandbox public docs). */
@@ -68,6 +73,10 @@ export const HOSTILE = Object.freeze({
 export const HARNESS = Object.freeze({
   sessionId: 'fbtest-manager',
   workerIds: Object.freeze({ subagent: 'fbtest-native-subagent', session: 'fbtest-managed-worker' }),
+  /** A task Session's id: this prefix plus its task id (a Session id is never the task id, S03). */
+  taskSessionPrefix: 'fbtest-task-session-',
+  /** DSH SkillRegistry's public catalog-change notification (dsh-skill notifyChange). */
+  catalogChange: 'skills/change',
   homeDirectory: 'home',
   outsideDirectory: 'outside',
   mainDirectory: 'main',
@@ -94,6 +103,54 @@ export const SDK_PACKAGES = Object.freeze({
   bashSandbox: 'dsh-bash-sandbox',
   registry: SKILL_DSH.registry,
   filesystem: SKILL_DSH.filesystem,
+})
+
+/**
+ * K01 (DESIGN §41.3 "Tasks may list/read private skills; main alone may mutate or reload them", §41.6 K01; task book
+ * K01): the role split's vocabulary. Values come from the K01 requirements, S02's guard contract and S03's identities.
+ */
+export const ROLES = Object.freeze({
+  /** Board task ids (S03: preset by the creator, never a Session id). */
+  task: Object.freeze({ A: 't_A', B: 't_B', unknown: 't_unknown', rebound: 't_A_rebound' }),
+  role: Object.freeze({ main: 'main', task: 'task' }),
+  /** S02: the guard's argument and refusals (thrown TaskToolRefusal before the tool's own work). */
+  argument: 'taskId',
+  refusal: Object.freeze({ name: 'TaskToolRefusal', required: 'task-id-required', notOwned: 'task-not-owned' }),
+  /** DSH's own refusal for a name the calling scope does not resolve (dsh-tools ToolNotFoundError). */
+  unknownTool: 'UNKNOWN_TOOL',
+  callType: 'tool-call',
+  /** Which operations each role holds (K01: tasks list/read; main all six). */
+  readOps: Object.freeze(['list', 'read']),
+  writeOps: Object.freeze(['create', 'update', 'remove', 'reload']),
+  /** S02 BVA/EP over taskId: absent is its own case; blank strings and non-strings are task-id-required. */
+  blankTaskIds: Object.freeze(['', ' ', '\t', '\n', ' \t\n ']),
+  nonStringTaskIds: Object.freeze([42, 0, null, true, Object.freeze([]), Object.freeze({})]),
+  /** Near misses of t_A: nothing is trimmed or case-folded, so each is another (unbound) id. */
+  nearMissTaskIds: Object.freeze([' t_A', 't_A ', 'T_A', 't_', 't_AB']),
+  /** Unique body markers, so a read proves which version it returned. */
+  marker: Object.freeze({ created: 'K01-MARKER-created-5d1e7c', updated: 'K01-MARKER-updated-9b42aa', seeded: 'K01-MARKER-seeded-31f0d2' }),
+  /** Valid kebab names (grammar-valid and not shipped), so a refusal is never a grammar or conflict refusal. */
+  names: Object.freeze({ probe: 'k01-probe-skill', existing: 'k01-existing-skill', fresh: 'k01-task-new-skill' }),
+  /** A shipped standard skill name (DESIGN "Standard skills"): reserved, refused conflict to main's create. */
+  shipped: 'fishball-task-dispatch',
+  /** Non-function guards registerPrivateSkills must refuse with a TypeError. */
+  badGuards: Object.freeze([undefined, null, 'register', Object.freeze({}), 42]),
+  /** Non-string task arguments registerPrivateSkills must refuse with a TypeError (lead's contract, 2026-12-18). */
+  badTaskArguments: Object.freeze([undefined, null, 42, true, Object.freeze({}), Object.freeze(['taskId'])]),
+  pluginId: Object.freeze({ setup: 'fbtest-k01-registrar' }),
+  /**
+   * Phrases by which task-visible text would claim the task can change the library. A negation ("you cannot change
+   * them") is not a claim; the main-only wording ("Save a new", "create, update and remove") and any naming of a
+   * write tool are.
+   */
+  writeClaims: Object.freeze([
+    /\bsave a new\b/i,
+    /\bcreate, update(,)? (and|or) remove\b/i,
+    /\b(you|task|tasks|this session) (can|may|could|should) (also )?(create|update|remove|delete|reload|refresh|save|replace|write|edit)\b/i,
+    /\bwith (them|it|these) you (create|update|remove|delete|reload|save)\b/i,
+    /\buse (it|this|them|these) to (create|update|remove|delete|reload|refresh|save|replace)\b/i,
+    /private_skill_(create|update|remove|reload)/,
+  ]),
 })
 
 /** S5 storage layout and S6 document delimiters. */
