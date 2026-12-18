@@ -1,0 +1,25 @@
+/** S05 world names and harness data, shared by the parent tests and ./world.mjs (data only). */
+export const S05_WORLD = Object.freeze({
+  board: 'fishball-taskboard',
+  instance: 'fishballInstance',
+  briefKind: 'fishball-task-brief',
+  briefPrefix: 'fb_brief_',
+  resumePrefix: 'fb_resume_',
+  resumeText: 'Continue the interrupted wake in the preceding context.',
+  taskPreset: 'fishball-task',
+  taskSessionPrefix: 'session-fishball-task-',
+  userMessage: 'user/message',
+  assistantMessage: 'assistant/message',
+  assistantAttempt: 'assistant/attempt',
+  turnStart: 'turn/start',
+  turnEnd: 'turn/end',
+  userKind: 'user',
+  turnInterrupted: 'interrupted',
+  wakeSourceKind: 'fishball-wake',
+  queueGlob: '**/fishball_core_wake_queue.json',
+  encoding: 'utf8',
+  textBlock: 'text',
+  error: Object.freeze({ modelFailure: 'fbtest-s05-model-failure' }),
+  /** Harness waits only (never a product oracle). */
+  budget: Object.freeze({ createMs: 60000, waitMs: 45000, quietMs: 700, pollMs: 50 }),
+})
