@@ -2,7 +2,8 @@
 // runs; a pending hook is quiet and a resolved one wakes; a fired watching task wakes with its content until it is
 // re-armed or dropped; Reopen and Send back wake at once with the owner's instruction and repeat while the unit awaits
 // Fishball; an unstaffed step "Needs a session". Unit rows: the service and scheduler over an in-memory board, each
-// stop a settled Fishball turn after the wake gap.
+// stop a settled Fishball turn after the wake gap. Updated, A04 (2026-12-19): a fired watching task bound to its own
+// task Session gets the fire notice on its own lane only (never main), and main's stops never wake for it.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { BLOCK, HOOK_DEF, PROCEDURE, REVIEW, SESSION_STATE, START, STATUS, WAKE, TEST_INTERVAL_MS, WATCH_STATE, answer, json, refused, stepNamed, v4World } from './v4-support.mjs'
@@ -69,59 +70,73 @@ test('TB4-WK-ST-03: README §9: M0 in_progress and M1–M7 blocked on {item: i-1
   assert.deepEqual(ids.map((id) => w.wakesOf(id, mark).length), [2, 0, 0, 0, 0, 0, 0, 0])
 })
 
-test('TB4-WK-ST-04: an armed watching task is quiet; when it fires, alone, it wakes with its one sentence (what it watched, how it fired, the task, its reaction note); from the next stop its follow-up entry carries what it watched for, its reaction note (exact pieces) and the three options, after every stop; a re-arm makes it quiet until it fires again; a drop ends it', async (t) => {
+test('TB4-WK-ST-04 (updated, A04): an armed watching task bound to its own task Session is quiet; when it fires, main is not woken and the card\'s own task lane gets the fire notice (the watch, how it fired, the task, its reaction note); later main stops add no generic follow-up wake; a re-arm makes the old notice stale and quiet until it fires again on the same lane; a drop ends it', async (t) => {
   const w = await v4World(t)
   const hook = HOOK_DEF.timer('Unread mail from dispatch', 3 * TEST_INTERVAL_MS)
   const id = await w.watching('Release mail', hook, { note: 'Then follow up with the release notes.' })
+  const SESSION = await w.bindTask(id)
   const armId = w.task(id).watch.id
   await stopsWake(w, id, false, 'armed')
+  assert.deepEqual(w.laneOf(id), [], 'armed: no fire notice yet')
   const mark = w.notices.length
   await w.stop()
   const task = w.task(id)
   assert.deepEqual([task.status, task.watch.state, task.watch.evidence, typeof task.watch.firedAt], [STATUS.watching, WATCH_STATE.fired, 'the timer reached its deadline', 'number'], json(task.watch))
   assert.equal(task.watch.id, armId, 'the same arm fired')
-  // The owner's mixed presentation (2026-12-15): the fire woke Fishball for this task alone, so it is the unchanged sentence.
-  assert.deepEqual(w.wakesOf(id, mark), [WAKE.fireNotice({ hookTitle: hook.title, hookKind: hook.kind, evidence: 'the timer reached its deadline', id, title: 'Release mail', note: 'Then follow up with the release notes.' })])
-  const followUp = w.notices.length
-  await w.stop()
-  const [entry] = entriesOf(w, id, followUp, 1)
-  for (const part of [WAKE.head(id, 'Release mail', STATUS.watching), WAKE.firedWhy(hook.title, hook.kind), WAKE.evidence('the timer reached its deadline'), WAKE.reaction('Then follow up with the release notes.'), WAKE.reactNow, WAKE.keepWatching, WAKE.dropIt]) {
-    assert.ok(entry.includes(part), 'the fired entry has ' + json(part) + ':\n' + entry)
+  assert.equal(w.notices.length, mark, 'the fire does not wake main')
+  const lane = w.laneOf(id)
+  assert.equal(lane.length, 1, 'one fire notice on the card\'s own task lane: ' + json(lane))
+  const [notice] = lane
+  assert.deepEqual([notice.wake, notice.target.sessionId, notice.delivery.taskId, w.isCurrent(notice), w.isObsolete(notice)], [true, SESSION, id, true, false], 'directed to the card\'s task Session: ' + json(notice))
+  assert.equal(w.present(notice), WAKE.fireNotice({ hookTitle: hook.title, hookKind: hook.kind, evidence: 'the timer reached its deadline', id, title: 'Release mail', note: 'Then follow up with the release notes.' }), 'the fire notice: what it watched, how it fired, the task, the reaction note')
+  // Main\'s later stops add no generic follow-up wake beside the fire notice, and the notice stays current while fired.
+  for (let i = 0; i < 2; i += 1) {
+    await w.stop()
+    assert.equal(w.notices.length, mark, 'main\'s stop adds no wake for the bound fired watch')
+    assert.equal(w.laneOf(id).length, 1, 'no extra lane record beside the fire notice')
+    assert.equal(w.isCurrent(notice), true, 'still the one current fire notice')
   }
-  await stopsWake(w, id, true, 'fired')
-  // Updated, A02: only the card's own task Session may arm it; the re-arm, a precondition here, is seeded.
+  // Updated, A02: only the card\'s own task Session may arm it; the re-arm, a precondition here, is seeded.
   await w.seedArm(id, { hookId: task.watch.hookId })
   assert.equal(w.task(id).watch.state, WATCH_STATE.armed)
+  assert.deepEqual([w.isCurrent(notice), w.isObsolete(notice)], [false, true], 'the old fire notice is stale after the re-arm')
   await stopsWake(w, id, false, 're-armed (due after three gaps)')
   await w.stop()
   assert.equal(w.task(id).watch.state, WATCH_STATE.fired, 'it fires again')
-  await stopsWake(w, id, true, 'fired again')
+  const second = w.laneOf(id)
+  assert.equal(second.length, 2, 'the second fire adds one notice on the same task lane: ' + json(second))
+  assert.deepEqual([second[1].wake, second[1].target.sessionId, second[1].delivery.taskId, second[1].key !== notice.key, w.isCurrent(second[1]), w.isCurrent(notice), w.isObsolete(notice)], [true, SESSION, id, true, true, false, true], 'the new notice is current, the old one stale')
+  assert.equal(w.notices.length, mark, 'the second fire does not wake main either')
+  await stopsWake(w, id, false, 'fired again')
   await w.ok({ id, status: STATUS.dropped })
   await stopsWake(w, id, false, 'dropped')
+  assert.equal(w.laneOf(id).length, 2, 'a dropped watching task fires no new notice')
+  assert.deepEqual([w.isCurrent(second[1]), w.isObsolete(second[1])], [false, true], 'the dropped watch\'s notice is stale')
 })
 
-test('TB4-WK-ST-05: a fired watching task without a note says it has none (alone at its fire: "React as its title says."); at the next stop it and the unattended work task wake together under one heading for 2 tasks: its entry says it has no reaction note and, with an idle session attached, its option prompts that session; the work entry offers the outside-event option and no "watching" status; while its session runs it is quiet', async (t) => {
+test('TB4-WK-ST-05 (updated, A04): a fired watching task without a note gets on its own task lane "React as its title says." with the evidence; main\'s wake at the same stop carries only the unattended work task (with its own outside-event option and no "watching" status), not the watching task; a running session on the watching task keeps it watching and quiet; idle again, main is still not woken for it and the task lane still holds exactly one current record, the fire notice (no derived generic follow-up)', async (t) => {
   const w = await v4World(t)
   const hook = HOOK_DEF.timer('fbtest bare hook', 60_000)
   const id = await w.watching('fbtest bare', hook)
+  const SESSION = await w.bindTask(id)
   const work = await w.addOne('fbtest wk work')
   const session = await w.attach(id)
   await w.stop()
   let mark = w.notices.length
   await w.stop()
   assert.equal(w.task(id).watch.state, WATCH_STATE.fired, 'precondition: the timer fired')
-  // The fire comes after this stop's work follow-up was handed over, so it wakes for this task alone: its sentence.
-  assert.deepEqual(w.wakesOf(id, mark), [WAKE.fireNotice({ hookTitle: hook.title, hookKind: hook.kind, evidence: 'the timer reached its deadline', id, title: 'fbtest bare' })])
-  mark = w.notices.length
-  await w.stop()
-  const [both] = w.wakesOf(id, mark)
-  assert.ok(both?.startsWith(WAKE.heading(2) + '\n'), 'one heading for the two woken tasks: ' + both)
-  const [entry] = entriesOf(w, id, mark, 1)
-  assert.ok(entry.includes(WAKE.noReaction), entry)
-  assert.ok(entry.includes(WAKE.reactWithSessions(session)), 'prompts its attached session: ' + entry)
+  const lane = w.laneOf(id)
+  assert.equal(lane.length, 1, 'one fire notice on the card\'s lane: ' + json(lane))
+  assert.deepEqual([lane[0].target.sessionId, lane[0].delivery.taskId, w.isCurrent(lane[0])], [SESSION, id, true])
+  const fireText = w.present(lane[0])
+  assert.ok(fireText.includes('the timer reached its deadline') && fireText.includes('React as its title says.'), 'the no-note fire notice: ' + fireText)
+  // Only the unattended work task wakes main now (one task, so its own notice, not the watching task\'s entry).
+  const [text] = w.wakesOf(work, mark)
+  assert.ok(text && text.startsWith(WAKE.heading(1) + '\n'), 'one heading for the work task alone: ' + text)
+  assert.equal(WAKE.entryOf(text, id).length, 0, 'no watching-task entry in main\'s wake: ' + text)
   const [workEntry] = entriesOf(w, work, mark, 1)
   assert.ok(workEntry.includes(WAKE.mustWait), workEntry)
-  // Updated, A01: the outside-event option itself names a new watching card's "kind and status" (taskboard_add); apart
+  // Updated, A01: the outside-event option itself names a new watching card\'s "kind and status" (taskboard_add); apart
   // from it, nothing offers to move this work task to status "watching".
   assert.ok(!workEntry.replace(WAKE.mustWait, '').includes('status "watching"'), 'no watching option on a work task: ' + workEntry)
   w.states[session] = SESSION_STATE.running
@@ -132,7 +147,13 @@ test('TB4-WK-ST-05: a fired watching task without a note says it has none (alone
   await w.tick()
   mark = w.notices.length
   await w.stop()
-  assert.equal(w.wakesOf(id, mark).length, 1, 'wakes again once the session stops')
+  assert.ok(w.wakesOf(work, mark).length >= 1, 'the work task still wakes main: ' + json(w.wakesOf(work, mark)))
+  assert.equal(w.wakesOf(id, mark).filter((t) => WAKE.entryOf(t, id).length).length, 0, 'main is still not woken for the fired watching task')
+  const afterIdle = w.laneOf(id)
+  assert.equal(afterIdle.length, 1, 'the worker going idle derives no generic follow-up: still exactly one record (the fire notice): ' + json(afterIdle))
+  assert.equal(afterIdle[0].key, lane[0].key, 'the one record is the fire notice')
+  assert.deepEqual([w.isCurrent(afterIdle[0]), w.isObsolete(afterIdle[0])], [true, false], 'the fire notice is still current after the worker goes idle')
+  assert.ok(!w.present(afterIdle[0]).includes('Task board: 1 task needs your follow-up.'), 'it is the fire notice, not a generic follow-up: ' + w.present(afterIdle[0]))
 })
 
 /** The instruction's first wake comes at once (no stop) and quotes it; the next stops repeat it as repeat 1, 2. */
@@ -237,9 +258,11 @@ test('TB4-WK-ST-09: a procedure task created in_progress: each stage-1 step with
   assert.deepEqual(['A', 'B', 'C'].map((name) => stepNamed(w.task(held), name).status), [STATUS.inProgress, STATUS.inProgress, 'pending'], json(w.task(held).procedure))
 })
 
-test('TB4-WK-ST-10: a watching task\'s procedure is its reaction: unopened while armed (a step attach is refused STEP_NOT_OPEN), opened by the fire (steps in_progress, "Needs a session") while the task stays watching', async (t) => {
+test('TB4-WK-ST-10 (updated, A04): a watching task bound to its own task Session, procedure is its reaction: unopened while armed (a step attach is refused STEP_NOT_OPEN), opened by the fire (steps in_progress) while the task stays watching; the fire notice goes only to the card\'s own task lane carrying the evidence, never to main', async (t) => {
   const w = await v4World(t)
-  const id = await w.watching('fbtest wk reaction', HOOK_DEF.timer('fbtest reaction hook', 60_000), { procedure: PROCEDURE([['R']]) })
+  const hook = HOOK_DEF.timer('fbtest reaction hook', 60_000)
+  const id = await w.watching('fbtest wk reaction', hook, { procedure: PROCEDURE([['R']]) })
+  const SESSION = await w.bindTask(id)
   const step = stepNamed(w.task(id), 'R')
   assert.equal(step.status, 'pending')
   refused(await w.attachTool(id, { stepId: step.id }), 'STEP_NOT_OPEN')
@@ -247,8 +270,17 @@ test('TB4-WK-ST-10: a watching task\'s procedure is its reaction: unopened while
   await w.stop()
   await w.stop()
   assert.deepEqual([w.task(id).status, stepNamed(w.task(id), 'R').status], [STATUS.watching, STATUS.inProgress])
-  const text = w.wakesOf(id, mark).at(-1)
-  assert.ok(stepNeedsSession(text, step.id), text)
+  const lane = w.laneOf(id)
+  const fires = lane.filter((record) => record.payloadRef?.watchId)
+  assert.equal(fires.length, 1, 'one fire notice on the card\'s task lane: ' + json(lane))
+  assert.deepEqual([fires[0].target.sessionId, fires[0].delivery.taskId, w.isCurrent(fires[0])], [SESSION, id, true])
+  assert.ok(w.present(fires[0]).includes('the timer reached its deadline') && w.present(fires[0]).includes('React as its title says.'), w.present(fires[0]))
+  // The opened reaction step is told on the task lane too (a derived fact, not a second fire notice).
+  assert.ok(lane.some((record) => stepNeedsSession(w.present(record), step.id)), 'the task lane carries the unstaffed reaction step: ' + json(lane.map((record) => w.present(record))))
+  assert.equal(w.notices.length, mark, 'main is not woken for the watching task\'s fire')
+  await w.stop()
+  assert.equal(w.wakesOf(id, mark).length, 0, 'main gets no follow-up for the bound fired watching task')
+  assert.equal(w.laneOf(id).filter((record) => record.payloadRef?.watchId).length, 1, 'no second fire notice beside the first')
 })
 test('TB4-WK-ST-11: a step review\'s Approve never wakes by itself: it is told once with wake false, the step ends and the next stage opens; only that stage\'s unstaffed step (the gate) wakes, never the approved step', async (t) => {
   const w = await v4World(t)

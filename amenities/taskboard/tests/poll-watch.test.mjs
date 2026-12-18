@@ -35,11 +35,15 @@ test('poll definitions: one boundary pair per bound (interval in ms, script in U
   assert.equal(doc.watchHooks?.length ?? 0, 0)
 })
 
-test('poll retries from completion after false and transient failure, one success wakes once, and a restart does not replay it', async (t) => {
+test('poll retries from completion after false and transient failure, one success wakes once (A04: the fire notice on the card\'s own task Session lane, never main), and a restart does not replay it', async (t) => {
   const first = Promise.withResolvers()
   const outcomes = [() => first.promise, () => Promise.reject(new Error('temporary reader failure')), async () => true]
   const fixture = setup(t, { run: (attempt) => outcomes[attempt - 1]?.() ?? Promise.resolve(true) })
+  const SESSION = 'session-fbtest-poll-task'
+  const taskId = fixture.taskIds[0]
+  // Updated, A04: the watching card has its own task Session; a fire notice goes only to that lane.
   const { id: armId, dueAt } = (await fixture.arm()).watch
+  await fixture.bind(taskId, SESSION)
   assert.equal(dueAt, START + WATCH.intervalMs)
   await fixture.evaluate(STOPS.initial)
   /** BVA: no check 1 ms before the interval, the next one at it. */
@@ -62,15 +66,21 @@ test('poll retries from completion after false and transient failure, one succes
   await dueAfter(1, 'calculate next delay from completion, not launch')
   armed(fixture, armId)
   await dueAfter(2, 'do not retry a failure in a tight loop')
-  const [notice] = fixture.notices
-  // v4: a fired watching task keeps status watching; watch.state tells the fire, with the poll's evidence.
-  assert.deepEqual([fixture.read().status, fixture.read().watch.state, fixture.notices.length, notice.wake, Boolean(notice.dedupeKey)], ['watching', 'fired', 1, true, true])
-  assert.ok(notice.text.includes(fixture.read().title) && notice.text.includes('the script check matched') && !notice.text.includes('private-script-marker'), notice.text)
+  // Updated, A04: a fired watching task keeps status watching and watch.state fired with the poll's evidence; the
+  // trigger fact is delivered once to the card's own task Session (by card id), never to main.
+  const lane = fixture.laneOf(taskId)
+  assert.equal(lane.length, 1, 'one directed fire notice on the card\'s lane: ' + JSON.stringify(lane))
+  const [notice] = lane
+  assert.deepEqual([fixture.read().status, fixture.read().watch.state, fixture.notices.length, notice.wake, notice.target.sessionId, notice.delivery.taskId, fixture.isCurrent(notice)], ['watching', 'fired', 0, true, SESSION, taskId, true])
+  const text = fixture.present(notice)
+  assert.ok(text.includes(fixture.read().title) && text.includes('the script check matched') && text.includes('React as its title says.') && !text.includes('private-script-marker'), text)
+  assert.ok(fixture.laneCalls.length === 1 && fixture.laneCalls[0].taskId === taskId, 'enqueueForTask was called with the card id: ' + JSON.stringify(fixture.laneCalls.map((c) => c.taskId)))
   fixture.restart()
   fixture.advance(WATCH.intervalMs * 3)
   await fixture.evaluate(STOPS.later)
-  // The later stop's repeat wake of the fired watching task is wake-persist's (PW R1 d).
-  assert.deepEqual([fixture.calls.length, fixture.read().watch.state], [3, 'fired'], 'do not replay a successful arm after restart')
+  // The later stop asks main for nothing for this bound, fired watching task (no fallback to main).
+  assert.deepEqual([fixture.calls.length, fixture.read().watch.state, fixture.notices.length], [3, 'fired', 0], 'do not replay a successful arm after restart and never wake main')
+  assert.equal(fixture.laneOf(taskId).length, 1, 'no second fire notice on the task lane')
   assert.notEqual((await fixture.arm()).watch.id, armId, 'the saved definition can be reused')
 })
 

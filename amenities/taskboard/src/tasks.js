@@ -133,7 +133,10 @@ export function rememberNotice(doc, { noticeId, taskIds, stepId, instruction, te
     const id = stepId ?? taskId
     const change = closed ? { approval: noticeId } : {
       edge: noticeId, ...(!watchId && { pendingKey: noticeId, latest: noticeId }),
-      // The instruction's recipient stands with it (L02): main's follow-ups leave a task's own instruction alone (board-context.js derive).
+      // A watch fire's recipient stands on its edge (A04): main's follow-ups and recovery leave a task-addressed
+      // fire alone, and only the task Session's own turn ends follow it up (board-context.js derive).
+      ...(watchId && recipient !== undefined ? { recipient } : {}),
+      // The instruction's recipient stands with it (L02): main's follow-ups leave a task's own instruction alone.
       ...(instruction ? { owner: { noticeId, text: repeatText ?? text, ...(recipient === undefined ? {} : { recipient }) } } : {}),
     }
     wakes[id] = { ...wakes[id], ...change }

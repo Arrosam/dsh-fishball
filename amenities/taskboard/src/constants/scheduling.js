@@ -14,6 +14,7 @@ export const BOARD_QUEUE = Object.freeze({ member: 'boardQueue' })
  * publication goes where the first attempt went. Absent: main, through `manager.enqueueWake`. `task` (split task L02):
  * only the fact's task's own Session, through core's `boardQueue.enqueueForTask`; never main, not even on a failure.
  * Split task B04: every fact the board derives for a task with its own Session (board-context.js derive) is `task`.
+ * Split task A04: a watch fire notice (watches.js fire) is `task` too, addressed by card id with no main fallback.
  */
 export const FACT_RECIPIENT = Object.freeze({ task: 'task' })
 
