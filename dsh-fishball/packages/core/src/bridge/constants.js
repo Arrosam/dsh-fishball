@@ -149,8 +149,8 @@ export const TASK = Object.freeze({
     /** `sessionId` and `cleanup` are fields of the same answer. */
     undone: 'The session started, but attaching it to the task was refused (see code), so it was stopped and then released (see sessionId and cleanup).',
     leftover: 'The session started, but attaching it to the task was refused (see code), and stopping or releasing it failed (see cleanup): the session in sessionId may still be running and managed by you. Check it before you start another.',
-    /** W02 (`staleStart`): the start reached the target's endpoint, which was retired (removed or re-pointed) before the attach. */
-    staleStart: 'The session in sessionId was started on this target\'s previous endpoint, but that endpoint was retired (the target was removed or its URL changed) before the session could be attached to the task. It was neither attached nor stopped or released, and nothing was sent to any other endpoint. Start a new session if the task still needs one.',
+    /** W02 (`staleStart`): the start reached the target's endpoint, whose connection was stopped or retired before the attach. */
+    staleStart: 'The session in sessionId was started, but Fishball\'s connection to that endpoint was stopped or retired (for example the target was removed or its URL changed) before the session could be attached to the task. It was neither attached nor stopped or released, and nothing was sent to any other endpoint. Check that target before you start another session for the task.',
   }),
 })
 
@@ -244,8 +244,8 @@ export const LOG = Object.freeze({
   portFailed: 'the task port\'s %s failed (%s)',
   /** Required task start: a started session whose attach was refused could not be stopped and released (attach code). */
   cleanupFailed: 'a started session whose attach was refused (%s) could not be stopped and released',
-  /** W02: a start sent to and accepted by target %s's retired epoch; its session is neither attached nor undone. */
-  staleStart: 'a start was accepted by target %s on an endpoint retired before its attach: the session is neither attached nor undone',
+  /** W02: a start accepted by target %s after its façade closed (epoch retired or runtime stopped); its session is neither attached nor undone. */
+  staleStart: 'a start was accepted by target %s after its connection was stopped or retired: the session is neither attached nor undone',
   /** `portFailed`'s code for an answer that is neither `{ok: true}` nor a refusal with a code. */
   malformed: 'malformed',
   /** `portFailed`'s method names. */

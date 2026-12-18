@@ -25,6 +25,8 @@ import { createProjectService } from './project-service.js'
 const TASK_SESSION = Object.freeze({ field: 'taskSessionId' })
 /** The worker arguments the attach and the task port's workSession read. */
 const WORKER = Object.freeze({ sessionField: 'sessionId', stepField: 'stepId', taskField: 'taskId', targetField: 'target' })
+/** The target (or its epoch) is not connected or no longer current; nothing was read on it or written. */
+const targetUnavailable = () => refusal(CODE.targetUnavailable, WORKER.targetField)
 const ownerOf = (doc, taskSessionId) => doc.tasks.find((task) => task.taskSessionId === taskSessionId)
 
 /** `limits()`: the board's caps now (limits.js boardLimits). */
@@ -56,26 +58,23 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   function resolveTarget(target) {
     const connected = sessions.targets().filter((item) => item.state === HOST.targetConnected)
     if (target === undefined) {
-      if (connected.length !== 1) throw refusal(CODE.targetAmbiguous, 'target')
+      if (connected.length !== 1) throw refusal(CODE.targetAmbiguous, WORKER.targetField)
       return connected[0]
     }
-    if (typeof target !== 'string') invalid('target')
+    if (typeof target !== 'string') invalid(WORKER.targetField)
     const found = sessions.targets().find((item) => item.targetId === target || item.name === target)
-    if (!found || found.state !== HOST.targetConnected) throw refusal(CODE.targetUnavailable, 'target')
+    if (!found || found.state !== HOST.targetConnected) throw targetUnavailable()
     return found
   }
 
-  /** Whether `targetId`'s current epoch is exactly `endpointEpoch` (connected or not: a reconnect keeps the epoch). */
-  const isCurrentEpoch = ({ targetId, endpointEpoch }) => sessions.targets().some((item) => item.targetId === targetId && item.endpointEpoch === endpointEpoch)
-
   /**
-   * The task port's attach target (W02): exactly the epoch that started the session, while it is still the target's
-   * current one. It is never resolved again by id, by name or as the only connected target: a replacement endpoint
-   * may hold a session of the same id, and a membership read there proves nothing about the start.
+   * W02: `target` (`{targetId, endpointEpoch}`) unchanged while its epoch is still the target's current one (connected
+   * or not: a reconnect keeps the epoch), else `TARGET_UNAVAILABLE`. The task port's attach takes exactly the epoch that
+   * started the session, never the target resolved again by id, by name or as the only connected one: a replacement
+   * endpoint may hold a session of the same id, and a membership read there proves nothing about the start.
    */
-  function startedEpoch(targetId, endpointEpoch) {
-    const target = { targetId, endpointEpoch }
-    if (!isCurrentEpoch(target)) throw refusal(CODE.targetUnavailable, WORKER.targetField)
+  function currentEpoch(target) {
+    if (!sessions.targets().some((item) => item.targetId === target.targetId && item.endpointEpoch === target.endpointEpoch)) throw targetUnavailable()
     return target
   }
 
@@ -105,15 +104,15 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   /** The attach of `args.sessionId` on the one target epoch `target` (`{targetId, endpointEpoch}`), already resolved. */
   async function attachOn(target, args) {
     // A fresh, complete read proves the session exists there and is managed by this Fishball.
-    if (!await sessions.refresh(target.targetId, target.endpointEpoch)) throw refusal(CODE.targetUnavailable, WORKER.targetField)
+    if (!await sessions.refresh(target.targetId, target.endpointEpoch)) throw targetUnavailable()
     // Only that read's own listing proves membership; a title cached from an earlier read never does.
     const title = sessions.memberTitle(target.targetId, target.endpointEpoch, args.sessionId)
     // Absent from a complete list proves it is not managed here; absent from a full page proves nothing.
-    if (title === undefined) throw refusal(sessions.complete(target.targetId, target.endpointEpoch) ? CODE.sessionNotManaged : CODE.targetUnavailable, 'sessionId')
+    if (title === undefined) throw refusal(sessions.complete(target.targetId, target.endpointEpoch) ? CODE.sessionNotManaged : CODE.targetUnavailable, WORKER.sessionField)
     return board.write((doc, at) => {
       // W02: the epoch may have been replaced while the read was awaited or this write waited its turn. A binding is
       // written only on an epoch that is still current, so a read of the old epoch never binds on its replacement.
-      if (!isCurrentEpoch(target)) throw refusal(CODE.targetUnavailable, WORKER.targetField)
+      currentEpoch(target)
       const claim = { taskId: args.taskId, targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId: args.sessionId, title, stepId: args.stepId }
       const done = attachedDoc(doc, claim, args.expectedVersion, at)
       return {
@@ -149,7 +148,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    * The host port keeps ordinary session ownership separate from guarded remote starts:
    * - check: the attach rules against the board as it is now, with no session yet; the next document is dropped, so it
    *   writes nothing (no binding, step claim, opened procedure, version or activity) and reserves nothing;
-   * - attach: taskboard_attach's attach for the started session, on exactly the start's target epoch (`startedEpoch`,
+   * - attach: taskboard_attach's attach for the started session, on exactly the start's target epoch (`currentEpoch`,
    *   W02): it re-reads that epoch's sessions like any other attach, and refuses `TARGET_UNAVAILABLE` once the epoch
    *   is not the target's current one, before any read.
    */
@@ -163,7 +162,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     }),
     attach: portMethod(async ({ taskId, stepId, targetId, endpointEpoch, sessionId }) => {
       checkSessionId(sessionId)
-      const done = await attachOn(startedEpoch(targetId, endpointEpoch), { taskId, stepId, sessionId })
+      const done = await attachOn(currentEpoch({ targetId, endpointEpoch }), { taskId, stepId, sessionId })
       return { ok: true, bindingId: done.bindingId }
     }),
     /**

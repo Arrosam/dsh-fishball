@@ -399,12 +399,15 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
     if (typeof sessionId !== 'string' || sessionId === '') return result
     if (closed) return staleStart(sessionId)
     const attached = await askPort(LOG.portAttach, () => port.attach({ ...task, targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId }))
+    // An attach the board accepted was written while this epoch was still current (the board checks it at the write),
+    // so the start stands even if the epoch retired since: that binding is the retired epoch's, as any other is then.
     if (attached.ok === true) return result
     return closed ? staleStart(sessionId) : undoStart(attached, sessionId)
   }
 
   /**
-   * W02: a start the old endpoint accepted (it answered `sessionId`) after this façade's epoch was retired. The start
+   * W02: a start the old endpoint accepted (it answered `sessionId`) after this façade was closed: its epoch retired
+   * (removal, URL change), or its runtime stopped otherwise (the parent no longer hosted, a failed renewal, shutdown). The start
    * is refused `unknown-target`, naming the session, and nothing more is tried: the attach would ask the board about a
    * target whose replacement endpoint may hold a session of the same id, which proves nothing about this start, and
    * an undo has no endpoint left to reach (this façade's link is the old one's, and it is stopped). The log records

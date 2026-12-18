@@ -131,7 +131,8 @@ export interface FishballInstance extends FishballTargetBound {
      * gets for them, each registered through `register` above (so `taskId` is required and must be the
      * caller's own task) and each declaring an optional `stepId`. Nothing else of a target is offered.
      * - the start is the required task start (`TASK_START`): checked, sent, then attached to the caller's task
-     *   on that target epoch, or undone;
+     *   on that target epoch, or undone; one answered after that epoch's connection was stopped or retired is refused
+     *   `unknown-target` with its `sessionId`, neither attached nor undone (W02);
      * - a follow-up (message, read, stop) asks the held port's `workSession` with the tool's own target epoch
      *   and the call's `sessionId` before anything is sent; only `{ok: true}` sends it, without `taskId` and
      *   `stepId`. Otherwise it answers the port's refusal unchanged, `board-not-loaded` while the held port has no
