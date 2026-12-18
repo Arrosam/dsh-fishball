@@ -202,6 +202,96 @@ window.__ModuleLoader__.load({
     const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 
     /**
+     * A live state's look replacement (rows 11 and 12, DESIGN §41.4 Q4; U08 brand light, U09 target
+     * labels), shared so both move as the ask cards do: the ask deck's chunks that own the card
+     * springs. Motion's part reads only resources' MOTION, ASKS_UI and LAYOUT, so it is composed over
+     * resources' part alone, not over client.asks.js's whole kit (revisit if it starts reading more).
+     * `allowedQuery` is the browser's no-preference motion query; `clearStyle` the inline transform
+     * a stopped replacement leaves; `markerValue` the value of a part's "replacement playing" marker.
+     */
+    const SWAP = Object.freeze({
+      parts: Object.freeze(['./client.asks-resources.js', './client.asks-motion.js']),
+      unavailable: 'fishball-ui: card motion unavailable',
+      allowedQuery: '(prefers-reduced-motion: no-preference)',
+      clearStyle: '',
+      markerValue: '',
+    })
+
+    /**
+     * The deck's motion for one part's replacements: `{current}`, null until both chunks have loaded
+     * and again once the part stops (`ctx.effect` named `name`), so a change before that shows its
+     * end state, as under reduced motion.
+     */
+    function cardMotion(ctx, name) {
+      const holder = { current: null }
+      ctx.effect(() => {
+        let live = true
+        Promise.all(SWAP.parts.map((chunk) => require.async(chunk)))
+          .then(([resources, motion]) => { if (live) holder.current = motion.part(resources.part()).motion })
+          .catch((error) => { ctx.logger?.warn?.(SWAP.unavailable, name, error) })
+        return () => { live = false; holder.current = null }
+      }, name)
+      return holder
+    }
+
+    /** The browser's motion preference, followed live; no matchMedia (a non-browser host) is static. */
+    function useMotionAllowed() {
+      const media = React.useMemo(() => (typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(SWAP.allowedQuery) : null), [])
+      const subscribe = React.useCallback((listener) => {
+        if (media === null) return () => {}
+        media.addEventListener('change', listener)
+        return () => media.removeEventListener('change', listener)
+      }, [media])
+      return React.useSyncExternalStore(subscribe, () => media?.matches ?? false, () => false)
+    }
+
+    /**
+     * Plays one replacement with the deck's drop-in spring (`pop`) on each of `moving` together;
+     * `marker` carries `attribute` until they have landed, so each replacement is countable. Returns
+     * the stopper, which leaves the end state at once, or null when there is nothing to move.
+     */
+    function swapLook(motion, marker, moving, attribute) {
+      const elements = moving.filter(Boolean)
+      if (!marker || elements.length === 0) return null
+      const settle = () => marker.removeAttribute(attribute)
+      marker.setAttribute(attribute, SWAP.markerValue)
+      let landed = 0
+      const stops = elements.map((element) => motion.pop(element, () => { landed += 1; if (landed === elements.length) settle() }))
+      return () => {
+        for (const stop of stops) stop()
+        for (const element of elements) element.style.transform = SWAP.clearStyle
+        settle()
+      }
+    }
+
+    /**
+     * One look replacement per live change of `value` (a state word, compared by identity). Nothing
+     * counts while `ready` is false: the first value once it is true is the baseline, and a value
+     * seen while not ready (a loading or stale placeholder) never becomes one. Each mounted component
+     * keeps its own baseline, so a remount (rail <-> wide column, drawer, a refresh) adopts what it
+     * finds instead of replaying a change it never showed. A newer change, `allowed` turning false
+     * (reduced motion) or the unmount stops the one playing. `marker` and `moving` are refs read when
+     * a change lands; `cardMotion` is `cardMotion(ctx, name)`'s holder.
+     */
+    function useStateSwap({ value, ready, allowed, cardMotion: motion, marker, moving, attribute }) {
+      const last = React.useRef(null)
+      const stop = React.useRef(null)
+      const halt = React.useCallback(() => { stop.current?.(); stop.current = null }, [])
+      React.useLayoutEffect(() => {
+        if (!ready) return
+        const previous = last.current
+        last.current = value
+        if (previous === null || previous === value) return
+        halt()
+        if (allowed && motion.current !== null) stop.current = swapLook(motion.current, marker.current, moving.map((ref) => ref.current), attribute)
+        // Only a change of `value` (or the end of not being ready) may start one; `allowed`, the
+        // motion and the elements are read as they are now, never a reason to play.
+      }, [ready, value])
+      React.useLayoutEffect(() => { if (!allowed) halt() }, [allowed])
+      React.useLayoutEffect(() => halt, [])
+    }
+
+    /**
      * The page stream's one EventSource and its topics' readers. A reader (`member`) is
      * `{frame(value), health(word)}`: it gets each frame of its topic, the topic's last frame at once
      * when it joins (a topic sends only on change), and every health change of the connection: a
@@ -358,7 +448,9 @@ window.__ModuleLoader__.load({
      * MULTI-3 `openCoreSettings`, and `press` / `refusalText` / `pressStore` / `usePress`, so every
      * press on core's target and answer routes reads `SEAM_TARGETS.http` the same way and keeps its
      * in-flight state across remounts; since LOGO-BUTTON also `pageRoot` / `whilePage`, the sidebar
-     * changes of the targets list and the brand take effect only on Fishball's page.
+     * changes of the targets list and the brand take effect only on Fishball's page; since U08/U09
+     * `cardMotion` / `useMotionAllowed` / `useStateSwap` (`SWAP`), the brand light's and the target
+     * labels' one replacement per live state change.
      */
     const kit = Object.freeze({
       /** The shared class names (`CSS`); their sheet is mounted once by this row. */
@@ -430,6 +522,9 @@ window.__ModuleLoader__.load({
         if (navigation) navigation.openBundle(UI.coreSettings.bundle)
         else ctx.layout.selectPanel(UI.coreSettings.pluginsPanel)
       },
+      cardMotion,
+      useMotionAllowed,
+      useStateSwap,
       /** The badge word of a view shown while its stream is not live, in `lang`. */
       staleText: (lang) => (streamText[lang] ?? streamText[UI.lang.en]).staleBadge,
       mountStyle(id, cssText) {
@@ -462,4 +557,4 @@ window.__ModuleLoader__.load({
     return { name: UI.name, apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 7b52613b30db3407 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): a136e69425b1bb56 */
