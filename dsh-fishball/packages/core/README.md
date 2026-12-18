@@ -147,7 +147,7 @@ Core's own page on DSH's Plugins page (`client.js` with `client.settings.js`, in
 One durable queue serves the manager. Core derives each item's **origin** from the producer,
 not the text, role or a caller-supplied class. There are three fixed behaviors:
 
-- **Ordinary** connector events, board follow-ups, reminders, plugin wakes and authorized mail
+- **Ordinary** connector events, board follow-ups, reminders and plugin wakes
   restart one shared delay. There is no count-based flush.
 - **Immediate (0 s)** owner and other direct messages (including QQ), valid heartbeat ticks and
   nonempty deck closes end the delay. Later ordinary events join without postponing the handoff.
@@ -164,7 +164,8 @@ an unsubscribe function. Legacy `manager.notify` results (`queued`, `held`, `dup
 
 A mixed input has non-owner source `{kind: 'fishball-wake', version: 1, items}`. Use
 `decodeWakeSource` from `fishball-shared/wake-source` for ordered origins and content ranges,
-including legacy history. Guarded mail cannot accompany direct input or released owner answers.
+including legacy history. Mail triage is removed (DESIGN §41.3): its producer is refused, and stored
+mail records and journal rows are never delivered or imported.
 
 ### Programmatic tool calling
 

@@ -3,21 +3,21 @@
  * 2026-12-08 finding 7). Typed settings of core's row (`noticeJournal.*`, main/config.js), shown on
  * core's settings page; read at each use, so a save applies from the next notice on, no restart.
  * Since the wake queue (docs/design/wake-queue) the journal holds no deliveries: it is notify's
- * bounded dedupe and stable notification ids, the notices not yet handed to the queue, mail's
- * hand-off evidence and the Stop. The limits are unchanged.
+ * bounded dedupe and stable notification ids and the notices not yet handed to the queue. The
+ * limits are unchanged.
  *
- * - `keys`: accepted, evictable notice keys kept for dedupe (mail notices, and notices the queue
- *   does not hold yet, never evict).
+ * - `keys`: accepted, evictable notice keys kept for dedupe (notices the queue does not hold yet
+ *   never evict).
  * - `slackPercent`: the slack, `keys`×S% (at least one): how far past `keys` the evictable set may grow,
  *   and how many superseded records the file may hold, before one compaction rewrites it (trimming
  *   the keys back to `keys`). Without slack every notice past the limit evicted one key and rewrote
  *   and fsynced the whole journal. With it a full rewrite of about `keys` entries is paid for by at
  *   least `keys`×S% appends: with live entries near `keys`, about 100/S entry writes per notice (4 at
- *   the default 25%) instead of `keys` (many retained mail entries or a small `keys` cost more), at the price of S% more dedupe keys and records on disk and in memory.
- * - `maxMiB`: the largest journal start-up reads. The file holds the live entries (kept keys, open
- *   mail, held notices) plus at most the slack in superseded records; notice text has no bound of its
+ *   the default 25%) instead of `keys` (many retained entries or a small `keys` cost more), at the price of S% more dedupe keys and records on disk and in memory.
+ * - `maxMiB`: the largest journal start-up reads. The file holds the live entries (kept keys, held
+ *   notices) plus at most the slack in superseded records; notice text has no bound of its
  *   own, so this is the backstop. A larger file is not read: core keeps running, but every journal
- *   use (notify, mail wake status and Stop, the Stop record) is refused and logged until a restart
+ *   use (notify and the legacy import) is refused and logged until a restart
  *   with a smaller file or a higher bound, and the file is left untouched.
  *
  * The page restates the defaults (client.settings.js `SHARED.noticeJournal`; a browser chunk cannot

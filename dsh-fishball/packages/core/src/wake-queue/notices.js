@@ -291,8 +291,7 @@ export const NO_LEGACY_EVIDENCE = Object.freeze({ admitted: new Set(), parked: n
  * decided against the session's evidence before anything is selected (audit B3). A pre-queue entry
  * still carries the message notify built for it (`message`); an entry written since carries only its
  * notification id, and a crash before its queue write is replayed by plain re-enqueue, not by this
- * migration. Mail entries are excluded (they keep their own stronger evidence) and so are retired
- * ones. Of the rest, in this order:
+ * migration. Retired entries are excluded. Of the rest, in this order:
  * - admitted (whatever its journal state: the old producer journaled pending BEFORE submitting and
  *   accepted AFTER, so a crash can leave a pending entry whose message DSH already admitted): never
  *   imported; the caller keeps its dedupe ownership;
@@ -303,13 +302,13 @@ export const NO_LEGACY_EVIDENCE = Object.freeze({ admitted: new Set(), parked: n
  *   removes either kind before admission, so recover interrupted claims with their original bit.
  * An accepted notice is never replayed merely because it has a wake bit.
  * @param {Iterable<object>} entries the journal's entries, folded by key
- * @param {{evidence?: {admitted: ReadonlySet<string>, parked: ReadonlySet<string>, removed: ReadonlySet<string>, interrupted?: ReadonlySet<string>}, isMail: (entry: object) => boolean, pending: string, accepted: string}} options
+ * @param {{evidence?: {admitted: ReadonlySet<string>, parked: ReadonlySet<string>, removed: ReadonlySet<string>, interrupted?: ReadonlySet<string>}, pending: string, accepted: string}} options
  * @returns {object[]} the entries to import, in journal order
  */
-export function journalImports(entries, { evidence = NO_LEGACY_EVIDENCE, isMail, pending, accepted }) {
+export function journalImports(entries, { evidence = NO_LEGACY_EVIDENCE, pending, accepted }) {
   const { admitted, parked, removed } = evidence
   return [...entries].filter((entry) => {
-    if (entry.message === undefined || isMail(entry) || entry.retired) return false
+    if (entry.message === undefined || entry.retired) return false
     const id = entry.notificationId
     if (admitted.has(id) || removed.has(id)) return false
     if (entry.state === pending) return true

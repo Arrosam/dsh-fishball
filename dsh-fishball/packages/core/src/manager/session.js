@@ -24,7 +24,6 @@ import { apply as installNativeRoot } from '../tool-registry.js'
 import { QUESTION_CARD } from '../asks/constants.js'
 import { applyPersona } from './persona.js'
 import { installDirectReplies } from './direct-reply.js'
-import { installManagerMailGuard } from './mail-guard.js'
 import { mcpSettled } from './mcp-ready.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
 
@@ -64,10 +63,9 @@ const MANAGER_SESSION = Object.freeze({
   /**
    * Clear (owner, 2026-12-10): the running turn is cancelled without keepInbox, as DSH's own archive
    * stop does (dsh-agent `workspace/session-stop`), so queued input is discarded rather than waking
-   * the archived session later. The cause is a hook's, not the user's: a user cancel is what mail
-   * wake reads as the owner's Stop (mail-wake.js nextStop), which would hold every later mail wake,
-   * a side effect nobody asked of a clear. Every earlier session is archived with DSH's
-   * stopActivity, which also stops its jobs and subagents.
+   * the archived session later. The cause is a hook's, not the user's: a user cancel reads as the
+   * owner's Stop (fishball-shared turnOutcomeOf), which a clear is not. Every earlier session is
+   * archived with DSH's stopActivity, which also stops its jobs and subagents.
    */
   clear: Object.freeze({
     status: 'running',
@@ -196,7 +194,6 @@ function composePresentation(agentCtx, live, logger, options) {
       }
       tools?.restrict({ deny: [QUESTION_CARD.nativeTool] })
       applyPersona(agentCtx.systemPrompt, direct.welcome)
-      installManagerMailGuard(agentCtx, live)
       return direct.cutover
     })() }
     agentPresentations.set(live, presentation)
@@ -218,6 +215,9 @@ function composePresentation(agentCtx, live, logger, options) {
  * @param {(live: object) => void} [options.prepareWake] - the wake queue driver's restored-input
  *   housekeeping (wake-queue/driver.js `prepare`), run in the agent-created hook before DSH releases
  *   queued input, so a composite copy an earlier process left is never admitted on its own.
+ * @param {(live: object) => Promise<void>} [options.prepareRestored] - awaited in the same hook,
+ *   after prepareWake and before DSH releases queued input: core's import of pre-queue notices still
+ *   parked in the restored inbox (main/index.js), so DSH never admits such a copy on its own.
  * @param {(live: object) => void} [options.unpublished] - told synchronously that `live` stops being
  *   the manager, before a clear stops its turn and archives it and on close (the wake driver's
  *   `unbind`), so nothing is handed to a session that is being archived.
@@ -233,7 +233,7 @@ function composePresentation(agentCtx, live, logger, options) {
  */
 export function createManagerSession(ctx, options) {
   if (!ctx || typeof ctx.get !== 'function') throw usage(MANAGER_SESSION.message.context)
-  const { setup, published, prepareMailWake, prepareWake, unpublished, model } = options ?? {}
+  const { setup, published, prepareRestored, prepareWake, unpublished, model } = options ?? {}
   if (typeof setup !== 'function' || typeof published !== 'function' || typeof model !== 'function') {
     throw usage(MANAGER_SESSION.message.options)
   }
@@ -828,7 +828,7 @@ export function createManagerSession(ctx, options) {
    * Clear (owner, 2026-12-10): Fishball starts over in a fresh Session, opened the way the page
    * opens it (activateAttached), and resolves to it. `switching` is claimed at once, so no
    * activation starts on the old Session; an existing attach finishes first, but setup is cancellable.
-   * The service wraps the switch to settle cold mail. The old binding is fenced at commit;
+   * The service wraps the switch to pause wake dispatch. The old binding is fenced at commit;
    * new notices queue independently. A clear in flight, open included, is
    * joined rather than repeated: requests at once give one fresh Session.
    * @param {{around?: (work: () => Promise<void>) => Promise<void>}} [options]
@@ -909,8 +909,8 @@ export function createManagerSession(ctx, options) {
       if (closed || live.id !== sessionId) return
       // Remove restored composite wake copies (their members are still queued) before DSH releases them.
       prepareWake?.(live)
-      // Reconcile restored mail before DSH can admit queued work, including native opens.
-      await prepareMailWake?.(live)
+      // Import restored pre-queue notices before DSH can admit queued work, including native opens.
+      await prepareRestored?.(live)
       // DSH admits no queued input until this hook settles, whatever wakes the manager (page, notice, reminder,
       // native resume), so the first turn is held here until every MCP server has finished connecting and its
       // tools are in the first request (mcp-ready.js).
