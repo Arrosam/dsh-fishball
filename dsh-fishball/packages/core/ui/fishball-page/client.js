@@ -1321,9 +1321,9 @@ window.__ModuleLoader__.load({
     }
 
     const holdsChatRow = (node) => node.nodeType === Node.ELEMENT_NODE && (node.matches(CHAT_RELEVANT) || node.querySelector(CHAT_RELEVANT) !== null)
-      function chatRecord(record) {
-        if (record.type === 'attributes') return record.attributeName === PAGE.ready || record.attributeName === PAGE.mainView || record.attributeName === MESSAGE.final
-          || record.target.matches(CHAT_RELEVANT)
+    function chatRecord(record) {
+      if (record.type === 'attributes') return record.attributeName === PAGE.ready || record.attributeName === PAGE.mainView || record.attributeName === MESSAGE.final
+        || record.target.matches(CHAT_RELEVANT)
       return [...record.addedNodes].some(holdsChatRow) || [...record.removedNodes].some(holdsChatRow)
     }
 
@@ -1957,8 +1957,9 @@ window.__ModuleLoader__.load({
         back() {
           if (manager.get() !== null) { select(); return }
           // A transient route failure can leave main unknown while an approved task is shown; the explicit
-          // return re-reads the manager (never ensure) and selects it once known.
-          void refresh(true).then(() => { selectedFor = null; mark() })
+          // return re-reads the manager (read-only, never ensure) and selects it once known; an unavailable
+          // route waits for Retry as elsewhere on the page.
+          void refresh().then(() => { selectedFor = null; mark() })
         },
         openTask,
         dispose() {
