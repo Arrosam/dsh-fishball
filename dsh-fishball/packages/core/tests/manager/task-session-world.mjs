@@ -33,9 +33,14 @@ export const TASK_WORLD = Object.freeze({
   /** IPC stand-ins for what model() answers when it answers no selection. */
   modelValue: Object.freeze({ undefined: '$undefined', null: '$null' }),
   /** IPC stand-ins for values JSON cannot carry. */
-  omit: Object.freeze({ request: 'request', cwd: 'cwd' }),
+  omit: Object.freeze({ request: 'request', cwd: 'cwd', taskId: 'taskId' }),
   ctxKind: Object.freeze({ row: 'row', undefined: 'undefined', null: 'null', empty: 'empty', getNotFunction: 'get-not-function' }),
-  optionsKind: Object.freeze({ valid: 'valid', undefined: 'undefined', empty: 'empty', modelObject: 'model-object', modelString: 'model-string' }),
+  optionsKind: Object.freeze({
+    valid: 'valid', undefined: 'undefined', empty: 'empty', modelObject: 'model-object', modelString: 'model-string',
+    noSetup: 'no-setup', setupObject: 'setup-object', setupString: 'setup-string',
+  }),
+  /** The task id a create sends when a case names none (S03: create requires one). */
+  taskId: 'task-s01',
   budget: Object.freeze({ turnMs: 60_000, settleMs: 15_000, pollMs: 50 }),
 })
 const W = TASK_WORLD
@@ -59,6 +64,19 @@ export function ops(input) {
   /** What model() answers for one IPC selection (a stand-in, or a {provider, model} object). */
   const selectionOf = (selection) => selection === W.modelValue.null ? null : selection === W.modelValue.undefined || selection === undefined ? undefined : selection
   const modelFn = (selection) => () => selectionOf(selection)
+  /**
+   * The S03 setup the factory requires: records each call (the agent, the task id, the arguments, the
+   * preset composed on its scope, and whether create had already answered) and resolves.
+   */
+  const setups = []
+  const answered = new Set()
+  const setupFn = async function (agentCtx, agent, request) {
+    setups.push({
+      sessionId: agent?.id ?? null, argCount: arguments.length, request: request === undefined ? null : { ...request },
+      composed: ctx.agentPresets.composedPreset(agentCtx) ?? null, answered: answered.has(agent?.id),
+    })
+  }
+  const factoryOptions = (selection) => ({ model: modelFn(selection), setup: setupFn })
 
   /** The settled outcome of one create(request): never throws; records a synchronous throw apart. */
   async function settle(tasks, request) {
@@ -69,6 +87,7 @@ export function ops(input) {
     try {
       const handle = await pending
       const sessionId = handle?.sessionId
+      if (typeof sessionId === 'string') answered.add(sessionId)
       if (typeof sessionId === 'string' && handle.handle?.agent) handles.set(sessionId, handle.handle)
       const agent = handle?.handle?.agent
       return {
@@ -117,7 +136,7 @@ export function ops(input) {
     /** The module's public surface: export names, TASK_SESSION, TaskSessionError, one factory's shape. */
     async contract() {
       const m = await load()
-      const tasks = m.createTaskSessions(row(), { model: modelFn(null) })
+      const tasks = m.createTaskSessions(row(), factoryOptions(null))
       return {
         exports: Object.keys(m).sort(),
         taskSession: { frozen: Object.isFrozen(m.TASK_SESSION), preset: m.TASK_SESSION?.preset ?? null },
@@ -130,8 +149,10 @@ export function ops(input) {
       const m = await load()
       const ctxOf = { [W.ctxKind.row]: () => row(), [W.ctxKind.undefined]: () => undefined, [W.ctxKind.null]: () => null, [W.ctxKind.empty]: () => ({}), [W.ctxKind.getNotFunction]: () => ({ get: W.services.agents }) }
       const optionsOf = {
-        [W.optionsKind.valid]: () => ({ model: modelFn(null) }), [W.optionsKind.undefined]: () => undefined, [W.optionsKind.empty]: () => ({}),
-        [W.optionsKind.modelObject]: () => ({ model: {} }), [W.optionsKind.modelString]: () => ({ model: 'model' }),
+        [W.optionsKind.valid]: () => factoryOptions(null), [W.optionsKind.undefined]: () => undefined, [W.optionsKind.empty]: () => ({}),
+        [W.optionsKind.modelObject]: () => ({ model: {}, setup: setupFn }), [W.optionsKind.modelString]: () => ({ model: 'model', setup: setupFn }),
+        [W.optionsKind.noSetup]: () => ({ model: modelFn(null) }), [W.optionsKind.setupObject]: () => ({ model: modelFn(null), setup: {} }),
+        [W.optionsKind.setupString]: () => ({ model: modelFn(null), setup: 'setup' }),
       }
       try {
         const tasks = m.createTaskSessions(ctxOf[ctxKind](), optionsOf[optionsKind]())
@@ -139,16 +160,18 @@ export function ops(input) {
       } catch (error) { return { threw: true, ...failureOf(error, m.TaskSessionError) } }
     },
     /**
-     * `count` concurrent create({cwd}) calls through ONE factory over the row context (minus `hidden`
-     * services); `omit` drops the request or its cwd. Answers each outcome and the live Agent counts.
+     * `count` concurrent create({cwd, taskId}) calls through ONE factory over the row context (minus
+     * `hidden` services); `omit` drops the request, its cwd or its taskId. Answers each outcome, the live
+     * Agent counts and the setup calls made meanwhile.
      */
-    async create({ count = 1, cwd, omit = null, selection = W.modelValue.undefined, hidden = [] }) {
+    async create({ count = 1, cwd, taskId = W.taskId, omit = null, selection = W.modelValue.undefined, hidden = [] }) {
       const m = await load()
-      const tasks = m.createTaskSessions(isolated(hidden), { model: modelFn(selection) })
-      const request = omit === W.omit.request ? undefined : omit === W.omit.cwd ? {} : { cwd }
+      const tasks = m.createTaskSessions(isolated(hidden), factoryOptions(selection))
+      const request = omit === W.omit.request ? undefined : omit === W.omit.cwd ? { taskId } : omit === W.omit.taskId ? { cwd } : { cwd, taskId }
       const before = liveCount()
+      const setupFrom = setups.length
       const results = await Promise.all(Array.from({ length: count }, () => settle(tasks, request)))
-      return { before, after: liveCount(), results }
+      return { before, after: liveCount(), results, setups: setups.slice(setupFrom) }
     },
     /**
      * One factory whose model() answers `selections[i]` while the i-th create runs (sequential creates):
@@ -157,11 +180,11 @@ export function ops(input) {
     async createSequence({ cwd, selections }) {
       const m = await load()
       const current = { value: undefined }
-      const tasks = m.createTaskSessions(row(), { model: () => current.value })
+      const tasks = m.createTaskSessions(row(), { model: () => current.value, setup: setupFn })
       const results = []
       for (const selection of selections) {
         current.value = selectionOf(selection)
-        results.push(await settle(tasks, { cwd }))
+        results.push(await settle(tasks, { cwd, taskId: W.taskId }))
       }
       return results
     },
@@ -172,8 +195,8 @@ export function ops(input) {
     async lateService({ service, cwd }) {
       const m = await load()
       const scope = isolated([service])
-      const tasks = m.createTaskSessions(scope, { model: modelFn(null) })
-      const step = async (label) => ({ label, before: liveCount(), outcome: await settle(tasks, { cwd }), after: liveCount() })
+      const tasks = m.createTaskSessions(scope, factoryOptions(null))
+      const step = async (label) => ({ label, before: liveCount(), outcome: await settle(tasks, { cwd, taskId: W.taskId }), after: liveCount() })
       const absent = await step('absent')
       const withdraw = scope.provide(service, row().get(service))
       const provided = await step('provided')

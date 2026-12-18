@@ -28,6 +28,17 @@ export const BOARD_QUEUE = Object.freeze({
 })
 
 /**
+ * Authenticate a call on a board-only instance member (boardQueue, taskSessions): the traced caller
+ * (`callerOf` over `service`, the member object) must be the board producer, else `wake-invalid`.
+ * @returns the caller options (`callerOf`).
+ */
+export function boardCallerOf(ctx, service, self, member) {
+  const options = callerOf(ctx, service, self, member)
+  if (options.caller !== BOARD_QUEUE.producer) throw new WakeRefusal(WAKE_REFUSAL.invalid, member)
+  return options
+}
+
+/**
  * The board's queue capability (`fishballInstance.boardQueue`, BOARD_QUEUE). Instance identity only
  * says which Fishball a caller means, never which plugin calls, so each method authenticates its
  * traced caller (`callerOf`) as the board producer and refuses anything else `wake-invalid`:
@@ -44,11 +55,7 @@ export function createBoardQueue({ ctx, driver, queue, migration, journal, impor
   observeProducers(ctx)
   const board = (record) => record.origin === WAKE_ORIGIN.board
   const pendingOwned = (dedupeKey) => queue.pending().some((record) => board(record) && record.key === dedupeKey)
-  function boardCaller(self, member) {
-    const options = callerOf(ctx, service, self, member)
-    if (options.caller !== BOARD_QUEUE.producer) throw new WakeRefusal(WAKE_REFUSAL.invalid, member)
-    return options
-  }
+  const boardCaller = (self, member) => boardCallerOf(ctx, service, self, member)
   /** A collected board source with each occurrence checked as the board's own input; the coordinator checks the rest. */
   function boardOnly(collected, caller) {
     const inputOf = (event) => {
