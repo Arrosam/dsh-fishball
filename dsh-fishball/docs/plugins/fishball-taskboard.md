@@ -90,7 +90,7 @@ Statuses per kind (v4; a task saved without `kind` is work, and `kind` never cha
 | Kind | Statuses | Created by |
 |---|---|---|
 | work | `in_progress`, `blocked`, `awaiting_review`, `done`, `dropped` | `taskboard_add` with an explicit `in_progress` or `blocked` (§3) |
-| watching | `watching` (armed or fired: `watch.state`), `dropped` | `taskboard_write_watch_hook` only, armed in the commit that saves its hook (§3 Saved watches) |
+| watching | `watching` (no arm, armed or fired: `watch.state`), `dropped` | `taskboard_add` with `kind: "watching"` and `status: "watching"`, unarmed (split task A01; §3 Add) |
 
 There is no `todo`. Task notes are optional strings with no length limit. Leading and trailing whitespace
 is trimmed; an empty string clears the note. Limits: title 1–200, memo 1–4000, ≤ 200 memos; tasks and saved watch hooks
@@ -149,13 +149,13 @@ returns the new `revision`. An unknown key is refused first, before any other ch
 | Tool | Parameters | Success |
 |---|---|---|
 | `taskboard_read` | `taskIds?` (subset), `project?` (ID or exact path) | `{ok, revision, managerSessionId, timeZone, now, paused, updater, targets:[{targetId, name, state}], unassigned:[{targetId, sessionId, title, state}], unfinished, memos, watchHooks, defaultProjectId, projects, home, scope?, tasks:[TaskView]}` (`home`: the Home scope's counts per status, every task on the board) |
-| `taskboard_add` | `tasks` (1+ `{title, note?, status, block?, procedure?, kind?}`), `project?` (ID or exact path) | `{ok, revision, project:{id, project_path}, created:[{id, title, project_id, handoff}]}` (`handoff`: `{ok: true, taskSessionId}` or `{ok: false, code}`, Add below) |
+| `taskboard_add` | `tasks` (1+ `{title, goal, criteria, background, note?, status, block?, procedure?, kind?}`), `project?` (ID or exact path) | `{ok, revision, project:{id, project_path}, created:[{id, title, project_id, handoff}]}` (`handoff`: `{ok: true, taskSessionId}` or `{ok: false, code}`, Add below) |
 | `taskboard_update` | `id`, `expectedVersion?`, and either edits (`title, note, status, block?, review?, watch?, procedure?`) or a move (`project_id` alone); `watch` only with `status: watching` on a watching task (a re-arm), else `invalid-input` field `watch` | `{ok, revision, task}` |
 | `taskboard_project` | `action`: `create {name, parent_project_id?}`, `rename {id, name}`, `list`, `delete {id, confirm_token?}` | see Projects below |
 | `taskboard_memo` | `id?`, `text?`, `delete?`: no `id` adds a memo (`text`); `id` + `text` replaces its text; `id` + `delete: true` deletes it | `{ok, revision, memo}`; a delete answers `{ok, revision, deleted: id}` |
 | `taskboard_attach` | `taskId`, `sessionId`, `target?` (targetId or target name; optional when exactly one target is connected), `expectedVersion?` | `{ok, revision, bindingId, sessionState, from, to}` |
 | `taskboard_detach` | `taskId`, `bindingId` | `{ok, revision, closed: bool}` |
-| `taskboard_write_watch_hook` | `instruction`, and `task?` (`{title, note?, project?, procedure?}`: create) or `taskId?` (re-arm), `sourceTaskId?` | `{ok, revision, hook, task?}` (§3 Saved watches) |
+| `taskboard_write_watch_hook` | `instruction`, `taskId?` (arm or re-arm that watching task), `sourceTaskId?` (with `taskId`) | `{ok, revision, hook, task?}` (§3 Saved watches) |
 
 TaskView = Task (with `kind`) + `project_path`, `sessions:[{bindingId, targetId, endpointEpoch, sessionId, title, state, lastReport?}]`,
 `review?` (`{id, whatToReview, howToVerify}` while awaiting review), `allowed` (the statuses a manual
@@ -178,22 +178,26 @@ attached to no task (shown, never turned into tasks). `unfinished` counts tasks 
   with `near_matches:[{id, project_path}]`, the children of the longest exactly matching prefix (Home
   when none); no folder is ever created. The whole batch is validated before anything is written,
   and one refused item refuses it all. Creation rules (v4):
-  - `status` is required: `in_progress` (work staffed in this turn) or `blocked`. Omitted is
-    `INITIAL_STATUS_REQUIRED`; any other value (`todo`, `watching`, `awaiting_review`, …) is
-    `INITIAL_STATUS_NOT_ALLOWED`. Both carry `allowed: ["in_progress", "blocked"]` and a hint.
-  - `block` is required with `blocked` and refused with `in_progress` (`invalid-input` field
+  - `status` is required and one of its kind's: work `in_progress` (work staffed in this turn) or `blocked`,
+    watching `watching`. Omitted is `INITIAL_STATUS_REQUIRED`; any other value (`todo`, `awaiting_review`, `watching`
+    on work, `in_progress` on watching, …) is `INITIAL_STATUS_NOT_ALLOWED`. Both carry the kind's `allowed`
+    (`["in_progress", "blocked"]` or `["watching"]`) and a hint.
+  - `block` is required with `blocked` and refused with `in_progress` or `watching` (`invalid-input` field
     `tasks[i].block`). It is the `{reason, hook}` of Authored blocks below, so a hook-less `blocked` is
     never created; the only hook-less `blocked` is the host's `waiting_for_owner` hold (§3.1 rule 0).
     A dependency hook may name an earlier item of the same call, `{kind: "dependency", item: <index>}`
     (stored as that task's ID; only earlier items, so a batch has no cycle).
-  - `kind` is omitted or `"work"`. `"watching"` is `TASK_KIND_WATCHING`, with a hint naming
-    `taskboard_write_watch_hook`.
-  - `procedure` is allowed with either status (§9).
+  - `kind` is omitted or `"work"` (a work task), or `"watching"` (split task A01): a watching task created with
+    no arm, no saved hook and no subagent (`goal`, `criteria` and `background` are required as for work; its `note`
+    is its reaction). Any other value is `invalid-input` field `tasks[i].kind`. It is armed afterwards (§3 Saved
+    watches); until then it is an unarmed watching task (§5).
+  - `procedure` is allowed with any status (§9); a watching task's stays unopened until its watch fires.
   - **Handoff (split task S04).** Once the batch is committed, each created card is handed to its own
     ordinary task Session, independently and concurrently: core's `taskSessions.create({taskId, brief})`
     creates it in `<home>/fishball/tasks/<taskId>`, binds the card to it through this board's port and
     gives it the brief as its first ordinary user message. The brief is one text block (`Fishball task
-    <id>: <title>`, then the Goal, Acceptance criteria and Background sections), followed, only when
+    <id>: <title>`, then the Goal, Acceptance criteria and Background sections, and for a watching card with a
+    nonblank note a `Reaction each time its watch fires` section, A01), followed, only when
     the card stores owner words, by an `Owner's words:` block and those blocks unchanged. The call waits
     for every handoff but never for a task's turn. Each created entry answers its `handoff`: `{ok: true,
     taskSessionId}`, or `{ok: false, code}` with core's code (`task-session-unavailable` without core's
@@ -263,7 +267,7 @@ card `blocked` and its block `{id, reason, hook}`. The pending hook wakes nobody
 | Drop a task (`taskboard_update` dropped), delete a Project (`taskboard_project` delete with `confirm_token`) | yes | no |
 | Approve a review, send back, reopen (the owner's HTTP routes only) | no | no |
 | Attach / detach any session (`taskboard_attach`, `_detach`) | yes | no (own work sessions via core's work-session tools: W01, mounted by core's task role setup since W02) |
-| Steps (`taskboard_step`), watch hooks (`taskboard_write_watch_hook`) | yes | no (own watch: A02) |
+| Steps (`taskboard_step`), watch hooks (`taskboard_write_watch_hook`; a watching task is created by `taskboard_add`, A01) | yes | no (own watch: A02) |
 
 ### Projects
 
@@ -295,7 +299,7 @@ card `blocked` and its block `{id, reason, hook}`. The pending hook wakes nobody
 
 ### Saved watches
 
-`taskboard_write_watch_hook({instruction, task?, taskId?, sourceTaskId?})` starts the local DSH `spawn` subagent in the manager's normal composition and saves its validated structured definition. With `task: {title, note?, project?, procedure?}` the host also creates an armed **watching task** in the same commit; this is the only way to make one (the owner, 2026-12-09). With `taskId` it re-arms that existing watching task with the new hook (a work task is `TASK_KIND_WATCHING`). With neither it only saves a reusable definition. `task` and `taskId` together are `invalid-input`. `sourceTaskId` names the source of a `taskDone` hook, for a new task or a re-arm. It returns `{ok, revision, hook, task?}`. If any part is refused (invalid subagent output, the hook cap or the open-task cap), nothing is saved; `WATCH_NOT_WRITTEN` and `WATCH_AUTHOR_UNAVAILABLE` keep their meaning. The host accepts a positive delay from each arm (`timer`), a future instant with an explicit UTC offset or epoch milliseconds (`time`), a real transition of another board task to Done (`taskDone`), or a sampled condition (`poll`). Saved definitions appear in `taskboard_read.watchHooks` and can be reused on different tasks until pruned under `maxWatchHooks` (Caps, §2). The board shows poll metadata, not its Bash source. The source is stored as data in the board; never embed credentials. Remote worker lifecycle subscriptions are not supported.
+`taskboard_write_watch_hook({instruction, taskId?, sourceTaskId?})` starts the local DSH `spawn` subagent in the manager's normal composition and saves its validated structured definition. With `taskId` it arms (or re-arms) that existing watching task with the new hook in the same commit (a work task is `TASK_KIND_WATCHING`). Without it it only saves a reusable definition. It creates no task: a **watching task** is created unarmed by `taskboard_add` (split task A01, superseding the owner's 2026-12-09 one-step creation here), so its own task Session exists before anything decides its trigger; a `task` argument is `invalid-input` before the subagent starts. `sourceTaskId` names the source of a `taskDone` hook and needs `taskId`. It returns `{ok, revision, hook, task?}`. If any part is refused (invalid subagent output or the hook cap), nothing is saved; `WATCH_NOT_WRITTEN` and `WATCH_AUTHOR_UNAVAILABLE` keep their meaning. The host accepts a positive delay from each arm (`timer`), a future instant with an explicit UTC offset or epoch milliseconds (`time`), a real transition of another board task to Done (`taskDone`), or a sampled condition (`poll`). Saved definitions appear in `taskboard_read.watchHooks` and can be reused on different tasks until pruned under `maxWatchHooks` (Caps, §2). The board shows poll metadata, not its Bash source. The source is stored as data in the board; never embed credentials. Remote worker lifecycle subscriptions are not supported.
 
 A watching task's purpose is to keep monitoring something that keeps happening and take a specified reaction when it does: its note, and optionally a procedure (§9). It may carry sessions, but they never change its status (§3.1). Re-arm it with `taskboard_update({id, status: 'watching', watch: {hookId, taskId?}, expectedVersion?})` (a saved hook) or `taskboard_write_watch_hook({instruction, taskId})` (a new one). `watch` is accepted only there; on a work task it is `invalid-input` field `watch`. `taskId` is required only for a `taskDone` source, which cannot be the watching task or be Done already. Fishball can inspect the arm in `task.watch`. Only an armed watching task is checked or fired. When its arm fires, in one commit the task **stays `watching`** with `watch.state: 'fired'`, `firedAt` and the evidence; dependency hooks on it resolve (Authored blocks); and one durable wake cause is reserved. It then wakes Fishball with what it watched for and its reaction (§5) until Fishball re-arms or drops it. This uses the board's merged stop/idle delivery, not a second scheduler or session. The saved definition is not consumed.
 
@@ -373,7 +377,7 @@ repeats a stop or release.
 
 | From | By hand (Fishball) | By the owner (board) | By the host |
 |---|---|---|---|
-| *(new)* | `taskboard_write_watch_hook` with `task` only (armed; §3 Saved watches) | none | none |
+| *(new)* | `taskboard_add` with `kind` and `status` `watching` (no arm; §3 Add) | none | none |
 | `watching` (armed, fired, or no arm) | `watching` again with a new `watch` (re-arm); `dropped` | Drop → `dropped` | the arm fires: stays `watching`, `watch.state: fired` |
 | `dropped` | none | Reopen → `watching` with no arm (instruction required) | none |
 
@@ -593,7 +597,7 @@ wake the coordinator, for any task with no running, waiting or unknown attached 
 | A work task `in_progress`, including one just created, reopened, sent back or migrated | a session runs or waits, or the status changes |
 | A current procedure step (§9), by the rows above on its own sessions; a step with no session in its current run wakes as "Needs a session" | the step's session runs or waits, it changes status or ends, or the task closes |
 | Blocked with a resolved hook (time, completed dependency or **fired watch**, user feedback answer): "constraint lifted, task still blocked" | a session runs or waits, or the task leaves Blocked or is re-blocked |
-| A **fired** watching task, or a reopened one with no arm: it wakes with what it watched for and its reaction (its note) | Fishball re-arms it (`watching` + `watch`, or `taskboard_write_watch_hook {instruction, taskId}`) or drops it |
+| A **fired** watching task, or one with no arm (new, A01, or reopened): it wakes with what it watched for and its reaction (its note) | Fishball re-arms it (`watching` + `watch`, or `taskboard_write_watch_hook {instruction, taskId}`) or drops it |
 
 The owner's Reopen or Send back instruction leads its unit's entry and stands while the unit is due
 by these rows (no longer "while todo"). **Quiet:** `blocked` with a pending hook or `waiting_for_owner`,

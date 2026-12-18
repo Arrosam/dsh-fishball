@@ -6,6 +6,8 @@
  * handed off independently and concurrently: one failure never holds back another, and a failed handoff
  * leaves its card created (recovering it is S04a's). Nothing here waits for a task's model turn.
  */
+import { isWatching } from './constants/statuses.js'
+import { nonblank } from './input.js'
 import { NO_OWNER_WORDS } from './owner-words.js'
 
 export const HANDOFF = Object.freeze({
@@ -18,6 +20,8 @@ export const HANDOFF = Object.freeze({
     section: (heading, text) => `${heading}:\n${text}`,
     separator: '\n\n',
     sections: Object.freeze([['Goal', 'goal'], ['Acceptance criteria', 'criteria'], ['Background', 'background']]),
+    /** A watching card's reaction (its note, split task A01), after Background and only when the note is not blank. */
+    reaction: Object.freeze(['Reaction each time its watch fires', 'note']),
     ownerWords: "Owner's words:",
   }),
   code: Object.freeze({
@@ -30,15 +34,23 @@ export const HANDOFF = Object.freeze({
 
 const text = (value) => ({ type: HANDOFF.textBlock, text: value })
 
+/** The card's brief sections: the shared three, then a watching card's reaction when it has one. */
+function sectionsOf(task) {
+  const { sections, reaction } = HANDOFF.brief
+  const [, field] = reaction
+  return isWatching(task) && nonblank(task[field]) ? [...sections, reaction] : sections
+}
+
 /**
- * A card's brief as content blocks: its id, title, goal, acceptance criteria and background in one text block,
- * then, only when the host stored owner words for it (T05), a heading and those blocks exactly as admitted.
+ * A card's brief as content blocks: its id, title, goal, acceptance criteria and background (and a watching card's
+ * reaction) in one text block, then, only when the host stored owner words for it (T05), a heading and those blocks
+ * exactly as admitted.
  * @param {object} task - a stored card.
  * @returns {object[]}
  */
 export function briefOf(task) {
   const { brief: B } = HANDOFF
-  const body = [B.head(task), ...B.sections.map(([heading, field]) => B.section(heading, task[field]))].join(B.separator)
+  const body = [B.head(task), ...sectionsOf(task).map(([heading, field]) => B.section(heading, task[field]))].join(B.separator)
   const ownerWords = task.ownerWords ?? NO_OWNER_WORDS
   return ownerWords.length === 0 ? [text(body)] : [text(body), text(B.ownerWords), ...structuredClone(ownerWords)]
 }

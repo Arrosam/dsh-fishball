@@ -25,6 +25,14 @@ export const KIND_STATUSES = Object.freeze({
 })
 /** What taskboard_add may create (there is no backlog status): work started now, or work waiting on a hook. */
 export const INITIAL_STATUSES = Object.freeze([STATUS.inProgress, STATUS.blocked])
+/**
+ * taskboard_add's statuses per kind (split task A01): a watching task is created watching with no trigger yet, so its
+ * own task Session can be briefed before anything decides how it fires.
+ */
+export const INITIAL_STATUSES_BY_KIND = Object.freeze({
+  [TASK_KIND.work]: INITIAL_STATUSES,
+  [TASK_KIND.watching]: Object.freeze([STATUS.watching]),
+})
 
 /** Closed: attached sessions never move them (the user, 2026-11-30); the owner's Reopen opens them again. */
 export const CLOSED_STATUSES = Object.freeze([STATUS.done, STATUS.dropped])

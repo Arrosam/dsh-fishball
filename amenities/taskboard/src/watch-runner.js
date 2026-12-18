@@ -194,7 +194,7 @@ const SCHEMA = Object.freeze({
 
 /**
  * taskboard_write_watch_hook. `board`: the service's `checkWatchHook(args)` (refuses bad arguments before the
- * subagent starts) and `saveWatchHook(args, output, isCurrent)` (one commit: the hook and its watching task).
+ * subagent starts) and `saveWatchHook(args, output, isCurrent)` (one commit: the hook and, with taskId, that watching task's arm).
  */
 export function createWatchAuthor({ ctx, board, isManager }) {
   return async (args, exec) => {
