@@ -47,7 +47,7 @@ import assert from 'node:assert/strict'
 import { A, R, onePlan, pendRow as row, request, watched } from './pending-world.mjs'
 
 /** The requirements' words of the notice (R1, fishball-shared WAKE_NOTICE.label). */
-const WN = Object.freeze({
+export const WN = Object.freeze({
   headline: (n, k, age) => `Undecided managed-session requests: ${n} (reminder ${k} for this set; oldest waiting ${age}).`,
   setCount: /\(reminder (\d+) for this set;/,
   why: 'Why now: ', clears: 'Clears when: ', options: 'Options:', quiet: 'If nothing applies yet: ',
@@ -71,7 +71,7 @@ const WN = Object.freeze({
   optionsWithoutCard: 5,
 })
 /** Fixture data. */
-const FIX = Object.freeze({
+export const FIX = Object.freeze({
   sessionId: 'fbtest-s1', title: 'FBTEST session one',
   now: R.clockStart,
   cardId: 'fbtest-card-1', otherCardId: 'fbtest-card-2',
@@ -131,7 +131,7 @@ async function noReminder(w, kinds = ['user']) {
 }
 
 /** The notice's parts: headline, labelled lines, item blocks (lines), option lines. */
-function parse(text) {
+export function parse(text) {
   const lines = text.split('\n')
   const items = []
   const options = []
@@ -148,9 +148,9 @@ function parse(text) {
   const labelled = (label) => lines.find((line) => line.startsWith(label))
   return { text, lines, headline: lines[0], why: labelled(WN.why), clears: labelled(WN.clears), quiet: labelled(WN.quiet), already: labelled(WN.already), items, options, hasOptionsLine: lines.includes(WN.options) }
 }
-const blockOf = (notice, d) => notice.items.find((lines) => lines[0].includes(d.approvalId))
-const setCount = (notice) => Number(WN.setCount.exec(notice.headline)?.[1])
-const rememberedOf = (notice, d) => Number(/reminded (\d+)×/.exec(blockOf(notice, d)?.[0] ?? '')?.[1])
+export const blockOf = (notice, d) => notice.items.find((lines) => lines[0].includes(d.approvalId))
+export const setCount = (notice) => Number(WN.setCount.exec(notice.headline)?.[1])
+export const rememberedOf = (notice, d) => Number(/reminded (\d+)×/.exec(blockOf(notice, d)?.[0] ?? '')?.[1])
 const quotedValue = (key, value) => new RegExp('"' + key + '"\\s*:\\s*' + JSON.stringify(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
 
 /** `d`'s item: its first line, detail and Answer-with line carry every fact R1 lists. */
