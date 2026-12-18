@@ -128,7 +128,7 @@ function fakeModel(LlmAdapter, state) {
  * - `mcpManager`: provided as DSH's `mcpManager` service (a fake of dsh-mcp-manager's `list()`; its status events are
  *   the world ctx's own `mcp-manager/status`); omitted, the world composes none;
  * - `service`: also compose core's manager service around the session as core's main row does (its setup,
- *   setup, bind, start; F02: the service has no mail hooks to publish or prepare), marked ready after the session starts (`world.service`).
+ *   bind and start; F02: the service has no mail hooks to publish or prepare), marked ready after the session starts (`world.service`).
  * `world.close()` closes everything; `t.after` removes the root.
  */
 export async function openInproc(t, options = {}) {
