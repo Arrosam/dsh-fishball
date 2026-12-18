@@ -499,7 +499,8 @@ export const TASK_TOOL = Object.freeze({
 export const TASK_BRIEF = Object.freeze({
   messageIdPrefix: 'fb_brief_',
   sourceKind: 'fishball-task-brief',
-  refusal: Object.freeze({ unavailable: 'task-session-unavailable', unbound: 'task-session-unbound', undelivered: 'task-brief-undelivered' }),
+  /** `mismatch` (S04a): the stored Session under the reserved id does not belong to this task's folder/preset. */
+  refusal: Object.freeze({ unavailable: 'task-session-unavailable', unbound: 'task-session-unbound', undelivered: 'task-brief-undelivered', mismatch: 'task-session-mismatch' }),
 })
 
 // ------------------------------------------------------------------------- a task's own work sessions (index.d.ts)

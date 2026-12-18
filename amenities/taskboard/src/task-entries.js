@@ -36,6 +36,7 @@ const OWN_FIELD = Object.freeze({
  * L02 added its submission for the owner's final acceptance; deciding it (approve, send back) stays the owner's.
  * A02 added a watching task's arm of its own watch with a definition it submits.
  * B07 added a restricted taskboard_step for the task's own step: done/skip/block on the current stage, redo on the current or an earlier stage (no revise or procedure library edit).
+ * B06 added appending one ordered requirement addition to its own card.
  * Declare flat fields: the guard checks top-level arguments only, so an operation must not pass caller data on to
  * `service.update` (or any write) unfiltered; its `run` keeps the board's own rules for what it changes. `exec` is
  * the call's execution, already proven to be the setup's own Agent: who is calling is read from it, never from args.
@@ -88,6 +89,20 @@ export const TASK_OPERATIONS = Object.freeze([
       expectedVersion: OWN_FIELD.expectedVersion,
     }),
     run: (service, { taskId, hook, expectedVersion }, exec) => service.watchOwn({ taskId, hook, expectedVersion }, exec.agent.id),
+  }),
+  /**
+   * B06: the caller appends one ordered requirement addition to its own card without replacing the original brief,
+   * owner's words or note. It declares no `id`, `status`, `title` or `note`, so it can only append here; the guard
+   * (S02 plus this entry) refuses another task's id before any write or queue record.
+   */
+  Object.freeze({
+    name: TOOL.appendOwn,
+    description: 'Append one supplementary requirement to your own task card without replacing its original brief (goal, criteria, background), the owner\'s words or its note. Additions stay in commit order with stable ids and are listed after the original requirements. It changes only your own task; a refusal changes nothing.',
+    fields: Object.freeze({
+      text: 'Required: the requirement addition to append (a nonblank string, exact text kept).',
+      expectedVersion: OWN_FIELD.expectedVersion,
+    }),
+    run: (service, { taskId, text, expectedVersion }) => service.appendOwn({ taskId, text, expectedVersion }),
   }),
   /**
    * B07: the task's own procedure step, under the same name as main's step tool but only in a task Session's scope and with

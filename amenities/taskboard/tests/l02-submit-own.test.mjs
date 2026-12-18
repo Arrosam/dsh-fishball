@@ -76,7 +76,9 @@ const L02 = Object.freeze({
   tool: 'taskboard_submit_own', read: 'taskboard_read_own', block: 'taskboard_block_own',
   /** A02: the task table's fourth entry, the own watch of a watching task. */
   watch: 'taskboard_watch_own',
-  /** B07: the task table's fifth entry, the restricted own step sharing main's taskboard_step name. */
+  /** B06: the task table's fifth entry, the own ordered requirement addition. */
+  append: 'taskboard_append_own',
+  /** B07: the task table's sixth entry, the restricted own step sharing main's taskboard_step name. */
   step: 'taskboard_step',
   /** Declared fields; board tool fields are free JSON, never schema-required (the lead): a missing review is refused at run time. */
   parameters: Object.freeze(['expectedVersion', 'review', 'taskId']),
@@ -558,10 +560,10 @@ row(world, 'L02-2', 'refusals and tool set', 'EP: A\'s submit with B\'s taskId, 
 
   const params = await tb.call('toolParameters', { sessionId: A.session, name: L02.tool })
   assert.deepEqual(Object.keys(params?.properties ?? {}).sort(), [...L02.parameters], json(params))
-  const ownTools = [L02.read, L02.block, L02.tool, L02.watch, L02.step]
+  const ownTools = [L02.read, L02.block, L02.tool, L02.watch, L02.append, L02.step]
   const names = [...new Set([...TOOLS, ...ownTools])]
-  assert.deepEqual(await tb.call('visibleTools', { sessionId: A.session, names }), Object.fromEntries(names.map((n) => [n, ownTools.includes(n)])), 'a task: the own read, block, submit, (A02) watch and (B07) own step only')
-  assert.deepEqual(await tb.call('visibleTools', { sessionId: tb.manager, names }), Object.fromEntries(names.map((n) => [n, TOOLS.includes(n)])), 'main: the ten tools, no own-only tool')
+  assert.deepEqual(await tb.call('visibleTools', { sessionId: A.session, names }), Object.fromEntries(names.map((n) => [n, ownTools.includes(n)])), 'a task: the own read, block, submit, (A02) watch, (B06) append and (B07) own step only')
+  assert.deepEqual(await tb.call('visibleTools', { sessionId: tb.manager, names }), Object.fromEntries(names.map((n) => [n, TOOLS.includes(n)])), 'main: the eleven tools (own append and step included), no own-only tool')
   assert.deepEqual([...new Set((await tb.call('coreTaskRoles')).taskTools)].sort(), [...ownTools].sort(), 'every task tool registration (no approve operation exists)')
 })
 

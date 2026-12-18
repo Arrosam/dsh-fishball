@@ -62,17 +62,23 @@ The stored value:
   closing: null | { taskId, step, overtaken, sessions: [{taskId, bindingId, sessionId, targetId, outcome}] },
                                     // the close between its detach and its record commit (§3.1); reported once after a restart
   deletions: [{token, deleted}],    // finished deletion receipts (latest 64), so a replayed confirm repeats its receipt
+  handoffs?: HandoffRequest[],       // S04a card-creation handoff journal (optional; not part of revision): incomplete requests are never pruned
   reset: null | { at },             // the one-time alpha reset ran (§8)
   migration: { from: 'v3_2' | null, at, report?, backup? },  // the one-time v3.2 → v4 migration ran (§8)
   activity: { [taskId]: Activity[] } }  // Activity = {at, kind, text}; latest 20 per task, newest first
 Project = { id: 'p_default' | 'p_<uuid>', name, parent_project_id: string | null }   // null: a root under Home
 Task    = { id: 't_<uuid>', kind: 'work' | 'watching', project_id, title, note, status, version, createdAt, updatedAt,
             blockedReason?: 'waiting_for_owner', block?, review?, procedure?,
+            additions?: [{ id: 'ad_<uuid>', text, at }],  // ordered requirement additions after the brief (B06)
             watch?,                 // watching tasks only: {id: 'wa_…', hookId, title, kind, state: 'armed'|'fired', armedAt, dueAt?, taskId?, firedAt?}
             migratedFrom?: 'todo' } // a v3.2 todo task, until its first status change (§8)
 Binding = { bindingId, taskId, targetId, endpointEpoch, sessionId, title, attachedAt,
             endedAt: null | number, endReason: null | 'detached'|'released'|'retired'|'dropped'|'closed',
             lastReport?: { at, outcome, text, truncated } }
+HandoffRequest = { requestId, at, project: {id, project_path}, created: [{id, title, project_id}],   // host call identity (S04a); original cards for replay
+  items: [{position, taskId, sessionId, messageId, brief, state: 'reserved'|'bound'|'queued'|'admitted'|'cancelled',
+           createdAt, boundAt?, queuedAt?, admittedAt?, cancelledAt?, lastError?, lastErrorAt?}] }
+                    // sessionId is reserved from requestId+position; messageId is fb_brief_<taskId>; brief is the frozen block snapshot
 WakeState = { lastAt?: number, dependency?: {id, status, pending},
               owner?: {text},       // owner: a Reopen or Send back notice that stands while the task (or step) awaits Fishball (§5); keyed by task or step ID (§9)
               paused?: { reason: 'owner-stop', at, noticeId } }  // by task ID only: the owner stopped the task's own Session (split B05, DESIGN §41)
@@ -154,6 +160,7 @@ returns the new `revision`. An unknown key is refused first, before any other ch
 | `taskboard_read` | `taskIds?` (subset), `project?` (ID or exact path) | `{ok, revision, managerSessionId, timeZone, now, paused, updater, targets:[{targetId, name, state}], unassigned:[{targetId, sessionId, title, state}], unfinished, memos, watchHooks, defaultProjectId, projects, home, scope?, tasks:[TaskView]}` (`home`: the Home scope's counts per status, every task on the board) |
 | `taskboard_add` | `tasks` (1+ `{title, goal, criteria, background, note?, status, block?, procedure?, kind?}`), `project?` (ID or exact path) | `{ok, revision, project:{id, project_path}, created:[{id, title, project_id, handoff}]}` (`handoff`: `{ok: true, taskSessionId}` or `{ok: false, code}`, Add below) |
 | `taskboard_update` | `id`, `expectedVersion?`, and either edits (`title, note, status, block?, review?, watch?, procedure?`) or a move (`project_id` alone); `watch` only with `status: watching` on a watching task (a re-arm), else `invalid-input` field `watch`; that re-arm is the card's own task Session's alone (A02), so main's is `task-not-owned`, checked before the write and again in it | `{ok, revision, task}` |
+| `taskboard_append` | `id`, `text`, `expectedVersion?` (B06): append one requirement addition in order; the brief, owner words and note are never replaced | `{ok, revision, addition, task}` |
 | `taskboard_project` | `action`: `create {name, parent_project_id?}`, `rename {id, name}`, `list`, `delete {id, confirm_token?}` | see Projects below |
 | `taskboard_memo` | `id?`, `text?`, `delete?`: no `id` adds a memo (`text`); `id` + `text` replaces its text; `id` + `delete: true` deletes it | `{ok, revision, memo}`; a delete answers `{ok, revision, deleted: id}` |
 | `taskboard_attach` | `taskId`, `sessionId`, `target?` (targetId or target name; optional when exactly one target is connected), `expectedVersion?` | `{ok, revision, bindingId, sessionState, from, to}` |
@@ -195,17 +202,34 @@ attached to no task (shown, never turned into tasks). `unfinished` counts tasks 
     is its reaction). Any other value is `invalid-input` field `tasks[i].kind`. It is armed afterwards (§3 Saved
     watches); until then it is an unarmed watching task (§5).
   - `procedure` is allowed with any status (§9); a watching task's stays unopened until its watch fires.
-  - **Handoff (split task S04).** Once the batch is committed, each created card is handed to its own
-    ordinary task Session, independently and concurrently: core's `taskSessions.create({taskId, brief})`
-    creates it in `<home>/fishball/tasks/<taskId>`, binds the card to it through this board's port and
-    gives it the brief as its first ordinary user message. The brief is one text block (`Fishball task
-    <id>: <title>`, then the Goal, Acceptance criteria and Background sections, and for a watching card with a
-    nonblank note a `Reaction each time its watch fires` section, A01), followed, only when
-    the card stores owner words, by an `Owner's words:` block and those blocks unchanged. The call waits
-    for every handoff but never for a task's turn. Each created entry answers its `handoff`: `{ok: true,
-    taskSessionId}`, or `{ok: false, code}` with core's code (`task-session-unavailable` without core's
-    member, `task-brief-undelivered` for a card bound but without its brief, `handoff-failed` for an error
-    without a code); a failed handoff leaves its card created. `revision` is the board's after the handoffs' binds.
+  - **Handoff (split tasks S04/S04a).** The batch commit also writes one `handoffs` request keyed by the
+    host-stable request identity (the tool call's own `exec.callId`, never content), with each created card's
+    batch position, reserved Session id (core's `taskSessions.reserve({requestId, position})`, a pure
+    function of request id and position), message id `fb_brief_<taskId>` and frozen brief snapshot in state
+    `reserved`; `bindTaskSession` marks it `bound` in the card's own binding write. Each incomplete item is
+    handed off through core's reentrant `taskSessions.ensure({taskId, sessionId, requestId, position, brief})`,
+    independently and concurrently, and the call waits for every handoff but never for a task's turn.
+    `ensure` decides from the actual Session store and persisted history: an admitted brief reports
+    `briefAdmitted({taskId, sessionId, messageId})` to this board's port (a no-op unless the card is bound to
+    that same Session and the journal carries that item) and settles the item `admitted` without creating,
+    resuming or delivering anything; otherwise it binds idempotently, resumes the original reserved Session
+    (creating it under that id only when none exists) and queues the brief once as its first ordinary user
+    input, marking the item `queued` (never admitted until the history credential is seen). A replay of
+    `taskboard_add` with the same request identity returns the original cards and project and retries only
+    incomplete items; a different identity creates a new batch for identical content. On attach after a
+    restart `service.recoverHandoffs()` retries every incomplete journal item; a card closed or gone before
+    its handoff is `cancelled`. The brief is one text block (`Fishball task <id>: <title>`, then the Goal,
+    Acceptance criteria and Background sections, and for a watching card with a nonblank note a
+    `Reaction each time its watch fires` section, A01), followed, only when the card stores owner words, by
+    an `Owner's words:` block and those blocks unchanged. The call answers each created entry's `handoff`:
+    `{ok: true, taskSessionId}` or `{ok: false, code}` with core's code (`task-session-unavailable` without
+    core's members, `task-session-mismatch` when the reserved id names another task's stored Session or a
+    non-ordinary one, `task-brief-undelivered` for a card bound but without its brief, `task-handoff-cancelled`
+    for a closed or missing card, `handoff-failed` for a malformed ensure answer or an error without a code);
+    a failed handoff leaves its card created and journaled for retry. `revision` is the board's after the
+    handoffs' binds. Core also holds that task Session's wake lane (`brief-pending`) and puts the brief ahead
+    of any later or restored input until the admitted history credential clears it; S04's one-shot `create`
+    remains the fallback when core has no `reserve`/`ensure`.
 - **Move** is exactly `{id, project_id, expectedVersion?}`; `project_id` with any other edit field is
   `invalid-input` naming that field. `project_id` must be an existing Project ID (a path is
   `PROJECT_NOT_FOUND`). Same destination is a no-op. A move changes only `project_id`, `version` and
@@ -226,7 +250,7 @@ The board tells main from a task by the identity core hands each role setup (`ma
 
 A task Session gets only the operations in `TASK_OPERATIONS` (`src/task-entries.js`), registered through core's
 `taskTools.register` (S02: `taskId` required and equal to the caller's binding). B01 left that table **empty** (the
-owner, 2026-12-18); each own operation is added by its own task, B02's being `taskboard_read_own`, B03's `taskboard_block_own`, L02's `taskboard_submit_own`, A02's `taskboard_watch_own` and B07's restricted `taskboard_step`. Every entry passes one guard before its work, in
+owner, 2026-12-18); each own operation is added by its own task, B02's being `taskboard_read_own`, B03's `taskboard_block_own`, L02's `taskboard_submit_own`, A02's `taskboard_watch_own`, B06's `taskboard_append_own` and B07's restricted `taskboard_step`. Every entry passes one guard before its work, in
 this order: another Agent than the setup's, or a `taskId` that is not exactly the setup identity's, is
 `task-not-owned`; any argument other than `taskId` and its declared fields (the main tools' card selector `id`, a
 self-declared manager flag) is `invalid-input` naming it; a `status` of `done` or `dropped` is
@@ -243,6 +267,8 @@ version, procedure steps, review, block, its work sessions, wake, allowed moves,
 record and writes nothing. Dynamic context is split the same way: the guide, the live board context and the
 post-compaction memo reminder are registered in main's setup only; a task Session registers no board context, so
 neither its requests nor its first one after a compaction carry another card.
+
+**Incremental append (split task B06).** `taskboard_append {id, text, expectedVersion?}` (main only) and `taskboard_append_own {taskId, text, expectedVersion?}` (a task's own card only; another id is `task-not-owned` before any write) append one ordered requirement addition without replacing the brief, the owner's words or the note. All checks run in one write: unknown keys and nonblank `text` (`invalid-input` naming the key or `text`), then the open card at `expectedVersion` (`not-found`, `stale`, `TASK_CLOSED`). Success stores `{id: 'ad_…', text, at}` on `task.additions` in commit order and raises the task version; the card view lists them after the original requirements. Each committed addition of a card with its own task Session creates one task-addressed queue fact (`recipient: task`, key `addition:<additionId>`, never main), published like any board fact. The task's next input carries only the not-yet-delivered additions in commit order, each as one text block of its exact text (no brief, owner words or other task); while its current turn runs the queue waits, and after a batch is admitted a later append delivers only the new additions. An ordinary `taskboard_update` note edit creates no addition and queues nothing. A refusal writes no addition, version, activity or queue fact.
 
 **Own block (split task B03).** `taskboard_block_own {taskId, block: {reason, hook}, expectedVersion?}` blocks the
 caller's own card, never another: the outer `taskId` is the guard's, `block.hook.taskId` only names the task waited
@@ -321,7 +347,7 @@ sessions}`, `task` the own card view). Refusals change nothing.
 | Read its own card (`taskboard_read_own`) | no | yes (B02) |
 | Block its own card with one time or dependency hook (`taskboard_block_own`) | no | yes (B03), or on its own open question card (C04) |
 | Create tasks, Projects, procedures, memos (`taskboard_add`, `_project`, `_procedure`, `_memo`) | yes | no |
-| Update any task (`taskboard_update`), incl. done and dropped under §3.1 (an `awaiting_review` task is approved by the owner only) | yes | no (own block: `taskboard_block_own`, B03; own note append: B06) |
+| Update any task (`taskboard_update`), incl. done and dropped under §3.1 (an `awaiting_review` task is approved by the owner only) | yes | no (own block: `taskboard_block_own`, B03; own append: `taskboard_append_own`, B06) |
 | Request acceptance (`awaiting_review` with a review) | yes | own card only (`taskboard_submit_own`, L02) |
 | Drop a task (`taskboard_update` dropped), delete a Project (`taskboard_project` delete with `confirm_token`) | yes | no |
 | Approve a review, send back, reopen (the owner's HTTP routes only) | no | no |

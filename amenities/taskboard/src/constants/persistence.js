@@ -12,6 +12,8 @@ export const LIMITS = Object.freeze({
   receipts: 64,
   /** Finished Project deletions kept to answer a replayed confirm token (newest last). */
   deletionReceipts: 64,
+  /** Settled card-creation handoff requests kept for idempotent replay (incomplete ones are never dropped). */
+  handoffRequests: 64,
   /** A report is quoted to the activity at most this long. */
   reportChars: 400,
   firstVersion: 1,
@@ -21,10 +23,13 @@ export const ID = Object.freeze({
   task: 't_',
   project: 'p_',
   deletion: 'pd_',
+  handoffRequest: 'hr_',
   memo: 'm_',
   binding: 'b_',
   procedure: 'pr_',
   step: 'ps_',
+  /** One committed requirement addition on a card (split task B06); also its stable queue identity. */
+  addition: 'ad_',
   /** The UI's short session label: 'S-' and the first characters of the remote id. */
   shortSessionPrefix: 'S-',
 })
