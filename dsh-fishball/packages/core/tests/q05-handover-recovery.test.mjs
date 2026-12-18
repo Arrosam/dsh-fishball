@@ -1313,4 +1313,3 @@ caseTest(ID, 'Q05-3b interrupted repair', 'resume input admitted in an open turn
   assert.deepEqual(A4.modelRequests, [], 'later restart adds no request')
   assert.equal(countIn(historyText(A4), key), 1, 'marker stays once')
 })
-

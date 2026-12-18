@@ -3,7 +3,7 @@
  * detached and released, even while it runs), also for one ended procedure step's sessions (`select`).
  * Every closer goes through closeTask, one at a time, each planning from what the previous committed.
  */
-import { END_REASON, SESSION_OUTCOME } from './constants/closes.js'
+import { CLOSING, END_REASON, SESSION_OUTCOME } from './constants/closes.js'
 import { HOST, NAMESPACE } from './constants/host.js'
 import { SCHEDULE } from './constants/scheduling.js'
 import { isClosed } from './constants/statuses.js'
@@ -11,6 +11,7 @@ import { CODE } from './constants/transitions.js'
 import { refusal } from './input.js'
 import { activeBindings, closeBindings, hasTaskSession, sessionKey, settleProcedure, withNotice } from './tasks.js'
 import { newId } from './board-context.js'
+import { TASK_SESSION } from './constants/persistence.js'
 import { claimOf } from './projects.js'
 import { serialQueue } from './store.js'
 import { CLOSE_TEXT, OWNER_TEXT } from './wake.js'
@@ -18,6 +19,22 @@ import { CLOSE_TEXT, OWNER_TEXT } from './wake.js'
 export { isClosed }
 const ALL = () => true
 const closePlan = (doc, taskId, select = ALL) => activeBindings(doc, taskId).filter(select)
+/** The task's Session binding and generation at this moment: the identity a whole-task close covers (L00). */
+const closeIdentity = (task) => ({
+  taskSessionId: task?.taskSessionId ?? null,
+  generation: task?.[TASK_SESSION.generationField] ?? TASK_SESSION.firstGeneration,
+})
+/** Whether a close mark names this binding and generation; a journal written before L00 recorded neither and covers any. */
+const coversIdentity = (mark, identity) => (mark.taskSessionId === undefined || mark.taskSessionId === identity.taskSessionId)
+  && (mark.generation === undefined || mark.generation === identity.generation)
+/** `doc.closing` when it is a whole-task close of the task's current binding and generation (a step's close is not one). */
+const closingJournal = (doc, taskId, identity) => (doc.closing?.taskId === taskId && doc.closing.step !== true && coversIdentity(doc.closing, identity) ? doc.closing : undefined)
+/** The durable early marker: written after qualification and before the first asynchronous stop, replaced by the journal in closeCommit. */
+const markClosing = (doc, taskId, identity, at) => ({
+  ...doc,
+  closing: { taskId, step: false, overtaken: false, sessions: [], phase: CLOSING.phase.closing, ...identity, at },
+})
+const clearEarlyClosing = (doc, taskId) => (doc.closing?.taskId === taskId && doc.closing.phase === CLOSING.phase.closing ? { ...doc, closing: null } : doc)
 export const sessionOut = (binding, outcome) => ({ taskId: binding.taskId, bindingId: binding.bindingId, sessionId: binding.sessionId, targetId: binding.targetId, outcome })
 
 /** What the stops left for `binding`: detached (never planned), failed (its stop failed), or undefined (stopped: the release decides). */
@@ -113,6 +130,13 @@ export function createCloseService({ board, instance, scheduler }) {
   const enqueue = serialQueue()
   // A close still owns its worker until stop/release finishes, even after detachment.
   const closingSessions = new Set()
+  /** Whole-task closes whose qualification passed and whose first stop has not completed, by task: their identity, readable before the mark commits. */
+  const closingTasks = new Map()
+  /** Whether `taskId`'s current binding and generation are under a whole-task close now (early marker or close journal). */
+  function closingFor(taskId, identity, doc = board.read()) {
+    const live = closingTasks.get(taskId)
+    return (live !== undefined && coversIdentity(live, identity)) || closingJournal(doc, taskId, identity) !== undefined
+  }
 
   /**
    * The close, in the user's order:
@@ -136,8 +160,28 @@ export function createCloseService({ board, instance, scheduler }) {
     if (claimOf(current)?.tasks.has(taskId) && current.deletion.operation_id !== operationId) throw refusal(CODE.projectDeleting)
     await check(board.read())
     const unhold = scheduler.hold(taskId)
+    // L00: a whole task's close takes effect for delivery admission before its first asynchronous stop; a step's close
+    // ends only that step's sessions and leaves the task open. The marker is durable before any session is stopped and is
+    // cleared if the close refuses before its detach commit (an overtaken commit leaves its own completed journal).
+    let marked = false
+    let committed = false
     try {
+      if (select === undefined) {
+        const identity = closeIdentity(board.read().tasks.find((task) => task.id === taskId))
+        closingTasks.set(taskId, identity)
+        marked = true
+        await board.change((doc) => {
+          const task = doc.tasks.find((item) => item.id === taskId)
+          return task === undefined ? { operationId } : { doc: markClosing(doc, taskId, closeIdentity(task), board.now()), operationId }
+        })
+      }
       const withdrawal = select === undefined ? await withdrawCards(instance, board.read().tasks.find((task) => task.id === taskId)) : undefined
+      if (select === undefined) {
+        // L00: suspend the task Session's pending inbox input before the first stop (handed queue work returns to pending;
+        // parked foreign input is held and restored by restoreInput below when the close refuses or is overtaken).
+        // Older cores have no member; the admission gates still refuse old input.
+        try { await instance()?.[HOST.taskSessions]?.withdrawInput?.(taskId) } catch { /* fail-closed gates still apply */ }
+      }
       const plan = closePlan(board.read(), taskId, select)
       for (const binding of plan) closingSessions.add(sessionKey(binding))
       const stopped = new Map()
@@ -145,6 +189,7 @@ export function createCloseService({ board, instance, scheduler }) {
       let closed
       await board.change((doc) => {
         closed = closeCommit(doc, { taskId, endReason, noticePrefix, at: board.now(), change, select, planned: plan, stopped })
+        committed = true
         // Only this owner's successful Approve commit suppresses its sidebar edge. While the
         // sessions are stopping, a different write can still move the task and must be observed.
         return { doc: closed.doc, ownerApprovedTaskId: ownerApproval && !closed.overtaken ? taskId : undefined, operationId }
@@ -161,8 +206,27 @@ export function createCloseService({ board, instance, scheduler }) {
       }
       const { overtaken, before, extra } = closed
       const done = await board.write((doc, at) => ({ doc: closeRecord(doc, { taskId, before, results, overtaken, at, record, notice }), operationId }))
+      if (select === undefined) {
+        // L00: an overtaken close returns the task open in the same generation, so input suspended by withdrawInput
+        // is restored; a close that stands discards it.
+        try { await instance()?.[HOST.taskSessions]?.restoreInput?.(taskId, overtaken) } catch { /* fail-closed gates still apply */ }
+      }
       return { ...extra, ok: true, revision: done.revision, results, overtaken, ...(withdrawal === undefined ? {} : { withdrawal }) }
+    } catch (error) {
+      if (marked && !committed) {
+        let cleared = false
+        try { await board.change((doc) => ({ doc: clearEarlyClosing(doc, taskId), operationId })); cleared = true } catch { /* the store's own failure is reported by the close's error */ }
+        // L00: a close refused before its detach commit leaves the task open in the same generation; restore the
+        // suspended same-generation input it did not close.
+        if (cleared && select === undefined) {
+          try { await instance()?.[HOST.taskSessions]?.restoreInput?.(taskId, true) } catch { /* fail-closed gates still apply */ }
+        }
+      } else if (committed && select === undefined) {
+        try { await instance()?.[HOST.taskSessions]?.restoreInput?.(taskId, false) } catch { /* fail-closed gates still apply */ }
+      }
+      throw error
     } finally {
+      if (marked) closingTasks.delete(taskId)
       // Closes are serialized, so nothing else can own a reservation here.
       closingSessions.clear()
       unhold()
@@ -189,7 +253,9 @@ export function createCloseService({ board, instance, scheduler }) {
   /** An interrupted close is reported before any new close; a Project deletion's own is left to its recovery. */
   const recover = () => enqueue(async () => {
     if (!board.read().closing) return
-    await board.write((doc, at) => (doc.closing && !claimOf(doc)?.tasks.has(doc.closing.taskId)
+    // An early marker written before the first stop has no session outcomes to report; keep it closing (fail closed)
+    // rather than inventing a completed close: completing an interrupted close belongs to L09.
+    await board.write((doc, at) => (doc.closing && doc.closing.phase !== CLOSING.phase.closing && !claimOf(doc)?.tasks.has(doc.closing.taskId)
       ? { doc: closeRecovery(doc, at) } : {}))
   })
 
@@ -199,5 +265,7 @@ export function createCloseService({ board, instance, scheduler }) {
     enqueue,
     /** Whether a running close still owns this session (an attach must not take it). */
     owns: (binding) => closingSessions.has(sessionKey(binding)),
+    /** L00: whether this task's binding and generation are under a whole-task close now. */
+    closingFor,
   })
 }

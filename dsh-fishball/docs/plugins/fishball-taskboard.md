@@ -59,8 +59,10 @@ The stored value:
   updater: { model: null | { provider, model } },
   timeZone: string | null,          // owner's IANA zone (last sent by the owner's page), else the host's
   deletion: null | Claim,           // a Project deletion in flight; fences its members, resumed after restart
-  closing: null | { taskId, step, overtaken, sessions: [{taskId, bindingId, sessionId, targetId, outcome}] },
-                                    // the close between its detach and its record commit (§3.1); reported once after a restart
+  closing: null | { taskId, step, overtaken, sessions: [{taskId, bindingId, sessionId, targetId, outcome}],
+                     phase?: 'closing', taskSessionId?: string | null, generation?: number, at?: number },
+                                    // L00: a whole-task close's early marker (phase 'closing', binding/generation covered) before
+                                    // its first stop; the close journal between detach and record commit (§3.1); reported once after a restart
   deletions: [{token, deleted}],    // finished deletion receipts (latest 64), so a replayed confirm repeats its receipt
   handoffs?: HandoffRequest[],       // S04a card-creation handoff journal (optional; not part of revision): incomplete requests are never pruned
   reset: null | { at },             // the one-time alpha reset ran (§8)
@@ -452,6 +454,28 @@ until its release, even if a detach ended its binding meanwhile: it is released 
 detach commit journals every planned session (`closing`); a restart before the record commit reports
 them once in Fishball's close notice, a session whose release was pending as `unknown`, and never
 repeats a stop or release.
+
+**Closing admission (split task L00).** After the close's qualification check passes and before its first
+asynchronous stop, a whole-task close writes a durable early marker in `closing` (`phase: 'closing'`, the
+task's committed Session binding and generation, no session outcomes yet); a refusal before the detach
+commit clears it and a step's close never writes it. `fishballInstance.taskPort.taskStanding(taskId)`
+answers `{taskSessionId, generation, open, closing}`: `open: false` while closing or done/dropped, `closing:
+true` during the whole-task close. Core's `src/task-admission.js` is the one admission decision, read anew
+at each use: task, binding, generation, closing, closed and DSH-archived input is refused with its reason
+(`closing`, `closed`, `archived`, `generation-changed`, `binding-changed`, `unbound`, `unavailable`,
+`absent`). The wake driver's standing uses it, and a task lane that is not current refuses even a direct
+owner input at pre-step. Host paths that bypass Fishball's queue pass the same gate
+(`dsh-fishball/packages/core/src/task-delivery-gate.js`): a non-admitted task Session fails at
+`agent/created` on raw resume, refuses `agent.send` (followup/steer/inject) before its inbox, records live
+inbox insertions by task identity and drops refused ones, rejects input already in a non-lane task Session's
+inbox at `agent/pre-step` without blocking a continuation step of an already-admitted turn, suspends pending
+inbox input at turn end (handed queue work returns to pending, parked foreign input is removed), removes
+restored old-generation input on an admitted reopened resume, and refuses DSH's `schedule/resolve-agent`
+delivery without editing or deleting the schedule. A whole-task close also calls the board-only
+`fishballInstance.taskSessions.withdrawInput(taskId)` before its first stop and settles it with
+`restoreInput(taskId, true)` on a refused or overtaken close (restoring held same-generation foreign input)
+or `restoreInput(taskId, false)` when the close stands. Only a verified owner reopen (L07/L08) changes the
+board's open state and advances the generation.
 
 **Work task:**
 

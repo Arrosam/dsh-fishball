@@ -22,7 +22,10 @@
  *   continuation is finished without a resume input; a handed message reaching pre-step is stripped and dismissed.
  *   current with identity I: a record (or continuation, or handed claim) stamped with another identity is dismissed
  *   (dropped) and never handed or resumed; matching ones deliver as before, and an admitted handoff's continuation
- *   request carries delivery I. Direct owner input is never blocked, and drains only matching members of a current lane.
+ *   request carries delivery I. L00 (2026-12-19) supersedes the old direct-input rule for task lanes: on a held
+ *   (closing/closed/archived) or retired/stale task lane, every input including an ordinary owner message is refused
+ *   at pre-step (rejected, nothing admitted); only a current open generation admits the owner's direct input, where it
+ *   drains matching members of that lane. Main's lane is unaffected.
  *   Other lanes are unaffected.
  *
  * Techniques: decision tables over the port's answers (standing, enqueue stamping), BVA/EP over generation, open and
@@ -252,7 +255,7 @@ function fakeAgent(id, clock, bus, { createdAt = clock.now(), log = [] } = {}) {
 }
 
 /**
- * The board's held task port as Q04 restates it: one row per task {taskSessionId, generation, open} (defaults: the
+ * The board's held task port as Q04/L00 restates it: one row per task {taskSessionId, generation, open, closing?} (defaults: the
  * first generation, open), read on each call. `set` changes a row as a board commit would.
  */
 function boardPort(rows) {
@@ -261,7 +264,7 @@ function boardPort(rows) {
     tasks,
     taskSessionIdFor: (taskId) => tasks.get(taskId)?.taskSessionId ?? null,
     taskIdForSession(sessionId) { for (const [taskId, row] of tasks) if (row.taskSessionId === sessionId) return taskId; return null },
-    taskStanding(taskId) { const row = tasks.get(taskId); return row ? { taskSessionId: row.taskSessionId, generation: row.generation, open: row.open } : null },
+    taskStanding(taskId) { const row = tasks.get(taskId); return row ? { taskSessionId: row.taskSessionId, generation: row.generation, open: row.open, closing: row.closing === true } : null },
     set(taskId, change) { tasks.set(taskId, { generation: GEN.first, open: true, ...tasks.get(taskId), ...change }) },
   }
 }
@@ -974,7 +977,7 @@ for (const [variant, change, expectRetired] of [
 // ---------------------------------------------------------------------------------------------------------------
 // Pre-step: a handed message with other input; direct owner input
 
-caseTest(ID, 'PS-held', 'held at pre-step with the owner\'s input in the same step: the handed message is stripped (members back to pending), the owner input enters alone and drains nothing', async (t) => {
+caseTest(ID, 'PS-held', 'L00: held at pre-step with the owner\'s input in the same step: the handed message is stripped (members back to pending) and the owner input is refused too; the step is rejected and nothing enters; B continues', async (t) => {
   const w = await openWorld(t, { port: portAB() })
   const A = w.task(SESSION.a)
   const B = w.task(SESSION.b)
@@ -983,8 +986,8 @@ caseTest(ID, 'PS-held', 'held at pre-step with the owner\'s input in the same st
   w.holder.port.set(TASK.a, { open: false })
   const input = ownerInput('owner says ' + marker('owner'))
   const { decision, admitted } = await A.completeTurn([message, input])
-  assert.equal(decision?.kind, DSH.enterStep, 'the owner\'s step is never blocked')
-  assert.deepEqual(admitted, [input], 'only the owner input entered')
+  assert.equal(decision?.kind, WAKE_DRIVER.reject.kind, 'held task lane: the owner input is refused too; pre-step rejects')
+  assert.deepEqual(admitted, [], 'nothing entered')
   await w.clock.flush()
   assert.deepEqual(eligibleKeys(w, TARGET.a), [key], 'the stripped member is pending again')
   assert.deepEqual(settlesOf(w, key), [], 'held: nothing settled')
@@ -992,7 +995,7 @@ caseTest(ID, 'PS-held', 'held at pre-step with the owner\'s input in the same st
   await controlB(w, B, 'PS-held')
 })
 
-caseTest(ID, 'PS-retired', 'retired at pre-step with the owner\'s input in the same step: the handed message is stripped and its members dismissed delivery-retired; the owner input enters', async (t) => {
+caseTest(ID, 'PS-retired', 'L00: retired at pre-step with the owner\'s input in the same step: the handed message is stripped and its members dismissed delivery-retired, and the owner input is refused too (step rejected, nothing enters)', async (t) => {
   const w = await openWorld(t, { port: portAB() })
   const A = w.task(SESSION.a)
   const B = w.task(SESSION.b)
@@ -1001,8 +1004,8 @@ caseTest(ID, 'PS-retired', 'retired at pre-step with the owner\'s input in the s
   w.holder.port.set(TASK.a, { taskSessionId: SESSION.a2 })
   const input = ownerInput('owner says ' + marker('owner'))
   const { decision, admitted } = await A.completeTurn([message, input])
-  assert.equal(decision?.kind, DSH.enterStep)
-  assert.deepEqual(admitted, [input])
+  assert.equal(decision?.kind, WAKE_DRIVER.reject.kind, 'retired task lane: the owner input is refused too; pre-step rejects')
+  assert.deepEqual(admitted, [], 'nothing entered')
   await w.clock.flush()
   await assertRetired(w, [key], 'PS-retired')
   assert.deepEqual(storedKeys(w, SESSION.a), [])
@@ -1037,6 +1040,78 @@ caseTest(ID, 'PS-held-alone', 'held at pre-step, the handed message alone: rejec
   await controlB(w, B, 'PS-held-alone')
 })
 
+// ---------------------------------------------------------------------------------------------------------------
+// L00: a whole-task close in progress (closing flag) and a driver-handed wake in flight/claimed
+
+caseTest(ID, 'L00-REL-inflight', 'L00: a driver-handed wake in flight when a whole-task close starts and is refused/overtaken (closing true -> open same generation) is delivered once after the refusal, never dismissed', async (t) => {
+  const w = await openWorld(t, { port: portAB() })
+  const A = w.task(SESSION.a)
+  const B = w.task(SESSION.b)
+  const key = marker('l00-inflight')
+  const message = await handed(w, A, TASK.a, [key])
+  w.holder.port.set(TASK.a, { open: false, closing: true })
+  assert.equal(w.recipients.standing(TARGET.a).state, STANDING.held, 'precondition: A is held while closing')
+  w.holder.port.set(TASK.a, { open: true, closing: false })
+  assert.equal(w.recipients.standing(TARGET.a).state, STANDING.current, 'the close was refused/overtaken: A is current and open again')
+  const { decision, admitted } = await A.completeTurn([message])
+  assert.equal(decision?.kind, DSH.enterStep, 'the handed wake in flight is admitted once the close is refused')
+  assert.deepEqual(admitted.flatMap(keysOf), [key], 'the in-flight wake is delivered once')
+  await w.clock.flush()
+  assertAdmitted(w, [key], 'L00-REL-inflight')
+  assert.deepEqual(storedKeys(w, SESSION.a), [])
+  assertMainUntouched(w, [key], 'L00-REL-inflight')
+  await controlB(w, B, 'L00-REL-inflight')
+})
+
+for (const [variant, reopen, retired] of [
+  ['refused', (w) => w.holder.port.set(TASK.a, { open: true, closing: false }), false],
+  ['reopened-next-generation', (w) => w.holder.port.set(TASK.a, { open: true, closing: false, generation: GEN.next }), true],
+]) {
+  caseTest(ID, 'L00-CLAIM-' + variant, 'L00: a claimed driver wake reaches pre-step while the task is closing (closing true): held, members go back to the driver pending set with their deadline, never dismissed as claim-turn-ended/user-stopped; after the close is ' + (retired ? 'followed by a reopen to the next generation the old record is retired delivery-retired (a new-generation event is delivered)' : 'refused/overtaken (open, same generation) the wake is delivered once'), async (t) => {
+    const w = await openWorld(t, { port: portAB() })
+    const A = w.task(SESSION.a)
+    const B = w.task(SESSION.b)
+    const key = marker('l00-claim-' + variant)
+    const message = await handed(w, A, TASK.a, [key])
+    const due = w.clock.now()
+    w.holder.port.set(TASK.a, { open: false, closing: true })
+    assert.equal(w.recipients.standing(TARGET.a).state, STANDING.held, 'precondition: A is held while closing')
+    const decision = await A.claim([message])
+    assert.equal(decision?.kind, WAKE_DRIVER.reject.kind, 'closing at pre-step strips the handed wake: rejected')
+    assert.deepEqual(await A.admit(decision), [], 'nothing entered')
+    await A.endTurn(DSH.blocked)
+    await w.clock.flush()
+    assert.deepEqual(eligibleKeys(w, TARGET.a), [key], 'held: the member is back in the driver pending set')
+    assert.equal(w.queue.forTarget(TARGET.a).pending()[0].dueAtMs, due, 'held: its stored deadline is kept')
+    assert.deepEqual(settlesOf(w, key), [], 'held contract: not dismissed (not claim-turn-ended/user-stopped)')
+    assert.ok(!w.settles.some((s) => s.key === key && [REASON.claimTurnEnded, REASON.userStopped, REASON.deliveryRetired].includes(s.reason)), 'no dismissal reason recorded while held')
+    assert.equal(A.followups.length, 1, 'held: not handed again')
+    assertMainUntouched(w, [key], 'L00-CLAIM-' + variant + ' held')
+
+    reopen(w)
+    await pokeLane(w, TARGET.a, A)
+    if (!retired) {
+      assert.equal(A.followups.length, 2, 'current again: the held wake is handed again once')
+      const out = await A.completeTurn([A.followups[1]])
+      assert.deepEqual(out.admitted.flatMap(keysOf), [key], 'the held wake is admitted once after the refused/overtaken close')
+      await w.clock.flush()
+      assertAdmitted(w, [key], 'L00-CLAIM-' + variant)
+      assert.deepEqual(storedKeys(w, SESSION.a), [])
+    } else {
+      await assertRetired(w, [key], 'L00-CLAIM-' + variant)
+      assert.equal(A.followups.length, 1, 'old generation: the held wake is never handed again')
+      assert.deepEqual(storedKeys(w, SESSION.a), [])
+      const fresh = marker('l00-reopen-fresh-' + variant)
+      const next = await handed(w, A, TASK.a, [fresh])
+      assert.deepEqual((await A.completeTurn([next])).admitted.flatMap(keysOf), [fresh], 'the new generation event is delivered')
+      await w.clock.flush()
+      assertAdmitted(w, [fresh], 'L00-CLAIM-' + variant + ' new')
+    }
+    assertMainUntouched(w, [key], 'L00-CLAIM-' + variant)
+    await controlB(w, B, 'L00-CLAIM-' + variant)
+  })
+}
+
 caseTest(ID, 'DI-current', 'owner input on a current lane drains only the members stamped with its identity, ahead of the input; an older generation\'s member is not drained and is dismissed', async (t) => {
   const w = await openWorld(t, { port: portAB() })
   const A = w.task(SESSION.a)
@@ -1067,7 +1142,7 @@ for (const [variant, change, retired] of [
   ['held', (w) => w.holder.port.set(TASK.a, { open: false }), false],
   ['retired', (w) => w.holder.port.set(TASK.a, { taskSessionId: SESSION.a2 }), true],
 ]) {
-  caseTest(ID, 'DI-' + variant, 'owner input on a ' + variant + ' lane is never blocked and drains nothing; the queued member ' + (retired ? 'is dismissed delivery-retired' : 'stays pending'), async (t) => {
+  caseTest(ID, 'DI-' + variant, 'L00: owner input on a ' + variant + ' task lane is refused (pre-step rejects, nothing enters, nothing drained); the queued member ' + (retired ? 'is dismissed delivery-retired' : 'stays pending'), async (t) => {
     const w = await openWorld(t, { port: portAB() })
     const A = w.task(SESSION.a)
     const B = w.task(SESSION.b)
@@ -1076,8 +1151,8 @@ for (const [variant, change, retired] of [
     change(w)
     const input = ownerInput('owner says ' + marker('owner'))
     const { decision, admitted } = await A.completeTurn([input])
-    assert.equal(decision?.kind, DSH.enterStep, 'the owner\'s step enters')
-    assert.deepEqual(admitted, [input], 'the owner input alone: nothing drained')
+    assert.equal(decision?.kind, WAKE_DRIVER.reject.kind, 'the ' + variant + ' task lane refuses the owner input; pre-step rejects')
+    assert.deepEqual(admitted, [], 'nothing entered: nothing drained')
     await pokeLane(w, TARGET.a, A)
     if (retired) await assertRetired(w, [key], 'DI-retired')
     else {
@@ -1089,6 +1164,19 @@ for (const [variant, change, retired] of [
     await controlB(w, B, 'DI-' + variant)
   })
 }
+
+caseTest(ID, 'DI-current-open', 'L00 positive: an ordinary owner input on a current open-generation task lane is still admitted (the owner\'s step enters alone; nothing is drained)', async (t) => {
+  const w = await openWorld(t, { port: portAB() })
+  const A = w.task(SESSION.a)
+  const B = w.task(SESSION.b)
+  const input = ownerInput('owner says ' + marker('owner'))
+  const { decision, admitted } = await A.completeTurn([input])
+  assert.equal(decision?.kind, DSH.enterStep, 'the current open task lane admits the owner input')
+  assert.deepEqual(admitted, [input], 'the owner input enters alone: nothing drained')
+  assert.equal(A.followups.length, 0, 'the direct input is not a task wake')
+  assertMainUntouched(w, [], 'DI-current-open')
+  await controlB(w, B, 'DI-current-open')
+})
 
 // ---------------------------------------------------------------------------------------------------------------
 // Recovery: a retired lane's continuation; a continuation claimed under another task

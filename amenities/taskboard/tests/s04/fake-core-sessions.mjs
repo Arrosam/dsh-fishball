@@ -10,6 +10,9 @@
  * Like the real core, it also offers taskPort.register (the board registers its port there) and, for an answer that
  * resolves, binds the card first through that port: bindTaskSession({taskId, taskSessionId}); a refusal {ok: false, code}
  * rejects the create with that code, as core does. Each bind's answer is recorded on the call.
+ * L00: taskSessions also exposes withdrawInput(taskId) and restoreInput(taskId, restore), recording each call (taskId,
+ * restore flag, argument count, bridge call count, the bound Session and standing at the call) for close-ordering
+ * rows; both answer a number (0) and change no other state.
  */
 import * as base from '../system/fake-core.mjs'
 import { FAKE_CORE } from '../system/constants.mjs'
@@ -24,7 +27,7 @@ export const S04_CORE = Object.freeze({
 export const name = base.name
 
 /** The shared S04 state (on the fake core's global state, so ./ext.mjs reads the same object). */
-export const s04State = () => (base.state.s04 ??= { calls: [], script: [], holds: [], sessions: 0, port: null })
+export const s04State = () => (base.state.s04 ??= { calls: [], script: [], holds: [], sessions: 0, port: null, inputCalls: [] })
 
 async function answer(spec, call, request) {
   const s = s04State()
@@ -52,6 +55,20 @@ function create(request) {
   return held.then(() => answer(spec, call, request)).finally(() => { call.settled = true })
 }
 
+const clone = (value) => (value === undefined || value === null ? null : JSON.parse(JSON.stringify(value)))
+function recordInput(op, taskId, argCount, extra) {
+  const s = s04State()
+  const port = s.port
+  const call = {
+    op, taskId, argCount, ...extra, at: Date.now(), bridgeAtCall: base.state.bridgeCalls.length,
+    bound: port?.taskSessionIdFor?.(taskId) ?? null, standing: clone(port?.taskStanding?.(taskId)),
+  }
+  s.inputCalls.push(call)
+  return call
+}
+function withdrawInput(taskId) { recordInput('withdrawInput', taskId, arguments.length, {}); return 0 }
+function restoreInput(taskId, restore) { recordInput('restoreInput', taskId, arguments.length, { restore }); return 0 }
+
 export function apply(ctx) {
   const s = s04State()
   const taskPort = Object.freeze({
@@ -61,7 +78,10 @@ export function apply(ctx) {
     },
   })
   const kind = process.env[S04_CORE.env] ?? S04_CORE.member.create
-  const taskSessions = Object.freeze(kind === S04_CORE.member.noCreate ? {} : { create: kind === S04_CORE.member.notFunction ? S04_CORE.member.create : create })
+  const taskSessions = Object.freeze({
+    ...(kind === S04_CORE.member.noCreate ? {} : { create: kind === S04_CORE.member.notFunction ? S04_CORE.member.create : create }),
+    withdrawInput, restoreInput,
+  })
   // Only the provide of fishballInstance changes; every other member of the row context is the real one.
   const view = new Proxy(ctx, {
     get(target, key) {

@@ -19,6 +19,12 @@ export const LIMITS = Object.freeze({
   firstVersion: 1,
 })
 
+/**
+ * The card's committed task Session and its generation (Q04; generation is advanced only by a formal owner reopen, L07/L08).
+ * A card that never recorded one is in its first generation.
+ */
+export const TASK_SESSION = Object.freeze({ field: 'taskSessionId', generationField: 'generation', firstGeneration: 1 })
+
 export const ID = Object.freeze({
   task: 't_',
   project: 'p_',
