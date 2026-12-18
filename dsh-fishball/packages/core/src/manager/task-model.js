@@ -24,6 +24,8 @@ export const TASK_MODEL = Object.freeze({
   sessionEvent: 'session/event',
   /** The durable event that closes a turn, whatever its outcome (dsh-agent-loop). */
   turnEnd: 'turn/end',
+  /** DSH's Agent status notice (dsh-agent), delivered to the Agent's own scope only. */
+  status: 'agent/status',
   /** The Agent status in which no turn runs (dsh-agent `AgentStatus`). */
   idle: 'idle',
   /** The effect that stops following an Agent when its scope is disposed. */
@@ -76,6 +78,11 @@ export function createTaskModels({ effective, sync }) {
       // first step reads the model (dsh-agent-loop: turn/end is appended synchronously before the
       // turn returns, and the next turn starts only after the loop awaits that return).
       queueMicrotask(() => { if (followed(live, follower)) catchUp(live, follower) })
+    })
+    // The Agent stays `running` for a moment after its turn/end, so a check that answers in that moment is skipped by
+    // `changed`; the Agent turning idle catches it up. Idle means no turn runs, so no request of a turn can change.
+    agentCtx.on(TASK_MODEL.status, ({ status }) => {
+      if (status === TASK_MODEL.idle && followed(live, follower)) catchUp(live, follower)
     })
     const selection = await effective()
     if (followed(live, follower)) sync(live, selection)
