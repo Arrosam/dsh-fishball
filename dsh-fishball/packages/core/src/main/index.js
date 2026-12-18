@@ -98,6 +98,8 @@ export const inject = MAIN.inject
 export { Config }
 
 const storageDomain = Object.freeze({ defineDomain, domainTable })
+/** `recipients.targetOfTask`'s refusals of a task without a readable binding (W04: no binding to keep reminding on). */
+const BINDING_UNREAD = Object.freeze([WAKE_REFUSAL.invalid, WAKE_REFUSAL.unavailable])
 const WAKE = Object.freeze({
   heartbeatView: 'fishball/heartbeat-view',
   persistence: 'sessionPersistence', read: 'read', recovery: 'recovering the wake queue', projection: 'applying a wake outcome',
@@ -346,13 +348,20 @@ export async function apply(ctx, config) {
   ctx.effect(() => service.coreSetup.registerSetup(OWN_SCHEDULE.setupId, mountingTools(ownSchedules.mountMain)))
   ctx.effect(() => service.coreSetup.registerTaskSetup(OWN_SCHEDULE.setupId, mountingTools(ownSchedules.mountTask)))
   // Undecided managed-session requests at a turn end: one reminder to the Session that owns them, never the user. It
-  // names each target's callable answer tool, and leaves out requests an open card asks about. W04: a request is
-  // the task's whose active binding holds its worker on that target epoch (the rule W03 routes work events by), else
-  // main's; each role Session reminds only about its own, on its own lane.
-  const workerOwner = ({ targetId, endpointEpoch, sessionId }) => recipients.ownerOfWork({ sourceSessionId: sessionId, source: { targetId, endpointEpoch } })
-  /** The Session the board binds `taskId` to now, or undefined (no binding, or none readable). */
+  // names each target's callable answer tool, and leaves out requests an open card asks about. W04: a request is a
+  // task's when its worker's active binding on that target epoch is the task's (the binding W03 routes work events by)
+  // and the task's answer check (W03) admits its offer, so a reminder never offers a call the task's answer tool
+  // refuses; one answered or ended is nobody's, any other main's. Each role Session reminds only about its own, on its own lane.
+  const owners = Object.freeze({
+    ownerOf: ({ targetId, endpointEpoch, sessionId }) => recipients.ownerOfWork({ sourceSessionId: sessionId, source: { targetId, endpointEpoch } }),
+    check: (request) => events.answers.check(request),
+  })
+  /** The Session the board binds `taskId` to now, or undefined when it binds none or cannot be read (`targetOfTask`'s refusals). */
   const taskSessionOf = (taskId) => {
-    try { return recipients.targetOfTask(taskId).sessionId } catch { return undefined }
+    try { return recipients.targetOfTask(taskId).sessionId } catch (error) {
+      if (BINDING_UNREAD.includes(error?.code)) return undefined
+      throw error
+    }
   }
   /** One watcher of `live`'s turn ends on its own lane (`onTurnEnd`, `enqueueWake`), reminding about `scope`'s requests. */
   const watchRequests = (agentCtx, live, lane) => watchPendingRequests({
@@ -360,14 +369,14 @@ export async function apply(ctx, config) {
     targets: { list: () => targets?.service.list(), callTool: ports.callTool, toolName: (source, rawName) => targets?.toolName(source, rawName) },
   })
   ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.pendingRequests, (agentCtx, live) => watchRequests(agentCtx, live, {
-    onTurnEnd: driver.onTurnEnd, enqueueWake: queue.enqueue, scope: new RequestScope({ ownerOf: workerOwner, logger }),
+    onTurnEnd: driver.onTurnEnd, enqueueWake: queue.enqueue, scope: new RequestScope(owners),
   })))
   ctx.effect(() => service.coreSetup.registerTaskSetup(MAIN.setupId.pendingRequests, (agentCtx, live, { taskId }) => watchRequests(agentCtx, live, {
     onTurnEnd: (listener) => driver.onTurnEnd(listener, taskTarget(live.id)),
     enqueueWake: (input) => recipients.enqueueForTask(taskId, input),
     // The board's binding of the task must still name this very Session when the reads return (a resumed or replaced
     // Session has its own watcher); an unreadable binding is no binding.
-    scope: new TaskRequestScope({ ownerOf: workerOwner, logger, taskId, isBound: () => taskSessionOf(taskId) === live.id }),
+    scope: new TaskRequestScope({ ...owners, taskId, isBound: () => taskSessionOf(taskId) === live.id }),
   })))
 
   // Install all settlement handlers before even native session creation can request a replay.
@@ -376,7 +385,8 @@ export async function apply(ctx, config) {
   for (const source of questions.wakeSources) driver.registerSource(source)
   driver.registerSource({
     origin: WAKE_ORIGIN.pendingRequest,
-    // Main's reminders are current for the recorded manager session; a task's (W04) for the task Session its lane serves.
+    // Main's reminders are current for the recorded manager session. A task's (W04) lane is its Session's, the one its key
+    // was made from, so this only guards a key that names another Session; it never retires a task's reminder.
     isCurrent: (record) => record.key.startsWith(PENDING_REQUESTS.key(record.target.sessionId ?? session.recordedId(), '')),
     settle() {},
   })
