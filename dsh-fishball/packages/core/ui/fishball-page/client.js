@@ -810,13 +810,15 @@ window.__ModuleLoader__.load({
      *   messages src/events/delivery.js builds;
      * - `fishball-notice` (core's src/manager/notice-source.js PLUGIN_NOTICE_SOURCE `kind`; only the
      *   mail-triage pattern also restates its `form`) from `fishball-core-pending-requests` (core's src/manager/pending-requests.js
-     *   PENDING_REQUESTS.pluginId): core's turn-end reminder of undecided managed-session requests,
+     *   PENDING_REQUESTS.pluginId, taken from fishball-shared's wake-source.js WAKE_PRODUCER): core's turn-end reminder of undecided managed-session requests,
      *   sent through manager.notify, whose source is `{kind: 'fishball-notice', form: 'plugin', pluginId}`
      *   (src/manager/service.js noticeMessage);
      * - the amenities' notice senders, by `pluginId`: fishball-heartbeat's NAMESPACE
-     *   (src/constants.js), fishball-taskboard's NAMESPACE (src/constants/host.js) and
-     *   fishball-mail-triage's PLUGIN_ID (src/config-values.js).
-     * Heartbeat and taskboard wakes are internal; Mail triage appears only as Fishball's final report.
+     *   (src/constants.js, taken from WAKE_PRODUCER), fishball-taskboard's NAMESPACE (src/constants/host.js), and the
+     *   retired fishball-mail-triage's id, now owned by fishball-shared's wake-source.js WAKE_PRODUCER
+     *   key for the mail origin (design §41.3, F08: the package is gone; the pattern stays so old
+     *   history keeps those notices hidden).
+     * Heartbeat and taskboard wakes are internal.
      * The user's own messages, card answers, reminders and other plugin notices keep DSH's rows.
      */
     const HIDDEN_INPUT = Object.freeze({

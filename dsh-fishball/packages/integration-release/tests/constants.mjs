@@ -23,14 +23,12 @@ export const FISHBALL = Object.freeze({
   heartbeat: 'fishball-heartbeat',
   taskboard: 'fishball-taskboard',
   consultant: 'fishball-consultant',
-  mailTriage: 'fishball-mail-triage',
   helpers: 'fishball-test-helpers',
 })
 /** The private test tools no shipped file may reach: Fishball's helpers and the neutral dsh-test-support both sides use. */
 export const TEST_TOOLS = Object.freeze([FISHBALL.helpers, 'dsh-test-support'])
 /** Every package under test (fishball-test-helpers is a test tool, not one of them). */
-// fishball-mail-triage imports fishball-shared (wall-clock), so the library-users rule (row 6) must see it.
-export const NAMES = Object.freeze([FISHBALL.library, FISHBALL.core, FISHBALL.ui, FISHBALL.heartbeat, FISHBALL.taskboard, FISHBALL.consultant, FISHBALL.mailTriage])
+export const NAMES = Object.freeze([FISHBALL.library, FISHBALL.core, FISHBALL.ui, FISHBALL.heartbeat, FISHBALL.taskboard, FISHBALL.consultant])
 /**
  * The amenities, the one list every rule reads (DESIGN.md: heartbeat, taskboard and consultant, each
  * its own package, depended on and bundled by fishball-core since 2026-12-05): each finds core only

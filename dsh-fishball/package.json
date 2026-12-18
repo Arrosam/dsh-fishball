@@ -9,7 +9,6 @@
     "../amenities/heartbeat",
     "../amenities/taskboard",
     "../amenities/consultant",
-    "../amenities/mail-triage",
     "packages/shared",
     "packages/test-helpers",
     "../test-support",

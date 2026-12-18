@@ -27,7 +27,6 @@ amenities/
   heartbeat/                   plugin: cache-warming heartbeat turns (its own settings page)
   taskboard/                   plugin: task board and memo pad (the Task board tab)
   consultant/                  plugin: advisory-only consultant subagent (its own settings page)
-  mail-triage/                 private, opt-in pilot; not installed by core
 dsh-fishball/scripts/
   test.mjs                      one package's tests on the current DSH
   test-release.mjs              every package and integration package in parallel over the DSH matrix

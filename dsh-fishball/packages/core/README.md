@@ -265,8 +265,8 @@ Core runs normally without `fishball-ui` (no page, no strip) and reports nothing
 status's set check has no member (its one member, fishball-board, was removed on 2026-11-30), so it
 always reports the set `ok`. Core's code and fishball-ui name the amenities nowhere: core only depends on and bundles
 `fishball-heartbeat`, `fishball-taskboard` and `fishball-consultant` and its patch inserts their rows;
-they bind to `fishballInstance` themselves, and none of them imports core. `fishball-mail-triage` is a
-private, opt-in pilot that core does not install.
+they bind to `fishballInstance` themselves, and none of them imports core. The former `fishball-mail-triage`
+pilot was removed without replacement (design §41.3, F08).
 
 ### Known limits
 

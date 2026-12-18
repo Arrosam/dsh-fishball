@@ -80,9 +80,11 @@ export const WAKE_ORIGIN_RULE = Object.freeze({
 })
 
 /**
- * The plugin ids whose notices have an origin of their own. Each is restated from its owner
- * (fishball-taskboard and fishball-heartbeat `NAMESPACE`, core's `PENDING_REQUESTS.pluginId`, and
- * the retired fishball-mail-triage's id) because this library imports no V3 package; change both together.
+ * The plugin ids whose notices have an origin of their own. The taskboard's id is restated from
+ * fishball-taskboard's `NAMESPACE` because this library imports no V3 package; change both together.
+ * Heartbeat's `NAMESPACE` and core's `PENDING_REQUESTS.pluginId` are read from here. This map owns the
+ * retired fishball-mail-triage's id (design §41.3, F08), kept so its stored notices still decode;
+ * the Fishball page's `HIDDEN_INPUT` restates it.
  * Any other plugin id is `WAKE_ORIGIN.plugin`.
  */
 export const WAKE_PRODUCER = Object.freeze({

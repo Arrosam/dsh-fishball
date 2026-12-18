@@ -30,7 +30,7 @@ window.__ModuleLoader__.load({
       bundles: Object.freeze(['fishball-heartbeat', 'fishball-core']),
       rowKeySeparator: '#',
       slot: Object.freeze({ row: 'plugins.row.config' }),
-      /** The design's add-on order: heartbeat, consultant, task board, mail triage. */
+      /** The design's add-on order: heartbeat, consultant, task board. */
       addonOrder: 10,
       summaryView: 'summary',
       card: 'fb.card.heartbeat',
@@ -146,4 +146,4 @@ window.__ModuleLoader__.load({
     return { name: HEARTBEAT.id, apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 8bd88df38ee35777 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 1a915c8d20556604 */

@@ -37,9 +37,12 @@ export function expressionOf(source, name) {
   return source.slice(start, closeOf(source, open) + 1).trim()
 }
 
-/** `const NAME = Object.freeze({...})` as plain data (JSON round trip drops functions). */
-export function constantOf(source, name) {
-  const value = vm.runInNewContext('(' + expressionOf(source, name) + ')')
+/**
+ * `const NAME = Object.freeze({...})` as plain data (JSON round trip drops functions). `scope` gives the
+ * values of other constants the expression names (an alias such as `O.mail`), read the same way.
+ */
+export function constantOf(source, name, scope = {}) {
+  const value = vm.runInNewContext('(' + expressionOf(source, name) + ')', { ...scope })
   return JSON.parse(JSON.stringify(value))
 }
 
