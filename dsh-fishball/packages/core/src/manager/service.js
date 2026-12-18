@@ -42,15 +42,6 @@ const MANAGER_SERVICE = Object.freeze({
     // Match the IDs of the two former status producers, not the notice text.
     key: /^fishball-status:(?:guards:[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}|manager-tools:[\da-f]{64})$/,
   }),
-  /**
-   * The retired mail triage's journal rows (DESIGN §41.3: removed without replacement, no migration):
-   * its notices, under its producer id, and its owner-Stop record. Start-up skips them as it skips the
-   * retired status notices, so none is imported, replayed or kept for dedupe; compaction drops them.
-   */
-  retiredMail: Object.freeze({
-    pluginId: Object.keys(WAKE_PRODUCER).find((id) => WAKE_PRODUCER[id] === WAKE_ORIGIN.mail),
-    stopKind: 'mail-owner-stop',
-  }),
   /** ExtensionError codes and members. */
   code: Object.freeze({ queueUnavailable: 'durable-queue-unavailable', closed: 'closed' }),
   member: Object.freeze({
@@ -67,6 +58,17 @@ const MANAGER_SERVICE = Object.freeze({
   /** Why a pre-queue pending-request reminder is quarantined: its historical key is malformed or names another session. */
   unownedReminder: 'pending-request-key-unowned',
   tooLarge: 'notice journal %s is %s bytes, over its %s-byte start-up bound (noticeJournal.maxMiB); notices are unavailable until a restart with a smaller file or a higher noticeJournal.maxMiB',
+})
+
+/**
+ * The retired mail triage (DESIGN §41.3: removed without replacement, no migration): its producer id
+ * and its owner-Stop journal record. Start-up skips its journal rows as it skips the retired status
+ * notices, so none is imported, replayed or kept for dedupe, and compaction drops them; the session's
+ * restored-input housekeeping drops its parked pre-queue notices (main/index.js).
+ */
+export const RETIRED_MAIL = Object.freeze({
+  pluginId: Object.keys(WAKE_PRODUCER).find((id) => WAKE_PRODUCER[id] === WAKE_ORIGIN.mail),
+  stopKind: 'mail-owner-stop',
 })
 
 export class ExtensionError extends Error {
@@ -250,11 +252,10 @@ export function createManagerService(ctx, { journal = () => undefined, queue, tu
       records += 1
       const entry = JSON.parse(line)
       const retired = MANAGER_SERVICE.retiredStatusNotices
-      const retiredMail = MANAGER_SERVICE.retiredMail
       // Skip retired notices without rewriting the queue during a live reload. Messages already
       // delivered remain in session history; normal compaction can drop the skipped rows later.
       if (entry.pluginId === retired.pluginId && retired.key.test(entry.dedupeKey)) continue
-      if (entry.kind === retiredMail.stopKind || entry.pluginId === retiredMail.pluginId) continue
+      if (entry.kind === RETIRED_MAIL.stopKind || entry.pluginId === RETIRED_MAIL.pluginId) continue
       // A pending v2 board wake required its scheduler guard. Preserve the dedupe receipt,
       // but never replay the notice without that guard. Do not alter admitted notices.
       if (entry.pluginId === MANAGER_SERVICE.retiredGuardedNoticePlugin && entry.wake === true && entry.guarded === true && entry.state === STATE.pending) {

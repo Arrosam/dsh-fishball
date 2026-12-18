@@ -239,8 +239,8 @@ Decided with the user while F-WIRE ran (answers to the five product questions an
 | Live core on/off | fishball-ui's rows read core's selection in the profile manifest while HMR runs, else the started bundles | so switching core in a running DSH switches fishball-ui's rows. Fishball's decision |
 | Readiness of a hosted child | Core offers no readiness signal to the instance; I-READY gates on generic DSH signals | R-ARCH-10, R-FB-10 as amended by 1.39 |
 | Which credential the link tries first | A new value in `DSH_AGENT_TOKEN` (import, Reconnect, paste) before the saved copy; it replaces the saved copy only once accepted; a refused value is not resent until the reference changes or core restarts (`src/link/credentials.js`) | the user's Q-LS1 = A (2026-11-16); it amends K3a `link.d.ts`'s "a saved copy for the target origin wins" (the `.d.ts` comment was amended to match on 2026-11-30; recorded in `packages/core/contracts/README.md` and v3-design §5.4) |
-| Owner message (review 2026-12-08, mail-triage finding 2) | One predicate, `src/manager/owner-source.js` `isOwnerSource`, decides "the owner sent this" for both mail wake's Stop latch and direct-reply's transcript selection: the source `kind` is `user` (direct-reply also asks for `retry`) and the source has **no** `principal`. Any `principal`, whatever its `kind`, is another caller. So the owner's own typed message clears a locked mail Stop again, while a mixed message containing a `card-answer` is not a typed mail confirmation; before, mail wake required `principal.kind === 'owner'`, which DSH never sends | DSH 0.2.2-rc.3 `dsh-api-session-controller` `prompt()` stamps `{kind, rpcId, clientTimeZone?}` plus `principal` only when `dsh-typert-protocol` `principalOf` returns one, and `principalOf` returns `undefined` for the owner. Fishball's decision |
-| Notify journal (review 2026-12-08 finding 7) | `notify-keys.jsonl` keeps `noticeJournal.keys` (default 10000) evictable keys. The slack is `keys`×`noticeJournal.slackPercent` (default 25 %, at least one). The journal is compacted only when the evictable keys pass `keys` + slack (they are then trimmed back to `keys`) or the file holds more than the slack in superseded records, so a full rewrite is paid for by at least `slack` appends instead of happening on every notice, and the file stays within its live entries plus the slack. Start-up reads no journal larger than `noticeJournal.maxMiB` (default 128 MiB): the rest of core runs, every journal use (notify, mail wake status, the mail Stop record) (and `mailWakeStopped`) is refused `durable-queue-unavailable` until a restart with a smaller file or a higher bound, the file is left untouched, and the log names it. All three are core's settings (Approvals & wake → Notice journal), read live. The durability rules are unchanged: each record is appended and fsynced before it counts, a compaction is written to a temp file, fsynced, renamed and its directory fsynced, and an uncertain write is reconciled by a full rewrite before the next append | Evicted keys are already accepted, so the slack only lengthens the dedupe window by the slack; mail and held notices never evict. Fishball's decision |
+| Owner message (review 2026-12-08, mail-triage finding 2) | One predicate, `src/manager/owner-source.js` `isOwnerSource`, decides "the owner sent this" for direct-reply's transcript selection and owner-input (it also served mail wake's Stop latch, removed with mail triage in §41.3): the source `kind` is `user` (direct-reply also asks for `retry`) and the source has **no** `principal`. Any `principal`, whatever its `kind`, is another caller. So the owner's own typed message clears a locked mail Stop again, while a mixed message containing a `card-answer` is not a typed mail confirmation; before, mail wake required `principal.kind === 'owner'`, which DSH never sends | DSH 0.2.2-rc.3 `dsh-api-session-controller` `prompt()` stamps `{kind, rpcId, clientTimeZone?}` plus `principal` only when `dsh-typert-protocol` `principalOf` returns one, and `principalOf` returns `undefined` for the owner. Fishball's decision |
+| Notify journal (review 2026-12-08 finding 7) | `notify-keys.jsonl` keeps `noticeJournal.keys` (default 10000) evictable keys. The slack is `keys`×`noticeJournal.slackPercent` (default 25 %, at least one). The journal is compacted only when the evictable keys pass `keys` + slack (they are then trimmed back to `keys`) or the file holds more than the slack in superseded records, so a full rewrite is paid for by at least `slack` appends instead of happening on every notice, and the file stays within its live entries plus the slack. Start-up reads no journal larger than `noticeJournal.maxMiB` (default 128 MiB): the rest of core runs, every journal use (notify and the legacy import) is refused `durable-queue-unavailable` until a restart with a smaller file or a higher bound, the file is left untouched, and the log names it. All three are core's settings (Approvals & wake → Notice journal), read live. The durability rules are unchanged: each record is appended and fsynced before it counts, a compaction is written to a temp file, fsynced, renamed and its directory fsynced, and an uncertain write is reconciled by a full rewrite before the next append | Evicted keys are already accepted, so the slack only lengthens the dedupe window by the slack; held notices never evict. Fishball's decision |
 
 ## 21. V3 C-WIRE-2: one broker, routed session → managing agent → user (2026-11-17)
 
@@ -412,10 +412,9 @@ A same-fiber restart rejects an in-flight activation waiter and withdraws the ol
 not permanently revoke a saved receiver: once that context is active again it can start fresh
 calls. Removing the loader row rejects subsequent calls through its old receiver.
 
-The guards on `resumeMailWakeAfterOwnerStop`, `registerMailWakePolicy`, `refreshMailWakePolicy` and
-`onTurnEnd` enforce **integrity among trusted plugins**. The first three require the mail context;
-any authenticated plugin may subscribe to turn facts. Subscriptions and policy registrations end
-on disposal. `manager.registerSetup(pluginId, fn)` requires the traced package's own id and a function.
+The guard on `onTurnEnd` enforces **integrity among trusted plugins**: any authenticated plugin may
+subscribe to turn facts, and subscriptions end on disposal (the mail policy members went with mail
+triage, §41.3). `manager.registerSetup(pluginId, fn)` requires the traced package's own id and a function.
 It returns a disposer; unloading the caller also withdraws its current and future agent setups.
 Setup effects must belong to the supplied context (or its returned disposer). Every reset
 retires those scopes before the record switch. If the write fails, the next activation runs
@@ -442,11 +441,9 @@ Invalid attribution rejects with `wake-invalid`; retiring core rejects pending a
 source. Each item carries `seq`, `origin`, `class`, `source`, `key` and optional `ref` and half-open
 `blocks` range. `fishball-shared/wake-source` decodes both this format and legacy history. Preserve
 target, epoch and offer identity, direct sender, principal and reply route; an immediate event
-confers no owner authority. Never infer identity from the text of a mixed message. Mail remains
-subject to consent, active policy, head, Stop, exposure history and the pre-dispatch checkpoint.
-Defer it, not direct input or owner answers, when the sole automatic claim rule cannot hold.
-Only a typed owner message automatically clears the mail Stop latch. Letting a validated card
-answer clear it is a possible future change, **not implemented**.
+confers no owner authority. Never infer identity from the text of a mixed message. Mail and its
+consent, Stop and exposure gates were removed with mail triage (§41.3); a stored mail record is
+never handed to the model.
 
 Upgrade the matching core, shared, clients and producers together with the old instance stopped
 and its stores backed up. Never run both senders. Register all source views before replay; restore
@@ -770,9 +767,8 @@ Fishball at the owner's own public address.
 **History trim is withdrawn** (the owner, 2026-12-10: "找到之前的 commit，逐步撤回就行了"). Its commits were reverted one by
 one, so a compaction no longer switches the manager to a successor session; the manager keeps one session until the
 owner clears it. The former §39 and `docs/design/history-trim/` are in git (staging `3e5dbd40`). Sessions earlier
-builds rotated out stay where they are, in the manager's workspace, until a clear archives them. Core's mail guard still
-treats the mark `plugin:fishball/mail-exposure` (SEC M-1) as a mail notice, because a successor earlier builds wrote
-may still be the manager.
+builds rotated out stay where they are, in the manager's workspace, until a clear archives them. Core's mail guard, which
+treated the mark `plugin:fishball/mail-exposure` (SEC M-1) as a mail notice, was removed with mail triage (§41.3).
 
 **Clear session** (the owner, 2026-12-10): Fishball starts over in a fresh session.
 
@@ -780,7 +776,7 @@ may still be the manager.
 |---|---|
 | Entry | Only core's private owner reset returns a fresh session id after readiness. Public `fishballInstance.manager.clearSession()` always rejects with `wake-invalid` on today's shared manager, including for a registered QQ adapter. No session is switched. |
 | Future adapter reset | The session authority would need durable proof that this exact target belongs exclusively to one non-owner principal kind. The requesting activation must own that kind's live registration and the target and ownership must still match after waits, before switching. Registration alone or apparently single-channel history is not proof. |
-| A turn in flight | Cancelled without keepInbox as DSH's archive stop does (queued input is discarded), then core waits for the agent to be idle. The cancel's cause is a hook's (`fishball-clear`), not the user's, so mail wake does not read it as the owner's Stop |
+| A turn in flight | Cancelled without keepInbox as DSH's archive stop does (queued input is discarded), then core waits for the agent to be idle. The cancel's cause is a hook's (`fishball-clear`), not the user's, so it is not read as the owner's Stop (fishball-shared `turnOutcomeOf`) |
 | Order | Stop → await idle → the record `<home>/fishball/chat.json` names a new id → fence and retire → archive → open the new session attached (as the page does). A crash after the record moves leaves the old session unarchived, never a record naming an archived session; the next clear archives it |
 | Old sessions | archived ("旧会话归档"): the old manager and every other member of the workspace over the manager's folder (earlier builds' history-trim sessions are members too), with DSH's `workspaceRegistry.archiveSession(id, {stopActivity: true})`, which also stops their jobs and subagents. What hangs on the old session stays with it: no card, reminder or mail entry bound to it is moved (the mail Stop is not per session and is unchanged). meow-memory's dream sweep and DSH's schedules skip archived sessions; core's reminders for the old id find no owner and are not delivered (they stay due and are retried and logged like any undeliverable reminder; open question for the owner whether a clear should move or drop them). A session DSH never stored is skipped; any other archive failure is logged and retried by the next clear |
 | Concurrency | An attach in flight finishes first. A failed write leaves publication and effects untouched. A successful switch supersedes suspended setup; withdrawal or retirement releases its wait. Each registration remounts only after its own disposal settles, without delaying other contributions. The switch fences the old driver binding before stopping the turn. New activations wait for the switch; notices enter the durable queue, not the old inbox. Concurrent clears share the switch; a later clear can supersede suspended replacement setup. |

@@ -62,7 +62,7 @@ import { isPluginNoticeFrom } from '../manager/notice-source.js'
 import { registerMessageTools } from '../manager/message-user.js'
 import { REMINDER_OCCURRENCE, REMINDER_WAKE } from '../manager/reminder-tools.js'
 import { createReminders } from '../manager/reminders.js'
-import { createManagerService } from '../manager/service.js'
+import { createManagerService, RETIRED_MAIL } from '../manager/service.js'
 import { createManagerSession } from '../manager/session.js'
 import { PENDING_REQUESTS, watchPendingRequests } from '../manager/pending-requests.js'
 import { attachPrivateSkills } from '../manager/skills.js'
@@ -491,9 +491,11 @@ async function coldLegacyEvidence(persistence, id, legacy) {
 }
 
 /** Old connector batches used the first key for the id, but the ledger must own every member.
- * A Fishball schedule occurrence has a private stamp, unlike native DSH schedules. */
+ * A Fishball schedule occurrence has a private stamp, unlike native DSH schedules. A parked
+ * pre-queue notice of the retired mail triage has no producer left to own or replay it (RETIRED_MAIL). */
 function removeLegacyCopies(live, ledger, reminders) {
   for (const message of restoredMessages(live)) {
+    if (isPluginNoticeFrom(message, RETIRED_MAIL.pluginId)) { live.inbox.remove(message.id); continue }
     if (REMINDER_OCCURRENCE.matches(message) && reminders.ownsOccurrence(live.id, message.id)) live.inbox.remove(message.id)
     if (message.source?.kind !== WAKE_SOURCE.legacy.eventBatch) continue
     const items = decodeWakeSource(message)
