@@ -21,7 +21,6 @@ import { installModelSelection } from '@deepseek-ai/dsh-agent'
 import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 import { apply as installNativeRoot } from '../tool-registry.js'
-import { QUESTION_CARD } from '../asks/constants.js'
 import { applyPersona } from './persona.js'
 import { installDirectReplies } from './direct-reply.js'
 import { installManagerMailGuard } from './mail-guard.js'
@@ -189,12 +188,12 @@ function composePresentation(agentCtx, live, logger, options) {
       const direct = await installDirectReplies(agentCtx, live, logger, options)
       // The Fishball preset already owns its root. A manager adopted without that
       // preset needs an Agent-local root, never a change to the deployment default.
+      // Main keeps DSH's native ask-user (§41.2 Q1); only the task root denies it.
       const tools = agentCtx.tools
       const presets = agentCtx.get(MANAGER_SESSION.services.agentPresets)
       if (tools?.setRoot && presets?.composedPreset(agentCtx) !== MANAGER_SESSION.preset) {
         installNativeRoot(agentCtx)
       }
-      tools?.restrict({ deny: [QUESTION_CARD.nativeTool] })
       applyPersona(agentCtx.systemPrompt, direct.welcome)
       installManagerMailGuard(agentCtx, live)
       return direct.cutover
