@@ -21,6 +21,7 @@ import { resolveProject } from './projects.js'
 import { createOwnerService } from './owner.js'
 import { createProcedureService } from './procedure-service.js'
 import { createProjectService } from './project-service.js'
+import { handOff } from './handoff.js'
 
 const TASK_SESSION = Object.freeze({ field: 'taskSessionId' })
 /** The worker arguments the attach and the task port's workSession read. */
@@ -257,6 +258,18 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     return { ...result, ...(taskId === undefined ? {} : { task: taskOut(taskId) }) }
   }
 
+  /**
+   * taskboard_add: the batch is committed first, then each created card is handed off to its own Session
+   * (handoff.js, split task S04). The call waits for those handoffs, never for a task's turn, and each created card
+   * answers its own `handoff`; a failed one leaves the card created. `ownerWords`: the host's snapshot for this call
+   * (owner-words.js), never a tool argument.
+   */
+  async function add(args, ownerWords) {
+    const done = await board.write((doc, at) => addTasks(doc, args, at, newId, limits().openTasks, ownerWords))
+    const handoffs = await handOff(store, instance(), done.created)
+    return { ...done, created: done.created.map((task, index) => ({ ...task, handoff: handoffs[index] })) }
+  }
+
   function setZone(zone) {
     if (!isTimeZone(zone) || zone === store.read().timeZone || !store.canWrite()) return
     void store.change((doc) => (doc.timeZone === zone ? {} : { doc: { ...doc, timeZone: zone } })).catch(() => {})
@@ -265,8 +278,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   return Object.freeze({
     view, read, readOwn, setZone, saveWatchHook,
     checkWatchHook: (args) => watchHookArgs(store.read(), args),
-    /** `ownerWords`: the host's snapshot for this call (owner-words.js), never a tool argument. */
-    add: (args, ownerWords) => board.write((doc, at) => addTasks(doc, args, at, newId, limits().openTasks, ownerWords)),
+    add,
     update: updateTaskTool,
     memo: (args) => board.write((doc, at) => changeMemo(doc, args, at, newId)),
     attach: attachSession, detach: detachSession, settings, taskPort,

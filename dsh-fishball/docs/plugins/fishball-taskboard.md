@@ -149,7 +149,7 @@ returns the new `revision`. An unknown key is refused first, before any other ch
 | Tool | Parameters | Success |
 |---|---|---|
 | `taskboard_read` | `taskIds?` (subset), `project?` (ID or exact path) | `{ok, revision, managerSessionId, timeZone, now, paused, updater, targets:[{targetId, name, state}], unassigned:[{targetId, sessionId, title, state}], unfinished, memos, watchHooks, defaultProjectId, projects, home, scope?, tasks:[TaskView]}` (`home`: the Home scope's counts per status, every task on the board) |
-| `taskboard_add` | `tasks` (1+ `{title, note?, status, block?, procedure?, kind?}`), `project?` (ID or exact path) | `{ok, revision, project:{id, project_path}, created:[{id, title, project_id}]}` |
+| `taskboard_add` | `tasks` (1+ `{title, note?, status, block?, procedure?, kind?}`), `project?` (ID or exact path) | `{ok, revision, project:{id, project_path}, created:[{id, title, project_id, handoff}]}` (`handoff`: `{ok: true, taskSessionId}` or `{ok: false, code}`, Add below) |
 | `taskboard_update` | `id`, `expectedVersion?`, and either edits (`title, note, status, block?, review?, watch?, procedure?`) or a move (`project_id` alone); `watch` only with `status: watching` on a watching task (a re-arm), else `invalid-input` field `watch` | `{ok, revision, task}` |
 | `taskboard_project` | `action`: `create {name, parent_project_id?}`, `rename {id, name}`, `list`, `delete {id, confirm_token?}` | see Projects below |
 | `taskboard_memo` | `id?`, `text?`, `delete?`: no `id` adds a memo (`text`); `id` + `text` replaces its text; `id` + `delete: true` deletes it | `{ok, revision, memo}`; a delete answers `{ok, revision, deleted: id}` |
@@ -189,6 +189,15 @@ attached to no task (shown, never turned into tasks). `unfinished` counts tasks 
   - `kind` is omitted or `"work"`. `"watching"` is `TASK_KIND_WATCHING`, with a hint naming
     `taskboard_write_watch_hook`.
   - `procedure` is allowed with either status (§9).
+  - **Handoff (split task S04).** Once the batch is committed, each created card is handed to its own
+    ordinary task Session, independently and concurrently: core's `taskSessions.create({taskId, brief})`
+    creates it in `<home>/fishball/tasks/<taskId>`, binds the card to it through this board's port and
+    gives it the brief as its first ordinary user message. The brief is one text block (`Fishball task
+    <id>: <title>`, then the Goal, Acceptance criteria and Background sections), followed, only when
+    the card stores owner words, by an `Owner's words:` block and those blocks unchanged. The call waits
+    for every handoff but never for a task's turn. Each created entry answers its `handoff`: `{ok: true,
+    taskSessionId}`, or `{ok: false, code}` with core's code (`task-session-unavailable` without core's
+    member, `handoff-failed` for an error without one); a failed handoff leaves its card created.
 - **Move** is exactly `{id, project_id, expectedVersion?}`; `project_id` with any other edit field is
   `invalid-input` naming that field. `project_id` must be an existing Project ID (a path is
   `PROJECT_NOT_FOUND`). Same destination is a no-op. A move changes only `project_id`, `version` and
