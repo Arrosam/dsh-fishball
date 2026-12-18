@@ -1,4 +1,4 @@
-# F-WIRE manager acceptance (reminders, singleton, identity, model)
+# F-WIRE manager acceptance (retired reminders, singleton, identity, model)
 
 Authority: `.runtime/f-wire-interface.md` (historical local design note, fixed 2026-11-16),
 DESIGN.md §20, R-FB-02, R-FB-13, R-ID-10, R-OA-22 (`agent_id`), the V2 reminder rules core keeps
@@ -8,7 +8,7 @@ standalone DSH (`world.mjs` in the original suite); no connector, instance or ho
 (test/support/fixtures/fake-llm.mjs) is DSH's default model and drives the manager's tool calls.
 
 One scenario per SDK, two boots of one home under the repo's TEST_HOMES (os.tmpdir()):
-**A** (first start) and **B** (next start, after a 12 s downtime).
+**A** (first start) and **B** (next start of the same home).
 
 | Row | Technique | Steps | Oracle |
 | --- | --- | --- | --- |
@@ -32,15 +32,9 @@ One scenario per SDK, two boots of one home under the repo's TEST_HOMES (os.tmpd
 | PEND-IDLE-BVA-01 / -BVA-02 / -DT-01 ×4 / -DT-02 ×6 / -ST-01..05 | BVA, DT, ST (wake-unified 2026-12-09; wake idle trigger 2026-12-10) | a work turn end with the agent idle: not inside turn/end, one on the next tick; a 50 s turn: none mid-turn; an intervening turn (completed → postponed; owner Stop, disposed → withdrawn); the agent still running at turn/end → waits for its own 'agent/status' idle event (not a silent change, not another agent's, not its 'running', not mid-turn); a turn started first postpones; a newer work turn replaces; a turn during the reads → sent when idle after it; an owner Stop during the reads is not undone; teardown through agentCtx.effect | the reminder goes as soon as the manager agent is idle after Fishball's latest turn (no fixed wait) | |
 | MGR-QABOUT-EP-01 ×10 / -EP-02 ×3 / -UC-01 / -ST-01 | EP, UC, ST (D1(b)) | ask_user about malformed / valid / the schema / a reload | the field-named problem, nothing filed / stored and listed / optional object {sessionId, requestId} / kept |
 | MGR-SET-EP-04 3 / 4 / 9 / 10 | EP (R7 persona) | approval_answer's decisions allow / grant / reject; no escalate, autoEscalatePermissions, offer_id, Allow once or permission card; a rule "only you ask the user" naming unprefixed ask_user, the user's language, own words and the reminder; question_answer and approval_answer named; identity line unchanged | |
-| MGR-REM-EP-01 | EP (manager scope) | manager turn | the request's tools include schedule_create/list/update/delete |
-| MGR-REM-EP-02 | EP (other scope) | `sessionController.create` + a turn | no core tool (reminders, ask_user, private_skill_*) |
+| MGR-REM-EP-01 | EP (manager scope; F01, DESIGN §41.3) | manager turn | the request's tools omit the retired Fishball schedule_create/list/update/delete |
+| MGR-REM-EP-02 | EP (other scope) | `sessionController.create` + a turn | no core tool (ask_user, message_user, private_skill_*) and no retired reminder tool |
 | MGR-REM-EP-03 | EP | GET/POST `/api/reminders`, `/api/reminders/<id>`, `/fishball/embed/api/reminders` | 404 |
-| MGR-REM-DT-01 ×6 | DT + BVA | schedule_create: after 3600; after 0; every 59; every 60; after+every; after 1 | accepted rows listed by schedule_list, refused rows never |
-| MGR-REM-ST-01 | ST created→fired→ended | after_seconds 1 | its prompt reaches the manager as a user-role message; then not active |
-| MGR-REM-ST-02 / 03 | ST | schedule_update title / schedule_delete | renamed in place / gone from the list |
-| MGR-REM-ST-04 | ST across restart | list in B | the renamed reminder survives |
-| MGR-REM-ST-05 | ST (downtime) | after_seconds 6 created at the end of A | delivered after B starts |
-| MGR-REM-EP-04 | EP (R-FB-13) | guards report after the reminder tools ran, in A and B | `ok`, nothing overridden |
 | MGR-SET-ST-01 | ST / concurrency | two concurrent POST + one POST `/api/fishball/session`, GET, `manager.sessionId()` | 200, one id everywhere |
 | MGR-SET-ST-02 | ST across restart | POST then GET in B | the same id |
 | MGR-SET-EP-01 | EP | `agentPresets.presetForSession` (0.2.2-rc.1 only) | effective preset `fishball` (recorded, else the default) |
@@ -66,7 +60,7 @@ One scenario per SDK, two boots of one home under the repo's TEST_HOMES (os.tmpd
 | CLR-SVC-ST-02 | ST (service + session, in-process) | a traced producer queues a second notice while private clear waits for the first turn to stop | queued before the idle barrier opens; delivered only to the fresh session |
 | CLR-SVC-ST-03 | ST (late setup) | register during archive after the record moves | no mount on the retired agent; one on the fresh agent |
 | CLR-SVC-ST-04 | ST (attachment) | private clear during an authenticated ensure's workspace attach | ensure finishes while current; fresh public and recorded ids agree after clear |
-| RELAY-PERSONA-EP-01 | EP (role, the owner 2026-12-06) | `PERSONA_ROLE` | the "relay" line(s): only, manage, messages, owner/user, sessions, tasks, reminders, simple/low-risk approvals, allowance; one sentence denies analysis, research, design and judgement; that work delegated to a session |
+| RELAY-PERSONA-EP-01 | EP (role, the owner 2026-12-06) | `PERSONA_ROLE` | the "relay" line(s): only, manage, messages, owner/user, sessions, tasks, simple/low-risk approvals, allowance; one sentence denies analysis, research, design and judgement; that work delegated to a session |
 | RELAY-PERSONA-DT-01 / 02 | DT (consultant_ask offered / not) | `PERSONA_ROLE` | every consultant_ask line says "offered"/"available"; no sentence makes the consultant mandatory (always / never without it) |
 | RELAY-PERSONA-EP-02 | EP (decision questions) | consultant_ask lines | design, technical, options, trade-offs, approvals, splitting work, policy, plan reviews, high-risk; first/before; untrusted advice in the ask_user card or the decision |
 | RELAY-PERSONA-EP-03 | EP (high risk) | lines naming the consultant and high risk | the consultant never decides; advice to the owner with ask_user; only the owner's card approval counts |
@@ -128,4 +122,4 @@ One scenario per SDK, two boots of one home under the repo's TEST_HOMES (os.tmpd
   Connect target through `ui.targets.add(url)` and Connect runs on `SEAM_TARGETS.route.connect` /
   `.cancel` with `{targetId}`; boot B uses the same target id (its record is durable, MULTI-1
   requirement 1). The `agent_id` oracle is unchanged.
-- One manager, one reminder store with several targets: wire/ MULTI-SVC-ST-01.
+- One manager with several targets: wire/ MULTI-SVC-ST-01.

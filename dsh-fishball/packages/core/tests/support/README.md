@@ -10,4 +10,6 @@ Modules several of core's test areas use. Owned by the wire area; another area a
 | [core-static.mjs](<core-static.mjs>) | core's manifest, its patch as DSH parses it, composition with DSH's shipped bundles, `!!js` resolution by DSH's loader, shipped import specifiers, DSH's own bundle inspection of a folder (`dshInspect`) |
 | [members.mjs](<members.mjs>) | the expected roster of the members core bundles, core itself and fishball-shared (members and icons areas) |
 | [pack.mjs](<pack.mjs>) | `npm pack --dry-run` listing of a package folder (members and icons areas) |
+| [direct-reply-oracle.mjs](<direct-reply-oracle.mjs>) | the direct-reply oracle: `selectedReplies` (which completed manager turns the log marks as a direct reply), `admitScripted` (admit one input into one scripted model turn), `step`, `eventsOf` (direct-reply and retire-reminders areas) |
+| [retire-reminders-world.mjs](<retire-reminders-world.mjs>) (+ [retire-reminders-constants.mjs](<retire-reminders-constants.mjs>)) | F01's tracing extension over core-world: file accesses to the old reminders.json, core timers, tool registrations by implementing source, wake sources and enqueues |
 | [link-swap.mjs](<link-swap.mjs>) | `importWithLink(entry, spy)`: a core module graph with core's link replaced by a test's link module |

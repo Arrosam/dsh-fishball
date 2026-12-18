@@ -4,9 +4,9 @@ import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-sto
 import { decodeWakeSource, isWorkItem, WAKE_ORIGIN as O, WAKE_SOURCE } from 'fishball-shared/wake-source'
 import { HOST } from '../events/constants.js'
 import { MESSAGE_TOOL } from './message-tools.js'
+import { isLegacyScheduleItem } from './legacy-schedule.js'
 import { isOwnerSource } from './owner-source.js'
 import { isPendingRequestReplyNotice } from './pending-requests.js'
-import { REMINDER_OCCURRENCE } from './reminder-tools.js'
 
 const DIRECT = Object.freeze({
   version: 1,
@@ -49,13 +49,14 @@ function ownerRetry(message) {
 }
 
 // Direct channels are work, not permission to reply to the owner. Keep legacy occurrence
-// and reminder stamps: replay must not promote schedule changes or older private notices.
+// and reminder stamps: replay must not promote native schedules, schedule changes or older
+// private notices.
 function reportable(message, items) {
   if (message.source?.kind === WAKE_SOURCE.legacy.eventBatch) return true
   return items.some((item) => {
     switch (item.origin) {
       case O.connector: return isWorkItem(item)
-      case O.schedule: return !item.legacy || REMINDER_OCCURRENCE.matches(message)
+      case O.schedule: return !item.legacy || isLegacyScheduleItem(item)
       case O.pendingRequest: return !item.legacy || isPendingRequestReplyNotice(message)
       case O.mail: return true
       default: return false

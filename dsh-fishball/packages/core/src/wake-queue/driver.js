@@ -46,8 +46,7 @@ import { MAIN_TARGET, matchesTarget, WAKE_STORE, wakeRefusal, wakeTarget } from 
 
 /**
  * - `retryMs`: a failed activation or hand-over is checked again after this long (and at any
- *   earlier progress): the interval core's reminders retry with (manager/reminders.js
- *   `TIMER.retryMs`), which ARCH "No admission" names for the queue too;
+ *   earlier progress): the interval ARCH "No admission" names for the queue;
  * - `log`: background log lines (printf format); never a message, a payload or a summary.
  */
 export const WAKE_DRIVER = Object.freeze({

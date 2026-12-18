@@ -9,13 +9,14 @@ import { EVENT_TYPE } from 'fishball-test-helpers/connector-contract/mcp-schema'
 import { FIX, fixture, mailboxEvent } from './pending-request-wake-fixture.mjs'
 import { MAIL_WORLD } from './manager/mail-wake-fixture.mjs'
 import { CORE_WORLD, NATIVE_MANAGER, bootCore, post } from './support/core-world.mjs'
+import { admitScripted, eventsOf, selectedReplies, step } from './support/direct-reply-oracle.mjs'
 
 // docs/design/direct-reply.md: the model is scripted, but DSH admits the inputs, runs the
 // real tool executor, and persists the same events that drive the manager's chat.
 const F = {
   route: '/api/fishball/session', version: 1,
   marker: 'plugin:fishball/direct-reply', start: 'turn/start', end: 'turn/end', assistant: 'assistant/message',
-  messageTool: 'message_user', unknownTool: 'fbtest_unknown_tool', cardTool: 'ask_user', listTool: 'schedule_list',
+  messageTool: 'message_user', unknownTool: 'fbtest_unknown_tool', cardTool: 'ask_user', listTool: 'private_skill_list',
   welcome: /\b(?:greet|introduce)\w*\b[^.\n]*\b(?:owner|Fishball)\b/i,
   sendMarkdown: /\bmessage_user\b[^.\n]*\bMarkdown\b/i,
   // A model failure DSH's owner continuation accepts but its automatic retry policy does not retry: one error finish
@@ -63,8 +64,6 @@ const F = {
   cancelBudgetMs: 10_000, pollMs: 25,
 }
 const OPTIONS = { timeout: 120_000 }
-const step = (...texts) => texts.map((text) => ({ text }))
-const eventsOf = (journal, type) => journal.filter((event) => event.type === type)
 const hasWelcome = ({ system, last }) => [system, ...last.map(({ text }) => text)].some((text) => F.welcome.test(text))
 const welcomeAdmissions = (journal) => eventsOf(journal, CORE_WORLD.userMessage).filter(({ data }) => data.content.some(({ text }) => typeof text === 'string' && F.welcome.test(text))).map(({ seq }) => seq)
 
@@ -94,30 +93,12 @@ const send = ({ h, sessionId }, scripts, text = F.input) => h.call('turn', { ses
 const messageTool = (message) => ({ tool: F.messageTool, args: { [F.delivery.arg]: message } })
 const noticeSource = (pluginId) => ({ kind: F.background.noticeKind, form: F.background.noticeForm, pluginId })
 
+const admit = ({ h, sessionId }, source, text, scripts) => admitScripted(h, sessionId, scripts, () => h.call('steerFrom', { sessionId, source, text }))
+
 async function stopBeforeReply({ h, sessionId }, scripts = []) {
   await h.call('startTurn', { sessionId, text: F.input, scripts, holdAt: scripts.length + 1 })
   assert.ok(await until(() => h.call('held', { sessionId }), F.cancelBudgetMs, F.pollMs), 'turn never reached the held model request')
   await h.call('stopTurn', { sessionId })
-}
-
-async function admit({ h, sessionId }, source, text, scripts) {
-  const before = (await h.call('requests', { sessionId })).length
-  await h.call('queue', { sessionId, scripts })
-  await h.call('steerFrom', { sessionId, source, text })
-  await h.call('idle', { sessionId })
-  const requests = await h.call('requests', { sessionId, from: before })
-  assert.ok(requests.length, 'the scripted input must reach a model turn')
-  return requests
-}
-
-function selectedReplies(journal) {
-  return eventsOf(journal, F.marker).map(({ seq, data: { turn, assistantSeq } }) => {
-    const ended = eventsOf(journal, F.end).find((event) => event.data.turn === turn)
-    assert.equal(ended?.data.reason.kind, 'completed', 'only completed turns have a selection')
-    const terminal = eventsOf(journal, F.assistant).filter((event) => event.data.turn === turn).at(-1)
-    assert.ok(assistantSeq === terminal?.seq && assistantSeq < ended.seq && ended.seq < seq, 'selection follows completion and refers to its terminal step')
-    return terminal.data.message.content.filter(({ type }) => type === 'text').map(({ text }) => text)
-  })
 }
 
 test('direct reply: preparing a manager is silent and only a completed owner reply consumes the welcome', OPTIONS, async (t) => {

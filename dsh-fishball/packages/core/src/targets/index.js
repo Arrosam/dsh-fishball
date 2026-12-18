@@ -6,7 +6,7 @@
  * module owns that list: the durable records (`store.js`), one runtime per current target epoch
  * (`runtime.js`, the existing link, credentials, pairing and façade composed for it), the display
  * names, and the target-addressed actions. Everything global stays once in core's main row: the
- * manager, the ledger and interception, the question cards, reminders, guards and the settings.
+ * manager, the ledger and interception, the question cards, guards and the settings.
  *
  * Rules:
  * - standalone starts empty; a hosted child (DSH lists the instance's child settings namespace,

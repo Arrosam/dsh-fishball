@@ -6,6 +6,9 @@ import { loadCaller, rootContext } from './traced-receiver.mjs'
 
 export { prepare, ready }
 
+/** DSH's surface op for an admitted history message and its next-step inbox target. */
+const PARK = Object.freeze({ surfaceOp: 'append', step: 'next-step' })
+
 export function ops(input) {
   const { ctx, world } = input
   const base = coreOps(input)
@@ -50,6 +53,22 @@ export function ops(input) {
         assert.equal(await world.agentOf(sessionId), agent)
         return true
       } finally { await unload() }
+    },
+    async parkInbox({ sessionId, admitted, step, turn }) {
+      const { inbox, session } = await world.agentOf(sessionId)
+      session.append(F.event.message, admitted, { surfaceOp: PARK.surfaceOp })
+      for (const message of step) inbox.append(PARK.step, message)
+      for (const message of turn) inbox.append(F.inbox, message)
+      await ctx.sessions.flush(session)
+      assert.deepEqual([...inbox.nextStep, ...inbox.nextTurn], [...step, ...turn])
+    },
+    async restoredInbox({ sessionId }) {
+      const agent = await world.agentOf(sessionId)
+      await world.whenIdle(agent)
+      const { inbox, session } = agent
+      const events = session.snapshotEvents()
+      return { step: inbox.nextStep, turn: inbox.nextTurn, starts: events.filter(e => e.type === F.event.turn).length,
+        history: events.filter(e => e.type === F.event.message).map(e => e.data) }
     },
     async legacyHistory({ sessionId, messages, target }) {
       const agent = await world.agentOf(sessionId)
