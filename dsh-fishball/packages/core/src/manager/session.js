@@ -12,7 +12,9 @@
  * - resolveAgent is the activation owner the question cards need: after a restart only this
  *   module can resume Fishball's Session;
  * - the model is core's own Fishball setting when it is routable in this DSH, else DSH's default
- *   (the user's decision "所有版本：先用DSH的默认模型"); nothing else chooses Fishball's model.
+ *   (the user's decision "所有版本：先用DSH的默认模型"); nothing else chooses Fishball's model. An effort
+ *   the chosen model does not support is dropped instead, so that model runs on its own default effort
+ *   (S07). The same effective selection is what task Sessions follow (task-model.js).
  */
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -238,9 +240,12 @@ export function fishballDirectoryOf(ctx) {
  * @returns {Readonly<{start(): Promise<void>, close(): void, activate(): Promise<object>,
  *   activateAttached(): Promise<object>, clear(): Promise<object>, sessionId(): string|undefined,
  *   onChange(fn: (sessionId: string|undefined) => void): () => void,
- *   resolveAgent(id: string, next: Function): any, applyModel(): Promise<void>}>}
+ *   resolveAgent(id: string, next: Function): any, applyModel(): Promise<void>,
+ *   effectiveModel(): Promise<{provider: string, model: string, reasoningEffort?: string}|undefined>,
+ *   syncModel(live: object, selection: object|undefined): void}>}
  *   start reads the durable record (never creates a Session by itself); activate and
- *   activateAttached reject with ManagerSessionError.
+ *   activateAttached reject with ManagerSessionError. effectiveModel and syncModel are the shared
+ *   selection rule and its apply step, for the task Sessions that follow main (task-model.js).
  */
 export function createManagerSession(ctx, options) {
   if (!ctx || typeof ctx.get !== 'function') throw usage(MANAGER_SESSION.message.context)
@@ -352,18 +357,32 @@ export function createManagerSession(ctx, options) {
   }
 
   /**
-   * Core's setting when it is routable here, else `undefined`: DSH's own default then applies, as it
-   * does for any session that selects nothing, and follows a later change of that default. An unset
-   * or unreadable setting is not an error.
+   * The form of `selection` this DSH routes, or `undefined` when its provider or model is not routable.
+   * Only an unsupported effort is not a reason to leave the chosen model (S07, task book step 1): the
+   * effort is dropped and the model's route checked again without it, so the model runs on its own
+   * default effort, as a session that chose none does. No effort level is assumed here; the model's
+   * catalog entry and DSH's prepared call decide.
+   */
+  async function routeOf(selection) {
+    if (await routable(selection)) return selection
+    if (selection.reasoningEffort === undefined) return undefined
+    const route = { provider: selection.provider, model: selection.model }
+    return await routable(route) ? route : undefined
+  }
+
+  /**
+   * Core's setting in the form this DSH routes (routeOf), else `undefined`: DSH's own default then
+   * applies, as it does for any session that selects nothing, and follows a later change of that
+   * default. An unset or unreadable setting is not an error.
    */
   async function chosenSelection() {
     let chosen
     // A failing settings read must not block the session either: it reads as unset.
     try { chosen = selectionOf(model()) } catch (error) { logger?.warn(MANAGER_SESSION.log.settingUnreadable, failureDetail(error).name) }
     if (chosen === undefined) return undefined
-    if (await routable(chosen)) return chosen
-    reportUnroutable(chosen)
-    return undefined
+    const route = await routeOf(chosen)
+    if (route === undefined) reportUnroutable(chosen)
+    return route
   }
 
   /**
@@ -388,6 +407,15 @@ export function createManagerSession(ctx, options) {
     const promise = chosenSelection().then((chosen) => ({ read, chosen, selection: chosen ?? defaultSelection() }))
     latestRead = { read, promise }
     return promise
+  }
+
+  /**
+   * The effective selection for the newest setting (latestSelection's `selection`): what main runs on
+   * and what task Sessions follow (task-model.js), so both share one rule and one read order. Starts one
+   * read; a read overtaken meanwhile resolves to the newer read's answer.
+   */
+  async function effectiveModel() {
+    return (await latestSelection()).selection
   }
 
   function agentOptions(selection) {
@@ -923,7 +951,7 @@ export function createManagerSession(ctx, options) {
       if (preparation !== undefined) await latestSelection()
       return
     }
-    const { selection } = await latestSelection()
+    const selection = await effectiveModel()
     // The agent may have closed or been replaced while the catalog was read.
     const live = liveAgent()
     if (live !== undefined) syncModel(live, selection)
@@ -999,5 +1027,7 @@ export function createManagerSession(ctx, options) {
     resolveAgent,
     applyModel,
     currentModel,
+    effectiveModel,
+    syncModel,
   })
 }
