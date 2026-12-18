@@ -10,7 +10,9 @@
 // - EP / BVA (row 9): page language of the active locale (zh… → Chinese, anything else → English): en → zh, zh → en,
 //   en → ja, ja → zh, zh → zh-TW (both Chinese), zh-TW → en; same-language notifications (catalog and dictionary
 //   registrations, setLocale of the active one); restoration (late form, admission continuation, ready form);
-// - reduced motion and rapid successive changes (cancellation; clean end state).
+// - reduced motion and rapid successive changes (cancellation; clean end state);
+// - load-time settling (owner decision 2026-12-18): EP over how a load settles (none / failed / unavailable, fast
+//   or held), refresh, remount during loading → nothing; one genuine change afterwards → once.
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
 import { BROWSER, chromeBinary, keyFor } from 'fishball-test-helpers/browser'
@@ -84,6 +86,18 @@ async function failedPage(t, options = {}) {
   return live
 }
 const text = (lang, kind) => U05.text[lang][kind]
+/**
+ * A genuine pending after the load settled protected (a later binding reset; the owner decision of 2026-12-18 makes
+ * a load's own pending → outcome load-time settling, which plays nothing), settled and marked.
+ */
+async function livePending(t, options = {}) {
+  const live = await opened(t, { ...options, start: STARTS.protected }, isProtected, 'protected')
+  await live.evaluate(DRIVE.unprotect)
+  await live.reach(isKind(KINDS.pending), 'pending after the load')
+  await live.collect()
+  await live.mark()
+  return live
+}
 
 // ---------------------------------------------------------------------------------------------------------
 // Row 7: status transitions
@@ -130,7 +144,7 @@ function assertDeparture(layers, frames, footprint) {
 }
 
 test('U05 row 7 DT: pending → none (protected) recedes once through a departure layer', browser, async (t) => {
-  const live = await opened(t, { start: STARTS.pending }, isKind(KINDS.pending), 'pending')
+  const live = await livePending(t)
   const footprint = await live.evaluate('u05.statusRect()')
   await live.evaluate(DRIVE.protect)
   const frames = await live.collect()
@@ -142,7 +156,7 @@ test('U05 row 7 DT: pending → none (protected) recedes once through a departur
 })
 
 test('U05-2: pending → failed, then the same failed signals repeat → one replacement, same status node, Retry by keyboard', browser, async (t) => {
-  const live = await opened(t, { start: STARTS.pending }, isKind(KINDS.pending), 'pending')
+  const live = await livePending(t)
   const before = await live.now()
   await live.evaluate(DRIVE.fail)
   const replaced = await live.collect()
@@ -174,7 +188,7 @@ test('U05-2: pending → failed, then the same failed signals repeat → one rep
 })
 
 test('U05-2 keyboard: Retry stays Tab-focusable and Enter/Space-activatable during the replacement transition', browser, async (t) => {
-  const live = await opened(t, { start: STARTS.pending }, isKind(KINDS.pending), 'pending')
+  const live = await livePending(t)
   await live.evaluate(DRIVE.fail)
   await live.reach(isKind(KINDS.failed), 'failed')
   assert.equal(await live.evaluate(`u05.focus(${JSON.stringify(CONTROL.fishball)})`), true)
@@ -190,7 +204,7 @@ test('U05-2 keyboard: Retry stays Tab-focusable and Enter/Space-activatable duri
 })
 
 test('U05 row 7 ST: a departure never intercepts Retry; a rapid none ↔ some ends clean', browser, async (t) => {
-  const live = await opened(t, { start: STARTS.pending }, isKind(KINDS.pending), 'pending')
+  const live = await livePending(t)
   // pending → none (a departure starts) → pending again at once, while the departure may still play.
   await live.evaluate(DRIVE.protect)
   await live.reach((s) => s.departures > 0, 'the departure playing')
@@ -372,4 +386,108 @@ test('U05 reduced motion: status none → pending → none and en ↔ zh play no
     assert.ok(first >= 0 && frames.slice(first).every(step.done), `${step.row}: state flickered`)
     await assertClean(live, step.row)
   }
+})
+
+// ---------------------------------------------------------------------------------------------------------
+// Load-time settling (owner decision, 2026-12-18): a load or refresh is not a live change. The statuses passed
+// through while loading (starting, pending, the first selection) and the initial outcome (none, failed, or
+// unavailable with Retry) play nothing in any frame until settled; only genuine changes after it animate, once each.
+// ---------------------------------------------------------------------------------------------------------
+
+const DRIVE_LOAD = Object.freeze({ releaseSession: '__lite.releaseSession(), true', hold: '__lite.facade.hold(), true' })
+const still = (f) => !f.footer && !f.status && !f.launcher && !f.fishball && f.departures === 0
+const isUnavailable = (s) => s.kind === KINDS.unavailable && s.retryId !== null
+const kindsOf = (frames) => [...new Set(frames.map((f) => f.kind))]
+
+/** Load a page, drive its loading with `steps`, and assert every frame from load to settled is still. */
+async function quietLoad(t, options, steps, why) {
+  const live = await openU05(t, options)
+  await steps(live)
+  const frames = await live.collect()
+  assert.deepEqual(frames.filter((f) => !still(f)).length, 0, `${why}: load-time motion ${trace(frames)}`)
+  assert.ok(frames.every((f) => f.liveStatuses <= 1), `${why}: more than one announced status`)
+  await live.mark()
+  return { live, frames }
+}
+const reachAll = (...predicates) => async (live) => { for (const [predicate, what] of predicates) await live.reach(predicate, what) }
+
+/** Genuine changes after the initial outcome (d): one per outcome, each expected to animate exactly once. */
+const AFTER = Object.freeze({
+  none: async (live) => {
+    await live.evaluate(DRIVE.unprotect)
+    const frames = await live.collect()
+    assert.equal(frames.at(-1).kind, KINDS.pending)
+    assertCounts(frames, { footer: 0, status: 1, launcher: 0, departure: 0 }, 'a later binding reset floats in once')
+  },
+  failed: async (live) => {
+    await live.evaluate(DRIVE_LOAD.hold)
+    await live.tab.click(...await live.evaluate(`u05.centre(${JSON.stringify(CONTROL.retry)})`))
+    const frames = await live.collect()
+    assert.equal(frames.at(-1).kind, KINDS.pending, `Retry did not start another attempt ${trace(frames)}`)
+    assertCounts(frames, { footer: 0, status: 1, launcher: 0, departure: frames.some((f) => f.departures) ? 1 : 0 }, 'Retry after a failed load replaces the status once')
+  },
+  unavailable: async (live) => {
+    const footprint = await live.evaluate('u05.statusRect()')
+    await live.tab.click(...await live.evaluate(`u05.centre(${JSON.stringify(CONTROL.retry)})`))
+    const frames = await live.collect()
+    assert.equal(frames.at(-1).kind, null, `Retry did not recover ${trace(frames)}`)
+    assertDeparture(await live.evaluate('u05.departures()'), frames, footprint)
+  },
+})
+
+// EP over how a load settles; each row's held steps make the passage statuses observable (`passes`).
+const LOADS = Object.freeze([
+  { row: 'normal load (starting → pending → none)', options: { start: STARTS.protected }, steps: reachAll([isProtected, 'protected']), outcome: 'none', passes: [] },
+  { row: 'slow lookup and protection (starting → pending → none, each held)', options: { start: { ...STARTS.pending, holdSession: true } },
+    steps: async (live) => {
+      await live.reach(isKind(KINDS.starting), 'starting')
+      await live.evaluate(DRIVE_LOAD.releaseSession)
+      await live.reach(isKind(KINDS.pending), 'pending')
+      await live.evaluate(DRIVE.protect)
+      await live.reach(isProtected, 'protected')
+    }, outcome: 'none', passes: [KINDS.starting, KINDS.pending] },
+  { row: 'protection fails during load (pending → failed)', options: { start: { ...STARTS.protected, faults: { results: [U05.writeFailed] } } },
+    steps: reachAll([isKind(KINDS.failed), 'failed']), outcome: 'failed', passes: [] },
+  { row: 'slow protection then fails (pending held → failed)', options: { start: STARTS.pending },
+    steps: async (live) => {
+      await live.reach(isKind(KINDS.pending), 'pending')
+      await live.evaluate(DRIVE.fail)
+      await live.reach(isKind(KINDS.failed), 'failed')
+    }, outcome: 'failed', passes: [KINDS.pending] },
+  { row: 'first selection rejected (unavailable + Retry)', options: { start: { ...STARTS.protected, openFails: 1, restoredSession: U05.other } },
+    steps: reachAll([isUnavailable, 'unavailable with Retry']), outcome: 'unavailable', passes: [] },
+  { row: 'first lookup refused (unavailable + Retry)', options: { sessionFailures: 1, start: STARTS.protected },
+    steps: reachAll([isUnavailable, 'unavailable with Retry']), outcome: 'unavailable', passes: [] },
+])
+for (const r of LOADS) {
+  test(`U05 load EP: ${r.row} plays nothing on load and on refresh; then one genuine change animates once`, browser, async (t) => {
+    for (const load of ['load', 'refresh']) {
+      const { live, frames } = await quietLoad(t, r.options, r.steps, `${load}: ${r.row}`)
+      for (const kind of r.passes) assert.ok(kindsOf(frames).includes(kind), `precondition: ${kind} not shown during the ${load} (${JSON.stringify(frames.filter((f, i) => f.kind !== frames[i - 1]?.kind).map((f) => [f.kind, Math.round(f.t)]))}, ${frames.length} frames ${Math.round(frames[0].t)}..${Math.round(frames.at(-1).t)})`)
+      const end = frames.at(-1)
+      assert.equal(end.kind, r.outcome === 'none' ? null : KINDS[r.outcome], `${load}: initial outcome`)
+      if (r.outcome !== 'none') assert.equal(end.retryLabel, EN.retry, `${load}: Retry with the outcome`)
+      await assertClean(live, `${load}: ${r.row}`)
+      if (load === 'load') {
+        await AFTER[r.outcome](live)
+        await assertClean(live, `after the genuine change: ${r.row}`)
+      }
+    }
+  })
+}
+
+test('U05 load ST: a remount (column → rail while starting, rail → column while pending) during loading plays nothing', browser, async (t) => {
+  const { live, frames } = await quietLoad(t, { start: { ...STARTS.pending, holdSession: true } }, async (live) => {
+    await live.reach(isKind(KINDS.starting), 'starting')
+    await live.evaluate(DRIVE.toggleSidebar)
+    await live.evaluate(DRIVE_LOAD.releaseSession)
+    await live.reach(isKind(KINDS.pending), 'pending')
+    await live.evaluate(DRIVE.toggleSidebar)
+    await live.evaluate(DRIVE.protect)
+    await live.reach(isProtected, 'protected')
+  }, 'remounts during loading')
+  for (const kind of [KINDS.starting, KINDS.pending]) assert.ok(kindsOf(frames).includes(kind), `precondition: ${kind} not shown`)
+  assert.ok(new Set(frames.map((f) => f.fishballId)).size >= 3, 'precondition: the footer was not remounted twice')
+  await assertClean(live, 'after remounts during loading')
+  await AFTER.none(live)
 })

@@ -55,6 +55,8 @@ export const U05 = Object.freeze({
   command: 'session.new',
   nativeBinding: Object.freeze({ code: 'KeyN', modifiers: Object.freeze(['primary', 'alt']) }),
   writeFailed: 'write-failed',
+  /** Fishball's session route (fishball-core src/session/route.js) and its refusal while no manager can be served. */
+  sessionRoute: '/api/fishball/session', unavailableStatus: 503,
   motion: Object.freeze({ normal: 'no-preference', reduced: 'reduce' }),
   /** Observation budgets, not expected durations. */
   budgetMs: 4000, quietFrames: 6, opacityEpsilon: 0.001, pointEpsilon: 1,
@@ -104,6 +106,17 @@ function prepareU05(args, spec, createReact, localeEntry) {
   ctx.locale = locale
   ctx.configForms = { get: (namespace) => (namespace === spec.locale.namespace ? form : unserved) }
   if (spec.hash) history.replaceState(null, '', location.pathname + location.search + spec.hash)
+  // Fishball's session route (LITE answers it) refuses the next `sessionFailures` requests with a 503, as the
+  // producer does while no manager can be served; `u05.failSession(n)` refuses n more later.
+  const session = { failures: spec.sessionFailures }
+  const answer = window.fetch
+  window.fetch = (input, init) => {
+    if (new URL(String(input), document.baseURI).pathname === spec.sessionRoute && session.failures > 0) {
+      session.failures--
+      return Promise.resolve(new Response(null, { status: spec.unavailableStatus }))
+    }
+    return answer(input, init)
+  }
 
   // --- DSH's seats -----------------------------------------------------------------------------------
   const frame = document.querySelector(spec.frame.sidebar).parentElement.parentElement
@@ -200,7 +213,8 @@ function prepareU05(args, spec, createReact, localeEntry) {
   }
   const frames = []
   const sample = () => {
-    if (lite.disposePage) frames.push(snapshot())
+    // From before the page loads, so a load's every frame is observed.
+    frames.push(snapshot())
     requestAnimationFrame(sample)
   }
   requestAnimationFrame(sample)
@@ -212,6 +226,7 @@ function prepareU05(args, spec, createReact, localeEntry) {
   window.u05 = {
     locale, form,
     loadForm,
+    failSession: (count) => { session.failures = count; return true },
     mark() { from = frames.length; return true },
     /** Frames since the last mark, once `quietFrames` consecutive frames show no motion (the end state). */
     async collect() {
@@ -257,11 +272,11 @@ function shellFor(spec) {
 
 /**
  * One live page. `browser` (DSH's browser languages), `saved` (the saved Language preference, null for none),
- * `lateForm`, `hash`; `motion`; `collapsed` (start in the rail); `start` (LITE start options: commands, faults,
+ * `lateForm`, `hash`; `motion`; `collapsed` (start in the rail); `sessionFailures` (session route refusals first); `start` (LITE start options: commands, faults,
  * holdSession, openFails, restoredSession). Null when no Chromium exists.
  */
-export async function openU05(t, { browser = ['en'], saved = null, lateForm = false, hash = '', motion = U05.motion.normal, collapsed = false, start = {} } = {}) {
-  const spec = { ...U05, browser, saved, lateForm, hash }
+export async function openU05(t, { browser = ['en'], saved = null, lateForm = false, hash = '', motion = U05.motion.normal, collapsed = false, sessionFailures = 0, start = {} } = {}) {
+  const spec = { ...U05, browser, saved, lateForm, hash, sessionFailures }
   const live = await liveFrame(t, {
     motion, width: L.widths.desktop, collapsed,
     start: { restoredSession: U05.manager, ...start },
@@ -288,6 +303,8 @@ export async function openU05(t, { browser = ['en'], saved = null, lateForm = fa
       let last
       const ok = await until(async () => predicate(last = await evaluate('u05.now()')), U05.budgetMs)
       if (!ok) throw new Error('timed out waiting for ' + what + ': ' + JSON.stringify(last))
+      // Let the frame recorder see the state (a held state stays; host steps can be faster than a frame).
+      await evaluate('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
       return last
     },
   }
