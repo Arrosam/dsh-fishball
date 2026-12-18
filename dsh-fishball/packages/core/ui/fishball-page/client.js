@@ -210,18 +210,10 @@ window.__ModuleLoader__.load({
     })
     /** SURFACE's float-in as Web Animation keyframes: the fade and the spring-eased rise. */
     const FLOAT_IN = Object.freeze({
+      // The fade's length; an element still inside it has not really been seen yet.
+      fadeMs: SURFACE.fadeForSeconds * SURFACE.msPerSecond,
       fade: Object.freeze([{ opacity: 0 }, { opacity: SURFACE.fullOpacity }]),
       rise: Object.freeze([{ transform: `translateY(${SURFACE.dyPx}${SURFACE.transformUnit})` }, { transform: `translateY(0${SURFACE.transformUnit})` }]),
-    })
-    /**
-     * A leaving status is measured without the opacity check: its only transparency is its own
-     * float-in, which a quick second change (unavailable -> pending -> none within a frame or two)
-     * cancels; the footprint of the status the owner saw must still recede.
-     */
-    const STATUS_LEAVING = Object.freeze({
-      visibility: Object.freeze({ checkVisibilityCSS: true }),
-      // A status still inside its float-in's fade (SURFACE.fadeForSeconds) is not yet seen.
-      faintMs: SURFACE.fadeForSeconds * SURFACE.msPerSecond,
     })
     // Classic page scripts cannot import fishball-shared/wake-source. Mirror only the v1
     // projection vocabulary and assembleWake's model-only context header (wake-queue/notices.js).
@@ -444,13 +436,13 @@ window.__ModuleLoader__.load({
      */
     function floatIn(elements) {
       const animations = elements.filter(element => element?.animate).flatMap(element => [
-        element.animate(FLOAT_IN.fade, { duration: SURFACE.fadeForSeconds * SURFACE.msPerSecond, easing: SURFACE.fadeEasing }),
+        element.animate(FLOAT_IN.fade, { duration: FLOAT_IN.fadeMs, easing: SURFACE.fadeEasing }),
         element.animate(FLOAT_IN.rise, { duration: SURFACE.ms, easing: springEase }),
       ])
       return () => { for (const animation of animations) animation.cancel() }
     }
     /** Whether a node is actually painted for the owner, as a removal's departure requires. */
-    const painted = (node, visibility = REMOVAL.visibility) => node.checkVisibility?.(visibility) && !document.hidden
+    const painted = node => node.checkVisibility?.(REMOVAL.visibility) && !document.hidden
     /**
      * One receding footprint over a box that was visible (row 5's removal motion, also the status
      * row's exit): never a copy of the label, icon or handler, and inert, aria-hidden and
@@ -2157,12 +2149,12 @@ window.__ModuleLoader__.load({
           // Retry that passes unavailable -> pending -> none within a frame recedes where
           // "unavailable" stood). Nothing plays while the page is still loading (mountStatusLoad).
           useLiveChange(status?.kind ?? null, (outgoing) => {
-            const faint = seen.current !== null && nowMs() - seen.current.since < STATUS_LEAVING.faintMs
+            const faint = seen.current !== null && nowMs() - seen.current.since < FLOAT_IN.fadeMs
             const boxes = faint ? seen.current.boxes : outgoing
             seen.current = status === null ? null : { boxes, since: nowMs() }
             return status !== null ? floatIn(parts()) : stopAll(boxes.map(box => departFootprint(box)))
           }, {
-            measure: () => parts().filter(part => painted(part, STATUS_LEAVING.visibility)).map(part => part.getBoundingClientRect()),
+            measure: () => parts().filter(painted).map(part => part.getBoundingClientRect()),
             live: settled,
           })
           // Row 9: the entry's copy changes as one unit, whatever status it shows. A status change in
