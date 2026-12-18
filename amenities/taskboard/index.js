@@ -169,7 +169,7 @@ export async function apply(ctx, config) {
     }).catch((error) => logger.warn(SCHEDULE.factFailed, error?.code ?? error?.name))
     disposers.push(...registerPanels({ instance, current, store, onBoard, stateOf, now, logger, owner: () => bound, language }))
     // C04: a task's own block on its question card asks core's task cards whether that question is still open.
-    const service = createService({ store, sessions, stateOf, scheduler, instance: current, model, now, limits, cards: () => current()?.taskCards })
+    const service = createService({ store, sessions, stateOf, scheduler, instance: current, model, now, limits, cards: () => current()?.taskCards, logger })
     // First on the close queue, before any route or tool can start a close over its journal.
     void service.recoverClose().catch(() => {})
     bound = service
@@ -178,6 +178,9 @@ export async function apply(ctx, config) {
     // until the board's port is held, so it is registered once per binding, as soon as the service is
     // bound, and withdrawn on unbind. A core without the member still binds: it has no guard to serve.
     if (typeof instance.taskPort?.register === 'function') disposers.push(instance.taskPort.register(service.taskPort))
+    // S04a: retry card handoffs a restart interrupted (board already committed, bound or briefed partially), in
+    // item order per request; core decides every step from actual Session store and history evidence.
+    void service.recoverHandoffs().catch((error) => logger.warn(LOG.handoffRecoveryFailed, error?.code ?? error?.name ?? error))
 
     /**
      * Re-read every connected target (so unassigned sessions are listed too). A binding closes as retired

@@ -62,6 +62,7 @@ The stored value:
   closing: null | { taskId, step, overtaken, sessions: [{taskId, bindingId, sessionId, targetId, outcome}] },
                                     // the close between its detach and its record commit (§3.1); reported once after a restart
   deletions: [{token, deleted}],    // finished deletion receipts (latest 64), so a replayed confirm repeats its receipt
+  handoffs?: HandoffRequest[],       // S04a card-creation handoff journal (optional; not part of revision): incomplete requests are never pruned
   reset: null | { at },             // the one-time alpha reset ran (§8)
   migration: { from: 'v3_2' | null, at, report?, backup? },  // the one-time v3.2 → v4 migration ran (§8)
   activity: { [taskId]: Activity[] } }  // Activity = {at, kind, text}; latest 20 per task, newest first
@@ -74,6 +75,10 @@ Task    = { id: 't_<uuid>', kind: 'work' | 'watching', project_id, title, note, 
 Binding = { bindingId, taskId, targetId, endpointEpoch, sessionId, title, attachedAt,
             endedAt: null | number, endReason: null | 'detached'|'released'|'retired'|'dropped'|'closed',
             lastReport?: { at, outcome, text, truncated } }
+HandoffRequest = { requestId, at, project: {id, project_path}, created: [{id, title, project_id}],   // host call identity (S04a); original cards for replay
+  items: [{position, taskId, sessionId, messageId, brief, state: 'reserved'|'bound'|'queued'|'admitted'|'cancelled',
+           createdAt, boundAt?, queuedAt?, admittedAt?, cancelledAt?, lastError?, lastErrorAt?}] }
+                    // sessionId is reserved from requestId+position; messageId is fb_brief_<taskId>; brief is the frozen block snapshot
 WakeState = { lastAt?: number, dependency?: {id, status, pending},
               owner?: {text},       // owner: a Reopen or Send back notice that stands while the task (or step) awaits Fishball (§5); keyed by task or step ID (§9)
               paused?: { reason: 'owner-stop', at, noticeId } }  // by task ID only: the owner stopped the task's own Session (split B05, DESIGN §41)
@@ -197,17 +202,34 @@ attached to no task (shown, never turned into tasks). `unfinished` counts tasks 
     is its reaction). Any other value is `invalid-input` field `tasks[i].kind`. It is armed afterwards (§3 Saved
     watches); until then it is an unarmed watching task (§5).
   - `procedure` is allowed with any status (§9); a watching task's stays unopened until its watch fires.
-  - **Handoff (split task S04).** Once the batch is committed, each created card is handed to its own
-    ordinary task Session, independently and concurrently: core's `taskSessions.create({taskId, brief})`
-    creates it in `<home>/fishball/tasks/<taskId>`, binds the card to it through this board's port and
-    gives it the brief as its first ordinary user message. The brief is one text block (`Fishball task
-    <id>: <title>`, then the Goal, Acceptance criteria and Background sections, and for a watching card with a
-    nonblank note a `Reaction each time its watch fires` section, A01), followed, only when
-    the card stores owner words, by an `Owner's words:` block and those blocks unchanged. The call waits
-    for every handoff but never for a task's turn. Each created entry answers its `handoff`: `{ok: true,
-    taskSessionId}`, or `{ok: false, code}` with core's code (`task-session-unavailable` without core's
-    member, `task-brief-undelivered` for a card bound but without its brief, `handoff-failed` for an error
-    without a code); a failed handoff leaves its card created. `revision` is the board's after the handoffs' binds.
+  - **Handoff (split tasks S04/S04a).** The batch commit also writes one `handoffs` request keyed by the
+    host-stable request identity (the tool call's own `exec.callId`, never content), with each created card's
+    batch position, reserved Session id (core's `taskSessions.reserve({requestId, position})`, a pure
+    function of request id and position), message id `fb_brief_<taskId>` and frozen brief snapshot in state
+    `reserved`; `bindTaskSession` marks it `bound` in the card's own binding write. Each incomplete item is
+    handed off through core's reentrant `taskSessions.ensure({taskId, sessionId, requestId, position, brief})`,
+    independently and concurrently, and the call waits for every handoff but never for a task's turn.
+    `ensure` decides from the actual Session store and persisted history: an admitted brief reports
+    `briefAdmitted({taskId, sessionId, messageId})` to this board's port (a no-op unless the card is bound to
+    that same Session and the journal carries that item) and settles the item `admitted` without creating,
+    resuming or delivering anything; otherwise it binds idempotently, resumes the original reserved Session
+    (creating it under that id only when none exists) and queues the brief once as its first ordinary user
+    input, marking the item `queued` (never admitted until the history credential is seen). A replay of
+    `taskboard_add` with the same request identity returns the original cards and project and retries only
+    incomplete items; a different identity creates a new batch for identical content. On attach after a
+    restart `service.recoverHandoffs()` retries every incomplete journal item; a card closed or gone before
+    its handoff is `cancelled`. The brief is one text block (`Fishball task <id>: <title>`, then the Goal,
+    Acceptance criteria and Background sections, and for a watching card with a nonblank note a
+    `Reaction each time its watch fires` section, A01), followed, only when the card stores owner words, by
+    an `Owner's words:` block and those blocks unchanged. The call answers each created entry's `handoff`:
+    `{ok: true, taskSessionId}` or `{ok: false, code}` with core's code (`task-session-unavailable` without
+    core's members, `task-session-mismatch` when the reserved id names another task's stored Session or a
+    non-ordinary one, `task-brief-undelivered` for a card bound but without its brief, `task-handoff-cancelled`
+    for a closed or missing card, `handoff-failed` for a malformed ensure answer or an error without a code);
+    a failed handoff leaves its card created and journaled for retry. `revision` is the board's after the
+    handoffs' binds. Core also holds that task Session's wake lane (`brief-pending`) and puts the brief ahead
+    of any later or restored input until the admitted history credential clears it; S04's one-shot `create`
+    remains the fallback when core has no `reserve`/`ensure`.
 - **Move** is exactly `{id, project_id, expectedVersion?}`; `project_id` with any other edit field is
   `invalid-input` naming that field. `project_id` must be an existing Project ID (a path is
   `PROJECT_NOT_FOUND`). Same destination is a no-op. A move changes only `project_id`, `version` and

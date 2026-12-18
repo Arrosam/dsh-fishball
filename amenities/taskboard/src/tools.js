@@ -102,6 +102,12 @@ export const boardTool = (name, description, parameters, execute) => defineTool(
   },
 })
 
+/** The host-stable identity of one model tool call (S04a): its own call id, never the shared root call id. */
+const hostRequestId = (exec) => {
+  const id = exec?.callId ?? exec?.rootCallId
+  return typeof id === 'string' && id !== '' ? id : undefined
+}
+
 /** `ownerWords(exec)`: the host's snapshot of the owner's words for this call's turn (owner-words.js). */
 export function createTools({ service, isManager, notManager, writeWatchHook, ownerWords }) {
   // The caller is checked before the work starts, so a refused call reaches no close, session query or write.
@@ -111,7 +117,7 @@ export function createTools({ service, isManager, notManager, writeWatchHook, ow
     tool(TOOL.read, TEXT.read, fields(['taskIds', 'project']), async (args) => service.read(args)),
     // Snapshot taken before the board write and passed apart from the decoded arguments, whose item keys stay
     // whitelisted (board.js FIELD.addItem): no argument, even inside an encoded tasks string, can supply the words.
-    tool(TOOL.add, TEXT.add, { project: FIELD(TEXT.addProject), tasks: FIELD(TEXT.tasks) }, async (args, exec) => service.add(args, await ownerWords(exec))),
+    tool(TOOL.add, TEXT.add, { project: FIELD(TEXT.addProject), tasks: FIELD(TEXT.tasks) }, async (args, exec) => service.add(args, await ownerWords(exec), { requestId: hostRequestId(exec) })),
     tool(TOOL.update, TEXT.update, fields(['id', 'title', 'note', 'status', 'expectedVersion', 'block', 'review', 'watch', 'project_id', 'procedure']), service.update),
     tool(TOOL.append, TEXT.append, fields(['id', 'text', 'expectedVersion']), service.append),
     tool(TOOL.project, TEXT.projectTool, {
