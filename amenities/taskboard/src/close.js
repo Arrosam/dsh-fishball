@@ -106,7 +106,9 @@ function settleCompletionFacts(doc, taskId) {
   let changed = false
   const facts = {}
   for (const [noticeId, fact] of Object.entries(doc.facts)) {
-    if (fact[COMPLETION.pending] === true && fact.taskIds?.[0] === taskId) {
+    // Only this task's current approval may settle its completion fact; an older failed approval's fact keeps
+    // waiting even if the task is later reopened and closed by another decision.
+    if (fact[COMPLETION.pending] === true && fact.taskIds?.[0] === taskId && doc.wakes?.[taskId]?.approval === noticeId) {
       const { [COMPLETION.pending]: _pending, ...settled } = fact
       facts[noticeId] = settled
       changed = true
