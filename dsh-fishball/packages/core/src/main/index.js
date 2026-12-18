@@ -203,7 +203,7 @@ export async function apply(ctx, config) {
   // a work event is not read as "no board" (wake-queue/recipients.js `ownerOfWork`).
   const boardOpening = { isLive: () => false }
   const recipients = createWakeRecipients({
-    driver, queue, port: taskPorts.port, activateMain: () => session.activate(), logger: wakeLog, boardStarting: () => boardOpening.isLive(),
+    driver, queue, port: taskPorts.port, activateMain: () => session.activate(), activateTask: activateTaskLane, logger: wakeLog, boardStarting: () => boardOpening.isLive(),
     // Q04: DSH's workspace registry, read on use (see MAIN.inject); without one no Session is archived.
     archived: (sessionId) => ctx.get(MAIN.workspaceRegistry)?.[MAIN.archivedSessions]?.includes(sessionId) === true,
     briefPending: (sessionId) => briefGate.holding(sessionId),
@@ -272,12 +272,16 @@ export async function apply(ctx, config) {
     },
     published: recipients.publishTask,
   }
-  const taskSessions = createTaskSessionsMember(ctx, createTaskHandoff(ctx, {
-    sessions: { ...createTaskSessions(ctx, taskSessionOptions), ...createTaskSessionResumer(ctx, taskSessionOptions) },
+  const taskSessionControls = Object.freeze({
+    ...createTaskSessions(ctx, taskSessionOptions), ...createTaskSessionResumer(ctx, taskSessionOptions),
+  })
+  const taskHandoff = createTaskHandoff(ctx, {
+    sessions: taskSessionControls,
     port: taskPorts.port,
     gate: briefGate,
     logger,
-  }))
+  })
+  const taskSessions = createTaskSessionsMember(ctx, taskHandoff)
   ctx.effect(() => () => { briefGate.close(); driver.close(); session.close(); service.close() })
   await service.start()
   const legacy = service.legacyJournal()
@@ -350,9 +354,9 @@ export async function apply(ctx, config) {
       if (typeof port.feedbackAnswered !== 'function') return
       if ((await port.feedbackAnswered(answered))?.ok !== true) throw wakeRefusal(WAKE_REFUSAL.unavailable)
     },
-    // An answer's attachments are admitted for the Agent it goes to: the manager's (resumed on demand), or a task
-    // Session's live Agent (a cold task Session is not resumed here: S05).
-    resolveAgent: (id) => session.resolveAgent(id, () => ctx.get(QUESTION_CARD.services.agents)?.get(id)),
+    // An answer's attachments are admitted for the Agent it goes to: the manager's (resumed on demand), or a task's
+    // own Agent, resumed under its bound id when cold (S05).
+    resolveAgent: (id) => session.resolveAgent(id, () => activateTaskForAnswer(id)),
     logger, waiting: () => waiting, managerSessionId: session.sessionId, copies: answerCopies, commitGate,
     // Core's private directory under the profile home: it survives a restart.
     imageDirectory: path.join(ctx.get(QUESTION_IMAGE.profileService).home, ...QUESTION_IMAGE.directory),
@@ -451,6 +455,56 @@ export async function apply(ctx, config) {
     }
   }
   /**
+   * S05: the task the held board port binds `sessionId` to, or null when none or unreadable.
+   */
+  function taskIdOfSession(sessionId) {
+    const held = taskPorts.port()
+    try { return typeof held?.taskIdForSession === 'function' ? held.taskIdForSession(sessionId) : null } catch { return null }
+  }
+  /**
+   * S05: resume a task's original Session for its wake lane (never main, never a replacement, never ahead of its
+   * brief). Undefined leaves the lane waiting quietly for its publication (`WAKE_DRIVER.awaitBinding`).
+   */
+  async function activateTaskLane(target) {
+    const taskId = taskIdOfSession(target.sessionId)
+    if (typeof taskId !== 'string' || taskId === '') return WAKE_DRIVER.awaitBinding
+    const live = await taskHandoff.resumeForTask({ taskId, sessionId: target.sessionId })
+    if (live === undefined || !recipients.isTaskAgent(live)) return WAKE_DRIVER.awaitBinding
+    return live
+  }
+  /** S05: the task's own Agent for an answer's attachments, resuming its bound Session when cold. */
+  async function activateTaskForAnswer(sessionId) {
+    const live = ctx.get(QUESTION_CARD.services.agents)?.get?.(sessionId)
+    if (live !== undefined) return live
+    const taskId = taskIdOfSession(sessionId)
+    if (typeof taskId !== 'string' || taskId === '') return undefined
+    try {
+      return await taskHandoff.resumeForTask({ taskId, sessionId })
+    } catch (error) {
+      logger.warn(MAIN.text.failed, MAIN.text.taskResume, codeOf(error))
+      return undefined
+    }
+  }
+  /**
+   * S05: whether a task lane has no pending, continuable, executing or in-flight handoff work, so the board's
+   * restart recovery may queue one task fact without competing with the queue or a live Session.
+   */
+  function taskRecoverableFor(taskId) {
+    try {
+      if (typeof taskId !== 'string' || taskId === '') return false
+      const held = taskPorts.port()
+      if (typeof held?.taskSessionIdFor !== 'function' || typeof held?.taskIdForSession !== 'function') return false
+      const sessionId = held.taskSessionIdFor(taskId)
+      if (typeof sessionId !== 'string' || sessionId === '' || taskIdOfSession(sessionId) !== taskId) return false
+      const target = taskTarget(sessionId)
+      if (recipients.standing(target).state !== WAKE_DRIVER.standing.current) return false
+      if (briefGate.holding(sessionId)) return false
+      const agents = ctx.get(QUESTION_CARD.services.agents)
+      if (typeof agents?.get === 'function' && agents.get(sessionId) !== undefined) return false
+      return driver.laneQuiet(target) === true
+    } catch { return false }
+  }
+  /**
    * One watcher of `live`'s turn ends on its own lane (`onTurnEnd`, `enqueueWake`), reminding about `scope`'s requests.
    * It reads only `live`'s own cards (C01): the owner's list also holds other Sessions' cards, which this Session
    * neither asked nor may withdraw, so another's card about a request never quiets this Session's reminder.
@@ -503,6 +557,7 @@ export async function apply(ctx, config) {
     // L02: the board's facts for one task (the owner's send-back) go only to that task's Session, through Q03's entry.
     enqueueForTask: recipients.enqueueForTask,
     taskTurns,
+    taskRecoverable: taskRecoverableFor,
     opened: (isLive) => { boardOpening.isLive = isLive },
   })
 
