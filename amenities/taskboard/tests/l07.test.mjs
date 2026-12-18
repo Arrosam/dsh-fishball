@@ -139,7 +139,7 @@ async function assertOneInstruction(tb, from, taskId, sessionId, generation, ins
 }
 
 // ================================================================= L07-TB-1: reopen accepted task after (board) restart, fresh acceptance
-l07Row('L07-TB-1', 'accepted reopen', 'owner reopen POST of an accepted task with its own committed taskSessionId and ownerWords: core taskSessions.reopen({taskId, sessionId}) is called once with the original Session while the board still reports the task closed in generation 1; success commits in_progress, version + 1, generation 2, the same taskSessionId, ownerWords/brief/note and old approval activity + notes unchanged as history, and one owner instruction on A\'s own task lane (never main) stamped generation 2; replaying the reopen body or the old approval is refused without a second instruction; a fresh submission and fresh approval are required (old approval cannot complete the new round); a second reopen after that fresh approval advances to generation 3 on the same Session', async (tb) => {
+l07Row('L07-TB-1', 'accepted reopen', 'owner reopen POST of an accepted task with its own committed taskSessionId and ownerWords: core taskSessions.reopen({taskId, sessionId, generation: 1}) is called once with the original Session while the board still reports the task closed in generation 1; success commits in_progress, version + 1, generation 2, the same taskSessionId, ownerWords/brief/note and old approval activity + notes unchanged as history, and one owner instruction on A\'s own task lane (never main) stamped generation 2; replaying the reopen body or the old approval is refused without a second instruction; a fresh submission and fresh approval are required (old approval cannot complete the new round); a second reopen after that fresh approval advances to generation 3 on the same Session', async (tb) => {
   const t = await acceptedTask(tb, 'accepted reopen')
   const before = t.before
   const storedBefore = storedTask(await tb.storedBoard(), t.id)
@@ -171,11 +171,11 @@ l07Row('L07-TB-1', 'accepted reopen', 'owner reopen POST of an accepted task wit
 
   const calls = await tb.call('l07ReopenCalls', { from: coreFrom })
   assert.equal(calls.length, 1, 'exactly one core reopen call: ' + json(calls))
-  assert.deepEqual(calls[0].request, { taskId: t.id, sessionId: t.own }, 'core reopen request names the original committed Session')
+  assert.deepEqual(calls[0].request, { taskId: t.id, sessionId: t.own, generation: L07.generation.first }, 'core reopen request names the original committed Session and its closed generation')
   assert.equal(calls[0].argCount, 1, 'reopen called with one request object')
   assert.equal(calls[0].bound, t.own, 'the board still binds the original Session when core is called')
   assert.deepEqual([calls[0].standing?.taskSessionId, calls[0].standing?.generation, calls[0].standing?.open], [t.own, L07.generation.first, false], 'core is called while the board still reports the task closed in generation 1: ' + json(calls[0].standing))
-  assert.deepEqual(calls[0].answer, { ok: true, taskId: t.id, sessionId: t.own }, 'the stand-in answered success: ' + json(calls[0].answer))
+  assert.deepEqual(calls[0].answer, { ok: true, taskId: t.id, sessionId: t.own, generation: L07.generation.reopened }, 'the stand-in answered success with generation + 1: ' + json(calls[0].answer))
 
   await assertOneInstruction(tb, queueFrom, t.id, t.own, L07.generation.reopened, instruction, 'L07-TB-1 reopen')
   const mainWakes = (await tb.call('coreNotices', { from: noticeMark })).filter((n) => n.wake === true && json(n).includes(t.id))
@@ -239,7 +239,8 @@ l07Row('L07-TB-1', 'accepted reopen', 'owner reopen POST of an accepted task wit
   assert.deepEqual([standing2?.taskSessionId, standing2?.generation, standing2?.open], [t.own, L07.generation.again, true], 'taskStanding after the second reopen: ' + json(standing2))
   const calls2 = await tb.call('l07ReopenCalls', { from: coreFrom + 1 })
   assert.equal(calls2.length, 1, 'one core reopen call for the second reopen: ' + json(calls2))
-  assert.deepEqual(calls2[0].request, { taskId: t.id, sessionId: t.own }, 'second reopen names the same original Session')
+  assert.deepEqual(calls2[0].request, { taskId: t.id, sessionId: t.own, generation: L07.generation.reopened }, 'second reopen names the same original Session and its closed generation 2')
+  assert.deepEqual(calls2[0].answer, { ok: true, taskId: t.id, sessionId: t.own, generation: L07.generation.again }, 'second reopen answered generation 3: ' + json(calls2[0].answer))
   await assertOneInstruction(tb, queueFrom2, t.id, t.own, L07.generation.again, L07.instruction.second, 'L07-TB-1 second reopen')
 })
 
@@ -307,28 +308,25 @@ l07Row('L07-TB-2', 'refusals', 'invalid owner reopen input on an accepted own-Se
   })()
 })
 
-// ================================================================= L07-TB-3: core refusals and unavailable capability commit nothing
-l07Row('L07-TB-3', 'core failures', 'when core taskSessions.reopen answers ok:false with each refusal code (log-missing, failed, unavailable, closing, mismatch), rejects or throws, or the capability is absent/non-function, the reopen route returns a non-2xx {ok:false, code} refusal and commits nothing: task stays done with the same version, generation 1, closed standing and taskSessionId, no instruction is queued and no main wake is issued; once core answers ok the same retry reopens and queues the instruction once', async (tb) => {
+// ================================================================= L07-TB-3: present-core refusals commit nothing; older core falls back to legacy reopen
+l07Row('L07-TB-3', 'core failures', 'when the present core taskSessions.reopen answers ok:false with each refusal code (log-missing, failed, unavailable, closing, mismatch), rejects or throws, the reopen route returns a non-2xx {ok:false, code} refusal and commits nothing: task stays done with the same version, generation 1, closed standing and taskSessionId, no instruction is queued and no main wake is issued; once core answers ok the same retry reopens and queues the instruction once. When the bound core instead lacks the reopen member (missing taskSessions, missing reopen, or non-function reopen), an accepted task keeps the staging legacy reopen fallback: no core reopen call, no task-lane instruction, status in_progress at version + 1 with the same taskSessionId and generation, owner line and one legacy main wake carrying the instruction', async (tb) => {
   const t = await acceptedTask(tb, 'core failure')
   const before = await tb.task(t.id)
   const standingBefore = await tb.call('l00Standing', { taskId: t.id })
   assert.deepEqual([standingBefore?.taskSessionId, standingBefore?.generation, standingBefore?.open], [t.own, L07.generation.first, false], 'precondition: closed in generation 1')
   const cases = Object.freeze([
-    ...Object.values(L07.coreCode).map((code) => ['refuse ' + code, { member: L07.memberKind.present, answer: { kind: L07.answer.refuse, code } }, true]),
-    ['capability absent', { member: L07.memberKind.absent }, false],
-    ['reopen method absent', { member: L07.memberKind.noMethod }, false],
-    ['reopen not a function', { member: L07.memberKind.notFunction }, false],
-    ['core rejects', { member: L07.memberKind.present, answer: { kind: L07.answer.reject, code: L07.coreCode.failed } }, true],
-    ['core throws', { member: L07.memberKind.present, answer: { kind: L07.answer.throw, code: L07.coreCode.failed } }, true],
+    ...Object.values(L07.coreCode).map((code) => ['refuse ' + code, { member: L07.memberKind.present, answer: { kind: L07.answer.refuse, code } }]),
+    ['core rejects', { member: L07.memberKind.present, answer: { kind: L07.answer.reject, code: L07.coreCode.failed } }],
+    ['core throws', { member: L07.memberKind.present, answer: { kind: L07.answer.throw, code: L07.coreCode.failed } }],
   ])
   const body = { taskId: t.id, expectedVersion: before.version, instruction: L07.instruction.first }
-  for (const [label, setup, callsCore] of cases) {
+  for (const [label, setup] of cases) {
     await tb.call('l07SetReopen', setup)
     const [coreFrom, queueFrom, noticeMark] = [await tb.call('l07ReopenCount'), await tb.call('coreTaskQueueCount'), await tb.noticeMark()]
     const r = await reopen(tb, body)
     assert.equal(r.status >= 200 && r.status < 300, false, label + ': route refuses non-2xx: ' + r.status + ' ' + r.text)
     assert.deepEqual([r.json?.ok, typeof r.json?.code, r.json?.code.length > 0], [false, 'string', true], label + ': refusal shape {ok:false, code}: ' + r.text)
-    assert.equal(await tb.call('l07ReopenCount'), coreFrom + (callsCore ? 1 : 0), label + ': core call attempted only when the member exists')
+    assert.equal(await tb.call('l07ReopenCount'), coreFrom + 1, label + ': core reopen called once')
     assert.equal(await tb.call('coreTaskQueueCount'), queueFrom, label + ': no instruction queued')
     const after = await tb.task(t.id)
     assert.deepEqual([after.status, after.version], [STATUS.done, before.version], label + ': task stays done at the same version: ' + json({ status: after.status, version: after.version }))
@@ -339,6 +337,34 @@ l07Row('L07-TB-3', 'core failures', 'when core taskSessions.reopen answers ok:fa
     assert.deepEqual([standing?.taskSessionId, standing?.generation, standing?.open], [t.own, L07.generation.first, false], label + ': standing stays closed in generation 1')
     const wakes = (await tb.call('coreNotices', { from: noticeMark })).filter((n) => n.wake === true && json(n).includes(t.id))
     assert.deepEqual(wakes.map((n) => n.dedupeKey), [], label + ': no main wake on refusal')
+  }
+  // Older core without taskSessions.reopen: accepted bound task keeps the staging legacy main-wake reopen fallback.
+  for (const [label, member] of [['capability absent', L07.memberKind.absent], ['reopen method absent', L07.memberKind.noMethod], ['reopen not a function', L07.memberKind.notFunction]]) {
+    await tb.call('l07SetReopen', { member: L07.memberKind.present, answer: { kind: L07.answer.ok } })
+    const legacy = await acceptedTask(tb, 'legacy ' + label)
+    await tb.call('l07SetReopen', { member })
+    const legacyBefore = await tb.task(legacy.id)
+    const storedBefore = storedTask(await tb.storedBoard(), legacy.id)
+    assert.equal(storedBefore.taskSessionId, legacy.own, label + ': precondition: committed taskSessionId')
+    const [queueFrom, noticeMark, coreFrom] = [await tb.call('coreTaskQueueCount'), await tb.noticeMark(), await tb.call('l07ReopenCount')]
+    const instruction = L07.instruction.first
+    const r = await reopen(tb, { taskId: legacy.id, expectedVersion: legacyBefore.version, instruction })
+    assert.equal(r.status, ROUTE.status.ok, label + ': legacy reopen succeeds: ' + r.text)
+    assert.deepEqual([r.json?.ok, r.json?.task?.id, r.json?.task?.status], [true, legacy.id, STATUS.inProgress], label + ': legacy answer: ' + r.text)
+    const after = await tb.task(legacy.id)
+    assert.deepEqual([after.status, after.version], [STATUS.inProgress, legacyBefore.version + 1], label + ': in_progress at version + 1: ' + json({ status: after.status, version: after.version }))
+    assert.ok(activityHas(after, OWNER.reopenedLine(instruction), OWNER.ownerKind), label + ': owner reopen line: ' + json(after.activity))
+    const storedAfter = storedTask(await tb.storedBoard(), legacy.id)
+    assert.deepEqual([storedAfter.taskSessionId, storedAfter.generation ?? L07.generation.first], [legacy.own, L07.generation.first], label + ': same taskSessionId and generation 1 (legacy path)')
+    const standing = await tb.call('l00Standing', { taskId: legacy.id })
+    assert.deepEqual([standing?.taskSessionId, standing?.generation, standing?.open], [legacy.own, L07.generation.first, true], label + ': standing open in generation 1: ' + json(standing))
+    assert.equal(await tb.call('l07ReopenCount'), coreFrom, label + ': core reopen not called')
+    const taskLaneInstructions = (await tb.call('coreTaskQueue', { from: queueFrom })).filter((c) => c.taskId === legacy.id && c.events.some((e) => String(e.summary).includes(JSON.stringify(instruction))))
+    assert.equal(taskLaneInstructions.length, 0, label + ': no task-lane instruction: ' + json(taskLaneInstructions))
+    await tb.quiet()
+    const wakes = await tb.wakesOf(legacy.id, noticeMark)
+    assert.equal(wakes.length, 1, label + ': one legacy main wake: ' + json(wakes.map((n) => n.text)))
+    assert.ok(String(wakes[0].text).includes(JSON.stringify(instruction)), label + ': legacy main wake carries the instruction: ' + wakes[0].text)
   }
   // Positive control: core recovers and the same task reopens with one instruction.
   await tb.call('l07SetReopen', { member: L07.memberKind.present, answer: { kind: L07.answer.ok } })
@@ -382,12 +408,12 @@ l07Row('L07-TB-4', 'concurrent duplicate', 'two concurrent owner reopen POSTs wi
   assert.deepEqual([standing?.taskSessionId, standing?.generation, standing?.open], [t.own, L07.generation.reopened, true], 'standing is reopened generation 2')
   const calls = await tb.call('l07ReopenCalls', { from: coreFrom })
   assert.ok(calls.length >= 1, 'the committed reopen called core taskSessions.reopen: ' + json(calls))
-  for (const call of calls) assert.deepEqual(call.request, { taskId: t.id, sessionId: t.own }, 'every core reopen call names the original Session: ' + json(calls))
+  for (const call of calls) assert.deepEqual(call.request, { taskId: t.id, sessionId: t.own, generation: L07.generation.first }, 'every core reopen call names the original Session and its closed generation: ' + json(calls))
   await assertOneInstruction(tb, queueFrom, t.id, t.own, L07.generation.reopened, L07.instruction.first, 'L07-TB-4')
 })
 
 // ================================================================= L07-TB-S1: cold start keeps the committed Session and generation; reopen works
-test('L07-TB-S1 cold start (real store + service over one memory domain): an accepted task keeps the same committed taskSessionId and generation 1 after a cold start; owner service reopen calls core taskSessions.reopen({taskId, sessionId}) once, commits in_progress/version + 1/generation 2 with ownerWords and old approval notes unchanged', async (t) => {
+test('L07-TB-S1 cold start (real store + service over one memory domain): an accepted task keeps the same committed taskSessionId and generation 1 after a cold start; owner service reopen calls core taskSessions.reopen({taskId, sessionId, generation: 1}) once, commits in_progress/version + 1/generation 2 with ownerWords and old approval notes unchanged', async (t) => {
   const domain = memoryDomain()
   const core1 = serviceCore()
   const w1 = await openL07Board(t, domain, core1)
@@ -424,7 +450,7 @@ test('L07-TB-S1 cold start (real store + service over one memory domain): an acc
   const standingAfter = cold.service.taskPort.taskStanding(id)
   assert.deepEqual([standingAfter?.taskSessionId, standingAfter?.generation, standingAfter?.open], [own, L07.generation.reopened, true], 'standing reopened generation 2')
   assert.equal(core2.calls.length, 1, 'one core reopen call: ' + json(core2.calls))
-  assert.deepEqual(core2.calls[0].request, { taskId: id, sessionId: own }, 'core reopened the original Session')
+  assert.deepEqual(core2.calls[0].request, { taskId: id, sessionId: own, generation: L07.generation.first }, 'core reopened the original Session at its closed generation')
   assert.equal(core2.calls[0].argCount, 1, 'reopen called with one request object')
 })
 
@@ -452,8 +478,8 @@ test('L07-TB-S2 an accepted task without a committed taskSessionId refuses owner
   assert.equal(w.store.read().tasks.length, 1, 'no replacement task or session is created')
 })
 
-// ================================================================= L07-TB-S3: unavailable core capability refuses explicitly
-test('L07-TB-S3 when the bound core instance exposes no taskSessions.reopen (missing taskSessions or missing/non-function method), owner service reopen refuses explicitly with a non-empty code, calls no core capability, creates nothing and leaves the accepted task unchanged', async (t) => {
+// ================================================================= L07-TB-S3: older core falls back to legacy main-wake reopen
+test('L07-TB-S3 when the bound core instance exposes no taskSessions.reopen (missing taskSessions or missing/non-function method), an accepted task with a committed taskSessionId keeps the staging legacy reopen fallback: no core reopen call, no task-lane instruction, owner reopen line, status in_progress at version + 1 with the same taskSessionId and generation 1, and one legacy main-addressed instruction notice; the missing-taskSessionId refusal is covered separately by S2', async (t) => {
   for (const shape of ['absent', 'no-method', 'not-function']) {
     const core = serviceCore()
     const w = await openL07Board(t, memoryDomain(), core)
@@ -467,12 +493,20 @@ test('L07-TB-S3 when the bound core instance exposes no taskSessions.reopen (mis
     assert.equal(done?.ok, true, shape + ': precondition done: ' + json(done))
     core.setShape(shape)
     const before = w.store.read().tasks.find((x) => x.id === id)
-    const r = await serviceAnswer(() => w.service.reopen({ taskId: id, expectedVersion: before.version, instruction: L07.instruction.first }))
-    assert.equal(r?.ok, false, shape + ': unavailable capability refuses explicitly: ' + json(r))
-    assert.equal(typeof r.code, 'string', shape + ': typed refusal: ' + json(r))
-    assert.ok(r.code.length > 0, shape + ': non-empty code: ' + json(r))
+    const instruction = L07.instruction.first
+    const r = await serviceAnswer(() => w.service.reopen({ taskId: id, expectedVersion: before.version, instruction }))
+    assert.equal(r?.ok, true, shape + ': legacy reopen succeeds: ' + json(r))
+    assert.deepEqual([r.task?.id, r.task?.status], [id, STATUS.inProgress], shape + ': answer is the reopened task: ' + json(r.task))
     const after = w.store.read().tasks.find((x) => x.id === id)
-    assert.deepEqual([after.status, after.version, after.taskSessionId, after.generation ?? L07.generation.first], [STATUS.done, before.version, own, L07.generation.first], shape + ': task unchanged')
+    assert.deepEqual([after.status, after.version, after.taskSessionId, after.generation ?? L07.generation.first], [STATUS.inProgress, before.version + 1, own, L07.generation.first], shape + ': committed legacy reopen state')
+    assert.ok(activityHas(r.task, OWNER.reopenedLine(instruction), OWNER.ownerKind), shape + ': owner reopen line: ' + json(r.task?.activity))
+    assert.equal(core.calls.length, 0, shape + ': core reopen not called')
+    const doc = w.store.read()
+    const notices = [...Object.values(doc.facts ?? {}), ...(doc.outbox ?? [])]
+      .filter((notice) => Array.isArray(notice.taskIds) && notice.taskIds.includes(id) && notice.wake === true && notice.instruction === true)
+    assert.equal(notices.length, 1, shape + ': one legacy instruction notice: ' + json(notices))
+    assert.ok(String(notices[0].text).includes(JSON.stringify(instruction)), shape + ': legacy main wake carries the instruction: ' + notices[0].text)
+    assert.equal(notices[0].recipient ?? null, null, shape + ': the legacy notice is main-addressed, not task-addressed: ' + json(notices[0]))
   }
 })
 
@@ -504,7 +538,7 @@ function serviceCore({ shape = 'present' } = {}) {
     calls.push({ request: JSON.parse(JSON.stringify(request ?? null)), argCount: arguments.length })
     if (answer.hold) await new Promise((resolve) => holds.push(resolve))
     if (answer.kind === 'refuse') return { ok: false, code: answer.code ?? L07.coreCode.failed, taskId: request?.taskId, sessionId: request?.sessionId }
-    return { ok: true, taskId: request?.taskId, sessionId: request?.sessionId }
+    return { ok: true, taskId: request?.taskId, sessionId: request?.sessionId, generation: Number.isSafeInteger(request?.generation) ? request.generation + 1 : null }
   }
   const taskCards = Object.freeze({ withdrawTask: async (taskId) => ({ ok: true, taskId, cards: [] }) })
   const build = (which) => {

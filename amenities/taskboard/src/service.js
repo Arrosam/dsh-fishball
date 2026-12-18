@@ -3,7 +3,7 @@
  * set (contract §3–§4). Task operations live here; closes, owner decisions, procedures and Projects
  * are their own services, each given only the interfaces it needs.
  */
-import { CLOSE, END_REASON } from './constants/closes.js'
+import { CLOSE, CLOSE_SOURCE, END_REASON } from './constants/closes.js'
 import { HOST, ROUTE } from './constants/host.js'
 import { ID } from './constants/persistence.js'
 import { SCHEDULE } from './constants/scheduling.js'
@@ -56,7 +56,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   const taskOut = (taskId) => view({ taskIds: [taskId] }).tasks[0]
 
   const closes = createCloseService({ board, instance, scheduler })
-  const reviews = createOwnerService({ board, inventory: sessions, closes, sessionsFor, taskOut, instance })
+  const reviews = createOwnerService({ board, inventory: sessions, closes, sessionsFor, stateOf, taskOut, instance })
   const procedures = createProcedureService({ board, closes, sessionsFor, taskOut, cards })
   const projects = createProjectService({ board, closes, scheduler })
 
@@ -179,7 +179,9 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    * Main's explicit requirement addition (split task B06): append one text entry after the brief in commit order,
    * leaving brief, owner words and note untouched. The card is the target (id); a closed card is TASK_CLOSED. A
    * task with its own Session gets one task-addressed queue fact keyed by the addition id, so only undelivered
-   * additions are handed over, in order, and an admitted batch is never sent again. Returns the addition and the card.
+   * additions are handed over, in order, and an admitted batch is never sent again. A task awaiting its final
+   * review returns to in_progress in this same write and its old review id is refused (L10, board.js appendTask).
+   * Returns the addition and the card.
    */
   async function append(args) {
     const done = await board.write((doc, at) => appendTask(doc, args, at, newId))
@@ -430,8 +432,12 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     // Refused in the commit (the task changed meanwhile): the sessions' handling stands and the notice names it.
     const done = await closes.closeApplying({
       taskId: args.id, reason: CLOSE.reason.fishball, endReason: END_REASON.closed, noticePrefix: SCHEDULE.notice.close, apply, notice: closeNotice,
+      source: args.status === STATUS.dropped ? CLOSE_SOURCE.toolDrop : CLOSE_SOURCE.toolDone,
     })
-    return { ok: true, revision: done.revision, task: taskOut(args.id), sessions: sessionsOut(done.results) }
+    return {
+      ok: true, revision: done.revision, task: taskOut(args.id), sessions: sessionsOut(done.results),
+      ...(done.taskSession === undefined ? {} : { taskSession: done.taskSession }),
+    }
   }
 
   async function settings(body) {

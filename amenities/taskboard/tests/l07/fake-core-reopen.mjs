@@ -1,9 +1,9 @@
 /**
  * L07 fake core row: the C07 fake core (../c07/fake-core-cards.mjs: the system rows' fake core plus the S04
  * stand-in taskSessions, taskPort and taskCards) whose published fishballInstance additionally offers
- * `taskSessions.reopen({taskId, sessionId})` per the planned core contract, and lets a case remove that capability
+ * `taskSessions.reopen({taskId, sessionId, generation})` per the merged core contract, and lets a case remove that capability
  * at run time. The stand-in records each call by value with the board's port binding/standing at the call and
- * answers by the case's switch: {ok:true, taskId, sessionId}, a refusal {ok:false, code, taskId, sessionId}, a
+ * answers by the case's switch: {ok:true, taskId, sessionId, generation: generation + 1}, a refusal {ok:false, code, taskId, sessionId}, a
  * rejection or a synchronous throw, optionally held until ./ext.mjs releases it. Boundary double and harness only;
  * nothing of the board is restated.
  */
@@ -28,7 +28,7 @@ function answerOf(spec, request, call) {
   const code = spec.code ?? L07.coreCode.failed
   const answer = spec.kind === L07.answer.refuse
     ? { ok: false, code, taskId: request?.taskId, sessionId: request?.sessionId }
-    : { ok: true, taskId: request?.taskId, sessionId: request?.sessionId }
+    : { ok: true, taskId: request?.taskId, sessionId: request?.sessionId, generation: Number.isSafeInteger(request?.generation) ? request.generation + 1 : null }
   call.answer = clone(answer)
   call.bridgeAtAnswer = coreState.bridgeCalls.length
   return answer

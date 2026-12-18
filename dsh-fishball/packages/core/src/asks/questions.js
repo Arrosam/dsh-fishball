@@ -881,9 +881,9 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
    * ask_user for one kind of caller. `callerOf(input, exec)` names the issuer `{sessionId, taskId?}` the card is filed
    * for (issuerOf), or undefined; the card is written only while that issuer is current (issuerCurrent).
    */
-  const fileTool = (callerOf) => ({
+  const fileTool = (callerOf, description = Q.description) => ({
     name: ASK_TOOL.fileCard,
-    description: Q.description,
+    description,
     parameters: QUESTION_PARAMETERS,
     output: { schema: ASK_TOOL_DEFINITION.schema, render: renderJson },
     async execute(input, exec) {
@@ -1012,7 +1012,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
      * (fishballInstance.taskTools.register), which requires the caller's own taskId. The issuer is the calling Agent's
      * session with that task (taskCaller), checked again against the board when the card is written or withdrawn.
      */
-    taskToolDefinitions: () => [fileTool(taskCaller), withdrawTool(taskCaller)],
+    taskToolDefinitions: () => [fileTool(taskCaller, Q.taskDescription), withdrawTool(taskCaller)],
     close() {
       closed = true
       listeners.clear()

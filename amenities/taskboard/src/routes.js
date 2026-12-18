@@ -12,7 +12,7 @@ const statusOf = (status, codes) => codes.map((code) => [code, status])
 const STATUS_OF = Object.freeze(Object.fromEntries([
   ...statusOf(ROUTE.status.badRequest, [CODE.invalidInput, CODE.limitReached, CODE.defaultProject]),
   ...statusOf(ROUTE.status.notFound, [CODE.notFound, CODE.projectNotFound, CODE.procedureNotFound]),
-  ...statusOf(ROUTE.status.unavailable, [CODE.unavailable, CODE.archiveIncomplete, CODE.taskReopenFailed]),
+  ...statusOf(ROUTE.status.unavailable, [CODE.unavailable, CODE.archiveIncomplete, CODE.reopenFailed]),
 ]))
 const json = (status, value) => new Response(JSON.stringify(value), { status, headers: ROUTE.json })
 // Transition refusals and stale answers are conflicts with the board's current state.

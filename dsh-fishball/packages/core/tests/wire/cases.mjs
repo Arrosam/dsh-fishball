@@ -120,10 +120,15 @@ export function registerWireCases() {
     const clarify = /\b(?:ask|request|confirm|clarify)\b[^.!?;]{0,65}(?:\buser\b[^.!?;]{0,110}|\bfor\s+)\b(?:workspace[\s_-]*(?:id|identifier)|(?:its|the|registered) (?:id|identifier)|(?:registered|absolute) (?:directory |folder )?path)\b/i
     const noSubstitution = /(?:\b(?:never|do not|must not|instead of|rather than|avoid)\b|don['’]t)[^.!?;]{0,100}\b(?:another|different|unrelated|alternate|alternative|arbitrary|fallback|substitute)\s+(?:(?:existing|absolute|workspace|directory)\s+)?(?:workspace|folder|directory|path)\b/i
     assert.ok(workspacePassages.some((part) => clarify.test(part) && noSubstitution.test(part)), 'the workspace guidance must ask the user for an ID or path instead of substituting a different folder')
-    // Naming a possible wake category does not tell the manager that the board is installed.
+    // Naming a possible wake category, the required task start, or the fixed P01 persona's board-handoff wording does not tell the manager that the board plugin is installed.
     const board = C.shelved
-    assert.doesNotMatch(system.replace(board.wakeCategory, C.empty).replace(board.requiredTaskStart, C.empty), board.mention, 'the standalone prompt must not assume a board is installed')
+    const standalone = system.replace(board.wakeCategory, C.empty).replace(board.requiredTaskStart, C.empty).replace(board.p01Persona, C.empty)
+    assert.doesNotMatch(standalone, board.mention, 'the standalone prompt must not assume a board is installed beyond the fixed P01 persona')
+    assert.equal(system.includes('**Task board.**'), false, 'no taskboard guide section is offered when the board plugin is absent')
     assert.deepEqual(requests.flatMap(({ tools }) => tools.filter((tool) => board.mention.test(tool))), [], 'no board tools are offered')
+    const surface = await h.call('tools')
+    const surfaceText = (surface.texts ?? '').replace(board.wakeCategory, C.empty).replace(board.requiredTaskStart, C.empty).replace(board.p01Persona, C.empty)
+    assert.equal(board.mention.test(surfaceText), false, 'no dynamic board context is carried by the standalone request beyond the fixed P01 persona')
     assert.equal(JSON.stringify(requests).includes(C.opaqueSecret), false)
   })
   // MULTI-0 withdrew GET/POST /api/fishball/connect and /connect/cancel for the per-target

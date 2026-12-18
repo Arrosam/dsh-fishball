@@ -83,6 +83,8 @@ export const MAIN = Object.freeze({
     work: 'fishball-core-work-sessions',
     /** The task-role setup that publishes the task Session's own turn ends to the board (B05, `boardQueue.onTaskTurnEnd`). */
     taskTurns: 'fishball-core-task-turns',
+    /** The task-role setup that composes the task persona into each task Session (P01). */
+    taskPersona: 'fishball-core-task-persona',
   }),
   /** The image input modality of a model (dsh-llm `inputModalities`, 0.2.2; absent = unknown, allowed, as the V2 image gate judged it). */
   imageModality: 'image',
@@ -93,6 +95,7 @@ export const MAIN = Object.freeze({
     resume: 'resuming pending notices',
     taskTurnEnd: 'publishing a task turn end',
     taskResume: 'resuming a task session',
+    taskWakeRetire: 'retiring a closing task session\'s wakes',
     questionRecovery: 'recovering pending question replies',
     model: 'applying Fishball\'s model',
     id: 'applying Fishball\'s id setting',

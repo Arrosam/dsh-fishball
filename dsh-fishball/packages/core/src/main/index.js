@@ -68,8 +68,9 @@ import { isPluginNoticeFrom } from '../manager/notice-source.js'
 import { registerMessageTools } from '../manager/message-user.js'
 import { createManagerService, RETIRED_MAIL } from '../manager/service.js'
 import { createManagerSession } from '../manager/session.js'
+import { applyTaskPersona } from '../manager/persona.js'
 import { createCommitGate } from '../manager/commit-gate.js'
-import { createTaskSessionResumer, createTaskSessions } from '../manager/task-session.js'
+import { TASK_SESSION, createTaskSessionResumer, createTaskSessions } from '../manager/task-session.js'
 import { createTaskHandoff } from '../manager/task-handoff.js'
 import { TASK_BRIEF_GATE, createTaskBriefGate } from '../manager/task-brief-gate.js'
 import { createTaskModels } from '../manager/task-model.js'
@@ -88,7 +89,7 @@ import { createTaskTools } from '../task-tools.js'
 import { OWN_SCHEDULE } from '../schedule/constants.js'
 import { openScheduleOwners } from '../schedule/store.js'
 import { createOwnSchedules } from '../schedule/tools.js'
-import { MCP, TASK_TOOL } from '../../contracts/constants.js'
+import { MCP, REASON, TASK_TOOL } from '../../contracts/constants.js'
 import { connectorSourceView, createWakeDriver, restoredMessages, WAKE_DRIVER } from '../wake-queue/driver.js'
 import { BOARD_QUEUE, createBoardQueue, createTaskTurns } from '../wake-queue/board.js'
 import { createDirectChannels, DIRECT_CHANNELS } from '../wake-queue/channels.js'
@@ -98,7 +99,7 @@ import { createWakeQueue } from '../wake-queue/queue.js'
 import { createWakeRecipients } from '../wake-queue/recipients.js'
 import { MAIN_TARGET, openWakeStore, taskTarget, WAKE_STORE, wakeRefusal } from '../wake-queue/store.js'
 import { createTaskAdmission } from '../task-admission.js'
-import { createReopenGuard, installTaskDeliveryGate } from '../task-delivery-gate.js'
+import { installTaskDeliveryGate } from '../task-delivery-gate.js'
 import { Config, valueAt } from './config.js'
 import { openGeneratedId, saveGeneratedId } from './identity.js'
 import { MAIN } from './constants.js'
@@ -220,8 +221,7 @@ export async function apply(ctx, config) {
   })
   // L00: the DSH-level gates for input that does not pass the wake driver: native schedules, raw resume and input
   // already in a task Session's inbox.
-  const reopenGuard = createReopenGuard()
-  const taskGate = installTaskDeliveryGate(ctx, { admission, logger, driver, reopening: (sessionId, taskId) => reopenGuard.allows(sessionId, taskId) })
+  const taskGate = installTaskDeliveryGate(ctx, { admission, logger, driver })
   const service = createManagerService(ctx, { queue, turns: driver, channels, migration, journal })
   // C05a: one gate serializes main's Clear switch (the recorded main-id rename) with a task round's formal send
   // (storing its copies and committing its close), so the main a copy pins has a decidable order against the switch.
@@ -306,15 +306,143 @@ export async function apply(ctx, config) {
     if (live === undefined) return 0
     return restore ? taskGate.restore(live) : taskGate.discard(live)
   }
+  // L06: a whole-task close's task-session lifecycle through the board-only taskSessions member. The task's original
+  // Session is the binding the board committed (never a looked-up worker); its turn is cancelled with a hook cause,
+  // and its archive is DSH's own forced archive (stopActivity:true), after this generation's wakes are retired.
+  /** The committed task Session id of `taskId` from the held board port, or null when unbound/unreadable. */
+  const boundTaskSession = (taskId) => {
+    try {
+      const held = taskPorts.port()
+      const sessionId = typeof held?.taskSessionIdFor === 'function' ? held.taskSessionIdFor(taskId) : null
+      return typeof sessionId === 'string' && sessionId !== '' ? sessionId : null
+    } catch { return null }
+  }
+  /** The task's committed generation from the held board port, else the first generation. */
+  const taskGeneration = (taskId) => {
+    try {
+      const held = taskPorts.port()
+      const standing = typeof held?.taskStanding === 'function' ? held.taskStanding(taskId) : null
+      return Number.isSafeInteger(standing?.generation) ? standing.generation : TASK_SESSION.firstGeneration
+    } catch { return TASK_SESSION.firstGeneration }
+  }
+  /** Retire this task generation's pending wakes and continuation; a queue failure is logged and leaves old wakes gated. */
+  const retireTaskWakes = async (taskId, sessionId, generation) => {
+    try {
+      return await driver.retireDelivery(taskTarget(sessionId), { taskId, generation }, REASON.deliveryRetired)
+    } catch (error) {
+      wakeLog?.warn(MAIN.text.failed, MAIN.text.taskWakeRetire, codeOf(error))
+      return { pending: 0, continuation: false }
+    }
+  }
+  const reopenFailureCode = (error) => {
+    const code = error?.code
+    return typeof code === 'string' && Object.values(TASK_SESSIONS.reopenError).includes(code)
+      ? code : TASK_SESSIONS.reopenError.resumeFailed
+  }
+  const taskClose = Object.freeze({
+    async stopActivity(taskId) {
+      const sessionId = boundTaskSession(taskId)
+      if (sessionId === null) return { ok: true, taskId, sessionId: null, stopped: false }
+      const live = liveTaskAgent(taskId)
+      if (live === undefined) return { ok: true, taskId, sessionId: null, stopped: false }
+      if (live.status !== TASK_SESSIONS.agent.running) return { ok: true, taskId, sessionId, stopped: false }
+      live.cancel(TASK_SESSIONS.cancel)
+      await live.whenIdle()
+      return { ok: true, taskId, sessionId, stopped: true }
+    },
+    async archiveTask(taskId) {
+      const sessionId = boundTaskSession(taskId)
+      const generation = taskGeneration(taskId)
+      if (sessionId === null) {
+        return {
+          ok: true, taskId, sessionId: null, generation, cleared: { pending: 0, continuation: false },
+          archive: { attempted: false, archived: false, code: TASK_SESSIONS.archiveError.unavailable },
+        }
+      }
+      const cleared = await retireTaskWakes(taskId, sessionId, generation)
+      const archive = { attempted: false, archived: false }
+      const registry = ctx.get(TASK_SESSIONS.services.workspaceRegistry)
+      if (typeof registry?.archiveSession === 'function') {
+        archive.attempted = true
+        try {
+          await registry.archiveSession(sessionId, TASK_SESSIONS.archiveOptions)
+          const archived = registry.archivedSessionIds
+          archive.archived = Array.isArray(archived) && archived.includes(sessionId)
+          if (!archive.archived) archive.code = TASK_SESSIONS.archiveError.unverified
+        } catch (error) {
+          archive.code = error?.code ?? error?.name ?? TASK_SESSIONS.archiveError.failed
+        }
+      } else {
+        archive.code = TASK_SESSIONS.archiveError.unavailable
+      }
+      return { ok: true, taskId, sessionId, generation, cleared: { pending: cleared.pending, continuation: cleared.continuation === true }, archive }
+    },
+    /** L03: retire the approved task generation's wakes before the native approval archive runs. */
+    async retireWakes(taskId) {
+      const sessionId = boundTaskSession(taskId)
+      if (sessionId === null) return { pending: 0, continuation: false }
+      return retireTaskWakes(taskId, sessionId, taskGeneration(taskId))
+    },
+    /**
+     * L08: controlled owner reopen of a dropped task's original Session. The board still shows it closed at
+     * `generation`; verification happens before unarchiving, then the explicit resume runs with one admission
+     * grant for the next generation. Only success returns `{ok: true}`; the board alone opens the card afterwards.
+     */
+    async reopen({ taskId, sessionId, generation }) {
+      const failure = (code) => ({ ok: false, taskId, sessionId, code })
+      let standing
+      try { standing = taskPorts.port()?.taskStanding?.(taskId) } catch { return failure(TASK_SESSIONS.reopenError.unavailable) }
+      if (boundTaskSession(taskId) !== sessionId || standing?.taskSessionId !== sessionId
+        || standing?.generation !== generation || standing?.closing === true || standing?.open !== false) {
+        return failure(TASK_SESSIONS.reopenError.mismatch)
+      }
+      let registry
+      try { registry = ctx.get(TASK_SESSIONS.services.workspaceRegistry) } catch { return failure(TASK_SESSIONS.reopenError.unavailable) }
+      if (typeof registry?.unarchiveSession !== 'function') return failure(TASK_SESSIONS.reopenError.unavailable)
+      try { await taskHandoff.checkReopen({ taskId, sessionId, generation }) }
+      catch (error) { return failure(reopenFailureCode(error)) }
+      let before
+      try { before = registry[TASK_SESSIONS.services.archivedSessions] }
+      catch { return failure(TASK_SESSIONS.reopenError.archiveFailed) }
+      if (!Array.isArray(before)) return failure(TASK_SESSIONS.reopenError.archiveFailed)
+      const wasArchived = before.includes(sessionId)
+      const restoreArchive = async () => {
+        if (wasArchived && typeof registry.archiveSession === 'function') {
+          try { await registry.archiveSession(sessionId, TASK_SESSIONS.archiveOptions) } catch { /* card stays closed either way */ }
+        }
+      }
+      try { await registry.unarchiveSession(sessionId) }
+      catch { return failure(TASK_SESSIONS.reopenError.archiveFailed) }
+      let archived
+      try { archived = registry[TASK_SESSIONS.services.archivedSessions] } catch { await restoreArchive(); return failure(TASK_SESSIONS.reopenError.archiveFailed) }
+      if (!Array.isArray(archived)) { await restoreArchive(); return failure(TASK_SESSIONS.reopenError.archiveFailed) }
+      if (archived.includes(sessionId)) return failure(TASK_SESSIONS.reopenError.archiveFailed)
+      const nextGeneration = generation + TASK_SESSION.generationStep
+      const releaseGrant = admission.grantReopen({ taskId, sessionId, fromGeneration: generation, toGeneration: nextGeneration })
+      let failed
+      try {
+        await taskHandoff.resumeReopen({ taskId, sessionId, generation })
+      } catch (error) {
+        failed = failure(reopenFailureCode(error))
+      } finally {
+        releaseGrant()
+      }
+      if (failed !== undefined) {
+        // A failed explicit resume must not leave the archive lifted; best effort restores the native archive.
+        await restoreArchive()
+        return failed
+      }
+      await retireTaskWakes(taskId, sessionId, generation)
+      return { ok: true, taskId, sessionId, generation: nextGeneration }
+    },
+  })
   const taskHandoff = createTaskHandoff(ctx, {
     sessions: taskSessionControls,
     port: taskPorts.port,
     gate: briefGate,
     logger,
-    reopenGuard,
-    purgePending: (live) => taskGate.purgePending(live),
   })
-  const taskSessions = createTaskSessionsMember(ctx, taskHandoff, suspendTaskInput, restoreTaskInput)
+  const taskSessions = createTaskSessionsMember(ctx, taskHandoff, suspendTaskInput, restoreTaskInput, taskClose)
   ctx.effect(() => () => { briefGate.close(); driver.close(); session.close(); service.close() })
   await service.start()
   const legacy = service.legacyJournal()
@@ -512,6 +640,8 @@ export async function apply(ctx, config) {
   // Each role's own schedules (F06): main's copies here; a task's in its task role setup (S03), behind the guard.
   ctx.effect(() => service.coreSetup.registerSetup(OWN_SCHEDULE.setupId, mountingTools(ownSchedules.mountMain)))
   ctx.effect(() => service.coreSetup.registerTaskSetup(OWN_SCHEDULE.setupId, mountingTools(ownSchedules.mountTask)))
+  // P01: the task role's fixed persona, on create and every resume; the task preset mounts no persona row of its own.
+  ctx.effect(() => service.coreSetup.registerTaskSetup(MAIN.setupId.taskPersona, (agentCtx) => { applyTaskPersona(agentCtx.systemPrompt) }))
   // Undecided managed-session requests at a turn end: one reminder to the Session that owns them, never the user. It
   // names each target's callable answer tool, and leaves out requests its own open card asks about. W04: a request is a
   // task's when its worker's active binding on that target epoch is the task's (the binding W03 routes work events by)

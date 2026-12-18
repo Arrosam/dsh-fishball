@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { TURN_OUTCOME, WAKE_CLASS, WAKE_ORIGIN, WAKE_PRODUCER } from 'fishball-shared/wake-source'
 import { WAKE_NOTICE } from 'fishball-shared/wake-notice'
+import { HOST } from './constants/host.js'
 import { ID } from './constants/persistence.js'
 import { COMPLETION, FACT_RECIPIENT, PAUSE_REASON, SCHEDULE } from './constants/scheduling.js'
 import { isClosed, isWatching, SESSION_STATE, STATUS } from './constants/statuses.js'
@@ -72,7 +73,8 @@ const withoutTaskStop = (doc, taskId) => withTaskWake(doc, taskId, ({ paused: _l
  * a repeated observation, another Session's turn end, the clock or re-mounting the board never lifts it; only the
  * task being told does (owner decision 2026-12-19): the same commit records a non-waking notice (WAKE_TEXT.ownerStopped)
  * for that Session, and its admission lifts the latch (settleFact), as does the owner's own message or card answer
- * admitted there (taskResumed). The task then decides itself whether to go on or ask the owner why. While latched, the
+ * admitted there (taskResumed), or a verified owner reopen starting the next generation (L08 uses taskResumed).
+ * The task then decides itself whether to go on or ask the owner why. While latched, the
  * task's waking records are held (projection), so nothing the board queued, before or after, restarts it.
  * Main's pause stays board-wide.
  */
@@ -84,7 +86,7 @@ function taskStopped(doc, { taskId, sessionId }, at, issue) {
   const next = withTaskWake(doc, taskId, (record) => ({ ...record, paused: { reason: PAUSE_REASON.ownerStop, at, noticeId } }))
   return { ...next, facts: { ...next.facts, [noticeId]: { noticeId, taskIds: [taskId], wake: false, text: WAKE_TEXT.ownerStopped, ...factAddress(task) } } }
 }
-/** The owner's message or card answer admitted in `sessionId`, the Session the board binds `taskId` to, lifts that task's Stop latch (B05). */
+/** The owner's message or card answer admitted in `sessionId`, the Session the board binds `taskId` to, lifts that task's Stop latch (B05); L08 also uses it for a verified reopen. */
 export function taskResumed(doc, taskId, sessionId) {
   if (!boundTask(doc, taskId, sessionId) || !isStopped(doc, taskId)) return {}
   return { doc: withoutTaskStop(doc, taskId) }
@@ -206,7 +208,7 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn }, turn
     // Reopening a procedure already announces the task. Its newly open steps join main's
     // next follow-up, rather than starting separate turns alongside the instruction; a task
     // with its own Session is told of them on its own lane at once instead (B04: its units
-    // never join main's follow-ups), while the reopen instruction itself still goes to main.
+    // never join main's follow-ups), and L08 addresses the reopen instruction itself there too.
     const reopening = ownerKey && facts[ownerKey]?.instruction && followsSteps(task)
     let recovery
     for (const unit of taskUnits(task)) {
@@ -246,6 +248,9 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn }, turn
         }
         const toTask = toTaskOnly(wake)
         const ownTurn = laneTurn(task, turn, toTask)
+        // L10: an addition still pending on its task-addressed edge is itself the input that will resume the task;
+        // the turn that ended before it was handed over must not add a second, generic follow-up.
+        const additionPending = wake.pendingKey?.startsWith(SCHEDULE.notice.addition) === true
         // A new edge at a completed turn end of its own lane joins that turn's follow-up below; any other is told now
         // (a reopened procedure's new edges for main wait for main's next follow-up instead).
         if (fresh && ownTurn === undefined && (toTask || !reopening)) {
@@ -267,7 +272,7 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn }, turn
             restart.delete(id)
             if (!doc.paused && !isStopped(doc, task.id) && recoverTask(task)) recovery ??= newId(SCHEDULE.notice.wake)
           }
-          if (ownTurn !== undefined || !toTask || recovery !== undefined) {
+          if ((ownTurn !== undefined && !additionPending) || !toTask || recovery !== undefined) {
             const lane = toTask ? ownDue : due
             lane.push({ id, edge: wake.edge })
           }
@@ -359,6 +364,8 @@ function projection(doc, { stateOf, held, stopping }, available) {
    * watch its watching task's entry (the watch, how it fired and the task it belongs to), under the group's heading.
    */
   function entriesOf(record, at, grouped) {
+    // The record's own lane decides the role: a task lane's target carries its sessionId, main's does not.
+    const role = record.target?.sessionId === undefined ? HOST.role.main : HOST.role.task
     return runnable(record).map(({ ref, task, sessions, units }) => {
       // A requirement addition is its own exact text, one block per committed addition, in queue order;
       // no board entry, brief, owner words or other task rides with it (B06).
@@ -367,17 +374,18 @@ function projection(doc, { stateOf, held, stopping }, available) {
       if (ref.closed) return completionFact(task)
       if (!units) {
         const watched = grouped && ref.watchId ? tasks.get(ref.taskIds[0]) : undefined
-        return watched ? wakeEntry({ ...watched, now: at, tally: tallyOf(watched.task.id, record, at) }) : ref.text ?? record.summary
+        return watched ? wakeEntry({ ...watched, now: at, tally: tallyOf(watched.task.id, record, at), role }) : ref.text ?? record.summary
       }
       const lines = []
       for (const unit of units) {
         const owner = doc.wakes[unit.id]?.owner
         const step = task === unit ? null : unit
         const tally = grouped && !ref.blockId ? tallyOf(unit.id, record, at) : undefined
-        if (step || !followsSteps(task)) lines.push(wakeEntry({ task, step, sessions, now: at, tally, instruction: ref.blockId ? WAKE_TEXT.dependencyChanged : undefined }))
+        const instruction = ref.blockId ? (role === HOST.role.task ? WAKE_TEXT.dependencyChangedOwn : WAKE_TEXT.dependencyChanged) : undefined
+        if (step || !followsSteps(task)) lines.push(wakeEntry({ task, step, sessions, now: at, tally, instruction, role }))
         if (owner && ref.turn) lines.push(FACT.ownerRepeat(owner.text, owner.nextRepeat ?? FACT.firstRepeat))
       }
-      return ref.blockId || grouped ? lines.join(WAKE_NOTICE.lineSeparator) : boardNotice(lines, { tasks: FACT.oneTask, now: at })
+      return ref.blockId || grouped ? lines.join(WAKE_NOTICE.lineSeparator) : boardNotice(lines, { tasks: FACT.oneTask, role })
     })
   }
   // Core hands every member of one message the same siblings array: work its group out once, not per member.
@@ -410,8 +418,9 @@ function projection(doc, { stateOf, held, stopping }, available) {
       const { actionable, woken } = groupOf(siblings)
       const grouped = woken.size >= GROUP.minTasks
       const entries = entriesOf(record, at, grouped)
-      if (grouped && actionable[0]?.seq === record.seq) entries.unshift(boardHead(woken.size))
-      if (grouped && actionable.at(-1)?.seq === record.seq) entries.push(boardTail())
+      const role = record.target?.sessionId === undefined ? HOST.role.main : HOST.role.task
+      if (grouped && actionable[0]?.seq === record.seq) entries.unshift(boardHead(woken.size, role))
+      if (grouped && actionable.at(-1)?.seq === record.seq) entries.push(boardTail(role))
       return [{ type: FACT.text, text: entries.join(WAKE_NOTICE.lineSeparator) }]
     },
   }

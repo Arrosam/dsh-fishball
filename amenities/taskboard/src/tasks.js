@@ -126,16 +126,23 @@ export function withNotice(doc, notice) {
 }
 
 /** Action identity also seeds the eligibility edge so the same transition isn't nudged twice. */
-export function rememberNotice(doc, { noticeId, taskIds, stepId, instruction, text, repeatText, closed, watchId, entry, wake, recipient }) {
-  if (!wake || !(instruction || closed || watchId || entry)) return doc
+export function rememberNotice(doc, { noticeId, taskIds, stepId, instruction, text, repeatText, closed, watchId, additionId, entry, wake, recipient }) {
+  if (!wake || !(instruction || closed || watchId || additionId || entry)) return doc
   const wakes = { ...doc.wakes }
   for (const taskId of taskIds) {
     const id = stepId ?? taskId
+    // A standing owner instruction (L02) stays live only while wake.latest still names its fact; an
+    // addition notice must not displace it, or the owner's send-back/reopen feedback would become obsolete
+    // before admission. The addition fact is still queued independently by the board's source view.
+    if (additionId !== undefined && wakes[id]?.owner !== undefined) continue
     const change = closed ? { approval: noticeId } : {
       edge: noticeId, ...(!watchId && { pendingKey: noticeId, latest: noticeId }),
       // A watch fire's recipient stands on its edge (A04): main's follow-ups and recovery leave a task-addressed
       // fire alone, and only the task Session's own turn ends follow it up (board-context.js derive).
-      ...(watchId && recipient !== undefined ? { recipient } : {}),
+      // A requirement addition (L10) is the same task-addressed edge until admitted, so an auto-return to
+      // in_progress does not also derive a generic follow-up; its pendingKey keeps the original turn's end from
+      // adding one before the addition is handed over.
+      ...((watchId || additionId) && recipient !== undefined ? { recipient } : {}),
       // The instruction's recipient stands with it (L02): main's follow-ups leave a task's own instruction alone.
       ...(instruction ? { owner: { noticeId, text: repeatText ?? text, ...(recipient === undefined ? {} : { recipient }) } } : {}),
     }

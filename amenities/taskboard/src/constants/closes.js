@@ -16,6 +16,20 @@ export const TASK_ARCHIVE = Object.freeze({
   /** Fallback failure code when the archive capability is absent or throws without a typed code. */
   failure: 'archive-failed',
 })
+/**
+ * L06: the trusted entry that decided a close, recorded from the code path (never from task text or tool arguments)
+ * so a later decision (L11's notice, L09's recovery) can tell an owner's Drop from the main tool's close.
+ */
+export const CLOSE_SOURCE = Object.freeze({
+  ownerDrop: 'owner-drop', ownerApprove: 'owner-approve', ownerApproveStep: 'owner-approve-step',
+  toolDrop: 'tool-drop', toolDone: 'tool-done', projectDelete: 'project-delete', procedure: 'procedure',
+})
+/** L06: what a whole-task close did to the task's own Session; recorded apart from work-session stop/release outcomes. */
+export const TASK_SESSION_OUTCOME = Object.freeze({ stopped: 'stopped', idle: 'idle', unbound: 'unbound', failed: 'failed', unknown: 'unknown' })
+/** L06: why a task Session's archive was not confirmed; `archived` is true only when DSH's archive list names it. */
+export const TASK_ARCHIVE_CODE = Object.freeze({ unavailable: 'archive-unavailable', failed: 'archive-failed', mismatch: 'archive-session-mismatch' })
+/** L06: why stopping the task Session's activity was not confirmed. */
+export const TASK_SESSION_CODE = Object.freeze({ mismatch: 'task-session-mismatch' })
 /** Why the connector is told a session is stopped and given back when Fishball closes a task. */
 export const CLOSE = Object.freeze({
   reason: Object.freeze({ fishball: 'Fishball closed the task this session worked on.' }),
@@ -26,10 +40,6 @@ export const OWNER = Object.freeze({
   instructionChars: 500,
   lineBreak: /[\r\n]/,
   reason: 'The owner dropped the task this session worked on.',
-  /** L07: reopen failures reported when core's controlled reopen capability is missing or changes the binding. */
-  reopenFailure: 'reopen-failed',
-  reopenUnavailable: 'reopen-unavailable',
-  reopenBindingChanged: 'reopen-binding-changed',
   outcome: SESSION_OUTCOME,
   hint: Object.freeze({
     closed: 'This task is already done or dropped. Reopen it instead.',

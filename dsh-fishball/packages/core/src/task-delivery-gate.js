@@ -53,16 +53,6 @@ const TRACKED = Symbol.for('fishball-core.task-admission.tracked')
 const STASH = Symbol.for('fishball-core.task-admission.stash')
 const INBOX_HANDLER = Symbol.for('fishball-core.task-admission.inbox-handler')
 const LISTENING = Symbol.for('fishball-core.task-admission.inbox-listening')
-/** L07: the one controlled reopen in flight per task Session; the delivery gate admits only its resume. */
-export function createReopenGuard() {
-  const active = new Map()
-  return Object.freeze({
-    enter(sessionId, taskId) { active.set(sessionId, taskId) },
-    leave(sessionId, taskId) { if (active.get(sessionId) === taskId) active.delete(sessionId) },
-    allows(sessionId, taskId) { return typeof taskId === 'string' && active.get(sessionId) === taskId },
-  })
-}
-
 const identityKey = (verdict) => JSON.stringify([verdict.taskId, verdict.bindingId ?? null, verdict.generation])
 const hasInput = (message) => message?.source?.kind !== WAKE_DRIVER.runtimeContext
 const pendingEntries = (agent) => [
@@ -95,10 +85,11 @@ function stashOf(agent) {
  * @param [options.driver] - wake driver (driver.js `suspendInbox`, `tracks`, `ownsMessage`).
  * @returns `{suspend(agent), restore(agent), discard(agent)}`: the board close's inbox suspension and its rollback/discard.
  */
-export function installTaskDeliveryGate(ctx, { admission, logger, driver, reopening = () => false }) {
+export function installTaskDeliveryGate(ctx, { admission, logger, driver }) {
   const warn = (line, ...args) => logger?.warn(line, ...args)
   const agents = () => ctx.get?.(TASK_DELIVERY_GATE.services.agents)
-  const refuseSession = (sessionId) => admission.admitSession(sessionId, { taskSession: true })
+  const refuseSession = (sessionId, reopening = false) => admission.admitSession(sessionId,
+    reopening ? { taskSession: true, reopening: true } : { taskSession: true })
   /** Remove pending input matching `match` permanently (old generation): handed copies return pending, foreign input is removed. */
   function removeStale(agent, match) {
     if (typeof driver?.suspendInbox === 'function') return driver.suspendInbox(agent, { match, foreign: 'remove' })
@@ -249,48 +240,36 @@ export function installTaskDeliveryGate(ctx, { admission, logger, driver, reopen
     else removed += stashForeign(agent, JSON.stringify([agent.id, null, null]))
     return removed
   }
-  /** L07: an old generation's pending inbox input never runs on a controlled reopen. */
-  function purgePending(agent) {
-    const removed = removeStale(agent, () => true)
-    stashOf(agent).clear()
-    return removed
-  }
   // A task Agent is created by the task-session factory (source startup) or resumed by DSH (resume). A resumed Session
   // that is closing, closed, archived or stale fails closed before DSH releases any input or a caller can followup.
   ctx.on(TASK_DELIVERY_GATE.events.created, ({ agent, source } = {}) => {
     if (agent === undefined || !admission.isTaskSession(agent.id)) return
     if (source !== TASK_DELIVERY_GATE.source.startup) {
-      const verdict = refuseSession(agent.id)
-      // L07: the one controlled owner reopen may resume a still-closed Session; the board opens its new generation only
-      // after that resume succeeds, so any old pending input is removed here and every later send is still guarded.
-      const controlled = !verdict.ok && reopening(agent.id, verdict.taskId) === true
-      if (!verdict.ok && !controlled) {
+      // The board's controlled owner reopen (L07/L08) authorises exactly this resume under the next generation;
+      // the rest of the gate still reads the board's closed state and refuses ordinary delivery until it commits.
+      const verdict = refuseSession(agent.id, true)
+      if (!verdict.ok) {
         warn(TASK_ADMISSION.log.refused, agent.id, verdict.reason)
         throw taskAdmissionError(verdict, 'resume refused')
       }
-      if (controlled) {
-        const removed = purgePending(agent)
-        if (removed > 0) warn(TASK_ADMISSION.log.inboxPurged, agent.id, removed, TASK_ADMISSION.reason.closed)
-      } else {
-        const tracked = trackedOf(agent)
-        const key = identityKey(verdict)
-        if (verdict.generation > TASK_ADMISSION.firstGeneration) {
-          // A reopened generation's restored input is kept only when its durable tag names this very identity; untagged
-          // copies came from the old generation (or a foreign source) and are removed before release.
-          const tags = tagsOf(agent)
-          const stale = new Set()
-          for (const message of pendingOf(agent)) {
-            if (!hasInput(message)) continue
-            if (tags.get(message.id) === key) tracked.set(message.id, key)
-            else stale.add(message.id)
-          }
-          if (stale.size > 0) {
-            const removed = removeStale(agent, (id) => stale.has(id))
-            if (removed > 0) warn(TASK_ADMISSION.log.inboxPurged, agent.id, removed, TASK_ADMISSION.reason.generationChanged)
-          }
-        } else {
-          for (const message of pendingOf(agent)) if (hasInput(message)) tracked.set(message.id, key)
+      const tracked = trackedOf(agent)
+      const key = identityKey(verdict)
+      if (verdict.generation > TASK_ADMISSION.firstGeneration) {
+        // A reopened generation's restored input is kept only when its durable tag names this very identity; untagged
+        // copies came from the old generation (or a foreign source) and are removed before release.
+        const tags = tagsOf(agent)
+        const stale = new Set()
+        for (const message of pendingOf(agent)) {
+          if (!hasInput(message)) continue
+          if (tags.get(message.id) === key) tracked.set(message.id, key)
+          else stale.add(message.id)
         }
+        if (stale.size > 0) {
+          const removed = removeStale(agent, (id) => stale.has(id))
+          if (removed > 0) warn(TASK_ADMISSION.log.inboxPurged, agent.id, removed, TASK_ADMISSION.reason.generationChanged)
+        }
+      } else {
+        for (const message of pendingOf(agent)) if (hasInput(message)) tracked.set(message.id, key)
       }
     }
     guardAgent(agent)
@@ -353,7 +332,7 @@ export function installTaskDeliveryGate(ctx, { admission, logger, driver, reopen
     throw taskAdmissionError(verdict, 'schedule refused')
   }, { prepend: true })
   return Object.freeze({
-    suspend, purgePending,
+    suspend,
     restore: (agent) => {
       const verdict = refuseSession(agent.id)
       const key = typeof verdict.taskId === 'string' && Number.isSafeInteger(verdict.generation) ? identityKey(verdict) : undefined

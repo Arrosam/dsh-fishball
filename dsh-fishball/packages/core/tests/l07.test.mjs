@@ -1,6 +1,6 @@
 /**
  * L07 (重开已验收任务 / reopen an accepted task), core's half: the board-only
- * fishballInstance.taskSessions.reopen({taskId, sessionId}) member over the real DSH/task/card world. Black box,
+ * fishballInstance.taskSessions.reopen({taskId, sessionId, generation}) member over the real DSH/task/card world. Black box,
  * written from the lead's L07 requirements and planned core contract only.
  *
  * Requirement facts restated:
@@ -14,7 +14,7 @@
  *   schedules stay untouched and no schedule create/edit/run/delete is called by reopen.
  * - L07-2 / old generation: old-generation queued records and old parked inbox input do not revive on the reopened
  *   Session; the new-generation instruction is delivered once. Replaying reopen while the board no longer reports the
- *   task closed is refused {ok:false, code, taskId, sessionId} without side effects.
+ *   task closed is refused without side effects (a valid generation request answers {ok:false, code, taskId, sessionId}).
  * - L07-3: after removing the isolated sample's original task-Session log file, reopen fails explicitly {ok:false,
  *   code, taskId, sessionId} with a non-empty typed code; no replacement Session is created, no model request is made,
  *   no instruction is admitted, and ordinary delivery/resume attempts remain blocked by the closed/archived gate.
@@ -61,6 +61,8 @@ const briefAdmissions = (events, taskId) => events.filter((e) => e.type === D.us
 const usersWith = (events, needle) => events.filter((e) => e.type === D.userMessage && textOf(e.data?.content).includes(needle))
 const carrying = (requests, mark) => requests.filter((request) => json(request).includes(mark))
 const boardFact = (taskId, key, summary) => ({ source: L07.board, key, wake: true, summary, payloadRef: { taskId } })
+const reopenRequest = (made, generation = L07.generation.first) => ({ taskId: made.taskId, sessionId: made.sessionId, generation })
+const reopenedResult = (made, generation = L07.generation.reopened) => ({ ok: true, taskId: made.taskId, sessionId: made.sessionId, generation })
 
 const BOOT = Object.freeze({
   extension: path.join(import.meta.dirname, 'l07', 'world.mjs'),
@@ -236,9 +238,9 @@ test('L07-CORE-1 after a hard restart with main changed to another routable mode
   assert.deepEqual(await c('l03ScheduleSpy'), { present: true }, 'harness: DSH schedule service is spyable')
   const scheduleFrom = await c('l03ScheduleCallCount')
 
-  const out = await c('l07Reopen', { request: { taskId: made.taskId, sessionId: made.sessionId } })
+  const out = await c('l07Reopen', { request: reopenRequest(made) })
   assert.equal(out.error, undefined, 'reopen resolves: ' + json(out))
-  assert.deepEqual(out.value, { ok: true, taskId: made.taskId, sessionId: made.sessionId }, 'success result shape and values: ' + json(out.value))
+  assert.deepEqual(out.value, reopenedResult(made), 'success result shape and values: ' + json(out.value))
   assert.deepEqual(Object.keys(out.value).sort(), [...L07.okKeys], 'success result keys: ' + json(Object.keys(out.value)))
   const spy = await c('l07SpyCalls', { from: 0 })
   assert.equal(spy.length, 1, 'unarchiveSession called once: ' + json(spy))
@@ -287,7 +289,7 @@ test('L07-CORE-1 after a hard restart with main changed to another routable mode
   const callsBefore = (await c('l07Calls', { sessionId: made.sessionId, from: 0 })).length
   const logCountBefore = (await c('logEvents', { sessionId: made.sessionId })).length
   const persistedBeforeReplay = await c('l07PersistedSessions')
-  const replay = await c('l07Reopen', { request: { taskId: made.taskId, sessionId: made.sessionId } })
+  const replay = await c('l07Reopen', { request: reopenRequest(made, L07.generation.first) })
   assertFailureResult(replay, made.taskId, made.sessionId, 'replay after open')
   assert.equal((await c('l07SpyCalls', { from: 0 })).length, spyCount, 'replay lifts no archive again')
   assert.equal((await c('l07Calls', { sessionId: made.sessionId, from: 0 })).length, callsBefore, 'replay makes no model request')
@@ -314,7 +316,7 @@ test('L07-CORE-3 after the isolated sample\'s original task-Session log file is 
   assert.ok(moved.found >= 1 && moved.moved === moved.found, 'precondition: the original log file was moved away: ' + json(moved))
   assert.equal(await c('l07SessionLogPresent', { sessionId: made.sessionId }), false, 'precondition: the log is absent')
 
-  const out = await c('l07Reopen', { request: { taskId: made.taskId, sessionId: made.sessionId } })
+  const out = await c('l07Reopen', { request: reopenRequest(made) })
   assertFailureResult(out, made.taskId, made.sessionId, 'missing log')
   assert.equal(await c('l07LiveOf', { sessionId: made.sessionId }), false, 'no Agent is created for the missing Session')
   const liveAfter = await c('l07Live')
@@ -350,9 +352,9 @@ test('L07-CORE-3 after the isolated sample\'s original task-Session log file is 
   const restored = await c('l07RestoreSessionLog', { sessionId: made.sessionId })
   assert.ok(restored.restored >= 1, 'precondition: original log restored')
   assert.equal(await c('l07SessionLogPresent', { sessionId: made.sessionId }), true, 'precondition: log present again')
-  const retry = await c('l07Reopen', { request: { taskId: made.taskId, sessionId: made.sessionId } })
+  const retry = await c('l07Reopen', { request: reopenRequest(made) })
   assert.equal(retry.error, undefined, 'retry resolves: ' + json(retry))
-  assert.deepEqual(retry.value, { ok: true, taskId: made.taskId, sessionId: made.sessionId }, 'retry succeeds on the original id: ' + json(retry.value))
+  assert.deepEqual(retry.value, reopenedResult(made), 'retry succeeds on the original id: ' + json(retry.value))
   assert.ok(await until(() => c('l07LiveOf', { sessionId: made.sessionId }), L07.budget.untilMs, L07.budget.pollMs), 'retry resumes the original Session live')
   assert.ok(!(await c('l00Archived')).includes(made.sessionId), 'retry lifts the archive')
   const afterRetry = await c('l07PersistedSessions')
@@ -385,7 +387,7 @@ test('L07-CORE-4 a failure during reopen other than a missing log - the unarchiv
       if (boundary === L07.boundary.resume) await c('l07FailMode', { boundary: L07.boundary.unarchive, mode: L07.failMode.real })
       const patched = await c('l07FailMode', { boundary, mode })
       assert.ok(patched.patched === mode, label + ': boundary patched: ' + json(patched))
-      const out = await c('l07Reopen', { request: { taskId: made.taskId, sessionId: made.sessionId } })
+      const out = await c('l07Reopen', { request: reopenRequest(made) })
       assertFailureResult(out, made.taskId, made.sessionId, label)
       assert.equal(await c('l07LiveOf', { sessionId: made.sessionId }), false, label + ': no Agent is created/live')
       const persistedAfter = await c('l07PersistedSessions')
@@ -411,9 +413,9 @@ test('L07-CORE-4 a failure during reopen other than a missing log - the unarchiv
   } finally {
     await c('l07FailMode', { boundary: L07.boundary.real })
   }
-  const retry = await c('l07Reopen', { request: { taskId: made.taskId, sessionId: made.sessionId } })
+  const retry = await c('l07Reopen', { request: reopenRequest(made) })
   assert.equal(retry.error, undefined, 'retry resolves after restoring the boundaries: ' + json(retry))
-  assert.deepEqual(retry.value, { ok: true, taskId: made.taskId, sessionId: made.sessionId }, 'retry succeeds: ' + json(retry.value))
+  assert.deepEqual(retry.value, reopenedResult(made), 'retry succeeds: ' + json(retry.value))
   assert.ok(await until(() => c('l07LiveOf', { sessionId: made.sessionId }), L07.budget.untilMs, L07.budget.pollMs), 'retry resumes the original Session live')
   assert.ok(!(await c('l00Archived')).includes(made.sessionId), 'retry lifts the archive')
   const afterRetry = await c('l07PersistedSessions')
@@ -441,9 +443,9 @@ test('L07-CORE-5 after restart main\'s model is set to a different routable mode
   const expectedRoute = { provider: S07_LLM.provider, model: S07_LLM.MODEL.lite, effort: control.effort }
   await applyModel(state, mainId, value, expectedRoute, 'L07-CORE-5')
 
-  const out = await c('l07Reopen', { request: { taskId: made.taskId, sessionId: made.sessionId } })
+  const out = await c('l07Reopen', { request: reopenRequest(made) })
   assert.equal(out.error, undefined, 'reopen resolves: ' + json(out))
-  assert.deepEqual(out.value, { ok: true, taskId: made.taskId, sessionId: made.sessionId }, 'reopen succeeds: ' + json(out.value))
+  assert.deepEqual(out.value, reopenedResult(made), 'reopen succeeds: ' + json(out.value))
   assert.ok(await until(() => c('l07LiveOf', { sessionId: made.sessionId }), L07.budget.untilMs, L07.budget.pollMs), 'original Session resumed live')
   assert.equal((await c('requests', { sessionId: made.sessionId })).length, 0, 'reopen itself makes no model request')
   assert.ok(!(await c('l00Archived')).includes(made.sessionId), 'archive lifted')
@@ -455,7 +457,7 @@ test('L07-CORE-5 after restart main\'s model is set to a different routable mode
 })
 
 // ================================================================= L07-CORE-6: board-only gate, argument validation, binding decision table
-test('L07-CORE-6 board-only reopen: another traced plugin row, the detached member and the harness context are wake-invalid before any unarchive/resume; malformed arguments are wake-invalid; the board binding must say closed, non-closing and bound to sessionId - open, closing, unbound, mismatched (either side) and unknown tasks refuse with a typed non-empty code and no side effects; the board producer on the closed bound task then resumes the original Session', OPTIONS, async (t) => {
+test('L07-CORE-6 board-only reopen: another traced plugin row, the detached member and the harness context are wake-invalid before any unarchive/resume; malformed arguments (ids, missing/blank/invalid generation) are wake-invalid; the board binding must say closed, non-closing and bound to sessionId at the requested closed generation - open, closing, unbound, mismatched (either side), wrong generation, wrong session/generation and unknown tasks refuse with a typed non-empty code and no side effects; the board producer on the closed bound task then resumes the original Session and answers generation + 1', OPTIONS, async (t) => {
   const state = l07World(t, 'core6')
   await state.boot()
   const call = (op, args) => state.call(op, args)
@@ -479,16 +481,27 @@ test('L07-CORE-6 board-only reopen: another traced plugin row, the detached memb
     assert.equal(await call('l07Mark'), markBefore, label + ': no reasoning request')
     assert.deepEqual((await call('l07PersistedSessions')).filter((s) => !beforeIds.has(s.id)), [], label + ': no replacement Session')
   }
-  const valid = { taskId: made.taskId, sessionId: made.sessionId }
+  const valid = { taskId: made.taskId, sessionId: made.sessionId, generation: L07.generation.first }
 
   // Invalid arguments: wake-invalid before any registry/resume side effect.
   const badRequests = Object.freeze([
     ['null request', null], ['array request', []], ['string request', 'fbtest'], ['number request', 42], ['boolean request', true],
     ['empty object', {}], ['only taskId', { taskId: made.taskId }], ['only sessionId', { sessionId: made.sessionId }],
-    ['blank taskId', { taskId: '', sessionId: made.sessionId }], ['whitespace taskId', { taskId: '   ', sessionId: made.sessionId }],
-    ['blank sessionId', { taskId: made.taskId, sessionId: '' }], ['whitespace sessionId', { taskId: made.taskId, sessionId: '   ' }],
-    ['non-string taskId', { taskId: 42, sessionId: made.sessionId }], ['null taskId', { taskId: null, sessionId: made.sessionId }],
-    ['non-string sessionId', { taskId: made.taskId, sessionId: 42 }], ['null sessionId', { taskId: made.taskId, sessionId: null }],
+    ['ids without generation', { taskId: made.taskId, sessionId: made.sessionId }],
+    ['blank taskId', { taskId: '', sessionId: made.sessionId, generation: L07.generation.first }],
+    ['whitespace taskId', { taskId: '   ', sessionId: made.sessionId, generation: L07.generation.first }],
+    ['blank sessionId', { taskId: made.taskId, sessionId: '', generation: L07.generation.first }],
+    ['whitespace sessionId', { taskId: made.taskId, sessionId: '   ', generation: L07.generation.first }],
+    ['non-string taskId', { taskId: 42, sessionId: made.sessionId, generation: L07.generation.first }],
+    ['null taskId', { taskId: null, sessionId: made.sessionId, generation: L07.generation.first }],
+    ['non-string sessionId', { taskId: made.taskId, sessionId: 42, generation: L07.generation.first }],
+    ['null sessionId', { taskId: made.taskId, sessionId: null, generation: L07.generation.first }],
+    ['generation 0', { taskId: made.taskId, sessionId: made.sessionId, generation: 0 }],
+    ['generation -1', { taskId: made.taskId, sessionId: made.sessionId, generation: -1 }],
+    ['generation 1.5', { taskId: made.taskId, sessionId: made.sessionId, generation: 1.5 }],
+    ['generation string', { taskId: made.taskId, sessionId: made.sessionId, generation: String(L07.generation.first) }],
+    ['generation null', { taskId: made.taskId, sessionId: made.sessionId, generation: null }],
+    ['generation MAX_SAFE_INTEGER + 1', { taskId: made.taskId, sessionId: made.sessionId, generation: Number.MAX_SAFE_INTEGER + 1 }],
   ])
   for (const [label, request] of badRequests) {
     const out = await call('l07Reopen', { request })
@@ -507,14 +520,16 @@ test('L07-CORE-6 board-only reopen: another traced plugin row, the detached memb
   const otherSession = 'session-fbtest-l07-other-' + short()
   const unknownId = 't_l07_unknown_' + short()
   const unknownSession = 'session-fbtest-l07-unknown-' + short()
+  const gen1 = L07.generation.first
   const cases = Object.freeze([
-    ['binding mismatch (board binds another)', { taskId: made.taskId, sessionId: made.sessionId }, (taskId) => call('l00SetStanding', { taskId, taskSessionId: otherSession, open: false, closing: false, generation: L07.generation.first })],
-    ['requested session not the bound one', { taskId: made.taskId, sessionId: otherSession }, (taskId) => call('l00SetStanding', { taskId, taskSessionId: made.sessionId, open: false, closing: false, generation: L07.generation.first })],
-    ['task open (not closed)', { taskId: made.taskId, sessionId: made.sessionId }, (taskId) => call('l00SetStanding', { taskId, taskSessionId: made.sessionId, open: true, closing: false, generation: L07.generation.first })],
-    ['task closing (open false)', { taskId: made.taskId, sessionId: made.sessionId }, (taskId) => call('l00SetStanding', { taskId, taskSessionId: made.sessionId, open: false, closing: true, generation: L07.generation.first })],
-    ['task closing (open true)', { taskId: made.taskId, sessionId: made.sessionId }, (taskId) => call('l00SetStanding', { taskId, taskSessionId: made.sessionId, open: true, closing: true, generation: L07.generation.first })],
-    ['task unbound', { taskId: made.taskId, sessionId: made.sessionId }, (taskId) => call('l00SetStanding', { taskId, taskSessionId: null, open: false, closing: false, generation: L07.generation.first })],
-    ['unknown task', { taskId: unknownId, sessionId: unknownSession }, () => null],
+    ['binding mismatch (board binds another)', { taskId: made.taskId, sessionId: made.sessionId, generation: gen1 }, (taskId) => call('l00SetStanding', { taskId, taskSessionId: otherSession, open: false, closing: false, generation: gen1 })],
+    ['requested session not the bound one', { taskId: made.taskId, sessionId: otherSession, generation: gen1 }, (taskId) => call('l00SetStanding', { taskId, taskSessionId: made.sessionId, open: false, closing: false, generation: gen1 })],
+    ['requested generation not the closed generation', { taskId: made.taskId, sessionId: made.sessionId, generation: L07.generation.reopened }, (taskId) => call('l00SetStanding', { taskId, taskSessionId: made.sessionId, open: false, closing: false, generation: gen1 })],
+    ['task open (not closed)', { taskId: made.taskId, sessionId: made.sessionId, generation: gen1 }, (taskId) => call('l00SetStanding', { taskId, taskSessionId: made.sessionId, open: true, closing: false, generation: gen1 })],
+    ['task closing (open false)', { taskId: made.taskId, sessionId: made.sessionId, generation: gen1 }, (taskId) => call('l00SetStanding', { taskId, taskSessionId: made.sessionId, open: false, closing: true, generation: gen1 })],
+    ['task closing (open true)', { taskId: made.taskId, sessionId: made.sessionId, generation: gen1 }, (taskId) => call('l00SetStanding', { taskId, taskSessionId: made.sessionId, open: true, closing: true, generation: gen1 })],
+    ['task unbound', { taskId: made.taskId, sessionId: made.sessionId, generation: gen1 }, (taskId) => call('l00SetStanding', { taskId, taskSessionId: null, open: false, closing: false, generation: gen1 })],
+    ['unknown task', { taskId: unknownId, sessionId: unknownSession, generation: gen1 }, () => null],
   ])
   for (const [label, request, preset] of cases) {
     const beforeCalls = await call('l07SpyCalls', { from: 0 })
@@ -542,7 +557,7 @@ test('L07-CORE-6 board-only reopen: another traced plugin row, the detached memb
   await call('l07SpyReset')
   const ok = await call('l07Reopen', { request: valid })
   assert.equal(ok.error, undefined, 'control: reopen resolves: ' + json(ok))
-  assert.deepEqual(ok.value, { ok: true, taskId: made.taskId, sessionId: made.sessionId }, 'control: success result: ' + json(ok.value))
+  assert.deepEqual(ok.value, reopenedResult(made), 'control: success result: ' + json(ok.value))
   const spy = await call('l07SpyCalls', { from: 0 })
   assert.equal(spy.length, 1, 'control: unarchive called once')
   assert.equal(spy[0].sessionId, made.sessionId, 'control: unarchive names the original Session')

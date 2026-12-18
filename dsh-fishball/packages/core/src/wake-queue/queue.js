@@ -266,11 +266,17 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
    */
   async function project(entry) {
     let complete = true
+    const projected = []
     for (const member of entry.members) {
       const view = views.get(member.origin)
       if (view === undefined) continue
-      try { await view.settle(member, outcomeOf(member, entry.outcome)) } catch (error) { complete = false; warn(error) }
+      // Start every member's projection synchronously: a view reads per-member context (the driver's dismissal reason)
+      // during its call, and that context is dropped once `settle` resolves, before these projections finish.
+      try {
+        projected.push(Promise.resolve(view.settle(member, outcomeOf(member, entry.outcome))).catch((error) => { complete = false; warn(error) }))
+      } catch (error) { complete = false; warn(error) }
     }
+    await Promise.all(projected)
     const own = entryKeyOf(entry)
     if (complete) await appliedWhere((settled) => entryKeyOf(settled) === own, Object.freeze([entry.target]))
   }

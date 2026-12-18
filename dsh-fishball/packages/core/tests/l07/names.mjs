@@ -10,11 +10,11 @@ export const L07 = Object.freeze({
   member: 'taskSessions', method: 'reopen',
   /** The real board stays off: the mutable stand-in port is the board state (as L00/L03 do). */
   boardOff: Object.freeze({ id: 'fishball-taskboard', disabled: true }),
-  /** Planned core contract result keys. */
-  okKeys: Object.freeze(['ok', 'sessionId', 'taskId']),
+  /** Merged L07/L08 core contract result keys. */
+  okKeys: Object.freeze(['generation', 'ok', 'sessionId', 'taskId']),
   failureKeys: Object.freeze(['code', 'ok', 'sessionId', 'taskId']),
   code: Object.freeze({ invalid: 'wake-invalid' }),
-  generation: Object.freeze({ first: 1, reopened: 2 }),
+  generation: Object.freeze({ first: 1, reopened: 2, again: 3 }),
   /** Test data: the owner's reopen instruction (L07-1) and its second-round sibling. */
   instruction: Object.freeze({ first: '复查 X', second: '复查 Y' }),
   /** Fishball's own native schedule tool and its required task argument (task role). */

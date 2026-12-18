@@ -1,5 +1,5 @@
 /** The procedure library (taskboard_procedure, the owner's route) and a task's steps (taskboard_step, through the one close). */
-import { END_REASON } from './constants/closes.js'
+import { CLOSE_SOURCE, END_REASON } from './constants/closes.js'
 import { ACTIVITY } from './constants/presentation.js'
 import { PROCEDURE } from './constants/procedures.js'
 import { SCHEDULE } from './constants/scheduling.js'
@@ -80,6 +80,7 @@ export function createProcedureService({ board, closes, sessionsFor, taskOut, ca
     let closing = []
     const done = await closes.closeApplying({
       taskId: args.taskId, reason: PROCEDURE.reason, endReason: END_REASON.closed, noticePrefix: SCHEDULE.notice.close, ready,
+      source: CLOSE_SOURCE.procedure,
       // The check's apply picks what is stopped; the commit plans again on the same queue (another write: overtaken).
       apply: (doc, at) => {
         const committed = stepCommit(doc, args, at, own)

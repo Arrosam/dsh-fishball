@@ -172,6 +172,7 @@ returns the new `revision`. An unknown key is refused first, before any other ch
 
 TaskView = Task (with `kind`) + `project_path`, `sessions:[{bindingId, targetId, endpointEpoch, sessionId, title, state, lastReport?}]`,
 `latestReport?` (the task's own published latest report, absent until one is published),
+`approvedReview?` (`{whatToReview, howToVerify}` retained after the owner approves a whole task),
 `review?` (`{id, whatToReview, howToVerify}` while awaiting review), `allowed` (the statuses a manual
 change may pick now, §3.1; `[]` while locked), `lock?` (`{code, hint}` while a waiting, running or
 unknown session locks the status), `wake: {state, reason, nextAt?, lastAt?}` (`state`
@@ -277,6 +278,20 @@ neither its requests nor its first one after a compaction carry another card.
 **Latest report (split task U12).** `taskboard_report_own {taskId, text, expectedVersion?}` is the task-role entry's explicit report publish. Its `taskId` is the caller's verified bound card (core's S02 guard and task-entries.js; never inferred from a session list or its order), and unknown keys, a non-string `taskId` or blank `text` are `invalid-input`. All checks run in one board write: the open card at `expectedVersion` (`not-found`, `stale`, `TASK_CLOSED`), then `task.latestReport = {text, at}` replaces only that task's previous latest report (exact text kept; no history or list) and raises the task version. Ordinary updates (note, title, status, procedure, owner decisions) spread the task and never create, replace or clear it; cards saved before U12 carry no `latestReport` and none is fabricated from notes, reviews, chat, sessions, activity or tool results. A refusal writes nothing. Success answers `{ok: true, task}` like `taskboard_read_own`, and the board view includes `latestReport` on open and closed cards. The card shows only the latest report text (with its task identifier for selection) in the open card and in the closed condensed row's details, even when there is no note; no transcript or old reports are shown.
 
 **Report navigation (split task U13).** The report on a card is its own native button, outside the card's quote action: Enter or Space opens it, a click stops at the entry and never quotes the task. The browser first asks `GET /api/fishball-taskboard/task-session?taskId=<taskId>` (owner-only connection.fetch, `service.js` `taskSession`), which reads only that card's committed `taskSessionId` from the board document and answers `{ok: true, taskId, sessionId}`; a missing/blank task id is 400 `invalid-input`, and an unknown card or a card without a current task-session binding is 409 `TASK_SESSION_UNAVAILABLE`. Nothing is located from work sessions, task titles or report text, and a refusal or failed lookup shows one outcome line and changes no session. Only the latest click's answer is used, and an unmounted board ignores it. The verified `{taskId, sessionId}` is passed to fishball-page's client service `fishballPageView.openTask`; it is a separate approved target, never the manager id. The page reuses `ctx.uiWorkspace.openSession`, supersedes any earlier pending selection, and marks the page ready only when the gate is protected and the actually displayed session is either the manager or that approved task session (`data-fishball-main-view` marks the manager view). Approved task views keep DSH's native conversation presentation and composer; the main-only process hiding, history-preview hiding and manager chat filters do not apply there. A task session is never registered as main, and the board tab and its header entry remain main-only. The page's explicit return to main (its Fishball footer control, or any selection of the manager) clears the approved target and reuses the manager selection and history subscription. Acceptance of the browser navigation and direct send is deferred to the batch run with U12's report rendering.
+
+**Completed-work answers (split task L13).** Main answers questions about completed or dropped work from the
+task record alone. `taskboard_read`/`boardView` carry the brief, owner words, note, latest report, activity and an
+approved task's `approvedReview: {whatToReview, howToVerify}`; the card view strips `taskSessionId`, pending
+`review`, `everAttached` and `statusAt` and lists only active work sessions, so a closed card carries no
+task-session binding or transcript. The dynamic prompt context (`registerPrompt`) renders only live board data
+(armed watches, unresolved dependency hooks, open feedback answers), never session history. The main guide
+(`src/prompt.js`) and the core main persona (`dsh-fishball/packages/core/src/persona.js`) tell main to answer from
+the record, say plainly when a requested detail (raw tool output, command output, transcript) is missing, not
+guess, and never read/list/search session history, unarchive or resume the archived session, reopen the task, or
+message its session to recover it; only the owner's Reopen resumes it. These are read-only boundaries: asking
+main changes no board state, queues no wake or turn, leaves a closed task `done`/`dropped` with its committed
+`taskSessionId` and archive unchanged, and keeps ordinary board queries. Runtime marker isolation (L13-1…3) is
+deferred to the batch session.
 
 **Own block (split task B03).** `taskboard_block_own {taskId, block: {reason, hook}, expectedVersion?}` blocks the
 caller's own card, never another: the outer `taskId` is the guard's, `block.hook.taskId` only names the task waited
@@ -466,7 +481,8 @@ repeats a stop or release.
 review, and only once its version, review and final procedure checks pass and its status change
 applies) closes the task Session as well as its workers. After the work-session releases, the
 close calls core's board-only `fishballInstance.taskSessions.archive({taskId, sessionId})` with the
-original committed task Session id; core calls DSH's
+original committed task Session id; core first retires that task generation's queued wakes and continuation
+(the same `retireDelivery` path L06 uses for abandonment) and then calls DSH's
 `workspaceRegistry.archiveSession(sessionId, {stopActivity: true})` and verifies the id is listed
 in `archivedSessionIds` afterwards. DSH stops the Session's running turn, jobs, subagents and
 active matching schedules natively; paused and ended schedules are left to their native lifecycle
@@ -503,27 +519,58 @@ delivery without editing or deleting the schedule. A whole-task close also calls
 or `restoreInput(taskId, false)` when the close stands. Only a verified owner reopen (L07/L08) changes the
 board's open state and advances the generation.
 
-**Controlled reopen (split task L07).** The owner's Reopen first validates the closed task at its
+**Controlled reopen (split task L07/L08).** The owner's Reopen first validates the closed task at its
 `expectedVersion`, its required instruction and its committed `taskSessionId` against the stored board,
-without changing state. For a task with its original Session, the board then calls core's board-only
-`fishballInstance.taskSessions.reopen({taskId, sessionId})` before writing any new generation. Core
-re-reads the held port's binding and `taskStanding` (the task must still be closed and not closing),
-checks that the original Session's stored log exists and its header/history belong to that task without
-opening or creating another Session, unarchives only that Session id with
-`workspaceRegistry.unarchiveSession(sessionId)`, and explicitly resumes it by the same id through the
-task role composition at main's current model and effort (the S05/S07 resume path). The host delivery
-gate admits only that controlled resume of the still-closed Session, removes old pending inbox input,
-and keeps refusing every ordinary send until the board commits. On success the board commits the
-reopen in one write: status `in_progress` (or `watching` with no arm), generation advanced by one, old
-wake/admission state cleared, an `owner` activity line, and one instruction fact addressed to the same
-task Session (never main) naming the task and the owner's instruction quoted on its own line. Own words,
-brief and history are untouched; the new generation's delivery identity makes old queued records
-obsolete, and old continuation input cannot revive. Old `approvedReview` stays as history but the old
-review id cannot decide the new round: a fresh submission and approval are required. A missing or
-mismatched original log, an unavailable or closing reopen, or a failed resume answers `{ok: false, code,
-taskId, sessionId}` and the board rejects `TASK_REOPEN_FAILED` without changing status, version,
-generation, archive or queued instruction. No replacement Session is created and no schedule is
-recreated, resumed, paused or deleted by the reopen; DSH's native schedule lifecycle is untouched.
+without changing state. For a task with its original Session, the board serializes owner reopens and calls
+core's board-only `fishballInstance.taskSessions.reopen({taskId, sessionId, generation})` before writing any
+new generation. Core re-reads the held port's binding and `taskStanding` (the task must still be closed,
+not closing, bound to that Session at that generation), checks that the original Session's stored log
+exists and its header/history belong to that task without opening or creating another Session, unarchives
+only that Session id with `workspaceRegistry.unarchiveSession(sessionId)`, disposes any live Agent left from
+before the close, grants admission to exactly that controlled resume under the next generation
+(`task-admission.js` `grantReopen`), and explicitly resumes it by the same id through the task role
+composition at main's current model and effort (the S05/S07 resume path). Ordinary sends stay refused
+until the board commits. On success the board commits the reopen in one write: status `in_progress` (or
+`watching` with no arm), generation advanced by one, old wake facts/admission state cleared (including the
+owner-Stop latch), an `owner` activity line, and one deterministic instruction fact
+(`reopen:<taskId>:<expectedVersion>`) addressed to the same task Session (never main) with the owner's
+instruction quoted on its own line. Own words, brief and history are untouched; the new generation's
+delivery identity and retired old-generation wakes make old queued records obsolete, and old continuation
+input cannot revive. Old `approvedReview` stays as history but the old review id cannot decide the new
+round: a fresh submission and approval are required. A missing or mismatched original log, an unavailable
+or closing reopen, or a failed resume answers `{ok: false, code, taskId, sessionId}` and the board rejects
+`TASK_REOPEN_FAILED` without changing status, version, generation, archive or queued instruction (core
+best-effort restores the archive it lifted). No replacement Session is created and no schedule is
+recreated, resumed, paused or deleted by the reopen; DSH's native schedule lifecycle is untouched. A
+dropped task without its own Session, or a composition with an older core lacking the controlled reopen
+member, keeps the legacy main-wake reopen; an accepted (`done`) task without its committed Session is
+refused `TASK_SESSION_UNAVAILABLE`.
+
+**Closing a task's own Session (split task L06).** A whole-task close through either abandonment entry — the
+owner's Drop (`source: 'owner-drop'`) and Fishball's `taskboard_update` to `dropped` (`source: 'tool-drop'`) — keeps
+its own permission, state and `expectedVersion` checks, then records that trusted `source`, the committed
+`taskSessionId` and the `generation` in the early closing marker and the detach journal. While still closing it
+first suspends the task Session's inbox (`taskSessions.withdrawInput`), then stops its current activity through the
+board-only `fishballInstance.taskSessions.stopActivity(taskId)` (a bound original Session's live running Agent is
+cancelled with a hook cause, its inbox discarded, and idleness awaited; `{ok: true, taskId, sessionId, stopped}`,
+`stopped: false` for idle and `sessionId: null` for cold or no Session), and only then withdraws the task's open
+cards (`taskCards.withdrawTask`) while the task still owns its binding; a late answer is refused `expired`. The
+work sessions then follow the shared stop → detach commit → release order above (each binding stopped by its
+`targetId` and `endpointEpoch`, released only after detach when its stop succeeded; a failed release leaves the
+outcome `stopped`, never `released`). When the detach commit stands for an abandonment close, core's board-only
+`taskSessions.archiveTask(taskId)` first retires this generation's queued wakes and `awaitingRequest` continuation
+(`delivery {taskId, generation}`; other tasks, generations and main stay untouched; replays of the retired keys
+cannot re-queue) and then calls DSH's native `workspaceRegistry.archiveSession(sessionId, {stopActivity: true})`,
+answering `{ok: true, taskId, sessionId, generation, cleared: {pending, continuation}, archive: {attempted, archived,
+code?}}`; `archived` is true only when DSH's `archivedSessionIds` names the Session, and a failed, unlisted or
+unavailable archive is never reported as archived. The close journals the task-session `stop`, `cleared` and
+`archive` results separately from the work bindings (`closing.taskSession`) and returns them as `taskSession`
+beside `sessions`; a task without its own Session reports `stop: 'unbound'` and an un-attempted archive without
+calling the members (a bound but cold Session, which core answers with `sessionId: null`, reports `idle`), and an
+older core without them records `unknown` / un-attempted instead of failing or
+claiming success. The dropped card keeps its original `taskSessionId`, history and id; an overtaken or refused
+close archives nothing. DSH stops active plans itself during the forced archive (paused and ended native plans
+stay as DSH leaves them; Fishball does not edit or delete schedules).
 
 **Work task:**
 

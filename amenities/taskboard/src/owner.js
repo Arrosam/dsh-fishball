@@ -3,20 +3,21 @@
  * and Reopen. Drop and Approve run through the shared close; a review decision is verified against
  * freshly refreshed workers.
  */
-import { APPROVE, END_REASON, OWNER } from './constants/closes.js'
+import { APPROVE, CLOSE_SOURCE, END_REASON, OWNER } from './constants/closes.js'
 import { HOST } from './constants/host.js'
-import { TASK_SESSION } from './constants/persistence.js'
 import { ACTIVITY, TEXT } from './constants/presentation.js'
 import { PROCEDURE } from './constants/procedures.js'
+import { TASK_SESSION } from './constants/persistence.js'
 import { COMPLETION, FACT_RECIPIENT, SCHEDULE } from './constants/scheduling.js'
 import { isWatching, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { CODE, TRANSITION_CODE } from './constants/transitions.js'
 import { finalApprovalRefusal } from './rules.js'
 import { checkVersion, codePoints, invalid, isRecord, refusal, refusalValue, revisedTask, taskText, transitionError } from './input.js'
-import { activeBindings, factAddress, hasTaskSession, settleProcedure, withActivity, withChange, withNotice, withStatus, withTask } from './tasks.js'
+import { activeBindings, factAddress, hasTaskSession, sessionsOf, settleProcedure, withActivity, withChange, withNotice, withStatus, withTask } from './tasks.js'
+import { serialQueue } from './store.js'
 import { closeNotice, isClosed, stepCloseNotice } from './close.js'
-import { completionFact, OWNER_TEXT } from './wake.js'
-import { newId, sessionsOut, taskAt, taskIn } from './board-context.js'
+import { completionFact, OWNER_TEXT, wakeEntry } from './wake.js'
+import { newId, sessionsOut, taskAt, taskIn, taskResumed } from './board-context.js'
 import { REVIEW, decisionRefusal } from './reviews.js'
 import { approvedStep, sentBackStep, stepReviewOf } from './procedures.js'
 
@@ -25,7 +26,22 @@ const ALLOWED = Object.freeze({ drop: Object.freeze([STATUS.dropped]), approve: 
  * What a Reopen makes of a closed task (Task Board v4): work goes back to in_progress; a watching task to watching
  * with no arm, so it wakes Fishball with the instruction until it re-arms or drops it.
  */
-const reopenedChange = (task) => (isWatching(task) ? { status: STATUS.watching, watch: undefined } : { status: STATUS.inProgress })
+const taskGeneration = (task) => task?.[TASK_SESSION.generationField] ?? TASK_SESSION.firstGeneration
+const reopenedChange = (task, advanceGeneration = false) => ({
+  ...(isWatching(task) ? { status: STATUS.watching, watch: undefined } : { status: STATUS.inProgress }),
+  ...(advanceGeneration && hasTaskSession(task) ? { [TASK_SESSION.generationField]: taskGeneration(task) + TASK_SESSION.generationStep } : {}),
+})
+/** L08: one stable owner-operation identity per task at the version the owner saw, so a replay cannot queue twice. */
+const reopenNoticeId = (taskId, expectedVersion) => [SCHEDULE.notice.reopen + taskId, expectedVersion].join(SCHEDULE.notice.separator)
+/** L08: an undelivered old-generation board fact must not be retried under the reopened generation. */
+const withoutTaskFacts = (doc, taskId) => {
+  if (!isRecord(doc.facts)) return doc
+  const stale = Object.keys(doc.facts).filter((id) => doc.facts[id]?.taskIds?.includes(taskId))
+  if (stale.length === 0) return doc
+  const facts = { ...doc.facts }
+  for (const id of stale) delete facts[id]
+  return { ...doc, facts }
+}
 function ownerArgs(body, versioned = true) {
   if (!isRecord(body)) invalid()
   if (typeof body.taskId !== 'string') invalid('taskId')
@@ -52,16 +68,19 @@ const notAllowed = (task, to, hint, code = TRANSITION_CODE.notAllowed) => transi
 /** The parts in which the owner's closes differ; `from(task)` is checked before any stop and again in the commit. */
 const OWNER_CLOSE_KIND = Object.freeze({
   drop: Object.freeze({
+    source: CLOSE_SOURCE.ownerDrop,
     reason: OWNER.reason, endReason: END_REASON.dropped, from: (task) => !isClosed(task), to: ALLOWED.drop, hint: OWNER.hint.closed,
     activity: OWNER_TEXT.dropActivity, notice: OWNER_TEXT.dropNotice, overtaken: OWNER_TEXT.dropOvertaken,
   }),
   // Approve decides a review, so it is checked like Send back (a running or waiting worker refuses it) plus the version.
   approve: Object.freeze({
+    source: CLOSE_SOURCE.ownerApprove,
     reason: APPROVE.reason, endReason: END_REASON.closed, from: (task) => task.status === STATUS.awaitingReview, to: ALLOWED.approve, hint: APPROVE.hint.notAwaiting,
     procedureHint: APPROVE.hint.procedureIncomplete, activity: OWNER_TEXT.approveActivity, overtaken: OWNER_TEXT.approveOvertaken,
   }),
   // A step review's Approve (the owner, Q8): the same route and checks, but it ends the step, not the task.
   approveStep: Object.freeze({
+    source: CLOSE_SOURCE.ownerApproveStep,
     reason: PROCEDURE.reason, endReason: END_REASON.closed, to: ALLOWED.approve, hint: APPROVE.hint.stepNotInReview,
     activity: OWNER_TEXT.stepApproveActivity, overtaken: OWNER_TEXT.approveOvertaken,
   }),
@@ -143,7 +162,8 @@ const OWNER_CLOSE = Object.freeze({
   drop: new Drop(OWNER_CLOSE_KIND.drop), approve: new TaskApproval(OWNER_CLOSE_KIND.approve), approveStep: new StepApproval(OWNER_CLOSE_KIND.approveStep),
 })
 
-export function createOwnerService({ board, inventory, closes, sessionsFor, taskOut, instance = () => undefined }) {
+export function createOwnerService({ board, inventory, closes, sessionsFor, stateOf, taskOut, instance = () => undefined }) {
+  const reopenQueue = serialQueue()
   /** Refresh the decided task's live workers until the set is stable, then check the decision (a failed refresh: unknown). */
   async function verifyDecision(args) {
     const refreshed = new Map()
@@ -186,7 +206,7 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, task
   async function ownerClose(close, args, decision) {
     let refused
     const done = await closes.closeTask({
-      taskId: args.taskId, reason: close.parts.reason, endReason: close.parts.endReason, noticePrefix: SCHEDULE.notice.owner,
+      taskId: args.taskId, reason: close.parts.reason, endReason: close.parts.endReason, noticePrefix: SCHEDULE.notice.owner, source: close.parts.source,
       ownerApproval: close.ownerApproval, select: close.selector(board.read(), args),
       check: async (doc) => {
         if (!decision) return close.check(doc, args)
@@ -225,7 +245,11 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, task
       if (!refused) throw close.refusal(task, sessions)
       throw sessions.length ? transitionError({ ...refusalValue(refused), sessions }) : refused
     }
-    return { ok: true, revision: done.revision, task, sessions, ...(done.archive === undefined ? {} : { archive: done.archive }) }
+    return {
+      ok: true, revision: done.revision, task, sessions,
+      ...(done.taskSession === undefined ? {} : { taskSession: done.taskSession }),
+      ...(done.archive === undefined ? {} : { archive: done.archive }),
+    }
   }
 
   function approve(body) {
@@ -259,58 +283,92 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, task
       const next = step
         ? settleProcedure(withTask(doc, task, revisedTask(task, { procedure: sentBackStep(task.procedure, step.id) }, at)), task.id, at)
         : withStatus(doc, task, STATUS.inProgress, at)
-      const decision = step
-        ? { action: REVIEW.step.sentBack, detail: REVIEW.step.sentBackDetail(step), stepId: step.id }
-        : { action: REVIEW.sentBack, detail: REVIEW.sentBackDetail }
       const recipient = factAddress(task)
+      const toTask = recipient.recipient === FACT_RECIPIENT.task
+      const decision = step
+        ? { action: REVIEW.step.sentBack, detail: (toTask ? REVIEW.step.sentBackDetailTask : REVIEW.step.sentBackDetail)(step), stepId: step.id }
+        : { action: REVIEW.sentBack, detail: toTask ? REVIEW.sentBackDetailTask : REVIEW.sentBackDetail }
       return { doc: recordDecision(next, args, { ...decision, feedback, instruction: true, ...recipient }, at) }
     })
     return { ...result, task: taskOut(args.taskId) }
   }
 
-  const reopenFailure = (sessionId, answer, reason = typeof answer?.code === 'string' && answer.code !== '' ? answer.code : OWNER.reopenFailure) =>
-    refusal(CODE.taskReopenFailed, 'taskId', undefined, { sessionId, reason })
-
-  /**
-   * L07: the owner's Reopen of a closed task resumes its original task Session first (core's board-only
-   * taskSessions.reopen: unarchive and explicit resume by id, no replacement); only that success commits the board's
-   * new generation, status and one instruction fact addressed to that same task Session. A failed resume leaves the
-   * task closed at the same version/generation with no new instruction. Old approval notes stay as history; the new
-   * round still needs a fresh submission and approval.
-   */
-  async function reopen(body) {
-    const args = ownerArgs(body)
-    const instruction = instructionOf(args.instruction)
-    // Validate the owner request against persisted state before any external side effect.
-    const checked = taskAt(board.read(), args.taskId, args.expectedVersion)
-    if (!isClosed(checked)) throw notAllowed(checked, [reopenedChange(checked).status], OWNER.hint.open)
-    if (!hasTaskSession(checked)) throw refusal(CODE.taskSessionUnavailable, 'taskId')
-    const sessionId = checked.taskSessionId
-    const sessions = instance()?.[HOST.taskSessions]
-    if (typeof sessions?.reopen !== 'function') throw reopenFailure(sessionId, undefined, OWNER.reopenUnavailable)
-    let answer
-    try { answer = await sessions.reopen({ taskId: checked.id, sessionId }) } catch { answer = undefined }
-    if (answer?.ok !== true || answer.taskId !== checked.id || answer.sessionId !== sessionId) throw reopenFailure(sessionId, answer)
+  /** A task without its own Session, or an older core without the controlled reopen, keeps the original reopen path. */
+  async function legacyReopen(args, instruction) {
     const done = await board.write((doc, at) => {
       const task = taskAt(doc, args.taskId, args.expectedVersion)
       if (!isClosed(task)) throw notAllowed(task, [reopenedChange(task).status], OWNER.hint.open)
-      if (task.taskSessionId !== sessionId) throw reopenFailure(sessionId, undefined, OWNER.reopenBindingChanged)
-      const generation = (task[TASK_SESSION.generationField] ?? TASK_SESSION.firstGeneration) + 1
-      let next = withChange(doc, task, { ...reopenedChange(task), [TASK_SESSION.generationField]: generation }, at)
-      // Old-generation wake/admission state must not carry into the reopened generation.
-      const wakes = { ...(next.wakes ?? {}) }
-      delete wakes[task.id]
-      next = { ...next, wakes }
-      const reopened = next.tasks.find((item) => item.id === task.id)
+      let next = withChange(doc, task, reopenedChange(task), at)
+      const reopened = next.tasks[doc.tasks.indexOf(task)]
       next = withActivity(next, task.id, ACTIVITY.owner, OWNER_TEXT.reopenActivity(instruction), at)
-      const text = OWNER_TEXT.reopenNotice(reopened, instruction)
-      return { doc: withNotice(next, {
-        noticeId: newId(SCHEDULE.notice.wake), taskIds: [task.id], text, wake: true, instruction: true,
-        repeatText: OWNER_TEXT.reopenInstruction(instruction), recipient: FACT_RECIPIENT.task,
-      }) }
+      const text = OWNER_TEXT.reopenNotice(wakeEntry({ task: reopened, sessions: sessionsOf(next, task.id, stateOf) }), instruction)
+      return { doc: withNotice(next, { noticeId: newId(SCHEDULE.notice.wake), taskIds: [task.id], text, wake: true, instruction: true, repeatText: OWNER_TEXT.reopenInstruction(instruction) }) }
     })
     return { ...done, task: taskOut(args.taskId) }
   }
+
+  function reopenFailed(code) {
+    return refusal(CODE.reopenFailed, undefined, undefined, typeof code === 'string' && code !== '' ? { reason: code } : undefined)
+  }
+
+  /**
+   * L07/L08: a closed task with its own Session restores that original Session before the board opens the card.
+   * Accepted tasks always use this controlled path (missing Session or capability is an explicit failure); a
+   * dropped task without them keeps the legacy path. Only a verified restore advances the generation, clears the
+   * old generation's wake facts/latch and addresses the owner's new instruction to the task itself.
+   */
+  async function reopenControlled(args, instruction) {
+    const doc = board.read()
+    const task = taskAt(doc, args.taskId, args.expectedVersion)
+    if (!isClosed(task)) throw notAllowed(task, [reopenedChange(task).status], OWNER.hint.open)
+    const member = instance()?.[HOST.taskSessions]
+    if (!hasTaskSession(task)) {
+      if (task.status === STATUS.dropped) return legacyReopen(args, instruction)
+      throw refusal(CODE.taskSessionUnavailable, 'taskId')
+    }
+    // An older core without the controlled reopen member keeps the original legacy path (same as L08).
+    if (typeof member?.reopen !== 'function') return legacyReopen(args, instruction)
+    const sessionId = task.taskSessionId
+    const generation = taskGeneration(task)
+    if (closes.closingFor(task.id, { taskSessionId: sessionId, generation }, doc)) throw refusal(CODE.unavailable)
+    let answer
+    try { answer = await member.reopen({ taskId: task.id, sessionId, generation }) }
+    catch (error) { throw reopenFailed(typeof error?.code === 'string' ? error.code : undefined) }
+    if (answer?.ok !== true) throw reopenFailed(answer?.code)
+    if ((answer.taskId !== undefined && answer.taskId !== task.id) || (answer.sessionId !== undefined && answer.sessionId !== sessionId)
+      || (answer.generation !== undefined && answer.generation !== generation + TASK_SESSION.generationStep)) throw reopenFailed()
+    const done = await board.write((liveDoc, at) => {
+      const current = taskAt(liveDoc, args.taskId, args.expectedVersion)
+      if (!isClosed(current)) throw notAllowed(current, [reopenedChange(current).status], OWNER.hint.open)
+      if (current.taskSessionId !== sessionId || taskGeneration(current) !== generation) {
+        throw refusal(CODE.stale, 'expectedVersion')
+      }
+      if (closes.closingFor(current.id, { taskSessionId: sessionId, generation }, liveDoc)) throw refusal(CODE.unavailable)
+      let next = withChange(liveDoc, current, reopenedChange(current, true), at)
+      const reopened = next.tasks[liveDoc.tasks.indexOf(current)]
+      // Old-generation wake/admission state must not carry into the reopened generation.
+      const wakes = { ...(next.wakes ?? {}) }
+      delete wakes[current.id]
+      next = { ...next, wakes }
+      next = withActivity(next, current.id, ACTIVITY.owner, OWNER_TEXT.reopenActivity(instruction), at)
+      const text = OWNER_TEXT.reopenTaskNotice(instruction)
+      const noticed = withNotice(withoutTaskFacts(next, current.id), {
+        noticeId: reopenNoticeId(current.id, args.expectedVersion), taskIds: [current.id], text, wake: true, instruction: true,
+        repeatText: OWNER_TEXT.reopenInstruction(instruction), ...factAddress(reopened),
+      })
+      // A verified reopen starts a new generation; the old generation's owner-Stop latch must not hold its instruction.
+      return { doc: taskResumed(noticed, current.id, sessionId).doc ?? noticed }
+    })
+    return { ...done, task: taskOut(args.taskId) }
+  }
+
+  /** Reopen (reopenedChange); the owner's instruction wakes the task's own Session, else Fishball, once. */
+  async function reopen(body) {
+    const args = ownerArgs(body)
+    const instruction = instructionOf(args.instruction)
+    return reopenQueue(() => reopenControlled(args, instruction))
+  }
+
 
   return Object.freeze({ drop: (body) => ownerClose(OWNER_CLOSE.drop, ownerArgs(body)), approve, sendBack, reopen })
 }

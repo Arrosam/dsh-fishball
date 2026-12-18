@@ -1,6 +1,7 @@
 /** A saved definition is immutable; each task arm has its own ID and one consumption. */
 import { LIMITS } from './constants/persistence.js'
 import { FACT_RECIPIENT } from './constants/scheduling.js'
+import { TOOL } from './constants/host.js'
 import { isWatching, STATUS, WATCH_STATE } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { explicitInstant, extraKey, invalid, isRecord, nonblank, refusal, revisedTask, taskText } from './input.js'
@@ -27,7 +28,8 @@ const WATCH = Object.freeze({
   // The arm's fact covers this edge; there is no second task nudge to supply the reaction.
   notice: (task, watch, evidence) =>
     `Task board: watch ${JSON.stringify(watch.title)} fired for watching task ${task.id} ${JSON.stringify(task.title)} (${watch.kind}): ${evidence}.`
-    + (task.note ? ` Reaction (quoted): ${JSON.stringify(task.note)}` : ' React as its title says.'),
+    + (task.note ? ` Reaction (quoted): ${JSON.stringify(task.note)}` : ' React as its title says.')
+    + ` Check the external state yourself, carry out the reaction, then re-arm with ${TOOL.watchOwn}.`,
   timerEvidence: 'the timer reached its deadline',
   doneEvidence: (id) => `task ${id} was marked done`,
   pollEvidence: 'the script check matched',
@@ -36,7 +38,7 @@ const WATCH = Object.freeze({
 export const savedWatches = (doc) => doc.watchHooks ?? []
 /** An open watching task's live arm (only a watching task is ever armed, Task Board v4). */
 export const armedWatch = (task) => isWatching(task) && task.status === STATUS.watching && task.watch?.state === WATCH_STATE.armed ? task.watch : undefined
-/** An open watching task whose watch fired, or that has no arm (new, A01, or reopened): it waits on Fishball to arm, re-arm or drop it. */
+/** An open watching task whose watch fired, or that has no arm (new, A01, or reopened): it waits for its own task session to arm or re-arm it (or the owner/board to drop it). */
 export const unarmedWatching = (task) => isWatching(task) && task.status === STATUS.watching && armedWatch(task) === undefined
 export const firedWatch = (task) => (unarmedWatching(task) && task.watch?.state === WATCH_STATE.fired ? task.watch : undefined)
 /** Notice id of `task`'s current fired watch arm; undefined unless the watch fired and awaits its reaction. */

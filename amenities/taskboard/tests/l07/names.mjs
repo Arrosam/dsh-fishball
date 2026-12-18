@@ -4,7 +4,7 @@
  * switches.
  */
 export const L07 = Object.freeze({
-  /** Planned core contract: fishballInstance.taskSessions.reopen({taskId, sessionId}). */
+  /** Merged L07/L08 core contract: fishballInstance.taskSessions.reopen({taskId, sessionId, generation}). */
   member: 'taskSessions', method: 'reopen',
   /** The test row's state key on the fake core's global state. */
   stateKey: 'l07',
@@ -17,8 +17,8 @@ export const L07 = Object.freeze({
     logMissing: 'reopen-log-missing', failed: 'reopen-failed', unavailable: 'reopen-unavailable',
     closing: 'reopen-closing', mismatch: 'reopen-mismatch',
   }),
-  /** Planned core result keys: {ok:true,taskId,sessionId} / {ok:false,code,taskId,sessionId}. */
-  okKeys: Object.freeze(['ok', 'sessionId', 'taskId']),
+  /** Merged core result keys: {ok:true,taskId,sessionId,generation} / {ok:false,code,taskId,sessionId}. */
+  okKeys: Object.freeze(['generation', 'ok', 'sessionId', 'taskId']),
   failureKeys: Object.freeze(['code', 'ok', 'sessionId', 'taskId']),
   thrown: 'fbtest l07 reopen failed',
   /** Test data: the owner's reopen instruction from the requirements (L07-1), and its second-round sibling. */

@@ -242,6 +242,13 @@ const stepNeedsSession = (text, stepId) => WAKE.entries(text).some((lines) => {
   return steps.length === 1 && steps[0].includes(stepId) && steps[0].trim().endsWith(': no session')
     && lines.some((l) => l.includes('taskboard_attach')) && lines.some((l) => l.includes('taskboard_step skip'))
 })
+/** The same entry on a task's own lane (P01): task-callable session_start with stepId and taskboard_step skip. */
+const taskStepNeedsSession = (text, stepId) => WAKE.entries(text).some((lines) => {
+  const steps = lines.filter((l) => l.trim().startsWith('· step '))
+  return steps.length === 1 && steps[0].includes(stepId) && steps[0].trim().endsWith(': no session')
+    && lines.some((l) => l.includes('session_start') && l.includes('stepId'))
+    && lines.some((l) => l.includes('taskboard_step') && l.includes('skip'))
+})
 
 test('TB4-WK-ST-09: a procedure task created in_progress: each stage-1 step with no session wakes "Needs a session"; a step with a running session is quiet; created blocked, it is quiet while its hook is pending and a stage-1 attach opens the stage', async (t) => {
   const w = await v4World(t)
@@ -281,7 +288,7 @@ test('TB4-WK-ST-10 (updated, A04): a watching task bound to its own task Session
   assert.deepEqual([fires[0].target.sessionId, fires[0].delivery.taskId, w.isCurrent(fires[0])], [SESSION, id, true])
   assert.ok(w.present(fires[0]).includes('the timer reached its deadline') && w.present(fires[0]).includes('React as its title says.'), w.present(fires[0]))
   // The opened reaction step is told on the task lane too (a derived fact, not a second fire notice).
-  assert.ok(lane.some((record) => stepNeedsSession(w.present(record), step.id)), 'the task lane carries the unstaffed reaction step: ' + json(lane.map((record) => w.present(record))))
+  assert.ok(lane.some((record) => taskStepNeedsSession(w.present(record), step.id)), 'the task lane carries the unstaffed reaction step with task-callable options: ' + json(lane.map((record) => w.present(record))))
   assert.equal(w.notices.length, mark, 'main is not woken for the watching task\'s fire')
   await w.stop()
   assert.equal(w.wakesOf(id, mark).length, 0, 'main gets no follow-up for the bound fired watching task')

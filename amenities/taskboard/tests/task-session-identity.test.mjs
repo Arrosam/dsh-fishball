@@ -23,6 +23,15 @@ function privateOwnership(value) {
   assert.doesNotMatch(text, /"taskSessionId"\s*:/)
   for (const session of [ID.a, ID.b]) assert.ok(!text.includes(session), text)
 }
+/** L06 additive close result: only the closed task's own taskSession.sessionId is exposed; everything else keeps private ownership. */
+function privateCloseOwnership(value, expectedSession) {
+  const { taskSession, ...rest } = value
+  assert.ok(taskSession !== null && typeof taskSession === 'object', 'additive taskSession on close result: ' + json(value))
+  assert.equal(taskSession.sessionId, expectedSession, 'close names the closed task\'s own Session: ' + json(taskSession))
+  assert.ok(!json(taskSession).includes(expectedSession === ID.b ? ID.a : ID.b), 'the other task\'s Session is not exposed: ' + json(taskSession))
+  assert.doesNotMatch(json(taskSession), /"taskSessionId"\s*:/)
+  privateOwnership(rest)
+}
 
 async function pair(w) {
   const out = await w.add([{ ...CARD, procedure: PROCEDURE() }, CARD])
@@ -131,8 +140,8 @@ test('T03 closure: no first binding on a pruning candidate; an existing pair rep
   assert.equal((await bind(w, retained, ID.b)).ok, true)
   await w.ok({ id: oldest, status: STATUS.dropped })
   w.advance(TEST_INTERVAL_MS)
-  privateOwnership(await w.ok({ id: retained, status: STATUS.dropped }))
-  privateOwnership(await w.ok({ id: retained, status: STATUS.done }))
+  privateCloseOwnership(await w.ok({ id: retained, status: STATUS.dropped }), ID.b)
+  privateCloseOwnership(await w.ok({ id: retained, status: STATUS.done }), ID.b)
   await w.tick()
   checkCard(w, retained, ID.b)
 

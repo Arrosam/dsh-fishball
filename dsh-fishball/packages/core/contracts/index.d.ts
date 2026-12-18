@@ -34,7 +34,7 @@
  * - Hand-over identity (2026-12-18, Q04): the board port's `taskStanding`, re-read before every hand-over to a task.
  * - Withdraw before closing (2026-12-19, C07): `fishballInstance.taskCards`, the board's withdrawal of a closing task's cards (below).
  * - Approved close archive (2026-12-19, L03): `taskSessions.archive`, the board-only native archive of a task's own Session.
- * - Controlled reopen (2026-12-19, L07): `taskSessions.reopen`, the board-only unarchive and same-id resume of a closed
+ * - Controlled reopen (2026-12-19, L07/L08): `taskSessions.reopen`, the board-only unarchive and same-id resume of a closed
  *   task's original Session before the board commits its new generation and instruction.
  */
 export type {
@@ -148,6 +148,19 @@ export interface FishballInstance extends FishballTargetBound {
    * blank task id is `wake-invalid`. `restoreInput(taskId, restore = true)` is board-only too: `true` returns the held
    * same-generation foreign input on a refused or overtaken close, `false` discards it when the close stands; a
    * non-boolean `restore` is `wake-invalid`.
+   * L06 additive `stopActivity(taskId)`: board-only (same traced caller check); stops the task's original Session's
+   * current live activity (a running Agent is cancelled with a hook cause and its inbox discarded, then idleness is
+   * awaited) without starting a turn, and answers `{ok: true, taskId, sessionId, stopped}`: `stopped` true when a
+   * running Agent was cancelled, false for an idle or cold Session; `sessionId` is null when the task has no bound
+   * Session or its Session is cold (no live Agent), and the bound Session id when a live Agent answered.
+   * `archiveTask(taskId)`: board-only; first retires this task generation's pending wake records and awaiting
+   * continuation in core's wake queue (stamped with `{taskId, generation}`; other tasks, generations and main stay),
+   * then force-archives the task's original Session through DSH's native `workspaceRegistry.archiveSession(sessionId,
+   * {stopActivity: true})` and reports whether DSH's `archivedSessionIds` now names it: `{ok: true, taskId, sessionId,
+   * generation, cleared: {pending, continuation}, archive: {attempted, archived, code?}}`; a rejected/failed archive or
+   * a missing id in the archive list is `archived: false` with a code, and no registry or no bound Session is
+   * `attempted: false`. Both validate a non-blank task id (`wake-invalid` otherwise) and refuse a non-board caller
+   * `wake-invalid` before any read or effect.
    * L03 additive `archive({taskId, sessionId})`: board-only (the same traced caller check, else `wake-invalid` before
    * any registry call); blank ids are `wake-invalid`. It archives the task's original committed Session id with DSH's
    * workspaceRegistry `archiveSession(sessionId, {stopActivity: true})` and then verifies `archivedSessionIds` names
@@ -155,17 +168,7 @@ export interface FishballInstance extends FishballTargetBound {
    * `{ok: false, code, taskId, sessionId}` with `archive-unavailable` (no registry), `archive-failed` (the call
    * rejected) or `archive-unverified` (the id is not listed afterwards). DSH's forced archive stops the Session's
    * running turn, jobs, subagents and active matching schedules; paused and ended schedules keep their native state.
-   * L07 additive `reopen({taskId, sessionId})`: board-only (the same traced caller check, else `wake-invalid` before
-   * any side effect); blank ids are `wake-invalid`. It re-reads the held port's committed binding and `taskStanding`:
-   * the task must still be closed, not closing, and bound to that original Session id. It verifies the stored log exists
-   * with that task's header and admitted brief credential, unarchives only that id with
-   * `workspaceRegistry.unarchiveSession(sessionId)` and explicitly resumes the same id through the task role
-   * composition at main's current model and effort, without creating a replacement Session. It answers
-   * `{ok: true, taskId, sessionId}` only after that resume succeeds; otherwise `{ok: false, code, taskId, sessionId}`
-   * with a non-empty code (`reopen-log-missing`, `reopen-mismatch`, `reopen-closing`, `reopen-not-closed`,
-   * `reopen-unavailable`, `reopen-failed`), never changing the board, whose closed admission still refuses input.
-   * The instruction and new generation are the board's own later commit; this capability neither sends an instruction
-   * nor edits/creates/pauses/deletes DSH schedules.
+   * L07/L08 controlled reopen is documented on `reopen` below.
    */
   readonly taskSessions?: {
     /** S04a: deterministic reserved Session id of one item (`requestId`, `position`) of one host request; pure. */
@@ -173,13 +176,38 @@ export interface FishballInstance extends FishballTargetBound {
     create(request: { readonly taskId: string; readonly brief: readonly TaskBriefBlock[] }): Promise<{ readonly sessionId: string; readonly handle: { readonly agent: { readonly id: string }; dispose(): Promise<void> } }>
     withdrawInput?(taskId: string): number
     restoreInput?(taskId: string, restore?: boolean): number
+    stopActivity?(taskId: string): Promise<{ readonly ok: true; readonly taskId: string; readonly sessionId: string | null; readonly stopped: boolean }>
+    archiveTask?(taskId: string): Promise<{
+      readonly ok: true
+      readonly taskId: string
+      readonly sessionId: string | null
+      readonly generation: number
+      readonly cleared: { readonly pending: number; readonly continuation: boolean }
+      readonly archive: { readonly attempted: boolean; readonly archived: boolean; readonly code?: string }
+    }>
     archive?(request: { readonly taskId: string; readonly sessionId: string }): Promise<
       { readonly ok: true; readonly taskId: string; readonly sessionId: string; readonly archived: true }
       | { readonly ok: false; readonly code: string; readonly taskId: string; readonly sessionId: string }
     >
-    reopen?(request: { readonly taskId: string; readonly sessionId: string }): Promise<
-      { readonly ok: true; readonly taskId: string; readonly sessionId: string }
-      | { readonly ok: false; readonly code: string; readonly taskId: string; readonly sessionId: string }
+    /**
+     * L07/L08: board-only controlled owner reopen of a closed task's original committed Session. `taskId`,
+     * `sessionId` and `generation` are the closed card's binding and generation the owner saw; the held board
+     * must still name exactly that pair and generation, not closing. Core verifies the stored original log (its
+     * header, task folder and first-brief credential) before unarchiving, unarchives through DSH's native
+     * `workspaceRegistry.unarchiveSession`, then explicitly resumes that same ID (never creating a replacement),
+     * applying main's current model selection before resolving. An Agent still live from before the close is
+     * disposed first so the persisted log is loaded again. The next generation is `generation + 1`; ordinary
+     * delivery remains refused while restoration is in doubt because the board has not committed the open card.
+     * Resolves `{ok: true, taskId, sessionId, generation}` after the explicit resume succeeded, or
+     * `{ok: false, taskId, sessionId, code}` with a `TASK_SESSIONS.reopenError` code; it never creates a
+     * replacement Session or queues input. A missing/mismatched log fails before unarchiving; a failed resume
+     * later restores the native archive it lifted. Non-board callers are `wake-invalid` before any read or effect;
+     * blank ids or an invalid generation are `wake-invalid` too. This shared capability serves both accepted (L07)
+     * and dropped (L08) closed tasks; the board's own later commit sends the instruction and opens the card.
+     */
+    reopen?(request: { readonly taskId: string; readonly sessionId: string; readonly generation: number }): Promise<
+      { readonly ok: true; readonly taskId: string; readonly sessionId: string; readonly generation: number }
+      | { readonly ok: false; readonly taskId: string; readonly sessionId: string; readonly code: string }
     >
     /**
      * S04a: reentrant handoff of one journaled item under its reserved `sessionId` (`reserve` of the same
