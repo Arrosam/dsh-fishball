@@ -8,6 +8,7 @@ import path from 'node:path'
 import { FISHBALL_HOST } from 'fishball-shared/instance-follower'
 import { rowModule } from 'fishball-test-helpers/bind'
 import { until } from 'fishball-test-helpers/wait'
+import { archiveStandIn } from '../l03/archive-standin.mjs'
 
 export const row = await rowModule(path.join(import.meta.dirname, '..', '..', 'index.js'))
 const STAMP = Object.freeze({ at: 1 })
@@ -52,6 +53,7 @@ export function rowCore({ taskRecoverable = () => true } = {}) {
     }),
     taskPort: Object.freeze({ register(port) { state.port = port; return () => { if (state.port === port) state.port = undefined } } }),
     taskTools: Object.freeze({ register: (tools, definition) => tools.register(definition) }),
+    taskSessions: archiveStandIn().taskSessions,
     taskCards: Object.freeze({ isOpen: () => false, withdrawTask: async (taskId) => ({ ok: true, taskId, cards: [] }) }),
     ui: Object.freeze({ targets: Object.freeze({ list: () => ({ version: 1, targets: [] }), onChange: () => () => {} }) }),
     bridge: () => Object.freeze({ supports: () => false, call: async () => ({ ok: false }) }),

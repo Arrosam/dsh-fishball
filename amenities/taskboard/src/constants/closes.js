@@ -2,8 +2,20 @@
 export const END_REASON = Object.freeze({ detached: 'detached', released: 'released', retired: 'retired', dropped: 'dropped', closed: 'closed' })
 /** What a close did to each session; `unknown`: a close a restart interrupted between its detach and its record. */
 export const SESSION_OUTCOME = Object.freeze({ released: 'released', stopped: 'stopped', detached: 'detached', failed: 'failed', unknown: 'unknown' })
-/** L00: the close journal's early phase, written after the qualification check and before the first asynchronous stop. */
-export const CLOSING = Object.freeze({ phase: Object.freeze({ closing: 'closing' }) })
+/**
+ * L00: the close journal's early phase, written after the qualification check and before the first asynchronous stop.
+ * L03: an approved task Session's archive is a staged step after the work-session releases; a journal left in
+ * `archiving` or `archive-failed` names an unfinished close that recovery must not report as complete.
+ */
+export const CLOSING = Object.freeze({
+  phase: Object.freeze({ closing: 'closing', archiving: 'archiving', archiveFailed: 'archive-failed' }),
+})
+/** L03: the approved task Session's archive stage recorded in the close journal and the approval result. */
+export const TASK_ARCHIVE = Object.freeze({
+  outcome: Object.freeze({ pending: 'pending', archived: 'archived', failed: 'failed' }),
+  /** Fallback failure code when the archive capability is absent or throws without a typed code. */
+  failure: 'archive-failed',
+})
 /**
  * L06: the trusted entry that decided a close, recorded from the code path (never from task text or tool arguments)
  * so a later decision (L11's notice, L09's recovery) can tell an owner's Drop from the main tool's close.

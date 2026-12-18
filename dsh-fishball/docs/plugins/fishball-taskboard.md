@@ -72,6 +72,7 @@ Project = { id: 'p_default' | 'p_<uuid>', name, parent_project_id: string | null
 Task    = { id: 't_<uuid>', kind: 'work' | 'watching', project_id, title, note, status, version, createdAt, updatedAt,
             blockedReason?: 'waiting_for_owner', block?, review?, procedure?,
             additions?: [{ id: 'ad_<uuid>', text, at }],  // ordered requirement additions after the brief (B06)
+            latestReport?: { text, at },  // the task's latest published report, replaced only by another publish (U12)
             watch?,                 // watching tasks only: {id: 'wa_…', hookId, title, kind, state: 'armed'|'fired', armedAt, dueAt?, taskId?, firedAt?}
             migratedFrom?: 'todo' } // a v3.2 todo task, until its first status change (§8)
 Binding = { bindingId, taskId, targetId, endpointEpoch, sessionId, title, attachedAt,
@@ -170,6 +171,7 @@ returns the new `revision`. An unknown key is refused first, before any other ch
 | `taskboard_write_watch_hook` | `instruction`, `taskId?` (arm or re-arm that watching task: only its own task Session may, A02, so main's is `task-not-owned` before the subagent starts), `sourceTaskId?` (with `taskId`) | `{ok, revision, hook, task?}` (§3 Saved watches) |
 
 TaskView = Task (with `kind`) + `project_path`, `sessions:[{bindingId, targetId, endpointEpoch, sessionId, title, state, lastReport?}]`,
+`latestReport?` (the task's own published latest report, absent until one is published),
 `review?` (`{id, whatToReview, howToVerify}` while awaiting review), `allowed` (the statuses a manual
 change may pick now, §3.1; `[]` while locked), `lock?` (`{code, hint}` while a waiting, running or
 unknown session locks the status), `wake: {state, reason, nextAt?, lastAt?}` (`state`
@@ -252,7 +254,7 @@ The board tells main from a task by the identity core hands each role setup (`ma
 
 A task Session gets only the operations in `TASK_OPERATIONS` (`src/task-entries.js`), registered through core's
 `taskTools.register` (S02: `taskId` required and equal to the caller's binding). B01 left that table **empty** (the
-owner, 2026-12-18); each own operation is added by its own task, B02's being `taskboard_read_own`, B03's `taskboard_block_own`, L02's `taskboard_submit_own`, A02's `taskboard_watch_own`, B06's `taskboard_append_own` and B07's restricted `taskboard_step`. Every entry passes one guard before its work, in
+owner, 2026-12-18); each own operation is added by its own task, B02's being `taskboard_read_own`, B03's `taskboard_block_own`, L02's `taskboard_submit_own`, A02's `taskboard_watch_own`, B06's `taskboard_append_own`, B07's restricted `taskboard_step` and U12's `taskboard_report_own`. Every entry passes one guard before its work, in
 this order: another Agent than the setup's, or a `taskId` that is not exactly the setup identity's, is
 `task-not-owned`; any argument other than `taskId` and its declared fields (the main tools' card selector `id`, a
 self-declared manager flag) is `invalid-input` naming it; a `status` of `done` or `dropped` is
@@ -271,6 +273,10 @@ post-compaction memo reminder are registered in main's setup only; a task Sessio
 neither its requests nor its first one after a compaction carry another card.
 
 **Incremental append (split task B06).** `taskboard_append {id, text, expectedVersion?}` (main only) and `taskboard_append_own {taskId, text, expectedVersion?}` (a task's own card only; another id is `task-not-owned` before any write) append one ordered requirement addition without replacing the brief, the owner's words or the note. All checks run in one write: unknown keys and nonblank `text` (`invalid-input` naming the key or `text`), then the open card at `expectedVersion` (`not-found`, `stale`, `TASK_CLOSED`). Success stores `{id: 'ad_…', text, at}` on `task.additions` in commit order and raises the task version; the card view lists them after the original requirements. Each committed addition of a card with its own task Session creates one task-addressed queue fact (`recipient: task`, key `addition:<additionId>`, never main), published like any board fact. The task's next input carries only the not-yet-delivered additions in commit order, each as one text block of its exact text (no brief, owner words or other task); while its current turn runs the queue waits, and after a batch is admitted a later append delivers only the new additions. An ordinary `taskboard_update` note edit creates no addition and queues nothing. A refusal writes no addition, version, activity or queue fact.
+
+**Latest report (split task U12).** `taskboard_report_own {taskId, text, expectedVersion?}` is the task-role entry's explicit report publish. Its `taskId` is the caller's verified bound card (core's S02 guard and task-entries.js; never inferred from a session list or its order), and unknown keys, a non-string `taskId` or blank `text` are `invalid-input`. All checks run in one board write: the open card at `expectedVersion` (`not-found`, `stale`, `TASK_CLOSED`), then `task.latestReport = {text, at}` replaces only that task's previous latest report (exact text kept; no history or list) and raises the task version. Ordinary updates (note, title, status, procedure, owner decisions) spread the task and never create, replace or clear it; cards saved before U12 carry no `latestReport` and none is fabricated from notes, reviews, chat, sessions, activity or tool results. A refusal writes nothing. Success answers `{ok: true, task}` like `taskboard_read_own`, and the board view includes `latestReport` on open and closed cards. The card shows only the latest report text (with its task identifier for selection) in the open card and in the closed condensed row's details, even when there is no note; no transcript or old reports are shown.
+
+**Report navigation (split task U13).** The report on a card is its own native button, outside the card's quote action: Enter or Space opens it, a click stops at the entry and never quotes the task. The browser first asks `GET /api/fishball-taskboard/task-session?taskId=<taskId>` (owner-only connection.fetch, `service.js` `taskSession`), which reads only that card's committed `taskSessionId` from the board document and answers `{ok: true, taskId, sessionId}`; a missing/blank task id is 400 `invalid-input`, and an unknown card or a card without a current task-session binding is 409 `TASK_SESSION_UNAVAILABLE`. Nothing is located from work sessions, task titles or report text, and a refusal or failed lookup shows one outcome line and changes no session. Only the latest click's answer is used, and an unmounted board ignores it. The verified `{taskId, sessionId}` is passed to fishball-page's client service `fishballPageView.openTask`; it is a separate approved target, never the manager id. The page reuses `ctx.uiWorkspace.openSession`, supersedes any earlier pending selection, and marks the page ready only when the gate is protected and the actually displayed session is either the manager or that approved task session (`data-fishball-main-view` marks the manager view). Approved task views keep DSH's native conversation presentation and composer; the main-only process hiding, history-preview hiding and manager chat filters do not apply there. A task session is never registered as main, and the board tab and its header entry remain main-only. The page's explicit return to main (its Fishball footer control, or any selection of the manager) clears the approved target and reuses the manager selection and history subscription. Acceptance of the browser navigation and direct send is deferred to the batch run with U12's report rendering.
 
 **Own block (split task B03).** `taskboard_block_own {taskId, block: {reason, hook}, expectedVersion?}` blocks the
 caller's own card, never another: the outer `taskId` is the guard's, `block.hook.taskId` only names the task waited
@@ -350,6 +356,7 @@ sessions}`, `task` the own card view). Refusals change nothing.
 | Block its own card with one time or dependency hook (`taskboard_block_own`) | no | yes (B03), or on its own open question card (C04) |
 | Create tasks, Projects, procedures, memos (`taskboard_add`, `_project`, `_procedure`, `_memo`) | yes | no |
 | Update any task (`taskboard_update`), incl. done and dropped under §3.1 (an `awaiting_review` task is approved by the owner only) | yes | no (own block: `taskboard_block_own`, B03; own append: `taskboard_append_own`, B06) |
+| Publish the latest report on a card (`taskboard_report_own`) | no | own open card only (U12) |
 | Request acceptance (`awaiting_review` with a review) | yes | own card only (`taskboard_submit_own`, L02) |
 | Drop a task (`taskboard_update` dropped), delete a Project (`taskboard_project` delete with `confirm_token`) | yes | no |
 | Approve a review, send back, reopen (the owner's HTTP routes only) | no | no |
@@ -455,6 +462,26 @@ detach commit journals every planned session (`closing`); a restart before the r
 them once in Fishball's close notice, a session whose release was pending as `unknown`, and never
 repeats a stop or release.
 
+**Approved close archive (split task L03).** Only an owner Approve of the whole task (not a step
+review, and only once its version, review and final procedure checks pass and its status change
+applies) closes the task Session as well as its workers. After the work-session releases, the
+close calls core's board-only `fishballInstance.taskSessions.archive({taskId, sessionId})` with the
+original committed task Session id; core first retires that task generation's queued wakes and continuation
+(the same `retireDelivery` path L06 uses for abandonment) and then calls DSH's
+`workspaceRegistry.archiveSession(sessionId, {stopActivity: true})` and verifies the id is listed
+in `archivedSessionIds` afterwards. DSH stops the Session's running turn, jobs, subagents and
+active matching schedules natively; paused and ended schedules are left to their native lifecycle
+and are never paused, resumed, rebuilt or deleted by the board. The detach commit records the
+archive stage as `archive: {sessionId, outcome: 'pending'}` with the work-session outcomes; just
+before the call the journal records `phase: 'archiving'`, and on success records `outcome: 'archived'` and
+clears the journal with the final record. A refused, unavailable or unverified archive leaves the
+task done but the close incomplete: the approval rejects with `TASK_ARCHIVE_INCOMPLETE` and the
+journal keeps `phase: 'archive-failed'` and `archive: {sessionId, outcome: 'failed', code}` (the
+answer carries `sessionId`, `outcome: 'failed'` and `archiveCode`); close
+recovery does not clear or report a pending/failed archive as complete. On success the owner
+approve answer carries `archive: {sessionId, outcome: 'archived'}`; step approvals and stale
+approvals never archive the task Session and leave other tasks untouched.
+
 **Closing admission (split task L00).** After the close's qualification check passes and before its first
 asynchronous stop, a whole-task close writes a durable early marker in `closing` (`phase: 'closing'`, the
 task's committed Session binding and generation, no session outcomes yet); a refusal before the detach
@@ -488,7 +515,7 @@ cancelled with a hook cause, its inbox discarded, and idleness awaited; `{ok: tr
 cards (`taskCards.withdrawTask`) while the task still owns its binding; a late answer is refused `expired`. The
 work sessions then follow the shared stop → detach commit → release order above (each binding stopped by its
 `targetId` and `endpointEpoch`, released only after detach when its stop succeeded; a failed release leaves the
-outcome `stopped`, never `released`). When the detach commit stands, core's board-only
+outcome `stopped`, never `released`). When the detach commit stands for an abandonment close, core's board-only
 `taskSessions.archiveTask(taskId)` first retires this generation's queued wakes and `awaitingRequest` continuation
 (`delivery {taskId, generation}`; other tasks, generations and main stay untouched; replays of the retired keys
 cannot re-queue) and then calls DSH's native `workspaceRegistry.archiveSession(sessionId, {stopActivity: true})`,
@@ -620,8 +647,11 @@ or its review ID, never the board revision. Edits to unrelated tasks do not inva
   is refused (the task is `in_progress` now) and queues no second notice. A Project move or a title or note
   edit does not make it refuse.
 - **Approve** (`POST …/approve {taskId, expectedVersion, reviewId, feedback?}`): the same review and
-  session checks as Send back, plus the task version; then `done` via the shared close and one
-  information-only notice in Fishball's next wake.
+  session checks as Send back, plus the task version; then `done` via the shared close (L03: its
+  original task Session archived with `stopActivity: true` and verified, answer `archive` when so)
+  and one information-only notice in Fishball's next wake. On success the accepted
+  `whatToReview`/`howToVerify` stay readable as `approvedReview`; a failed archive rejects
+  `TASK_ARCHIVE_INCOMPLETE` with the unfinished close journal kept.
 - There is no hard delete of a task: an abandoned task is dropped and keeps its history.
 
 ## 4. The UI (Fishball page only)
@@ -684,6 +714,11 @@ Reopen, Send back and deleting a Project. The approved mockup is the
   as a Markdown blockquote of the sent message. A click never sends, never navigates and never
   changes the task; a refusal says "Can't add a quote to this composer right now." Fishball's guide
   says how to read such a quote (§3).
+- **Latest report.** A card (open or closed details) with a published report shows its one latest
+  report as a native button. Clicking it, or pressing Enter/Space while it has focus, looks up that
+  card's current task-session binding by task id and opens that session in Fishball's page so the owner
+  can speak to it directly; an invalid, missing or unlisted binding shows a refusal line and never
+  opens another task or main. The button does not quote the card (U13).
 - **Drop** (open cards) and **Reopen** (closed tasks): a quiet icon button that becomes **Cancel** in
   the very same slot while its short confirmation (Drop) or its one-line "Why reopen / how to continue
   (required)" field (Reopen, disabled while it is blank; Enter confirms, Escape cancels) is open (§3.1).
@@ -709,18 +744,20 @@ Reopen, Send back and deleting a Project. The approved mockup is the
 | Route | Body → answer |
 |---|---|
 | `GET /api/fishball-taskboard/board?tz=<IANA>` | the board view (the same value as `taskboard_read` of the whole board); a valid `tz` is stored as the owner's zone |
-| `POST /api/fishball-taskboard/approve` | `{taskId, expectedVersion, reviewId, feedback?}` → `{ok, revision, task, sessions}` (§3.1) |
+| `POST /api/fishball-taskboard/approve` | `{taskId, expectedVersion, reviewId, feedback?}` → `{ok, revision, task, sessions, archive?}` (§3.1; `archive: {sessionId, outcome: 'archived'}` when the whole task's Session was archived) |
 | `POST /api/fishball-taskboard/send-back` | `{taskId, reviewId, feedback}` → `{ok, revision, task}` (§3.1) |
 | `POST /api/fishball-taskboard/drop` | `{taskId, expectedVersion}` → `{ok, revision, task, sessions:[{bindingId, sessionId, targetId, outcome}]}` with outcome `released`, `stopped`, `detached` or `failed` (§3.1) |
 | `POST /api/fishball-taskboard/reopen` | `{taskId, expectedVersion, instruction}` → `{ok, revision, task}` (§3.1) |
 | `POST /api/fishball-taskboard/project/delete` | `{id}` → `{ok, revision, preview}`; `{id, confirm_token}` → `{ok, revision, deleted}` (the shapes of §3 Projects) |
 | `POST /api/fishball-taskboard/settings` | exactly one of `{updaterModel: null|{provider, model}}`, `{resume: true}` |
 | `GET /api/fishball-taskboard/models` | `{ok, models:[{provider, model, providerName, name}]}` (Fishball's own DSH catalog) |
+| `GET /api/fishball-taskboard/task-session?taskId=<id>` | `{ok, taskId, sessionId}`: that card's current committed task-session binding (U13); 400 `invalid-input` for a blank/missing id, 409 `TASK_SESSION_UNAVAILABLE` for an unknown or unbound card |
 | `GET /api/fishball-taskboard/events` | SSE board frames (fallback when the page stream is absent): each frame is the board view itself, carrying `managerSessionId` at its top level (the page stream's frame wraps it as `{managerSessionId, board}`) |
 
 Errors: 400 `invalid-input`/`limit-reached` with `field`, and `DEFAULT_PROJECT`; 404 `not-found` and
 `PROJECT_NOT_FOUND`; 409 `stale`, the transition codes of §3.1, the review codes above and
-`PROJECT_DELETING`; 503 `board-unavailable` without compatible core or with an unwritable board. The
+`PROJECT_DELETING`; 503 `board-unavailable` without compatible core or with an unwritable board, and
+`TASK_ARCHIVE_INCOMPLETE` when an approval cannot archive its task Session (with `sessionId`, `outcome` and `archiveCode`). The
 board is also the page-stream topic `fishball-taskboard`, frame `{managerSessionId, board}`; any
 content change, an empty new Project included, raises the revision and publishes a frame.
 

@@ -182,6 +182,11 @@ window.__ModuleLoader__.load({
         `.${S.noteBox}{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:0}`,
         `.${S.note}{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
         `.${S.clamp}{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}`,
+        // The latest published report: distinct from the note, shown even when there is no note.
+        `.${S.reportBox}{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:0;width:100%;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:none;font:inherit;color:inherit;text-align:left;cursor:pointer}`,
+        `.${S.reportBox}:hover{background:var(--dsw-alias-interactive-bg-hover)}`,
+        `.${S.reportLabel}{font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-secondary)}`,
+        `.${S.report}{display:block;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-primary)}`,
         `.${S.link}{padding:0;border:0;background:none;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-primary);cursor:pointer}`,
         `.${S.toggle}{flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:none;color:var(--dsw-alias-label-tertiary);cursor:pointer}`,
         `.${S.toggle}:hover{background:var(--dsw-alias-interactive-bg-hover)}`,

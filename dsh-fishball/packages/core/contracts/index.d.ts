@@ -33,6 +33,7 @@
  *   its own role setups (main: `registerSetup`; task: `registerTaskSetup` behind `taskTools`).
  * - Hand-over identity (2026-12-18, Q04): the board port's `taskStanding`, re-read before every hand-over to a task.
  * - Withdraw before closing (2026-12-19, C07): `fishballInstance.taskCards`, the board's withdrawal of a closing task's cards (below).
+ * - Approved close archive (2026-12-19, L03): `taskSessions.archive`, the board-only native archive of a task's own Session.
  */
 export type {
   FishballInstanceEvents, InterceptRegistration, InterceptHandler, InterceptControl, InterceptedEvent,
@@ -158,6 +159,13 @@ export interface FishballInstance extends FishballTargetBound {
    * a missing id in the archive list is `archived: false` with a code, and no registry or no bound Session is
    * `attempted: false`. Both validate a non-blank task id (`wake-invalid` otherwise) and refuse a non-board caller
    * `wake-invalid` before any read or effect.
+   * L03 additive `archive({taskId, sessionId})`: board-only (the same traced caller check, else `wake-invalid` before
+   * any registry call); blank ids are `wake-invalid`. It archives the task's original committed Session id with DSH's
+   * workspaceRegistry `archiveSession(sessionId, {stopActivity: true})` and then verifies `archivedSessionIds` names
+   * that id. Resolution is `{ok: true, taskId, sessionId, archived: true}` only after that verification; otherwise
+   * `{ok: false, code, taskId, sessionId}` with `archive-unavailable` (no registry), `archive-failed` (the call
+   * rejected) or `archive-unverified` (the id is not listed afterwards). DSH's forced archive stops the Session's
+   * running turn, jobs, subagents and active matching schedules; paused and ended schedules keep their native state.
    */
   readonly taskSessions?: {
     /** S04a: deterministic reserved Session id of one item (`requestId`, `position`) of one host request; pure. */
@@ -174,6 +182,10 @@ export interface FishballInstance extends FishballTargetBound {
       readonly cleared: { readonly pending: number; readonly continuation: boolean }
       readonly archive: { readonly attempted: boolean; readonly archived: boolean; readonly code?: string }
     }>
+    archive?(request: { readonly taskId: string; readonly sessionId: string }): Promise<
+      { readonly ok: true; readonly taskId: string; readonly sessionId: string; readonly archived: true }
+      | { readonly ok: false; readonly code: string; readonly taskId: string; readonly sessionId: string }
+    >
     /**
      * S04a: reentrant handoff of one journaled item under its reserved `sessionId` (`reserve` of the same
      * `requestId`/`position`). It reads the actual Session store and history: an admitted brief (its exact

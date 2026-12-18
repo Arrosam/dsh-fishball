@@ -59,6 +59,28 @@ export function registerConnToolsContractCases(sdk) {
     }
     assert.equal(settlement(F.settlement), true, 'generic settlements need not carry answers')
   })
+  // C08 (DESIGN §41.1 Q2): an ordinary question answer's custom text has no length cap; the old customChars = 500
+  // cap is removed from both the schema and PAYLOAD_LIMITS/declarations, while review feedback/reason stay 500.
+  caseTest(sdk, 'C08-CONN-TOOLS-01', 'question_answer custom is unbounded', 'question_answer answers[].custom has no maxLength and admits 501 and 10,001 code points in both the tool input and settlement schemas; PAYLOAD_LIMITS exposes no customChars but keeps feedbackChars/reasonChars 500, and index.d.ts declares no customChars', async (mod) => {
+    const compile = await validatorFor(sdk)
+    const tool = mod.toolDefinition(C.answer)
+    assert.ok(tool, 'question_answer is exported')
+    const validate = compile(tool.inputSchema)
+    const settlement = compile(mod.payloadSchemaOf(C.settlement))
+    for (const n of [501, 10_001]) {
+      const answers = [{ id: 'free', selected: [], custom: 'c'.repeat(n) }]
+      assert.equal(validate(answerArgs({ answers })), true, 'question_answer custom length ' + n)
+      assert.equal(settlement({ ...F.settlement, answers }), true, 'settlement custom length ' + n)
+    }
+    const custom = tool.inputSchema.properties?.answers?.items?.properties?.custom
+    assert.ok(custom, 'answers[].custom is declared in question_answer')
+    assert.equal(Object.hasOwn(custom, 'maxLength'), false, 'answers[].custom declares no maxLength')
+    assert.equal(Object.hasOwn(mod.PAYLOAD_LIMITS, 'customChars'), false, 'PAYLOAD_LIMITS no longer exposes customChars')
+    assert.equal(mod.PAYLOAD_LIMITS.feedbackChars, 500, 'plan-review feedback keeps its 500 cap')
+    assert.equal(mod.PAYLOAD_LIMITS.reasonChars, 500, 'reasons keep their 500 cap')
+    const [, text] = declarationText()
+    assert.equal(text.includes('customChars'), false, 'index.d.ts no longer declares customChars')
+  })
   // ---------------------------------------------------------------- NO-DIRECT-TO-USER part 2 (2026-11-30)
   const approvalArgs = (answer) => ({ sessionId: F.sessionId, approvalId: ND.descriptor.approvalId, offerId: ND.descriptor.offerId, answer })
   const decisionAnswer = (decision) => ({

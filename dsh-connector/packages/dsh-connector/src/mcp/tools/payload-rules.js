@@ -91,7 +91,8 @@ function answerItems(items) {
     unique(item.selected, selected)
     if (item.selected.length > PAYLOAD_LIMITS.selectedLabelsPerAnswer) fail(REFUSAL.limitExceeded)
     item.selected.forEach((text, at) => label(text, RULE_TEXT.item(selected, at)))
-    if (has(item, 'custom')) chars(item.custom, PAYLOAD_LIMITS.customChars)
+    // A free-form answer (custom) has no length bound (owner decision Q2, split task C08): long answers
+    // are the owner's words and must reach the session whole, so only its string type is checked.
   })
 }
 

@@ -10,13 +10,13 @@ import { SCHEDULE } from './constants/scheduling.js'
 import { CLOSED_STATUSES, isClosed, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { checkOwnWatch, publicWatch, saveWatch } from './watches.js'
-import { addTasks, appendTask, armWatchingTask, changeMemo, checkUpdateArm, readArgs, updateTask, watchHookArgs } from './board.js'
+import { addTasks, appendTask, armWatchingTask, changeMemo, checkUpdateArm, readArgs, reportTask, updateTask, watchHookArgs } from './board.js'
 import { answeredBlock, checkNoOwnerQuestion, checkOwnBlock, linkedCard, linkedFeedback, openQuestionFor, pendingHook } from './blocks.js'
 import { defaultLimits } from './limits.js'
 import { TASK_SESSION } from './constants/persistence.js'
 import { invalid, isRecord, isTimeZone, nonblank, refusal, refusalValue } from './input.js'
 import { boardStore, boundTask, newId, openTaskIn, sessionsOut, taskIn, toldByAnswer, unpaused } from './board-context.js'
-import { activeBindings, attach, closeBindings, sessionKey, sessionsOf, settleProcedure, unitsOf, withTask, withTasks, zoneOf } from './tasks.js'
+import { activeBindings, attach, closeBindings, hasTaskSession, sessionKey, sessionsOf, settleProcedure, unitsOf, withTask, withTasks, zoneOf } from './tasks.js'
 import { closeNotice, createCloseService } from './close.js'
 import { boardView, taskView } from './view.js'
 import { workersRefusal } from './reviews.js'
@@ -75,6 +75,19 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   function readOwn({ taskId }) {
     const doc = store.read()
     return { ok: true, task: taskView(doc, taskIn(doc, taskId), { stateOf }) }
+  }
+
+  /**
+   * One card's current task-session binding for the owner page's report entry (split task U13). Read by the
+   * task id from the committed board only: a card with no binding is TASK_SESSION_UNAVAILABLE, never a work
+   * session, another card or main. A missing/blank task id is invalid input; an unknown or unbound card is
+   * the same refusal so the browser can show one outcome and navigate nowhere.
+   */
+  function taskSession({ taskId }) {
+    if (!nonblank(taskId)) invalid('taskId')
+    const task = store.read().tasks.find((candidate) => candidate.id === taskId)
+    if (task === undefined || !hasTaskSession(task)) throw refusal(CODE.taskSessionUnavailable, 'taskId')
+    return { ok: true, taskId: task.id, sessionId: task.taskSessionId }
   }
 
   /**
@@ -180,6 +193,15 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    */
   async function appendOwn({ taskId, text, expectedVersion }) {
     await board.write((doc, at) => appendTask(doc, { taskId, text, expectedVersion }, at, newId, { own: true }))
+    return readOwn({ taskId })
+  }
+  /**
+   * A task publishing its latest report on its own card (split task U12). The task board entry guard has already pinned
+   * taskId to the caller's verified binding (S02 + task-entries.js), so a foreign id writes nothing; the write replaces
+   * only that card's previous latestReport (board.js reportTask). Answers its own card as readOwn does.
+   */
+  async function reportOwn({ taskId, text, expectedVersion }) {
+    await board.write((doc, at) => reportTask(doc, { taskId, text, expectedVersion }, at))
     return readOwn({ taskId })
   }
 
@@ -520,7 +542,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   }
 
   return Object.freeze({
-    view, read, readOwn, blockOwn, submitOwn, watchOwn, append, appendOwn, setZone, saveWatchHook,
+    view, read, readOwn, taskSession, blockOwn, submitOwn, watchOwn, append, appendOwn, reportOwn, setZone, saveWatchHook,
     checkWatchHook: (args, author) => watchHookArgs(store.read(), args, author),
     add, recoverHandoffs,
     update: updateTaskTool,

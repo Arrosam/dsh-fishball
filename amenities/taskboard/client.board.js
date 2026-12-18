@@ -219,9 +219,13 @@ window.__ModuleLoader__.load({
       }
 
       /** The manager's board: its screens, disclosures and the owner's one pending action; a card's quote goes into `inputActions` (DSH's composer face) as DSH's own Quote does. */
-      function ManagerBoard({ t, board, lost, closed, recovered, language, inputActions }) {
+      function ManagerBoard({ t, board, lost, closed, recovered, language, inputActions, page }) {
         const [flips, setFlips] = React.useState(() => new Set())
         const [pending, setPending] = React.useState(undefined)
+        // One report navigation at a time: a later click (or unmount) makes an earlier async lookup stale,
+        // so a slow answer can never switch the page away from the owner's newest choice.
+        const reportAttempt = React.useRef(0)
+        React.useEffect(() => () => { reportAttempt.current += 1 }, [])
         const id = React.useId()
         const [sections, setSections] = React.useState(() => new Map())
         const [showCompleted, setShowCompleted] = React.useState(false)
@@ -285,8 +289,27 @@ window.__ModuleLoader__.load({
         const sectionKey = (status) => JSON.stringify([here, status])
         // Open statuses start expanded, closed ones folded; each folder keeps its own choice.
         const sectionOpen = (status) => sections.get(sectionKey(status)) ?? BOARD.open.includes(status)
+        const openReport = (task) => {
+          const attempt = ++reportAttempt.current
+          write.clear()
+          const path = BOARD.route.taskSession + BOARD.taskSessionQuery + encodeURIComponent(task.id)
+          void request(path).then(({ status, body }) => {
+            if (reportAttempt.current !== attempt) return
+            const sessionId = body?.sessionId
+            const valid = status === BOARD.http.ok && body?.ok === true && body.taskId === task.id
+              && typeof sessionId === 'string' && sessionId.trim() !== ''
+            const refuse = () => { if (reportAttempt.current === attempt) write.say({ text: t('openTaskUnavailable'), error: true }) }
+            let opened = false
+            if (valid) {
+              try { opened = page.get(BOARD.pageView.client)?.openTask?.({ taskId: task.id, sessionId }) } catch { opened = false }
+            }
+            void Promise.resolve(opened).then((done) => {
+              if (done !== true) refuse()
+            }, refuse)
+          })
+        }
         const view = {
-          t, clock, pending, busy: write.busy, quote, act, forest, filter: homeFilter, setFilter: setHomeFilter,
+          t, clock, pending, busy: write.busy, quote, act, openReport, forest, filter: homeFilter, setFilter: setHomeFilter,
           openProcedures: () => { setProcedureScope(here); go(BOARD.screen.procedures) },
           openFlow: (taskId) => { setFlowTaskId(taskId); go(BOARD.screen.flow) },
           // Open a board location: a folder, a tile, a row's path (forward, from the top).
@@ -333,7 +356,7 @@ window.__ModuleLoader__.load({
         const note = (notice) => h(Root, { mode: BOARD.mode.view }, h(Notice, notice))
         if (board === undefined) return note({ text: unavailable ? t('unavailable') : lost ? t(closed ? 'closed' : 'lost') : t('loading') })
         if (board.managerSessionId !== sessionId) return note({ text: t('foreign'), extra: { [HOOK.foreign]: true } })
-        return h(ManagerBoard, { t, board, lost, closed, recovered, language, inputActions })
+        return h(ManagerBoard, { t, board, lost, closed, recovered, language, inputActions, page: ctx })
       }
 
       /** The checklist button, only on the manager's conversation: it needs the board's `managerSessionId`, so it holds the feed as a tab does. */
