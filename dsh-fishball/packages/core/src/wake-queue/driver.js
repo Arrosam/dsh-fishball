@@ -746,13 +746,15 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
         throw wakeRefusal(WAKE_REFUSAL.invalid)
       }
       const lane = laneFor(normalized)
+      // Wire the Agent's events first: their listeners act only for a bound Agent, and a throw here then leaves
+      // no binding behind, so a half-wired Agent never takes wakes it could not report (all or nothing).
+      handover.watch(agent)
+      follow(agent)
       lane.bound = Object.freeze({ agent })
       lane.backoffUntilMs = 0
       lane.waitingGate = undefined
       lane.turn = undefined
       agentTargets.set(agent, normalized)
-      handover.watch(agent)
-      follow(agent)
       postLane(lane)
     },
     /** `agent` stops being the target's live binding (a clear or close): nothing more is handed to it. */
