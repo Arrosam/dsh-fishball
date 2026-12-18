@@ -1702,6 +1702,9 @@ window.__ModuleLoader__.load({
       // It is kept apart from `manager` (always main), so the task board and manager presentation never
       // treat a task session as the manager. Only a verified, listed session can be approved here.
       const approved = createCell(null)
+      // The task target whose openSession has not yet been observed on screen; while one is in flight
+      // the page stays unready instead of falling back to the main view.
+      let opening = null
       let selectionGeneration = 0
       let disposed = false
       let lookup = null
@@ -1731,6 +1734,7 @@ window.__ModuleLoader__.load({
         const shown = source.getSnapshot().key
         const task = approved.get()
         const mainId = manager.get()
+        if (opening !== null) return task !== null && shown === task.sessionId ? PAGE.view.task : PAGE.view.none
         if (task !== null && shown === task.sessionId) return PAGE.view.task
         if (mainId !== null && shown === mainId) return PAGE.view.main
         return PAGE.view.none
@@ -1756,6 +1760,7 @@ window.__ModuleLoader__.load({
         selectFailed.set(false)
         // Explicit return to main: drop any approved task target and supersede a pending selection.
         approved.set(null)
+        opening = null
         selectionGeneration += 1
         const generation = selectionGeneration
         ctx.layout.selectPanel(null)
@@ -1779,30 +1784,55 @@ window.__ModuleLoader__.load({
         const mainId = manager.get()
         if (!nonblank(taskId) || !nonblank(sessionId) || mainId === null || sessionId === mainId) return false
         if (!listed(sessionId)) return false
-        approved.set(Object.freeze({ taskId, sessionId }))
+        const mine = Object.freeze({ taskId, sessionId })
+        approved.set(mine)
         selectionGeneration += 1
         ctx.layout.selectPanel(null)
-        if (!shows(sessionId)) {
+        if (shows(sessionId)) {
+          opening = null
+        } else {
+          opening = mine
           let pending
           try {
             pending = ctx.uiWorkspace.openSession(sessionId)
           } catch {
-            if (approved.get()?.taskId === taskId && approved.get()?.sessionId === sessionId) approved.set(null)
+            if (approved.get() === mine) approved.set(null)
+            if (opening === mine) opening = null
             mark()
             return false
           }
           // DSH's real openSession is synchronous; a test/renderer double may return a promise. Handle
           // both so a refusal never leaves the target approved or reports success.
           if (pending !== null && typeof pending === 'object' && typeof pending.then === 'function') {
-            const mine = () => approved.get()?.taskId === taskId && approved.get()?.sessionId === sessionId
+            const stillMine = () => approved.get() === mine
             return Promise.resolve(pending).then(() => {
-              if (!disposed && mine()) mark()
-              return !disposed && mine()
+              if (disposed) return false
+              if (!stillMine()) return true
+              if (!shows(sessionId)) {
+                approved.set(null)
+                if (opening === mine) opening = null
+                mark()
+                return false
+              }
+              if (opening === mine) opening = null
+              mark()
+              return true
             }, () => {
-              if (!disposed && mine()) { approved.set(null); mark() }
+              if (disposed) return false
+              if (!stillMine()) return true
+              approved.set(null)
+              if (opening === mine) opening = null
+              mark()
               return false
             })
           }
+          if (!shows(sessionId)) {
+            if (approved.get() === mine) approved.set(null)
+            if (opening === mine) opening = null
+            mark()
+            return false
+          }
+          opening = null
         }
         mark()
         return true
@@ -1857,7 +1887,9 @@ window.__ModuleLoader__.load({
         watchHistory(target)
         const shown = target !== null && shows(target)
         if (shown) selectFailed.set(false)
+        if (opening !== null && shows(opening.sessionId)) opening = null
         const view = viewOf()
+        if (view === PAGE.view.main && approved.get() !== null && opening === null) approved.set(null)
         const isReady = view !== PAGE.view.none && gate.get() === GATE.protected
         const root = document.documentElement
         root.toggleAttribute(PAGE.mainView, view === PAGE.view.main)
