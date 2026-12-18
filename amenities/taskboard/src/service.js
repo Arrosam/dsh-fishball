@@ -179,7 +179,9 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    * Main's explicit requirement addition (split task B06): append one text entry after the brief in commit order,
    * leaving brief, owner words and note untouched. The card is the target (id); a closed card is TASK_CLOSED. A
    * task with its own Session gets one task-addressed queue fact keyed by the addition id, so only undelivered
-   * additions are handed over, in order, and an admitted batch is never sent again. Returns the addition and the card.
+   * additions are handed over, in order, and an admitted batch is never sent again. A task awaiting its final
+   * review returns to in_progress in this same write and its old review id is refused (L10, board.js appendTask).
+   * Returns the addition and the card.
    */
   async function append(args) {
     const done = await board.write((doc, at) => appendTask(doc, args, at, newId))

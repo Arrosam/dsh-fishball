@@ -247,6 +247,9 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn }, turn
         }
         const toTask = toTaskOnly(wake)
         const ownTurn = laneTurn(task, turn, toTask)
+        // L10: an addition still pending on its task-addressed edge is itself the input that will resume the task;
+        // the turn that ended before it was handed over must not add a second, generic follow-up.
+        const additionPending = wake.pendingKey?.startsWith(SCHEDULE.notice.addition) === true
         // A new edge at a completed turn end of its own lane joins that turn's follow-up below; any other is told now
         // (a reopened procedure's new edges for main wait for main's next follow-up instead).
         if (fresh && ownTurn === undefined && (toTask || !reopening)) {
@@ -268,7 +271,7 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn }, turn
             restart.delete(id)
             if (!doc.paused && !isStopped(doc, task.id) && recoverTask(task)) recovery ??= newId(SCHEDULE.notice.wake)
           }
-          if (ownTurn !== undefined || !toTask || recovery !== undefined) {
+          if ((ownTurn !== undefined && !additionPending) || !toTask || recovery !== undefined) {
             const lane = toTask ? ownDue : due
             lane.push({ id, edge: wake.edge })
           }

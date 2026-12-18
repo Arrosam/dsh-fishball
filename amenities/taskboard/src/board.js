@@ -11,13 +11,13 @@ import { FACT_RECIPIENT, SCHEDULE } from './constants/scheduling.js'
 import { checkFields, checkVersion, invalid, isRecord, nonblank, refusal, revisedTask, taskText, transitionError, trimmedText } from './input.js'
 import { HOOK, normalizeBlock } from './blocks.js'
 import { transitionRefusal } from './rules.js'
-import { normalizeReview } from './reviews.js'
+import { normalizeReview, reviewOf } from './reviews.js'
 import { armWatch, checkWatchAuthor, firedWatch } from './watches.js'
 import { projectById, projection, resolveProject } from './projects.js'
 import { rearmed, snapshotOf } from './procedures.js'
 import { DEFAULT_LIMITS } from './limits.js'
 import { NO_OWNER_WORDS } from './owner-words.js'
-import { hasTaskSession, withNotice } from './tasks.js'
+import { hasTaskSession, withNotice, withTasks } from './tasks.js'
 
 const BRIEF_FIELDS = Object.freeze(['goal', 'criteria', 'background'])
 
@@ -285,13 +285,23 @@ export function appendTask(doc, args, at, newId, { own = false } = {}) {
   checkVersion(previous, args.expectedVersion)
   if (isClosed(previous)) throw refusal(CODE.taskClosed, field)
   const addition = { id: newId(ID.addition), text: args.text, at }
-  const task = revisedTask(previous, { additions: [...(previous.additions ?? []), addition] }, at)
+  // L10: only a task's own pending final review (reviewOf) is invalidated by an appended requirement; an
+  // awaiting_review status derived from a procedure step keeps its step review. Returning to in_progress in this
+  // same commit uses withTasks' status-change cleanup to drop task.review and record the closed review, so a
+  // decision carrying the old review id can no longer pass ownerClose's pre-write recheck.
+  const awaitingFinal = reviewOf(previous) !== undefined
+  const task = revisedTask(previous, {
+    additions: [...(previous.additions ?? []), addition],
+    ...(awaitingFinal ? { status: STATUS.inProgress } : {}),
+  }, at)
   const revised = withRevised(doc, index, previous, task)
+  const committed = awaitingFinal ? withTasks(doc, revised.doc.tasks, { at }) : revised.doc
   // Without a task Session there is no task lane to address; the card keeps the addition and main is not woken.
-  if (!hasTaskSession(task)) return { doc: revised.doc, task, addition }
+  const finalTask = committed.tasks[index]
+  if (!hasTaskSession(finalTask)) return { doc: committed, task: finalTask, addition }
   const noticeId = SCHEDULE.notice.addition + addition.id
-  const notice = { noticeId, taskIds: [task.id], additionId: addition.id, text: addition.text, wake: true, recipient: FACT_RECIPIENT.task }
-  return { doc: withNotice(revised.doc, notice), task, addition }
+  const notice = { noticeId, taskIds: [finalTask.id], additionId: addition.id, text: addition.text, wake: true, recipient: FACT_RECIPIENT.task }
+  return { doc: withNotice(committed, notice), task: finalTask, addition }
 }
 /**
  * One task's latest report (split task U12): an explicit publish replaces only this task's previous report, in commit
