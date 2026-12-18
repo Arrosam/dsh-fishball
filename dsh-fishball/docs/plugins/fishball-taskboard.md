@@ -226,7 +226,7 @@ registers nothing for tasks.
 | Request acceptance (`awaiting_review` with a review) | yes | no (own submit: L02) |
 | Drop a task (`taskboard_update` dropped), delete a Project (`taskboard_project` delete with `confirm_token`) | yes | no |
 | Approve a review, send back, reopen (the owner's HTTP routes only) | no | no |
-| Attach / detach any session (`taskboard_attach`, `_detach`) | yes | no (own work sessions via core: W01) |
+| Attach / detach any session (`taskboard_attach`, `_detach`) | yes | no (own work sessions via core: W01, not yet mounted into task Sessions) |
 | Steps (`taskboard_step`), watch hooks (`taskboard_write_watch_hook`) | yes | no (own watch: A02) |
 
 ### Projects
