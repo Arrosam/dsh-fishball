@@ -57,12 +57,10 @@ import { HOST, LOG as EVENTS_LOG } from '../events/constants.js'
 import { createEvents, messageIdOf, openLedger } from '../events/index.js'
 import { acceptId, openRecords } from '../identity/index.js'
 import { createWebCallback } from '../link/web-callback.js'
-import { hasManagerMailGuard } from '../manager/mail-guard.js'
 import { isLegacyScheduleOccurrence } from '../manager/legacy-schedule.js'
-import { MAIL_WAKE } from '../manager/mail-wake.js'
 import { isPluginNoticeFrom } from '../manager/notice-source.js'
 import { registerMessageTools } from '../manager/message-user.js'
-import { createManagerService } from '../manager/service.js'
+import { createManagerService, RETIRED_MAIL } from '../manager/service.js'
 import { createManagerSession } from '../manager/session.js'
 import { PENDING_REQUESTS, watchPendingRequests } from '../manager/pending-requests.js'
 import { attachPrivateSkills } from '../manager/skills.js'
@@ -94,6 +92,11 @@ const WAKE = Object.freeze({
   heartbeatView: 'fishball/heartbeat-view',
   persistence: 'sessionPersistence', read: 'read', recovery: 'recovering the wake queue', projection: 'applying a wake outcome',
 })
+/**
+ * DSH's durable inbox splice (dsh-agent `agent/inbox/spliced`, `{target, start, removedCount, inserted,
+ * outcome}`) as legacyEvidence replays it: its two inboxes and the outcome of an explicit removal.
+ */
+const INBOX_SPLICE = Object.freeze({ event: 'agent/inbox/spliced', target: Object.freeze({ turn: 'next-turn', step: 'next-step' }), canceled: 'canceled' })
 
 
 /**
@@ -148,7 +151,7 @@ export async function apply(ctx, config) {
   // decision (wake-queue/channels.js). `isDirectInput` is the driver's classification port.
   const channels = createDirectChannels(ctx)
   const driver = createWakeDriver({ queue, now, activate: () => session.activate(), logger: ctx.logger(WAKE_DRIVER.log.name), isDirectInput: channels.isDirect })
-  const service = createManagerService(ctx, { queue, turns: driver, channels, migration, hasMailGuard: hasManagerMailGuard, journal })
+  const service = createManagerService(ctx, { queue, turns: driver, channels, migration, journal })
   let published
   const session = createManagerSession(ctx, {
     setup: service.setup, model: () => setting('model'),
@@ -157,8 +160,7 @@ export async function apply(ctx, config) {
       questions.prepare(live)
       removeLegacyCopies(live, ledger)
     },
-    async prepareMailWake(live) {
-      await service.prepareMailWake(live)
+    async prepareRestored(live) {
       if (!legacy?.length) return
       // This hook is awaited before the host releases either restored inbox, even on a native open.
       const evidence = legacyEvidence(legacy, restoredMessages(live), live.session.snapshotEvents())
@@ -167,7 +169,6 @@ export async function apply(ctx, config) {
       if (imported.length) await ctx.get(WAKE.persistence).flush()
     },
     async published(live) {
-      await service.published(live)
       if (!session.ownsSession(live.id)) return
       published = live
       driver.bind(live)
@@ -287,7 +288,6 @@ export async function apply(ctx, config) {
   }))
 
   // Install all settlement handlers before even native session creation can request a replay.
-  driver.registerSource(service.mailWakeSource)
   driver.registerSource(pluginNotices(ctx, () => published))
   driver.registerSource(connectorSourceView(events.wakeSource))
   for (const source of questions.wakeSources) driver.registerSource(source)
@@ -330,8 +330,7 @@ export async function apply(ctx, config) {
       [SEAM_TARGETS.member]: targets.service,
     }),
   })
-  // Install the native resume hook as soon as its contributions are registered. Waiting for
-  // target convergence first could allow a native resume to run without the mail guard.
+  // Install the native resume hook as soon as its contributions are registered.
   await session.start()
   // Before app ready, converge the parent's epoch so the hosted attach cannot probe a record
   // core is about to retire (the instance waits for childReadiness).
@@ -444,12 +443,12 @@ function taskPortHolder() {
 export function legacyEvidence(legacy, messages, events) {
   const owners = new Map(legacy.map(({ notificationId, pluginId }) => [notificationId, pluginId]))
   const owned = (message) => owners.has(message.id) && isPluginNoticeFrom(message, owners.get(message.id))
-  const inbox = { [MAIL_WAKE.target.turn]: [], [MAIL_WAKE.target.step]: [] }
+  const inbox = { [INBOX_SPLICE.target.turn]: [], [INBOX_SPLICE.target.step]: [] }
   const admitted = new Set()
   const departures = new Map()
   for (const { type, data } of events) {
     if (type === HOST.userMessage && owners.has(data?.id)) admitted.add(data.id)
-    if (type !== MAIL_WAKE.event.splice) continue
+    if (type !== INBOX_SPLICE.event) continue
     const taken = inbox[data.target].splice(data.start, data.removedCount ?? 0, ...data.inserted)
     for (const message of taken) if (owned(message)) departures.set(message.id, data.outcome)
     for (const message of data.inserted) if (owned(message)) departures.delete(message.id)
@@ -462,7 +461,7 @@ export function legacyEvidence(legacy, messages, events) {
   const interrupted = new Set()
   for (const [id, outcome] of departures) {
     if (admitted.has(id) || parked.has(id)) continue
-    if (outcome === MAIL_WAKE.canceled) removed.add(id)
+    if (outcome === INBOX_SPLICE.canceled) removed.add(id)
     else interrupted.add(id)
   }
   return Object.freeze({ admitted, parked, removed, interrupted })
@@ -479,9 +478,11 @@ async function coldLegacyEvidence(persistence, id, legacy) {
   } finally { await handle.close() }
 }
 
-/** Old connector batches used the first key for the id, but the ledger must own every member. */
+/** Old connector batches used the first key for the id, but the ledger must own every member. A parked
+ * pre-queue notice of the retired mail triage has no producer left to own or replay it (RETIRED_MAIL). */
 function removeLegacyCopies(live, ledger) {
   for (const message of restoredMessages(live)) {
+    if (isPluginNoticeFrom(message, RETIRED_MAIL.pluginId)) { live.inbox.remove(message.id); continue }
     // A retired engine's pending occurrence is dropped undelivered; its stamp alone identifies it,
     // so the old store is never opened. Native (unstamped) schedules stay.
     if (isLegacyScheduleOccurrence(message)) { live.inbox.remove(message.id); continue }

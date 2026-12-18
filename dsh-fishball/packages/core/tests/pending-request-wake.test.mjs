@@ -166,6 +166,6 @@ test('pending requests: (updated, wake idle trigger) no reminder after a ' + plu
 })
 
 // Covered faster elsewhere (the slow booted rows were removed): a turn the owner stopped (PEND-DT-02 "stopped by the
-// owner"; DSH's Stop reason shape in mail-wake MAIL-ST), a scheduled reminder turn (PEND-DT-01 "work schedule"; the
+// owner"; DSH's Stop reason shape `{kind: 'user'}`), a scheduled reminder turn (PEND-DT-01 "work schedule"; the
 // reminder admitted as source kind "schedule" in RFIX2-DELIVER-ST-01) and a card answer turn (PEND-DT-01 "work user";
 // answers admitted as source kind "user" in the MGR-QUESTION / MGR-MERGED rows).

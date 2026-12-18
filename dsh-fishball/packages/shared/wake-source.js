@@ -61,13 +61,16 @@ const rule = ({ wake, context, work = WORK.never, release = R.withNext, rendered
  *   a second model input (ARCH close step 4);
  * - `extension`: reachable from an extension's `manager.enqueueWake` through its producer id
  *   (`originOfProducer`). The others are core's own producers or trusted adapters only.
+ * Mail triage is removed without replacement (DESIGN §41.3): its origin stays only so stored
+ * records and old history keep their meaning, and it is not `extension`, so its producer is refused
+ * instead of passing as an ordinary plugin notice.
  */
 export const WAKE_ORIGIN_RULE = Object.freeze({
   [O.connector]: rule({ wake: K.ordinary, context: K.context, work: WORK.waking }),
   [O.board]: rule({ wake: K.ordinary, context: K.context, extension: true }),
   [O.pendingRequest]: rule({ wake: K.ordinary }),
   [O.schedule]: rule({ wake: K.ordinary, work: WORK.always }),
-  [O.mail]: rule({ wake: K.ordinary, extension: true }),
+  [O.mail]: rule({ wake: K.ordinary }),
   [O.heartbeat]: rule({ wake: K.immediate, extension: true }),
   [O.owner]: rule({ wake: K.immediate, work: WORK.always, rendered: false }),
   [O.channel]: rule({ wake: K.immediate, work: WORK.always }),
@@ -78,8 +81,8 @@ export const WAKE_ORIGIN_RULE = Object.freeze({
 
 /**
  * The plugin ids whose notices have an origin of their own. Each is restated from its owner
- * (fishball-taskboard and fishball-heartbeat `NAMESPACE`, core's `MAIL_WAKE.pluginId` and
- * `PENDING_REQUESTS.pluginId`) because this library imports no V3 package; change both together.
+ * (fishball-taskboard and fishball-heartbeat `NAMESPACE`, core's `PENDING_REQUESTS.pluginId`, and
+ * the retired fishball-mail-triage's id) because this library imports no V3 package; change both together.
  * Any other plugin id is `WAKE_ORIGIN.plugin`.
  */
 export const WAKE_PRODUCER = Object.freeze({

@@ -16,7 +16,8 @@ const { journalImports, NO_LEGACY_EVIDENCE } = await load('wake-queue/notices.js
 const { PENDING_REQUESTS, reminderKeyOfLegacy } = await load('manager/pending-requests.js')
 
 const STATE = { pending: 'pending', accepted: 'accepted' }
-const options = (evidence) => ({ evidence, isMail: (entry) => entry.pluginId === 'fishball-mail-triage', ...STATE })
+// F02: journalImports takes no mail exclusion; the journal itself ignores mail-producer rows at start-up.
+const options = (evidence) => ({ evidence, ...STATE })
 const entry = (id, fields) => ({ pluginId: 'example-plugin', dedupeKey: 'k-' + id, notificationId: id, text: 't', message: { id }, ...fields })
 const evidence = ({ admitted = [], parked = [], removed = [] } = {}) => ({ admitted: new Set(admitted), parked: new Set(parked), removed: new Set(removed) })
 const ids = (list) => list.map(({ notificationId }) => notificationId)
@@ -44,10 +45,10 @@ test('B3-DT-01 decision table: evidence before journal state', () => {
   }
 })
 
-test('B3-EP-01 no evidence keeps the pre-queue selection; mail, retired and post-queue entries are never imported', () => {
-  const list = [pending('a'), held('b'), waking('c'), { ...pending('m'), pluginId: 'fishball-mail-triage' }, { ...pending('r'), retired: true }, { ...pending('n'), message: undefined }]
+test('B3-EP-01 no evidence keeps the pre-queue selection; retired and post-queue entries are never imported', () => {
+  const list = [pending('a'), held('b'), waking('c'), { ...pending('r'), retired: true }, { ...pending('n'), message: undefined }]
   assert.deepEqual(ids(journalImports(list, options(NO_LEGACY_EVIDENCE))), ['a', 'b'])
-  assert.deepEqual(ids(journalImports(list, { isMail: options().isMail, ...STATE })), ['a', 'b'])
+  assert.deepEqual(ids(journalImports(list, { ...STATE })), ['a', 'b'])
 })
 
 test('M4-DT-01 legacy reminder keys convert only for the recorded session', () => {

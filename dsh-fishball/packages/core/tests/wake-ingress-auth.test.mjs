@@ -12,7 +12,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { FISHBALL_HOST } from 'fishball-shared/instance-follower'
 import { callerHost, rejectedCalls } from './manager/traced-receiver.mjs'
-import { MAIL_WORLD } from './manager/mail-wake-fixture.mjs'
+import { NOTICE_WORLD } from './manager/notice-fixture.mjs'
 import { coreModule } from './manager/inproc.mjs'
 
 // Bound to the installed DSH SDK (fishball-test-helpers/bind), as the other in-process cases load core.
@@ -32,7 +32,7 @@ async function world(t, seed, ready = true, beforeCore) {
   const host = await callerHost(t)
   host.ctx.provide('profileContext', { home })
   await beforeCore?.(host.ctx)
-  const journal = path.join(home, MAIL_WORLD.journal)
+  const journal = path.join(home, NOTICE_WORLD.journal)
   if (seed) await writeFile(journal, JSON.stringify(seed) + '\n')
   const queue = { enqueue: async (events) => { enqueued.push(events) } }
   const recheck = t.mock.fn()
@@ -133,102 +133,60 @@ test('ING-EP-02 wakeInputOf needs a caller equal to the source; coreWakeInputOf 
   assert.throws(() => coreWakeInputOf({ ...pending, extra: 1 }, member), (error) => error.code === INVALID)
 })
 
-const stop = Object.freeze({ kind: 'mail-owner-stop', locked: true, sessionId: 'manager', seq: 1 })
-const mail = Object.freeze({ ...notice, pluginId: MAIL_WORLD.pluginId, dedupeKey: MAIL_WORLD.pluginId + ':held' })
+// F02 (DESIGN §41.3, R4): mail triage is removed without replacement. Its producer is refused like any input its
+// origin's rule does not admit (wake-invalid), never rerouted as an ordinary plugin notice, and nothing is recorded.
+const MAIL = NOTICE_WORLD.mail
+const stop = Object.freeze({ kind: MAIL.stopKind, locked: true, sessionId: 'manager', seq: 1 })
+const mail = Object.freeze({ ...notice, pluginId: MAIL.pluginId, dedupeKey: MAIL.pluginId + ':held' })
+const mailFact = Object.freeze({ source: MAIL.pluginId, key: 'mail-1', wake: true, summary: 'mail' })
+const journalText = async (journal) => { try { return await readFile(journal, 'utf8') } catch (error) { if (error.code === 'ENOENT') return null; throw error } }
 
 for (const [method, name, input] of [
   ['enqueueWake', heartbeat.source, heartbeat],
   ['enqueueWake', heartbeat.source, []],
   ['notify', notice.pluginId, notice],
-  ['notify', mail.pluginId, mail],
 ]) {
   test('ING caller matrix: ' + method + ' ' + name + (Array.isArray(input) ? ' empty' : ''), async (t) => {
-    const { host, manager, enqueued, producer } = await world(t, input === mail ? stop : undefined)
+    const { host, manager, enqueued, producer } = await world(t)
     const calls = await rejectedCalls(t, host, name, 'manager', manager, method, input)
     for (const [label, call] of Object.entries(calls)) await assert.rejects(call, { code: INVALID }, label)
     assert.deepEqual(enqueued, [])
     const result = await (await producer(name))[method](input)
-    if (input === mail) {
-      assert.deepEqual(result, { status: 'held' })
-      assert.equal(manager.mailWakeStopped(), true)
-    } else if (input === notice) assert.deepEqual(result, { status: 'queued' })
+    if (input === notice) assert.deepEqual(result, { status: 'queued' })
     else assert.equal(result, undefined)
-    assert.equal(enqueued.flat().length, input === mail || Array.isArray(input) ? 0 : 1)
+    assert.equal(enqueued.flat().length, Array.isArray(input) ? 0 : 1)
   })
 }
 
-async function mailRefusals(t, { host, manager, producer }, method, ...args) {
-  const calls = await rejectedCalls(t, host, mail.pluginId, 'manager', manager, method, ...args)
-  const wrong = await producer(OTHER)
-  calls.wrong = () => wrong[method](...args)
-  return Object.entries(calls)
+test('F02-R1-EP-01 the manager service exposes no mail member', async (t) => {
+  const { manager, producer } = await world(t)
+  for (const target of [manager, await producer(MAIL.pluginId), await producer(OTHER)]) {
+    for (const member of MAIL.members) assert.equal(target[member], undefined, member)
+  }
+})
+
+// Decision table: method (enqueueWake, notify) x wake (true, false) x journal (none, a stored owner-Stop record).
+for (const seed of [undefined, stop]) {
+  for (const wake of [true, false]) {
+    test('F02-R4-DT-01 the mail producer is refused wake-invalid and records nothing: wake=' + wake + ', journal ' + (seed ? 'with a mail-owner-stop record' : 'absent'), async (t) => {
+      const { manager, producer, enqueued, journal } = await world(t, seed)
+      const before = await journalText(journal)
+      const own = await producer(MAIL.pluginId)
+      await refused(own.enqueueWake({ ...mailFact, wake }))
+      await refused(own.notify({ ...mail, wake }))
+      // Other callers fare no better: the untraced service and another plugin naming the mail producer.
+      await refused(manager.notify({ ...mail, wake }))
+      await refused((await producer(OTHER)).notify({ ...mail, wake }))
+      assert.deepEqual(enqueued, [], 'a mail submission reached the queue')
+      assert.equal(await journalText(journal), before, 'a mail submission wrote the journal')
+      // Control: the same service still accepts an ordinary plugin's notice of the same shape.
+      assert.deepEqual(await (await producer(notice.pluginId)).notify({ ...notice, wake }), { status: wake ? 'queued' : 'held' })
+      assert.deepEqual(enqueued.flat().map(({ source, origin }) => [source, origin]), [[notice.pluginId, 'plugin']])
+    })
+  }
 }
 
 const integrity = 'ING integrity among trusted plugins: '
-
-test(integrity + 'resume after an owner Stop requires the mail context', async (t) => {
-  const w = await world(t, stop)
-  const { producer, manager, enqueued, journal } = w
-  const method = 'resumeMailWakeAfterOwnerStop'
-  const before = await readFile(journal, 'utf8')
-  assert.equal(manager.mailWakeStopped(), true)
-  for (const [label, call] of await mailRefusals(t, w, method)) {
-    await assert.rejects(call, { code: INVALID }, label)
-    assert.equal(manager.mailWakeStopped(), true, label)
-  }
-  assert.equal(await readFile(journal, 'utf8'), before)
-  await (await producer(mail.pluginId))[method]()
-  assert.equal(manager.mailWakeStopped(), false)
-  const last = (await readFile(journal, 'utf8')).trimEnd().split('\n').at(-1)
-  assert.deepEqual(JSON.parse(last), { ...stop, locked: false })
-  assert.deepEqual(enqueued, [])
-})
-
-const allow = () => true
-const deny = () => false
-
-for (const [method, args] of [['registerMailWakePolicy', [allow]], ['refreshMailWakePolicy', []]]) {
-  test(integrity + method, async (t) => {
-    const w = await world(t)
-    const count = () => w.recheck.mock.callCount()
-    const before = count()
-    for (const [label, call] of await mailRefusals(t, w, method, ...args)) assert.throws(call, { code: INVALID }, label)
-    assert.equal(count(), before, 'refusals cannot trigger the driver')
-    const owner = await w.producer(mail.pluginId)
-    owner[method](...args)
-    assert.ok(count() > before, 'the authenticated policy change reaches the driver')
-  })
-}
-
-test(integrity + 'mail policy is exclusive and withdrawn on unload', async (t) => {
-  const { host, producer, enqueued } = await world(t)
-  const owner = await host.load(mail.pluginId)
-  const other = await producer(OTHER)
-  const next = await producer(mail.pluginId)
-  const release = owner.instance.manager.registerMailWakePolicy(allow)
-  assert.throws(() => other.registerMailWakePolicy(deny), { code: INVALID })
-  assert.throws(() => next.registerMailWakePolicy(deny))
-  assert.deepEqual(await next.notify(mail), { status: 'queued' })
-  await owner.unload()
-  const fresh = { ...mail, dedupeKey: mail.dedupeKey + '-next' }
-  assert.deepEqual(await next.notify(fresh), { status: 'held' })
-  assert.equal(enqueued.flat().length, 1)
-  const dispose = next.registerMailWakePolicy(allow)
-  release() // a stale disposer cannot withdraw a replacement
-  assert.deepEqual(await next.notify(fresh), { status: 'queued' })
-  dispose()
-  assert.equal(enqueued.flat().length, 2)
-})
-
-test(integrity + 'failed cleanup installation leaves no mail policy', async (t) => {
-  const { host, producer } = await world(t)
-  const owner = await host.load(mail.pluginId)
-  Object.defineProperty(owner.ctx, 'effect', { configurable: true, value: () => undefined })
-  assert.throws(() => owner.instance.manager.registerMailWakePolicy(allow), { code: INVALID })
-  const next = await producer(mail.pluginId)
-  assert.deepEqual(await next.notify(mail), { status: 'held' })
-  next.registerMailWakePolicy(allow)()
-})
 
 test(integrity + 'onTurnEnd follows the live loader activation', async (t) => {
   const { manager, host, listeners } = await world(t)

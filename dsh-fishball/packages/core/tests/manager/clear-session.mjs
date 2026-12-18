@@ -16,12 +16,12 @@ import test from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { INPROC, T, busyOn, coreModule, eventually, gate, name, openInproc, userTurn } from './inproc.mjs'
 import { callerHost, loadCaller, publishInstance, rejectedCalls } from './traced-receiver.mjs'
-import { MAIL_WORLD } from './mail-wake-fixture.mjs'
+import { NOTICE_WORLD } from './notice-fixture.mjs'
 
 const CLEAR = Object.freeze({
   record: Object.freeze({ dir: 'fishball', file: 'chat.json', tempSuffix: '.tmp', blocked: 'EISDIR', retries: 48, cwd: 'assistant' }),
   prefix: 'session-fishball-',
-  /** A hook cause (update 2d1ff891): a user cancel would lock the global mail Stop. */
+  /** A hook cause (update 2d1ff891), not the owner's Stop. */
   stop: Object.freeze({ kind: 'hook', reason: 'fishball-clear' }),
   archive: Object.freeze({ stopActivity: true }),
   unknownSession: 'WorkspaceUnknownSessionError',
@@ -44,7 +44,7 @@ const CLEAR = Object.freeze({
   service: Object.freeze({
     closed: 'closed', errorName: 'ExtensionError',
     clear: 'manager.clearSession', ensure: 'manager.ensureSession',
-    notice: Object.freeze({ pluginId: MAIL_WORLD.legacyId, key: 'fbtest-clr:', text: 'FBTEST clear notice ', first: 'held', raced: 'raced' }),
+    notice: Object.freeze({ pluginId: NOTICE_WORLD.legacyId, key: 'fbtest-clr:', text: 'FBTEST clear notice ', first: 'held', raced: 'raced' }),
     home: 'fbtest-clr-svc-', oldId: 'session-fishball-fbtest-clr-old', newId: 'session-fishball-fbtest-clr-new',
   }),
 })
@@ -411,8 +411,9 @@ async function serviceWorld(t, registration = CLEAR.kind) {
   const row = await host.load(CLEAR.adapter)
   const manager = row.instance.manager
   const unregister = row.instance.directChannels.registerAdapter(registration)
-  const mail = { pluginId: MAIL_WORLD.pluginId, dedupeKey: MAIL_WORLD.pluginId + ':cold', text: 'cold', state: MAIL_WORLD.state.pending }
-  const journal = path.join(home, MAIL_WORLD.journal)
+  // F02: a cold row of the removed mail triage is a journal trace only; Clear never settles or rewrites it.
+  const mail = { pluginId: NOTICE_WORLD.mail.pluginId, dedupeKey: NOTICE_WORLD.mail.pluginId + ':cold', text: 'cold', state: NOTICE_WORLD.state.pending }
+  const journal = path.join(home, NOTICE_WORLD.journal)
   await fs.promises.writeFile(journal, JSON.stringify(mail) + '\n')
   await service.start()
   const port = { calls: { clear: 0 }, current: agentOf(CLEAR.service.oldId), clearImpl: async () => agentOf(CLEAR.service.newId) }
@@ -427,10 +428,11 @@ async function serviceWorld(t, registration = CLEAR.kind) {
     sessionId: () => port.current.id,
   })
   t.after(() => service.close())
-  const delivery = () => manager.mailWakeStatus(mail.dedupeKey)
+  /** The journal lines naming the mail row's key (the seeded line alone while nothing settles it). */
+  const mailLines = async () => (await readFile(journal, CLEAR.encoding)).split('\n').filter((line) => line.includes(mail.dedupeKey))
   const snapshot = async () => ({ id: manager.sessionId(), clears: port.calls.clear, discards: discard.mock.callCount(),
-    delivery: await delivery(), journal: await readFile(journal, CLEAR.encoding) })
-  return { service, manager, host, port, snapshot, delivery, unregister }
+    journal: await readFile(journal, CLEAR.encoding) })
+  return { service, manager, host, port, snapshot, mailLines, mailLine: JSON.stringify(mail), unregister }
 }
 const closedAs = (member) => (e) => e?.name === CLEAR.service.errorName && e?.code === CLEAR.service.closed && e?.member === member
 
@@ -447,7 +449,6 @@ function registerServiceClear() {
     const { service, manager, snapshot } = await serviceWorld(t)
     service.markReady()
     const before = await snapshot()
-    assert.equal(before.delivery, 'pending')
     assert.notEqual(service.clearSession, manager.clearSession)
     await assert.rejects(manager.clearSession(), { code: CLEAR.invalid })
     await assert.rejects(manager.clearSession({ authorize: () => true }), { code: CLEAR.invalid })
@@ -469,19 +470,22 @@ function registerServiceClear() {
     assert.deepEqual(await snapshot(), before)
   })
 
-  for (const succeeds of [false, true]) test('CLR-AUTH cold mail settles only after switch: ' + succeeds, async (t) => {
-    const { service, port, delivery } = await serviceWorld(t)
+  // F02 (DESIGN §41.3): Clear no longer settles cold mail. Before, during and after the switch, whether it succeeds
+  // or fails, the journal's mail row is exactly the seeded line and nothing about its key is appended.
+  for (const succeeds of [false, true]) test('F02-CLR-ST-01 Clear leaves a cold mail journal row untouched: switch ' + (succeeds ? 'succeeds' : 'fails'), async (t) => {
+    const { service, port, mailLines, mailLine } = await serviceWorld(t)
     service.markReady()
+    assert.equal(typeof service.manager.mailWakeStatus, 'undefined')
     const failure = new Error('switch failed')
     port.clearImpl = async () => {
-      assert.equal(await delivery(), 'pending', 'mail changed before switching')
+      assert.deepEqual(await mailLines(), [mailLine], 'mail changed before switching')
       if (!succeeds) throw failure
       return agentOf(CLEAR.service.newId)
     }
     if (succeeds) assert.equal(await service.clearSession(), CLEAR.service.newId)
     else await assert.rejects(service.clearSession(), failure)
     assert.equal(port.calls.clear, 1)
-    assert.equal(await delivery(), succeeds ? 'unresolved' : 'pending')
+    assert.deepEqual(await mailLines(), [mailLine], 'Clear settled or rewrote the mail row')
   })
 
   // Track effect instances, not just ids: the same durable id can span many scopes.

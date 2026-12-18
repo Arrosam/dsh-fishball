@@ -1,5 +1,0 @@
-{
-  "name": "fishball-mail-triage",
-  "private": true,
-  "exports": "./index.mjs"
-}
