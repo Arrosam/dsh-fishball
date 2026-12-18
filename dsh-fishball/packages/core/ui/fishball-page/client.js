@@ -1710,6 +1710,8 @@ window.__ModuleLoader__.load({
       // Whether any lookup has answered (either way). Until then a null manager means "not known
       // yet", not "unavailable": the page-open lookup can be mid-POST, creating the session.
       const answered = createCell(false)
+      // Whether the page is ready (PAGE.ready): the manager shown behind a protected gate.
+      const ready = createCell(false)
       const shows = target => source.getSnapshot().key === target
       // Refresh/history restoration is a baseline, not a live switch back to Fishball.
       let restoring = PAGE.restored.includes(window.performance?.getEntriesByType?.(PAGE.navigation)[0]?.type)
@@ -1771,13 +1773,14 @@ window.__ModuleLoader__.load({
         watchHistory(target)
         const shown = target !== null && shows(target)
         if (shown) selectFailed.set(false)
-        const ready = shown && gate.get() === GATE.protected
+        const isReady = shown && gate.get() === GATE.protected
         const root = document.documentElement
-        if (ready !== root.hasAttribute(PAGE.ready)) {
-          root.toggleAttribute(PAGE.reveal, ready && !restoring)
-          root.toggleAttribute(PAGE.ready, ready)
+        if (isReady !== root.hasAttribute(PAGE.ready)) {
+          root.toggleAttribute(PAGE.reveal, isReady && !restoring)
+          root.toggleAttribute(PAGE.ready, isReady)
           restoring = false
         }
+        ready.set(isReady)
         syncViewVisibility()
       }
       /** Every manager, gate or main-view change: the pending first selection, then the ready mark. */
@@ -1826,6 +1829,7 @@ window.__ModuleLoader__.load({
         lookupFailed,
         selectFailed,
         answered,
+        ready,
         retry() {
           shortcuts.retry()
           // Re-arm the selection only after the lookup answered, so it uses that answer, never
@@ -1842,6 +1846,7 @@ window.__ModuleLoader__.load({
           lookupFailed.clear()
           selectFailed.clear()
           answered.clear()
+          ready.clear()
           document.documentElement.removeAttribute(PAGE.ready)
           document.documentElement.removeAttribute(PAGE.reveal)
         },
@@ -1907,26 +1912,54 @@ window.__ModuleLoader__.load({
      * refresh) never replays a change, and under reduced motion nothing plays: the end state is
      * already drawn. `measure`, when given, runs during the render that brings the change, the only
      * point where a function component still sees the outgoing DOM attached (the role
-     * getSnapshotBeforeUpdate has in a class); its result is play's `before`.
+     * getSnapshotBeforeUpdate has in a class); its result is play's `before`. `live` false marks
+     * a commit that is still loading: a change counts only when the previous commit was already
+     * live, so the commit that finishes loading only records the baseline.
      */
-    function useLiveChange(value, play, measure) {
+    function useLiveChange(value, play, { measure, live = true } = {}) {
       const last = React.useRef(null)
       const before = React.useRef(undefined)
       const stop = React.useRef(null)
       if (measure && last.current !== null && !Object.is(last.current.value, value)) before.current = measure()
       React.useLayoutEffect(() => {
         const previous = last.current
-        last.current = { value }
-        if (previous === null || Object.is(previous.value, value)) return
+        last.current = { value, live }
+        if (previous === null || !previous.live || Object.is(previous.value, value)) return
         stop.current?.()
         stop.current = reducedMotion() ? null : play(before.current)
         before.current = undefined
-      }, [value])
+      }, [value, live])
       React.useLayoutEffect(() => () => stop.current?.(), [])
     }
     const useCell = cell => React.useSyncExternalStore(cell.subscribe, cell.get)
     /** The empty occupant of a shadowed slot. */
     const Empty = () => null
+    /** Whether the manager's session cannot be shown (navStatus's `unavailable`). */
+    const sessionUnavailable = ({ lookupFailed, selectFailed, assigned }) => lookupFailed || selectFailed || assigned === null
+    /**
+     * Row 7's load boundary (the owner, 2026-12-18: load-time settling is not a live change): the
+     * statuses the page passes through while it loads (starting, pending, its first selection)
+     * are not animated. `settled` turns true, once and for good, when the first lookup has
+     * answered and the load has an outcome: the page is ready, the gate failed, or the session is
+     * unavailable. Status changes after that are live, a later return to pending (e.g. a binding
+     * reset) included.
+     */
+    function mountStatusLoad(session, manager, gate) {
+      const settled = createCell(false)
+      const cells = [session.answered, session.ready, session.lookupFailed, session.selectFailed, manager, gate]
+      let stops = []
+      const stop = () => { for (const unsubscribe of stops.splice(0)) unsubscribe() }
+      const check = () => {
+        if (!session.answered.get()) return
+        const unavailable = sessionUnavailable({ lookupFailed: session.lookupFailed.get(), selectFailed: session.selectFailed.get(), assigned: manager.get() })
+        if (!session.ready.get() && gate.get() !== GATE.failed && !unavailable) return
+        settled.set(true)
+        stop()
+      }
+      stops = cells.map(cell => cell.subscribe(check))
+      check()
+      return Object.freeze({ settled, dispose: () => { stop(); settled.clear() } })
+    }
     /**
      * The navigation status (`NAV_STATUS` kind and dot, and its text), or null when the page is
      * protected and needs none. A first lookup still in flight outranks everything (nothing has
@@ -2060,6 +2093,8 @@ window.__ModuleLoader__.load({
         own(shortcuts.dispose)
         const session = mountSession(ctx, manager, gate, shortcuts, cutover, entrance)
         own(session.dispose)
+        const statusLoad = mountStatusLoad(session, manager, gate)
+        own(statusLoad.dispose)
         own(mountRemovals(ctx))
         own(mountFrameGuard())
         const drawerBar = createCell(false)
@@ -2097,16 +2132,20 @@ window.__ModuleLoader__.load({
           const state = useCell(gate)
           const narrow = useNarrow()
           const theme = useCell(brandTheme)
+          const settled = useCell(statusLoad.settled)
           const footer = React.useRef(null)
-          const status = navStatus(text, { starting: !answered, unavailable: lookupFailed || selectFailed || assigned === null, gate: state })
+          const status = navStatus(text, { starting: !answered, unavailable: sessionUnavailable({ lookupFailed, selectFailed, assigned }), gate: state })
           const parts = () => Array.from(footer.current?.querySelectorAll(STATUS_PARTS) ?? [])
           // Row 7: a change of status kind or presence, never of its translated text. The new status
           // and Retry float in where they stand (from one kind to another the live region stays the
           // same node, so its new text is announced once, not re-inserted); a status that leaves
           // recedes as row 5's footprint, which takes no click. Only a leaving status is measured.
+          // Nothing plays while the page is still loading (mountStatusLoad).
           useLiveChange(status?.kind ?? null, (boxes) => status !== null ? floatIn(parts())
-            : stopAll(boxes.map(box => departFootprint(box))),
-          () => status === null ? parts().filter(painted).map(part => part.getBoundingClientRect()) : [])
+            : stopAll(boxes.map(box => departFootprint(box))), {
+            measure: () => status === null ? parts().filter(painted).map(part => part.getBoundingClientRect()) : [],
+            live: settled,
+          })
           // Row 9: the entry's copy changes as one unit, whatever status it shows. A status change in
           // the same commit (rare) also plays its own motion on its parts.
           useLanguageSwap(footer)
