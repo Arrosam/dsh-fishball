@@ -72,6 +72,7 @@ Project = { id: 'p_default' | 'p_<uuid>', name, parent_project_id: string | null
 Task    = { id: 't_<uuid>', kind: 'work' | 'watching', project_id, title, note, status, version, createdAt, updatedAt,
             blockedReason?: 'waiting_for_owner', block?, review?, procedure?,
             additions?: [{ id: 'ad_<uuid>', text, at }],  // ordered requirement additions after the brief (B06)
+            latestReport?: { text, at },  // the task's latest published report, replaced only by another publish (U12)
             watch?,                 // watching tasks only: {id: 'wa_…', hookId, title, kind, state: 'armed'|'fired', armedAt, dueAt?, taskId?, firedAt?}
             migratedFrom?: 'todo' } // a v3.2 todo task, until its first status change (§8)
 Binding = { bindingId, taskId, targetId, endpointEpoch, sessionId, title, attachedAt,
@@ -170,6 +171,7 @@ returns the new `revision`. An unknown key is refused first, before any other ch
 | `taskboard_write_watch_hook` | `instruction`, `taskId?` (arm or re-arm that watching task: only its own task Session may, A02, so main's is `task-not-owned` before the subagent starts), `sourceTaskId?` (with `taskId`) | `{ok, revision, hook, task?}` (§3 Saved watches) |
 
 TaskView = Task (with `kind`) + `project_path`, `sessions:[{bindingId, targetId, endpointEpoch, sessionId, title, state, lastReport?}]`,
+`latestReport?` (the task's own published latest report, absent until one is published),
 `review?` (`{id, whatToReview, howToVerify}` while awaiting review), `allowed` (the statuses a manual
 change may pick now, §3.1; `[]` while locked), `lock?` (`{code, hint}` while a waiting, running or
 unknown session locks the status), `wake: {state, reason, nextAt?, lastAt?}` (`state`
@@ -252,7 +254,7 @@ The board tells main from a task by the identity core hands each role setup (`ma
 
 A task Session gets only the operations in `TASK_OPERATIONS` (`src/task-entries.js`), registered through core's
 `taskTools.register` (S02: `taskId` required and equal to the caller's binding). B01 left that table **empty** (the
-owner, 2026-12-18); each own operation is added by its own task, B02's being `taskboard_read_own`, B03's `taskboard_block_own`, L02's `taskboard_submit_own`, A02's `taskboard_watch_own`, B06's `taskboard_append_own` and B07's restricted `taskboard_step`. Every entry passes one guard before its work, in
+owner, 2026-12-18); each own operation is added by its own task, B02's being `taskboard_read_own`, B03's `taskboard_block_own`, L02's `taskboard_submit_own`, A02's `taskboard_watch_own`, B06's `taskboard_append_own`, B07's restricted `taskboard_step` and U12's `taskboard_report_own`. Every entry passes one guard before its work, in
 this order: another Agent than the setup's, or a `taskId` that is not exactly the setup identity's, is
 `task-not-owned`; any argument other than `taskId` and its declared fields (the main tools' card selector `id`, a
 self-declared manager flag) is `invalid-input` naming it; a `status` of `done` or `dropped` is
@@ -271,6 +273,8 @@ post-compaction memo reminder are registered in main's setup only; a task Sessio
 neither its requests nor its first one after a compaction carry another card.
 
 **Incremental append (split task B06).** `taskboard_append {id, text, expectedVersion?}` (main only) and `taskboard_append_own {taskId, text, expectedVersion?}` (a task's own card only; another id is `task-not-owned` before any write) append one ordered requirement addition without replacing the brief, the owner's words or the note. All checks run in one write: unknown keys and nonblank `text` (`invalid-input` naming the key or `text`), then the open card at `expectedVersion` (`not-found`, `stale`, `TASK_CLOSED`). Success stores `{id: 'ad_…', text, at}` on `task.additions` in commit order and raises the task version; the card view lists them after the original requirements. Each committed addition of a card with its own task Session creates one task-addressed queue fact (`recipient: task`, key `addition:<additionId>`, never main), published like any board fact. The task's next input carries only the not-yet-delivered additions in commit order, each as one text block of its exact text (no brief, owner words or other task); while its current turn runs the queue waits, and after a batch is admitted a later append delivers only the new additions. An ordinary `taskboard_update` note edit creates no addition and queues nothing. A refusal writes no addition, version, activity or queue fact.
+
+**Latest report (split task U12).** `taskboard_report_own {taskId, text, expectedVersion?}` is the task-role entry's explicit report publish. Its `taskId` is the caller's verified bound card (core's S02 guard and task-entries.js; never inferred from a session list or its order), and unknown keys, a non-string `taskId` or blank `text` are `invalid-input`. All checks run in one board write: the open card at `expectedVersion` (`not-found`, `stale`, `TASK_CLOSED`), then `task.latestReport = {text, at}` replaces only that task's previous latest report (exact text kept; no history or list) and raises the task version. Ordinary updates (note, title, status, procedure, owner decisions) spread the task and never create, replace or clear it; cards saved before U12 carry no `latestReport` and none is fabricated from notes, reviews, chat, sessions, activity or tool results. A refusal writes nothing. Success answers `{ok: true, task}` like `taskboard_read_own`, and the board view includes `latestReport` on open and closed cards. The card shows only the latest report text (with its task identifier for selection) in the open card and in the closed condensed row's details, even when there is no note; no transcript or old reports are shown.
 
 **Own block (split task B03).** `taskboard_block_own {taskId, block: {reason, hook}, expectedVersion?}` blocks the
 caller's own card, never another: the outer `taskId` is the guard's, `block.hook.taskId` only names the task waited
@@ -350,6 +354,7 @@ sessions}`, `task` the own card view). Refusals change nothing.
 | Block its own card with one time or dependency hook (`taskboard_block_own`) | no | yes (B03), or on its own open question card (C04) |
 | Create tasks, Projects, procedures, memos (`taskboard_add`, `_project`, `_procedure`, `_memo`) | yes | no |
 | Update any task (`taskboard_update`), incl. done and dropped under §3.1 (an `awaiting_review` task is approved by the owner only) | yes | no (own block: `taskboard_block_own`, B03; own append: `taskboard_append_own`, B06) |
+| Publish the latest report on a card (`taskboard_report_own`) | no | own open card only (U12) |
 | Request acceptance (`awaiting_review` with a review) | yes | own card only (`taskboard_submit_own`, L02) |
 | Drop a task (`taskboard_update` dropped), delete a Project (`taskboard_project` delete with `confirm_token`) | yes | no |
 | Approve a review, send back, reopen (the owner's HTTP routes only) | no | no |

@@ -10,7 +10,7 @@ import { SCHEDULE } from './constants/scheduling.js'
 import { CLOSED_STATUSES, isClosed, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { checkOwnWatch, publicWatch, saveWatch } from './watches.js'
-import { addTasks, appendTask, armWatchingTask, changeMemo, checkUpdateArm, readArgs, updateTask, watchHookArgs } from './board.js'
+import { addTasks, appendTask, armWatchingTask, changeMemo, checkUpdateArm, readArgs, reportTask, updateTask, watchHookArgs } from './board.js'
 import { answeredBlock, checkNoOwnerQuestion, checkOwnBlock, linkedCard, linkedFeedback, openQuestionFor, pendingHook } from './blocks.js'
 import { defaultLimits } from './limits.js'
 import { TASK_SESSION } from './constants/persistence.js'
@@ -180,6 +180,15 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    */
   async function appendOwn({ taskId, text, expectedVersion }) {
     await board.write((doc, at) => appendTask(doc, { taskId, text, expectedVersion }, at, newId, { own: true }))
+    return readOwn({ taskId })
+  }
+  /**
+   * A task publishing its latest report on its own card (split task U12). The task board entry guard has already pinned
+   * taskId to the caller's verified binding (S02 + task-entries.js), so a foreign id writes nothing; the write replaces
+   * only that card's previous latestReport (board.js reportTask). Answers its own card as readOwn does.
+   */
+  async function reportOwn({ taskId, text, expectedVersion }) {
+    await board.write((doc, at) => reportTask(doc, { taskId, text, expectedVersion }, at))
     return readOwn({ taskId })
   }
 
@@ -516,7 +525,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   }
 
   return Object.freeze({
-    view, read, readOwn, blockOwn, submitOwn, watchOwn, append, appendOwn, setZone, saveWatchHook,
+    view, read, readOwn, blockOwn, submitOwn, watchOwn, append, appendOwn, reportOwn, setZone, saveWatchHook,
     checkWatchHook: (args, author) => watchHookArgs(store.read(), args, author),
     add, recoverHandoffs,
     update: updateTaskTool,

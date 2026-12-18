@@ -25,6 +25,8 @@ export const TOOL = Object.freeze({
   append: 'taskboard_append',
   /** A task appending one ordered requirement addition to its own card only (split task B06, task-entries.js). */
   appendOwn: 'taskboard_append_own',
+  /** A task publishing its latest report on its own card only (split task U12, task-entries.js). */
+  reportOwn: 'taskboard_report_own',
 })
 
 /** The guide's prompt section, right after the persona prefix (past core's private-skills section). */

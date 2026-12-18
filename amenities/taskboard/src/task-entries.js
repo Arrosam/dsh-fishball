@@ -37,6 +37,7 @@ const OWN_FIELD = Object.freeze({
  * A02 added a watching task's arm of its own watch with a definition it submits.
  * B07 added a restricted taskboard_step for the task's own step: done/skip/block on the current stage, redo on the current or an earlier stage (no revise or procedure library edit).
  * B06 added appending one ordered requirement addition to its own card.
+ * U12 added publishing the latest report on its own card.
  * Declare flat fields: the guard checks top-level arguments only, so an operation must not pass caller data on to
  * `service.update` (or any write) unfiltered; its `run` keeps the board's own rules for what it changes. `exec` is
  * the call's execution, already proven to be the setup's own Agent: who is calling is read from it, never from args.
@@ -103,6 +104,19 @@ export const TASK_OPERATIONS = Object.freeze([
       expectedVersion: OWN_FIELD.expectedVersion,
     }),
     run: (service, { taskId, text, expectedVersion }) => service.appendOwn({ taskId, text, expectedVersion }),
+  }),
+  /**
+   * U12: the caller publishes the latest report on its own card. It declares no id/status/note/review, so only its own
+   * verified task can receive it; the board stores just this latest report and ordinary updates never replace it.
+   */
+  Object.freeze({
+    name: TOOL.reportOwn,
+    description: 'Publish the latest report on your own task card. The report text replaces only your card\'s previous latest report; ordinary progress, notes, reviews or process details are never reports and never replace it. Only your own task can receive it; a refusal changes nothing.',
+    fields: Object.freeze({
+      text: 'Required: the report text to show on your card (a nonblank string, exact text kept).',
+      expectedVersion: OWN_FIELD.expectedVersion,
+    }),
+    run: (service, { taskId, text, expectedVersion }) => service.reportOwn({ taskId, text, expectedVersion }),
   }),
   /**
    * B07: the task's own procedure step, under the same name as main's step tool but only in a task Session's scope and with

@@ -204,8 +204,18 @@ window.__ModuleLoader__.load({
 
       /** Shared card facts (full card, expanded condensed row); a procedure step's sessions are listed under their step. */
       const taskFacts = (task, view, sessions) => [
-        h(SessionList, { t: view.t, sessions: sessions.filter((session) => !session.stepId), title: task.title }), h(Note, { id: task.id, text: task.note, view }),
+        h(SessionList, { t: view.t, sessions: sessions.filter((session) => !session.stepId), title: task.title }), h(Report, { task, view }), h(Note, { id: task.id, text: task.note, view }),
       ]
+      /** A task's latest published report, or undefined: the host stores only the latest and never fabricates one. */
+      const reportOf = (task) => (typeof task.latestReport?.text === 'string' && task.latestReport.text.trim() !== '' ? task.latestReport : undefined)
+      /** The latest report text and its task identifier (for later selection), never a history or process transcript. */
+      function Report({ task, view }) {
+        const report = reportOf(task)
+        if (!report) return null
+        return h('div', { className: S.reportBox, [HOOK.report]: true, [HOOK.reportTask]: task.id },
+          h('span', { className: S.reportLabel }, view.t('reportLabel')),
+          h('p', { className: S.report }, report.text))
+      }
 
       /** A step's sessions, or "No session". */
       const StepSessions = ({ t, sessions, step }) => (sessions.length > 0
@@ -247,7 +257,7 @@ window.__ModuleLoader__.load({
       /** A closed task condensed to one line: mark, title (quoting it), status, details disclosure (its note and sessions) and Reopen. */
       function CondensedRow({ task, view, view: { t } }) {
         const sessions = list(task.sessions)
-        const hasDetails = Boolean(task.note) || sessions.length > 0
+        const hasDetails = Boolean(task.note) || sessions.length > 0 || Boolean(reportOf(task))
         const open = view.flipped(BOARD.flip.details + task.id)
         const Mark = task.status === BOARD.done ? IconCheckCircleFillRegular : IconCloseCircleFillRegular
         return h('li', { className: S.condensed, [HOOK.task]: task.id, [HOOK.status]: task.status, [HOOK.condensed]: true },

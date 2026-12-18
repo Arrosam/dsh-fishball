@@ -33,6 +33,8 @@ const FIELD = Object.freeze({
   appendArgs: Object.freeze(['id', 'text', 'expectedVersion']),
   /** taskboard_append_own: the same addition for the caller's own card, selected by its verified taskId (B06). */
   appendOwnArgs: Object.freeze(['taskId', 'text', 'expectedVersion']),
+  /** taskboard_report_own: the latest report on the caller's own card, selected by its verified taskId (U12). */
+  reportOwnArgs: Object.freeze(['taskId', 'text', 'expectedVersion']),
   /** A move is its own shape: only these may travel with `project_id`. */
   moveArgs: Object.freeze(['id', 'project_id', 'expectedVersion']),
   readArgs: Object.freeze(['taskIds', 'project']),
@@ -290,6 +292,24 @@ export function appendTask(doc, args, at, newId, { own = false } = {}) {
   const noticeId = SCHEDULE.notice.addition + addition.id
   const notice = { noticeId, taskIds: [task.id], additionId: addition.id, text: addition.text, wake: true, recipient: FACT_RECIPIENT.task }
   return { doc: withNotice(revised.doc, notice), task, addition }
+}
+/**
+ * One task's latest report (split task U12): an explicit publish replaces only this task's previous report, in commit
+ * order. It is the caller's verified binding (taskId) on its own open card; ordinary updates, notes, reviews, activity
+ * and process output never create or replace it. No history is kept, and an older card without one keeps none.
+ */
+export function reportTask(doc, args, at) {
+  checkFields(args, FIELD.reportOwnArgs)
+  const taskId = args.taskId
+  if (typeof taskId !== 'string') invalid('taskId')
+  if (!nonblank(args.text)) invalid('text')
+  const index = doc.tasks.findIndex((task) => task.id === taskId)
+  if (index < 0) throw refusal(CODE.notFound, 'taskId')
+  const previous = doc.tasks[index]
+  checkVersion(previous, args.expectedVersion)
+  if (isClosed(previous)) throw refusal(CODE.taskClosed, 'taskId')
+  const task = revisedTask(previous, { latestReport: { text: args.text, at } }, at)
+  return withRevised(doc, index, previous, task)
 }
 export function changeMemo(doc, args, at, newId) {
   checkFields(args, FIELD.memoArgs)

@@ -55,7 +55,7 @@ const STEP_FIELD = 'stepId'
 const RESULT_KEYS = Object.freeze(['ok', 'revision', 'sessions', 'task'])
 const OWNER_REVIEW = Object.freeze({ code: 'OWNER_REVIEW_REQUIRED', field: STEP_FIELD })
 const OWNER_QUESTION_PENDING = Object.freeze({ code: 'OWNER_QUESTION_PENDING', field: 'taskId' })
-const OWN_TOOLS = Object.freeze(['taskboard_read_own', 'taskboard_block_own', 'taskboard_submit_own', 'taskboard_watch_own', 'taskboard_append_own', 'taskboard_step'])
+const OWN_TOOLS = Object.freeze(['taskboard_read_own', 'taskboard_block_own', 'taskboard_submit_own', 'taskboard_watch_own', 'taskboard_append_own', 'taskboard_report_own', 'taskboard_step'])
 /** Test data and harness switches only. */
 const DATA = Object.freeze({
   worldEnv: Object.freeze({ [FAKE_CORE.taskRolesEnv]: '1' }),
@@ -489,7 +489,7 @@ row(world, 'B07-2-TOOL', 'restricted task-role taskboard_step', 'the task Sessio
   assert.ok(!Object.hasOwn(params.properties, 'stages'), 'task-role step tool must not accept stages: ' + json(Object.keys(params.properties)))
   const taskVisible = await tb.call('visibleTools', { sessionId: sessionA, names: [...new Set([...TOOLS, ...OWN_TOOLS])] })
   const taskExpected = Object.fromEntries([...new Set([...TOOLS, ...OWN_TOOLS])].map((n) => [n, OWN_TOOLS.includes(n)]))
-  assert.deepEqual(taskVisible, taskExpected, 'task Session scope: the own tools only (own append and taskboard_step included), no management tool: ' + json(taskVisible))
+  assert.deepEqual(taskVisible, taskExpected, 'task Session scope: the own tools only (own append, own report and taskboard_step included), no management tool: ' + json(taskVisible))
   const mainVisible = await tb.call('visibleTools', { sessionId: tb.manager, names: [...new Set([...TOOLS, ...OWN_TOOLS])] })
   assert.deepEqual(mainVisible, Object.fromEntries([...new Set([...TOOLS, ...OWN_TOOLS])].map((n) => [n, TOOLS.includes(n)])), 'main scope: the eleven main tools (its own append and taskboard_step included), no own-only tool: ' + json(mainVisible))
   assert.deepEqual([...new Set((await tb.call('coreTaskRoles')).taskTools)].sort(), [...OWN_TOOLS].sort(), 'every task tool registration names an own tool: ' + json(await tb.call('coreTaskRoles')))
