@@ -208,7 +208,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   return Object.freeze({
     view, read, setZone, saveWatchHook,
     checkWatchHook: (args) => watchHookArgs(store.read(), args),
-    add: (args) => board.write((doc, at) => addTasks(doc, args, at, newId, limits().openTasks)),
+    /** `ownerWords`: the host's snapshot for this call (owner-words.js), never a tool argument. */
+    add: (args, ownerWords) => board.write((doc, at) => addTasks(doc, args, at, newId, limits().openTasks, ownerWords)),
     update: updateTaskTool,
     memo: (args) => board.write((doc, at) => changeMemo(doc, args, at, newId)),
     attach: attachSession, detach: detachSession, settings, taskPort,

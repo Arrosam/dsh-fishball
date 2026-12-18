@@ -9,8 +9,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { FakeAdapter, chunksFor } from 'fishball-test-helpers/fake-llm'
+import { importRuntime } from 'fishball-test-helpers/runtime'
 import { until } from 'fishball-test-helpers/wait'
-import { FAKE_CORE, WAIT } from './constants.mjs'
+import { DSH, FAKE_CORE, WAIT } from './constants.mjs'
+
+const { createUserMessage } = await importRuntime('dsh-llm')
 
 const EXT = Object.freeze({
   dshPurposes: Object.freeze(['compaction', 'session-title']), defaultAnswer: 'fbtest no verdict', userRole: 'user', judgeTool: 'step_transition',
@@ -18,6 +21,8 @@ const EXT = Object.freeze({
   usage: 'usage', finish: 'finish', callPrefix: 'fbtest-tb-call-', rawChars: 70000, userKind: 'user', turnEnd: 'turn/end', userMessage: 'user/message',
 })
 const STORAGE = Object.freeze({ dir: 'storages', ext: '.json' })
+/** failSessionRead: each faulted session's own readEvents descriptor before the fault (null: it had none). */
+const faultedReads = new WeakMap()
 const textOf = (content) => (Array.isArray(content) ? content.map((b) => b?.text ?? '').join('') : String(content ?? ''))
 const core = () => globalThis[FAKE_CORE.stateKey]
 /** A payload member: `given` (null omits it), else `fallback` when defined. */
@@ -132,6 +137,26 @@ export const ops = ({ ctx, model, world }) => {
       return true
     },
     coreBudget({ turns }) { core().turnBudget = turns; return true },
+    // ---- the fake core's ownerInputBlocks (FAKE_CORE.ownerInput)
+    coreOwnerInput({ mode = FAKE_CORE.ownerInput.contract, blocks = [] } = {}) { core().ownerInput = { mode, blocks }; return true },
+    coreOwnerInputCalls: ({ from = 0 } = {}) => core().ownerInputCalls.slice(from),
+    coreOwnerInputCount: () => core().ownerInputCalls.length,
+    /** Changes every block array the fake already answered in mode answer (a caller that kept a reference would see it). */
+    coreOwnerInputMutate({ text }) { for (const answer of core().ownerInputAnswers) { answer.length = 0; answer.push({ type: DSH.textBlock, text }) } return true },
+    /** While `value`, the session's readEvents rejects (a host read failure); false restores DSH's own method. */
+    async failSessionRead({ sessionId, value }) {
+      const { session } = await world.agentOf(sessionId)
+      if (value) {
+        if (!faultedReads.has(session)) faultedReads.set(session, Object.getOwnPropertyDescriptor(session, 'readEvents') ?? null)
+        session.readEvents = () => Promise.reject(new Error(FAKE_CORE.ownerInputThrown))
+      } else if (faultedReads.has(session)) {
+        const own = faultedReads.get(session)
+        faultedReads.delete(session)
+        if (own) Object.defineProperty(session, 'readEvents', own)
+        else delete session.readEvents
+      }
+      return typeof session.readEvents === 'function'
+    },
     coreCurrentWork({ value }) { core().currentWork = value; return true },
     /** Holds every current-work check in flight while `value`; false lets the held ones answer. */
     coreCurrentWorkHold({ value }) { core().currentWorkHold = value; if (!value) for (const release of core().heldChecks.splice(0)) release(); return true },
@@ -227,12 +252,15 @@ export const ops = ({ ctx, model, world }) => {
     judgeRelease({ count } = {}) { for (const release of model.judge.releases.splice(0, count ?? model.judge.releases.length)) release(); return true },
     judgeReset() { model.judge.answers.length = 0; return true },
     // ---- tools in an agent's own scope
-    async tool({ sessionId, name, args }) {
+    /**
+     * `callId`/`rootCallId` (default: a fresh harness id, its own root) let a row stand in for a nested program call
+     * (DSH 0.3.0-rc.2 PTC: callId "<outer>:ptc:<n>", rootCallId the model's outer call).
+     */
+    async tool({ sessionId, name, args, callId = EXT.callPrefix + ++callSeq, rootCallId = callId }) {
       const agent = await world.agentOf(sessionId)
       const definition = ctx.tools.get(name, agent)
       if (!definition) return { missing: true }
-      const callId = EXT.callPrefix + ++callSeq
-      try { return { value: await definition.execute(args, { callId, rootCallId: callId, name, arguments: args, agent, signal: new AbortController().signal }) } } catch (error) { return { threw: world.errorInfo(error) } }
+      try { return { value: await definition.execute(args, { callId, rootCallId, name, arguments: args, agent, signal: new AbortController().signal }) } } catch (error) { return { threw: world.errorInfo(error) } }
     },
     async toolDescription({ sessionId, name }) { const d = ctx.tools.get(name, await world.agentOf(sessionId)); return d ? String(d.description ?? '') : null },
     async toolParameters({ sessionId, name }) { return ctx.tools.get(name, await world.agentOf(sessionId))?.parameters ?? null },
@@ -241,7 +269,31 @@ export const ops = ({ ctx, model, world }) => {
     async status({ sessionId }) { const a = await world.agentOf(sessionId); return { status: a.status, turn: a.inbox.nextTurn.length, step: a.inbox.nextStep.length } },
     /** The session's stored turn ends: the reason's kind and, for a nested reason (aborted), its own kind (`cause`). */
     async turnEnds({ sessionId }) { return (await world.logEvents(sessionId)).filter((e) => e.type === EXT.turnEnd).map((e) => ({ seq: e.seq, kind: e.data.reason?.kind ?? null, cause: e.data.reason?.reason?.kind ?? null })) },
+    /** The session log's tool/call events of one call id: {callId, name, turn}. */
+    async toolCallsOf({ sessionId, callId }) { return (await world.logEvents(sessionId)).filter((e) => e.type === DSH.toolCall && e.data.callId === callId).map((e) => ({ callId: e.data.callId, name: e.data.name, turn: e.data.turn })) },
     async userTexts({ sessionId }) { return (await world.logEvents(sessionId)).filter((e) => e.type === EXT.userMessage).map((e) => ({ kind: e.data.source?.kind ?? null, text: textOf(e.data.content) })) },
+    /**
+     * One turn started by a user/message of `content` blocks and `source` (default the owner's typed prompt), its first
+     * model requests answered by `scripts`. Answers what the session log stored of it: its turn numbers, each tool/call
+     * {callId, name, turn} and each tool/result {callId, isError, text}.
+     */
+    async scriptedTurn({ sessionId, scripts = [], content, source = { kind: EXT.userKind } }) {
+      const agent = await world.agentOf(sessionId)
+      await world.whenIdle(agent)
+      const from = (await world.logEvents(sessionId)).length
+      if (scripts.length) model.queue(sessionId, ...scripts)
+      const before = model.requests.length
+      agent.steer(createUserMessage({ content, source }))
+      await until(() => model.requests.slice(before).some((r) => r.sessionId === sessionId), WAIT.untilMs, WAIT.pollMs)
+      await world.whenIdle(agent)
+      const events = (await world.logEvents(sessionId)).slice(from)
+      const of = (type) => events.filter((e) => e.type === type)
+      return {
+        turns: of(DSH.turnStart).map((e) => e.data.turn),
+        calls: of(DSH.toolCall).map((e) => ({ callId: e.data.callId, name: e.data.name, turn: e.data.turn })),
+        results: of(DSH.toolResult).map((e) => ({ callId: e.data.message.toolCallId, isError: e.data.message.isError ?? false, text: textOf(e.data.message.content) })),
+      }
+    },
     /** The board's DSH JSON storage unit (<home>/storages/<domain>.json), raw text or null. */
     storageStat: ({ domain }) => { const file = path.join(world.home, STORAGE.dir, domain + STORAGE.ext); return fs.existsSync(file) ? { mtimeMs: fs.statSync(file).mtimeMs, raw: fs.readFileSync(file, 'utf8') } : null },
     storageUnit: ({ domain }) => { const file = path.join(world.home, STORAGE.dir, domain + STORAGE.ext); return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null },

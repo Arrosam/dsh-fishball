@@ -56,6 +56,8 @@ export const HOST = Object.freeze({
   llm: 'llm', profileContext: 'profileContext',
   sessionEvent: 'session/event', agentStatus: 'agent/status',
   turnStart: 'turn/start', turnEnd: 'turn/end', userMessage: 'user/message', compactionEnd: 'compaction/end',
+  /** DSH logs each model-requested call as `tool/call` {turn, callId} before running it. */
+  toolCall: 'tool/call',
   settledAttempt: Object.freeze(['assistant/message', 'assistant/attempt']),
   assistantStream: 'agent/assistant-stream', streamStart: 'start',
   running: 'running', idle: 'idle',

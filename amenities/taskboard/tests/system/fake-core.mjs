@@ -11,12 +11,14 @@ import { decodeWakeSource, turnOutcomeOf, WAKE_ORIGIN, wakeClassOf, wakeSource }
 import { DSH, FAKE_CORE, SUMMARY } from './constants.mjs'
 
 const { createUserMessage } = await importRuntime('dsh-llm')
+const { isAppendSurfaceEvent } = await importRuntime('dsh-session')
 
 export const state = (globalThis[FAKE_CORE.stateKey] ??= {
   manager: process.env[FAKE_CORE.managerEnv] || undefined,
   setups: [], applied: new WeakMap(), notices: [], keys: new Set(), journal: new Set(), turnBudget: 0,
   observers: new Set(), intercepts: [], dispatched: [], currentWork: true, currentWorkHold: false, heldChecks: [], bridgeCalls: [],
   targets: [], sessions: {}, sessionOps: {}, heldOps: [], listHold: false, heldLists: [], targetListeners: new Set(), cards: [], asksOffered: false, cardListeners: new Set(), topics: new Map(), waitingProviders: new Map(),
+  ownerInput: { mode: FAKE_CORE.ownerInput.contract, blocks: [] }, ownerInputCalls: [], ownerInputAnswers: [],
 })
 export const name = FAKE_CORE.row
 
@@ -65,6 +67,38 @@ async function sessionOp(t, op, args) {
 
 /** A provider registry (waiting, page): register answers its own unregister. */
 const registry = (map) => Object.freeze({ register(key, provider) { map.set(key, provider); return () => { if (map.get(key) === provider) map.delete(key) } } })
+
+/** CORE owner-source: a typed owner prompt is source kind user with no principal (a present principal is a non-owner caller). */
+const isOwnerPrompt = (message) => message?.source?.kind === DSH.userKind && message.source.principal === undefined
+/**
+ * CORE manager.ownerInputBlocks(session, turn) (T04 manager/owner-input.js), restated from its contract: read the
+ * session's events from its inherited cut, bound the scan to `turn` (its last turn/start up to the next start or its
+ * end), and answer the content of the last appended owner prompt there, [] for none; a read error propagates. Card
+ * answers inside wakes are not restated: a case scripts them (mode `answer`).
+ */
+async function lastOwnerInput(session, turn) {
+  const events = await session.readEvents(session.inheritedEventCount)
+  const start = events.findLastIndex((e) => e.type === DSH.turnStart && e.data.turn === turn)
+  if (start < 0) return []
+  let last = []
+  for (const e of events.slice(start + 1)) {
+    if (e.type === DSH.turnStart || (e.type === DSH.turnEnd && e.data.turn === turn)) break
+    if (e.type === DSH.userMessage && isAppendSurfaceEvent(e) && isOwnerPrompt(e.data) && e.data.content.length) last = e.data.content
+  }
+  return last
+}
+/** The member as the case set it (FAKE_CORE.ownerInput); every call is recorded with the session and turn it was given. */
+function ownerInputBlocks(session, turn) {
+  const { mode, blocks } = state.ownerInput
+  state.ownerInputCalls.push({ sessionId: session?.id ?? null, turn, mode, at: Date.now() })
+  if (mode === FAKE_CORE.ownerInput.throw) throw new Error(FAKE_CORE.ownerInputThrown)
+  if (mode === FAKE_CORE.ownerInput.reject) return Promise.reject(new Error(FAKE_CORE.ownerInputThrown))
+  if (mode !== FAKE_CORE.ownerInput.answer) return lastOwnerInput(session, turn)
+  // The very array handed out is kept, so a case can change it afterwards (ext.mjs coreOwnerInputMutate).
+  const answer = structuredClone(blocks)
+  state.ownerInputAnswers.push(answer)
+  return Promise.resolve(answer)
+}
 
 /** In-memory board ports. Acceptance and admission are separate: only a real
  * user/message settles a budgeted wake. Never report a deferred fact as admitted. */
@@ -179,7 +213,10 @@ export function apply(ctx) {
   state.api = { runSetups, targetsChanged, cardsChanged, agents: () => ctx.get('agents') }
   ctx.on('agent/created', ({ agent }) => runSetups(agent))
   const { boardQueue, enqueueWake, onTurnEnd } = boardPorts(ctx)
+  // A core without ownerInputBlocks (FAKE_CORE.ownerInputNoMemberEnv): the member is absent from the start.
+  const owner = process.env[FAKE_CORE.ownerInputNoMemberEnv] ? {} : { ownerInputBlocks }
   const manager = Object.freeze({
+    ...owner,
     enqueueWake, onTurnEnd,
     sessionId: () => state.manager,
     registerSetup(pluginId, fn) {

@@ -7,7 +7,7 @@
  * |--------|------------------------|-------------------------------------------------------------------|----------|
  * | PTS-01 | DT (document x rule)   | each of the nine parts of the rule, in each document              | one passage of the document names both start tools and taskId and matches the part |
  * | PTS-02 | EP (invalid: old rule) | neither document tells Fishball to call taskboard_attach           | every sentence naming the tool with "call" forbids it |
- * | PTS-03 | EP (kept rules)        | every other rule is kept                                           | the persona's folder, Watchdog and skill-loading rules and the skill's step rules are present |
+ * | PTS-03 | EP (kept rules)        | F04 removes the loader instruction only                            | folder, Watchdog and skill step rules remain; no generic loader instruction |
  * | PTS-04 | EP (runtime unchanged) | the persona row still carries the persona text                     | PERSONA_ROW.config.prefix is PERSONA_ROLE |
  */
 import assert from 'node:assert/strict'
@@ -47,6 +47,7 @@ export function registerTaskStartCases() {
   caseTest('PTS-03', 'persona', 'keeps the other start rules', async () => {
     const text = (await persona())[PERSONA_BOLD.roleExport]
     for (const rule of R.keptPersona) assert.ok(text.includes(rule), 'missing: ' + rule)
+    assert.doesNotMatch(text, R.genericLoader)
   })
   caseTest('PTS-03', 'skill', 'keeps the step and release rules', async () => {
     const text = await readFile(R.skillFile, 'utf8')
