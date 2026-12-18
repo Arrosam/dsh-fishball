@@ -47,6 +47,7 @@ import { SEAM_PAGE_STREAM, SEAM_TARGETS, UI_SEAM } from 'fishball-shared/ui-seam
 import { decodeWakeSource, WAKE_ORIGIN, WAKE_REFUSAL, WAKE_SOURCE } from 'fishball-shared/wake-source'
 import { QUESTION_CARD, QUESTION_IMAGE } from '../asks/constants.js'
 import { createQuestionCards, digest, openQuestionCards } from '../asks/questions.js'
+import { isRecord, nonBlank } from '../asks/question-shape.js'
 import { createAnswerCopies } from '../asks/answer-copies.js'
 import { createAnswerAttachments } from '../asks/attachments.js'
 import { createAskNotices } from '../asks/notices.js'
@@ -86,7 +87,7 @@ import { createTaskTools } from '../task-tools.js'
 import { OWN_SCHEDULE } from '../schedule/constants.js'
 import { openScheduleOwners } from '../schedule/store.js'
 import { createOwnSchedules } from '../schedule/tools.js'
-import { TASK_TOOL } from '../../contracts/constants.js'
+import { MCP, TASK_TOOL } from '../../contracts/constants.js'
 import { connectorSourceView, createWakeDriver, restoredMessages, WAKE_DRIVER } from '../wake-queue/driver.js'
 import { BOARD_QUEUE, createBoardQueue, createTaskTurns } from '../wake-queue/board.js'
 import { createDirectChannels, DIRECT_CHANNELS } from '../wake-queue/channels.js'
@@ -115,6 +116,11 @@ const WAKE = Object.freeze({
  * outcome}`) as legacyEvidence replays it: its two inboxes and the outcome of an explicit removal.
  */
 const INBOX_SPLICE = Object.freeze({ event: 'agent/inbox/spliced', target: Object.freeze({ turn: 'next-turn', step: 'next-step' }), canceled: 'canceled' })
+/** C06: the high-risk gate's permission verdicts for a guarded answer call (`authorizeApproval`). */
+const ANSWER_CALL = Object.freeze({
+  allowed: Object.freeze({ ok: true }),
+  forbidden: Object.freeze({ ok: false, code: MCP.refusal.forbidden }),
+})
 
 
 /**
@@ -282,6 +288,46 @@ export async function apply(ctx, config) {
   }
   // A task session's tools are refused unless their taskId is the caller's own binding, read from that port (S02).
   const taskTools = createTaskTools({ port: taskPorts.port })
+  /**
+   * C06: whether the actual caller may decide the request an answer tool names, checked on every guarded
+   * call whether approvals.highRiskNeedsUser is on or off. A task answers only its own work request: the
+   * bridge admitted the worker's active work binding (`workSession`, including its step) and core's pending
+   * offer (`workAnswers.check`) before the guard; here the caller Session must be bound to that task, the
+   * request must be the one this call names and still the latest pending offer routed to that task under the
+   * admitted binding. Main and plugin scoped clients may decide only a request no active task owns on this
+   * target epoch; a task-owned worker's request belongs to that task alone. The high-risk card proof is a
+   * separate threshold inside the gate, never the permission to answer.
+   */
+  async function authorizeApproval(request, caller) {
+    const C = HIGH_RISK.caller
+    const task = caller?.[C.task]
+    if (task !== undefined) {
+      if (!isRecord(task)) return ANSWER_CALL.forbidden
+      const taskId = task[C.taskId]
+      const taskSessionId = caller?.[C.taskSessionId]
+      const targetId = caller?.[C.targetId]
+      const endpointEpoch = caller?.[C.endpointEpoch]
+      const bindingId = caller?.[C.bindingId]
+      const workerSessionId = caller?.[C.workerSessionId]
+      const offerId = caller?.[C.offerId]
+      const requestId = request?.[QUESTION_CARD.requestFields.requestId]
+      const sessionId = request?.[QUESTION_CARD.requestFields.sessionId]
+      if (![taskId, taskSessionId, targetId, endpointEpoch, bindingId, workerSessionId, offerId, requestId, sessionId].every(nonBlank)
+        || caller?.[C.requestId] !== requestId || sessionId !== workerSessionId) return ANSWER_CALL.forbidden
+      if (taskTools.taskOf(taskSessionId) !== taskId) return ANSWER_CALL.forbidden
+      const checked = events.answers.check({ taskId, bindingId, targetId, endpointEpoch, sessionId, requestId, offerId })
+      if (checked?.ok !== true) return nonBlank(checked?.code) ? { ok: false, code: checked.code } : ANSWER_CALL.forbidden
+      return ANSWER_CALL.allowed
+    }
+    const targetId = caller?.[C.targetId]
+    const endpointEpoch = caller?.[C.endpointEpoch]
+    if (!nonBlank(targetId) || !nonBlank(endpointEpoch)) return ANSWER_CALL.allowed
+    let owner
+    try {
+      owner = recipients.ownerOfWork({ sourceSessionId: request?.[QUESTION_CARD.requestFields.sessionId], source: { targetId, endpointEpoch } })
+    } catch { return ANSWER_CALL.forbidden }
+    return owner === null ? ANSWER_CALL.allowed : ANSWER_CALL.forbidden
+  }
   // Each session manages only the schedules it created (F06): main's copies and each task's (behind the guard
   // above) mount through the role setups below. DSH's scheduler is read on use.
   const ownSchedules = createOwnSchedules({
@@ -299,7 +345,8 @@ export async function apply(ctx, config) {
     // Fishball's high-risk approval gate on every target's approval_answer (asks/high-risk.js).
     guard: createHighRiskGate({
       enabled: () => setting('highRiskNeedsUser') ?? HIGH_RISK.default,
-      useApproval: (ref, request, give) => questions.useApproval(ref, request, give),
+      useApproval: (ref, request, give, caller) => questions.useApproval(ref, request, give, caller),
+      authorize: authorizeApproval,
     }),
     // The required task start on every target's start tools (bridge/index.js `startTask`). `port` reads the holder
     // on each start because the task board registers and withdraws at any time; while none is held it answers
