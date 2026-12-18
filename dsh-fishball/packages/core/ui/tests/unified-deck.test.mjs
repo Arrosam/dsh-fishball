@@ -17,12 +17,19 @@
  * conversation is shown; which source's card is in front × what the front shows; which card is answered × the posted
  * body; arrival source × moment), BVA (the queued sum 0 / 1 / 3 across sources; one and two questions per card), ST
  * (switch A → B → A; answer held → dismiss → close → next round; failure → frame change → Retry; reload / remount).
+ *
+ * R10 (DESIGN §41 'Implementation (C03)', the lead's review, 2026-12-19): a close of the deck (a dismissal, or the deck
+ * emptying after a taken answer) closes the round in hand first (an answer posting or kept for Retry), then EVERY other
+ * round known to hold answers — queuedCount > 0 in the latest frame, or this tab's own answer just taken with
+ * closed:false although no frame shows it yet — one deck-close per round, in turn; a round known to hold nothing gets no
+ * deck-close (main alone included). Rows C03-R10-*: the sweep over several rounds, main alone, frame lag, the answer in
+ * hand closing its own round, and the rest of a close surviving a stream drop (ST / DT).
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { DECK_LIVE, deckLive } from './support/deck-live.mjs'
 import { HOOK, MANAGER, OTHER, contributedRow, entryKey, free, qCard, single, wireAnswer } from './support/deck-cards.mjs'
-import { QUIET_MS, answer, assertDraft, closeDeck, confirmBy, deckCase, dshSaw, order, pick, pickedLabels, show, sleep, switchTo, until, untilValue } from './support/deck-steps.mjs'
+import { QUIET_MS, answer, assertDraft, closeDeck, confirmBy, deckCase, dshSaw, order, outsideSpot, pick, pickedLabels, show, sleep, switchTo, until, untilValue } from './support/deck-steps.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -34,7 +41,7 @@ const TASK = Object.freeze({ a: 'T-C03A', b: 'T-C03B', c: 'T-C03C' })
 /** Each issuer's current round id, and the next one core publishes once that round closed. */
 const ROUND = Object.freeze({
   main: 'fbtest-c03-round-main.1', a: 'fbtest-c03-round-a.1', b: 'fbtest-c03-round-b.1', c: 'fbtest-c03-round-c.1',
-  mainNext: 'fbtest-c03-round-main.2', bNext: 'fbtest-c03-round-b.2',
+  mainNext: 'fbtest-c03-round-main.2', aNext: 'fbtest-c03-round-a.2', bNext: 'fbtest-c03-round-b.2',
 })
 /** The question id every card here uses: question ids are only unique within a card (R3). */
 const Q = 'q1'
@@ -81,7 +88,7 @@ const withQuestions = (card, ids) => ({ ...card, questions: card.questions.filte
 
 /** Page-side: core's deck-close route (records every body; scripted replies per round key, else the fallback). */
 const CLOSE_ROUTE = String(function installCloseRoute(route, fallback) {
-  const fake = window.__c03 ?? (window.__c03 = { closes: [], replies: {}, fallback })
+  const fake = window.__c03 ?? (window.__c03 = { closes: [], replies: {}, fallback, held: [] })
   const base = window.fetch
   window.fetch = async (input, init = {}) => {
     const url = new URL(String(input), document.baseURI)
@@ -91,6 +98,8 @@ const CLOSE_ROUTE = String(function installCloseRoute(route, fallback) {
     fake.closes.push(body)
     const queue = fake.replies[JSON.stringify([body?.sessionId, body?.deckId])]
     const reply = (Array.isArray(queue) && queue.length ? queue.shift() : null) ?? fake.fallback
+    // {hold: true, …}: core answers only when the case releases it (window.__c03.held, oldest first).
+    if (reply.hold) await new Promise((resolve) => fake.held.push(resolve))
     if (reply.network) throw new TypeError('fbtest: no answer (network)')
     return new Response(JSON.stringify(reply.json), { status: reply.status, headers: { 'content-type': 'application/json' } })
   }
@@ -101,6 +110,8 @@ const installClose = (d) => d.run('(' + CLOSE_ROUTE + ')(' + show(DECK_LIVE.clos
 const scriptClose = (d, who, deckId, replies) => d.run('(window.__c03.replies[' + show(JSON.stringify([SESSION[who], deckId])) + '] = ' + show(replies) + ', true)')
 /** Every deck-close body the page posted, as written. */
 const closes = (d) => d.run('window.__c03.closes')
+/** Core answers the oldest held deck-close now; answers whether one was held. */
+const releaseClose = async (d) => { const out = await d.run('(() => { const r = window.__c03.held.shift(); r?.(); return !!r })()'); await d.settle(); return out }
 /** The answer route's bodies as the page wrote them. */
 const rawPosts = (d) => d.run('deckProbe.posts.map((p) => p.body)')
 /** A body with a non-blank submission id replaced by SUBMISSION (left as written otherwise). */
@@ -521,3 +532,110 @@ for (const [row, who, later] of ARRIVALS) {
     assert.equal(s.deck, null, 'no auto-open')
   })
 }
+
+// ============================================================================ R10 a close sweeps every round known to hold answers
+/** The deck-closes posted so far as {sessionId, deckId}, in order. */
+const closePairs = async (d) => (await closes(d)).map(pairOf)
+/** How many deck-closes name `p`. */
+const countOf = (list, p) => list.filter((x) => samePair(x, p)).length
+/** Wait until a deck-close names every pair of `pairs`, then a quiet wait; answers every close pair posted. */
+async function closesNaming(d, pairs) {
+  await untilValue(() => closePairs(d), (list) => pairs.every((p) => countOf(list, p) > 0))
+  await sleep(QUIET_MS)
+  return closePairs(d)
+}
+const byKey = (list) => [...list].map((p) => JSON.stringify([p.sessionId, p.deckId])).sort()
+
+for (const [way, dismiss] of Object.entries(DISMISS)) {
+  deckCase('C03-R10-SWEEP-DT-01', way, 'R10 (a): main (1 open question, queuedCount 0), task A (queuedCount 1, a question still open), task B (queuedCount 1, a question still open), task C (queuedCount 0); nothing answered in this tab; ' + way + ' → exactly one deck-close for A\'s and one for B\'s {sessionId, deckId}; none for main or C', async (t) => {
+    const M = cardOf(WHO.main, 1, [freeQ(Q, 'FBTEST-C03 sweep main?')])
+    const A = cardOf(WHO.a, 2, [freeQ(Q2, 'FBTEST-C03 sweep A?')])
+    const B = cardOf(WHO.b, 3, [freeQ(Q2, 'FBTEST-C03 sweep B?')])
+    const C = cardOf(WHO.c, 4, [freeQ(Q, 'FBTEST-C03 sweep C?')])
+    const d = await pageWith(t, frameOf([M, A, B, C], [round(WHO.main), round(WHO.a, ROUND.a, 1), round(WHO.b, ROUND.b, 1), round(WHO.c)]))
+    await scriptClose(d, WHO.a, ROUND.a, [REPLY.closeDone])
+    await scriptClose(d, WHO.b, ROUND.b, [REPLY.closeDone])
+    await dismiss(d)
+    const list = await closesNaming(d, [pair(WHO.a, ROUND.a), pair(WHO.b, ROUND.b)])
+    assert.deepEqual(byKey(list), byKey([pair(WHO.a, ROUND.a), pair(WHO.b, ROUND.b)]), 'one deck-close per held round, nothing else: ' + show(list))
+    assert.deepEqual(await rawPosts(d), [], 'no answer posted')
+  })
+}
+
+for (const [way, dismiss] of Object.entries(DISMISS)) {
+  deckCase('C03-R10-MAIN-DT-01', way, 'R10 (b) regression: only main\'s cards (main listed, queuedCount 0), nothing answered; ' + way + ' → the window closes and no deck-close is posted', async (t) => {
+    const M1 = cardOf(WHO.main, 1, [freeQ(Q, 'FBTEST-C03 main only one?')])
+    const M2 = cardOf(WHO.main, 2, [freeQ(Q, 'FBTEST-C03 main only two?')])
+    const d = await pageWith(t, frameOf([M1, M2], [round(WHO.main)]))
+    const s = await dismiss(d)
+    assert.equal(s.deck, null, 'the window closed')
+    await sleep(QUIET_MS)
+    assert.deepEqual(await closes(d), [], 'a round known to hold nothing gets no deck-close')
+    assert.deepEqual(await rawPosts(d), [])
+  })
+}
+
+deckCase('C03-R10-LAG-ST-01', 'B taken, no frame yet', 'R10 (c): task A (1 question) and task B (2 questions), every queuedCount 0; B\'s first question answered and taken with closed:false; the window dismissed (a click outside) BEFORE any frame shows B\'s queuedCount → a deck-close for B\'s round is still sent, exactly once; none for A or main', async (t) => {
+  const A = cardOf(WHO.a, 1, [freeQ(Q, 'FBTEST-C03 lag A?')])
+  const B = cardOf(WHO.b, 2, [freeQ(Q, 'FBTEST-C03 lag B one?'), freeQ(Q2, 'FBTEST-C03 lag B two?')])
+  const d = await pageWith(t, frameOf([A, B], [round(WHO.a), round(WHO.b)]))
+  await switchTo(d, entryKey(B, B.questions[0]))
+  await answerWith(d, REPLY.held, 'FBTEST-C03 lag B')
+  await assertBodies(d, [bodyFor(B, ROUND.b, B.questions[0], [], 'FBTEST-C03 lag B')], 'precondition: B\'s answer taken')
+  await scriptClose(d, WHO.b, ROUND.b, [REPLY.closeDone])
+  await closeDeck(d)
+  const list = await closesNaming(d, [pair(WHO.b, ROUND.b)])
+  assert.deepEqual(list, [pair(WHO.b, ROUND.b)], 'B\'s round closed once, nothing else: ' + show(list))
+})
+
+deckCase('C03-R10-HAND-ST-01', 'B in hand closes its round, A follows', 'R10 (d): task A holds an answer (queuedCount 1) with another A card still listed; B\'s answer posted, core\'s reply delayed; the owner dismisses (a click outside) during the post → no deck-close while it posts; B\'s reply closed:true → a deck-close for A\'s {sessionId, deckId} follows, exactly once; none for B (its round closed by the answer) or main', async (t) => {
+  const A = cardOf(WHO.a, 1, [freeQ(Q, 'FBTEST-C03 hand A?')])
+  const B = cardOf(WHO.b, 2, [freeQ(Q, 'FBTEST-C03 hand B?')])
+  const M = cardOf(WHO.main, 3, [freeQ(Q, 'FBTEST-C03 hand main?')])
+  const d = await pageWith(t, frameOf([A, B, M], [round(WHO.main), round(WHO.a, ROUND.a, 1), round(WHO.b)]))
+  await scriptClose(d, WHO.a, ROUND.a, [REPLY.closeDone])
+  await switchTo(d, entryKey(B))
+  await d.reply({ ...REPLY.closedRound, hold: true })
+  await d.setDraft('FBTEST-C03 hand B')
+  await confirmBy(d, () => d.enter())
+  await postsOnce(d, 1)
+  const p = await outsideSpot(d)
+  await d.click(p.x, p.y)
+  await sleep(QUIET_MS)
+  assert.deepEqual(await closes(d), [], 'no deck-close while the answer in hand posts')
+  await d.release()
+  const list = await closesNaming(d, [pair(WHO.a, ROUND.a)])
+  assert.deepEqual(list, [pair(WHO.a, ROUND.a)], 'A\'s held round closed once; no close for B or main: ' + show(list))
+  assert.deepEqual(await postsChecked(d), [bodyFor(B, ROUND.b, B.questions[0], [], 'FBTEST-C03 hand B')], 'B posted once in its own round')
+})
+
+deckCase('C03-R10-DROP-ST-01', 'stream stale between closes', 'R10 (e): task A and task B both hold an answer (queuedCount 1 each, a question of each still listed); dismissed (a click outside) → the first deck-close (held by core) names one of them; the stream goes stale, then core answers it closed:true; the stream live again (core\'s frame: that round the next one, holding nothing; the other still holding) → the other round\'s deck-close is sent, exactly once; the first is not repeated', async (t) => {
+  const A = cardOf(WHO.a, 1, [freeQ(Q2, 'FBTEST-C03 drop A?')])
+  const B = cardOf(WHO.b, 2, [freeQ(Q2, 'FBTEST-C03 drop B?')])
+  const d = await pageWith(t, frameOf([A, B], [round(WHO.a, ROUND.a, 1), round(WHO.b, ROUND.b, 1)]))
+  const hold = { ...REPLY.closeDone, hold: true }
+  await scriptClose(d, WHO.a, ROUND.a, [hold])
+  await scriptClose(d, WHO.b, ROUND.b, [hold])
+  await closeDeck(d)
+  const [firstPair] = await untilValue(() => closePairs(d), (list) => list.length >= 1)
+  const first = samePair(firstPair, pair(WHO.a, ROUND.a)) ? WHO.a : WHO.b
+  const second = first === WHO.a ? WHO.b : WHO.a
+  assert.ok(samePair(firstPair, pair(first, ROUND[first])), 'the first close names A\'s or B\'s round: ' + show(firstPair))
+  await sleep(QUIET_MS)
+  assert.equal((await closes(d)).length, 1, 'closes go in turn: the second waits for the first\'s reply')
+  await d.fail(false)
+  assert.equal(await releaseClose(d), true, 'core answers the first close')
+  await sleep(QUIET_MS)
+  // The stream is live again: core's frame after the first round closed.
+  const next = { [WHO.a]: ROUND.aNext, [WHO.b]: ROUND.bNext }
+  await d.deliver(frameOf([A, B], [round(first, next[first], 0), round(second, ROUND[second], 1)]))
+  const secondPair = pair(second, ROUND[second])
+  await untilValue(() => closePairs(d), (list) => countOf(list, secondPair) > 0)
+  // The second close is held too; core answers it, then nothing more may follow.
+  await releaseClose(d)
+  await sleep(QUIET_MS)
+  const list = await closePairs(d)
+  assert.equal(countOf(list, secondPair), 1, 'the rest of the close goes on once live again: ' + show(list))
+  assert.equal(countOf(list, firstPair), 1, 'the first close is not repeated: ' + show(list))
+  assert.equal(list.length, 2, 'nothing else: ' + show(list))
+})
