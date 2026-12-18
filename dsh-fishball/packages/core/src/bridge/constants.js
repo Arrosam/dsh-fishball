@@ -157,10 +157,19 @@ export const TASK = Object.freeze({
 /**
  * A task scope's work-session tools (contracts `TASK_WORK`; bridge/index.js `mountWork`): `offered`, the listed tools
  * a task scope is offered (the start among them keeps `TASK`'s policy); every other one of them is a follow-up on a
- * worker the task already holds, sent only after the task port's `workSession` admits it (`workTask`).
+ * worker the task already holds, sent only after the task port's `workSession` admits it (`workTask`). W03: the
+ * answer tools among them (`answers`, each with the argument naming its request; `offerArgument`, the offer id) are
+ * sent only after core's answer check passes too (`answerTask`); `text` gives a refusal's reason by its code
+ * (PROPOSED wording).
  */
 export const WORK = Object.freeze({
   offered: Object.freeze(Object.values(TASK_WORK.tools)),
+  answers: TASK_WORK.answers,
+  offerArgument: TASK_WORK.offerArgument,
+  text: Object.freeze({
+    [REFUSAL.expired]: 'That offer is not one you can answer: it is not the latest offer of a request your own worker raised to this task. Nothing was sent. Answer the latest offer of the request, if it is still open.',
+    [REFUSAL.alreadySettled]: 'That request is already answered, settled or withdrawn. Nothing was sent.',
+  }),
 })
 
 /** Model-facing texts the façade adds (PROPOSED wording). */
@@ -229,6 +238,7 @@ export const MISUSE = Object.freeze({
   toolText: 'fishball bridge: toolText must be a function () => {descriptionChars, schemaChars}',
   markerKey: 'fishball bridge: markerKey must be a non-empty string',
   taskStart: 'fishball bridge: taskStart must have port() and needs target {targetId, endpointEpoch}',
+  workAnswers: 'fishball bridge: workAnswers must have check(request) and answered(key)',
 })
 
 /** The background log: names and codes only, never arguments or results (R-SEC-02). */
@@ -253,6 +263,10 @@ export const LOG = Object.freeze({
   portCheck: 'check',
   portAttach: 'attach',
   portWork: 'workSession',
+  /** W03: a task's answer check failed (code); nothing was sent. */
+  answerCheckFailed: 'a task answer could not be checked (%s); nothing was sent',
+  /** W03: a task's answer was accepted, but recording it as answered failed (code); the connector still refuses a repeat. */
+  answerRecordFailed: 'a task answer was accepted, but it could not be recorded as answered (%s)',
   /** SEC-M1: the reason is `reason.schemaTooLarge`; the tool's name is usable, its schema is not offered. */
   schemaTooLarge: 'tool %s is not offered to the model as %s: its input schema is longer than the setting allows (%s)',
   /**

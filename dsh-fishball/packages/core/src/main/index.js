@@ -165,7 +165,8 @@ export async function apply(ctx, config) {
   // after `driver.start()` (recovery, below), long after both exist.
   const wakeLog = ctx.logger(WAKE_DRIVER.log.name)
   const driver = createWakeDriver({ queue, now, activate: (target) => recipients.activate(target), logger: wakeLog, isDirectInput: channels.isDirect })
-  const taskPorts = taskPortHolder()
+  // W03: a registered board port can tell the owners of work events that waited for it (events/delivery.js).
+  const taskPorts = taskPortHolder(() => { void events?.republish() })
   const recipients = createWakeRecipients({ driver, queue, port: taskPorts.port, activateMain: () => session.activate(), logger: wakeLog })
   const service = createManagerService(ctx, { queue, turns: driver, channels, migration, journal })
   let published
@@ -258,6 +259,9 @@ export async function apply(ctx, config) {
     // undefined and the bridge refuses the start `board-not-loaded`. No `target` here: each target runtime adds
     // its own epoch after spreading these options.
     taskStart: Object.freeze({ port: taskPorts.port }),
+    // W03: a task's answer to its worker's request is checked against core's acceptance ledger (events/answers.js)
+    // before it is sent. `events` is created below, before any target's façade exists.
+    workAnswers: Object.freeze({ check: (request) => events.answers.check(request), answered: (key) => events.answers.answered(key) }),
   })
   questions = createQuestionCards({
     table: questionTable, queue, ownsSession: session.ownsSession,
@@ -287,7 +291,8 @@ export async function apply(ctx, config) {
   const events = createEvents({
     table: ledger,
     link: ports,
-    fishball: { enqueueWake: queue.enqueue, present: presentOf },
+    // W03: a work event goes to the task owning its worker (wake-queue/recipients.js `ownerOfWork`), on that task's lane.
+    fishball: { enqueueWake: queue.enqueue, enqueueForTask: recipients.enqueueForTask, ownerOf: recipients.ownerOfWork, present: presentOf },
     logger: ctx.logger(EVENTS_LOG.name),
   })
   ctx.effect(() => () => events.close())
@@ -474,8 +479,9 @@ export async function apply(ctx, config) {
  * The one task port core holds (contracts `fishballInstance.taskPort`, `FishballTaskPort`). `register` throws
  * a `TypeError` while a port is held and then registers nothing, so the held port stays. Its returned function
  * withdraws only its own registration: a late or repeated call never removes a port registered after it.
+ * `registered()` runs after each accepted registration (W03).
  */
-function taskPortHolder() {
+function taskPortHolder(registered) {
   let held
   return Object.freeze({
     /** The port held now, or undefined. */
@@ -484,6 +490,7 @@ function taskPortHolder() {
       if (held !== undefined) throw new TypeError(MAIN.text.taskPortHeld)
       const registration = { port }
       held = registration
+      registered()
       return () => { if (held === registration) held = undefined }
     },
   })

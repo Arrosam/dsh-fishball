@@ -1,7 +1,10 @@
 /**
  * Returns of attached sessions (contract §5, §7):
- * - `intercept`: an attached session's turn-finished is the board's (core does not wake Fishball for
- *   it); its report becomes the binding's `lastReport` and one held notice (never a wake).
+ * - `intercept`: an attached session's turn-finished is the board's first: its report becomes the binding's
+ *   `lastReport`. W03 (DESIGN §41.1, the owner 2026-12-18): when every task it is attached to has its own task
+ *   Session, the event is then released to Fishball, whose core routes it, payload intact, to that task's Session
+ *   only; main gets no report notice. Otherwise (a task without its own Session, or a release that is refused)
+ *   the report is one held notice for main, as before (never a wake).
  * - `observe`: the step judge (Q8/Q16): a completed, current turn of a step with auto-judge instructions gets one forced
  *   `step_transition` call; done and redo go through the close queue, anything else is handed to Fishball's wake.
  */
@@ -14,7 +17,7 @@ import { SCHEDULE } from './constants/scheduling.js'
 import { STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { JUDGE, UPDATE_LIMIT, WHY } from './updater-constants.js'
-import { codePoints, extraKey, isRecord } from './input.js'
+import { codePoints, extraKey, isRecord, nonblank } from './input.js'
 import { activeBindings, isActive, runsProcedure, withActivity, withNotice, withTask } from './tasks.js'
 import { currentSteps, redoesReview, runOf, withStep } from './procedures.js'
 
@@ -28,6 +31,13 @@ const TEXT = Object.freeze({
 const taskIdsOf = (bindings) => [...new Set(bindings.map((binding) => binding.taskId))]
 const boundAt = (doc, event) => activeBindings(doc).filter((binding) => binding.targetId === event.source?.targetId &&
   binding.endpointEpoch === event.source?.endpointEpoch && binding.sessionId === event.payload?.sessionId)
+
+/**
+ * W03: whether core delivers this return to its task (released) instead of a main notice: every task `bindings` names
+ * has its own task Session. The pair never changes once bound (service.js bindTaskSession), so a re-offered return
+ * after a restart decides the same way as its first offer did.
+ */
+const toOwnSessions = (doc, bindings) => bindings.every((binding) => nonblank(doc.tasks.find((task) => task.id === binding.taskId)?.taskSessionId))
 
 function reportOf(event) {
   const payload = event.payload ?? {}
@@ -106,24 +116,34 @@ export function createReturns({ store, sessions, scheduler, model, judgeStep, in
     return release
   }
 
-  /** Record the return and its held report notice in the receipt's commit, so a re-offered event records nothing. */
+  /**
+   * Record the return, and its held report notice unless the return goes to its tasks' own Sessions (`toOwnSessions`),
+   * in the receipt's commit, so a re-offered event records nothing again. Resolves to `{toTask, notice}` (the
+   * notice main gets when a release falls back), or undefined when the session is no longer attached.
+   */
   async function record(event) {
     const receipt = receiptOf(event)
     const report = reportOf(event)
+    let outcome
     await store.change((doc) => {
       const bindings = boundAt(doc, event)
-      if (bindings.length === 0 || doc.receipts.includes(receipt)) return {}
-      const at = now()
-      const lastReport = { at, outcome: report.outcome, text: clip(report.text, LIMITS.reportChars), truncated: report.truncated || codePoints(report.text) > LIMITS.reportChars }
-      const ids = new Set(bindings.map((binding) => binding.bindingId))
+      if (bindings.length === 0) return {}
+      const text = clip(report.text, LIMITS.reportChars)
       const taskIds = taskIdsOf(bindings)
-      const notice = { noticeId: SCHEDULE.notice.report + receipt, taskIds: [], text: TEXT.report(event.payload.sessionId, taskIds, report.outcome, lastReport.text), wake: false }
+      const notice = { noticeId: SCHEDULE.notice.report + receipt, taskIds: [], text: TEXT.report(event.payload.sessionId, taskIds, report.outcome, text), wake: false }
+      outcome = { toTask: toOwnSessions(doc, bindings), notice }
+      if (doc.receipts.includes(receipt)) return {}
+      const at = now()
+      const lastReport = { at, outcome: report.outcome, text, truncated: report.truncated || codePoints(report.text) > LIMITS.reportChars }
+      const ids = new Set(bindings.map((binding) => binding.bindingId))
       const next = {
         ...doc, receipts: [...doc.receipts, receipt].slice(-LIMITS.receipts),
         bindings: doc.bindings.map((binding) => ids.has(binding.bindingId) ? { ...binding, lastReport } : binding),
       }
-      return { doc: withNotice(log(next, taskIds, ACTIVITY.return, lastReport.text, at), notice) }
+      const logged = log(next, taskIds, ACTIVITY.return, lastReport.text, at)
+      return { doc: outcome.toTask ? logged : withNotice(logged, notice) }
     })
+    return outcome
   }
 
   /** Judge one binding's step under one deadline, the setting read again before the call; applied or handed off on the close queue. */
@@ -175,9 +195,14 @@ export function createReturns({ store, sessions, scheduler, model, judgeStep, in
     awaitReturn: (targetId, endpointEpoch, sessionId) => judgedAt(store.read(), { source: { targetId, endpointEpoch }, payload: { sessionId } }).forEach(holdAtEdge),
     async intercept(event, ctl) {
       if (!await ctl.accept()) return
-      await record(event)
+      const outcome = await record(event)
       sessions.stopped(event.source.targetId, event.source.endpointEpoch, event.payload.sessionId)
       void scheduler.evaluate()
+      // W03: the release moves the event to core once (its acceptance ledger fences a second move); a refused release
+      // (the handler no longer holds it) falls back to main's notice, the owner's rule, so the report is not lost.
+      if (outcome?.toTask && !await ctl.release(event, { toFishball: true })) {
+        await store.change((doc) => ({ doc: withNotice(doc, outcome.notice) }))
+      }
     },
     async observe(event) {
       const bindings = judgedAt(store.read(), event)

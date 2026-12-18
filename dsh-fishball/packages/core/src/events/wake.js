@@ -8,6 +8,7 @@
  */
 import { WAKE_ORIGIN } from 'fishball-shared/wake-source'
 import { TEXT, WAKE_QUEUE } from '../../contracts/constants.js'
+import { WORK_ROUTE } from './constants.js'
 
 /**
  * - `origin`: the origin core states for its connector producer (`CoreWakeInput.origin`);
@@ -35,17 +36,23 @@ export const wakes = (type) => !CONTEXT_TYPES.has(type)
  * reference the decoder also reads (fishball-shared/wake-source `legacyBatch`): its ledger key
  * settles it, and it names its target epoch. An answerable event names its request and offer too
  * (PLAN: "with epoch, request and offer identity"), so the undecided-request reminder can tell a
- * request a turn was handed.
+ * request a turn was handed. W03: an item routed to a task names that task (`WORK_ROUTE.taskRef`), so its lane
+ * can be checked against its owner when it is rendered; a main item names none, as before.
  */
 export function referenceOf(record) {
   const { event } = record
   const answerable = typeof event.offer?.offerId === 'string'
+  const taskId = taskOwnerOf(record)
   return {
     key: record.key, eventId: record.eventId, type: event.type, targetId: event.source.targetId, endpointEpoch: event.source.endpointEpoch,
     ...(answerable ? { offerId: event.offer.offerId } : {}),
     ...(answerable && typeof event.payload?.approvalId === 'string' ? { approvalId: event.payload.approvalId } : {}),
+    ...(taskId === undefined ? {} : { [WORK_ROUTE.taskRef]: taskId }),
   }
 }
+
+/** The task a record was routed to (W03, `WORK_ROUTE.field`), or undefined for main or a record not routed yet. */
+export const taskOwnerOf = (record) => record[WORK_ROUTE.field]?.taskId
 
 /**
  * The `CoreWakeInput` of one accepted record. The summary is the safe caption that names the

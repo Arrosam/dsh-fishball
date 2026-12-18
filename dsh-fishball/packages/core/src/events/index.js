@@ -11,7 +11,8 @@
  * - `link.ack(receipts, source)`: `inbox_ack` (K1) through the link of `source`'s target epoch,
  *   and `link.live(source)`, whether that epoch is current (MULTI-1: the target collection);
  * - `fishball.enqueueWake(input)`: core's wake-queue port (`CoreWakeInput`, contracts/index.d.ts);
- *   it resolves once the occurrence is durably recorded;
+ *   it resolves once the occurrence is durably recorded; `fishball.enqueueForTask(taskId, input)` the same on a
+ *   task's own lane, and `fishball.ownerOf(event)` the task owning the event's worker (W03, delivery.js header);
  * - `fishball.present(event)`: the model-facing content blocks of one event;
  * - `logger`: the background log (R-INT-09);
  * - `now`: the clock in epoch milliseconds (default `Date.now`), for ledger retention.
@@ -22,6 +23,7 @@
  * event of the target epoch `source` (MULTI-1). The queue's driver reads connector items through
  * `wakeSource` only once `recover()` resolved. `close()` before the ledger's owner closes it.
  */
+import { createWorkAnswers } from './answers.js'
 import { createDelivery } from './delivery.js'
 import { createInterception } from './interception.js'
 import { createLedger } from './ledger.js'
@@ -34,8 +36,10 @@ export { CONNECTOR_WAKE } from './wake.js'
 
 /**
  * @returns {{service: object, intake: Function, recover: Function, retire: Function, sweepSoon: Function,
- *   close: Function, wakeSource: object}} `service` is the K3 `FishballInstanceEvents` value
- *   (`fishballInstance.events`); `wakeSource` the queue driver's view of connector items.
+ *   close: Function, wakeSource: object, republish: Function, answers: object}} `service` is the K3
+ *   `FishballInstanceEvents` value (`fishballInstance.events`); `wakeSource` the queue driver's view of connector
+ *   items; `republish()` queues records whose owner could not be read before (delivery.js); `answers` a task's
+ *   answer check (answers.js).
  */
 export function createEvents({ table, link, fishball, logger, now = Date.now }) {
   const ledger = createLedger(table, now)
@@ -43,7 +47,13 @@ export function createEvents({ table, link, fishball, logger, now = Date.now }) 
   const delivery = createDelivery({
     ledger, logger, live: (source) => link.live(source),
     enqueueWake: (input) => fishball.enqueueWake(input),
+    enqueueForTask: (taskId, input) => fishball.enqueueForTask(taskId, input),
+    ownerOf: (event) => fishball.ownerOf?.(event) ?? null,
     present: (event) => fishball.present(event),
   })
-  return createInterception({ ledger, registry, delivery, link, logger })
+  return Object.freeze({
+    ...createInterception({ ledger, registry, delivery, link, logger }),
+    republish: delivery.republish,
+    answers: createWorkAnswers({ ledger, now }),
+  })
 }

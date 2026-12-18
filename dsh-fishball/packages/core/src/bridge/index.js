@@ -29,7 +29,8 @@
  * start and attaches the new session after it, and a refused attach is undone (stop, then release).
  * A task scope (`mountWork`, W01) is offered only `WORK.offered`: the start with that same policy, and follow-ups on a
  * worker, each sent only after the task port's `workSession` admits the worker as the task's own on this façade's
- * target epoch (`workTask`). The caller's identity is not the façade's: `mountWork`'s `tools` registers through
+ * target epoch (`workTask`); an answer to a worker's request is then also checked by core's `workAnswers` (W03,
+ * `answerTask`). The caller's identity is not the façade's: `mountWork`'s `tools` registers through
  * core's task-tool guard (S02), which refuses any `taskId` but the calling session's own before `execute` runs.
  * A failure in steps 1–4 sent nothing (`operation-failed`, "not sent"); a failure of step 5 may
  * have reached the connector, and the model is told to check before repeating it.
@@ -271,6 +272,9 @@ export function presentEvent(event) {
  *   every start is refused `board-not-loaded`: a start is never let through unchecked
  * @param {{targetId: string, endpointEpoch: string}} [options.target] this façade's own target epoch, which an
  *   attach names; required with `taskStart`
+ * @param {{check(request: object): {ok: true, key: string} | {ok: false, code: string}, answered(key: string): Promise<unknown>}} [options.workAnswers]
+ *   W03: core's check of a task's answer (events/answers.js), asked with this façade's target epoch; without it a
+ *   task's answer is refused `operation-failed` and nothing is sent
  * @param {() => {descriptionChars: number, schemaChars: number}} [options.toolText] SEC-M1: the bounds on a
  *   target's own tool text (`TOOL_TEXT`), read at each (re)registration of the offer (a tools list, a reconnect, a
  *   rename, a new mount); default `TOOL_TEXT.defaults`
@@ -281,7 +285,7 @@ export function presentEvent(event) {
  *   answer (the target collection refreshes its running sessions after Fishball's own calls). A
  *   listener's failure is logged and never changes the answer.
  */
-export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = async () => true, attachments = () => undefined, logger, naming = BARE_NAMING, guard, taskStart, target, toolText = () => TOOL_TEXT.defaults, markerKey = randomUUID(), called }) {
+export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = async () => true, attachments = () => undefined, logger, naming = BARE_NAMING, guard, taskStart, target, workAnswers, toolText = () => TOOL_TEXT.defaults, markerKey = randomUUID(), called }) {
   if (!isPortLink(link)) throw new TypeError(MISUSE.link)
   // Checked here so a wrong port fails at wiring time, not as a refused call at the model's turn.
   if (typeof gate?.send !== 'function') throw new TypeError(MISUSE.gate)
@@ -292,6 +296,7 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
   if (taskStart !== undefined && (typeof taskStart?.port !== 'function' || typeof target?.targetId !== 'string' || typeof target.endpointEpoch !== 'string')) {
     throw new TypeError(MISUSE.taskStart)
   }
+  if (workAnswers !== undefined && (typeof workAnswers?.check !== 'function' || typeof workAnswers.answered !== 'function')) throw new TypeError(MISUSE.workAnswers)
   const mounts = new Set()
   const listeners = new Set()
   // Connector names already logged as not offered: each is logged once, not on every re-list.
@@ -439,7 +444,7 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
    * A task's follow-up on one of its workers (`WORK`, W01), in this order; the first refusal ends it:
    * 1–2. as `startTask`, with a port that has `workSession`;
    * 3. `port.workSession` with this façade's own target epoch and the call's `sessionId` → its refusal, unchanged;
-   * 4. `call` without `taskId` and `stepId`.
+   * 4. an answer (`WORK.answers`): `answerTask`; any other follow-up: `call` without `taskId` and `stepId`.
    * Nothing leaves the process before step 4: the board answers from its own record of the task's bindings, so a
    * worker that is not the task's own is refused without any connector call, a query included.
    */
@@ -449,7 +454,33 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
     const worker = { ...task, targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId: args[FACADE.sessionArgument] }
     const admitted = await askPort(LOG.portWork, () => port.workSession(worker), { message: TEXT.notSent })
     if (admitted.ok !== true) return admitted
-    return call(name, withoutTaskArguments(args), exec)
+    const sent = withoutTaskArguments(args)
+    return Object.hasOwn(WORK.answers, name) ? answerTask(name, task.taskId, sent, exec) : call(name, sent, exec)
+  }
+
+  /**
+   * W03: a task's answer to a request of a worker `workTask` admitted as its own. Core's `workAnswers` checks it on
+   * this façade's target epoch first (the latest offer of a request routed to this task, not yet answered, settled
+   * or retired; events/answers.js), and its refusal (`expired`, `already-settled`) ends the call with nothing sent.
+   * Then `call`, so Fishball's high-risk gate still judges an allow. An answer the connector accepted is recorded,
+   * so a repeat is refused here; a failure to record it is only logged (the connector refuses a repeat itself).
+   */
+  async function answerTask(name, taskId, args, exec) {
+    let checked
+    try {
+      checked = workAnswers?.check({
+        taskId, targetId: target.targetId, endpointEpoch: target.endpointEpoch,
+        sessionId: args[FACADE.sessionArgument], requestId: args[WORK.answers[name]], offerId: args[WORK.offerArgument],
+      })
+    } catch (error) { logger?.warn(LOG.answerCheckFailed, codeOf(error)) }
+    if (checked?.ok !== true) {
+      return typeof checked?.code === 'string' ? refusal(checked.code, { message: WORK.text[checked.code] }) : refusal(CODE.failed, { message: TEXT.notSent })
+    }
+    const result = await call(name, args, exec)
+    if (result?.ok === true) {
+      try { await workAnswers.answered(checked.key) } catch (error) { logger?.warn(LOG.answerRecordFailed, codeOf(error)) }
+    }
+    return result
   }
 
   /** `call` past the guard. */
@@ -491,8 +522,9 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
   /**
    * A task scope's definition of a `WORK.offered` tool: the start is main's own (`TASK`'s policy, its arguments
    * already declared); a follow-up declares the same task arguments and runs `workTask`. Replacing `execute` is
-   * sound only while no follow-up is an image tool (`FACADE.imageTools`) or a high-risk guard tool, whose wrappers
-   * `definitionOf` adds around `execute`: revisit this if either list ever names one.
+   * sound only while no follow-up is an image tool (`FACADE.imageTools`), whose projection `definitionOf` wraps
+   * around `execute`: revisit this if that list ever names one. A high-risk guard tool (W03: `approval_answer`)
+   * keeps its gate, since the gate runs inside `call` and its argument is already in `definitionOf`'s parameters.
    */
   function workDefinitionOf(entry) {
     const definition = definitionOf(entry)
