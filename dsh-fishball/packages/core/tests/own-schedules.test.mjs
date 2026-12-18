@@ -21,8 +21,8 @@
  * - main: the manager Agent's own scope only (core's main role setup). task (contract change 2026-12-18, after S03): no
  *   preset row, no ./task-schedules export, no fishballInstance.taskSchedules member; core registers the four through its
  *   S03 task role setup (registerTaskSetup), each through the S02 guard (task-id-required / task-not-owned before any
- *   schedule read or write). So exactly a Session made by fishballInstance.taskSessions.create({cwd, taskId}) (board
- *   producer only) gets them; a plain fishball-task preset Session or an ordinary one does not; handle.dispose()
+ *   schedule read or write). So exactly a Session made by fishballInstance.taskSessions.create({taskId, brief}) (S04;
+ *   board producer only) gets them; a plain fishball-task preset Session or an ordinary one does not; handle.dispose()
  *   (releaseTask) removes them.
  * - Both Fishball roots deny schedule_create/list/view/edit by exact name (inherited, Agent-local, late) and retract their
  *   'tool:schedule' guidance; an ordinary preset keeps them. ui-schedule stays disabled.
@@ -30,7 +30,9 @@
  * Level: a booted DSH with core (support/core-world.mjs) and DSH's REAL schedule service and tool registry. Sessions:
  * M = the Fishball manager; A, B, C = task Sessions made the S03 way (taskSessions.create from a loader row named
  * fishball-taskboard, task ids t_A, t_B, t_C); the S02 world's preset port binds t_A -> A and t_B -> B only, so C has the
- * tools but no binding (the real fishball-taskboard stays off, as in task-tools.test.mjs); U = a plain fishball-task preset
+ * tools but no binding (S04: create binds every new task through the port held at that moment, so the world creates
+ * A, B, C under an empty preset port and then registers the preset port with A and B only, the bindings this file
+ * names: a board that holds no binding for C) (the real fishball-taskboard stays off, as in task-tools.test.mjs); U = a plain fishball-task preset
  * Session that never went through task role setup; O = an ordinary control preset (DSH's native registry). DSH's stock schedule tools are inserted as a HOST row, so every scope inherits them.
  * Oracles: the native record (ctx.schedule view/catalog, read unrecorded), core's owners table, the live session ids, and
  * an observing spy on ctx.schedule that records which calls core's own source made (it never changes a result).
@@ -124,6 +126,8 @@ before(async () => {
   assert.deepEqual(await W.h.call('spyInstall'), { present: true }, 'harness: spy on ctx.schedule')
   const create = async (agentPreset) => (await W.h.call('create', { agentPreset })).sessionId
   const ids = { M: (await W.h.call('ensure')).id }
+  // S04: create needs a port to bind through; the preset bindings (A and B only) replace this one below.
+  assert.deepEqual(await portBind({}), { ok: true }, 'harness: an empty preset port before the task creates')
   for (const label of ['A', 'B', 'C']) ids[label] = await createTask(W.h, F.taskId[label])
   Object.assign(ids, { U: await create(F.taskPreset), O: await create(F.ordinaryPreset) })
   W.role = Object.freeze({
@@ -693,6 +697,8 @@ test('F06-CALLER EP the main definitions executed without exec.agent are refused
 test('F06-ROLE ST/DT S03 task role setup: no taskSchedules member; a task Session from taskSessions.create declares the four with taskId, is refused until bound, then manages its own; handle.dispose() withdraws them; a plain preset Session never had them; M keeps them without taskId', OPTIONS, async () => {
   assert.equal(W.surface.taskSchedules, 'undefined', 'fishballInstance has no taskSchedules member: ' + json(W.surface))
   const D = Object.freeze({ id: await createTask(W.h, F.taskId.D), label: 'D', taskId: F.taskId.D })
+  // S04: create bound D through the preset port; the preset bindings without D stand for a board that holds none for D.
+  assert.deepEqual(await portBind(defaultBindings()), { ok: true }, 'harness: the preset port without D')
   assert.equal((await W.h.call('presets', { sessionId: D.id })).preset, F.taskPreset, 'harness: D runs ' + F.taskPreset)
   const { declared } = await W.h.call('schedDeclared', { sessionId: D.id })
   assert.deepEqual(sorted(declared.map((d) => d.name)), sorted(OWN_TOOLS), 'D declares each own tool once and no stock tool')
@@ -738,7 +744,10 @@ test('F06-UNAVAIL EP without DSH\'s schedule row: M and bound A are refused sche
   t.after(() => h.stop())
   assert.equal((await h.call('surfaceF06')).schedule, false, 'harness: no schedule service')
   const M = (await h.call('ensure')).id
+  // S04: create needs a port to bind through; then the preset port binds A, as before.
+  assert.deepEqual(await h.call('portRegister', { kind: TOOL_WORLD.port.full, bindings: {} }), { ok: true }, 'harness: an empty preset port')
   const A = await createTask(h, F.taskId.A)
+  await h.call('portWithdraw')
   assert.deepEqual(await h.call('portRegister', { kind: TOOL_WORLD.port.full, bindings: { [F.taskId.A]: A } }), { ok: true })
   const args = { [T.create]: { title: 'F06 unavailable', prompt: 'x', rrule: F.rrule.first }, [T.list]: {}, [T.view]: { id: F.missingId }, [T.edit]: { id: F.missingId, action: F.remove } }
   const ask = (sessionId, name, a, via = VIA.definition) => h.call('ownCall', { sessionId, name, args: a, via })

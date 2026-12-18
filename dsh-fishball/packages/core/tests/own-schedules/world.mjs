@@ -11,9 +11,11 @@
  * - `ownCall`: one call of any tool by a session on a path: `step` (scripted model turn), `native`
  *   (`agent.ctx.tools.execute`) or `definition` (the definition DSH resolves for the Agent, its own execute).
  * - `nativeCreate` / `nativeEdit`: seeding straight through ctx.schedule, as a Remote or other plugin could.
- * - `createTask` / `releaseTask`: a task Session made the S03 way, `fishballInstance.taskSessions.create({cwd, taskId})`
- *   called from a loader row named fishball-taskboard (the board producer; manager/traced-receiver.mjs loadCaller), so
- *   core's task role setup runs for it; `handle.dispose()` releases it. The real board stays off in this world.
+ * - `createTask` / `releaseTask`: a task Session made the S03/S04 way, `fishballInstance.taskSessions.create({taskId,
+ *   brief})` called from a loader row named fishball-taskboard (the board producer; manager/traced-receiver.mjs
+ *   loadCaller), so core's task role setup runs for it; `handle.dispose()` releases it. The real board stays off in this
+ *   world. S04: core binds the new Session through the port held now (the parent registers the S02 preset port first)
+ *   and hands it the brief, which starts its first turn; createTask waits until that turn ended and the Agent is idle.
  * - `mountNative` / `unmount`: DSH's stock schedule tools mounted Agent-locally.
  */
 import fs from 'node:fs'
@@ -21,6 +23,7 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { importRuntime } from 'fishball-test-helpers/runtime'
+import { until } from 'fishball-test-helpers/wait'
 import { CORE_WORLD } from '../support/core-world-names.mjs'
 import { loadCaller, rootContext } from '../manager/traced-receiver.mjs'
 import { ops as taskToolOps } from '../task-tools/world.mjs'
@@ -117,8 +120,10 @@ export function ops(input) {
     async createTask({ taskId }) {
       state.board ??= loadCaller(await rootContext(ctx), OWN.board)
       const { instance: board } = await state.board
-      const { sessionId, handle } = await board.taskSessions.create({ cwd: world.cwd, taskId })
+      const { sessionId, handle } = await board.taskSessions.create({ taskId, brief: OWN.brief(taskId) })
       state.handles.set(sessionId, handle)
+      await until(async () => (await world.logEvents(sessionId)).some((e) => e.type === OWN.turnEnd), OWN.budget.turnMs, OWN.budget.pollMs)
+      await world.whenIdle(handle.agent)
       const live = ctx.agents.get(sessionId)
       const resolved = await world.agentOf(sessionId)
       return { sessionId, live: live === handle.agent, sameAgent: resolved === handle.agent }

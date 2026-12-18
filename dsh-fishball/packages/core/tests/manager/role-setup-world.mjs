@@ -7,6 +7,13 @@
  * `fishballInstance` (manager.registerSetup / registerTaskSetup, taskSessions.create), the handles it
  * answers, DSH's agents registry, the model's request digests, session logs, DSH's logs and the wake
  * queue file core keeps under the profile home.
+ *
+ * S04 (2026-12-18): taskSessions.create takes {taskId, brief} (a cwd is ignored), binds the new Session through the
+ * board's task port before it hands the brief over, and refuses with task-session-unavailable while no port is held.
+ * So this world registers a stand-in board port (preset board state: it binds every task core asks it to, and answers
+ * the lookups from those bindings) before its first create, gives every create a one-block harness brief unless the
+ * case passes its own, and waits for that brief's first turn to end before answering, so a case's own turns and
+ * counters start from an idle task Session.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -26,7 +33,9 @@ export const ROLE_WORLD = Object.freeze({
   wakeQueueGlob: '**/fishball_core_wake_queue.json',
   idle: 'idle', userKind: 'user', sessionEvent: 'session/event', turnEnd: 'turn/end',
   /** IPC stand-ins for values JSON cannot carry. */
-  omit: Object.freeze({ request: 'request', cwd: 'cwd', taskId: 'taskId' }),
+  omit: Object.freeze({ request: 'request', taskId: 'taskId', brief: 'brief' }),
+  /** S04: the harness brief of a create that names none (test data, one text block naming the task). */
+  brief: (taskId) => [{ type: 'text', text: 'fbtest harness brief for task ' + JSON.stringify(taskId) }],
   fnKind: Object.freeze({ fixture: 'fixture', undefined: 'undefined', null: 'null', string: 'string', object: 'object' }),
   /** Receiver variants of a non-board call of taskSessions.create. */
   receiver: Object.freeze({ traced: 'traced', detached: 'detached', disposed: 'disposed', root: 'root' }),
@@ -74,14 +83,36 @@ export function ops(input) {
     }
   }
 
-  /** The settled outcome of one taskSessions.create(request) call: never throws. */
+  /**
+   * S04: the stand-in board port, registered once before the first create (core binds every new task through it). It
+   * keeps {taskId → sessionId} as bindTaskSession sets them and answers the lookups from that table.
+   */
+  const bindings = new Map()
+  let portHeld = false
+  function ensurePort() {
+    if (portHeld) return
+    ctx.get(W.instance).taskPort.register({
+      async bindTaskSession({ taskId, taskSessionId }) { bindings.set(taskId, taskSessionId); return { ok: true, revision: bindings.size } },
+      taskSessionIdFor: (taskId) => bindings.get(taskId) ?? null,
+      taskIdForSession(sessionId) { for (const [taskId, owner] of bindings) if (owner === sessionId) return taskId; return null },
+    })
+    portHeld = true
+  }
+  /** S04: the brief starts the task's first turn; waits until that turn ended and the Agent is idle again. */
+  async function briefTurnEnded(agent) {
+    const ended = await until(async () => (await world.logEvents(agent.id)).some((e) => e.type === W.turnEnd), W.budget.turnMs, W.budget.pollMs)
+    if (!ended) throw new Error('the brief turn of ' + agent.id + ' did not end')
+    await whenIdle(agent)
+  }
+
+  /** The settled outcome of one taskSessions.create(request) call (after its brief turn): never throws. */
   async function settle(call) {
     let pending
     try { pending = call() } catch (error) { return { sync: true, status: 'rejected', ...failureOf(error) } }
     try {
       const out = await pending
       const agent = out?.handle?.agent
-      if (typeof out?.sessionId === 'string' && agent) handles.set(out.sessionId, out.handle)
+      if (typeof out?.sessionId === 'string' && agent) { handles.set(out.sessionId, out.handle); await briefTurnEnded(agent) }
       return {
         sync: false, status: 'fulfilled', sessionId: out?.sessionId ?? null, keys: Object.keys(out ?? {}).sort(),
         agentId: agent?.id ?? null, registered: agent !== undefined && ctx.agents.get(out.sessionId) === agent,
@@ -90,11 +121,19 @@ export function ops(input) {
     } catch (error) { return { sync: false, status: 'rejected', ...failureOf(error) } }
   }
 
-  const requestOf = ({ omit, cwd, taskId }) => omit === W.omit.request ? undefined
-    : omit === W.omit.cwd ? { taskId } : omit === W.omit.taskId ? { cwd } : { cwd, taskId }
+  /** The request: {taskId, brief} (the harness brief unless `brief` is given), `omit` dropping it or one member; cwd only when given. */
+  const requestOf = ({ omit, cwd, taskId, brief }) => {
+    if (omit === W.omit.request) return undefined
+    const request = {}
+    if (omit !== W.omit.taskId) request.taskId = taskId
+    if (omit !== W.omit.brief) request.brief = brief === undefined ? W.brief(taskId) : brief
+    if (cwd !== undefined) request.cwd = cwd
+    return request
+  }
 
   /** The create function a receiver variant reaches (traced row, detached, an unloaded row, the root instance). */
   async function createFn(pluginId, receiver) {
+    ensurePort()
     if (receiver === W.receiver.root) { const root = ctx.get(W.instance); return (request) => root.taskSessions.create(request) }
     if (receiver === W.receiver.disposed) {
       const row = await loadCaller(await rootContext(ctx), pluginId)
@@ -165,19 +204,20 @@ export function ops(input) {
     cleanups: ({ label } = {}) => record.cleanups.filter((c) => label === undefined || c.label === label),
     /**
      * `count` concurrent taskSessions.create calls by `caller` (default the board) through `receiver`;
-     * `taskIds[i]` (or `taskId`) is the i-th call's task id, `omit` drops the request or one field.
+     * `taskIds[i]` (or `taskId`) is the i-th call's task id, `omit` drops the request or one field, `brief` replaces
+     * the harness brief and `cwd` (ignored by S04's create) is sent only when given.
      */
-    async createTasks({ caller: pluginId = W.board, receiver = W.receiver.traced, count = 1, cwd, taskId, taskIds, omit = null }) {
+    async createTasks({ caller: pluginId = W.board, receiver = W.receiver.traced, count = 1, cwd, taskId, taskIds, omit = null, brief }) {
       const create = await createFn(pluginId, receiver)
       const before = liveCount()
-      const results = await Promise.all(Array.from({ length: count }, (_, i) => settle(() => create(requestOf({ omit, cwd, taskId: taskIds ? taskIds[i] : taskId })))))
+      const results = await Promise.all(Array.from({ length: count }, (_, i) => settle(() => create(requestOf({ omit, cwd, brief, taskId: taskIds ? taskIds[i] : taskId })))))
       return { before, after: liveCount(), results }
     },
     /** main's activation (ensureSession) and board creates started together, all awaited. */
-    async initialiseTogether({ cwd, taskIds }) {
+    async initialiseTogether({ taskIds }) {
       const create = await createFn(W.board, W.receiver.traced)
       const mainBefore = managerId()
-      const [mainId, ...results] = await Promise.all([base.ensure().then((r) => r.id), ...taskIds.map((taskId) => settle(() => create({ cwd, taskId })))])
+      const [mainId, ...results] = await Promise.all([base.ensure().then((r) => r.id), ...taskIds.map((taskId) => settle(() => create(requestOf({ taskId }))))])
       return { mainBefore, mainId, results }
     },
     /** handle.dispose() of a created task, `times` times; answers each call's failure (or null). */
