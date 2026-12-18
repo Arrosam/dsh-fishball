@@ -255,6 +255,16 @@ export interface FishballWakeManager {
 }
 
 /**
+ * The owner-input member of `fishballInstance.manager` (T04; the task board stores it per created task, T05).
+ * - `ownerInputBlocks`: the content blocks of the last owner input admitted in `turn` of `session` (a typed owner
+ *   prompt or an admitted card answer, in their original order), or `[]` when that turn had none; never an
+ *   earlier turn's. The session and turn come from the host, never from tool arguments. Session read errors reject.
+ */
+export interface FishballOwnerInput {
+  ownerInputBlocks(session: { readonly id: string; readonly inheritedEventCount: number; readEvents(fromSeq?: number): Promise<readonly unknown[]> }, turn: number): Promise<readonly unknown[]>
+}
+
+/**
  * The services as DSH declares its own: members of the cordis `Context`, injected by name.
  * `fishballInstance` is provided by core's app row (Node). A missing core must never fail
  * a plugin's load (R-FB-06), so a plugin looks it up at runtime (`ctx.get(name)` or a
