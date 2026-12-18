@@ -58,6 +58,7 @@ import { createEvents, messageIdOf, openLedger } from '../events/index.js'
 import { acceptId, openRecords } from '../identity/index.js'
 import { createWebCallback } from '../link/web-callback.js'
 import { hasManagerMailGuard } from '../manager/mail-guard.js'
+import { isLegacyScheduleOccurrence } from '../manager/legacy-schedule.js'
 import { MAIL_WAKE } from '../manager/mail-wake.js'
 import { isPluginNoticeFrom } from '../manager/notice-source.js'
 import { registerMessageTools } from '../manager/message-user.js'
@@ -481,6 +482,9 @@ async function coldLegacyEvidence(persistence, id, legacy) {
 /** Old connector batches used the first key for the id, but the ledger must own every member. */
 function removeLegacyCopies(live, ledger) {
   for (const message of restoredMessages(live)) {
+    // A retired engine's pending occurrence is dropped undelivered; its stamp alone identifies it,
+    // so the old store is never opened. Native (unstamped) schedules stay.
+    if (isLegacyScheduleOccurrence(message)) { live.inbox.remove(message.id); continue }
     if (message.source?.kind !== WAKE_SOURCE.legacy.eventBatch) continue
     const items = decodeWakeSource(message)
     if (items.length && items.length === message.source.events?.length && message.id === messageIdOf(items[0].key)

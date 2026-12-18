@@ -1,10 +1,8 @@
 /**
- * Vocabulary for the F-WIRE manager cases (reminders in the manager, the manager singleton and
- * its setup, the generated identity, Fishball's model). Authority: .runtime/f-wire-interface.md
- * (fixed 2026-11-16), DESIGN.md §20, requirements R-FB-02, R-FB-13, R-ID-10 (design/v3-token-reveal),
- * the V2 reminder rules core keeps unchanged (docs/slim-native-design.md T10: the schedule tool's
- * names and parameters, `every` at least 60 s, one-shot ends after it fires, a missed occurrence
- * is delivered after downtime), the session route (docs/plugins/instance-extension-points.md X1a:
+ * Vocabulary for the F-WIRE manager cases (the retired reminder tools stay absent, the manager
+ * singleton and its setup, the generated identity, Fishball's model). Authority: .runtime/f-wire-interface.md
+ * (fixed 2026-11-16), DESIGN.md §20 and §41.3 (F01: Fishball's reminder tools are removed),
+ * requirements R-FB-02, R-FB-13, R-ID-10 (design/v3-token-reveal), the session route (docs/plugins/instance-extension-points.md X1a:
  * GET reads, POST ensures; concurrent waiters join one activation) and the frozen core contracts
  * (packages/core/contracts/constants.js). No value comes from an implementation.
  */
@@ -28,18 +26,11 @@ export const WORLD = Object.freeze({
   core: 'fishball-core',
 })
 
-/** The "missed" reminder's delay: created at the end of boot A, it must not come due before A has stopped. */
-const MISSED_SECONDS = 6
 /** Waiting only; none is a product oracle. */
 export const BUDGET = Object.freeze({
-  applyMs: 30000, applyPollMs: 250, fireMs: 60000, connectMs: 30000,
+  applyMs: 30000, applyPollMs: 250, connectMs: 30000,
   /** A negative wait: how long a refused setting is given to (wrongly) take effect. */
   settleMs: 1000,
-  /**
-   * Parent wait between the stop of boot A and boot B. The wait starts after A stopped, so the missed reminder's
-   * delay is enough for its time to pass while DSH is down.
-   */
-  downtimeMs: MISSED_SECONDS * 1000,
 })
 
 /** Core's routes (interface "Routes"; the session route is X1a's, unchanged). */
@@ -216,7 +207,7 @@ export const PERSONA_PRESETS = Object.freeze({
 export const PERSONA_RELAY = Object.freeze({
   tool: 'consultant_ask',
   relay: /\brelay\w*\b/i,
-  role: Object.freeze([/\bonly\b/i, /\bmanag\w*\b/i, /\bmessages?\b/i, /\b(?:owner|user)\b/i, /\bsessions?\b/i, /\btasks?\b/i, /\breminders?\b/i,
+  role: Object.freeze([/\bonly\b/i, /\bmanag\w*\b/i, /\bmessages?\b/i, /\b(?:owner|user)\b/i, /\bsessions?\b/i, /\btasks?\b/i,
     /\b(?:simple|low[ -]risk)\b[^.\n]*\bapprov\w*|\bapprov\w*\b[^.\n]*\b(?:simple|low[ -]risk)\b/i, /\ballowance\b/i]),
   /** "does no analysis, research, design or judgement work itself". */
   noOwnWork: Object.freeze([/\banalys\w*/i, /\bresearch\w*/i, /\bdesign\w*/i, /\bjudg\w*/i]),

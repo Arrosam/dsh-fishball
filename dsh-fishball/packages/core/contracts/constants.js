@@ -386,7 +386,7 @@ export const MCP = Object.freeze({
 
 // ------------------------------------------------------------------------- the wake queue (index.d.ts; docs/design/wake-queue)
 
-// Node's largest timer delay (2^31 - 1 ms; a longer one is replaced by 1 ms), as src/manager/reminders.js TIMER.maxDelayMs.
+// Node's largest timer delay (2^31 - 1 ms; a longer one is replaced by 1 ms).
 const NODE_TIMER_MAX_MS = 2_147_483_647
 /**
  * Core's values of the one wake queue (owner-approved design docs/design/wake-queue, decisions
@@ -660,7 +660,7 @@ export const GUARDS = Object.freeze({
  *     by construction except by a hash collision, which registration still detects;
  *   - a final name already bound, now or by a retired binding (`bindingStore`), to another tuple is
  *     never registered: that tool fails closed and is logged, it never overwrites. Withheld tools
- *     (core-internal `src/bridge/constants.js` `FACADE.withheld`) and reminder/skill tools are not
+ *     (core-internal `src/bridge/constants.js` `FACADE.withheld`) and skill tools are not
  *     namespaced; raw names and arguments go to
  *     the connector unchanged;
  * - `text.toolSource` (PROPOSED wording, plan §4.4 "descriptions include plain-text resolved

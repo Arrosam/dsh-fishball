@@ -4,7 +4,7 @@
     "test": "node ../../scripts/test.mjs fishball-core"
   },
   "version": "1.3.1",
-  "description": "Fishball's core plugin, the backend: the Fishball manager session and its preset, persona, reminders and private Skills tools, the link, Connect, the interception service, status, the ask-card store, pairing, the guard rows (fishball-ui's UI guard rows included) and its own plugin settings page. Every other UI change inside Fishball is the fishball-ui plugin's.",
+  "description": "Fishball's core plugin, the backend: the Fishball manager session and its preset, persona and private Skills tools, the link, Connect, the interception service, status, the ask-card store, pairing, the guard rows (fishball-ui's UI guard rows included) and its own plugin settings page. Every other UI change inside Fishball is the fishball-ui plugin's.",
   "icon": "./assets/fishball-core-icon.svg",
   "license": "MIT",
   "repository": {
@@ -67,7 +67,7 @@
     "fishball-shared",
     "fishball-taskboard"
   ],
-  "//peerDependencies": "Host packages are resolved from the running DSH installation, as for any plugin; '*' because engines.dsh is the real compatibility gate. dsh-atomic-write (the plugin manager's profile-manifest lock) and dsh-app-boot are used by the one-time bundle reorder; dsh-storage-domain and schemastery by the main row (its tables and its settings schema); the others by the manager session, its persona, reminders and private Skills. No DSH-side package is a peer (R-ARCH-10; the dsh-connector peer went with the V2 child path, REMOVE-V2 / F-WIRE).",
+  "//peerDependencies": "Host packages are resolved from the running DSH installation, as for any plugin; '*' because engines.dsh is the real compatibility gate. dsh-atomic-write (the plugin manager's profile-manifest lock) and dsh-app-boot are used by the one-time bundle reorder; dsh-storage-domain and schemastery by the main row (its tables and its settings schema); the others by the manager session, its persona and private Skills. No DSH-side package is a peer (R-ARCH-10; the dsh-connector peer went with the V2 child path, REMOVE-V2 / F-WIRE).",
   "peerDependencies": {
     "@deepseek-ai/dsh-agent": "*",
     "@deepseek-ai/dsh-app-boot": "*",

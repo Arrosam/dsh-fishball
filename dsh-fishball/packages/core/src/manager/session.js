@@ -9,7 +9,7 @@
  *   over its own folder (user decision 7.A): native ui-conversation keeps a blank session's
  *   composer inert until its workspace resolves. Only the page path requires the attach
  *   (activateAttached); background activations (activate) log a failed attach and proceed;
- * - resolveAgent is the activation owner the reminder scheduler needs: after a restart only this
+ * - resolveAgent is the activation owner the question cards need: after a restart only this
  *   module can resume Fishball's Session;
  * - the model is core's own Fishball setting when it is routable in this DSH, else DSH's default
  *   (the user's decision "所有版本：先用DSH的默认模型"); nothing else chooses Fishball's model.
@@ -740,7 +740,7 @@ export function createManagerSession(ctx, options) {
   }
 
   /**
-   * The background activation (notices, reminders and their recovery): the Session is prepared
+   * The background activation (notices and their recovery): the Session is prepared
    * and one attach attempt is made, but a failed attach never stops the work (Fishball's
    * decision, 2026-11-11). The manager stays unattached, so X1 keeps reading absent and the
    * page's next open retries through activateAttached.
@@ -889,7 +889,7 @@ export function createManagerSession(ctx, options) {
   }
 
   /**
-   * The reminder scheduler's activation owner. A Session this module does not own is
+   * The question cards' activation owner. A Session this module does not own is
    * delegated to next(); Fishball's own is returned live or resumed here.
    */
   function resolveAgent(id, next) {

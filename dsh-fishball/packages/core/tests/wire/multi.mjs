@@ -291,7 +291,7 @@ export function registerMultiCases() {
   // ============================================================== MULTI-TOOL: namespaces
   // Re-baselined by NO-DIRECT-TO-USER part 2 (the user, 2026-11-30, R2): no target-namespaced ask_user for any target.
   // Also MULTI-SVC-ST-01 (one manager with two connected targets).
-  row('MULTI-TOOL-EP-01', 'every exposed tool namespaced', 'the manager sees, per target, exactly mcp__<readable>__<facade>_<12hex> for every model-visible K1 tool and no local ask_user of any target; no link-owned or bare remote tool names; reminders unprefixed, once; every name ≤ 64 of [A-Za-z0-9_-]; each description starts with the framed source text; with the two targets connected there is exactly one manager session (MULTI-SVC-ST-01 one manager)', async () => {
+  row('MULTI-TOOL-EP-01', 'every exposed tool namespaced', 'the manager sees, per target, exactly mcp__<readable>__<facade>_<12hex> for every model-visible K1 tool and no local ask_user of any target; no link-owned or bare remote tool names; no retired Fishball reminder tool; every name ≤ 64 of [A-Za-z0-9_-]; each description starts with the framed source text; with the two targets connected there is exactly one manager session (MULTI-SVC-ST-01 one manager)', async () => {
     const w = await standalone()
     const fa = await w.fake({ name: MULTI.name.office })
     const fb = await w.fake({ name: MULTI.name.office })

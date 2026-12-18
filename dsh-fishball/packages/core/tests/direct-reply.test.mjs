@@ -9,6 +9,7 @@ import { EVENT_TYPE } from 'fishball-test-helpers/connector-contract/mcp-schema'
 import { FIX, fixture, mailboxEvent } from './pending-request-wake-fixture.mjs'
 import { MAIL_WORLD } from './manager/mail-wake-fixture.mjs'
 import { CORE_WORLD, NATIVE_MANAGER, bootCore, post } from './support/core-world.mjs'
+import { admitScripted, eventsOf, selectedReplies, step } from './support/direct-reply-oracle.mjs'
 
 // docs/design/direct-reply.md: the model is scripted, but DSH admits the inputs, runs the
 // real tool executor, and persists the same events that drive the manager's chat.
@@ -63,8 +64,6 @@ const F = {
   cancelBudgetMs: 10_000, pollMs: 25,
 }
 const OPTIONS = { timeout: 120_000 }
-const step = (...texts) => texts.map((text) => ({ text }))
-const eventsOf = (journal, type) => journal.filter((event) => event.type === type)
 const hasWelcome = ({ system, last }) => [system, ...last.map(({ text }) => text)].some((text) => F.welcome.test(text))
 const welcomeAdmissions = (journal) => eventsOf(journal, CORE_WORLD.userMessage).filter(({ data }) => data.content.some(({ text }) => typeof text === 'string' && F.welcome.test(text))).map(({ seq }) => seq)
 
@@ -93,25 +92,7 @@ const journalOf = ({ h, sessionId }) => h.call('logEvents', { sessionId })
 const send = ({ h, sessionId }, scripts, text = F.input) => h.call('turn', { sessionId, scripts, text })
 const noticeSource = (pluginId) => ({ kind: F.background.noticeKind, form: F.background.noticeForm, pluginId })
 
-async function admit({ h, sessionId }, source, text, scripts) {
-  const before = (await h.call('requests', { sessionId })).length
-  await h.call('queue', { sessionId, scripts })
-  await h.call('steerFrom', { sessionId, source, text })
-  await h.call('idle', { sessionId })
-  const requests = await h.call('requests', { sessionId, from: before })
-  assert.ok(requests.length, 'the scripted input must reach a model turn')
-  return requests
-}
-
-function selectedReplies(journal) {
-  return eventsOf(journal, F.marker).map(({ seq, data: { turn, assistantSeq } }) => {
-    const ended = eventsOf(journal, F.end).find((event) => event.data.turn === turn)
-    assert.equal(ended?.data.reason.kind, 'completed', 'only completed turns have a selection')
-    const terminal = eventsOf(journal, F.assistant).filter((event) => event.data.turn === turn).at(-1)
-    assert.ok(assistantSeq === terminal?.seq && assistantSeq < ended.seq && ended.seq < seq, 'selection follows completion and refers to its terminal step')
-    return terminal.data.message.content.filter(({ type }) => type === 'text').map(({ text }) => text)
-  })
-}
+const admit = ({ h, sessionId }, source, text, scripts) => admitScripted(h, sessionId, scripts, () => h.call('steerFrom', { sessionId, source, text }))
 
 test('direct reply: preparing a manager is silent and only a completed owner reply consumes the welcome', OPTIONS, async (t) => {
   const world = await manager(t)

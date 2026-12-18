@@ -10,9 +10,6 @@ import { createRequire, registerHooks, syncBuiltinESMExports } from 'node:module
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { importRuntime } from 'fishball-test-helpers/runtime'
-import { messageIdOf } from '../../src/events/index.js'
-import { FIRST_OWNER_CONTEXT, PERSONA_ROLE } from '../../src/persona.js'
-import { ops as coreOps, prepare as corePrepare, ready } from './core-world-ext.mjs'
 import { RETIRE_F01 as F } from './retire-reminders-constants.mjs'
 
 const TRACE = {
@@ -120,32 +117,31 @@ function isCoreStack(stack) {
   return stack.includes(CORE_SRC_MARKER) || stack.includes(CORE_SRC_URL)
 }
 
-function isReminderModuleStack(stack) {
-  return F.retiredFiles.some((file) => stack.includes(file))
-}
-
-// Observe real timers scheduled or fired from fishball-core/src without altering timing.
+// Observe real timers scheduled or fired from fishball-core/src without altering timing. The retired
+// engine's modules are gone, so a timer is judged by when it fires (`at + delay`), not by its file.
+let probeCallback
 {
   const origSetTimeout = globalThis.setTimeout
   const origSetInterval = globalThis.setInterval
   const wrapTimer = (kind, orig) => function (callback, delay, ...args) {
     const stack = new Error().stack ?? ''
-    if (!isCoreStack(stack) || typeof callback !== 'function') return orig.call(this, callback, delay, ...args)
+    const probe = callback === probeCallback
+    if ((!probe && !isCoreStack(stack)) || typeof callback !== 'function') return orig.call(this, callback, delay, ...args)
     const entry = {
+      probe,
       kind,
       delay: typeof delay === 'number' ? delay : 0,
       at: Date.now(),
       frame: firstRelevantFrame(stack),
-      reminderModule: isReminderModuleStack(stack),
     }
     TRACE.coreTimers.push(entry)
-    return orig.call(this, (...cbArgs) => {
+    return orig.call(this, function (...cbArgs) {
       TRACE.coreTimersFired.push({ ...entry, firedAt: Date.now() })
-      return callback(...cbArgs)
+      return callback.apply(this, cbArgs)
     }, delay, ...args)
   }
-  globalThis.setTimeout = wrapTimer('setTimeout', origSetTimeout)
-  globalThis.setInterval = wrapTimer('setInterval', origSetInterval)
+  globalThis.setTimeout = wrapTimer(F.timing.timeoutKind, origSetTimeout)
+  globalThis.setInterval = wrapTimer(F.timing.intervalKind, origSetInterval)
 }
 
 // Observe real tool registrations on DSH's ToolsService with implementation-source attribution.
@@ -218,16 +214,31 @@ registerHooks({
   },
 })
 
+// Install observers before the first core imports, including the test extension’s.
+const { messageIdOf } = await import('../../src/events/index.js')
+const { FIRST_OWNER_CONTEXT, PERSONA_ROLE } = await import('../../src/persona.js')
+const { ops: coreOps, prepare: corePrepare, ready } = await import('./core-world-ext.mjs')
 export { ready }
 export const prepare = corePrepare
 
 export function ops(input) {
   const { ctx, world } = input
   const base = coreOps(input)
+  async function stageInbox(sessionId, messages) {
+    const { freezeMessage } = await importRuntime('dsh-llm')
+    const agent = await world.agentOf(sessionId)
+    for (const { id, source, text } of messages) {
+      agent.inbox.append(F.legacyConnector.inboxTarget, freezeMessage({
+        id, role: F.directReply.userRole, source, content: [{ type: F.directReply.textBlockType, text }],
+      }))
+    }
+    await ctx.sessions.flush(agent.session)
+    return [...agent.inbox.nextTurn, ...agent.inbox.nextStep].map((m) => m.id)
+  }
   return {
     ...base,
     async traceSnapshot({ sessionId } = {}) {
-      const profileHome = ctx.get('profileContext')?.home ?? null
+      const profileHome = ctx.get(F.host.profileService)?.home ?? null
       const remindersPath = profileHome ? path.join(profileHome, F.remindersStore.dir, F.remindersStore.file) : null
       const agent = sessionId ? await world.agentOf(sessionId) : null
       return {
@@ -247,7 +258,18 @@ export function ops(input) {
     },
     async probeFsTrace({ filePath }) {
       const content = await readFile(filePath, F.storage.encoding)
+      await new Promise((resolve) => {
+        probeCallback = resolve
+        setTimeout(probeCallback, F.timing.pollMs)
+      })
+      probeCallback = undefined
       return { length: content.length, fsProbeAccesses: [...TRACE.fsProbeAccesses] }
+    },
+    captureExitTrace() {
+      // Snapshot after shutdown, not just before disposal while IPC is still available.
+      const file = path.join(ctx.get(F.host.profileService).home, F.trace.exitFile)
+      process.once('exit', () => fs.writeFileSync(file, JSON.stringify(TRACE)))
+      return file
     },
     async executeManagerTools({ sessionId, calls }) {
       const agent = await world.agentOf(sessionId)
@@ -256,12 +278,12 @@ export function ops(input) {
       for (const [index, entry] of calls.entries()) {
         const callId = F.forcedCalls.callPrefix + index
         const batch = await agent.ctx.tools.execute({
-          calls: [{ type: 'tool-call', id: callId, name: entry.name, arguments: JSON.stringify(entry.args ?? {}) }],
+          calls: [{ type: F.forcedCalls.callType, id: callId, name: entry.name, arguments: JSON.stringify(entry.args ?? {}) }],
           signal,
           agent,
         })
         const result = batch.results[0]?.result
-        const text = (result?.content ?? []).filter((b) => b.type === 'text').map((b) => b.text).join('')
+        const text = (result?.content ?? []).filter((b) => b.type === F.directReply.textBlockType).map((b) => b.text).join('')
         outcomes.push({ name: entry.name, isError: Boolean(result?.isError), text })
       }
       return outcomes
@@ -278,21 +300,17 @@ export function ops(input) {
       return [...agent.inbox.nextTurn, ...agent.inbox.nextStep].map((m) => m.id)
     },
     async stageConnectorLegacyCopy({ sessionId, key, eventId, targetId, type, text }) {
-      const { freezeMessage } = await importRuntime('dsh-llm')
-      const agent = await world.agentOf(sessionId)
       const legacyId = messageIdOf(key)
-      const msg = freezeMessage({
-        id: legacyId,
-        role: F.directReply.userRole,
-        source: { kind: F.legacyConnector.eventKind, events: [{ key, eventId, type, targetId }] },
-        content: [{ type: F.directReply.textBlockType, text }],
-      })
-      agent.inbox.append(F.legacyConnector.inboxTarget, msg)
-      await ctx.sessions.flush(agent.session)
-      return { legacyId, inboxAfterStage: [...agent.inbox.nextTurn, ...agent.inbox.nextStep].map((m) => m.id) }
+      const source = { kind: F.legacyConnector.eventKind, events: [{ key, eventId, type, targetId }] }
+      const inboxAfterStage = await stageInbox(sessionId, [{ id: legacyId, source, text }])
+      return { legacyId, inboxAfterStage }
+    },
+    /** Leaves never-admitted messages in the durable inbox, as a process stopped before releasing them would. */
+    async stagePending({ sessionId, messages }) {
+      return stageInbox(sessionId, messages)
     },
     async readWakeQueueFile() {
-      const profileHome = ctx.get('profileContext')?.home
+      const profileHome = ctx.get(F.host.profileService)?.home
       if (!profileHome) return null
       const matches = await Array.fromAsync(fs.promises.glob(F.storage.wakeQueueGlob, { cwd: profileHome }))
       if (!matches.length) return null

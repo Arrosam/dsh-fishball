@@ -1,12 +1,11 @@
 /**
- * F-WIRE manager cases (USE-CASES.md): reminders in the manager (MGR-REM), the manager singleton
+ * F-WIRE manager cases (USE-CASES.md): the retired reminder tools stay absent (MGR-REM, F01), the manager singleton
  * and its setup (MGR-SET), the generated identity (MGR-ID) and Fishball's model (MGR-MOD), each
  * on a real standalone DSH with core installed (../support/core-world.mjs over fishball-test-helpers
  * dsh-world), on the current DSH.
  *
  * One scenario: boot A is the home's first start; boot B is the next start of the same
- * home after a downtime long enough for a reminder created at the end of A to come due while DSH
- * is down. Every case reads the facts the two boots collected.
+ * home. Every case reads the facts the two boots collected.
  */
 import { assertManagerDirectory } from '../support/core-world.mjs'
 import assert from 'node:assert/strict'

@@ -258,13 +258,13 @@ export const ASK_HTTP = Object.freeze({
 
 /**
  * A card's images (the owner, 2026-12-10): Fishball names absolute local files, core keeps a copy of
- * each with the card, in its private directory under the profile home (as reminders.js keeps its
- * store), one directory per card, so a later change of the original never reaches the card.
+ * each with the card, in its private directory under the profile home, one directory per card, so
+ * a later change of the original never reaches the card.
  */
 export const QUESTION_IMAGE = Object.freeze({
   field: 'images',
   profileService: 'profileContext',
-  /** Under the profile home: core's own directory (reminders.js STORE.directory), then the cards'. */
+  /** Under the profile home: core's own directory, then the cards'. */
   directory: Object.freeze(['fishball', 'question-images']),
   directoryMode: 0o700,
   fileMode: 0o600,

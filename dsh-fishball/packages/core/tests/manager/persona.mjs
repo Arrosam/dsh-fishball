@@ -170,7 +170,7 @@ export function registerPersonaCases() {
   })
 
   // ------------------------------------------------------------------ RELAY-PERSONA (the owner, 2026-12-06)
-  test(name('RELAY-PERSONA-EP-01', 'role: relay messages between the owner and managed sessions, manage sessions/tasks/reminders and give only simple low-risk approvals under the standing allowance; no analysis, research, design or judgement of its own, delegated to a session'), async () => {
+  test(name('RELAY-PERSONA-EP-01', 'role: relay messages between the owner and managed sessions, manage sessions/tasks and give only simple low-risk approvals under the standing allowance; no analysis, research, design or judgement of its own, delegated to a session'), async () => {
     const text = await persona()
     const role = matchingRules(text, RL.relay)
     assert.ok(role, 'no persona line says Fishball relays')

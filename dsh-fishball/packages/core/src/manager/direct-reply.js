@@ -4,6 +4,7 @@ import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-sto
 import { decodeWakeSource, isWorkItem, WAKE_ORIGIN as O, WAKE_SOURCE } from 'fishball-shared/wake-source'
 import { HOST } from '../events/constants.js'
 import { MESSAGE_TOOL } from './message-tools.js'
+import { isLegacyScheduleItem } from './legacy-schedule.js'
 import { isOwnerSource } from './owner-source.js'
 import { isPendingRequestReplyNotice } from './pending-requests.js'
 
@@ -11,7 +12,6 @@ const DIRECT = Object.freeze({
   version: 1,
   cutover: 'plugin:fishball/direct-reply-cutover',
   reply: 'plugin:fishball/direct-reply',
-  legacySchedulePrefix: 'fbr_',
   stepStart: 'step/start', stepEnd: 'step/end', assistant: 'assistant/message', attempt: 'assistant/attempt',
   text: 'text', tool: 'tool-call', completed: 'completed', retry: 'retry',
   sessions: 'sessions',
@@ -48,25 +48,15 @@ function ownerRetry(message) {
   return isOwnerSource(message, DIRECT.retry) && typeof source.rpcId === 'string' && source.rpcId.length > 0 && message.content?.length === 0
 }
 
-// Historical pre-queue Fishball reminder occurrences carried this private stamp; recognize them
-// from the log alone without loading the retired reminder engine, and never promote schedule
-// change notices or ordinary inputs.
-function isLegacyScheduleOccurrence(message) {
-  const L = WAKE_SOURCE.legacy
-  return message?.source?.kind === L.schedule
-    && typeof message.id === 'string'
-    && message.id.startsWith(DIRECT.legacySchedulePrefix)
-    && message.source[L.occurrenceField] === message.id
-}
-
 // Direct channels are work, not permission to reply to the owner. Keep legacy occurrence
-// and reminder stamps: replay must not promote schedule changes or older private notices.
+// and reminder stamps: replay must not promote native schedules, schedule changes or older
+// private notices.
 function reportable(message, items) {
   if (message.source?.kind === WAKE_SOURCE.legacy.eventBatch) return true
   return items.some((item) => {
     switch (item.origin) {
       case O.connector: return isWorkItem(item)
-      case O.schedule: return !item.legacy || isLegacyScheduleOccurrence(message)
+      case O.schedule: return !item.legacy || isLegacyScheduleItem(item)
       case O.pendingRequest: return !item.legacy || isPendingRequestReplyNotice(message)
       case O.mail: return true
       default: return false

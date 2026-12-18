@@ -6,16 +6,20 @@
  * - F01-1: Sentinel due fishball/reminders.json across startup, readiness, and crossing due
  *          timestamp -> zero FS accesses, untouched bytes/SHA-256, zero reminder timers, zero
  *          origin:'schedule' or sentinel-marker wakes enqueued or delivered.
- * - F01-2: Corrupted fishball/reminders.json across session restore + ordinary owner direct
- *          reply + historical fbr_ occurrence vs bare/mismatched/non-fbr/routine replay
- *          boundaries + connector legacy copy cleanup (removeLegacyCopies) and non-reminder wakes.
+ * - F01-2: Corrupted fishball/reminders.json across a crash restore of the same manager session +
+ *          ordinary owner direct reply + historical fbr_ occurrence vs bare/mismatched/non-fbr/
+ *          stamped-notice/routine replay boundaries + restored inbox (stamped pending occurrence
+ *          dropped, native schedule kept, ledger-owned connector copy stripped) + an inert durable
+ *          origin:'schedule' queue record + non-reminder wakes.
+ *          Queue/driver-level rows for durable schedule records and restored composite copies
+ *          carrying a schedule member live in wake-queue.test.mjs ("F01: ...").
  * - F01-3: Registration tracing (tool registrations by implementation source & wake driver
  *          origins), forced invocations of schedule_create/list/update/delete (both direct tool
  *          execution and scripted model turns), native DSH schedule source attribution, and
  *          manager persona check.
  */
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
@@ -25,13 +29,12 @@ import { FAKE_DSH, startFakeDsh } from 'fishball-test-helpers/fake-connector'
 import { sleep, until } from 'fishball-test-helpers/wait'
 import { WAKE_ORIGIN } from 'fishball-shared/wake-source'
 import { NATIVE_MANAGER, bootCore, post } from './support/core-world.mjs'
+import { DIRECT_REPLY_ORACLE, admitScripted, eventsOf, selectedReplies, step } from './support/direct-reply-oracle.mjs'
 import { RETIRE_F01 as F } from './support/retire-reminders-constants.mjs'
 import { SEAM_TARGETS, connectorTools, credentialNamesOf } from './support/targets-oracle.mjs'
 
 const OPTIONS = Object.freeze({ timeout: F.timing.testTimeoutMs })
-const step = (...texts) => texts.map((text) => ({ text }))
 const sha256 = (buf) => createHash(F.storage.hashAlgorithm).update(buf).digest(F.storage.hashEncoding)
-const eventsOf = (journal, type) => journal.filter((event) => event.type === type)
 
 /** LIFO cleanup helper (node:test t.after runs FIFO; DSH child must stop before fake target and home removal). */
 function cleanupStack(t) {
@@ -52,79 +55,111 @@ function remindersFilePath(home) {
   return path.join(home, F.remindersStore.dir, F.remindersStore.file)
 }
 
-function writeSentinelReminders(home) {
+async function readQueue(h) {
+  const file = await h.call('readWakeQueueFile')
+  assert.ok(Array.isArray(file?.state?.global?.pending), 'expected a durable wake queue with a pending array')
+  return file
+}
+
+const turns = (journal) => eventsOf(journal, DIRECT_REPLY_ORACLE.turnStart).length
+
+function writeProbe(home) {
+  const probeFile = path.join(home, F.remindersStore.dir, F.remindersStore.probeFile)
+  fs.mkdirSync(path.dirname(probeFile), { recursive: true })
+  fs.writeFileSync(probeFile, F.remindersStore.probeContent, F.storage.encoding)
+  return probeFile
+}
+
+/** Positive control: the tracer installed in this boot records a real read of a decoy beside reminders.json. */
+async function assertFsTraceLive(h, probeFile) {
+  const { fsProbeAccesses } = await h.call('probeFsTrace', { filePath: probeFile })
+  assert.ok(fsProbeAccesses.length > 0, 'file tracer missed the control read')
+  return fsProbeAccesses.length
+}
+
+/**
+ * The core timers whose firing lands within the tolerance of `dueAtMs` (an interval at any repetition
+ * up to `untilMs`). A Fishball reminder timer would be armed for exactly that instant.
+ */
+function timersFiringNear(timers, dueAtMs, untilMs) {
+  const { dueToleranceMs, intervalKind } = F.timing
+  return timers.filter(({ probe, kind, at, delay }) => {
+    if (probe) return false
+    const period = Math.max(delay, F.timing.minTimerMs)
+    for (let fireAt = at + delay; fireAt <= untilMs + dueToleranceMs; fireAt += period) {
+      if (Math.abs(fireAt - dueAtMs) <= dueToleranceMs) return true
+      if (kind !== intervalKind) break
+    }
+    return false
+  })
+}
+
+// Every boot is torn down here so its trace covers disposal too. Timers are judged by F01-1's
+// due-time check (the retired modules no longer exist to name in a stack); the old-store file
+// trace and the queue's enqueue trace are the guards for every case.
+async function stopWithTrace(h) {
+  const traceFile = await h.call('captureExitTrace')
+  await h.stop()
+  assert.deepEqual(h.exited, { code: 0, signal: null }, 'expected clean shutdown')
+  const trace = JSON.parse(fs.readFileSync(traceFile, F.storage.encoding))
+  assert.deepEqual(trace.fsAccesses, [], 'no reminder access through disposal')
+  assert.deepEqual(trace.wakeSources.filter((item) => item.origin === F.retiredWakeOrigin), [])
+  assert.deepEqual(trace.enqueuedWakes.filter((item) => item.origin === F.retiredWakeOrigin), [])
+  return trace
+}
+
+// Plant an already due Fishball occurrence in the stopped profile, independent of
+// reminders.json. Its retention policy is immaterial; it must never reach main.
+function seedPendingSchedule(queuePath, sessionId) {
+  const state = JSON.parse(fs.readFileSync(queuePath, F.storage.encoding))
+  const queue = state.global
+  assert.deepEqual(queue.pending, [])
+  assert.ok(Number.isSafeInteger(queue.nextSeq))
+  const marker = randomUUID()
+  const origin = F.retiredWakeOrigin
+  const source = F.retiredWakeSource
+  const summary = F.remindersStore.sentinelMarker + marker
+  const occurrenceId = F.directReply.legacyPrefix + marker
+  const payloadRef = { occurrenceId, reminderId: F.remindersStore.pendingTaskId }
+  const timeMs = Date.now() - F.remindersStore.pastDueOffsetMs
+  queue.pending.push({
+    target: F.storage.mainTarget, seq: queue.nextSeq++, origin, class: F.storage.wakeClass, source,
+    key: sessionId + F.remindersStore.queueKeySeparator + occurrenceId, summary, payloadRef, timeMs, dueAtMs: timeMs,
+    print: sha256(JSON.stringify([origin, F.storage.wakeClass, summary, payloadRef])),
+  })
+  fs.writeFileSync(queuePath, JSON.stringify(state))
+  const { pending } = JSON.parse(fs.readFileSync(queuePath, F.storage.encoding)).global
+  assert.deepEqual(pending, queue.pending)
+  return { marker, pendingBefore: pending.length }
+}
+
+function writeSentinelReminders(home, sessionId) {
+  const store = F.remindersStore
+  const marker = store.sentinelMarker + randomUUID()
   const now = Date.now()
-  const stamp = new Date(now - F.remindersStore.createdOffsetMs).toISOString()
-  const pastDueAt = new Date(now - F.remindersStore.pastDueOffsetMs).toISOString()
-  const nearDueAt = now + F.remindersStore.nearDueOffsetMs
-  const nearDueIso = new Date(nearDueAt).toISOString()
+  const nearDueAt = now + store.nearDueOffsetMs
+  const pastDueAt = now - store.pastDueOffsetMs
+  function task(id, suffix, dueAt) {
+    const stamp = new Date(dueAt - store.afterSeconds * F.timing.msPerSecond).toISOString()
+    return {
+      sessionId, status: store.statusActive, createdAt: stamp, updatedAt: stamp,
+      record: {
+        id, title: id, kind: store.kindAfter, prompt: marker + suffix,
+        scheduledAt: new Date(dueAt).toISOString(), afterSeconds: store.afterSeconds,
+      },
+    }
+  }
+  const pending = task(store.pendingTaskId, store.suffixPending, pastDueAt)
+  pending.pending = { messageId: store.pendingOccurrenceId, occurrenceAt: pending.record.scheduledAt }
   const payload = {
-    version: F.remindersStore.version,
-    tasks: [
-      {
-        sessionId: F.remindersStore.sentinelSessionId,
-        status: F.remindersStore.statusActive,
-        createdAt: stamp,
-        updatedAt: stamp,
-        record: {
-          id: F.remindersStore.pastTaskId,
-          kind: F.remindersStore.kindAfter,
-          title: F.remindersStore.pastTaskId,
-          prompt: F.remindersStore.sentinelMarker + F.remindersStore.suffixPast,
-          scheduledAt: pastDueAt,
-          afterSeconds: F.remindersStore.afterSeconds,
-        },
-      },
-      {
-        sessionId: F.remindersStore.sentinelSessionId,
-        status: F.remindersStore.statusActive,
-        createdAt: stamp,
-        updatedAt: stamp,
-        record: {
-          id: F.remindersStore.nearTaskId,
-          kind: F.remindersStore.kindAfter,
-          title: F.remindersStore.nearTaskId,
-          prompt: F.remindersStore.sentinelMarker + F.remindersStore.suffixNear,
-          scheduledAt: nearDueIso,
-          afterSeconds: F.remindersStore.afterSeconds,
-        },
-      },
-      {
-        sessionId: F.remindersStore.sentinelSessionId,
-        status: F.remindersStore.statusActive,
-        createdAt: stamp,
-        updatedAt: stamp,
-        record: {
-          id: F.remindersStore.pendingTaskId,
-          kind: F.remindersStore.kindAfter,
-          title: F.remindersStore.pendingTaskId,
-          prompt: F.remindersStore.sentinelMarker + F.remindersStore.suffixPending,
-          scheduledAt: pastDueAt,
-          afterSeconds: F.remindersStore.afterSeconds,
-        },
-        pending: {
-          messageId: F.remindersStore.pendingOccurrenceId,
-          occurrenceAt: pastDueAt,
-        },
-      },
-    ],
+    version: store.version,
+    tasks: [task(store.pastTaskId, store.suffixPast, pastDueAt), task(store.nearTaskId, store.suffixNear, nearDueAt), pending],
   }
   const filePath = remindersFilePath(home)
   fs.mkdirSync(path.dirname(filePath), { recursive: true })
   const raw = Buffer.from(JSON.stringify(payload, null, 2) + '\n', F.storage.encoding)
   fs.writeFileSync(filePath, raw)
-  return { filePath, raw, checksum: sha256(raw), nearDueAt }
-}
-
-function selectedReplies(journal) {
-  const DR = F.directReply
-  return eventsOf(journal, DR.marker).map(({ seq, data: { turn, assistantSeq } }) => {
-    const ended = eventsOf(journal, DR.turnEnd).find((event) => event.data.turn === turn)
-    assert.equal(ended?.data.reason.kind, DR.completed, 'only completed turns can have a direct-reply marker')
-    const terminal = eventsOf(journal, DR.assistant).filter((event) => event.data.turn === turn).at(-1)
-    assert.ok(assistantSeq === terminal?.seq && assistantSeq < ended.seq && ended.seq < seq, 'marker must follow turn completion and point to terminal step')
-    return terminal.data.message.content.filter(({ type }) => type === DR.textBlockType).map(({ text }) => text)
-  })
+  return { filePath, raw, checksum: sha256(raw), nearDueAt, marker }
 }
 
 async function openManager(h) {
@@ -135,14 +170,31 @@ async function openManager(h) {
   return { sessionId, directReply }
 }
 
-async function admitWithId(h, sessionId, { id, source, text, scripts }) {
-  const before = (await h.call('requests', { sessionId })).length
-  await h.call('queue', { sessionId, scripts })
-  await h.call('steerMessage', { sessionId, id, source, text })
+/** Admits one input under its own message id (the historical id is what the oracle recognises). */
+const admitWithId = (h, sessionId, { id, source, text, scripts }) =>
+  admitScripted(h, sessionId, scripts, () => h.call('steerMessage', { sessionId, id, source, text }))
+
+/** A non-reminder plugin wake through the real queue, delivered to the manager (scripted reply). */
+async function deliverPluginWake(h, sessionId) {
+  const LC = F.legacyConnector
+  await h.call('queue', { sessionId, scripts: [step(LC.wakeNoticeReply)] })
+  const receipt = await h.call('managerNotify', { pluginId: LC.wakeNoticePlugin, dedupeKey: LC.wakeNoticeKey, text: LC.wakeNoticeText, wake: true })
+  assert.equal(receipt.status, LC.wakeQueuedStatus, 'non-reminder plugin wake must queue')
+  const delivered = await until(async () => {
+    const events = await h.call('logEvents', { sessionId })
+    return events.some((event) => event.type === F.directReply.userMessage && JSON.stringify(event.data).includes(LC.wakeNoticeText))
+  }, F.timing.settleWaitMs, F.timing.pollMs)
+  assert.ok(delivered, 'non-reminder plugin wake must be delivered')
   await h.call('idle', { sessionId })
-  const requests = await h.call('requests', { sessionId, from: before })
-  assert.ok(requests.length > 0, 'admitted input must trigger a model turn: ' + text)
-  return requests
+  return receipt
+}
+
+/** Calls each name once through the manager's real tool executor; each must fail (no handler exists). */
+async function forceCalls(h, sessionId, names) {
+  const outcomes = await h.call('executeManagerTools', { sessionId, calls: names.map((name) => ({ name, args: F.forcedCalls.args[name] })) })
+  assert.deepEqual(outcomes.map(({ name }) => name), names)
+  for (const outcome of outcomes) assert.equal(outcome.isError, true, 'forced execution of ' + outcome.name + ' must fail')
+  return outcomes
 }
 
 async function connectFakeTarget(h, fake) {
@@ -168,7 +220,7 @@ function makeConnectorEvent(eventId, text) {
     type: K1.EVENT_TYPE.message,
     eventId,
     mailboxGeneration: FAKE_DSH.generation,
-    sequence: 1,
+    sequence: F.legacyConnector.firstSequence,
     at: Date.now(),
     sourceSessionId: null,
     correlationId: null,
@@ -180,77 +232,67 @@ function makeConnectorEvent(eventId, text) {
 test('F01-1: sentinel due fishball/reminders.json has zero FS accesses, untouched bytes, no reminder timers, and no schedule wakes across due time', OPTIONS, async (t) => {
   const defer = cleanupStack(t)
   const home = makeHome(defer, F.homePrefix.f01_1)
-  const sentinel = writeSentinelReminders(home)
-  const probeFile = path.join(home, F.remindersStore.dir, F.remindersStore.probeFile)
-  fs.writeFileSync(probeFile, F.remindersStore.probeContent, F.storage.encoding)
-
-  const h = await bootCore(home, {
-    extension: F.extensionPath,
-    profileConfig: { ...NATIVE_MANAGER, wake: { quietWindowSeconds: 0 } },
-  })
+  const { quietWindowSeconds, msPerSecond, crossDueWaitMs } = F.timing
+  const config = { extension: F.extensionPath, profileConfig: { ...NATIVE_MANAGER, wake: { quietWindowSeconds } } }
+  const seed = await bootCore(home, config)
+  defer(() => seed.stop())
+  const { sessionId } = await openManager(seed)
+  await seed.stop()
+  const sentinel = writeSentinelReminders(home, sessionId)
+  const probeFile = writeProbe(home)
+  const h = await bootCore(home, config)
   defer(() => h.stop())
+  assert.equal((await openManager(h)).sessionId, sessionId)
+  const startup = await h.call('traceSnapshot', { sessionId })
+  assert.equal(startup.remindersPath, sentinel.filePath)
+  assert.deepEqual(startup.fsAccesses, [])
 
-  const { sessionId } = await openManager(h)
-  const queueBefore = await h.call('readWakeQueueFile')
+  async function idleState() {
+    await h.call('idle', { sessionId })
+    const queue = (await readQueue(h)).state.global
+    const journal = await h.call('logEvents', { sessionId })
+    const requests = await h.call('requests', { sessionId })
+    assert.deepEqual(queue.pending, [])
+    assert.equal(Object.hasOwn(queue.migration?.sources ?? {}, F.retiredMigrationSource), false)
+    assert.deepEqual(await h.call('managerInboxIds'), [])
+    assert.equal(turns(journal), 0)
+    assert.equal(JSON.stringify([journal, requests, queue]).includes(sentinel.marker), false)
+    return { at: Date.now(), pending: queue.pending.length, turns: turns(journal), requests: requests.length }
+  }
 
-  // Cross well past the near-future sentinel due timestamp.
-  const remainingMs = Math.max(0, sentinel.nearDueAt - Date.now())
-  await sleep(remainingMs + F.timing.crossDueWaitMs)
-  await h.call('idle', { sessionId })
-
-  const snapshot = await h.call('traceSnapshot', { sessionId })
-  const queueAfter = await h.call('readWakeQueueFile')
-  const inboxAfter = await h.call('managerInboxIds')
-  const journalAfter = await h.call('logEvents', { sessionId })
-  const requestsAfter = await h.call('requests', { sessionId })
+  // A slow startup must fail rather than silently skip the due boundary.
+  const before = await idleState()
+  const due = sentinel.nearDueAt
+  const quietEnds = due + quietWindowSeconds * msPerSecond
+  assert.ok(before.at < due, 'manager must be idle before the sentinel is due')
+  await sleep(quietEnds - before.at + crossDueWaitMs)
+  assert.ok(Date.now() > quietEnds)
+  const after = await idleState()
+  // Timers armed up to here are the window the sentinel crossed; later ones belong to the controls.
+  const crossed = (await h.call('traceSnapshot', { sessionId })).coreTimers
+  await assertFsTraceLive(h, probeFile)
+  // Positive control: a plugin wake makes core's own queue driver arm its quiet-window timer.
+  await deliverPluginWake(h, sessionId)
+  const snapshot = await stopWithTrace(h)
+  assert.ok(snapshot.coreTimers.some((item) => item.probe), 'timer tracer missed the control timer')
+  assert.ok(snapshot.coreTimersFired.some((item) => item.probe), 'timer tracer missed the control firing')
+  assert.ok(snapshot.coreTimers.slice(crossed.length).some((item) => !item.probe), 'timer tracer missed core\'s own quiet-window timer')
+  // No core timer was armed for the near-due record's instant (the retired engine's own timer).
+  const nearDue = timersFiringNear(crossed, due, after.at)
+  assert.deepEqual(nearDue, [], 'a core timer fires at the sentinel due time')
+  assert.equal(JSON.stringify(snapshot.enqueuedWakes).includes(sentinel.marker), false)
   const bytesAfter = fs.readFileSync(sentinel.filePath)
   const checksumAfter = sha256(bytesAfter)
-
-  // Confirm sentinel was planted at the exact profileHome path core would use.
-  assert.equal(snapshot.remindersPath, sentinel.filePath, 'sentinel must live at profileHome/fishball/reminders.json')
-
-  // 1. Zero filesystem accesses to fishball/reminders.json and identical bytes/checksum.
-  assert.deepEqual(snapshot.fsAccesses, [], 'expected zero FS accesses to reminders.json: ' + JSON.stringify(snapshot.fsAccesses))
-  assert.equal(checksumAfter, sentinel.checksum, 'reminders.json SHA-256 checksum changed')
-  assert.ok(bytesAfter.equals(sentinel.raw), 'reminders.json bytes changed')
-
-  // 2. Zero Fishball reminder timers scheduled or fired.
-  assert.deepEqual(snapshot.coreTimers.filter((item) => item.reminderModule), [], 'retired reminder module scheduled a timer')
-  assert.deepEqual(snapshot.coreTimersFired.filter((item) => item.reminderModule), [], 'retired reminder module fired a timer')
-
-  // 3. Zero origin:'schedule' or sentinel-marker wakes enqueued or delivered.
-  assert.deepEqual(snapshot.enqueuedWakes.filter((item) => item.origin === F.retiredWakeOrigin), [], 'schedule-origin wake was enqueued')
-  assert.deepEqual(
-    snapshot.enqueuedWakes.filter((item) => JSON.stringify(item).includes(F.remindersStore.sentinelMarker)),
-    [],
-    'sentinel marker reached wake queue',
-  )
-  assert.deepEqual(queueBefore?.state?.global?.pending ?? [], [], 'wake queue had unexpected pending items before crossing due time')
-  assert.deepEqual(queueAfter?.state?.global?.pending ?? [], [], 'wake queue gained pending items after crossing due time')
-  assert.equal(
-    Object.hasOwn(queueAfter?.state?.global?.migration?.sources ?? {}, F.retiredMigrationSource),
-    false,
-    'retired schedule-occurrences migration source must not appear in wake queue state',
-  )
-  assert.deepEqual(inboxAfter, [], 'manager inbox must remain empty')
-  assert.equal(JSON.stringify(journalAfter).includes(F.remindersStore.sentinelMarker), false, 'sentinel marker reached session log')
-  assert.equal(JSON.stringify(requestsAfter).includes(F.remindersStore.sentinelMarker), false, 'sentinel marker reached model requests')
-
-  // Positive control: prove the real FS tracer catches an actual fs.promises.readFile call without touching reminders.json.
-  const probeResult = await h.call('probeFsTrace', { filePath: probeFile })
-  assert.ok(probeResult.fsProbeAccesses.length >= 1, 'FS tracer control probe must capture real readFile call')
-  const afterProbe = await h.call('traceSnapshot', { sessionId })
-  assert.deepEqual(afterProbe.fsAccesses, [], 'reminders.json must still have zero FS accesses')
+  assert.equal(checksumAfter, sentinel.checksum)
+  assert.ok(bytesAfter.equals(sentinel.raw))
   t.diagnostic(JSON.stringify({
-    case: 'F01-1',
-    remindersFsAccesses: afterProbe.fsAccesses.length,
-    probeFsAccesses: probeResult.fsProbeAccesses.length,
-    checksumBefore: sentinel.checksum,
-    checksumAfter,
-    reminderTimersScheduled: snapshot.coreTimers.filter((item) => item.reminderModule).length,
-    reminderTimersFired: snapshot.coreTimersFired.filter((item) => item.reminderModule).length,
-    queuePendingBefore: (queueBefore?.state?.global?.pending ?? []).length,
-    queuePendingAfter: (queueAfter?.state?.global?.pending ?? []).length,
+    case: 'F01-1', sessionId, marker: sentinel.marker, before, due, quietEnds, after, exit: h.exited,
+    remindersFsAccesses: snapshot.fsAccesses.length, probeFsAccesses: snapshot.fsProbeAccesses.length,
+    checksumBefore: sentinel.checksum, checksumAfter,
+    timerProbeFired: snapshot.coreTimersFired.filter((item) => item.probe).length,
+    coreTimersAcrossDue: crossed.length, coreTimersNearDue: nearDue.length,
+    coreTimersWithControls: snapshot.coreTimers.filter((item) => !item.probe).length,
+    coreTimerDelays: [...new Set(snapshot.coreTimers.filter((item) => !item.probe).map((item) => item.kind + ':' + item.delay))],
     enqueuedScheduleWakes: snapshot.enqueuedWakes.filter((item) => item.origin === F.retiredWakeOrigin).length,
   }))
 })
@@ -301,6 +343,13 @@ test('F01-2: corrupted fishball/reminders.json survives restore cleanly; owner d
     text: DR.nonPrefixPrompt,
     scripts: [step(DR.nonPrefixReply)],
   })
+  // An ordinary plugin input is never a reminder occurrence, even with the private stamp copied onto it.
+  await admitWithId(bootA, sessionId, {
+    id: DR.stampedNoticeId,
+    source: { kind: DR.noticeKind, form: DR.noticeForm, pluginId: DR.stampedNoticePlugin, [DR.occurrenceField]: DR.stampedNoticeId },
+    text: DR.stampedNoticePrompt,
+    scripts: [step(DR.stampedNoticeReply)],
+  })
   await admitWithId(bootA, sessionId, {
     id: DR.routineId,
     source: { kind: DR.noticeKind, form: DR.noticeForm, pluginId: DR.heartbeatPlugin },
@@ -313,7 +362,7 @@ test('F01-2: corrupted fishball/reminders.json survives restore cleanly; owner d
   assert.deepEqual(
     selectedReplies(journalBeforeRestart),
     expectedBeforeRestart,
-    'only owner turn and valid historical fbr_ occurrence should qualify for direct reply before restart',
+    'only owner turn and valid historical fbr_ occurrence should qualify for direct reply before restart (not bare, mismatched, non-fbr, stamped-notice or routine inputs)',
   )
 
   // Deliver one real connector event so the real connector ledger owns its key, then stage a stale legacy inbox copy.
@@ -342,8 +391,26 @@ test('F01-2: corrupted fishball/reminders.json survives restore cleanly; owner d
   })
   assert.ok(staged.inboxAfterStage.includes(staged.legacyId), 'precondition: stale connector legacy copy must be in inbox before restart')
 
-  await bootA.stop()
+  // Never-admitted schedule messages in the restored inbox: a stamped pre-queue Fishball
+  // occurrence (dropped from the stamp alone, the corrupt store never opened) beside a native one (kept).
+  const pendingIds = [DR.pendingStampedId, DR.pendingNativeId]
+  const pendingInbox = await bootA.call('stagePending', {
+    sessionId,
+    messages: [
+      { id: DR.pendingStampedId, source: { kind: DR.scheduleKind, [DR.occurrenceField]: DR.pendingStampedId }, text: DR.pendingStampedPrompt },
+      { id: DR.pendingNativeId, source: { kind: DR.scheduleKind }, text: DR.pendingNativePrompt },
+    ],
+  })
+  assert.deepEqual(pendingInbox.filter((id) => pendingIds.includes(id)), pendingIds, 'precondition: both schedule messages pending before restart')
+
+  const { path: queuePath } = await readQueue(bootA)
+  const turnsBefore = turns(await bootA.call('logEvents', { sessionId }))
+  // A crash, not an orderly stop: only then does DSH restore the never-admitted inbox (an orderly
+  // stop left it empty, which would make every restored-inbox check below vacuous).
+  await bootA.kill()
   bootAStopped = true
+  const { marker: pendingMarker, pendingBefore } = seedPendingSchedule(queuePath, sessionId)
+  const probeFile = writeProbe(home)
 
   // ---- Plant corrupted invalid bytes at <profileHome>/fishball/reminders.json while stopped ----
   const corruptPath = remindersFilePath(home)
@@ -362,10 +429,23 @@ test('F01-2: corrupted fishball/reminders.json survives restore cleanly; owner d
 
   // Connector legacy copy cleanup (removeLegacyCopies) must still strip the ledger-owned legacy copy.
   const liveInboxAfterRestore = await bootB.call('liveInboxIds', { sessionId })
+  await sleep(F.timing.crossDueWaitMs)
+  const restoredLog = await bootB.call('logEvents', { sessionId })
+  const pendingAfter = (await readQueue(bootB)).state.global.pending.length
+  const markerDelivered = JSON.stringify(restoredLog).includes(pendingMarker)
+  t.diagnostic(JSON.stringify({ pendingMarker, turnsBefore, turnsRestored: turns(restoredLog), pendingBefore, pendingAfter, markerDelivered }))
+  assert.equal(markerDelivered, false, 'pre-existing reminder reached the restored session')
+  assert.equal(turns(restoredLog), turnsBefore, 'recovery started an unsolicited turn')
   assert.equal(liveInboxAfterRestore.includes(staged.legacyId), false, 'removeLegacyCopies must strip stale connector copy from restored inbox')
+  assert.deepEqual(liveInboxAfterRestore.filter((id) => pendingIds.includes(id)), [DR.pendingNativeId], 'restored inbox: stamped occurrence removed, native schedule kept: ' + JSON.stringify(liveInboxAfterRestore))
+  const restoreTrace = await bootB.call('traceSnapshot', { sessionId })
+  assert.deepEqual(restoreTrace.fsAccesses, [], 'inbox recovery consulted the old store')
 
   // Send ordinary owner input after restore -> normal direct reply.
   await bootB.call('turn', { sessionId, text: DR.ownerPrompt, scripts: [step(DR.ownerReply)] })
+  const ownerLog = await bootB.call('logEvents', { sessionId })
+  assert.equal(turns(ownerLog), turnsBefore + 1)
+  assert.deepEqual(selectedReplies(ownerLog).at(-1), [DR.ownerReply])
 
   // A fresh bare {kind:'schedule'} notice after restore must still never be promoted as a due reminder.
   await admitWithId(bootB, sessionId, {
@@ -376,22 +456,14 @@ test('F01-2: corrupted fishball/reminders.json survives restore cleanly; owner d
   })
 
   // Non-reminder wake source (plugin notice) must still queue and deliver normally after restore.
-  await bootB.call('queue', { sessionId, scripts: [step(LC.wakeNoticeReply)] })
-  const receipt = await bootB.call('managerNotify', {
-    pluginId: LC.wakeNoticePlugin,
-    dedupeKey: LC.wakeNoticeKey,
-    text: LC.wakeNoticeText,
-    wake: true,
-  })
-  assert.equal(receipt.status, LC.wakeQueuedStatus, 'non-reminder plugin wake must still queue after restore')
-  const wakeDelivered = await until(async () => {
-    const events = await bootB.call('logEvents', { sessionId })
-    return events.some((event) => event.type === DR.userMessage && JSON.stringify(event.data).includes(LC.wakeNoticeText))
-  }, F.timing.settleWaitMs, F.timing.pollMs)
-  assert.ok(wakeDelivered, 'non-reminder plugin wake must deliver cleanly after restore')
-  await bootB.call('idle', { sessionId })
+  const receipt = await deliverPluginWake(bootB, sessionId)
 
   const journalAfterRestore = await bootB.call('logEvents', { sessionId })
+  const admittedText = JSON.stringify(eventsOf(journalAfterRestore, DR.userMessage))
+  assert.equal(admittedText.includes(DR.pendingStampedPrompt), false, 'removed stamped occurrence was admitted after restore')
+  assert.equal(admittedText.includes(DR.pendingNativePrompt), true, 'kept native schedule never reached the manager')
+  assert.equal(JSON.stringify(journalAfterRestore).includes(pendingMarker), false)
+  assert.equal(JSON.stringify(await bootB.call('requests', { sessionId })).includes(pendingMarker), false)
   assert.equal(
     eventsOf(journalAfterRestore, DR.userMessage).some((event) => event.data?.id === staged.legacyId || JSON.stringify(event.data).includes(LC.staleCopyText)),
     false,
@@ -404,19 +476,25 @@ test('F01-2: corrupted fishball/reminders.json survives restore cleanly; owner d
   )
 
   // Zero FS accesses to corrupted fishball/reminders.json, bytes and SHA-256 completely intact.
-  const snapshotB = await bootB.call('traceSnapshot', { sessionId })
+  const pendingFinal = (await readQueue(bootB)).state.global.pending.length
+  const probeReads = await assertFsTraceLive(bootB, probeFile)
+  const snapshotB = await stopWithTrace(bootB)
+  assert.ok(snapshotB.enqueuedWakes.some(({ origin }) => origin === WAKE_ORIGIN.plugin), 'queue trace missed positive control')
   const corruptAfter = fs.readFileSync(corruptPath)
   assert.deepEqual(snapshotB.fsAccesses, [], 'expected zero FS reads/writes/repairs on corrupted reminders.json: ' + JSON.stringify(snapshotB.fsAccesses))
   assert.equal(sha256(corruptAfter), corruptChecksumBefore, 'corrupted reminders.json checksum changed')
   assert.ok(corruptAfter.equals(corruptBefore), 'corrupted reminders.json bytes were modified or repaired')
   t.diagnostic(JSON.stringify({
     case: 'F01-2',
-    remindersFsAccesses: snapshotB.fsAccesses.length,
+    sessionId, ownerReply: selectedReplies(ownerLog).at(-1), ownerTurns: turns(ownerLog), pendingFinal,
+    wakeStatus: receipt.status, exit: bootB.exited,
+    remindersFsAccesses: snapshotB.fsAccesses.length, probeFsAccesses: probeReads,
     corruptBytesLength: corruptAfter.length,
     checksumBefore: corruptChecksumBefore,
     checksumAfter: sha256(corruptAfter),
     restoredSessionId: restored.sessionId,
     legacyCopyStripped: !liveInboxAfterRestore.includes(staged.legacyId),
+    restoredInbox: liveInboxAfterRestore,
     selectedRepliesCount: selectedReplies(journalAfterRestore).length,
   }))
 })
@@ -433,21 +511,24 @@ test('F01-3: zero Fishball schedule tool or wake-source registrations, forced ca
   const { sessionId } = await openManager(h)
   const [initialRequest] = await h.call('turn', { sessionId, scripts: [step(F.directReply.readyReply)] })
   const snapshotBeforeForced = await h.call('traceSnapshot', { sessionId })
-  const queueState = await h.call('readWakeQueueFile')
+  const queueState = await readQueue(h)
 
-  // 1. Tool registration tracing (name + implementation source).
+  // 1. Tool registration tracing (name + implementation source). Native DSH may later offer main
+  // same-named schedule tools (F06); F01 is about Fishball core's own implementations only.
   const retiredSet = new Set(F.retiredTools)
-  const fishballRetiredRegs = snapshotBeforeForced.toolRegistrations.filter(
-    (entry) => entry.fromFishballCore && retiredSet.has(entry.name),
-  )
-  const allRetiredRegs = snapshotBeforeForced.toolRegistrations.filter((entry) => retiredSet.has(entry.name))
-  assert.deepEqual(fishballRetiredRegs, [], 'Fishball core must register zero retired reminder tools')
-  assert.deepEqual(allRetiredRegs, [], 'default Fishball profile must register zero retired schedule tools')
+  const registrarsOf = (snapshot, name) => snapshot.toolRegistrations.filter((entry) => entry.name === name)
+  const fishballRetired = (snapshot) => snapshot.toolRegistrations.filter((entry) => entry.fromFishballCore && retiredSet.has(entry.name))
+  assert.deepEqual(fishballRetired(snapshotBeforeForced), [], 'Fishball core must register zero retired reminder tools')
   for (const name of F.retiredTools) {
-    assert.equal(snapshotBeforeForced.managerTools.includes(name), false, 'manager tools must exclude ' + name)
-    assert.equal(snapshotBeforeForced.globalTools.includes(name), false, 'global tools must exclude ' + name)
-    assert.equal(initialRequest.tools.includes(name), false, 'model-visible tools must exclude ' + name)
+    const visible = [snapshotBeforeForced.managerTools, snapshotBeforeForced.globalTools, initialRequest.tools].some((list) => list.includes(name))
+    const registrars = registrarsOf(snapshotBeforeForced, name)
+    // A visible same-named tool must have an implementing source, and that source is never Fishball core.
+    if (visible) assert.ok(registrars.length > 0 && registrars.every((entry) => !entry.fromFishballCore), name + ' visible without a non-Fishball implementation')
   }
+  // The names with no implementation at all in this profile. Fishball-only names must be among them
+  // whatever DSH mounts; with the default profile (DSH's schedule tools row off) all four are.
+  const unregistered = F.retiredTools.filter((name) => registrarsOf(snapshotBeforeForced, name).length === 0)
+  for (const name of F.fishballOnlyRetiredTools) assert.ok(unregistered.includes(name), 'Fishball-only tool has an implementation: ' + name)
   for (const coreTool of F.expectedCoreTools) {
     assert.ok(
       snapshotBeforeForced.toolRegistrations.some((entry) => entry.name === coreTool && entry.fromFishballCore),
@@ -470,18 +551,13 @@ test('F01-3: zero Fishball schedule tool or wake-source registrations, forced ca
     'wake queue migration must not contain schedule-occurrences',
   )
 
-  // 3a. Force-invoke all 4 retired tools directly through the manager's real tool executor.
-  const directOutcomes = await h.call('executeManagerTools', {
-    sessionId,
-    calls: F.retiredTools.map((name) => ({ name, args: F.forcedCalls.args[name] })),
-  })
-  assert.equal(directOutcomes.length, F.retiredTools.length)
-  for (const outcome of directOutcomes) {
-    assert.equal(outcome.isError, true, 'forced direct execution of ' + outcome.name + ' must fail as unknown')
-  }
+  // 3a. Force-invoke every unimplemented retired name through the manager's real tool executor: no
+  // handler runs, so the call fails. (A native same-named tool, when mounted, is DSH's and out of F01.)
+  const directOutcomes = await forceCalls(h, sessionId, unregistered)
 
-  // 3b. Force-invoke all 4 retired tools from scripted model turns.
-  for (const name of F.retiredTools) {
+  // 3b. Force-invoke the same names from scripted model turns.
+  const modelErrors = []
+  for (const name of unregistered) {
     const turnRequests = await h.call('turn', {
       sessionId,
       scripts: [[{ tool: name, args: F.forcedCalls.args[name] }], step(F.forcedCalls.recoveryText)],
@@ -489,20 +565,25 @@ test('F01-3: zero Fishball schedule tool or wake-source registrations, forced ca
     assert.equal(turnRequests.length, 2, 'forced model tool call for ' + name + ' must return an error tool result and recover')
     const toolMessages = turnRequests[1].last.filter((msg) => msg.role === F.forcedCalls.toolRole)
     assert.ok(toolMessages.some((msg) => msg.isError), 'forced model call to ' + name + ' must yield isError tool result')
+    modelErrors.push(name)
   }
 
   // Verify zero side effects and zero reminders.json creation or FS access after all forced calls.
-  const snapshotAfterForced = await h.call('traceSnapshot', { sessionId })
+  const persona = await h.call('readPersonaExports')
+  const snapshotAfterForced = await stopWithTrace(h)
+  assert.deepEqual(fishballRetired(snapshotAfterForced), [])
   assert.deepEqual(snapshotAfterForced.fsAccesses, [], 'forced schedule calls must never access reminders.json')
   assert.equal(fs.existsSync(remindersFilePath(home)), false, 'forced schedule calls must never create fishball/reminders.json')
   assert.deepEqual(snapshotAfterForced.enqueuedWakes.filter((item) => item.origin === F.retiredWakeOrigin), [], 'forced calls must enqueue zero schedule wakes')
 
   // 4. Manager persona and live system prompt must not recommend schedule_create or any retired reminder tool.
-  const persona = await h.call('readPersonaExports')
   for (const name of F.retiredTools) {
     assert.equal(persona.role.includes(name), false, 'PERSONA_ROLE must not mention ' + name)
     assert.equal(persona.firstOwnerContext.includes(name), false, 'FIRST_OWNER_CONTEXT must not mention ' + name)
     assert.equal(initialRequest.system.includes(name), false, 'live manager system prompt must not mention ' + name)
+  }
+  for (const line of F.retiredPersonaLines) {
+    for (const text of [persona.role, persona.firstOwnerContext, initialRequest.system]) assert.doesNotMatch(text, line)
   }
   t.diagnostic(JSON.stringify({
     case: 'F01-3',
@@ -510,7 +591,7 @@ test('F01-3: zero Fishball schedule tool or wake-source registrations, forced ca
     managerTools: snapshotBeforeForced.managerTools,
     nativeScheduleServicePresent: snapshotBeforeForced.nativeScheduleServicePresent,
     registeredWakeOrigins: registeredOrigins,
-    forcedDirectIsError: directOutcomes.map((o) => ({ name: o.name, isError: o.isError })),
+    unregistered, directOutcomes, modelErrors,
     remindersFsAccesses: snapshotAfterForced.fsAccesses.length,
   }))
 })
@@ -530,7 +611,9 @@ test('F01-3 (source attribution): when native DSH schedule tools plugin is expli
   const scheduleRegs = snapshot.toolRegistrations.filter((entry) => entry.name?.startsWith(F.scheduleToolPrefix))
 
   // Every schedule_* registration comes strictly from DSH's native schedule tools plugin, never Fishball core.
-  assert.ok(scheduleRegs.length > 0, 'precondition: explicitly mounted native DSH schedule plugin should register native schedule tools')
+  for (const name of F.nativeSchedule.toolNames) {
+    assert.ok(scheduleRegs.some((e) => e.name === name), 'missing native positive control: ' + name)
+  }
   for (const entry of scheduleRegs) {
     assert.equal(entry.fromFishballCore, false, 'schedule tool must not come from Fishball core: ' + JSON.stringify(entry))
     assert.equal(entry.fromNativeDshSchedule, true, 'schedule tool must be attributed to native DSH schedule plugin: ' + JSON.stringify(entry))
@@ -539,13 +622,18 @@ test('F01-3 (source attribution): when native DSH schedule tools plugin is expli
   for (const fishballOnly of F.fishballOnlyRetiredTools) {
     assert.equal(scheduleRegs.some((entry) => entry.name === fishballOnly), false, 'retired Fishball-only tool must stay absent: ' + fishballOnly)
   }
+  // With native tools mounted, forcing the Fishball-only names still reaches no handler.
+  const fishballOnlyOutcomes = await forceCalls(h, sessionId, F.fishballOnlyRetiredTools)
+  const after = await h.call('traceSnapshot', { sessionId })
   // Fishball's wake driver still registers zero origin:'schedule' wake sources and performs zero reminders.json FS access.
-  assert.equal(snapshot.wakeSources.some((entry) => entry.origin === F.retiredWakeOrigin), false, 'wake driver must still exclude origin:schedule')
-  assert.deepEqual(snapshot.fsAccesses, [], 'expected zero FS accesses to reminders.json')
+  assert.equal(after.wakeSources.some((entry) => entry.origin === F.retiredWakeOrigin), false, 'wake driver must still exclude origin:schedule')
+  assert.deepEqual(after.fsAccesses, [], 'expected zero FS accesses to reminders.json')
+  assert.deepEqual(after.enqueuedWakes.filter((item) => item.origin === F.retiredWakeOrigin), [])
   t.diagnostic(JSON.stringify({
     case: 'F01-3-native-attribution',
     scheduleRegistrations: scheduleRegs.map((e) => ({ name: e.name, fromFishballCore: e.fromFishballCore, fromNativeDshSchedule: e.fromNativeDshSchedule })),
-    registeredWakeOrigins: snapshot.wakeSources.map((e) => e.origin),
-    remindersFsAccesses: snapshot.fsAccesses.length,
+    registeredWakeOrigins: after.wakeSources.map((e) => e.origin),
+    fishballOnlyOutcomes,
+    remindersFsAccesses: after.fsAccesses.length,
   }))
 })

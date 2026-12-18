@@ -30,7 +30,7 @@ const RESULT = Object.freeze({
   empty: Object.freeze({ shown: false, code: MESSAGE.emptyCode }),
 })
 
-/** The tool's DSH definition (dsh-tools `defineTool`, as the reminder tools are defined). */
+/** The tool's DSH definition (dsh-tools `defineTool`). */
 function messageToolDefinition() {
   const { send, argument, meta } = MESSAGE_TOOL
   return defineTool({
