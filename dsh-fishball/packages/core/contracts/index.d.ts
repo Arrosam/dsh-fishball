@@ -358,12 +358,17 @@ export interface TaskQuestion {
  * - `taskSessionId`: the committed Session (`taskSessionIdFor`), null while unbound;
  * - `generation`: the task's generation, a safe integer a reopen advances (not a model turn, not a Session's
  *   creation time); a card that never recorded one is in generation 1;
- * - `open`: false while the task takes no deliveries: its card is done or dropped (a close in flight is L00's to mark).
+ * - `open`: false while the task takes no deliveries: its card is done or dropped, or a whole-task close is in flight
+ *   (L00: the board marks it closing after its checks and before the first asynchronous stop; a step's close leaves the
+ *   task open);
+ * - `closing`: optional L00 additive flag, true while that whole-task close is in flight before the card turns done or
+ *   dropped (a card or port without the field reads as not closing).
  */
 export interface TaskStanding {
   readonly taskSessionId: string | null
   readonly generation: number
   readonly open: boolean
+  readonly closing?: boolean
 }
 
 /** `workOwner`'s answer: the owning task, the binding's step (null without one) and the binding. */

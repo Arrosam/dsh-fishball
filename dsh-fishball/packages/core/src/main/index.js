@@ -94,6 +94,8 @@ import { NOTICES, observeProducers, NO_LEGACY_EVIDENCE, noticeRecord } from '../
 import { createWakeQueue } from '../wake-queue/queue.js'
 import { createWakeRecipients } from '../wake-queue/recipients.js'
 import { MAIN_TARGET, openWakeStore, taskTarget, WAKE_STORE, wakeRefusal } from '../wake-queue/store.js'
+import { createTaskAdmission } from '../task-admission.js'
+import { installTaskDeliveryGate } from '../task-delivery-gate.js'
 import { Config, valueAt } from './config.js'
 import { openGeneratedId, saveGeneratedId } from './identity.js'
 import { MAIN } from './constants.js'
@@ -172,25 +174,31 @@ export async function apply(ctx, config) {
   // Recipients need the driver, so the driver's activate reaches them by a forward reference: it is only called
   // after `driver.start()` (recovery, below), long after both exist.
   const wakeLog = ctx.logger(WAKE_DRIVER.log.name)
-  // Q04: every hand-over to a task Session re-reads that lane's standing through the recipients (forward reference too).
-  const driver = createWakeDriver({
-    queue, now, activate: (target) => recipients.activate(target), logger: wakeLog, isDirectInput: channels.isDirect,
-    standing: (target) => recipients.standing(target),
-  })
   // W03: a registered board port can tell the owners of work events that waited for it (events/delivery.js). The board
   // registers only through the published instance, after `events` below exists, so this never runs before it.
   // Q04: task lanes held while no port could answer their standing are checked again once one is registered.
   // C01: which task cards are current is read through the port, so the owner's card list changes with it.
   // C04: a task's admitted card answer whose report to the board waited for a port is replayed once one is registered.
   const taskPorts = taskPortHolder(() => { driver.recheck(); void events.republish(); questions.bindingsChanged(); questions.replayAnswers() }, () => questions.bindingsChanged())
+  // L00: DSH's workspace registry, read on use (see MAIN.inject); without one no Session is archived.
+  const archivedSession = (sessionId) => ctx.get(MAIN.workspaceRegistry)?.[MAIN.archivedSessions]?.includes(sessionId) === true
+  // L00: the one admission decision every task-session input path reads (wake driver, schedule resolver, agent gate).
+  const admission = createTaskAdmission({ port: taskPorts.port, archived: archivedSession })
+  // Q04: every hand-over to a task Session re-reads that lane's standing through the recipients (forward reference too).
+  const driver = createWakeDriver({
+    queue, now, activate: (target) => recipients.activate(target), logger: wakeLog, isDirectInput: channels.isDirect,
+    standing: (target) => recipients.standing(target),
+  })
   // W03: a live board that opened its queue capability (below) registers its task port soon; until then the owner of
   // a work event is not read as "no board" (wake-queue/recipients.js `ownerOfWork`).
   const boardOpening = { isLive: () => false }
   const recipients = createWakeRecipients({
     driver, queue, port: taskPorts.port, activateMain: () => session.activate(), logger: wakeLog, boardStarting: () => boardOpening.isLive(),
-    // Q04: DSH's workspace registry, read on use (see MAIN.inject); without one no Session is archived.
-    archived: (sessionId) => ctx.get(MAIN.workspaceRegistry)?.[MAIN.archivedSessions]?.includes(sessionId) === true,
+    archived: archivedSession, admission,
   })
+  // L00: the DSH-level gates for input that does not pass the wake driver: native schedules, raw resume and input
+  // already in a task Session's inbox.
+  installTaskDeliveryGate(ctx, { admission, logger, driver })
   const service = createManagerService(ctx, { queue, turns: driver, channels, migration, journal })
   // C05: main's silent copy of each task card round sent (asks/answer-copies.js). The question cards store the copies with
   // the round they close (below); they are written into the main recorded at the send and join main's next natural step.
