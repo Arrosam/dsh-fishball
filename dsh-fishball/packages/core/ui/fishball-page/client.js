@@ -61,7 +61,7 @@ window.__ModuleLoader__.load({
        */
       hasSupport: 'selector(:has(a))',
       narrow: Object.freeze({ query: '(max-width: 480px)', clearancePx: 44, sheetGutterPx: 48, layer: 25, instant: 'data-fishball-narrow-instant', settleFrames: 2 }),
-      css: Object.freeze({ iconButton: 'fishball-page-icon-button', rail: 'fishball-page-rail-button', status: 'fishball-page-status', footer: 'fishball-page-footer', row: 'fishball-page-row', hidden: 'fishball-page-visually-hidden' }),
+      css: Object.freeze({ iconButton: 'fishball-page-icon-button', rail: 'fishball-page-rail-button', status: 'fishball-page-status', footer: 'fishball-page-footer', row: 'fishball-page-row', hidden: 'fishball-page-visually-hidden', reopenError: 'fishball-page-reopen-error' }),
       // The active-locale prefix that selects TEXT.zh; every other language reads TEXT.en.
       chinese: 'zh',
       main: '[data-slot="main.conversation"]',
@@ -82,6 +82,26 @@ window.__ModuleLoader__.load({
       }),
       // Window focus re-reads the manager (GET only, never ensure); see refresh.
       reread: 'focus',
+    })
+    /**
+     * U13a — the owner's first formal message in a closed task's session view. The page intercepts DSH's
+     * composer send in the capture phase (DSH offers no public pre-send hook, as with the ask deck) and
+     * hands the message to the task board's formal reopen route; DSH's native send must not also reach an
+     * archived/reopened task session. The composer selectors restate asks-resources ASKS_UI.composer (DSH
+     * dsh-client-ui-conversation InputBar/keymap), because this classic module loads no fishball-ui chunk.
+     */
+    const REOPEN = Object.freeze({
+      slot: 'conversation.input.dock', id: 'fishball-page-task-reopen', order: 0,
+      route: '/api/fishball-taskboard/reopen-message', method: 'POST', headers: Object.freeze({ 'content-type': 'application/json' }),
+      httpOk: 200, hook: 'data-fishball-reopen-error', keySeparator: '\u0000', imeKeyCode: 229,
+      fallbackIdPrefix: 'submission-', fallbackRadix: 36, fallbackSlice: 2,
+      phase: Object.freeze({ editable: Object.freeze(['plain', 'claimed']) }),
+      composer: Object.freeze({
+        card: '[data-composer-card]', editor: '[data-composer-input]', send: Object.freeze({ button: 'button', mark: 'aria-busy' }),
+        locked: 'aria-disabled', lockedValue: 'true', menuPick: '[data-trigger-menu] [role="listbox"][aria-activedescendant]',
+        composing: 'data-composer-composing', imeGraceMs: 10, enter: 'Enter', altGraph: 'AltGraph', keydown: 'keydown',
+        click: 'click', compositionEnd: 'compositionend',
+      }),
     })
     /**
      * The non-secret continuation PG-ORIGIN carries across native admission in the fragment
@@ -336,8 +356,8 @@ window.__ModuleLoader__.load({
       passTypes: Object.freeze(['reload', 'traverse']), primaryButton: 0,
     })
     const TEXT = Object.freeze({
-      en: { back: 'Fishball', settings: 'Settings', starting: 'Starting Fishball…', unavailable: 'Fishball session unavailable', shortcuts: 'Fishball shortcut protection unavailable', pending: 'Preparing Fishball shortcut protection', retry: 'Retry' },
-      zh: { back: 'Fishball', settings: '设置', starting: '正在启动 Fishball…', unavailable: 'Fishball 会话不可用', shortcuts: 'Fishball 快捷键保护不可用', pending: '正在准备 Fishball 快捷键保护', retry: '重试' },
+      en: { back: 'Fishball', settings: 'Settings', starting: 'Starting Fishball…', unavailable: 'Fishball session unavailable', shortcuts: 'Fishball shortcut protection unavailable', pending: 'Preparing Fishball shortcut protection', retry: 'Retry', reopenFailed: 'Could not reopen this task. The message was not sent.', reopenAttachments: 'Remove attachments before sending the first message to a closed task.' },
+      zh: { back: 'Fishball', settings: '设置', starting: '正在启动 Fishball…', unavailable: 'Fishball 会话不可用', shortcuts: 'Fishball 快捷键保护不可用', pending: '正在准备 Fishball 快捷键保护', retry: '重试', reopenFailed: '无法重开该任务，消息未发送。', reopenAttachments: '向已关闭任务发送首条消息前，请先移除附件。' },
     })
 
     /**
@@ -514,6 +534,8 @@ window.__ModuleLoader__.load({
         `.${PAGE.css.row}{width:100%;justify-content:flex-start;gap:8px;height:36px;padding:0 8px;color:var(--dsw-alias-label-primary);font:var(--dsw-font-s-14)}`,
         `.${PAGE.css.status}{display:inline-flex;align-items:center;gap:6px;padding:0 4px;min-width:0;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
         `.${PAGE.css.status}[${PAGE.statusKind}="unavailable"],.${PAGE.css.status}[${PAGE.statusKind}="failed"]{color:var(--dsw-alias-state-error-primary)}`,
+        // U13a: the first-message reopen refusal above the composer (kept in the dock, role=alert).
+        `.${PAGE.css.reopenError}{margin:0 0 6px;padding:6px 12px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-bg-module-platform);box-shadow:inset 0 0 0 .5px var(--dsw-alias-state-error-primary);color:var(--dsw-alias-state-error-primary);font:var(--dsw-font-xxs-12)}`,
         // The restyle needs `:has()`; a browser without it keeps DSH's own narrow layout rather than
         // failing the whole page on an unparsable rule.
         ...(CSS.supports(PAGE.hasSupport) ? [
@@ -1785,7 +1807,11 @@ window.__ModuleLoader__.load({
         if (!nonblank(taskId) || !nonblank(sessionId) || mainId === null || sessionId === mainId) return false
         if (!listed(sessionId)) return false
         const previous = approved.get()
-        const mine = Object.freeze({ taskId, sessionId })
+        const mine = Object.freeze({
+          taskId, sessionId, closed: target?.closed === true,
+          ...(Number.isSafeInteger(target?.version) ? { version: target.version } : {}),
+          ...(typeof target?.status === 'string' ? { status: target.status } : {}),
+        })
         approved.set(mine)
         selectionGeneration += 1
         ctx.layout.selectPanel(null)
@@ -1943,6 +1969,31 @@ window.__ModuleLoader__.load({
       window.addEventListener(PAGE.reread, reread)
       void refresh(true)
       mark()
+      /** U13a: the live board moved an approved task target; an older frame never undoes a newer version. */
+      function syncTasks(tasks) {
+        const current = approved.get()
+        if (current === null || !Array.isArray(tasks)) return
+        const moved = tasks.find((task) => task?.taskId === current.taskId)
+        if (moved === undefined) return
+        const closed = moved.closed === true
+        const version = Number.isSafeInteger(moved.version) ? moved.version : current.version
+        const status = typeof moved.status === 'string' ? moved.status : current.status
+        if (Number.isSafeInteger(current.version) && Number.isSafeInteger(version) && version < current.version) return
+        if (closed === current.closed && version === current.version && status === current.status) return
+        approved.set(Object.freeze({ ...current, closed, ...(version === undefined ? {} : { version }), ...(status === undefined ? {} : { status }) }))
+      }
+      /** U13a: the first-message reopen committed; mark this approved target open with its new version/status. */
+      function reopened(target, task) {
+        const current = approved.get()
+        if (current === null || current.taskId !== target.taskId || current.sessionId !== target.sessionId
+          || current.version !== target.version || current.closed !== true) return false
+        approved.set(Object.freeze({
+          ...current, closed: false,
+          ...(Number.isSafeInteger(task?.version) ? { version: task.version } : {}),
+          ...(typeof task?.status === 'string' ? { status: task.status } : {}),
+        }))
+        return true
+      }
       return {
         lookupFailed,
         selectFailed,
@@ -1962,6 +2013,9 @@ window.__ModuleLoader__.load({
           void refresh().then(() => { selectedFor = null; mark() })
         },
         openTask,
+        taskTarget: approved,
+        syncTasks,
+        reopened,
         dispose() {
           disposed = true
           abort.abort()
@@ -2002,6 +2056,162 @@ window.__ModuleLoader__.load({
     /** The active language's copy; `locale` is one stable {subscribe, get} pair per apply. */
     function useText(locale) {
       return pageText(React.useSyncExternalStore(locale.subscribe, locale.get))
+    }
+    const COMPOSER = REOPEN.composer
+    const NO_ATTACHMENT_IDS = Object.freeze([])
+    const sameIds = (left, right) => left.length === right.length && left.every((id, index) => id === right[index])
+    /** One stable identity for one first-message submit; reused while the same draft retries after a lost response. */
+    function newSubmissionId() {
+      const crypto = globalThis.crypto
+      if (typeof crypto?.randomUUID === 'function') return crypto.randomUUID()
+      return REOPEN.fallbackIdPrefix + Date.now().toString(REOPEN.fallbackRadix) + '-' + Math.random().toString(REOPEN.fallbackRadix).slice(REOPEN.fallbackSlice)
+    }
+    /** Same-origin task board request; status 0 when no answer came, never throws. */
+    async function requestReopen(payload) {
+      try {
+        const response = await fetch(new URL(REOPEN.route, document.baseURI), {
+          method: REOPEN.method, credentials: 'same-origin', cache: 'no-store', headers: REOPEN.headers, body: JSON.stringify(payload),
+        })
+        return { status: response.status, body: await response.json().catch(() => null) }
+      } catch {
+        return { status: 0, body: null }
+      }
+    }
+    /** DSH's composer card of the conversation the dock entry belongs to (the nearest one reachable from its seat). */
+    function composerCardNear(anchor) {
+      for (let box = anchor?.parentElement; box; box = box.parentElement) {
+        const card = box.querySelector(COMPOSER.card)
+        if (card) return card
+      }
+      return null
+    }
+    const lockedReopenEditor = (editor) => editor?.getAttribute(COMPOSER.locked) === COMPOSER.lockedValue
+    /** DSH's primary composer action (Send, or Stop), found by its place and mark as the ask deck does. */
+    function reopenPrimaryAction(card) {
+      const row = card.lastElementChild
+      if (!row || row.matches(COMPOSER.editor) || row.querySelector(COMPOSER.editor)) return null
+      const buttons = row.querySelectorAll(COMPOSER.send.button)
+      const last = buttons[buttons.length - 1]
+      return last?.hasAttribute(COMPOSER.send.mark) ? last : null
+    }
+    /** Whether `event` is a keydown DSH's composer would take as a send (Enter, plain or with Ctrl/Cmd only; never an IME pick). */
+    function isReopenSendKey(event, card, composedAt) {
+      if (event.key !== COMPOSER.enter || event.shiftKey || event.altKey || event.getModifierState?.(COMPOSER.altGraph)
+        || (event.ctrlKey && event.metaKey)) return false
+      const editor = event.target instanceof Element ? event.target.closest(COMPOSER.editor) : null
+      if (!editor || !card.contains(editor)) return false
+      const composing = event.isComposing || event.keyCode === REOPEN.imeKeyCode || editor.hasAttribute(COMPOSER.composing)
+        || Date.now() < composedAt + COMPOSER.imeGraceMs
+      return !composing && card.querySelector(COMPOSER.menuPick) === null
+    }
+    /**
+     * U13a: the dock seat that watches the viewed closed task target. While the approved target's session is the
+     * one this composer belongs to and is closed, a formal send is captured before DSH sees it and posted to the
+     * formal reopen route (message as instruction, one submission id per draft); a send in flight is swallowed.
+     * Opening the task session or changing the draft never calls the route. On success the sent draft (still
+     * unchanged) leaves DSH's composer and the target opens; a failure shows an alert and keeps the draft.
+     */
+    function makeTaskReopenDock(session, locale) {
+      return function TaskReopenDock({ sessionId, inputActions, useInput }) {
+        const target = useCell(session.taskTarget)
+        const text = useText(locale)
+        const rawDraft = useInput ? useInput((input) => input.draft) : ''
+        const phase = useInput ? useInput((input) => input.phase) : null
+        const rawIds = useInput ? useInput((input) => input.attachmentIds) : undefined
+        const draftRev = (useInput ? useInput((input) => input.draftRev) : undefined) ?? 0
+        const draft = typeof rawDraft === 'string' ? rawDraft : ''
+        const attachmentIds = rawIds ?? NO_ATTACHMENT_IDS
+        const editable = REOPEN.phase.editable.includes(phase)
+        const active = target !== null && target.sessionId === sessionId && target.closed === true
+        const targetKey = active
+          ? [target.taskId, target.sessionId, target.version, target.status].join(REOPEN.keySeparator) : ''
+        const [anchor, setAnchor] = React.useState(null)
+        const [failure, setFailure] = React.useState(null)
+        const latest = React.useRef(null)
+        latest.current = { target, sessionId, draft, editable, attachmentIds, draftRev }
+        const pending = React.useRef(null)
+        const inFlight = React.useRef(false)
+        const alive = React.useRef(true)
+        const seenDraft = React.useRef(draft)
+        React.useEffect(() => () => { alive.current = false }, [])
+        React.useEffect(() => { setFailure(null) }, [targetKey])
+        React.useEffect(() => {
+          if (seenDraft.current === draft) return
+          seenDraft.current = draft
+          setFailure(null)
+        }, [draft])
+        React.useEffect(() => {
+          if (!active || !anchor || !inputActions || !useInput) return undefined
+          const card = composerCardNear(anchor)
+          if (!card) return undefined
+          let composedAt = -Infinity
+          const stop = (event) => { event.preventDefault(); event.stopPropagation() }
+          const submit = async (event) => {
+            stop(event)
+            if (event.type === COMPOSER.keydown && event.repeat) return
+            const now = latest.current
+            if (!now.editable || !now.target || now.target.closed !== true || now.target.sessionId !== now.sessionId) return
+            if (inFlight.current) return
+            const instruction = now.draft
+            if (instruction.trim() === '') return
+            if (now.attachmentIds.length > 0) { setFailure({ text: text.reopenAttachments }); return }
+            if (!Number.isSafeInteger(now.target.version)) { setFailure({ text: text.reopenFailed }); return }
+            const current = now.target
+            let submission = pending.current
+            if (!submission || submission.taskId !== current.taskId || submission.sessionId !== current.sessionId
+              || submission.version !== current.version || submission.instruction !== instruction) {
+              submission = Object.freeze({
+                submissionId: newSubmissionId(), taskId: current.taskId, sessionId: current.sessionId,
+                version: current.version, instruction,
+              })
+              pending.current = submission
+            }
+            const sent = Object.freeze({
+              sessionId: now.sessionId, draft: now.draft, draftRev: now.draftRev, attachmentIds: [...now.attachmentIds],
+            })
+            inFlight.current = true
+            setFailure(null)
+            const result = await requestReopen({
+              taskId: current.taskId, sessionId: current.sessionId, expectedVersion: current.version,
+              message: instruction, submissionId: submission.submissionId,
+            })
+            inFlight.current = false
+            if (!alive.current) return
+            if (result.status === REOPEN.httpOk && result.body?.ok === true) {
+              if (pending.current?.submissionId === submission.submissionId) pending.current = null
+              session.reopened(current, result.body.task)
+              const after = latest.current
+              if (after.sessionId === sent.sessionId && after.draft === sent.draft && after.draftRev === sent.draftRev
+                && sameIds(after.attachmentIds, sent.attachmentIds)) {
+                for (const id of sent.attachmentIds) inputActions.removeAttachment?.(id)
+                inputActions.setDraft('')
+              }
+            } else {
+              setFailure({ text: text.reopenFailed })
+            }
+          }
+          const onKey = (event) => { if (isReopenSendKey(event, card, composedAt)) void submit(event) }
+          const onClick = (event) => {
+            const send = reopenPrimaryAction(card)
+            const now = latest.current
+            if (send && event.target instanceof Node && send.contains(event.target) && !send.disabled
+              && (now.draft.trim() !== '' || now.attachmentIds.length > 0)) void submit(event)
+          }
+          const onComposed = () => { composedAt = Date.now() }
+          card.addEventListener(COMPOSER.compositionEnd, onComposed, true)
+          card.addEventListener(COMPOSER.keydown, onKey, true)
+          card.addEventListener(COMPOSER.click, onClick, true)
+          return () => {
+            card.removeEventListener(COMPOSER.compositionEnd, onComposed, true)
+            card.removeEventListener(COMPOSER.keydown, onKey, true)
+            card.removeEventListener(COMPOSER.click, onClick, true)
+          }
+        }, [anchor, active, inputActions, useInput, targetKey, session, text])
+        if (!active) return null
+        return h(React.Fragment, null,
+          h('span', { ref: setAnchor, hidden: true }),
+          failure ? h('div', { role: 'alert', className: PAGE.css.reopenError, [REOPEN.hook]: true }, failure.text) : null)
+      }
     }
     /**
      * Live substitutions of the page's own copy (row 9, U05): `swaps` counts the changes of that
@@ -2221,12 +2431,18 @@ window.__ModuleLoader__.load({
         own(shortcuts.dispose)
         const session = mountSession(ctx, manager, gate, shortcuts, cutover, entrance)
         own(session.dispose)
+        // Stable across renders, so React subscribes once; LocaleRuntime methods need `this`.
+        const locale = { subscribe: listener => ctx.locale.subscribe(listener), get: () => ctx.locale.getLocale() }
         // The task board's report entry asks the page for the verified target it may show (U13); the
-        // page remains the only owner of DSH selection and of the approved-view projection.
-        const viewService = Object.freeze({ openTask: target => session.openTask(target) })
+        // page remains the only owner of DSH selection and of the approved-view projection. U13a adds
+        // the live target sync and the closed-task first-send interception dock.
+        const viewService = Object.freeze({ openTask: target => session.openTask(target), syncTasks: tasks => session.syncTasks(tasks) })
         const provide = typeof ctx.provide === 'function' ? ctx.provide.bind(ctx)
           : typeof ctx.reflect?.provide === 'function' ? (name, value) => ctx.reflect.provide(name, value) : null
         if (provide) own(provide(PAGE.service, viewService))
+        own(ctx.slots.inject(REOPEN.slot, () => ctx.slots.register({
+          name: REOPEN.slot, id: REOPEN.id, order: REOPEN.order, inject: sessionId => ({ sessionId }),
+        }, makeTaskReopenDock(session, locale))))
         const statusLoad = mountStatusLoad(session, manager, gate)
         own(statusLoad.dispose)
         own(mountRemovals(ctx))
@@ -2234,8 +2450,6 @@ window.__ModuleLoader__.load({
         const drawerBar = createCell(false)
         own(drawerBar.clear)
         own(mountSheet(ctx, drawerBar))
-        // Stable across renders, so React subscribes once; LocaleRuntime methods need `this`.
-        const locale = { subscribe: listener => ctx.locale.subscribe(listener), get: () => ctx.locale.getLocale() }
         /** Row 9: the element in `ref` floats in once per live substitution of the page's copy. */
         const useLanguageSwap = ref => useLiveChange(useCell(language.swaps), () => floatIn([ref.current]))
         /**
