@@ -6,8 +6,8 @@
  * Case matrix (measured input → observation points → expected result):
  * B01-1 (R1, R2; system world, the fake core offering registerTaskSetup, taskTools and taskPort as real core does)
  *   main creates a Project and retitles B → main's taskboard_read → the Project listed, B's new title; main's scope → all
-*   ten taskboard_* tools; task Sessions of A (in_progress, running worker) and R (awaiting_review), bound and set up as
-*   core does → none of them; core's records → task setups only under 'fishball-taskboard', no taskTools.register call
+ *   ten taskboard_* tools; task Sessions of A (in_progress, running worker) and R (awaiting_review), bound and set up as
+ *   core does → none of them; core's records → task setups only under 'fishball-taskboard', no taskTools.register call
  *   but the own-card read B02 adds (taskboard_read_own); main's setup run on another Session with a task identity or
  *   none → no tool there.
  * B01-2 (R3; same world) main's taskboard_update executed with A's / R's Agent: A drops itself, marks itself done,
@@ -144,7 +144,7 @@ async function forcedRefusals(tb, rows) {
   await assertNothingHappened(tb, initial, start, 'after all forced calls')
 }
 
-row(world, 'B01-1', 'main and task roles', 'main creates a Project and retitles a task (read shows both); only main sees the taskboard tools; task Sessions and wrongly routed main setups get none; the empty task table registers no task tool', async (tb) => {
+row(world, 'B01-1', 'main and task roles', 'main creates a Project and retitles a task (read shows both); only main sees the taskboard tools; task Sessions and wrongly routed main setups get none; the task table registers only the own-card read (B02)', async (tb) => {
   const s = await scene(tb)
   const name = FIXTURE.name('b01 project')
   const project = await tb.createProject(name)

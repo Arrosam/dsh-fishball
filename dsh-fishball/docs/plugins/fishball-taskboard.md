@@ -208,8 +208,8 @@ The board tells main from a task by the identity core hands each role setup (`ma
 `execute` with a task's Agent) reaches no close, stop or release, managed-session query, board write or notice.
 
 A task Session gets only the operations in `TASK_OPERATIONS` (`src/task-entries.js`), registered through core's
-`taskTools.register` (S02: `taskId` required and equal to the caller's binding). In B01 that table is **empty** (the
-owner, 2026-12-18); each own operation is added by its own task. Every entry passes one guard before its work, in
+`taskTools.register` (S02: `taskId` required and equal to the caller's binding). B01 left that table **empty** (the
+owner, 2026-12-18); each own operation is added by its own task, B02's being `taskboard_read_own`. Every entry passes one guard before its work, in
 this order: another Agent than the setup's, or a `taskId` that is not exactly the setup identity's, is
 `task-not-owned`; any argument other than `taskId` and its declared fields (the main tools' card selector `id`, a
 self-declared manager flag) is `invalid-input` naming it; a `status` of `done` or `dropped` is
