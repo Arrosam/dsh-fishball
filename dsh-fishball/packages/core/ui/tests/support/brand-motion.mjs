@@ -40,6 +40,20 @@ export const U08 = Object.freeze({
     en: Object.freeze({ idle: 'Connected', working: 'Working', offline: 'Offline', attention: (n) => `Waiting for you (${n})` }),
     zh: Object.freeze({ idle: '已连接', working: '工作中', offline: '离线', attention: (n) => `等你处理（${n}）` }),
   }),
+  /** The four brand states (data-fishball-logo-state and the light's value). */
+  state: Object.freeze({ idle: 'idle', working: 'working', attention: 'attention', offline: 'offline' }),
+  /** The page connection's two topics the brand reads (ROUTE in ./brand.mjs names their routes). */
+  topic: Object.freeze({ asks: 'asks', strip: 'strip' }),
+  /** The three inputs of the brand state, by the order rows deliver them in. */
+  input: Object.freeze({ asks: 'asks', strip: 'strip', sessions: 'sessions' }),
+  /** DSH's UI languages the rows switch between. */
+  lang: Object.freeze({ en: 'en', zh: 'zh' }),
+  /** Activation keys as a keydown names them. */
+  key: Object.freeze({ enter: 'Enter', space: ' ' }),
+  /** The inline style property the replacement moves. */
+  prop: Object.freeze({ transform: 'transform' }),
+  /** Raw text in a strip frame's place that is valid JSON but not a strip frame. */
+  notStrip: 'null',
   /** StateDot's word per state (the light's colour). */
   dot: Object.freeze({ idle: 'done', working: 'ongoing', attention: 'warning', offline: 'error' }),
   /**
