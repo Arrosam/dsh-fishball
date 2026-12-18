@@ -32,16 +32,37 @@ window.__ModuleLoader__.load({
         .filter((row) => typeof row?.id === 'string' && typeof row.source === 'string' && typeof row.title === 'string')
 
       /**
-       * The deck's entries for `sessionId` (the manager's conversation only), in arrival order: every
-       * pending question of every open own card, then the contributed rows.
+       * The issuer rounds `frame` names (C02 `decks`: `{sessionId, taskId?, deckId, queuedCount}`, main's and each task's
+       * while it has a listed open question or held answers); none for a frame without them (the placeholder before one).
+       */
+      const NO_ROUNDS = Object.freeze([])
+      const roundsOf = (frame) => (Array.isArray(frame?.decks) ? frame.decks : NO_ROUNDS)
+      /**
+       * The current round id of the issuing Session `sessionId` in `frame`, or null: its round in `decks`, else, for main,
+       * the frame's own `deckId` (core names main's round even while it lists and holds nothing). A Session is one issuer
+       * (core's issuerOfSession), so the Session alone finds its round.
+       */
+      const roundIdOf = (frame, sessionId) => roundsOf(frame).find((round) => round.sessionId === sessionId)?.deckId
+        ?? (sessionId === frame?.managerSessionId ? frame.deckId ?? null : null)
+      /** The answers `frame` says are held, over every issuer's round (the queue line's count). */
+      const queuedOf = (frame) => roundsOf(frame).reduce((sum, round) => sum + (Number.isSafeInteger(round.queuedCount) ? round.queuedCount : 0), 0)
+
+      /**
+       * The deck's entries for `sessionId` (the manager's conversation only: the page's access rule), in arrival order:
+       * every pending question of every open card of every current issuer the frame lists, main's and each task's (C03),
+       * then the contributed rows. An entry's `deckId` is its card's issuer's round (C02), the round its answer is posted
+       * and its close sent under, never the page's; a card whose issuer's round the frame does not name could not be
+       * answered, so it is not drawn.
        */
       function entriesOf(frame, sessionId) {
         if (!sessionId || sessionId !== frame.managerSessionId) return []
-        const cards = frame.cards.filter((card) => isOpenQuestion(card) && card.sessionId === sessionId)
-          .slice().sort((a, b) => a.askedAt - b.askedAt)
-        const questions = cards.flatMap((card) => card.questions.map((question, index) => Object.freeze({
+        const cards = frame.cards.flatMap((card) => {
+          const deckId = isOpenQuestion(card) ? roundIdOf(frame, card.sessionId) : null
+          return deckId ? [{ card, deckId }] : []
+        }).sort((a, b) => a.card.askedAt - b.card.askedAt)
+        const questions = cards.flatMap(({ card, deckId }) => card.questions.map((question, index) => Object.freeze({
           key: keyOf(card.cardId, question.id), kind: kindOf(card, question), title: titleOf(card), card, question,
-          index, of: card.questions.length, answerable: true, deckId: frame.deckId,
+          index, of: card.questions.length, answerable: true, deckId,
         })))
         const rows = contributedRows(frame.rows).map((row) => Object.freeze({
           key: keyOf(row.source, row.id), kind: K.review, title: row.title, row, index: 0, of: 1, answerable: false,
@@ -590,19 +611,22 @@ window.__ModuleLoader__.load({
           : JSON.stringify({ draftKey, drafts: Object.fromEntries(stored), home: home && persistent(home), ...active }), draftArea)
       }
 
+      const isId = (value) => typeof value === 'string' && value !== ''
       // One guarded send per tab. Keep the exact wire body (including serialized attachments)
       // until core confirms or refuses it. A close can outlive both its window and its POST.
-      function readPending(sessionId) {
-        const pending = readJson(S.pendingOf(sessionId), null)
-        if (!isRecord(pending) || pending.sessionId !== sessionId || !pending.deckId || typeof pending.deckId !== 'string') return null
-        const { body, key, draft } = pending
-        if (!body) return pending.close === true ? { sessionId, deckId: pending.deckId, close: true } : null
+      // Kept per conversation `scope` (the composer that sent it); its `sessionId` and `deckId` are the issuer round it was
+      // built for (C03: main's or a task's), which a replay posts again unchanged.
+      function readPending(scope) {
+        const pending = readJson(S.pendingOf(scope), null)
+        if (!isRecord(pending) || !isId(pending.sessionId) || !isId(pending.deckId)) return null
+        const { sessionId, deckId, body, key, draft } = pending
+        if (!body) return pending.close === true ? { sessionId, deckId, close: true } : null
         const card = body.cards?.[0]
-        if (body.sessionId !== sessionId || body.deckId !== pending.deckId || typeof body.submissionId !== 'string'
+        if (body.sessionId !== sessionId || body.deckId !== deckId || typeof body.submissionId !== 'string'
           || !card?.version || key !== keyOf(card.cardId, card.answers?.[0]?.id)) return null
         // A reload cannot restore browser-local attachment ids. The wire copies above are still valid for replay.
-        const sent = draft?.sessionId === sessionId && typeof draft.draft === 'string' ? { ...draft, attachmentIds: [] } : null
-        return { sessionId, deckId: body.deckId, body, key, draft: sent, close: pending.close === true }
+        const sent = draft?.sessionId === scope && typeof draft.draft === 'string' ? { ...draft, attachmentIds: [] } : null
+        return { sessionId, deckId, body, key, draft: sent, close: pending.close === true }
       }
 
       /**
@@ -625,11 +649,14 @@ window.__ModuleLoader__.load({
           sending: Object.freeze([]),
           pending: null,
           finishing: false,
-          closedDeck: null,
+          // The issuer rounds core answered closed (C03: one per issuer) while a frame may still name them: only their own
+          // cards lock, never another issuer's; dropped once no frame names them (the deck's follow).
+          closedDecks: NO_LIST,
           pickWarning: null,
           chosen: null,
-          // The answer being posted (one post at a time), {key, sessionId}: its question and the conversation whose
-          // composer sent it, which holds back every further send until it settles (the deck's send guard); else null.
+          // The answer being posted (one post at a time), {key, scope, sessionId, deckId}: its question, `scope` the
+          // conversation whose composer sent it, which holds back every further send there until it settles (the deck's send
+          // guard), and the issuer round it answers (C03: its card's, main's or a task's); else null.
           posting: null,
           refused: Object.freeze({}),
           arrived: 0,
@@ -712,7 +739,7 @@ window.__ModuleLoader__.load({
             if (state.home?.attachmentIds.length) parked.set(state.draftScope, state.home)
             // The binding brings back its active slot's pick (readBinding), so a reload keeps the selection its mark shows.
             set({ draftScope: sessionId, ...binding(sessionId), pending: readPending(sessionId),
-              closedDeck: null, finishing: false, posting: null, refused: Object.freeze({}), sending: NO_LIST })
+              closedDecks: NO_LIST, finishing: false, posting: null, refused: Object.freeze({}), sending: NO_LIST })
             return left
           },
           /** A conversation that lost the manager can no longer display or answer its old card. */
@@ -780,7 +807,7 @@ window.__ModuleLoader__.load({
       }
 
       return {
-        entriesOf, pickedOf, pickChoice, holdsChoice, lapsedChoice, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, answersAlike, refusalOf, heldOf, plainOf, visibleOrderOf, expandedKeyOf,
+        entriesOf, roundsOf, roundIdOf, queuedOf, pickedOf, pickChoice, holdsChoice, lapsedChoice, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, answersAlike, refusalOf, heldOf, plainOf, visibleOrderOf, expandedKeyOf,
         reconcileOrder, rotated, stackGeometry, contextPieces, deckStore, draftOf, composerDraftOf, documentOf, markFree, EMPTY_DRAFT,
       }
     }
