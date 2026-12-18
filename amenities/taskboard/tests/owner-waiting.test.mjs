@@ -1,6 +1,6 @@
 // System rows of the owner's Drop of a task blocked by an attached session waiting on the owner (R1–R4; C §3.1 rule 0):
-// Drop is the owner's own answer, so the waiting lock does not apply; the task is dropped for good, Fishball gets one
-// wake-less notice, and Reopen works as usual.
+// Drop is the owner's own answer, so the waiting lock does not apply; the task is dropped for good, Fishball is woken
+// once with the owner-drop notice (L11), and Reopen works as usual.
 import assert from 'node:assert/strict'
 import { BLOCKED_REASON, CLOSING, CODE, FAKE_CORE, OPEN_STATUSES, OWNER, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL, WAITING } from './system/constants.mjs'
 import { inputs, refused, row, setWorker, statusChange } from './system/cases.mjs'
@@ -35,22 +35,30 @@ async function dropWaiting(tb, t, outcome) {
     assert.notEqual(x.wake?.state, WAITING.wakeState, name + ' wake: ' + json(x.wake))
   }
 }
-/** R2: after relisting each still-managed session waiting and one manager stop, every [label, t, mark, relist] stays dropped, unwoken, with its one notice. */
+/**
+ * R2 + L11: after relisting each still-managed session waiting and manager stops, every [label, t, mark, relist] stays
+ * dropped and has exactly one wake:true owner-drop notice (the successful owner Drop), with no later or extra wake.
+ */
 async function assertStayDropped(tb, dropped) {
   for (const [, t, , relist] of dropped) if (relist) await ask(tb, t.s)
   await tb.quiet()
   await tb.ownerTurn()
-  await inputs(dropped, async (label, t, mark) => {
+  const check = async (label, t, mark, where) => {
     const after = await tb.task(t.id)
-    assert.deepEqual([after.status, after.sessions.length], [STATUS.dropped, 0], 'not forced back to blocked or in_progress: ' + json(after))
-    assert.deepEqual(await tb.wakesOf(t.id, mark), [], 'the dropped task is never woken')
+    assert.deepEqual([after.status, after.sessions.length], [STATUS.dropped, 0], where + ': not forced back to blocked or in_progress: ' + json(after))
+    const wakes = await tb.wakesOf(t.id, mark)
+    assert.equal(wakes.length, 1, where + ': exactly one waking notice, no later or extra wake: ' + json(wakes.map((n) => [n.wake, n.text])))
+    assert.equal(wakes[0].wake, true, where + ': the owner Drop wakes main: ' + json(wakes[0]))
     await assertDropNotice(tb, t, mark, [t.s])
-  })
+  }
+  await inputs(dropped, async (label, t, mark) => check(label, t, mark, 'after the waiting session and manager stop'))
+  await tb.ownerTurn()
+  await inputs(dropped, async (label, t, mark) => check(label, t, mark, 'after repeated evaluation'))
 }
 /** Harness: a released session is unlisted, so later listings leave it out. */
 const forget = (tb, s) => setWorker(tb, s, { gone: true })
 
-row(world, 'TBOW-EP-01', 'from every open status', '(updated, ST31) R1/R2: a ' + OPEN_STATUSES.join(' / ') + ' task forced blocked by its waiting session (Fishball\'s → awaiting_review refused SESSIONS_WAITING_FOR_OWNER): the owner\'s Drop answers 200, session_stop then session_release (non-empty reason), outcome released; dropped at a higher version, no attachment, no waiting block or wake state; one wake:false notice; never woken or forced back afterwards', async (tb) => {
+row(world, 'TBOW-EP-01', 'from every open status', '(updated, ST31) R1/R2: a ' + OPEN_STATUSES.join(' / ') + ' task forced blocked by its waiting session (Fishball\'s → awaiting_review refused SESSIONS_WAITING_FOR_OWNER): the owner\'s Drop answers 200, session_stop then session_release (non-empty reason), outcome released; dropped at a higher version, no attachment, no waiting block or wake state; one wake:true OWNER_TEXT.dropNotice; never woken again or forced back afterwards', async (tb) => {
   const dropped = []
   await inputs(OPEN_STATUSES.map((status) => ['from ' + status, status]), async (label, status) => {
     const t = await waitingTask(tb, status, 'drop waiting ' + status)
@@ -66,7 +74,7 @@ row(world, 'TBOW-EP-01', 'from every open status', '(updated, ST31) R1/R2: a ' +
 
 // A refused stop or an unreachable target leaves the session managed; the drop closes its binding either way.
 const [STOP_REFUSED] = OP_FAILURES
-row(world, 'TBOW-DT-01', 'session survives', 'R2: a waiting-blocked task whose session_stop is refused (failed, no release) or whose target is unreachable (W3: unknown, still blocked waiting_for_owner; failed): the drop still commits for good; the session still waits, now unattached, and neither it nor the target coming back forces the task back; one wake:false notice each', async (tb) => {
+row(world, 'TBOW-DT-01', 'session survives', 'R2: a waiting-blocked task whose session_stop is refused (failed, no release) or whose target is unreachable (W3: unknown, still blocked waiting_for_owner; failed): the drop still commits for good; the session still waits, now unattached, and neither it nor the target coming back forces the task back; one wake:true OWNER_TEXT.dropNotice each, with no later or extra wake', async (tb) => {
   const dropped = []
   await inputs([['stop refused', STOP_REFUSED[1]], ['target unreachable', null]], async (label, answers) => {
     const t = await waitingTask(tb, STATUS.inProgress, 'drop waiting ' + label)

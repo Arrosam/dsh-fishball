@@ -102,8 +102,10 @@ row(world, 'TB-OWNER-DELIVERY-03', 'failed coordinator turn', '(L07) the manager
   assert.equal(later.length, 1, 'the task-lane instruction is not duplicated by a main turn')
 })
 
-row(world, 'TBO-ST-12', 'paused, then Resume', '(L07) after an owner Stop two own-Session reopened tasks each get their one task-lane instruction and wake main for nothing; dropping one before Resume and then Resume plus a completed owner turn wake main for neither and duplicate no task-lane instruction', async (tb) => {
+row(world, 'TBO-ST-12', 'paused, then Resume', '(L07/L11) after an owner Stop two own-Session reopened tasks each get their one task-lane instruction and wake main for nothing while paused; dropping one before Resume gives that dropped task exactly one wake:true owner-drop notice (its old reopen instruction is retired), and Resume plus a completed owner turn wake main for neither reopen instruction and duplicate no task-lane instruction', async (tb) => {
   const [id, retired] = [await closedTask(tb, 'reopen paused', STATUS.done), await closedTask(tb, 'reopen retired', STATUS.done)]
+  const retiredTitle = (await tb.task(retired)).title
+  const retiredInstruction = OWNER.instruction('reopen')
   const ownId = await ensureTaskSession(tb, id)
   const ownRetired = await ensureTaskSession(tb, retired)
   await tb.quiet()
@@ -113,14 +115,22 @@ row(world, 'TBO-ST-12', 'paused, then Resume', '(L07) after an owner Stop two ow
   const queueFrom = await tb.call('coreTaskQueueCount')
   const instruction = OWNER.instruction('paused')
   assert.equal((await reopen(tb, await reopenBodyOf(tb, id, { instruction }))).status, ROUTE.status.ok)
-  assert.equal((await reopen(tb, await reopenBodyOf(tb, retired, {}))).status, ROUTE.status.ok)
+  assert.equal((await reopen(tb, await reopenBodyOf(tb, retired, { instruction: retiredInstruction }))).status, ROUTE.status.ok)
   await tb.quiet()
   for (const task of [id, retired]) await assertNoMainWake(tb, task, mark, 'while paused')
   dropAnswer(await drop(tb, await bodyOf(tb, retired)), retired)
   assert.equal((await tb.post(ROUTE.settings, { resume: true })).status, ROUTE.status.ok)
   await tb.quiet()
   await tb.ownerTurn()
-  for (const task of [id, retired]) await assertNoMainWake(tb, task, mark, 'after Resume and an owner turn')
+  await assertNoMainWake(tb, id, mark, 'after Resume and an owner turn')
+  const retiredWakes = await tb.wakesOf(retired, mark)
+  assert.equal(retiredWakes.length, 1, 'exactly one wake for the dropped task: the owner Drop notice: ' + json(retiredWakes.map((n) => [n.wake, n.text])))
+  const dropText = String(retiredWakes[0].text)
+  assert.equal(retiredWakes[0].wake, true, 'the owner Drop notice wakes main: ' + json(retiredWakes[0]))
+  assert.ok(dropText.includes('Task board: the owner dropped task ' + retired + ' ' + JSON.stringify(retiredTitle)), 'the owner Drop notice is OWNER_TEXT.dropNotice: ' + dropText)
+  assert.ok(!dropText.includes(JSON.stringify(retiredInstruction)), 'the old reopen instruction wake was retired with the close: ' + dropText)
+  assert.ok(!dropText.includes('reopened'), 'no reopen wake remains for the dropped task: ' + dropText)
+  assert.ok(!String(retiredWakes[0].dedupeKey ?? '').startsWith('owner:review:'), 'the surviving wake is not a completion fact')
   const calls = (await tb.call('coreTaskQueue', { from: queueFrom })).filter((c) => [id, retired].includes(c.taskId))
   assert.equal(calls.filter((c) => c.taskId === id && c.events.some((e) => String(e.summary).includes(JSON.stringify(instruction)))).length, 1, 'task A one instruction fact')
   assert.equal(calls.filter((c) => c.taskId === retired).length, 1, 'task B one instruction fact, no re-delivery after Resume')

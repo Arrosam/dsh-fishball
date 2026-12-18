@@ -66,7 +66,7 @@ async function withSession(tb, label, { running = false } = {}) {
   if (running) { await setWorker(tb, s, { running: true }); await tb.taskWhen(id, (t) => sessionOf(t, s)?.state === SESSION_STATE.running, 'the session runs') }
   return { id, s, title: (await tb.task(id)).title }
 }
-row(world, 'TBO-DT-03', 'three bindings', 'one task with three sessions — success, stop refused, release refused — answers released / failed / stopped, closes all three, one notice (wake false) naming the task\'s id, title and all three sessions', async (tb) => {
+row(world, 'TBO-DT-03', 'three bindings', 'L11: one task with three sessions — success, stop refused, release refused — answers released / failed / stopped, closes all three, one wake:true OWNER_TEXT.dropNotice (waking main) naming the task\'s id, title and all three sessions', async (tb) => {
   const t = await withSession(tb, 'drop mixed')
   const [refusing, unreleased] = [await worker(tb), await worker(tb)]
   for (const s of [refusing, unreleased]) await tb.attach(t.id, s, TARGET.a.targetId)

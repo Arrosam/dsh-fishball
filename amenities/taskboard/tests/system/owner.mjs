@@ -110,12 +110,21 @@ export function assertStopThenRelease(ops, sessionId) {
   assert.ok(typeof ops[1].args?.reason === 'string' && ops[1].args.reason.trim() !== '', 'session_release carries a non-empty reason: ' + json(ops[1].args))
   if (ops[0].args?.reason !== undefined) assert.equal(typeof ops[0].args.reason, 'string', 'session_stop reason is a string when given')
 }
-/** E 4: exactly one notice naming the task since `mark`, wake false, naming the title and every session. */
+/**
+ * L11: exactly one notice naming the task since `mark`; a successful owner Drop is a waking owner-drop notice
+ * (OWNER_TEXT.dropNotice), naming the task id, title and every session, under its committed close key. It is not an
+ * approval/completion fact or an instruction.
+ */
 export async function assertDropNotice(tb, { id, title }, mark, sessionIds) {
   await tb.quiet()
   const named = await tb.noticesOf(id, mark)
-  assert.deepEqual(named.map((n) => n.wake), [false], 'one wake:false notice naming the dropped task: ' + json(named.map((n) => n.text)))
-  for (const part of [title, ...sessionIds]) assert.ok(String(named[0].text).includes(part), 'the notice names ' + part + ': ' + named[0].text)
+  assert.deepEqual(named.map((n) => n.wake), [true], 'one wake:true owner-drop notice naming the dropped task: ' + json(named.map((n) => [n.wake, n.text])))
+  const notice = named[0]
+  const text = String(notice.text)
+  assert.ok(text.includes('Task board: the owner dropped task ' + id + ' ' + JSON.stringify(title)), 'the notice is OWNER_TEXT.dropNotice for the dropped task: ' + text)
+  for (const part of [title, ...sessionIds]) assert.ok(text.includes(part), 'the notice names ' + part + ': ' + text)
+  assert.ok(typeof notice.dedupeKey === 'string' && notice.dedupeKey.length > 0, 'the drop notice carries its committed close key: ' + json(notice))
+  for (const phrase of ['Review approved', 'Task is done', 'information only']) assert.ok(!text.includes(phrase), 'the drop notice is not an approval/completion fact (' + phrase + '): ' + text)
 }
 
 /**

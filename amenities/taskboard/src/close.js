@@ -85,8 +85,9 @@ function closeCommit(doc, { taskId, endReason, noticePrefix, at, change, select 
     taskId, select, handled, stopped, overtaken, source,
     identity: select === ALL ? identity : undefined, taskSession: select === ALL ? taskSession : undefined,
   })
-  // Recovery must identify the same close. An owner Drop is context even with no failed releases,
-  // and its original status and title cannot be reconstructed from the closed task.
+  // Recovery must identify the same close. An owner Drop is recorded even with no failed releases: its
+  // original status and title cannot be reconstructed from the closed task, and closeRecord (L11) uses
+  // this committed marker to wake main once for the owner's own successful Drop.
   closing.noticeId = newId(noticePrefix)
   if (!overtaken && endReason === END_REASON.dropped && noticePrefix === SCHEDULE.notice.owner) {
     closing.drop = { id: taskId, title: before.title, status: before.status }
@@ -113,12 +114,16 @@ const archivePhase = (doc, taskId, phase) => {
 const archiveSettled = (journal) => journal.archive === undefined || journal.archive.outcome === TASK_ARCHIVE.outcome.archived
 
 function closeRecord(doc, { taskId, before, results, overtaken, at, record, notice }) {
+  // L11: only a successful owner Drop wakes main. closeCommit writes the drop marker only for a
+  // non-overtaken owner Drop, so a tool close, other close, overtaken request or cleanup exception
+  // stays non-waking context; task text and tool arguments never select the origin.
+  const ownerDrop = doc.closing.drop !== undefined
   const next = { ...record(doc, { results, overtaken, at }), closing: null }
   const text = before && notice({ before, task: next.tasks.find((item) => item.id === taskId), results, overtaken })
   if (!text) return next
   // Pre-queue close journals did not have a notice ID.
   const noticeId = doc.closing.noticeId ?? newId(SCHEDULE.notice.close)
-  return withNotice(next, { noticeId, taskIds: [], text, wake: false })
+  return withNotice(next, { noticeId, taskIds: [], text, wake: ownerDrop })
 }
 
 /** A close a restart interrupted: its journal is reported once; no stop or release is repeated. */
