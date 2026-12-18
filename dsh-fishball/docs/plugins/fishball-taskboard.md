@@ -72,7 +72,8 @@ Binding = { bindingId, taskId, targetId, endpointEpoch, sessionId, title, attach
             endedAt: null | number, endReason: null | 'detached'|'released'|'retired'|'dropped'|'closed',
             lastReport?: { at, outcome, text, truncated } }
 WakeState = { lastAt?: number, dependency?: {id, status, pending},
-              owner?: {text} }      // owner: a Reopen or Send back notice that stands while the task (or step) awaits Fishball (§5); keyed by task or step ID (§9)
+              owner?: {text},       // owner: a Reopen or Send back notice that stands while the task (or step) awaits Fishball (§5); keyed by task or step ID (§9)
+              paused?: { reason: 'owner-stop', at, noticeId } }  // by task ID only: the owner stopped the task's own Session (split B05, DESIGN §41)
 ```
 
 A fresh board holds one Project, `p_default` named **Default Project**, at Home; it is identified by
