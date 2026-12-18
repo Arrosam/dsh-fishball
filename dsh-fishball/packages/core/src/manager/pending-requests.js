@@ -61,6 +61,7 @@ import { isWorkItem, WAKE_ORIGIN, WAKE_PRODUCER, TURN_OUTCOME } from 'fishball-s
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { WAKE_NOTICE, ageText, wakeNotice } from 'fishball-shared/wake-notice'
 import { MCP } from '../../contracts/constants.js'
+import { BOARD_HOOK, BOARD_TOOL } from '../board-tools.js'
 import { WORK_ANSWERS } from '../events/answers.js'
 import { ASK_TOOL, QUESTION_CARD } from '../asks/constants.js'
 import { aboutOf } from '../asks/question-shape.js'
@@ -143,7 +144,13 @@ export const PENDING_REQUESTS = Object.freeze({
     askedEntry: ({ requestId, cardId, age }) => `${requestId} on card ${cardId} since ${age}`,
     options: Object.freeze({
       answer: "The owner's own words already decide it → answer it now with its \"Answer with\" call.",
-      ask: (highRisk) => `It needs the owner and you have not asked → file ${ASK_TOOL.fileCard}, one question per request, with about {sessionId, requestId} (requestId: its id)${highRisk ? '; for a high-risk permission use the approve option with request {sessionId, requestId} instead' : ''}; then end the turn. It is not reminded while that question is open.`,
+      ask: (highRisk, role = SESSION_ROLE.main) => {
+        const base = `It needs the owner and you have not asked → file ${ASK_TOOL.fileCard}, one question per request, with about {sessionId, requestId} (requestId: its id)${highRisk ? '; for a high-risk permission use the approve option with request {sessionId, requestId} instead' : ''}`
+        if (role === SESSION_ROLE.task) {
+          return `${base}. If you cannot go on without the answer, block your task with ${BOARD_TOOL.blockOwn} {taskId, block: {reason, hook: {kind: "${BOARD_HOOK.feedback}", cardId, questionId}}} naming that card and question; then end the turn. It is not reminded again while that question is open.`
+        }
+        return `${base}; then end the turn. It is not reminded while that question is open.`
+      },
       withdraw: `Your card about it is stale or wrong → ${ASK_TOOL.withdrawQuestions} {cardId, questionIds}, then B or A. This only clears your own card; the session still waits.`,
       notWanted: (answers, ending) => `The work behind it is no longer wanted → ${answers.join(', ')}; or ${T.sessionStop} its session (this does not end a question whose asking call already ended)${ending}`,
       /** How the "no longer wanted" option ends, by role: only main can close a task; a task cannot close itself (B01). */
@@ -153,6 +160,8 @@ export const PENDING_REQUESTS = Object.freeze({
       }),
       release: `The owner should decide it in that session directly → ${T.sessionRelease} its session: the request leaves you and appears in DSH's own prompt.`,
       silent: 'The owner has not answered for long → leave it: it has no timer and is reminded only after turns that handle new work (its age above tells how long it waits). Do not message the owner again unless they asked you to chase.',
+      /** A task cannot message the owner directly; its only channel is a card. */
+      silentTask: 'The owner has not answered for long → leave it: it has no timer and is reminded only after turns that handle new work (its age above tells how long it waits). Do not ask the owner about it on a new card unless they asked you to chase.',
     }),
     quiet: 'end this turn with no message and no tool call; nothing here changes until a request settles or new work arrives.',
   }),
@@ -361,10 +370,9 @@ export class RequestScope {
  * A task Session's scope (W04): the requests its answer tools would accept, of workers bound to `taskId`,
  * while `isBound()` tells that the board still binds that task to the watched Session. Its answers go
  * through the task's guarded work tools, which need its `taskId` and the binding's `stepId` (W01). Its
- * options are answering and, for unwanted work, answering so or stopping the worker: never a release or a task
- * close, which a task does not hold (S02/B01). A task files and withdraws its own cards (C01), but a task's card
- * is not yet answered back to it (C02) nor can approve (C06), so the card options, and main's advice about the
- * owner's silence that goes with them, are left out until those land (open for P01).
+ * options are answering, asking the owner with its own Fishball card (C01/C02/C06), withdrawing its stale card,
+ * and for unwanted work answering so or stopping the worker: never a release or a task close, which a task does
+ * not hold (S02/B01). P01 gives the task its task-facing advice, including linking the card with its block.
  */
 export class TaskRequestScope extends RequestScope {
   constructor({ taskId, isBound, ...options }) {
@@ -385,7 +393,16 @@ export class TaskRequestScope extends RequestScope {
 
   isBound() { return this.bound() === true }
 
-  options(kinds) { return [P.text.options.answer, notWantedOption(kinds, this.role)] }
+  options(kinds, hasCards) {
+    const O = P.text.options
+    return [
+      O.answer,
+      O.ask(kinds.has(KIND.permission), this.role),
+      ...(hasCards ? [O.withdraw] : []),
+      notWantedOption(kinds, this.role),
+      O.silentTask,
+    ]
+  }
 }
 
 /** The "no longer wanted" option for the kinds listed, ending as `role` allows. */

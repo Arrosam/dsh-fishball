@@ -63,12 +63,12 @@ export const BOARD_WAKE = Object.freeze({
 export const NTW = Object.freeze({
   wakeState: Object.freeze({ notActionable: 'not-actionable', due: 'due' }),
   guide: Object.freeze({
-    /** v4 rewrote the sentence's subjects (a fired watching task joins them); its persistent part stays. */
-    persistent: 'After every completed turn, the board queues one ordinary follow-up per unhandled task, including all its due steps and outstanding instructions.',
+    /** v4/P01: the main guide's persistent-follow-up and idle-rule sentence. */
+    persistent: 'After every completed turn, the board queues one ordinary follow-up per unhandled task, including all its due steps and outstanding instructions. Ending a turn without acting does not clear the work.',
     /** v4 §5.2: what the guide must say ("Create as in_progress only what you staff in this turn. Create everything else blocked with a hook…"). */
     names: Object.freeze([
       ['taskboard_write_watch_hook', /taskboard_write_watch_hook/],
-      ['in_progress only for what is staffed now', /in_progress only what you staff in this turn/],
+      ['in_progress only for work that should start now', /in_progress only work that should start now|in_progress only what you staff/i],
       ['everything else blocked with a hook', /everything else blocked with a hook/],
     ]),
     /** The v3.2 sentences now gone. */
@@ -159,9 +159,10 @@ export const WATCH_WAKE = Object.freeze({
   migratedTodo: 'it was To do before Task Board v4 (no backlog status): start it, block it with a hook, or drop it; ',
   /** The owner's instruction repeated after each settled stop while its unit awaits Fishball. */
   ownerRepeat: (k) => 'Task board: repeat ' + k + " of the owner's instruction below",
-  /** A fire's own notice when its task alone woke Fishball: one sentence naming the watch, how it fired and its task. */
+  /** A fired watch notice to the card's own task Session: the watch, how it fired, its task, and P01's task callable follow-up. */
   notice: ({ hookTitle, hookKind, evidence, id, title, note }) => 'Task board: watch ' + JSON.stringify(hookTitle) + ' fired for watching task ' + id + ' '
-    + JSON.stringify(title) + ' (' + hookKind + '): ' + evidence + '.' + (note ? ' Reaction (quoted): ' + JSON.stringify(note) : ' React as its title says.'),
+    + JSON.stringify(title) + ' (' + hookKind + '): ' + evidence + '.' + (note ? ' Reaction (quoted): ' + JSON.stringify(note) : ' React as its title says.')
+    + ' Check the external state yourself, carry out the reaction, then re-arm with taskboard_watch_own.',
   /** The watch notice's wake-cause prefix (one cause per fire: watch:<armId>). */
   cause: (armId) => 'watch:' + armId,
 })

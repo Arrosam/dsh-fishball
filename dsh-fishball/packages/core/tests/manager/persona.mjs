@@ -51,13 +51,17 @@ export function registerPersonaCases() {
     const text = await persona()
     assert.deepEqual(PERSONA_FIX.noDirect.absent.filter((pattern) => pattern.test(text)).map(String), [])
   })
-  test(name('MGR-SET-EP-04 9', 'only Fishball asks the user: one rule says so, naming the unprefixed ask_user card, the user\'s language and Fishball\'s own words, then question_answer / approval_answer; it mentions the turn-end reminder'), async () => {
+  test(name('MGR-SET-EP-04 9', 'P01 owner questions: Fishball asks with Fishball ask_user cards (primary for decisions/approvals/notices) or DSH native ask_user_question for a direct chat question; cards stay for high-risk approvals and Waiting for you; task sessions ask only with Fishball cards and receive the answer themselves; unprefixed ask_user in the user\'s language and its own words, reminder and question_answer/approval_answer remain'), async () => {
     const text = await persona()
     const N = PERSONA_FIX.noDirect
-    const rule = text.split(/\n\s*\n/).find((part) => N.onlyYou.test(part)) ?? ''
-    assert.ok(rule, 'no rule says only Fishball asks the user')
-    expectWords(rule, [new RegExp('\\b' + PERSONA_FIX.askTool + '\\b'), N.unprefixed, N.language, N.ownWords, N.reminder])
-    expectWords(text, [/\bquestion_answer\b/, /\bapproval_answer\b/])
+    const ownerRule = topic(text, /\bask_user_question\b/)
+    assert.ok(ownerRule, 'no rule names native ask_user_question')
+    expectWords(ownerRule, [/\bask_user\b/, /\bask_user_question\b/, /cards?/i, /native|direct chat question/i])
+    const taskRule = topic(text, /Task sessions? ask(?:s)? the owner only with Fishball cards/i)
+    assert.ok(taskRule, 'no rule says task sessions ask only with Fishball cards')
+    expectWords(taskRule, [/task sessions?/i, /Fishball cards?/i, /\bonly\b/i])
+    expectWords(text, [new RegExp('\\b' + PERSONA_FIX.askTool + '\\b'), /\bunprefixed\b/i, N.language, N.ownWords, N.reminder, /\bquestion_answer\b/, /\bapproval_answer\b/])
+    assert.equal(N.onlyYou.test(text), false, 'P01 allows native ask_user_question alongside cards; the old only-Fishball-asks rule is gone')
   })
   test(name('MGR-SET-EP-04 11', 'H3: one persona line says, for a high-risk allow, first ask the user with your own ask_user card in their language (an approve: true option), then allow citing userApproval; no escalate anywhere'), async () => {
     const text = await persona()
@@ -170,15 +174,15 @@ export function registerPersonaCases() {
   })
 
   // ------------------------------------------------------------------ RELAY-PERSONA (the owner, 2026-12-06)
-  test(name('RELAY-PERSONA-EP-01', 'role: relay messages between the owner and managed sessions, manage sessions/tasks and give only simple low-risk approvals under the standing allowance; no analysis, research, design or judgement of its own, delegated to a session'), async () => {
+  test(name('RELAY-PERSONA-EP-01', 'P01 main role: coordinate only — talk with the owner, create and manage board tasks/Projects/private skills, simple low-risk approvals; no analysis, research, design or judgement of its own; work is handed to task sessions'), async () => {
     const text = await persona()
-    const role = matchingRules(text, RL.relay)
-    assert.ok(role, 'no persona line says Fishball relays')
-    expectWords(role, RL.role)
+    const role = topic(text, /Your role\./)
+    assert.ok(role, 'no Your role section')
+    expectWords(role, [/\bcoordinate only\b/i, /\bmanag\w*\b/i, /\bboard tasks?\b/i, /\bProjects?\b/, /\bprivate skills?\b/i, /\b(?:simple|low[ -]risk)\b[^\n]*\bapprov\w*/i])
     const own = sentencesOf(text).filter((s) => RL.negation.test(s) && RL.noOwnWork.every((w) => w.test(s)))
     assert.ok(own.length >= 1, 'no sentence says Fishball does no analysis, research, design or judgement itself')
-    const lines = personaLines(text).filter((l) => RL.relay.test(l) || own.some((s) => l.includes(s)))
-    assert.match(lines.join('\n'), RL.delegated, 'that work is not delegated to a session: ' + JSON.stringify(own))
+    assert.match(text, /hand work to task sessions/i, 'no handoff of work to task sessions')
+    assert.match(text, RL.delegated, 'that work is not delegated to a session: ' + JSON.stringify(own))
   })
   // | consultant_ask offered | a decision-type question (high-risk included) goes                         |
   // | yes                    | first to consultant_ask; its untrusted advice into the ask_user card or decision |

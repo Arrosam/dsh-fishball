@@ -37,10 +37,10 @@ const OPTION = Object.freeze({
   stepResume: 'Resume it → prompt its session, ' + fresh('its taskId and stepId') + ', or ' + existing('with its stepId') + '.',
 })
 const GUIDE = Object.freeze({
-  create: 'Create as in_progress only what you staff in this turn (' + fresh('its taskId') + ', or ' + existing() + ').',
+  create: 'Create as in_progress only work that should start now: staff it in this turn with ' + fresh('its taskId') + ' or ' + existing() + ', or let its own task session start its work.',
   rule: '- ' + RULE,
   steps: 'Start a new session for each step with its taskId and stepId.',
-  unopened: 'stays unopened until you start or attach a session on a first-stage step.',
+  unopened: 'stays unopened until a session starts on a first-stage step.',
 })
 const HINT = Object.freeze({
   create: 'Create a task in_progress only when you staff it in this turn (' + fresh('its taskId') + ', or ' + existing() + '), else blocked',

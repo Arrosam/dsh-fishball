@@ -36,6 +36,8 @@ import { FileSystemSkillProvider } from '@deepseek-ai/dsh-skill-filesystem'
 import { createSkillStore, assertSkillName, SkillError, SKILL_ERROR, FS_SERVICE } from './skills-store.js'
 import { isStandardSkill, standardLibrary } from './standard-skills.js'
 import { renderJson } from '../tool-output.js'
+import { PRIVATE_SKILL_TOOL } from './skills-constants.js'
+export { PRIVATE_SKILL_TOOL }
 
 /** Composition names: the setup plugin id (both roles), the provider name in each Agent's skill layer, services. */
 export const PRIVATE_SKILLS = Object.freeze({
@@ -53,15 +55,6 @@ export const PRIVATE_SKILLS = Object.freeze({
    */
   sectionAnchor: 'DEPLOYMENT_PERSONA_PREFIX',
   sectionOffset: 1,
-})
-
-export const PRIVATE_SKILL_TOOL = Object.freeze({
-  list: 'private_skill_list',
-  read: 'private_skill_read',
-  create: 'private_skill_create',
-  update: 'private_skill_update',
-  remove: 'private_skill_remove',
-  reload: 'private_skill_reload',
 })
 
 /** Result codes beyond the store's SKILL_ERROR. */
@@ -90,15 +83,15 @@ export const CATALOG_CAUSE = Object.freeze({ privateLibrary: 'private-library', 
 const ARG = Object.freeze({ name: 'name', document: 'document' })
 
 const TEXT = Object.freeze({
-  listDescription: 'List your own private skills: the lessons you keep about the user\'s preferences and ways of working. Only you can see or load them; a worker never can.',
-  readDescription: 'Read one of your private skills: its name, description and instruction body. To pass the experience to a worker, put the relevant text in your message to it; never send only the skill name.',
+  listDescription: 'List your own private skills: the lessons you keep about the user\'s preferences and ways of working. You can read and change them; task sessions can only list and read them.',
+  readDescription: 'Read one of your private skills: its name, description and instruction body. To pass the experience to a task session, put the relevant text in its brief or instruction; never send only the skill name.',
   createDescription: 'Save a new private skill when you judge a pattern worth keeping, on your own or when the user asks. No approval is needed. The document is a complete SKILL.md: YAML front matter between --- lines with name (the same as the name argument) and a nonempty description, then a nonempty instruction body. An existing name is a conflict, never overwritten.',
   updateDescription: 'Replace one of your private skills with a complete new SKILL.md (same rules as create). Text you already sent or loaded is not changed; the next load returns the new version.',
   removeDescription: 'Remove one of your private skills so later loads no longer find it. Text already in a conversation stays there.',
   reloadDescription: 'Refresh your private skill catalog and read it back. Use it after a refresh-failed result, or whenever you need to confirm what is saved.',
   /** A task's read-only copies (K01): Fishball's main session keeps the skills and alone changes them. */
   taskListDescription: 'List Fishball\'s private skills: the lessons kept about the user\'s preferences and ways of working. You can list and read them; you cannot change them.',
-  taskReadDescription: 'Read one of Fishball\'s private skills: its name, description and instruction body. Read only.',
+  taskReadDescription: 'Read one of Fishball\'s private skills: its name, description and instruction body. Read only. To use the experience in your work, put the relevant text in the instructions to your work session; never pass only the skill name.',
   guardRequired: 'fishball-core private skills: the task-tool guard (taskTools.register) and the argument it adds are required',
   nameArg: 'The skill name: lowercase letters and digits in groups joined by single hyphens, for example preferred-test-cycle. A name, never a path.',
   documentArg: 'The complete SKILL.md text: front matter (name, description) between --- lines, then the body.',
@@ -106,7 +99,7 @@ const TEXT = Object.freeze({
   noRegistry: 'private skills are unavailable: this composition has no skill registry',
   operationFailed: 'private skill operation failed (%s): %s',
   refreshFailed: 'The skill was saved, but the catalog could not be confirmed. Do not repeat the write: reload, then read it back.',
-  section: '**Your private skills.** You keep your own skills: lessons about the user\'s preferences and ways of working. The private_skill_* tools are the one exception to never changing a file: with them you create, update and remove your own skills, on your own judgement or when the user asks, with no approval. They write only your own skills folder; every other tool stays read-only. Only you can load them. When a worker needs the experience, read the skill and put the relevant text in your message; a skill name alone is not a handoff. If a call fails, its result says what happened and whether anything was saved; decide yourself whether to retry, revise, reload or leave it.',
+  section: '**Your private skills.** You keep your own skills: lessons about the user\'s preferences and ways of working. You can list, read, create, update, remove and reload them with the private_skill_* tools; task sessions can only list and read them, never change or reload them. These tools are the one exception to never changing a file: with them you create, update and remove your own skills, on your own judgement or when the user asks, with no approval. They write only your own skills folder; every other tool stays read-only. When a task session needs the experience, read the skill and put the relevant text in its brief or instruction; a skill name alone is not a handoff. If a call fails, its result says what happened and whether anything was saved; decide yourself whether to retry, revise, reload or leave it.',
 })
 
 const STRING = Object.freeze({ type: 'string' })

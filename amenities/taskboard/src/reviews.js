@@ -5,6 +5,7 @@
  */
 import { extraKey, invalid, isRecord, refusal, taskText } from './input.js'
 import { SESSION_STATE, STATUS } from './constants/statuses.js'
+import { TOOL } from './constants/host.js'
 import { CODE } from './constants/transitions.js'
 import { stepReviewOf } from './procedures.js'
 
@@ -21,11 +22,14 @@ export const REVIEW = Object.freeze({
   ].filter(Boolean).join('\n'),
   approvedDetail: 'Task is done. This is information only; no further work is requested.',
   sentBackDetail: 'Task is in_progress again; its idle sessions stay attached. Address the owner’s reason or question: prompt a session, attach one, or change the status.',
+  /** The same decision read by the task’s own session (P01): only its own task-callable steps. */
+  sentBackDetailTask: `Task is in_progress again; continue the work and submit it again with ${TOOL.submitOwn}. Address the owner’s reason or question.`,
   /** A procedure step's review (the owner, Q8): the same row and decisions, scoped to the step. */
   step: Object.freeze({
     approved: 'Step review approved', sentBack: 'Step review sent back',
     approvedDetail: (step) => `Step ${step.id} ${JSON.stringify(step.name)} is done. This is information only.`,
     sentBackDetail: (step) => `Step ${step.id} ${JSON.stringify(step.name)} is in_progress again; its idle session stays attached. Address the owner’s reason or question.`,
+    sentBackDetailTask: (step) => `Step ${step.id} ${JSON.stringify(step.name)} is in_progress again; continue the work and mark it done with ${TOOL.step}, starting a work session with session_start and its stepId if needed. Address the owner’s reason or question.`,
   }),
 })
 
