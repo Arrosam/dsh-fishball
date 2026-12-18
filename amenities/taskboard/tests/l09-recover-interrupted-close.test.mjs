@@ -1072,17 +1072,21 @@ test('L09 review fix same-task re-close: a Project deletion re-closing A displac
   const fin = wOk.doc()
   assert.equal(fin.closing ?? null, null, 'approval journal cleared after archive and record: ' + json(fin.closing))
   assert.equal((fin.closings ?? []).length, 0, 'no displaced journals remain after approval recovery: ' + json(fin.closings))
-  const fact = fin.facts?.[key]
-  assert.ok(fact, 'original completion fact remains recorded under owner:<reviewId>: ' + json(fin.facts))
-  assert.equal(fact.noticeId, key, 'completion fact keeps the original key')
-  assert.notEqual(fact.completionPending, true, 'completion fact is settled (pending marker cleared): ' + json(fact))
-  assert.equal(fact.wake, true, 'settled completion fact is waking: ' + json(fact))
-  assert.ok((fact.taskIds ?? []).includes(id), 'completion fact names the approved task: ' + json(fact))
+  // The publisher delivers and removes a settled completion fact normally; observe settlement/publication through
+  // the main event under the original key, and check no pending fact for that key survives in the stored board.
   const completionEvents = wakeEvents(wOk.mainCalls).filter((event) => event.key === key)
   assert.equal(completionEvents.length, 1, 'approval completion fact is published exactly once under the original key: ' + json(wOk.mainCalls))
   assert.equal(completionEvents[0].wake, true, 'published completion fact is waking: ' + json(completionEvents[0]))
+  assert.ok(String(completionEvents[0].summary).includes(id) && String(completionEvents[0].summary).includes('Review approved'), 'published completion fact names the task and approval: ' + completionEvents[0].summary)
   const completionFacts = Object.values(fin.facts ?? {}).filter((item) => item.noticeId === key || (item.closed === true && (item.taskIds ?? []).includes(id)))
-  assert.ok(completionFacts.length <= 1, 'at most one completion fact/notice under the original key: ' + json(completionFacts))
+  assert.ok(completionFacts.length <= 1, 'at most one completion fact under the original key: ' + json(completionFacts))
+  for (const item of completionFacts) {
+    assert.equal(item.noticeId, key, 'remaining completion fact keeps the original key: ' + json(item))
+    assert.notEqual(item.completionPending, true, 'remaining completion fact is settled: ' + json(item))
+    assert.equal(item.wake, true, 'settled completion fact is waking: ' + json(item))
+    assert.ok((item.taskIds ?? []).includes(id), 'completion fact names the approved task: ' + json(item))
+  }
+  assert.equal(Object.values(fin.facts ?? {}).filter((item) => item.noticeId === key && item.completionPending === true).length, 0, 'no pending completion fact remains for the original key: ' + json(fin.facts))
   assert.ok(wOk.notices.filter((notice) => (notice.keys ?? []).includes(key)).length <= 1, 'at most one completion notice under the original key: ' + json(wOk.notices))
   // Deletion and task state remain intact after the approval recovery.
   assert.equal(fin.deletion ?? null, null, 'deletion stays finalized')
