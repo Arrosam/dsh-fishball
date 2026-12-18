@@ -223,6 +223,11 @@ export type TaskPortAttach = { readonly ok: true; readonly bindingId: string } |
  * - `attach`: after a successful start, taskboard_attach's attach of the started session to the
  *   checked task and step. A refusal leaves the board unchanged, and the started session is then
  *   undone by `TASK_START.cleanup` (stop, then release).
+ *   W02: the attach is on exactly `targetId`'s epoch `endpointEpoch`, the one that started the session, never
+ *   the target resolved again: unless that epoch is the target's current one, before any read and again
+ *   at the write, it is refused `TARGET_UNAVAILABLE` (field `target`) and nothing is written. Core asks no
+ *   attach (and undoes nothing) for a start answered after its own epoch retired: that start is refused
+ *   `unknown-target` with its `sessionId`.
  */
 export interface FishballTaskPort {
   check(args: TaskStartArgs): Promise<TaskPortCheck>
