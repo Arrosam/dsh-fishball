@@ -26,7 +26,8 @@ const preset = (id, name) => ({
 async function boot(t, extra = [{ id: 'tool-agent-team', disabled: true }]) {
   const overlay = [{ insert: [
     preset(F.ordinary, '@deepseek-ai/dsh-tool-registry-native'),
-    preset(F.task, 'fishball-core/tool-registry'),
+    // F04a: the task fixture runs on the task root, which keeps every F04 denial.
+    preset(F.task, 'fishball-core/task-tool-registry'),
   ] }, ...extra]
   const h = await bootCore(undefined, { extension: F.extension, overlay })
   t.after(() => h.stop())

@@ -23,6 +23,8 @@ export const C = Object.freeze({
   coreTools: ['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete', 'ask_user', 'ask_user_withdraw', 'message_user'],
   privateSkill: /^private_skill_/,
   baseTools: ['read', 'read_image'],
+  /** DSH's native ask_user_question from the Fishball preset's tool-ask-user row: main keeps it (F04a, DESIGN §41.2 Q1). */
+  nativeAskTools: ['ask_user_question'],
   /**
    * Tools a member core bundles registers on the manager's scope (docs/design/packaging-bundle): fishball-consultant's
    * consultant_ask (fishballInstance.manager.registerSetup), which the persona tells the manager to ask first.
