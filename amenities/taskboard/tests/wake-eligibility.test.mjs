@@ -2,12 +2,21 @@
 // return, the creation statuses (v4: no passive todo), folder edits, the unlocked block's view and watching tasks
 // (armed quiet, fired wakes); its own world so its 30 s gaps run beside wake-delivery.
 import assert from 'node:assert/strict'
-import { FAKE_CORE, FIXTURE, KIND, NTW, PLUGIN_ID, PROJECT, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL, WAKE_ENTRY, WATCH, WATCH_WAKE } from './system/constants.mjs'
+import { FAKE_CORE, FIXTURE, KIND, NTW, PLUGIN_ID, PROJECT, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL, WAKE_ENTRY, WATCH } from './system/constants.mjs'
 import { assertWakeView, assertWakes, inProgressUnattached, inputs, row, sessionOf, setWorker, unlockedBlocked, worker } from './system/cases.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 
-const world = sharedWorld('tb-wake-eligibility')
+const world = sharedWorld('tb-wake-eligibility', { env: { [FAKE_CORE.taskRolesEnv]: '1' } })
 const attachedText = (n) => WAKE_ENTRY.attached(n.text)
+/** A04: bind the watching card to a fresh ordinary Session through the board's port; answers its Session id. */
+async function bindTask(tb, taskId) {
+  const sessionId = await tb.session()
+  const bound = await tb.call('coreTaskSession', { sessionId, taskId })
+  assert.equal(bound?.ok, true, 'precondition: the watching card is bound to its own task Session: ' + json(bound))
+  return sessionId
+}
+const laneKeys = async (tb, taskId) => (await tb.call('coreTaskLane', { taskId })).map((record) => record.key)
+const mainWatchEntries = async (tb, id, from) => (await tb.wakesOf(id, from)).filter((n) => WAKE_ENTRY.ofTask(n.text, id).length > 0)
 
 // ui.asks and a held wake at Resume: owner-action-delivery TBO-ST-12.
 row(world, 'TBW-ST-02', 'owner Stop and Resume', '(updated, v4) an owner Stop latches pause: an edit of unattended in_progress work and a task created in_progress wake nothing; Resume clears the pause; the next stop wakes both (no passive status) but not a task created blocked on a pending hook', async (tb) => {
@@ -94,38 +103,46 @@ row(world, 'TBW-V3-01', 'folder edits, unlocked block', 'unattended in_progress 
 })
 // v4 §1.2, §5.1 and "Decisions taken in the build": an armed watching task is quiet; a fired one stays watching and wakes
 // with what it watched for and its reaction; its sessions never move its status and only keep the wake quiet while one runs.
-row(world, 'TBW-WT-01', 'watching tasks', 'an armed watching task (written by taskboard_write_watch_hook) does not wake; a fired one (status watching, watch fired) reads wake.state due and wakes with its watch, evidence and reaction; a running session attached to it keeps it watching and quiet; idle again, it wakes offering to prompt that session', async (tb) => {
+row(world, 'TBW-WT-01', 'watching tasks', '(updated, A04) an armed watching task bound to its own Session is quiet; when its watch fires (status watching, watch fired, evidence) the fire notice goes ONLY to that card\'s own task Session\'s lane (watch, evidence, reaction note), never to main; a running session attached to it keeps it watching and quiet; idle again it stays watching, main is still not woken for it, and its lane still holds exactly one current record, the fire notice (no derived generic follow-up)', async (tb) => {
   const note = 'fbtest then follow up with the release notes'
   const armed = await tb.watchTask({ title: FIXTURE.title('armed watch'), note })
   assert.deepEqual([armed.task?.kind, armed.task?.status, armed.task?.watch?.state], [KIND.watching, STATUS.watching, WATCH.state.armed], json(armed))
   assert.ok(armed.hook?.id?.startsWith(WATCH.hookPrefix) && armed.task.watch.id?.startsWith(WATCH.armPrefix) && armed.task.watch.hookId === armed.hook.id, json(armed))
-  const fired = await tb.firedWatchTask({ title: FIXTURE.title('fired watch'), note })
-  assert.equal(fired.task.status, STATUS.watching, 'a fire keeps the status: ' + json(fired.task))
+  const source = await tb.addOne(FIXTURE.title('fired watch source'))
+  const hookTitle = 'fbtest fired watch hook'
+  const made = await tb.watchTask({ title: FIXTURE.title('fired watch'), note }, { output: WATCH.doneOutput(hookTitle), sourceTaskId: source })
+  const watcherSession = await bindTask(tb, made.id)
+  const beforeLane = await laneKeys(tb, made.id)
+  await tb.ok(TOOL.update, { id: source, status: STATUS.done })
+  const fired = await tb.taskWhen(made.id, (t) => t.watch?.state === WATCH.state.fired, 'the watch fired on its source\'s done')
+  assert.deepEqual([fired.kind, fired.status, fired.watch?.state], [KIND.watching, STATUS.watching, WATCH.state.fired], 'a fire keeps the status: ' + json(fired))
+  assert.ok(json(fired.watch).includes(WATCH.evidence.done(source)) && Number.isFinite(fired.watch.firedAt), 'evidence recorded: ' + json(fired.watch))
   await tb.quiet()
-  let mark = await tb.noticeMark()
+  const trigger = await tb.noticeMark()
   await tb.ownerTurn()
-  await assertWakes(tb, armed.id, mark, 0)
-  await assertWakeView(tb, fired.id, STATUS.watching, NTW.wakeState.due)
-  const why = WATCH_WAKE.firedStart(fired.hook.title, fired.hook.kind)
-  const found = await tb.wakesOf(fired.id, mark)
-  assert.ok(found.length >= 1, 'the fired task wakes')
-  for (const n of found) {
-    const entry = WAKE_ENTRY.ofTask(n.text, fired.id).flat().join('\n')
-    assert.ok(entry.startsWith(WATCH_WAKE.head(fired.id, fired.task.title)) && entry.includes(why) && entry.includes(WATCH_WAKE.firedEvidence(WATCH.evidence.done(fired.source))) && entry.includes(WATCH_WAKE.reaction(note)), entry)
-    assert.ok(entry.includes(WATCH_WAKE.option.react) && entry.includes(WATCH_WAKE.option.keep) && entry.includes(WATCH_WAKE.option.drop), entry)
-  }
+  await assertWakes(tb, armed.id, trigger, 0)
+  // A04: the fire notice reached the card's own task Session only, resolved by card id.
+  const fresh = (await tb.call('coreTaskLane', { taskId: made.id })).filter((record) => !beforeLane.includes(record.key))
+  assert.equal(fresh.length, 1, 'one new fire notice on the task lane: ' + json(fresh))
+  const [notice] = fresh
+  assert.deepEqual([notice.wake, notice.target.sessionId, notice.delivery.taskId, notice.current], [true, watcherSession, made.id, true], 'addressed to the card\'s own Session: ' + json(notice))
+  for (const part of [hookTitle, 'taskDone', WATCH.evidence.done(source), note, made.id, fired.title]) assert.ok(notice.text.includes(part), 'the delivered fire notice carries ' + json(part) + ': ' + notice.text)
+  assert.deepEqual(await mainWatchEntries(tb, made.id, trigger), [], 'main is not woken by the fire notice')
   const s = await worker(tb, { running: true })
   await tb.attach(fired.id, s, TARGET.a.targetId)
   await tb.taskWhen(fired.id, (t) => sessionOf(t, s)?.state === SESSION_STATE.running && t.status === STATUS.watching, 'a running session leaves it watching')
   await tb.quiet()
-  mark = await tb.noticeMark()
+  let mark = await tb.noticeMark()
   await tb.ownerTurn()
   await assertWakes(tb, fired.id, mark, 0)
+  assert.equal((await tb.call('coreTaskLane', { taskId: made.id })).length, 1, 'no duplicate fire notice while its session runs')
   await setWorker(tb, s, { running: false })
   await tb.taskWhen(fired.id, (t) => sessionOf(t, s)?.state === SESSION_STATE.idle && t.status === STATUS.watching, 'idle again, still watching')
   await tb.quiet()
   mark = await tb.noticeMark()
   await tb.ownerTurn()
-  const again = await tb.wakesOf(fired.id, mark)
-  assert.ok(again.length >= 1 && again.every((n) => WAKE_ENTRY.ofTask(n.text, fired.id).flat().join('\n').includes(WATCH_WAKE.option.reactPrompt([s]))), json(again.map((n) => n.text)))
+  assert.deepEqual(await mainWatchEntries(tb, made.id, mark), [], 'main still gets no fired-watch wake: the task owns its reaction')
+  const afterIdle = await tb.call('coreTaskLane', { taskId: made.id })
+  assert.equal(afterIdle.length, 1, 'the worker going idle derives no generic follow-up: still exactly one record (the fire notice): ' + json(afterIdle))
+  assert.deepEqual([afterIdle[0].key, afterIdle[0].current, afterIdle[0].obsolete], [notice.key, true, false], 'the one record is the still-current fire notice: ' + json(afterIdle))
 })

@@ -157,7 +157,7 @@ export async function v4World(t, { limits = {}, states = {}, runPoll = async () 
   const store = await memoryBoardStore(doc, () => caps)
   const notices = []
   let at = START
-  const host = wakeHost(notices, { now: () => at })
+  const host = wakeHost(notices, { now: () => at, taskSessionOf: (taskId) => store.read().tasks.find((task) => task.id === taskId)?.taskSessionId })
   const stateOf = (binding) => states[binding.sessionId] ?? SESSION_STATE.idle
   await importFacts(store, stateOf, host.manager)
   const commits = []
@@ -229,6 +229,12 @@ export async function v4World(t, { limits = {}, states = {}, runPoll = async () 
       const { result } = await store.change((d) => { const seeded = seedArm(d, id, spec, { at, newId }); return { doc: seeded.doc, hook: seeded.hook, task: seeded.task } })
       return result
     },
+    /** A04: bind taskId to its own task Session through the board's port (a precondition); answers the session id. */
+    async bindTask(taskId, sessionId = 'session-fbtest-task-' + taskId) {
+      const out = await w.service.taskPort.bindTaskSession({ taskId, taskSessionId: sessionId })
+      assert.equal(out?.ok, true, 'precondition: bound ' + taskId + ' to its task Session: ' + json(out))
+      return sessionId
+    },
     /** taskboard_attach of a session on the fake target (the service verifies it is listed there). */
     attachTool: (taskId, { stepId, sessionId = 'session-fbtest-v4-' + ++sessionCount } = {}) => answer(() => service.attach({ taskId, sessionId, target: TARGET.targetId, ...(stepId === undefined ? {} : { stepId }) })),
     /** A successful attach of a new (or the given) session; answers the session id. */
@@ -247,5 +253,11 @@ export async function v4World(t, { limits = {}, states = {}, runPoll = async () 
       await w.tick()
     },
   }
+  w.laneOf = host.laneOf
+  w.laneCalls = host.laneCalls
+  w.present = host.present
+  w.isCurrent = host.isCurrent
+  w.isObsolete = host.isObsolete
+  w.settle = host.settle
   return w
 }

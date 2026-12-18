@@ -5,7 +5,9 @@
 // task, blocked with a dependency hook on a new watching task holding its arm). The migrated board is then driven over
 // the board's own services (v4-support.mjs) to show the chain A → B → C works: a fire is not a completion; A done
 // fires B exactly once and releases C. Techniques: a decision table (referenced × staffed → watching or split, one
-// split each), the report counters, state transitions (armed → fired, blocked → released).
+// split each), the report counters, state transitions (armed → fired, blocked → released). Updated, A04 (2026-12-19):
+// a watch fire notice goes only to the card's own task Session's lane, never main; the released dependent keeps its
+// own main wake naming the fire.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { migrateV32 } from '../src/migration.js'
@@ -137,8 +139,10 @@ test('TBRR-B-ST-02: after migration, marking A done (after its timer fired, and 
   for (const [label, fireFirst] of [['after A\'s timer fired', true], ['before A\'s timer fired', false]]) {
     await t.test(label, async (t) => {
       const { w, armB } = await migratedWorld(t)
+      const sessionB = await w.bindTask(ID.b)
       if (fireFirst) await w.tick(DUE_MS)
       pending(w, ID.c)
+      const mark = w.notices.length
       await w.ok({ id: ID.a, status: STATUS.done })
       await w.stop()
       await w.stop()
@@ -149,20 +153,25 @@ test('TBRR-B-ST-02: after migration, marking A done (after its timer fired, and 
       assert.equal(w.task(ID.b).watch.firedAt, firedAt, 'it fired once')
       const texts = causesOf(w, armB)
       assert.equal(texts.length, 1, 'one watch notice: ' + json(texts))
-      // The owner's mixed presentation (2026-12-15): C is released in B's fire commit, so the fire never wakes alone;
-      // it is delivered once, as B's entry (the watch, how it fired, the task) under one heading for both tasks.
+      // Updated, A04: the fire notice is delivered once to B's own task Session's lane, never to main.
       const keys = causeKeysOf(w, armB)
-      const delivered = w.notices.filter((n) => n.keys.some((key) => keys.includes(key)))
-      assert.equal(delivered.length, 1, 'delivered once: ' + json(w.notices.map((n) => n.keys)))
-      const [{ text }] = delivered
-      assert.ok(text.startsWith(WAKE.heading(2) + '\n'), 'one heading for B and C: ' + text)
-      const [entry, ...more] = WAKE.entryOf(text, ID.b)
-      assert.equal(more.length, 0, 'one entry for B: ' + text)
-      for (const part of [WAKE.head(ID.b, 'fbtest ' + ID.b, STATUS.watching), WAKE.firedWhy(b.watch.title, 'taskDone'), WAKE.evidence(EVIDENCE.done(ID.a))]) {
-        assert.ok(entry?.includes(part), json(part) + ' in B\'s entry: ' + text)
+      const lane = w.laneOf(ID.b)
+      assert.equal(lane.length, 1, 'one fire notice on B\'s lane: ' + json(lane))
+      const [notice] = lane
+      assert.ok(keys.includes(notice.key), 'the reserved watch cause is the lane notice: ' + json({ keys, key: notice.key }))
+      assert.deepEqual([notice.wake, notice.target.sessionId, notice.delivery.taskId, w.isCurrent(notice)], [true, sessionB, ID.b, true], 'directed to B\'s task Session: ' + json(notice))
+      const noticeText = w.present(notice)
+      for (const part of [ID.b, b.title, b.watch.title, 'taskDone', EVIDENCE.done(ID.a)]) assert.ok(noticeText.includes(part), json(part) + ' in the fire notice: ' + noticeText)
+      // Main is not handed the fire; C (no own Session here) wakes it alone in its own entry naming the fired watch.
+      const main = w.wakes(mark)
+      assert.equal(main.filter((n) => n.keys.some((key) => keys.includes(key))).length, 0, 'the fire notice is not delivered to main: ' + json(main.map((n) => n.keys)))
+      const cText = main.map((n) => n.text).filter((text) => WAKE.entryOf(text, ID.c).length === 1)
+      assert.ok(cText.length >= 1, 'C wakes main in its own entry: ' + json(main.map((n) => n.text)))
+      for (const text of cText) {
+        assert.ok(text.startsWith(WAKE.heading(1) + '\n'), 'one heading for C alone: ' + text)
+        assert.equal(WAKE.entryOf(text, ID.b).length, 0, 'no B entry rides in main\'s wake: ' + text)
+        assert.ok(WAKE.entryOf(text, ID.c).join('\n').includes(WAKE.firedDependency(ID.b)), 'C\'s entry names B\'s fire: ' + text)
       }
-      assert.ok(WAKE.entryOf(text, ID.c).length === 1, 'C rides in it: ' + text)
-      assert.ok(!text.includes(texts[0]), 'no stand-alone fire sentence beside it: ' + text)
       const c = w.task(ID.c)
       assert.ok(c.block?.unlockedAt != null, 'C released: ' + json(c.block))
       assert.deepEqual(c.block.resolution, { kind: 'dependency', at: c.block.resolution.at, taskId: ID.b, fired: true }, json(c.block))
