@@ -1,13 +1,11 @@
 import { WAKE_SOURCE, decodeWakeSource, originOfProducer } from 'fishball-shared/wake-source'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { FAKE, FAKE_MODELS } from 'fishball-test-helpers/fake-llm'
 import { until } from 'fishball-test-helpers/wait'
 import { FISHBALL_MODEL } from '../contracts/constants.js'
 import { EVENT_TYPE } from 'fishball-test-helpers/connector-contract/mcp-schema'
 import { FIX, fixture, mailboxEvent } from './pending-request-wake-fixture.mjs'
-import { MAIL_WORLD } from './manager/mail-wake-fixture.mjs'
 import { CORE_WORLD, NATIVE_MANAGER, bootCore, post } from './support/core-world.mjs'
 
 // docs/design/direct-reply.md: the model is scripted, but DSH admits the inputs, runs the
@@ -23,13 +21,6 @@ const F = {
   retryId: 'owner-continue', continuableError: 'STREAM_CLOSED',
   connector: { kind: 'fishball-event', events: [{ key: 'worker-finished', eventId: 'worker-finished', type: 'turn-finished', targetId: 'fixture-target' }] },
   routine: { kind: 'fishball-notice', form: 'plugin', pluginId: 'fishball-heartbeat' },
-  mail: Object.freeze({
-    extension: fileURLToPath(new URL('./manager/mail-wake-world.mjs', import.meta.url)),
-    key: MAIL_WORLD.pluginId + ':direct-reply', raw: 'FBTEST raw mail notice: synthetic header',
-    report: '**One email needs your review.**', chatOnly: /report them to the owner in this chat only/i,
-    pending: 'pending', queued: { status: 'queued' },
-    admitted: 'admitted',
-  }),
   scheduleChange: { kind: 'schedule' },
   background: Object.freeze({
     pending: 'fishball-core-pending-requests',
@@ -357,41 +348,4 @@ test('direct reply: a heartbeat, taskboard wake and generic notice cannot publis
   for (const pluginId of B.quietPlugins) {
     assert.deepEqual(await wakeWithTool(world, pluginId), [], pluginId + ' must remain quiet')
   }
-})
-
-test('direct reply: only an admitted Mail wake selects a chat report', OPTIONS, async (t) => {
-  const world = await manager(t, F.mail.extension)
-  const { h, sessionId } = world
-  const notice = { pluginId: MAIL_WORLD.pluginId, dedupeKey: F.mail.key, text: F.mail.raw, wake: true }
-  const policy = (value) => h.call('mailPolicy', { value })
-  const submit = (input = notice) => h.call('managerNotify', input)
-  const idle = () => h.call('idle', { sessionId })
-  const requests = () => h.call('requests', { sessionId })
-
-  await policy(MAIL_WORLD.modes.handoffOnly)
-  assert.deepEqual(await submit(), F.mail.queued)
-  assert.ok(await until(async () => (await h.call('mailDecisions')).some(({ phase }) => phase === 'admission'), F.cancelBudgetMs, F.pollMs))
-  await policy(MAIL_WORLD.modes.deny)
-  await h.call('refreshMailPolicy')
-  assert.equal(await h.call('mailDelivery', { dedupeKey: notice.dedupeKey }), F.mail.pending)
-  await idle()
-  assert.deepEqual(await requests(), [], 'revoked mail must not reach the model')
-  assert.deepEqual(selectedReplies(await journalOf(world)), [], 'held mail must not select output')
-
-  await policy(MAIL_WORLD.modes.allow)
-  await h.call('queue', { sessionId, scripts: [step(F.mail.report)] })
-  await h.call('refreshMailPolicy')
-  await waitForInput(world, F.mail.raw)
-  assert.equal(await h.call('mailDelivery', { dedupeKey: notice.dedupeKey }), F.mail.admitted)
-  const [mailRequest] = await requests()
-  assert.match(mailRequest.system, F.mail.chatOnly, 'mail keeps its chat-only guard')
-  const expected = [[F.mail.report]]
-  assert.deepEqual(selectedReplies(await journalOf(world)), expected, 'select the final report, not the raw notice')
-
-  // Identical text, even after real Mail admission, does not qualify an unrelated plugin turn.
-  await h.call('queue', { sessionId, scripts: [step(F.mail.report)] })
-  assert.equal((await submit({ ...notice, pluginId: MAIL_WORLD.legacyId, dedupeKey: MAIL_WORLD.legacyId })).status, F.mail.queued.status)
-  await waitForInput(world, F.mail.raw, (await journalOf(world)).find(({ type }) => type === F.marker).seq)
-  assert.equal((await requests()).length, 2, 'the unrelated notice must actually get a model turn')
-  assert.deepEqual(selectedReplies(await journalOf(world)), expected, 'no new chat selection for the unrelated plugin')
 })

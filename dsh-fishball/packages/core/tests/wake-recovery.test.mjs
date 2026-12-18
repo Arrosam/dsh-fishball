@@ -4,7 +4,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { WAKE_CLASS } from 'fishball-shared/wake-source'
 import { newHome, removeHome } from 'fishball-test-helpers/dsh-world'
-import { MAIL_WORLD as F } from './manager/mail-wake-fixture.mjs'
+import { NOTICE_WORLD as F } from './manager/notice-fixture.mjs'
 import { bootCore, NATIVE_MANAGER } from './support/core-world.mjs'
 
 const FIXTURE = Object.freeze({
@@ -40,6 +40,20 @@ for (const [label, registration, history] of [
   assert.equal(await child.call('refusedReset', { sessionId, registration, history }), true)
 })
 
+// F02 (DESIGN §41.3): mail traces an earlier version left in the journal. Start-up ignores them: the ordinary
+// pre-queue import below is unchanged, and none of them is imported, quarantined or queued.
+const MAIL_KEY = F.mail.pluginId + ':fbtest-recovery-'
+function mailTraces(sessionId) {
+  const row = (suffix, fields) => ({ pluginId: F.mail.pluginId, dedupeKey: MAIL_KEY + suffix, text: MAIL_KEY + suffix, wake: true, ...fields })
+  const message = (suffix) => ({ id: MAIL_KEY + suffix + '-id', role: 'user', content: [{ type: 'text', text: MAIL_KEY + suffix }], source: { kind: F.noticeKind, form: F.noticeForm, pluginId: F.mail.pluginId } })
+  return [
+    row('pending', { state: F.state.pending }),
+    row('pre-queue', { state: F.state.pending, message: message('pre-queue') }),
+    row('accepted', { state: F.state.accepted, message: message('accepted'), textHash: 'a'.repeat(64), sessionId }),
+    { kind: F.mail.stopKind, sessionId, seq: 1, locked: true },
+  ]
+}
+
 function legacy(id) {
   const source = { kind: F.noticeKind, form: 'plugin', pluginId: F.legacyId }
   const message = { id, role: 'user', content: [{ type: 'text', text: id }], source }
@@ -63,7 +77,7 @@ async function cutover(t, wake) {
   assert.equal(files.length, 1)
   const file = path.join(home, files[0])
   await rename(file, file + '.pre-upgrade')
-  await writeFile(journal, rows.map((entry) => JSON.stringify(entry) + '\n').join(''))
+  await writeFile(journal, [...rows, ...mailTraces(sessionId)].map((entry) => JSON.stringify(entry) + '\n').join(''))
   const restarted = await boot()
   assert.equal((await restarted.call('ensure')).id, sessionId)
   const readQueue = async () => JSON.parse(await readFile(file, 'utf8')).global
@@ -71,6 +85,7 @@ async function cutover(t, wake) {
   const { mapping, quarantined } = state.migration.sources['notice-journal']
   assert.deepEqual(quarantined, [])
   assert.deepEqual(mapping.map(({ legacyId }) => legacyId), ['interrupted'])
+  assert.equal(JSON.stringify(state).includes(MAIL_KEY), false, 'a mail journal trace was imported, quarantined or queued')
   return { boot, restarted, state, readQueue }
 }
 

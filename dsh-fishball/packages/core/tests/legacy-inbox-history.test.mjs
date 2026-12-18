@@ -42,7 +42,7 @@ test('DSH claim of next-step and next-turn: a crash before admission leaves both
   assert.deepEqual(evidence.removed, new Set(['canceled']))
   assert.deepEqual(evidence.interrupted, new Set(['step', 'turn']))
   assert.deepEqual(evidence.parked, new Set(['parked']))
-  const imports = journalImports(legacy, { evidence, isMail: () => false, pending: 'pending', accepted: 'accepted' })
+  const imports = journalImports(legacy, { evidence, pending: 'pending', accepted: 'accepted' })
   assert.deepEqual(imports.map((entry) => entry.notificationId), ['turn', 'step', 'parked'])
 })
 

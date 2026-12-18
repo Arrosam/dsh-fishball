@@ -65,7 +65,6 @@ export const INPROC = Object.freeze({
     session: path.join(SRC, 'manager', 'session.js'),
     reminders: path.join(SRC, 'manager', 'reminders.js'),
     service: path.join(SRC, 'manager', 'service.js'),
-    mailGuard: path.join(SRC, 'manager', 'mail-guard.js'),
     schedule: path.join(SRC, 'manager', 'reminder-schedule.js'),
     persona: path.join(SRC, 'manager', 'persona.js'),
     personaText: path.join(SRC, 'persona.js'),
@@ -124,13 +123,15 @@ function fakeModel(LlmAdapter, state) {
  * - `reminders`: also run core's reminders on the manager (its tools in the manager's scope);
  * - `faults.create(options, base)` / `faults.resume(options, base)`: wrap DSH's agents calls;
  * - `globalPrompt(ctx)`: registers global prompt entries before the manager (F18);
+ * - `beforeManager(ctx)`: adjusts the composed DSH before core's manager session is created (F02: a host without a
+ *   tool guard);
  * - `onRequest(options)`: acts inside a model request; returning `'aborted'` ends it with no answer;
  * - `workspaceRegistry`: provided as DSH's `workspaceRegistry` service (a fake of dsh-workspace's public API);
  *   omitted, the world composes none;
  * - `mcpManager`: provided as DSH's `mcpManager` service (a fake of dsh-mcp-manager's `list()`; its status events are
  *   the world ctx's own `mcp-manager/status`); omitted, the world composes none;
  * - `service`: also compose core's manager service around the session as core's main row does (its setup,
- *   published and prepareMailWake, bind, start), marked ready after the session starts (`world.service`).
+ *   setup, bind, start; F02: the service has no mail hooks to publish or prepare), marked ready after the session starts (`world.service`).
  * `world.close()` closes everything; `t.after` removes the root.
  */
 export async function openInproc(t, options = {}) {
@@ -161,6 +162,7 @@ export async function openInproc(t, options = {}) {
   if (options.workspaceRegistry !== undefined) ctx.provide(INPROC.services.workspaceRegistry, options.workspaceRegistry)
   if (options.mcpManager !== undefined) ctx.provide(INPROC.services.mcpManager, options.mcpManager)
   options.globalPrompt?.(ctx)
+  options.beforeManager?.(ctx)
 
   // DSH's agent service, as the manager reads it (`ctx.get('agents')`), with the case's faults.
   const agents = ctx.get(INPROC.services.agents)
@@ -184,13 +186,12 @@ export async function openInproc(t, options = {}) {
   const setupScopes = []
   const manager = sessionMod.createManagerSession(ctx, {
     setup: async (agentCtx, live) => { setupScopes.push(agentCtx); reminders?.registerTools(agentCtx.tools); await service?.setup(agentCtx, live) },
-    published: async (live) => { await service?.published(live); wake?.driver.bind(live) },
+    published: async (live) => { wake?.driver.bind(live) },
     unpublished(live) {
       service?.unpublished(live)
       options.onUnpublished?.()
       wake?.driver.unbind(live)
     },
-    prepareMailWake: service?.prepareMailWake,
     model: options.model ?? (() => undefined),
   })
   if (service) {

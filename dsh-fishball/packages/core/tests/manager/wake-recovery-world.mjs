@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { ops as coreOps, prepare, ready } from '../support/core-world-ext.mjs'
-import { MAIL_WORLD as F } from './mail-wake-fixture.mjs'
+import { NOTICE_WORLD as F } from './notice-fixture.mjs'
 import { loadCaller, rootContext } from './traced-receiver.mjs'
 
 export { prepare, ready }

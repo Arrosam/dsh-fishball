@@ -21,7 +21,7 @@ import { pathToFileURL } from 'node:url'
 import { importRuntime, RUNTIME } from 'fishball-test-helpers/runtime'
 import { until } from 'fishball-test-helpers/wait'
 import { WAKE_ORIGIN, originOfProducer } from 'fishball-shared/wake-source'
-import { MAIL_WORLD } from '../manager/mail-wake-fixture.mjs'
+import { NOTICE_WORLD } from '../manager/notice-fixture.mjs'
 import { loadCaller, rootContext } from '../manager/traced-receiver.mjs'
 import { CORE_WORLD } from './core-world-names.mjs'
 
@@ -123,9 +123,9 @@ export function ops({ ctx, model, world }) {
     managerNotify,
     async registerBoardSource({ pluginId }) { await registerProducer(pluginId) },
     stageLegacyNotice(input) {
-      const journal = path.join(ctx.profileContext.home, MAIL_WORLD.journal)
-      const row = { ...input, wake: false, state: MAIL_WORLD.state.pending, notificationId: crypto.randomUUID() }
-      fs.appendFileSync(journal, JSON.stringify(row) + '\n', { mode: MAIL_WORLD.fileMode })
+      const journal = path.join(ctx.profileContext.home, NOTICE_WORLD.journal)
+      const row = { ...input, wake: false, state: NOTICE_WORLD.state.pending, notificationId: crypto.randomUUID() }
+      fs.appendFileSync(journal, JSON.stringify(row) + '\n', { mode: NOTICE_WORLD.fileMode })
     },
     snapshot: () => ctx.get(N.services.status)?.snapshot() ?? null,
     managerTeamMode({ sessionId }) {

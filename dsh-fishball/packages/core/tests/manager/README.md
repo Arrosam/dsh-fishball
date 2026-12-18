@@ -32,13 +32,22 @@ Fixtures (no cases): [ptc-host.mjs](<ptc-host.mjs>) (the in-process host over th
 `ManagerHostWorld` base; `PtcWorld` and `QuestionWorld` override its mount, call and inspect),
 [question-fixture.mjs](<question-fixture.mjs>) (`QuestionWorld` and the question oracles),
 [inproc.mjs](<inproc.mjs>) and [reminder-fixture.mjs](<reminder-fixture.mjs>) (the reminder words, sizing and
-delivery helpers), [pending-world.mjs](<pending-world.mjs>) (the pending-request reminder's unit world under MockTimers, shared by PEND, PEND-WN and PEND-IDLE; wake idle trigger: the fake agent has a `status` and emits 'agent/status'; `settle()` first runs the zero-delay tick, so the older rows keep their facts), [constants.mjs](<constants.mjs>), and the mail-wake world of the sibling entries
-([mail-wake-world.mjs](<mail-wake-world.mjs>), [mail-wake-fixture.mjs](<mail-wake-fixture.mjs>)).
+delivery helpers), [pending-world.mjs](<pending-world.mjs>) (the pending-request reminder's unit world under MockTimers, shared by PEND, PEND-WN and PEND-IDLE; wake idle trigger: the fake agent has a `status` and emits 'agent/status'; `settle()` first runs the zero-delay tick, so the older rows keep their facts), [constants.mjs](<constants.mjs>), and the notice journal world of the sibling entries
+([notice-world.mjs](<notice-world.mjs>), [notice-fixture.mjs](<notice-fixture.mjs>)).
 
-[sec-mailmark.mjs](<sec-mailmark.mjs>) is registered by its own entry, [../mail-guard-sec.test.mjs](<../mail-guard-sec.test.mjs>): SEC-M-1-EP-01 (MAIL_EXPOSURE and
-holdsMailExposure), -DT-01 (seven logs × denied / permitted tools / another agent), -DT-02 (mark and notice denied alike),
--ST-01 (the guard turns on when the mark or a notice is appended), -DT-03 (no guard registry: the mark or a notice throws
-the incompatible error, a clean log does not). Ported from the removed history/sec-mailmark.mjs without its history fixtures.
+## Mail triage removed (F02, DESIGN §41.3)
+
+Mail triage is removed without replacement, so the mail-wake (MAIL-*), owner-Stop (MAIL-OWNER-*) and mail-guard
+(SEC-M-1-*) rows, their worlds and the fishball-mail-triage producer fixture are gone. What replaces them asserts the
+absence, from the F02 requirements only: [../mail-removed.test.mjs](<../mail-removed.test.mjs>) (F02-R1…R4: no mail member,
+prompt section, guidance or tool denial; a guard-less host resumes mail history; restarts over journal, queue and log mail
+traces mount, import, deliver and wake nothing while ordinary rows recover once; a pre-queue mail notice parked in the
+inbox at a crash is dropped on restore, opened natively or by activation (F02-R2-ST-04); a board fact is queued as origin board;
+the mail producer is refused wake-invalid), the mail rows of ../wake-ingress-auth.test.mjs (F02-R1-EP-01, F02-R4-DT-01),
+../journal-refused-recovery.test.mjs (mail traces in the journal at every size), ../wake-recovery.test.mjs and
+../taskboard-rollback.test.mjs (mail journal rows never recover), and F02-CLR-ST-01 in clear-session.mjs (Clear leaves a
+cold mail row untouched). [inproc.mjs](<inproc.mjs>) composes the service without mail hooks and takes a
+`beforeManager(ctx)` option (F02-R1-ST-02 withdraws the tools service's guard there).
 
 ## Clear (2026-12-10)
 

@@ -5,9 +5,9 @@ import { syncBuiltinESMExports as sync } from 'node:module'
 import { openInproc, gate, eventually, INPROC } from './inproc.mjs'
 import { userTurn, busyOn } from './reminder-fixture.mjs'
 import { publishInstance, loadCaller } from './traced-receiver.mjs'
-import { MAIL_WORLD } from './mail-wake-fixture.mjs'
+import { NOTICE_WORLD } from './notice-fixture.mjs'
 import { setTimeout as delay } from 'node:timers/promises'
-const id = MAIL_WORLD.legacyId,
+const id = NOTICE_WORLD.legacyId,
   text = 'sevenprobe777',
   N = 48
 async function lab(t) {
