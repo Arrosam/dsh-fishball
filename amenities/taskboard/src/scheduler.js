@@ -4,7 +4,7 @@ import { SCHEDULE } from './constants/scheduling.js'
 import { createBoardFacts } from './board-context.js'
 import { resolveBlocks } from './blocks.js'
 import { POLL, completePoll, nextPoll, reservePoll, resolveWatches } from './watches.js'
-import { forceHostStatuses } from './tasks.js'
+import { closingJournals, forceHostStatuses } from './tasks.js'
 import { claimOf } from './projects.js'
 
 /** A watch may unlock a dependent block; both may advance a procedure in this same commit. */
@@ -34,7 +34,7 @@ export function createScheduler({ store, stateOf, manager, enqueueForTask, taskR
   // a restart until it resumes): the store fences them, so planning them would fail the whole commit.
   const heldTasks = (doc) => {
     const held = new Set([...holds.keys(), ...(claimOf(doc)?.tasks ?? [])])
-    if (doc.closing) held.add(doc.closing.taskId)
+    for (const closing of closingJournals(doc)) held.add(closing.taskId)
     return held
   }
   const cancelStalePoll = (doc) => {

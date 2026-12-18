@@ -10,13 +10,13 @@ import { ACTIVITY } from './constants/presentation.js'
 import { SCHEDULE } from './constants/scheduling.js'
 import { isClosed } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
-import { nonblank, refusal } from './input.js'
+import { isRecord, nonblank, refusal } from './input.js'
 import { activeBindings, closeBindings, hasTaskSession, sessionKey, settleProcedure, withActivity, withNotice } from './tasks.js'
 import { newId } from './board-context.js'
 import { TASK_SESSION } from './constants/persistence.js'
 import { claimOf } from './projects.js'
 import { serialQueue } from './store.js'
-import { applyCloseIntent, settleCompletion, settlePendingCompletion } from './whole-close.js'
+import { CLOSE_INTENT, applyCloseIntent, settleCompletion, settlePendingCompletion } from './whole-close.js'
 import { CLOSE_TEXT, OWNER_TEXT } from './wake.js'
 
 export { isClosed }
@@ -30,25 +30,37 @@ const closeIdentity = (task) => ({
 /** Whether a close mark names this binding and generation; a journal written before L00 recorded neither and covers any. */
 const coversIdentity = (mark, identity) => (mark.taskSessionId === undefined || mark.taskSessionId === identity.taskSessionId)
   && (mark.generation === undefined || mark.generation === identity.generation)
-/** `doc.closing` when it is a whole-task close of the task's current binding and generation (a step's close is not one). */
-const closingJournal = (doc, taskId, identity) => (doc.closing?.taskId === taskId && doc.closing.step !== true && coversIdentity(doc.closing, identity) ? doc.closing : undefined)
+/** L09: whether a persisted whole-task close intent is one this recovery can apply (an unknown/malformed intent stays unfinished). */
+const validCloseIntent = (intent, taskId) => isRecord(intent) && intent.taskId === taskId && (
+  (intent.kind === CLOSE_SOURCE.ownerDrop && Number.isSafeInteger(intent.expectedVersion))
+  || (intent.kind === CLOSE_SOURCE.ownerApprove && Number.isSafeInteger(intent.expectedVersion) && typeof intent.reviewId === 'string'
+    && intent.reviewId !== '' && isRecord(intent.decision) && typeof intent.decision.action === 'string' && typeof intent.decision.detail === 'string')
+  || (intent.kind === CLOSE_INTENT.toolUpdate && isRecord(intent.args))
+)
 /**
  * L09: the durable early marker, written after qualification and before the first asynchronous stop, replaced by the
  * effective journal in closeCommit. It carries the original task identity, identity/generation, trusted source, the
  * serializable decision intent, the stable notice key and the stage progress so a restart can finish the same close.
  */
-const markClosing = (doc, taskId, identity, at, source, { reason, noticeId, intent, before } = {}) => ({
-  ...doc,
-  closing: {
-    taskId, step: false, overtaken: false, sessions: [], phase: CLOSING.phase.closing,
-    ...(source === undefined ? {} : { source }), ...identity, at,
-    ...(reason === undefined ? {} : { reason }),
-    ...(noticeId === undefined ? {} : { noticeId }),
-    ...(before === undefined ? {} : { before }),
-    ...(intent === undefined ? {} : { intent }),
-    progress: {},
-  },
-})
+const markClosing = (doc, taskId, identity, at, source, { reason, noticeId, intent, before } = {}) => {
+  // L09: never discard an earlier unfinished journal. A displaced journal stays in `closings` for startup recovery
+  // while the new close takes the single `closing` slot, so neither task loses its independent recovery.
+  const displaced = doc.closing === null || doc.closing === undefined ? undefined : doc.closing
+  const closings = Array.isArray(doc.closings) ? doc.closings : []
+  return {
+    ...doc,
+    ...(displaced === undefined ? {} : { closings: [...closings, displaced] }),
+    closing: {
+      taskId, step: false, overtaken: false, sessions: [], phase: CLOSING.phase.closing,
+      ...(source === undefined ? {} : { source }), ...identity, at,
+      ...(reason === undefined ? {} : { reason }),
+      ...(noticeId === undefined ? {} : { noticeId }),
+      ...(before === undefined ? {} : { before }),
+      ...(intent === undefined ? {} : { intent }),
+      progress: {},
+    },
+  }
+}
 /** The early marker of taskId while it is still in progress (not yet an effective detach journal). */
 const earlyClosing = (doc, taskId) => (doc.closing?.taskId === taskId && doc.closing.phase === CLOSING.phase.closing ? doc.closing : undefined)
 const journalProgress = (doc, taskId, patch) => {
@@ -271,7 +283,9 @@ export function createCloseService({ board, instance, scheduler }) {
   /** Whether `taskId`'s current binding and generation are under a whole-task close now (early marker or close journal). */
   function closingFor(taskId, identity, doc = board.read()) {
     const live = closingTasks.get(taskId)
-    return (live !== undefined && coversIdentity(live, identity)) || closingJournal(doc, taskId, identity) !== undefined
+    if (live !== undefined && coversIdentity(live, identity)) return true
+    const inJournal = (journal) => journal?.taskId === taskId && journal.step !== true && coversIdentity(journal, identity)
+    return inJournal(doc.closing) || (Array.isArray(doc.closings) && doc.closings.some(inJournal))
   }
 
   /** L03 approval archive stage, shared by the live close and startup recovery: journal archiving, archive, verify, journal the answer. */
@@ -506,6 +520,7 @@ export function createCloseService({ board, instance, scheduler }) {
     let state = journalMatches(taskId)
     if (!state || state.closing.phase !== CLOSING.phase.closing || state.closing.intent === undefined) return false
     const intent = state.closing.intent
+    if (!validCloseIntent(intent, taskId)) return false
     const identity = closeIdentity(state.task)
     const writeProgress = async (patch) => {
       await board.change((doc) => ({ doc: journalProgress(doc, taskId, patch) }))
@@ -528,14 +543,12 @@ export function createCloseService({ board, instance, scheduler }) {
       if (!state) return false
       closing = state.closing; task = state.task
     }
-    // 核对撤卡结果: repeat the idempotent core withdrawal while the board still binds the Session, and require the same
-    // report the interrupted close recorded (when it got as far as recording one). Anything but a confirmed match keeps
-    // the early marker for the next recovery.
+    // 核对撤卡结果: repeat the idempotent core withdrawal while the board still binds the Session; only a confirmed ok
+    // report confirms the cards are withdrawn. Anything else keeps the early marker for the next recovery.
     if (hasTaskSession(task)) {
       let withdrawal
       try { withdrawal = await withdrawCards(instance, task) } catch { return false }
       const stored = closing.progress?.cards
-      if (stored !== undefined && !isDeepStrictEqual(stored, withdrawal.cards)) return false
       if (stored === undefined) {
         state = await writeProgress({ cards: withdrawal.cards })
         if (!state) return false
@@ -607,11 +620,13 @@ export function createCloseService({ board, instance, scheduler }) {
     let closing = state.closing
     const intent = closing.intent
     const identity = closeIdentity(state.task)
+    // Any session whose release was still pending at the crash is reported as interrupted context under the original
+    // notice key even when this recovery completes the release (L11: the interrupted cleanup is inspectable context).
+    const interrupted = new Set((closing.sessions ?? []).filter((entry) => entry.outcome === SESSION_OUTCOME.unknown).map((entry) => entry.bindingId))
     // Verify the card withdrawal result again on the same bound Session before archiving (new intended closes only).
     if (intent !== undefined && hasTaskSession(state.task)) {
       let withdrawal
       try { withdrawal = await withdrawCards(instance, state.task) } catch { return false }
-      if (closing.cards !== undefined && !isDeepStrictEqual(closing.cards, withdrawal.cards)) return false
     }
     // Resume only releases that were still pending (`unknown`): a recorded stop or release is never repeated.
     for (let index = 0; ; index += 1) {
@@ -671,20 +686,24 @@ export function createCloseService({ board, instance, scheduler }) {
       return recorded
     }
     const notice = (closed) => {
+      const results = interrupted.size === 0 ? closed.results : closed.results.map((result) => (interrupted.has(result.binding.bindingId)
+        ? { ...result, outcome: SESSION_OUTCOME.unknown } : result))
+      const interruptedNotice = () => (interrupted.size === 0 ? undefined : closeNotice({ ...closed, results }))
       if (intentNow?.kind === CLOSE_SOURCE.ownerDrop) {
-        if (!closed.overtaken) return OWNER_TEXT.dropNotice(closing.drop ?? closed.before, closed.results)
-        return closed.results.length > 0 ? OWNER_TEXT.dropOvertaken(closed.task, closed.results) : undefined
+        if (!closed.overtaken) return OWNER_TEXT.dropNotice(closing.drop ?? closed.before, results)
+        return closed.results.length > 0 ? OWNER_TEXT.dropOvertaken(closed.task, results) : undefined
       }
       if (intentNow?.kind === CLOSE_SOURCE.ownerApprove) {
-        if (!closed.overtaken) return closeNotice(closed)
-        return closed.results.length > 0 ? OWNER_TEXT.approveOvertaken(closed.task, closed.results) : undefined
+        if (!closed.overtaken) return interruptedNotice() ?? closeNotice(closed)
+        return closed.results.length > 0 ? OWNER_TEXT.approveOvertaken(closed.task, results) : undefined
       }
-      if (intentNow !== undefined) return closeNotice(closed)
-      if (closing.drop !== undefined) return OWNER_TEXT.dropNotice(closing.drop, closed.results)
+      if (intentNow !== undefined) return interruptedNotice() ?? closeNotice(closed)
+      if (closing.drop !== undefined) return OWNER_TEXT.dropNotice(closing.drop, results)
       if (closing.step === true) return stepCloseNotice(closed)
-      return closeNotice(closed)
+      return interruptedNotice() ?? closeNotice(closed)
     }
     let recorded = false
+    const overtaken = closing.overtaken === true
     await board.write((doc, at) => {
       const current = doc.closing
       if (!current || current.taskId !== taskId || current.step === true || current.phase === CLOSING.phase.closing) return {}
@@ -699,14 +718,16 @@ export function createCloseService({ board, instance, scheduler }) {
         }),
       }
     })
+    if (recorded) {
+      // L00: an overtaken close returns the task open in the same generation, so input suspended by withdrawInput
+      // is restored; a close that stands discards it.
+      try { await instance()?.[HOST.taskSessions]?.restoreInput?.(taskId, overtaken) } catch { /* fail-closed gates still apply */ }
+    }
     return recorded
   }
-
-  /**
-   * L09: an unfinished close is completed at startup before any new close; a Project deletion's own and a step
-   * close keep their boundaries. Recovery never infers an abandonment source from a crash and never reopens a card.
-   */
-  const recover = () => enqueue(async () => {
+  // recoverOne: complete one unfinished close; a Project deletion's own and a step close keep their boundaries.
+  // Recovery never infers an abandonment source from a crash and never reopens a card.
+  async function recoverOne() {
     const doc = board.read()
     const closing = doc.closing
     if (!closing) return
@@ -730,6 +751,31 @@ export function createCloseService({ board, instance, scheduler }) {
       }
       await resumeDetached(closing.taskId)
     } finally { unhold() }
+  }
+  /** Move the oldest displaced unfinished journal into the closing slot once it is free, for its own recovery turn. */
+  async function promoteNextPending() {
+    let promoted = false
+    await board.change((doc) => {
+      if (doc.closing || !Array.isArray(doc.closings) || doc.closings.length === 0) return {}
+      const [first, ...rest] = doc.closings
+      const { closings: _closings, ...without } = doc
+      promoted = true
+      return { doc: rest.length === 0 ? { ...without, closing: first } : { ...without, closing: first, closings: rest } }
+    })
+    return promoted
+  }
+  /**
+   * L09 startup recovery runs on the close queue before any new close. The current journal gets its turn first; once
+   * the slot is free, each displaced journal (closings) is promoted and recovered independently. A journal that cannot
+   * be confirmed stays in the slot untouched, and any other displaced journal remains durably stored for later.
+   */
+  const recover = () => enqueue(async () => {
+    await recoverOne()
+    while (!board.read().closing && Array.isArray(board.read().closings) && board.read().closings.length > 0) {
+      if (!await promoteNextPending()) break
+      if (board.read().closing?.taskId === undefined) break
+      await recoverOne()
+    }
   })
 
   return Object.freeze({

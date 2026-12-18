@@ -36,7 +36,7 @@ export const toolUpdateIntent = (args) => Object.freeze({
   args: Object.freeze(Object.fromEntries(Object.entries(args).filter(([, value]) => value !== undefined))),
 })
 
-/** The review decision's one fact and activity line (owner.js send-back and approve, close-intent.js recovery). */
+/** The review decision's one fact and activity line (owner.js send-back and approve, whole-close.js recovery). */
 export function recordDecision(doc, { taskId, reviewId }, { action, detail, feedback, wake = true, ...cause }, at) {
   const task = doc.tasks.find((item) => item.id === taskId)
   const next = withActivity(doc, taskId, ACTIVITY.review, feedback === undefined ? action : action + ': ' + feedback, at)
@@ -95,5 +95,3 @@ export function applyCloseIntent(doc, intent, at, { newId }) {
   }
   return undefined
 }
-
-export { isClosed }

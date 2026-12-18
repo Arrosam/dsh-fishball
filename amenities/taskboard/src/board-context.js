@@ -13,7 +13,7 @@ import { handoffInFlight } from './handoff.js'
 import { claimOf } from './projects.js'
 import { runOf } from './procedures.js'
 import { followsSteps } from './rules.js'
-import { anyIn, factAddress, hasTaskSession, unitOf, unitSessions, withWakeActivity, workersOf } from './tasks.js'
+import { anyIn, closingJournals, factAddress, hasTaskSession, unitOf, unitSessions, withWakeActivity, workersOf } from './tasks.js'
 import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, completionFact, GROUP, isEligible, isStopped, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
 import { firedWatchNotice, watchNoticeCurrent } from './watches.js'
 
@@ -558,7 +558,7 @@ export function createBoardFacts({ store, manager, enqueueForTask, taskRecovery,
   const seen = new Set()
   function holds(doc) {
     const ids = new Set([...held(doc), ...(claimOf(doc)?.tasks ?? [])])
-    if (doc.closing) ids.add(doc.closing.taskId)
+    for (const closing of closingJournals(doc)) ids.add(closing.taskId)
     return ids
   }
   // Only recover admissions inherited from the previous binding, never a live turn.
