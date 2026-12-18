@@ -51,10 +51,15 @@ export class DshPatchHelper {
   /** One diagnostic of a patch DSH's applier skipped during `compose` (e.g. its target entry is missing). Ignored; override to keep. */
   skippedPatch() {}
 
-  /** The entry list DSH composes from its shipped bundles, then `layers` (patch lists) in order. */
+  /**
+   * The entry list DSH composes from its shipped bundles, then `layers` (patch lists) in order. It reads each
+   * bundle's files through `bundlePatchFiles` and `load`, and reports skipped patches to `skippedPatch`, so an
+   * override of any of them changes what `compose` returns.
+   */
   async compose(...layers) {
     const boot = await this.dshModule('dsh-app-boot')
-    const shipped = await Promise.all(this.shipped.map(async (name) => (await Promise.all((await this.bundlePatchFiles(name)).map((file) => this.load(file)))).flat()))
+    const bundlePatches = async (name) => (await Promise.all((await this.bundlePatchFiles(name)).map((file) => this.load(file)))).flat()
+    const shipped = await Promise.all(this.shipped.map(bundlePatches))
     return boot.composeEntries([...shipped, ...layers], (message) => this.skippedPatch(message))
   }
 
