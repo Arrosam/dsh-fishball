@@ -8,9 +8,10 @@
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
+import { until } from 'fishball-test-helpers/wait'
 import { WAKE_ORIGIN, decodeWakeSource } from 'fishball-shared/wake-source'
 import { accepted, contextBlock, submission } from './asks/submission.mjs'
-import { HOST, answerText, arrived, fileCards, options, withWorld } from './manager/question-fixture.mjs'
+import { HOST, answerPrompts, answerText, arrived, fileCards, options, textOf, userInputs, withWorld } from './manager/question-fixture.mjs'
 import { C08, LONG_ANSWER, REPEATED_ANSWER, countOf, envelopeOf, summaryOf } from './c08/data.mjs'
 
 const QUESTION = Object.freeze({ id: 'c08-free', header: 'C08 自由回答', question: 'FBTEST-C08 请完整写下你的回答' })
@@ -19,7 +20,7 @@ const turnStart = (session) => session.snapshotEvents().findLast(({ type }) => t
 function scenario(id, title, custom, check) {
   caseTest(id, 'ST admitted wake → ownerInputBlocks', title, options, (t) => withWorld(t, async ({ boot }) => {
     const { ownerInputBlocks } = await import('../src/manager/owner-input.js')
-    await boot(async ({ manager: agent, snapshot, post }) => {
+    await boot(async ({ manager: agent, snapshot, post, requests }) => {
       const answer = { id: QUESTION.id, selected: [], custom }
       const [{ cardId, questions }] = await fileCards(agent, [{ questions: [QUESTION], answers: [answer] }])
       const response = await post(submission(await snapshot(), [{ cardId, answers: [answer] }]))
@@ -45,7 +46,16 @@ function scenario(id, title, custom, check) {
       assert.equal(extractedEnvelope.cards[0].answers[0].custom, custom)
       assert.equal(summaryOf(extracted[0].text), 'Answered: ' + QUESTION.question + ' → ' + custom)
       assert.ok(extracted[0].text.includes(custom), 'the extracted answer block contains the input unchanged')
-      check?.({ custom, extracted })
+      let prompt
+      assert.ok(await until(() => { prompt = answerPrompts(requests).at(-1); return Boolean(prompt) }, HOST.waitMs), 'the admitted answer reaches a scripted model request')
+      const answerInputs = userInputs(prompt).filter((message) => textOf(message).includes(HOST.answerPrefix))
+      assert.equal(answerInputs.length, 1, 'one answer message in the model request')
+      const requestText = textOf(answerInputs[0])
+      assert.ok(requestText.includes(custom), 'the model request carries the full long answer unchanged')
+      assert.ok(requestText.includes(custom + C08.blank + C08.answerPrefix), 'the model request carries the summary and envelope with the whole answer')
+      assert.equal(envelopeOf(requestText).cards[0].answers[0].custom, custom, 'the model request envelope carries custom byte for byte')
+      assert.ok(requestText.includes(C08.tail), 'the trailing marker reaches the model request')
+      check?.({ custom, extracted, requestText })
     })
   }))
 }
