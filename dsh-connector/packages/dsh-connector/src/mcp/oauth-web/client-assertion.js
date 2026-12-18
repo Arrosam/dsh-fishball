@@ -84,9 +84,11 @@ function candidateKeys(keys, header, spec) {
 function signatureVerifies(publicKey, spec, signingInput, signature) {
   const options = { key: publicKey }
   if (spec.dsaEncoding !== undefined) options.dsaEncoding = spec.dsaEncoding
-  if (spec.pss === true) {
+  if (spec.kty === 'RSA' && spec.pss === true) {
     options.padding = cryptoConstants.RSA_PKCS1_PSS_PADDING
     options.saltLength = cryptoConstants.RSA_PSS_SALTLEN_DIGEST
+  } else if (spec.kty === 'RSA') {
+    options.padding = cryptoConstants.RSA_PKCS1_PADDING
   }
   return verifySignature(spec.hash, Buffer.from(signingInput, ASSERTION_RULES.textEncoding), options, signature)
 }
@@ -166,18 +168,20 @@ export function createClientAssertionVerifier({ cimd, jwks, logger = SILENT_LOGG
       const fetched = await cimd.fetch(issuer)
       if (!fetched.ok) return refuse(CLIENT_ASSERTION_REFUSAL.clientMetadataInvalid)
       const doc = fetched.doc
+      if (!isPlainObject(doc)) return refuse(CLIENT_ASSERTION_REFUSAL.clientMetadataInvalid)
       if (doc[CIMD_HTTP.authMethodField] !== CLIENT_AUTH.privateKeyJwt) return refuse(CLIENT_ASSERTION_REFUSAL.methodNotPrivateKeyJwt)
       const jwksUri = doc[CIMD_HTTP.jwksUriField]
       if (!isJwksUri(jwksUri)) return refuse(CLIENT_ASSERTION_REFUSAL.clientMetadataInvalid)
 
       let keySet = await jwks.fetch(jwksUri)
       if (!keySet.ok) return refuse(CLIENT_ASSERTION_REFUSAL.jwksUnavailable)
-      let candidates = candidateKeys(keySet.doc.keys, header, spec)
+      const keysOf = (jwks) => (isPlainObject(jwks) && Array.isArray(jwks.keys) ? jwks.keys : [])
+      let candidates = candidateKeys(keysOf(keySet.doc), header, spec)
       if (candidates.length === 0) {
         // A cached key set can predate a rotation: refresh once before refusing an unknown key.
         keySet = await jwks.fetch(jwksUri, { refresh: true })
         if (!keySet.ok) return refuse(CLIENT_ASSERTION_REFUSAL.jwksUnavailable)
-        candidates = candidateKeys(keySet.doc.keys, header, spec)
+        candidates = candidateKeys(keysOf(keySet.doc), header, spec)
       }
       if (candidates.length === 0) return refuse(CLIENT_ASSERTION_REFUSAL.keyNotFound)
 
