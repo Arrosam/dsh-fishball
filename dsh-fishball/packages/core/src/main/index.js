@@ -68,6 +68,7 @@ import { isPluginNoticeFrom } from '../manager/notice-source.js'
 import { registerMessageTools } from '../manager/message-user.js'
 import { createManagerService, RETIRED_MAIL } from '../manager/service.js'
 import { createManagerSession } from '../manager/session.js'
+import { applyTaskPersona } from '../manager/persona.js'
 import { createCommitGate } from '../manager/commit-gate.js'
 import { TASK_SESSION, createTaskSessionResumer, createTaskSessions } from '../manager/task-session.js'
 import { createTaskHandoff } from '../manager/task-handoff.js'
@@ -582,6 +583,8 @@ export async function apply(ctx, config) {
   // Each role's own schedules (F06): main's copies here; a task's in its task role setup (S03), behind the guard.
   ctx.effect(() => service.coreSetup.registerSetup(OWN_SCHEDULE.setupId, mountingTools(ownSchedules.mountMain)))
   ctx.effect(() => service.coreSetup.registerTaskSetup(OWN_SCHEDULE.setupId, mountingTools(ownSchedules.mountTask)))
+  // P01: the task role's fixed persona, on create and every resume; the task preset mounts no persona row of its own.
+  ctx.effect(() => service.coreSetup.registerTaskSetup(MAIN.setupId.taskPersona, (agentCtx) => { applyTaskPersona(agentCtx.systemPrompt) }))
   // Undecided managed-session requests at a turn end: one reminder to the Session that owns them, never the user. It
   // names each target's callable answer tool, and leaves out requests its own open card asks about. W04: a request is a
   // task's when its worker's active binding on that target epoch is the task's (the binding W03 routes work events by)

@@ -43,7 +43,7 @@ const tableText = (table) => Object.entries(table).filter(([, targets]) => targe
   .map(([from, targets]) => from + TEXT.arrow + [targets.slice(0, -1).join(', '), targets.at(-1)].filter(Boolean).join(' or ')).join('; ')
 /** MANUAL_TARGETS in words, so the hint and the tool text never drift from it. */
 export const MANUAL_TABLE_TEXT = tableText(MANUAL_TARGETS[TASK_KIND.work])
-  + `; a watching task: ${tableText(MANUAL_TARGETS[TASK_KIND.watching])}, or ${STATUS.watching} again with a new watch to re-arm it`
+  + `; a watching task: ${tableText(MANUAL_TARGETS[TASK_KIND.watching])} (only its own task session re-arms it with ${TOOL.watchOwn})`
 
 /** Refusal codes of the host's status rules (contract §3.1). */
 export const TRANSITION_CODE = Object.freeze({
@@ -69,7 +69,7 @@ export const TRANSITION_HINT = Object.freeze({
   [TRANSITION_CODE.notAllowed]: 'Pick one of the allowed statuses. The table: ' + MANUAL_TABLE_TEXT + '. For rework on an awaiting_review task, prompt its attached session: once it runs, the task is in_progress again.',
   [TRANSITION_CODE.initialRequired]: `Give each new task a status (a watching task, kind "${TASK_KIND.watching}": ${STATUS.watching}). ` + CREATE_HINT,
   [TRANSITION_CODE.initialNotAllowed]: `A new work task starts ${STATUS.inProgress} or ${STATUS.blocked}; a watching task (kind "${TASK_KIND.watching}") starts ${STATUS.watching}. ` + CREATE_HINT,
-  [TRANSITION_CODE.taskKindWatching]: `Only a watching task takes a watch. A watching task is created by ${TOOL.add} with kind and status "${STATUS.watching}", with no hook yet. It is watching or dropped; it is never blocked, in review or done.`,
+  [TRANSITION_CODE.taskKindWatching]: `Only a watching task takes a watch. A watching task is created by ${TOOL.add} with kind and status "${STATUS.watching}", with no hook yet. It is watching or dropped; it is never blocked, in review or done. Only its own task session arms or re-arms its watch with ${TOOL.watchOwn}.`,
   [TRANSITION_CODE.procedureIncomplete]: `This task follows a procedure: its status follows its current steps until the last stage ends, and its final review waits for that end, even before the procedure opens. Change a step instead: staff it (${TASK_START_TEXT.fresh('its taskId and stepId')}, or ${TASK_START_TEXT.existing('with its stepId')}; staffing a first-stage step opens an unopened procedure) or taskboard_step (done, skip, redo, block); the last done may carry the review that moves it to awaiting_review. A procedure task is never set done by hand: the owner approves its review. You can always set dropped.`,
 })
 /** Statuses removed in v4, refused invalid-input on `status` with the replacement named. */

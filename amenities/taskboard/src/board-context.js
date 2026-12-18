@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { TURN_OUTCOME, WAKE_CLASS, WAKE_ORIGIN, WAKE_PRODUCER } from 'fishball-shared/wake-source'
 import { WAKE_NOTICE } from 'fishball-shared/wake-notice'
+import { HOST } from './constants/host.js'
 import { ID } from './constants/persistence.js'
 import { COMPLETION, FACT_RECIPIENT, PAUSE_REASON, SCHEDULE } from './constants/scheduling.js'
 import { isClosed, isWatching, SESSION_STATE, STATUS } from './constants/statuses.js'
@@ -359,6 +360,8 @@ function projection(doc, { stateOf, held, stopping }, available) {
    * watch its watching task's entry (the watch, how it fired and the task it belongs to), under the group's heading.
    */
   function entriesOf(record, at, grouped) {
+    // The record's own lane decides the role: a task lane's target carries its sessionId, main's does not.
+    const role = record.target?.sessionId === undefined ? HOST.role.main : HOST.role.task
     return runnable(record).map(({ ref, task, sessions, units }) => {
       // A requirement addition is its own exact text, one block per committed addition, in queue order;
       // no board entry, brief, owner words or other task rides with it (B06).
@@ -367,17 +370,18 @@ function projection(doc, { stateOf, held, stopping }, available) {
       if (ref.closed) return completionFact(task)
       if (!units) {
         const watched = grouped && ref.watchId ? tasks.get(ref.taskIds[0]) : undefined
-        return watched ? wakeEntry({ ...watched, now: at, tally: tallyOf(watched.task.id, record, at) }) : ref.text ?? record.summary
+        return watched ? wakeEntry({ ...watched, now: at, tally: tallyOf(watched.task.id, record, at), role }) : ref.text ?? record.summary
       }
       const lines = []
       for (const unit of units) {
         const owner = doc.wakes[unit.id]?.owner
         const step = task === unit ? null : unit
         const tally = grouped && !ref.blockId ? tallyOf(unit.id, record, at) : undefined
-        if (step || !followsSteps(task)) lines.push(wakeEntry({ task, step, sessions, now: at, tally, instruction: ref.blockId ? WAKE_TEXT.dependencyChanged : undefined }))
+        const instruction = ref.blockId ? (role === HOST.role.task ? WAKE_TEXT.dependencyChangedOwn : WAKE_TEXT.dependencyChanged) : undefined
+        if (step || !followsSteps(task)) lines.push(wakeEntry({ task, step, sessions, now: at, tally, instruction, role }))
         if (owner && ref.turn) lines.push(FACT.ownerRepeat(owner.text, owner.nextRepeat ?? FACT.firstRepeat))
       }
-      return ref.blockId || grouped ? lines.join(WAKE_NOTICE.lineSeparator) : boardNotice(lines, { tasks: FACT.oneTask, now: at })
+      return ref.blockId || grouped ? lines.join(WAKE_NOTICE.lineSeparator) : boardNotice(lines, { tasks: FACT.oneTask, role })
     })
   }
   // Core hands every member of one message the same siblings array: work its group out once, not per member.
@@ -410,8 +414,9 @@ function projection(doc, { stateOf, held, stopping }, available) {
       const { actionable, woken } = groupOf(siblings)
       const grouped = woken.size >= GROUP.minTasks
       const entries = entriesOf(record, at, grouped)
-      if (grouped && actionable[0]?.seq === record.seq) entries.unshift(boardHead(woken.size))
-      if (grouped && actionable.at(-1)?.seq === record.seq) entries.push(boardTail())
+      const role = record.target?.sessionId === undefined ? HOST.role.main : HOST.role.task
+      if (grouped && actionable[0]?.seq === record.seq) entries.unshift(boardHead(woken.size, role))
+      if (grouped && actionable.at(-1)?.seq === record.seq) entries.push(boardTail(role))
       return [{ type: FACT.text, text: entries.join(WAKE_NOTICE.lineSeparator) }]
     },
   }

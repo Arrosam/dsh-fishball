@@ -264,10 +264,11 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
       const next = step
         ? settleProcedure(withTask(doc, task, revisedTask(task, { procedure: sentBackStep(task.procedure, step.id) }, at)), task.id, at)
         : withStatus(doc, task, STATUS.inProgress, at)
-      const decision = step
-        ? { action: REVIEW.step.sentBack, detail: REVIEW.step.sentBackDetail(step), stepId: step.id }
-        : { action: REVIEW.sentBack, detail: REVIEW.sentBackDetail }
       const recipient = factAddress(task)
+      const toTask = recipient.recipient === FACT_RECIPIENT.task
+      const decision = step
+        ? { action: REVIEW.step.sentBack, detail: (toTask ? REVIEW.step.sentBackDetailTask : REVIEW.step.sentBackDetail)(step), stepId: step.id }
+        : { action: REVIEW.sentBack, detail: toTask ? REVIEW.sentBackDetailTask : REVIEW.sentBackDetail }
       return { doc: recordDecision(next, args, { ...decision, feedback, instruction: true, ...recipient }, at) }
     })
     return { ...result, task: taskOut(args.taskId) }

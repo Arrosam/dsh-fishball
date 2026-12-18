@@ -77,7 +77,7 @@ const W4 = Object.freeze({
   closeClause: /close (that|the) task/i,
   notWanted: /no longer wanted/i,
   /** R6: a task's options are the answer option and the "no longer wanted" option. */
-  taskOptions: 2,
+  taskOptions: 4,
   ids: Object.freeze({ taskId: 'taskId', stepId: 'stepId' }),
   /** Main's answer call names exactly these keys (plus the request id key). */
   mainCallKeys: Object.freeze(['sessionId', 'offerId']),
@@ -492,7 +492,7 @@ export function registerPendingScopeCases() {
     for (const withCard of [false, true]) {
       const label = role + (withCard ? ', an open card' : ', no card')
       row('W04-6', 'DT-01 options ' + label, role === ROLE.A
-        ? `${label}: a permission and a question of A → exactly two options: answer, and "no longer wanted" without the "close that task" clause; no ask_user, ask_user_withdraw or session_release anywhere in the options`
+        ? `${label}: a permission and a question of A → exactly four options without an open card (answer, ask_user + taskboard_block_own for the owner's decision, "no longer wanted" without the "close that task" clause, leaving it with no timer), plus ask_user_withdraw when A has an open card about it; no session_release or close-the-task clause anywhere in the options`
         : `${label}: main's options unchanged: ${WN.optionsWithoutCard + (withCard ? 1 : 0)} options with ask_user, ${withCard ? 'ask_user_withdraw, ' : ''}session_release and the close-the-task clause`, async () => {
         const [p, q] = [old('permission'), old('question')]
         const owners = board()
@@ -503,11 +503,13 @@ export function registerPendingScopeCases() {
         const { options } = notice
         const any = (test) => options.some(test)
         if (role === ROLE.A) {
-          // R6: only the two options whose tools a task holds: answer, and "no longer wanted".
-          assert.equal(options.length, W4.taskOptions, JSON.stringify(options))
+          // P01: only the options whose tools a task holds: answer, ask_user + taskboard_block_own, "no longer wanted", leave it.
+          assert.equal(options.length, W4.taskOptions + (withCard ? 1 : 0), JSON.stringify(options))
           assert.equal(options.filter((l) => W4.notWanted.test(l)).length, 1, 'the "no longer wanted" option: ' + JSON.stringify(options))
           assert.equal(any((l) => W4.closeClause.test(l)), false, 'a task cannot close a task: ' + JSON.stringify(options))
-          for (const tool of [WN.tool.ask, WN.tool.withdraw, WN.tool.release]) assert.equal(any((l) => l.includes(tool)), false, tool + ' offered to a task: ' + JSON.stringify(options))
+          assert.ok(any((l) => l.includes(WN.tool.ask) && l.includes('taskboard_block_own')), 'task asks with ask_user and blocks with taskboard_block_own: ' + JSON.stringify(options))
+          assert.equal(any((l) => l.includes(WN.tool.withdraw)), withCard, 'task ask_user_withdraw iff its own open card: ' + JSON.stringify(options))
+          assert.equal(any((l) => l.includes(WN.tool.release)), false, 'session_release offered to a task: ' + JSON.stringify(options))
         } else {
           assert.equal(options.length, WN.optionsWithoutCard + (withCard ? 1 : 0), JSON.stringify(options))
           assert.ok(any((l) => l.includes(WN.tool.ask)), 'ask_user')

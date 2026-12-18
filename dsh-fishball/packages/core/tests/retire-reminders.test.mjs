@@ -579,9 +579,11 @@ test('F01-3: zero Fishball schedule tool or wake-source registrations, forced ca
 
   // 4. Manager persona and live system prompt must not recommend schedule_create or any retired reminder tool.
   for (const name of F.retiredTools) {
-    assert.equal(persona.role.includes(name), false, 'PERSONA_ROLE must not mention ' + name)
-    assert.equal(persona.firstOwnerContext.includes(name), false, 'FIRST_OWNER_CONTEXT must not mention ' + name)
-    assert.equal(initialRequest.system.includes(name), false, 'live manager system prompt must not mention ' + name)
+    // P01: own_schedule_create/list/view/edit are V3 tools; match only the retired stock names as exact tokens.
+    const retired = new RegExp('(?<!own_)\\b' + name + '\\b')
+    assert.equal(retired.test(persona.role), false, 'PERSONA_ROLE must not mention retired ' + name)
+    assert.equal(retired.test(persona.firstOwnerContext), false, 'FIRST_OWNER_CONTEXT must not mention retired ' + name)
+    assert.equal(retired.test(initialRequest.system), false, 'live manager system prompt must not mention retired ' + name)
   }
   for (const line of F.retiredPersonaLines) {
     for (const text of [persona.role, persona.firstOwnerContext, initialRequest.system]) assert.doesNotMatch(text, line)

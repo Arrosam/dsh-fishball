@@ -181,7 +181,9 @@ export function registerPtcCases() {
         assert.equal(direct.error, false, direct.text)
         assert.equal(direct.text, markerOf(FIXTURE.samples[0]))
       }
-      assert.ok(!prose.includes(FIXTURE.legacyQuestion), 'Fishball should not teach the old blocking tool')
+      // P01-1 / DESIGN §41.2 Q1: main keeps native ask_user_question alongside Fishball ask_user cards.
+      assert.ok(prose.includes(FIXTURE.legacyQuestion), 'P01 main names native ask_user_question alongside Fishball cards')
+      assert.ok(!prose.includes(FIXTURE.program), 'Fishball should not teach PTC/run_code guidance')
       assert.ok(prose.includes(FIXTURE.question), 'Fishball should tell the model how to ask the user')
       assert.ok(prose.includes(FIXTURE.message), 'Fishball explains owner-facing sends')
     })

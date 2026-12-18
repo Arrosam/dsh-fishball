@@ -44,7 +44,9 @@ export const C = Object.freeze({
    wakeCategory: /\bTask Board wakes\b/gi,
     // Required task start: taskboard is bundled with core and the guarded start rule must name its attach tool and board-not-loaded refusal.
     requiredTaskStart: /- session_start and[^\n]*\btaskId\b[^\n]*\btaskboard_attach\b[^\n]*/,
-   mention: /fishball-board|taskboard_|(?<![a-z])board(?![a-z])/i,
+    // P01-1: the fixed main persona deliberately names the board handoff tools (taskboard_add/read/update/project/memo and board tasks) even before the board plugin is present.
+    p01Persona: /(?:\*\*Your role\.\*\*[^\n]*|^- Read, check, remember and summarize information\.[^\n]*$|^- Hand work off by creating a board task with taskboard_add:[^\n]*$|^- Manage the board with taskboard_read[^\n]*$|manage its task through the board)/gm,
+    mention: /fishball-board|taskboard_|(?<![a-z])board(?![a-z])/i,
   }),
   members: ['manager', 'events', 'ui', 'bridge', 'attention'],
   managerMembers: ['sessionId', 'ensureSession', 'registerSetup', 'notify', 'userTexts'],
