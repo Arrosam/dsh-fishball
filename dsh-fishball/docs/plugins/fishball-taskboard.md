@@ -172,6 +172,7 @@ returns the new `revision`. An unknown key is refused first, before any other ch
 
 TaskView = Task (with `kind`) + `project_path`, `sessions:[{bindingId, targetId, endpointEpoch, sessionId, title, state, lastReport?}]`,
 `latestReport?` (the task's own published latest report, absent until one is published),
+`approvedReview?` (`{whatToReview, howToVerify}` retained after the owner approves a whole task),
 `review?` (`{id, whatToReview, howToVerify}` while awaiting review), `allowed` (the statuses a manual
 change may pick now, §3.1; `[]` while locked), `lock?` (`{code, hint}` while a waiting, running or
 unknown session locks the status), `wake: {state, reason, nextAt?, lastAt?}` (`state`
