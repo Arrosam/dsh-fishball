@@ -231,12 +231,16 @@ neither its requests nor its first one after a compaction carry another card.
 caller's own card, never another: the outer `taskId` is the guard's, `block.hook.taskId` only names the task waited
 for, and `status` or `id` is `invalid-input`. The hook is exactly one `{kind: "time", at}` (a future instant, ISO with
 an offset or epoch milliseconds) or `{kind: "dependency", taskId}` (an existing, unmet task); `userFeedback` or any
-other kind is `invalid-input` on `block.hook`. Everything else is `taskboard_update`'s blocked move in one write: a
-missing, non-record or extra-keyed block or hook (`block`, `block.hook`), a blank or over-long reason
-(`block.reason`), a time not later than now (`block.hook.at`), a missing or met dependency (`block.hook.taskId`), a
-self or circular wait (`DEPENDENCY_CYCLE`), `stale`, `TASK_CLOSED` and the status table's refusals (a running work
-session, `awaiting_review`). A refusal writes nothing; success answers `{ok: true, task}` like `taskboard_read_own`,
-with the card `blocked` and its block `{id, reason, hook}`. The pending hook wakes nobody and resolves like any block.
+other kind is `invalid-input` on `block.hook`. All checks run in one write, in this order: the card (`not-found`,
+`stale`, `TASK_CLOSED`); a pending owner question on it, main's `userFeedback` block whose card is in the owner's
+deck, is `OWNER_QUESTION_PENDING` on `taskId` (the owner, 2026-12-18: a re-block would withdraw that card); the
+hook kind; then `taskboard_update`'s blocked move: the status table's refusals (a running work session,
+`awaiting_review`), a missing, non-record or extra-keyed block or hook (`block`, `block.hook`), a blank or
+over-long reason (`block.reason`), a time not later than now (`block.hook.at`), a missing or met dependency
+(`block.hook.taskId`), a self or circular wait (`DEPENDENCY_CYCLE`). A blocked card may otherwise be re-blocked with a
+new hook, an answered question's or a host-held `waiting_for_owner` block included (the waiting worker still holds
+the task's wakes). A refusal writes nothing; success answers `{ok: true, task}` like `taskboard_read_own`, with the
+card `blocked` and its block `{id, reason, hook}`. The pending hook wakes nobody and resolves like any block.
 
 | Operation | Main | Task |
 |---|---|---|

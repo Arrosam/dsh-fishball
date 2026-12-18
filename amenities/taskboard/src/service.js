@@ -10,7 +10,7 @@ import { CLOSED_STATUSES, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { publicWatch, saveWatch } from './watches.js'
 import { addTasks, armWatchingTask, changeMemo, readArgs, updateTask, watchHookArgs } from './board.js'
-import { checkOwnHook } from './blocks.js'
+import { checkOwnBlock } from './blocks.js'
 import { defaultLimits } from './limits.js'
 import { invalid, isRecord, isTimeZone, nonblank, refusal, refusalValue } from './input.js'
 import { boardStore, newId, openTaskIn, sessionsOut, taskIn, unpaused } from './board-context.js'
@@ -71,17 +71,18 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
 
   /**
    * A task blocking itself (split task B03): taskboard_update's blocked move, on the caller's own card only. `taskId`
-   * is the verified binding (task-entries.js); `block.hook.taskId` only names the task waited for. Past the hook kind
-   * (OWN_HOOKS), every check is the board's own, inside one write: the open card at `expectedVersion`, the status
-   * table, the trimmed reason, the one hook's fields, a time later than this write's clock, and a dependency that
-   * exists, is unmet and closes no cycle. A refusal therefore writes nothing (version, activity, wakes). A pending hook
-   * wakes nobody (wake.js awaitsFishball); it resolves through resolveBlocks and latchDependencyChanges like any block.
-   * Answers the own card as readOwn does, without the board shell.
+   * is the verified binding (task-entries.js); `block.hook.taskId` only names the task waited for. Every check runs in
+   * one write, in this order: the open card at `expectedVersion`, no pending owner question and an own hook kind
+   * (blocks.js checkOwnBlock), then the board's own: the status table, the trimmed reason, the one hook's fields, a time
+   * later than this write's clock, and a dependency that exists, is unmet and closes no cycle. A refusal therefore
+   * writes nothing (version, activity, wakes). A pending hook wakes nobody (wake.js awaitsFishball); it resolves
+   * through resolveBlocks and latchDependencyChanges like any block.
+   * Answers the own card as readOwn does, read after the write like taskboard_update's answer, so a later concurrent
+   * write may already show in it.
    */
   async function blockOwn({ taskId, block, expectedVersion }) {
-    checkOwnHook(block)
     await board.write((doc, at) => {
-      openTaskIn(doc, taskId, expectedVersion)
+      checkOwnBlock(openTaskIn(doc, taskId, expectedVersion), block)
       return { doc: updatedDoc(doc, { id: taskId, status: STATUS.blocked, block }, at) }
     })
     return readOwn({ taskId })
