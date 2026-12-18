@@ -55,6 +55,13 @@ export function sessionsOf(doc, taskId, stateOf) {
     ...(binding.lastReport ? { lastReport: binding.lastReport } : {}),
   }))
 }
+/**
+ * The work sessions of `task` its wakes and host-forced statuses are decided by (split task B05): sessionsOf without the
+ * task's own task Session, which directs the work and is never its own worker, so its turns never count as the task
+ * being attended, running, waiting or unknown. A binding is a target's session, so this only guards a target that
+ * lists the task Session itself; the manual-move rules and the card's session list still show every binding.
+ */
+export const workersOf = (doc, task, stateOf) => sessionsOf(doc, task.id, stateOf).filter((session) => session.sessionId !== task.taskSessionId)
 
 export function withActivity(doc, taskId, kind, text, at) {
   const list = [{ at, kind, text }, ...(doc.activity[taskId] ?? [])].slice(0, LIMITS.activity)
@@ -227,7 +234,8 @@ export function forceHostStatuses(doc, stateOf, { at, held = new Set() }) {
   const closedReviews = []
   const tasks = doc.tasks.map((original) => {
     if (held.has(original.id)) return original
-    const sessions = sessionsOf(doc, original.id, stateOf)
+    // A task's own Session is not its worker (workersOf): its waiting on the owner never forces the task blocked.
+    const sessions = workersOf(doc, original, stateOf)
     let task = original
     for (const unit of unitsOf(original)) {
       const change = hostChange(unit, unitSessions(original, unit, sessions))

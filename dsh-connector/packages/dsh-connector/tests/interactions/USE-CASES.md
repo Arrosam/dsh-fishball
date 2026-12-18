@@ -291,3 +291,24 @@ over several targets is MARKS-MULTI (packages/dsh-connector/tests/marks/multi-ca
 | IX-MULTI UC (hand over to the 2nd) | UC | POST ui/handover with the 2nd target's key | answer principal, answer state mark, state mark and stream mark name the 2nd; one handover event for the 2nd, none for the others |
 | IX-MULTI DT (default name ×3) | DT | three instances ask for "Fishball" (the 3rd as "FISHBALL") | 1st "Fishball" (nameAssigned); 2nd and 3rd pair with `nameAssigned: false, nameRefused: 'name-taken'` and two distinct generated names (the user's decision, 2026-11-21: no "ID: <id>"); principals(), targets and the hand-over mark read "Fishball" and those names |
 | IX-MULTI ST (default name freed) | ST | the 2nd asks for "Fishball": held → 1st disabled → 1st deleted | name-taken, still name-taken (a disabled pair keeps its name), then ok once the delete's revocation removed the pair; the only target is the 2nd, "Fishball" |
+
+## RC4-HOLD (deadline-hold-cases.mjs): a managed question's DSH 0.3.0-rc.4 Host deadline
+
+The lead's brief for the rc.4 fix (2026-12-19). rc.4's `userQuestions.ask({agent, signal, questions, timeoutMs})`
+dispatches `user-questions/request` with `request.timeout = {id}` (no `wait`) and aborts with `ASK_TIMED_OUT` after
+timeoutMs unless `userQuestions.holdTimeout(agent, id)` held it. For a managed session the connector holds it right
+after its attachWait step, before passing the request on; unmanaged or untimed requests are untouched; a missing
+holdTimeout (rc.2) is silent; a throwing one logs `logger.warn('%s (%s)', "domain: a question's Host deadline could
+not be held", <code>)` and the question still routes; a false return is no error. Own scenario `ix-deadline-hold`.
+SIMULATED on the installed rc.2 (deadline-hold-extension.mjs): the deadline (a test timer aborting rc.2's real
+`ask` with `timeout: {id}` added) and `holdTimeout` (a recording stub on the service's prototype). Everything else
+is real: the waterfall, the connector, the paired principal, the card stand-in, `ask_user_question`.
+
+| Row | Technique | Partition / transition | Expected |
+| --- | --- | --- | --- |
+| RC4-HOLD-01 | DT, ST, BVA | managed; CUA app-access approval (intent approval, 4 options), timeoutMs 1000; held → 2 × timeoutMs → principal answers | one `question` event; holdTimeout(agent, timeout.id) once, before the card opens; still open at 2 × timeoutMs; the principal's batch is the result; the card closes |
+| RC4-HOLD-02 | EP, ST | managed; first-use notice (one question, no intent), timeoutMs 1000; user answers in the card | offered; held once; still open at 2 × timeoutMs; the card's batch is the result |
+| RC4-HOLD-03 | DT | unmanaged; approval with timeoutMs | holdTimeout never called; no event; `ASK_TIMED_OUT`, the card closes |
+| RC4-HOLD-04 | DT | managed; approval with no timeout | holdTimeout never called; the principal's answer is the result |
+| RC4-HOLD-05 ×2 | DT | managed; ask_user_question untimed / timed (`wait.timed`, 1 s) | holdTimeout never called; open past its own timeout (attachWait unchanged); the principal's answer is the result |
+| RC4-HOLD-06 ×3 | DT | managed; approval with timeoutMs; holdTimeout absent / throws `CALLER_NOT_LIVE` / answers false | no warning / exactly one `'%s (%s)'` warning: the deadline-hold line with `CALLER_NOT_LIVE` / no warning; each offered, its card open, the principal's answer is the result |

@@ -193,13 +193,15 @@ const SCHEMA = Object.freeze({
 })
 
 /**
- * taskboard_write_watch_hook. `board`: the service's `checkWatchHook(args)` (refuses bad arguments before the
- * subagent starts) and `saveWatchHook(args, output, isCurrent)` (one commit: the hook and, with taskId, that watching task's arm).
+ * taskboard_write_watch_hook. `board`: the service's `checkWatchHook(args, author)` (refuses bad arguments before the
+ * subagent starts) and `saveWatchHook(args, output, isCurrent, author)` (one commit: the hook and, with taskId, that
+ * watching task's arm). `author` is the caller's Session id (`exec.agent.id`): arming is the card's own task
+ * Session's (A02), so main's call with taskId is refused before the subagent starts.
  */
 export function createWatchAuthor({ ctx, board, isManager }) {
   return async (args, exec) => {
     if (!isRecord(args)) invalid(AUTHOR.instruction)
-    board.checkWatchHook(args)
+    board.checkWatchHook(args, exec?.agent?.id)
     const instruction = taskText(args.instruction, AUTHOR.instructionChars, AUTHOR.instruction)
     const subagents = ctx.get(AUTHOR.service)
     const provider = subagents?.getProvider(AUTHOR.provider)
@@ -216,6 +218,6 @@ export function createWatchAuthor({ ctx, board, isManager }) {
       result = await child.result
     } catch (error) { throw refusal(CODE.watchAuthorUnavailable, undefined, error) }
     if (result.stopReason !== AUTHOR.completed || result.structured === undefined) throw refusal(CODE.watchNotWritten)
-    return board.saveWatchHook(args, result.structured, () => isManager(exec) && !exec.signal.aborted)
+    return board.saveWatchHook(args, result.structured, () => isManager(exec) && !exec.signal.aborted, exec?.agent?.id)
   }
 }

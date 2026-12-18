@@ -152,6 +152,8 @@ window.__ModuleLoader__.load({
           refused: 'data-fishball-deck-refused', tooLong: 'data-fishball-deck-too-long',
           // Why an approval's or a review's send is held back: text with no option on a choiceRequired question, a needsNote option without text.
           choiceNeeded: 'data-fishball-deck-choice-needed', noteNeeded: 'data-fishball-deck-note-needed',
+          // The chip naming a task's card's task (its value the task id).
+          task: 'data-fishball-deck-task',
         }),
         // Overflow beyond this many px is rounding, not "more above/below" (the fades at the card's edges).
         moreEpsilonPx: 2,
@@ -261,6 +263,7 @@ window.__ModuleLoader__.load({
         approves: 'Approves the high-risk action',
         ...queueCopy,
         review: 'Task review',
+        task: (taskId) => 'Task ' + taskId,
         // DSH's composer placeholder while an answer sent from it is posted (its block reason; H2).
         posting: 'Sending your answer…',
       }
@@ -278,6 +281,7 @@ window.__ModuleLoader__.load({
         approves: '选择此项即批准该高风险操作',
         ...queueCopy,
         review: '任务复核',
+        task: (taskId) => '任务 ' + taskId,
         posting: '正在发送回答…',
       }
       return { ASKS_UI, LAYOUT, MOTION, HOVER, IMAGE, COPY: Object.freeze({ en, zh }) }

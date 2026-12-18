@@ -17,8 +17,8 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   `ownerWords` (content blocks, `[]` for none), never a tool argument. A **watching** task
   keeps monitoring something that keeps happening and wakes Fishball to take its reaction each time
   it does; it is `watching` or `dropped` and is created by `taskboard_add` with `kind` and `status`
-  `watching`, unarmed, then armed by `taskboard_write_watch_hook {instruction, taskId}` or a saved
-  hook. There is no `todo`.
+  `watching`, unarmed, then armed only by its own task Session with `taskboard_watch_own` (split task
+  A02). There is no `todo`.
 - **Manager-only tools**: `taskboard_read`, `taskboard_add`, `taskboard_update`, `taskboard_project`,
   `taskboard_memo`, `taskboard_attach`, `taskboard_detach`, `taskboard_write_watch_hook`,
   `taskboard_procedure`, `taskboard_step`.

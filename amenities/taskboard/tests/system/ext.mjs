@@ -6,12 +6,14 @@
  * {target: name} becomes that target's request key), raw chunks put before the usage chunk (their `index` the next
  * block's), a finish kind replacing the script's, held until judgeRelease or the call's abort.
  */
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { FakeAdapter, chunksFor } from 'fishball-test-helpers/fake-llm'
 import { importRuntime } from 'fishball-test-helpers/runtime'
 import { until } from 'fishball-test-helpers/wait'
-import { DSH, FAKE_CORE, WAIT } from './constants.mjs'
+import { DSH, FAKE_CORE, STORE, WAIT } from './constants.mjs'
+import { seedArm } from '../watch-seed.mjs'
 
 const { createUserMessage } = await importRuntime('dsh-llm')
 
@@ -103,6 +105,25 @@ export const ops = ({ ctx, model, world }) => {
   return {
     fakeWatchOutput({ output }) { watchOutput = output; return true },
     fakeWatchCalls: () => watchCalls,
+    /**
+     * A02 seeded precondition (../watch-seed.mjs): the stored board's watching card `taskId` armed with a new definition
+     * from `output` or the saved `hookId` (`sourceTaskId`: a taskDone source), written straight to the board's open
+     * storage domain as one revision (only a card's own task Session may arm it through a tool). The board reads its
+     * domain live; a targets notice then makes it evaluate (facts and the next deadline) as after any change.
+     * Answers {ok: true, revision, hook, task} or the board's refusal {ok: false, code, field?}.
+     */
+    async boardSeedArm({ taskId, output, hookId, sourceTaskId }) {
+      const domain = ctx.storage.domain.get(STORE.domain)
+      const doc = domain.global.get()
+      let seeded
+      try { seeded = seedArm(doc, taskId, { output, hookId, sourceTaskId }, { at: Date.now(), newId: (prefix) => prefix + randomUUID() }) } catch (error) {
+        return { ok: false, code: error?.code ?? String(error?.message), ...(error?.field === undefined ? {} : { field: error.field }) }
+      }
+      const revision = doc.revision + 1
+      await domain.global.set({ ...seeded.doc, revision })
+      core().api.targetsChanged()
+      return { ok: true, revision, hook: seeded.hook, task: seeded.task }
+    },
     failNextTurn({ sessionId, code }) { model.queue(sessionId, [{ fail: code }]); return true },
     // ---- the fake core
     async coreStart({ sessionId }) {

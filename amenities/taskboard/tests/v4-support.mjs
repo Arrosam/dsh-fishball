@@ -15,6 +15,7 @@ import { createScheduler } from '../src/scheduler.js'
 import { createService } from '../src/service.js'
 import { emptyDoc, openStore } from '../src/store.js'
 import { saveWatch } from '../src/watches.js'
+import { seedArm } from './watch-seed.mjs'
 import { refusalValue } from '../src/input.js'
 import { START, ids, completed, importFacts, wakeHost } from './unit/scheduler.mjs'
 import { BOARD_WAKE, WATCH_WAKE } from './system/constants/wake.mjs'
@@ -49,6 +50,8 @@ export const CODE = Object.freeze({
   notAllowed: 'STATUS_TRANSITION_NOT_ALLOWED', inProgressViaRunning: 'IN_PROGRESS_VIA_RUNNING_SESSION',
   stillRunning: 'SESSIONS_STILL_RUNNING', waitingForOwner: 'SESSIONS_WAITING_FOR_OWNER', stateUnknown: 'SESSION_STATE_UNKNOWN',
   invalidInput: 'invalid-input', limitReached: 'limit-reached', notFound: 'not-found', watchNotWritten: 'WATCH_NOT_WRITTEN',
+  /** A02 (the lead, 2026-12-19): only a watching card's own task Session may arm it; main's arming paths are refused. */
+  taskNotOwned: 'task-not-owned',
   /** v3.2 codes v4 no longer has (LEAD: "START_VIA_ATTACH and INITIAL_STATUS_MUST_BE_TODO no longer exist"). */
   retired: Object.freeze(['START_VIA_ATTACH', 'INITIAL_STATUS_MUST_BE_TODO']),
 })
@@ -216,14 +219,22 @@ export async function v4World(t, { limits = {}, states = {}, runPoll = async () 
     writeWatch: (args, output) => answer(async () => { service.checkWatchHook(args); return service.saveWatchHook({ instruction: 'fbtest watch', ...args }, output, () => true) }),
     /**
      * An armed watching task. Updated, A01: taskboard_write_watch_hook no longer creates tasks, so the card (`task`:
-     * note?, procedure?) is created unarmed by taskboard_add (kind and status watching), then armed by
-     * taskboard_write_watch_hook {taskId, ...extra} with `output`.
+     * note?, procedure?) is created unarmed by taskboard_add (kind and status watching). Updated, A02: only the card's
+     * own task Session may arm it, so this fixture seeds the arm of `output` (extra.sourceTaskId: a taskDone source)
+     * in the stored board (./watch-seed.mjs); the card stays unbound.
      */
     async watching(title, output = HOOK_DEF.timer(), task = {}, extra = {}) {
       const id = await w.addOne(title, { kind: KIND.watching, status: STATUS.watching, ...task })
-      const out = await w.writeWatch({ taskId: id, ...extra }, output)
-      assert.equal(out?.ok, true, 'precondition: write watch hook: ' + json(out))
+      await w.seedArm(id, { output, ...extra })
       return id
+    },
+    /**
+     * Updated, A02: the stored arm of the watching card `id` (./watch-seed.mjs): a new definition from `output`, or
+     * the saved `hookId` (a re-arm main could do before A02); `sourceTaskId`: a taskDone source. Answers {hook, task}.
+     */
+    async seedArm(id, spec) {
+      const { result } = await store.change((d) => { const seeded = seedArm(d, id, spec, { at, newId }); return { doc: seeded.doc, hook: seeded.hook, task: seeded.task } })
+      return result
     },
     /** taskboard_attach of a session on the fake target (the service verifies it is listed there). */
     attachTool: (taskId, { stepId, sessionId = 'session-fbtest-v4-' + ++sessionCount } = {}) => answer(() => service.attach({ taskId, sessionId, target: TARGET.targetId, ...(stepId === undefined ? {} : { stepId }) })),

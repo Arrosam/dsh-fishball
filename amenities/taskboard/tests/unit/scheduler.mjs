@@ -11,6 +11,7 @@ import { importBoardFacts } from '../../src/migration.js'
 import { latchDependencyChanges } from '../../src/blocks.js'
 import { boardEventKey } from '../../src/board-context.js'
 import { saveWatch } from '../../src/watches.js'
+import { seedArm } from '../watch-seed.mjs'
 import { SESSION_STATE } from './constants.mjs'
 
 /** Test data: one saved poll watch and the clock's start. */
@@ -172,18 +173,16 @@ export const FIXTURE_KIND = Object.freeze({ watching: 'watching', work: 'work' }
 /**
  * An armed watching task. Updated, A01 (create the watching task before its trigger): taskboard_write_watch_hook no
  * longer creates tasks, so the card (`task`: title, note?, procedure?) is created unarmed by addTasks (taskboard_add's
- * commit, kind and status watching), then armed with the saved `hook` by updateTask (taskboard_update {status
- * 'watching', watch {hookId, taskId?}}). `maxOpen`: addTasks' open-task cap (omitted: its default). Answers {doc, task}
- * (the armed card), or the refusal {ok: false, …} either commit answered.
+ * commit, kind and status watching). Updated, A02: only the card's own task Session may arm it, so the arm with the
+ * saved `hook` (`sourceTaskId`: a taskDone source) is seeded in the document (../watch-seed.mjs); the card stays
+ * unbound. `maxOpen`: addTasks' open-task cap (omitted: its default). Answers {doc, task} (the armed card), or the
+ * refusal {ok: false, …} the add answered; an arm the board refuses throws.
  */
 export function addArmedWatching(doc, task, hook, at, newId, { sourceTaskId, maxOpen } = {}) {
   const added = addTasks(doc, { tasks: [{ ...WORK_BRIEF, ...task, kind: FIXTURE_KIND.watching, status: FIXTURE_KIND.watching }] }, at, newId, ...(maxOpen === undefined ? [] : [maxOpen]))
   if (added?.ok === false) return added
-  const id = added.created[0].id
-  const watch = { hookId: hook.id, ...(sourceTaskId === undefined ? {} : { taskId: sourceTaskId }) }
-  const armed = updateTask(added.doc, { id, status: FIXTURE_KIND.watching, watch }, at, () => [], { newId })
-  if (armed?.ok === false) return armed
-  return { doc: armed.doc, task: armed.doc.tasks.find((t) => t.id === id) }
+  const armed = seedArm(added.doc, added.created[0].id, { hookId: hook.id, sourceTaskId }, { at, newId })
+  return { doc: armed.doc, task: armed.task }
 }
 /**
  * One task per title, as `kind`: an armed watching task (addArmedWatching with `hook`), or work created in_progress
@@ -239,11 +238,14 @@ export function schedulerFixture(t, { titles = ['Watchable task'], kind = FIXTUR
   }
   let scheduler = makeScheduler()
   const read = (id = taskIds[0]) => store.read().tasks.find((task) => task.id === id)
-  /** Fishball's manual change of `id` to `status` (`extra` adds members, e.g. a block); watching re-arms the saved watch. */
+  /**
+   * Fishball's manual change of `id` to `status` (`extra` adds members, e.g. a block). Watching re-arms the saved
+   * watch; updated, A02: only the card's own task Session may arm it, so that re-arm is seeded (../watch-seed.mjs).
+   */
   const update = async (status, id = taskIds[0], extra = {}) => {
-    await store.change((doc) => updateTask(doc, {
-      id, status, ...(status === 'watching' && { watch: { hookId: saved.hook.id } }), ...extra,
-    }, at, () => [], { newId }))
+    await store.change((doc) => (status === FIXTURE_KIND.watching
+      ? seedArm(doc, id, { hookId: saved.hook.id }, { at, newId })
+      : updateTask(doc, { id, status, ...extra }, at, () => [], { newId })))
     return read(id)
   }
   async function evaluate(stop) {

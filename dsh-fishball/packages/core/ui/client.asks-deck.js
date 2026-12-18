@@ -34,7 +34,7 @@ window.__ModuleLoader__.load({
   factory() {
     function part(kit) {
       const { React, h, ASKS_UI, LAYOUT, MOTION, COPY, DECK_CSS: C, DECK_ATTR: A, motion: M } = kit
-      const { entriesOf, pickChoice, lapsedChoice, composerDraftOf, documentOf, draftOf, markFree, plainOf, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, answersAlike, heldOf, visibleOrderOf, expandedKeyOf, rotated, stackGeometry, BackLayer, FrontCard, ImageViewer, tabTitle } = kit
+      const { entriesOf, roundsOf, roundIdOf, queuedOf, pickChoice, lapsedChoice, composerDraftOf, documentOf, draftOf, markFree, plainOf, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, answersAlike, heldOf, visibleOrderOf, expandedKeyOf, rotated, stackGeometry, BackLayer, FrontCard, ImageViewer, tabTitle } = kit
       const MARK = ASKS_UI.choiceMark
       const PHASE = ASKS_UI.inputPhase
       const DSH = ASKS_UI.composer
@@ -157,33 +157,80 @@ window.__ModuleLoader__.load({
 
         // Never infer acceptance from an optimistic drop or from a missing card. Core can
         // publish the next round before the answer response reaches this tab.
-        const liveRound = () => {
+        /** The live frame of the conversation the deck is scoped to, or null (stale, none yet, or another manager's). */
+        const liveFrame = () => {
           const { health, frame } = stream.get()
-          return health === kit.HEALTH.live && frame.managerSessionId === store.get().draftScope
-            && frame.deckId && frame.deckId !== store.get().closedDeck ? frame : null
+          return health === kit.HEALTH.live && frame.managerSessionId === store.get().draftScope && frame.deckId ? frame : null
         }
+        /**
+         * Whether issuer round `{sessionId, deckId}` (main's or a task's, C02) still takes answers and its close: the live
+         * frame still names it as that Session's current round and core has not answered its close (closedDecks). Each
+         * round is judged on its own, so one issuer's closed round never locks another's cards (C03).
+         */
+        const roundOpen = ({ sessionId, deckId }, frame = liveFrame()) => frame !== null && Boolean(deckId)
+          && roundIdOf(frame, sessionId) === deckId && !store.get().closedDecks.includes(deckId)
+        const closedWith = (deckId) => Object.freeze([...store.get().closedDecks, deckId])
+        /** The round an entry's answer is posted and closed under: its card's issuer's (entriesOf), never the page's. */
+        const roundOfEntry = (entry) => ({ sessionId: entry.card.sessionId, deckId: entry.deckId })
         const accepted = (reply) => reply?.status === ASKS_UI.http.ok && reply.body?.ok === true && typeof reply.body.closed === 'boolean'
         const refused = (reply) => reply?.body?.ok === false && (reply.status === ASKS_UI.http.ok || ASKS_UI.http.refusals.includes(reply.status))
         const closeIntent = ({ sessionId, deckId }) => ({ sessionId, deckId, close: true })
+
+        /**
+         * The rounds this tab's own answers were just held in (taken with closed:false), by issuing Session: the frame's
+         * queuedCount can lag that reply, so a close also counts these. A round leaves once its close is answered, its
+         * answer closed it, or a live frame no longer has it open (heldRounds).
+         */
+        const heldHere = new Map()
+        /**
+         * The rounds known to hold answers, other than `first`'s issuer's (none: all): the frame's held counts and heldHere,
+         * each open round once.
+         */
+        function heldRounds(frame, first) {
+          for (const [sessionId, round] of heldHere) if (!roundOpen(round, frame)) heldHere.delete(sessionId)
+          const rounds = [...roundsOf(frame).filter((round) => round.queuedCount > 0), ...heldHere.values()]
+          return rounds.filter((round, at) => round.sessionId !== first?.sessionId && roundOpen(round, frame)
+            && rounds.findIndex((other) => other.sessionId === round.sessionId) === at)
+        }
+        /**
+         * The rounds a close still has to send after the pending one (C03): core holds answers per issuer round (C02) and
+         * closes one round per request, so a close of the deck sends each holding round's close in turn, through the one
+         * pending slot (its Retry and replay unchanged); a round holding nothing is not closed and stays as it is.
+         * Memory only: a reload keeps the pending close (readPending), not the rest, whose held answers then wait,
+         * counted in the queue line, for the next close.
+         */
+        let sweep = []
+        function closeNext() {
+          const { pending, posting, finishing } = store.get()
+          // Without a live frame the rest waits (follow resumes it on recovery) rather than being judged closed.
+          if (pending || posting || finishing || liveFrame() === null) return false
+          for (let round = sweep.shift(); round; round = sweep.shift()) {
+            if (!roundOpen(round)) continue
+            store.set({ pending: closeIntent(round) })
+            return finishRound()
+          }
+          return true
+        }
 
         // Only a dismissal or closeHeldRound creates a close intent. The body must be replayed
         // first if the answer response was lost, even when its card has disappeared.
         async function finishRound() {
           const { pending, posting, finishing } = store.get()
-          const round = liveRound()
-          if (!pending?.close || pending.body || posting || finishing || !round) return false
+          const frame = liveFrame()
+          if (!pending?.close || pending.body || posting || finishing || !frame) return false
           const { sessionId, deckId } = pending
-          if (round.deckId !== deckId) {
+          if (!roundOpen(pending, frame)) {
             store.set({ pending: null })
-            return true
+            return closeNext()
           }
           store.set({ finishing: true })
           const reply = await kit.press(ASKS_UI.deckClose, { sessionId, deckId })
           if (store.get().pending !== pending) return accepted(reply)
           const done = accepted(reply)
+          if (done) heldHere.delete(sessionId)
           store.set({ finishing: false, pending: done ? null : pending,
-            closedDeck: done && reply.body.closed ? deckId : store.get().closedDeck })
-          return done
+            closedDecks: done && reply.body.closed ? closedWith(deckId) : store.get().closedDecks })
+          return done ? closeNext() : false
         }
 
         /** One send guard spans attachment capture, optimistic removal and durable acceptance.
@@ -192,23 +239,28 @@ window.__ModuleLoader__.load({
         async function post(kind, prepare, draft = null, retry = null) {
           const key = retry?.key ?? frontKey()
           const entry = entryOf(key)
-          const round = liveRound()
+          const frame = liveFrame()
           const state = store.get()
-          if (!round || state.posting || state.pending !== retry || state.finishing) return false
-          if (!retry && (!entry?.answerable || !entry.card.version || entry.deckId !== round.deckId
+          if (!frame || state.posting || state.pending !== retry || state.finishing) return false
+          if (!retry && (!entry?.answerable || !entry.card.version || !roundOpen(roundOfEntry(entry), frame)
             || (kind === EXIT.skip && entry.card.requiresAnswer))) return false
-          const { sessionId, deckId } = retry ?? { sessionId: round.managerSessionId, deckId: round.deckId }
-          const posting = Object.freeze({ key, sessionId, deckId })
+          // The issuer round the body names (C03): the expanded card's, or for a retry the one its kept body was built for,
+          // never rebuilt from what is in front now. The composer that sent it is this conversation's (`scope`).
+          const { sessionId, deckId } = retry ?? roundOfEntry(entry)
+          const scope = state.draftScope
+          const posting = Object.freeze({ key, scope, sessionId, deckId })
           store.set({ posting, pickWarning: null })
           let taken = false
           let reply
+          // A close in hand whose answer closed its own round itself: the rest of that close (sweep) still goes.
+          let swept = false
           try {
-            holdComposer(sessionId, true)
+            holdComposer(scope, true)
             if (retry && entry && entry.deckId === deckId && entry.card.version === retry.body.cards[0].version) {
               store.set({ sending: Object.freeze([...state.sending, key]) })
             } else if (!retry) {
               const body = await prepare(entry)
-              if (!body || store.get().posting !== posting || liveRound()?.deckId !== deckId
+              if (!body || store.get().posting !== posting || !roundOpen({ sessionId, deckId })
                 || frontKey() !== key || !answersAlike(entry, entryOf(key))) return false
               store.set({ pending: { sessionId, deckId, key, draft, body, close: Boolean(store.get().pending?.close) } })
               rotate(1, [key], kind === EXIT.answer && !M.reduced())
@@ -219,18 +271,21 @@ window.__ModuleLoader__.load({
             if (taken || refused(reply)) {
               const pending = store.get().pending
               const closed = taken && reply.body.closed
+              if (closed) heldHere.delete(sessionId)
+              else if (taken) heldHere.set(sessionId, Object.freeze({ sessionId, deckId }))
               store.set({ pending: !closed && pending.close ? closeIntent(pending) : null,
-                closedDeck: closed ? deckId : store.get().closedDeck })
+                closedDecks: closed ? closedWith(deckId) : store.get().closedDecks })
               // A refused card normally returns with its draft. If withdrawn during the post,
               // retire its captured content without also discarding later edits.
               if (draft && boundTo(key) && (taken || !store.get().order.includes(key))) {
-                retiring.set(sessionId, draft)
-                store.unbind(sessionId, key)
+                retiring.set(scope, draft)
+                store.unbind(scope, key)
               }
-              if (closed && pending.close) hide()
+              swept = closed && pending.close
+              if (swept) hide()
             }
           } finally {
-            try { holdComposer(sessionId, false) } finally {
+            try { holdComposer(scope, false) } finally {
               if (store.get().posting === posting) {
                 if (reply) store.posted(key, taken ? null : reply)
                 else store.set({ posting: null })
@@ -238,6 +293,8 @@ window.__ModuleLoader__.load({
                 if (pending?.close) {
                   hide()
                   if (!pending.body) await finishRound()
+                } else if (swept) {
+                  await closeNext()
                 } else if (taken && !visibleOrder().length) {
                   closeAfter()
                   closeHeldRound(posting)
@@ -540,7 +597,7 @@ window.__ModuleLoader__.load({
           if (lapsedChoice(entry?.question, chosen, draft, entry?.kind)) store.set({ chosen: null })
         }
         /** Whether an answer sent from `sessionId`'s composer is still being posted (the send guard holds). */
-        const posting = (sessionId) => store.get().posting?.sessionId === sessionId
+        const posting = (sessionId) => store.get().posting?.scope === sessionId
 
         const open = () => store.set({ open: true, closing: false, arrived: 0 })
         const finish = () => store.set({ open: false, closing: false })
@@ -561,31 +618,37 @@ window.__ModuleLoader__.load({
         // (held answers go out by closeHeldRound). Keep the expanded card during capture.
         function close() {
           const { posting, pending, finishing, open, closing } = store.get()
-          const round = liveRound()
-          if (closing || finishing || (!open && !pending && !round?.queuedCount)) return
-          if (!round) { hide(); return }
-          if (!pending?.close) store.set({ pending: pending ? { ...pending, close: true }
-            : closeIntent(posting ?? { sessionId: round.managerSessionId, deckId: round.deckId }) })
+          const frame = liveFrame()
+          if (closing || finishing || (!open && !pending && (frame === null || !heldRounds(frame).length))) return
+          if (!frame) { hide(); return }
+          if (!pending?.close) {
+            // The round in hand (an answer posting, or one kept for Retry) closes first, then every other holding round (sweep).
+            const first = pending ?? posting
+            sweep = heldRounds(frame, first)
+            if (first) store.set({ pending: { ...(pending ?? closeIntent(first)), close: true } })
+          }
           if (posting) return
           hide()
-          return retry()
+          return store.get().pending ? retry() : closeNext()
         }
 
         /**
          * Sends the held answers without a control to press (the owner, 2026-12-16: the Finish round button is gone,
          * sending is a hidden mechanism), only once the deck the owner answered from is empty. Core keeps each taken
-         * answer as a non-waking event and wakes the manager when the round closes, so a close after every answer
+         * answer as a non-waking event and wakes the round's issuer when it closes, so a close after every answer
          * sent the round card by card (2026-12-16). `round` ({sessionId, deckId}): the post whose answer core just
          * took with closed:false, which itself proves answers are held, so the frame's queuedCount (it can lag that
-         * reply) is not consulted; closed:true marked the deck closed and liveRound refuses it, so no second close
-         * goes. A frame never calls this: a tab whose stack is closed sends nothing on a frame. A failed close keeps
-         * its Retry (failedOf) and is not repeated here, so a refused close never loops.
+         * reply) is not consulted; closed:true marked that round closed (closedDecks) and roundOpen skips it, so no second
+         * close goes. A frame never calls this: a tab whose stack is closed sends nothing on a frame. A failed close keeps
+         * its Retry (failedOf) and is not repeated here, so a refused close never loops. With the deck empty, every other
+         * round the frame names (one holding answers, C03) closes after it, in turn (sweep).
          */
-        function closeHeldRound({ sessionId, deckId }) {
+        function closeHeldRound(round) {
           const state = store.get()
-          if (liveRound()?.deckId !== deckId || state.posting || state.finishing || failedOf(state)) return
-          store.set({ pending: closeIntent({ sessionId, deckId }) })
-          void finishRound()
+          const frame = liveFrame()
+          if (state.posting || state.finishing || failedOf(state) || frame === null) return
+          sweep = [round, ...heldRounds(frame, round)]
+          void closeNext()
         }
 
         let connected = false
@@ -603,17 +666,26 @@ window.__ModuleLoader__.load({
           if (!usable) return
           lastEntries = entriesOf(frame, frame.managerSessionId)
           if (switched && store.get().draftScope !== null) finish()
+          // Rounds known held, and a close's rest, belong to the conversation left.
+          if (switched) { sweep = []; heldHere.clear() }
           releaseAttachments(store.scope(frame.managerSessionId))
           releaseAttachments(store.follow(lastEntries))
           store.adopt(lastEntries)
+          // A closed round the frame no longer names is over: its issuer moved on to a new round id.
+          const named = store.get().closedDecks.filter((deckId) => roundsOf(frame).some((round) => round.deckId === deckId))
+          if (named.length !== store.get().closedDecks.length) store.set({ closedDecks: Object.freeze(named) })
           const state = store.get()
           // Nothing left to answer here (answered elsewhere, withdrawn): the window closes.
           if (state.open && !visibleOrder(state).length && !state.posting) finish()
-          if (!state.pending || state.posting) return
+          if (state.posting) return
+          // A close's rest held back while the stream was down (closeNext) goes on once it is back.
+          if (!state.pending) { if (recover) void closeNext(); return }
           // A second tab can end the round before this tab's close response arrives.
-          // Do not block the new round on that response or close it by accident.
-          if (!state.pending.body && state.pending.deckId !== frame.deckId) store.set({ pending: null, finishing: false })
-          else if (recover && state.pending.close && !state.finishing) void retry()
+          // Do not block the new round on that response or close it by accident; the rest of the close goes on.
+          if (!state.pending.body && roundIdOf(frame, state.pending.sessionId) !== state.pending.deckId) {
+            store.set({ pending: null, finishing: false })
+            void closeNext()
+          } else if (recover && state.pending.close && !state.finishing) void retry()
         }
         /**
          * The controller owns the frame → store sync for both slot trees, but only while one of them is
@@ -932,7 +1004,8 @@ window.__ModuleLoader__.load({
         }
         return function FishballAsks({ sessionId, renderSlot, inputActions, useInput }) {
           const { lang, copy, frame, health, state, entries, shown } = useDeckView(deck, sessionId)
-          const live = health === kit.HEALTH.live && Boolean(frame.deckId) && frame.deckId !== state.closedDeck
+          // Whether the stream can answer at all; a closed round locks only its own cards (the window's `locked`).
+          const live = health === kit.HEALTH.live && Boolean(frame.deckId)
           const own = Boolean(sessionId) && sessionId === frame.managerSessionId
           // A new entry while the deck is closed lights the amber dot until it opens (v2 ①); never the
           // first frame of a newly shown conversation.
@@ -1092,8 +1165,9 @@ window.__ModuleLoader__.load({
       // Only core's live frame counts accepted answers. A retry stays reachable even
       // when the last card has already left the frame or only passive rows remain.
       function queueLine(deck, { copy, frame, state, health }) {
-        const { pending, finishing, closedDeck } = state
-        const count = frame.queuedCount
+        const { pending, finishing, closedDecks } = state
+        // Every issuer's held answers (C03): one line for the deck, whoever they answer.
+        const count = queuedOf(frame)
         const failed = failedOf(state)
         const refresh = !frame.deckId && health === kit.HEALTH.live
         if (!count && !failed && !finishing && !refresh) return null
@@ -1102,7 +1176,7 @@ window.__ModuleLoader__.load({
           count ? h('span', null, copy.queued(count)) : null,
           note ? h('span', null, note) : null,
           // The only control here: held answers go out by themselves (closeHeldRound), never by a press.
-          failed && !refresh && frame.deckId !== closedDeck ? h(kit.ui.Button, {
+          failed && !refresh && !closedDecks.includes(pending.deckId) ? h(kit.ui.Button, {
             type: 'button', size: 'sm', variant: 'outline', disabled: health !== kit.HEALTH.live,
             [HOOK.retry]: true, onClick: deck.retry,
           }, copy.retry) : null)
@@ -1116,7 +1190,6 @@ window.__ModuleLoader__.load({
           // The manager moved to another conversation (history trim): this window closes; the pile there reopens it.
           React.useEffect(() => { if (frame.managerSessionId != null && frame.managerSessionId !== sessionId) deck.store.set({ open: false }) }, [frame.managerSessionId, sessionId])
           const stale = health !== kit.HEALTH.live
-          const locked = stale || state.closing || !frame.deckId || frame.deckId === state.closedDeck || state.pending !== null || state.finishing
           const status = queueLine(deck, { copy, frame, state, health })
           const refs = { root: React.useRef(null), sheet: React.useRef(null), stack: React.useRef(null), ghosts: React.useRef(null), scroll: React.useRef(null),
             pile: React.useRef(null), outline: React.useRef(null), seal: React.useRef(null) }
@@ -1268,6 +1341,9 @@ window.__ModuleLoader__.load({
           // The expanded card (expandedKeyOf), never a front of the window's own reckoning.
           const front = shown.find((entry) => entry.key === expandedKeyOf(state))
           const frontKey = front?.key
+          // A closed round, or none named yet, locks only its own issuer's cards (C03): another issuer's card stays answerable.
+          const roundLocked = front?.answerable === true && (!front.deckId || state.closedDecks.includes(front.deckId))
+          const locked = stale || state.closing || !frame.deckId || roundLocked || state.pending !== null || state.finishing
           // A projected review owns a question slot; a contributed review uses the owner's chat.
           // Until the composer is rebound, never show the previous slot's draft on the new front.
           const text = deck.boundTo(front?.row ? ASKS_UI.home : frontKey) ? composer.draft : ''
