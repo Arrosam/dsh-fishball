@@ -38,8 +38,6 @@
  * (check / workSession / start answer / attach answer) x (epoch changed or not).
  */
 import assert from 'node:assert/strict'
-import { mkdtemp } from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { after, before, test } from 'node:test'
@@ -532,7 +530,8 @@ test('W02-G a task Session created through fishballInstance.taskSessions.create 
   const { view } = await freshTarget('g')
   const mainBefore = await W.h.call('w02ToolNames', { sessionId: W.main })
   const wanted = WORK_TOOLS.map((raw) => nameOf(view, raw))
-  const created = await W.h.call('w02CreateTask', { cwd: await mkdtemp(path.join(os.tmpdir(), 'fbtest-w02-g-')), taskId: W02.task.G })
+  // S04: create({taskId, brief}); core binds G through this world's port before the brief's first turn.
+  const created = await W.h.call('w02CreateTask', { taskId: W02.task.G })
   assert.equal(created.ok, true, 'the board creates a task Session: ' + json(created))
   const offered = await waitNames(created.sessionId, wanted)
   for (const raw of W02.withheld) assert.equal(offered.includes(nameOf(view, raw)), false, raw + ' is not offered to the task')

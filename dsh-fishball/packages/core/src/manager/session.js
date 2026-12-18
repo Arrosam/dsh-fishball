@@ -33,7 +33,7 @@ const MANAGER_SESSION = Object.freeze({
   /** The legacy Fishball session-id prefix, kept so the log is recognisable beside older ones. */
   sessionPrefix: 'session-fishball-',
   /** The durable record and the session's own folder, both under `<home>/fishball/`. */
-  record: Object.freeze({ directory: 'fishball', file: 'chat.json', cwd: 'assistant', tempSuffix: '.tmp', encoding: 'utf8' }),
+  record: Object.freeze({ directory: 'fishball', file: 'chat.json', cwd: 'assistant', tempSuffix: '.tmp', encoding: 'utf8', retiring: 'retiring' }),
   limits: Object.freeze({
     // A writer that still holds the log (a restart racing the old process) is waited for briefly,
     // as the legacy lifecycle does: 4 attempts 200 ms apart.
@@ -41,7 +41,7 @@ const MANAGER_SESSION = Object.freeze({
     resumeRetryMs: 200,
     directoryMode: 0o700,
     recordFileMode: 0o600,
-    // The record holds one session id; anything larger is not ours.
+    // The record holds main's id and a short list of earlier main ids still to archive; anything larger is not ours.
     recordChars: 4096,
     // Bounds the unexpected-error detail a failed workspace attach or model apply logs.
     detailChars: 300,
@@ -63,8 +63,8 @@ const MANAGER_SESSION = Object.freeze({
    * Clear (owner, 2026-12-10): the running turn is cancelled without keepInbox, as DSH's own archive
    * stop does (dsh-agent `workspace/session-stop`), so queued input is discarded rather than waking
    * the archived session later. The cause is a hook's, not the user's: a user cancel reads as the
-   * owner's Stop (fishball-shared turnOutcomeOf), which a clear is not. Every earlier session is
-   * archived with DSH's stopActivity, which also stops its jobs and subagents.
+   * owner's Stop (fishball-shared turnOutcomeOf), which a clear is not. Every earlier main session
+   * is archived with DSH's stopActivity, which also stops that session's own jobs and subagents.
    */
   clear: Object.freeze({
     status: 'running',
@@ -101,6 +101,8 @@ const MANAGER_SESSION = Object.freeze({
     modelFailed: 'Fishball session %s could not apply its model (%s: %s)',
     restartRequired: 'Fishball session %s needs a quiescent restart before changing its presentation',
     archiveFailed: 'Fishball session %s could not be archived (%s: %s); the next clear tries again',
+    retiringUnsaved: 'the manager session record could not drop archived sessions (%s: %s); the next clear archives them again',
+    retiringDropped: 'Fishball session %s will not be retried for archive after a restart: the record has no room for it',
   }),
   message: Object.freeze({
     prefix: 'fishball manager session: ',
@@ -202,6 +204,16 @@ function composePresentation(agentCtx, live, logger, options) {
 }
 
 /**
+ * Fishball's own folder under DSH's profile home, `<home>/fishball` (the manager's record and folder, and each task's
+ * folder, task-handoff.js), or undefined while the profile has no absolute home.
+ * @param {object} ctx - a Cordis context; `profileContext` is read now.
+ */
+export function fishballDirectoryOf(ctx) {
+  const home = ctx.get(MANAGER_SESSION.services.profileContext)?.home
+  return typeof home === 'string' && path.isAbsolute(home) ? path.join(home, MANAGER_SESSION.record.directory) : undefined
+}
+
+/**
  * Create the Fishball manager session over one row context.
  *
  * @param {object} ctx - the owning row's Cordis context. `ctx.get` reads agents, profileContext,
@@ -236,11 +248,10 @@ export function createManagerSession(ctx, options) {
   if (typeof setup !== 'function' || typeof published !== 'function' || typeof model !== 'function') {
     throw usage(MANAGER_SESSION.message.options)
   }
-  const profile = ctx.get(MANAGER_SESSION.services.profileContext)
-  if (typeof profile?.home !== 'string' || !path.isAbsolute(profile.home)) throw usage(MANAGER_SESSION.message.home)
+  const directory = fishballDirectoryOf(ctx)
+  if (directory === undefined) throw usage(MANAGER_SESSION.message.home)
   const logger = options.logger ?? (typeof ctx.logger === 'function' ? ctx.logger(MANAGER_SESSION.logger) : undefined)
   const { limits, services } = MANAGER_SESSION
-  const directory = path.join(profile.home, MANAGER_SESSION.record.directory)
   const recordPath = path.join(directory, MANAGER_SESSION.record.file)
   const cwd = path.join(directory, MANAGER_SESSION.record.cwd)
   const listeners = new Set()
@@ -273,6 +284,12 @@ export function createManagerSession(ctx, options) {
   // The id a clear recorded and no Session has yet: its open creates rather than resumes, so a
   // fresh session is not reported as a lost log (resumeSession's `recreated`).
   let unborn
+  // Earlier main ids whose archive is not yet confirmed (S06): each clear's old id until its archive
+  // succeeds. The record is the one proof that a Session is main's (no id prefix classifies one,
+  // task-session.js), so these are the only ids a clear stops, archives or retries; a task Session
+  // in the same workspace is never among them. Durable in the record, so a crash before the archive
+  // or a failed archive is retried by the next clear, after a restart too.
+  let retiring = []
 
   /**
    * X1 (manager.sessionId(), GET api/fishball/session) names the manager only once it is
@@ -381,11 +398,25 @@ export function createManagerSession(ctx, options) {
    * Write the record before the Session exists, as the legacy lifecycle does: a crash between
    * the two must not make the next start create a second Session.
    */
-  async function record(id) {
+  async function record(id, retired = []) {
     await mkdir(directory, { recursive: true, mode: limits.directoryMode })
     const temp = recordPath + MANAGER_SESSION.record.tempSuffix
-    await writeFile(temp, JSON.stringify({ sessionId: id }) + '\n', { mode: limits.recordFileMode })
+    await writeFile(temp, recordText(id, retired), { mode: limits.recordFileMode })
     await rename(temp, recordPath)
+  }
+
+  /**
+   * The record's text: the main id, plus the earlier main ids still to archive when there are any
+   * (the record keeps its legacy `{sessionId}` shape otherwise). readRecord ignores a record over
+   * limits.recordChars, which would lose the main id itself, so the oldest retiring ids are dropped,
+   * logged, until it fits: losing a retry is recoverable by hand, losing the main id is not.
+   */
+  function recordText(id, retired) {
+    for (let kept = retired; ; kept = kept.slice(1)) {
+      const text = JSON.stringify(kept.length === 0 ? { sessionId: id } : { sessionId: id, [MANAGER_SESSION.record.retiring]: kept }) + '\n'
+      if (kept.length === 0 || text.length <= limits.recordChars) return text
+      logger?.warn(MANAGER_SESSION.log.retiringDropped, kept[0])
+    }
   }
 
   async function readRecord() {
@@ -407,7 +438,10 @@ export function createManagerSession(ctx, options) {
       logger?.warn(MANAGER_SESSION.log.recordNoSession)
       return
     }
-    return parsed.sessionId
+    // A legacy record has no retiring list; a malformed one only loses its retries, never the main id.
+    const listed = parsed[MANAGER_SESSION.record.retiring]
+    const retired = Array.isArray(listed) ? listed.filter((id) => typeof id === 'string' && id !== '' && id !== parsed.sessionId) : []
+    return { sessionId: parsed.sessionId, retiring: [...new Set(retired)] }
   }
 
   /**
@@ -775,28 +809,33 @@ export function createManagerSession(ctx, options) {
 
   /**
    * Archive `id` with DSH's own archive (meow-memory's dream sweep and DSH's schedules skip
-   * archived sessions, so nothing wakes it again). An id DSH never stored is not an error: the
-   * record can name a Session whose first create failed. Any other failure is logged and does not
-   * undo the clear; a workspace member is tried again by the next clear, a Session outside the
-   * workspace (its attach failed, or its home moved) is not.
+   * archived sessions, so nothing wakes it again) and report whether it is done. An id DSH never
+   * stored is done: the record can name a Session whose first create failed. Any other failure is
+   * logged and does not undo the clear; the id stays retiring, so the next clear tries it again.
+   * DSH resolves an id already archived without writing or stopping anything, so a retry is safe.
    */
   async function archive(registry, id) {
     try {
       await registry[MANAGER_SESSION.registryArchive](id, MANAGER_SESSION.clear.archive)
     } catch (error) {
-      if (error?.name === MANAGER_SESSION.clear.unknownSession) return
+      if (error?.name === MANAGER_SESSION.clear.unknownSession) return true
       const detail = failureDetail(error)
       logger?.warn(MANAGER_SESSION.log.archiveFailed, id, detail.name, detail.message)
+      return false
     }
+    return true
   }
 
   /**
    * Stop and await idle, commit the new id, fence the outgoing composition, then archive.
    * The record moves before the archive: a crash in between leaves the record on the new id and the
-   * old Session unarchived in the manager's workspace (the next clear archives it), never a record
-   * that names an archived Session. "Every earlier session" is the old record's Session plus every
-   * member of the workspace over the manager's folder (earlier builds' history-trim sessions were
-   * attached there too); the new Session does not exist yet, so it is never among them.
+   * old Session unarchived but still listed as retiring (the next clear archives it), never a record
+   * that names an archived Session. Only main's identity rotates (S06): the turn stopped, the
+   * publication withdrawn and the Sessions archived are the old main id and earlier main ids still
+   * retiring, never another member of the manager's workspace. That workspace can hold Sessions
+   * Fishball cannot prove are main's (a task's, or one the owner opened there), and archiving one
+   * would stop a task that must go on running. The new Session does not exist yet, so it is never
+   * among them.
    */
   async function switchSession() {
     const registry = requireRegistry(MANAGER_SESSION.registryArchive)
@@ -806,19 +845,32 @@ export function createManagerSession(ctx, options) {
     if (closed || old !== sessionId) unavailable()
     // I0: no mutation of the old publication or ledger until rename succeeds.
     const next = newSessionId()
+    const retired = [...new Set([...retiring, old])].filter((id) => id !== undefined)
     let writeFailure
-    try { await record(next) } catch (error) {
+    try { await record(next, retired) } catch (error) {
       // A lost rename acknowledgement is still a commit. Only a confirmed
       // new id permits retirement; preserve the reported error for the caller.
-      if (await readRecord() !== next) throw error
+      if ((await readRecord())?.sessionId !== next) throw error
       writeFailure = error
     }
     sessionId = unborn = next
     unpublish()
     announce()
-    const workspace = await managerWorkspace(registry)
-    for (const id of new Set([old, ...workspace.sessionIds])) {
-      if (id !== undefined && id !== sessionId) await archive(registry, id)
+    const failed = []
+    for (const id of retired) {
+      if (!await archive(registry, id)) failed.push(id)
+    }
+    retiring = failed
+    // Shrink the durable list to what is still unarchived, so a settled clear leaves the plain
+    // `{sessionId}` record. A failed rewrite only keeps archived ids listed: DSH resolves their
+    // repeated archive without stopping anything, unless the owner unarchived one meanwhile.
+    if (failed.length < retired.length) {
+      try {
+        await record(next, failed)
+      } catch (error) {
+        const detail = failureDetail(error)
+        logger?.warn(MANAGER_SESSION.log.retiringUnsaved, detail.name, detail.message)
+      }
     }
     if (writeFailure) throw writeFailure
   }
@@ -901,7 +953,7 @@ export function createManagerSession(ctx, options) {
     if (started) return
     const saved = await readRecord()
     if (closed || started) return
-    if (saved !== undefined) sessionId = saved
+    if (saved !== undefined) ({ sessionId, retiring } = saved)
     // DSH releases queued work after this hook, so mount every Fishball contribution here, not
     // just the persona. Recovery can wake the agent and must stay outside factory maintenance.
     stopWatchingAgents = ctx.on?.(MANAGER_SESSION.agentCreated, async ({ agent: live, signal }) => {
