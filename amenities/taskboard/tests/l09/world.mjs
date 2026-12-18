@@ -57,6 +57,7 @@ export function createFakeCore(state, spec = {}) {
     withdrawTask: { mode: CORE_MODE.ok, ...(spec.withdrawTask ?? {}) },
     stopActivity: { mode: CORE_MODE.ok, ...(spec.stopActivity ?? {}) },
     bridge: { holdOps: [], ...(spec.bridge ?? {}) },
+    reopen: { mode: 'unexpected', ...(spec.reopen ?? {}) },
   }
   const calls = { archive: [], archiveTask: [], withdrawTask: [], withdrawInput: [], restoreInput: [], stopActivity: [], bridge: [], reopen: [] }
   const recordArchived = (taskId, sessionId) => {
@@ -135,7 +136,14 @@ export function createFakeCore(state, spec = {}) {
   if (options.stopActivity.mode !== CORE_MODE.absent) taskSessions.stopActivity = stopActivity
   taskSessions.withdrawInput = withdrawInput
   taskSessions.restoreInput = restoreInput
-  taskSessions.reopen = async (request) => { calls.reopen.push(clone(request)); return { ok: false, code: 'fbtest-l09-unexpected-reopen' } }
+  taskSessions.reopen = async (request) => {
+    calls.reopen.push(clone(request))
+    if (options.reopen.mode !== 'ok') return { ok: false, code: 'fbtest-l09-unexpected-reopen' }
+    return {
+      ok: true, taskId: request?.taskId, sessionId: request?.sessionId,
+      generation: typeof request?.generation === 'number' ? request.generation + 1 : 2,
+    }
+  }
 
   const taskCards = Object.freeze({ withdrawTask })
   const bridgeHolds = []
