@@ -133,5 +133,7 @@ export const CODE = Object.freeze({
   reviewRequired: 'REVIEW_REQUIRED',
   /** L03: the owner's approval closed the task but its task Session archive did not complete or verify. */
   archiveIncomplete: 'TASK_ARCHIVE_INCOMPLETE',
+  /** L08: the owner's reopen could not restore the closed task's original Session; the card stays closed. */
+  reopenFailed: 'TASK_REOPEN_FAILED',
   ...TRANSITION_CODE,
 })

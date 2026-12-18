@@ -21,6 +21,7 @@ import { TASK_BRIEF } from '../../contracts/constants.js'
 import { fishballDirectoryOf } from './session.js'
 import { isTaskId } from './roles.js'
 import { TASK_SESSION, TaskSessionError, reservedTaskSessionId } from './task-session.js'
+import { TASK_SESSIONS } from './task-sessions-member.js'
 import { briefAdmittedIn, briefCredentialIn, createTaskBriefGate, taskBriefMessage } from './task-brief-gate.js'
 
 export const TASK_HANDOFF = Object.freeze({
@@ -45,6 +46,10 @@ export const TASK_HANDOFF = Object.freeze({
     disposeFailed: 'a task session that could not be bound was not disposed (%s)',
     reattachFailed: 'a waiting input could not be put back after the brief (%s)',
     reportFailed: 'the task brief admission could not be reported to the board (%s)',
+    reopenMismatch: 'the task session no longer matches the task board binding and generation',
+    reopenLogUnavailable: 'the original task session log cannot be read in this composition',
+    reopenLogUnreadable: 'the original task session log could not be read or does not belong to this task',
+    reopenResumeFailed: 'the original task session could not be resumed',
   }),
 })
 
@@ -205,6 +210,80 @@ export function createTaskHandoff(ctx, { sessions, port, gate = createTaskBriefG
   }
 
   /**
+   * L07/L08: validate a controlled owner reopen against the held board's closed old generation and the stored log.
+   * This runs before unarchiving so a missing or foreign log fails without touching DSH's archive state.
+   */
+  async function checkReopen({ taskId, sessionId, generation } = {}) {
+    if (!isFolderName(taskId) || typeof sessionId !== 'string' || !sessionId.startsWith(TASK_SESSION.sessionPrefix) || !Number.isSafeInteger(generation)) {
+      throw new TaskSessionError(TASK_SESSIONS.reopenError.mismatch, TASK_HANDOFF.text.reopenMismatch)
+    }
+    const held = port()
+    if (typeof held?.taskSessionIdFor !== 'function' || typeof held?.taskIdForSession !== 'function' || typeof held?.taskStanding !== 'function') {
+      throw new TaskSessionError(TASK_SESSIONS.reopenError.unavailable, TASK_HANDOFF.text.unavailable)
+    }
+    let bound, owner, standing
+    try { bound = held.taskSessionIdFor(taskId); owner = held.taskIdForSession(sessionId); standing = held.taskStanding(taskId) }
+    catch { throw new TaskSessionError(TASK_SESSIONS.reopenError.unavailable, TASK_HANDOFF.text.reopenMismatch) }
+    if (bound !== sessionId || owner !== taskId || standing === null || standing === undefined
+      || standing.taskSessionId !== sessionId || standing.generation !== generation || standing.closing === true) {
+      throw new TaskSessionError(TASK_SESSIONS.reopenError.mismatch, TASK_HANDOFF.text.reopenMismatch)
+    }
+    let evidence
+    try { evidence = await storedEvidence(sessionId) }
+    catch (error) {
+      const code = error?.name === TASK_HANDOFF.error.logMissing ? TASK_SESSIONS.reopenError.logMissing : TASK_SESSIONS.reopenError.logUnreadable
+      throw new TaskSessionError(code, TASK_HANDOFF.text.reopenLogUnreadable)
+    }
+    if (!evidence.available) throw new TaskSessionError(TASK_SESSIONS.reopenError.logUnavailable, TASK_HANDOFF.text.reopenLogUnavailable)
+    if (!evidence.exists) throw new TaskSessionError(TASK_SESSIONS.reopenError.logMissing, TASK_HANDOFF.text.reopenLogUnreadable)
+    try { await verifyHeader(evidence.header, sessionId, path.join(tasksFolder(), taskId)) }
+    catch { throw new TaskSessionError(TASK_SESSIONS.reopenError.logUnreadable, TASK_HANDOFF.text.reopenLogUnreadable) }
+    if (!briefCredentialIn(evidence.events, taskId)) {
+      throw new TaskSessionError(TASK_SESSIONS.reopenError.logUnreadable, TASK_HANDOFF.text.reopenLogUnreadable)
+    }
+  }
+
+  /**
+   * L07/L08: explicitly load the original stored Session under its own id, never creating a replacement. An Agent
+   * still live from before the close is disposed first so the persisted log is the evidence and the write claim is
+   * free; the role setup applies main's current model before this resolves. The caller has already unarchived it.
+   */
+  async function resumeReopen(request = {}) {
+    await checkReopen(request)
+    const { taskId, sessionId } = request
+    const live = liveOf(sessionId)
+    if (live !== undefined) {
+      const handle = handles.get(sessionId)
+      if (handle === undefined || handle.agent !== live) {
+        throw new TaskSessionError(TASK_SESSIONS.reopenError.resumeFailed, TASK_HANDOFF.text.reopenResumeFailed)
+      }
+      try { await handle.dispose() }
+      catch { throw new TaskSessionError(TASK_SESSIONS.reopenError.resumeFailed, TASK_HANDOFF.text.reopenResumeFailed) }
+      handles.delete(sessionId)
+      if (liveOf(sessionId) !== undefined) {
+        throw new TaskSessionError(TASK_SESSIONS.reopenError.resumeFailed, TASK_HANDOFF.text.reopenResumeFailed)
+      }
+    }
+    if (typeof sessions?.resume !== 'function') {
+      throw new TaskSessionError(TASK_SESSIONS.reopenError.unavailable, TASK_HANDOFF.text.unavailable)
+    }
+    let resumed
+    try { resumed = await resumeSession(taskId, sessionId) }
+    catch (error) {
+      const code = error?.name === TASK_HANDOFF.error.logMissing ? TASK_SESSIONS.reopenError.logMissing : TASK_SESSIONS.reopenError.resumeFailed
+      throw new TaskSessionError(code, TASK_HANDOFF.text.reopenResumeFailed)
+    }
+    try {
+      const events = await eventsOf(resumed)
+      if (resumed?.id !== sessionId || !briefCredentialIn(events, taskId)) throw new Error(TASK_HANDOFF.text.reopenResumeFailed)
+    } catch {
+      await disposeOwned(sessionId)
+      throw new TaskSessionError(TASK_SESSIONS.reopenError.resumeFailed, TASK_HANDOFF.text.reopenResumeFailed)
+    }
+    return { ok: true, taskId, sessionId }
+  }
+
+  /**
    * Put the brief at the head of a published Session's next waking turn, without duplicating an admitted or
    * pending copy. A restored pending input must not run before the brief, so messages waiting in the inbox
    * are taken out for the brief's waking turn and appended back after it (next turn), in their order.
@@ -340,5 +419,5 @@ export function createTaskHandoff(ctx, { sessions, port, gate = createTaskBriefG
     return { sessionId: done.sessionId, admitted: done.admitted, state: done.state }
   }
 
-  return Object.freeze({ create, reserve, ensure, resumeForTask })
+  return Object.freeze({ create, reserve, ensure, resumeForTask, checkReopen, resumeReopen })
 }

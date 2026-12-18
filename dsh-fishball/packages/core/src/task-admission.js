@@ -37,6 +37,7 @@ export const TASK_ADMISSION = Object.freeze({
     refused: 'task delivery refused for session %s (%s)',
     inboxPurged: 'task session %s: %d input(s) removed while %s',
   }),
+  message: Object.freeze({ grant: 'a reopen grant needs a task id, a session id and two safe-integer generations' }),
 })
 
 /** A refusal thrown at a boundary that cannot return a value (schedule resolution, agent input, resume). */
@@ -73,6 +74,8 @@ const isTaskSessionId = (sessionId) => typeof sessionId === 'string' && sessionI
  */
 export function createTaskAdmission({ port, archived = () => false }) {
   const heldPort = () => { try { return port() } catch { return undefined } }
+  /** One in-flight controlled owner reopen per task Session: only its `agent/created` admission may use it. */
+  const reopenGrants = new Map()
   function standingOf(taskId) {
     const held = heldPort()
     if (typeof held?.taskStanding !== 'function') return { error: TASK_ADMISSION.reason.absent }
@@ -110,7 +113,7 @@ export function createTaskAdmission({ port, archived = () => false }) {
     return isTaskSessionId(sessionId)
   }
   /** Admit input directed at `sessionId`; `taskSession` marks a known task Session so a lost binding is refused. */
-  function admitSession(sessionId, { generation, taskSession = false } = {}) {
+  function admitSession(sessionId, { generation, taskSession = false, reopening = false } = {}) {
     const knownTask = taskSession || isTaskSessionId(sessionId)
     if (typeof sessionId !== 'string' || sessionId === '') return refused(knownTask ? TASK_ADMISSION.reason.unbound : TASK_ADMISSION.reason.notTask)
     const held = heldPort()
@@ -123,7 +126,32 @@ export function createTaskAdmission({ port, archived = () => false }) {
     if (!isTaskId(taskId)) return refused(knownTask ? TASK_ADMISSION.reason.unavailable : TASK_ADMISSION.reason.notTask)
     const found = standingOf(taskId)
     if (found.error !== undefined) return refused(found.error, { taskId })
+    if (reopening) {
+      const grant = reopenGrants.get(sessionId)
+      if (grant !== undefined && grant.taskId === taskId && found.task.taskSessionId === sessionId
+        && found.task.generation === grant.fromGeneration && found.task.closing !== true) {
+        const archivedState = archivedNow(sessionId)
+        if (archivedState === undefined) return refused(TASK_ADMISSION.reason.unavailable, { taskId })
+        if (archivedState) return refused(TASK_ADMISSION.reason.archived, { taskId })
+        return admitted(taskId, { ...found.task, generation: grant.toGeneration })
+      }
+    }
     return judge(taskId, found.task, { sessionId, generation })
   }
-  return Object.freeze({ admitSession, isTaskSession })
+  /**
+   * Authorise exactly one controlled reopen resume of `sessionId` while the board still shows its closed,
+   * old-generation state. Only the `agent/created` resume boundary asks with `reopening: true`; ordinary
+   * delivery never sees the grant, so the card is not open until the board commits the successful reopen.
+   * @returns {() => void} releases this grant (a newer grant for the same Session is left untouched).
+   */
+  function grantReopen({ taskId, sessionId, fromGeneration, toGeneration } = {}) {
+    if (typeof taskId !== 'string' || taskId === '' || typeof sessionId !== 'string' || sessionId === ''
+      || !Number.isSafeInteger(fromGeneration) || !Number.isSafeInteger(toGeneration) || toGeneration <= fromGeneration) {
+      throw new TypeError(TASK_ADMISSION.message.grant)
+    }
+    const token = Object.freeze({})
+    reopenGrants.set(sessionId, { taskId, fromGeneration, toGeneration, token })
+    return () => { if (reopenGrants.get(sessionId)?.token === token) reopenGrants.delete(sessionId) }
+  }
+  return Object.freeze({ admitSession, isTaskSession, grantReopen })
 }

@@ -42,6 +42,9 @@ export const TASK_SESSION = Object.freeze({
    * prefix classifies a Session: the manager is the id its record names (manager/session.js).
    */
   sessionPrefix: 'session-fishball-task-',
+  /** The generation a card that never recorded one is in; a verified owner reopen advances it (Q04, L07/L08). */
+  firstGeneration: 1,
+  generationStep: 1,
   /**
    * The task Session's own DSH file-sandbox mode (A03, §41.3): the task writes and runs its check script in
    * its folder (the Session's cwd, DSH's workspace-write boundary). Recorded on this Session only, so the

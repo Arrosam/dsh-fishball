@@ -72,7 +72,8 @@ const withoutTaskStop = (doc, taskId) => withTaskWake(doc, taskId, ({ paused: _l
  * a repeated observation, another Session's turn end, the clock or re-mounting the board never lifts it; only the
  * task being told does (owner decision 2026-12-19): the same commit records a non-waking notice (WAKE_TEXT.ownerStopped)
  * for that Session, and its admission lifts the latch (settleFact), as does the owner's own message or card answer
- * admitted there (taskResumed). The task then decides itself whether to go on or ask the owner why. While latched, the
+ * admitted there (taskResumed), or a verified owner reopen starting the next generation (L08 uses taskResumed).
+ * The task then decides itself whether to go on or ask the owner why. While latched, the
  * task's waking records are held (projection), so nothing the board queued, before or after, restarts it.
  * Main's pause stays board-wide.
  */
@@ -84,7 +85,7 @@ function taskStopped(doc, { taskId, sessionId }, at, issue) {
   const next = withTaskWake(doc, taskId, (record) => ({ ...record, paused: { reason: PAUSE_REASON.ownerStop, at, noticeId } }))
   return { ...next, facts: { ...next.facts, [noticeId]: { noticeId, taskIds: [taskId], wake: false, text: WAKE_TEXT.ownerStopped, ...factAddress(task) } } }
 }
-/** The owner's message or card answer admitted in `sessionId`, the Session the board binds `taskId` to, lifts that task's Stop latch (B05). */
+/** The owner's message or card answer admitted in `sessionId`, the Session the board binds `taskId` to, lifts that task's Stop latch (B05); L08 also uses it for a verified reopen. */
 export function taskResumed(doc, taskId, sessionId) {
   if (!boundTask(doc, taskId, sessionId) || !isStopped(doc, taskId)) return {}
   return { doc: withoutTaskStop(doc, taskId) }
@@ -206,7 +207,7 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn }, turn
     // Reopening a procedure already announces the task. Its newly open steps join main's
     // next follow-up, rather than starting separate turns alongside the instruction; a task
     // with its own Session is told of them on its own lane at once instead (B04: its units
-    // never join main's follow-ups), while the reopen instruction itself still goes to main.
+    // never join main's follow-ups), and L08 addresses the reopen instruction itself there too.
     const reopening = ownerKey && facts[ownerKey]?.instruction && followsSteps(task)
     let recovery
     for (const unit of taskUnits(task)) {

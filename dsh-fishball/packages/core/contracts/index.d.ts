@@ -187,6 +187,24 @@ export interface FishballInstance extends FishballTargetBound {
       | { readonly ok: false; readonly code: string; readonly taskId: string; readonly sessionId: string }
     >
     /**
+     * L07/L08: board-only controlled owner reopen of a closed task's original committed Session. `taskId`,
+     * `sessionId` and `generation` are the closed card's binding and generation the owner saw; the held board
+     * must still name exactly that pair and generation, not closing. Core verifies the stored original log (its
+     * header, task folder and first-brief credential) before unarchiving, unarchives through DSH's native
+     * `workspaceRegistry.unarchiveSession`, then explicitly resumes that same ID (never creating a replacement),
+     * applying main's current model selection before resolving. An Agent still live from before the close is
+     * disposed first so the persisted log is loaded again. The next generation is `generation + 1`; ordinary
+     * delivery remains refused while restoration is in doubt because the board has not committed the open card.
+     * Resolves `{ok: true, taskId, sessionId, generation}` after the explicit resume succeeded, or
+     * `{ok: false, taskId, sessionId, code}` with a `TASK_SESSIONS.reopenError` code; it never creates a
+     * replacement Session or queues input. Non-board callers are `wake-invalid` before any read or effect;
+     * blank ids or an invalid generation are `wake-invalid` too.
+     */
+    reopen?(request: { readonly taskId: string; readonly sessionId: string; readonly generation: number }): Promise<
+      { readonly ok: true; readonly taskId: string; readonly sessionId: string; readonly generation: number }
+      | { readonly ok: false; readonly taskId: string; readonly sessionId: string; readonly code: string }
+    >
+    /**
      * S04a: reentrant handoff of one journaled item under its reserved `sessionId` (`reserve` of the same
      * `requestId`/`position`). It reads the actual Session store and history: an admitted brief (its exact
      * message id, source and content in persisted `user/message` history) answers `admitted: true` without
