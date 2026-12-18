@@ -343,7 +343,6 @@ export function registerQuestionCases(sdk) {
   }
   const text = (n) => 'c'.repeat(n)
   for (const [name, build, payload, limit] of [
-    ['customChars', FIXTURE.free, (n) => ({ answers: [{ id: 'free', selected: [], custom: text(n) }] }), L.customChars],
     ['labelChars (a selected label)', (t) => FIXTURE.longLabel(t, L.labelChars), (n) => ({ answers: [{ id: 'long', selected: [text(n)] }] }), L.labelChars],
   ]) {
     for (const [at, n] of [['=', limit], ['+ 1', limit + 1]]) {
@@ -358,6 +357,29 @@ export function registerQuestionCases(sdk) {
       })
     }
   }
+  // C08 (DESIGN §41.1 Q2): an ordinary free-form answer (answers[].custom) has no length bound; the old
+  // customChars = 500 cap is removed, not raised. Review feedback/reason still keep their 500 caps (PLN-12, APR-05).
+  for (const [label, n] of [['501 (the former customChars cap + 1)', 501], ['10,001', 10_001]]) {
+    row(sdk, 'C08-VAL-06', `BVA (answers[].custom length ${label})`, 'accepted; the result is exactly the batch with custom unchanged', async (t) => {
+      const { w, p, sid } = await asking(t)
+      const tx = tok('c08')
+      const r = await questioned(w, p, sid, { text: tx, questions: FIXTURE.free(tx) })
+      const answers = [{ id: 'free', selected: [], custom: text(n) }]
+      assert.deepEqual(await qAnswer(p, r, { answers }), accepted)
+      assert.deepEqual(batchOf(await resultOf(w, sid, r.id)), answers)
+      await free(w, sid)
+    })
+  }
+  row(sdk, 'C08-VAL-06', 'DT (answers[].custom invalid shape)', `custom: false is refused ${REFUSAL.invalidArguments}; the question stays open; a good ordinary answer is then accepted`, async (t) => {
+    const { w, p, sid } = await asking(t)
+    const tx = tok('c08b')
+    const r = await questioned(w, p, sid, { text: tx, questions: FIXTURE.free(tx) })
+    const reply = await qAnswer(p, r, { answers: [{ id: 'free', selected: [], custom: false }] })
+    assert.deepEqual([reply.ok, reply.code], [false, REFUSAL.invalidArguments], JSON.stringify(reply))
+    await assertOpen(w, p, r)
+    assert.deepEqual(await qAnswer(p, r, { answers: [{ id: 'free', selected: [], custom: 'ok' }] }), accepted)
+    await free(w, sid)
+  })
   const answersFor = (n) => Array.from({ length: n }, (_, i) => ({ id: 'q' + (i + 1), selected: [], custom: 'a' }))
   const labels = (n) => Array.from({ length: n }, (_, i) => 'L' + (i + 1))
   for (const [name, build, payload, limit] of [

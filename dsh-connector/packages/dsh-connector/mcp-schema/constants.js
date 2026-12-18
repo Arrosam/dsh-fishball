@@ -420,9 +420,11 @@ export const IMAGE_TYPES = Object.freeze([IMAGE_MEDIA.png, IMAGE_MEDIA.jpeg, IMA
 
 /**
  * The payload bounds the core tools check in domain code (design §3.2: the schema subset cannot
- * express lengths, counts or bytes), V2's LIMITS of contract 1.2 §8 unchanged, minus the embed
- * broker's, the envelope's and the V2 attach's, which have no MCP meaning. A value over a bound is
- * `limit-exceeded`, never clamped. Character bounds count code points.
+ * express lengths, counts or bytes): V2's LIMITS of contract 1.2 §8 minus the embed broker's, the
+ * envelope's and the V2 attach's, which have no MCP meaning, and minus the ordinary answer's
+ * free-form `custom` bound (owner decision Q2, split task C08: free-form answers have no length
+ * limit). A value over a remaining bound is `limit-exceeded`, never clamped. Character bounds count
+ * code points.
  */
 const MIB = KIB * KIB
 export const PAYLOAD_LIMITS = Object.freeze({
@@ -438,7 +440,6 @@ export const PAYLOAD_LIMITS = Object.freeze({
   hostRefTtlMs: 10 * MINUTE_MS,
   reasonChars: 500,
   feedbackChars: 500,
-  customChars: 500,
   labelChars: 200,
   titleChars: 200,
   quoteBytes: 2048,
