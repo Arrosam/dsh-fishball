@@ -20,7 +20,8 @@
  *   `fishball-shared/wake-source` (wire words, decoder) and `constants.js` `WAKE_QUEUE` (core's delay).
  * - Required task start (2026-12-16): `fishballInstance.taskPort` and the task board's port, its
  *   pre-check and its attach after a start (below). Runtime values: `constants.js` `TASK_START`.
- * - Role setup (S03, 2026-12-18): `fishballInstance.taskSessions` (below).
+ * - Role setup (S03, 2026-12-18): `fishballInstance.taskSessions`, `SessionIdentity` and the role
+ *   setup registrations `FishballRoleSetups` (below).
  */
 export type {
   FishballInstanceEvents, InterceptRegistration, InterceptHandler, InterceptControl, InterceptedEvent,
@@ -105,6 +106,28 @@ export interface FishballInstance extends FishballTargetBound {
   readonly taskSessions?: {
     create(request: { readonly cwd: string; readonly taskId: string }): Promise<{ readonly sessionId: string; readonly handle: { readonly agent: { readonly id: string }; dispose(): Promise<void> } }>
   }
+}
+
+// ------------------------------------------------------------------------- role setup (S03)
+
+/** The identity every setup callback receives as its third argument; the task id is the creator's. */
+export type SessionIdentity =
+  | { readonly role: 'main'; readonly sessionId: string }
+  | { readonly role: 'task'; readonly sessionId: string; readonly taskId: string }
+
+/** A setup callback: compose in `agentCtx` (its own child scope); an optional cleanup runs on release. */
+export type RoleSetup = (agentCtx: unknown, agent: { readonly id: string }, identity: SessionIdentity) =>
+  void | (() => unknown) | Promise<void | (() => unknown)>
+
+/**
+ * The role setup registrations of `fishballInstance.manager`. Both require the traced caller's own
+ * package id and a function (else `wake-invalid`; `wake-closed` once core closes) and return a
+ * disposer; unloading the caller withdraws them. `registerSetup` runs for main only, on create and
+ * every resume; `registerTaskSetup` runs once per task Session Agent (`taskSessions`), never for main.
+ */
+export interface FishballRoleSetups {
+  registerSetup(pluginId: string, fn: RoleSetup): () => void
+  registerTaskSetup(pluginId: string, fn: RoleSetup): () => void
 }
 
 // ------------------------------------------------------------------------- required task start
