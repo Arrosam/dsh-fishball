@@ -56,9 +56,10 @@ export function sessionsOf(doc, taskId, stateOf) {
   }))
 }
 /**
- * The work sessions of `task` its wakes are decided by (split task B05): sessionsOf without the task's own task Session,
- * which directs the work and is never its own worker, so its turns never count as the task being attended, running,
- * waiting or unknown.
+ * The work sessions of `task` its wakes and host-forced statuses are decided by (split task B05): sessionsOf without the
+ * task's own task Session, which directs the work and is never its own worker, so its turns never count as the task
+ * being attended, running, waiting or unknown. A binding is a target's session, so this only guards a target that
+ * lists the task Session itself; the manual-move rules and the card's session list still show every binding.
  */
 export const workersOf = (doc, task, stateOf) => sessionsOf(doc, task.id, stateOf).filter((session) => session.sessionId !== task.taskSessionId)
 

@@ -63,6 +63,8 @@ function withTaskWake(doc, taskId, change) {
   const next = change({ ...record })
   return { ...doc, wakes: Object.keys(next).length ? { ...others, [taskId]: next } : others }
 }
+/** `doc` with `taskId`'s Stop latch lifted (B05). */
+const withoutTaskStop = (doc, taskId) => withTaskWake(doc, taskId, ({ paused: _lifted, ...record }) => record)
 /**
  * The owner's Stop of a task's own turn (split task B05): a latch on that task alone (`wakes[taskId].paused`, the shape
  * of main's board-wide `doc.paused`), written only for the Session the board binds the task to. It is durable, so
@@ -73,18 +75,18 @@ function withTaskWake(doc, taskId, change) {
  * task's waking records are held (projection), so nothing the board queued, before or after, restarts it.
  * Main's pause stays board-wide.
  */
-function taskStopped(doc, { taskId, sessionId }, at, newId) {
+function taskStopped(doc, { taskId, sessionId }, at, issue) {
   const task = boundTask(doc, taskId, sessionId)
   // A latch not yet lifted already has its notice waiting for the task: one more Stop adds nothing.
   if (!task || isStopped(doc, taskId)) return doc
-  const noticeId = newId(SCHEDULE.notice.stop)
+  const noticeId = issue(SCHEDULE.notice.stop)
   const next = withTaskWake(doc, taskId, (record) => ({ ...record, paused: { reason: PAUSE_REASON.ownerStop, at, noticeId } }))
   return { ...next, facts: { ...next.facts, [noticeId]: { noticeId, taskIds: [taskId], wake: false, text: WAKE_TEXT.ownerStopped, ...factAddress(task) } } }
 }
 /** The owner's message or card answer admitted in `sessionId`, the Session the board binds `taskId` to, lifts that task's Stop latch (B05). */
 export function taskResumed(doc, taskId, sessionId) {
   if (!boundTask(doc, taskId, sessionId) || !isStopped(doc, taskId)) return {}
-  return { doc: withTaskWake(doc, taskId, ({ paused: _lifted, ...record }) => record) }
+  return { doc: withoutTaskStop(doc, taskId) }
 }
 
 /** Stable data only. The board never chooses a wake class, delivery time or message id. */
@@ -97,6 +99,8 @@ const FACT = Object.freeze({
   followUp: (id) => 'Task board: follow up on task ' + id + '.',
   journalKey: (id) => FACT.source + ':' + id,
   admitted: 'admitted', text: 'text', oneTask: 1,
+  /** Main's lane among the Stop fences, which a task's lane keys by its Session id (never equal to a symbol). */
+  mainLane: Symbol('main'),
 })
 
 /** The pre-queue journal used this namespace in addition to the plugin id. */
@@ -386,7 +390,7 @@ function settleFact(doc, record, outcome, at) {
       next = { ...next, wakes: { ...next.wakes, [taskId]: rest } }
     }
     // The stopped task was told of its owner's Stop (B05, taskStopped): it decides now, so the latch lifts.
-    if (outcome === FACT.admitted && prior?.paused?.noticeId === key) next = withTaskWake(next, taskId, ({ paused: _told, ...rest }) => rest)
+    if (outcome === FACT.admitted && prior?.paused?.noticeId === key) next = withoutTaskStop(next, taskId)
     for (const { id } of ref.units ?? [{ id: ref.stepId ?? taskId }]) {
       const current = next.wakes[id]
       if (current?.pendingKey !== key) continue
@@ -495,11 +499,17 @@ export function createBoardFacts({ store, manager, enqueueForTask, stateOf, held
   }
   // Only recover admissions inherited from the previous binding, never a live turn.
   const restart = new Map(Object.entries(store.read().wakes).map(([id, wake]) => [id, wake.admission]))
-  // The task Sessions whose owner's Stop is being written (B05): their lanes are fenced at once, as main's is (pendingStop).
-  const stoppingLanes = new Set()
-  const options = { stateOf, newId: issue, held: holds, restart, stopping: (sessionId) => stoppingLanes.has(sessionId) }
-  let pendingStop = false
-  const available = () => !closed && !pendingStop && store.canWrite()
+  // The lanes whose owner's Stop is being written, counted (two Stops may be in flight): main's (FACT.mainLane) pauses
+  // the board, a task Session's (B05) only its own lane. A failed write keeps its fence (as before): fail safe.
+  const stopWrites = new Map()
+  const fenced = (lane) => stopWrites.has(lane)
+  function fence(lane, delta) {
+    const count = (stopWrites.get(lane) ?? 0) + delta
+    if (count > 0) stopWrites.set(lane, count)
+    else stopWrites.delete(lane)
+  }
+  const options = { stateOf, newId: issue, held: holds, restart, stopping: fenced }
+  const available = () => !closed && !fenced(FACT.mainLane) && store.canWrite()
   const publications = publisher({ store, manager, enqueueForTask, warn, setTimer, clearTimer })
   const wakeSource = Object.freeze({
     origin: WAKE_ORIGIN.board,
@@ -533,8 +543,8 @@ export function createBoardFacts({ store, manager, enqueueForTask, stateOf, held
     // latches that task's own lane only; main's pauses the whole board.
     const stopping = fact?.outcome === TURN_OUTCOME.stopped
     const taskId = fact?.taskId
-    if (stopping && taskId === undefined) pendingStop = true
-    else if (stopping) stoppingLanes.add(fact.sessionId)
+    const lane = taskId === undefined ? FACT.mainLane : fact.sessionId
+    if (stopping) fence(lane, 1)
     const { before, after } = await store.change((doc) => {
       if (closed) return {}
       if (stopping) {
@@ -543,8 +553,7 @@ export function createBoardFacts({ store, manager, enqueueForTask, stateOf, held
       const repeat = !doc.paused && fact?.outcome === TURN_OUTCOME.completed && (taskId === undefined || !isStopped(doc, taskId))
       return { doc: derive(doc, options, repeat ? { key: end, sessionId: fact.sessionId, taskId } : undefined) }
     })
-    if (stopping && taskId === undefined) pendingStop = false
-    else if (stopping) stoppingLanes.delete(fact.sessionId)
+    if (stopping) fence(lane, -1)
     // A changed hold or worker observation need not have changed the document.
     if (after === before) refresh(store.read())
   }

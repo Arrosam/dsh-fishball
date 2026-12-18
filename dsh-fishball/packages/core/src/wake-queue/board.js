@@ -12,7 +12,8 @@ import { wakeRefusal } from './store.js'
  * The board's queue capability (createBoardQueue), an additive `fishballInstance` member (apiVersion 2)
  * that fishball-taskboard restates (its BOARD_QUEUE). Only the board producer may use it; core fixes
  * what it can write:
- * - `member`: the instance member's name; `open`/`setSource`/`enqueueForTask` its methods, named in refusals;
+ * - `member`: the instance member's name; `open`/`setSource`/`enqueueForTask`/`onTaskTurnEnd` its methods, named in
+ *   refusals (`listenerMessage`: the TypeError of a non-function listener);
  * - `producer`: the board's producer id (fishball-shared WAKE_PRODUCER), which the caller's real
  *   package must be;
  * - `migration`: the name its one-time import is recorded under in the queue (the board store's

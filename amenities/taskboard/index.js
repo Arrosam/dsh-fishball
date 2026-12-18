@@ -157,8 +157,11 @@ export async function apply(ctx, config) {
     disposers.push(manager.onTurnEnd((fact) => { if (current()) void scheduler.evaluate(fact) }))
     // Split task B05: each task Session's own turn ends (core's board-only member), for that task's follow-ups and Stop.
     // A core without the member gives neither: its tasks are told once per edge (B04) and never re-nudged.
+    // Only a fact naming its task is a task's (board-context.js tells main's by the absent taskId).
     if (typeof instance[BOARD_QUEUE.member].onTaskTurnEnd === 'function') {
-      disposers.push(instance[BOARD_QUEUE.member].onTaskTurnEnd((fact) => { if (current()) void scheduler.evaluate(fact) }))
+      disposers.push(instance[BOARD_QUEUE.member].onTaskTurnEnd((fact) => {
+        if (current() && typeof fact?.taskId === 'string') void scheduler.evaluate(fact)
+      }))
     }
     /** One Stop latch lifted by `change` (a board write); a lifted latch lets the board re-derive at once. */
     const lift = (change) => void store.change(change).then(({ before, after }) => {
