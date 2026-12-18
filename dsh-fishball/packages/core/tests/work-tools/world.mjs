@@ -37,12 +37,17 @@ export function ops(input) {
   }
   const record = (method, args) => state.log.push({ method, args: clone(args) ?? null, at: Date.now() })
 
-  /** The board's work-binding answer, as the requirement states it (board port, item 4). */
+  /**
+   * The board's work-binding answer, as the requirement states it (board port, item 4, with the owner's N3 step rule of
+   * 2026-12-18): a step-bound binding needs exactly its stepId (absent, null or another is a stepId refusal); a binding
+   * without a step accepts stepId absent or null and refuses any string.
+   */
   function workAnswer(args) {
     const { taskId, stepId, targetId, endpointEpoch, sessionId } = args
     const binding = state.work.find((b) => b.active && b.taskId === taskId && b.targetId === targetId && b.endpointEpoch === endpointEpoch && b.sessionId === sessionId)
     if (!binding) return { ok: false, code: NOT_BOUND, field: FIELD.sessionId }
-    if (stepId !== undefined && stepId !== binding.stepId) return { ok: false, code: NOT_BOUND, field: FIELD.stepId }
+    const given = stepId === undefined ? null : stepId
+    if (given !== binding.stepId) return { ok: false, code: NOT_BOUND, field: FIELD.stepId }
     return { ok: true, bindingId: binding.bindingId, stepId: binding.stepId }
   }
 

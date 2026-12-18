@@ -8,6 +8,9 @@
 // - {ok: false, code: 'WORK_SESSION_NOT_BOUND', field: 'sessionId'} for no such active binding of that task: another task's
 //   worker, a detached binding of the same task, an unknown session, the same id on another target or epoch, an unknown task;
 // - {ok: false, code: 'WORK_SESSION_NOT_BOUND', field: 'stepId'} when the binding matches but a given stepId differs;
+// - N3 (the owner, 2026-12-18, stricter step rule): a step-bound binding needs EXACTLY its stepId on every call: absent,
+//   undefined, null or another string is refused with field 'stepId'; a binding without a step accepts stepId absent or
+//   null and refuses any string stepId with field 'stepId';
 // - {ok: false, code: 'invalid-input', field: 'sessionId'} for a sessionId that is not a string of the board's session id
 //   pattern (taskboard_attach's own rule), {ok: false, code: 'invalid-input'} when args is not an object;
 // - it resolves, never rejects, and only reads: no board write, version, activity line.
@@ -88,11 +91,20 @@ test('W01-TB-DT-01 decision table: task x target x epoch x session x active x st
     ['A own, stepId null (binding has none)', query(a, { stepId: null }), ok(a, null)],
     ['A own, stepId given, binding has none', query(a, { stepId: s.stepA }), notBound(FIELD.stepId)],
     ['A own, stepId empty string, binding has none', query(a, { stepId: '' }), notBound(FIELD.stepId)],
-    ['P own step A, stepId absent', query(p), ok(p, s.stepA)],
+    ['P own step A, stepId absent (N3)', query(p), notBound(FIELD.stepId)],
+    ['P own step A, stepId undefined own property (N3)', query(p, { stepId: undefined }), notBound(FIELD.stepId)],
+    ['P own step A, stepId empty (N3)', query(p, { stepId: '' }), notBound(FIELD.stepId)],
+    ['P own step A, stepId padded (N3)', query(p, { stepId: ' ' + s.stepA }), notBound(FIELD.stepId)],
+    ['P own step A, stepId with trailing newline (N3)', query(p, { stepId: s.stepA + '\n' }), notBound(FIELD.stepId)],
+    ['P own step A, stepId upper case (N3)', query(p, { stepId: s.stepA.toUpperCase() }), notBound(FIELD.stepId)],
+    ['P own step A, stepId one character short (N3)', query(p, { stepId: s.stepA.slice(0, -1) }), notBound(FIELD.stepId)],
+    ['A own, stepId undefined own property (binding has none)', query(a, { stepId: undefined }), ok(a, null)],
+    ['A own, stepId whitespace, binding has none (N3)', query(a, { stepId: ' ' }), notBound(FIELD.stepId)],
     ['P own step A, stepId A', query(p, { stepId: s.stepA }), ok(p, s.stepA)],
     ['P own step A, stepId B (same stage)', query(p, { stepId: s.stepB }), notBound(FIELD.stepId)],
     ['P own step A, stepId unknown', query(p, { stepId: OTHER.step }), notBound(FIELD.stepId)],
-    ['P own step A, stepId null', query(p, { stepId: null }), notBound(FIELD.stepId)],
+    ['P own step A, stepId null (N3)', query(p, { stepId: null }), notBound(FIELD.stepId)],
+    ['P own step A, another task asks without stepId', query(p, { taskId: s.B }), notBound(FIELD.sessionId)],
     // task mismatch
     ['A asks B\'s worker', query(b, { taskId: s.A }), notBound(FIELD.sessionId)],
     ['B asks A\'s worker', query(a, { taskId: s.B }), notBound(FIELD.sessionId)],

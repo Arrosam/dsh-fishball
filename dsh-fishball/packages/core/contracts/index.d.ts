@@ -253,7 +253,8 @@ export interface FishballTaskSessionPort extends FishballTaskPort {
 /** A task's call on one of its work sessions: the caller's task and step, and the worker on one target epoch. */
 export interface TaskWorkTarget {
   readonly taskId: string
-  readonly stepId?: string
+  /** The binding's own step; absent or null for a binding without one. */
+  readonly stepId?: string | null
   readonly targetId: TargetId
   readonly endpointEpoch: EndpointEpoch
   readonly sessionId: string

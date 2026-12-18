@@ -488,7 +488,7 @@ export const TASK_TOOL = Object.freeze({
  *   (`TASK_START`) and the three follow-ups on a worker it already holds. No session list, release, redirect
  *   or raw tool: knowing a worker's id never grants control of it;
  * - `refusal.notBound`: the board port's answer when the named worker is not an active binding of that task on
- *   that target epoch (or not on the named step). Spelled as fishball-taskboard spells it (its
+ *   that target epoch, or the call's step is not exactly the binding's (missing, extra or different). Spelled as fishball-taskboard spells it (its
  *   constants/transitions.js `CODE.workSessionNotBound`), because the port passes it on unchanged.
  */
 export const TASK_WORK = Object.freeze({

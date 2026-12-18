@@ -16,7 +16,8 @@
  *   sessionId and cleanup.
  * - session_message / session_read / session_stop: before any connector call core asks
  *   port.workSession({taskId, stepId?, targetId, endpointEpoch, sessionId}) with the tool's own target epoch; only
- *   {ok: true} sends the call, without taskId/stepId. Otherwise the port's refusal is answered unchanged; no port
+ *   {ok: true} sends the call, without taskId/stepId. N3 (the owner, 2026-12-18): a step-bound worker needs exactly its
+ *   stepId on every follow-up; without it (or with another) the board's stepId refusal comes back with zero calls. Otherwise the port's refusal is answered unchanged; no port
  *   or a port without workSession -> {ok:false, code:'board-not-loaded'}; a port that throws or answers malformed
  *   -> {ok:false, code:'operation-failed'}; zero connector calls in every refusal. session_stop never detaches.
  *
@@ -466,7 +467,12 @@ test('W01-DT-01 workSession cells through core (target x epoch x session x activ
     { label: 'own, no step, stepId given', key: 'x', sessionId: plain, stepId: W01.step.s1, refusal: notBound(FIELD.stepId) },
     { label: 'own, step s1, stepId s1', key: 'x', sessionId: stepped, stepId: W01.step.s1, ok: true },
     { label: 'own, step s1, stepId s2', key: 'x', sessionId: stepped, stepId: W01.step.s2, refusal: notBound(FIELD.stepId) },
-    { label: 'own, step s1, stepId absent', key: 'x', sessionId: stepped, ok: true },
+    // N3: a step-bound worker without its stepId is refused, as is any other string (BVA: '', padded, other case).
+    { label: 'own, step s1, stepId absent (N3)', key: 'x', sessionId: stepped, refusal: notBound(FIELD.stepId) },
+    { label: 'own, step s1, stepId empty (N3)', key: 'x', sessionId: stepped, stepId: '', refusal: notBound(FIELD.stepId) },
+    { label: 'own, step s1, stepId padded (N3)', key: 'x', sessionId: stepped, stepId: ' ' + W01.step.s1, refusal: notBound(FIELD.stepId) },
+    { label: 'own, step s1, stepId upper case (N3)', key: 'x', sessionId: stepped, stepId: W01.step.s1.toUpperCase(), refusal: notBound(FIELD.stepId) },
+    { label: 'own, no step, stepId empty (N3)', key: 'x', sessionId: plain, stepId: '', refusal: notBound(FIELD.stepId) },
     { label: 'own on Y via Y\'s tool', key: 'y', sessionId: onY, ok: true },
     { label: 'own X worker via Y\'s tool (Y holds that id for B)', key: 'y', sessionId: plain, refusal: notBound(FIELD.sessionId) },
     { label: 'own Y worker via X\'s tool', key: 'x', sessionId: onY, refusal: notBound(FIELD.sessionId) },
