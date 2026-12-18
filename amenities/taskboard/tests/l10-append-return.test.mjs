@@ -787,4 +787,3 @@ l10Row('L10-BOUND-FINAL', 'final vs in_progress partition', 'EP/DT partition: a 
   assert.ok(inProgAfter.review == null, 'note edit creates no review')
   assert.equal(await tb.call('coreTaskQueueCount'), markInProg.queue, 'note edit on in_progress queues no delivery')
 })
-
