@@ -17,6 +17,30 @@ const DENIED = new Set([
   'skill', 'cua', 'cua_run_code', 'run_code',
 ])
 
+// These providers write their own instructions outside ToolDefinition.guidance.
+const SECTIONS = new Set(['tool:session-query', 'computer-use:dsh-cua', 'team:policy'])
+const CONTEXTS = new Set(['tool:subagent:depth', 'tool:subagent_fork:depth'])
+// dsh-tool-subagent-control registers this one as required, and rc.2's
+// refreshContext restores a required context the assemble waterfall dropped.
+// A scoped registration shadows a global one by name, so an empty one hides it.
+const IDENTITY_CONTEXT = Object.freeze({ name: 'subagent:identity', orderName: 'SUBAGENT_DELEGATION' })
+const HOST = Object.freeze({
+  assemble: 'system-prompt/assemble', preStep: 'agent/pre-step', enter: 'enter',
+  skillCatalog: 'skill-catalog', defaultSectionPrefix: 'tool:',
+  emptyText: '',
+  missingScope: 'The Fishball tool registry requires a preset or Agent scope.',
+})
+
+/**
+ * Replace a section's text for this viewer. rc.2 admission retracts an already
+ * committed section only when it is sent with empty text; omitting it keeps the
+ * old text active. A retirement entry (retire: true inside the waterfall) keeps
+ * the provider's own notice.
+ */
+function withText(section, text) {
+  return text === undefined || section.retire === true ? section : { ...section, text }
+}
+
 // setRoot includes a live view of the viewer's registrations. Keep native shadowing,
 // disposal and definition identity for ToolStep; never cache the first enumeration.
 class FishballToolRegistry extends NativeToolRegistry {
@@ -30,7 +54,7 @@ class FishballToolRegistry extends NativeToolRegistry {
 
   guidanceChanges(scope) {
     const guided = super.getAll(scope).filter(tool => tool.guidance)
-    const groups = Map.groupBy(guided, tool => tool.guidance.section ?? HOST.defaultSection + tool.name)
+    const groups = Map.groupBy(guided, tool => tool.guidance.section ?? HOST.defaultSectionPrefix + tool.name)
     const changes = new Map()
     for (const [section, tools] of groups) {
       const allowed = tools.filter(tool => !DENIED.has(tool.name))
@@ -47,22 +71,19 @@ class FishballToolRegistry extends NativeToolRegistry {
   }
 }
 
-// These providers write their own instructions outside ToolDefinition.guidance.
-const SECTIONS = new Set(['tool:session-query', 'computer-use:dsh-cua', 'team:policy'])
-const CONTEXTS = new Set(['subagent:identity', 'tool:subagent:depth', 'tool:subagent_fork:depth'])
-const HOST = Object.freeze({
-  assemble: 'system-prompt/assemble', preStep: 'agent/pre-step', enter: 'enter',
-  skillCatalog: 'skill-catalog', defaultSection: 'tool:',
-  emptyText: '',
-  missingScope: 'The Fishball tool registry requires a preset or Agent scope.',
-})
-
 export const name = 'fishball-tool-registry'
-export const inject = ['tools']
+export const inject = ['tools', 'systemPrompt']
 
 /** Mount once per Fishball preset revision, or on an adopted Agent without that preset. */
 export function apply(ctx) {
   if (scopeOf(ctx) === undefined) throw new Error(HOST.missingScope)
+  // Registered before the root: a same-scope duplicate throws here, leaving no
+  // half-applied root. It fails closed either way, since the tools are denied.
+  ctx.systemPrompt.context({
+    name: IDENTITY_CONTEXT.name,
+    order: ctx.systemPrompt.getContextOrder(IDENTITY_CONTEXT.orderName),
+    text: HOST.emptyText,
+  })
   const root = new FishballToolRegistry()
   ctx.tools.setRoot(root)
 
@@ -74,10 +95,11 @@ export function apply(ctx) {
     const prompt = await next()
     return {
       ...prompt,
-      // Empty text retracts previously admitted guidance when the last allowed
-      // member disappears. Omitting a section would keep its old text active.
-      sections: prompt.sections.filter(section => !SECTIONS.has(section.name))
-        .map(section => changes.has(section.name) ? { ...section, text: changes.get(section.name) } : section),
+      // Denied providers' own sections and fully denied guidance both become empty
+      // text, so a session that admitted them before this root (an adopted manager or
+      // a pre-F04 main session) receives a retraction instead of keeping them.
+      sections: prompt.sections.map(section =>
+        withText(section, SECTIONS.has(section.name) ? HOST.emptyText : changes.get(section.name))),
       contexts: prompt.contexts.filter(context => !CONTEXTS.has(context.name)),
     }
   }, { prepend: true })
