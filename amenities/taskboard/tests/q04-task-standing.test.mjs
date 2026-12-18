@@ -4,15 +4,16 @@
  *
  * Requirement facts restated:
  * - taskStanding is a synchronous read that writes nothing. An unknown task id answers null. Otherwise
- *   {taskSessionId: string|null, generation: number, open: boolean}:
+ *   {taskSessionId: string|null, generation: number, open: boolean, closing?: boolean}:
  *   - taskSessionId: the card's committed task Session (null while the card is unbound);
  *   - generation: the card's own `generation` field when present, else 1 (a later task's reopen increments it);
- *   - open: false exactly when the card is done or dropped. The close journal (doc.closing) is not read: it is written
- *     in the same commit as the closed status (lead's contract revision, 2026-12-19), so a journal naming a task whose
- *     status is still open leaves it open.
+ *   - open: false while the card is done or dropped, and also while a whole-task close is in flight or has closed it:
+ *     L00 (2026-12-19) makes the whole-task close journal (doc.closing, step not true) a closing marker, so a journal
+ *     naming this task marks it not open even while its status is still open. A step close (step true) never marks the
+ *     whole task closing, and another task's journal leaves this task open.
  *
- * Techniques: EP over statuses of both kinds and over task ids; the close journal as a non-input (none, a whole or step
- * close of this task, another task's, step field absent: open stays the status's); BVA on the generation (absent, 1, a preset value); state
+ * Techniques: EP over statuses of both kinds and over task ids; the close journal is L00 input (none, a whole close of
+ * this task or another task, a step close: only a whole close marks its task not open); BVA on the generation (absent, 1, a preset value); state
  * transitions of a card (created -> bound -> closed). Level: unit, over the board's real store and service
  * (./v4-support.mjs v4World); preset board state comes from the service, or from a document edit reloaded through the
  * strict reader (test data).
@@ -91,25 +92,25 @@ test('Q04-TS4 open by status (EP over both kinds): done and dropped are closed, 
   assert.equal(standing(w, watching.dropped).open, false, 'watching dropped')
 })
 
-test('Q04-TS5 the close journal is not read: whatever doc.closing names, open follows the status alone', async (t) => {
+test('Q04-TS5 L00: a whole-task close journal marks its task not open (closing), a step close leaves it open, another task\'s journal changes nothing', async (t) => {
   const first = await v4World(t)
   const a = await bound(first, 'fbtest q04 closing a', SESSION.a)
   const b = await bound(first, 'fbtest q04 closing b', SESSION.b)
   const journal = (taskId, extra) => ({ taskId, overtaken: false, sessions: [], ...extra })
   const rows = [
-    { row: 'no journal', closing: null },
-    { row: 'whole close of A (step false)', closing: journal(a, { step: false }) },
-    { row: 'whole close of A (step field absent)', closing: journal(a, {}) },
-    { row: 'step close of A (step true)', closing: journal(a, { step: true }) },
-    { row: 'whole close of B', closing: journal(b, { step: false }) },
+    { row: 'no journal', closing: null, aOpen: true, bOpen: true },
+    { row: 'whole close of A (step false)', closing: journal(a, { step: false }), aOpen: false, bOpen: true },
+    { row: 'whole close of A (step field absent)', closing: journal(a, {}), aOpen: false, bOpen: true },
+    { row: 'step close of A (step true)', closing: journal(a, { step: true }), aOpen: true, bOpen: true },
+    { row: 'whole close of B', closing: journal(b, { step: false }), aOpen: true, bOpen: false },
   ]
-  for (const { row, closing } of rows) {
+  for (const { row, closing, aOpen, bOpen } of rows) {
     const open = await reloaded(t, first, (doc) => { doc.closing = closing })
-    assert.deepEqual(viewOf(standing(open, a)), { taskSessionId: SESSION.a, generation: GENERATION.absent, open: true }, row + ': A in progress')
-    assert.deepEqual(viewOf(standing(open, b)), { taskSessionId: SESSION.b, generation: GENERATION.absent, open: true }, row + ': B in progress')
+    assert.deepEqual(viewOf(standing(open, a)), { taskSessionId: SESSION.a, generation: GENERATION.absent, open: aOpen }, row + ': A in progress')
+    assert.deepEqual(viewOf(standing(open, b)), { taskSessionId: SESSION.b, generation: GENERATION.absent, open: bOpen }, row + ': B in progress')
     const done = await reloaded(t, first, (doc) => { doc.closing = closing; taskIn(doc, a).status = STATUS.done })
     assert.equal(standing(done, a).open, false, row + ': A done')
-    assert.equal(standing(done, b).open, true, row + ': B still in progress')
+    assert.equal(standing(done, b).open, bOpen, row + ': B still in progress')
   }
 })
 
