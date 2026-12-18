@@ -10,6 +10,7 @@ import { CLOSED_STATUSES, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { publicWatch, saveWatch } from './watches.js'
 import { addTasks, armWatchingTask, changeMemo, readArgs, updateTask, watchHookArgs } from './board.js'
+import { checkOwnBlock } from './blocks.js'
 import { defaultLimits } from './limits.js'
 import { invalid, isRecord, isTimeZone, nonblank, refusal, refusalValue } from './input.js'
 import { boardStore, newId, openTaskIn, sessionsOut, taskIn, unpaused } from './board-context.js'
@@ -63,6 +64,28 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   function readOwn({ taskId }) {
     const doc = store.read()
     return { ok: true, task: taskView(doc, taskIn(doc, taskId), { stateOf }) }
+  }
+
+  /** One task changed under taskboard_update's rules (board.js updateTask), with its status activity (withTasks). */
+  const updatedDoc = (doc, args, at) => withTasks(doc, updateTask(doc, args, at, sessionsFor(doc), { newId }).doc.tasks, { at })
+
+  /**
+   * A task blocking itself (split task B03): taskboard_update's blocked move, on the caller's own card only. `taskId`
+   * is the verified binding (task-entries.js); `block.hook.taskId` only names the task waited for. Every check runs in
+   * one write, in this order: the open card at `expectedVersion`, no pending owner question and an own hook kind
+   * (blocks.js checkOwnBlock), then the board's own: the status table, the trimmed reason, the one hook's fields, a time
+   * later than this write's clock, and a dependency that exists, is unmet and closes no cycle. A refusal therefore
+   * writes nothing (version, activity, wakes). A pending hook wakes nobody (wake.js awaitsFishball); it resolves
+   * through resolveBlocks and latchDependencyChanges like any block.
+   * Answers the own card as readOwn does, read after the write like taskboard_update's answer, so a later concurrent
+   * write may already show in it.
+   */
+  async function blockOwn({ taskId, block, expectedVersion }) {
+    await board.write((doc, at) => {
+      checkOwnBlock(openTaskIn(doc, taskId, expectedVersion), block)
+      return { doc: updatedDoc(doc, { id: taskId, status: STATUS.blocked, block }, at) }
+    })
+    return readOwn({ taskId })
   }
 
   function resolveTarget(target) {
@@ -220,7 +243,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   /** Fishball's taskboard_update: a change to done or dropped is a close (closeApplying); filing a review needs every worker verified idle. */
   async function updateTaskTool(args) {
     const apply = (doc, at) => {
-      const next = withTasks(doc, updateTask(doc, args, at, sessionsFor(doc), { newId }).doc.tasks, { at })
+      const next = updatedDoc(doc, args, at)
       if (args.status === STATUS.awaitingReview) {
         const refused = workersRefusal(sessionsFor(doc)(args.id))
         if (refused) throw refused
@@ -275,7 +298,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   }
 
   return Object.freeze({
-    view, read, readOwn, setZone, saveWatchHook,
+    view, read, readOwn, blockOwn, setZone, saveWatchHook,
     checkWatchHook: (args) => watchHookArgs(store.read(), args),
     /** `ownerWords`: the host's snapshot for this call (owner-words.js), never a tool argument. */
     add: (args, ownerWords) => board.write((doc, at) => addTasks(doc, args, at, newId, limits().openTasks, ownerWords)),
