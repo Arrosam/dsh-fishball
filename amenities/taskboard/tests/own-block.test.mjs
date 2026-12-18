@@ -32,13 +32,21 @@
  *   STATUS_TRANSITION_NOT_ALLOWED; a blocked (and an unlocked) card re-blocks with a new hook, no unlockedAt.
  * B03-10 (ST resolution) pending time / dependency hooks: no wake entry for A across a stop; the time passing, the
  *   target done and an armed watching target firing each unlock A in place (blocked, unlockedAt, resolution).
+ * B03-11 (the owner, 2026-12-18; ST pending → answered) main blocks A on a userFeedback question: A's own block with a
+ *   valid time or dependency hook, a userFeedback hook or an invalid block → OWNER_QUESTION_PENDING taskId, nothing
+ *   written (block id, version, activity, wake, notices) and the question still listed; the owner answers → A's own
+ *   time block succeeds.
+ * B03-12 (EP) a host-held waiting_for_owner block (a waiting worker) is no owner question: not OWNER_QUESTION_PENDING.
+ * B03-13 (DT check order) card lookup (stale, TASK_CLOSED) → OWNER_QUESTION_PENDING → hook kind (block.hook) → the
+ *   status table, block shape, reason, time, dependency and cycle; the entry guard (task-not-owned, extra key) first.
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import test from 'node:test'
 import { importBound } from 'fishball-test-helpers/bind'
-import { inputs, row } from './system/cases.mjs'
-import { FAKE_CORE, FIXTURE, STATUS, TOOL, TOOLS } from './system/constants.mjs'
+import { inputs, row, worker } from './system/cases.mjs'
+import { FAKE_CORE, FIXTURE, STATUS, TARGET, TOOL, TOOLS } from './system/constants.mjs'
+import { whenBlocked } from './system/waiting.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 import { BLOCK, HOOK_DEF, REVIEW, SESSION_STATE, WAKE, WATCH_STATE, v4World } from './v4-support.mjs'
 
@@ -52,6 +60,8 @@ const B03 = Object.freeze({
   code: Object.freeze({
     invalidInput: 'invalid-input', cycle: 'DEPENDENCY_CYCLE', stale: 'stale', closed: 'TASK_CLOSED', selfClose: 'SELF_CLOSE_NOT_ALLOWED',
     required: 'task-id-required', notOwned: 'task-not-owned', stillRunning: 'SESSIONS_STILL_RUNNING', notAllowed: 'STATUS_TRANSITION_NOT_ALLOWED',
+    /** The owner's decision of 2026-12-18: a task may not replace main's still-unanswered userFeedback block. */
+    ownerQuestion: 'OWNER_QUESTION_PENDING',
   }),
   field: Object.freeze({
     block: 'block', hook: 'block.hook', reason: 'block.reason', at: 'block.hook.at', dependsOn: 'block.hook.taskId',
@@ -78,6 +88,8 @@ const DATA = Object.freeze({
   astral: '😀',
   turnText: 'fbtest b03 turn',
   unknownTask: FIXTURE.oldId(3),
+  /** Main's userFeedback block on A and the owner's answer (the board's feedback waiting source). */
+  feedback: Object.freeze({ source: 'fishball-taskboard:feedback', reason: 'fbtest b03 ask the owner', question: 'fbtest b03 may A go ahead?', option: 'fbtest b03 yes', custom: 'fbtest b03 go' }),
 })
 
 /** The instant `ms` as ISO 8601 with DATA.offset (e.g. 2026-12-24T13:00:00.000+13:00). */
@@ -504,4 +516,100 @@ test('B03-10 ST resolution: a pending own hook wakes nobody; the time passing, t
   assert.equal(w.task(watching).watch.state, WATCH_STATE.fired, 'precondition: the watch fired')
   const fired = w.task(a)
   assert.deepEqual([fired.status, fired.block.unlockedAt != null, fired.block.resolution?.taskId], [STATUS.blocked, true, watching], json(fired.block))
+})
+
+// --------------------------------------------------------------------- the owner's pending question (2026-12-18)
+
+const feedbackBlock = () => ({ reason: DATA.feedback.reason, hook: { kind: B03.kind.feedback, question: { question: DATA.feedback.question, options: [{ label: DATA.feedback.option }] } } })
+/** The owner's open question card for main's block on A (the board's feedback waiting source), or undefined. */
+const openQuestion = async (tb) => (await tb.call('coreWaitingQuestions', { source: DATA.feedback.source })).find((c) => c.question?.question === DATA.feedback.question)
+
+row(world, 'B03-11', 'owner question', 'ST: while main\'s userFeedback block on A is unanswered, A\'s own block (valid time or dependency, userFeedback, invalid) is OWNER_QUESTION_PENDING on taskId and writes nothing, the question stays open; once the owner answers, A blocks itself', async (tb) => {
+  const a = await tb.addOne(FIXTURE.title('b03 A'))
+  const b = await tb.addBlocked(FIXTURE.title('b03 B'))
+  const s = { a, b, taskA: await taskSession(tb, a) }
+  await tb.ok(TOOL.update, { id: a, status: STATUS.blocked, block: feedbackBlock() })
+  const question = await openQuestion(tb)
+  assert.ok(question, 'precondition: the owner\'s question for A is open')
+  const future = isoWithOffset(Date.now() + DATA.hourMs)
+  const pending = (label, args) => [label, s.taskA, { taskId: a, ...args }, B03.code.ownerQuestion, B03.field.taskId]
+  await refusedRows(tb, s, [
+    pending('a valid time hook', { block: { reason: DATA.reason, hook: timeHook(future) } }),
+    pending('a valid dependency hook', { block: { reason: DATA.reason, hook: dependencyHook(b) } }),
+    pending('a valid hook at the read version', { block: { reason: DATA.reason, hook: timeHook(future) }, expectedVersion: (await tb.task(a)).version }),
+    pending('a userFeedback hook', { block: feedbackBlock() }),
+    pending('a whitespace reason', { block: { reason: ' \t ', hook: timeHook(future) } }),
+    pending('a hook array', { block: { reason: DATA.reason, hook: [timeHook(future)] } }),
+    pending('a past time', { block: { reason: DATA.reason, hook: timeHook(Date.now() - DATA.pastMs) } }),
+    pending('itself as dependency', { block: { reason: DATA.reason, hook: dependencyHook(a) } }),
+  ])
+  const still = await openQuestion(tb)
+  assert.deepEqual([still?.cardId, still?.question?.id], [question.cardId, question.question.id], 'the owner\'s question is still open and the same')
+
+  await tb.call('coreWaitingAnswer', { source: DATA.feedback.source, cardId: still.cardId, questionId: still.question.id, selected: [DATA.feedback.option], custom: DATA.feedback.custom })
+  const answered = await tb.taskWhen(a, (t) => t.status === STATUS.blocked && Boolean(t.block?.unlockedAt), 'the owner\'s answer unlocks main\'s block')
+  const at = Date.now() + DATA.hourMs
+  const out = await blockOwn(tb, s.taskA, { taskId: a, block: { reason: DATA.reason, hook: timeHook(isoWithOffset(at)) } })
+  assert.ok(!out.threw, 'not refused: ' + json(out.threw))
+  assertAnswer(out.value)
+  assertStoredBlock((await tb.storedBoard()).tasks.find((t) => t.id === a), DATA.reason, timeHook(at))
+  assert.equal(out.value.task.version, answered.version + 1, 'version + 1')
+})
+
+row(world, 'B03-12', 'host wait', 'EP: a host-held waiting_for_owner block (an attached worker waiting on the owner) is not an owner question: A\'s own block is not OWNER_QUESTION_PENDING', async (tb) => {
+  const a = await tb.addOne(FIXTURE.title('b03 A'))
+  const taskA = await taskSession(tb, a)
+  const waiting = await worker(tb, { pendingInteraction: true })
+  await tb.attach(a, waiting, TARGET.a.targetId)
+  await whenBlocked(tb, a, waiting)
+  const out = await blockOwn(tb, taskA, { taskId: a, block: { reason: DATA.reason, hook: timeHook(isoWithOffset(Date.now() + DATA.hourMs)) } })
+  assert.ok(!out.threw, 'not thrown: ' + json(out.threw))
+  assert.notEqual(out.value?.code, B03.code.ownerQuestion, json(out.value))
+})
+
+test('B03-13 DT check order: card lookup (stale, TASK_CLOSED), then OWNER_QUESTION_PENDING, then the hook kind, then the status table and the block rules; the entry guard before all', async (t) => {
+  const { w, a, b, A } = await ownBoard(t)
+  const hook = far(w)
+  const feedback = feedbackBlock()
+  await w.ok({ id: a, status: STATUS.blocked, block: feedback })
+  const v = w.task(a).version
+  const own = (block, extra = {}) => ({ taskId: a, block, ...extra })
+  // A with main's question pending: [label, args, code, field].
+  await refusedTable(w, A, [
+    ['B\'s taskId (entry guard)', { taskId: b, block: reasoned(hook) }, B03.code.notOwned],
+    ['an extra key (entry guard)', own(reasoned(hook), { note: DATA.reason }), B03.code.invalidInput, 'note'],
+    ['stale before the question', own(reasoned(hook), { expectedVersion: v - 1 }), B03.code.stale, B03.field.expectedVersion],
+    ['stale userFeedback before the question', own(feedback, { expectedVersion: v + 1 }), B03.code.stale, B03.field.expectedVersion],
+    ['a valid time at the read version', own(reasoned(hook), { expectedVersion: v }), B03.code.ownerQuestion, B03.field.taskId],
+    ['a valid dependency', own(reasoned(dependencyHook(b))), B03.code.ownerQuestion, B03.field.taskId],
+    ['question before hook kind: userFeedback', own(feedback), B03.code.ownerQuestion, B03.field.taskId],
+    ['question before hook kind: unknown kind', own(reasoned({ kind: 'timer', delayMs: DATA.minuteMs })), B03.code.ownerQuestion, B03.field.taskId],
+    ['question before shape: block missing', { taskId: a }, B03.code.ownerQuestion, B03.field.taskId],
+    ['question before shape: hook array', own(reasoned([hook])), B03.code.ownerQuestion, B03.field.taskId],
+    ['question before reason: blank', own(reasoned(hook, ' ')), B03.code.ownerQuestion, B03.field.taskId],
+    ['question before time: past', own(reasoned(timeHook(w.now() - 1))), B03.code.ownerQuestion, B03.field.taskId],
+    ['question before cycle: itself', own(reasoned(dependencyHook(a))), B03.code.ownerQuestion, B03.field.taskId],
+  ])
+
+  // No question pending: card lookup → hook kind → status table → block rules.
+  const fresh = await w.addOne('fbtest b03 fresh')
+  const closed = await w.addOne('fbtest b03 closed')
+  await w.ok({ id: closed, status: STATUS.done })
+  const running = await w.addOne('fbtest b03 running')
+  await w.attach(running, { state: SESSION_STATE.running })
+  const review = await w.addOne('fbtest b03 review')
+  await w.ok({ id: review, status: STATUS.awaitingReview, review: REVIEW })
+  const port = (id) => ownPort(w, id)
+  await inputs([
+    ['userFeedback with a stale version → stale', fresh, feedback, { expectedVersion: w.task(fresh).version + 1 }, B03.code.stale, B03.field.expectedVersion],
+    ['userFeedback on a closed card → TASK_CLOSED', closed, feedback, {}, B03.code.closed, B03.field.taskId],
+    ['unknown kind on a closed card → TASK_CLOSED', closed, reasoned({ kind: 'timer' }), {}, B03.code.closed, B03.field.taskId],
+    ['userFeedback with a running session → block.hook', running, feedback, {}, B03.code.invalidInput, B03.field.hook],
+    ['valid hook with a running session → status table', running, reasoned(hook), {}, B03.code.stillRunning, undefined],
+    ['userFeedback on awaiting_review → block.hook', review, feedback, {}, B03.code.invalidInput, B03.field.hook],
+    ['unknown kind on awaiting_review → block.hook', review, reasoned({ kind: 'timer' }), {}, B03.code.invalidInput, B03.field.hook],
+    ['valid hook on awaiting_review → status table', review, reasoned(hook), {}, B03.code.notAllowed, undefined],
+    ['userFeedback with a blank reason → block.hook', fresh, { ...feedback, reason: ' ' }, {}, B03.code.invalidInput, B03.field.hook],
+    ['awaiting_review with a blank reason → status table', review, reasoned(hook, ' '), {}, B03.code.notAllowed, undefined],
+  ], (label, id, block, extra, code, field) => refusedUnit(w, port(id), { taskId: id, block, ...extra }, code, field))
 })
