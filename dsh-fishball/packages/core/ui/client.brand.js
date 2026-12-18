@@ -86,8 +86,9 @@ window.__ModuleLoader__.load({
       reducedMotionQuery: '(prefers-reduced-motion:reduce)',
       key: Object.freeze({ enter: 'Enter', space: ' ' }),
       /**
-       * The light's state replacement (U08): the ask deck's chunks that own the card springs, composed
-       * as client.asks.js composes them (resources, then motion over them); the marker the light
+       * The light's state replacement (U08): the ask deck's chunks that own the card springs; motion's
+       * part reads only resources' MOTION, ASKS_UI and LAYOUT, so it is composed over resources' part
+       * alone, not over client.asks.js's whole kit (revisit if it starts reading more); the marker the light
        * carries while the replacement plays, so each one is countable; the inline style it clears.
        */
       swap: Object.freeze({
@@ -263,7 +264,10 @@ window.__ModuleLoader__.load({
       // offline of a manager id not heard yet, the idle of a list not pulled yet). A topic has
       // answered with its first frame, or with a non-live health: a stream that fails at load has
       // the outcome offline. Monotone in practice (a frame never reverts, the list phase never steps
-      // back, health turns live only with a frame); a topic that never sends leaves the brand still.
+      // back). After a failure at load, any topic's frame makes the shared health live again, so
+      // `ready` may dip until this topic's own frame; a mark keeps the baseline it already has. A
+      // topic that never sends, or a list whose first pull never lands, leaves the brand still: no
+      // replacement is better than replaying idle -> working once a late list arrives.
       const answered = (topic, initial) => topic.frame !== initial || topic.health !== kit.HEALTH.live
       const ready = answered(asks, INITIAL.asks) && answered(strip, INITIAL.strip) && sessions?.phase === BRAND.listReady
       return Object.freeze({
@@ -304,6 +308,8 @@ window.__ModuleLoader__.load({
         if (previous === null || previous === mark.state) return
         halt()
         if (allowed && cardMotion.current !== null) stop.current = swapLight(cardMotion.current, light.current)
+        // Only a state change (or the end of loading) may start one; `allowed`, `cardMotion` and
+        // `light` are read as they are now, never a reason to play.
       }, [mark.ready, mark.state])
       React.useLayoutEffect(() => { if (!allowed) halt() }, [allowed])
       React.useLayoutEffect(() => halt, [])
