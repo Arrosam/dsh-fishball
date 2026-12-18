@@ -1822,7 +1822,11 @@ window.__ModuleLoader__.load({
           // A successful answer from the child's own route proves this document is the
           // child's origin; only then may the child's shortcut preferences be written.
           shortcuts.start()
-          cutover.set(value.boundary)
+          // One frozen boundary per Session id (core's direct-reply.js): a null answer for the Session
+          // whose boundary is already known means "not published yet" (the core row is still activating
+          // after a reconnect), never "changed", so it must not hide the replies already shown (row 10).
+          const known = cutover.get()
+          cutover.set(value.boundary ?? (known?.sessionId === value.id ? known : null))
           manager.set(value.id)
           answered.set(true)
           mark()
