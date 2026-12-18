@@ -527,12 +527,16 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     })
   }
 
-  // A round's records stay current while their issuing Session is a current issuer; the task lane's own standing (Q04)
-  // re-checks the binding and generation at every hand-over and admission.
-  const isCurrent = ({ payloadRef }) => !closed && issuerOfSession(payloadRef.sessionId) !== undefined
+  /**
+   * Whether a round's records of `sessionId` are still its issuer's (C02): main's recorded Session, as before (also
+   * before it is published, so recovery can settle and give back its answers), or a Session bound to a task; the task
+   * lane's own standing (Q04) re-checks the binding and generation at every hand-over and admission.
+   */
+  const issuesRecords = (sessionId) => ownsSession(sessionId) || nonBlank(taskOf(sessionId))
+  const isCurrent = ({ payloadRef }) => !closed && issuesRecords(payloadRef.sessionId)
   async function settleAnswer({ seq, key, summary, payloadRef, target }, outcome) {
     const { sessionId, submissionId, cardId, questionId, version, answer, projected, requestHash, closed: finished } = payloadRef
-    if (applied.has(seq) || issuerOfSession(sessionId) === undefined) return
+    if (applied.has(seq) || !issuesRecords(sessionId)) return
     const stored = table.get(cardId)
     const record = projected ? { ...(stored?.sessionId === sessionId ? stored : {}), ...projected, cardId, sessionId } : stored
     if (!record || record.sessionId !== sessionId || record.settled) throw new Error(Q.malformed)
