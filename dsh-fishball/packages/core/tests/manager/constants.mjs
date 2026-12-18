@@ -62,6 +62,8 @@ export const TOOLS = Object.freeze({
   /** The manager's own withdraw beside ask_user (the user, 2026-11-28), registered with it. */
   withdraw: 'ask_user_withdraw',
   message: 'message_user',
+  /** F06 (DESIGN §41.3): core's creator-only schedule tools, in the manager Agent's own scope only. */
+  ownSchedules: Object.freeze(['own_schedule_create', 'own_schedule_list', 'own_schedule_view', 'own_schedule_edit']),
   privateSkill: /^private_skill_/,
 })
 
