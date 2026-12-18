@@ -831,7 +831,7 @@ Reopen, Send back and deleting a Project. The approved mockup is the
 | `POST /api/fishball-taskboard/project/delete` | `{id}` → `{ok, revision, preview}`; `{id, confirm_token}` → `{ok, revision, deleted}` (the shapes of §3 Projects) |
 | `POST /api/fishball-taskboard/settings` | exactly one of `{updaterModel: null|{provider, model}}`, `{resume: true}` |
 | `GET /api/fishball-taskboard/models` | `{ok, models:[{provider, model, providerName, name}]}` (Fishball's own DSH catalog) |
-| `GET /api/fishball-taskboard/task-session?taskId=<id>` | `{ok, taskId, sessionId, version, status, closed}`: that card's current committed task-session binding and viewed state (U13/U13a); 400 `invalid-input` for a blank/missing id, 409 `TASK_SESSION_UNAVAILABLE` for an unknown or unbound card |
+| `GET /api/fishball-taskboard/task-session?taskId=<id>` | `{ok, taskId, sessionId}`: that card's current committed task-session binding (U13); 400 `invalid-input` for a blank/missing id, 409 `TASK_SESSION_UNAVAILABLE` for an unknown or unbound card |
 | `GET /api/fishball-taskboard/events` | SSE board frames (fallback when the page stream is absent): each frame is the board view itself, carrying `managerSessionId` at its top level (the page stream's frame wraps it as `{managerSessionId, board}`) |
 
 Errors: 400 `invalid-input`/`limit-reached` with `field`, and `DEFAULT_PROJECT`; 404 `not-found` and

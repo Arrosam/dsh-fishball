@@ -87,7 +87,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     if (!nonblank(taskId)) invalid('taskId')
     const task = store.read().tasks.find((candidate) => candidate.id === taskId)
     if (task === undefined || !hasTaskSession(task)) throw refusal(CODE.taskSessionUnavailable, 'taskId')
-    return { ok: true, taskId: task.id, sessionId: task.taskSessionId, version: task.version, status: task.status, closed: isClosed(task) }
+    return { ok: true, taskId: task.id, sessionId: task.taskSessionId }
   }
 
   /**

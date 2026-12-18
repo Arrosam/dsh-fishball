@@ -95,6 +95,7 @@ window.__ModuleLoader__.load({
       route: '/api/fishball-taskboard/reopen-message', method: 'POST', headers: Object.freeze({ 'content-type': 'application/json' }),
       httpOk: 200, hook: 'data-fishball-reopen-error', keySeparator: '\u0000', imeKeyCode: 229,
       fallbackIdPrefix: 'submission-', fallbackRadix: 36, fallbackSlice: 2,
+      pendingPrefix: 'fishball-page:reopen-pending:',
       phase: Object.freeze({ editable: Object.freeze(['plain', 'claimed']) }),
       composer: Object.freeze({
         card: '[data-composer-card]', editor: '[data-composer-input]', send: Object.freeze({ button: 'button', mark: 'aria-busy' }),
@@ -2059,7 +2060,6 @@ window.__ModuleLoader__.load({
     }
     const COMPOSER = REOPEN.composer
     const NO_ATTACHMENT_IDS = Object.freeze([])
-    const sameIds = (left, right) => left.length === right.length && left.every((id, index) => id === right[index])
     /** One stable identity for one first-message submit; reused while the same draft retries after a lost response. */
     function newSubmissionId() {
       const crypto = globalThis.crypto
@@ -2076,6 +2076,28 @@ window.__ModuleLoader__.load({
       } catch {
         return { status: 0, body: null }
       }
+    }
+    // U13a: one unsettled first-message submission per task Session, kept across a dock remount (and reload)
+    // so a lost HTTP response is reconciled against the server's receipt rather than re-sent natively.
+    const pendingSubmissions = new Map()
+    const isPendingSubmission = (value) => value !== null && typeof value === 'object'
+      && typeof value.submissionId === 'string' && typeof value.taskId === 'string' && typeof value.sessionId === 'string'
+      && Number.isSafeInteger(value.version) && typeof value.instruction === 'string'
+    function pendingSubmissionOf(sessionId) {
+      try {
+        const raw = globalThis.sessionStorage?.getItem(REOPEN.pendingPrefix + sessionId)
+        const parsed = raw ? JSON.parse(raw) : null
+        if (isPendingSubmission(parsed) && parsed.sessionId === sessionId) return parsed
+      } catch { /* storage unavailable or corrupt: fall back to memory */ }
+      return pendingSubmissions.get(sessionId) ?? null
+    }
+    function savePendingSubmission(record) {
+      pendingSubmissions.set(record.sessionId, record)
+      try { globalThis.sessionStorage?.setItem(REOPEN.pendingPrefix + record.sessionId, JSON.stringify(record)) } catch { /* memory keeps it this session */ }
+    }
+    function clearPendingSubmission(sessionId) {
+      pendingSubmissions.delete(sessionId)
+      try { globalThis.sessionStorage?.removeItem(REOPEN.pendingPrefix + sessionId) } catch { /* nothing to clear */ }
     }
     /** DSH's composer card of the conversation the dock entry belongs to (the nearest one reachable from its seat). */
     function composerCardNear(anchor) {
@@ -2118,21 +2140,27 @@ window.__ModuleLoader__.load({
         const rawDraft = useInput ? useInput((input) => input.draft) : ''
         const phase = useInput ? useInput((input) => input.phase) : null
         const rawIds = useInput ? useInput((input) => input.attachmentIds) : undefined
-        const draftRev = (useInput ? useInput((input) => input.draftRev) : undefined) ?? 0
         const draft = typeof rawDraft === 'string' ? rawDraft : ''
         const attachmentIds = rawIds ?? NO_ATTACHMENT_IDS
         const editable = REOPEN.phase.editable.includes(phase)
-        const active = target !== null && target.sessionId === sessionId && target.closed === true
+        const sameTarget = target !== null && target.sessionId === sessionId
+        const active = sameTarget && target.closed === true
         const targetKey = active
           ? [target.taskId, target.sessionId, target.version, target.status].join(REOPEN.keySeparator) : ''
         const [anchor, setAnchor] = React.useState(null)
         const [failure, setFailure] = React.useState(null)
+        const [pending, setPending] = React.useState(() => pendingSubmissionOf(sessionId))
+        const [busy, setBusy] = React.useState(false)
         const latest = React.useRef(null)
-        latest.current = { target, sessionId, draft, editable, attachmentIds, draftRev }
-        const pending = React.useRef(null)
+        latest.current = { target, sessionId, draft, editable, attachmentIds, pending, busy }
         const inFlight = React.useRef(false)
         const alive = React.useRef(true)
         const seenDraft = React.useRef(draft)
+        const reconcileRef = React.useRef(null)
+        // The guard stays on while a submission for this viewed task Session is unsettled, even if a live
+        // board frame opened the target before the HTTP response or the response was lost: the draft must not
+        // then reach DSH's native send (which would deliver it a second time).
+        const guarding = sameTarget && (active || busy || pending !== null)
         React.useEffect(() => () => { alive.current = false }, [])
         React.useEffect(() => { setFailure(null) }, [targetKey])
         React.useEffect(() => {
@@ -2140,62 +2168,89 @@ window.__ModuleLoader__.load({
           seenDraft.current = draft
           setFailure(null)
         }, [draft])
+        const clearSentDraft = (submission) => {
+          const after = latest.current
+          if (after.sessionId !== submission.sessionId || after.draft !== submission.instruction || after.attachmentIds.length > 0) return
+          inputActions.setDraft('')
+        }
+        /** One settled-or-unsettled submission attempt; replays the same submission id for a lost receipt. */
+        const runSubmission = async (submission) => {
+          if (inFlight.current) return
+          inFlight.current = true
+          setBusy(true)
+          setFailure(null)
+          const result = await requestReopen({
+            taskId: submission.taskId, sessionId: submission.sessionId, expectedVersion: submission.version,
+            message: submission.instruction, submissionId: submission.submissionId,
+          })
+          inFlight.current = false
+          // A response after unmount leaves the durable pending record for the next mount to reconcile.
+          if (!alive.current) return
+          setBusy(false)
+          if (result.status === REOPEN.httpOk && result.body?.ok === true) {
+            clearPendingSubmission(sessionId)
+            setPending(null)
+            session.reopened({ taskId: submission.taskId, sessionId: submission.sessionId, version: submission.version, closed: true }, result.body.task)
+            clearSentDraft(submission)
+            setFailure(null)
+          } else {
+            // A definite refusal for an already-open target (no receipt of ours) settles the record so the
+            // next send can take the native path; transient/network failures keep it for receipt replay.
+            if (!active && result.status >= 400 && result.status < 500) {
+              clearPendingSubmission(sessionId)
+              setPending(null)
+            }
+            setFailure({ text: text.reopenFailed })
+          }
+        }
+        // The live board opened the target while our submission is unsettled (response in flight or lost):
+        // ask the route with the stored submission id; its receipt answers without reopening/delivering again.
         React.useEffect(() => {
-          if (!active || !anchor || !inputActions || !useInput) return undefined
+          if (active || !sameTarget || pending === null || pending.sessionId !== sessionId || inFlight.current) return
+          if (reconcileRef.current === pending.submissionId) return
+          reconcileRef.current = pending.submissionId
+          void runSubmission(pending)
+        }, [active, sameTarget, targetKey, pending, sessionId])
+        React.useEffect(() => {
+          if (!guarding || !anchor || !inputActions || !useInput) return undefined
           const card = composerCardNear(anchor)
           if (!card) return undefined
           let composedAt = -Infinity
+          const locked = () => lockedReopenEditor(card.querySelector(COMPOSER.editor))
           const stop = (event) => { event.preventDefault(); event.stopPropagation() }
-          const submit = async (event) => {
+          const submit = (event) => {
             stop(event)
             if (event.type === COMPOSER.keydown && event.repeat) return
             const now = latest.current
-            if (!now.editable || !now.target || now.target.closed !== true || now.target.sessionId !== now.sessionId) return
+            if (locked() || !now.editable || !now.target || now.target.sessionId !== now.sessionId) return
             if (inFlight.current) return
+            if (now.target.closed !== true) {
+              if (now.pending !== null && now.pending.sessionId === now.sessionId) void runSubmission(now.pending)
+              return
+            }
             const instruction = now.draft
-            if (instruction.trim() === '') return
             if (now.attachmentIds.length > 0) { setFailure({ text: text.reopenAttachments }); return }
+            if (instruction.trim() === '') return
             if (!Number.isSafeInteger(now.target.version)) { setFailure({ text: text.reopenFailed }); return }
             const current = now.target
-            let submission = pending.current
+            let submission = now.pending
             if (!submission || submission.taskId !== current.taskId || submission.sessionId !== current.sessionId
               || submission.version !== current.version || submission.instruction !== instruction) {
               submission = Object.freeze({
                 submissionId: newSubmissionId(), taskId: current.taskId, sessionId: current.sessionId,
                 version: current.version, instruction,
               })
-              pending.current = submission
+              savePendingSubmission(submission)
+              setPending(submission)
             }
-            const sent = Object.freeze({
-              sessionId: now.sessionId, draft: now.draft, draftRev: now.draftRev, attachmentIds: [...now.attachmentIds],
-            })
-            inFlight.current = true
-            setFailure(null)
-            const result = await requestReopen({
-              taskId: current.taskId, sessionId: current.sessionId, expectedVersion: current.version,
-              message: instruction, submissionId: submission.submissionId,
-            })
-            inFlight.current = false
-            if (!alive.current) return
-            if (result.status === REOPEN.httpOk && result.body?.ok === true) {
-              if (pending.current?.submissionId === submission.submissionId) pending.current = null
-              session.reopened(current, result.body.task)
-              const after = latest.current
-              if (after.sessionId === sent.sessionId && after.draft === sent.draft && after.draftRev === sent.draftRev
-                && sameIds(after.attachmentIds, sent.attachmentIds)) {
-                for (const id of sent.attachmentIds) inputActions.removeAttachment?.(id)
-                inputActions.setDraft('')
-              }
-            } else {
-              setFailure({ text: text.reopenFailed })
-            }
+            void runSubmission(submission)
           }
-          const onKey = (event) => { if (isReopenSendKey(event, card, composedAt)) void submit(event) }
+          const onKey = (event) => { if (isReopenSendKey(event, card, composedAt)) submit(event) }
           const onClick = (event) => {
             const send = reopenPrimaryAction(card)
             const now = latest.current
             if (send && event.target instanceof Node && send.contains(event.target) && !send.disabled
-              && (now.draft.trim() !== '' || now.attachmentIds.length > 0)) void submit(event)
+              && (now.draft.trim() !== '' || now.attachmentIds.length > 0)) submit(event)
           }
           const onComposed = () => { composedAt = Date.now() }
           card.addEventListener(COMPOSER.compositionEnd, onComposed, true)
@@ -2206,10 +2261,10 @@ window.__ModuleLoader__.load({
             card.removeEventListener(COMPOSER.keydown, onKey, true)
             card.removeEventListener(COMPOSER.click, onClick, true)
           }
-        }, [anchor, active, inputActions, useInput, targetKey, session, text])
-        if (!active) return null
+        }, [guarding, anchor, inputActions, useInput, targetKey, session, text])
+        if (!guarding && !failure) return null
         return h(React.Fragment, null,
-          h('span', { ref: setAnchor, hidden: true }),
+          guarding ? h('span', { ref: setAnchor, hidden: true }) : null,
           failure ? h('div', { role: 'alert', className: PAGE.css.reopenError, [REOPEN.hook]: true }, failure.text) : null)
       }
     }

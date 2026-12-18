@@ -226,12 +226,12 @@ window.__ModuleLoader__.load({
         // so a slow answer can never switch the page away from the owner's newest choice.
         const reportAttempt = React.useRef(0)
         React.useEffect(() => () => { reportAttempt.current += 1 }, [])
+        /** U13a: the viewed state the page keeps for the approved task target (open/closed, version, status). */
+        const taskStateOf = (task) => ({ taskId: task.id, version: task.version, status: task.status, closed: !isOpen(task) })
         // U13a: keep the page's approved task target current (open/closed, version) when the live board moves it,
         // so the first-message interception never opens a reopened task twice or misses a task closed meanwhile.
         React.useEffect(() => {
-          page.get(BOARD.pageView.client)?.syncTasks?.(board.tasks.map((task) => ({
-            taskId: task.id, version: task.version, status: task.status, closed: !isOpen(task),
-          })))
+          page.get(BOARD.pageView.client)?.syncTasks?.(board.tasks.map(taskStateOf))
         }, [board.tasks, page])
         const id = React.useId()
         const [sections, setSections] = React.useState(() => new Map())
@@ -308,17 +308,12 @@ window.__ModuleLoader__.load({
             const refuse = () => { if (reportAttempt.current === attempt) write.say({ text: t('openTaskUnavailable'), error: true }) }
             let opened = false
             if (valid) {
-              try {
-                opened = page.get(BOARD.pageView.client)?.openTask?.({
-                  taskId: task.id, sessionId,
-                  version: Number.isSafeInteger(body.version) ? body.version : task.version,
-                  status: typeof body.status === 'string' ? body.status : task.status,
-                  closed: typeof body.closed === 'boolean' ? body.closed : !isOpen(task),
-                })
-              } catch { opened = false }
+              try { opened = page.get(BOARD.pageView.client)?.openTask?.({ taskId: task.id, sessionId }) } catch { opened = false }
+              if (opened === true) page.get(BOARD.pageView.client)?.syncTasks?.([taskStateOf(task)])
             }
             void Promise.resolve(opened).then((done) => {
               if (done !== true) refuse()
+              else if (opened !== true) page.get(BOARD.pageView.client)?.syncTasks?.([taskStateOf(task)])
             }, refuse)
           })
         }
