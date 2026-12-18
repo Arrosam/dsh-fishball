@@ -82,6 +82,13 @@ const taskUnits = (task) => followsSteps(task) ? [...wokenUnits(task), task] : w
 const eligible = (task, unit, sessions, owner) => (unit === task && followsSteps(task)
   ? owner && awaitsFishball(task, unit) && canRemind(unit, sessions)
   : isEligible({ task, unit, sessions }))
+/**
+ * Whether a unit's standing owner instruction went to its task's own Session (FACT_RECIPIENT.task, split task L02: the
+ * owner's send-back). While it stands, main's turn-end follow-ups and restart recovery leave that unit out: they would
+ * repeat the owner's words to main and, by taking over the unit's latest key, make the task's own undelivered copy
+ * obsolete. The task was told; its later nudges on its own lane are B04's.
+ */
+const toTaskOnly = (wake) => wake.owner?.recipient === FACT_RECIPIENT.task
 
 /**
  * Fold eligibility into the domain snapshot. An edge is the identity of a continuous need, not
@@ -135,7 +142,7 @@ function derive(doc, { stateOf, held, newId, restart }, turn) {
             facts[noticeId] = { noticeId, taskIds: [task.id], wake: true, units: [{ id, edge: noticeId }] }
           }
         }
-        if (turn || !wake.pendingKey) {
+        if ((turn || !wake.pendingKey) && !toTaskOnly(wake)) {
           if (wake.admission && restart.get(id) === wake.admission && !doc.paused) recovery ??= newId(SCHEDULE.notice.wake)
           due.push({ id, edge: wake.edge })
         }

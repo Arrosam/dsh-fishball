@@ -112,13 +112,15 @@ export function withNotice(doc, notice) {
 }
 
 /** Action identity also seeds the eligibility edge so the same transition isn't nudged twice. */
-export function rememberNotice(doc, { noticeId, taskIds, stepId, instruction, text, repeatText, closed, watchId, entry, wake }) {
+export function rememberNotice(doc, { noticeId, taskIds, stepId, instruction, text, repeatText, closed, watchId, entry, wake, recipient }) {
   if (!wake || !(instruction || closed || watchId || entry)) return doc
   const wakes = { ...doc.wakes }
   for (const taskId of taskIds) {
     const id = stepId ?? taskId
     const change = closed ? { approval: noticeId } : {
-      edge: noticeId, ...(!watchId && { pendingKey: noticeId, latest: noticeId }), ...(instruction ? { owner: { noticeId, text: repeatText ?? text } } : {}),
+      edge: noticeId, ...(!watchId && { pendingKey: noticeId, latest: noticeId }),
+      // The instruction's recipient stands with it (L02): main's follow-ups leave a task's own instruction alone (board-context.js derive).
+      ...(instruction ? { owner: { noticeId, text: repeatText ?? text, ...(recipient === undefined ? {} : { recipient }) } } : {}),
     }
     wakes[id] = { ...wakes[id], ...change }
   }

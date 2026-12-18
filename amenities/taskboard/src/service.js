@@ -10,7 +10,7 @@ import { CLOSED_STATUSES, isClosed, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { publicWatch, saveWatch } from './watches.js'
 import { addTasks, armWatchingTask, changeMemo, readArgs, updateTask, watchHookArgs } from './board.js'
-import { checkOwnBlock } from './blocks.js'
+import { checkNoOwnerQuestion, checkOwnBlock } from './blocks.js'
 import { defaultLimits } from './limits.js'
 import { invalid, isRecord, isTimeZone, nonblank, refusal, refusalValue } from './input.js'
 import { boardStore, newId, openTaskIn, sessionsOut, taskIn, unpaused } from './board-context.js'
@@ -106,7 +106,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   /**
    * A task submitting itself for the owner's final acceptance (split task L02): taskboard_update's awaiting_review move,
    * on the caller's own card only (`taskId` is the verified binding, task-entries.js), in one write: the open card at
-   * `expectedVersion` (`stale`, `TASK_CLOSED`), then the board's own checks: the status table (a running procedure or
+   * `expectedVersion` (`stale`, `TASK_CLOSED`), no pending owner question on it (as blockOwn: submitting would replace
+   * that block and withdraw the owner's card), then the board's own checks: the status table (a running procedure or
    * an unfinished one refuses PROCEDURE_INCOMPLETE, a running or waiting worker its lock), both review texts
    * (normalizeReview) and every attached worker idle (workersRefusal). Only work-session bindings count as workers: the
    * task Session's own turn, still running while it calls this, is not one. Success stores a new review id, the
@@ -116,7 +117,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    */
   async function submitOwn({ taskId, review, expectedVersion }) {
     await board.write((doc, at) => {
-      openTaskIn(doc, taskId, expectedVersion)
+      checkNoOwnerQuestion(openTaskIn(doc, taskId, expectedVersion))
       return { doc: filedDoc(doc, { id: taskId, status: STATUS.awaitingReview, review }, at) }
     })
     return readOwn({ taskId })

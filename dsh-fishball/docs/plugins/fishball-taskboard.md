@@ -255,7 +255,8 @@ card `blocked` and its block `{id, reason, hook}`. The pending hook wakes nobody
 **Own submit (split task L02).** `taskboard_submit_own {taskId, review: {whatToReview, howToVerify}, expectedVersion?}`
 requests the owner's final acceptance of the caller's own card; `status` or `id` is `invalid-input`, and nothing a
 task holds approves or sends back. All checks run in one write, in this order: the card (`not-found`, `stale`,
-`TASK_CLOSED`); then `taskboard_update`'s awaiting_review move: the status table (`STATUS_TRANSITION_NOT_ALLOWED`, an
+`TASK_CLOSED`); a pending `userFeedback` hook is `OWNER_QUESTION_PENDING` on `taskId`, as for the own block (a
+submission would replace that block and withdraw the owner's card); then `taskboard_update`'s awaiting_review move: the status table (`STATUS_TRANSITION_NOT_ALLOWED`, an
 unfinished or unopened procedure `PROCEDURE_INCOMPLETE`, a running, waiting or unknown work session its lock), the
 review (`review`, `review.whatToReview`, `review.howToVerify`: each 1–2000 code points after trimming) and every
 attached work session verified idle (`REVIEW_SESSION_BUSY`, `REVIEW_UNAVAILABLE`). The task Session's own running turn
@@ -473,7 +474,7 @@ or its review ID, never the board revision. Edits to unrelated tasks do not inva
 
   | At decision time | Answer |
   |---|---|
-  | Same pending review; no attached session, or all verified idle (even a different set than at filing) | Accept: `in_progress`, review closed, feedback in the activity, one wake (dedupe key ending `owner:<reviewId>`): for a card with its own task Session (split task L02) only on that Session's lane (core's `boardQueue.enqueueForTask`; main gets no wake, a failed publication is retried there), else the coordinator's (repeated while the task awaits Fishball, §5). Idle bindings stay attached; no session is started. |
+  | Same pending review; no attached session, or all verified idle (even a different set than at filing) | Accept: `in_progress`, review closed, feedback in the activity, one wake (dedupe key ending `owner:<reviewId>`): for a card with its own task Session (split task L02) only on that Session's lane (core's `boardQueue.enqueueForTask`; main gets no wake, a failed publication is retried there, and while the instruction stands the unit is left out of main's follow-ups and restart recovery, so the feedback is never repeated to main), else the coordinator's (repeated while the task awaits Fishball, §5). Idle bindings stay attached; no session is started. |
   | The task left `awaiting_review` | 409 `REVIEW_STATUS_CHANGED` with its current `status` |
   | Still awaiting review, but a newer review was filed | 409 `REVIEW_REPLACED` |
   | An attached session runs or waits for the owner | 409 `REVIEW_SESSION_BUSY` with `sessionId`, `targetId`, `state`; nothing is stopped |
