@@ -38,6 +38,8 @@ export const WAKE_RECIPIENTS = Object.freeze({
  * @param options.port - `() => FishballTaskSessionPort|undefined`: the task port core holds now (main/index.js).
  * @param options.activateMain - `() => Promise<object>`: the manager's background activation.
  * @param [options.logger] - `{warn}` background log (the driver's).
+ * @param [options.boardStarting] - `() => boolean`: whether a live board opened its queue capability (board.js
+ *   `opened`), so its task port is coming; default never.
  * @returns {Readonly<{activate(target: object): Promise<object>, prepareTask(agentCtx: object, live: object): void,
  *   publishTask(live: object): void, targetOfTask(taskId: string): object, enqueueForTask(taskId: string, events: object|object[]): Promise<void>,
  *   ownerOfWork(event: object): {taskId: string, stepId: string|null, bindingId: string}|null}>}
@@ -58,10 +60,13 @@ export const WAKE_RECIPIENTS = Object.freeze({
  *   - `ownerOfWork(event)` (W03): the task owning the worker that raised a connector `event` (`sourceSessionId` on
  *     the event's own target epoch, the held port's `workOwner`), as `{taskId, stepId, bindingId}`, or null for
  *     main: no worker, an unbound one, or a task without its own Session (until S04 gives every task one, such a
- *     task's workers stay main's, as before W03). Throws `wake-unavailable` while no port that reads work bindings
- *     is held, or its read throws or answers malformed: the owner is then not guessed (events/delivery.js waits).
+ *     task's workers stay main's, as before W03); also null with no board at all (no port, none starting) or a
+ *     port without `workOwner`, since no worker can then be bound to a task. Throws `wake-unavailable` while the
+ *     board is starting but has not registered its port yet (`boardStarting`; the board registers it only after
+ *     core's connector recovery), or the port's read throws or answers malformed: the owner is then not guessed
+ *     (events/delivery.js waits for the port).
  */
-export function createWakeRecipients({ driver, queue, port, activateMain, logger }) {
+export function createWakeRecipients({ driver, queue, port, activateMain, logger, boardStarting = () => false }) {
   /** Task Agents prepared by their role setup and not yet disposed: the only Agents a task lane accepts. */
   const tasks = new WeakSet()
 
@@ -103,7 +108,8 @@ export function createWakeRecipients({ driver, queue, port, activateMain, logger
       const sessionId = event?.sourceSessionId
       if (typeof sessionId !== 'string' || sessionId === '') return null
       const held = port()
-      if (typeof held?.workOwner !== 'function' || typeof held.taskSessionIdFor !== 'function') throw wakeRefusal(WAKE_REFUSAL.unavailable)
+      if (held === undefined && boardStarting()) throw wakeRefusal(WAKE_REFUSAL.unavailable)
+      if (typeof held?.workOwner !== 'function' || typeof held.taskSessionIdFor !== 'function') return null
       let owner, taskSessionId
       try {
         owner = held.workOwner({ targetId: event.source.targetId, endpointEpoch: event.source.endpointEpoch, sessionId })

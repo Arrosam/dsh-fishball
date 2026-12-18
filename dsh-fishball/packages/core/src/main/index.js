@@ -167,7 +167,12 @@ export async function apply(ctx, config) {
   const driver = createWakeDriver({ queue, now, activate: (target) => recipients.activate(target), logger: wakeLog, isDirectInput: channels.isDirect })
   // W03: a registered board port can tell the owners of work events that waited for it (events/delivery.js).
   const taskPorts = taskPortHolder(() => { void events?.republish() })
-  const recipients = createWakeRecipients({ driver, queue, port: taskPorts.port, activateMain: () => session.activate(), logger: wakeLog })
+  // W03: a live board that opened its queue capability (below) registers its task port soon; until then the owner of
+  // a work event is not read as "no board" (wake-queue/recipients.js `ownerOfWork`).
+  const boardOpening = { isLive: () => false }
+  const recipients = createWakeRecipients({
+    driver, queue, port: taskPorts.port, activateMain: () => session.activate(), logger: wakeLog, boardStarting: () => boardOpening.isLive(),
+  })
   const service = createManagerService(ctx, { queue, turns: driver, channels, migration, journal })
   let published
   const session = createManagerSession(ctx, {
@@ -358,7 +363,10 @@ export async function apply(ctx, config) {
 
   // Board migration needs journal ownership (including terminal keys), not just queue membership.
   const journalReady = Promise.withResolvers()
-  const boardQueue = createBoardQueue({ ctx, driver, queue, migration, imported: journalReady.promise, journal: service.journal, warn: warn(WAKE.projection) })
+  const boardQueue = createBoardQueue({
+    ctx, driver, queue, migration, imported: journalReady.promise, journal: service.journal, warn: warn(WAKE.projection),
+    opened: (isLive) => { boardOpening.isLive = isLive },
+  })
 
   // Cordis traces the caller through both levels. Accessors let it wrap nested services
   // without violating the proxy invariant for a frozen data property.
