@@ -86,7 +86,13 @@ export function createWakeRecipients({ driver, queue, port, activateMain, logger
     },
     publishTask(live) {
       if (!tasks.has(live)) return
-      try { driver.bind(live, taskTarget(live.id)) } catch (error) { logger?.warn(WAKE_RECIPIENTS.bindFailed, codeOf(error)) }
+      const target = taskTarget(live.id)
+      try { driver.bind(live, target) } catch (error) {
+        // The driver records the binding before it wires the Agent's events: a half-wired Agent must not take
+        // wakes whose claim and admission it could never report, so the partial binding is undone.
+        driver.unbind(live, target)
+        logger?.warn(WAKE_RECIPIENTS.bindFailed, codeOf(error))
+      }
     },
     targetOfTask,
     async enqueueForTask(taskId, events) {
