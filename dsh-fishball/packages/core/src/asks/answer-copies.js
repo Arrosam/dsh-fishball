@@ -103,11 +103,11 @@ function nativeOf(copy) {
 }
 
 /**
- * Whether DSH makes this step's model request anyway (dsh-agent-loop `turn()`), judged by what the loop claimed, not by
- * what other listeners added: a step with claimed input that still enters with messages, or a later step with nothing
- * claimed, which only continues after tool calls. Any other step (one whose claimed input was filtered out, a first step
- * entering only with listener-made context) is left alone, so a copy is never what gives a step its request; its copy
- * then waits for a later natural step.
+ * Whether DSH makes this step's model request anyway (dsh-agent-loop `turn()`), judged first by what the loop claimed:
+ * a step with claimed input that still enters with messages (DSH requests whenever a decision has any), or a later step
+ * with nothing claimed, which only continues after tool calls. A first step with nothing claimed (it enters, if at all,
+ * only with listener-made context) is left alone, so a copy is never what gives a step its request; its copy then waits
+ * for a later natural step.
  */
 const natural = (payload, decision) => (payload.messages?.length > 0 ? decision.messages.length > 0 : payload.step > ANSWER_COPY.firstStep)
 

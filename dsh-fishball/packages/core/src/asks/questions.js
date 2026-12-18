@@ -451,7 +451,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
    */
   async function storeCopies(issuer, round, events) {
     const sent = copiesOf(issuer, round, events)
-    if (sent.length === 0) return sent
+    // An earlier refused close of this round may have stored copies: this close's (possibly none) replace them.
+    if (sent.length === 0 && !copied.has(roundKey(round))) return sent
     await table.put(copiesKey(round), { round, [Q.deck.copies]: sent })
     copied.set(roundKey(round), sent)
     return sent
