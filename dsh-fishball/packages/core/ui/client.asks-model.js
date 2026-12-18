@@ -31,14 +31,13 @@ window.__ModuleLoader__.load({
       const contributedRows = (rows) => (Array.isArray(rows) ? rows : [])
         .filter((row) => typeof row?.id === 'string' && typeof row.source === 'string' && typeof row.title === 'string')
 
-      const NO_ROUNDS = Object.freeze([])
       /**
        * The issuer rounds `frame` names, each `{sessionId, taskId?, deckId, queuedCount}`: C02's `decks` (main's and each
        * task's while it has a listed open question or held answers), plus main's round from the frame's own `deckId` and
        * `queuedCount` when `decks` leaves it out (core names main's round even while it lists and holds nothing).
        */
       function roundsOf(frame) {
-        const decks = Array.isArray(frame?.decks) ? frame.decks : NO_ROUNDS
+        const decks = Array.isArray(frame?.decks) ? frame.decks : NO_LIST
         const main = frame?.managerSessionId
         if (!main || !frame.deckId || decks.some((round) => round.sessionId === main)) return decks
         return [...decks, Object.freeze({ sessionId: main, deckId: frame.deckId, queuedCount: frame.queuedCount ?? 0 })]

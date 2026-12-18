@@ -178,8 +178,8 @@ window.__ModuleLoader__.load({
 
         /**
          * The rounds this tab's own answers were just held in (taken with closed:false), by issuing Session: the frame's
-         * queuedCount can lag that reply, so a close also counts these. A round leaves once its close is answered or it is
-         * no longer open (roundOpen).
+         * queuedCount can lag that reply, so a close also counts these. A round leaves once its close is answered, its
+         * answer closed it, or a live frame no longer has it open (heldRounds).
          */
         const heldHere = new Map()
         /**
@@ -187,6 +187,7 @@ window.__ModuleLoader__.load({
          * each open round once.
          */
         function heldRounds(frame, first) {
+          for (const [sessionId, round] of heldHere) if (!roundOpen(round, frame)) heldHere.delete(sessionId)
           const rounds = [...roundsOf(frame).filter((round) => round.queuedCount > 0), ...heldHere.values()]
           return rounds.filter((round, at) => round.sessionId !== first?.sessionId && roundOpen(round, frame)
             && rounds.findIndex((other) => other.sessionId === round.sessionId) === at)
@@ -201,7 +202,8 @@ window.__ModuleLoader__.load({
         let sweep = []
         function closeNext() {
           const { pending, posting, finishing } = store.get()
-          if (pending || posting || finishing) return false
+          // Without a live frame the rest waits (follow resumes it on recovery) rather than being judged closed.
+          if (pending || posting || finishing || liveFrame() === null) return false
           for (let round = sweep.shift(); round; round = sweep.shift()) {
             if (!roundOpen(round)) continue
             store.set({ pending: closeIntent(round) })
@@ -250,6 +252,8 @@ window.__ModuleLoader__.load({
           store.set({ posting, pickWarning: null })
           let taken = false
           let reply
+          // A close in hand whose answer closed its own round itself: the rest of that close (sweep) still goes.
+          let swept = false
           try {
             holdComposer(scope, true)
             if (retry && entry && entry.deckId === deckId && entry.card.version === retry.body.cards[0].version) {
@@ -277,7 +281,8 @@ window.__ModuleLoader__.load({
                 retiring.set(scope, draft)
                 store.unbind(scope, key)
               }
-              if (closed && pending.close) hide()
+              swept = closed && pending.close
+              if (swept) hide()
             }
           } finally {
             try { holdComposer(scope, false) } finally {
@@ -288,6 +293,8 @@ window.__ModuleLoader__.load({
                 if (pending?.close) {
                   hide()
                   if (!pending.body) await finishRound()
+                } else if (swept) {
+                  await closeNext()
                 } else if (taken && !visibleOrder().length) {
                   closeAfter()
                   closeHeldRound(posting)
@@ -659,16 +666,20 @@ window.__ModuleLoader__.load({
           if (!usable) return
           lastEntries = entriesOf(frame, frame.managerSessionId)
           if (switched && store.get().draftScope !== null) finish()
+          // Rounds known held, and a close's rest, belong to the conversation left.
+          if (switched) { sweep = []; heldHere.clear() }
           releaseAttachments(store.scope(frame.managerSessionId))
           releaseAttachments(store.follow(lastEntries))
           store.adopt(lastEntries)
           // A closed round the frame no longer names is over: its issuer moved on to a new round id.
-          const named = store.get().closedDecks.filter((deckId) => roundsOf(frame).some((round) => round.deckId === deckId) || deckId === frame.deckId)
+          const named = store.get().closedDecks.filter((deckId) => roundsOf(frame).some((round) => round.deckId === deckId))
           if (named.length !== store.get().closedDecks.length) store.set({ closedDecks: Object.freeze(named) })
           const state = store.get()
           // Nothing left to answer here (answered elsewhere, withdrawn): the window closes.
           if (state.open && !visibleOrder(state).length && !state.posting) finish()
-          if (!state.pending || state.posting) return
+          if (state.posting) return
+          // A close's rest held back while the stream was down (closeNext) goes on once it is back.
+          if (!state.pending) { if (recover) void closeNext(); return }
           // A second tab can end the round before this tab's close response arrives.
           // Do not block the new round on that response or close it by accident; the rest of the close goes on.
           if (!state.pending.body && roundIdOf(frame, state.pending.sessionId) !== state.pending.deckId) {
