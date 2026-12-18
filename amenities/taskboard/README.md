@@ -38,6 +38,9 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   read-only `approvedReview: {whatToReview, howToVerify}` when recorded. It contains neither owner
   feedback nor a decision ID. Only a pending `review` can be accepted or sent back; step approvals
   and ordinary status changes do not write `approvedReview`.
+ - **Latest report**: a task's own Session publishes its latest report with `taskboard_report_own`
+   (split task U12). The board stores only the latest one per task; ordinary updates, notes, reviews
+   and process output never replace it, and the card shows it even without a note.
 - **Host-enforced statuses**: attaching a session only records the binding; a running attached
   session forces and holds a work task `in_progress`; an attached session waiting for the owner (a question,
   plan review or permission) holds the task `blocked` ("Waiting for you") until the wait ends, then

@@ -198,6 +198,7 @@ window.__ModuleLoader__.load({
           clean: 'data-fishball-board-clean', fish: 'data-fishball-fish', quote: 'data-fishball-quote', running: 'data-fishball-running',
           confirm: 'data-fishball-confirm', reopenInput: 'data-fishball-reopen-input',
           section: 'data-fishball-status-section', sectionToggle: 'data-fishball-section-toggle', note: 'data-fishball-note', details: 'data-fishball-task-details', memo: 'data-fishball-memo', empty: 'data-fishball-empty',
+          report: 'data-fishball-report', reportTask: 'data-fishball-report-task',
           foreign: 'data-fishball-foreign', sessionRow: 'data-fishball-session-row', sessionState: 'data-fishball-session-state',
           unassigned: 'data-fishball-unassigned', wake: 'data-fishball-wake', settings: 'data-fishball-settings',
           model: 'data-fishball-updater-model', paused: 'data-fishball-paused', action: 'data-fishball-action',
@@ -237,6 +238,7 @@ window.__ModuleLoader__.load({
         css: Object.freeze({
           root: 'fb-tb', heading: 'fb-tb-heading', list: 'fb-tb-list', head: 'fb-tb-head',
           card: 'fb-tb-card', title: 'fb-tb-title', memoText: 'fb-tb-memo-text', meta: 'fb-tb-meta', note: 'fb-tb-note', noteBox: 'fb-tb-note-box',
+          reportBox: 'fb-tb-report-box', reportLabel: 'fb-tb-report-label', report: 'fb-tb-report',
           clamp: 'fb-tb-clamp', link: 'fb-tb-link',
           chip: 'fb-tb-chip', summary: 'fb-tb-summary', counts: 'fb-tb-counts', count: 'fb-tb-count', scope: 'fb-tb-scope', tally: 'fb-tb-tally',
           sticky: 'fb-tb-sticky', homeCrumb: 'fb-tb-home-crumb', crumbs: 'fb-tb-crumbs', crumb: 'fb-tb-crumb', current: 'fb-tb-current', separator: 'fb-tb-separator',
@@ -276,6 +278,7 @@ window.__ModuleLoader__.load({
         sessionsToStop: 'Sessions to stop and release', taskDestination: 'Task destination',
         projectDeleted: 'Project deleted: {title}.', projectDeletedUnstopped: 'Project deleted: {title}. These sessions could not be stopped or released and were only detached: {sessions}. A notice is queued for Fishball.', projectChanged: 'Not done: this project changed meanwhile. Check it and try again.',
         showMore: 'Show more', showLess: 'Show less', settings: 'Settings', boardSettings: 'Task board settings',
+        reportLabel: 'Latest report',
         'status.in_progress': 'In progress', 'status.blocked': 'Blocked', 'status.awaiting_review': 'Awaiting review', 'status.watching': 'Watching', 'status.fired': 'Fired', 'status.done': 'Done', 'status.dropped': 'Dropped',
         // A watching task's card: its badge and what it watches for (the hook's title), armed or fired.
         watchBadge: 'Watch', watchNext: '{title} · next {time}', watchFired: 'Fired {time} · {title}', watchUnarmed: 'No armed watch',
@@ -331,6 +334,7 @@ window.__ModuleLoader__.load({
         sessionsToStop: '要停止并交还的会话', taskDestination: '任务去向',
         projectDeleted: '项目已删除：{title}。', projectDeletedUnstopped: '项目已删除：{title}。以下会话无法停止或交还，仅已解除关联：{sessions}。给 Fishball 的通知已排队。', projectChanged: '未完成：此项目已发生变化。请核对后重试。',
         showMore: '展开', showLess: '收起', settings: '设置', boardSettings: '任务板设置',
+        reportLabel: '最新报告',
         'status.in_progress': '进行中', 'status.blocked': '受阻', 'status.awaiting_review': '待复核', 'status.watching': '观察中', 'status.fired': '已触发', 'status.done': '已完成', 'status.dropped': '已放弃',
         watchBadge: '观察', watchNext: '{title} · 下次 {time}', watchFired: '{time} 已触发 · {title}', watchUnarmed: '没有已布置的观察',
         loading: '正在载入…', lost: '暂时无法连接任务板，正在重试。', closed: '无法连接任务板。请重新打开此标签页重试。',

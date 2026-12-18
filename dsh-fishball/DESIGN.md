@@ -941,6 +941,8 @@ Remove mail-triage without replacement and remove Fishball’s reminder tools, q
 
 **Q7 — Troubleshooting.** Show only the latest report on the board, not an embedded process transcript. Selecting it opens the corresponding task session, where the owner can speak directly to that session. This is owner navigation, not permission for main to read task history. An owner-initiated message is distinct from a task asking a question under Q1.
 
+**Implementation (U12).** A task publishes its latest report explicitly with the task-role tool `taskboard_report_own {taskId, text, expectedVersion?}` (`amenities/taskboard/src/task-entries.js`, `service.js` `reportOwn`, `board.js` `reportTask`): the S02/task-entry guard pins `taskId` to the calling Session's verified bound card, never a session list's order, and the one board write refuses a closed, stale or foreign card and stores `latestReport: {text, at}` on that task alone in commit order (no history; old cards have none). Ordinary updates do not touch it, and notes, review text, chat, tool output and activity never become or replace it. `taskView`/`boardView` carry `latestReport` on open and closed cards; the browser renders only its text and task identifier (`data-fishball-report`, `data-fishball-report-task`) in the open card's facts and the closed condensed row's details, which are shown when a report exists even without a note. Selecting the report opens the task session in U13; browser/runtime acceptance is deferred to the batch run.
+
 ### 41.5 Corrected baseline for the split
 
 These are source findings at `22e4c8eba` with DSH `0.3.0-rc.2`, not runtime test results. C = `dsh-fishball/packages/core`, B = `amenities/taskboard/src`. Numbers below match the readiness report.
