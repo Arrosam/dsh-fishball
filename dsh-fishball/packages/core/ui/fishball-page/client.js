@@ -1321,9 +1321,9 @@ window.__ModuleLoader__.load({
     }
 
     const holdsChatRow = (node) => node.nodeType === Node.ELEMENT_NODE && (node.matches(CHAT_RELEVANT) || node.querySelector(CHAT_RELEVANT) !== null)
-    function chatRecord(record) {
-      if (record.type === 'attributes') return record.attributeName === PAGE.ready || record.attributeName === MESSAGE.final
-        || record.target.matches(CHAT_RELEVANT)
+      function chatRecord(record) {
+        if (record.type === 'attributes') return record.attributeName === PAGE.ready || record.attributeName === PAGE.mainView || record.attributeName === MESSAGE.final
+          || record.target.matches(CHAT_RELEVANT)
       return [...record.addedNodes].some(holdsChatRow) || [...record.removedNodes].some(holdsChatRow)
     }
 
@@ -1784,22 +1784,31 @@ window.__ModuleLoader__.load({
         const mainId = manager.get()
         if (!nonblank(taskId) || !nonblank(sessionId) || mainId === null || sessionId === mainId) return false
         if (!listed(sessionId)) return false
+        const previous = approved.get()
         const mine = Object.freeze({ taskId, sessionId })
         approved.set(mine)
         selectionGeneration += 1
         ctx.layout.selectPanel(null)
+        /** The attempt failed before showing its target: restore the prior approval if it is still the owner's view. */
+        const restore = () => {
+          if (disposed || approved.get() !== mine) return false
+          approved.set(previous)
+          if (opening === mine) opening = null
+          mark()
+          return false
+        }
         if (shows(sessionId)) {
           opening = null
         } else {
           opening = mine
+          // Do not leave the previous view ready while the new target is pending: main must not accept
+          // input in the task's place if a promise-returning open has not shown the target yet.
+          mark()
           let pending
           try {
             pending = ctx.uiWorkspace.openSession(sessionId)
           } catch {
-            if (approved.get() === mine) approved.set(null)
-            if (opening === mine) opening = null
-            mark()
-            return false
+            return restore()
           }
           // DSH's real openSession is synchronous; a test/renderer double may return a promise. Handle
           // both so a refusal never leaves the target approved or reports success.
@@ -1808,30 +1817,17 @@ window.__ModuleLoader__.load({
             return Promise.resolve(pending).then(() => {
               if (disposed) return false
               if (!stillMine()) return true
-              if (!shows(sessionId)) {
-                approved.set(null)
-                if (opening === mine) opening = null
-                mark()
-                return false
-              }
+              if (!shows(sessionId)) return restore()
               if (opening === mine) opening = null
               mark()
               return true
             }, () => {
               if (disposed) return false
               if (!stillMine()) return true
-              approved.set(null)
-              if (opening === mine) opening = null
-              mark()
-              return false
+              return restore()
             })
           }
-          if (!shows(sessionId)) {
-            if (approved.get() === mine) approved.set(null)
-            if (opening === mine) opening = null
-            mark()
-            return false
-          }
+          if (!shows(sessionId)) return restore()
           opening = null
         }
         mark()
@@ -1958,7 +1954,12 @@ window.__ModuleLoader__.load({
           // the previous manager. select() skips openSession when the main view already shows it.
           return refresh(true).then(() => { selectedFor = null; mark() })
         },
-        back() { select() },
+        back() {
+          if (manager.get() !== null) { select(); return }
+          // A transient route failure can leave main unknown while an approved task is shown; the explicit
+          // return re-reads the manager (never ensure) and selects it once known.
+          void refresh(true).then(() => { selectedFor = null; mark() })
+        },
         openTask,
         dispose() {
           disposed = true

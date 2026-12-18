@@ -16,7 +16,7 @@ import { defaultLimits } from './limits.js'
 import { TASK_SESSION } from './constants/persistence.js'
 import { invalid, isRecord, isTimeZone, nonblank, refusal, refusalValue } from './input.js'
 import { boardStore, boundTask, newId, openTaskIn, sessionsOut, taskIn, toldByAnswer, unpaused } from './board-context.js'
-import { activeBindings, attach, closeBindings, sessionKey, sessionsOf, settleProcedure, unitsOf, withTask, withTasks, zoneOf } from './tasks.js'
+import { activeBindings, attach, closeBindings, hasTaskSession, sessionKey, sessionsOf, settleProcedure, unitsOf, withTask, withTasks, zoneOf } from './tasks.js'
 import { closeNotice, createCloseService } from './close.js'
 import { boardView, taskView } from './view.js'
 import { workersRefusal } from './reviews.js'
@@ -86,7 +86,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   function taskSession({ taskId }) {
     if (!nonblank(taskId)) invalid('taskId')
     const task = store.read().tasks.find((candidate) => candidate.id === taskId)
-    if (task === undefined || !nonblank(task.taskSessionId)) throw refusal(CODE.taskSessionUnavailable, 'taskId')
+    if (task === undefined || !hasTaskSession(task)) throw refusal(CODE.taskSessionUnavailable, 'taskId')
     return { ok: true, taskId: task.id, sessionId: task.taskSessionId }
   }
 

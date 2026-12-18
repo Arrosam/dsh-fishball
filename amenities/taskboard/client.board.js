@@ -298,14 +298,14 @@ window.__ModuleLoader__.load({
             const sessionId = body?.sessionId
             const valid = status === BOARD.http.ok && body?.ok === true && body.taskId === task.id
               && typeof sessionId === 'string' && sessionId.trim() !== ''
+            const refuse = () => { if (reportAttempt.current === attempt) write.say({ text: t('openTaskUnavailable'), error: true }) }
             let opened = false
             if (valid) {
               try { opened = page.get(BOARD.pageView.client)?.openTask?.({ taskId: task.id, sessionId }) } catch { opened = false }
             }
             void Promise.resolve(opened).then((done) => {
-              if (reportAttempt.current !== attempt) return
-              if (done !== true) write.say({ text: t('openTaskUnavailable'), error: true })
-            }, () => { if (reportAttempt.current === attempt) write.say({ text: t('openTaskUnavailable'), error: true }) })
+              if (done !== true) refuse()
+            }, refuse)
           })
         }
         const view = {
