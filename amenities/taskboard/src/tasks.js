@@ -6,6 +6,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { ID, LIMITS } from './constants/persistence.js'
 import { ACTIVITY, TEXT } from './constants/presentation.js'
+import { FACT_RECIPIENT } from './constants/scheduling.js'
 import { BLOCKED_REASON, CLOSED_STATUSES, DERIVED_ORDER, isWatching, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { forcedBlocked, forcedInProgress, waitEnded } from './rules.js'
@@ -23,6 +24,12 @@ export const anyIn = (sessions, state) => sessions.some((session) => session.sta
  * changes, so the answer for a task only ever turns from false to true.
  */
 export const hasTaskSession = (task) => nonblank(task?.taskSessionId)
+/**
+ * A board fact's address for `task` (FACT_RECIPIENT), spread into the fact: `{recipient: task}` once it has its own
+ * Session (hasTaskSession), else nothing, which is main. The one rule for the owner's send-back (L02) and the board's
+ * derived facts (B04, board-context.js derive).
+ */
+export const factAddress = (task) => (hasTaskSession(task) ? { recipient: FACT_RECIPIENT.task } : {})
 
 /**
  * A task working through its procedure's steps (the owner, m06870): an open task with an opened, incomplete procedure.

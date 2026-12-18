@@ -5,13 +5,13 @@ import { TURN_OUTCOME, WAKE_CLASS, WAKE_ORIGIN, WAKE_PRODUCER } from 'fishball-s
 import { WAKE_NOTICE } from 'fishball-shared/wake-notice'
 import { ID } from './constants/persistence.js'
 import { FACT_RECIPIENT, PAUSE_REASON, SCHEDULE } from './constants/scheduling.js'
-import { isClosed, SESSION_STATE, STATUS } from './constants/statuses.js'
+import { isClosed, isWatching, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { checkVersion, invalid, refusal } from './input.js'
 import { claimOf } from './projects.js'
 import { runOf } from './procedures.js'
 import { followsSteps } from './rules.js'
-import { anyIn, sessionsOf, unitOf, unitSessions, withWakeActivity } from './tasks.js'
+import { anyIn, factAddress, hasTaskSession, sessionsOf, unitOf, unitSessions, withWakeActivity } from './tasks.js'
 import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, GROUP, isEligible, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
 import { watchNoticeCurrent } from './watches.js'
 
@@ -83,17 +83,34 @@ const eligible = (task, unit, sessions, owner) => (unit === task && followsSteps
   ? owner && awaitsFishball(task, unit) && canRemind(unit, sessions)
   : isEligible({ task, unit, sessions }))
 /**
- * Whether a unit's standing owner instruction went to its task's own Session (FACT_RECIPIENT.task, split task L02: the
- * owner's send-back). While it stands, main's turn-end follow-ups and restart recovery leave that unit out: they would
- * repeat the owner's words to main and, by taking over the unit's latest key, make the task's own undelivered copy
- * obsolete. The task was told; its later nudges on its own lane are B04's.
+ * Whether a unit's current wake went to its task's own Session (FACT_RECIPIENT.task): its derived edge (`wake.recipient`,
+ * split task B04) or its standing owner instruction (`wake.owner.recipient`, L02: the owner's send-back). While it
+ * stands, main's turn-end follow-ups and restart recovery leave that unit out: they would tell main about the task's own
+ * work and, by taking over the unit's latest key, make the task's own undelivered copy obsolete. The task was told
+ * once; nudging it again on its own lane is B05's, and recovering its lane after a restart S05's (by the Session's
+ * actual progress, not by the admission recorded here).
  */
-const toTaskOnly = (wake) => wake.owner?.recipient === FACT_RECIPIENT.task
+const toTaskOnly = (wake) => wake.recipient === FACT_RECIPIENT.task || wake.owner?.recipient === FACT_RECIPIENT.task
+/**
+ * A derived edge told to main before its task's own Session was bound: S04 binds a new card only after the add commit,
+ * which already derived the card's first edge. It is withdrawn and derived again for the task's Session, so main's
+ * copy turns obsolete (projection: its edge is no longer the unit's) before main, still in the turn that added the
+ * card, is handed it. A binding never changes, so this happens at most once per edge. Not withdrawn: an owner
+ * instruction (it keeps the lane it was given), and a watching task's edge, which is its fire notice (watches.js),
+ * not a derived one.
+ * The re-derived fact stays behind the task's brief (core task-handoff.js hands the brief over in the bind answer's
+ * continuation): this fact reaches core only from the publisher's microtask through core's durable queue write, and
+ * as an ordinary record it then waits out the quiet window before its lane takes it.
+ */
+const misrouted = (task, wake) => hasTaskSession(task) && wake.edge !== undefined && wake.recipient === undefined
+  && wake.owner === undefined && !isWatching(task)
 
 /**
  * Fold eligibility into the domain snapshot. An edge is the identity of a continuous need, not
  * a presentation: after acceptance only the edge remains. A new run of the same step is new work.
  * A hold suspends an existing edge; releasing it cannot restart the queue's clock.
+ * A task with its own Session gets each fact derived here there alone (B04), decided in the commit that records it
+ * (the fact's and the edge's `recipient`), so a retried publication goes where the first attempt went.
  */
 function derive(doc, { stateOf, held, newId, restart }, turn) {
   const wakes = { ...doc.wakes }
@@ -102,10 +119,13 @@ function derive(doc, { stateOf, held, newId, restart }, turn) {
   const holds = held(doc)
   for (const task of doc.tasks) {
     const sessions = sessionsOf(doc, task.id, stateOf)
+    const address = factAddress(task)
     const due = []
     const ownerKey = wakes[task.id]?.owner?.noticeId
-    // Reopening a procedure already announces the task. Its newly open steps join the
-    // next follow-up, rather than starting separate turns alongside the instruction.
+    // Reopening a procedure already announces the task. Its newly open steps join main's
+    // next follow-up, rather than starting separate turns alongside the instruction; a task
+    // with its own Session is told of them on its own lane at once instead (B04: its units
+    // never join main's follow-ups), while the reopen instruction itself still goes to main.
     const reopening = ownerKey && facts[ownerKey]?.instruction && followsSteps(task)
     let recovery
     for (const unit of taskUnits(task)) {
@@ -117,8 +137,9 @@ function derive(doc, { stateOf, held, newId, restart }, turn) {
       const blocked = holds.has(task.id) || holds.has(id)
       const moved = wake.run !== undefined && wake.run !== run
       if (task.status !== STATUS.done) delete wake.approval
-      if (!awaitsFishball(task, unit) || answered(own) || moved) {
+      if (!awaitsFishball(task, unit) || answered(own) || moved || misrouted(task, wake)) {
         delete wake.edge
+        delete wake.recipient
         delete wake.pendingKey
         delete wake.latest
         delete wake.admission
@@ -129,24 +150,29 @@ function derive(doc, { stateOf, held, newId, restart }, turn) {
       if (wake.dependency?.pending && wake.dependency.id === unit.block?.id && unit.block.unlockedAt == null) {
         const noticeId = newId(SCHEDULE.notice.wake)
         facts[noticeId] = { noticeId, taskIds: [task.id], wake: false, blockId: unit.block.id,
-          units: [{ id }], text: WAKE_TEXT.dependencyChanged }
+          units: [{ id }], text: WAKE_TEXT.dependencyChanged, ...address }
         wake.dependency = { ...wake.dependency, pending: false }
       }
       if (!blocked && eligible(task, unit, own, wake.owner)) {
         if (!wake.edge) {
           wake.edge = newId(SCHEDULE.notice.wake)
-          if (!turn && !reopening) {
+          Object.assign(wake, address)
+          // Main's new edges at its turn end join that turn's follow-up below; a task's never do, so it is told now.
+          if (address.recipient || (!turn && !reopening)) {
             const noticeId = wake.edge
             wake.pendingKey = noticeId
             wake.latest = noticeId
-            facts[noticeId] = { noticeId, taskIds: [task.id], wake: true, units: [{ id, edge: noticeId }] }
+            facts[noticeId] = { noticeId, taskIds: [task.id], wake: true, units: [{ id, edge: noticeId }], ...address }
           }
         }
         if ((turn || !wake.pendingKey) && !toTaskOnly(wake)) {
           if (wake.admission && restart.get(id) === wake.admission && !doc.paused) recovery ??= newId(SCHEDULE.notice.wake)
           due.push({ id, edge: wake.edge })
         }
-      } else if (unit === task && followsSteps(task) && !wake.owner) delete wake.edge
+      } else if (unit === task && followsSteps(task) && !wake.owner) {
+        delete wake.edge
+        delete wake.recipient
+      }
       if (wake.edge && run !== undefined) wake.run = run
       if (Object.keys(wake).length) wakes[id] = wake
       else delete wakes[id]

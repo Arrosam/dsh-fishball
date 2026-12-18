@@ -19,8 +19,9 @@ export function plan(doc, { now, stateOf, held = new Set() }) {
 
 /**
  * `enqueueForTask(taskId, event)`: core's queue entry for one task's own Session (board-context.js publisher, L02),
- * required once a task fact can exist (the owner's send-back of a card with its own Session); without it such a fact's
- * publication fails and is retried like any failed one, never sent to main instead.
+ * required once a task fact can exist (the owner's send-back of a card with its own Session, L02; any fact derived for
+ * such a card, B04); without it such a fact's publication fails and is retried like any failed one, never sent to main
+ * instead.
  */
 export function createScheduler({ store, stateOf, manager, enqueueForTask, changed, now, newId, logger, runPoll }) {
   let timer
