@@ -175,7 +175,8 @@ export async function apply(ctx, config) {
   // W03: a registered board port can tell the owners of work events that waited for it (events/delivery.js). The board
   // registers only through the published instance, after `events` below exists, so this never runs before it.
   // Q04: task lanes held while no port could answer their standing are checked again once one is registered.
-  const taskPorts = taskPortHolder(() => { driver.recheck(); void events.republish() })
+  // C01: which task cards are current is read through the port, so the owner's card list changes with it.
+  const taskPorts = taskPortHolder(() => { driver.recheck(); void events.republish(); questions.bindingsChanged() }, () => questions.bindingsChanged())
   // W03: a live board that opened its queue capability (below) registers its task port soon; until then the owner of
   // a work event is not read as "no board" (wake-queue/recipients.js `ownerOfWork`).
   const boardOpening = { isLive: () => false }
@@ -289,6 +290,8 @@ export async function apply(ctx, config) {
   })
   questions = createQuestionCards({
     table: questionTable, queue, ownsSession: session.ownsSession,
+    // A task's cards are its while its Session is bound to that task (C01), read as the bound-task guard reads it.
+    taskOf: taskTools.taskOf,
     resolveAgent: (id) => session.resolveAgent(id, () => undefined),
     logger, waiting: () => waiting, managerSessionId: session.sessionId,
     // Core's private directory under the profile home: it survives a restart.
@@ -357,6 +360,11 @@ export async function apply(ctx, config) {
     agentCtx.tools.register(questions.toolFor(live.id))
     agentCtx.tools.register(questions.withdrawToolFor(live.id))
   }))
+  // A task asks the owner only with Fishball cards (DESIGN §41.2 Q1, C01): its own ask_user and ask_user_withdraw, each
+  // behind the bound-task guard (S02), so a card names the calling Session and its own task, never main or another task.
+  ctx.effect(() => service.coreSetup.registerTaskSetup(MAIN.setupId.questions, (agentCtx) => {
+    for (const definition of questions.taskToolDefinitions()) taskTools.register(agentCtx.tools, definition)
+  }))
   // Private skills (K01): all six tools for main; list and read for each task, behind the bound-task guard.
   ctx.effect(() => attachPrivateSkills(ctx, service.coreSetup, { guard: taskTools.register, taskArgument: TASK_TOOL.argument }))
   // Each role's own schedules (F06): main's copies here; a task's in its task role setup (S03), behind the guard.
@@ -366,7 +374,8 @@ export async function apply(ctx, config) {
   // names each target's callable answer tool, and leaves out requests an open card asks about.
   ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.pendingRequests, (agentCtx, live) => {
     watchPendingRequests({
-      agentCtx, agent: live, cards: () => questions.list(), onTurnEnd: driver.onTurnEnd, enqueueWake: queue.enqueue, logger,
+      // Main's own cards only (C01): the owner's list also holds the tasks' cards, which main neither asked nor may withdraw.
+      agentCtx, agent: live, cards: () => questions.list().filter(({ sessionId }) => sessionId === live.id), onTurnEnd: driver.onTurnEnd, enqueueWake: queue.enqueue, logger,
       targets: { list: () => targets?.service.list(), callTool: ports.callTool, toolName: (source, rawName) => targets?.toolName(source, rawName) },
     })
   }))
@@ -515,9 +524,9 @@ export async function apply(ctx, config) {
  * The one task port core holds (contracts `fishballInstance.taskPort`, `FishballTaskPort`). `register` throws
  * a `TypeError` while a port is held and then registers nothing, so the held port stays. Its returned function
  * withdraws only its own registration: a late or repeated call never removes a port registered after it.
- * `registered()` runs after each accepted registration (W03).
+ * `registered()` runs after each accepted registration (W03), `withdrawn()` after the held port is withdrawn (C01).
  */
-function taskPortHolder(registered) {
+function taskPortHolder(registered, withdrawn) {
   let held
   return Object.freeze({
     /** The port held now, or undefined. */
@@ -527,7 +536,11 @@ function taskPortHolder(registered) {
       const registration = { port }
       held = registration
       registered()
-      return () => { if (held === registration) held = undefined }
+      return () => {
+        if (held !== registration) return
+        held = undefined
+        withdrawn()
+      }
     },
   })
 }

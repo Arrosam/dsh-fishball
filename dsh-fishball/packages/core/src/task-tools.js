@@ -36,19 +36,22 @@ export class TaskToolRefusal extends ToolRefusal {}
 /**
  * @param {{port(): {taskIdForSession(sessionId: string): string | null} | undefined}} options
  *   `port`: the task board's port held now (main/index.js `taskPortHolder`), read on every call.
- * @returns {Readonly<{register(tools: {register(definition: object): () => void}, definition: object): () => void}>}
+ * @returns {Readonly<{register(tools: {register(definition: object): () => void}, definition: object): () => void, taskOf(sessionId: string): string | null}>}
  *   `register`: `tools.register` of a guarded copy of the DSH ToolDefinition, returning its disposer. The copy has
  *   `taskId` required in its parameters, and its `execute` refuses (TaskToolRefusal) before the original runs, which
  *   is then called once with the same arguments and execution and whose result is returned unchanged. Throws a
  *   TypeError, registering nothing, for a definition without an `execute` function or a `parameters` object.
+ *   `taskOf`: the task a session is bound to now, read the same way as the guard reads it (null when unknown), for
+ *   owners that must re-check a binding after the guard (question cards, C01).
  */
 export function createTaskTools({ port }) {
-  /** The task the calling session is bound to, or null: no Agent, no port, or a lookup that failed proves nothing. */
-  function boundTask(exec) {
-    const sessionId = exec?.agent?.id
+  /** The task `sessionId` is bound to now, or null: no session id, no port, or a lookup that failed proves nothing. */
+  function taskOf(sessionId) {
     if (typeof sessionId !== 'string') return null
     try { return port()?.taskIdForSession(sessionId) ?? null } catch { return null }
   }
+  /** The task the calling session (the Agent DSH set on the execution) is bound to, or null. */
+  const boundTask = (exec) => taskOf(exec?.agent?.id)
 
   function verify(args, exec) {
     // Only an own data property counts. DSH hands a model's call a frozen snapshot, but in-process code calling the
@@ -74,5 +77,5 @@ export function createTaskTools({ port }) {
     }
   }
 
-  return Object.freeze({ register: (tools, definition) => tools.register(guard(definition)) })
+  return Object.freeze({ register: (tools, definition) => tools.register(guard(definition)), taskOf })
 }
