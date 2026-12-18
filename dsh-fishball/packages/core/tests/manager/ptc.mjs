@@ -121,11 +121,18 @@ function expectManager({ tools, system, sections }) {
   return prose
 }
 
-function expectNative({ tools }, question = FIXTURE.question) {
+// F04a (DESIGN §41.2 Q1): the Fishball main session keeps DSH's native ask_user_question beside its own
+// ask_user card tool; an ordinary native session has only the native one.
+const QUESTIONS = Object.freeze({
+  fishball: Object.freeze([FIXTURE.question, FIXTURE.legacyQuestion]),
+  ordinary: Object.freeze([FIXTURE.legacyQuestion]),
+})
+
+function expectNative({ tools }, offered = QUESTIONS.fishball) {
   assert.ok(!tools.includes(FIXTURE.program), 'The native session should not be offered run_code')
-  assert.ok(tools.includes(question), 'The session should be offered ' + question)
-  const absent = question === FIXTURE.question ? FIXTURE.legacyQuestion : FIXTURE.question
-  assert.ok(!tools.includes(absent), 'The session should not be offered ' + absent)
+  for (const name of [FIXTURE.question, FIXTURE.legacyQuestion]) {
+    assert.equal(tools.includes(name), offered.includes(name), 'The session should ' + (offered.includes(name) ? '' : 'not ') + 'be offered ' + name)
+  }
 }
 
 const probeArgs = (sample) => ({ [FIXTURE.parameter]: sample })
@@ -160,7 +167,7 @@ export function registerPtcCases() {
       for (const section of [FIXTURE.webSurface, FIXTURE.runtimeContext]) ctx.systemPrompt.section(section)
       const { agent: other } = await ctx.agents.create({ sessionId: crypto.randomUUID(), meta: { cwd: world.home } })
       const before = await world.inspect(other)
-      expectNative(before, FIXTURE.legacyQuestion)
+      expectNative(before, QUESTIONS.ordinary)
       assert.ok(before.system.includes(FIXTURE.webSurface.text), 'ordinary session should retain the host web surface')
       assert.ok(before.system.includes(FIXTURE.runtimeContext.text), 'ordinary session should have the host runtime context')
       const manager = await managerAgent(host)
@@ -279,7 +286,7 @@ export function registerPtcCases() {
       expectManager(await world.inspect(agent))
     }, { beforeMount: async (ctx) => {
       const { agent } = await ctx.agents.resume({ resumeSessionId: id })
-      expectNative(await world.inspect(agent), FIXTURE.legacyQuestion)
+      expectNative(await world.inspect(agent), QUESTIONS.ordinary)
       return agent
     } })
   }))

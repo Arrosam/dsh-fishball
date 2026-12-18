@@ -106,7 +106,7 @@ export function registerWireCases() {
     for (const name of C.coreTools) { assert.ok(f.local.includes(name), name); assert.equal(f.global.includes(name), false, name) }
     assert.ok(f.local.some((n) => C.privateSkill.test(n)))
     assert.equal(f.global.some((n) => C.privateSkill.test(n)), false)
-    assert.deepEqual(f.local.filter((n) => !C.coreTools.includes(n) && !C.privateSkill.test(n)).sort(), [...C.baseTools, ...C.memberTools].sort())
+    assert.deepEqual(f.local.filter((n) => !C.coreTools.includes(n) && !C.privateSkill.test(n)).sort(), [...C.baseTools, ...C.nativeAskTools, ...C.memberTools].sort())
   })
   sys('persona has only V3 tool names', async () => {
     const h = await get(); await h.call('ensure'); const requests = await h.call('managerTurn')

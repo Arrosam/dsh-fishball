@@ -231,9 +231,8 @@ same in standalone and hosted mode, and no plugin injects a section into it.
 - **Policy:** sandbox `read-only`; approval `ask`; permission
   presets `[read-only]`, default `read-only`.
 - **Manager tools:** expected host tools `read`, `read_image` and `working_directory`.
-  The Fishball singleton installs a `tools.restrict`
-  deny for inherited `ask_user_question`, excluding it from both native tools and the PTC SDK.
-  Other sessions retain it, including those on the same preset.
+  The main session also keeps DSH's native `ask_user_question` (DESIGN §41.2 Q1); a task session's
+  root (`fishball-core/task-tool-registry`) denies it.
 - **Reorder:** `moved`, `unchanged` or `failed` (PROPOSED), once per DSH. Core never moves itself
   back.
 - **Leftover sessions** are archived (`workspaceController.archiveSession`). That is X-MIG's

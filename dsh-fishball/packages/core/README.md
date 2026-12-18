@@ -65,9 +65,9 @@ row; in a standalone DSH you install it yourself, last (see the [Fishball instal
   session the Fishball page opens.
 - `fishball-core-guards` (`src/guards/`): the one-time self-reorder to the end of `dsh.profile.bundles`.
 - `preset-fishball`: core's agent preset. It includes `read`, `read_image` and DSH's
-  `ask_user_question`. Only the Fishball singleton denies the inherited question tool with
-  `tools.restrict`: it is absent from both native tools and the PTC SDK. Other sessions, including
-  those using `preset-fishball`, retain it. It uses DSH's `compaction-basic` with automatic compaction on and DSH's
+  `ask_user_question`, which the main session keeps (DESIGN §41.2 Q1). Its native root is
+  `fishball-core/tool-registry`; a task session's composition mounts `fishball-core/task-tool-registry`
+  instead, which also denies `ask_user_question` in declaration and execution. It uses DSH's `compaction-basic` with automatic compaction on and DSH's
   `/compact` command (2026-12-09); fishball-heartbeat's `compactNow` on cooling (DESIGN §30)
   runs beside them.
 - Guard rows: the session-creating service rows (`schedule`, `open-in-app`, `terminal-controller`),
