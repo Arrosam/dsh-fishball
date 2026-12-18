@@ -46,7 +46,7 @@ import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { SEAM_PAGE_STREAM, SEAM_TARGETS, UI_SEAM } from 'fishball-shared/ui-seam'
 import { decodeWakeSource, WAKE_ORIGIN, WAKE_REFUSAL, WAKE_SOURCE } from 'fishball-shared/wake-source'
 import { QUESTION_CARD, QUESTION_IMAGE } from '../asks/constants.js'
-import { createQuestionCards, openQuestionCards } from '../asks/questions.js'
+import { createQuestionCards, digest, openQuestionCards } from '../asks/questions.js'
 import { createAnswerCopies } from '../asks/answer-copies.js'
 import { createAnswerAttachments } from '../asks/attachments.js'
 import { createAskNotices } from '../asks/notices.js'
@@ -190,11 +190,12 @@ export async function apply(ctx, config) {
     archived: (sessionId) => ctx.get(MAIN.workspaceRegistry)?.[MAIN.archivedSessions]?.includes(sessionId) === true,
   })
   const service = createManagerService(ctx, { queue, turns: driver, channels, migration, journal })
-  // C05: main's silent copy of each task card round sent (asks/answer-copies.js). The copies ride on the rounds' close
-  // markers (questions, below), are written into the main recorded at the send and join main's next natural step.
+  // C05: main's silent copy of each task card round sent (asks/answer-copies.js). The question cards store the copies with
+  // the round they close (below); they are written into the main recorded at the send and join main's next natural step.
   const answerCopies = createAnswerCopies({
     known: () => questions.answerCopies(), mainOf: () => session.recordedId(), activateMain: () => session.activate(),
-    titleOf: (taskId) => taskPorts.port()?.taskTitle?.(taskId), flush: () => ctx.get(WAKE.persistence).flush(), logger,
+    titleOf: (taskId) => taskPorts.port()?.taskTitle?.(taskId), idOf: (...parts) => digest(parts),
+    flush: () => ctx.get(WAKE.persistence).flush(), logger,
   })
   let published
   const session = createManagerSession(ctx, {

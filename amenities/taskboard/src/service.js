@@ -243,9 +243,11 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    *   W02): it re-reads that epoch's sessions like any other attach, and refuses `TARGET_UNAVAILABLE` once the epoch
    *   is not the target's current one, before any read.
    */
+  /** The card with `taskId` as the board is now, or undefined: the port's synchronous lookups by task. */
+  const taskById = (taskId) => store.read().tasks.find((task) => task.id === taskId)
   const taskPort = Object.freeze({
     bindTaskSession: portMethod(bindTaskSession),
-    taskSessionIdFor: (taskId) => store.read().tasks.find((task) => task.id === taskId)?.taskSessionId ?? null,
+    taskSessionIdFor: (taskId) => taskById(taskId)?.taskSessionId ?? null,
     taskIdForSession: (taskSessionId) => nonblank(taskSessionId) ? ownerOf(store.read(), taskSessionId)?.id ?? null : null,
     /**
      * Q04: what core re-reads before each hand-over to a task's Session (contracts `TaskStanding`): its committed
@@ -255,7 +257,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
      * it adds nothing; marking a close as closing before its first stop is split task L00's.
      */
     taskStanding(taskId) {
-      const task = store.read().tasks.find((item) => item.id === taskId)
+      const task = taskById(taskId)
       if (task === undefined) return null
       return {
         taskSessionId: task.taskSessionId ?? null,
@@ -267,7 +269,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
      * C05: the card's current title, or null for an unknown task. Core reads it when a task's card round is sent, to
      * name the task in main's silent copy of that question and answer. Synchronous and read-only, like the lookups above.
      */
-    taskTitle: (taskId) => store.read().tasks.find((task) => task.id === taskId)?.title ?? null,
+    taskTitle: (taskId) => taskById(taskId)?.title ?? null,
     check: portMethod(async ({ taskId, stepId }) => {
       attachedDoc(store.read(), { taskId, stepId }, undefined, now())
       return { ok: true }

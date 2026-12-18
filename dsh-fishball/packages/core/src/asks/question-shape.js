@@ -30,7 +30,7 @@ export const QUESTION_PARAMETERS = objectOf({
 export const WITHDRAW_PARAMETERS = objectOf({ cardId: string, questionIds: arrayOf(string) }, ['cardId'])
 
 const isString = (value) => typeof value === 'string'
-const nonBlank = (value) => isString(value) && value.trim() !== ''
+export const nonBlank = (value) => isString(value) && value.trim() !== ''
 export const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 /** A refused operation of the ask services: `{ok: false, code}`. */
 export const refusal = (code) => ({ ok: false, code })

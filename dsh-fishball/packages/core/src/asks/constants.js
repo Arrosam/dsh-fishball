@@ -27,8 +27,8 @@ export const QUESTION_CARD = Object.freeze({
   deck: Object.freeze({
     source: 'fishball-core:asks', receiptPrefix: 'deck-close:',
     hash: 'sha256', encoding: 'hex', markerSummary: '', textBlock: 'text',
-    /** A task round's close marker field holding main's silent copies of that round's answers (C05, answer-copies.js). */
-    copies: 'copies',
+    /** The stored record of main's silent copies of a task round's answers (C05, answer-copies.js): key prefix and field. */
+    copiesPrefix: 'answer-copies:', copies: 'copies',
   }),
   event: Object.freeze({ session: 'session/event', admitted: 'user/message' }),
   services: Object.freeze({ sessions: 'sessions', agents: 'agents' }),

@@ -15,7 +15,7 @@ import { HIGH_RISK } from './high-risk.js'
 import { ASK_LOG, ASK_ROUTE, ASK_TOOL, ASK_TOOL_DEFINITION, CARD_STATE, QUESTION_CARD as Q, QUESTION_IMAGE } from './constants.js'
 import { createImageStore, readImages } from './images.js'
 import { attachmentPartsOf } from './attachments.js'
-import { answerLine, answersOf, askProblems, isRecord, isSkip, offerProblems, refusal, questionsOf, questionSchema, QUESTION_PARAMETERS, WITHDRAW_PARAMETERS, withdrawalOf } from './question-shape.js'
+import { answerLine, answersOf, askProblems, isRecord, nonBlank, isSkip, offerProblems, refusal, questionsOf, questionSchema, QUESTION_PARAMETERS, WITHDRAW_PARAMETERS, withdrawalOf } from './question-shape.js'
 
 const { refusal: REFUSAL } = MCP
 const ok = Object.freeze({ ok: true })
@@ -29,10 +29,14 @@ export async function openQuestionCards(ctx, { defineDomain, domainTable }) {
 
 // The round cursor is a projection of a committed marker, never a second release flag. Keep
 // its receipt after queue compaction so a lost POST response can be retried across restart.
-const nonBlank = (value) => typeof value === 'string' && value.trim().length > 0
 const validRound = (body) => isRecord(body) && nonBlank(body.sessionId) && nonBlank(body.deckId)
 const cardSchema = Object.freeze({
   parse(value) {
+    // Main's copies of a task round (C05): checked copy by copy where they are read (answer-copies.js copyOf).
+    if (value?.[Q.deck.copies] !== undefined) {
+      if (!validRound(value.round) || !Array.isArray(value[Q.deck.copies])) throw new TypeError(Q.malformed)
+      return value
+    }
     if (value?.deckId === undefined) {
       const card = questionSchema.parse(value)
       if (card.receipts !== undefined && (!Array.isArray(card.receipts) || !card.receipts.every((receipt) =>
@@ -91,7 +95,7 @@ const listedImages = (cardId, images) => images.map(({ width, height, caption },
 }))
 
 // Queue storage sorts JSON object keys. Hash the same data before and after that round trip.
-const digest = (value) => replyContentHash(JSON.stringify(value, (_, item) => isRecord(item)
+export const digest = (value) => replyContentHash(JSON.stringify(value, (_, item) => isRecord(item)
   ? Object.fromEntries(Object.keys(item).sort().map((key) => [key, item[key]])) : item))
 // The issuer (sessionId and, for a task's card, taskId) is part of the version: an answer is bound to whom it answers.
 const versionOf = ({ cardId, sessionId, taskId, source, questions, askedAt }) => digest({ cardId, sessionId, taskId, source, questions, askedAt })
@@ -109,6 +113,9 @@ const retryId = ({ sessionId, submissionId }) => keyOf(sessionId, submissionId)
 const answerKey = ({ sessionId, deckId, submissionId, cardId, questionId }) => keyOf(sessionId, deckId, submissionId, cardId, questionId)
 const roundKey = ({ sessionId, deckId }) => keyOf(sessionId, deckId)
 const receiptKey = (round) => Q.deck.receiptPrefix + digest(roundKey(round))
+const copiesKey = (round) => Q.deck.copiesPrefix + digest(roundKey(round))
+/** Whether a stored record is a round's copies for main (C05), not a card or a close. */
+const isCopies = (record) => record[Q.deck.copies] !== undefined
 const accepted = (closed) => ({ ok: true, queued: true, closed })
 const expired = () => refusal(REFUSAL.expired)
 const invalid = () => refusal(REFUSAL.invalidArguments)
@@ -149,9 +156,8 @@ export function admittedAnswerBlocks(sessionId, content, { origin, source, key, 
  *   binding must still name (main/index.js refuses otherwise); without it a task round is refused and nothing is written
  * @param {{of(round: {sessionId: string, deckId: string}, taskId: string, answers: {cardId: string, question: string, answer: object}[]): object[],
  *   sent(copies: object[]): void}} [options.copies] main's silent copy of a task round's answers (C05, answer-copies.js
- *   `createAnswerCopies`): `of` makes them when the round's close is sent, and they are kept on that close marker,
- *   so they are durable in the same queue append as the close; `sent` is told once that append succeeded. Without it no
- *   copy is made.
+ *   `createAnswerCopies`): `of` makes them when the round's close is sent; they are stored before the close and count
+ *   once it exists (`answerCopies`); `sent` is told once the close is queued. Without it no copy is made.
  */
 export function createQuestionCards({ table, resolveAgent, ownsSession, queue, logger, waiting, managerSessionId, imageDirectory,
   admitAttachments = async () => refusal(REFUSAL.operationFailed), taskOf = () => null,
@@ -181,7 +187,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
    */
   const issuerCurrent = ({ sessionId, taskId }) => (taskId === undefined ? ownsSession(sessionId) : taskOf(sessionId) === taskId)
   const sameIssuer = (record, issuer) => record.sessionId === issuer.sessionId && record.taskId === issuer.taskId
-  const records = () => [...table.entries()].flatMap(([, record]) => record.deckId === undefined ? [record] : [])
+  const records = () => [...table.entries()].flatMap(([, record]) => record.deckId === undefined && !isCopies(record) ? [record] : [])
   /**
    * Stores a card's next state; a settled stub keeps no images, so their copies go with it. A
    * failed removal is only logged: the answer stands, and the next start's prune removes them.
@@ -234,7 +240,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   const submissions = new Map()
   const rounds = new Map()
   const ended = new Set()
-  /** Main's silent copies of every task round sent (C05), by copy id, as their close markers carry them (queue and table). */
+  /** Main's silent copies of task rounds (C05), by round key, as stored; a round's count only once it is closed (ended). */
   const copied = new Map()
   const initialDeck = (sessionId) => digest([Q.deck.source, sessionId])
   const currentDeck = (sessionId) => rounds.get(sessionId) ?? initialDeck(sessionId)
@@ -260,9 +266,6 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   function rememberClose(round) {
     ended.add(roundKey(round))
     rounds.set(round.sessionId, digest(roundKey(round)))
-    const kept = round[Q.deck.copies]
-    // Stored data: answer-copies.js checks each copy before it writes one.
-    if (Array.isArray(kept)) for (const copy of kept) copied.set(copy?.copyId, copy)
   }
   function rememberAnswer(ref) {
     submissions.set(retryId(ref), { requestHash: ref.requestHash, closed: ref.closed })
@@ -273,6 +276,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   const applied = new Set()
   const markers = []
   for (const [, record] of table.entries()) {
+    if (isCopies(record)) copied.set(roundKey(record.round), record[Q.deck.copies])
     if (record.deckId !== undefined) markers.push(record)
     for (const receipt of record.receipts ?? []) {
       submissions.set(retryId(receipt), receipt)
@@ -439,19 +443,31 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     return copies.of(round, issuer.taskId, answers)
   }
 
+  /**
+   * A task round's close is its formal send (C05). Main's copies of its answers are stored before the close and count
+   * only once the close exists (`answerCopies` reads closed rounds), so a crash or a refused close in between leaves no
+   * copy of an unsent round, and the next close of that round stores them again. They stay out of the close marker,
+   * which reaches the task's own log and must stay `{sessionId, deckId}` for the queue's idempotent retry.
+   */
+  async function storeCopies(issuer, round, events) {
+    const sent = copiesOf(issuer, round, events)
+    if (sent.length === 0) return sent
+    await table.put(copiesKey(round), { round, [Q.deck.copies]: sent })
+    copied.set(roundKey(round), sent)
+    return sent
+  }
+
   // The marker, not an independent pending flag, releases the whole round. The queue's one
   // append is the transaction: never publish a partial multi-card submission or a close alone. An explicit close and
-  // the close a last answer completes both commit here. A task round's close is its formal send (C05): main's copies
-  // of its answers ride on the marker, so they exist exactly when the close does, across a crash and a restart too.
+  // the close a last answer completes both commit here.
   async function commitRound(issuer, round, events, finish) {
     const inputs = [...events]
-    const sent = finish ? copiesOf(issuer, round, events) : []
-    const marker = sent.length === 0 ? round : { ...round, [Q.deck.copies]: sent }
+    const sent = finish ? await storeCopies(issuer, round, events) : []
     if (finish) inputs.push({ origin: WAKE_ORIGIN.deckClose, source: Q.deck.source, key: roundKey(round),
-      wake: true, summary: Q.deck.markerSummary, payloadRef: marker })
+      wake: true, summary: Q.deck.markerSummary, payloadRef: round })
     await enqueueFor(issuer, inputs)
     for (const event of events) rememberAnswer(event.payloadRef)
-    if (finish) rememberClose(marker)
+    if (finish) rememberClose(round)
     publish()
     if (sent.length > 0) copies.sent(sent)
   }
@@ -862,8 +878,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       }
     },
     onChange: (fn) => subscribe(listeners, fn),
-    /** Main's silent copies of every task round sent so far (C05), as their close markers carry them; unchecked stored data. */
-    answerCopies: () => [...copied.values()],
+    /** Main's silent copies of every task round sent so far (C05): only closed rounds'; unchecked stored data. */
+    answerCopies: () => [...copied].flatMap(([key, kept]) => (ended.has(key) && Array.isArray(kept) ? kept : [])),
     /** The board's task bindings may have changed (its port came or went): which task cards are listed may differ (C01). */
     bindingsChanged: publish,
     answer, closeDeck, deck, wakeSources, prepare, recover,
