@@ -2,6 +2,8 @@
 export const END_REASON = Object.freeze({ detached: 'detached', released: 'released', retired: 'retired', dropped: 'dropped', closed: 'closed' })
 /** What a close did to each session; `unknown`: a close a restart interrupted between its detach and its record. */
 export const SESSION_OUTCOME = Object.freeze({ released: 'released', stopped: 'stopped', detached: 'detached', failed: 'failed', unknown: 'unknown' })
+/** L00: the close journal's early phase, written after the qualification check and before the first asynchronous stop. */
+export const CLOSING = Object.freeze({ phase: Object.freeze({ closing: 'closing' }) })
 /** Why the connector is told a session is stopped and given back when Fishball closes a task. */
 export const CLOSE = Object.freeze({
   reason: Object.freeze({ fishball: 'Fishball closed the task this session worked on.' }),
