@@ -125,6 +125,13 @@ export const TEST_INTERVAL_MS = 30_000
 /** Test data: the one fake target sessions attach on. */
 const TARGET = Object.freeze({ targetId: 't-fbtestv4aaaaaaaaaa', endpointEpoch: 'e-fbtestv4aaaaaaaaaa', name: 'fbtest-v4' })
 
+/**
+ * CORE C07 (contracts index.d.ts FishballInstance.taskCards): the bound core of these unit worlds. Its withdrawTask
+ * answers {ok: true, taskId, cards: []}, so a whole-task close of a task with its own Session may proceed (C07 refuses
+ * it board-unavailable without that answer); it offers no other member, as the null core these worlds had before.
+ */
+export const WITHDRAWING_CORE = Object.freeze({ taskCards: Object.freeze({ withdrawTask: async (taskId) => ({ ok: true, taskId, cards: [] }) }) })
+
 /** A tool's answer: its value, or the refusal it returns instead of throwing. */
 export async function answer(fn) {
   try { return await fn() } catch (error) { return refusalValue(error) }
@@ -171,7 +178,7 @@ export async function v4World(t, { limits = {}, states = {}, runPoll = async () 
     targets: () => [{ ...TARGET, state: 'connected' }], listed: () => [], refresh: async () => true,
     stateOf: () => SESSION_STATE.idle, memberTitle: () => 'fbtest worker', complete: () => true,
   }
-  const service = createService({ store, sessions, stateOf, scheduler, instance: () => null, model: { has: async () => false }, now: () => at, limits: () => caps })
+  const service = createService({ store, sessions, stateOf, scheduler, instance: () => WITHDRAWING_CORE, model: { has: async () => false }, now: () => at, limits: () => caps })
   let sessionCount = 0
   const w = {
     store, service, scheduler, notices, states, newId, commits,

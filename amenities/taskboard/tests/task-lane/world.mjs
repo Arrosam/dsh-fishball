@@ -74,7 +74,7 @@ const summaryOf = (sessionId, state) => ({
  * Core's side. `taskTurnEnds` false: a core that predates boardQueue.onTaskTurnEnd (the member is absent).
  * `createSessions` false: taskSessions.create refuses, so the next added card stays main's (no own Session).
  */
-function fakeCore({ taskTurnEnds = true, taskCards = false, waiting = false } = {}) {
+function fakeCore({ taskTurnEnds = true, taskCards = true, waiting = false } = {}) {
   const core = {
     instance: undefined, view: undefined, port: undefined, createSessions: true, hostEmit: () => {},
     main: { calls: [], records: [] }, lanes: [], laneCalls: [],
@@ -199,10 +199,15 @@ function fakeCore({ taskTurnEnds = true, taskCards = false, waiting = false } = 
     ui: { targets: { list: view, onChange: subscribe(core.targetListeners) } },
     bridge,
     /**
-     * C04: core's taskCards.isOpen, restated from its requirement as a lookup in the fake's card table (core.fileCard):
-     * true only for exactly the (sessionId, taskId, cardId, questionId) a case filed open. Every call is recorded.
+     * Core's taskCards member (C04 isOpen and C07 withdrawTask): isOpen is restated from its requirement as a lookup in
+     * the fake's card table (core.fileCard): true only for exactly the (sessionId, taskId, cardId, questionId) a case
+     * filed open, and every call is recorded. withdrawTask answers `{ok: true}` as the other own-Session close fixtures
+     * do (WITHDRAWING_CORE): the harness has no card table to withdraw from. A case without the member passes false.
      */
-    ...(taskCards ? { taskCards: { isOpen(args) { core.isOpenCalls.push(structuredClone(args)); return core.cards.get(cardKey(args)) === true } } } : {}),
+    ...(taskCards ? { taskCards: {
+      isOpen(args) { core.isOpenCalls.push(structuredClone(args)); return core.cards.get(cardKey(args)) === true },
+      withdrawTask: async (taskId) => ({ ok: true, taskId, cards: [] }),
+    } } : {}),
     /** fishballInstance.waiting (contracts WaitingRowProvider): the providers the board registers, by source. */
     ...(waiting ? { waiting: { register(source, provider) { core.waitingProviders.set(source, provider); return () => { if (core.waitingProviders.get(source) === provider) core.waitingProviders.delete(source) } } } } : {}),
   }
@@ -290,7 +295,7 @@ function boardDomain() {
 
 /**
  * One board world: the row mounted over a fake core on a mocked clock at START. `options` go to fakeCore: taskTurnEnds
- * (default true), taskCards and waiting (default false: the members are absent).
+ * and taskCards (default true), waiting (default false: the member is absent).
  */
 export async function laneWorld(t, options = {}) {
   t.mock.timers.enable({ apis: LANE_DATA.mockApis, now: START })

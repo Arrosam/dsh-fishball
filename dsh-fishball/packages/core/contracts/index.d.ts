@@ -32,6 +32,7 @@
  * - Own schedules (2026-12-18, F06): no member. Core registers each role's `own_schedule_*` tools through
  *   its own role setups (main: `registerSetup`; task: `registerTaskSetup` behind `taskTools`).
  * - Hand-over identity (2026-12-18, Q04): the board port's `taskStanding`, re-read before every hand-over to a task.
+ * - Withdraw before closing (2026-12-19, C07): `fishballInstance.taskCards`, the board's withdrawal of a closing task's cards (below).
  */
 export type {
   FishballInstanceEvents, InterceptRegistration, InterceptHandler, InterceptControl, InterceptedEvent,
@@ -107,12 +108,26 @@ export interface FishballInstance extends FishballTargetBound {
    */
   readonly taskPort?: { register(port: FishballTaskPort): () => void }
   /**
-   * Additive in v2 (C04): `isOpen` answers whether question `questionId` of card `cardId` still waits in the owner's
-   * deck for exactly the issuer `{sessionId, taskId}`: a stored card (ask_user) that task Session filed for that task,
-   * not settled, with that question neither answered, withdrawn nor holding a queued answer. Synchronous, reads only;
-   * false for anything else, malformed input included. The task board asks it before a task's own block waits on it.
+   * Additive in v2 (C04, C07, DESIGN §41.2): the board's task question cards.
+   * - `isOpen` (C04): answers whether question `questionId` of card `cardId` still waits in the owner's deck for
+   *   exactly the issuer `{sessionId, taskId}`: a stored card (ask_user) that task Session filed for that task, not
+   *   settled, with that question neither answered, withdrawn nor holding a queued answer. Synchronous, reads only;
+   *   false for anything else, malformed input included. The task board asks it before a task's own block waits on it.
+   * - `withdrawTask` (C07): only for the task board (its traced caller must be the board producer, else `wake-invalid`
+   *   before anything is read). Before a whole task closes, while the board still binds its Session, `withdrawTask`
+   *   withdraws every still-open question of the task's own Fishball cards (as `ask_user_withdraw` withdraws one
+   *   card's, without completing any round, so it delivers and wakes nothing) and resolves once that is durable:
+   *   `{ok: true, taskId, cards}`, one `TaskCardWithdrawal` per stored card of the task (repeats report the same ids
+   *   and write nothing). `{ok: false, code}`: `invalid-arguments` (blank id), `task-not-owned` (an open card whose
+   *   issuing Session the board's binding does not confirm now; nothing is written) or `operation-failed` (a write
+   *   failed; a retry repeats only what is missing). Answered, queued and skipped questions stand.
    */
-  readonly taskCards?: { isOpen(query: TaskQuestion): boolean }
+  readonly taskCards?: {
+    isOpen(query: TaskQuestion): boolean
+    withdrawTask(taskId: string): Promise<
+      { readonly ok: true; readonly taskId: string; readonly cards: readonly TaskCardWithdrawal[] } | { readonly ok: false; readonly code: string }
+    >
+  }
   /**
    * Additive in v2 (S03, S04): hand a new board task to its one ordinary Session, only for the task board
    * (its traced caller must be the board producer, else `wake-invalid`). `taskId` must be one non-blank path
@@ -166,6 +181,16 @@ export interface FishballInstance extends FishballTargetBound {
      */
     mountWork(tools: { register(definition: TaskToolDefinition): () => void }): () => void
   }
+}
+
+/** One card's part of `taskCards.withdrawTask`: its question ids by what they are now (as `ask_user_withdraw` reports). */
+export interface TaskCardWithdrawal {
+  readonly ok: true
+  readonly cardId: string
+  readonly withdrawn: readonly string[]
+  readonly answered: readonly string[]
+  readonly skipped: readonly string[]
+  readonly unknown: readonly string[]
 }
 
 /** One DSH content block of a task's brief (`@deepseek-ai/dsh-llm` `ContentBlock`), passed to DSH unchanged. */

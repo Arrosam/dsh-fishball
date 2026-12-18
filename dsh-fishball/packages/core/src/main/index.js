@@ -51,6 +51,7 @@ import { createAnswerCopies } from '../asks/answer-copies.js'
 import { createAnswerAttachments } from '../asks/attachments.js'
 import { createAskNotices } from '../asks/notices.js'
 import { createWaitingRows } from '../asks/waiting.js'
+import { TASK_CARDS, createTaskCardsMember } from '../asks/task-cards.js'
 import { registerAskRoutes } from '../asks/routes.js'
 import { HIGH_RISK, createHighRiskGate } from '../asks/high-risk.js'
 import { LOG as BRIDGE_LOG } from '../bridge/constants.js'
@@ -335,6 +336,8 @@ export async function apply(ctx, config) {
       imagesSupported,
     }).admit,
   })
+  // C04/C07: the board's task question cards (isOpen; withdrawTask retracts a closing task's open cards before it unbinds).
+  const taskCards = createTaskCardsMember(ctx, questions)
   // New question rows get one Fishball notice (asks/notices.js). `targets` is bound below; a notice
   // before then has no target to go to.
   const notices = createAskNotices({
@@ -487,11 +490,11 @@ export async function apply(ctx, config) {
     get [DIRECT_CHANNELS.member]() { return channels.service },
     // Additive in apiVersion 2 (S03): the board's task-session creation (task-sessions-member.js).
     get [TASK_SESSIONS.member]() { return taskSessions },
+    // Additive in apiVersion 2 (C04, C07): the board's task card member, isOpen and withdrawal before close (asks/task-cards.js).
+    get [TASK_CARDS.member]() { return taskCards },
     waiting: Object.freeze({ register: waiting.register }),
     // Additive in apiVersion 2: the task board's one port (contracts `taskPort`).
     taskPort: Object.freeze({ register: taskPorts.register }),
-    // Additive in apiVersion 2 (C04): whether a task's own card question still waits for the owner (contracts `taskCards`).
-    taskCards: Object.freeze({ isOpen: (query) => questions.taskQuestionOpen(query) }),
     // Additive in apiVersion 2: register a task-role tool behind the bound-task guard (contracts `taskTools`), and
     // (W01) mount a task scope's work-session tools of every target, each registered behind that same guard, so the
     // façade's board check always runs for the caller's own task.
