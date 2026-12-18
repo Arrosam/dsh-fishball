@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { BINDING_HISTORY, FIXTURE, PROCEDURE, ROUTE, STATUS, TARGET, TOOL } from './system/constants.mjs'
 import { refusedWith, row, worker } from './system/cases.mjs'
-import { bodyOf as ownerBodyOf, drop, reopen, reopenBodyOf } from './system/owner.mjs'
+import { bodyOf as ownerBodyOf, drop, ensureTaskSession, reopen, reopenBodyOf } from './system/owner.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 import { bodyOf, createProcedure, procedureTask, staff } from './system/procedures.mjs'
 
@@ -28,6 +28,7 @@ const libraryOf = async (tb) => ({ start: await createProcedure(tb, bodyOf('hist
 row(world, 'R3-P2-never-attached:', 'once staffed', 'a procedure task staffed once, dropped and reopened (v4: to in_progress): at 200 and at 201 closed bindings on the board (the second prunes its binding from the history), replacing its procedure and removing it are each PROCEDURE_STARTED and change nothing', async (tb) => {
   const lib = await libraryOf(tb)
   const id = await procedureTask(tb, 'once staffed', lib.start.id)
+  await ensureTaskSession(tb, id)
   const { bindingId } = await staff(tb, id, 'A')
   assert.equal((await drop(tb, await ownerBodyOf(tb, id))).status, ROUTE.status.ok, 'precondition: the owner drops the task')
   assert.equal((await reopen(tb, await reopenBodyOf(tb, id))).status, ROUTE.status.ok, 'precondition: the owner reopens it')

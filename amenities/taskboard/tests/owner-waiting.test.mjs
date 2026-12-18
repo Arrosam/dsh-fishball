@@ -2,9 +2,9 @@
 // Drop is the owner's own answer, so the waiting lock does not apply; the task is dropped for good, Fishball gets one
 // wake-less notice, and Reopen works as usual.
 import assert from 'node:assert/strict'
-import { BLOCKED_REASON, CLOSING, CODE, FAKE_CORE, OPEN_STATUSES, OWNER, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL, WAITING, WAKE_ENTRY } from './system/constants.mjs'
+import { BLOCKED_REASON, CLOSING, CODE, FAKE_CORE, OPEN_STATUSES, OWNER, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL, WAITING } from './system/constants.mjs'
 import { inputs, refused, row, setWorker, statusChange } from './system/cases.mjs'
-import { OP_FAILURES, activityHas, assertDropNotice, assertStopThenRelease, bodyOf, drop, dropAnswer, refusedRoute, reopen, reopenBodyOf, sessionOps, unchanged } from './system/owner.mjs'
+import { OP_FAILURES, activityHas, assertDropNotice, assertStopThenRelease, bodyOf, drop, dropAnswer, ensureTaskSession, refusedRoute, reopen, reopenBodyOf, sessionOps, unchanged } from './system/owner.mjs'
 import { ask, blockedByWait, stateIs, waitingFrom, whenBlocked } from './system/waiting.mjs'
 import { connected, failed, json, sharedWorld } from './system/world.mjs'
 
@@ -107,13 +107,15 @@ row(world, 'TBOW-DT-03', 'independent wait', 'a drop of a waiting-blocked task w
 row(world, 'TBOW-ST-01', 'drop then reopen', 'R4: blocked by a wait → owner Drop (released, or stop refused: the session still waits, unattached) → owner Reopen: 200 {ok, revision, task} in_progress (v4) at the next version with both owner lines, no active attachment, stays in_progress (not forced blocked by the unattached waiting session), one reopen wake with the in_progress entry', async (tb) => {
   await inputs([['released', {}, false], ['stop refused', STOP_REFUSED[1], true]], async (label, answers, relist) => {
     const t = await waitingTask(tb, STATUS.inProgress, 'drop waiting reopen')
+    const own = await ensureTaskSession(tb, t.id)
     await tb.call('coreSessionOps', { sessionId: t.s, answers })
     dropAnswer(await drop(tb, await bodyOf(tb, t.id)), t.id)
     await (relist ? ask(tb, t.s) : forget(tb, t.s))
     await tb.quiet()
     const dropped = await tb.task(t.id)
-    const mark = await tb.noticeMark()
-    const r = await reopen(tb, await reopenBodyOf(tb, t.id))
+    const [mark, queueFrom] = [await tb.noticeMark(), await tb.call('coreTaskQueueCount')]
+    const body = await reopenBodyOf(tb, t.id)
+    const r = await reopen(tb, body)
     assert.deepEqual([r.status, r.json?.ok, typeof r.json?.revision, r.json?.task?.id, r.json?.task?.status], [ROUTE.status.ok, true, 'number', t.id, STATUS.inProgress], r.text)
     await tb.quiet()
     const after = await tb.task(t.id)
@@ -121,8 +123,16 @@ row(world, 'TBOW-ST-01', 'drop then reopen', 'R4: blocked by a wait → owner Dr
     assert.notEqual(after.blockedReason, BLOCKED_REASON.waitingForOwner, json(after.blockedReason))
     assert.ok(activityHas(after, OWNER.statusLine(STATUS.dropped, STATUS.inProgress)), json(after.activity))
     assert.ok(after.activity.filter((a) => a.kind === OWNER.ownerKind).length >= 2, 'the Drop\'s and the Reopen\'s owner lines: ' + json(after.activity))
-    const wakes = await tb.wakesOf(t.id, mark)
-    assert.equal(wakes.length, 1, 'one reopen wake: ' + json(wakes.map((n) => n.text)))
-    assert.ok(WAKE_ENTRY.has(wakes[0].text, STATUS.inProgress), 'the in_progress entry: ' + wakes[0].text)
+    assert.deepEqual((await tb.wakesOf(t.id, mark)).map((n) => n.text), [], 'an own-Session task\'s reopen does not wake main')
+    const calls = (await tb.call('coreTaskQueue', { from: queueFrom })).filter((c) => c.taskId === t.id)
+    assert.equal(calls.length, 1, 'one instruction fact addressed to the task\'s own Session: ' + json(calls))
+    const [event] = calls[0].events
+    assert.equal(event.wake, true, 'waking instruction: ' + json(event))
+    assert.equal(String(event.summary).split(JSON.stringify(body.instruction)).length - 1, 1, 'the instruction quoted once: ' + event.summary)
+    const record = (await tb.call('coreTaskLane', { taskId: t.id })).find((x) => x.key === event.key)
+    assert.ok(record, 'the instruction is on the task lane: ' + json(event.key))
+    assert.deepEqual(record.target, { kind: FAKE_CORE.wake.taskLane, sessionId: own }, 'addressed to the original task Session: ' + json(record.target))
+    assert.equal(record.delivery.generation, 2, 'new generation delivery identity: ' + json(record.delivery))
+    assert.equal(record.current, true, 'current on the reopened task: ' + json(record))
   })
 })

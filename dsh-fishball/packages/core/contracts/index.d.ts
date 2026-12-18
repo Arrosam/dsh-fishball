@@ -34,6 +34,8 @@
  * - Hand-over identity (2026-12-18, Q04): the board port's `taskStanding`, re-read before every hand-over to a task.
  * - Withdraw before closing (2026-12-19, C07): `fishballInstance.taskCards`, the board's withdrawal of a closing task's cards (below).
  * - Approved close archive (2026-12-19, L03): `taskSessions.archive`, the board-only native archive of a task's own Session.
+ * - Controlled reopen (2026-12-19, L07/L08): `taskSessions.reopen`, the board-only unarchive and same-id resume of a closed
+ *   task's original Session before the board commits its new generation and instruction.
  */
 export type {
   FishballInstanceEvents, InterceptRegistration, InterceptHandler, InterceptControl, InterceptedEvent,
@@ -166,6 +168,7 @@ export interface FishballInstance extends FishballTargetBound {
    * `{ok: false, code, taskId, sessionId}` with `archive-unavailable` (no registry), `archive-failed` (the call
    * rejected) or `archive-unverified` (the id is not listed afterwards). DSH's forced archive stops the Session's
    * running turn, jobs, subagents and active matching schedules; paused and ended schedules keep their native state.
+   * L07/L08 controlled reopen is documented on `reopen` below.
    */
   readonly taskSessions?: {
     /** S04a: deterministic reserved Session id of one item (`requestId`, `position`) of one host request; pure. */
@@ -197,8 +200,10 @@ export interface FishballInstance extends FishballTargetBound {
      * delivery remains refused while restoration is in doubt because the board has not committed the open card.
      * Resolves `{ok: true, taskId, sessionId, generation}` after the explicit resume succeeded, or
      * `{ok: false, taskId, sessionId, code}` with a `TASK_SESSIONS.reopenError` code; it never creates a
-     * replacement Session or queues input. Non-board callers are `wake-invalid` before any read or effect;
-     * blank ids or an invalid generation are `wake-invalid` too.
+     * replacement Session or queues input. A missing/mismatched log fails before unarchiving; a failed resume
+     * later restores the native archive it lifted. Non-board callers are `wake-invalid` before any read or effect;
+     * blank ids or an invalid generation are `wake-invalid` too. This shared capability serves both accepted (L07)
+     * and dropped (L08) closed tasks; the board's own later commit sends the instruction and opens the card.
      */
     reopen?(request: { readonly taskId: string; readonly sessionId: string; readonly generation: number }): Promise<
       { readonly ok: true; readonly taskId: string; readonly sessionId: string; readonly generation: number }

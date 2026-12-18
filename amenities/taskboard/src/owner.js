@@ -312,18 +312,22 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
   }
 
   /**
-   * L08: a dropped task with its own Session restores that original Session before the board opens the card.
-   * A failed restore leaves the task dropped (ordinary delivery stays closed) and queues no instruction; only
-   * the verified restore advances the generation and addresses the owner's new instruction to the task itself.
+   * L07/L08: a closed task with its own Session restores that original Session before the board opens the card.
+   * Accepted tasks always use this controlled path (missing Session or capability is an explicit failure); a
+   * dropped task without them keeps the legacy path. Only a verified restore advances the generation, clears the
+   * old generation's wake facts/latch and addresses the owner's new instruction to the task itself.
    */
-  async function reopenDropped(args, instruction) {
+  async function reopenControlled(args, instruction) {
     const doc = board.read()
     const task = taskAt(doc, args.taskId, args.expectedVersion)
     if (!isClosed(task)) throw notAllowed(task, [reopenedChange(task).status], OWNER.hint.open)
     const member = instance()?.[HOST.taskSessions]
-    if (task.status !== STATUS.dropped || !hasTaskSession(task) || typeof member?.reopen !== 'function') {
-      return legacyReopen(args, instruction)
+    if (!hasTaskSession(task)) {
+      if (task.status === STATUS.dropped) return legacyReopen(args, instruction)
+      throw refusal(CODE.taskSessionUnavailable, 'taskId')
     }
+    // An older core without the controlled reopen member keeps the original legacy path (same as L08).
+    if (typeof member?.reopen !== 'function') return legacyReopen(args, instruction)
     const sessionId = task.taskSessionId
     const generation = taskGeneration(task)
     if (closes.closingFor(task.id, { taskSessionId: sessionId, generation }, doc)) throw refusal(CODE.unavailable)
@@ -336,12 +340,16 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
     const done = await board.write((liveDoc, at) => {
       const current = taskAt(liveDoc, args.taskId, args.expectedVersion)
       if (!isClosed(current)) throw notAllowed(current, [reopenedChange(current).status], OWNER.hint.open)
-      if (current.status !== STATUS.dropped || current.taskSessionId !== sessionId || taskGeneration(current) !== generation) {
+      if (current.taskSessionId !== sessionId || taskGeneration(current) !== generation) {
         throw refusal(CODE.stale, 'expectedVersion')
       }
       if (closes.closingFor(current.id, { taskSessionId: sessionId, generation }, liveDoc)) throw refusal(CODE.unavailable)
       let next = withChange(liveDoc, current, reopenedChange(current, true), at)
       const reopened = next.tasks[liveDoc.tasks.indexOf(current)]
+      // Old-generation wake/admission state must not carry into the reopened generation.
+      const wakes = { ...(next.wakes ?? {}) }
+      delete wakes[current.id]
+      next = { ...next, wakes }
       next = withActivity(next, current.id, ACTIVITY.owner, OWNER_TEXT.reopenActivity(instruction), at)
       const text = OWNER_TEXT.reopenTaskNotice(instruction)
       const noticed = withNotice(withoutTaskFacts(next, current.id), {
@@ -358,8 +366,9 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
   async function reopen(body) {
     const args = ownerArgs(body)
     const instruction = instructionOf(args.instruction)
-    return reopenQueue(() => reopenDropped(args, instruction))
+    return reopenQueue(() => reopenControlled(args, instruction))
   }
+
 
   return Object.freeze({ drop: (body) => ownerClose(OWNER_CLOSE.drop, ownerArgs(body)), approve, sendBack, reopen })
 }
