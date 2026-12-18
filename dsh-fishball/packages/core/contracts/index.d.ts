@@ -33,6 +33,7 @@
  *   its own role setups (main: `registerSetup`; task: `registerTaskSetup` behind `taskTools`).
  * - Hand-over identity (2026-12-18, Q04): the board port's `taskStanding`, re-read before every hand-over to a task.
  * - Withdraw before closing (2026-12-19, C07): `fishballInstance.taskCards`, the board's withdrawal of a closing task's cards (below).
+ * - Approved close archive (2026-12-19, L03): `taskSessions.archive`, the board-only native archive of a task's own Session.
  */
 export type {
   FishballInstanceEvents, InterceptRegistration, InterceptHandler, InterceptControl, InterceptedEvent,
@@ -142,16 +143,27 @@ export interface FishballInstance extends FishballTargetBound {
    * L00 additive `withdrawInput(taskId)`: board-only (the same traced caller check); suspends the task Session's
    * pending inbox input for a whole-task close (handed queue work returns to pending, parked foreign input is held for
    * the close outcome) and answers how many inbox messages were suspended (0 for a cold or unknown task Session); a
-   * blank task id is `wake-invalid`. `restoreInput(taskId, restore = true)` is board-only too: `true` returns the held
-   * same-generation foreign input on a refused or overtaken close, `false` discards it when the close stands; a
-   * non-boolean `restore` is `wake-invalid`.
-   */
+     * blank task id is `wake-invalid`. `restoreInput(taskId, restore = true)` is board-only too: `true` returns the held
+     * same-generation foreign input on a refused or overtaken close, `false` discards it when the close stands; a
+     * non-boolean `restore` is `wake-invalid`.
+     * L03 additive `archive({taskId, sessionId})`: board-only (the same traced caller check, else `wake-invalid` before
+     * any registry call); blank ids are `wake-invalid`. It archives the task's original committed Session id with DSH's
+     * workspaceRegistry `archiveSession(sessionId, {stopActivity: true})` and then verifies `archivedSessionIds` names
+     * that id. Resolution is `{ok: true, taskId, sessionId, archived: true}` only after that verification; otherwise
+     * `{ok: false, code, taskId, sessionId}` with `archive-unavailable` (no registry), `archive-failed` (the call
+     * rejected) or `archive-unverified` (the id is not listed afterwards). DSH's forced archive stops the Session's
+     * running turn, jobs, subagents and active matching schedules; paused and ended schedules keep their native state.
+     */
   readonly taskSessions?: {
     /** S04a: deterministic reserved Session id of one item (`requestId`, `position`) of one host request; pure. */
     reserve(request: { readonly requestId: string; readonly position: number }): { readonly sessionId: string }
     create(request: { readonly taskId: string; readonly brief: readonly TaskBriefBlock[] }): Promise<{ readonly sessionId: string; readonly handle: { readonly agent: { readonly id: string }; dispose(): Promise<void> } }>
     withdrawInput?(taskId: string): number
     restoreInput?(taskId: string, restore?: boolean): number
+    archive?(request: { readonly taskId: string; readonly sessionId: string }): Promise<
+      { readonly ok: true; readonly taskId: string; readonly sessionId: string; readonly archived: true }
+      | { readonly ok: false; readonly code: string; readonly taskId: string; readonly sessionId: string }
+    >
     /**
      * S04a: reentrant handoff of one journaled item under its reserved `sessionId` (`reserve` of the same
      * `requestId`/`position`). It reads the actual Session store and history: an admitted brief (its exact

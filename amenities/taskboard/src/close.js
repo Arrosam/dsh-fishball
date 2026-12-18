@@ -3,7 +3,7 @@
  * detached and released, even while it runs), also for one ended procedure step's sessions (`select`).
  * Every closer goes through closeTask, one at a time, each planning from what the previous committed.
  */
-import { CLOSING, END_REASON, SESSION_OUTCOME } from './constants/closes.js'
+import { CLOSING, END_REASON, SESSION_OUTCOME, TASK_ARCHIVE } from './constants/closes.js'
 import { HOST, NAMESPACE } from './constants/host.js'
 import { SCHEDULE } from './constants/scheduling.js'
 import { isClosed } from './constants/statuses.js'
@@ -63,7 +63,7 @@ const journaled = (doc, bindingId, outcome) => (doc.closing ? {
  * applies (`overtaken`: the task keeps its status). `handled` adds planned bindings another write ended
  * during the stops: this close still owns them, so they are released and reported too.
  */
-function closeCommit(doc, { taskId, endReason, noticePrefix, at, change, select = ALL, planned = [], stopped = new Map() }) {
+function closeCommit(doc, { taskId, endReason, noticePrefix, at, change, select = ALL, planned = [], stopped = new Map(), archiveSessionId }) {
   const before = doc.tasks.find((item) => item.id === taskId)
   const detached = closePlan(doc, taskId, select)
   const next = closeBindings(doc, (binding) => detached.includes(binding), endReason, at)
@@ -79,8 +79,22 @@ function closeCommit(doc, { taskId, endReason, noticePrefix, at, change, select 
   if (!overtaken && endReason === END_REASON.dropped && noticePrefix === SCHEDULE.notice.owner) {
     closing.drop = { id: taskId, title: before.title, status: before.status }
   }
+  if (!overtaken && archiveSessionId !== undefined) {
+    closing.archive = { sessionId: archiveSessionId, outcome: TASK_ARCHIVE.outcome.pending }
+  }
   return { doc: { ...closed, closing }, before, handled, overtaken, extra }
 }
+
+/** L03: the journal's archive stage for an approved task Session; pending/failed stay visible to recovery. */
+const journalArchive = (doc, taskId, archive, phase) => {
+  if (doc.closing?.taskId !== taskId || doc.closing.archive === undefined) return doc
+  const { phase: _phase, ...closing } = doc.closing
+  return { ...doc, closing: { ...closing, ...(phase === undefined ? {} : { phase }), archive } }
+}
+const archivePhase = (doc, taskId, phase) => (doc.closing?.taskId === taskId && doc.closing.archive !== undefined
+  ? { ...doc, closing: { ...doc.closing, phase } } : doc)
+/** A normal close journal is reported once after a restart only when no task Session archive is still pending/failed. */
+const archiveSettled = (journal) => journal.archive === undefined || journal.archive.outcome === TASK_ARCHIVE.outcome.archived
 
 function closeRecord(doc, { taskId, before, results, overtaken, at, record, notice }) {
   const next = { ...record(doc, { results, overtaken, at }), closing: null }
@@ -108,6 +122,15 @@ async function controlSession(instance, binding, name, reason) {
     const client = instance()?.bridge(NAMESPACE, [HOST.sessionStop, HOST.sessionRelease], { targetId: binding.targetId, endpointEpoch: binding.endpointEpoch })
     return (await client?.call(name, { sessionId: binding.sessionId, reason }))?.ok === true
   } catch { return false }
+}
+
+/** L03: core's board-only native archive of the original task Session; a missing capability is a failed stage, never success. */
+async function archiveTaskSession(instance, taskId, sessionId) {
+  try {
+    return await instance()?.[HOST.taskSessions]?.archive?.({ taskId, sessionId })
+  } catch (error) {
+    return { ok: false, code: typeof error?.code === 'string' && error.code !== '' ? error.code : TASK_ARCHIVE.failure }
+  }
 }
 
 /**
@@ -165,6 +188,7 @@ export function createCloseService({ board, instance, scheduler }) {
     // cleared if the close refuses before its detach commit (an overtaken commit leaves its own completed journal).
     let marked = false
     let committed = false
+    let taskSessionId = null
     try {
       if (select === undefined) {
         const identity = closeIdentity(board.read().tasks.find((task) => task.id === taskId))
@@ -172,7 +196,10 @@ export function createCloseService({ board, instance, scheduler }) {
         marked = true
         await board.change((doc) => {
           const task = doc.tasks.find((item) => item.id === taskId)
-          return task === undefined ? { operationId } : { doc: markClosing(doc, taskId, closeIdentity(task), board.now()), operationId }
+          if (task === undefined) return { operationId }
+          const identity = closeIdentity(task)
+          taskSessionId = identity.taskSessionId
+          return { doc: markClosing(doc, taskId, identity, board.now()), operationId }
         })
       }
       const withdrawal = select === undefined ? await withdrawCards(instance, board.read().tasks.find((task) => task.id === taskId)) : undefined
@@ -188,7 +215,8 @@ export function createCloseService({ board, instance, scheduler }) {
       for (const binding of plan) stopped.set(binding.bindingId, await controlSession(instance, binding, HOST.sessionStop, reason))
       let closed
       await board.change((doc) => {
-        closed = closeCommit(doc, { taskId, endReason, noticePrefix, at: board.now(), change, select, planned: plan, stopped })
+        const archivable = ownerApproval === true && select === undefined && typeof taskSessionId === 'string' && taskSessionId !== ''
+        closed = closeCommit(doc, { taskId, endReason, noticePrefix, at: board.now(), change, select, planned: plan, stopped, archiveSessionId: archivable ? taskSessionId : undefined })
         committed = true
         // Only this owner's successful Approve commit suppresses its sidebar edge. While the
         // sessions are stopping, a different write can still move the task and must be observed.
@@ -204,6 +232,29 @@ export function createCloseService({ board, instance, scheduler }) {
         }
         results.push({ binding, outcome })
       }
+      // L03: only a whole-task owner approval that actually applied archives its original task Session; an
+      // overtaken close leaves the task open and never archives it. The journal marks the stage before the call and
+      // keeps it on failure, so a rejected/unverified archive is never reported as a completed close.
+      let archive
+      if (closed.doc.closing?.archive !== undefined) {
+        const pending = closed.doc.closing.archive
+        await board.change((doc) => ({ doc: archivePhase(doc, taskId, CLOSING.phase.archiving), operationId }))
+        const answer = await archiveTaskSession(instance, taskId, pending.sessionId)
+        if (answer?.ok === true && answer.sessionId === pending.sessionId && answer.archived === true) {
+          archive = { sessionId: pending.sessionId, outcome: TASK_ARCHIVE.outcome.archived }
+          await board.change((doc) => ({ doc: journalArchive(doc, taskId, archive), operationId }))
+        } else {
+          const failed = {
+            sessionId: pending.sessionId, outcome: TASK_ARCHIVE.outcome.failed,
+            code: typeof answer?.code === 'string' && answer.code !== '' ? answer.code : TASK_ARCHIVE.failure,
+          }
+          try { await board.change((doc) => ({ doc: journalArchive(doc, taskId, failed, CLOSING.phase.archiveFailed), operationId })) } catch { /* the pending archive in the journal still marks the unfinished close */ }
+          // `code` stays the refusal's own code; the archive capability's failure code is a detail.
+          throw refusal(CODE.archiveIncomplete, undefined, undefined, {
+            sessionId: failed.sessionId, outcome: failed.outcome, archiveCode: failed.code,
+          })
+        }
+      }
       const { overtaken, before, extra } = closed
       const done = await board.write((doc, at) => ({ doc: closeRecord(doc, { taskId, before, results, overtaken, at, record, notice }), operationId }))
       if (select === undefined) {
@@ -211,7 +262,7 @@ export function createCloseService({ board, instance, scheduler }) {
         // is restored; a close that stands discards it.
         try { await instance()?.[HOST.taskSessions]?.restoreInput?.(taskId, overtaken) } catch { /* fail-closed gates still apply */ }
       }
-      return { ...extra, ok: true, revision: done.revision, results, overtaken, ...(withdrawal === undefined ? {} : { withdrawal }) }
+      return { ...extra, ok: true, revision: done.revision, results, overtaken, ...(withdrawal === undefined ? {} : { withdrawal }), ...(archive === undefined ? {} : { archive }) }
     } catch (error) {
       if (marked && !committed) {
         let cleared = false
@@ -253,9 +304,9 @@ export function createCloseService({ board, instance, scheduler }) {
   /** An interrupted close is reported before any new close; a Project deletion's own is left to its recovery. */
   const recover = () => enqueue(async () => {
     if (!board.read().closing) return
-    // An early marker written before the first stop has no session outcomes to report; keep it closing (fail closed)
-    // rather than inventing a completed close: completing an interrupted close belongs to L09.
-    await board.write((doc, at) => (doc.closing && doc.closing.phase !== CLOSING.phase.closing && !claimOf(doc)?.tasks.has(doc.closing.taskId)
+    // An early marker written before the first stop, or an L03 archive left pending/failed, has an unfinished stage
+    // to report; keep it (fail closed) rather than inventing a completed close: completing one belongs to L09.
+    await board.write((doc, at) => (doc.closing && doc.closing.phase === undefined && archiveSettled(doc.closing) && !claimOf(doc)?.tasks.has(doc.closing.taskId)
       ? { doc: closeRecovery(doc, at) } : {}))
   })
 

@@ -129,5 +129,7 @@ export const CODE = Object.freeze({
   stepRequired: 'STEP_REQUIRED',
   stepAlreadyStaffed: 'STEP_ALREADY_STAFFED',
   reviewRequired: 'REVIEW_REQUIRED',
+  /** L03: the owner's approval closed the task but its task Session archive did not complete or verify. */
+  archiveIncomplete: 'TASK_ARCHIVE_INCOMPLETE',
   ...TRANSITION_CODE,
 })
