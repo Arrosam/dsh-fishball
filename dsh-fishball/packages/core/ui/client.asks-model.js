@@ -343,9 +343,9 @@ window.__ModuleLoader__.load({
          * option still approves; the text is `custom`, which never approves by itself. A single-choice approval or review
          * answer is the selected option plus the text as its note (one answer, the owner 2026-12-15); any other
           * single-choice text is the one option it still IS, else custom (singleOf); a multi-select text lists its labels,
-          * its free items joined as one custom text. Repeated free items stay: a duplicated paragraph is still the
-          * owner's words and must reach the structured answer unchanged. Built from the text without the selection mark
-          * (every rule reads plainOf), so the mark never reaches an answer.
+         * its free items joined as one custom text. Repeated free items stay: a duplicated paragraph is still the
+         * owner's words and must reach the structured answer unchanged. Built from the text without the selection mark
+         * (every rule reads plainOf), so the mark never reaches an answer.
          */
         wireAnswerOf(text, chosen) {
           const options = this.question.options ?? []
