@@ -21,6 +21,7 @@ export const state = (globalThis[FAKE_CORE.stateKey] ??= {
   targets: [], sessions: {}, sessionOps: {}, heldOps: [], listHold: false, heldLists: [], targetListeners: new Set(), cards: [], asksOffered: false, cardListeners: new Set(), topics: new Map(), waitingProviders: new Map(),
   ownerInput: { mode: FAKE_CORE.ownerInput.contract, blocks: [] }, ownerInputCalls: [], ownerInputAnswers: [],
   taskSetups: [], taskToolCalls: [], taskPort: null,
+  taskQueue: [], taskRefuse: false,
 })
 export const name = FAKE_CORE.row
 
@@ -235,9 +236,44 @@ function boardPorts(ctx) {
       queueMicrotask(() => { for (const fn of listeners) fn(fact) })
     }
   })
+  /**
+   * CORE L02 boardQueue.enqueueForTask(taskId, events), restated from the requirement (never the board's code): every call
+   * is recorded with its outcome; the destination is the held port's committed binding (taskSessionIdFor), each record
+   * stamped with the port's taskStanding identity {taskId, generation}; an unbound or unknown task is wake-invalid and a
+   * port without taskStanding wake-unavailable, all or none. Nothing is ever queued on main's lane by it. The fake does
+   * not deliver to a task Session: its lane only keeps the records, which ext.mjs coreTaskLane reads through the board's
+   * registered view (isCurrent, isObsolete, present). `state.taskRefuse` makes core refuse the call (a transient failure).
+   */
+  const taskLane = new Map()
+  const refusal = (code) => Object.assign(new Error(code), { code })
+  async function enqueueForTask(taskId, input) {
+    const events = structuredClone([input].flat())
+    const call = { taskId, events, at: Date.now(), receipt: FAKE_CORE.receipt.queued }
+    state.taskQueue.push(call)
+    const port = state.taskPort
+    const sessionId = state.taskRefuse ? null : port?.taskSessionIdFor?.(taskId) ?? null
+    const standing = sessionId ? port.taskStanding?.(taskId) ?? null : null
+    call.receipt = state.taskRefuse ? FAKE_CORE.refused : !sessionId ? FAKE_CORE.wake.invalid : !standing ? FAKE_CORE.wake.unavailable : call.receipt
+    if (call.receipt !== FAKE_CORE.receipt.queued) throw refusal(call.receipt)
+    for (const event of events) {
+      if (taskLane.has(event.key)) continue
+      const origin = WAKE_ORIGIN.board
+      taskLane.set(event.key, {
+        ...event, origin, seq: ++seq, class: wakeClassOf(origin, event.wake),
+        target: { kind: FAKE_CORE.wake.taskLane, sessionId }, delivery: { taskId, generation: standing.generation },
+      })
+    }
+  }
+  /** The records of `taskId`'s lane as the board's current view judges them (null: no view registered). */
+  state.taskLaneOf = (taskId) => [...taskLane.values()].filter((record) => record.delivery.taskId === taskId).map((record) => ({
+    key: record.key, summary: record.summary, wake: record.wake, target: record.target, delivery: record.delivery,
+    current: view ? view.isCurrent(record) : null, obsolete: view ? view.isObsolete(record) : null,
+    text: view ? view.present(record, [record]).map(({ text }) => text).join(FAKE_CORE.separator) : null,
+  }))
   const boardQueue = Object.freeze({
-    async open() { return { migration, journal: (key) => state.journal.has(key), pendingOwned: (key) => pending.has(key) } },
+    async open() { return { migration, journal: (key) => state.journal.has(key), pendingOwned: (key) => pending.has(key) || taskLane.has(key) } },
     setSource(next) { view = next; dispatch() },
+    enqueueForTask,
   })
   async function enqueueWake(input) {
     // Record one observation per occurrence, even for an atomic group refused by the case.

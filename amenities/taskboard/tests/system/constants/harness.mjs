@@ -40,6 +40,8 @@ export const FAKE_CORE = Object.freeze({
    * a core offering registerTaskSetup, taskTools and taskPort (unset: a core without them). Harness switch only.
    */
   role: Object.freeze({ main: 'main', task: 'task' }), taskRolesEnv: 'FBTEST_FAKE_CORE_TASK_ROLES', portHeld: 'fbtest a task port is already held',
+  /** CORE L02 boardQueue.enqueueForTask: its WakeRefusal codes (contracts WAKE_REFUSAL) and the task lane's target kind (Q03). */
+  wake: Object.freeze({ invalid: 'wake-invalid', unavailable: 'wake-unavailable', taskLane: 'task' }),
 })
 /** Test data: the targets and remote sessions the fake connector reports. */
 export const TARGET = Object.freeze({
