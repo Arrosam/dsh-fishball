@@ -9,7 +9,7 @@ import { SCHEDULE } from './constants/scheduling.js'
 import { CLOSED_STATUSES, isClosed, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { checkOwnWatch, publicWatch, saveWatch } from './watches.js'
-import { addTasks, armWatchingTask, changeMemo, checkUpdateArm, readArgs, updateTask, watchHookArgs } from './board.js'
+import { addTasks, appendTask, armWatchingTask, changeMemo, checkUpdateArm, readArgs, updateTask, watchHookArgs } from './board.js'
 import { answeredBlock, checkNoOwnerQuestion, checkOwnBlock, linkedCard, linkedFeedback, pendingHook } from './blocks.js'
 import { defaultLimits } from './limits.js'
 import { invalid, isRecord, isTimeZone, nonblank, refusal, refusalValue } from './input.js'
@@ -160,6 +160,27 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       checkNoOwnerQuestion(openTaskIn(doc, taskId, expectedVersion))
       return { doc: filedDoc(doc, { id: taskId, status: STATUS.awaitingReview, review }, at) }
     })
+    return readOwn({ taskId })
+  }
+
+  /**
+   * Main's explicit requirement addition (split task B06): append one text entry after the brief in commit order,
+   * leaving brief, owner words and note untouched. The card is the target (id); a closed card is TASK_CLOSED. A
+   * task with its own Session gets one task-addressed queue fact keyed by the addition id, so only undelivered
+   * additions are handed over, in order, and an admitted batch is never sent again. Returns the addition and the card.
+   */
+  async function append(args) {
+    const done = await board.write((doc, at) => appendTask(doc, args, at, newId))
+    return { ok: true, revision: done.revision, addition: done.addition, task: taskOut(args.id) }
+  }
+
+  /**
+   * A task's own requirement addition (split task B06): the task board entry guard has already pinned taskId to
+   * the caller's binding (S02), and the write applies the same append rules as main's append. Answers its own
+   * card as readOwn does; a refusal writes nothing, so a foreign id reaches no card and no queue record.
+   */
+  async function appendOwn({ taskId, text, expectedVersion }) {
+    await board.write((doc, at) => appendTask(doc, { taskId, text, expectedVersion }, at, newId, { own: true }))
     return readOwn({ taskId })
   }
 
@@ -445,7 +466,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   }
 
   return Object.freeze({
-    view, read, readOwn, blockOwn, submitOwn, watchOwn, setZone, saveWatchHook,
+    view, read, readOwn, blockOwn, submitOwn, watchOwn, append, appendOwn, setZone, saveWatchHook,
     checkWatchHook: (args, author) => watchHookArgs(store.read(), args, author),
     add,
     update: updateTaskTool,

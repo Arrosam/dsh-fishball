@@ -301,6 +301,12 @@ function projection(doc, { stateOf, held, stopping }, available) {
       if (answered(own)) return undefined
       return { ref, ready: open && !holds.has(unit.id) && canRemind(unit, own) }
     }
+    // B06: one committed requirement addition is current while its task stays open and holds that addition;
+    // a closed task or a vanished addition can never be delivered (the queue withdraws it as obsolete).
+    if (ref.additionId) {
+      if (isClosed(task) || !task.additions?.some((addition) => addition.id === ref.additionId)) return undefined
+      return { ref, task, ready: open }
+    }
     if (ref.watchId && !watchNoticeCurrent(ref, task)) return undefined
     if (!ref.units) return { ref, ready: open && !holds.has(ref.stepId) }
     const units = []
@@ -336,6 +342,9 @@ function projection(doc, { stateOf, held, stopping }, available) {
    */
   function entriesOf(record, at, grouped) {
     return runnable(record).map(({ ref, task, sessions, units }) => {
+      // A requirement addition is its own exact text, one block per committed addition, in queue order;
+      // no board entry, brief, owner words or other task rides with it (B06).
+      if (ref.additionId) return task.additions?.find((addition) => addition.id === ref.additionId)?.text ?? ''
       if (!units) {
         const watched = grouped && ref.watchId ? tasks.get(ref.taskIds[0]) : undefined
         return watched ? wakeEntry({ ...watched, now: at, tally: tallyOf(watched.task.id, record, at) }) : ref.text ?? record.summary
