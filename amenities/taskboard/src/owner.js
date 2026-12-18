@@ -8,7 +8,7 @@ import { HOST } from './constants/host.js'
 import { ACTIVITY, TEXT } from './constants/presentation.js'
 import { PROCEDURE } from './constants/procedures.js'
 import { TASK_SESSION } from './constants/persistence.js'
-import { COMPLETION, FACT_RECIPIENT, SCHEDULE } from './constants/scheduling.js'
+import { FACT_RECIPIENT, SCHEDULE } from './constants/scheduling.js'
 import { isWatching, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { CODE, TRANSITION_CODE } from './constants/transitions.js'
 import { finalApprovalRefusal } from './rules.js'
@@ -16,7 +16,8 @@ import { checkVersion, codePoints, invalid, isRecord, refusal, refusalValue, rev
 import { activeBindings, factAddress, hasTaskSession, sessionsOf, settleProcedure, withActivity, withChange, withNotice, withStatus, withTask } from './tasks.js'
 import { serialQueue } from './store.js'
 import { closeNotice, isClosed, stepCloseNotice } from './close.js'
-import { completionFact, OWNER_TEXT, wakeEntry } from './wake.js'
+import { ownerApproveIntent, ownerDropIntent, recordDecision, settleCompletion } from './whole-close.js'
+import { OWNER_TEXT, wakeEntry } from './wake.js'
 import { newId, sessionsOut, taskAt, taskIn, taskResumed } from './board-context.js'
 import { REVIEW, decisionRefusal } from './reviews.js'
 import { approvedStep, sentBackStep, stepReviewOf } from './procedures.js'
@@ -180,33 +181,15 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
     if (refused) throw refused
   }
 
-  /** The review identifies one decision. Commit its fact with the status, even while the manager is busy. */
-  function recordDecision(doc, { taskId, reviewId }, { action, detail, feedback, wake = true, ...cause }, at) {
-    const task = taskIn(doc, taskId)
-    const next = withActivity(doc, taskId, ACTIVITY.review, feedback === undefined ? action : action + ': ' + feedback, at)
-    return withNotice(next, {
-      noticeId: SCHEDULE.notice.owner + reviewId, taskIds: [taskId], reviewId, ...cause,
-      ...(cause.closed ? { [COMPLETION.pending]: true } : {}),
-      // L04: a final approval records its completion fact for main; send-back and step approval keep the
-      // review-decision notice, and submit-only records no owner fact at all.
-      text: cause.closed ? completionFact(task) : REVIEW.notice(task, action, detail, feedback), wake,
-    })
-  }
-
-  /** L04: only the approval's own fully recorded close (after any required archive verified) releases its completion fact. */
-  function settleCompletion(doc, taskId, reviewId) {
-    const noticeId = SCHEDULE.notice.owner + reviewId
-    const fact = doc.facts?.[noticeId]
-    if (fact?.[COMPLETION.pending] !== true || fact.taskIds?.[0] !== taskId || doc.wakes?.[taskId]?.approval !== noticeId) return doc
-    const { [COMPLETION.pending]: _pending, ...settled } = fact
-    return { ...doc, facts: { ...doc.facts, [noticeId]: settled } }
-  }
-
   /** Drop or Approve (`decision`: a review decision) as the shared close; the answer names what was done to each session. */
   async function ownerClose(close, args, decision) {
     let refused
+    // L09: the whole-task decision is part of the durable close intent before any stop; step approvals only close a step.
+    const intent = close.parts.source === CLOSE_SOURCE.ownerDrop ? ownerDropIntent(args)
+      : close.parts.source === CLOSE_SOURCE.ownerApprove ? ownerApproveIntent(args, decision) : undefined
     const done = await closes.closeTask({
       taskId: args.taskId, reason: close.parts.reason, endReason: close.parts.endReason, noticePrefix: SCHEDULE.notice.owner, source: close.parts.source,
+      ...(intent === undefined ? {} : { intent }),
       ownerApproval: close.ownerApproval, select: close.selector(board.read(), args),
       check: async (doc) => {
         if (!decision) return close.check(doc, args)
