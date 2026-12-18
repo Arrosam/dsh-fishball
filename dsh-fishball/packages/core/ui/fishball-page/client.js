@@ -164,6 +164,10 @@ window.__ModuleLoader__.load({
       failed: Object.freeze({ kind: 'failed', dot: 'error', retry: true }),
       pending: Object.freeze({ kind: 'pending', dot: 'ongoing', retry: true }),
     })
+    /** The footer's status parts: the status and its Retry, which enter and leave together. */
+    const STATUS_PARTS = `[${PAGE.statusKind}],[${PAGE.navKind}="${NAV.retry}"]`
+    /** The count of live page-copy substitutions (see mountLanguageSwaps). */
+    const LANGUAGE_SWAPS = Object.freeze({ none: 0, step: 1 })
     /** DSH's turn group keeps Fishball's Markdown bubbles outside the process disclosure. */
     const MESSAGE = Object.freeze({
       tool: 'message_user', argument: 'message', meta: 'fishballMessage',
@@ -186,7 +190,8 @@ window.__ModuleLoader__.load({
      * The live-change spring (DESIGN.md §41.4): damped spring matching the ask deck's surface
      * float-in (client.asks-resources.js MOTION.surface). Shared by the bubble entrance (U02/U03,
      * outer bubble only so Markdown, selection and scroll anchoring stay untouched) and the page's
-     * readiness, removal and drawer/sheet transitions (U04).
+     * readiness, removal and drawer/sheet transitions (U04), and the footer's status and language
+     * substitutions (U05).
      */
     const SURFACE = Object.freeze({
       // Mirrors client.asks-resources.js MOTION.surface (this classic module cannot import fishball-ui chunks).
@@ -194,13 +199,21 @@ window.__ModuleLoader__.load({
       tickMs: 20, msPerSecond: 1000,
       minElapsedMs: 0, fullProgress: 1, fullOpacity: 1,
       reducedQuery: '(prefers-reduced-motion: reduce)', motionQuery: '(prefers-reduced-motion: no-preference)',
+      // The float-in offset's unit; the fade is linear over fadeForSeconds, as the deck's float-in.
+      transformUnit: 'px', fadeEasing: 'linear',
     })
     const BUBBLE_MOTION = Object.freeze({
       ...SURFACE,
       change: Object.freeze({ replace: 'replace', prepend: 'prepend', append: 'append' }),
       enteringAttr: 'data-fishball-entering',
       clearStyle: '',
-      transformUnit: 'px',
+    })
+    /** SURFACE's float-in as Web Animation keyframes: the fade and the spring-eased rise. */
+    const FLOAT_IN = Object.freeze({
+      // The fade's length; an element still inside it has not really been seen yet.
+      fadeMs: SURFACE.fadeForSeconds * SURFACE.msPerSecond,
+      fade: Object.freeze([{ opacity: 0 }, { opacity: SURFACE.fullOpacity }]),
+      rise: Object.freeze([{ transform: `translateY(${SURFACE.dyPx}${SURFACE.transformUnit})` }, { transform: `translateY(0${SURFACE.transformUnit})` }]),
     })
     // Classic page scripts cannot import fishball-shared/wake-source. Mirror only the v1
     // projection vocabulary and assembleWake's model-only context header (wake-queue/notices.js).
@@ -414,6 +427,40 @@ window.__ModuleLoader__.load({
     const springEase = `linear(${Array.from({ length: samples + 1 }, (_, i) =>
       i === samples ? SURFACE.fullProgress : dampedSpring(i * SURFACE.ms / samples / SURFACE.msPerSecond, SURFACE)).join()})`
     const springTiming = `${SURFACE.ms}ms ${springEase}`
+    /**
+     * SURFACE's float-in on the elements as one motion, through Web Animations (as the removal
+     * departure): no inline style and no page timer, so the shortcut gate's waits stay purely
+     * event-driven, and cancelling returns the elements to the stylesheet at once. Only these
+     * elements move: no remount, so focus, the live region and their children stay as they are.
+     * Returns its stopper.
+     */
+    function floatIn(elements) {
+      const animations = elements.filter(element => element?.animate).flatMap(element => [
+        element.animate(FLOAT_IN.fade, { duration: FLOAT_IN.fadeMs, easing: SURFACE.fadeEasing }),
+        element.animate(FLOAT_IN.rise, { duration: SURFACE.ms, easing: springEase }),
+      ])
+      return () => { for (const animation of animations) animation.cancel() }
+    }
+    /** Whether a node is actually painted for the owner, as a removal's departure requires. */
+    const painted = node => node.checkVisibility?.(REMOVAL.visibility) && !document.hidden
+    /**
+     * One receding footprint over a box that was visible (row 5's removal motion, also the status
+     * row's exit): never a copy of the label, icon or handler, and inert, aria-hidden and
+     * pointer-events:none, so it never takes a click, focus or the reading order from what is under
+     * it. Returns its stopper; `onEnd` runs when it finishes or is stopped.
+     */
+    function departFootprint(box, onEnd) {
+      const layer = document.createElement(REMOVAL.tag)
+      layer.inert = true
+      layer.setAttribute(REMOVAL.marker, '')
+      layer.setAttribute(REMOVAL.ariaHidden, REMOVAL.hiddenValue)
+      Object.assign(layer.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` })
+      document.body.append(layer)
+      const animation = layer.animate(REMOVAL.frames, { duration: SURFACE.ms, easing: springEase, fill: REMOVAL.fill })
+      const clear = () => { layer.remove(); onEnd?.() }
+      animation.onfinish = clear
+      return () => { animation.cancel(); clear() }
+    }
 
     function mountStyles() {
       if (typeof CSSStyleSheet !== 'function' || !('adoptedStyleSheets' in document)) {
@@ -505,7 +552,6 @@ window.__ModuleLoader__.load({
       const visible = new WeakSet()
       const tracked = new Set()
       const exits = new Map()
-      const painted = node => node.checkVisibility?.(REMOVAL.visibility) && !document.hidden
       // Intersection is geometry only; paint is checked when the label is removed. An opacity or
       // visibility change (the readiness fade starts at 0) fires no later intersection entry.
       const visibility = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
@@ -517,16 +563,7 @@ window.__ModuleLoader__.load({
       // Never copy a newly forbidden label, icon or handler. Only the old footprint recedes;
       // the control itself leaves layout, hit testing and the accessibility tree immediately.
       function depart(node, box) {
-        const layer = document.createElement(REMOVAL.tag)
-        layer.inert = true
-        layer.setAttribute(REMOVAL.marker, '')
-        layer.setAttribute(REMOVAL.ariaHidden, REMOVAL.hiddenValue)
-        Object.assign(layer.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` })
-        document.body.append(layer)
-        const animation = layer.animate(REMOVAL.frames, { duration: SURFACE.ms, easing: springEase, fill: REMOVAL.fill })
-        const clear = () => { layer.remove(); exits.delete(node) }
-        exits.set(node, () => { animation.cancel(); clear() })
-        animation.onfinish = clear
+        exits.set(node, departFootprint(box, () => exits.delete(node)))
       }
       const reduced = window.matchMedia(SURFACE.reducedQuery)
       const clearExits = () => { for (const stop of exits.values()) stop() }
@@ -1433,14 +1470,25 @@ window.__ModuleLoader__.load({
       // DSH starts with the browser language, then adopts the saved child preference from this
       // form. A match before that first read (e.g. browser en, saved zh) is only provisional.
       const form = ctx.configForms.get(CONTINUATION.lang.settingsNamespace)
-      if (form.getSnapshot().value !== undefined) return settle()
-      const unsubscribe = form.subscribe(() => {
-        if (form.getSnapshot().value === undefined) return
-        unsubscribe()
-        settle()
-      })
-      own(unsubscribe)
+      if (formRead(form)) return settle()
+      own(onFirstRead(form, settle))
       apply()
+    }
+
+    /**
+     * Whether DSH has read a config form's value. Like DSH's own locale adoption (which returns
+     * while the value is undefined), this waits for a value: should the locale form never load one,
+     * the admission continuation stays provisional and no language swap is animated.
+     */
+    const formRead = form => form.getSnapshot().value !== undefined
+    /** Call onRead once, at the first notification with a value; returns the unsubscriber. */
+    function onFirstRead(form, onRead) {
+      const unsubscribe = form.subscribe(() => {
+        if (!formRead(form)) return
+        unsubscribe()
+        onRead()
+      })
+      return unsubscribe
     }
 
     // Producer contract (fishball-core src/session/route.js): document-relative, native cookie auth, no-store.
@@ -1664,6 +1712,8 @@ window.__ModuleLoader__.load({
       // Whether any lookup has answered (either way). Until then a null manager means "not known
       // yet", not "unavailable": the page-open lookup can be mid-POST, creating the session.
       const answered = createCell(false)
+      // Whether the page is ready (PAGE.ready): the manager shown behind a protected gate.
+      const ready = createCell(false)
       const shows = target => source.getSnapshot().key === target
       // Refresh/history restoration is a baseline, not a live switch back to Fishball.
       let restoring = PAGE.restored.includes(window.performance?.getEntriesByType?.(PAGE.navigation)[0]?.type)
@@ -1725,13 +1775,14 @@ window.__ModuleLoader__.load({
         watchHistory(target)
         const shown = target !== null && shows(target)
         if (shown) selectFailed.set(false)
-        const ready = shown && gate.get() === GATE.protected
+        const isReady = shown && gate.get() === GATE.protected
         const root = document.documentElement
-        if (ready !== root.hasAttribute(PAGE.ready)) {
-          root.toggleAttribute(PAGE.reveal, ready && !restoring)
-          root.toggleAttribute(PAGE.ready, ready)
+        if (isReady !== root.hasAttribute(PAGE.ready)) {
+          root.toggleAttribute(PAGE.reveal, isReady && !restoring)
+          root.toggleAttribute(PAGE.ready, isReady)
           restoring = false
         }
+        ready.set(isReady)
         syncViewVisibility()
       }
       /** Every manager, gate or main-view change: the pending first selection, then the ready mark. */
@@ -1780,6 +1831,7 @@ window.__ModuleLoader__.load({
         lookupFailed,
         selectFailed,
         answered,
+        ready,
         retry() {
           shortcuts.retry()
           // Re-arm the selection only after the lookup answered, so it uses that answer, never
@@ -1796,6 +1848,7 @@ window.__ModuleLoader__.load({
           lookupFailed.clear()
           selectFailed.clear()
           answered.clear()
+          ready.clear()
           document.documentElement.removeAttribute(PAGE.ready)
           document.documentElement.removeAttribute(PAGE.reveal)
         },
@@ -1819,13 +1872,97 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /** The page's own copy for a locale snapshot: TEXT.zh for Chinese, TEXT.en for every other language. */
+    const pageText = snapshot => snapshot.active.startsWith(PAGE.chinese) ? TEXT.zh : TEXT.en
     /** The active language's copy; `locale` is one stable {subscribe, get} pair per apply. */
     function useText(locale) {
-      return React.useSyncExternalStore(locale.subscribe, locale.get).active.startsWith(PAGE.chinese) ? TEXT.zh : TEXT.en
+      return pageText(React.useSyncExternalStore(locale.subscribe, locale.get))
+    }
+    /**
+     * Live substitutions of the page's own copy (row 9, U05): `swaps` counts the changes of that
+     * copy (TEXT.zh <-> TEXT.en) the owner watches happen; a notification that keeps it (a dictionary
+     * or catalog registration, en -> ja) is not one. Restoration is loading, not a change: DSH first
+     * shows the browser language and adopts the saved preference when the `locale` form's first
+     * value arrives, and applyLanguage applies the admission continuation in that same form
+     * notification; both only move the baseline. Mount this after applyLanguage, so a continuation
+     * it applies synchronously is the baseline too. A choice made before that first value arrives
+     * cannot be told from restoration and is not animated either.
+     */
+    function mountLanguageSwaps(ctx) {
+      const swaps = createCell(LANGUAGE_SWAPS.none)
+      const form = ctx.configForms.get(CONTINUATION.lang.settingsNamespace)
+      let restoring = !formRead(form)
+      let copy = pageText(ctx.locale.getLocale())
+      const stopLocale = ctx.locale.subscribe(() => {
+        const next = pageText(ctx.locale.getLocale())
+        if (next === copy) return
+        copy = next
+        if (!restoring) swaps.set(swaps.get() + LANGUAGE_SWAPS.step)
+      })
+      // DSH's adoption and applyLanguage's settle publish synchronously inside the form's first
+      // notification with a value, in subscription order; ending restoration a microtask later
+      // covers both whichever of the form's listeners runs first.
+      const stopForm = restoring ? onFirstRead(form, () => queueMicrotask(() => { restoring = false })) : null
+      return Object.freeze({ swaps, dispose: () => { stopLocale(); stopForm?.(); swaps.clear() } })
+    }
+    /** One stopper for several motions that make up one change. */
+    const stopAll = stoppers => () => { for (const stop of stoppers) stop() }
+    /**
+     * After a commit in which `value` differs from the previous commit's, play(before) starts that
+     * change's one motion and returns its stopper; a newer change or the unmount stops it, so a
+     * stale frame never lands. The mount only records the baseline, so a remount (rail <-> column,
+     * refresh) never replays a change, and under reduced motion nothing plays: the end state is
+     * already drawn. `measure`, when given, runs during the render that brings the change, the only
+     * point where a function component still sees the outgoing DOM attached (the role
+     * getSnapshotBeforeUpdate has in a class); its result is play's `before`. `live` false marks
+     * a commit that is still loading: a change counts only when the previous commit was already
+     * live, so the commit that finishes loading only records the baseline.
+     */
+    function useLiveChange(value, play, { measure, live = true } = {}) {
+      const last = React.useRef(null)
+      const before = React.useRef(undefined)
+      const stop = React.useRef(null)
+      if (measure && last.current?.live && !Object.is(last.current.value, value)) before.current = measure()
+      React.useLayoutEffect(() => {
+        const previous = last.current
+        last.current = { value, live }
+        if (previous === null || !previous.live || Object.is(previous.value, value)) return
+        stop.current?.()
+        stop.current = reducedMotion() ? null : play(before.current)
+        before.current = undefined
+      }, [value, live])
+      React.useLayoutEffect(() => () => stop.current?.(), [])
     }
     const useCell = cell => React.useSyncExternalStore(cell.subscribe, cell.get)
     /** The empty occupant of a shadowed slot. */
     const Empty = () => null
+    /** Whether the manager's session cannot be shown (navStatus's `unavailable`). */
+    const sessionUnavailable = ({ lookupFailed, selectFailed, assigned }) => lookupFailed || selectFailed || assigned === null
+    /**
+     * Row 7's load boundary (the owner, 2026-12-18: load-time settling is not a live change): the
+     * statuses the page passes through while it loads (starting, pending, its first selection)
+     * are not animated. `settled` turns true, once and for good, when the first lookup has
+     * answered and the load has an outcome: the page is ready, the gate failed, or the session is
+     * unavailable. Status changes after that are live, a later return to pending (e.g. a binding
+     * reset) included. The first selection belongs to the load, so a protected page whose manager is
+     * not yet on screen (the owner opened another session first) is still loading.
+     */
+    function mountStatusLoad(session, manager, gate) {
+      const settled = createCell(false)
+      const cells = [session.answered, session.ready, session.lookupFailed, session.selectFailed, manager, gate]
+      let stops = []
+      const stop = () => { for (const unsubscribe of stops.splice(0)) unsubscribe() }
+      const check = () => {
+        if (!session.answered.get()) return
+        const unavailable = sessionUnavailable({ lookupFailed: session.lookupFailed.get(), selectFailed: session.selectFailed.get(), assigned: manager.get() })
+        if (!session.ready.get() && gate.get() !== GATE.failed && !unavailable) return
+        settled.set(true)
+        stop()
+      }
+      stops = cells.map(cell => cell.subscribe(check))
+      check()
+      return Object.freeze({ settled, dispose: () => { stop(); settled.clear() } })
+    }
     /**
      * The navigation status (`NAV_STATUS` kind and dot, and its text), or null when the page is
      * protected and needs none. A first lookup still in flight outranks everything (nothing has
@@ -1914,6 +2051,8 @@ window.__ModuleLoader__.load({
         for (const name of SHADOWED_SLOTS) own(occupy(name, Empty))
         const continuation = readContinuation()
         applyLanguage(ctx, continuation.lang, own)
+        const language = mountLanguageSwaps(ctx)
+        own(language.dispose)
         own(mountStyles())
         // Created before the footer that reads it; mountBrand keeps it on the saved logo theme.
         const brandTheme = createCell(AVATAR.brand.default)
@@ -1957,6 +2096,8 @@ window.__ModuleLoader__.load({
         own(shortcuts.dispose)
         const session = mountSession(ctx, manager, gate, shortcuts, cutover, entrance)
         own(session.dispose)
+        const statusLoad = mountStatusLoad(session, manager, gate)
+        own(statusLoad.dispose)
         own(mountRemovals(ctx))
         own(mountFrameGuard())
         const drawerBar = createCell(false)
@@ -1964,15 +2105,17 @@ window.__ModuleLoader__.load({
         own(mountSheet(ctx, drawerBar))
         // Stable across renders, so React subscribes once; LocaleRuntime methods need `this`.
         const locale = { subscribe: listener => ctx.locale.subscribe(listener), get: () => ctx.locale.getLocale() }
+        /** Row 9: the element in `ref` floats in once per live substitution of the page's copy. */
+        const useLanguageSwap = ref => useLiveChange(useCell(language.swaps), () => floatIn([ref.current]))
         /**
          * One page control in the sidebar, drawn as DSH draws the sidebar's own: in the wide column
          * a row with its icon and name; in the rail and the bar the icon alone, named by `label`
          * (aria-label) and shown in DSH's Tooltip. `kind` is its `data-fishball-nav` hook.
          */
-        function PageControl({ wide, kind, label, Icon, shortcutKeys, className, ...props }) {
+        function PageControl({ wide, kind, label, Icon, shortcutKeys, className, controlRef, ...props }) {
           const narrow = useNarrow()
           const classes = [PAGE.css.iconButton, wide ? PAGE.css.row : PAGE.css.rail, className].filter(Boolean).join(' ')
-          const button = h(Button, { ...PAGE.button, type: 'button', ...props, className: classes, [PAGE.navKind]: kind, 'aria-label': label },
+          const button = h(Button, { ...PAGE.button, type: 'button', ...props, ref: controlRef, className: classes, [PAGE.navKind]: kind, 'aria-label': label },
             h(Icon, { size: wide ? PAGE.icon.wide : PAGE.icon.rail }), wide ? h('span', null, label) : null)
           return h(Tooltip, { ...(narrow ? PAGE.tooltip.bar : PAGE.tooltip.rail), label, shortcutKeys, disabled: wide }, button)
         }
@@ -1992,8 +2135,32 @@ window.__ModuleLoader__.load({
           const state = useCell(gate)
           const narrow = useNarrow()
           const theme = useCell(brandTheme)
-          const status = navStatus(text, { starting: !answered, unavailable: lookupFailed || selectFailed || assigned === null, gate: state })
-          return h('div', { className: PAGE.css.footer, 'data-wide': wide ? '' : undefined },
+          const settled = useCell(statusLoad.settled)
+          const footer = React.useRef(null)
+          const status = navStatus(text, { starting: !answered, unavailable: sessionUnavailable({ lookupFailed, selectFailed, assigned }), gate: state })
+          const parts = () => Array.from(footer.current?.querySelectorAll(STATUS_PARTS) ?? [])
+          // The footprint of the status the owner last saw, kept while its successor still fades in.
+          const seen = React.useRef(null)
+          // Row 7: a change of status kind or presence, never of its translated text. The new status
+          // and Retry float in where they stand (from one kind to another the live region stays the
+          // same node, so its new text is announced once, not re-inserted); a status that leaves
+          // recedes as row 5's footprint, which takes no click. A status replaced again before it has
+          // faded in was never really seen: the footprint stays the one the owner last saw (e.g. a
+          // Retry that passes unavailable -> pending -> none within a frame recedes where
+          // "unavailable" stood). Nothing plays while the page is still loading (mountStatusLoad).
+          useLiveChange(status?.kind ?? null, (outgoing) => {
+            const faint = seen.current !== null && nowMs() - seen.current.since < FLOAT_IN.fadeMs
+            const boxes = faint ? seen.current.boxes : outgoing
+            seen.current = status === null ? null : { boxes, since: nowMs() }
+            return status !== null ? floatIn(parts()) : stopAll(boxes.map(box => departFootprint(box)))
+          }, {
+            measure: () => parts().filter(painted).map(part => part.getBoundingClientRect()),
+            live: settled,
+          })
+          // Row 9: the entry's copy changes as one unit, whatever status it shows. A status change in
+          // the same commit (rare) also plays its own motion on its parts.
+          useLanguageSwap(footer)
+          return h('div', { ref: footer, className: PAGE.css.footer, 'data-wide': wide ? '' : undefined },
             h(PageControl, { wide, kind: NAV.fishball, label: text.back, Icon: BRAND_ICON[theme], onClick: () => session.back() }),
             status === null ? null : h(React.Fragment, null,
               // In the rail and the bar the status is its dot: its text stays in the live region for
@@ -2015,7 +2182,9 @@ window.__ModuleLoader__.load({
           const bar = useCell(drawerBar)
           const wide = ownerWide && !bar
           const text = useText(locale)
-          return h(PageControl, { wide, kind: NAV.settings, label: text.settings, Icon: IconSettingsOutlineRegular,
+          const button = React.useRef(null)
+          useLanguageSwap(button)
+          return h(PageControl, { wide, kind: NAV.settings, label: text.settings, Icon: IconSettingsOutlineRegular, controlRef: button,
             shortcutKeys: settingsShortcut?.keys, className: PAGE.settingsButton, 'aria-keyshortcuts': settingsShortcut?.aria,
             'aria-haspopup': 'dialog', 'aria-expanded': settingsOpen, onClick: openSettings })
         }
