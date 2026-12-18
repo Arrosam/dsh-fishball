@@ -66,6 +66,7 @@ import { isPluginNoticeFrom } from '../manager/notice-source.js'
 import { registerMessageTools } from '../manager/message-user.js'
 import { createManagerService, RETIRED_MAIL } from '../manager/service.js'
 import { createManagerSession } from '../manager/session.js'
+import { createCommitGate } from '../manager/commit-gate.js'
 import { createTaskSessions } from '../manager/task-session.js'
 import { createTaskHandoff } from '../manager/task-handoff.js'
 import { createTaskModels } from '../manager/task-model.js'
@@ -191,16 +192,22 @@ export async function apply(ctx, config) {
     archived: (sessionId) => ctx.get(MAIN.workspaceRegistry)?.[MAIN.archivedSessions]?.includes(sessionId) === true,
   })
   const service = createManagerService(ctx, { queue, turns: driver, channels, migration, journal })
+  // C05a: one gate serializes main's Clear switch (the recorded main-id rename) with a task round's formal send
+  // (storing its copies and committing its close), so the main a copy pins has a decidable order against the switch.
+  const commitGate = createCommitGate()
   // C05: main's silent copy of each task card round sent (asks/answer-copies.js). The question cards store the copies with
-  // the round they close (below); they are written into the main recorded at the send and join main's next natural step.
+  // the round they close (below); they are written into the main pinned at the send and join main's next natural step.
+  // C05a: a cold or retired target is written through its stored log without resuming its Agent (agentOf/openLog).
   const answerCopies = createAnswerCopies({
     known: () => questions.answerCopies(), mainOf: () => session.recordedId(), activateMain: () => session.activate(),
+    agentOf: (id) => ctx.get(QUESTION_CARD.services.agents)?.get?.(id),
+    openLog: (id, access) => ctx.get(WAKE.persistence).open(id, access),
     titleOf: (taskId) => taskPorts.port()?.taskTitle?.(taskId), idOf: (...parts) => digest(parts),
     flush: () => ctx.get(WAKE.persistence).flush(), logger,
   })
   let published
   const session = createManagerSession(ctx, {
-    setup: service.setup, model: () => setting('model'),
+    setup: service.setup, model: () => setting('model'), commitGate,
     prepareWake(live) {
       driver.prepare(live, MAIN_TARGET)
       questions.prepare(live)
@@ -325,7 +332,7 @@ export async function apply(ctx, config) {
     // An answer's attachments are admitted for the Agent it goes to: the manager's (resumed on demand), or a task
     // Session's live Agent (a cold task Session is not resumed here: S05).
     resolveAgent: (id) => session.resolveAgent(id, () => ctx.get(QUESTION_CARD.services.agents)?.get(id)),
-    logger, waiting: () => waiting, managerSessionId: session.sessionId, copies: answerCopies,
+    logger, waiting: () => waiting, managerSessionId: session.sessionId, copies: answerCopies, commitGate,
     // Core's private directory under the profile home: it survives a restart.
     imageDirectory: path.join(ctx.get(QUESTION_IMAGE.profileService).home, ...QUESTION_IMAGE.directory),
     // The composer's images and files an answer carries (DSH's attachment and upload services, read on use).

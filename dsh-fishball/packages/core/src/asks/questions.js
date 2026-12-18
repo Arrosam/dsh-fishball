@@ -10,6 +10,7 @@ import { MCP, TASK_TOOL } from '../../contracts/constants.js'
 import { codeOf } from '../events/diagnostics.js'
 import { WAKE_STORE } from '../wake-queue/store.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
+import { NO_COMMIT_GATE } from '../manager/commit-gate.js'
 import { renderJson } from '../tool-output.js'
 import { HIGH_RISK } from './high-risk.js'
 import { ASK_LOG, ASK_ROUTE, ASK_TOOL, ASK_TOOL_DEFINITION, CARD_STATE, QUESTION_CARD as Q, QUESTION_IMAGE } from './constants.js'
@@ -155,9 +156,13 @@ export function admittedAnswerBlocks(sessionId, content, { origin, source, key, 
  *   onto that task Session's own lane with its delivery identity (C02); `sessionId` is the issuing Session the task's
  *   binding must still name (main/index.js refuses otherwise); without it a task round is refused and nothing is written
  * @param {{of(round: {sessionId: string, deckId: string}, taskId: string, answers: {cardId: string, question: string, answer: object}[]): object[],
- *   sent(copies: object[]): void}} [options.copies] main's silent copy of a task round's answers (C05, answer-copies.js
+ *   sent(copies: object[]): void|Promise<void>}} [options.copies] main's silent copy of a task round's answers (C05, answer-copies.js
  *   `createAnswerCopies`): `of` makes them when the round's close is sent; they are stored before the close and count
- *   once it exists (`answerCopies`); `sent` is told once the close is queued. Without it no copy is made.
+ *   once it exists (`answerCopies`); `sent` is told once the close is queued (C05a: awaited so the pinned main's record
+ *   is durable before the send answers). Without it no copy is made.
+ * @param {{run(work: Function): Promise<any>}} [options.commitGate] serializes the round's formal send commit with
+ *   main's Clear switch (C05a; main/index.js passes one shared gate to both), pinning the main recorded at the first
+ *   successful send; defaults to no gate.
  * @param {(answered: {taskId: string, sessionId: string, cardId: string, questionId: string, answer: object}) => Promise<void>} [options.feedbackAnswered]
  *   C04: reports an owner's answer to a task's card, admitted in the issuing Session, to the task board (its port's
  *   `feedbackAnswered`), so a block of that task waiting on exactly that question unlocks; it rejects while the board
@@ -165,7 +170,7 @@ export function admittedAnswerBlocks(sessionId, content, { origin, source, key, 
  */
 export function createQuestionCards({ table, resolveAgent, ownsSession, queue, logger, waiting, managerSessionId, imageDirectory,
   admitAttachments = async () => refusal(REFUSAL.operationFailed), taskOf = () => null,
-  enqueueForTask = () => Promise.reject(new Error(Q.answerUnavailable)), feedbackAnswered = async () => {}, copies }) {
+  enqueueForTask = () => Promise.reject(new Error(Q.answerUnavailable)), feedbackAnswered = async () => {}, copies, commitGate = NO_COMMIT_GATE }) {
   const listeners = new Set()
   const images = createImageStore(imageDirectory)
   const warnFailed = (error) => logger?.warn(ASK_LOG.commitFailed, Q.kind, codeOf(error))
@@ -481,14 +486,22 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   // the close a last answer completes both commit here.
   async function commitRound(issuer, round, events, finish) {
     const inputs = [...events]
-    const sent = finish ? await storeCopies(issuer, round, events) : []
     if (finish) inputs.push({ origin: WAKE_ORIGIN.deckClose, source: Q.deck.source, key: roundKey(round),
       wake: true, summary: Q.deck.markerSummary, payloadRef: round })
-    await enqueueFor(issuer, inputs)
-    for (const event of events) rememberAnswer(event.payloadRef)
-    if (finish) rememberClose(round)
+    let sent = []
+    const commit = async () => {
+      if (finish) sent = await storeCopies(issuer, round, events)
+      await enqueueFor(issuer, inputs)
+      for (const event of events) rememberAnswer(event.payloadRef)
+      if (finish) rememberClose(round)
+    }
+    // C05a: a round's close is its formal send. Under the shared gate, the main read for the copies and the queue
+    // commit that makes the close durable cannot be separated by main's Clear, so the first successful send pins
+    // one main id; a failed close stores no counted copy and its retry decides again. Held answers write no copies.
+    if (finish) await commitGate.run(commit)
+    else await commit()
     publish()
-    if (sent.length > 0) copies.sent(sent)
+    if (sent.length > 0) await copies.sent(sent)
   }
 
   async function finishIfComplete(sessionId) {
