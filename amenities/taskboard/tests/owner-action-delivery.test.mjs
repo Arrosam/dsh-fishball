@@ -102,20 +102,28 @@ row(world, 'TB-OWNER-DELIVERY-03', 'failed coordinator turn', '(updated, PW R4; 
   assertInstruction((await wakesWithKeys(tb, closed, mark, 2))[1])
 })
 
-row(world, 'TBO-ST-12', 'paused, then Resume', 'after an owner Stop the reopen wakes of two reopened tasks are held (nothing naming them wakes); one is dropped by the owner before Resume: Resume releases exactly one wake carrying the other\'s instruction, and neither Resume nor a later stop wakes anything for the dropped one', async (tb) => {
+row(world, 'TBO-ST-12', 'paused, then Resume', 'after an owner Stop the reopen wakes of two reopened tasks are held (nothing naming them wakes); one is dropped by the owner before Resume: Resume releases exactly one wake carrying the other\'s instruction, the dropped task gets exactly one wake:true owner-drop notice (its old reopen instruction wake is retired), and neither Resume nor a later stop produces another wake for it', async (tb) => {
   const [id, retired] = [await closedTask(tb, 'reopen paused', STATUS.done), await closedTask(tb, 'reopen retired', STATUS.done)]
+  const retiredTitle = (await tb.task(retired)).title
+  const retiredInstruction = OWNER.instruction('retired')
   await tb.quiet()
   await tb.ownerStop()
   assert.ok((await tb.read()).paused, 'precondition: paused')
   const mark = await tb.noticeMark()
   const instruction = OWNER.instruction('paused')
-  for (const [task, extra] of [[id, { instruction }], [retired, {}]]) assert.equal((await reopen(tb, await reopenBodyOf(tb, task, extra))).status, ROUTE.status.ok)
+  for (const [task, extra] of [[id, { instruction }], [retired, { instruction: retiredInstruction }]]) assert.equal((await reopen(tb, await reopenBodyOf(tb, task, extra))).status, ROUTE.status.ok)
   for (const task of [id, retired]) assert.deepEqual(await reopenWakes(tb, task, mark), [], 'no wake while paused')
   dropAnswer(await drop(tb, await bodyOf(tb, retired)), retired)
   assert.equal((await tb.post(ROUTE.settings, { resume: true })).status, ROUTE.status.ok)
   await assertOneReopenWake(tb, id, mark, instruction)
   await tb.ownerTurn()
-  assert.deepEqual((await tb.wakesOf(retired, mark)).map((n) => n.text), [], 'the reopen wake was retired with the close')
+  const retiredWakes = await tb.wakesOf(retired, mark)
+  assert.equal(retiredWakes.length, 1, 'exactly one wake for the dropped task: the owner Drop notice: ' + json(retiredWakes.map((n) => [n.wake, n.text])))
+  const dropText = String(retiredWakes[0].text)
+  assert.ok(dropText.includes('Task board: the owner dropped task ' + retired + ' ' + JSON.stringify(retiredTitle)), 'the owner Drop notice is OWNER_TEXT.dropNotice: ' + dropText)
+  assert.ok(!dropText.includes(JSON.stringify(retiredInstruction)), 'the old reopen instruction wake was retired with the close: ' + dropText)
+  assert.ok(!dropText.includes('reopened'), 'no reopen wake remains for the dropped task: ' + dropText)
+  assert.ok(!String(retiredWakes[0].dedupeKey ?? '').startsWith('owner:review:'), 'the surviving wake is not a completion fact')
 })
 // R6 (the user, 2026-11-30): delivery does not depend on fishballInstance.ui.asks.
 row(world, 'TBO-ST-12', 'ui.asks', 'idle, not paused, with ui.asks listing an open card (an older core): exactly one reopen wake carrying the instruction is issued at once (with no ui.asks: every other reopen row)', async (tb) => {

@@ -634,7 +634,10 @@ or its review ID, never the board revision. Edits to unrelated tasks do not inva
   Fishball is told what was done. The owner gets `stale` if it is still open, or
   `STATUS_TRANSITION_NOT_ALLOWED` if it closed meanwhile, with the outcomes of any session cleanup.
   On success: every attachment of the task closed (`dropped`), status `dropped`, an `owner` activity
-  line, and one notice to Fishball (`wake: false`) naming each session and what happened to it.
+  line, and one waking notice to Fishball (`wake: true`, keyed by the committed close journal's notice id)
+  naming the dropped task and that the owner dropped it, plus each session and what happened to it.
+  It is the only close notice that wakes Fishball: Fishball's own `taskboard_update` close and every
+  cleanup exception are recorded as non-waking context (`wake: false`).
   Refusals: `invalid-input`, `not-found`, `stale`, and `STATUS_TRANSITION_NOT_ALLOWED` for a done or
   dropped task.
 - **Reopen** (a `done` or `dropped` task, `POST …/reopen {taskId, expectedVersion, instruction}`):
