@@ -90,7 +90,6 @@
   .dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
   .legend { color: var(--muted); font-size: 12px; margin-top: 8px; }
   .small-note { color: var(--muted); font-size: 12px; }
-  .frozen { border-style: dashed; }
   .stack > * + * { margin-top: 10px; }
 </style>
 </head>
@@ -143,7 +142,7 @@
         <a class="btn primary" href="#project-session">Open Project session</a>
       </div>
       <div class="icon-picker" aria-label="Project icon picker">
-        <h4>Project icon · change any time (active, starting, failed, archiving, archived or unarchiving — only refused while deleting)</h4>
+        <h4>Project icon · change any time (active, starting, failed or archived — only refused while deleting)</h4>
         <div class="icon-options">
           <button class="icon-option" type="button" aria-pressed="false" aria-label="folder icon"><span class="bubble-icon"><svg class="picon"><use href="#icon-folder"/></svg></span>folder</button>
           <button class="icon-option" type="button" aria-pressed="false" aria-label="flag icon"><span class="bubble-icon"><svg class="picon"><use href="#icon-flag"/></svg></span>flag</button>
@@ -160,10 +159,10 @@
         <h4>Awaiting review</h4>
         <div class="task-card"><div class="row"><span class="chip review">Awaiting review</span><span class="title">Migration checklist</span></div><div class="line">Review card appears in this Project's conversation deck · Accept / Send back</div></div>
         <h4>Watching</h4>
-        <div class="task-card"><div class="row"><span class="chip watch">Watching</span><span class="title">Check release branch status</span></div><div class="line">Armed watch · pauses while the Project is archived</div></div>
+        <div class="task-card"><div class="row"><span class="chip watch">Watching</span><span class="title">Check release branch status</span></div><div class="line">Armed watch · existing task/watch rules unchanged</div></div>
       </div>
     </div>
-    <p class="legend">The Project session strip shows the Project icon as avatar and the Project name as title (no Fishball mark, no <code>Project ·</code> prefix). Opening or changing the icon saves immediately through the owner <code>project-icon</code> route and updates the page, Home tile and Project conversation live; it changes no session id, brief, status, tasks, wakes, cards or history. Strip states: <span class="badge wait">Starting</span> <span class="badge live">Active</span> <span class="badge live">Running</span> <span class="badge">Idle</span> <span class="badge wait">Archiving</span> <span class="badge wait">Unarchiving</span> <span class="badge archived">Archived</span> <span class="badge" style="background:#fde8e5;color:var(--danger)">Start failed</span> <span class="badge" style="background:#fde8e5;color:var(--danger)">Archive failed</span>. Archive is the primary action; Delete lives behind <strong>More ▾</strong> or the archived Project danger menu.</p>
+    <p class="legend">The Project session strip shows the Project icon as avatar and the Project name as title (no Fishball mark, no <code>Project ·</code> prefix). Opening or changing the icon saves immediately through the owner <code>project-icon</code> route and updates the page, Home tile and Project conversation live; it changes no session id, brief, status, tasks, wakes, cards or history. Strip states: <span class="badge wait">Starting</span> <span class="badge live">Active</span> <span class="badge live">Running</span> <span class="badge">Idle</span> <span class="badge archived">Archived</span> <span class="badge" style="background:#fde8e5;color:var(--danger)">Start failed</span> (Archived is read from DSH's archive list; no custom archive phase). Archive is the primary action; Delete lives behind <strong>More ▾</strong> or the archived Project danger menu.</p>
   </div>
 </section>
 
@@ -212,18 +211,17 @@ How to verify: Read the checklist card; the task's latest report is on its recor
 </section>
 
 <section class="screen" id="archive">
-  <div class="screen-head"><h2>4 · Archive confirmation + archived Project</h2><span>Owner action; reversible suspend. Same ids and history return with Unarchive; the icon can still be changed while archived.</span></div>
+  <div class="screen-head"><h2>4 · Archive confirmation + archived Project</h2><span>Owner answer: keep it simple and consistent — archiving just suspends the Project session of this Project and its sub-Projects through DSH's existing session archive. No extra archive design. The icon can still be changed while archived.</span></div>
   <div class="screen-body">
     <div class="grid2">
       <div class="dialog-backdrop">
         <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="archive-title">
           <h3 id="archive-title">Archive Project「发布 v3」?</h3>
-          <p>Archiving puts this Project and everything under it to sleep. You can Unarchive later to continue with the same sessions and history.</p>
+          <p>Archiving simply suspends the Project session of「发布 v3」and the Project sessions of its sub-Projects, using DSH's existing session archive.</p>
           <ul>
-            <li>3 open tasks keep their records; 1 running work session is stopped, detached and released.</li>
-            <li>1 waiting card and 1 review are hidden and cannot be answered until Unarchive; then they return if still current.</li>
-            <li>1 armed watch pauses; no missed fire is replayed — a due watch fires once after Unarchive.</li>
-            <li>The Project session and 3 task sessions are archived together; their ids never change.</li>
+            <li>Only those Project sessions are archived/suspended (same DSH archive behavior as other sessions).</li>
+            <li>No extra archive design: tasks, cards, reviews, watches and work sessions keep their existing behavior and records.</li>
+            <li>Unarchive brings the same Project sessions back; the current Project's original session resumes with its history and current model.</li>
           </ul>
           <div class="actions"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Archive project</button></div>
         </div>
@@ -231,7 +229,7 @@ How to verify: Read the checklist card; the task's latest report is on its recor
       <div class="board-frame">
         <div class="board-bar"><span class="crumbs">Home / 发布 v3</span><span class="spacer"></span><span class="badge archived">Archived</span></div>
         <div class="board-title"><h3>发布 v3</h3></div>
-        <div class="archived-banner"><span>This Project is archived. Its session and task sessions are archived; no work or wake runs.</span><span class="spacer" style="flex:1"></span><button class="btn primary" type="button">Unarchive project</button></div>
+        <div class="archived-banner"><span>This Project is archived: its Project session and its sub-Projects' Project sessions are suspended. Tasks, cards, watches and task sessions keep their existing behavior.</span><span class="spacer" style="flex:1"></span><button class="btn primary" type="button">Unarchive project</button></div>
         <div class="lane"><label class="small-note" for="unarchive-note">Optional instruction when unarchiving (appended once to the original Project session; leave empty to just resume)</label><div class="composer" id="unarchive-note" role="textbox" aria-label="Optional unarchive instruction">e.g. continue the migration checklist, skip the draft release notes…</div></div>
         <div class="session-strip" aria-label="Project session archived">
           <button class="mark" type="button" aria-label="Change Project icon while archived (current: rocket)"><svg class="picon"><use href="#icon-rocket"/></svg></button>
@@ -240,10 +238,10 @@ How to verify: Read the checklist card; the task's latest report is on its recor
           <button class="btn" type="button">Change icon</button>
         </div>
         <div class="lane">
-          <div class="task-card frozen"><div class="row"><span class="chip">In progress</span><span class="title">Draft v3 release notes</span></div><div class="line">Work session released · record kept · wakes paused</div></div>
-          <div class="task-card frozen"><div class="row"><span class="chip review">Awaiting review</span><span class="title">Migration checklist</span></div><div class="line">Review frozen · card hidden until Unarchive</div></div>
+          <div class="task-card"><div class="row"><span class="chip">In progress</span><span class="title">Draft v3 release notes</span></div><div class="line">Unchanged by Project archive · existing task/work-session rules apply</div></div>
+          <div class="task-card"><div class="row"><span class="chip review">Awaiting review</span><span class="title">Migration checklist</span></div><div class="line">Unchanged by Project archive · existing card/review rules apply</div></div>
         </div>
-        <div class="lane"><div class="small-note">Home lists this Project under <em>Archived (N)</em>, outside open counts. Unarchive restores only sessions this archive owned, resumes them with main's current model, unarchives owned task sessions without starting them, and re-evaluates due board facts once. Closed task sessions stay archived. The icon picker still works here. Delete permanently stays a secondary danger action.</div><button class="btn danger" type="button">Delete permanently…</button></div>
+        <div class="lane"><div class="small-note">Home lists this Project under <em>Archived (N)</em>, outside open counts. Unarchive calls DSH's existing unarchive for the same Project sessions and resumes the current Project's original session with its history and current model; no archive journal/restore bookkeeping and no task-session, card, watch or scheduler changes. The icon picker still works here. Delete permanently stays a secondary danger action.</div><button class="btn danger" type="button">Delete permanently…</button></div>
       </div>
     </div>
   </div>
