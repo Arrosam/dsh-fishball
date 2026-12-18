@@ -24,6 +24,12 @@
  * button: that button keeps its own label and click, so the rail still expands, and only the
  * expanded brand row is Fishball's control.
  *
+ * A live change of that state (row 11, DESIGN §41.4 Q4, U08) replaces the status light once with the
+ * ask deck's own drop-in spring (`pop`, loaded from the deck's resource and motion chunks, so the
+ * brand moves as the cards do). Loading is not a change: the first state once all three inputs have
+ * arrived is the baseline, and a remounted mark adopts what it finds. Reduced motion shows the end
+ * state at once.
+ *
  * It registers only while fishball-page's mark is on `<html>` (kit `whilePage`), so another DSH that
  * merely has fishball-ui keeps DSH's own brand. It is a package-local chunk because DSH serves only
  * flat `client.<name>.js` files beside a package's `client.js` (CLIENT_CHUNK, both SDKs).
@@ -53,6 +59,8 @@ window.__ModuleLoader__.load({
       theme: Object.freeze({ fishball: 'fishball', deepseek: 'deepseek', default: 'fishball' }),
       themes: Object.freeze(['fishball', 'deepseek']),
       state: Object.freeze({ idle: 'idle', working: 'working', offline: 'offline', attention: 'attention' }),
+      /** DSH's sessions list `phase` once its first pull has landed (SessionListPhase, monotone). */
+      listReady: 'ready',
       card: Object.freeze({ open: 'open' }),
       /** The mark's status light, with DSH's own StateDot states (done / ongoing / warning / error). */
       light: Object.freeze({ idle: 'done', working: 'ongoing', attention: 'warning', offline: 'error' }),
@@ -77,6 +85,18 @@ window.__ModuleLoader__.load({
       motionQuery: '(prefers-reduced-motion: no-preference)',
       reducedMotionQuery: '(prefers-reduced-motion:reduce)',
       key: Object.freeze({ enter: 'Enter', space: ' ' }),
+      /**
+       * The light's state replacement (U08): the ask deck's chunks that own the card springs, composed
+       * as client.asks.js composes them (resources, then motion over them); the marker the light
+       * carries while the replacement plays, so each one is countable; the inline style it clears.
+       */
+      swap: Object.freeze({
+        parts: Object.freeze(['./client.asks-resources.js', './client.asks-motion.js']),
+        unavailable: 'fishball-ui: brand motion unavailable',
+        attribute: 'data-fishball-logo-swapping',
+        attributeValue: '',
+        clearStyle: '',
+      }),
       /** The shell's own `aria-label` on the brand button is overwritten by each re-render; restored on teardown. */
       labelAttribute: 'aria-label',
       controlAttribute: 'data-fishball-logo-control', // fishball-page exposes the wide button only while captured.
@@ -124,6 +144,15 @@ window.__ModuleLoader__.load({
         en: { idle: 'Connected', working: 'Working', offline: 'Offline', attention: 'Waiting for you ({count})' },
         zh: { idle: '已连接', working: '工作中', offline: '离线', attention: '等你处理（{count}）' },
       }),
+    })
+
+    /**
+     * Each topic's placeholder until its first valid frame; a frame that arrived is a different
+     * (frozen) object, so identity tells "not heard yet" from a frame with the same values.
+     */
+    const INITIAL = Object.freeze({
+      strip: Object.freeze({ on: null, brandStyle: BRAND.theme.default }),
+      asks: Object.freeze({ managerSessionId: null, cards: Object.freeze([]) }),
     })
 
     const C = BRAND.css
@@ -230,19 +259,65 @@ window.__ModuleLoader__.load({
       const attention = !offline && open > 0
       const state = offline ? BRAND.state.offline : attention ? BRAND.state.attention : working ? BRAND.state.working : BRAND.state.idle
       const theme = BRAND.themes.includes(strip.frame.brandStyle) ? strip.frame.brandStyle : BRAND.theme.default
+      // Whether every input has answered once, so `state` is no longer a loading placeholder (the
+      // offline of a manager id not heard yet, the idle of a list not pulled yet). A topic has
+      // answered with its first frame, or with a non-live health: a stream that fails at load has
+      // the outcome offline. Monotone in practice (a frame never reverts, the list phase never steps
+      // back, health turns live only with a frame); a topic that never sends leaves the brand still.
+      const answered = (topic, initial) => topic.frame !== initial || topic.health !== kit.HEALTH.live
+      const ready = answered(asks, INITIAL.asks) && answered(strip, INITIAL.strip) && sessions?.phase === BRAND.listReady
       return Object.freeze({
-        state, theme, working, listed, count: attention ? open : 0, managerId, lang,
+        state, theme, working, listed, ready, count: attention ? open : 0, managerId, lang,
         status: statusText(lang, state, open),
       })
     }
 
+    /**
+     * Plays the light's replacement once on `element` with the deck's drop-in spring; the light
+     * carries BRAND.swap.attribute meanwhile. Returns the stopper, which leaves the end state at once.
+     */
+    function swapLight(motion, element) {
+      if (!element) return null
+      const settle = () => element.removeAttribute(BRAND.swap.attribute)
+      element.setAttribute(BRAND.swap.attribute, BRAND.swap.attributeValue)
+      const stop = motion.pop(element, settle)
+      return () => { stop(); element.style.transform = BRAND.swap.clearStyle; settle() }
+    }
+
+    /**
+     * Row 11 (U08): one light replacement per live change of the computed state, never a new
+     * priority of its own. The first state once `ready` is the baseline, and each mounted mark keeps
+     * its own, so a remount (rail <-> wide column, drawer) adopts what it finds instead of replaying.
+     * A re-published snapshot, a count change within attention, a language or theme change and the
+     * wag's cycles leave `state` as it is and play nothing. A newer change, reduced motion turning
+     * on, or the unmount stops the one playing. `cardMotion.current` is the deck's motion once its
+     * chunks have loaded; a change before that shows its end state, as under reduced motion.
+     */
+    function useStateSwap(mark, light, allowed, cardMotion) {
+      const last = React.useRef(null)
+      const stop = React.useRef(null)
+      const halt = React.useCallback(() => { stop.current?.(); stop.current = null }, [])
+      React.useLayoutEffect(() => {
+        if (!mark.ready) return
+        const previous = last.current
+        last.current = mark.state
+        if (previous === null || previous === mark.state) return
+        halt()
+        if (allowed && cardMotion.current !== null) stop.current = swapLight(cardMotion.current, light.current)
+      }, [mark.ready, mark.state])
+      React.useLayoutEffect(() => { if (!allowed) halt() }, [allowed])
+      React.useLayoutEffect(() => halt, [])
+    }
+
     /** The mark: art, status light and the V1 count pill; the animation follows the running turn. */
-    function makeMark(kit, ctx, sources) {
+    function makeMark(kit, ctx, sources, cardMotion) {
       return function FishballBrandMark({ size }) {
         const mark = useBrandState(kit, ctx, sources)
         const motion = useMotion()
         const ref = React.useRef(null)
+        const light = React.useRef(null)
         React.useEffect(() => releaseClip(ref.current), [])
+        useStateSwap(mark, light, motion, cardMotion)
         const animated = mark.working && motion
         const art = [C.art, animated ? (mark.theme === BRAND.theme.deepseek ? C.swim : C.wag) : null].filter(Boolean).join(' ')
         return h('span', {
@@ -250,7 +325,7 @@ window.__ModuleLoader__.load({
           'data-fishball-logo-mark': true, 'data-fishball-logo-state': mark.state, 'data-fishball-logo-theme': mark.theme,
         },
         h('span', { className: art }, h(Art, { theme: mark.theme, size: size ?? BRAND.size })),
-        h('span', { className: C.light, 'aria-hidden': 'true', 'data-fishball-logo-light': mark.state }, h(StateDot, { state: BRAND.light[mark.state] })),
+        h('span', { ref: light, className: C.light, 'aria-hidden': 'true', 'data-fishball-logo-light': mark.state }, h(StateDot, { state: BRAND.light[mark.state] })),
         mark.count > 0 ? h('span', { className: C.badge, 'data-fishball-logo-badge': true }, badgeWord(mark.count)) : null)
       }
     }
@@ -387,15 +462,24 @@ window.__ModuleLoader__.load({
           strip: kit.topicStream({
             topic: kit.topic.strip,
             valid: (next) => next !== null && typeof next === 'object' && typeof next.on === 'boolean',
-            initial: Object.freeze({ on: null, brandStyle: BRAND.theme.default }),
+            initial: INITIAL.strip,
           }),
           asks: kit.topicStream({
             topic: kit.topic.asks,
             valid: (next) => next !== null && typeof next === 'object' && Array.isArray(next.cards),
-            initial: Object.freeze({ managerSessionId: null, cards: Object.freeze([]) }),
+            initial: INITIAL.asks,
           }),
         })
-        const Mark = makeMark(kit, ctx, sources)
+        // The deck's motion for the light's replacement (BRAND.swap), filled once its chunks load.
+        const cardMotion = { current: null }
+        ctx.effect(() => {
+          let live = true
+          Promise.all(BRAND.swap.parts.map((chunk) => require.async(chunk)))
+            .then(([resources, motion]) => { if (live) cardMotion.current = motion.part(resources.part()).motion })
+            .catch((error) => { ctx.logger?.warn?.(BRAND.swap.unavailable, error) })
+          return () => { live = false; cardMotion.current = null }
+        }, BRAND.classPrefix + ': motion')
+        const Mark = makeMark(kit, ctx, sources, cardMotion)
         const Name = makeName(kit, ctx, sources)
         ctx.effect(() => kit.mountStyle(C.id, css), BRAND.classPrefix + ': styles')
         ctx.effect(() => kit.whilePage((fail) => {

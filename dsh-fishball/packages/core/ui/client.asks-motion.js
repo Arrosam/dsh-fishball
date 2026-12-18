@@ -223,10 +223,14 @@ window.__ModuleLoader__.load({
         const floor = wrapping ? crown : bottom
         return { path: path.join(' '), joined, dy: y - inset - top, left, floor, radius }
       }
-      /** A small drop-in for the count or the pile line (an arrival). */
-      function pop(element) {
-        if (!element) return
-        springTo(MOTION.pop, (left) => { element.style.transform = 'translateY(' + MOTION.pop.dy * left + 'px)' }, () => { element.style.transform = '' })
+      /**
+       * A small drop-in for the count or the pile line (an arrival), also the brand light's state
+       * replacement (client.brand.js). `done` runs once it has landed; returns the stopper, which
+       * freezes the current frame (the caller clears what it needs).
+       */
+      function pop(element, done) {
+        if (!element) return () => {}
+        return springTo(MOTION.pop, (left) => { element.style.transform = 'translateY(' + MOTION.pop.dy * left + 'px)' }, () => { element.style.transform = ''; done?.() })
       }
 
       const MOTION_FN = Object.freeze({ reduced, seconds, run, rel, ghost, snapshot, pushLayers, floatIn, flash, slideOut, sleevePose, sleeveShape, pop })
