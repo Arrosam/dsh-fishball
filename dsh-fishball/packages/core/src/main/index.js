@@ -67,8 +67,9 @@ import { isPluginNoticeFrom } from '../manager/notice-source.js'
 import { registerMessageTools } from '../manager/message-user.js'
 import { createManagerService, RETIRED_MAIL } from '../manager/service.js'
 import { createManagerSession } from '../manager/session.js'
-import { createTaskSessions } from '../manager/task-session.js'
+import { createTaskSessionResumer, createTaskSessions } from '../manager/task-session.js'
 import { createTaskHandoff } from '../manager/task-handoff.js'
+import { TASK_BRIEF_GATE, createTaskBriefGate } from '../manager/task-brief-gate.js'
 import { createTaskModels } from '../manager/task-model.js'
 import { TASK_SESSIONS, createTaskSessionsMember } from '../manager/task-sessions-member.js'
 import { PENDING_REQUESTS, RequestScope, TaskRequestScope, watchPendingRequests } from '../manager/pending-requests.js'
@@ -183,6 +184,20 @@ export async function apply(ctx, config) {
   // C01: which task cards are current is read through the port, so the owner's card list changes with it.
   // C04: a task's admitted card answer whose report to the board waited for a port is replayed once one is registered.
   const taskPorts = taskPortHolder(() => { driver.recheck(); void events.republish(); questions.bindingsChanged(); questions.replayAnswers() }, () => questions.bindingsChanged())
+  // S04a: a task Session's brief must be admitted before any other input reaches it. The gate holds that Session's
+  // wake lane while armed and clears only on the persisted user/message credential; admission also settles the
+  // board's handoff journal through the held port (a failure there leaves the journal for the next recovery).
+  const briefGate = createTaskBriefGate({
+    logger: wakeLog,
+    onAdmitted(record) {
+      const held = taskPorts.port()
+      if (typeof held?.briefAdmitted === 'function') {
+        Promise.resolve().then(() => held.briefAdmitted({ taskId: record.taskId, sessionId: record.sessionId, messageId: record.messageId }))
+          .catch((error) => wakeLog?.warn(TASK_BRIEF_GATE.text.admittedFailed, codeOf(error)))
+      }
+      driver.recheck()
+    },
+  })
   // W03: a live board that opened its queue capability (below) registers its task port soon; until then the owner of
   // a work event is not read as "no board" (wake-queue/recipients.js `ownerOfWork`).
   const boardOpening = { isLive: () => false }
@@ -190,6 +205,7 @@ export async function apply(ctx, config) {
     driver, queue, port: taskPorts.port, activateMain: () => session.activate(), logger: wakeLog, boardStarting: () => boardOpening.isLive(),
     // Q04: DSH's workspace registry, read on use (see MAIN.inject); without one no Session is archived.
     archived: (sessionId) => ctx.get(MAIN.workspaceRegistry)?.[MAIN.archivedSessions]?.includes(sessionId) === true,
+    briefPending: (sessionId) => briefGate.holding(sessionId),
   })
   const service = createManagerService(ctx, { queue, turns: driver, channels, migration, journal })
   // C05: main's silent copy of each task card round sent (asks/answer-copies.js). The question cards store the copies with
@@ -238,20 +254,24 @@ export async function apply(ctx, config) {
   // Its wake lane (Q03) is prepared in that setup, before DSH releases input, and bound once DSH published it.
   // Its model follows main's effective selection from that setup on, before its first input (S07).
   const taskModels = createTaskModels({ effective: session.effectiveModel, sync: session.syncModel })
+  const taskSessionOptions = {
+    model: () => session.currentModel(),
+    async setup(agentCtx, live, request) {
+      await service.setupTask(agentCtx, live, request)
+      briefGate.watch(agentCtx, live)
+      recipients.prepareTask(agentCtx, live)
+      briefGate.prepare(live)
+      await taskModels.follow(agentCtx, live)
+    },
+    published: recipients.publishTask,
+  }
   const taskSessions = createTaskSessionsMember(ctx, createTaskHandoff(ctx, {
-    sessions: createTaskSessions(ctx, {
-      model: () => session.currentModel(),
-      async setup(agentCtx, live, request) {
-        await service.setupTask(agentCtx, live, request)
-        recipients.prepareTask(agentCtx, live)
-        await taskModels.follow(agentCtx, live)
-      },
-      published: recipients.publishTask,
-    }),
+    sessions: { ...createTaskSessions(ctx, taskSessionOptions), ...createTaskSessionResumer(ctx, taskSessionOptions) },
     port: taskPorts.port,
+    gate: briefGate,
     logger,
   }))
-  ctx.effect(() => () => { driver.close(); session.close(); service.close() })
+  ctx.effect(() => () => { briefGate.close(); driver.close(); session.close(); service.close() })
   await service.start()
   const legacy = service.legacyJournal()
 

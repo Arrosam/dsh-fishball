@@ -38,7 +38,7 @@ import { MAIN_TARGET, taskTarget, wakeRefusal } from './store.js'
 export const WAKE_RECIPIENTS = Object.freeze({
   unbindLabel: 'fishball-core: task wake binding',
   bindFailed: 'a task session could not be bound to its wake lane (%s); its wakes wait unbound',
-  reason: Object.freeze({ unavailable: 'unavailable', unbound: 'unbound', closed: 'closed', archived: 'archived' }),
+  reason: Object.freeze({ unavailable: 'unavailable', unbound: 'unbound', closed: 'closed', archived: 'archived', brief: 'brief-pending' }),
 })
 
 const { standing: STANDING } = WAKE_DRIVER
@@ -48,6 +48,8 @@ const UNAVAILABLE = heldFor(WAKE_RECIPIENTS.reason.unavailable)
 const CLOSED = heldFor(WAKE_RECIPIENTS.reason.closed)
 const ARCHIVED = heldFor(WAKE_RECIPIENTS.reason.archived)
 const UNBOUND = Object.freeze({ state: STANDING.retired, reason: WAKE_RECIPIENTS.reason.unbound })
+/** S04a: the brief is not yet admitted in the task Session; later input waits behind it. */
+const BRIEF_PENDING = heldFor(WAKE_RECIPIENTS.reason.brief)
 
 /** A well-formed `taskStanding` answer (contracts `TaskStanding`), or null; anything else is not one. */
 const validStanding = (task) => task === null || (typeof task === 'object'
@@ -64,6 +66,8 @@ const validStanding = (task) => task === null || (typeof task === 'object'
  *   `opened`), so its task port is coming; default never.
  * @param [options.archived] - `(sessionId) => boolean`: whether DSH archived that Session (its workspace registry);
  *   default never. DSH's own pre-step gate is not relied on: an archived Session can still be driven directly.
+ * @param [options.briefPending] - `(sessionId) => boolean`: S04a task-brief gate; true while that task Session's
+ *   first brief is not yet admitted in its history, so its wake lane is held and later inputs wait behind it.
  * @returns {Readonly<{activate(target: object): Promise<object>, prepareTask(agentCtx: object, live: object): void,
  *   publishTask(live: object): void, targetOfTask(taskId: string): object, enqueueForTask(taskId: string, events: object|object[]): Promise<void>,
  *   ownerOfWork(event: object): {taskId: string, stepId: string|null, bindingId: string}|null, standing(target: object): object}>}
@@ -98,7 +102,7 @@ const validStanding = (task) => task === null || (typeof task === 'object'
  *     back (a refused close, a reopen, an unarchive, the port's registration), so nothing is withdrawn for it;
  *     otherwise `current` with `identity: {taskId, generation}`.
  */
-export function createWakeRecipients({ driver, queue, port, activateMain, logger, boardStarting = () => false, archived = () => false }) {
+export function createWakeRecipients({ driver, queue, port, activateMain, logger, boardStarting = () => false, archived = () => false, briefPending = () => false }) {
   /** Task Agents prepared by their role setup and not yet disposed: the only Agents a task lane accepts. */
   const tasks = new WeakSet()
 
@@ -136,6 +140,9 @@ export function createWakeRecipients({ driver, queue, port, activateMain, logger
     let gone
     try { gone = archived(sessionId) === true } catch { return UNAVAILABLE }
     if (gone) return ARCHIVED
+    let waitingBrief
+    try { waitingBrief = briefPending(sessionId) === true } catch { return UNAVAILABLE }
+    if (waitingBrief) return BRIEF_PENDING
     return Object.freeze({ state: STANDING.current, identity: Object.freeze({ taskId, generation: task.generation }) })
   }
 

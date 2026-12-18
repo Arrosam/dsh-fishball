@@ -1,18 +1,24 @@
 /**
- * The handoff of each new card to its own task Session (DESIGN §41.1, split task S04). After an add batch
- * committed, every created card is read back from the store by its id and handed to core's
- * `fishballInstance.taskSessions.create`, which creates the task's ordinary Session, binds the card to it
- * through this board's port and gives it the card's brief as its first ordinary user message. Cards are
- * handed off independently and concurrently: one failure never holds back another, and a failed handoff
- * leaves its card created (recovering it is S04a's). Nothing here waits for a task's model turn.
+ * The handoff of each new card to its own task Session (DESIGN §41.1, split tasks S04/S04a). One add request
+ * is journaled in the board document in the same commit as its cards: the host request identity, each item's
+ * batch position, the card it created, the Session id reserved for it (deterministic from request + position)
+ * and the brief snapshot with its message id. The handoff then runs core's reentrant `taskSessions.ensure` per
+ * item; recovery and an idempotent replay of the same request retry only incomplete items, so progress is
+ * always read from the board journal, core's actual Session store and the Session's own history, never from a
+ * memory flag or by comparing titles or brief bodies. Cards are handed off independently: one failure never
+ * holds back another, and a failed item stays journaled for the next retry.
  */
-import { isWatching } from './constants/statuses.js'
-import { nonblank } from './input.js'
+import { LIMITS } from './constants/persistence.js'
+import { isClosed, isWatching } from './constants/statuses.js'
+import { isRecord, nonblank } from './input.js'
 import { NO_OWNER_WORDS } from './owner-words.js'
 
 export const HANDOFF = Object.freeze({
   /** core's instance member; a core without it hands nothing off. */
   member: 'taskSessions',
+  /** core's task brief message-id prefix (contracts TASK_BRIEF.messageIdPrefix), restated for the journal. */
+  message: Object.freeze({ prefix: 'fb_brief_' }),
+  state: Object.freeze({ reserved: 'reserved', bound: 'bound', queued: 'queued', admitted: 'admitted', cancelled: 'cancelled' }),
   textBlock: 'text',
   /** The brief's own words. Goal, criteria, background and the owner's words are the card's, unchanged. */
   brief: Object.freeze({
@@ -29,7 +35,10 @@ export const HANDOFF = Object.freeze({
     unavailable: 'task-session-unavailable',
     /** A rejection that carries no code of its own. */
     failed: 'handoff-failed',
+    /** The card was closed or pruned before its handoff completed: nothing to run for it. */
+    cancelled: 'task-handoff-cancelled',
   }),
+  log: Object.freeze({ journalFailed: 'task board handoff progress could not be journaled (%s)' }),
 })
 
 const text = (value) => ({ type: HANDOFF.textBlock, text: value })
@@ -56,9 +65,136 @@ export function briefOf(task) {
 }
 
 const codeOf = (error) => (typeof error?.code === 'string' && error.code !== '' ? error.code : HANDOFF.code.failed)
+const invalidAnswer = () => Object.assign(new Error('taskSessions.ensure answered neither admitted nor queued for the reserved session'), { code: HANDOFF.code.failed })
+/** Core's ensure answer must name the same reserved Session and one of the two documented states. */
+function admittedOf(answer, sessionId) {
+  if (!isRecord(answer) || answer.sessionId !== sessionId) throw invalidAnswer()
+  if (answer.state !== HANDOFF.state.admitted && answer.state !== HANDOFF.state.queued) throw invalidAnswer()
+  const admitted = answer.state === HANDOFF.state.admitted
+  if (answer.admitted !== undefined && answer.admitted !== admitted) throw invalidAnswer()
+  return admitted
+}
+export const handoffMessageId = (taskId) => HANDOFF.message.prefix + taskId
+export const handoffRecords = (doc) => (Array.isArray(doc.handoffs) ? doc.handoffs : [])
+export const handoffRecordOf = (doc, requestId) => handoffRecords(doc).find((record) => record.requestId === requestId)
+export const handoffIncomplete = (record) => record.items.some((item) => item.state !== HANDOFF.state.admitted && item.state !== HANDOFF.state.cancelled)
+
+/** One request record for a committed add batch; `reservations[position]` is core's reserved `{sessionId}`. */
+export function newHandoffRequest({ requestId, at, project, created, tasks, reservations }) {
+  const byId = new Map(tasks.map((task) => [task.id, task]))
+  return {
+    requestId, at, project, created: structuredClone(created),
+    items: created.map((card, position) => ({
+      position, taskId: card.id, sessionId: reservations[position].sessionId,
+      messageId: handoffMessageId(card.id), brief: briefOf(byId.get(card.id)),
+      state: HANDOFF.state.reserved, createdAt: at,
+    })),
+  }
+}
+
+/** Keep every incomplete request; retain the newest `max` settled ones as idempotent replay receipts. */
+export function pruneHandoffs(records, max = LIMITS.handoffRequests) {
+  let kept = 0
+  const keep = new Set()
+  for (const record of records) if (handoffIncomplete(record)) keep.add(record)
+  for (let index = records.length - 1; index >= 0 && kept < max; index--) {
+    const record = records[index]
+    if (keep.has(record)) continue
+    keep.add(record)
+    kept += 1
+  }
+  return records.filter((record) => keep.has(record))
+}
+
+/** Record, in the same write that binds the card, that the journal item reached its binding. */
+export function markHandoffBound(doc, taskId, sessionId, at) {
+  const records = handoffRecords(doc)
+  let changed = false
+  const next = records.map((record) => {
+    let itemChanged = false
+    const items = record.items.map((item) => {
+      if (item.taskId !== taskId || item.sessionId !== sessionId || item.state !== HANDOFF.state.reserved) return item
+      itemChanged = true; changed = true
+      return { ...item, state: HANDOFF.state.bound, boundAt: at }
+    })
+    return itemChanged ? { ...record, items } : record
+  })
+  return changed ? { ...doc, handoffs: next } : doc
+}
+
+function changeItem(doc, requestId, position, change) {
+  const records = handoffRecords(doc)
+  let changed = false
+  const next = records.map((record) => {
+    if (record.requestId !== requestId) return record
+    let itemChanged = false
+    const items = record.items.map((item) => {
+      if (item.position !== position) return item
+      const changedItem = change(item)
+      if (changedItem === item) return item
+      itemChanged = true; changed = true
+      return changedItem
+    })
+    return itemChanged ? { ...record, items } : record
+  })
+  return changed ? { ...doc, handoffs: next } : doc
+}
+
+/** Core's ensure answer per item: admitted proof settles the item; otherwise it is only queued, never admitted. */
+export function markHandoffProgress(doc, { requestId, position, admitted, at }) {
+  return changeItem(doc, requestId, position, (item) => {
+    if (item.state === HANDOFF.state.admitted || item.state === HANDOFF.state.cancelled) return item
+    if (admitted) {
+      const { lastError: _lastError, lastErrorAt: _lastErrorAt, ...rest } = item
+      return { ...rest, state: HANDOFF.state.admitted, admittedAt: item.admittedAt ?? at }
+    }
+    if (item.state === HANDOFF.state.queued && item.lastError === undefined) return item
+    const { lastError: _lastError, lastErrorAt: _lastErrorAt, ...rest } = item
+    return { ...rest, state: HANDOFF.state.queued, queuedAt: item.queuedAt ?? at }
+  })
+}
+
+/** Keep a failed attempt's code for the next retry; it never moves an admitted or cancelled item back. */
+export function markHandoffError(doc, { requestId, position, code, at }) {
+  return changeItem(doc, requestId, position, (item) => {
+    if (item.state === HANDOFF.state.admitted || item.state === HANDOFF.state.cancelled) return item
+    if (item.lastError === code) return item
+    return { ...item, lastError: code, lastErrorAt: at }
+  })
+}
+
+export function markHandoffCancelled(doc, { requestId, position, at }) {
+  return changeItem(doc, requestId, position, (item) => (item.state === HANDOFF.state.admitted || item.state === HANDOFF.state.cancelled
+    ? item : { ...item, state: HANDOFF.state.cancelled, cancelledAt: at }))
+}
 
 /**
- * Hand each created card off to its own Session.
+ * Core's report that the brief credential was admitted in the Session bound to this task: settle that journal
+ * item. Only the item of this task, reserved session and message id is settled, and only while the board still
+ * binds that pair; a repeat or an unknown item writes nothing.
+ * @returns {{doc: object, settled: boolean}}
+ */
+export function markBriefAdmitted(doc, { taskId, sessionId, messageId, at }) {
+  const bound = doc.tasks.some((task) => task.id === taskId && task.taskSessionId === sessionId)
+  if (!bound) return { doc, settled: false }
+  let settled = false
+  const records = handoffRecords(doc)
+  const next = records.map((record) => {
+    let itemChanged = false
+    const items = record.items.map((item) => {
+      if (item.taskId !== taskId || item.sessionId !== sessionId || item.messageId !== messageId) return item
+      if (item.state === HANDOFF.state.admitted || item.state === HANDOFF.state.cancelled) return item
+      itemChanged = true; settled = true
+      const { lastError: _lastError, lastErrorAt: _lastErrorAt, ...rest } = item
+      return { ...rest, state: HANDOFF.state.admitted, admittedAt: at }
+    })
+    return itemChanged ? { ...record, items } : record
+  })
+  return { doc: settled ? { ...doc, handoffs: next } : doc, settled }
+}
+
+/**
+ * Hand each created card off to its own Session through core's S04 `create` (no journal; legacy callers).
  * @param {{read(): object}} store - the board store, read after the batch committed.
  * @param {object|undefined} instance - core's instance now (its traced proxy, so core authenticates this board).
  * @param {{id: string}[]} created - the batch's created cards, in batch order.
@@ -75,4 +211,70 @@ export async function handOff(store, instance, created) {
       return { ok: true, taskSessionId: sessionId }
     } catch (error) { return { ok: false, code: codeOf(error) } }
   }))
+}
+
+/**
+ * Runs one journaled request's incomplete items through core's reentrant `taskSessions.ensure`. Concurrent
+ * triggers for the same item share one in-process call; that is only coalescing, since core decides from the
+ * actual Session store and history, so a second process or a later retry is safe too.
+ * @param {{store: object, instance: () => object|undefined, board: {write: Function}, logger?: {warn: Function}}} options
+ */
+export function createHandoffRunner({ store, instance, board, logger }) {
+  const running = new Map()
+  const keyOf = (requestId, position) => JSON.stringify([requestId, position])
+
+  async function journal(write, label) {
+    try { await board.write(write) } catch (error) { logger?.warn(HANDOFF.log.journalFailed, error?.code ?? error?.name ?? label) }
+  }
+
+  async function ensureItem(requestId, item) {
+    const key = keyOf(requestId, item.position)
+    if (running.has(key)) return running.get(key)
+    const work = (async () => {
+      const sessions = instance()?.[HANDOFF.member]
+      if (typeof sessions?.ensure !== 'function') return { ok: false, code: HANDOFF.code.unavailable }
+      try {
+        const answer = await sessions.ensure({
+          taskId: item.taskId, sessionId: item.sessionId, messageId: item.messageId,
+          requestId, position: item.position, brief: item.brief,
+        })
+        const admitted = admittedOf(answer, item.sessionId)
+        await journal((doc, at) => {
+          const next = markHandoffProgress(doc, { requestId, position: item.position, admitted, at })
+          return next === doc ? {} : { doc: next }
+        }, 'progress')
+        return { ok: true, taskSessionId: item.sessionId }
+      } catch (error) {
+        const code = codeOf(error)
+        await journal((doc, at) => {
+          const next = markHandoffError(doc, { requestId, position: item.position, code, at })
+          return next === doc ? {} : { doc: next }
+        }, 'error')
+        return { ok: false, code }
+      }
+    })()
+    running.set(key, work)
+    try { return await work } finally { running.delete(key) }
+  }
+
+  /** Retry the incomplete items of one journaled request, in batch order; admitted/cancelled items are skipped. */
+  async function run(requestId) {
+    const record = handoffRecordOf(store.read(), requestId)
+    if (record === undefined) return []
+    return Promise.all(record.items.map(async (item) => {
+      if (item.state === HANDOFF.state.admitted) return { ok: true, taskSessionId: item.sessionId }
+      if (item.state === HANDOFF.state.cancelled) return { ok: false, code: HANDOFF.code.cancelled }
+      const task = store.read().tasks.find((candidate) => candidate.id === item.taskId)
+      if (task === undefined || isClosed(task)) {
+        await journal((doc, at) => {
+          const next = markHandoffCancelled(doc, { requestId, position: item.position, at })
+          return next === doc ? {} : { doc: next }
+        }, 'cancelled')
+        return { ok: false, code: HANDOFF.code.cancelled }
+      }
+      return ensureItem(requestId, item)
+    }))
+  }
+
+  return Object.freeze({ run })
 }
