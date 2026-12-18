@@ -292,8 +292,13 @@ export async function apply(ctx, config) {
     table: questionTable, queue, ownsSession: session.ownsSession,
     // A task's cards are its while its Session is bound to that task (C01), read as the bound-task guard reads it.
     taskOf: taskTools.taskOf,
-    // C02: a task card's answer goes to the task's own Session, on its own lane, never through main.
-    enqueueForTask: recipients.enqueueForTask,
+    // C02: a task card's answer goes to the task's own Session, on its own lane, never through main. The board's
+    // task -> Session binding must still name the Session that issued the round (read in the same synchronous run as
+    // enqueueForTask's own read), so an answer never lands on another Session's lane.
+    async enqueueForTask(taskId, events, sessionId) {
+      if (recipients.targetOfTask(taskId).sessionId !== sessionId) throw wakeRefusal(WAKE_REFUSAL.unavailable)
+      return recipients.enqueueForTask(taskId, events)
+    },
     // An answer's attachments are admitted for the Agent it goes to: the manager's (resumed on demand), or a task
     // Session's live Agent (a cold task Session is not resumed here: S05).
     resolveAgent: (id) => session.resolveAgent(id, () => ctx.get(QUESTION_CARD.services.agents)?.get(id)),

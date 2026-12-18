@@ -145,9 +145,10 @@ export function admittedAnswerBlocks(sessionId, content, { origin, source, key, 
  *   `createAnswerAttachments`), or the send's refusal; without it a send with attachments is refused
  * @param {(sessionId: string) => string | null} [options.taskOf] the board task a session is bound to now (task-tools.js
  *   `taskOf`), or null; without it no session is a task's, so no task card is current
- * @param {(taskId: string, events: object[]) => Promise<void>} [options.enqueueForTask] the one entry for a task's wakes
- *   (wake-queue/recipients.js `enqueueForTask`): a task round's answers and close go only through it, onto that task
- *   Session's own lane with its delivery identity (C02); without it a task round is refused and nothing is written
+ * @param {(taskId: string, events: object[], sessionId: string) => Promise<void>} [options.enqueueForTask] the one entry
+ *   for a task's wakes (wake-queue/recipients.js `enqueueForTask`): a task round's answers and close go only through it,
+ *   onto that task Session's own lane with its delivery identity (C02); `sessionId` is the issuing Session the task's
+ *   binding must still name (main/index.js refuses otherwise); without it a task round is refused and nothing is written
  */
 export function createQuestionCards({ table, resolveAgent, ownsSession, queue, logger, waiting, managerSessionId, imageDirectory,
   admitAttachments = async () => refusal(REFUSAL.operationFailed), taskOf = () => null,
@@ -241,7 +242,12 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   function issuerOfSession(sessionId) {
     if (currentSession(sessionId)) return { sessionId }
     const taskId = taskOf(sessionId)
-    return nonBlank(taskId) ? { sessionId, taskId } : undefined
+      return nonBlank(taskId) ? { sessionId, taskId } : undefined
+  }
+  /** Whether `issuer` still issues `sessionId`'s round, read again after an await (attachment admission). */
+  const stillIssuer = (issuer) => {
+    const now = issuerOfSession(issuer.sessionId)
+    return now !== undefined && sameIssuer(now, issuer)
   }
   // A task's round lives on that task Session's own lane (C02), so recovery and settlement read every lane, not only main's.
   const laneOf = (target) => (typeof queue?.forTarget === 'function' ? queue.forTarget(target) : queue)
@@ -411,7 +417,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
    * and stamps the task's delivery identity, so the driver re-checks binding and generation at hand-over (Q04) and the
    * answers never reach main.
    */
-  const enqueueFor = (issuer, inputs) => (issuer.taskId === undefined ? queue.enqueue(inputs) : enqueueForTask(issuer.taskId, inputs))
+  const enqueueFor = (issuer, inputs) => (issuer.taskId === undefined ? queue.enqueue(inputs) : enqueueForTask(issuer.taskId, inputs, issuer.sessionId))
 
   // The marker, not an independent pending flag, releases the whole round. The queue's one
   // append is the transaction: never publish a partial multi-card submission or a close alone. An explicit close and
@@ -508,10 +514,10 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       if (parts.length) {
         // Admitted for the issuing Session's own Agent: the one the answer is delivered to.
         const agent = await resolveAgent(sessionId)
-        if (agent?.id !== sessionId || !issuerCurrent(issuer)) return expired()
+        if (agent?.id !== sessionId || !stillIssuer(issuer)) return expired()
         admission = await admitAttachments(agent, parts)
         if (!admission.ok) return refusal(admission.code)
-        if (!issuerCurrent(issuer)) return expired()
+        if (!stillIssuer(issuer)) return expired()
         // Projected questions can change during upload, independently of the card writer.
         live = projectedFor(sessionId)
         checked = checkCards(issuer, cards, live)
@@ -528,15 +534,19 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   }
 
   /**
-   * Whether a round's records of `sessionId` are still its issuer's (C02): main's recorded Session, as before (also
-   * before it is published, so recovery can settle and give back its answers), or a Session bound to a task; the task
-   * lane's own standing (Q04) re-checks the binding and generation at every hand-over and admission.
+   * Whether a round's records of `sessionId` may be handed over (C02): main's recorded Session, as before (also before
+   * it is published), or a Session bound to a task; the task lane's own standing (Q04) re-checks the binding and
+   * generation at every hand-over and admission.
    */
   const issuesRecords = (sessionId) => ownsSession(sessionId) || nonBlank(taskOf(sessionId))
   const isCurrent = ({ payloadRef }) => !closed && issuesRecords(payloadRef.sessionId)
   async function settleAnswer({ seq, key, summary, payloadRef, target }, outcome) {
     const { sessionId, submissionId, cardId, questionId, version, answer, projected, requestHash, closed: finished } = payloadRef
-    if (applied.has(seq) || !issuesRecords(sessionId)) return
+    // A retired manager's outcome is not applied (as before). A task lane's outcome always is: it was admitted or
+    // dismissed in its own Session (Q04 checked that identity), and it touches only that Session's own card. Its binding
+    // is not read here: a replay at start can run before the board registers its port, and an outcome resolved
+    // unapplied would be dropped for good, leaving the question open to a second answer after the next restart.
+    if (applied.has(seq) || (target?.sessionId === undefined ? !ownsSession(sessionId) : target.sessionId !== sessionId)) return
     const stored = table.get(cardId)
     const record = projected ? { ...(stored?.sessionId === sessionId ? stored : {}), ...projected, cardId, sessionId } : stored
     if (!record || record.sessionId !== sessionId || record.settled) throw new Error(Q.malformed)
