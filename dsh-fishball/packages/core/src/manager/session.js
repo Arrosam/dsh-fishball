@@ -41,7 +41,7 @@ const MANAGER_SESSION = Object.freeze({
     resumeRetryMs: 200,
     directoryMode: 0o700,
     recordFileMode: 0o600,
-    // The record holds one session id; anything larger is not ours.
+    // The record holds main's id and a short list of earlier main ids still to archive; anything larger is not ours.
     recordChars: 4096,
     // Bounds the unexpected-error detail a failed workspace attach or model apply logs.
     detailChars: 300,
@@ -101,8 +101,8 @@ const MANAGER_SESSION = Object.freeze({
     modelFailed: 'Fishball session %s could not apply its model (%s: %s)',
     restartRequired: 'Fishball session %s needs a quiescent restart before changing its presentation',
     archiveFailed: 'Fishball session %s could not be archived (%s: %s); the next clear tries again',
-    retiringUnsaved: 'the manager session record could not drop archived sessions (%s: %s); the next clear retries them harmlessly',
-    retiringDropped: 'Fishball session %s is not kept for a later archive retry: the record has no room for it',
+    retiringUnsaved: 'the manager session record could not drop archived sessions (%s: %s); the next clear archives them again',
+    retiringDropped: 'Fishball session %s will not be retried for archive after a restart: the record has no room for it',
   }),
   message: Object.freeze({
     prefix: 'fishball manager session: ',
@@ -862,7 +862,8 @@ export function createManagerSession(ctx, options) {
     }
     retiring = failed
     // Shrink the durable list to what is still unarchived, so a settled clear leaves the plain
-    // `{sessionId}` record. A failed rewrite only keeps archived ids listed: their retry is a no-op.
+    // `{sessionId}` record. A failed rewrite only keeps archived ids listed: DSH resolves their
+    // repeated archive without stopping anything, unless the owner unarchived one meanwhile.
     if (failed.length < retired.length) {
       try {
         await record(next, failed)
