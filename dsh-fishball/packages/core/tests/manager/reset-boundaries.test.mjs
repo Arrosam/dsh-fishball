@@ -54,10 +54,11 @@ for (const mode of ['direct', 'fail', 'ambiguous', 'window'])
       old = await w.manager.activateAttached(),
       g = gate(),
       entered = gate()
-    let count = 0
+    // S06: one switch may write chat.json more than once (the new id first, then its retry list), so a switch is
+    // counted by the main ids its writes name, not by renames.
+    const written = []
     const undo = intercept(async (go) => {
-      count++
-      if (mode !== 'fail') await go()
+      if (mode !== 'fail') { await go(); written.push(disk()) }
       entered.open()
       await g.wait()
       if (['fail', 'ambiguous'].includes(mode)) throw Error('inject')
@@ -77,7 +78,7 @@ for (const mode of ['direct', 'fail', 'ambiguous', 'window'])
       a.ok(!done)
       g.open()
       a.deepEqual(await Promise.all([p, q, act]), Array(3).fill(disk()))
-      a.equal(count, 1)
+      a.deepEqual([...new Set(written)], [disk()])
       a.deepEqual(log, ['attach', 'fence', 'archive', 'attach'])
       let replay
       await w.manager.clear({
@@ -264,10 +265,14 @@ test('restart from persisted cuts', async (t) => {
   add((ctx, x) => {
     if (x.id !== old.id) snap('compose')
   })
+  // S06: only the first record write switches main; a later write of the same switch (its retry list) already names
+  // the fresh id on both sides of its rename.
+  let writes = 0
   const undo = intercept(async (go) => {
-    snap('temp')
+    const first = writes++ === 0
+    snap(first ? 'temp' : 'rewrite')
     await go()
-    snap('rename')
+    snap(first ? 'rename' : 'rewritten')
   })
   const fresh = await reset()
   undo()

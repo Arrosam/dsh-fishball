@@ -105,12 +105,16 @@ export function matchesTarget(target, messageId) {
   return text(messageId) && messageId.startsWith(prefix) && messageId.length === prefix.length + WAKE_STORE.messageIdDigestChars
 }
 
-/** A stored record: see queue.js `recordOf`. Its class must be one its origin's rule allows. */
+/**
+ * A stored record: see queue.js `inputOf`. Its class must be one its origin's rule allows. `delivery` (Q04) is the
+ * task delivery identity a task record was stamped with when it was queued (recipients.js `enqueueForTask`).
+ */
 const validRecord = (record) => plain(record) && validTarget(record.target) && whole(record.seq) && Object.hasOwn(WAKE_ORIGIN_RULE, record.origin)
   && Object.values(WAKE_ORIGIN_RULE[record.origin].classes).includes(record.class)
   && text(record.source) && text(record.key) && typeof record.summary === 'string' && text(record.print)
   && whole(record.timeMs) && (record.dueAtMs === undefined || whole(record.dueAtMs))
   && (record.payloadRef === undefined || plain(record.payloadRef))
+  && (record.delivery === undefined || (plain(record.delivery) && record.target.kind === TARGET.task))
 const validTerminal = (entry) => plain(entry) && validTarget(entry.target) && whole(entry.seq)
   && text(entry.source) && text(entry.key) && text(entry.print) && OUTCOMES.has(entry.outcome)
   && (entry.messageId === null || (matchesTarget(entry.target, entry.messageId) && text(entry.binding)))
@@ -118,8 +122,10 @@ const validSettled = (entry) => plain(entry) && validTarget(entry.target) && mat
   && Array.isArray(entry.members) && entry.members.length > 0
   && entry.members.every((member) => validRecord(member) && member.target.sessionId === entry.target.sessionId)
 
+/** An admitted, undispatched step: `delivery` (Q04) is the identity a task handoff was claimed under, if any. */
 export const validRequest = (target, request) => plain(request) && matchesTarget(target, request.messageId) && text(request.sessionId)
   && (target.sessionId === undefined || request.sessionId === target.sessionId)
+  && (request.delivery === undefined || (plain(request.delivery) && target.sessionId !== undefined))
 
 // DSH returns the parsed snapshot by reference. Keep reopened records as immutable as new ones.
 function freezeTree(value) {

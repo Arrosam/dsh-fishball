@@ -21,6 +21,7 @@ import { PENDING_REQUESTS, reminderKeyOfLegacy } from './pending-requests.js'
 import { journalLimits } from './journal-limits.js'
 import { ownerInputBlocks } from './owner-input.js'
 import { isTaskId, sessionIdentity } from './roles.js'
+import { MAIN_TARGET } from '../wake-queue/store.js'
 
 const MANAGER_SERVICE = Object.freeze({
   logger: 'fishballInstance',
@@ -108,7 +109,7 @@ function createSerial() {
  * @param {{owns(kind: string, owner: object): boolean}} [options.channels] private direct-channel registry
  * @param {{importSource: Function}} [options.migration] the queue's import coordinator
  *   (S/wake-queue/migration.js createMigration) for the one-time journal conversion (importLegacy).
- * @param {{onTurnEnd(listener: Function): () => void, pauseDispatch?(paused: boolean): void}} [options.turns] the driver's turn facts
+ * @param {{onTurnEnd(listener: Function): () => void, pauseDispatch?(paused: boolean, target: object): void}} [options.turns] the driver's turn facts
  *   (S/wake-queue/driver.js); without it `onTurnEnd` is refused `wake-unavailable`.
  * @returns {{manager: Readonly<object>, coreSetup: Readonly<object>, clearSession(): Promise<string>, setup(agentCtx: object, live: object): Promise<void>,
  *   setupTask(agentCtx: object, live: object, request: {taskId: string}): Promise<void>, releaseTask(live: object): Promise<void>,
@@ -622,11 +623,13 @@ export function createManagerService(ctx, { journal = () => undefined, queue, tu
       authorize?.()
       return session.clear({ around: async (switchSession) => {
         authorize?.()
-        turns?.pauseDispatch?.(true)
+        // Only main's lane pauses while its identity rotates (S06): every task lane keeps its
+        // binding and dispatch, so a task keeps receiving its own wakes through a clear.
+        turns?.pauseDispatch?.(true, MAIN_TARGET)
         try {
           await switchSession()
         } finally {
-          turns?.pauseDispatch?.(false)
+          turns?.pauseDispatch?.(false, MAIN_TARGET)
         }
       } })
     })

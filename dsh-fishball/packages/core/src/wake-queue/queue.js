@@ -53,15 +53,22 @@ const entryKeyOf = (entry) => JSON.stringify([entry.messageId, entry.members.map
  * (`wakeClassOf`), and `print`, the digest of what makes it this occurrence (origin, class,
  * summary, payloadRef): the same identity with another print is a conflicting reuse.
  * Authenticating the origin is the caller's (the public `enqueueWake` derives it; ruling b).
+ * `delivery` (Q04) is a task record's delivery identity, stamped by recipients.js `enqueueForTask` only: a task
+ * target's alone, opaque here and outside the occurrence's identity and print (the driver compares it at hand-over).
  */
 function inputOf(raw) {
   if (!plain(raw) || !text(raw.source) || !text(raw.key) || typeof raw.summary !== 'string') invalid()
   const target = wakeTarget(raw.target)
   const kind = wakeClassOf(raw.origin, raw.wake)
   if (kind === undefined || !(raw.payloadRef === undefined || plain(raw.payloadRef))) invalid()
+  if (raw.delivery !== undefined && !(plain(raw.delivery) && target.sessionId !== undefined)) invalid()
   const payloadRef = raw.payloadRef === undefined ? undefined : jsonSnapshot(raw.payloadRef)
+  const delivery = raw.delivery === undefined ? undefined : jsonSnapshot(raw.delivery)
   const print = digest(JSON.stringify([raw.origin, kind, raw.summary, payloadRef ?? null]))
-  return Object.freeze({ target, origin: raw.origin, class: kind, source: raw.source, key: raw.key, summary: raw.summary, ...(payloadRef ? { payloadRef } : {}), print })
+  return Object.freeze({
+    target, origin: raw.origin, class: kind, source: raw.source, key: raw.key, summary: raw.summary,
+    ...(payloadRef ? { payloadRef } : {}), ...(delivery ? { delivery } : {}), print,
+  })
 }
 
 /** The inputs of one `enqueue` call, validated and snapshotted before any await. */

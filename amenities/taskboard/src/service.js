@@ -6,7 +6,7 @@
 import { CLOSE, END_REASON } from './constants/closes.js'
 import { HOST, ROUTE } from './constants/host.js'
 import { SCHEDULE } from './constants/scheduling.js'
-import { CLOSED_STATUSES, STATUS } from './constants/statuses.js'
+import { CLOSED_STATUSES, isClosed, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { publicWatch, saveWatch } from './watches.js'
 import { addTasks, armWatchingTask, changeMemo, readArgs, updateTask, watchHookArgs } from './board.js'
@@ -24,7 +24,12 @@ import { createProcedureService } from './procedure-service.js'
 import { createProjectService } from './project-service.js'
 import { handOff } from './handoff.js'
 
-const TASK_SESSION = Object.freeze({ field: 'taskSessionId' })
+/**
+ * - `field`: the card's committed task Session;
+ * - `generationField`, `firstGeneration` (Q04): the card's generation, which a reopen of the task advances (split
+ *   tasks L07/L08); a card that never recorded one is in its first. No board write sets it yet.
+ */
+const TASK_SESSION = Object.freeze({ field: 'taskSessionId', generationField: 'generation', firstGeneration: 1 })
 /** The worker arguments the attach and the task port's workSession read. */
 const WORKER = Object.freeze({ sessionField: 'sessionId', stepField: 'stepId', taskField: 'taskId', targetField: 'target' })
 /** The target (or its epoch) is not connected or no longer current; nothing was read on it or written. */
@@ -190,6 +195,22 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     bindTaskSession: portMethod(bindTaskSession),
     taskSessionIdFor: (taskId) => store.read().tasks.find((task) => task.id === taskId)?.taskSessionId ?? null,
     taskIdForSession: (taskSessionId) => nonblank(taskSessionId) ? ownerOf(store.read(), taskSessionId)?.id ?? null : null,
+    /**
+     * Q04: what core re-reads before each hand-over to a task's Session (contracts `TaskStanding`): its committed
+     * Session, its generation and whether it still takes deliveries (not while done or dropped). Synchronous like the
+     * session lookups above; reads only. null for an unknown task. The close journal (`doc.closing`) is not read: a
+     * close writes it in the same commit as the done or dropped status, and an overtaken close leaves the task open, so
+     * it adds nothing; marking a close as closing before its first stop is split task L00's.
+     */
+    taskStanding(taskId) {
+      const task = store.read().tasks.find((item) => item.id === taskId)
+      if (task === undefined) return null
+      return {
+        taskSessionId: task.taskSessionId ?? null,
+        generation: task[TASK_SESSION.generationField] ?? TASK_SESSION.firstGeneration,
+        open: !isClosed(task),
+      }
+    },
     check: portMethod(async ({ taskId, stepId }) => {
       attachedDoc(store.read(), { taskId, stepId }, undefined, now())
       return { ok: true }
