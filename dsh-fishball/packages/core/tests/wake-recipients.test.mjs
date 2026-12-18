@@ -266,13 +266,19 @@ function fakeAgent(id, clock, bus, { busy = false, nextStep = [] } = {}) {
   return agent
 }
 
-/** The board's held task port: a binding table read on each call (fishball-taskboard's taskSessionIdFor). */
+/**
+ * The board's held task port: a binding table read on each call (fishball-taskboard's taskSessionIdFor). Q04: the
+ * board also answers whose Session an id is (taskIdForSession) and each task's standing (taskStanding: every task
+ * here is open, in its first generation), which enqueueForTask stamps and the driver re-checks at hand-over.
+ */
 function boardPort(bindings) {
   const table = new Map(Object.entries(bindings))
   return {
     table,
     reads: [],
     taskSessionIdFor(taskId) { this.reads.push(taskId); return table.has(taskId) ? table.get(taskId) : null },
+    taskIdForSession(sessionId) { for (const [taskId, bound] of table) if (bound === sessionId) return taskId; return null },
+    taskStanding: (taskId) => (table.has(taskId) ? { taskSessionId: table.get(taskId), generation: 1, open: true } : null),
   }
 }
 
@@ -294,7 +300,8 @@ async function openWorld(t, { withMain = true, holder = { port: undefined } } = 
   const answer = { activated: main }
   const activateMain = async () => { mainActivations.push(clock.now()); return answer.activated }
   let recipients
-  const driver = createWakeDriver({ queue, now: clock.now, timers: clock.timers, logger, isDirectInput: isOwnerInput, activate: (target) => recipients.activate(target) })
+  // Q04: wired as main/index.js wires it, so each lane's standing is re-checked at hand-over.
+  const driver = createWakeDriver({ queue, now: clock.now, timers: clock.timers, logger, isDirectInput: isOwnerInput, activate: (target) => recipients.activate(target), standing: (target) => recipients.standing(target) })
   recipients = createWakeRecipients({ driver, queue, port: () => holder.port, activateMain, logger })
   t.after(async () => {
     try { driver.close() } finally {
