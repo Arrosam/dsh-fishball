@@ -4,8 +4,9 @@ export const PAUSE_REASON = Object.freeze({ ownerStop: 'owner-stop' })
 /**
  * Core's board queue capability (fishball-core main BOARD_QUEUE, restated: the amenity imports no
  * core module): the `fishballInstance` member core authenticates this plugin through. `open()`
- * gives the one-time import (core names it and checks every occurrence) and the ownership lookups;
- * `setSource(view)` registers or withdraws the board's source view.
+ * gives the one-time import (core names it and checks every occurrence), the ownership lookups and
+ * (S05) `taskRecoverable(taskId)` for a restart recovery fact; `setSource(view)` registers or withdraws
+ * the board's source view.
  */
 export const BOARD_QUEUE = Object.freeze({ member: 'boardQueue' })
 
