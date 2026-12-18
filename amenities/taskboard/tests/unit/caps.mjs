@@ -1,16 +1,17 @@
 /**
  * Adapter for the cap rows (R1-R3): every ASSUMED name (stage 1, from the requirements alone) lives here so stage 2 changes
- * one file. Drives the pure board functions the scheduler fixture already uses (addTasks, updateTask, saveWatch, and
- * v4's armWatchingTask: the commit of taskboard_write_watch_hook that creates or re-arms a watching task).
+ * one file. Drives the pure board functions the scheduler fixture already uses (addTasks, updateTask, saveWatch, and,
+ * updated for A01, addArmedWatching: a watching card created by addTasks and armed by updateTask, since
+ * taskboard_write_watch_hook no longer creates tasks).
  * ASSUMED: the three caps are config fields `maxOpenTasks`, `maxClosedTasks`, `maxWatchHooks`, passed as `limits` in the
  * last options argument; a refused write throws an error with `code: 'limit-reached'` (a returned `{ok:false, code}` also counts).
  */
 import { pruneClosedTasks } from '../../src/prune.js'
 import { WORK_BRIEF } from '../work-brief.mjs'
-import { addTasks, armWatchingTask, updateTask } from '../../src/board.js'
+import { addTasks, updateTask } from '../../src/board.js'
 import { emptyDoc } from '../../src/store.js'
 import { saveWatch } from '../../src/watches.js'
-import { START, WATCH, ids } from './scheduler.mjs'
+import { START, WATCH, addArmedWatching, ids } from './scheduler.mjs'
 
 export const CAP = Object.freeze({ open: 3, closed: 3, hooks: 3 })
 export const LIMIT_REACHED = 'limit-reached'
@@ -38,7 +39,7 @@ export function board(limits = LIMITS) {
     /** Adds `n` in_progress work tasks in one call (v4: a status is required, todo is gone); answers {code, created}. */
     add: (n = 1, label = 'task') => attempt(() => addTasks(state.doc, { tasks: Array.from({ length: n }, (_, i) => ({ ...WORK_BRIEF, title: label + ' ' + (at + i), status: 'in_progress' })) }, tick(), newId, limits.maxOpenTasks)),
     /** v4: a watching task created armed with the saved hook `hookId` (`sourceTaskId` for a taskDone hook); answers {code, task}. */
-    addWatching: (hookId, sourceTaskId) => attempt(() => armWatchingTask(state.doc, { task: { title: 'watching ' + at }, ...(sourceTaskId === undefined ? {} : { sourceTaskId }) }, state.doc.watchHooks.find((h) => h.id === hookId), tick(), newId, limits.maxOpenTasks)),
+    addWatching: (hookId, sourceTaskId) => attempt(() => addArmedWatching(state.doc, { title: 'watching ' + at }, { id: hookId }, tick(), newId, { sourceTaskId, maxOpen: limits.maxOpenTasks })),
     /** One accepted watching task, returning its id. */
     watching(hookId, sourceTaskId) { const out = api.addWatching(hookId, sourceTaskId); if (out.code) throw new Error('precondition: watching task refused ' + out.code); return out.task.id },
     /** One accepted task, returning its id. */

@@ -6,7 +6,7 @@ import test from 'node:test'
 import { bootWorld, newHome, removeHome } from 'fishball-test-helpers/dsh-world'
 import { DSH, PROCEDURE as RULES, STORE, TOOL, WAIT } from './system/constants.mjs'
 import { Taskboard, worldOptions } from './system/world.mjs'
-import { HOOK_DEF, KIND, PROCEDURE, STATUS, TEST_INTERVAL_MS, json, stepsOf, v4World } from './v4-support.mjs'
+import { KIND, PROCEDURE, STATUS, TEST_INTERVAL_MS, json, stepsOf, v4World } from './v4-support.mjs'
 
 const CARD = Object.freeze({ title: 'fbtest same title', status: STATUS.inProgress })
 const ID = Object.freeze({
@@ -159,7 +159,8 @@ test('T03: model-supplied IDs cannot bind work or watches; the host can bind a w
   const w = await v4World(t)
   const forged = { taskSessionId: ID.b }
   await w.add([{ ...CARD, ...forged }])
-  await w.writeWatch({ task: { title: CARD.title, ...forged } }, HOOK_DEF.timer())
+  // Updated, A01: a watching card is created by taskboard_add (write_watch_hook no longer creates tasks).
+  await w.add([{ ...CARD, kind: KIND.watching, status: STATUS.watching, ...forged }])
   const id = await w.addOne(CARD.title)
   await w.update({ id, ...EDIT, ...forged })
   for (const task of w.doc().tasks) checkCard(w, task.id, null)

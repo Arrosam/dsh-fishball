@@ -76,10 +76,12 @@ export const WAKE = Object.freeze({
   reactWithSessions: (sessionIds) => 'React → prompt session ' + sessionIds,
   keepWatching: 'Reacted, keep watching → status "watching" with watch {hookId}',
   dropIt: 'No longer wanted → status "dropped".',
-  unarmedWhy: 'it has no armed watch (the owner reopened it).',
+  /** Updated, A01 (the lead, 2026-12-19): a watching task without an arm is new (created unarmed by taskboard_add) or reopened. */
+  unarmedWhy: 'it has no armed watch (it is new, or the owner reopened it).',
   unlockedByFire: 'the constraint you set was lifted',
   firedDependency: (id) => '(watching task ' + id + ' fired), but it is still blocked.',
-  mustWait: 'Must wait for an outside event → taskboard_write_watch_hook {instruction, task} for a watching task, then status "blocked" with a "dependency" hook on it',
+  /** Updated, A01 (the lead, 2026-12-19): the watching task is created by taskboard_add. */
+  mustWait: 'Must wait for an outside event → taskboard_add a watching task (kind and status "watching"), then status "blocked" with a "dependency" hook on it',
   migratedTodo: 'it was To do before Task Board v4 (no backlog status): start it, block it with a hook, or drop it; ',
   repeat: (k) => 'Task board: repeat ' + k + ' of the owner\'s instruction below',
   /** The owner's mixed presentation (2026-12-15): a fire whose task alone woke Fishball is its one sentence. */
@@ -205,10 +207,16 @@ export async function v4World(t, { limits = {}, states = {}, runPoll = async () 
     },
     /** taskboard_write_watch_hook once its subagent wrote output: the argument check, then the one commit. */
     writeWatch: (args, output) => answer(async () => { service.checkWatchHook(args); return service.saveWatchHook({ instruction: 'fbtest watch', ...args }, output, () => true) }),
+    /**
+     * An armed watching task. Updated, A01: taskboard_write_watch_hook no longer creates tasks, so the card (`task`:
+     * note?, procedure?) is created unarmed by taskboard_add (kind and status watching), then armed by
+     * taskboard_write_watch_hook {taskId, ...extra} with `output`.
+     */
     async watching(title, output = HOOK_DEF.timer(), task = {}, extra = {}) {
-      const out = await w.writeWatch({ task: { title, ...task }, ...extra }, output)
+      const id = await w.addOne(title, { kind: KIND.watching, status: STATUS.watching, ...task })
+      const out = await w.writeWatch({ taskId: id, ...extra }, output)
       assert.equal(out?.ok, true, 'precondition: write watch hook: ' + json(out))
-      return out.task.id
+      return id
     },
     /** taskboard_attach of a session on the fake target (the service verifies it is listed there). */
     attachTool: (taskId, { stepId, sessionId = 'session-fbtest-v4-' + ++sessionCount } = {}) => answer(() => service.attach({ taskId, sessionId, target: TARGET.targetId, ...(stepId === undefined ? {} : { stepId }) })),

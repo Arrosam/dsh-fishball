@@ -64,13 +64,13 @@ const ADD_REFUSALS = Object.freeze([
   ['blocked without block', { status: STATUS.blocked }, CODE.invalidInput, INITIAL.block(0)],
   ['in_progress with a block', { status: STATUS.inProgress, block: AUTHORED.block }, CODE.invalidInput, INITIAL.block(0)],
   ['blocked with a time hook whose at is not an instant', { status: STATUS.blocked, block: { reason: 'fbtest', hook: { kind: 'time', at: 'fbtest-not-a-time' } } }, CODE.invalidInput, INITIAL.block(0) + '.hook.at'],
-  ['kind watching (in_progress)', { status: STATUS.inProgress, kind: KIND.watching }, CODE.taskKindWatching, INITIAL.kind(0)],
-  ['kind watching (blocked with a block)', { status: STATUS.blocked, block: AUTHORED.block, kind: KIND.watching }, CODE.taskKindWatching, INITIAL.kind(0)],
+  // Updated, A01: taskboard_add creates watching cards (status watching only, no block).
+  ['kind watching (in_progress)', { status: STATUS.inProgress, kind: KIND.watching }, CODE.initialNotAllowed, INITIAL.status(0)],
+  ['kind watching (status watching with a block)', { status: STATUS.watching, block: AUTHORED.block, kind: KIND.watching }, CODE.invalidInput, INITIAL.block(0)],
 ])
-row(world, 'TBS-DT-03', 'add decision table', 'v4 §3: ' + ADD_REFUSALS.map(([label, , code, field]) => label + ' → ' + code + ' ' + field).join('; ') + ' (TASK_KIND_WATCHING\'s hint names taskboard_write_watch_hook); nothing is written. Accepted: in_progress (kind omitted or "work") and blocked with block {reason, hook}, each kind work at version 1, the blocked one carrying its block', async (tb) => {
+row(world, 'TBS-DT-03', 'add decision table', 'v4 §3: ' + ADD_REFUSALS.map(([label, , code, field]) => label + ' → ' + code + ' ' + field).join('; ') + '; nothing is written. Accepted: in_progress (kind omitted or "work") and blocked with block {reason, hook}, each kind work at version 1, the blocked one carrying its block', async (tb) => {
   await inputs(ADD_REFUSALS, (label, fields, code, field) => refusedAdd(tb, [{ ...WORK_BRIEF, title: FIXTURE.title(label), ...fields }], (out) => {
     refusedWith(out, code, field)
-    if (code === CODE.taskKindWatching) assert.match(out.hint ?? '', new RegExp(INITIAL.writeWatchHook), 'the hint names the tool: ' + json(out))
   }))
   const { created } = await tb.ok(TOOL.add, { tasks: [item('accepted plain'), item('accepted work', { kind: KIND.work }), { ...WORK_BRIEF, title: FIXTURE.title('accepted blocked'), status: STATUS.blocked, block: AUTHORED.block }] })
   const tasks = await Promise.all(created.map((c) => tb.task(c.id)))

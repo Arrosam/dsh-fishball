@@ -4,7 +4,7 @@
  */
 import { setImmediate } from 'node:timers/promises'
 import { WORK_BRIEF } from '../work-brief.mjs'
-import { addTasks, armWatchingTask, updateTask } from '../../src/board.js'
+import { addTasks, updateTask } from '../../src/board.js'
 import { createScheduler } from '../../src/scheduler.js'
 import { emptyDoc, serialQueue } from '../../src/store.js'
 import { importBoardFacts } from '../../src/migration.js'
@@ -167,11 +167,27 @@ export function wakeHost(notices, { attempts = [], refuse = () => false, deliver
 }
 
 
-/** Test data: the kinds a fixture's tasks are created as (v4: a watching task is created armed; work in_progress). */
+/** Test data: the kinds a fixture's tasks are created as (an armed watching task; work in_progress). */
 export const FIXTURE_KIND = Object.freeze({ watching: 'watching', work: 'work' })
 /**
- * One task per title, as `kind`: a watching task armed with `hook` (taskboard_write_watch_hook's commit,
- * armWatchingTask), or work created in_progress (v4: there is no todo). Answers {doc, ids}.
+ * An armed watching task. Updated, A01 (create the watching task before its trigger): taskboard_write_watch_hook no
+ * longer creates tasks, so the card (`task`: title, note?, procedure?) is created unarmed by addTasks (taskboard_add's
+ * commit, kind and status watching), then armed with the saved `hook` by updateTask (taskboard_update {status
+ * 'watching', watch {hookId, taskId?}}). `maxOpen`: addTasks' open-task cap (omitted: its default). Answers {doc, task}
+ * (the armed card), or the refusal {ok: false, …} either commit answered.
+ */
+export function addArmedWatching(doc, task, hook, at, newId, { sourceTaskId, maxOpen } = {}) {
+  const added = addTasks(doc, { tasks: [{ ...WORK_BRIEF, ...task, kind: FIXTURE_KIND.watching, status: FIXTURE_KIND.watching }] }, at, newId, ...(maxOpen === undefined ? [] : [maxOpen]))
+  if (added?.ok === false) return added
+  const id = added.created[0].id
+  const watch = { hookId: hook.id, ...(sourceTaskId === undefined ? {} : { taskId: sourceTaskId }) }
+  const armed = updateTask(added.doc, { id, status: FIXTURE_KIND.watching, watch }, at, () => [], { newId })
+  if (armed?.ok === false) return armed
+  return { doc: armed.doc, task: armed.doc.tasks.find((t) => t.id === id) }
+}
+/**
+ * One task per title, as `kind`: an armed watching task (addArmedWatching with `hook`), or work created in_progress
+ * (v4: there is no todo). Answers {doc, ids}.
  */
 function seedTasks(doc, titles, kind, hook, at, newId) {
   if (kind === FIXTURE_KIND.work) {
@@ -180,7 +196,7 @@ function seedTasks(doc, titles, kind, hook, at, newId) {
   }
   const ids = []
   for (const title of titles) {
-    const armed = armWatchingTask(doc, { task: { title } }, hook, at, newId)
+    const armed = addArmedWatching(doc, { title }, hook, at, newId)
     doc = armed.doc
     ids.push(armed.task.id)
   }

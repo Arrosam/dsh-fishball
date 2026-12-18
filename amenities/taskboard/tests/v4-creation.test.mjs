@@ -39,11 +39,11 @@ row(world, 'TB4-CR-EP-01', 'status', 'a task without status is INITIAL_STATUS_RE
   await inputs(BAD_STATUS, (label, status) => refusedWhole(tb, [{ title: title(label), status }], (out) => initialRefusal(out, CODE.initialNotAllowed, 0, status)))
 })
 
-row(world, 'TB4-CR-EP-02', 'whole batch', 'one bad item anywhere refuses the whole batch and names its index: a missing status at index 2 (after two valid items), a blocked item 1 without block, a watching kind at index 1; nothing of the batch is created', async (tb) => {
+row(world, 'TB4-CR-EP-02', 'whole batch', 'one bad item anywhere refuses the whole batch and names its index: a missing status at index 2 (after two valid items), a blocked item 1 without block, (updated, A01) a watching kind with status in_progress at index 1 (INITIAL_STATUS_NOT_ALLOWED on its status); nothing of the batch is created', async (tb) => {
   const ok = (label) => ({ title: title(label), status: STATUS.inProgress })
   await refusedWhole(tb, [ok('b0'), ok('b1'), { title: title('b2') }], (out) => initialRefusal(out, CODE.initialRequired, 2, null))
   await refusedWhole(tb, [ok('c0'), { title: title('c1'), status: STATUS.blocked }], (out) => assert.deepEqual([out.code, out.field], [CODE.invalidInput, 'tasks[1].block'], json(out)))
-  await refusedWhole(tb, [ok('d0'), { title: title('d1'), status: STATUS.inProgress, kind: KIND.watching }], (out) => assert.deepEqual([out.code, out.field], [CODE.taskKindWatching, 'tasks[1].kind'], json(out)))
+  await refusedWhole(tb, [ok('d0'), { title: title('d1'), status: STATUS.inProgress, kind: KIND.watching }], (out) => assert.deepEqual([out.code, out.field], [CODE.initialNotAllowed, 'tasks[1].status'], json(out)))
 })
 
 /** README §3 decision table status × block (and kind): [label, item, expected code or null (created), field]. */
@@ -57,23 +57,23 @@ const DECISIONS = Object.freeze([
   ['blocked, a hook-less block', { status: STATUS.blocked, block: { reason: 'fbtest no hook' } }, CODE.invalidInput],
   ['blocked, a dependency on an unknown task', { status: STATUS.blocked, block: BLOCK.dependency('t_00000000-0000-4000-8000-00000000fb40') }, 'any'],
   ['kind work', { status: STATUS.inProgress, kind: KIND.work }, null],
-  ['kind watching', { status: STATUS.inProgress, kind: KIND.watching }, CODE.taskKindWatching, 'tasks[0].kind'],
-  ['kind watching, status watching', { status: STATUS.watching, kind: KIND.watching }, 'any'],
+  // Updated, A01: taskboard_add creates watching cards; a watching kind needs status watching.
+  ['kind watching, status in_progress', { status: STATUS.inProgress, kind: KIND.watching }, CODE.initialNotAllowed, 'tasks[0].status'],
+  ['kind watching, status watching', { status: STATUS.watching, kind: KIND.watching }, null],
 ])
-row(world, 'TB4-CR-DT-01', 'status × block × kind', 'decision table: ' + DECISIONS.map(([l, , c]) => l + ' → ' + (c ?? 'created')).join('; ') + '; every refusal is whole and writes nothing; TASK_KIND_WATCHING hints taskboard_write_watch_hook; a created task is kind work in the given status', async (tb) => {
+row(world, 'TB4-CR-DT-01', 'status × block × kind', 'decision table: ' + DECISIONS.map(([l, , c]) => l + ' → ' + (c ?? 'created')).join('; ') + '; every refusal is whole and writes nothing; a created task is of the given kind (work when omitted) in the given status, a watching one unarmed', async (tb) => {
   await inputs(DECISIONS, async (label, item, code, field) => {
     const tasks = [{ title: title(label), ...item }]
     if (code === null) {
       const out = await add(tb, tasks)
       assert.equal(out?.ok, true, json(out))
       const t = await tb.task(out.created[0].id)
-      assert.deepEqual([t.kind, t.status, Boolean(t.block)], [KIND.work, item.status, item.status === STATUS.blocked], json(t))
+      assert.deepEqual([t.kind, t.status, Boolean(t.block), t.watch ?? null], [item.kind ?? KIND.work, item.status, item.status === STATUS.blocked, null], json(t))
       return
     }
     const out = await refusedWhole(tb, tasks, (o) => assert.equal(o?.ok, false, json(o)))
     if (code !== 'any') assert.equal(out.code, code, json(out))
     if (field !== undefined) assert.equal(out.field, field, json(out))
-    if (code === CODE.taskKindWatching) assert.ok(String(out.hint).includes('taskboard_write_watch_hook'), 'hint: ' + json(out))
   })
 })
 
