@@ -252,12 +252,15 @@ export const ops = ({ ctx, model, world }) => {
     judgeRelease({ count } = {}) { for (const release of model.judge.releases.splice(0, count ?? model.judge.releases.length)) release(); return true },
     judgeReset() { model.judge.answers.length = 0; return true },
     // ---- tools in an agent's own scope
-    async tool({ sessionId, name, args }) {
+    /**
+     * `callId`/`rootCallId` (default: a fresh harness id, its own root) let a row stand in for a nested program call
+     * (DSH 0.3.0-rc.2 PTC: callId "<outer>:ptc:<n>", rootCallId the model's outer call).
+     */
+    async tool({ sessionId, name, args, callId = EXT.callPrefix + ++callSeq, rootCallId = callId }) {
       const agent = await world.agentOf(sessionId)
       const definition = ctx.tools.get(name, agent)
       if (!definition) return { missing: true }
-      const callId = EXT.callPrefix + ++callSeq
-      try { return { value: await definition.execute(args, { callId, rootCallId: callId, name, arguments: args, agent, signal: new AbortController().signal }) } } catch (error) { return { threw: world.errorInfo(error) } }
+      try { return { value: await definition.execute(args, { callId, rootCallId, name, arguments: args, agent, signal: new AbortController().signal }) } } catch (error) { return { threw: world.errorInfo(error) } }
     },
     async toolDescription({ sessionId, name }) { const d = ctx.tools.get(name, await world.agentOf(sessionId)); return d ? String(d.description ?? '') : null },
     async toolParameters({ sessionId, name }) { return ctx.tools.get(name, await world.agentOf(sessionId))?.parameters ?? null },
@@ -266,6 +269,8 @@ export const ops = ({ ctx, model, world }) => {
     async status({ sessionId }) { const a = await world.agentOf(sessionId); return { status: a.status, turn: a.inbox.nextTurn.length, step: a.inbox.nextStep.length } },
     /** The session's stored turn ends: the reason's kind and, for a nested reason (aborted), its own kind (`cause`). */
     async turnEnds({ sessionId }) { return (await world.logEvents(sessionId)).filter((e) => e.type === EXT.turnEnd).map((e) => ({ seq: e.seq, kind: e.data.reason?.kind ?? null, cause: e.data.reason?.reason?.kind ?? null })) },
+    /** The session log's tool/call events of one call id: {callId, name, turn}. */
+    async toolCallsOf({ sessionId, callId }) { return (await world.logEvents(sessionId)).filter((e) => e.type === DSH.toolCall && e.data.callId === callId).map((e) => ({ callId: e.data.callId, name: e.data.name, turn: e.data.turn })) },
     async userTexts({ sessionId }) { return (await world.logEvents(sessionId)).filter((e) => e.type === EXT.userMessage).map((e) => ({ kind: e.data.source?.kind ?? null, text: textOf(e.data.content) })) },
     /**
      * One turn started by a user/message of `content` blocks and `source` (default the owner's typed prompt), its first

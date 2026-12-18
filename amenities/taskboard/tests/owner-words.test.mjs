@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { scenario } from 'fishball-test-helpers/dsh-world'
+import { until } from 'fishball-test-helpers/wait'
 import { WAKE_SOURCE } from 'fishball-shared/wake-source'
 import { inputs, keysDeep, refusedWith, row } from './system/cases.mjs'
 import { AUTHORED, CODE, DSH, FAKE_CORE, FIXTURE, STATUS, TOOL, WAIT, unique } from './system/constants.mjs'
@@ -270,6 +271,38 @@ row(world, 'T05-DT-2', 'no tool/call event', 'a taskboard_add whose callId has n
   const inside = await tb.whileTurnHeld(async () => (await tb.ok(TOOL.add, { tasks: [item('inside')] })).created[0].id)
   await tb.quiet()
   await expectWords(tb, [inside], [], 'inside an owner turn')
+})
+
+// ================================================================= T05-PTC: a program call resolves through its root call
+/** DSH 0.3.0-rc.2: a tool called from a program (run_code) has callId "<root>:ptc:<n>" and rootCallId the outer call. */
+const PTC_INFIX = ':ptc:'
+const callIdOf = (label) => 'fbtest-t05-' + label + '-' + unique().replace(/[^a-z0-9]/gi, '')
+/** taskboard_add as the first program call nested under `rootCallId`; answers its created id and its own call id. */
+async function programAdd(tb, rootCallId, label) {
+  const callId = rootCallId + PTC_INFIX + 1
+  const out = await tb.call('tool', { sessionId: tb.manager, name: TOOL.add, args: { tasks: [item(label)] }, callId, rootCallId })
+  assert.ok(!out.missing && !out.threw, 'the program\'s taskboard_add ran: ' + json(out))
+  return { ids: createdIds(out.value, 1), callId }
+}
+/** While the owner's turn saying `said` is live inside the model's outer call `root` (its next model request held), `fn`. */
+async function insideOuterCall(tb, said, root, fn) {
+  const manager = { sessionId: tb.manager }
+  await tb.w.call('startTurn', { ...manager, text: said, holdAt: 2, scripts: [[{ tool: TOOL.read, id: root, args: {} }]] })
+  assert.ok(await until(() => tb.w.call('held', manager), WAIT.untilMs, WAIT.pollMs), 'precondition: the outer call ran and the turn is live')
+  try { return await fn() } finally { if (await tb.w.call('held', manager)) await tb.w.call('release', manager); await tb.quiet() }
+}
+row(world, 'T05-PTC', 'program call', 'a taskboard_add nested in the model\'s outer call (callId <root>:ptc:1, tool/call logged only for the root) in a turn whose owner says "' + SHORT + '" stores [text ' + SHORT + ']; one whose root has no tool/call stores []', async (tb) => {
+  const root = callIdOf('root')
+  const from = await tb.call('coreOwnerInputCount')
+  const nested = await insideOuterCall(tb, SHORT, root, () => programAdd(tb, root, 'nested'))
+  const [outer] = await tb.call('toolCallsOf', { sessionId: tb.manager, callId: root })
+  assert.ok(outer, 'the model\'s outer call is logged')
+  assert.deepEqual(await tb.call('toolCallsOf', { sessionId: tb.manager, callId: nested.callId }), [], 'precondition: no tool/call for the nested call')
+  assert.deepEqual((await tb.call('coreOwnerInputCalls', { from })).map((c) => pick(c, ['sessionId', 'turn'])), [{ sessionId: tb.manager, turn: outer.turn }], 'asked once, for the root call\'s turn')
+  await expectWords(tb, nested.ids, [text(SHORT)], 'nested under the root call')
+  // A root without a tool/call record, inside an owner turn: no turn resolves.
+  const orphan = await insideOuterCall(tb, marker('orphan turn'), callIdOf('outer'), () => programAdd(tb, callIdOf('noroot'), 'orphan'))
+  await expectWords(tb, orphan.ids, [], 'nested under a root without tool/call')
 })
 
 // ================================================================= later edits never change ownerWords
