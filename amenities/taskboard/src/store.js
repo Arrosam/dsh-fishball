@@ -6,6 +6,7 @@ import { rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { HOST } from './constants/host.js'
 import { STORE } from './constants/persistence.js'
+import { CLOSING } from './constants/closes.js'
 import { PROJECT } from './constants/projects.js'
 import { CODE } from './constants/transitions.js'
 import { isRecord, nonblank, refusal } from './input.js'
@@ -68,8 +69,12 @@ function assertDoc(value) {
       }
     }
   }
-  // A board saved before the close journal existed has no `closing` (undefined): no close in flight.
-  if (!(value.closing == null || (isRecord(value.closing) && Array.isArray(value.closing.sessions)))) broken()
+  // A board saved before the close journal existed has no `closing` (undefined): no close in flight. An L00 early marker
+  // names its phase, the covered binding and generation; a journal (phase absent) only needs its sessions.
+  if (!(value.closing == null || (isRecord(value.closing) && Array.isArray(value.closing.sessions)
+    && (value.closing.phase === undefined || value.closing.phase === CLOSING.phase.closing)
+    && (value.closing.taskSessionId === undefined || value.closing.taskSessionId === null || typeof value.closing.taskSessionId === 'string')
+    && (value.closing.generation === undefined || Number.isSafeInteger(value.closing.generation))))) broken()
   assertForest(value)
   // A procedure belongs to the board (null) or to a live Project; a Project deletion removes its own.
   const projects = new Set(value.projects.map((project) => project.id))

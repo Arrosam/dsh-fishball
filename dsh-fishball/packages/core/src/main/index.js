@@ -96,6 +96,8 @@ import { NOTICES, observeProducers, NO_LEGACY_EVIDENCE, noticeRecord } from '../
 import { createWakeQueue } from '../wake-queue/queue.js'
 import { createWakeRecipients } from '../wake-queue/recipients.js'
 import { MAIN_TARGET, openWakeStore, taskTarget, WAKE_STORE, wakeRefusal } from '../wake-queue/store.js'
+import { createTaskAdmission } from '../task-admission.js'
+import { installTaskDeliveryGate } from '../task-delivery-gate.js'
 import { Config, valueAt } from './config.js'
 import { openGeneratedId, saveGeneratedId } from './identity.js'
 import { MAIN } from './constants.js'
@@ -174,17 +176,16 @@ export async function apply(ctx, config) {
   // Recipients need the driver, so the driver's activate reaches them by a forward reference: it is only called
   // after `driver.start()` (recovery, below), long after both exist.
   const wakeLog = ctx.logger(WAKE_DRIVER.log.name)
-  // Q04: every hand-over to a task Session re-reads that lane's standing through the recipients (forward reference too).
-  const driver = createWakeDriver({
-    queue, now, activate: (target) => recipients.activate(target), logger: wakeLog, isDirectInput: channels.isDirect,
-    standing: (target) => recipients.standing(target),
-  })
   // W03: a registered board port can tell the owners of work events that waited for it (events/delivery.js). The board
   // registers only through the published instance, after `events` below exists, so this never runs before it.
   // Q04: task lanes held while no port could answer their standing are checked again once one is registered.
   // C01: which task cards are current is read through the port, so the owner's card list changes with it.
   // C04: a task's admitted card answer whose report to the board waited for a port is replayed once one is registered.
   const taskPorts = taskPortHolder(() => { driver.recheck(); void events.republish(); questions.bindingsChanged(); questions.replayAnswers() }, () => questions.bindingsChanged())
+  // L00: DSH's workspace registry, read on use (see MAIN.inject); without one no Session is archived.
+  const archivedSession = (sessionId) => ctx.get(MAIN.workspaceRegistry)?.[MAIN.archivedSessions]?.includes(sessionId) === true
+  // L00: the one admission decision every task-session input path reads (wake driver, schedule resolver, agent gate).
+  const admission = createTaskAdmission({ port: taskPorts.port, archived: archivedSession })
   // S04a: a task Session's brief must be admitted before any other input reaches it. The gate holds that Session's
   // wake lane while armed and clears only on the persisted user/message credential; admission also settles the
   // board's handoff journal through the held port (a failure there leaves the journal for the next recovery).
@@ -199,15 +200,21 @@ export async function apply(ctx, config) {
       driver.recheck()
     },
   })
+  // Q04: every hand-over to a task Session re-reads that lane's standing through the recipients (forward reference too).
+  const driver = createWakeDriver({
+    queue, now, activate: (target) => recipients.activate(target), logger: wakeLog, isDirectInput: channels.isDirect,
+    standing: (target) => recipients.standing(target),
+  })
   // W03: a live board that opened its queue capability (below) registers its task port soon; until then the owner of
   // a work event is not read as "no board" (wake-queue/recipients.js `ownerOfWork`).
   const boardOpening = { isLive: () => false }
   const recipients = createWakeRecipients({
     driver, queue, port: taskPorts.port, activateMain: () => session.activate(), logger: wakeLog, boardStarting: () => boardOpening.isLive(),
-    // Q04: DSH's workspace registry, read on use (see MAIN.inject); without one no Session is archived.
-    archived: (sessionId) => ctx.get(MAIN.workspaceRegistry)?.[MAIN.archivedSessions]?.includes(sessionId) === true,
-    briefPending: (sessionId) => briefGate.holding(sessionId),
+    archived: archivedSession, briefPending: (sessionId) => briefGate.holding(sessionId), admission,
   })
+  // L00: the DSH-level gates for input that does not pass the wake driver: native schedules, raw resume and input
+  // already in a task Session's inbox.
+  const taskGate = installTaskDeliveryGate(ctx, { admission, logger, driver })
   const service = createManagerService(ctx, { queue, turns: driver, channels, migration, journal })
   // C05a: one gate serializes main's Clear switch (the recorded main-id rename) with a task round's formal send
   // (storing its copies and committing its close), so the main a copy pins has a decidable order against the switch.
@@ -261,6 +268,12 @@ export async function apply(ctx, config) {
   // Its wake lane (Q03) is prepared in that setup, before DSH releases input, and bound once DSH published it.
   // Its model follows main's effective selection from that setup on, before its first input (S07).
   const taskModels = createTaskModels({ effective: session.effectiveModel, sync: session.syncModel })
+  /** The live Agent of `taskId`'s committed task Session, or undefined when cold/unknown. */
+  const liveTaskAgent = (taskId) => {
+    const sessionId = taskPorts.port()?.taskSessionIdFor?.(taskId)
+    if (typeof sessionId !== 'string' || sessionId === '') return undefined
+    return ctx.get(TASK_SESSIONS.services.agents)?.get?.(sessionId)
+  }
   const taskSessionOptions = {
     model: () => session.currentModel(),
     async setup(agentCtx, live, request) {
@@ -277,7 +290,16 @@ export async function apply(ctx, config) {
     port: taskPorts.port,
     gate: briefGate,
     logger,
-  }))
+  }), (taskId) => {
+    // L00: a whole-task close suspends pending inbox input of the task's live Session before stopping anything; handed
+    // queue work returns to pending and foreign input is held for the close outcome (restoreInput below).
+    const live = liveTaskAgent(taskId)
+    return live === undefined ? 0 : taskGate.suspend(live)
+  }, (taskId, restore) => {
+    const live = liveTaskAgent(taskId)
+    if (live === undefined) return 0
+    return restore ? taskGate.restore(live) : taskGate.discard(live)
+  })
   ctx.effect(() => () => { briefGate.close(); driver.close(); session.close(); service.close() })
   await service.start()
   const legacy = service.legacyJournal()

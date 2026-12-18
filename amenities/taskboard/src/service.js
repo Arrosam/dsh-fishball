@@ -13,6 +13,7 @@ import { checkOwnWatch, publicWatch, saveWatch } from './watches.js'
 import { addTasks, appendTask, armWatchingTask, changeMemo, checkUpdateArm, readArgs, updateTask, watchHookArgs } from './board.js'
 import { answeredBlock, checkNoOwnerQuestion, checkOwnBlock, linkedCard, linkedFeedback, pendingHook } from './blocks.js'
 import { defaultLimits } from './limits.js'
+import { TASK_SESSION } from './constants/persistence.js'
 import { invalid, isRecord, isTimeZone, nonblank, refusal, refusalValue } from './input.js'
 import { boardStore, boundTask, newId, openTaskIn, sessionsOut, taskIn, toldByAnswer, unpaused } from './board-context.js'
 import { activeBindings, attach, closeBindings, sessionKey, sessionsOf, settleProcedure, unitsOf, withTask, withTasks, zoneOf } from './tasks.js'
@@ -28,12 +29,6 @@ import {
   markBriefAdmitted, markHandoffBound, newHandoffRequest, pruneHandoffs,
 } from './handoff.js'
 
-/**
- * - `field`: the card's committed task Session;
- * - `generationField`, `firstGeneration` (Q04): the card's generation, which a reopen of the task advances (split
- *   tasks L07/L08); a card that never recorded one is in its first. No board write sets it yet.
- */
-const TASK_SESSION = Object.freeze({ field: 'taskSessionId', generationField: 'generation', firstGeneration: 1 })
 /** The worker arguments the attach and the task port's workSession read. */
 const WORKER = Object.freeze({ sessionField: 'sessionId', stepField: 'stepId', taskField: 'taskId', targetField: 'target' })
 /** The owner's answer core reports to feedbackAnswered (C04): `{id, selected, custom?}`, as core's question cards admit it. */
@@ -319,20 +314,19 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     taskIdForSession: (taskSessionId) => nonblank(taskSessionId) ? ownerOf(store.read(), taskSessionId)?.id ?? null : null,
     feedbackAnswered: portMethod(feedbackAnswered),
     /**
-     * Q04: what core re-reads before each hand-over to a task's Session (contracts `TaskStanding`): its committed
-     * Session, its generation and whether it still takes deliveries (not while done or dropped). Synchronous like the
-     * session lookups above; reads only. null for an unknown task. The close journal (`doc.closing`) is not read: a
-     * close writes it in the same commit as the done or dropped status, and an overtaken close leaves the task open, so
-     * it adds nothing; marking a close as closing before its first stop is split task L00's.
+     * Q04 + L00: what core re-reads before each hand-over to a task's Session (contracts `TaskStanding`): its committed
+     * Session binding, its generation, whether a whole-task close is in flight (`closing`, marked after the close's
+     * qualification check and before its first asynchronous stop) and whether it still takes deliveries (`open`: false
+     * while closing, done or dropped). A step's close leaves the task open. Synchronous like the session lookups above;
+     * reads only; null for an unknown task.
      */
     taskStanding(taskId) {
-      const task = taskById(taskId)
+      const doc = store.read()
+      const task = doc.tasks.find((item) => item.id === taskId)
       if (task === undefined) return null
-      return {
-        taskSessionId: task.taskSessionId ?? null,
-        generation: task[TASK_SESSION.generationField] ?? TASK_SESSION.firstGeneration,
-        open: !isClosed(task),
-      }
+      const standing = { taskSessionId: task.taskSessionId ?? null, generation: task[TASK_SESSION.generationField] ?? TASK_SESSION.firstGeneration }
+      const closing = closes.closingFor(taskId, standing, doc)
+      return { ...standing, open: !isClosed(task) && !closing, closing }
     },
     /**
      * C05: the card's current title, or null for an unknown task. Core reads it when a task's card round is sent, to

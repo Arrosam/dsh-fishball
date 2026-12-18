@@ -55,6 +55,8 @@ export const HOST = Object.freeze({
   turnInterrupted: 'interrupted',
   /** A turn took a pending message, `{agent, message, turn}`. */
   inboxClaimed: 'agent/inbox/claimed',
+  /** A message was inserted into an Agent's pending inbox, `{agent, message}` (L00 tracking). */
+  inboxInserted: 'agent/inbox/inserted',
   /** A pending message was removed from the inbox unrun, `{agent, message}`. */
   inboxDiscarded: 'agent/inbox/discarded',
   agentStatus: 'agent/status',

@@ -139,11 +139,19 @@ export interface FishballInstance extends FishballTargetBound {
    * a port refusal: its code; anything else: `task-session-unbound`) rejects with that `code` after disposing the
    * new Agent, which gets no brief. A brief DSH refuses after the bind rejects `task-brief-undelivered`, leaving the
    * card bound. `handle.dispose()` (DSH's AgentHandle) releases that task's setups and no other session's.
+   * L00 additive `withdrawInput(taskId)`: board-only (the same traced caller check); suspends the task Session's
+   * pending inbox input for a whole-task close (handed queue work returns to pending, parked foreign input is held for
+   * the close outcome) and answers how many inbox messages were suspended (0 for a cold or unknown task Session); a
+   * blank task id is `wake-invalid`. `restoreInput(taskId, restore = true)` is board-only too: `true` returns the held
+   * same-generation foreign input on a refused or overtaken close, `false` discards it when the close stands; a
+   * non-boolean `restore` is `wake-invalid`.
    */
   readonly taskSessions?: {
     /** S04a: deterministic reserved Session id of one item (`requestId`, `position`) of one host request; pure. */
     reserve(request: { readonly requestId: string; readonly position: number }): { readonly sessionId: string }
     create(request: { readonly taskId: string; readonly brief: readonly TaskBriefBlock[] }): Promise<{ readonly sessionId: string; readonly handle: { readonly agent: { readonly id: string }; dispose(): Promise<void> } }>
+    withdrawInput?(taskId: string): number
+    restoreInput?(taskId: string, restore?: boolean): number
     /**
      * S04a: reentrant handoff of one journaled item under its reserved `sessionId` (`reserve` of the same
      * `requestId`/`position`). It reads the actual Session store and history: an admitted brief (its exact
@@ -377,12 +385,17 @@ export interface TaskQuestion {
  * - `taskSessionId`: the committed Session (`taskSessionIdFor`), null while unbound;
  * - `generation`: the task's generation, a safe integer a reopen advances (not a model turn, not a Session's
  *   creation time); a card that never recorded one is in generation 1;
- * - `open`: false while the task takes no deliveries: its card is done or dropped (a close in flight is L00's to mark).
+ * - `open`: false while the task takes no deliveries: its card is done or dropped, or a whole-task close is in flight
+ *   (L00: the board marks it closing after its checks and before the first asynchronous stop; a step's close leaves the
+ *   task open);
+ * - `closing`: optional L00 additive flag, true while that whole-task close is in flight before the card turns done or
+ *   dropped (a card or port without the field reads as not closing).
  */
 export interface TaskStanding {
   readonly taskSessionId: string | null
   readonly generation: number
   readonly open: boolean
+  readonly closing?: boolean
 }
 
 /** `workOwner`'s answer: the owning task, the binding's step (null without one) and the binding. */
