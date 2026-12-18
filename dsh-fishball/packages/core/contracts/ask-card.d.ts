@@ -35,7 +35,13 @@ export interface FishballQuestionCard {
   readonly handle: string
   readonly requiresAnswer?: true
   readonly source?: string
+  /** The session that filed the card: main's, or a task's own Session (DESIGN §41, C01). */
   readonly sessionId: string
+  /**
+   * Only on a task's card (C01): the board task `sessionId` was bound to when it filed the card. Listed only while that
+   * Session is still bound to this task; never on a projected (`source`) card.
+   */
+  readonly taskId?: string
   readonly questions: readonly FishballQuestion[]
   readonly askedAt: number
   readonly state: 'open'

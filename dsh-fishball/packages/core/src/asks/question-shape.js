@@ -341,13 +341,20 @@ const isSize = (value) => Number.isSafeInteger(value) && value > 0
 const storedImages = (images) => Array.isArray(images) && images.every((item) => isRecord(item)
   && IMAGE_TYPES.has(item.type) && isSize(item.width) && isSize(item.height) && optional(item.caption, isString))
 
+/**
+ * A card's issuer (C01): `sessionId` is the session that filed it; a task's card also names the task that session was
+ * bound to (`taskId`, non-blank), so its ownership can be checked against the board later. A provider's projected card
+ * (`source`) is the provider's, never a task's, so it carries no task.
+ */
+const validIssuer = ({ taskId, source }) => taskId === undefined || (nonBlank(taskId) && source === undefined)
+
 export const questionSchema = Object.freeze({
   parse(stored) {
     const value = storedQuestions(stored)
     // Answers already admitted (queued, given back) are checked against the questions as they were filed: a rule this
     // build reads into a stored question (storedQuestions) must not turn an answer taken earlier into a malformed record.
     const filed = isRecord(stored) ? stored.questions : undefined
-    if (!isRecord(value) || !nonBlank(value.cardId) || !nonBlank(value.sessionId)) throw new TypeError(QUESTION_CARD.malformed)
+    if (!isRecord(value) || !nonBlank(value.cardId) || !nonBlank(value.sessionId) || !validIssuer(value)) throw new TypeError(QUESTION_CARD.malformed)
     // A settled stub keeps only the id lists ask_user_withdraw reports from (absent on older stubs).
     if (value.settled === true && value.reply === undefined && value.outbox === undefined) {
       if (![value.answeredIds, value.skippedIds, value.withdrawnIds, value.approvedIds, value.usedApprovalIds].every(idList)
