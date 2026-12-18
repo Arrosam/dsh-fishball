@@ -586,8 +586,9 @@ keep their own paths. For a whole task it verifies the task's committed binding 
 a mismatch, an early marker with no reconstructible or valid intent, is kept unfinished. A later close (whole-task
 or step) never discards another task's unfinished journal: the earlier one is displaced into `closings` and stays
 held while the new close takes the `closing` slot; startup recovery finishes the current journal first and then
-promotes each displaced one independently. A re-close of the same task (for example a Project deletion's recovery
-re-closing its claimed task) supersedes and drops that task's own stale journal instead of displacing it. Recovery
+promotes each displaced one independently. Only a Project deletion's recovery re-closing its own claimed task
+supersedes (drops) that task's stale project-delete journal; any other earlier journal, including one of another
+operation on the same task, is displaced so its archive, notice or completion obligation is still settled. Recovery
 resumes only missing
 stages: an early marker re-checks card withdrawal through the idempotent `withdrawCards` call, stops only work
 bindings with no recorded stop, then commits the original decision through the shared intent apply/record/notice
