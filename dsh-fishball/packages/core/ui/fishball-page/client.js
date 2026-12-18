@@ -2176,7 +2176,10 @@ window.__ModuleLoader__.load({
         own(session.dispose)
         // The task board's report entry asks the page for the verified target it may show (U13); the
         // page remains the only owner of DSH selection and of the approved-view projection.
-        own(ctx.provide(PAGE.service, Object.freeze({ openTask: target => session.openTask(target) })))
+        const viewService = Object.freeze({ openTask: target => session.openTask(target) })
+        const provide = typeof ctx.provide === 'function' ? ctx.provide.bind(ctx)
+          : typeof ctx.reflect?.provide === 'function' ? (name, value) => ctx.reflect.provide(name, value) : null
+        if (provide) own(provide(PAGE.service, viewService))
         const statusLoad = mountStatusLoad(session, manager, gate)
         own(statusLoad.dispose)
         own(mountRemovals(ctx))
