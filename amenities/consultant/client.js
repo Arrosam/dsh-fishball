@@ -20,7 +20,7 @@ window.__ModuleLoader__.load({
       slot: Object.freeze({ row: 'plugins.row.config' }),
       // `<bundle>#<row>`: installed alone (its own bundle), or through fishball-core, whose patch inserts the row.
       rowKeys: Object.freeze(['fishball-consultant#fishball-consultant', 'fishball-core#fishball-consultant']),
-      /** The design's add-on order: heartbeat, consultant, task board, mail triage. */
+      /** The design's add-on order: heartbeat, consultant, task board. */
       addonOrder: 20,
       summaryView: 'summary',
       card: 'fb.card.consultant',
@@ -130,4 +130,4 @@ window.__ModuleLoader__.load({
     return { default: { name: ROW, apply } }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 01e2f856c9ffd305 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): edf4c74209d049a0 */
