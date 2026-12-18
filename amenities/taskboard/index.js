@@ -19,7 +19,7 @@ import { createModelPort } from './src/model.js'
 import { createSessions } from './src/sessions.js'
 import { createScheduler } from './src/scheduler.js'
 import { createService } from './src/service.js'
-import { newId, unpaused } from './src/board-context.js'
+import { newId, taskResumed, unpaused } from './src/board-context.js'
 import { registerPanels } from './src/panels.js'
 import { profileLanguage } from './src/language.js'
 import { createTools } from './src/tools.js'
@@ -49,6 +49,11 @@ function resumesBoard(message) {
   return items.some(({ origin, blocks }) => origin === WAKE_ORIGIN.cardAnswer && blocks
     && blocks[0] < blocks[1] && blocks[1] <= message.content.length)
 }
+
+/** Calls `resume()` for each message admitted in `agent`'s own Session that lifts an owner's Stop (resumesBoard). */
+const onResume = (agentCtx, agent, resume) => agentCtx.on(HOST.sessionEvent, (session, event) => {
+  if (event.type === HOST.userMessage && session === agent.session && resumesBoard(event.data)) resume()
+})
 
 export const name = NAMESPACE
 export { Config } from './src/config.js'
@@ -150,6 +155,15 @@ export async function apply(ctx, config) {
     })
     disposers.push(() => sourceChanged(undefined), () => scheduler.dispose())
     disposers.push(manager.onTurnEnd((fact) => { if (current()) void scheduler.evaluate(fact) }))
+    // Split task B05: each task Session's own turn ends (core's board-only member), for that task's follow-ups and Stop.
+    // A core without the member gives neither: its tasks are told once per edge (B04) and never re-nudged.
+    if (typeof instance[BOARD_QUEUE.member].onTaskTurnEnd === 'function') {
+      disposers.push(instance[BOARD_QUEUE.member].onTaskTurnEnd((fact) => { if (current()) void scheduler.evaluate(fact) }))
+    }
+    /** One Stop latch lifted by `change` (a board write); a lifted latch lets the board re-derive at once. */
+    const lift = (change) => void store.change(change).then(({ before, after }) => {
+      if (before !== after) void scheduler.evaluate()
+    }).catch((error) => logger.warn(SCHEDULE.factFailed, error?.code ?? error?.name))
     disposers.push(...registerPanels({ instance, current, store, onBoard, stateOf, now, logger, owner: () => bound, language }))
     const service = createService({ store, sessions, stateOf, scheduler, instance: current, model, now, limits })
     // First on the close queue, before any route or tool can start a close over its journal.
@@ -203,12 +217,7 @@ export async function apply(ctx, config) {
       const ownerWords = (exec) => ownerWordsOf(manager, exec)
       for (const tool of createTools({ service, isManager, notManager: { ok: false, code: CODE.notManager }, writeWatchHook, ownerWords })) agentCtx.tools.register(tool)
       registerPrompt(agentCtx, agent, store)
-      agentCtx.on(HOST.sessionEvent, (session, event) => {
-        if (event.type !== HOST.userMessage || session !== agent.session || managerScope() !== pollScope) return
-        if (resumesBoard(event.data)) void store.change(unpaused).then(({ before, after }) => {
-          if (before !== after) void scheduler.evaluate()
-        }).catch((error) => logger.warn(SCHEDULE.factFailed, error?.code ?? error?.name))
-      })
+      onResume(agentCtx, agent, () => { if (managerScope() === pollScope) lift(unpaused) })
       agentCtx.effect(() => () => {
         pollLifetime.abort()
         if (pollContext === pollScope) pollContext = undefined
@@ -216,17 +225,21 @@ export async function apply(ctx, config) {
       })
     }))
     // A task Session gets only its own operations (task-entries.js), each registered through core's guarded
-    // registration (S02), which requires and checks the caller's bound taskId. Without both members nothing is
-    // registered for tasks, since a task entry is never registered unguarded; the board still binds for main.
+    // registration (S02), which requires and checks the caller's bound taskId. Without the guard no task entry is
+    // registered, since a task entry is never registered unguarded; the board still binds for main.
     // Dynamic context is split by role too (split task B02): registerPrompt stays in main's setup only, because its
     // live board (every card's watch, dependencies and owner answers) and post-compaction memo reminder are
     // board-wide. A task gets no board context, so neither a request nor its first one after a compaction carries
     // another card; what it knows of the board is taskboard_read_own's answer about its own card.
     const { taskTools } = instance
-    if (typeof manager.registerTaskSetup === 'function' && typeof taskTools?.register === 'function') {
+    const guarded = typeof taskTools?.register === 'function'
+    if (typeof manager.registerTaskSetup === 'function') {
       disposers.push(manager.registerTaskSetup(NAMESPACE, (agentCtx, agent, identity) => {
         if (identity?.role !== HOST.role.task) return
-        for (const definition of taskEntries({ service, agent, identity })) taskTools.register(agentCtx.tools, definition)
+        if (guarded) for (const definition of taskEntries({ service, agent, identity })) taskTools.register(agentCtx.tools, definition)
+        // B05: the owner's own message or card answer admitted in this task's Session lifts that task's Stop latch only
+        // (main's rule, per Session): nothing in main's Session or another task's lifts it, nor does this lift main's.
+        onResume(agentCtx, agent, () => { if (current()) lift((doc) => taskResumed(doc, identity.taskId, identity.sessionId)) })
       }))
     }
 

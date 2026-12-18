@@ -5,10 +5,10 @@ import { unfinishedCount } from './board.js'
 import { reviewOf } from './reviews.js'
 import { armedWatch, publicWatch, savedWatches } from './watches.js'
 import { allowedTargets, lockView } from './rules.js'
-import { dueUnits, isUnstaffed, ownerStands } from './wake.js'
+import { dueUnits, isStopped, isUnstaffed, ownerStands } from './wake.js'
 import { libraryEntry, procedureView } from './procedures.js'
 import { HOOK, pendingHook } from './blocks.js'
-import { activeBindings, anyIn, sessionKey, sessionsOf, unitSessions } from './tasks.js'
+import { activeBindings, anyIn, sessionKey, sessionsOf, unitSessions, workersOf } from './tasks.js'
 import { projection } from './projects.js'
 
 const WAKE_STATE = Object.freeze({
@@ -32,7 +32,8 @@ function wakeOf(doc, task, sessions, step) {
   if (anyIn(own, SESSION_STATE.waiting)) return at(WAKE_STATE.waitingForOwner)
   if (anyIn(own, SESSION_STATE.running)) return at(WAKE_STATE.running)
   if (anyIn(own, SESSION_STATE.unknown)) return at(WAKE_STATE.unknown)
-  if (doc.paused) return at(WAKE_STATE.paused)
+  // The owner's Stop: main's pauses the whole board, a task's own (B05) only that task.
+  if (doc.paused || isStopped(doc, task.id)) return at(WAKE_STATE.paused)
   if (ownerWaits || due.length > 0) return at(due.some((item) => isUnstaffed(task, item, sessions)) ? WAKE_STATE.nextStep : WAKE_STATE.due)
   const watch = armedWatch(task)
   if (watch) return at(WAKE_STATE.waiting, watch.dueAt)
@@ -45,6 +46,8 @@ function wakeOf(doc, task, sessions, step) {
  */
 export function taskView(doc, task, { stateOf, projects = projection(doc) }) {
   const sessions = sessionsOf(doc, task.id, stateOf)
+  // Wakes read the workers the board's wakes are decided by (B05: never the task's own Session).
+  const workers = workersOf(doc, task, stateOf)
   const lock = lockView(task, sessions)
   // Host ownership and bookkeeping are not card fields. Only remote workers appear in sessions.
   const { taskSessionId: _owner, review: _privateReview, everAttached: _bookkeeping, statusAt: _statusAt, ...fields } = task
@@ -52,10 +55,10 @@ export function taskView(doc, task, { stateOf, projects = projection(doc) }) {
   return {
     // A task saved without a kind is work (constants/statuses.js taskKind).
     ...fields, kind: taskKind(task), project_path: projects.path(task.project_id), sessions, allowed: allowedTargets(task, sessions),
-    ...(task.procedure ? { procedure: procedureView(task.procedure, sessions, (step) => wakeOf(doc, task, sessions, step)) } : {}),
+    ...(task.procedure ? { procedure: procedureView(task.procedure, sessions, (step) => wakeOf(doc, task, workers, step)) } : {}),
     ...(review ? { review } : {}),
     ...(lock ? { lock } : {}),
-    wake: wakeOf(doc, task, sessions),
+    wake: wakeOf(doc, task, workers),
     activity: doc.activity[task.id] ?? [],
   }
 }

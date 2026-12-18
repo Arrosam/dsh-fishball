@@ -55,6 +55,12 @@ export function sessionsOf(doc, taskId, stateOf) {
     ...(binding.lastReport ? { lastReport: binding.lastReport } : {}),
   }))
 }
+/**
+ * The work sessions of `task` its wakes are decided by (split task B05): sessionsOf without the task's own task Session,
+ * which directs the work and is never its own worker, so its turns never count as the task being attended, running,
+ * waiting or unknown.
+ */
+export const workersOf = (doc, task, stateOf) => sessionsOf(doc, task.id, stateOf).filter((session) => session.sessionId !== task.taskSessionId)
 
 export function withActivity(doc, taskId, kind, text, at) {
   const list = [{ at, kind, text }, ...(doc.activity[taskId] ?? [])].slice(0, LIMITS.activity)

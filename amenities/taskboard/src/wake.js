@@ -197,6 +197,9 @@ export const dueUnits = ({ task, sessions }) => wokenUnits(task).filter((unit) =
 /** The committed instruction stands independently of whether its event has reached core. */
 export const ownerStands = (doc, task, unit = task) => awaitsFishball(task, unit) && doc.wakes[unit.id]?.owner !== undefined
 
+/** Whether the owner's Stop of `taskId`'s own turn is latched (split task B05, board-context.js taskStopped). */
+export const isStopped = (doc, taskId) => doc.wakes[taskId]?.paused != null
+
 /** The kind of a woken unit: the task (a watching task's fire, a resolved hook, a finished procedure, in_progress work) or a step by its status. */
 function kindOf(task, unit, own) {
   const attended = own.length > 0

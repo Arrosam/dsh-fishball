@@ -11,8 +11,8 @@ import { checkVersion, invalid, refusal } from './input.js'
 import { claimOf } from './projects.js'
 import { runOf } from './procedures.js'
 import { followsSteps } from './rules.js'
-import { anyIn, factAddress, hasTaskSession, sessionsOf, unitOf, unitSessions, withWakeActivity } from './tasks.js'
-import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, GROUP, isEligible, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
+import { anyIn, factAddress, hasTaskSession, unitOf, unitSessions, withWakeActivity, workersOf } from './tasks.js'
+import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, GROUP, isEligible, isStopped, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
 import { watchNoticeCurrent } from './watches.js'
 
 export const newId = (prefix) => prefix + randomUUID()
@@ -55,6 +55,30 @@ export function boardStore({ store, scheduler, now }) {
 /** The owner's resume (a message of theirs, or the settings route) lifts the Stop latch; nothing when not paused. */
 export const unpaused = (doc) => (doc.paused ? { doc: { ...doc, paused: null } } : {})
 
+/** `taskId`'s task when the board binds it to its own Session `sessionId`, else undefined. */
+const boundTask = (doc, taskId, sessionId) => doc.tasks.find((task) => task.id === taskId && hasTaskSession(task) && task.taskSessionId === sessionId)
+/** `doc` with `taskId`'s own wake record (`doc.wakes[taskId]`) changed by `change(record)`; an emptied record is removed. */
+function withTaskWake(doc, taskId, change) {
+  const { [taskId]: record, ...others } = doc.wakes
+  const next = change({ ...record })
+  return { ...doc, wakes: Object.keys(next).length ? { ...others, [taskId]: next } : others }
+}
+/**
+ * The owner's Stop of a task's own turn (split task B05): a latch on that task alone (`wakes[taskId].paused`, the shape
+ * of main's board-wide `doc.paused`), written only for the Session the board binds the task to. It is durable, so
+ * a repeated observation, another Session's turn end, the clock or re-mounting the board never lifts it; only the
+ * owner's own message or card answer admitted in that Session does (taskResumed). Main's pause stays board-wide.
+ */
+function taskStopped(doc, { taskId, sessionId }, at) {
+  if (!boundTask(doc, taskId, sessionId)) return doc
+  return withTaskWake(doc, taskId, (record) => ({ ...record, paused: { reason: PAUSE_REASON.ownerStop, at } }))
+}
+/** The owner's message or card answer admitted in `sessionId`, the Session the board binds `taskId` to, lifts that task's Stop latch (B05). */
+export function taskResumed(doc, taskId, sessionId) {
+  if (!boundTask(doc, taskId, sessionId) || !isStopped(doc, taskId)) return {}
+  return { doc: withTaskWake(doc, taskId, ({ paused: _lifted, ...record }) => record) }
+}
+
 /** Stable data only. The board never chooses a wake class, delivery time or message id. */
 const FACT = Object.freeze({
   source: Object.keys(WAKE_PRODUCER).find((id) => WAKE_PRODUCER[id] === WAKE_ORIGIN.board),
@@ -86,11 +110,34 @@ const eligible = (task, unit, sessions, owner) => (unit === task && followsSteps
  * Whether a unit's current wake went to its task's own Session (FACT_RECIPIENT.task): its derived edge (`wake.recipient`,
  * split task B04) or its standing owner instruction (`wake.owner.recipient`, L02: the owner's send-back). While it
  * stands, main's turn-end follow-ups and restart recovery leave that unit out: they would tell main about the task's own
- * work and, by taking over the unit's latest key, make the task's own undelivered copy obsolete. The task was told
- * once; nudging it again on its own lane is B05's, and recovering its lane after a restart S05's (by the Session's
- * actual progress, not by the admission recorded here).
+ * work and, by taking over the unit's latest key, make the task's own undelivered copy obsolete. The task is told once
+ * when the edge is derived and followed up only at its own Session's completed turn ends (B05, laneTurn); recovering its
+ * lane after a restart is S05's (by the Session's actual progress, not by the admission recorded here).
  */
 const toTaskOnly = (wake) => wake.recipient === FACT_RECIPIENT.task || wake.owner?.recipient === FACT_RECIPIENT.task
+/**
+ * The key of `turn` (a completed turn end: `{key, sessionId, taskId?}`) when it is the turn end of the lane a unit of
+ * `task` is followed up on, else undefined (split task B05). A unit main follows up on (`toTask` false) takes only
+ * main's turn ends (no `taskId`); a unit told to its task's own Session only that task's own turn ends, from the very
+ * Session the board binds it to. So no other Session's turn, main's or another task's, re-nudges a task: those would
+ * restart a task that is not idle, or one its owner stopped.
+ */
+const laneTurn = (task, turn, toTask) => (turn !== undefined && (toTask
+  ? turn.taskId === task.id && turn.sessionId === task.taskSessionId
+  : turn.taskId === undefined) ? turn.key : undefined)
+/**
+ * The follow-up of `task` at the turn end `key` (a turn's, or a restart recovery's) for its due `units`, addressed by
+ * `address` (main's when empty): it takes over each unit's pending and latest key, so an older queued one turns obsolete.
+ */
+function followUp({ wakes, facts }, task, key, units, address) {
+  if (key === undefined || units.length === 0) return
+  const noticeId = FACT.repeat(key, task.id)
+  for (const { id } of units) {
+    wakes[id].pendingKey = noticeId
+    wakes[id].latest = noticeId
+  }
+  facts[noticeId] = { noticeId, taskIds: [task.id], wake: true, turn: key, units, ...address }
+}
 /**
  * A derived edge told to main before its task's own Session was bound: S04 binds a new card only after the add commit,
  * which already derived the card's first edge. It is withdrawn and derived again for the task's Session, so main's
@@ -111,6 +158,8 @@ const misrouted = (task, wake) => hasTaskSession(task) && wake.edge !== undefine
  * A hold suspends an existing edge; releasing it cannot restart the queue's clock.
  * A task with its own Session gets each fact derived here there alone (B04), decided in the commit that records it
  * (the fact's and the edge's `recipient`), so a retried publication goes where the first attempt went.
+ * `turn`: a completed turn end (`{key, sessionId, taskId?}`, absent for any other evaluation): main's, or (B05) one task's
+ * own Session's; each follows up only the units of its own lane (laneTurn).
  */
 function derive(doc, { stateOf, held, newId, restart }, turn) {
   const wakes = { ...doc.wakes }
@@ -118,9 +167,10 @@ function derive(doc, { stateOf, held, newId, restart }, turn) {
   const current = new Set()
   const holds = held(doc)
   for (const task of doc.tasks) {
-    const sessions = sessionsOf(doc, task.id, stateOf)
+    const sessions = workersOf(doc, task, stateOf)
     const address = factAddress(task)
     const due = []
+    const ownDue = []
     const ownerKey = wakes[task.id]?.owner?.noticeId
     // Reopening a procedure already announces the task. Its newly open steps join main's
     // next follow-up, rather than starting separate turns alongside the instruction; a task
@@ -154,20 +204,25 @@ function derive(doc, { stateOf, held, newId, restart }, turn) {
         wake.dependency = { ...wake.dependency, pending: false }
       }
       if (!blocked && eligible(task, unit, own, wake.owner)) {
-        if (!wake.edge) {
+        const fresh = !wake.edge
+        if (fresh) {
           wake.edge = newId(SCHEDULE.notice.wake)
           Object.assign(wake, address)
-          // Main's new edges at its turn end join that turn's follow-up below; a task's never do, so it is told now.
-          if (address.recipient || (!turn && !reopening)) {
-            const noticeId = wake.edge
-            wake.pendingKey = noticeId
-            wake.latest = noticeId
-            facts[noticeId] = { noticeId, taskIds: [task.id], wake: true, units: [{ id, edge: noticeId }], ...address }
-          }
         }
-        if ((turn || !wake.pendingKey) && !toTaskOnly(wake)) {
-          if (wake.admission && restart.get(id) === wake.admission && !doc.paused) recovery ??= newId(SCHEDULE.notice.wake)
-          due.push({ id, edge: wake.edge })
+        const toTask = toTaskOnly(wake)
+        const ownTurn = laneTurn(task, turn, toTask)
+        // A new edge at a completed turn end of its own lane joins that turn's follow-up below; any other is told now
+        // (a reopened procedure's new edges for main wait for main's next follow-up instead).
+        if (fresh && ownTurn === undefined && (toTask || !reopening)) {
+          const noticeId = wake.edge
+          wake.pendingKey = noticeId
+          wake.latest = noticeId
+          facts[noticeId] = { noticeId, taskIds: [task.id], wake: true, units: [{ id, edge: noticeId }], ...address }
+        }
+        if (ownTurn !== undefined || (!toTask && !wake.pendingKey)) {
+          if (!toTask && wake.admission && restart.get(id) === wake.admission && !doc.paused) recovery ??= newId(SCHEDULE.notice.wake)
+          const lane = toTask ? ownDue : due
+          lane.push({ id, edge: wake.edge })
         }
       } else if (unit === task && followsSteps(task) && !wake.owner) {
         delete wake.edge
@@ -177,15 +232,9 @@ function derive(doc, { stateOf, held, newId, restart }, turn) {
       if (Object.keys(wake).length) wakes[id] = wake
       else delete wakes[id]
     }
-    const followUp = turn ?? recovery
-    if (followUp && due.length) {
-      const noticeId = FACT.repeat(followUp, task.id)
-      for (const { id } of due) {
-        wakes[id].pendingKey = noticeId
-        wakes[id].latest = noticeId
-      }
-      facts[noticeId] = { noticeId, taskIds: [task.id], wake: true, turn: followUp, units: due }
-    }
+    followUp({ wakes, facts }, task, laneTurn(task, turn, false) ?? recovery, due, {})
+    // Only filled at the task's own turn end (no restart recovery of a task's lane here: S05's).
+    followUp({ wakes, facts }, task, turn?.key, ownDue, address)
   }
   for (const id of Object.keys(wakes)) if (id.startsWith(ID.step) && !current.has(id)) delete wakes[id]
   return isDeepStrictEqual(wakes, doc.wakes) && isDeepStrictEqual(facts, doc.facts) ? doc : { ...doc, wakes, facts }
@@ -195,10 +244,14 @@ function derive(doc, { stateOf, held, newId, restart }, turn) {
  * Project only live causes. A missing edge is obsolete; a hold or unknown worker may pass, so
  * keep that member pending with its original deadline. All reads here are from the published
  * snapshot: the final check and presentation do not call the session service or storage.
+ * A record on the lane of a task its owner stopped (B05: latched, or `stopping` its Session while the latch is written)
+ * is held like every record while the board is paused: neither current nor obsolete.
  */
-function projection(doc, { stateOf, held }, available) {
+function projection(doc, { stateOf, held, stopping }, available) {
   const holds = held(doc)
-  const tasks = new Map(doc.tasks.map((task) => [task.id, { task, sessions: sessionsOf(doc, task.id, stateOf) }]))
+  const tasks = new Map(doc.tasks.map((task) => [task.id, { task, sessions: workersOf(doc, task, stateOf) }]))
+  const stopped = new Set(doc.tasks.filter((task) => hasTaskSession(task) && isStopped(doc, task.id)).map((task) => task.taskSessionId))
+  const laneHeld = ({ target }) => target?.sessionId !== undefined && (stopped.has(target.sessionId) || stopping(target.sessionId))
   function resolve(key, ref) {
     const [taskId] = ref.taskIds ?? []
     if (!taskId) return { ref, ready: true }
@@ -283,7 +336,7 @@ function projection(doc, { stateOf, held }, available) {
   const stands = (record, list) => doc.legacy?.[record.key]?.some((cause) => cause.wake)
     ? list.some(({ ref }) => ref.wake) : Boolean(list.length)
   return {
-    isCurrent: (record) => available() && !doc.paused && stands(record, runnable(record)),
+    isCurrent: (record) => available() && !doc.paused && !laneHeld(record) && stands(record, runnable(record)),
     isObsolete: (record) => available() && !stands(record, live(record)),
     /**
      * `siblings`: the board members of the same message (core's assembleWake), this one included. When they woke
@@ -371,8 +424,9 @@ function publisher({ store, manager, enqueueForTask, warn, setTimer, clearTimer 
     try {
       const events = group.map(boardEvent)
       const [first] = group
-      // A task's own fact (FACT_RECIPIENT.task) has no turn, so it is a group of one: it goes to its task's Session
-      // alone, never to main, and a refusal is retried there like any failed publication.
+      // A task's own fact (FACT_RECIPIENT.task) is a group of one: it has no turn, or (B05) its own Session's turn end,
+      // which follows up that task alone. It goes to its task's Session alone, never to main, and a refusal is retried
+      // there like any failed publication.
       if (first.recipient === FACT_RECIPIENT.task) await enqueueForTask(first.taskIds[0], events[0])
       else await manager.enqueueWake(first.turn ? events : events[0])
       if (!closed) await store.change((doc) => {
@@ -412,7 +466,8 @@ function publisher({ store, manager, enqueueForTask, warn, setTimer, clearTimer 
 
 /**
  * Bind after importBoardFacts. H calls evaluate() on bootstrap, hook/hold or worker changes,
- * and evaluate(fact) for each manager end. It waits for the board write only. O registers
+ * and evaluate(fact) for each manager end and (B05) each task Session's own turn end, whose fact names
+ * its `taskId` (core's `boardQueue.onTaskTurnEnd`). It waits for the board write only. O registers
  * wakeSource before dispatch and uses changed(view) to recheck, discarding obsolete (not held)
  * pending records. No manager lifecycle, idle or delivery operation belongs to this binding.
  */
@@ -428,7 +483,9 @@ export function createBoardFacts({ store, manager, enqueueForTask, stateOf, held
   }
   // Only recover admissions inherited from the previous binding, never a live turn.
   const restart = new Map(Object.entries(store.read().wakes).map(([id, wake]) => [id, wake.admission]))
-  const options = { stateOf, newId: issue, held: holds, restart }
+  // The task Sessions whose owner's Stop is being written (B05): their lanes are fenced at once, as main's is (pendingStop).
+  const stoppingLanes = new Set()
+  const options = { stateOf, newId: issue, held: holds, restart, stopping: (sessionId) => stoppingLanes.has(sessionId) }
   let pendingStop = false
   const available = () => !closed && !pendingStop && store.canWrite()
   const publications = publisher({ store, manager, enqueueForTask, warn, setTimer, clearTimer })
@@ -460,18 +517,22 @@ export function createBoardFacts({ store, manager, enqueueForTask, stateOf, held
     const end = fact && FACT.end(fact)
     if (end && seen.has(end)) return
     if (end) seen.add(end)
-    // Fence handoff synchronously, even if the Stop write has to wait behind another commit.
+    // Fence handoff synchronously, even if the Stop write has to wait behind another commit. A task's Stop fences and
+    // latches that task's own lane only; main's pauses the whole board.
     const stopping = fact?.outcome === TURN_OUTCOME.stopped
-    if (stopping) pendingStop = true
+    const taskId = fact?.taskId
+    if (stopping && taskId === undefined) pendingStop = true
+    else if (stopping) stoppingLanes.add(fact.sessionId)
     const { before, after } = await store.change((doc) => {
       if (closed) return {}
       if (stopping) {
-        return { doc: { ...doc, paused: { reason: PAUSE_REASON.ownerStop, at: now() } } }
+        return { doc: taskId === undefined ? { ...doc, paused: { reason: PAUSE_REASON.ownerStop, at: now() } } : taskStopped(doc, fact, now()) }
       }
-      const repeat = !doc.paused && fact?.outcome === TURN_OUTCOME.completed
-      return { doc: derive(doc, options, repeat ? end : undefined) }
+      const repeat = !doc.paused && fact?.outcome === TURN_OUTCOME.completed && (taskId === undefined || !isStopped(doc, taskId))
+      return { doc: derive(doc, options, repeat ? { key: end, sessionId: fact.sessionId, taskId } : undefined) }
     })
-    if (stopping) pendingStop = false
+    if (stopping && taskId === undefined) pendingStop = false
+    else if (stopping) stoppingLanes.delete(fact.sessionId)
     // A changed hold or worker observation need not have changed the document.
     if (after === before) refresh(store.read())
   }
