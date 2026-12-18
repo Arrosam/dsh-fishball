@@ -177,15 +177,28 @@ window.__ModuleLoader__.load({
         const closeIntent = ({ sessionId, deckId }) => ({ sessionId, deckId, close: true })
 
         /**
+         * The rounds this tab's own answers were just held in (taken with closed:false), by issuing Session: the frame's
+         * queuedCount can lag that reply, so a close also counts these. A round leaves once its close is answered or it is
+         * no longer open (roundOpen).
+         */
+        const heldHere = new Map()
+        /**
+         * The rounds known to hold answers, other than `first`'s issuer's (none: all): the frame's held counts and heldHere,
+         * each open round once.
+         */
+        function heldRounds(frame, first) {
+          const rounds = [...roundsOf(frame).filter((round) => round.queuedCount > 0), ...heldHere.values()]
+          return rounds.filter((round, at) => round.sessionId !== first?.sessionId && roundOpen(round, frame)
+            && rounds.findIndex((other) => other.sessionId === round.sessionId) === at)
+        }
+        /**
          * The rounds a close still has to send after the pending one (C03): core holds answers per issuer round (C02) and
-         * closes one round per request, so a close of the deck sends each listed round's close in turn, through the one
-         * pending slot (its Retry and replay unchanged). A round that holds nothing answers closed:false and stays open.
+         * closes one round per request, so a close of the deck sends each holding round's close in turn, through the one
+         * pending slot (its Retry and replay unchanged); a round holding nothing is not closed and stays as it is.
          * Memory only: a reload keeps the pending close (readPending), not the rest, whose held answers then wait,
          * counted in the queue line, for the next close.
          */
         let sweep = []
-        /** Every round the live frame names besides `first`'s issuer: the rest of a close that starts with `first`. */
-        const othersOf = (first, frame = liveFrame()) => roundsOf(frame).filter((round) => round.sessionId !== first.sessionId)
         function closeNext() {
           const { pending, posting, finishing } = store.get()
           if (pending || posting || finishing) return false
@@ -212,6 +225,7 @@ window.__ModuleLoader__.load({
           const reply = await kit.press(ASKS_UI.deckClose, { sessionId, deckId })
           if (store.get().pending !== pending) return accepted(reply)
           const done = accepted(reply)
+          if (done) heldHere.delete(sessionId)
           store.set({ finishing: false, pending: done ? null : pending,
             closedDecks: done && reply.body.closed ? closedWith(deckId) : store.get().closedDecks })
           return done ? closeNext() : false
@@ -253,6 +267,8 @@ window.__ModuleLoader__.load({
             if (taken || refused(reply)) {
               const pending = store.get().pending
               const closed = taken && reply.body.closed
+              if (closed) heldHere.delete(sessionId)
+              else if (taken) heldHere.set(sessionId, Object.freeze({ sessionId, deckId }))
               store.set({ pending: !closed && pending.close ? closeIntent(pending) : null,
                 closedDecks: closed ? closedWith(deckId) : store.get().closedDecks })
               // A refused card normally returns with its draft. If withdrawn during the post,
@@ -596,12 +612,12 @@ window.__ModuleLoader__.load({
         function close() {
           const { posting, pending, finishing, open, closing } = store.get()
           const frame = liveFrame()
-          if (closing || finishing || (!open && !pending && !queuedOf(frame))) return
+          if (closing || finishing || (!open && !pending && (frame === null || !heldRounds(frame).length))) return
           if (!frame) { hide(); return }
           if (!pending?.close) {
-            // The round in hand (an answer posting, or one kept for Retry) closes first, then every other listed round (sweep).
+            // The round in hand (an answer posting, or one kept for Retry) closes first, then every other holding round (sweep).
             const first = pending ?? posting
-            sweep = first ? othersOf(first, frame) : [...roundsOf(frame)]
+            sweep = heldRounds(frame, first)
             if (first) store.set({ pending: { ...(pending ?? closeIntent(first)), close: true } })
           }
           if (posting) return
@@ -622,8 +638,9 @@ window.__ModuleLoader__.load({
          */
         function closeHeldRound(round) {
           const state = store.get()
-          if (state.posting || state.finishing || failedOf(state) || liveFrame() === null) return
-          sweep = [round, ...othersOf(round)]
+          const frame = liveFrame()
+          if (state.posting || state.finishing || failedOf(state) || frame === null) return
+          sweep = [round, ...heldRounds(frame, round)]
           void closeNext()
         }
 
@@ -1313,8 +1330,9 @@ window.__ModuleLoader__.load({
           // The expanded card (expandedKeyOf), never a front of the window's own reckoning.
           const front = shown.find((entry) => entry.key === expandedKeyOf(state))
           const frontKey = front?.key
-          // A closed round locks only its own issuer's cards (C03): another issuer's front card stays answerable.
-          const locked = stale || state.closing || !frame.deckId || state.closedDecks.includes(front?.deckId) || state.pending !== null || state.finishing
+          // A closed round, or none named yet, locks only its own issuer's cards (C03): another issuer's card stays answerable.
+          const roundLocked = front?.answerable === true && (!front.deckId || state.closedDecks.includes(front.deckId))
+          const locked = stale || state.closing || !frame.deckId || roundLocked || state.pending !== null || state.finishing
           // A projected review owns a question slot; a contributed review uses the owner's chat.
           // Until the composer is rebound, never show the previous slot's draft on the new front.
           const text = deck.boundTo(front?.row ? ASKS_UI.home : frontKey) ? composer.draft : ''

@@ -31,38 +31,42 @@ window.__ModuleLoader__.load({
       const contributedRows = (rows) => (Array.isArray(rows) ? rows : [])
         .filter((row) => typeof row?.id === 'string' && typeof row.source === 'string' && typeof row.title === 'string')
 
-      /**
-       * The issuer rounds `frame` names (C02 `decks`: `{sessionId, taskId?, deckId, queuedCount}`, main's and each task's
-       * while it has a listed open question or held answers); none for a frame without them (the placeholder before one).
-       */
       const NO_ROUNDS = Object.freeze([])
-      const roundsOf = (frame) => (Array.isArray(frame?.decks) ? frame.decks : NO_ROUNDS)
       /**
-       * The current round id of the issuing Session `sessionId` in `frame`, or null: its round in `decks`, else, for main,
-       * the frame's own `deckId` (core names main's round even while it lists and holds nothing). A Session is one issuer
+       * The issuer rounds `frame` names, each `{sessionId, taskId?, deckId, queuedCount}`: C02's `decks` (main's and each
+       * task's while it has a listed open question or held answers), plus main's round from the frame's own `deckId` and
+       * `queuedCount` when `decks` leaves it out (core names main's round even while it lists and holds nothing).
+       */
+      function roundsOf(frame) {
+        const decks = Array.isArray(frame?.decks) ? frame.decks : NO_ROUNDS
+        const main = frame?.managerSessionId
+        if (!main || !frame.deckId || decks.some((round) => round.sessionId === main)) return decks
+        return [...decks, Object.freeze({ sessionId: main, deckId: frame.deckId, queuedCount: frame.queuedCount ?? 0 })]
+      }
+      /**
+       * The current round id of the issuing Session `sessionId` in `frame` (roundsOf), or null. A Session is one issuer
        * (core's issuerOfSession), so the Session alone finds its round.
        */
-      const roundIdOf = (frame, sessionId) => roundsOf(frame).find((round) => round.sessionId === sessionId)?.deckId
-        ?? (sessionId === frame?.managerSessionId ? frame.deckId ?? null : null)
+      const roundIdOf = (frame, sessionId) => roundsOf(frame).find((round) => round.sessionId === sessionId)?.deckId ?? null
       /** The answers `frame` says are held, over every issuer's round (the queue line's count). */
       const queuedOf = (frame) => roundsOf(frame).reduce((sum, round) => sum + (Number.isSafeInteger(round.queuedCount) ? round.queuedCount : 0), 0)
 
       /**
        * The deck's entries for `sessionId` (the manager's conversation only: the page's access rule), in arrival order:
-       * every pending question of every open card of every current issuer the frame lists, main's and each task's (C03),
+       * every pending question of every open card of every issuer the frame lists, main's and each task's (C03),
        * then the contributed rows. An entry's `deckId` is its card's issuer's round (C02), the round its answer is posted
-       * and its close sent under, never the page's; a card whose issuer's round the frame does not name could not be
-       * answered, so it is not drawn.
+       * and its close sent under, never the page's; null while the frame names no round for that issuer, when the card is
+       * shown but locked (the deck posts nothing without a round).
        */
       function entriesOf(frame, sessionId) {
         if (!sessionId || sessionId !== frame.managerSessionId) return []
-        const cards = frame.cards.flatMap((card) => {
-          const deckId = isOpenQuestion(card) ? roundIdOf(frame, card.sessionId) : null
-          return deckId ? [{ card, deckId }] : []
-        }).sort((a, b) => a.card.askedAt - b.card.askedAt)
-        const questions = cards.flatMap(({ card, deckId }) => card.questions.map((question, index) => Object.freeze({
+        // An issuer is main (this conversation's Session) or a task (a card naming its taskId, C01); a card of any other
+        // Session (a former manager's) is neither, as core lists none.
+        const cards = frame.cards.filter((card) => isOpenQuestion(card) && (card.sessionId === sessionId || typeof card.taskId === 'string'))
+          .sort((a, b) => a.askedAt - b.askedAt)
+        const questions = cards.flatMap((card) => card.questions.map((question, index) => Object.freeze({
           key: keyOf(card.cardId, question.id), kind: kindOf(card, question), title: titleOf(card), card, question,
-          index, of: card.questions.length, answerable: true, deckId,
+          index, of: card.questions.length, answerable: true, deckId: roundIdOf(frame, card.sessionId),
         })))
         const rows = contributedRows(frame.rows).map((row) => Object.freeze({
           key: keyOf(row.source, row.id), kind: K.review, title: row.title, row, index: 0, of: 1, answerable: false,
