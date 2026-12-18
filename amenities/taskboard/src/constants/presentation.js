@@ -115,4 +115,6 @@ export const LOG = Object.freeze({
   /** The reason, then which model-port check refused the reply (`noField` when none named one). */
   updateFailed: 'task board step judge handed the step to Fishball (%s; check %s)', noField: 'none',
   coreMissing: 'fishball-core-missing: the task board is Fishball\'s and stays inert without a compatible fishball-core',
+  /** A main setup called without core's role identity (a core before split task S03): the board tools stay unmounted. */
+  roleSetupMissing: 'role-setup-missing: fishball-core gave the task board\'s setup no main identity, so its tools are not mounted; update fishball-core',
 })

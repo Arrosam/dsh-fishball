@@ -214,15 +214,18 @@ this order: another Agent than the setup's, or a `taskId` that is not exactly th
 `task-not-owned`; any argument other than `taskId` and its declared fields (the main tools' card selector `id`, a
 self-declared manager flag) is `invalid-input` naming it; a `status` of `done` or `dropped` is
 `SELF_CLOSE_NOT_ALLOWED`. The operation then sees `{taskId, …declared fields}` only. An operation may not declare
-`taskId` or `id` (a TypeError at setup).
+`taskId` or `id` (a TypeError at setup). The board needs a fishball-core with role setup (S03): without an identity
+its main setup mounts nothing and logs `role-setup-missing`, and without `registerTaskSetup` and `taskTools` it
+registers nothing for tasks.
 
 | Operation | Main | Task |
 |---|---|---|
 | Read the whole board or filter it (`taskboard_read`) | yes | no (own card: B02) |
 | Create tasks, Projects, procedures, memos (`taskboard_add`, `_project`, `_procedure`, `_memo`) | yes | no |
-| Update any task (`taskboard_update`), incl. done/dropped | yes | no (own block: B03; own note append: B06) |
+| Update any task (`taskboard_update`), incl. done and dropped under §3.1 (an `awaiting_review` task is approved by the owner only) | yes | no (own block: B03; own note append: B06) |
 | Request acceptance (`awaiting_review` with a review) | yes | no (own submit: L02) |
-| Approve, send back, drop, reopen, delete a Project (owner routes) | no | no |
+| Drop a task (`taskboard_update` dropped), delete a Project (`taskboard_project` delete with `confirm_token`) | yes | no |
+| Approve a review, send back, reopen (the owner's HTTP routes only) | no | no |
 | Attach / detach any session (`taskboard_attach`, `_detach`) | yes | no (own work sessions via core: W01) |
 | Steps (`taskboard_step`), watch hooks (`taskboard_write_watch_hook`) | yes | no (own watch: A02) |
 

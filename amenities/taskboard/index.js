@@ -189,7 +189,8 @@ export async function apply(ctx, config) {
     // Board authority by role (split task B01): the role is the identity core initialised the Session with, never a
     // tool argument. Only main gets the management surface; a callback for any other identity mounts nothing.
     disposers.push(manager.registerSetup(NAMESPACE, (agentCtx, agent, identity) => {
-      if (identity?.role !== HOST.role.main) return
+      // Fail closed: mounting is refused rather than guessed, and logged so an outdated core is visible.
+      if (identity?.role !== HOST.role.main) return void logger.warn(LOG.roleSetupMissing)
       // Frames carry the manager session id; the board itself is instance-scoped.
       notifyChanged()
       const pollLifetime = new AbortController()
@@ -213,8 +214,8 @@ export async function apply(ctx, config) {
       })
     }))
     // A task Session gets only its own operations (task-entries.js), each registered through core's guarded
-    // registration (S02), which requires and checks the caller's bound taskId. A core without either member has no
-    // task Sessions to serve, so the board binds without them.
+    // registration (S02), which requires and checks the caller's bound taskId. Without both members nothing is
+    // registered for tasks, since a task entry is never registered unguarded; the board still binds for main.
     const { taskTools } = instance
     if (typeof manager.registerTaskSetup === 'function' && typeof taskTools?.register === 'function') {
       disposers.push(manager.registerTaskSetup(NAMESPACE, (agentCtx, agent, identity) => {
