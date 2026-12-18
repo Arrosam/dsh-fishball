@@ -26,9 +26,12 @@ import { installModelSelection } from '@deepseek-ai/dsh-agent'
 export const TASK_SESSION = Object.freeze({
   /** Core's task preset (cordis.patch.yml); never the default, which stays main's `fishball`. */
   preset: 'fishball-task',
-  /** Recognisable beside the manager's `session-fishball-` logs, and never one of them. */
+  /**
+   * Recognisable beside the manager's `session-fishball-` logs. It extends that prefix, so neither
+   * prefix classifies a Session: the manager is the id its record names (manager/session.js).
+   */
   sessionPrefix: 'session-fishball-task-',
-  services: Object.freeze({ agents: 'agents', agentPresets: 'agentPresets', defaultModel: 'agentDefaultModel' }),
+  services: Object.freeze({ agents: 'agents', agentPresets: 'agentPresets', defaultModel: 'agentDefaultModel', fs: 'fs' }),
   error: Object.freeze({ unavailable: 'task-session-unavailable' }),
   message: Object.freeze({
     prefix: 'fishball task session: ',
@@ -58,7 +61,8 @@ function usage(message) { return new TypeError(TASK_SESSION.message.prefix + mes
  *   context (DSH binds an Agent's lifecycle to the context that calls `agents.create`).
  * @param {object} options
  * @param {() => ({provider: string, model: string, reasoningEffort?: string}|undefined)} options.model
- *   - main's current model (the manager session's `currentModel`). Undefined follows DSH's default.
+ *   - main's current model (the manager session's `currentModel`). Undefined or null follows DSH's
+ *   default, read from `agentDefaultModel`, which every DSH launcher provides as DSH's controller assumes.
  * @returns {Readonly<{create(request: {cwd: string}): Promise<{sessionId: string, handle: object}>}>}
  *   `create` makes one new Session per call and may be called concurrently. It resolves to the
  *   new id and DSH's AgentHandle (`handle.agent.id === sessionId`; `handle.dispose()` tears it
@@ -98,22 +102,33 @@ export function createTaskSessions(ctx, options) {
     }
   }
 
+  /**
+   * Make the directory and return the spelling the header records, as DSH's controller does for an
+   * ordinary session (`createAgent`/`canonical`): DSH groups Sessions by the canonical path, so a
+   * symlinked or `..` spelling must not reach the header (dsh-session SessionHeader.cwd).
+   */
+  async function ensureDirectory(cwd) {
+    await mkdir(cwd, { recursive: true })
+    const fs = ctx.get(TASK_SESSION.services.fs)
+    return fs === undefined ? cwd : fs.processPath(await fs.resolve(cwd))
+  }
+
   async function create(request) {
     const cwd = request?.cwd
     if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) throw usage(TASK_SESSION.message.cwd)
     const { agents, presets } = requireServices()
     // Read once, before any await, so the task starts on the model main runs at the request.
     const selection = model()
-    // As DSH's controller does for an ordinary session: the header records an existing directory.
-    await mkdir(cwd, { recursive: true })
+    // Resolved before the directory is made, as DSH's controller does: a missing preset leaves nothing.
     const presetId = (await presets.resolve(TASK_SESSION.preset)).id
+    const recordedCwd = await ensureDirectory(cwd)
     const sessionId = TASK_SESSION.sessionPrefix + randomUUID()
     // Only the metadata this Session needs: no parentSession, seed or fork marker, so it starts
     // blank with no lineage to main or another task (§41.1).
     const handle = await agents.create({
       sessionId,
-      meta: { cwd, agentPreset: presetId },
-      agentOptions: selection === undefined ? followDefault() : { ...selection },
+      meta: { cwd: recordedCwd, agentPreset: presetId },
+      agentOptions: selection == null ? followDefault() : { ...selection },
       setup: async (agentCtx) => {
         installModelSelection(agentCtx)
         await presets.mount(agentCtx, presetId)
