@@ -145,6 +145,19 @@ export interface FishballInstance extends FishballTargetBound {
    * blank task id is `wake-invalid`. `restoreInput(taskId, restore = true)` is board-only too: `true` returns the held
    * same-generation foreign input on a refused or overtaken close, `false` discards it when the close stands; a
    * non-boolean `restore` is `wake-invalid`.
+   * L06 additive `stopActivity(taskId)`: board-only (same traced caller check); stops the task's original Session's
+   * current live activity (a running Agent is cancelled with a hook cause and its inbox discarded, then idleness is
+   * awaited) without starting a turn, and answers `{ok: true, taskId, sessionId, stopped}`: `stopped` true when a
+   * running Agent was cancelled, false for an idle or cold Session; `sessionId` is null when the task has no bound
+   * Session or its Session is cold (no live Agent), and the bound Session id when a live Agent answered.
+   * `archiveTask(taskId)`: board-only; first retires this task generation's pending wake records and awaiting
+   * continuation in core's wake queue (stamped with `{taskId, generation}`; other tasks, generations and main stay),
+   * then force-archives the task's original Session through DSH's native `workspaceRegistry.archiveSession(sessionId,
+   * {stopActivity: true})` and reports whether DSH's `archivedSessionIds` now names it: `{ok: true, taskId, sessionId,
+   * generation, cleared: {pending, continuation}, archive: {attempted, archived, code?}}`; a rejected/failed archive or
+   * a missing id in the archive list is `archived: false` with a code, and no registry or no bound Session is
+   * `attempted: false`. Both validate a non-blank task id (`wake-invalid` otherwise) and refuse a non-board caller
+   * `wake-invalid` before any read or effect.
    */
   readonly taskSessions?: {
     /** S04a: deterministic reserved Session id of one item (`requestId`, `position`) of one host request; pure. */
@@ -152,6 +165,15 @@ export interface FishballInstance extends FishballTargetBound {
     create(request: { readonly taskId: string; readonly brief: readonly TaskBriefBlock[] }): Promise<{ readonly sessionId: string; readonly handle: { readonly agent: { readonly id: string }; dispose(): Promise<void> } }>
     withdrawInput?(taskId: string): number
     restoreInput?(taskId: string, restore?: boolean): number
+    stopActivity?(taskId: string): Promise<{ readonly ok: true; readonly taskId: string; readonly sessionId: string | null; readonly stopped: boolean }>
+    archiveTask?(taskId: string): Promise<{
+      readonly ok: true
+      readonly taskId: string
+      readonly sessionId: string | null
+      readonly generation: number
+      readonly cleared: { readonly pending: number; readonly continuation: boolean }
+      readonly archive: { readonly attempted: boolean; readonly archived: boolean; readonly code?: string }
+    }>
     /**
      * S04a: reentrant handoff of one journaled item under its reserved `sessionId` (`reserve` of the same
      * `requestId`/`position`). It reads the actual Session store and history: an admitted brief (its exact

@@ -3,7 +3,7 @@
  * set (contract §3–§4). Task operations live here; closes, owner decisions, procedures and Projects
  * are their own services, each given only the interfaces it needs.
  */
-import { CLOSE, END_REASON } from './constants/closes.js'
+import { CLOSE, CLOSE_SOURCE, END_REASON } from './constants/closes.js'
 import { HOST, ROUTE } from './constants/host.js'
 import { ID } from './constants/persistence.js'
 import { SCHEDULE } from './constants/scheduling.js'
@@ -408,8 +408,12 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     // Refused in the commit (the task changed meanwhile): the sessions' handling stands and the notice names it.
     const done = await closes.closeApplying({
       taskId: args.id, reason: CLOSE.reason.fishball, endReason: END_REASON.closed, noticePrefix: SCHEDULE.notice.close, apply, notice: closeNotice,
+      source: args.status === STATUS.dropped ? CLOSE_SOURCE.toolDrop : CLOSE_SOURCE.toolDone,
     })
-    return { ok: true, revision: done.revision, task: taskOut(args.id), sessions: sessionsOut(done.results) }
+    return {
+      ok: true, revision: done.revision, task: taskOut(args.id), sessions: sessionsOut(done.results),
+      ...(done.taskSession === undefined ? {} : { taskSession: done.taskSession }),
+    }
   }
 
   async function settings(body) {

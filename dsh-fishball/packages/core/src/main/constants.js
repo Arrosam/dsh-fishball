@@ -93,6 +93,7 @@ export const MAIN = Object.freeze({
     resume: 'resuming pending notices',
     taskTurnEnd: 'publishing a task turn end',
     taskResume: 'resuming a task session',
+    taskWakeRetire: 'retiring a closing task session\'s wakes',
     questionRecovery: 'recovering pending question replies',
     model: 'applying Fishball\'s model',
     id: 'applying Fishball\'s id setting',

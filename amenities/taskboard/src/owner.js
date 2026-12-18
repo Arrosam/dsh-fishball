@@ -3,7 +3,7 @@
  * and Reopen. Drop and Approve run through the shared close; a review decision is verified against
  * freshly refreshed workers.
  */
-import { APPROVE, END_REASON, OWNER } from './constants/closes.js'
+import { APPROVE, CLOSE_SOURCE, END_REASON, OWNER } from './constants/closes.js'
 import { ACTIVITY, TEXT } from './constants/presentation.js'
 import { PROCEDURE } from './constants/procedures.js'
 import { SCHEDULE } from './constants/scheduling.js'
@@ -50,16 +50,19 @@ const notAllowed = (task, to, hint, code = TRANSITION_CODE.notAllowed) => transi
 /** The parts in which the owner's closes differ; `from(task)` is checked before any stop and again in the commit. */
 const OWNER_CLOSE_KIND = Object.freeze({
   drop: Object.freeze({
+    source: CLOSE_SOURCE.ownerDrop,
     reason: OWNER.reason, endReason: END_REASON.dropped, from: (task) => !isClosed(task), to: ALLOWED.drop, hint: OWNER.hint.closed,
     activity: OWNER_TEXT.dropActivity, notice: OWNER_TEXT.dropNotice, overtaken: OWNER_TEXT.dropOvertaken,
   }),
   // Approve decides a review, so it is checked like Send back (a running or waiting worker refuses it) plus the version.
   approve: Object.freeze({
+    source: CLOSE_SOURCE.ownerApprove,
     reason: APPROVE.reason, endReason: END_REASON.closed, from: (task) => task.status === STATUS.awaitingReview, to: ALLOWED.approve, hint: APPROVE.hint.notAwaiting,
     procedureHint: APPROVE.hint.procedureIncomplete, activity: OWNER_TEXT.approveActivity, overtaken: OWNER_TEXT.approveOvertaken,
   }),
   // A step review's Approve (the owner, Q8): the same route and checks, but it ends the step, not the task.
   approveStep: Object.freeze({
+    source: CLOSE_SOURCE.ownerApproveStep,
     reason: PROCEDURE.reason, endReason: END_REASON.closed, to: ALLOWED.approve, hint: APPROVE.hint.stepNotInReview,
     activity: OWNER_TEXT.stepApproveActivity, overtaken: OWNER_TEXT.approveOvertaken,
   }),
@@ -172,7 +175,7 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
   async function ownerClose(close, args, decision) {
     let refused
     const done = await closes.closeTask({
-      taskId: args.taskId, reason: close.parts.reason, endReason: close.parts.endReason, noticePrefix: SCHEDULE.notice.owner,
+      taskId: args.taskId, reason: close.parts.reason, endReason: close.parts.endReason, noticePrefix: SCHEDULE.notice.owner, source: close.parts.source,
       ownerApproval: close.ownerApproval, select: close.selector(board.read(), args),
       check: async (doc) => {
         if (!decision) return close.check(doc, args)
@@ -208,7 +211,7 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
       if (!refused) throw close.refusal(task, sessions)
       throw sessions.length ? transitionError({ ...refusalValue(refused), sessions }) : refused
     }
-    return { ok: true, revision: done.revision, task, sessions }
+    return { ok: true, revision: done.revision, task, sessions, ...(done.taskSession === undefined ? {} : { taskSession: done.taskSession }) }
   }
 
   function approve(body) {
