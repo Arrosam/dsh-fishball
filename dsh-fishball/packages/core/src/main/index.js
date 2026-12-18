@@ -291,7 +291,7 @@ export async function apply(ctx, config) {
     if (typeof tools?.register !== 'function') throw new TypeError(MAIN.text.workToolsService)
     return targets.mountWork({ register: (definition) => taskTools.register(tools, definition) })
   }
-  // 5. Contributions. Each is one X2 registration: only the manager's scope receives it.
+  // 5. Contributions. Each is one X2 registration: only its role's scope receives it (main's, or each task's).
   // A tool registered through the agent's own `tools` goes with the X2 fiber (dsh-tools traces the
   // caller); every target's façade re-registers on its `tools/list`, so the mount's disposer is an
   // effect of that fiber.
