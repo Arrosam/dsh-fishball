@@ -19,15 +19,18 @@
  * resolved once and recorded in the header (`meta.agentPreset`), and setup installs DSH's
  * model-switch notice before mounting the preset. The preset is always Fishball's task preset
  * (core's cordis.patch.yml `preset-fishball-task`): it mounts the task tool root
- * (fishball-core/task-tool-registry, F04a), main's read-only file tools (`read`, `read_image`; T06, so the
- * task can open the files and images its brief carries) and DSH's built-in compaction, and nothing else adds
- * compaction here. Fishball's keep-warm heartbeat and its cooling compaction attach through the
- * manager's setup only (fishball-heartbeat `manager.registerSetup`), so a task never gets them.
+ * (fishball-core/task-tool-registry, F04a), the file tools `read`, `read_image` (T06, so the task can open
+ * the files and images its brief carries) and `write`, DSH's command tool (A03) and DSH's built-in compaction,
+ * and nothing else adds compaction here. The Session alone is switched to workspace-write here, so its writes
+ * and commands are confined to its own folder. Fishball's keep-warm heartbeat and its cooling compaction
+ * attach through the manager's setup only (fishball-heartbeat `manager.registerSetup`), so a task never gets
+ * them.
  */
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
+import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 import { isTaskId } from './roles.js'
 import { TASK_BRIEF } from '../../contracts/constants.js'
 
@@ -39,6 +42,14 @@ export const TASK_SESSION = Object.freeze({
    * prefix classifies a Session: the manager is the id its record names (manager/session.js).
    */
   sessionPrefix: 'session-fishball-task-',
+  /**
+   * The task Session's own DSH file-sandbox mode (A03, §41.3): the task writes and runs its check script in
+   * its folder (the Session's cwd, DSH's workspace-write boundary). Recorded on this Session only, so the
+   * deployment default and main (manager/session.js) stay read-only. The boundary is whatever `cwd` the
+   * caller passes; it is the task's own folder because the one caller, task-handoff.js, passes
+   * `<home>/fishball/tasks/<taskId>`. A new caller must keep the cwd per task.
+   */
+  sandbox: 'workspace-write',
   services: Object.freeze({ agents: 'agents', agentPresets: 'agentPresets', defaultModel: 'agentDefaultModel', fs: 'fs' }),
   /** The same code a handoff answers without a binding port (contracts TASK_BRIEF): one task-session refusal. */
   error: Object.freeze({ unavailable: TASK_BRIEF.refusal.unavailable }),
@@ -157,6 +168,11 @@ export function createTaskSessions(ctx, options) {
       agentOptions: selection == null ? followDefault() : { ...selection },
       setup: async (agentCtx, agent) => {
         installModelSelection(agentCtx)
+        // Logged once at creation, as the manager's own mode is: DSH folds the 'sandbox/mode' event from the log
+        // on every resume, so a restarted task keeps it and nothing appends it again. It must precede
+        // 'agent/created', where DSH's permission presets pin the deployment's read-only default into a Session
+        // that has no mode yet.
+        setSandboxMode(agent.session, TASK_SESSION.sandbox)
         await presets.mount(agentCtx, presetId)
         await setup(agentCtx, agent, { taskId })
       },

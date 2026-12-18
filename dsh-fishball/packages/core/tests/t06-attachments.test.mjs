@@ -1,16 +1,17 @@
 /**
  * T06 (carry truly usable attachments into the task), fishball-core's half on a booted DSH with core: the task preset
- * gives a task Session main's read-only file tools (R1), the task tool root lets `read` and `read_image` through while it
+ * gives a task Session main's file read tools (R1; A03 adds write and the shell tool), the task tool root lets `read` and `read_image` through while it
  * keeps its denials (R2), and the brief a board hands to taskSessions.create reaches the task Agent as one follow-up whose
  * content is the brief itself, image and file blocks included (R4). Attachments are REAL: saved through DSH's own
  * attachment store, so a task can follow the handle DSH projects and read the stored copy. Written from the split task's
  * requirements only; core's src/ is a black box (the patch file is read as DSH parses it).
  *
  * Requirement facts restated:
- * - R1 Row 'preset-fishball-task' (preset id 'fishball-task') mounts '@deepseek-ai/dsh-tool-fs' with exactly main's
- *   file-tool config {read: true, readImage: true, write: false, edit: false}, the task root
- *   'fishball-core/task-tool-registry' and main's built-in compaction group; no write, edit, ask-user or other tool
- *   plugin. Main's preset 'fishball' is unchanged (its rows as of 8ab532e3a, before T06).
+ * - R1 Row 'preset-fishball-task' (preset id 'fishball-task') mounts '@deepseek-ai/dsh-tool-fs' with read and readImage
+ *   on (T06: the task can open what the owner attached), the task root 'fishball-core/task-tool-registry' and main's
+ *   built-in compaction group; no ask-user or other tool plugin. A03 (DESIGN §41.3) supersedes T06's read-only file
+ *   tools: the same dsh-tool-fs row now has write on and edit off, and DSH's shell tool row runs on this platform
+ *   (dsh-tool-bash; dsh-tool-pwsh on win32). Main's preset 'fishball' is unchanged (its rows as of 8ab532e3a, before T06).
  * - R2 In a task scope 'read' and 'read_image' are declared and executable; 'ask_user_question' and main root's
  *   denials (run_code, subagents, agent messaging, skill, CUA) stay denied.
  * - R4 create({taskId, brief}) with image and file blocks: the one follow-up handed to the task Agent is {role 'user',
@@ -36,7 +37,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
 import { bootCore } from './support/core-world.mjs'
-import { corePatchRows } from './support/core-static.mjs'
+import { corePatchRows, resolvedWith } from './support/core-static.mjs'
 import { T06, assertDurable, emptyFilePart, filePart, imagePart, text } from './t06/data.mjs'
 
 const F = Object.freeze({
@@ -45,9 +46,15 @@ const F = Object.freeze({
   preset: Object.freeze({ task: 'fishball-task', main: 'fishball', module: '@deepseek-ai/dsh-agent-preset' }),
   fs: '@deepseek-ai/dsh-tool-fs', taskRoot: 'fishball-core/task-tool-registry', group: 'cordis:group',
   readOnly: Object.freeze({ read: true, readImage: true, write: false, edit: false }),
-  /** DSH tool plugins a task preset must not mount (write/edit come only through dsh-tool-fs, which is read-only). */
+  /** A03: the task's file tools: T06's reads kept, write on, edit (and so apply_patch) off. */
+  taskFs: Object.freeze({ read: true, readImage: true, write: true, edit: false }),
+  /** A03: DSH's shell tool plugin rows; the platform's own runs, the other (when listed) is disabled here. */
+  shellRows: Object.freeze({ own: process.platform === 'win32' ? '@deepseek-ai/dsh-tool-pwsh' : '@deepseek-ai/dsh-tool-bash', other: process.platform === 'win32' ? '@deepseek-ai/dsh-tool-bash' : '@deepseek-ai/dsh-tool-pwsh' }),
+  /** DSH tool plugins a task preset must not mount besides dsh-tool-fs and the platform shell row (A03). */
   toolPrefix: '@deepseek-ai/dsh-tool-', askUser: '@deepseek-ai/dsh-tool-ask-user',
-  tools: Object.freeze({ read: 'read', readImage: 'read_image', write: 'write', edit: 'edit', ask: 'ask_user_question' }),
+  tools: Object.freeze({ read: 'read', readImage: 'read_image', write: 'write', edit: 'edit', applyPatch: 'apply_patch', ask: 'ask_user_question' }),
+  /** A03 (DESIGN §41.3): DSH's shell tool, `bash` (`pwsh` on win32, DSH's convention); a task declares it, main never. */
+  shell: process.platform === 'win32' ? 'pwsh' : 'bash',
   /** Main root's denials a task scope keeps (S01/F04a) besides ask_user_question. */
   rootDenied: Object.freeze(['run_code', 'subagent', 'subagent_fork', 'list_agents', 'send_message', 'wait_agent', 'skill', 'cua']),
   brief: Object.freeze({ kind: 'fishball-task-brief', idPrefix: 'fb_brief_', role: 'user', runtimeKind: 'runtime-context' }),
@@ -85,7 +92,7 @@ function onlyRow(rows, id) {
   return plain(found[0])
 }
 
-test('T06-R1 EP patch: preset-fishball-task (id fishball-task) mounts dsh-tool-fs {read, readImage on; write, edit off} exactly as main does, the task root and main\'s compaction group, and nothing else', async () => {
+test('T06-R1 + A03 EP/DT patch: preset-fishball-task (id fishball-task) mounts dsh-tool-fs {read, readImage on (T06); write on, edit off (A03)}, the platform shell tool row, foreground only (A03), the task root and main\'s compaction group, and nothing else', async () => {
   const top = await insertedTop()
   const task = onlyRow(top, F.row.task)
   const main = onlyRow(top, F.row.main)
@@ -95,16 +102,25 @@ test('T06-R1 EP patch: preset-fishball-task (id fishball-task) mounts dsh-tool-f
   assert.ok(Array.isArray(plugins), 'the task preset lists plugins: ' + json(task))
   const fsRows = plugins.filter((r) => r.name === F.fs)
   assert.equal(fsRows.length, 1, 'one dsh-tool-fs row: ' + json(plugins))
-  assert.deepEqual(fsRows[0].config, F.readOnly, 'read and read_image on, write and edit off')
-  assert.deepEqual(fsRows[0].config, main.config.plugins.find((r) => r.name === F.fs).config, 'exactly main\'s file-tool configuration')
+  assert.deepEqual(fsRows[0].config, F.taskFs, 'read and read_image on (the owner\'s attachments stay readable), write on, edit off')
+  assert.deepEqual(main.config.plugins.find((r) => r.name === F.fs).config, F.readOnly, 'main\'s file tools stay read-only')
+  // Decision table, shell rows x platform: this platform's shell tool row runs; the other one, when listed, does not.
+  const enabledHere = async (row) => !(await resolvedWith(row.disabled ?? false, null))
+  const own = plugins.filter((r) => r.name === F.shellRows.own)
+  assert.equal(own.length, 1, 'one ' + F.shellRows.own + ' row: ' + json(plugins))
+  assert.equal(await enabledHere(own[0]), true, F.shellRows.own + ' runs on ' + process.platform)
+  for (const row of plugins.filter((r) => r.name === F.shellRows.other)) assert.equal(await enabledHere(row), false, F.shellRows.other + ' must not run on ' + process.platform)
+  // A03: the task's shell runs in the foreground only, on every shell row it lists.
+  for (const row of plugins.filter((r) => r.name === F.shellRows.own || r.name === F.shellRows.other)) assert.equal(row.config?.enableRunInBackground, false, row.name + ': enableRunInBackground must be false: ' + json(row))
   assert.deepEqual(plugins.filter((r) => r.name === F.taskRoot).length, 1, 'the task tool root: ' + json(plugins))
   const groups = plugins.filter((r) => r.name === F.group)
   assert.deepEqual(groups, [COMPACTION], 'main\'s built-in compaction group, unchanged')
   assert.deepEqual(groups[0], main.config.plugins.find((r) => r.name === F.group), 'the same group as main\'s')
-  // Decision table: every other row class is absent (ask-user, a write/edit-capable or any other tool plugin, anything else).
-  assert.deepEqual(plugins.map((r) => r.name).sort(), [F.group, F.fs, F.taskRoot].sort(), 'exactly the three rows: ' + json(plugins))
+  // Decision table: every other row class is absent (ask-user, an edit-capable, terminal or any other tool plugin, anything else).
+  const allowed = [F.group, F.fs, F.taskRoot, F.shellRows.own, F.shellRows.other]
+  assert.deepEqual(plugins.map((r) => r.name).filter((n) => !allowed.includes(n)), [], 'only file tools, shell, root and compaction rows: ' + json(plugins))
   assert.ok(!json(task).includes(F.askUser), 'no ask-user row')
-  assert.deepEqual(plugins.filter((r) => r.name.startsWith(F.toolPrefix) && r.name !== F.fs), [], 'no other DSH tool plugin')
+  assert.deepEqual(plugins.filter((r) => r.name.startsWith(F.toolPrefix) && !allowed.includes(r.name)), [], 'no other DSH tool plugin')
 })
 
 test('T06-R1 EP patch: main\'s preset-fishball (id fishball) is unchanged: registry root, read-only dsh-tool-fs, ask-user, compaction', async () => {
@@ -176,16 +192,18 @@ for (const [label, variant] of Object.entries(VARIANTS)) {
 }
 
 // =================================================================================== R1 + R2 in a real task scope
-test('T06-R1/R2 DT tools × scope: a task Session declares read and read_image (main\'s config) and denies write, edit, ask_user_question and main root\'s denials; main still declares read, read_image and ask_user_question', OPTIONS, async () => {
+// A03 (DESIGN §41.3) supersedes T06's 'a task denies write': a task now declares write and the shell tool; edit and
+// apply_patch stay denied, and main declares neither write, edit nor the shell tool.
+test('T06-R1/R2 + A03 DT tools × scope: a task Session declares read and read_image (main\'s config) plus write and the shell tool (A03), and denies edit, apply_patch, ask_user_question and main root\'s denials; main still declares read, read_image and ask_user_question, and not write, edit or the shell tool', OPTIONS, async () => {
   const [mainFirst] = W.mainRequests
   for (const name of [F.tools.read, F.tools.readImage, F.tools.ask]) assert.ok(mainFirst.tools.includes(name), 'main declares ' + name + ': ' + mainFirst.tools)
-  for (const name of [F.tools.write, F.tools.edit]) assert.ok(!mainFirst.tools.includes(name), 'main declares ' + name)
+  for (const name of [F.tools.write, F.tools.edit, F.shell]) assert.ok(!mainFirst.tools.includes(name), 'main declares ' + name)
   const task = await briefTask('scope', VARIANTS.fileOnly(marker('scope')))
   const [first] = task.requests
   assert.ok(first, 'the brief reached the model: ' + json(task.first))
-  for (const name of [F.tools.read, F.tools.readImage]) assert.equal(first.tools.filter((t) => t === name).length, 1, 'the task declares ' + name + ' once: ' + first.tools)
-  for (const name of [F.tools.write, F.tools.edit, F.tools.ask, ...F.rootDenied]) assert.ok(!first.tools.includes(name), 'the task declares ' + name + ': ' + first.tools)
-  for (const name of [F.tools.write, F.tools.edit, F.tools.ask, ...F.rootDenied]) {
+  for (const name of [F.tools.read, F.tools.readImage, F.tools.write, F.shell]) assert.equal(first.tools.filter((t) => t === name).length, 1, 'the task declares ' + name + ' once: ' + first.tools)
+  for (const name of [F.tools.edit, F.tools.applyPatch, F.tools.ask, ...F.rootDenied]) assert.ok(!first.tools.includes(name), 'the task declares ' + name + ': ' + first.tools)
+  for (const name of [F.tools.edit, F.tools.applyPatch, F.tools.ask, ...F.rootDenied]) {
     const out = await call('t06Direct', { sessionId: task.sessionId, tool: name, args: {} })
     assert.equal(out.settled, true, name + ' must not wait: ' + json(out))
     assert.equal(out.isError, true, name + ' runs in a task scope: ' + json(out))

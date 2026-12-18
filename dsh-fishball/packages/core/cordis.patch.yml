@@ -116,10 +116,9 @@
           # Select once per preset revision so no Agent inherits the deployment root.
           - id: tool-registry-native
             name: fishball-core/tool-registry
-          # Anchored: the task preset below mounts this same read-only file set (T06). When tasks get their own
-          # write or shell tools (A03, never main's), replace the task's alias instead of editing this row.
-          - &read-only-fs
-            id: tool-fs
+          # Main's file set only: the task preset below mounts its own row with `write` on (A03), so this row
+          # stays read-only for main (DESIGN §41.3).
+          - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
             config: { read: true, readImage: true, write: false, edit: false }
           - id: tool-ask-user
@@ -149,10 +148,20 @@
     # fishball-heartbeat's keep-warm and cooling compaction attach through the manager's setup only.
     # Not the default (agent-preset-registry above keeps `fishball`). Task-role tools attach through core's task
     # role setup (registerTaskSetup, S03), not this preset.
-    # It also mounts main's read-only file tools (T06): the owner's words a brief carries can hold file and image
-    # attachments, which DSH hands the model only as a handle with a readable path (dsh-llm projects every file
-    # block to text; an image omitted for request limits too), so without `read`/`read_image` a task could never
-    # open what the owner attached. Reads are not sandbox-gated, writes and edits stay off.
+    # Its file tools keep main's `read`/`read_image` (T06): the owner's words a brief carries can hold file and
+    # image attachments, which DSH hands the model only as a handle with a readable path (dsh-llm projects every
+    # file block to text; an image omitted for request limits too), so without them a task could never open what
+    # the owner attached. Reads are not sandbox-gated.
+    # A03 (§41.3 External monitoring, owner decision): a task writes its own check script and runs it, so it
+    # also gets DSH's native `write` and command tool (`bash`; `pwsh` on Windows, as DSH's standard preset
+    # chooses). `edit`/`apply_patch` stay off. Both run under DSH's file sandbox and confined process
+    # execution (the Host plane's executor, shell environment and sandbox-policy); the task's Session alone is
+    # switched to workspace-write when it is created (src/manager/task-session.js), so the deployment default
+    # and main stay read-only and the task writes only under its own folder (plus DSH's platform temp areas);
+    # reads and network are not confined by DSH's file sandbox. Main's root denies these tools by name
+    # (src/tool-registry.js). Background runs are off (which also turns off DSH's timeout promotion): this
+    # preset mounts no `job_*` tools, so a background job could never be collected; a check runs in the
+    # foreground under the executor's own deadline.
     - id: preset-fishball-task
       name: '@deepseek-ai/dsh-agent-preset'
       config:
@@ -163,7 +172,17 @@
         plugins:
           - id: tool-registry-native
             name: fishball-core/task-tool-registry
-          - *read-only-fs
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config: { read: true, readImage: true, write: true, edit: false }
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+            config: &task-shell { enableRunInBackground: false }
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+            config: *task-shell
           - *compaction
     # Core's one-time bundle self-reorder (src/guards/).
     - id: fishball-core-guards
