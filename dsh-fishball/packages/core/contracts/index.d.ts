@@ -32,7 +32,7 @@
  * - Own schedules (2026-12-18, F06): no member. Core registers each role's `own_schedule_*` tools through
  *   its own role setups (main: `registerSetup`; task: `registerTaskSetup` behind `taskTools`).
  * - Hand-over identity (2026-12-18, Q04): the board port's `taskStanding`, re-read before every hand-over to a task.
- * - Withdraw before closing (C07): `fishballInstance.taskCards`, the board's withdrawal of a closing task's cards (below).
+ * - Withdraw before closing (2026-12-19, C07): `fishballInstance.taskCards`, the board's withdrawal of a closing task's cards (below).
  */
 export type {
   FishballInstanceEvents, InterceptRegistration, InterceptHandler, InterceptControl, InterceptedEvent,
