@@ -29,9 +29,10 @@ Counts are the pre-merge baseline for entries present before the staging port. S
 | `identity.test.mjs` | [identity/](<identity/README.md>) | identity and pairing against a fake connector | AUTH-*, NAME-*, HOST-UC-04, TOKEN-REVOKED, OWN-NAME | 30 |
 | `link-save.test.mjs` | [link-save/](<link-save/USE-CASES.md>) | saved credentials and Connect over DSH's real credential store and authorization | REM-UC/ST-*, FLS-*, EFIX3-LS-*, MULTI-CRED-*, RFIX-F01/F10/F16-* | 54 |
 | `link.test.mjs` | [link/](<link/README.md>) | the MCP link: target URL classes, status, drop and return, where the secret may go, client-import failures | REM-UC-02, REM-EP-01, REM-DT-01, F-LINK, LNK-FIX3-*, RFIX-F02/F03/F04-* | 40 |
-| `manager.test.mjs` | [manager/](<manager/README.md>) | the manager session: reminders, singleton, generated identity, model, review fixes, Watchdog persona, clear (session.clear and manager.clearSession) | MGR-REM/SET/ID/MOD-*, RFIX-F05…F18, RFIX2-*, WD-PERSONA-*, CLR-* | 116 (+28 CLR) |
+| `manager.test.mjs` | [manager/](<manager/README.md>) | the manager session: retired reminder tools, singleton, generated identity, model, review fixes, Watchdog persona, clear (session.clear and manager.clearSession) | MGR-REM/SET/ID/MOD-*, RFIX-F05/F06/F09/F18-*, WD-PERSONA-*, CLR-* | 264 (+51 CLR) |
 | `mail-removed.test.mjs` | [manager/](<manager/README.md>) | F02 (DESIGN §41.3): mail triage removed without replacement. Cold start without a mail producer (no mail member, prompt section, guidance or tool denial; a board fact is queued as origin board; the mail producer is refused wake-invalid), restarts over journal, queue and log mail traces (no mounting, import, delivery or turn; ordinary rows recover once), a parked pre-queue mail notice dropped on restore (native open and activation), and a guard-less host resuming mail history | F02-R1-EP-01, F02-R1-ST-01/02, F02-R1-DT-01, F02-R2-ST-01…04, F02-R3-EP-01, F02-R4-DT-01 | 5 |
 | [direct-reply.test.mjs](direct-reply.test.mjs) | — | Manager chat cutover, first-run prompt and eligible final replies | — | 7 |
+| [retire-reminders.test.mjs](retire-reminders.test.mjs) | — | F01 (DESIGN §41.3): the old reminders.json is never touched (traced) across startup, due time, crash restore and direct replies; no Fishball reminder timer, tool or wake source; restored stamped occurrences dropped, native schedules kept (queue-level rows: wake-queue.test.mjs "F01: …") | F01-1…3 | 4 |
 | `members.test.mjs` | [members/](<members/README.md>) | the members core depends on and bundles: manifests, patches (core carries each member's rows), DSH's inspection, pack listing, member imports | AM-* | 21 |
 | `package.test.mjs` | [package/](<package/README.md>) | core's manifest, bundle patch and shipped source (static) | HOST-EP-03 and the package rows | 9 |
 | `persona.test.mjs` | [persona/](<persona/README.md>) | the bold-punctuation rule against DSH's own chat markdown parser | PBR-01…06 | 27 |
@@ -47,7 +48,7 @@ Counts are the pre-merge baseline for entries present before the staging port. S
 
 Each fix's rows fail on the code before it and pass now; the commands and results are in the area
 READMEs: EVT-ST-02 5h–5k, MULTI-EVT-RETIRED-ST-01, RFIX-F11/F14 ([events](<events/README.md>));
-LNK-FIX3-* ([link](<link/README.md>)); RFIX2 (`--against=08c81c9f`, [manager](<manager/README.md>));
+LNK-FIX3-* ([link](<link/README.md>));
 MULTI-1-FIX (`--against=8421cfee`, [wire](<wire/README.md>)); EFIX3-SET-MUT-01 (c4845000's chunk,
 [settings](<settings/README.md>)).
 

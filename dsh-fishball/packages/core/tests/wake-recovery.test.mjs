@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { glob, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import test from 'node:test'
-import { WAKE_CLASS } from 'fishball-shared/wake-source'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { WAKE_CLASS, WAKE_SOURCE } from 'fishball-shared/wake-source'
 import { newHome, removeHome } from 'fishball-test-helpers/dsh-world'
 import { NOTICE_WORLD as F } from './manager/notice-fixture.mjs'
 import { bootCore, NATIVE_MANAGER } from './support/core-world.mjs'
@@ -10,6 +11,7 @@ import { bootCore, NATIVE_MANAGER } from './support/core-world.mjs'
 const FIXTURE = Object.freeze({
   name: 'fbtest-wake-recovery', extension: path.join(import.meta.dirname, 'manager', 'wake-recovery-world.mjs'),
   parked: 'parked', step: 'next-step',
+  pastDefaultQuietWindowMs: 10_500,
   storage: '**/fishball_core_wake_queue.json', cases: ['canceled', 'admitted', 'interrupted'],
 })
 
@@ -40,6 +42,47 @@ for (const [label, registration, history] of [
   assert.equal(await child.call('refusedReset', { sessionId, registration, history }), true)
 })
 
+async function preQueueDisk(home) {
+  // Model the pre-upgrade disk: retain the real session log, not the new queue's
+  // one-time empty migration stamp created when the fixture first booted core.
+  const files = await Array.fromAsync(glob(FIXTURE.storage, { cwd: home }))
+  assert.equal(files.length, 1)
+  const file = path.join(home, files[0])
+  await rename(file, file + '.pre-upgrade')
+  return file
+}
+
+function input(id, source) {
+  return { id, role: 'user', content: [{ type: 'text', text: id }], source }
+}
+
+test('F01 cold recovery retires only privately marked pending reminders in the DSH inbox', async (t) => {
+  const { home, boot, child } = await world(t)
+  const { id: sessionId } = await child.call('ensure')
+  const L = WAKE_SOURCE.legacy
+  const schedule = { kind: L.schedule }
+  const stamped = (id, kind = schedule.kind) => input(id, { kind, [L.occurrenceField]: id })
+  const admitted = stamped('fbr_history')
+  const retiredStep = stamped('fbr_step')
+  const retiredTurn = stamped('fbr_turn')
+  const step = [input('fbr_owner', { kind: L.user }), input('fbr_native', schedule)]
+  const turn = [stamped('fbr_wrong_kind', L.user), stamped('xfbr_other'), input('fbr_mismatch', retiredTurn.source)]
+  await child.call('parkInbox', { sessionId, admitted, step: [...step, retiredStep], turn: [retiredTurn, ...turn] })
+  await child.kill()
+  await preQueueDisk(home)
+  const restarted = await boot()
+  assert.equal((await restarted.call('ensure')).id, sessionId)
+  await sleep(FIXTURE.pastDefaultQuietWindowMs)
+  const recovered = await restarted.call('restoredInbox', { sessionId })
+  await restarted.call('managerTurn')
+  const { history } = await restarted.call('restoredInbox', { sessionId })
+  for (const expected of [admitted, ...step, ...turn]) {
+    assert.deepEqual(history.filter(({ id }) => id === expected.id), [expected])
+  }
+  assert.deepEqual(history.filter(({ id }) => id === retiredStep.id || id === retiredTurn.id), [])
+  assert.deepEqual(recovered, { step, turn, starts: 0, history: [admitted] })
+})
+
 // F02 (DESIGN §41.3): mail traces an earlier version left in the journal. Start-up ignores them: the ordinary
 // pre-queue import below is unchanged, and none of them is imported, quarantined or queued.
 const MAIL_KEY = F.mail.pluginId + ':fbtest-recovery-'
@@ -56,7 +99,7 @@ function mailTraces(sessionId) {
 
 function legacy(id) {
   const source = { kind: F.noticeKind, form: 'plugin', pluginId: F.legacyId }
-  const message = { id, role: 'user', content: [{ type: 'text', text: id }], source }
+  const message = input(id, source)
   return { message, notificationId: id, dedupeKey: id, text: id, pluginId: F.legacyId, wake: true, state: F.state.accepted }
 }
 
@@ -71,12 +114,7 @@ async function cutover(t, wake) {
   const journal = await child.call('legacyHistory', { sessionId, messages: rows.map(({ message }) => message),
     target: wake ? F.inbox : FIXTURE.step })
   await child.kill()
-  // Model the pre-upgrade disk: retain the real session log, not the new queue's
-  // one-time empty migration stamp created when the fixture first booted core.
-  const files = await Array.fromAsync(glob(FIXTURE.storage, { cwd: home }))
-  assert.equal(files.length, 1)
-  const file = path.join(home, files[0])
-  await rename(file, file + '.pre-upgrade')
+  const file = await preQueueDisk(home)
   await writeFile(journal, [...rows, ...mailTraces(sessionId)].map((entry) => JSON.stringify(entry) + '\n').join(''))
   const restarted = await boot()
   assert.equal((await restarted.call('ensure')).id, sessionId)

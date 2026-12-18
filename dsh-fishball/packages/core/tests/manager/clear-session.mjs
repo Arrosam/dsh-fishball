@@ -14,10 +14,9 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { INPROC, coreModule, eventually, gate, openInproc } from './inproc.mjs'
+import { INPROC, T, busyOn, coreModule, eventually, gate, name, openInproc, userTurn } from './inproc.mjs'
 import { callerHost, loadCaller, publishInstance, rejectedCalls } from './traced-receiver.mjs'
 import { NOTICE_WORLD } from './notice-fixture.mjs'
-import { T, busyOn, name, userTurn } from './reminder-fixture.mjs'
 
 const CLEAR = Object.freeze({
   record: Object.freeze({ dir: 'fishball', file: 'chat.json', tempSuffix: '.tmp', blocked: 'EISDIR', retries: 48, cwd: 'assistant' }),

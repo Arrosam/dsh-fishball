@@ -15,18 +15,17 @@
  *    façade and poll pipeline per target epoch (PLAN-MULTI D01), the web callback (Q-A3 B) shared
  *    by state; and status (F-STATUS) over it;
  * 5. the manager-scope contributions: every target's façade tools (namespaced, PLAN-MULTI §4.4), the
- *    reminder tools, message_user, the question tools, the private Skills and the turn-end reminder
+ *    message_user tool, the question tools, the private Skills and the turn-end reminder
  *    of undecided managed-session requests (manager/pending-requests.js), registered through X2 so
  *    they reach only the manager;
  * 6. the routes (the target routes, the web callback, the question cards, the Quick access URL Test); the
  *    session route is its own row.
  *
  * Start order (K3 events.d.ts, F-ASKCARD): links start at once. At app ready, in this order:
- * queue.replayOutcomes(), events.importLegacy(migration), reminders.start(migration), then
+ * queue.replayOutcomes(), events.importLegacy(migration), then
  * events.recover(). Their failure guarantees differ:
- * - recovery awaits all three steps before connector recovery and intake. A rejection is logged
- *   and retried (`attempt`); failed projections remain pending, and an unreadable reminder store
- *   skips its import without rejecting startup;
+ * - recovery awaits both steps before connector recovery and intake. A rejection is logged
+ *   and retried (`attempt`); failed projections remain pending;
  * - connector recovery (events.recover) is best effort: it logs its own failure and still resolves
  *   its barrier, leaving the records it did not reach for the next start (interception.js), so polled
  *   pages proceed to intake after it settled, not only after it succeeded.
@@ -58,10 +57,9 @@ import { HOST, LOG as EVENTS_LOG } from '../events/constants.js'
 import { createEvents, messageIdOf, openLedger } from '../events/index.js'
 import { acceptId, openRecords } from '../identity/index.js'
 import { createWebCallback } from '../link/web-callback.js'
+import { isLegacyScheduleOccurrence } from '../manager/legacy-schedule.js'
 import { isPluginNoticeFrom } from '../manager/notice-source.js'
 import { registerMessageTools } from '../manager/message-user.js'
-import { REMINDER_OCCURRENCE, REMINDER_WAKE } from '../manager/reminder-tools.js'
-import { createReminders } from '../manager/reminders.js'
 import { createManagerService, RETIRED_MAIL } from '../manager/service.js'
 import { createManagerSession } from '../manager/session.js'
 import { PENDING_REQUESTS, watchPendingRequests } from '../manager/pending-requests.js'
@@ -160,7 +158,7 @@ export async function apply(ctx, config) {
     prepareWake(live) {
       driver.prepare(live)
       questions.prepare(live)
-      removeLegacyCopies(live, ledger, reminders.wakeSource)
+      removeLegacyCopies(live, ledger)
     },
     async prepareRestored(live) {
       if (!legacy?.length) return
@@ -232,7 +230,7 @@ export async function apply(ctx, config) {
     table: questionTable, queue, ownsSession: session.ownsSession,
     resolveAgent: (id) => session.resolveAgent(id, () => undefined),
     logger, waiting: () => waiting, managerSessionId: session.sessionId,
-    // Core's private directory under the profile home, as reminders.js keeps its store: it survives a restart.
+    // Core's private directory under the profile home: it survives a restart.
     imageDirectory: path.join(ctx.get(QUESTION_IMAGE.profileService).home, ...QUESTION_IMAGE.directory),
     // The composer's images and files an answer carries (DSH's attachment and upload services, read on use).
     admitAttachments: createAnswerAttachments({
@@ -270,13 +268,10 @@ export async function apply(ctx, config) {
     logger: ctx.logger(TARGET_LOG.name),
   })
   // 5. Contributions. Each is one X2 registration: only the manager's scope receives it.
-  const reminders = createReminders(ctx, { deferStart: true, resolveAgent: session.resolveAgent, enqueueWake: queue.enqueue })
-  ctx.effect(() => () => reminders.close())
   // A tool registered through the agent's own `tools` goes with the X2 fiber (dsh-tools traces the
   // caller); every target's façade re-registers on its `tools/list`, so the mount's disposer is an
   // effect of that fiber.
   ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.bridge, (agentCtx) => { agentCtx.effect(() => targets.mount(agentCtx.tools)) }))
-  ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.reminders, (agentCtx) => { reminders.registerTools(agentCtx.tools) }))
   ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.message, (agentCtx) => { registerMessageTools(agentCtx.tools) }))
   ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.questions, (agentCtx, live) => {
     agentCtx.tools.register(questions.toolFor(live.id))
@@ -293,15 +288,9 @@ export async function apply(ctx, config) {
   }))
 
   // Install all settlement handlers before even native session creation can request a replay.
-  await reminders.wakeSource.ready
   driver.registerSource(pluginNotices(ctx, () => published))
   driver.registerSource(connectorSourceView(events.wakeSource))
   for (const source of questions.wakeSources) driver.registerSource(source)
-  driver.registerSource({
-    ...reminders.wakeSource,
-    isCurrent: (record) => record.key === REMINDER_WAKE.key(session.recordedId(), record.payloadRef?.occurrenceId)
-      && reminders.wakeSource.isCurrent(record),
-  })
   driver.registerSource({
     origin: WAKE_ORIGIN.pendingRequest,
     isCurrent: (record) => record.key.startsWith(PENDING_REQUESTS.key(session.recordedId(), '')),
@@ -378,9 +367,8 @@ export async function apply(ctx, config) {
     await targets.settled()
     await queue.replayOutcomes()
     // Only pre-upgrade work shares the persisted window; new arrivals use queue.enqueue.
-    // Retry on rejection, not on retained projections or a skipped reminder import (module header).
+    // Retry on rejection, not on retained projections (module header).
     await events.importLegacy(migration)
-    await reminders.start(migration)
     // Best effort, never rejects (interception.js recover). Interceptors registered on attach, before
     // app ready, so the board's returns are re-offered to it; its import below is not a precondition.
     await events.recover()
@@ -490,13 +478,14 @@ async function coldLegacyEvidence(persistence, id, legacy) {
   } finally { await handle.close() }
 }
 
-/** Old connector batches used the first key for the id, but the ledger must own every member.
- * A Fishball schedule occurrence has a private stamp, unlike native DSH schedules. A parked
+/** Old connector batches used the first key for the id, but the ledger must own every member. A parked
  * pre-queue notice of the retired mail triage has no producer left to own or replay it (RETIRED_MAIL). */
-function removeLegacyCopies(live, ledger, reminders) {
+function removeLegacyCopies(live, ledger) {
   for (const message of restoredMessages(live)) {
     if (isPluginNoticeFrom(message, RETIRED_MAIL.pluginId)) { live.inbox.remove(message.id); continue }
-    if (REMINDER_OCCURRENCE.matches(message) && reminders.ownsOccurrence(live.id, message.id)) live.inbox.remove(message.id)
+    // A retired engine's pending occurrence is dropped undelivered; its stamp alone identifies it,
+    // so the old store is never opened. Native (unstamped) schedules stay.
+    if (isLegacyScheduleOccurrence(message)) { live.inbox.remove(message.id); continue }
     if (message.source?.kind !== WAKE_SOURCE.legacy.eventBatch) continue
     const items = decodeWakeSource(message)
     if (items.length && items.length === message.source.events?.length && message.id === messageIdOf(items[0].key)

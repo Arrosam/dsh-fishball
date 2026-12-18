@@ -23,8 +23,8 @@ export const SYS = Object.freeze({
   members: Object.freeze(['manager', 'events', 'ui', 'bridge', 'attention', 'page']),
   /** contracts/ui.d.ts FishballUi; `asks` was removed in fe73df66 (only Fishball asks the user). */
   uiMembers: Object.freeze(['managerSessionId', 'targets']),
-  /** Core's own direct manager tools (reminders, question cards and, since 038eb0b2, the durable direct reply) and its private Skills prefix. */
-  coreTools: Object.freeze(['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete', 'ask_user', 'ask_user_withdraw', 'message_user']),
+  /** Core's own direct manager tools (question cards and, since 038eb0b2, the durable direct reply) and its private Skills prefix. */
+  coreTools: Object.freeze(['ask_user', 'ask_user_withdraw', 'message_user']),
   privateSkill: /^private_skill_/,
   managerTools: NATIVE_MANAGER_TOOLS,
   /** The bundled fishball-consultant's tool on the manager's scope (packaging-bundle; the persona asks it first). */

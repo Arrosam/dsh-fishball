@@ -4,7 +4,9 @@ import path from 'node:path'
 import { callerHost, impersonator } from './manager/traced-receiver.mjs'
 import { setImmediate } from 'node:timers/promises'
 import { coreModule, openInproc, INPROC } from './manager/inproc.mjs'
-import { keys, event, observations, blockedFlush, START, EDGE, SECOND, WINDOW } from './manager/wake-world.mjs'
+import { keys, event, observations, blockedFlush, composite, START, EDGE, SECOND, WINDOW } from './manager/wake-world.mjs'
+import { HOST } from './manager/question-fixture.mjs'
+import { WAKE_ORIGIN, WAKE_SOURCE } from 'fishball-shared/wake-source'
 
 const load = (name) => coreModule(path.resolve(import.meta.dirname, '../src/wake-queue', name + '.js'))
 const occurrence = (key, origin = 'plugin', wake = true) => ({ ...event(key, wake), origin })
@@ -30,11 +32,13 @@ async function storage(t) {
   return { disk, open, queue: await open() }
 }
 
-async function host(t) {
+/** @param seed - optional `({queue, manager}) => Promise`: durable or inbox state left by an earlier process, laid down before the driver starts. */
+async function host(t, seed) {
   const world = await openInproc(t)
   const live = await world.activate()
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: START })
   const { queue, disk } = await storage(t)
+  await seed?.({ queue, manager: live })
   const { createWakeDriver } = await load('driver')
   const { createDirectChannels } = await load('channels')
   const adapters = await callerHost(t)
@@ -55,9 +59,9 @@ async function host(t) {
   }
 }
 
-function scenario(name, run, seconds = WINDOW / SECOND) {
+function scenario(name, run, seconds = WINDOW / SECOND, seed = undefined) {
   test(name, async (t) => {
-    const w = await host(t)
+    const w = await host(t, seed)
     w.disk.delay = seconds
     await run(w)
   })
@@ -337,3 +341,99 @@ scenario('D4: separate per-task keys at delay zero enter one message and one end
   await w.turns(2)
   assert.equal(facts.length, 1)
 }, 0)
+
+// ------------------------------------------------------------------ F01: retired Fishball reminders (DESIGN §41.3)
+// The retired engine left durable `schedule` records and, after a crash between hand-over and
+// admission, composite inbox copies carrying them. Both are laid down as an earlier process left
+// them (the store's own writer, before the driver starts); the engine's enqueue path is gone.
+// Its records: origin and source `schedule`, key `<sessionId>:<occurrenceId>`, occurrence id `fbr_…`.
+const RETIRED = Object.freeze({
+  origin: WAKE_ORIGIN.schedule, source: WAKE_SOURCE.legacy.schedule, keySeparator: ':', occurrencePrefix: 'fbr_',
+  inbox: 'next-turn', occurrence: 'stale-reminder', summary: 'retired-reminder-marker',
+  bornMs: START - 2 * WINDOW, dueAtMs: START - WINDOW, idleSpanMs: 3 * WINDOW,
+})
+const retired = (sessionId) => {
+  const occurrenceId = RETIRED.occurrencePrefix + RETIRED.occurrence
+  return { origin: RETIRED.origin, source: RETIRED.source, key: sessionId + RETIRED.keySeparator + occurrenceId,
+    wake: true, summary: RETIRED.summary, payloadRef: { occurrenceId } }
+}
+// Admitted history and model requests, not the log's record of the restored inbox itself.
+const admitted = (w, summary) => JSON.stringify([w.manager.session.snapshotEvents().filter(({ type }) => type === HOST.userMessage), w.requests])
+  .includes(summary)
+const leaked = (w) => admitted(w, RETIRED.summary)
+
+/** Durable records an earlier process left, already past their deadline. Resolves to the stored records. */
+async function leftBehind(queue, events) {
+  const { appendTo, inputsOf } = await load('queue')
+  const records = await queue.update((state) => appendTo(state, inputsOf(events), { timeMs: RETIRED.bornMs, dueAtMs: RETIRED.dueAtMs }))
+  assert.equal(records.length, events.length)
+  return records
+}
+const staleSchedule = ({ queue, manager }) => leftBehind(queue, [retired(manager.session.id)])
+
+scenario('F01: a past-due schedule record left by the retired engine never makes the queue due and never reaches the manager', async (w) => {
+  assert.equal(w.queue.dueAt(), null)
+  await w.tick(RETIRED.idleSpanMs)
+  await w.turns(0)
+  assert.equal(w.queue.dueAt(), null)
+  assert.deepEqual(w.inputs(), [])
+  assert.deepEqual(w.manager.inbox.nextTurn, [])
+  assert.equal(leaked(w), false)
+}, undefined, staleSchedule)
+
+scenario('F01: beside a past-due schedule record, new plugin work keeps its own deadline (not 1 ms early) and is handed alone', async (w) => {
+  const at = Date.now()
+  await w.enqueue(event('fresh'))
+  assert.equal(w.queue.dueAt(), at + WINDOW)
+  await w.tick(WINDOW - EDGE)
+  await w.turns(0)
+  await w.tick(EDGE)
+  await w.turns(1)
+  assert.deepEqual(w.wakes().map(keys), [['fresh']])
+  await w.tick(RETIRED.idleSpanMs)
+  await w.turns(1)
+  assert.equal(leaked(w), false)
+}, undefined, staleSchedule)
+
+for (const work of [true, false]) {
+  scenario('F01: an owner input (' + (work ? 'pending work drained in place' : 'nothing else pending') + ') never takes the past-due schedule record', async (w) => {
+    if (work) await w.enqueue([event('context', false), event('pending')])
+    const original = w.direct()
+    await w.turns(1)
+    assert.deepEqual(w.inputs().filter(composite).map(keys), work ? [['context', 'pending']] : [])
+    assert.deepEqual(w.inputs().at(-1), original)
+    await w.tick(RETIRED.idleSpanMs)
+    await w.turns(1)
+    assert.equal(leaked(w), false)
+  }, undefined, staleSchedule)
+}
+
+// Decision table: which members the restored copy carries -> what the manager later receives.
+// A copy whose members are all current is rebuilt under the same id (same member seqs).
+const SCHEDULE_MEMBER = null
+for (const [label, members, handed, sameId] of [
+  ['plugin only (control)', ['restored'], [['restored']], 1],
+  ['plugin and schedule', ['restored', SCHEDULE_MEMBER], [['restored']], 0],
+  ['schedule and plugin', [SCHEDULE_MEMBER, 'restored'], [['restored']], 0],
+  ['schedule only', [SCHEDULE_MEMBER], [], 0],
+]) {
+  const copies = {}
+  scenario('F01: a restored composite copy carrying ' + label + ' is removed; only current members are handed again', async (w) => {
+    await w.turns(handed.length)
+    assert.deepEqual(w.wakes().map(keys), handed)
+    assert.equal(w.wakes().filter(({ id }) => id === copies.id).length, sameId)
+    // The same observation sees a handed member, so its silence on the schedule member is meaningful.
+    for (const key of handed.flat()) assert.ok(admitted(w, event(key).summary))
+    await w.tick(RETIRED.idleSpanMs)
+    await w.turns(handed.length)
+    assert.equal(leaked(w), false)
+  }, undefined, async ({ queue, manager }) => {
+    const records = await leftBehind(queue, members.map((key) => key === SCHEDULE_MEMBER ? retired(manager.session.id) : occurrence(key, WAKE_ORIGIN.plugin)))
+    const { messageIdOf } = await load('queue')
+    const { buildWakeMessage } = await load('message')
+    const copy = buildWakeMessage(messageIdOf(records.map(({ seq }) => seq)), records, () => undefined)
+    manager.inbox.append(RETIRED.inbox, copy)
+    copies.id = copy.id
+    assert.ok(manager.inbox.nextTurn.some(({ id }) => id === copy.id))
+  })
+}

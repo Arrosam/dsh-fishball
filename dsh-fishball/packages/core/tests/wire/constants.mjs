@@ -20,7 +20,7 @@ export const C = Object.freeze({
   // The scan reads core's own folder only (../support/core-static.mjs): fishball-shared's no-connector
   // rule is fishball-shared's own test; fishball-ui under ui/ is its own package.
   // The bare ask_user, ask_user_withdraw and message_user belong to the manager; target asks remain qualified.
-  coreTools: ['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete', 'ask_user', 'ask_user_withdraw', 'message_user'],
+  coreTools: ['ask_user', 'ask_user_withdraw', 'message_user'],
   privateSkill: /^private_skill_/,
   baseTools: ['read', 'read_image'],
   /**
@@ -111,7 +111,7 @@ export const MULTI = Object.freeze({
   /** How many targets the no-cap BVA row adds (Q12: no cap; a count beyond any small limit). */
   manyTargets: 12,
   ask: 'ask_user',
-  reminderTools: Object.freeze(['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete']),
+  retiredReminderTools: Object.freeze(['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete']),
   metadataUrl: 'https://agent.example/fishball-core.json',
   /** `connect.clientMetadataUrl` → its settings path. */
   pathDot: '.',
