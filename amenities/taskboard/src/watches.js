@@ -47,9 +47,9 @@ export const publicWatch = ({ script: _script, ...definition }) => definition
 
 /**
  * The hook kinds a watching task's own Session may arm itself with (split task A02): a delay or an instant, the time
- * triggers A02 asks for. A taskDone hook (another card's completion) is not offered to a task, and a poll is a check
- * the host runs on the task's behalf, which the owner ruled out (DESIGN §41.3 "External monitoring": the task checks
- * external state itself).
+ * triggers A02's acceptance asks for. A poll is a check the host runs on the task's behalf, which the owner ruled out
+ * (DESIGN §41.3 "External monitoring": the task checks external state itself). A taskDone hook (another card's
+ * completion) is left out only because no requirement asks a task for it yet; offering it is the owner's call.
  */
 export const OWN_WATCH_KINDS = Object.freeze([WATCH_KIND.timer, WATCH_KIND.time])
 
@@ -62,9 +62,10 @@ export function checkOwnWatch(output) {
  * Who may arm a watching task (split task A02, the owner: neither main nor a temporary subagent sets it on the task's
  * behalf): only the task Session its card is bound to (`taskSessionId`). `author` is the calling Agent's id taken
  * from the tool's execution, never an argument, so neither a task id nor a saved hook id authorises an arm. Main is
- * never a card's task Session, so every arm main or its watch-writing subagent asks for is refused. Every arming path
- * checks it before its work starts and again in the write that arms (board.js updateTask), against the card as it is
- * then, so a binding that changed while the call waited refuses the arm.
+ * never a card's task Session, so every arm main or its watch-writing subagent asks for is refused, before its work
+ * starts. The write that arms checks it again (board.js updateTask), against the card as it is then, so a binding that
+ * changed while the call waited refuses the arm; for taskboard_watch_own that in-write check is the only one beyond
+ * core's guard of the caller's binding (S02) and the task entry's guard of its setup (task-entries.js).
  */
 export function checkWatchAuthor(task, author) {
   if (!nonblank(author) || task.taskSessionId !== author) throw refusal(CODE.taskNotOwned)
