@@ -294,6 +294,11 @@ export interface FishballTaskSessionPort extends FishballTaskPort {
    * to main, as before W03.
    */
   workOwner?(args: { readonly targetId: TargetId; readonly endpointEpoch: EndpointEpoch; readonly sessionId: string }): TaskWorkOwner | null
+  /**
+   * C05: the card's current title, null for an unknown task. Reads only. Core asks it when a task's card round is
+   * sent, to name the task in main's silent copy of that question and answer. Optional: without it a copy's title is null.
+   */
+  taskTitle?(taskId: string): string | null
 }
 
 /**
@@ -434,6 +439,31 @@ export interface FishballWakeManager {
  */
 export interface FishballOwnerInput {
   ownerInputBlocks(session: { readonly id: string; readonly inheritedEventCount: number; readEvents(fromSeq?: number): Promise<readonly unknown[]> }, turn: number): Promise<readonly unknown[]>
+}
+
+/**
+ * One task question and answer main learned silently (C05, DESIGN §41.2 Q8): `recordSeq` is the main log's durable
+ * record written when the task's round was sent, `nativeSeq` the native user message it became before main's next
+ * natural model request (null until then). `title` is the card's title at the send, null when the board gave none.
+ */
+export interface TaskAnswerCopy {
+  readonly copyId: string
+  readonly taskId: string
+  readonly title: string | null
+  readonly question: string
+  readonly selected: readonly string[]
+  readonly custom?: string
+  readonly recordSeq: number
+  readonly nativeSeq: number | null
+}
+
+/**
+ * The silent-history member of `fishballInstance.manager` (C05).
+ * - `answerCopies`: every task question and answer copied into `session`'s log, one item per copy in record order,
+ *   its record and its native message merged. Reads only; session read errors reject.
+ */
+export interface FishballAnswerCopies {
+  answerCopies(session: { readonly id: string; readonly inheritedEventCount: number; readEvents(fromSeq?: number): Promise<readonly unknown[]> }): Promise<readonly TaskAnswerCopy[]>
 }
 
 /**

@@ -263,6 +263,11 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
         open: !isClosed(task),
       }
     },
+    /**
+     * C05: the card's current title, or null for an unknown task. Core reads it when a task's card round is sent, to
+     * name the task in main's silent copy of that question and answer. Synchronous and read-only, like the lookups above.
+     */
+    taskTitle: (taskId) => store.read().tasks.find((task) => task.id === taskId)?.title ?? null,
     check: portMethod(async ({ taskId, stepId }) => {
       attachedDoc(store.read(), { taskId, stepId }, undefined, now())
       return { ok: true }
