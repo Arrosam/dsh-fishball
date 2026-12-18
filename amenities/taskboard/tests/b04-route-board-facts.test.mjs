@@ -148,13 +148,17 @@ function fakeCore(now) {
  * One board with B04's core fake: the real store, service and scheduler, an injected clock, mocked setTimeout.
  * restart() replaces the scheduler over the same store (what a host restart keeps).
  */
-async function b04World(t) {
-  t.mock.timers.enable({ apis: DATA.mockApis })
-  const newId = ids()
-  const store = await memoryBoardStore()
-  let at = START
+async function b04World(t, { doc, mainRecords = [], at: from = START, mainOpen = true, newId = ids() } = {}) {
+  // A second world in the same case (a reopened board) shares the case's mocked timers, and its id generator: in
+  // production ids are prefix + a random UUID, never reissued across a restart.
+  if (doc === undefined) t.mock.timers.enable({ apis: DATA.mockApis })
+  const store = await memoryBoardStore(doc)
+  let at = from
   const states = {}
   const core = fakeCore(() => at)
+  // Core's main queue persists across a host restart: records it already held before this board started.
+  for (const item of mainRecords) core.main.records.set(item.key, { ...structuredClone(item), handed: undefined })
+  core.main.open = mainOpen
   const stateOf = (binding) => states[binding.sessionId] ?? SESSION_STATE.idle
   await importFacts(store, stateOf, core.manager)
   const make = () => createScheduler({
@@ -174,7 +178,7 @@ async function b04World(t) {
   core.port = service.taskPort
   let stops = 0
   const w = {
-    store, service, core, states,
+    store, service, core, states, newId,
     now: () => at,
     task: (id) => store.read().tasks.find((task) => task.id === id),
     /** The clock and the board's timers move by ms (no evaluation of its own). */
@@ -186,6 +190,10 @@ async function b04World(t) {
     /** n observations: a tick and a completed stop each. */
     async observe(n = DATA.repeats) { for (let i = 0; i < n; i += 1) { await w.tick(); await w.stop() } },
     async restart() { scheduler.dispose(); scheduler = make(); await w.tick() },
+    /** The scheduler stops (no evaluation, publication or retry) while the store and service stay. */
+    disposeScheduler: () => scheduler.dispose(),
+    /** The stored board as a plain document (test data for a reopened board). */
+    snapshot: () => JSON.parse(json(store.read())),
     async add(title, extra) {
       const out = await answer(() => service.add({ tasks: [withBrief({ title, ...extra })] }))
       assert.equal(out?.ok, true, 'precondition: add ' + title + ': ' + json(out))
@@ -328,7 +336,7 @@ test('B04-1 (BVA time, R1 R2 R3 R6): A blocked on a time hook with its own Sessi
   mainNothing(s, 'after the deadline')
 })
 
-test('B04-2 (DT dependency, R1 R2 R4 R6 R8): A blocked on D, both with their own Sessions: D → awaiting_review leaves A pending and gives A no waking record (main nothing); D → done unlocks A (resolution dependency D) and A\'s lane gets one waking record naming "task D is done"; repeated refreshes and stops add none; main nothing about A; B nothing', async (t) => {
+test('B04-2 (DT dependency, R1 R2 R4 R6 R8): A blocked on D, both with their own Sessions: D → awaiting_review leaves A pending and gives A no waking record, only exactly one silent context record on its own lane (main nothing); D → done unlocks A (resolution dependency D) and A\'s lane gets one waking record naming "task D is done"; repeated refreshes and stops add none; main nothing about A; B nothing', async (t) => {
   const w = await b04World(t)
   w.core.main.open = false // main busy across the bind window (R8): it must never be handed D's pre-bind fact
   const d = await w.add(DATA.title('D'), { status: STATUS.inProgress })
@@ -346,7 +354,12 @@ test('B04-2 (DT dependency, R1 R2 R4 R6 R8): A blocked on D, both with their own
   let s = since(w, mark)
   assert.deepEqual([w.task(a).status, w.task(a).block.unlockedAt ?? undefined], [STATUS.blocked, undefined], 'awaiting_review does not unlock A: ' + json(w.task(a).block))
   assert.deepEqual(s.waking(a), [], 'no waking record for A: ' + show(s))
-  for (const r of s.lane(a)) assert.equal(r.class, WAKE_CLASS.context, 'only a silent context record is allowed: ' + json(r))
+  // The dependency change keeps its silent-context nature and goes to A's own lane: exactly one context record.
+  const context = s.lane(a)
+  assert.equal(context.length, 1, 'exactly one silent context record on A\'s lane: ' + show(s))
+  assert.deepEqual([context[0].wake, context[0].class], [false, WAKE_CLASS.context], 'silent context: ' + json(context[0]))
+  assert.ok(names(context[0].payloadRef, a), 'it concerns A: ' + json(context[0]))
+  laneCallsOnlyTo(s, [a, d], 'D awaiting_review')
   mainNothing(s, 'D awaiting_review')
 
   const out = await answer(() => w.service.approve({ taskId: d, expectedVersion: w.task(d).version, reviewId: w.task(d).review.id }))
@@ -575,4 +588,135 @@ test('B04-R1-step (EP step unit): a bound task whose running procedure has due s
   assert.deepEqual(s.lane(a).map((r) => r.key), keys, 'repeats add no record: ' + show(s))
   assert.deepEqual(s.mainEvents.filter((e) => !names(e, a)), [], 'main got nothing else')
   assert.deepEqual(s.mainHanded, [], 'and was handed nothing')
+})
+
+// ------------------------------------------------------------------------------------------------ review extension
+
+test('B04-3a-2 (ST two workers, R1 R2): A with its own Session has two running workers: the first going idle while the other still runs gives A nothing and main nothing; the last going idle gives A exactly one record naming "no attached session is running"', async (t) => {
+  const w = await b04World(t)
+  const { id: a, worker: first } = await workingTask(w, 'A')
+  const second = await w.attach(a, 'A2', SESSION_STATE.running)
+  await w.observe()
+  const mark = w.mark()
+  w.states[first] = SESSION_STATE.idle
+  await w.tick()
+  await w.observe()
+  let s = since(w, mark)
+  assert.deepEqual([s.laneRecords, s.laneCalls], [[], []], 'one worker still runs: nothing for A: ' + show(s))
+  mainNothing(s, 'one worker idle')
+  w.states[second] = SESSION_STATE.idle
+  await w.tick()
+  await w.observe()
+  s = since(w, mark)
+  const item = oneWaking(s.lane(a), a, s, 'both idle')
+  handedText(w, item, B04.reason.attended, 'both idle')
+  laneCallsOnlyTo(s, [a], 'both idle')
+  mainNothing(s, 'both idle')
+})
+
+test('B04-3c (EP two bound tasks due together, R1 R2 R5 R6): A and B, each with its own Session, lose their last running worker in the same evaluation, then main completes a turn: each gets exactly one record on its own lane, naming only itself; no record is shared; main hears of neither', async (t) => {
+  const w = await b04World(t)
+  const A = await workingTask(w, 'A')
+  const B = await workingTask(w, 'B')
+  await w.observe()
+  const mark = w.mark()
+  w.states[A.worker] = SESSION_STATE.idle
+  w.states[B.worker] = SESSION_STATE.idle
+  await w.tick()
+  await w.stop()
+  let s = since(w, mark)
+  const [ra, rb] = [oneWaking(s.lane(A.id), A.id, s, 'A'), oneWaking(s.lane(B.id), B.id, s, 'B')]
+  assert.ok(!names(ra.payloadRef, B.id) && !names(rb.payloadRef, A.id), 'each record names only its own task: ' + show(s))
+  assert.notEqual(ra.key, rb.key, 'no shared key')
+  for (const call of s.laneCalls) assert.ok(!names(call.events, call.taskId === A.id ? B.id : A.id), 'no call carries the other task: ' + json(call))
+  for (const [item, id] of [[ra, A.id], [rb, B.id]]) {
+    const handed = w.core.lanes.handed.filter((h) => h.keys.includes(item.key))
+    assert.equal(handed.length, 1, 'handed once: ' + json(handed))
+    assert.equal(handed[0].group, id, 'handed to its own task Session')
+    assert.ok(!handed[0].text.includes(id === A.id ? B.id : A.id), 'the handed text names only its own task: ' + handed[0].text)
+  }
+  mainNothing(s, 'both due')
+  await w.stop()
+  s = since(w, mark)
+  assert.deepEqual([s.lane(A.id).length, s.lane(B.id).length], [1, 1], 'a further stop adds nothing: ' + show(s))
+  mainNothing(s, 'after the stops')
+})
+
+test('B04-R8-upgrade (ST standing main edge from before B04): a board document whose in_progress card got its derived fact published to main while unbound, then bound through bindTaskSession while no B04 scheduler ran; reopened with core still holding that main record: after the next evaluation main\'s record is obsolete or not current, main is never handed it, and A\'s lane gets exactly one record', async (t) => {
+  const old = await b04World(t)
+  old.core.main.open = false
+  const a = await old.add(DATA.title('A upgraded'), { status: STATUS.inProgress })
+  await old.tick()
+  const standing = [...old.core.main.records.values()].filter((r) => names(r, a))
+  assert.ok(standing.length >= 1 && standing.some((r) => old.core.view().isCurrent(r)), 'precondition: a standing main edge for A: ' + show(since(old, ORIGIN_MARK)))
+  old.disposeScheduler()
+  await old.bind(a, 'A')
+  assert.equal(old.task(a).taskSessionId, DATA.taskSession('A'), 'precondition: bound')
+
+  // Main stays busy from the reopening on: the board's first evaluation decides before main could be handed anything.
+  const w = await b04World(t, { doc: old.snapshot(), mainRecords: standing, at: old.now(), mainOpen: false, newId: old.newId })
+  const mark = w.mark()
+  await w.tick()
+  for (const item of standing) {
+    const held = w.core.main.records.get(item.key)
+    assert.ok(w.core.view().isObsolete(held) || !w.core.view().isCurrent(held), 'the standing main edge is obsolete or not current: ' + json(held) + '; board wake of A: ' + json(w.snapshot().wakes?.[a]) + '; A\'s lane: ' + show(since(w, mark)))
+  }
+  w.core.main.open = true
+  await w.observe()
+  const s = since(w, mark)
+  assert.deepEqual(w.core.main.handed, [], 'main is never handed it: ' + json(w.core.main.handed))
+  assert.deepEqual(s.mainAbout(a), [], 'no new main event about A: ' + show(s))
+  const item = oneWaking(s.lane(a), a, s, 'upgraded')
+  handedText(w, item, B04.reason.unattended, 'upgraded')
+})
+
+test('B04-4b (ST refused → restart → accepted, R9): enqueueForTask refuses A\'s fact, the scheduler is disposed and recreated over the same store with a working lane: the same fact key reaches A exactly once, main nothing', async (t) => {
+  const w = await b04World(t)
+  const { id: a, worker } = await workingTask(w, 'A')
+  await w.observe()
+  const mark = w.mark()
+  w.core.lanes.refuse = true
+  w.states[worker] = SESSION_STATE.idle
+  await w.tick()
+  let s = since(w, mark)
+  const refusedKeys = [...new Set(s.laneCalls.flatMap((c) => c.events.map((e) => e.key)))]
+  assert.equal(refusedKeys.length, 1, 'precondition: one refused fact key: ' + json(s.laneCalls))
+  assert.deepEqual(s.laneRecords, [], 'precondition: no record')
+  await w.restart()
+  w.core.lanes.refuse = false
+  await w.tick()
+  for (let spent = 0; spent < DATA.retryWindowMs && !since(w, mark).lane(a).length; spent += DATA.stepMs) await w.advance(DATA.stepMs)
+  await w.observe()
+  s = since(w, mark)
+  const item = oneWaking(s.lane(a), a, s, 'after the restart')
+  assert.equal(item.key, refusedKeys[0], 'the same fact key: ' + json(item))
+  assert.deepEqual([...new Set(s.laneCalls.map((c) => c.taskId))], [a], 'every attempt to A: ' + json(s.laneCalls))
+  assert.equal(s.laneCalls.filter((c) => c.receipt === B04.queued).length, 1, 'accepted once: ' + json(s.laneCalls))
+  handedText(w, item, B04.reason.attended, 'after the restart')
+  mainNothing(s, 'no fallback to main')
+})
+
+test('B04-L02 (ST owner Send back of a bound task, R1 R5): A awaiting_review with its own Session; the owner sends it back with feedback: A\'s lane gets the owner instruction quoting the feedback (once); no derived fact adds a main record; following completed main turns add nothing to main about A and no second record for A', async (t) => {
+  const w = await b04World(t)
+  const a = await w.add(DATA.title('A review'), { status: STATUS.blocked, block: BLOCK.time(iso(w.now() + DATA.farMs)) })
+  await w.bind(a, 'A')
+  await w.ok({ id: a, status: STATUS.awaitingReview, review: REVIEW })
+  await w.observe()
+  const mark = w.mark()
+  const feedback = 'fbtest b04 add screenshot X ' + a
+  const out = await answer(() => w.service.sendBack({ taskId: a, reviewId: w.task(a).review.id, feedback }))
+  assert.equal(out?.ok, true, 'precondition: the owner sends A back: ' + json(out))
+  await w.tick()
+  assert.equal(w.task(a).status, STATUS.inProgress, 'precondition: A in_progress again')
+  let s = since(w, mark)
+  const owner = s.waking(a).filter((r) => w.core.lanes.handed.some((h) => h.keys.includes(r.key) && h.text.includes(feedback)))
+  assert.equal(owner.length, 1, 'A\'s lane gets the owner instruction quoting the feedback once: ' + show(s) + ' handed ' + json(w.core.lanes.handed.filter((h) => h.group === a)))
+  laneCallsOnlyTo(s, [a], 'send back')
+  mainNothing(s, 'send back')
+  const keys = s.lane(a).map((r) => r.key)
+  for (let i = 0; i < 3; i += 1) await w.stop()
+  s = since(w, mark)
+  assert.deepEqual(s.mainAbout(a), [], 'completed main turns tell main nothing about A: ' + show(s))
+  mainNothing(s, 'after the stops')
+  assert.deepEqual(s.lane(a).map((r) => r.key), keys, 'no second record for A: ' + show(s))
 })
