@@ -107,7 +107,8 @@
           # Select once per preset revision so no Agent inherits the deployment root.
           - id: tool-registry-native
             name: fishball-core/tool-registry
-          # Anchored: the task preset below mounts this same read-only file set (T06).
+          # Anchored: the task preset below mounts this same read-only file set (T06). When tasks get their own
+          # write or shell tools (A03, never main's), replace the task's alias instead of editing this row.
           - &read-only-fs
             id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
