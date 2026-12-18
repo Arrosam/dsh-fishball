@@ -96,9 +96,9 @@ export function registerAvatar(t) {
 
   // ------------------------------------------------------------------ MSG-USER: the look moved to the message row (browser)
   // The lead (2026-11-21): the avatar, label and bubble belong to [data-chat-flow-kind="fishball-message"];
-  // expanded hidden replies get a plain look so they do not read as messages to the user. 'plain' is the
+  // Native seats retain no bubble decoration, even though U01 now excludes them from layout. 'plain' is the
   // same assistant reply outside main.conversation, which no Fishball rule reaches: DSH's own look.
-  browserRow('AVATAR-EP-05', 'expanded reply plain', 'in both themes an expanded assistant-step reply has no avatar, no "Fishball" label and no bubble (its content box is the unstyled one), while the message row has a bubble', async (c) => {
+  browserRow('AVATAR-EP-05', 'native reply plain', 'in both themes the excluded assistant-step has no avatar, label or bubble, while the message row has a bubble', async (c) => {
     for (const theme of [THEME.fishball, THEME.deepseek]) {
       const p = await avatarPage(c, { style: theme })
       const m = await p.measure()
@@ -111,6 +111,26 @@ export function registerAvatar(t) {
       assert.notDeepEqual(m.reply.bubble, m.plain.bubble, theme + ': the message row has no bubble look: ' + show(m.reply.bubble))
     }
   })
+
+  for (const reduced of [false, true]) {
+    browserRow('U01', reduced ? 'reduced' : 'normal', 'only owner and bubble participate in layout; native process controls cannot take focus', async (c) => {
+      const p = await avatarPage(c)
+      const { live, chat, ordinary } = await p.measureChat(reduced)
+      assert.deepEqual(live, { boxes: ['owner', 'outside', 'plain'], focus: [] })
+      assert.deepEqual(chat, { boxes: ['owner', 'reply', 'outside', 'plain'], focus: [] })
+      assert.deepEqual(ordinary, {
+        boxes: ['owner', 'process', 'expanded', 'step', 'other-part', 'tool', 'reply', 'outside', 'plain'],
+        focus: ['process', 'step'],
+      }, 'ordinary DSH must still display and focus its native controls')
+    })
+    browserRow('U01-tail', reduced ? 'reduced' : 'normal', 'the hidden end clock stays out of flex layout and focus without disabling Copy', async (c) => {
+      const p = await avatarPage(c)
+      const { hidden, shown, hiddenAgain } = await p.measureTail(reduced)
+      assert.deepEqual(hidden, { focused: true, display: 'none', timeFocused: false }, 'withheld end clock')
+      assert.deepEqual(shown, { focused: true, display: 'flex', timeFocused: true }, 'selected final retains native actions')
+      assert.deepEqual(hiddenAgain, hidden)
+    })
+  }
 
   // ------------------------------------------------------------------ state transitions: a live change of the setting
   t('AVATAR-ST-01', 'live round trip', 'the page follows a branding change in both directions without reinstalling', async (c) => {

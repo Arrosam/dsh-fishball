@@ -92,7 +92,8 @@ Statuses per kind (v4; a task saved without `kind` is work, and `kind` never cha
 | work | `in_progress`, `blocked`, `awaiting_review`, `done`, `dropped` | `taskboard_add` with an explicit `in_progress` or `blocked` (§3) |
 | watching | `watching` (armed or fired: `watch.state`), `dropped` | `taskboard_write_watch_hook` only, armed in the commit that saves its hook (§3 Saved watches) |
 
-There is no `todo`. Limits: title 1–200, note 0–2000, memo 1–4000, ≤ 200 memos; tasks and saved watch hooks
+There is no `todo`. Task notes are optional strings with no length limit. Leading and trailing whitespace
+is trimmed; an empty string clears the note. Limits: title 1–200, memo 1–4000, ≤ 200 memos; tasks and saved watch hooks
 are capped by the owner's settings (Caps, below). `version` starts at 1 and rises with every change of that task.
 
 ### Caps (review 2026-12-08 F1; the user chose "auto-prune oldest closed")

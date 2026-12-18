@@ -36,9 +36,12 @@ export function actionArgs(args, keysByAction) {
 
 // Bounds count Unicode code points, not UTF-16 units.
 export const codePoints = (text) => [...text].length
-export function taskText(value, bounds, field) {
+export function trimmedText(value, field) {
   if (typeof value !== 'string') invalid(field)
-  const trimmed = value.trim()
+  return value.trim()
+}
+export function taskText(value, bounds, field) {
+  const trimmed = trimmedText(value, field)
   const length = codePoints(trimmed)
   if (length < bounds.min || length > bounds.max) invalid(field)
   return trimmed

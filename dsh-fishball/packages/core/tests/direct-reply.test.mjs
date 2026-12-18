@@ -90,9 +90,16 @@ async function restartManager(t, { h, sessionId, directReply }) {
 
 const journalOf = ({ h, sessionId }) => h.call('logEvents', { sessionId })
 const send = ({ h, sessionId }, scripts, text = F.input) => h.call('turn', { sessionId, scripts, text })
+const messageTool = (message) => ({ tool: F.messageTool, args: { [F.delivery.arg]: message } })
 const noticeSource = (pluginId) => ({ kind: F.background.noticeKind, form: F.background.noticeForm, pluginId })
 
 const admit = ({ h, sessionId }, source, text, scripts) => admitScripted(h, sessionId, scripts, () => h.call('steerFrom', { sessionId, source, text }))
+
+async function stopBeforeReply({ h, sessionId }, scripts = []) {
+  await h.call('startTurn', { sessionId, text: F.input, scripts, holdAt: scripts.length + 1 })
+  assert.ok(await until(() => h.call('held', { sessionId }), F.cancelBudgetMs, F.pollMs), 'turn never reached the held model request')
+  await h.call('stopTurn', { sessionId })
+}
 
 test('direct reply: preparing a manager is silent and only a completed owner reply consumes the welcome', OPTIONS, async (t) => {
   const world = await manager(t)
@@ -104,9 +111,7 @@ test('direct reply: preparing a manager is silent and only a completed owner rep
   const [event] = await admit(world, F.connector, F.worker, [step(F.worker)])
   assert.equal(hasWelcome(event), false, 'an event can report its outcome, not introduce Fishball')
 
-  await h.call('startTurn', { sessionId, text: F.input, holdAt: 1 })
-  assert.ok(await until(() => h.call('held', { sessionId }), F.cancelBudgetMs, F.pollMs), 'first owner turn never reached the model')
-  await h.call('stopTurn', { sessionId })
+  await stopBeforeReply(world)
   assert.deepEqual(selectedReplies(await journalOf(world)), [[F.worker]])
 
   const [first] = await send(world, [step(F.intro)])
@@ -176,25 +181,44 @@ test('direct reply: coordinator selects short and long Markdown after tool activ
   assert.deepEqual(selectedReplies(journal), [[short], [long]], 'exactly the two completed replies qualify, in turn order')
 })
 
+test('U01-3: Stop after tool execution preserves delivery and native history without selecting a draft', OPTIONS, async (t) => {
+  const world = await manager(t)
+  const { first, duplicate, meta } = F.delivery
+  await send(world, [[messageTool(first)], step(duplicate)])
+  await stopBeforeReply(world, [[...step(F.draft), { tool: F.listTool, args: {} }]])
+
+  const journal = await journalOf(world)
+  const ended = eventsOf(journal, F.end).at(-1)
+  assert.deepEqual(ended.data.reason, { kind: 'aborted', reason: { kind: 'user' } })
+  const interrupted = journal.filter(({ data }) => data?.turn === ended.data.turn)
+  const draft = eventsOf(interrupted, F.assistant).find(({ data }) => data.message.content.some(({ text }) => text === F.draft))
+  const call = eventsOf(interrupted, F.grouping.call).find(({ data }) => data.name === F.listTool)
+  assert.ok(call, 'the interrupted turn must include the native lookup')
+  const results = eventsOf(journal, F.grouping.result)
+  const result = results.find(({ data }) => data.message.source.callId === call.data.callId)
+  assert.ok(draft?.seq < result?.seq && result.seq < ended.seq && !result.data.message.isError, 'the owner stopped after a draft and successful tool result')
+  assert.deepEqual(results.flatMap(({ data }) => data.meta?.[meta] ?? []), [first])
+  assert.deepEqual(selectedReplies(journal), [], 'neither the already answered turn nor the stopped turn earns a fallback')
+})
+
 test('message_user: coordinator calls persist separately and suppress only their own finals', OPTIONS, async (t) => {
   const world = await manager(t)
   const { h, sessionId } = world
   const D = F.delivery
-  const tool = (message) => ({ tool: F.messageTool, args: { [D.arg]: message } })
   const finish = step(D.duplicate)
-  await send(world, [[tool(D.first)], [tool(D.image)], finish])
-  await send(world, [[tool(D.image)], finish])
+  await send(world, [[messageTool(D.first)], [messageTool(D.image)], finish])
+  await send(world, [[messageTool(D.image)], finish])
 
   const schema = await h.call('toolSpec', { sessionId, name: F.messageTool })
   assert.equal(schema?.parameters?.properties?.[D.arg]?.type, 'string', 'the native coordinator receives a text argument')
   assert.ok(schema.parameters.required.includes(D.arg), 'the Markdown argument is required')
 
-  await h.call('queue', { sessionId, scripts: [[tool(D.wake)], finish] })
+  await h.call('queue', { sessionId, scripts: [[messageTool(D.wake)], finish] })
   const receipt = await h.call('managerNotify', { pluginId: D.taskboard, dedupeKey: D.taskboardKey, text: D.taskboardInput, wake: true })
   assert.equal(receipt.status, F.background.queued)
   await waitForInput(world, D.taskboardInput)
   await send(world, [step(D.fallback)])
-  await send(world, [[tool(F.blank)], step(D.blankFallback)])
+  await send(world, [[messageTool(F.blank)], step(D.blankFallback)])
 
   const ordinary = await h.call('create')
   const [ordinaryRequest] = await send({ h, ...ordinary }, [step(D.fallback)])

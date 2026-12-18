@@ -7,7 +7,7 @@ import { ID, LIMITS } from './constants/persistence.js'
 import { PROJECT } from './constants/projects.js'
 import { INITIAL_STATUSES, isClosed, isWatching, STATUS, STATUSES, TASK_DEFAULTS, TASK_KIND } from './constants/statuses.js'
 import { CODE, REMOVED_STATUS_HINT, TRANSITION_CODE, TRANSITION_HINT } from './constants/transitions.js'
-import { checkFields, checkVersion, invalid, isRecord, nonblank, refusal, revisedTask, taskText, transitionError } from './input.js'
+import { checkFields, checkVersion, invalid, isRecord, nonblank, refusal, revisedTask, taskText, transitionError, trimmedText } from './input.js'
 import { HOOK, normalizeBlock } from './blocks.js'
 import { transitionRefusal } from './rules.js'
 import { normalizeReview } from './reviews.js'
@@ -41,7 +41,8 @@ function status(value, field) {
 }
 const TASK_FIELD = Object.freeze({
   title: (value, field) => taskText(value, LIMITS.titleChars, field),
-  note: (value, field) => taskText(value, LIMITS.noteChars, field),
+  // Task-level notes carry no length cap (DESIGN.md §41 Q2), while keeping string and trim checks.
+  note: trimmedText,
   status,
 })
 
@@ -88,6 +89,11 @@ const opensNow = (task) => (isWatching(task) ? firedWatch(task) !== undefined : 
 
 const withRevised = (doc, index, previous, task) => (task === previous ? { doc, task } : { doc: { ...doc, tasks: doc.tasks.with(index, task) }, task })
 
+// Work and watch cards start unbound. Only the host task port may supply a session.
+const newTask = (newId, at) => ({
+  id: newId(ID.task), taskSessionId: null, version: LIMITS.firstVersion, createdAt: at, updatedAt: at,
+})
+
 /**
  * taskboard_add: `args.tasks` into one Project (an ID or exact path; omitted: Default). Any invalid
  * item refuses the whole batch. `maxOpen`: the open-task cap (config.js).
@@ -108,10 +114,9 @@ export function addTasks(doc, args, at, newId, maxOpen = DEFAULT_LIMITS.openTask
     const given = Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined))
     const fields = { ...TASK_DEFAULTS, ...given }
     const task = {
-      id: newId(ID.task), kind: workKind(given.kind, path + '.kind'), project_id: project.id,
+      ...newTask(newId, at), kind: workKind(given.kind, path + '.kind'), project_id: project.id,
       title: TASK_FIELD.title(fields.title, path + '.title'), note: TASK_FIELD.note(fields.note, path + '.note'),
       status: initialStatus(given.status, path + '.status'),
-      version: LIMITS.firstVersion, createdAt: at, updatedAt: at,
     }
     for (const field of BRIEF_FIELDS) {
       if (!nonblank(given[field])) invalid(path + '.' + field)
@@ -234,7 +239,7 @@ export function armWatchingTask(doc, args, hook, at, newId, maxOpen = DEFAULT_LI
   }
   if (args.task === undefined) return { doc }
   const fields = watchTaskOf(doc, args.task)
-  const task = { id: newId(ID.task), ...fields, version: LIMITS.firstVersion, createdAt: at, updatedAt: at }
+  const task = { ...newTask(newId, at), ...fields }
   task.watch = armWatch(doc, task, arm, { at, newId })
   if (args.task.procedure !== undefined) task.procedure = snapshotOf(doc, task.project_id, args.task.procedure, newId, 'task.procedure', false)
   const tasks = [...doc.tasks, task]

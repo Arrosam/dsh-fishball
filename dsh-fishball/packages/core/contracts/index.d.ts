@@ -148,6 +148,17 @@ export interface FishballTaskPort {
   attach(args: TaskStartAttach): Promise<TaskPortAttach>
 }
 
+/** The board registers this host capability through taskPort; worker starts need only FishballTaskPort. */
+export interface FishballTaskSessionPort extends FishballTaskPort {
+  /** Bind an open card to an ordinary DSH session once. Retrying the pair is a no-op, even after closure. */
+  bindTaskSession(args: { readonly taskId: string; readonly taskSessionId: string }): Promise<
+    { readonly ok: true; readonly revision: number } | TaskPortRefusal
+  >
+  /** Committed ownership only, never worker bindings. Unknown or unbound IDs return null. */
+  taskSessionIdFor(taskId: string): string | null
+  taskIdForSession(taskSessionId: string): string | null
+}
+
 // ------------------------------------------------------------------------- the wake queue
 
 /** `fishball-shared/wake-source` `WAKE_CLASS`: ordinary restarts the delay, immediate (0 s) ends it, context never wakes. */

@@ -41,14 +41,14 @@ function claimVerdict(end) {
  *   claimed it without admitting it, decided by `claimVerdict`.
  * A message is forgotten here as soon as its outcome is told; the owner keeps its own record.
  * @param {object} owner
- * @param {(messageId: string) => boolean} owner.isMine whether the owner handed this message over
- * @param {(messageId: string, message: object) => void} owner.admitted the session admitted it
+ * @param {(messageId: string, agent: object) => boolean} owner.isMine whether the owner handed this message over for `agent`
+ * @param {(messageId: string, message: object, agent: object) => void} owner.admitted the session admitted it
  *   (`message`: the admitted `user/message` data, as the session recorded it)
- * @param {(messageId: string, reason: string) => void} owner.dropped it ended unadmitted (a REASON;
+ * @param {(messageId: string, reason: string, agent: object) => void} owner.dropped it ended unadmitted (a REASON;
  *   the owner decides what that means for each of the message's members)
- * @param {(messageId: string) => void} owner.redeliver its claiming turn ended by owner teardown
+ * @param {(messageId: string, agent: object) => void} owner.redeliver its claiming turn ended by owner teardown
  * @param {() => boolean} owner.closed whether the owner stopped (then nothing is told)
- * @param {(session: object) => unknown} [owner.flush] an optional `session/flush` listener
+ * @param {(session: object, agent: object) => unknown} [owner.flush] an optional `session/flush` listener
  * @param {(agent: object, payload: object, next: Function) => Promise<object>} [owner.preStep] an
  *   optional `agent/pre-step` waterfall listener. Not called once the owner stopped.
  */
@@ -61,17 +61,17 @@ export function createHandover({ isMine, admitted, dropped, redeliver, closed, f
 
   function observe(agent, event) {
     const messageId = event.data?.id
-    if (event.type === HOST.userMessage && isMine(messageId)) {
+    if (event.type === HOST.userMessage && isMine(messageId, agent)) {
       claimed.delete(messageId)
-      return admitted(messageId, event.data)
+      return admitted(messageId, event.data, agent)
     }
     if (event.type !== HOST.turnEnd) return undefined
     const verdict = claimVerdict(event.data?.reason)
     for (const [claimedId, owner] of [...claimed]) {
       if (owner !== agent) continue
       claimed.delete(claimedId)
-      if (verdict === REDELIVER) redeliver(claimedId)
-      else dropped(claimedId, verdict)
+      if (verdict === REDELIVER) redeliver(claimedId, agent)
+      else dropped(claimedId, verdict, agent)
     }
     return undefined
   }
@@ -79,16 +79,18 @@ export function createHandover({ isMine, admitted, dropped, redeliver, closed, f
   function watch(agent) {
     if (watched.has(agent)) return
     watched.add(agent)
-    const mine = (payload) => !closed() && payload.agent === agent && isMine(payload.message?.id)
+    const mine = (payload) => !closed() && payload.agent === agent && isMine(payload.message?.id, agent)
     agent.ctx.on(HOST.inboxClaimed, (payload) => { if (mine(payload)) claimed.set(payload.message.id, agent) })
     agent.ctx.on(HOST.inboxDiscarded, (payload) => {
       if (!mine(payload) || removing.has(payload.message.id)) return
       claimed.delete(payload.message.id)
-      dropped(payload.message.id, REASON.userStopped)
+      dropped(payload.message.id, REASON.userStopped, agent)
     })
     agent.ctx.on(HOST.sessionEvent, (session, event) => { if (!closed() && session === agent.session) observe(agent, event) })
-    if (flush !== undefined) agent.ctx.on(HOST.sessionFlush, (session) => (session === agent.session ? flush(session) : undefined))
-    if (preStep !== undefined) agent.ctx.on(HOST.preStep, (payload, next) => (closed() ? next() : preStep(agent, payload, next)))
+    if (flush !== undefined) agent.ctx.on(HOST.sessionFlush, (session) => (session === agent.session ? flush(session, agent) : undefined))
+    if (preStep !== undefined) {
+      agent.ctx.on(HOST.preStep, (payload, next) => (closed() || (payload?.agent !== undefined && payload.agent !== agent) ? next() : preStep(agent, payload, next)))
+    }
   }
 
   /**

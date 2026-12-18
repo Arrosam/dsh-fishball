@@ -20,6 +20,7 @@ import { WAKE_ORIGIN, WAKE_REFUSAL } from 'fishball-shared/wake-source'
 import { NOTICES, observeProducers, NO_LEGACY_EVIDENCE, WakeRefusal, callerOf, coreWakeInputOf, journalImports, mapInputs, noticeEventOf, noticeInputOf, wakeInputOf } from '../wake-queue/notices.js'
 import { PENDING_REQUESTS, reminderKeyOfLegacy } from './pending-requests.js'
 import { journalLimits } from './journal-limits.js'
+import { ownerInputBlocks } from './owner-input.js'
 import { createMailWake, MAIL_WAKE, trustedOwnerMessage } from './mail-wake.js'
 
 const MANAGER_SERVICE = Object.freeze({
@@ -822,7 +823,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
   const manager = Object.freeze({
     [NOTICES.tracker]: NOTICES.trackerOptions,
     sessionId: () => session?.sessionId(), directReply: () => session?.directReply?.(), ensureSession, clearSession, registerSetup, notify, userTexts,
-    enqueueWake, onTurnEnd,
+    ownerInputBlocks, enqueueWake, onTurnEnd,
     mailWakeStatus,
     registerMailWakePolicy(canWake) {
       const owner = mailCaller(this, MEMBER.registerMail)
