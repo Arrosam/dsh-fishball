@@ -30,6 +30,11 @@
  * In the rail (collapsed sidebar) the list is one dot per target, which expands the sidebar to that
  * target. A lost stream (kit HEALTH) keeps the rows readable, drops the cached states and controls,
  * and shows the kit's notice with Reconnect.
+ *
+ * A live change of a target's state (row 12, DESIGN §41.4 Q4, U09) replaces its label once in place
+ * with the ask deck's drop-in spring (kit `useStateSwap`): the row's dot and badge, or the rail's
+ * dot. Rows are keyed by `targetId`, so the row, its button, its details and the selection stay
+ * what they were; the replacement sends nothing and selects nothing.
  */
 window.__ModuleLoader__.load({
   id: 'fishball-ui',
@@ -74,6 +79,7 @@ window.__ModuleLoader__.load({
         line: 'fb-target-line', label: 'fb-target-label', url: 'fb-target-url', actions: 'fb-target-actions', link: 'fb-target-link',
         notice: 'fb-targets-notice', empty: 'fb-targets-empty', rail: 'fb-targets-rail', dot: 'fb-targets-dot', pairing: 'fb-target-pairing', error: 'fb-target-error',
         sessions: 'fb-target-sessions', session: 'fb-target-session', sessionTitle: 'fb-target-session-title', sessionDot: 'fb-target-session-dot',
+        look: 'fb-target-look',
       }),
       /**
        * A listed session's StateDot by its state (`SEAM_TARGETS.sessionState`, restated), as DSH's own
@@ -103,6 +109,11 @@ window.__ModuleLoader__.load({
       icon: 14,
       /** The list's heading before any frame arrived (`targetsView`'s `title`, src/status/text.js; restated). */
       title: Object.freeze({ en: 'DSH targets', zh: 'DSH 目标' }),
+      /**
+       * A label's state replacement (U09): the marker a target's element (its list item, or its rail
+       * dot) carries while the replacement plays, so each one is countable; the deck motion's effect.
+       */
+      swap: Object.freeze({ attribute: 'data-fishball-target-swapping', motion: 'fishball-ui: targets: motion' }),
     })
     const inkRule = (state, ink) => `.${TARGETS_UI.css.item}[data-fishball-target-state="${state}"] .${TARGETS_UI.css.badge}{color:${ink};box-shadow:inset 0 0 0 1px ${ink}}`
     const C = TARGETS_UI.css
@@ -120,7 +131,8 @@ window.__ModuleLoader__.load({
       // A long, RTL or Unicode name is cut visually; its full text stays its accessible name and title.
       `.${C.name}{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;unicode-bidi:plaintext}`,
       `.${C.name}[data-placeholder]{color:var(--dsw-alias-label-secondary);font-style:italic}`,
-      `.${C.badge}{flex:none}`,
+      // A moving part of a label (U09): a box of its own, as a transform moves no inline box.
+      `.${C.look}{display:inline-flex;align-items:center;flex:none}`,
       `.${C.chevron}{flex:none;display:inline-flex;color:var(--dsw-alias-label-tertiary)}`,
       `.${C.details}{display:grid;gap:6px;padding:2px 10px 10px 26px;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
       `.${C.line}{margin:0;overflow-wrap:anywhere}`,
@@ -165,6 +177,18 @@ window.__ModuleLoader__.load({
     }
 
     const toneOf = (target, live) => (live ? TARGETS_UI.tone[target.state] ?? TARGETS_UI.tone[TARGETS_UI.fallbackTone] : TARGETS_UI.staleTone)
+    /**
+     * Row 12 (U09): one label replacement per live change of `target`'s own state, by its stable id
+     * (the caller is keyed by `targetId`, never by position or label text). Only a live frame counts:
+     * a stale stream's placeholder look is never a state and never the baseline, so coming back with
+     * the last live state plays nothing and with another state plays once. A re-sent frame, a
+     * language change (the badge word follows the state) and any other field leave `state` as it is.
+     * `labelMotion` is the list's `{allowed, cardMotion}`; `marker` carries the swapping attribute.
+     */
+    const useLabelSwap = (kit, labelMotion, target, live, marker, moving) => kit.useStateSwap({
+      value: target?.state ?? null, ready: live && target != null, allowed: labelMotion.allowed, cardMotion: labelMotion.cardMotion,
+      marker, moving, attribute: TARGETS_UI.swap.attribute,
+    })
     /** A target's shown name: the server's resolved name as text, or Q01's placeholder. */
     const shownName = (target) => target.name ?? target.placeholder
 
@@ -249,20 +273,24 @@ window.__ModuleLoader__.load({
      * One target: its row (name, dot, badge), its running sessions while the stream is live, and,
      * while open, its details (Q08: inline, no modal).
      */
-    function Target({ ctx, kit, lang, presses, target, words, live, staleBadge, open, onToggle }) {
+    function Target({ ctx, kit, lang, presses, target, words, live, staleBadge, open, onToggle, labelMotion }) {
       const tone = toneOf(target, live)
       const name = shownName(target)
       const detailsId = React.useId()
+      const item = React.useRef(null)
+      const dot = React.useRef(null)
+      const badge = React.useRef(null)
+      useLabelSwap(kit, labelMotion, target, live, item, [dot, badge])
       return h('li', {
-        className: C.item, 'data-fishball-target': target.targetId, 'data-fishball-target-state': live ? target.state : undefined,
+        ref: item, className: C.item, 'data-fishball-target': target.targetId, 'data-fishball-target-state': live ? target.state : undefined,
         'data-fishball-target-kind': target.kind, 'data-open': open ? '' : undefined,
       },
         h('button', { type: 'button', className: C.row, 'aria-expanded': open, 'aria-controls': open ? detailsId : undefined, title: name, onClick: onToggle },
           h('span', { className: C.chevron, 'aria-hidden': 'true' }, h(open ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular, { size: TARGETS_UI.icon })),
-          h(StateDot, { state: tone.dot }),
+          h('span', { ref: dot, className: C.look }, h(StateDot, { state: tone.dot })),
           // Plain text children: React escapes them, so a markup-looking name is shown as it is (D06).
           h('span', { className: C.name, 'data-fishball-target-name': true, 'data-placeholder': target.name === null ? '' : undefined }, name),
-          h(Tag, { tone: tone.tag, className: C.badge }, h('span', { 'data-fishball-target-badge': true }, live ? target.badge : staleBadge))),
+          h('span', { ref: badge, className: C.look }, h(Tag, { tone: tone.tag, className: C.badge }, h('span', { 'data-fishball-target-badge': true }, live ? target.badge : staleBadge)))),
         live && target.sessions?.length > 0 ? h(Sessions, { target, words }) : null,
         open ? h(Details, { ctx, kit, lang, presses, target, words, live, id: detailsId }) : null)
     }
@@ -282,28 +310,44 @@ window.__ModuleLoader__.load({
       })
     }
 
+    /**
+     * One rail dot: the target's look under its name (`label`, the tooltip and accessible name), or,
+     * with no `target`, the list's own dot. A target's dot replaces its look as its list row does.
+     */
+    function RailDot({ kit, labelMotion, target, live, label, state, onClick }) {
+      const button = React.useRef(null)
+      const look = React.useRef(null)
+      useLabelSwap(kit, labelMotion, target, live, button, [look])
+      return h(Tooltip, { ...TARGETS_UI.tooltip, label },
+        h('button', { ref: button, type: 'button', className: C.dot, 'aria-label': label, 'data-fishball-target': target?.targetId, onClick },
+          h('span', { ref: look, className: C.look }, h(StateDot, { state }))))
+    }
+
     /** The settings entry, where targets are added, removed and edited (core's settings page). */
     const settingsButton = (ctx, kit, label, variant) => h(Button, { type: 'button', size: 'sm', variant, 'data-fishball-target-settings': true, onClick: () => kit.openCoreSettings(ctx) },
       h(IconSlidersTwoOutlineRegular, { size: TARGETS_UI.icon }), label)
 
-    function makeList(ctx, stream, kit, selected, presses) {
+    function makeList(ctx, stream, kit, selected, presses, cardMotion) {
       return function FishballTargets({ wide, expandSidebar }) {
         const lang = kit.useLang(ctx)
         React.useEffect(() => { stream.use(lang) }, [lang])
         const { frame: view, health } = React.useSyncExternalStore(stream.subscribe, stream.get)
         const openId = React.useSyncExternalStore(selected.subscribe, selected.get)
+        const labelMotion = Object.freeze({ allowed: kit.useMotionAllowed(), cardMotion })
         const live = health === kit.HEALTH.live
         const targets = view?.targets ?? []
         const staleBadge = kit.staleText(lang)
         if (!wide) {
           // The rail: one dot per target; pressing one widens the sidebar onto that target. With no
           // target, one dot for the list itself, so the rail still says where targets are.
-          const dot = (key, label, state, onClick) => h(Tooltip, { key, ...TARGETS_UI.tooltip, label },
-            h('button', { type: 'button', className: C.dot, 'aria-label': label, 'data-fishball-target': key, onClick }, h(StateDot, { state })))
           return h('div', { className: C.rail, 'data-fishball-targets': 'rail' },
-            targets.length === 0 && view?.empty != null ? dot(undefined, view.empty, TARGETS_UI.tone['not-set'].dot, () => expandSidebar()) : null,
-            targets.map((target) => dot(target.targetId, TARGETS_UI.railLabel(shownName(target), live ? target.badge : staleBadge), toneOf(target, live).dot,
-              () => { selected.set(target.targetId); expandSidebar() })))
+            targets.length === 0 && view?.empty != null
+              ? h(RailDot, { kit, labelMotion, target: null, live, label: view.empty, state: TARGETS_UI.tone['not-set'].dot, onClick: () => expandSidebar() }) : null,
+            targets.map((target) => h(RailDot, {
+              key: target.targetId, kit, labelMotion, target, live,
+              label: TARGETS_UI.railLabel(shownName(target), live ? target.badge : staleBadge), state: toneOf(target, live).dot,
+              onClick: () => { selected.set(target.targetId); expandSidebar() },
+            })))
         }
         const title = view?.title ?? TARGETS_UI.title[lang] ?? TARGETS_UI.title.en
         return h('section', { className: C.root, 'data-fishball-targets': 'list', 'data-fishball-targets-stale': live ? undefined : health, 'aria-label': title },
@@ -317,7 +361,7 @@ window.__ModuleLoader__.load({
             settingsButton(ctx, kit, view.words.settings, 'outline')),
           targets.length === 0 ? null : h('ul', { className: C.list },
             targets.map((target) => h(Target, {
-              key: target.targetId, ctx, kit, lang, presses, target, words: view.words, live, staleBadge,
+              key: target.targetId, ctx, kit, lang, presses, target, words: view.words, live, staleBadge, labelMotion,
               open: openId === target.targetId, onToggle: () => selected.set(openId === target.targetId ? null : target.targetId),
             }))))
       }
@@ -331,7 +375,9 @@ window.__ModuleLoader__.load({
         // Press state per target, held by the part so a remount keeps it (kit `pressStore`).
         const presses = Object.freeze({ target: kit.pressStore(), pairing: kit.pressStore() })
         ctx.effect(() => kit.mountStyle(C.id, css), TARGETS_UI.name + ': styles')
-        const List = makeList(ctx, stream, kit, selected, presses)
+        // The deck's motion for the labels' replacements (TARGETS_UI.swap), filled once its chunks load.
+        const cardMotion = kit.cardMotion(ctx, TARGETS_UI.swap.motion)
+        const List = makeList(ctx, stream, kit, selected, presses, cardMotion)
         ctx.effect(() => kit.whilePage(() => ctx.slots.inject(TARGETS_UI.slot, () => ctx.slots.register({ name: TARGETS_UI.slot, priority: TARGETS_UI.priority }, List))), TARGETS_UI.name + ': sidebar list')
       }
       return Object.freeze({ name: TARGETS_UI.name, inject: ['slots', 'layout', 'locale'], apply })

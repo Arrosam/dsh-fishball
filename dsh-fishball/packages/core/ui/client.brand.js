@@ -82,22 +82,13 @@ window.__ModuleLoader__.load({
       accentVar: '--fb-brand-accent',
       badgeVar: '--fb-brand-badge-fill',
       size: 24,
-      motionQuery: '(prefers-reduced-motion: no-preference)',
       reducedMotionQuery: '(prefers-reduced-motion:reduce)',
       key: Object.freeze({ enter: 'Enter', space: ' ' }),
       /**
-       * The light's state replacement (U08): the ask deck's chunks that own the card springs; motion's
-       * part reads only resources' MOTION, ASKS_UI and LAYOUT, so it is composed over resources' part
-       * alone, not over client.asks.js's whole kit (revisit if it starts reading more); the marker the light
-       * carries while the replacement plays, so each one is countable; the inline style it clears.
+       * The light's state replacement (U08, kit `useStateSwap` over the deck's springs): the marker the
+       * light carries while the replacement plays, so each one is countable.
        */
-      swap: Object.freeze({
-        parts: Object.freeze(['./client.asks-resources.js', './client.asks-motion.js']),
-        unavailable: 'fishball-ui: brand motion unavailable',
-        attribute: 'data-fishball-logo-swapping',
-        attributeValue: '',
-        clearStyle: '',
-      }),
+      swap: Object.freeze({ attribute: 'data-fishball-logo-swapping' }),
       /** The shell's own `aria-label` on the brand button is overwritten by each re-render; restored on teardown. */
       labelAttribute: 'aria-label',
       controlAttribute: 'data-fishball-logo-control', // fishball-page exposes the wide button only while captured.
@@ -219,17 +210,6 @@ window.__ModuleLoader__.load({
       return () => { box.style.overflow = previous }
     }
 
-    /** The browser's motion preference, followed live; no matchMedia (a non-browser host) is static. */
-    function useMotion() {
-      const media = React.useMemo(() => (typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(BRAND.motionQuery) : null), [])
-      const subscribe = React.useCallback((listener) => {
-        if (media === null) return () => {}
-        media.addEventListener('change', listener)
-        return () => media.removeEventListener('change', listener)
-      }, [media])
-      return React.useSyncExternalStore(subscribe, () => media?.matches ?? false, () => false)
-    }
-
     /**
      * One state read for both slots: the two live streams, the sessions list's manager row, and the
      * language. The state precedence is offline first (nothing claimed while the connection is
@@ -276,54 +256,19 @@ window.__ModuleLoader__.load({
       })
     }
 
-    /**
-     * Plays the light's replacement once on `element` with the deck's drop-in spring; the light
-     * carries BRAND.swap.attribute meanwhile. Returns the stopper, which leaves the end state at once.
-     */
-    function swapLight(motion, element) {
-      if (!element) return null
-      const settle = () => element.removeAttribute(BRAND.swap.attribute)
-      element.setAttribute(BRAND.swap.attribute, BRAND.swap.attributeValue)
-      const stop = motion.pop(element, settle)
-      return () => { stop(); element.style.transform = BRAND.swap.clearStyle; settle() }
-    }
-
-    /**
-     * Row 11 (U08): one light replacement per live change of the computed state, never a new
-     * priority of its own. The first state once `ready` is the baseline, and each mounted mark keeps
-     * its own, so a remount (rail <-> wide column, drawer) adopts what it finds instead of replaying.
-     * A re-published snapshot, a count change within attention, a language or theme change and the
-     * wag's cycles leave `state` as it is and play nothing. A newer change, reduced motion turning
-     * on, or the unmount stops the one playing. `cardMotion.current` is the deck's motion once its
-     * chunks have loaded; a change before that shows its end state, as under reduced motion.
-     */
-    function useStateSwap(mark, light, allowed, cardMotion) {
-      const last = React.useRef(null)
-      const stop = React.useRef(null)
-      const halt = React.useCallback(() => { stop.current?.(); stop.current = null }, [])
-      React.useLayoutEffect(() => {
-        if (!mark.ready) return
-        const previous = last.current
-        last.current = mark.state
-        if (previous === null || previous === mark.state) return
-        halt()
-        if (allowed && cardMotion.current !== null) stop.current = swapLight(cardMotion.current, light.current)
-        // Only a state change (or the end of loading) may start one; `allowed`, `cardMotion` and
-        // `light` are read as they are now, never a reason to play.
-      }, [mark.ready, mark.state])
-      React.useLayoutEffect(() => { if (!allowed) halt() }, [allowed])
-      React.useLayoutEffect(() => halt, [])
-    }
-
     /** The mark: art, status light and the V1 count pill; the animation follows the running turn. */
     function makeMark(kit, ctx, sources, cardMotion) {
       return function FishballBrandMark({ size }) {
         const mark = useBrandState(kit, ctx, sources)
-        const motion = useMotion()
+        const motion = kit.useMotionAllowed()
         const ref = React.useRef(null)
         const light = React.useRef(null)
         React.useEffect(() => releaseClip(ref.current), [])
-        useStateSwap(mark, light, motion, cardMotion)
+        // Row 11 (U08): one light replacement per live change of the computed state, never a new
+        // priority of its own; `ready` makes the first loaded state the baseline. A re-published
+        // snapshot, a count change within attention, a language or theme change and the wag's cycles
+        // leave `state` as it is and play nothing.
+        kit.useStateSwap({ value: mark.state, ready: mark.ready, allowed: motion, cardMotion, marker: light, moving: [light], attribute: BRAND.swap.attribute })
         const animated = mark.working && motion
         const art = [C.art, animated ? (mark.theme === BRAND.theme.deepseek ? C.swim : C.wag) : null].filter(Boolean).join(' ')
         return h('span', {
@@ -477,14 +422,7 @@ window.__ModuleLoader__.load({
           }),
         })
         // The deck's motion for the light's replacement (BRAND.swap), filled once its chunks load.
-        const cardMotion = { current: null }
-        ctx.effect(() => {
-          let live = true
-          Promise.all(BRAND.swap.parts.map((chunk) => require.async(chunk)))
-            .then(([resources, motion]) => { if (live) cardMotion.current = motion.part(resources.part()).motion })
-            .catch((error) => { ctx.logger?.warn?.(BRAND.swap.unavailable, error) })
-          return () => { live = false; cardMotion.current = null }
-        }, BRAND.classPrefix + ': motion')
+        const cardMotion = kit.cardMotion(ctx, BRAND.classPrefix + ': motion')
         const Mark = makeMark(kit, ctx, sources, cardMotion)
         const Name = makeName(kit, ctx, sources)
         ctx.effect(() => kit.mountStyle(C.id, css), BRAND.classPrefix + ': styles')

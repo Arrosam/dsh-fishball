@@ -224,8 +224,9 @@ window.__ModuleLoader__.load({
         return { path: path.join(' '), joined, dy: y - inset - top, left, floor, radius }
       }
       /**
-       * A small drop-in for the count or the pile line (an arrival), also the brand light's state
-       * replacement (client.brand.js). `done` runs once it has landed; returns the stopper, which
+       * A small drop-in for the count or the pile line (an arrival), also the live state replacements
+       * of the brand light and the sidebar target labels (fishball-ui kit `useStateSwap`, client.js).
+       * `done` runs once it has landed; returns the stopper, which
        * freezes the current frame (the caller clears what it needs).
        */
       function pop(element, done) {
