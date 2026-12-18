@@ -546,6 +546,18 @@ dropped task without its own Session, or a composition with an older core lackin
 member, keeps the legacy main-wake reopen; an accepted (`done`) task without its committed Session is
 refused `TASK_SESSION_UNAVAILABLE`.
 
+**First-message reopen (split task U13a).** The owner may open a closed task's original Session from its
+report and read its history or type a draft without calling Reopen or unarchiving anything. The first
+formal send is captured by the page before DSH's composer delivers it: it posts the draft text as
+`message` with the viewed task's version and bound `sessionId` and a stable `submissionId` to
+`/api/fishball-taskboard/reopen-message`. The board checks the route's owner admission, the task version,
+closed status and exact committed Session binding, then runs the same controlled reopen (the original Session
+is restored before the board opens the card and commits the instruction fact on its single delivery path).
+The message is the only instruction, with no second reason dialog and no main-session copy. A successful
+receipt in `ownerReopens` makes a retried submit (same submission id and payload) return the original
+`noticeId` without a second core reopen or delivery; a failed restore writes no receipt and leaves the card
+closed, the old generation refused, and the draft in the composer for a later retry.
+
 **Closing a task's own Session (split task L06).** A whole-task close through either abandonment entry — the
 owner's Drop (`source: 'owner-drop'`) and Fishball's `taskboard_update` to `dropped` (`source: 'tool-drop'`) — keeps
 its own permission, state and `expectedVersion` checks, then records that trusted `source`, the committed
@@ -676,6 +688,20 @@ or its review ID, never the board revision. Edits to unrelated tasks do not inva
   line, 1 to 500 code points after trimming; missing, blank, multi-line or longer is `invalid-input`
   field `instruction`. An open task is refused `STATUS_TRANSITION_NOT_ALLOWED`; a closed card without
   its own committed task Session is refused `TASK_SESSION_UNAVAILABLE`.
+- **First-message reopen** (split task U13a, `POST …/reopen-message {taskId, sessionId,
+  expectedVersion, message, submissionId}`): the owner's first formal send from a closed task's
+  session view. It validates the owner route, the task at `expectedVersion`, that it is closed
+  (`done` or `dropped`) and that its committed `taskSessionId` is exactly `sessionId`; `message`
+  is the formal Reopen's instruction (one line, 1 to 500 code points after trimming), with no
+  second prompt. It enters the same controlled Reopen (core `taskSessions.reopen`, never the
+  legacy main-wake path, so a missing original log or failed resume is `TASK_REOPEN_FAILED` and
+  leaves the card closed). `submissionId` is the client's stable identity for that first send;
+  the settled receipt is kept on the board (`ownerReopens`, newest 64). Replaying the same
+  submission id with the same payload answers `{ok: true, revision, task, submissionId,
+  noticeId}` without reopening or delivering again; reusing it for another payload is refused
+  `stale` on `submissionId`. The page's closed-task view intercepts DSH's native composer send
+  and calls this route instead, so the message is delivered once as the reopen instruction and
+  never also as a native archived-session prompt.
 - **Send back** (`POST …/send-back {taskId, reviewId, feedback}`; an `expectedVersion` is ignored):
   the owner answers that review, not the roster of workers that filed it. `feedback` is the owner's
   reason or question, 1–500 code points after trimming (else `invalid-input` field `feedback`). The
@@ -801,10 +827,11 @@ Reopen, Send back and deleting a Project. The approved mockup is the
 | `POST /api/fishball-taskboard/send-back` | `{taskId, reviewId, feedback}` → `{ok, revision, task}` (§3.1) |
 | `POST /api/fishball-taskboard/drop` | `{taskId, expectedVersion}` → `{ok, revision, task, sessions:[{bindingId, sessionId, targetId, outcome}]}` with outcome `released`, `stopped`, `detached` or `failed` (§3.1) |
 | `POST /api/fishball-taskboard/reopen` | `{taskId, expectedVersion, instruction}` → `{ok, revision, task}` (§3.1); 409 `TASK_SESSION_UNAVAILABLE` for a closed card without its committed task Session; 503 `TASK_REOPEN_FAILED` with `sessionId` and `reason` when core's controlled resume fails |
+| `POST /api/fishball-taskboard/reopen-message` | `{taskId, sessionId, expectedVersion, message, submissionId}` → `{ok, revision, task, submissionId, noticeId}` (U13a; same errors as Reopen, plus 400 `invalid-input` field `submissionId`, 409 `stale` field `sessionId` on binding mismatch or `submissionId` on a conflicting replay) |
 | `POST /api/fishball-taskboard/project/delete` | `{id}` → `{ok, revision, preview}`; `{id, confirm_token}` → `{ok, revision, deleted}` (the shapes of §3 Projects) |
 | `POST /api/fishball-taskboard/settings` | exactly one of `{updaterModel: null|{provider, model}}`, `{resume: true}` |
 | `GET /api/fishball-taskboard/models` | `{ok, models:[{provider, model, providerName, name}]}` (Fishball's own DSH catalog) |
-| `GET /api/fishball-taskboard/task-session?taskId=<id>` | `{ok, taskId, sessionId}`: that card's current committed task-session binding (U13); 400 `invalid-input` for a blank/missing id, 409 `TASK_SESSION_UNAVAILABLE` for an unknown or unbound card |
+| `GET /api/fishball-taskboard/task-session?taskId=<id>` | `{ok, taskId, sessionId, version, status, closed}`: that card's current committed task-session binding and viewed state (U13/U13a); 400 `invalid-input` for a blank/missing id, 409 `TASK_SESSION_UNAVAILABLE` for an unknown or unbound card |
 | `GET /api/fishball-taskboard/events` | SSE board frames (fallback when the page stream is absent): each frame is the board view itself, carrying `managerSessionId` at its top level (the page stream's frame wraps it as `{managerSessionId, board}`) |
 
 Errors: 400 `invalid-input`/`limit-reached` with `field`, and `DEFAULT_PROJECT`; 404 `not-found` and
