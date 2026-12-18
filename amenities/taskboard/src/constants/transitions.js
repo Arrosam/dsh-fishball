@@ -88,6 +88,8 @@ export const CODE = Object.freeze({
   reviewReplaced: 'REVIEW_REPLACED',
   reviewSessionBusy: 'REVIEW_SESSION_BUSY',
   reviewUnavailable: 'REVIEW_UNAVAILABLE',
+  /** A task's own step cannot skip or redo past an owner-review step; only the owner decides that review. */
+  reviewOwnerOnly: 'OWNER_REVIEW_REQUIRED',
   projectNotFound: 'PROJECT_NOT_FOUND',
   projectNameTaken: 'PROJECT_NAME_TAKEN',
   /** The Default Project is never deleted (enforced by ID, not by its display name). */

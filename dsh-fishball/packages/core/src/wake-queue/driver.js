@@ -22,6 +22,8 @@
  * - Direct step: a step that carries a direct input (the owner's typed message, or a direct message
  *   from a registered channel) takes every eligible member into that same step
  *   (D1, D3), ahead of the input, so the input supplies the turn and no second one is sent.
+ *   On a task lane that is not current (closing, closed, archived or retired), L00 refuses the
+ *   direct input too: only a verified owner reopen admits a new generation's instruction.
  * - Outcome: an admission (`user/message` with the id) settles the members message.js verifies; a
  *   member stripped or changed goes back to pending. A claim the user removed or Stopped, or whose
  *   turn ended in error, is dismissed; one torn down with its owner goes back to pending with its
@@ -58,6 +60,8 @@ import { CONNECTOR_WAKE } from '../events/wake.js'
 import { buildWakeMessage, completeWakeItems, freezeWakeMessage, verifyAdmission, wakeDigest } from './message.js'
 import { isWakeMessageId } from './queue.js'
 import { MAIN_TARGET, matchesTarget, WAKE_STORE, wakeRefusal, wakeTarget } from './store.js'
+
+const HELD_REASON = Object.freeze({ unavailable: 'unavailable', briefPending: 'brief-pending' })
 
 /**
  * - `retryMs`: a failed activation, hand-over or reconciliation is checked again after this long (and at any
@@ -98,6 +102,11 @@ export const WAKE_DRIVER = Object.freeze({
    * withdrawn) or `retired` (this Session never receives the lane's records again: they are withdrawn).
    */
   standing: Object.freeze({ current: 'current', held: 'held', retired: 'retired' }),
+  /** Held reasons that are not an L00 close/archive refusal: `unavailable` (standing unreadable) and S04a `brief-pending`. */
+  heldReason: HELD_REASON,
+  /** A held lane whose board standing could not be read: no closing/archived state is known, so a direct owner input still enters. */
+  inputAllowedHeldReason: HELD_REASON.unavailable,
+  inputAllowedHeldReasons: Object.freeze([HELD_REASON.unavailable, HELD_REASON.briefPending]),
   /** The log's reason for withdrawing records of a current lane: they carry another delivery identity. */
   identityChanged: 'identity-changed',
   /** The log's reason for giving up a continuation admitted in another Session incarnation (id or creation time). */
@@ -780,8 +789,8 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   /**
    * `agent/pre-step`: after the downstream decision, a step carrying a direct input gets every
    * eligible member in one message in front of it, synchronously; a step already carrying our
-   * message has that message extended instead of a second one. Never blocks the input: a build
-   * failure leaves the step as it was.
+   * message has that message extended instead of a second one. A build failure leaves the step
+   * as it was; a task lane whose standing is refused blocks all of its input (L00).
    */
   async function preStep(agent, payload, next) {
     const lane = existingLaneOf(agent)
@@ -793,7 +802,19 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     decision = filterMail(lane, agent, payload.messages, decision, current)
     if (decision.kind !== HOST.enter) return decision
     decision = admitCurrent(lane, agent, decision)
-    if (!current || decision.kind !== HOST.enter || !decision.messages.some(isDirectInput)) return decision
+    if (decision.kind !== HOST.enter) return decision
+    // L00: a task lane that is held or retired (closing, closed, archived, unbound or stale) admits no input at all,
+    // not even a direct owner message: only a verified owner reopen starts a new generation. Main keeps its direct input.
+    if (lane.target !== MAIN_TARGET) {
+      const taskStanding = standingOf(lane)
+      const blocked = taskStanding.state === STANDING.retired
+        || (taskStanding.state === STANDING.held && !WAKE_DRIVER.inputAllowedHeldReasons.includes(taskStanding.reason))
+      if (blocked && decision.messages.some(hasInput)) {
+        warn(WAKE_DRIVER.log.withheld, decision.messages[0]?.id ?? '-', taskStanding.reason ?? WAKE_DRIVER.identityChanged)
+        return WAKE_DRIVER.reject
+      }
+    }
+    if (!current || !decision.messages.some(isDirectInput)) return decision
     // A direct input always enters; it carries queued work only while the lane is current, and only work of its identity.
     const standing = standingOf(lane)
     if (standing.state !== STANDING.current) return decision
@@ -1184,6 +1205,41 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       lane.withheldRequest = undefined
       disarmLane(lane)
       pruneLane(lane)
+    },
+    /**
+     * L00: suspend a task Session's pending undelivered input (its next-turn/next-step inbox) without admitting it.
+     * A message this lane handed is removed from the inbox silently and returned to the lane's pending set with its
+     * stored deadline (the Q04 held contract: never dismissed as a user Stop, so a refused/overtaken close keeps it);
+     * foreign pending input (a schedule notice, a restored copy or a direct message in the inbox) is left for the
+     * caller's own suspension by default and removed only with `foreign: 'remove'`. `match(messageId)` limits which
+     * pending messages are handled. Returns how many were removed from the inbox.
+     */
+    suspendInbox(agent, { match = () => true, foreign = 'keep' } = {}) {
+      const lane = existingLaneOf(agent)
+      let removed = 0
+      for (const message of restoredMessages(agent)) {
+        if (!match(message.id)) continue
+        if (lane !== undefined && lane.frozen.has(message.id)) {
+          if (!handover.removeCopy(agent, message.id)) continue
+          const seqs = lane.queue.members(message.id).map(({ seq }) => seq)
+          forgetMessage(lane, message.id)
+          if (seqs.length > 0) giveBack(lane, message.id, seqs)
+          removed++
+          continue
+        }
+        if (foreign === 'remove') {
+          try { if (agent.inbox.remove(message.id)) removed++ } catch { /* a rejected copy stays for the pre-step gate */ }
+        }
+      }
+      return removed
+    },
+    /** Whether this driver holds a lane for `agent` (L00: its lane applies admission at pre-step; another gate does not). */
+    tracks(agent) {
+      return existingLaneOf(agent) !== undefined
+    },
+    /** Whether `messageId` is a message this driver handed to `agent` (its frozen copy; L00 identity filter keeps it). */
+    ownsMessage(agent, messageId) {
+      return existingLaneOf(agent)?.frozen.has(messageId) === true
     },
     /** Calls `listener(ManagerTurnEnd)` off the publication stack for every turn end of the target's bound session. Returns the unsubscribe. */
     onTurnEnd(listener, target = MAIN_TARGET) {

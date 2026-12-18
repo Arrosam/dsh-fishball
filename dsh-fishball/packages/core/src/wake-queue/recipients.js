@@ -25,6 +25,7 @@
 import { WAKE_REFUSAL } from 'fishball-shared/wake-source'
 import { codeOf } from '../events/diagnostics.js'
 import { isTaskId } from '../manager/roles.js'
+import { createTaskAdmission, TASK_ADMISSION, validTaskStanding } from '../task-admission.js'
 import { WAKE_DRIVER } from './driver.js'
 import { MAIN_TARGET, taskTarget, wakeRefusal } from './store.js'
 
@@ -38,7 +39,7 @@ import { MAIN_TARGET, taskTarget, wakeRefusal } from './store.js'
 export const WAKE_RECIPIENTS = Object.freeze({
   unbindLabel: 'fishball-core: task wake binding',
   bindFailed: 'a task session could not be bound to its wake lane (%s); its wakes wait unbound',
-  reason: Object.freeze({ unavailable: 'unavailable', unbound: 'unbound', closed: 'closed', archived: 'archived' }),
+  reason: Object.freeze({ unavailable: WAKE_DRIVER.inputAllowedHeldReason, unbound: 'unbound', closed: 'closed', archived: 'archived' }),
 })
 
 const { standing: STANDING } = WAKE_DRIVER
@@ -49,13 +50,8 @@ const CLOSED = heldFor(WAKE_RECIPIENTS.reason.closed)
 const ARCHIVED = heldFor(WAKE_RECIPIENTS.reason.archived)
 const UNBOUND = Object.freeze({ state: STANDING.retired, reason: WAKE_RECIPIENTS.reason.unbound })
 /** S04a: the brief is not yet admitted in the task Session; later input waits behind it (kept outside the Q04 enum). */
-const BRIEF_REASON = 'brief-pending'
+const BRIEF_REASON = WAKE_DRIVER.heldReason.briefPending
 const BRIEF_PENDING = heldFor(BRIEF_REASON)
-
-/** A well-formed `taskStanding` answer (contracts `TaskStanding`), or null; anything else is not one. */
-const validStanding = (task) => task === null || (typeof task === 'object'
-  && (task.taskSessionId === null || typeof task.taskSessionId === 'string')
-  && Number.isSafeInteger(task.generation) && typeof task.open === 'boolean')
 
 /**
  * @param options.driver - the wake driver (driver.js `createWakeDriver`).
@@ -71,6 +67,7 @@ const validStanding = (task) => task === null || (typeof task === 'object'
  *   default never. DSH's own pre-step gate is not relied on: an archived Session can still be driven directly.
  * @param [options.briefPending] - `(sessionId) => boolean`: S04a task-brief gate; true while that task Session's
  *   first brief is not yet admitted in its history, so its wake lane is held and later inputs wait behind it.
+ * @param [options.admission] - L00 task-admission.js instance; default builds one over `port` and `archived`.
  * @returns {Readonly<{activate(target: object): Promise<object>, prepareTask(agentCtx: object, live: object): void,
  *   publishTask(live: object): void, targetOfTask(taskId: string): object, enqueueForTask(taskId: string, events: object|object[]): Promise<void>,
  *   ownerOfWork(event: object): {taskId: string, stepId: string|null, bindingId: string}|null, standing(target: object): object}>}
@@ -107,7 +104,7 @@ const validStanding = (task) => task === null || (typeof task === 'object'
  *     back (a refused close, a reopen, an unarchive, the port's registration), so nothing is withdrawn for it;
  *     otherwise `current` with `identity: {taskId, generation}`.
  */
-export function createWakeRecipients({ driver, queue, port, activateMain, activateTask = async () => WAKE_DRIVER.awaitBinding, logger, boardStarting = () => false, archived = () => false, briefPending = () => false }) {
+export function createWakeRecipients({ driver, queue, port, activateMain, activateTask = async () => WAKE_DRIVER.awaitBinding, logger, boardStarting = () => false, archived = () => false, briefPending = () => false, admission = createTaskAdmission({ port, archived }) }) {
   /** Task Agents prepared by their role setup and not yet disposed: the only Agents a task lane accepts. */
   const tasks = new WeakSet()
 
@@ -122,33 +119,32 @@ export function createWakeRecipients({ driver, queue, port, activateMain, activa
     return taskTarget(sessionId)
   }
 
-  /** The held port's `taskStanding(taskId)`, checked (`validStanding`); throws `wake-unavailable` when it cannot answer. */
+  /** The held port's `taskStanding(taskId)`, checked (`validTaskStanding`); throws `wake-unavailable` when it cannot answer. */
   function standingOfTask(held, taskId) {
     if (typeof held?.taskStanding !== 'function') throw wakeRefusal(WAKE_REFUSAL.unavailable)
     let task
     try { task = held.taskStanding(taskId) } catch (error) { throw wakeRefusal(WAKE_REFUSAL.unavailable, error) }
-    if (!validStanding(task)) throw wakeRefusal(WAKE_REFUSAL.unavailable)
+    if (!validTaskStanding(task)) throw wakeRefusal(WAKE_REFUSAL.unavailable)
     return task
   }
 
   function taskLaneStanding(sessionId) {
-    const held = port()
-    if (typeof held?.taskIdForSession !== 'function') return UNAVAILABLE
-    let taskId
-    try { taskId = held.taskIdForSession(sessionId) } catch { return UNAVAILABLE }
-    if (taskId === null) return UNBOUND
-    if (!isTaskId(taskId)) return UNAVAILABLE
-    let task
-    try { task = standingOfTask(held, taskId) } catch { return UNAVAILABLE }
-    if (task === null || task.taskSessionId !== sessionId) return UNBOUND
-    if (!task.open) return CLOSED
-    let gone
-    try { gone = archived(sessionId) === true } catch { return UNAVAILABLE }
-    if (gone) return ARCHIVED
-    let waitingBrief
-    try { waitingBrief = briefPending(sessionId) === true } catch { return UNAVAILABLE }
-    if (waitingBrief) return BRIEF_PENDING
-    return Object.freeze({ state: STANDING.current, identity: Object.freeze({ taskId, generation: task.generation }) })
+    const verdict = admission.admitSession(sessionId, { taskSession: true })
+    if (verdict.ok) {
+      let waitingBrief
+      try { waitingBrief = briefPending(sessionId) === true } catch { return UNAVAILABLE }
+      if (waitingBrief) return BRIEF_PENDING
+      return Object.freeze({ state: STANDING.current, identity: Object.freeze({ taskId: verdict.taskId, generation: verdict.generation }) })
+    }
+    switch (verdict.reason) {
+      case TASK_ADMISSION.reason.unbound:
+      case TASK_ADMISSION.reason.bindingChanged:
+      case TASK_ADMISSION.reason.notTask: return UNBOUND
+      case TASK_ADMISSION.reason.archived: return ARCHIVED
+      case TASK_ADMISSION.reason.closing:
+      case TASK_ADMISSION.reason.closed: return CLOSED
+      default: return UNAVAILABLE
+    }
   }
 
   return Object.freeze({

@@ -6,10 +6,16 @@
  * the board preset, bound to that card and given its brief; no other plugin may create one (the owner's decision
  * 2026-12-18: board-only, as boardQueue).
  */
+import { WAKE_REFUSAL } from 'fishball-shared/wake-source'
 import { boardCallerOf } from '../wake-queue/board.js'
 import { NOTICES, observeProducers } from '../wake-queue/notices.js'
+import { wakeRefusal } from '../wake-queue/store.js'
 
-export const TASK_SESSIONS = Object.freeze({ member: 'taskSessions', create: 'taskSessions.create', reserve: 'taskSessions.reserve', ensure: 'taskSessions.ensure' })
+export const TASK_SESSIONS = Object.freeze({
+  member: 'taskSessions', create: 'taskSessions.create', reserve: 'taskSessions.reserve', ensure: 'taskSessions.ensure',
+  withdrawInput: 'taskSessions.withdrawInput', restoreInput: 'taskSessions.restoreInput',
+  services: Object.freeze({ agents: 'agents' }),
+})
 
 /**
  * @param {object} ctx - core main's row context (caller tracing).
@@ -17,15 +23,22 @@ export const TASK_SESSIONS = Object.freeze({ member: 'taskSessions', create: 'ta
  *   reserve(request: {requestId: string, position: number}): {sessionId: string},
  *   ensure(request: {taskId: string, sessionId: string, requestId: string, position: number, brief: object[]}): Promise<{sessionId: string, admitted: boolean, state: string}>}} handoff
  *   - task-handoff.js createTaskHandoff.
+ * @param {(taskId: string) => number} [withdrawInput] - L00: suspends the task Session's pending inbox input for a
+ *   whole-task close (main/index.js composes it with the gate/wake driver); default removes nothing.
+ * @param {(taskId: string, restore: boolean) => number} [restoreInput] - L00: settles that suspension with the close's
+ *   outcome: true restores same-generation foreign input on a refused/overtaken close, false discards it.
  * @returns {Readonly<{reserve(request: {requestId: string, position: number}): {sessionId: string},
  *   create(request: {taskId: string, brief: object[]}): Promise<{sessionId: string, handle: object}>,
- *   ensure(request: {taskId: string, sessionId: string, requestId: string, position: number, brief: object[]}): Promise<{sessionId: string, admitted: boolean, state: string}>}>}
+ *   ensure(request: {taskId: string, sessionId: string, requestId: string, position: number, brief: object[]}): Promise<{sessionId: string, admitted: boolean, state: string}>,
+ *   withdrawInput(taskId: string): number, restoreInput(taskId: string, restore?: boolean): number}>}
  *   `create` authenticates its traced caller as the board producer (board.js boardCallerOf) and
  *   refuses anything else `wake-invalid` before any Session exists; it passes only `taskId` and `brief`
  *   on (core chooses the directory), and answers the handoff's result (the handle's `dispose()` releases the
- *   task) or rejection.
+ *   task) or rejection. `withdrawInput` and `restoreInput` are board-only too: a blank task id (or a non-boolean
+ *   `restore`) is `wake-invalid`; they answer how many pending inbox messages were suspended/restored/discarded
+ *   (0 for a cold or unknown task Session).
  */
-export function createTaskSessionsMember(ctx, handoff) {
+export function createTaskSessionsMember(ctx, handoff, withdrawInput = () => 0, restoreInput = () => 0) {
   observeProducers(ctx)
   const member = Object.freeze({
     [NOTICES.tracker]: NOTICES.trackerOptions,
@@ -45,6 +58,17 @@ export function createTaskSessionsMember(ctx, handoff) {
         taskId: request?.taskId, sessionId: request?.sessionId, requestId: request?.requestId,
         position: request?.position, brief: request?.brief,
       })
+    },
+    withdrawInput(taskId) {
+      boardCallerOf(ctx, member, this, TASK_SESSIONS.withdrawInput)
+      if (typeof taskId !== 'string' || taskId === '') throw wakeRefusal(WAKE_REFUSAL.invalid)
+      return withdrawInput(taskId)
+    },
+    restoreInput(taskId, restore = true) {
+      boardCallerOf(ctx, member, this, TASK_SESSIONS.restoreInput)
+      if (typeof taskId !== 'string' || taskId === '') throw wakeRefusal(WAKE_REFUSAL.invalid)
+      if (typeof restore !== 'boolean') throw wakeRefusal(WAKE_REFUSAL.invalid)
+      return restoreInput(taskId, restore)
     },
   })
   return member

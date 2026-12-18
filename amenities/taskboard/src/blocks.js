@@ -117,6 +117,8 @@ export const linkedFeedback = (isOpen) => Object.freeze({
     return { kind: HOOK.feedback, requestId: id, [FEEDBACK.cardField]: { cardId, questionId } }
   },
 })
+/** Whether a card question belongs to `task`'s own Session and still waits in core's task cards (may be absent). */
+export const openQuestionFor = (task, cards) => (card) => cards()?.isOpen?.({ sessionId: task.taskSessionId, taskId: task.id, ...card }) === true
 /** The card question `hook` waits on when it is a task's linked userFeedback hook (linkedFeedback), else undefined. */
 export const linkedCard = (hook) => (hook?.kind === HOOK.feedback ? hook[FEEDBACK.cardField] : undefined)
 
