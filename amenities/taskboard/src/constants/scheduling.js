@@ -21,7 +21,7 @@ export const FACT_RECIPIENT = Object.freeze({ task: 'task' })
 export const SCHEDULE = Object.freeze({
   /** Recheck a distant deadline in steps so a woken machine sees clock changes. */
   maxTimerMs: 3_600_000,
-  notice: Object.freeze({ wake: 'wake:', report: 'return:', owner: 'owner:', close: 'close:', stop: 'stop:' }),
+  notice: Object.freeze({ wake: 'wake:', report: 'return:', owner: 'owner:', close: 'close:', stop: 'stop:', addition: 'addition:' }),
   /** Re-read attached targets: a session that starts by itself sends no event. */
   pollMs: 15000,
   /** Only for failed durable publication of source facts, never for delivery. */
