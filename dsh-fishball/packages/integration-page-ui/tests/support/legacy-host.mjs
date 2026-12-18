@@ -22,10 +22,13 @@ export const LEGACY = Object.freeze({
   /** Every row's turn is the last legacy turn; every event's seq is before the cutover. */
   turn: 8, step: 1, legacyEndSeq: 20,
   markdownAttr: 'data-fixture-markdown', bold: /^\*\*(.+)\*\*$/,
+  /** DSH answers a ConfigForm for every namespace; only the Language form (`locale`) is loaded here. */
+  localeForm: 'locale', ready: 'ready', loading: 'loading',
 })
 
 const noop = () => {}
 const subscribe = () => noop
+const LOCALE_SNAPSHOT = Object.freeze({ active: LEGACY.lang, revision: 0, locales: Object.freeze([Object.freeze({ id: LEGACY.lang })]) })
 export const tKey = (key) => key
 
 export class LegacyPageHost {
@@ -72,7 +75,12 @@ export class LegacyPageHost {
   context(disposers) {
     return {
       effect: (mount) => disposers.push(mount()),
-      locale: { bind: () => tKey, subscribe },
+      // One stable snapshot, as DSH's LocaleRuntime returns until the language changes.
+      locale: { bind: () => tKey, subscribe, getLocale: () => LOCALE_SNAPSHOT },
+      configForms: { get: (namespace) => {
+        const snapshot = namespace === LEGACY.localeForm ? { status: LEGACY.ready, value: { preference: LEGACY.lang } } : { status: LEGACY.loading }
+        return { getSnapshot: () => snapshot, subscribe }
+      } },
       slots: {
         inject: (_slot, register) => register(),
         register: ({ name, key, inject }, component) => {

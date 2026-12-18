@@ -33,6 +33,8 @@ const CASE = Object.freeze({
   boundaryVersion: 1,
   toolName: 'message_user',
   deliveryMeta: 'fishballMessage',
+  /** DSH answers a ConfigForm for every namespace; only the locale form (its saved preference) is loaded. */
+  configForms: Object.freeze({ locale: 'locale', ready: 'ready', loading: 'loading' }),
   events: Object.freeze({
     turnStart: 'turn/start',
     turnEnd: 'turn/end',
@@ -297,7 +299,8 @@ async function createEntranceHarness(t, {
       getLocale: () => localeStore.getSnapshot(),
       setLocale(lang) { localeStore.set({ active: lang, revision: localeStore.getSnapshot().revision + 1 }) },
     },
-    configForms: { get: () => undefined },
+    configForms: { get: (namespace) => observableStore(namespace === CASE.configForms.locale
+      ? { status: CASE.configForms.ready, value: { preference: localeStore.getSnapshot().active } } : { status: CASE.configForms.loading }) },
     shortcuts: {
       catalog: observableStore({ entries: [] }),
       config: observableStore({ status: 'ready', value: { revision: 1, overrides: {} } }),
@@ -892,7 +895,10 @@ test('U02-BROWSER: real Chromium computes spring entrance, preserves single copy
           uiConversation: { events: { register: () => () => {} }, userText: { register: () => () => {} } },
           sessions: { list, binding: () => ({ sessionId: 'sess-1', eventSource }) },
           locale: { bind: () => (k) => k, subscribe: () => () => {}, getLocale: () => ({ active: 'en' }), setLocale() {} },
-          configForms: { get: () => undefined },
+          configForms: { get: (ns) => {
+            const snapshot = ns === ${JSON.stringify(CASE.configForms.locale)} ? { status: ${JSON.stringify(CASE.configForms.ready)}, value: { preference: 'en' } } : { status: ${JSON.stringify(CASE.configForms.loading)} }
+            return { getSnapshot: () => snapshot, subscribe: () => () => {} }
+          } },
           shortcuts: { catalog: { getSnapshot: () => ({ entries: [] }), subscribe: () => () => {} }, config: { getSnapshot: () => ({ status: 'ready', value: { revision: 1, overrides: {} } }), subscribe: () => () => {} }, setBinding: async () => ({ status: 'saved' }) },
         })
         await new Promise((r) => setTimeout(r, 20))

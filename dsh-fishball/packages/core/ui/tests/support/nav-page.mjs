@@ -8,7 +8,7 @@
  *   wrapped in the public `ctx.shortcuts` face so a case can hold the config (pending) or make an
  *   edit fail (failed);
  * - recording fakes with the public SDK shapes for `slots`, `layout`, `uiWorkspace`, `uiSession`,
- *   `sessions`, `locale` and (MSG-USER) `uiConversation.events.register` (`log.conversationDefinitions`) (the LITE harness's, ./lite-harness.js), and the
+ *   `sessions`, `locale`, `configForms` (a loaded `locale` form, every other namespace loading) and (MSG-USER) `uiConversation.events.register` (`log.conversationDefinitions`) (the LITE harness's, ./lite-harness.js), and the
  *   `api/fishball/session` route;
  * - React = fishball-test-helpers/react-shim and DSH's primitives through fishball-test-helpers/dsh-primitives
  *   (Button, Tooltip, StateDot, icons).
@@ -47,6 +47,9 @@ export const NAV_PAGE = Object.freeze({
   platform: 'MacIntel',
   userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
   loading: 'loading',
+  ready: 'ready',
+  /** DSH's Language setting namespace (dsh-client-locale LOCALE_SETTINGS_NAMESPACE). */
+  localeForm: 'locale',
   writeFailed: 'write-failed',
   regions: Object.freeze(['page', 'editable']),
   slot: Object.freeze({ launcher: 'settings.launcher', overlay: 'shell.overlay', chatNode: 'conversation.chat.node' }),
@@ -168,7 +171,8 @@ export async function navPage(t, { lang = NAV_PAGE.langs[0], openFails = 0, hold
   const elements = new Map()
   const hostRef = (at, tag, props) => {
     const known = elements.get(at)
-    const el = known?.el ?? { tagName: tag.toUpperCase(), fbtestAt: at, contains: () => false, getBoundingClientRect: () => ({ x: 0, y: 0, width: 0, height: 0 }), focus() {}, blur() {}, addEventListener() {}, removeEventListener() {} }
+    // The stand-in holds no DOM descendants of its own (the shim's tree does), so its queries find none.
+    const el = known?.el ?? { tagName: tag.toUpperCase(), fbtestAt: at, contains: () => false, querySelector: () => null, querySelectorAll: () => [], getBoundingClientRect: () => ({ x: 0, y: 0, width: 0, height: 0 }), focus() {}, blur() {}, addEventListener() {}, removeEventListener() {} }
     if (known?.ref === props.ref) return
     elements.set(at, { el, ref: props.ref })
     if (typeof props.ref === 'function') queueMicrotask(() => props.ref(el))
@@ -318,6 +322,10 @@ export async function navPage(t, { lang = NAV_PAGE.langs[0], openFails = 0, hold
       getLocale: () => ({ active: lang, revision: 0, locales: NAV_PAGE.langs.map((id) => ({ id })) }), setLocale() {}, register: () => () => {},
     },
     shortcuts: face,
+    // DSH answers a ConfigForm for every namespace (dsh-client-ui-settings); here only the locale form is
+    // loaded, holding `lang` as the saved preference. A case's `prepare` may replace this face.
+    configForms: { get: (namespace) => store(namespace === NAV_PAGE.localeForm
+      ? { status: NAV_PAGE.ready, value: { preference: lang } } : { status: NAV_PAGE.loading }) },
   }
   // Tests can supply startup services before fishball-page sees the child document.
   prepare(page, ctx)
