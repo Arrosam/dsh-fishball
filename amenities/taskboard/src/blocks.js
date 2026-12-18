@@ -36,15 +36,23 @@ const metDetails = (task) => ({ taskId: task.id, ...(isWatching(task) ? { fired:
 const optional = (value, predicate) => value === undefined || predicate(value)
 
 /**
+ * A task's own move away from its block (B03's re-block, L02's submission) must not replace a pending userFeedback hook
+ * on its card: that is main's question, a card in the owner's deck, and replacing the block would withdraw it (the
+ * owner, 2026-12-18: OWNER_QUESTION_PENDING).
+ */
+export function checkNoOwnerQuestion(task) {
+  if (pendingHook(task)?.kind === HOOK.feedback) throw refusal(CODE.ownerQuestionPending, 'taskId')
+}
+
+/**
  * What a task's own block (B03) must pass beyond normalizeBlock, checked on its open card in the same write:
- * - any pending userFeedback hook on the card (main's question, a card in the owner's deck) is the owner's to
- *   answer: a re-block would replace it and so withdraw the card (the owner, 2026-12-18: OWNER_QUESTION_PENDING);
+ * - no pending owner question (checkNoOwnerQuestion);
  * - a hook record of a kind outside OWN_HOOKS is refused on `block.hook`.
  * Every other check (shape, reason, the one hook's own fields, time, dependency) stays normalizeBlock's, so both roles
  * share them.
  */
 export function checkOwnBlock(task, input) {
-  if (pendingHook(task)?.kind === HOOK.feedback) throw refusal(CODE.ownerQuestionPending, 'taskId')
+  checkNoOwnerQuestion(task)
   if (isRecord(input) && isRecord(input.hook) && !OWN_HOOKS.includes(input.hook.kind)) invalid('block.hook')
 }
 

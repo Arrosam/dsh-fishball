@@ -10,8 +10,8 @@
  *   task deep-equal to main's taskboard_read card of that task with its brief, note, status and card fields; none of
  *   the board shell keys; no B data (marker, id) in A's answer; the board unchanged by the reads.
  * B02-2 (R1, R5 tools) A's declaration → exactly {taskId: string} required; A's scope and its model request → the own
- *   read and (since B03) the own block only, no taskboard_* management tool; main's scope → the ten tools, no own
- *   tool; every taskTools.register call names taskboard_read_own or B03's taskboard_block_own.
+ *   read, (since B03) the own block and (since L02) the own submit only, no taskboard_* management tool; main's scope →
+ *   the ten tools, no own tool; every taskTools.register call names one of those three own tools.
  * B02-3 (R3, acceptance B02-2; DT/BVA over taskId × extra key × caller) refused with no record, board revision and
  *   stored board unchanged per call and overall: taskId absent / blank / non-string (incl. whole-board shapes without
  *   taskId) → task-id-required; B's, unknown or near-miss id, B's Session asking for A, main's Agent calling A's tool →
@@ -35,6 +35,8 @@ const B02 = Object.freeze({
   tool: 'taskboard_read_own', argument: 'taskId', argumentType: 'string',
   /** B03: the task table's other entry, a task's own tool beside the own read. */
   block: 'taskboard_block_own',
+  /** L02: the task table's third entry, the own submit. */
+  submit: 'taskboard_submit_own',
   code: Object.freeze({ required: 'task-id-required', notOwned: 'task-not-owned', invalidInput: 'invalid-input' }),
   /** R2: the board shell, none of which an own read may answer. */
   shell: Object.freeze(['revision', 'managerSessionId', 'timeZone', 'now', 'paused', 'updater', 'targets', 'unassigned', 'unfinished', 'memos', 'watchHooks', 'defaultProjectId', 'projects', 'procedures', 'home', 'scope', 'tasks']),
@@ -151,15 +153,15 @@ row(world, 'B02-1', 'own card', 'EP valid: A and B each read their own card: {ok
   assert.deepEqual(await boardState(tb), before, 'reads write nothing')
 })
 
-row(world, 'B02-2', 'declaration', 'A\'s Session declares taskboard_read_own {taskId: string, required}, beside B03\'s own block, and no management tool; main keeps the ten tools and has no own tool; taskTools.register is called for the two own tools only', async (tb) => {
+row(world, 'B02-2', 'declaration', 'A\'s Session declares taskboard_read_own {taskId: string, required}, beside B03\'s own block and L02\'s own submit, and no management tool; main keeps the ten tools and has no own tool; taskTools.register is called for the three own tools only', async (tb) => {
   const s = await scene(tb)
   const params = await tb.call('toolParameters', { sessionId: s.taskA, name: B02.tool })
   assert.deepEqual(Object.keys(params?.properties ?? {}), [B02.argument], 'only taskId: ' + json(params))
   assert.equal(params.properties[B02.argument].type, B02.argumentType)
   assert.deepEqual(params.required, [B02.argument])
-  const ownTools = [B02.tool, B02.block]
+  const ownTools = [B02.tool, B02.block, B02.submit]
   const names = [...TOOLS, ...ownTools]
-  assert.deepEqual(await tb.call('visibleTools', { sessionId: s.taskA, names }), Object.fromEntries(names.map((n) => [n, ownTools.includes(n)])), 'A: the own read and the own block only')
+  assert.deepEqual(await tb.call('visibleTools', { sessionId: s.taskA, names }), Object.fromEntries(names.map((n) => [n, ownTools.includes(n)])), 'A: the own read, block and submit only')
   assert.deepEqual(await tb.call('visibleTools', { sessionId: tb.manager, names }), Object.fromEntries(names.map((n) => [n, !ownTools.includes(n)])), 'main: the ten tools, no own tool')
   assert.deepEqual([...new Set((await tb.call('coreTaskRoles')).taskTools)].sort(), [...ownTools].sort(), 'every task tool registration is an own tool')
   const requests = await tb.call('turn', { sessionId: s.taskA, text: DATA.turnText })

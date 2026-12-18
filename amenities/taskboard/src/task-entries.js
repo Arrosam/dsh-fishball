@@ -15,7 +15,13 @@ import { CLOSED_STATUSES } from './constants/statuses.js'
 import { BLOCK } from './blocks.js'
 import { CODE } from './constants/transitions.js'
 import { extraKey, isRecord, refusal } from './input.js'
+import { REVIEW } from './reviews.js'
 import { boardTool, fieldsOf } from './tools.js'
+
+/** Field descriptions more than one own operation declares. */
+const OWN_FIELD = Object.freeze({
+  expectedVersion: 'Optional: your task version as you read it; a changed task is refused stale.',
+})
 
 /**
  * The task role's operations: `{name, description, fields: {[field]: description}, run(service, args)}`. Empty in
@@ -23,6 +29,7 @@ import { boardTool, fieldsOf } from './tools.js'
  * its watch, appending to its note) is added by its own split task, with that task's rules and negative checks.
  * B02 added the read of its card.
  * B03 added its block: one time or dependency hook on itself, never another card's status.
+ * L02 added its submission for the owner's final acceptance; deciding it (approve, send back) stays the owner's.
  * Declare flat fields: the guard checks top-level arguments only, so an operation must not pass caller data on to
  * `service.update` (or any write) unfiltered; its `run` keeps the board's own rules for what it changes.
  */
@@ -47,9 +54,22 @@ export const TASK_OPERATIONS = Object.freeze([
     description: 'Block your own task when you cannot go on: say why and give the one condition that lets you continue. Your task becomes blocked with that reason and hook, and is not nudged until the hook resolves. Exactly one hook: {kind: "time", at: a future instant (ISO with time zone, or epoch milliseconds)} or {kind: "dependency", taskId: another unfinished task you wait for}. A dependency on yourself, or one that would wait in a circle, is refused. It changes only your own task; a refusal changes nothing.',
     fields: Object.freeze({
       block: `Required: {reason, hook}. reason: why you cannot continue (nonblank, up to ${BLOCK.reasonChars.max} characters). hook: exactly one {kind: "time", at} or {kind: "dependency", taskId}.`,
-      expectedVersion: 'Optional: your task version as you read it; a changed task is refused stale.',
+      expectedVersion: OWN_FIELD.expectedVersion,
     }),
     run: (service, { taskId, block, expectedVersion }) => service.blockOwn({ taskId, block, expectedVersion }),
+  }),
+  /**
+   * L02: the caller submits its own card for the owner's final acceptance. It declares no `status` or `id`, so it can
+   * only move its own card to awaiting_review; approving or sending it back is the owner's alone (their routes).
+   */
+  Object.freeze({
+    name: TOOL.submitOwn,
+    description: 'Submit your own task for the owner\'s final acceptance when its work is finished. Your task becomes awaiting_review with your review; only the owner approves it or sends it back, and a send-back reaches you with their reason, after which you continue and submit again. Submitting again while it awaits review replaces your pending review, and the owner\'s decision on the earlier one is then refused. Refused, changing nothing, while a procedure step is unfinished, while an attached work session is running, waiting or in an unknown state, or on a closed task. It changes only your own task.',
+    fields: Object.freeze({
+      review: `Required: {whatToReview, howToVerify}. whatToReview: what the owner is accepting; howToVerify: the steps or evidence they can use to check it (each nonblank, up to ${REVIEW.text.max} characters).`,
+      expectedVersion: OWN_FIELD.expectedVersion,
+    }),
+    run: (service, { taskId, review, expectedVersion }) => service.submitOwn({ taskId, review, expectedVersion }),
   }),
 ])
 

@@ -149,6 +149,12 @@ export const ops = ({ ctx, model, world }) => {
     /** The main setups on another session with `identity` (null: none at all), as a wrongly routed core would. */
     async coreSetupAs({ sessionId, identity }) { await core().api.runSetupsAs(await world.agentOf(sessionId), identity ?? undefined); return true },
     /** The plugin ids of the task setups, each taskTools.register call's definition name and whether a port is held. */
+    /** L02: every boardQueue.enqueueForTask call from `from` on ({taskId, events, receipt}); its count; core refusing it while `value`. */
+    coreTaskQueue: ({ from = 0 } = {}) => core().taskQueue.slice(from),
+    coreTaskQueueCount: () => core().taskQueue.length,
+    coreTaskRefuse({ value }) { core().taskRefuse = value; return true },
+    /** L02: the records queued for `taskId`'s lane, each judged by the board's registered view ({current, obsolete, text}). */
+    coreTaskLane: ({ taskId }) => core().taskLaneOf?.(taskId) ?? [],
     coreTaskRoles: () => ({ taskSetups: core().taskSetups.map((s) => s.pluginId), taskTools: core().taskToolCalls, port: Boolean(core().taskPort) }),
     // ---- the fake core's ownerInputBlocks (FAKE_CORE.ownerInput)
     coreOwnerInput({ mode = FAKE_CORE.ownerInput.contract, blocks = [] } = {}) { core().ownerInput = { mode, blocks }; return true },

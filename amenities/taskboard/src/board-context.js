@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { TURN_OUTCOME, WAKE_CLASS, WAKE_ORIGIN, WAKE_PRODUCER } from 'fishball-shared/wake-source'
 import { WAKE_NOTICE } from 'fishball-shared/wake-notice'
 import { ID } from './constants/persistence.js'
-import { PAUSE_REASON, SCHEDULE } from './constants/scheduling.js'
+import { FACT_RECIPIENT, PAUSE_REASON, SCHEDULE } from './constants/scheduling.js'
 import { isClosed, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { checkVersion, invalid, refusal } from './input.js'
@@ -70,8 +70,8 @@ const FACT = Object.freeze({
 /** The pre-queue journal used this namespace in addition to the plugin id. */
 export const boardEventKey = FACT.journalKey
 
-/** A safe, stable caption for a reference; only present() reads the task as it is now. */
-export function boardEvent({ noticeId, text, wake, ...payloadRef }) {
+/** A safe, stable caption for a reference; only present() reads the task as it is now. The recipient is the publisher's alone. */
+export function boardEvent({ noticeId, text, wake, recipient: _recipient, ...payloadRef }) {
   const [taskId] = payloadRef.taskIds
   return { source: FACT.source, key: noticeId, wake, summary: text ?? FACT.followUp(taskId), payloadRef }
 }
@@ -82,6 +82,13 @@ const taskUnits = (task) => followsSteps(task) ? [...wokenUnits(task), task] : w
 const eligible = (task, unit, sessions, owner) => (unit === task && followsSteps(task)
   ? owner && awaitsFishball(task, unit) && canRemind(unit, sessions)
   : isEligible({ task, unit, sessions }))
+/**
+ * Whether a unit's standing owner instruction went to its task's own Session (FACT_RECIPIENT.task, split task L02: the
+ * owner's send-back). While it stands, main's turn-end follow-ups and restart recovery leave that unit out: they would
+ * repeat the owner's words to main and, by taking over the unit's latest key, make the task's own undelivered copy
+ * obsolete. The task was told; its later nudges on its own lane are B04's.
+ */
+const toTaskOnly = (wake) => wake.owner?.recipient === FACT_RECIPIENT.task
 
 /**
  * Fold eligibility into the domain snapshot. An edge is the identity of a continuous need, not
@@ -135,7 +142,7 @@ function derive(doc, { stateOf, held, newId, restart }, turn) {
             facts[noticeId] = { noticeId, taskIds: [task.id], wake: true, units: [{ id, edge: noticeId }] }
           }
         }
-        if (turn || !wake.pendingKey) {
+        if ((turn || !wake.pendingKey) && !toTaskOnly(wake)) {
           if (wake.admission && restart.get(id) === wake.admission && !doc.paused) recovery ??= newId(SCHEDULE.notice.wake)
           due.push({ id, edge: wake.edge })
         }
@@ -320,7 +327,7 @@ function settleFact(doc, record, outcome, at) {
  * In-flight suppression is per occurrence, never a gate on another call. Failures back off on
  * one persistence timer; a hung call consumes neither that timer nor any other fact's chance.
  */
-function publisher({ store, manager, warn, setTimer, clearTimer }) {
+function publisher({ store, manager, enqueueForTask, warn, setTimer, clearTimer }) {
   const busy = new Set()
   const failed = new Set()
   const retry = SCHEDULE.notifyRetry
@@ -337,7 +344,11 @@ function publisher({ store, manager, warn, setTimer, clearTimer }) {
     const ids = group.map(({ noticeId }) => noticeId)
     try {
       const events = group.map(boardEvent)
-      await manager.enqueueWake(group[0].turn ? events : events[0])
+      const [first] = group
+      // A task's own fact (FACT_RECIPIENT.task) has no turn, so it is a group of one: it goes to its task's Session
+      // alone, never to main, and a refusal is retried there like any failed publication.
+      if (first.recipient === FACT_RECIPIENT.task) await enqueueForTask(first.taskIds[0], events[0])
+      else await manager.enqueueWake(first.turn ? events : events[0])
       if (!closed) await store.change((doc) => {
         if (closed) return {}
         const facts = { ...doc.facts }
@@ -379,7 +390,7 @@ function publisher({ store, manager, warn, setTimer, clearTimer }) {
  * wakeSource before dispatch and uses changed(view) to recheck, discarding obsolete (not held)
  * pending records. No manager lifecycle, idle or delivery operation belongs to this binding.
  */
-export function createBoardFacts({ store, manager, stateOf, held = () => new Set(), now, newId: issue = newId,
+export function createBoardFacts({ store, manager, enqueueForTask, stateOf, held = () => new Set(), now, newId: issue = newId,
   changed = () => {}, warn = () => {}, setTimer = setTimeout, clearTimer = clearTimeout }) {
   let closed = false
   let view
@@ -394,7 +405,7 @@ export function createBoardFacts({ store, manager, stateOf, held = () => new Set
   const options = { stateOf, newId: issue, held: holds, restart }
   let pendingStop = false
   const available = () => !closed && !pendingStop && store.canWrite()
-  const publications = publisher({ store, manager, warn, setTimer, clearTimer })
+  const publications = publisher({ store, manager, enqueueForTask, warn, setTimer, clearTimer })
   const wakeSource = Object.freeze({
     origin: WAKE_ORIGIN.board,
     isCurrent: (record) => view?.isCurrent(record) ?? false,

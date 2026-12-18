@@ -17,8 +17,8 @@ import { SCHEDULE } from './constants/scheduling.js'
 import { STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { JUDGE, UPDATE_LIMIT, WHY } from './updater-constants.js'
-import { codePoints, extraKey, isRecord, nonblank } from './input.js'
-import { activeBindings, isActive, runsProcedure, withActivity, withNotice, withTask } from './tasks.js'
+import { codePoints, extraKey, isRecord } from './input.js'
+import { activeBindings, hasTaskSession, isActive, runsProcedure, withActivity, withNotice, withTask } from './tasks.js'
 import { currentSteps, redoesReview, runOf, withStep } from './procedures.js'
 
 const KEY = Object.freeze({ algorithm: 'sha256', encoding: 'hex' })
@@ -39,7 +39,7 @@ const boundAt = (doc, event) => activeBindings(doc).filter((binding) => binding.
  * decides as its first offer did, unless its task gained a Session in between (then both a main notice and a task
  * delivery are possible; tasks get their Session at creation, before any worker, so this is not expected).
  */
-const toOwnSessions = (doc, bindings) => bindings.every((binding) => nonblank(doc.tasks.find((task) => task.id === binding.taskId)?.taskSessionId))
+const toOwnSessions = (doc, bindings) => bindings.every((binding) => hasTaskSession(doc.tasks.find((task) => task.id === binding.taskId)))
 
 function reportOf(event) {
   const payload = event.payload ?? {}

@@ -142,8 +142,10 @@ export async function apply(ctx, config) {
     if (!current()) return
 
     const sourceChanged = (view) => instance[BOARD_QUEUE.member].setSource(view)
+    // Called on the traced member, so core authenticates this plugin as the board producer (split task L02).
+    const enqueueForTask = (taskId, event) => instance[BOARD_QUEUE.member].enqueueForTask(taskId, event)
     const scheduler = createScheduler({
-      store, stateOf, manager, changed: sourceChanged, now, newId, logger,
+      store, stateOf, manager, enqueueForTask, changed: sourceChanged, now, newId, logger,
       runPoll: createWatchRunner({ newId, context: managerScope }),
     })
     disposers.push(() => sourceChanged(undefined), () => scheduler.dispose())

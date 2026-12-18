@@ -16,8 +16,9 @@
  *   while pending; A on itself, A on a done task, then B (blocked) waiting on A (mutual) → refused, nothing written.
  * B03-3 (acceptance B03-3; EP invalid) whitespace reason, missing hook, a hook array, a time hook with a dependency field,
  *   the outer taskId of B (impersonation), no taskId → refused; A's version, activity, wake and notices unchanged.
- * B03-4 (tools) A's declaration {taskId, block, expectedVersion?}; a task sees exactly taskboard_read_own and
- *   taskboard_block_own, main the ten tools and neither own tool; taskTools.register names exactly those two.
+ * B03-4 (tools) A's declaration {taskId, block, expectedVersion?}; a task sees exactly taskboard_read_own,
+ *   taskboard_block_own and (since L02) taskboard_submit_own, main the ten tools and no own tool; taskTools.register
+ *   names exactly those three.
  * B03-5 (BVA reason) '' / blank / non-string / missing / 501 code points refused block.reason; 1 and 500 code points
  *   (astral characters, surrounded by blanks) accepted and stored trimmed.
  * B03-6 (BVA/EP time) at now, now − 1, ISO of now, no offset, date only, malformed, nonexistent dates, a fractional ms
@@ -56,7 +57,7 @@ const { taskEntries } = await importBound(path.join(import.meta.dirname, '..', '
 
 /** The B03 oracle (the lead's requirements; docs Roles "Own block", "Authored blocks"). */
 const B03 = Object.freeze({
-  tool: 'taskboard_block_own', read: 'taskboard_read_own',
+  tool: 'taskboard_block_own', read: 'taskboard_read_own', submit: 'taskboard_submit_own',
   parameters: Object.freeze(['block', 'expectedVersion', 'taskId']), required: 'taskId', optional: 'expectedVersion',
   code: Object.freeze({
     invalidInput: 'invalid-input', cycle: 'DEPENDENCY_CYCLE', stale: 'stale', closed: 'TASK_CLOSED', selfClose: 'SELF_CLOSE_NOT_ALLOWED',
@@ -252,20 +253,21 @@ row(world, 'B03-3', 'refusals', 'EP invalid: whitespace reason, missing hook, a 
   assert.deepEqual(await tb.task(b), bBefore, 'B is untouched')
 })
 
-row(world, 'B03-4', 'declaration', 'A declares taskboard_block_own {taskId, block, expectedVersion?}; a task sees exactly the own read and the own block, main the ten tools and neither; taskTools.register names exactly those two', async (tb) => {
+row(world, 'B03-4', 'declaration', 'A declares taskboard_block_own {taskId, block, expectedVersion?}; a task sees exactly the own read, the own block and (L02) the own submit, main the ten tools and none of them; taskTools.register names exactly those three', async (tb) => {
   const a = await tb.addOne(FIXTURE.title('b03 A'))
   const taskA = await taskSession(tb, a)
   const params = await tb.call('toolParameters', { sessionId: taskA, name: B03.tool })
   assert.deepEqual(Object.keys(params?.properties ?? {}).sort(), [...B03.parameters], json(params))
   const required = params.required ?? []
   assert.ok(required.includes(B03.required) && !required.includes(B03.optional), 'taskId required, expectedVersion optional: ' + json(required))
-  const ownTools = [B03.read, B03.tool]
+  // L02 adds the own submit (taskboard_submit_own) as the task table's third entry.
+  const ownTools = [B03.read, B03.tool, B03.submit]
   const names = [...TOOLS, ...ownTools]
-  assert.deepEqual(await tb.call('visibleTools', { sessionId: taskA, names }), Object.fromEntries(names.map((n) => [n, ownTools.includes(n)])), 'a task: the own read and the own block only')
+  assert.deepEqual(await tb.call('visibleTools', { sessionId: taskA, names }), Object.fromEntries(names.map((n) => [n, ownTools.includes(n)])), 'a task: the own read, the own block and the own submit only')
   assert.deepEqual(await tb.call('visibleTools', { sessionId: tb.manager, names }), Object.fromEntries(names.map((n) => [n, !ownTools.includes(n)])), 'main: the ten tools, no own tool')
   assert.deepEqual([...new Set((await tb.call('coreTaskRoles')).taskTools)].sort(), [...ownTools].sort(), 'every task tool registration')
   const offered = (await tb.call('turn', { sessionId: taskA, text: DATA.turnText }))[0]?.tools ?? []
-  assert.ok(ownTools.every((n) => offered.includes(n)), 'A\'s model request offers both own tools: ' + json(offered))
+  assert.ok(ownTools.every((n) => offered.includes(n)), 'A\'s model request offers every own tool: ' + json(offered))
   assert.deepEqual(offered.filter((n) => TOOLS.includes(n)), [], 'and no management tool')
 })
 

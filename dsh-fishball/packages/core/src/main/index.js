@@ -402,6 +402,8 @@ export async function apply(ctx, config) {
   const journalReady = Promise.withResolvers()
   const boardQueue = createBoardQueue({
     ctx, driver, queue, migration, imported: journalReady.promise, journal: service.journal, warn: warn(WAKE.projection),
+    // L02: the board's facts for one task (the owner's send-back) go only to that task's Session, through Q03's entry.
+    enqueueForTask: recipients.enqueueForTask,
     opened: (isLive) => { boardOpening.isLive = isLive },
   })
 
