@@ -13,7 +13,7 @@ import { addTasks, armWatchingTask, changeMemo, readArgs, updateTask, watchHookA
 import { defaultLimits } from './limits.js'
 import { invalid, isRecord, isTimeZone, nonblank, refusal, refusalValue } from './input.js'
 import { boardStore, newId, openTaskIn, sessionsOut, taskIn, unpaused } from './board-context.js'
-import { attach, closeBindings, sessionsOf, settleProcedure, withTask, withTasks, zoneOf } from './tasks.js'
+import { activeBindings, attach, closeBindings, sessionKey, sessionsOf, settleProcedure, withTask, withTasks, zoneOf } from './tasks.js'
 import { closeNotice, createCloseService } from './close.js'
 import { boardView } from './view.js'
 import { workersRefusal } from './reviews.js'
@@ -23,6 +23,8 @@ import { createProcedureService } from './procedure-service.js'
 import { createProjectService } from './project-service.js'
 
 const TASK_SESSION = Object.freeze({ field: 'taskSessionId' })
+/** The worker arguments the attach and the task port's workSession read. */
+const WORKER = Object.freeze({ sessionField: 'sessionId', stepField: 'stepId', taskField: 'taskId' })
 const ownerOf = (doc, taskSessionId) => doc.tasks.find((task) => task.taskSessionId === taskSessionId)
 
 /** `limits()`: the board's caps now (limits.js boardLimits). */
@@ -74,9 +76,14 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     return attach(doc, claim, { at, newId, closing: closes.owns(claim) })
   }
 
+  /** A worker session id as taskboard_attach accepts it; anything else is refused on `sessionId`. */
+  function checkSessionId(sessionId) {
+    if (typeof sessionId !== 'string' || !HOST.sessionIdPattern.test(sessionId)) invalid(WORKER.sessionField)
+  }
+
   async function attachSession(args) {
     if (!isRecord(args)) invalid()
-    if (typeof args.sessionId !== 'string' || !HOST.sessionIdPattern.test(args.sessionId)) invalid('sessionId')
+    checkSessionId(args.sessionId)
     const target = resolveTarget(args.target)
     // A fresh, complete read proves the session exists there and is managed by this Fishball.
     if (!await sessions.refresh(target.targetId, target.endpointEpoch)) throw refusal(CODE.targetUnavailable, 'target')
@@ -134,6 +141,23 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     attach: portMethod(async ({ taskId, stepId, targetId, sessionId }) => {
       const done = await attachSession({ taskId, stepId, sessionId, target: targetId })
       return { ok: true, bindingId: done.bindingId }
+    }),
+    /**
+     * A task's follow-up on a worker (W01): only that task's active binding of exactly this worker on exactly this
+     * target epoch, read from the board as it is now, before core sends anything. Every other case is one code, so a
+     * task learns nothing about another task's workers. The call's step must be the binding's own: a binding on a step
+     * needs that step named on every call (owner, 2026-12-18), and a binding without one takes none (absent or null).
+     */
+    workSession: portMethod(async ({ taskId, stepId, targetId, endpointEpoch, sessionId }) => {
+      // Without a task id activeBindings would answer every task's bindings.
+      if (typeof taskId !== 'string') invalid(WORKER.taskField)
+      checkSessionId(sessionId)
+      const key = sessionKey({ targetId, endpointEpoch, sessionId })
+      const binding = activeBindings(store.read(), taskId).find((item) => sessionKey(item) === key)
+      if (binding === undefined) throw refusal(CODE.workSessionNotBound, WORKER.sessionField)
+      const boundStep = binding.stepId ?? null
+      if ((stepId ?? null) !== boundStep) throw refusal(CODE.workSessionNotBound, WORKER.stepField)
+      return { ok: true, bindingId: binding.bindingId, stepId: boundStep }
     }),
   })
 

@@ -22,6 +22,8 @@
  *   pre-check and its attach after a start (below). Runtime values: `constants.js` `TASK_START`.
  * - Bound task ids (2026-12-18, S02): `fishballInstance.taskTools`, the one registration of a task
  *   session's guarded tools (below). Runtime values: `constants.js` `TASK_TOOL`.
+ * - A task's own work sessions (2026-12-18, W01): `fishballInstance.taskTools.mountWork` and the board
+ *   port's `workSession` (below). Runtime values: `constants.js` `TASK_WORK`.
  * - Role setup (S03, 2026-12-18): `fishballInstance.taskSessions`, `SessionIdentity` and the role
  *   setup registrations `FishballRoleSetups` (below).
  */
@@ -123,6 +125,22 @@ export interface FishballInstance extends FishballTargetBound {
    */
   readonly taskTools?: {
     register(tools: { register(definition: TaskToolDefinition): () => void }, definition: TaskToolDefinition): () => void
+    /**
+     * W01: offer a task scope's work-session tools. For every current target epoch, and every later one while
+     * mounted, the target's `TASK_WORK.tools` as its connector lists them, under the model names main's scope
+     * gets for them, each registered through `register` above (so `taskId` is required and must be the
+     * caller's own task) and each declaring an optional `stepId`. Nothing else of a target is offered.
+     * - the start is the required task start (`TASK_START`): checked, sent, then attached to the caller's task
+     *   on that target epoch, or undone;
+     * - a follow-up (message, read, stop) asks the held port's `workSession` with the tool's own target epoch
+     *   and the call's `sessionId` before anything is sent; only `{ok: true}` sends it, without `taskId` and
+     *   `stepId`. Otherwise it answers the port's refusal unchanged, `board-not-loaded` while the held port has no
+     *   `workSession`, or `operation-failed` for a port that throws or answers malformed. With no port at all the
+     *   guard above refuses first (`task-not-owned`: no binding can be read). Stopping a
+     *   worker is only the connector's stop: it neither detaches the binding nor closes the task.
+     * Returns the disposer that withdraws every tool this call registered.
+     */
+    mountWork(tools: { register(definition: TaskToolDefinition): () => void }): () => void
   }
 }
 
@@ -188,7 +206,7 @@ export interface TaskStartAttach extends TaskStartArgs {
  */
 export interface TaskPortRefusal {
   readonly ok: false
-  readonly code: TaskStartRefusal | (string & {})
+  readonly code: TaskStartRefusal | TaskWorkRefusal | (string & {})
   readonly field?: string
 }
 
@@ -220,7 +238,32 @@ export interface FishballTaskSessionPort extends FishballTaskPort {
   /** Committed ownership only, never worker bindings. Unknown or unbound IDs return null. */
   taskSessionIdFor(taskId: string): string | null
   taskIdForSession(taskSessionId: string): string | null
+  /**
+   * W01: whether the worker `sessionId` on `targetId`'s epoch `endpointEpoch` is an active work binding of
+   * `taskId` on exactly the call's step: a binding on a step needs that `stepId` on every call, and a binding
+   * without one takes none (absent or null). Reads only: no write, no remote call. Any other worker, an ended or
+   * detached binding, another target or epoch, or an unknown task is `TASK_WORK.refusal.notBound` (field
+   * `sessionId`; field `stepId` for a missing, extra or different step), so
+   * the answer never tells one task about another's workers. A malformed `sessionId` is refused as
+   * taskboard_attach refuses it.
+   */
+  workSession(args: TaskWorkTarget): Promise<TaskPortWork>
 }
+
+/** A task's call on one of its work sessions: the caller's task and step, and the worker on one target epoch. */
+export interface TaskWorkTarget {
+  readonly taskId: string
+  /** The binding's own step; absent or null for a binding without one. */
+  readonly stepId?: string | null
+  readonly targetId: TargetId
+  readonly endpointEpoch: EndpointEpoch
+  readonly sessionId: string
+}
+
+/** `TASK_WORK.refusal`: the board's code for a worker that is not the task's own. */
+export type TaskWorkRefusal = 'WORK_SESSION_NOT_BOUND'
+
+export type TaskPortWork = { readonly ok: true; readonly bindingId: string; readonly stepId: string | null } | TaskPortRefusal
 
 // ------------------------------------------------------------------------- the wake queue
 

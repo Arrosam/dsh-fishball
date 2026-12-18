@@ -7,6 +7,7 @@
  * - `mount(tools)`: every listed tool, core and contributed, offered to the model unfiltered
  *   (R-EXT-14) under a local DSH tool name, never a raw `mcp__…` one (names.js), re-offered after
  *   every `tools/list` the link makes (`list_changed`, reconnect; design §13.4);
+ * - `mountWork(tools)`: a task scope's work-session tools only (W01; see below), named and re-offered alike;
  * - `bridge(pluginId, operations)`: X12, a scoped client for feature plugins;
  * - `attention.signal(pluginId, {important})`: X8 over embed-UI's contributed tool (Q-14);
  * - `contributedCount()` / `onChange`: the number of contributed tools on offer, for F-STATUS;
@@ -26,6 +27,10 @@
  * start (`TASK.tools`, `startTask`): a start names a task (offered in those tools' schemas: `taskId` required,
  * `stepId` optional, `TASK.schema`), the task board's port checks it before the
  * start and attaches the new session after it, and a refused attach is undone (stop, then release).
+ * A task scope (`mountWork`, W01) is offered only `WORK.offered`: the start with that same policy, and follow-ups on a
+ * worker, each sent only after the task port's `workSession` admits the worker as the task's own on this façade's
+ * target epoch (`workTask`). The caller's identity is not the façade's: `mountWork`'s `tools` registers through
+ * core's task-tool guard (S02), which refuses any `taskId` but the calling session's own before `execute` runs.
  * A failure in steps 1–4 sent nothing (`operation-failed`, "not sent"); a failure of step 5 may
  * have reached the connector, and the model is told to check before repeating it.
  * For the model, an image tool's successful result is shown as an image (image.js, R-FIX F13): the
@@ -51,7 +56,7 @@ import { createHmac, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { LINK, TARGETS } from '../../contracts/constants.js'
 import { isEventType } from '../link/schema.js'
-import { CODE, FACADE, LOG, MARKER, MISUSE, TASK, TEXT, TOOL_OUTPUT, TOOL_TEXT } from './constants.js'
+import { CODE, FACADE, LOG, MARKER, MISUSE, TASK, TEXT, TOOL_OUTPUT, TOOL_TEXT, WORK } from './constants.js'
 import { imageContent } from './image.js'
 import { offerOf } from './names.js'
 import { withProperties, withRequired } from '../tool-schema.js'
@@ -131,6 +136,8 @@ const withTaskArguments = (schema) => withRequired(schema, TASK.schema.propertie
 const withoutTaskArguments = ({ [TASK.args.taskId]: _taskId, [TASK.args.stepId]: _stepId, ...rest }) => rest
 
 const isTaskPort = (port) => typeof port?.check === 'function' && typeof port?.attach === 'function'
+/** A port that can answer a task's follow-up on a worker (contracts `FishballTaskSessionPort.workSession`). */
+const isWorkPort = (port) => typeof port?.workSession === 'function'
 
 /** A façade of one link with no namespace (a single-link caller): the façade names, all admitted, no label. */
 const BARE_NAMING = Object.freeze({ finalName: undefined, admit: () => true, label: () => undefined })
@@ -320,11 +327,11 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
     return TASK.tools.includes(name) ? startTask(args, guarded) : guarded(args)
   }
 
-  /** The task port held now, or undefined (none, or a lookup that failed: both refuse the start). */
-  function taskPort() {
+  /** The task port held now when `usable`, or undefined (none, unusable, or a lookup that failed: all refuse the call). */
+  function taskPort(usable) {
     try {
       const port = taskStart?.port()
-      return isTaskPort(port) ? port : undefined
+      return usable(port) ? port : undefined
     } catch (error) {
       logger?.warn(LOG.portFailed, LOG.portLookup, codeOf(error))
       return undefined
@@ -349,6 +356,20 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
   }
 
   /**
+   * Steps 1–2 of `startTask`, shared by `workTask`: `{refused}`, or the `task` the call names (`taskId`, and `stepId`
+   * when given) with the `usable` port to ask about it.
+   */
+  function taskRequest(args, usable) {
+    const taskId = args?.[TASK.args.taskId]
+    if (typeof taskId !== 'string' || taskId.trim() === '') {
+      return { refused: refusal(CODE.invalidArguments, { field: TASK.args.taskId, message: TASK.text.taskIdRequired }) }
+    }
+    const port = taskPort(usable)
+    if (port === undefined) return { refused: refusal(TASK.refusal.boardNotLoaded, { message: TASK.text.boardNotLoaded }) }
+    return { port, task: args[TASK.args.stepId] === undefined ? { taskId } : { taskId, stepId: args[TASK.args.stepId] } }
+  }
+
+  /**
    * The required task start (contracts `TASK_START`), in this order; the first refusal ends it:
    * 1. a missing or blank `taskId` → `invalid-arguments` on that field, before the port is asked;
    * 2. no task port → `board-not-loaded` (retryable): no policy and no port refuse alike;
@@ -363,13 +384,8 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
    * session id, so a session it still creates is neither attached nor undone.
    */
   async function startTask(args, send) {
-    const taskId = args?.[TASK.args.taskId]
-    if (typeof taskId !== 'string' || taskId.trim() === '') {
-      return refusal(CODE.invalidArguments, { field: TASK.args.taskId, message: TASK.text.taskIdRequired })
-    }
-    const port = taskPort()
-    if (port === undefined) return refusal(TASK.refusal.boardNotLoaded, { message: TASK.text.boardNotLoaded })
-    const task = args[TASK.args.stepId] === undefined ? { taskId } : { taskId, stepId: args[TASK.args.stepId] }
+    const { refused, port, task } = taskRequest(args, isTaskPort)
+    if (refused !== undefined) return refused
     const checked = await askPort(LOG.portCheck, () => port.check(task), { message: TEXT.notSent })
     if (checked.ok !== true) return checked
     const result = await send(withoutTaskArguments(args))
@@ -394,6 +410,23 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
     const undone = cleanup.every((step) => step.ok)
     if (!undone) logger?.warn(LOG.cleanupFailed, attached.code)
     return refusal(attached.code, { ...attached, sessionId, cleanup: Object.freeze(cleanup), message: undone ? TASK.text.undone : TASK.text.leftover })
+  }
+
+  /**
+   * A task's follow-up on one of its workers (`WORK`, W01), in this order; the first refusal ends it:
+   * 1–2. as `startTask`, with a port that has `workSession`;
+   * 3. `port.workSession` with this façade's own target epoch and the call's `sessionId` → its refusal, unchanged;
+   * 4. `call` without `taskId` and `stepId`.
+   * Nothing leaves the process before step 4: the board answers from its own record of the task's bindings, so a
+   * worker that is not the task's own is refused without any connector call, a query included.
+   */
+  async function workTask(name, args, exec) {
+    const { refused, port, task } = taskRequest(args, isWorkPort)
+    if (refused !== undefined) return refused
+    const worker = { ...task, targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId: args[FACADE.sessionArgument] }
+    const admitted = await askPort(LOG.portWork, () => port.workSession(worker), { message: TEXT.notSent })
+    if (admitted.ok !== true) return admitted
+    return call(name, withoutTaskArguments(args), exec)
   }
 
   /** `call` past the guard. */
@@ -433,6 +466,27 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
   }
 
   /**
+   * A task scope's definition of a `WORK.offered` tool: the start is main's own (`TASK`'s policy, its arguments
+   * already declared); a follow-up declares the same task arguments and runs `workTask`. Replacing `execute` is
+   * sound only while no follow-up is an image tool (`FACADE.imageTools`) or a high-risk guard tool, whose wrappers
+   * `definitionOf` adds around `execute`: revisit this if either list ever names one.
+   */
+  function workDefinitionOf(entry) {
+    const definition = definitionOf(entry)
+    if (TASK.tools.includes(entry.name)) return definition
+    return { ...definition, parameters: withTaskArguments(definition.parameters), execute: (args, exec) => workTask(entry.name, args, exec) }
+  }
+
+  /**
+   * What one mount offers: `offers(entry)`, whether a listed tool is offered there, and `define(entry)`, its DSH
+   * definition. Main's scope gets every offered tool; a task scope only its work tools (`mountWork`).
+   */
+  const MOUNT_KIND = Object.freeze({
+    main: Object.freeze({ offers: () => true, define: definitionOf }),
+    work: Object.freeze({ offers: (entry) => WORK.offered.includes(entry.name), define: workDefinitionOf }),
+  })
+
+  /**
    * An image tool: its successful result's model content is prepared during the call, keyed by
    * the execution, and handed over by `projectContent` only for that very value (as dsh-mcp-client
    * does), so a result a later policy replaced keeps its own rendering.
@@ -470,7 +524,7 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
    * one bad contributed tool must not take the core tools away with it.
    */
   function sync(mount, atomic = false) {
-    const next = offer.offered.map((entry) => ({ entry, definition: definitionOf(entry) }))
+    const next = offer.offered.filter(mount.kind.offers).map((entry) => ({ entry, definition: mount.kind.define(entry) }))
     const snapshot = next.map(({ entry, definition }) => ({
       name: entry.name,
       modelName: definition.name,
@@ -490,6 +544,8 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
         // A rename registers all of its new names or none (see the header): no mixed set. The
         // target's tools stay unavailable, the failure shows in its view (`renameFailed`), and every
         // later list or rename tries the whole set again, atomically, until one succeeds.
+        // `renameFailed` is the façade's, not this mount's: one task scope's failure re-registers every mount (main's
+        // included) atomically on the next refresh. Accepted (W01): it only retries what failed, at a re-list's cost.
         if (atomic) { withdraw(mount); renameFailed = true; return }
       }
     }
@@ -578,18 +634,24 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
     },
   })
 
-  /** Offer the tools into one DSH `tools` service (an agent scope); returns its disposer. */
-  function mount(tools) {
+  /** Offer the `kind` (`MOUNT_KIND`) of tools into one DSH `tools` service (an agent scope); returns its disposer. */
+  function mountAs(tools, kind) {
     if (closed) return () => {}
-    const entry = { tools, disposers: [], snapshot: null }
+    const entry = { tools, kind, disposers: [], snapshot: null }
     mounts.add(entry)
     sync(entry)
     return () => { if (mounts.delete(entry)) withdraw(entry) }
   }
+  const mount = (tools) => mountAs(tools, MOUNT_KIND.main)
   if (ctx !== undefined) mount(ctx.tools)
 
   return Object.freeze({
     mount,
+    /**
+     * W01: offer a task scope's work-session tools (`WORK.offered`, as listed) into `tools`; returns its disposer.
+     * `tools` must register through core's task-tool guard (S02), which binds each call to the caller's own task.
+     */
+    mountWork: (tools) => mountAs(tools, MOUNT_KIND.work),
     bridge,
     attention,
     /** The Fishball branch's content of one event (`presentEvent`, the delivery list's port, Q-11). */

@@ -100,6 +100,8 @@ export const CODE = Object.freeze({
   dependencyCycle: 'DEPENDENCY_CYCLE',
   sessionNotManaged: 'SESSION_NOT_MANAGED',
   sessionAlreadyBound: 'SESSION_ALREADY_BOUND',
+  /** The task port's workSession (core contracts TASK_WORK.refusal.notBound): the worker is not an active binding of that task. */
+  workSessionNotBound: 'WORK_SESSION_NOT_BOUND',
   targetUnavailable: 'TARGET_UNAVAILABLE',
   targetAmbiguous: 'TARGET_AMBIGUOUS',
   taskClosed: 'TASK_CLOSED',
