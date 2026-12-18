@@ -26,7 +26,7 @@
  *
  * Levels: (1) integration: createQuestionCards over a real question table (./c01/store-world.mjs), the task copies
  * from taskToolDefinitions() executed raw with exec.agent.id (the raw copies refuse by throwing / unknown-card);
- * (2) system: a booted DSH with core (./c01/world.mjs), task Sessions made by the board's taskSessions.create, a
+ * (2) system: a booted DSH with core (./c01/world.mjs), task Sessions made by the board's taskSessions.create (S04: with a brief, once a port is held), a
  * preset board port, DSH's real tool registry and native user-questions service; calls by model step,
  * ctx.tools.execute and the resolved definition.
  *
@@ -455,6 +455,8 @@ describe('C01 system: a booted DSH with core', () => {
     H.M = (await H.h.call('ensure')).id
     H.ready = H.surface.taskSessions === 'function' && H.surface.port === 'function'
     if (!H.ready) return
+    // S04: create needs a held port (with bindTaskSession) to bind through; the preset bindings below replace this one.
+    assert.deepEqual(await bindPort({}), { ok: true }, 'harness: an empty preset port before the task creates')
     for (const label of ['A', 'B', 'C']) {
       const out = await H.h.call('createTask', { taskId: TK[label] })
       assert.equal(out.live, true, 'harness: task ' + label + ' is live: ' + json(out))

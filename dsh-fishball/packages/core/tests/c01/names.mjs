@@ -30,6 +30,11 @@ export const C01 = Object.freeze({
   /** How the definition path shapes taskId: an own getter, or inherited from the prototype (S02: both read as absent). */
   argsShape: Object.freeze({ getter: 'getter', inherited: 'inherited' }),
   callType: 'tool-call', toolResultEvent: 'tool/result',
+  /** S04: the harness brief a create hands the new task (test data, one text block naming the task). */
+  brief: (taskId) => [{ type: 'text', text: 'fbtest C01 harness brief for task ' + taskId }],
+  /** DSH's turn-end event, and harness timing only for the brief's first turn. */
+  turnEnd: 'turn/end',
+  budget: Object.freeze({ turnMs: 60_000, pollMs: 50 }),
   /** The owner's new-question notices (asks/notices.mjs requirements): the connector tool and the single-row message. */
   notice: Object.freeze({ tool: 'embed-ui.notify', single: (title) => 'Fishball: ' + title }),
 })

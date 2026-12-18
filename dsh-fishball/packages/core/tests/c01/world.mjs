@@ -3,8 +3,10 @@
  * Composes the S02 world (../task-tools/world.mjs: core's ops plus a preset task port registered through
  * `fishballInstance.taskPort.register`) and the F04a world (../manager/native-ask-world.mjs: DSH's native
  * ask_user_question service observed at its human end). Adds:
- * - `createTask`: a task Session made the S03 way, `fishballInstance.taskSessions.create({cwd, taskId})` called from a
- *   loader row named fishball-taskboard (the board producer), so core's task role setup runs for it;
+ * - `createTask`: a task Session made the S03/S04 way, `fishballInstance.taskSessions.create({taskId, brief})` called
+ *   from a loader row named fishball-taskboard (the board producer), so core's task role setup runs for it. Since S04
+ *   create needs a held port with bindTaskSession and hands the brief as the first ordinary input, which starts the
+ *   task's first turn; createTask waits until that turn ended and the Agent is idle, so it never races a scripted turn;
  * - `cardCall`: one call of a card tool by a session on a path: `step` (scripted model turn), `native`
  *   (`agent.ctx.tools.execute`) or `definition` (the definition DSH resolves for the Agent, with taskId optionally an
  *   own getter or inherited, built here because IPC carries data only);
@@ -12,6 +14,7 @@
  * The user's pending view is core's own `ui.asks.list()` (core ops `askCards`).
  */
 import { randomUUID } from 'node:crypto'
+import { until } from 'fishball-test-helpers/wait'
 import { CORE_WORLD } from '../support/core-world-names.mjs'
 import { loadCaller, rootContext } from '../manager/traced-receiver.mjs'
 import { ops as taskToolOps } from '../task-tools/world.mjs'
@@ -74,12 +77,14 @@ export function ops(input) {
       taskSessions: typeof instance()?.taskSessions?.create, register: typeof instance()?.taskTools?.register,
       port: typeof instance()?.taskPort?.register, asks: typeof instance()?.ui?.asks?.list,
     }),
-    /** A task Session through the board's taskSessions.create (S03 role setup); answers its id. */
+    /** A task Session through the board's taskSessions.create (S03 role setup, S04 brief); answers its id once idle. */
     async createTask({ taskId }) {
       state.board ??= loadCaller(await rootContext(ctx), C01.board)
       const { instance: board } = await state.board
-      const { sessionId, handle } = await board.taskSessions.create({ cwd: world.cwd, taskId })
+      const { sessionId, handle } = await board.taskSessions.create({ taskId, brief: C01.brief(taskId) })
       state.handles.set(sessionId, handle)
+      await until(async () => (await world.logEvents(sessionId)).some((e) => e.type === C01.turnEnd), C01.budget.turnMs, C01.budget.pollMs)
+      await world.whenIdle(handle.agent)
       return { sessionId, live: ctx.agents.get(sessionId) === handle.agent }
     },
     /** One call of a card tool by `sessionId` on `via`. */
