@@ -1,4 +1,7 @@
-/** Fishball's board tools (contract §3), only in the manager's scope; a refusal is the returned value, never a throw. */
+/**
+ * Fishball's board tools (contract §3), only in the manager's scope; a refusal is the returned value, never a throw.
+ * `boardTool` and `fieldsOf` are shared with the task role's entries (task-entries.js), so both roles decode and answer alike.
+ */
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { TOOL } from './constants/host.js'
 import { LIMITS } from './constants/persistence.js'
@@ -65,6 +68,8 @@ const TEXT = Object.freeze({
 // defineTool refuses schema violations with its own ToolArgsError, so every field is a free JSON
 // node and the board rules check it, answering this tool's typed refusal.
 const FIELD = (description) => ({ type: 'json', description })
+/** `{field: description}` → the parameters of a board tool, each field a free JSON node. */
+export const fieldsOf = (descriptions) => Object.fromEntries(Object.entries(descriptions).map(([name, description]) => [name, FIELD(description)]))
 const JSON_OUTPUT = Object.freeze({ type: 'json' })
 const render = (_args, value) => [{ type: 'text', text: JSON.stringify(value) }]
 
@@ -88,14 +93,19 @@ function decodedArgs(args) {
   return out
 }
 
+/** One board tool: `execute` gets the decoded arguments, and any refusal it throws is answered as the returned value. */
+export const boardTool = (name, description, parameters, execute) => defineTool({
+  name, description, parameters, output: { schema: JSON_OUTPUT, render },
+  execute: async (args, exec) => {
+    try { return await execute(decodedArgs(args ?? {}), exec) } catch (error) { return refusalValue(error) }
+  },
+})
+
 /** `ownerWords(exec)`: the host's snapshot of the owner's words for this call's turn (owner-words.js). */
 export function createTools({ service, isManager, notManager, writeWatchHook, ownerWords }) {
-  const guarded = (work) => async (args, exec) => {
-    if (!isManager(exec)) return notManager
-    try { return await work(decodedArgs(args ?? {}), exec) } catch (error) { return refusalValue(error) }
-  }
-  const tool = (name, description, parameters, execute) => defineTool({ name, description, parameters, output: { schema: JSON_OUTPUT, render }, execute: guarded(execute) })
-  const fields = (names) => Object.fromEntries(names.map((name) => [name, FIELD(TEXT[name])]))
+  // The caller is checked before the work starts, so a refused call reaches no close, session query or write.
+  const tool = (name, description, parameters, execute) => boardTool(name, description, parameters, (args, exec) => (isManager(exec) ? execute(args, exec) : notManager))
+  const fields = (names) => fieldsOf(Object.fromEntries(names.map((name) => [name, TEXT[name]])))
   return [
     tool(TOOL.read, TEXT.read, fields(['taskIds', 'project']), async (args) => service.read(args)),
     // Snapshot taken before the board write and passed apart from the decoded arguments, whose item keys stay
