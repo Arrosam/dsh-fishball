@@ -8,6 +8,7 @@ import { registerMcpReadyCases } from './manager/mcp-ready.mjs'
 import { registerPendingIdleCases } from './manager/pending-idle.mjs'
 import { registerPendingNoticeCases } from './manager/pending-notice.mjs'
 import { registerPendingRequestCases } from './manager/pending-requests.mjs'
+import { registerPendingScopeCases } from './manager/pending-requests-scope.mjs'
 import { registerPersonaCases } from './manager/persona.mjs'
 import { registerPtcCases } from './manager/ptc.mjs'
 import { registerQuestionBatchingCases } from './manager/question-batching.mjs'
@@ -38,6 +39,8 @@ registerPendingRequestCases()
 registerPendingNoticeCases()
 // Wake-unified (2026-12-09) and the wake idle trigger (2026-12-10): the reminder goes as soon as Fishball is idle after its latest turn.
 registerPendingIdleCases()
+// W04 (2026-12-18): undecided-request reminders go only to the owning task (main / task scopes of the same watcher).
+registerPendingScopeCases()
 // Clear (owner, 2026-12-10): session.clear() and the service's manager.clearSession().
 registerClearSessionCases()
 // Prompt-cache stability (3): the first-turn MCP gate (mcpSettled, and the manager's agent/created hook awaiting it).

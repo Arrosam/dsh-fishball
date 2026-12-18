@@ -19,6 +19,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { WAKE_ORIGIN, decodeWakeSource } from 'fishball-shared/wake-source'
+import { until } from 'fishball-test-helpers/wait'
 import { CORE_WORLD } from '../support/core-world-names.mjs'
 import { loadCaller, rootContext } from '../manager/traced-receiver.mjs'
 import { ops as workOps } from '../work-tools/world.mjs'
@@ -146,11 +147,17 @@ export function ops(input) {
     w03Work: () => state.work.map((b) => ({ ...b })),
     w03Log: ({ method } = {}) => state.log.filter((e) => method === undefined || e.method === method),
     w03ClearLog() { state.log = []; return true },
-    /** fishballInstance.taskSessions.create({cwd, taskId}) by the traced board row; answers the session id or the failure. */
-    async w03CreateTask({ cwd, taskId }) {
+    /**
+     * fishballInstance.taskSessions.create({taskId, brief}) by the traced board row (S04: core binds the new Session through
+     * this world's port, then hands it the brief, which starts its first turn); waits until that turn ended and the Agent
+     * is idle, so the case starts from a quiet task. Answers the session id or the failure.
+     */
+    async w03CreateTask({ taskId }) {
       try {
-        const out = await (await board()).instance.taskSessions.create({ cwd, taskId })
+        const out = await (await board()).instance.taskSessions.create({ taskId, brief: W.brief(taskId) })
         handles.set(out.sessionId, out.handle)
+        await until(async () => (await world.logEvents(out.sessionId)).some((e) => e.type === W.turnEnd), W.briefTurn.turnMs, W.briefTurn.pollMs)
+        await world.whenIdle(out.handle.agent)
         return { ok: true, sessionId: out.sessionId }
       } catch (error) { return { ok: false, error: failureOf(error) } }
     },

@@ -17,4 +17,9 @@ export const W03_WORLD = Object.freeze({
   userMessage: 'user/message', turnStart: 'turn/start', encoding: 'utf8',
   /** How often the child reads the queue file while watching (harness only). */
   watchPollMs: 20,
+  /** S04: the harness brief a create hands the new task (test data, one text block naming the task). */
+  brief: (taskId) => [{ type: 'text', text: 'fbtest W03 harness brief for task ' + taskId }],
+  /** DSH's turn-end event, and harness timing only for the brief's first turn. */
+  turnEnd: 'turn/end',
+  briefTurn: Object.freeze({ turnMs: 60_000, pollMs: 50 }),
 })

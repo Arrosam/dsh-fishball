@@ -6,7 +6,7 @@
  * origin `pending-request`, producer id `PENDING_REQUESTS.pluginId` from fishball-shared
  * `WAKE_PRODUCER`), which fishball-page hides from the chat.
  *
- * - When: at the end of a manager turn that admitted work, read from core's turn fact
+ * - When: at the end of a turn of its Session (main's or a task's, W04) that admitted work, read from core's turn fact
  *   (`manager.onTurnEnd`, ARCH "Board repeats"): an admitted item `isWorkItem` tells work (the
  *   owner's or a direct channel's words, a question-card answer, a waking connector event, a
  *   scheduled reminder; a legacy event batch counts as work, manager ruling (d)). A turn whose
@@ -27,7 +27,7 @@
  *      core bound mid-turn: then only the offers decide). `at` is the connector host's clock and the
  *      start is this one's; a skewed clock only moves a request to the next reminder (ahead) or lists
  *      it once more (behind), never loses it, so no margin is applied;
- *   2. a request one of Fishball's own cards still asks the user about (a pending question whose
+ *   2. a request one of the watched Session's own cards (C01: the cards it filed) still asks the user about (a pending question whose
  *      `about`, or approve `request`, names it): it is named on one "already asked" line only. Its
  *      answer or withdrawal makes it remindable again at the next work turn end.
  *   When nothing is left to list, no reminder is enqueued at all.
@@ -38,22 +38,36 @@
  *   Untrusted titles, prompts and questions are JSON-quoted. The repeat counts are in memory only: a
  *   restart starts them again, and the age still comes from the request itself. A count advances
  *   once its reminder is durably queued (a refused enqueue counts nothing).
- * - How it is queued: one ordinary wake per work turn end, keyed by the manager session and that
+ * - How it is queued: one ordinary wake per work turn end, keyed by its Session (main's or the task's) and that
  *   turn end's sequence (ARCH "Source contracts"), so a replay of the same end is idempotent. The
  *   queue alone decides when Fishball sees it; nothing here reads idleness. The reads run off the
  *   publication stack; their result is obsolete, and dropped, once a newer work turn end, an owner
- *   Stop or teardown, or the end of this binding (the manager agent's scope) came in meanwhile.
+ *   Stop or teardown, or the end of this binding (the agent's scope) came in meanwhile.
  *   Turn ends missed during a crash are not invented (manager ruling (c)): the next one reads again.
+ * - Whose (W04, DESIGN §41.1): one watcher per role Session, each with its own scope (`RequestScope` for
+ *   main, `TaskRequestScope` for a task Session, from core's task role setup). A request is a task's by the
+ *   one rule its answer is accepted by: its worker's active binding on that exact target epoch is the
+ *   task's (the board port's `workOwner`) and the task's answer check (W03 events/answers.js `check`)
+ *   admits the request's offer for that binding, i.e. W03 routed it to that task under that binding. A
+ *   request that check calls answered or ended is nobody's; any other (no owning task, or routed to main
+ *   or under an earlier binding) is main's, whose own tools answer it unguarded; one whose owner cannot be
+ *   told now is nobody's this time (not guessed). A task scope reads the approvals of its own workers only;
+ *   every scope claims each request once the reads return, before anything is counted, summed up or listed
+ *   as waiting, so a reminder never names, counts or lists another's request. A task's watcher follows
+ *   only its own lane's turn ends, is dropped unless the board still binds the task to this very Session
+ *   when the reads return, and queues on that task's lane (Q03 `enqueueForTask`), keyed by the task Session.
  */
 import { isWorkItem, WAKE_ORIGIN, WAKE_PRODUCER, TURN_OUTCOME } from 'fishball-shared/wake-source'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { WAKE_NOTICE, ageText, wakeNotice } from 'fishball-shared/wake-notice'
 import { MCP } from '../../contracts/constants.js'
+import { WORK_ANSWERS } from '../events/answers.js'
 import { ASK_TOOL, QUESTION_CARD } from '../asks/constants.js'
 import { aboutOf } from '../asks/question-shape.js'
 import { codeOf } from '../events/diagnostics.js'
 import { TARGET_SESSIONS } from '../targets/constants.js'
 import { isPluginNoticeFrom, PLUGIN_NOTICE_SOURCE } from './notice-source.js'
+import { SESSION_ROLE } from './roles.js'
 
 const T = MCP.tools
 const ABOUT = QUESTION_CARD.requestFields
@@ -131,13 +145,18 @@ export const PENDING_REQUESTS = Object.freeze({
       answer: "The owner's own words already decide it → answer it now with its \"Answer with\" call.",
       ask: (highRisk) => `It needs the owner and you have not asked → file ${ASK_TOOL.fileCard}, one question per request, with about {sessionId, requestId} (requestId: its id)${highRisk ? '; for a high-risk permission use the approve option with request {sessionId, requestId} instead' : ''}; then end the turn. It is not reminded while that question is open.`,
       withdraw: `Your card about it is stale or wrong → ${ASK_TOOL.withdrawQuestions} {cardId, questionIds}, then B or A. This only clears your own card; the session still waits.`,
-      notWanted: (answers) => `The work behind it is no longer wanted → ${answers.join(', ')}; or ${T.sessionStop} its session (this does not end a question whose asking call already ended); or, if a task holds its session, close that task (done or dropped stops and releases its sessions, withdrawing the request).`,
+      notWanted: (answers, ending) => `The work behind it is no longer wanted → ${answers.join(', ')}; or ${T.sessionStop} its session (this does not end a question whose asking call already ended)${ending}`,
+      /** How the "no longer wanted" option ends, by role: only main can close a task; a task cannot close itself (B01). */
+      notWantedEnd: Object.freeze({
+        [SESSION_ROLE.main]: '; or, if a task holds its session, close that task (done or dropped stops and releases its sessions, withdrawing the request).',
+        [SESSION_ROLE.task]: '.',
+      }),
       release: `The owner should decide it in that session directly → ${T.sessionRelease} its session: the request leaves you and appears in DSH's own prompt.`,
       silent: 'The owner has not answered for long → leave it: it has no timer and is reminded only after turns that handle new work (its age above tells how long it waits). Do not message the owner again unless they asked you to chase.',
     }),
     quiet: 'end this turn with no message and no tool call; nothing here changes until a request settles or new work arrives.',
   }),
-  /** The occurrence key, unique within the producer: the manager session and the work turn end's sequence (ARCH "Source contracts"). */
+  /** The occurrence key, unique within the producer: the watched Session (main's or a task's) and the work turn end's sequence (ARCH "Source contracts"). */
   key: (sessionId, turnEndSeq) => `${sessionId}:${turnEndSeq}`,
   /**
    * The pre-queue reminder's notice key (its `dedupeKey` before card F), read back only by the
@@ -145,7 +164,10 @@ export const PENDING_REQUESTS = Object.freeze({
    * sequence a whole number written in decimal.
    */
   legacyKey: Object.freeze({ separator: ':', turnEndSeq: /^(?:0|[1-9]\d*)$/ }),
-  log: Object.freeze({ ports: 'undecided-request reminder: onTurnEnd and enqueueWake are required', readFailed: 'undecided-request reminder: a target could not be read (%s)', enqueueFailed: 'undecided-request reminder not queued (%s)' }),
+  log: Object.freeze({
+    ports: 'undecided-request reminder: onTurnEnd and enqueueWake are required', readFailed: 'undecided-request reminder: a target could not be read (%s)',
+    enqueueFailed: 'undecided-request reminder not queued (%s)', ownerUnknown: 'undecided-request reminder: whose a request is could not be told (%s); it is not listed this time',
+  }),
 })
 
 const P = PENDING_REQUESTS
@@ -184,15 +206,16 @@ const kindOf = (descriptor) => (descriptor?.kind === P.approvalKind ? KIND.permi
 
 /** The key a card's `about` and a live request share: the session and the request's id. */
 const askedKey = (sessionId, requestId) => JSON.stringify([sessionId, requestId])
-/** One live request's key across reminders: its target too, since two targets' ids are unrelated. */
-const requestKey = ({ view, sessionId, descriptor }) => JSON.stringify([view.targetId, sessionId, descriptor.approvalId])
+/** One live request's key across reminders: its target epoch too, since two targets' (or one target's two endpoints') ids are unrelated. */
+const requestKey = ({ view, sessionId, descriptor }) => JSON.stringify([view.targetId, view.endpointEpoch, sessionId, descriptor.approvalId])
 
 /**
- * Every request Fishball holds on one connected target, `{view, sessionId, title, descriptor}`.
+ * Every request Fishball holds on one connected target for sessions `scope` reads, `{view, sessionId,
+ * title, descriptor}` (W04: a task never reads another's worker's approvals); the caller claims them.
  * Each read fails on its own (logged, read as none): a session released between the two reads must
- * not hide the others.
+ * not hide the others. `unknown` collects the codes of owner reads that could not tell.
  */
-async function undecidedOn(view, callTool, logger) {
+async function undecidedOn(view, callTool, scope, unknown, logger) {
   const source = { targetId: view.targetId, endpointEpoch: view.endpointEpoch }
   /** One successful call's result, or `fallback` after logging a refusal or failure. */
   const read = (name, args, fallback) => callTool(source, name, args).then((result) => {
@@ -201,7 +224,7 @@ async function undecidedOn(view, callTool, logger) {
     return fallback
   }, (error) => { logger?.warn(P.log.readFailed, codeOf(error)); return fallback })
   const { sessions = [] } = await read(T.sessionsList, { [TARGET_SESSIONS.limitArgument]: TARGET_SESSIONS.listLimit }, {})
-  const lists = await Promise.all(sessions.map(async (session) => {
+  const lists = await Promise.all(sessions.filter((session) => scope.reads(view, session.sessionId, unknown)).map(async (session) => {
     const { approvals = [] } = await read(T.approvalsList, { sessionId: session.sessionId }, {})
     return approvals.map((descriptor) => ({ view, sessionId: session.sessionId, title: session.title ?? '', descriptor }))
   }))
@@ -240,12 +263,12 @@ const handledText = ({ work }) => Object.values(HANDLED).filter((kind) => work.h
 
 /** The lines of one listed request: the item, its detail and the answer call. */
 function requestLines(request, index, { now, reminded, toolName }) {
-  const { view, sessionId, title, descriptor } = request
+  const { view, sessionId, title, descriptor, answerIds } = request
   const kind = kindOf(descriptor)
   const detail = kind === KIND.permission ? P.text.permission(descriptor.toolName) + (descriptor.delegate ? P.text.delegate(descriptor.delegate) : '')
     : kind === KIND.question ? P.text.question(descriptor.questions?.length ?? 0, descriptor.questions?.[0]?.question ?? descriptor.prompt)
       : P.text.planReview
-  const ids = { sessionId, [kind.idField]: descriptor.approvalId, offerId: descriptor.offerId }
+  const ids = { sessionId, [kind.idField]: descriptor.approvalId, offerId: descriptor.offerId, ...answerIds }
   return [
     P.text.item({ index, kind, target: view.name ?? view.targetId, sessionId, title, age: ageText(now - descriptor.at), reminded, id: descriptor.approvalId, offerId: descriptor.offerId }),
     P.text.detailIndent + detail,
@@ -253,33 +276,136 @@ function requestLines(request, index, { now, reminded, toolName }) {
   ].join(WAKE_NOTICE.lineSeparator)
 }
 
-/** The options valid for the kinds listed (A–F of the design's §8.1; C only while Fishball has a card open). */
-function optionsFor(kinds, hasCards) {
-  const O = P.text.options
-  return [
-    O.answer,
-    O.ask(kinds.has(KIND.permission)),
-    ...(hasCards ? [O.withdraw] : []),
-    O.notWanted(Object.values(KIND).filter((kind) => kinds.has(kind)).map((kind) => kind.notWanted)),
-    O.release,
-    O.silent,
-  ]
+/** The answer check's verdict without a board: no task could answer, so every request stays main's. */
+const UNROUTED = Object.freeze({ ok: false, code: WORK_ANSWERS.refusal.expired })
+/** What main's own answer tools add to a request's ids: nothing. */
+const NO_IDS = Object.freeze({})
+
+/**
+ * Which requests one watcher reminds about (W04): main's. `ownerOf` is the board's ownership read
+ * (`{targetId, endpointEpoch, sessionId}` → `{taskId, stepId, bindingId}`, or null for no owning task; it
+ * throws while that cannot be told); `check` the task answer check (W03 events/answers.js). The defaults,
+ * for a core without a board, make every request main's, as before W04.
+ */
+export class RequestScope {
+  constructor({ ownerOf = () => null, check = () => UNROUTED } = {}) {
+    this.ownerOf = ownerOf
+    this.check = check
+  }
+
+  /** The role whose words the reminder uses (`SESSION_ROLE`). */
+  get role() { return SESSION_ROLE.main }
+
+  /** The owner of worker `sessionId` on `view` now (null: none), or undefined after noting why it could not be told in `unknown`. */
+  ownerOfWorker(view, sessionId, unknown) {
+    try { return this.ownerOf({ targetId: view.targetId, endpointEpoch: view.endpointEpoch, sessionId }) } catch (error) {
+      unknown.add(codeOf(error))
+      return undefined
+    }
+  }
+
+  /**
+   * The task answer check's verdict on `request`'s offer for the task binding `owner` (the rule a task's answer must
+   * pass), or undefined after noting in `unknown` why the check could not answer: like an unreadable owner, the
+   * request is then nobody's this time rather than costing the whole reminder.
+   */
+  verdict(owner, { view, sessionId, descriptor }, unknown) {
+    try {
+      return this.check({
+        taskId: owner.taskId, bindingId: owner.bindingId, targetId: view.targetId, endpointEpoch: view.endpointEpoch,
+        sessionId, requestId: descriptor.approvalId, offerId: descriptor.offerId,
+      })
+    } catch (error) {
+      unknown.add(codeOf(error))
+      return undefined
+    }
+  }
+
+  /** Whether worker `sessionId`'s requests are read for this scope: main may own a request of any worker (see `claim`). */
+  reads() { return true }
+
+  /**
+   * The ids the answer to a read `request` adds for this scope's caller, or undefined when it is not this
+   * scope's. Main's: a worker no task owns, or a request its task's answer check refuses as expired (routed to
+   * main, under an earlier binding, not in the ledger, or its latest offer in no state Fishball holds for its
+   * owner, e.g. discarded by a Stop or still with an interceptor), which main's own tools answer, since the
+   * task's cannot; not one its task answers, nor one it answered or that ended (`WORK_ANSWERS.refusal.settled`).
+   * @returns {Readonly<object>|undefined}
+   */
+  claim(request, unknown) {
+    const owner = this.ownerOfWorker(request.view, request.sessionId, unknown)
+    if (owner === undefined) return undefined
+    if (owner === null) return NO_IDS
+    const verdict = this.verdict(owner, request, unknown)
+    return verdict === undefined || verdict.ok === true || verdict.code === WORK_ANSWERS.refusal.settled ? undefined : NO_IDS
+  }
+
+  /** Whether this scope's Session still serves it when the reads return; main's is its agent scope alone. */
+  isBound() { return true }
+
+  /** The options valid for the kinds listed (A–F of the design's §8.1; C only while Fishball has a card open). */
+  options(kinds, hasCards) {
+    const O = P.text.options
+    return [
+      O.answer,
+      O.ask(kinds.has(KIND.permission)),
+      ...(hasCards ? [O.withdraw] : []),
+      notWantedOption(kinds, this.role),
+      O.release,
+      O.silent,
+    ]
+  }
 }
 
 /**
- * Follows one live manager agent (an X2 setup: the subscription ends with `agentCtx`).
+ * A task Session's scope (W04): the requests its answer tools would accept, of workers bound to `taskId`,
+ * while `isBound()` tells that the board still binds that task to the watched Session. Its answers go
+ * through the task's guarded work tools, which need its `taskId` and the binding's `stepId` (W01). Its
+ * options are answering and, for unwanted work, answering so or stopping the worker: never a release or a task
+ * close, which a task does not hold (S02/B01). A task files and withdraws its own cards (C01), but a task's card
+ * is not yet answered back to it (C02) nor can approve (C06), so the card options, and main's advice about the
+ * owner's silence that goes with them, are left out until those land (open for P01).
+ */
+export class TaskRequestScope extends RequestScope {
+  constructor({ taskId, isBound, ...options }) {
+    super(options)
+    this.taskId = taskId
+    this.bound = isBound
+  }
+
+  get role() { return SESSION_ROLE.task }
+
+  reads(view, sessionId, unknown) { return this.ownerOfWorker(view, sessionId, unknown)?.taskId === this.taskId }
+
+  claim(request, unknown) {
+    const owner = this.ownerOfWorker(request.view, request.sessionId, unknown)
+    if (owner?.taskId !== this.taskId || this.verdict(owner, request, unknown)?.ok !== true) return undefined
+    return Object.freeze({ taskId: this.taskId, ...(owner.stepId === null ? {} : { stepId: owner.stepId }) })
+  }
+
+  isBound() { return this.bound() === true }
+
+  options(kinds) { return [P.text.options.answer, notWantedOption(kinds, this.role)] }
+}
+
+/** The "no longer wanted" option for the kinds listed, ending as `role` allows. */
+const notWantedOption = (kinds, role) => P.text.options.notWanted(Object.values(KIND).filter((kind) => kinds.has(kind)).map((kind) => kind.notWanted), P.text.options.notWantedEnd[role])
+
+/**
+ * Follows one live agent, main's or a task's (an X2 setup: the subscription ends with `agentCtx`).
  * @param {object} options
- * @param {object} options.agentCtx the manager agent's scope
- * @param {{session: {id: string}}} options.agent the live manager agent
+ * @param {object} options.agentCtx the agent's scope
+ * @param {{session: {id: string}}} options.agent the live agent
  * @param {{list(): {targets: object[]}|undefined, callTool(source: object, name: string, args: object): Promise<object>, toolName?(source: object, rawName: string): string|undefined}} options.targets
  *   `toolName`: the model-facing name the target's façade offers for a connector tool now (undefined: show the raw name)
- * @param {() => readonly object[]} [options.cards] Fishball's open question cards (asks/questions.js `list`)
- * @param {(listener: (fact: object) => void) => () => void} options.onTurnEnd core's turn facts (`manager.onTurnEnd`)
- * @param {(event: object) => Promise<void>} options.enqueueWake core's own wake-queue port (`CoreWakeInput`)
+ * @param {() => readonly object[]} [options.cards] the watched Session's own open question cards (C01: core passes asks/questions.js `list` filtered by `sessionId`)
+ * @param {(listener: (fact: object) => void) => () => void} options.onTurnEnd core's turn facts of this agent's own lane (`manager.onTurnEnd`)
+ * @param {(event: object) => Promise<void>} options.enqueueWake core's wake-queue port of this agent's own lane (`CoreWakeInput`)
  * @param {() => number} [options.now] the clock (ms) the ages are measured on
  * @param {{warn: Function}} [options.logger]
+ * @param {RequestScope} [options.scope] whose requests it reminds about (default: main's, without a board)
  */
-export function watchPendingRequests({ agentCtx, agent, targets, cards = () => [], onTurnEnd, enqueueWake, now = Date.now, logger }) {
+export function watchPendingRequests({ agentCtx, agent, targets, cards = () => [], onTurnEnd, enqueueWake, now = Date.now, logger, scope = new RequestScope() }) {
   if (typeof onTurnEnd !== 'function' || typeof enqueueWake !== 'function') throw new TypeError(P.log.ports)
   const { session } = agent
   const toolName = (view, rawName) => targets.toolName?.(view, rawName)
@@ -297,8 +423,13 @@ export function watchPendingRequests({ agentCtx, agent, targets, cards = () => [
   async function remind(end) {
     const { fact, ended } = end
     const connected = (targets.list()?.targets ?? []).filter((view) => view.state === SEAM_TARGETS.state.connected)
-    const live = (await Promise.all(connected.map((view) => undecidedOn(view, targets.callTool, logger)))).flat()
-    if (!bound || end !== latestWorkEnd) return
+    const unknown = new Set()
+    const read = (await Promise.all(connected.map((view) => undecidedOn(view, targets.callTool, scope, unknown, logger)))).flat()
+    if (!bound || end !== latestWorkEnd || !scope.isBound()) return
+    // Claimed now that the reads are back: a worker detached or bound elsewhere meanwhile is no longer this scope's.
+    const live = read.map((request) => ({ ...request, answerIds: scope.claim(request, unknown) }))
+      .filter(({ answerIds }) => answerIds !== undefined)
+    for (const code of unknown) logger?.warn(P.log.ownerUnknown, code)
     const open = cards()
     const asked = askedRequests(open)
     const arrived = ({ descriptor }) => ended.offers.has(descriptor.offerId) || (Number.isFinite(ended.startedAt) && descriptor.at >= ended.startedAt)
@@ -326,7 +457,7 @@ export function watchPendingRequests({ agentCtx, agent, targets, cards = () => [
         }))] : []),
       ],
       // Only Fishball's own cards can be withdrawn; an amenity's projected rows (requiresAnswer) cannot.
-      options: optionsFor(new Set(listed.map(({ descriptor }) => kindOf(descriptor))), open.some((card) => !card.requiresAnswer)),
+      options: scope.options(new Set(listed.map(({ descriptor }) => kindOf(descriptor))), open.some((card) => !card.requiresAnswer)),
       quiet: P.text.quiet,
     })
     // Only a durable record counts: a refusal leaves the counts as they were.

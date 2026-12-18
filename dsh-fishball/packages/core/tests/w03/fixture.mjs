@@ -23,7 +23,7 @@ export const HARNESS = Object.freeze({
   overlay: Object.freeze([Object.freeze({ id: 'fishball-taskboard', disabled: true })]),
   /** A 1 s quiet window: a record waits in the queue file long enough to be seen, and wakes still come due in a case. */
   profileConfig: Object.freeze({ wake: Object.freeze({ quietWindowSeconds: 1 }) }),
-  preset: 'fishball-task', taskRoot: 'fbtest-w03',
+  preset: 'fishball-task',
   budget: Object.freeze({ connectMs: 60_000, toolsMs: 30_000, routeMs: 30_000, deliverMs: 45_000, quietMs: 800, quietBudgetMs: 15_000, pollMs: 100, settleMs: 4_000 }),
 })
 export const json = (value) => JSON.stringify(value)
@@ -36,8 +36,8 @@ export const boot = (home) => bootCore(home, { extension: HARNESS.extension, ove
 
 /** A task Session created the way the board creates it, for `taskId` (its role setup mounts the work tools). */
 export async function createTask(h, taskId) {
-  const { cwd } = await h.call('info')
-  const out = await h.call('w03CreateTask', { cwd: path.join(cwd, HARNESS.taskRoot), taskId })
+  // S04: create({taskId, brief}); core binds the Session through the stand-in's port before the brief's first turn.
+  const out = await h.call('w03CreateTask', { taskId })
   assert.equal(out.ok, true, 'harness: the board creates the task Session of ' + taskId + ': ' + json(out))
   await h.call('w03BindTask', { taskId, sessionId: out.sessionId })
   return out.sessionId

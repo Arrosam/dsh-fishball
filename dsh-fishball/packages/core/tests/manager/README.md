@@ -24,6 +24,7 @@ entry imports and registers each one explicitly, in this order:
 | [pending-requests.mjs](<pending-requests.mjs>) | the turn-end reminder of undecided requests (unit) | PEND |
 | [pending-notice.mjs](<pending-notice.mjs>) | the reminder's wake notice, its D1 rules and counters (unit) | PEND-WN |
 | [clear-session.mjs](<clear-session.mjs>) | clear: Fishball starts over in a fresh session (owner, 2026-12-10); session.clear() in inproc over a fake workspace registry, the service's manager.clearSession() over a bound fake port | CLR-ST-01…07, CLR-DT-01…03, CLR-BVA-01, CLR-SVC-ST-01/02, -EP-01, -DT-01 |
+| [pending-requests-scope.mjs](<pending-requests-scope.mjs>) | W04: the reminder's scope — main lists unowned requests, a task only its own (ownerOf before counts, summary, asked and left-out entries; reads limited; re-checks after the reads; task answer call and options) (unit; system rows in ../w04-reminders.test.mjs) | W04-1, W04-2-DT-01…05/BVA-01/ST-01, W04-3-ST-01, W04-4-ST-01/02, W04-5-ST-01, W04-6-EP-01/DT-01, W04-7-EP-01/02 |
 | [pending-idle.mjs](<pending-idle.mjs>) | when the reminder goes: as soon as the manager agent is idle after the latest turn (next tick; the 'agent/status' idle edge of that agent; unit, wake idle trigger) | PEND-IDLE-BVA-01/02, -DT-01/02, -ST-01..05 |
 
 Fixtures (no cases): [ptc-host.mjs](<ptc-host.mjs>) (the in-process host over the installed SDK and the
