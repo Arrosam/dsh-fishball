@@ -61,7 +61,9 @@ export const S07_WORLD = Object.freeze({
   board: 'fishball-taskboard',
   /** DSH's default-model row (dsh-agent-default-model) and the world's launch overlay that pins it. */
   defaultModelRow: 'agent-default-model',
-  turnEnd: 'turn/end', sessionEvent: 'session/event', idle: 'idle', userRole: 'user', userKind: 'user', textType: 'text',
+  turnEnd: 'turn/end', sessionEvent: 'session/event', turnStopping: 'agent/turn-stopping', agentStatus: 'agent/status', idle: 'idle',
+  /** S04 world's port kind that withdraws its stand-in (task-brief-world.mjs S04_WORLD.port.none). */
+  portNone: 'none', userRole: 'user', userKind: 'user', textType: 'text',
   /** Session ids of the adapter-level control requests (DSH's own prepared call, no Fishball in the path). */
   controlPrefix: 'fbtest-s07-control-',
   controlText: 'fbtest s07 control',

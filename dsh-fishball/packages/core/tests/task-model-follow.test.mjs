@@ -20,6 +20,9 @@
  * - Overlapping changes: the last saved wins; an older, slower check never overwrites a newer one (main and tasks).
  * - Main applies a change live (no restart). A disposed task Agent is not touched by a later change (no error, nothing
  *   appended, not revived). A task turn ending in an error or cancelled still lets the change apply before its next turn.
+ * - Review follow-up: a step added to a closing turn by steering at 'agent/turn-stopping' belongs to that turn and keeps
+ *   the old selection; a follow-up turn already queued while the turn runs (no idle between) uses the new one; a change
+ *   between taskSessions.create and the brief's first request reaches that first request (the newest save).
  *
  * Assumptions (ambiguities, stated rather than read from the code):
  * - A save is checked asynchronously, so "applied" is observed on main first (its next turns are polled until they show
@@ -325,5 +328,111 @@ for (const [ending, scripts, finish] of [
     const last = (await call('s07Ends', { sessionId: task.sessionId })).at(-1)
     assert.notEqual(kindOf(last), S07.completed, 'harness: the turn ended in ' + ending + ': ' + json(last))
     await assertNextTurn(task.sessionId, route(M.lite, E.quick), 'the next turn after ' + ending)
+  })
+}
+
+// ------------------------------------------------------------------ review follow-up: turn boundaries and creation
+const OLD = Object.freeze({ setting: S07.seed, route: route(M.deep, E.depth3) })
+const NEW = Object.freeze({ setting: setting(M.lite, E.quick), route: route(M.lite, E.quick) })
+/** A fresh task on the old selection (applied on main first), with its turn-end count and a record mark. */
+async function taskOnOld(label) {
+  await apply(OLD.setting, OLD.route, label + ' old')
+  const task = await newTask(label)
+  assert.deepEqual(task.first, OLD.route, label + ': harness: the task starts on the old selection')
+  return { ...task, ends: (await call('s07Ends', { sessionId: task.sessionId })).length, from: await call('s07Mark') }
+}
+/** The first `count` requests since `from` carry `first`, the rest `rest`; exactly `total` were made. */
+function assertSplit(calls, { total, count, first, rest }, where) {
+  assert.equal(calls.length, total, where + ': requests ' + json(calls))
+  assertAll(calls.slice(0, count), first, where + ' (the current turn)')
+  if (total > count) assertAll(calls.slice(count), rest, where + ' (the next turn)')
+}
+
+// An async 'agent/turn-stopping' listener steers the closing turn once, so the loop runs another step of the SAME turn.
+// wait: the listener holds the close until the change is live on main, then steers; otherwise the change is made while
+// the turn is held mid-way and the listener steers at once. prepend: the listener runs before those already on the Agent.
+for (const [variant, wait, prepend] of [
+  ['the change made while the closing turn waits in the listener, listener appended', true, false],
+  ['the change made while the closing turn waits in the listener, listener prepended', true, true],
+  ['the change made mid-turn, the listener steering at once, listener appended', false, false],
+  ['the change made mid-turn, the listener steering at once, listener prepended', false, true],
+]) {
+  test('S07 ST steer at turn close (' + variant + '): the extra step of the same turn keeps the old selection; the next turn uses the new one', OPTIONS, async () => {
+    const a = await taskOnOld('s07-close')
+    const hook = { sessionId: a.sessionId, prepend, text: marker('steer-at-close') }
+    if (wait) {
+      await call('s07StopHook', { ...hook, wait: true })
+      await call('startTurn', { sessionId: a.sessionId, scripts: [[{ text: marker('closing') }]] })
+      assert.ok(await until(async () => (await call('s07StopState', { sessionId: a.sessionId })).waiting === 1, S07.budget.applyMs, S07.budget.pollMs), 'harness: the turn waits at its close')
+      await apply(NEW.setting, NEW.route, variant + ' new')
+      await call('s07StopRelease', { sessionId: a.sessionId })
+    } else {
+      await call('startTurn', { sessionId: a.sessionId, scripts: [...toolSteps(1), [{ text: marker('closing') }]], holdAt: S07.holdAt })
+      assert.ok(await until(() => call('held', { sessionId: a.sessionId }), S07.budget.applyMs, S07.budget.pollMs), 'harness: the turn is held')
+      await apply(NEW.setting, NEW.route, variant + ' new')
+      await call('s07StopHook', { ...hook, wait: false })
+      await call('release', { sessionId: a.sessionId })
+    }
+    assert.equal(await call('idle', { sessionId: a.sessionId }), true, 'harness: the turn ended')
+    assert.equal((await call('s07StopState', { sessionId: a.sessionId })).steered, true, 'harness: the listener steered the closing turn')
+    assert.equal((await call('s07Ends', { sessionId: a.sessionId })).length, a.ends + 1, 'the steered step ran in the same turn (one turn end)')
+    // wait: the closing request + the steered step; otherwise: tool step, held request, steered step.
+    const turnRequests = wait ? 2 : 3
+    assertSplit(await call('s07Calls', { sessionId: a.sessionId, from: a.from }), { total: turnRequests, count: turnRequests, first: OLD.route }, variant)
+    await assertNextTurn(a.sessionId, NEW.route, variant + ": A's next turn")
+  })
+}
+
+// A follow-up turn is already queued while A's turn runs, so the next turn starts without A going idle.
+for (const [variant, followupFirst] of [['follow-up queued before the change', true], ['follow-up queued after the change', false]]) {
+  test('S07 ST back-to-back turns (' + variant + '): the current turn\'s remaining requests keep the old selection, the queued next turn uses the new one', OPTIONS, async () => {
+    const a = await taskOnOld('s07-b2b')
+    await call('s07Watch', { sessionId: a.sessionId })
+    await call('startTurn', { sessionId: a.sessionId, scripts: [...toolSteps(S07.busyToolSteps), [{ text: marker('current') }]], holdAt: S07.holdAt })
+    assert.ok(await until(() => call('held', { sessionId: a.sessionId }), S07.budget.applyMs, S07.budget.pollMs), 'harness: the turn is held')
+    const followup = () => call('s07Followup', { sessionId: a.sessionId, text: marker('queued-next') })
+    if (followupFirst) await followup()
+    await apply(NEW.setting, NEW.route, variant + ' new')
+    if (!followupFirst) await followup()
+    await call('release', { sessionId: a.sessionId })
+    assert.ok(await until(async () => (await call('s07Ends', { sessionId: a.sessionId })).length === a.ends + 2, S07.budget.applyMs, S07.budget.pollMs), 'harness: both turns ended')
+    assert.equal(await call('idle', { sessionId: a.sessionId }), true, 'harness: A is idle after both')
+    const seen = await call('s07Watched', { sessionId: a.sessionId })
+    const ends = seen.flatMap((s, i) => (s === S07_WORLD.turnEnd ? [i] : []))
+    assert.ok(ends.length >= 2 && !seen.slice(ends[0], ends[1]).includes(S07_WORLD.idle), 'harness: the queued turn started without A going idle: ' + json(seen))
+    const current = S07.busyToolSteps + 1
+    assertSplit(await call('s07Calls', { sessionId: a.sessionId, from: a.from }), { total: current + 1, count: current, first: OLD.route, rest: NEW.route }, variant)
+  })
+}
+
+// The setting changes after taskSessions.create was called and before the brief's first request: the board port's bind
+// is held (board state), so the Session exists and its brief is not yet delivered.
+for (const [variant, saves] of [
+  ['one save', [NEW.setting]],
+  ['two saves, the newest wins', [setting(M.noDefault, E.modeA), NEW.setting]],
+]) {
+  test('S07 ST change during task creation (' + variant + '): the task\'s first (brief) request uses the newest saved setting', OPTIONS, async () => {
+    await apply(OLD.setting, OLD.route, variant + ' old')
+    const key = 'create-' + short()
+    try {
+      await call('s07GatePort', { on: true })
+      await call('s07CreateStart', { key, taskId: 'fbtest-s07-creating-' + short(), text: 'Fishball task brief ' + marker('creating') })
+      assert.ok(await until(async () => (await call('s07GateState')).waiting === 1, S07.budget.applyMs, S07.budget.pollMs), 'harness: the create is held at its bind')
+      const sessionId = (await call('s07GateState')).bound.at(-1)
+      assert.deepEqual(await call('s07Calls', { sessionId }), [], 'harness: the task made no request yet')
+      const { outcomes, saved } = await call('s07SaveMany', { values: saves })
+      outcomes.forEach((o, i) => assert.equal(o.ok, true, 'harness: save #' + i + ' ' + json(o)))
+      assert.deepEqual(saved, NEW.setting, 'harness: the newest save is held')
+      await untilMain(NEW.route, variant + ' new')
+      await call('s07GateOpen')
+      const created = await call('s07CreateSettle', { key })
+      assert.deepEqual(created, { ok: true, sessionId }, 'harness: the create answered that Session')
+      assert.deepEqual(await call('s04FirstTurn', { sessionId }), { ended: true, idle: true }, 'the brief turn ended')
+      assert.deepEqual((await call('s07Calls', { sessionId }))[0] ?? null, NEW.route, "the task's first request")
+    } finally {
+      await call('s07GateOpen')
+      await call('s07GatePort', { on: false })
+      assert.deepEqual(await call('s04Port', { kind: S07.port }), { ok: true }, 'harness: the board stand-in port is back')
+    }
   })
 }
