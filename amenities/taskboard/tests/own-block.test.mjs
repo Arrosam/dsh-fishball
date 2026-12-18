@@ -36,7 +36,8 @@
  *   valid time or dependency hook, a userFeedback hook or an invalid block → OWNER_QUESTION_PENDING taskId, nothing
  *   written (block id, version, activity, wake, notices) and the question still listed; the owner answers → A's own
  *   time block succeeds.
- * B03-12 (EP) a host-held waiting_for_owner block (a waiting worker) is no owner question: not OWNER_QUESTION_PENDING.
+ * B03-12 (EP) a host-held waiting_for_owner block (a waiting worker) is no owner question: A's own valid time block
+ *   succeeds ({ok, task} = the own read) and the stored block carries the new trimmed reason and the hook.
  * B03-13 (DT check order) card lookup (stale, TASK_CLOSED) → OWNER_QUESTION_PENDING → hook kind (block.hook) → the
  *   status table, block shape, reason, time, dependency and cycle; the entry guard (task-not-owned, extra key) first.
  */
@@ -556,15 +557,18 @@ row(world, 'B03-11', 'owner question', 'ST: while main\'s userFeedback block on 
   assert.equal(out.value.task.version, answered.version + 1, 'version + 1')
 })
 
-row(world, 'B03-12', 'host wait', 'EP: a host-held waiting_for_owner block (an attached worker waiting on the owner) is not an owner question: A\'s own block is not OWNER_QUESTION_PENDING', async (tb) => {
+row(world, 'B03-12', 'host wait', 'EP: a host-held waiting_for_owner block (an attached worker waiting on the owner) is not an owner question: A re-blocks itself with a valid time hook, {ok, task} = its own read, the new reason and hook stored', async (tb) => {
   const a = await tb.addOne(FIXTURE.title('b03 A'))
   const taskA = await taskSession(tb, a)
   const waiting = await worker(tb, { pendingInteraction: true })
   await tb.attach(a, waiting, TARGET.a.targetId)
   await whenBlocked(tb, a, waiting)
-  const out = await blockOwn(tb, taskA, { taskId: a, block: { reason: DATA.reason, hook: timeHook(isoWithOffset(Date.now() + DATA.hourMs)) } })
+  const at = Date.now() + DATA.hourMs
+  const out = await blockOwn(tb, taskA, { taskId: a, block: { reason: ' ' + DATA.reason + ' ', hook: timeHook(isoWithOffset(at)) } })
   assert.ok(!out.threw, 'not thrown: ' + json(out.threw))
-  assert.notEqual(out.value?.code, B03.code.ownerQuestion, json(out.value))
+  assertAnswer(out.value)
+  assert.deepEqual(out.value.task, await readOwn(tb, taskA, a), 'the answer is the card taskboard_read_own shows')
+  assertStoredBlock((await tb.storedBoard()).tasks.find((t) => t.id === a), DATA.reason, timeHook(at))
 })
 
 test('B03-13 DT check order: card lookup (stale, TASK_CLOSED), then OWNER_QUESTION_PENDING, then the hook kind, then the status table and the block rules; the entry guard before all', async (t) => {
