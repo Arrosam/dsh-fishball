@@ -36,6 +36,8 @@
  * | C05-4b | DT (taskTitle absent / answers undefined / answers null for the id) | three tasks, one per port shape, each closes a question | title null in the record and the query |
  * | C05-5 | EP (issuer = main) | main's own card answered (closes, main takes its answer turn) | no record, no native copy, no query item for it |
  * | C05-6 | EP (natural request = a wake), R5 empty | G's question closes; a plugin wake starts main's turn | that turn's first request carries the copy once, before the wake; ownerInputBlocks of that turn = [] (no owner input) |
+ * | C05-7 | ST (main cold at the send) | P's card filed and its round read; graceful restart; nothing of the harness opens main (no ensure, page or prompt); the owner's answer closes P's round | one R1 record appears in main's log (core may open main to write it); no main turn, no model request, no inbox entry; after opening main the next owner request carries it once; one native message |
+ * | C05-8 | ST (crash window: main cold, kill right after the close POST answers) | Q's card filed; graceful restart without opening main; the answer closes the round; the process is killed at once; restart and open main | exactly one record (written before the kill or on main's publication after the restart: which one is a diagnostic from the record's time), no turn from it; the first natural request carries it once; one native message |
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
@@ -63,13 +65,20 @@ const call = (op, args) => H.h.call(op, args)
 const boot = (home) => bootCore(home, { extension: SYS.extension, overlay: SYS.overlay, profileConfig: C05.profileConfig })
 const registerPort = async (mode = H.mode) => assert.deepEqual(await call('c05Port', { mode, bindings: H.bindings, titles: H.titles }), { ok: true }, 'harness: the stand-in port registers')
 
-/** A restart of the same home: a crash (kill) or DSH's own shutdown; the stand-in port is registered again and main is the same Session. */
-async function restart(kind) {
+/**
+ * A restart of the same home: a crash (kill) or DSH's own shutdown; the stand-in port is registered again. With `open`
+ * (default) main is then opened through core's ensure and is the same Session; without it nothing of the harness opens
+ * main (no ensure, page or owner prompt), so main stays cold unless core itself opens it.
+ */
+async function restart(kind, { open = true } = {}) {
   const home = H.h.home
   if (kind === 'crash') await H.h.kill()
   else await H.h.stop()
   H.h = await boot(home)
   await registerPort()
+  if (open) await openMain()
+}
+async function openMain() {
   assert.equal((await call('ensure')).id, H.M, 'harness: main is the same Session after the restart')
 }
 
@@ -498,5 +507,82 @@ describe('C05 system: a task\'s closed Q&A reaches main silently', () => {
     assert.equal(turned.turns.length, s0.turns.length + 1, 'only the wake\'s turn')
     assert.deepEqual(await call('c05OwnerInput', { sessionId: H.M, turn: turned.turns.at(-1).turn }), { value: [] }, 'R5: no owner input in a turn of copies and a wake')
     t.diagnostic(json({ case: 'C05-6', record: record.seq, native: found[0].seq, first: copiesIn(requests[0], record, found[0]) }))
+  })
+  /** A task card filed while everything is open; its round and version read then, so a later answer needs no page. */
+  async function coldCard(label) {
+    const task = await newTask(label)
+    const q = { id: 'c05-q-' + label.toLowerCase(), question: marker(label + ' asks') }
+    const cardId = await taskAsk(task, [q])
+    return { task, q, cardId, round: await roundOf(task.sessionId, cardId) }
+  }
+  /** The owner's answer POST for a coldCard (one free-text answer), with the round and version read before the restart. */
+  const coldAnswer = ({ task, q, cardId, round }, custom) => post(R.answer, { sessionId: task.sessionId, deckId: round.deckId, submissionId: randomUUID(), cards: [{ cardId, version: round.version, answers: [{ id: q.id, selected: [], custom }] }] })
+  const coldExpected = ({ task, q, cardId, round }, custom) => ({ taskId: task.taskId, title: task.title, sessionId: task.sessionId, deckId: round.deckId, cardId, questionId: q.id, question: q.question, selected: [], custom })
+  /** After main is open: the next owner turn carries the copy of `record` once and main's log holds one native message for it. */
+  async function convertedOnce(record, label) {
+    const ownerText = label + ' owner prompt ' + short()
+    const requests = await call('turn', { sessionId: H.M, text: ownerText })
+    const found = nativesOf(await natives(), record.data.copyId)
+    assert.equal(found.length, 1, 'R3/R4: one native message')
+    assertNative(found[0], record, label + ' native')
+    assert.equal(copiesIn(requests[0], record, found[0]), 1, 'R3/R4: the first natural request carries it once')
+    const at = indexIn(requests[0], record.data.question, C05.native.sourceKind)
+    assert.ok(at >= 0 && at < indexIn(requests[0], ownerText), 'R3: before the owner\'s prompt: ' + json(requests[0].last))
+    assert.deepEqual(recordsOf(await records(), record.data.question), [record], 'R4: still the one record')
+    return { found, requests }
+  }
+
+  test('C05-7 main cold at the send: a task question closes after a restart before anything opens main; the record appears with no turn, request or inbox entry, and the next natural request carries it once', OPTIONS, async (t) => {
+    const card = await coldCard('C05-7')
+    const turnsBefore = (await mainState()).turns.length
+    await restart('stop', { open: false })
+    const cold = await mainState()
+    t.diagnostic('main live before the close (core\'s own doing, not the harness): ' + cold.live)
+    const freeText = 'C05-7 answer ' + short()
+    const out = await coldAnswer(card, freeText)
+    assert.deepEqual(out, { status: R.ok, json: R.closedByAnswer }, 'precondition: the answer closes the round (round read before the restart)')
+    const all = await recordsFor([card.q.question])
+    assert.equal(recordsOf(all, card.q.question).length, 1, 'R1: one record in main\'s log while main was cold: ' + json(all.slice(-3)))
+    const [record] = recordsOf(all, card.q.question)
+    assertRecord(record, coldExpected(card, freeText), 'C05-7')
+    await sleep(B.quietMs)
+    const s = await mainState()
+    t.diagnostic('main live after the record: ' + s.live)
+    assert.equal(s.turns.length, turnsBefore, 'R1: no main turn')
+    assert.equal(s.requests, 0, 'R1: no main model request in this process')
+    assertNoInbox(s, card.q.question, 'cold send')
+    assert.deepEqual(recordsOf(await records(), card.q.question), [record], 'R4: still one record')
+    assert.deepEqual(nativesOf(await natives(), record.data.copyId), [], 'not converted without a natural request')
+    await openMain()
+    assertItem((await query()).find((i) => i.copyId === record.data.copyId), record, null, 'C05-7 before conversion')
+    const { found } = await convertedOnce(record, 'C05-7')
+    assertItem((await query()).find((i) => i.copyId === record.data.copyId), record, found[0].seq, 'C05-7 merged')
+    t.diagnostic(json({ case: 'C05-7', record: record.seq, native: found[0].seq, coldBefore: !cold.live, liveAfterRecord: s.live }))
+  })
+
+  test('C05-8 crash window: with main cold, the process is killed right after the close POST answers; after the restart exactly one record and one native copy in the first natural request', OPTIONS, async (t) => {
+    const card = await coldCard('C05-8')
+    const turnsBefore = (await mainState()).turns.length
+    await restart('stop', { open: false })
+    const freeText = 'C05-8 answer ' + short()
+    const out = await coldAnswer(card, freeText)
+    const crashAt = Date.now()
+    await restart('crash', { open: false })
+    assert.deepEqual(out, { status: R.ok, json: R.closedByAnswer }, 'precondition: the answer closed the round before the crash')
+    const early = recordsOf(await records(), card.q.question)
+    await openMain()
+    const atOpen = recordsOf(await recordsFor([card.q.question]), card.q.question)
+    await sleep(B.quietMs)
+    const mine = recordsOf(await records(), card.q.question)
+    assert.equal(mine.length, 1, 'R1/R4: exactly one record after the crash and main\'s publication: ' + json(mine))
+    const [record] = mine
+    assertRecord(record, coldExpected(card, freeText), 'C05-8')
+    const s = await mainState()
+    assert.equal(s.turns.length, turnsBefore, 'R1: no main turn from the record')
+    assert.equal(s.requests, 0, 'R1: no main model request from the record')
+    assertNoInbox(s, card.q.question, 'after the crash')
+    const { found } = await convertedOnce(record, 'C05-8')
+    const window = record.time > crashAt ? 'written after the crash (on main\'s publication)' : 'written before the crash'
+    t.diagnostic(json({ case: 'C05-8', window, recordTime: record.time, crashAt, beforeOpen: early.length, afterOpen: atOpen.length, record: record.seq, native: found[0].seq }))
   })
 })

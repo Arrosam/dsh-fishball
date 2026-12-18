@@ -5,7 +5,8 @@
  *   Q04's taskStanding (generation 1, open) and, by `mode`, R6's taskTitle answering from a title table (null for an id
  *   the table lacks), answering undefined, or absent. Bindings and titles are handed back in after a restart, since
  *   the port lives in this process. `c05SetTitle` renames a card in the table (the board's title edit).
- * - read-only observers of main: `c05Records` (the C05 plugin records in a Session's durable log), `c05Natives` (the
+ * - read-only observers of main: `c05Records` (the C05 plugin records in a Session's durable log, with their append
+ *   time; reading the log never opens the Session's Agent), `c05Natives` (the
  *   native copy messages: user/message with the copy source kind), `c05Main` (turn starts, request count, Agent status
  *   and inbox), `c05Query` (fishballInstance.manager.answerCopies over the live Agent's session) and `c05OwnerInput`
  *   (fishballInstance.manager.ownerInputBlocks of one turn). Nothing here writes a copy record or message.
@@ -57,7 +58,7 @@ export function ops(input) {
     c05SetTitle({ taskId, title }) { state.titles[taskId] = title; return true },
     /** The C05 plugin records of `sessionId`'s durable log: {seq, ignorable, data}. */
     async c05Records({ sessionId }) {
-      return (await events(sessionId)).filter((e) => e.type === C05.record.type).map((e) => ({ seq: e.seq, ignorable: e.ignorable === true, data: e.data }))
+      return (await events(sessionId)).filter((e) => e.type === C05.record.type).map((e) => ({ seq: e.seq, time: e.time, ignorable: e.ignorable === true, data: e.data }))
     },
     /** The native copy messages of `sessionId`'s durable log (user/message whose source kind is the copy's): {seq, data}. */
     async c05Natives({ sessionId }) {
