@@ -73,7 +73,7 @@ window.__ModuleLoader__.load({
         column: '>:has(>[data-slot="sidebar"])',
         sidebar: '[data-slot="sidebar"]>*', workspaces: ':has(>[data-slot="sidebar.workspaces"])',
         foot: ':has([data-slot="sidebar.settings"])', regions: ':has(>[data-slot="sidebar.footer.action"]),:has(>[data-slot="sidebar.settings"])',
-        handle: '[data-side="sidebar"]', windows: '[data-windows-titlebar]', centre: ':has([data-slot="main"])', rightbar: '[data-rightbar-col]',
+        handle: '[data-side="sidebar"]', mask: '[data-sidebar-mask]', instant: '[data-sidebar-instant]', windows: '[data-windows-titlebar]', centre: ':has([data-slot="main"])', rightbar: '[data-rightbar-col]',
       }),
       // Window focus re-reads the manager (GET only, never ensure); see refresh.
       reread: 'focus',
@@ -183,16 +183,17 @@ window.__ModuleLoader__.load({
       labels: Object.freeze({ copy: 'copy', copied: 'copied', code: 'codeBlock.title', wrap: 'codeBlock.wrap', unwrap: 'codeBlock.unwrap', footnotes: 'markdown.footnotes' }),
     })
     /**
-     * Bubble entrance motion (U02/U03, DESIGN.md §41.4): damped spring matching the ask deck's
-     * surface float-in (client.asks-resources.js MOTION.surface), run on the outer bubble only so
-     * Markdown content, text selection and scroll anchoring stay untouched.
+     * The live-change spring (DESIGN.md §41.4): damped spring matching the ask deck's surface
+     * float-in (client.asks-resources.js MOTION.surface). Shared by the bubble entrance (U02/U03,
+     * outer bubble only so Markdown, selection and scroll anchoring stay untouched) and the page's
+     * readiness, removal and drawer/sheet transitions (U04).
      */
     const SURFACE = Object.freeze({
       // Mirrors client.asks-resources.js MOTION.surface (this classic module cannot import fishball-ui chunks).
       ms: 420, zeta: 0.9, hz: 3.2, dyPx: 16, fadeForSeconds: 0.12,
       tickMs: 20, msPerSecond: 1000,
       minElapsedMs: 0, fullProgress: 1, fullOpacity: 1,
-      reducedQuery: '(prefers-reduced-motion: reduce)',
+      reducedQuery: '(prefers-reduced-motion: reduce)', motionQuery: '(prefers-reduced-motion: no-preference)',
     })
     const BUBBLE_MOTION = Object.freeze({
       ...SURFACE,
@@ -301,6 +302,8 @@ window.__ModuleLoader__.load({
     })
     const REMOVAL = Object.freeze({
       tag: 'div', marker: 'data-fishball-departure', ariaHidden: 'aria-hidden', hiddenValue: 'true',
+      // Above the conversation and the narrow bar; its own value, not tied to PAGE.narrow.layer.
+      layer: 25, fill: 'forwards', change: 'change',
       visibility: Object.freeze({ checkOpacity: true, checkVisibilityCSS: true }),
       frames: Object.freeze([{ opacity: 1, scale: '1' }, { opacity: 0, scale: '0' }]),
     })
@@ -337,6 +340,9 @@ window.__ModuleLoader__.load({
       const rail = `${frame}${hook.collapsed}${hook.column} ${hook.sidebar}`
       const sheet = `${frame}:not(${hook.collapsed})${hook.column}`
       const drawer = `${closed}${hook.drawer}${hook.column}`
+      const slide = `${base}${hook.drawer}:not(${hook.instant})`
+      const drawerOpen = `${slide}:not(${hook.collapsed})${hook.column}`
+      const drawerClosed = `${slide}${hook.collapsed}${hook.column}`
       const drawerRoot = `${drawer} ${hook.sidebar}`
       const each = (prefix, list) => list.split(',').map((one) => `${prefix}${one}`).join(',')
       const sidebar = `${bar} ${hook.sidebar}`
@@ -382,10 +388,13 @@ window.__ModuleLoader__.load({
         `${sheet}{position:fixed;left:0;width:calc(100vw - ${narrow.sheetGutterPx}px);z-index:${narrow.layer};box-shadow:var(--dsw-elevation-panel)}`,
         `${sheet} ${hook.sidebar}{width:100%!important}`,
       ].map((rule) => `@media ${narrow.query}{${rule}}`).concat([
-        // Keep native drawer transform, inert and delayed visibility together above the bar
-        // breakpoint. On the bar itself there is no offscreen transform to interpolate.
-        `@media not all and ${SURFACE.reducedQuery}{${base}${hook.drawer}${hook.column},${base}${hook.drawer}>[data-sidebar-mask]{--ds-transition-duration-slow:${SURFACE.ms}ms;--ds-ease-in-out:${springEase}}}`,
-        `@media ${narrow.query} and (prefers-reduced-motion:no-preference){${base}${hook.column}{transition:height ${springTiming}!important}}`,
+        // DSH's own drawer slide, retimed to the spring: the same properties and delayed visibility
+        // as AppFrame.module.css, set on the column and mask only. Overriding DSH's --ds-* tokens
+        // instead would leak through inheritance into the sidebar's own content transitions.
+        // data-sidebar-instant (entering drawer mode closed) stays instant, as in DSH.
+        `@media ${SURFACE.motionQuery}{${drawerOpen}{transition:transform ${springTiming}}${drawerClosed}{transition:transform ${springTiming},visibility 0s linear ${SURFACE.ms}ms}${base}${hook.drawer}>${hook.mask}{transition:opacity ${springTiming}}}`,
+        // On the bar itself there is no offscreen transform to interpolate: its backing height moves.
+        `@media ${narrow.query} and ${SURFACE.motionQuery}{${base}${hook.column}{transition:height ${springTiming}!important}}`,
         // A breakpoint crossing restyles the same column (bar, drawer, sheet); it is not an open or
         // close. As DSH keeps its own viewport updates instant, this cancels any running slide too.
         // DSH's own track easing (data-animating) can still be armed from a toggle whose grid
@@ -424,13 +433,13 @@ window.__ModuleLoader__.load({
         // Keep rc.1's native drawer opener in the shell's leading seat, also when the bar is
         // visible. Its New Session button is still a forbidden launcher (LABELS).
         `${root} [${PAGE.hidden}]{display:none!important}`,
-        `${root} [${REMOVAL.marker}]{position:fixed;pointer-events:none;z-index:${PAGE.narrow.layer};border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-border-l2)}`,
+        `${root} [${REMOVAL.marker}]{position:fixed;pointer-events:none;z-index:${REMOVAL.layer};border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-border-l2)}`,
         `${root} [data-conversation-header-leading],${root} [data-slot="conversation.session.header.lineage"],${root} [data-slot="conversation.hero.workspace"]{display:none!important}`,
         // Slot anchors can be display:contents. Gate descendants too, including native children
         // with explicit visibility. Only the painted surface gets a one-way transition.
         `${root}:not([${PAGE.ready}]) ${PAGE.main},${root}:not([${PAGE.ready}]) ${PAGE.main} *{visibility:hidden!important;pointer-events:none!important}`,
         `${root}:not([${PAGE.ready}]) ${PAGE.main}>*{opacity:0!important;transition:none!important}`,
-        `@media not all and ${SURFACE.reducedQuery}{${root}[${PAGE.ready}][${PAGE.reveal}] ${PAGE.main}>*{transition:opacity ${springTiming}}}`,
+        `@media ${SURFACE.motionQuery}{${root}[${PAGE.ready}][${PAGE.reveal}] ${PAGE.main}>*{transition:opacity ${springTiming}}}`,
         // Keep even newly mounted and search-revealed rows out of layout before reconciliation.
         // Native footer actions use display:flex, which otherwise overrides the hidden attribute.
         `${root}[${PAGE.ready}] ${PAGE.main} :is(${CHAT.process},${CHAT.tailActions}[${CHAT.hidden}]){display:none!important}`,
@@ -514,14 +523,14 @@ window.__ModuleLoader__.load({
         layer.setAttribute(REMOVAL.ariaHidden, REMOVAL.hiddenValue)
         Object.assign(layer.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` })
         document.body.append(layer)
-        const animation = layer.animate(REMOVAL.frames, { duration: SURFACE.ms, easing: springEase, fill: 'forwards' })
+        const animation = layer.animate(REMOVAL.frames, { duration: SURFACE.ms, easing: springEase, fill: REMOVAL.fill })
         const clear = () => { layer.remove(); exits.delete(node) }
         exits.set(node, () => { animation.cancel(); clear() })
         animation.onfinish = clear
       }
       const reduced = window.matchMedia(SURFACE.reducedQuery)
       const clearExits = () => { for (const stop of exits.values()) stop() }
-      reduced.addEventListener('change', clearExits)
+      reduced.addEventListener(REMOVAL.change, clearExits)
       const text = ({ namespace, key }) => ctx.locale.bind(namespace)(key)
       function reconcile() {
         const next = new Set()
@@ -586,7 +595,7 @@ window.__ModuleLoader__.load({
         for (const type of events) document.removeEventListener(type, blockUnownedBrand, true)
         observer.disconnect()
         visibility?.disconnect()
-        reduced.removeEventListener('change', clearExits)
+        reduced.removeEventListener(REMOVAL.change, clearExits)
         clearExits()
         unsubscribe()
         for (const node of marked) node.removeAttribute(PAGE.hidden)
