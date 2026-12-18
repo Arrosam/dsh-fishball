@@ -65,6 +65,8 @@ export function wakeRefusal(code, cause) {
  * - `terminal`: compact receipts `{target, seq, source, key, print, outcome, messageId, binding?}`,
  *   oldest first, kept for idempotency;
  * - `awaitingRequests`: one admitted but undispatched step per destination, independent of projections;
+ * - `rendered`: optional Q05 fallback handoff digests (`{messageId, digest, seqs}`) for hosts whose Session
+ *   cannot carry a plugin record; absent until first used.
  * - `migration`: null until the one-time import recorded its first source (migration.js).
  */
 export const emptyQueueState = () => ({ nextSeq: WAKE_STORE.firstSeq, pending: [], settled: [], terminal: [], awaitingRequests: [], migration: null })
@@ -146,6 +148,9 @@ function assertState(value) {
   }
   // Claims and deletions use global seqs; a collision would affect both destinations.
   if (!Array.isArray(value.pending) || !Array.isArray(value.terminal) || !Array.isArray(value.settled)) broken()
+  if (value.rendered !== undefined && (!Array.isArray(value.rendered)
+    || !value.rendered.every((entry) => plain(entry) && text(entry.messageId) && text(entry.digest)
+      && Array.isArray(entry.seqs) && entry.seqs.length > 0 && entry.seqs.every((seq) => whole(seq))))) broken()
   let previous = WAKE_STORE.firstSeq - 1
   const seen = new Map()
   for (const record of value.pending) {

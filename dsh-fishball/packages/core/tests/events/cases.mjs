@@ -709,10 +709,14 @@ function registerDecisionCases() {
     assert.equal(r.modelRequestsTotal, 1, 'model requests carrying the event, both processes')
     assert.equal(r.acked, true)
   })
-  crashRow(ID.dt03, `9a (${D.d4})`, 'admitted, crash right after (inside its turn) → restart: one wake in total, no re-delivery', 'fishballMidTurn', (r) => {
-    assert.equal(r.admissions, 1, 'Fishball wakes in total')
-    assert.equal(r.modelRequestsTotal, 1, 'model requests carrying the event, both processes')
-    assert.equal(r.requestsAfterRestart, 0, 'a turn ran after the restart')
+  // Q05: entering llm/stream is not model execution. The crashed first request and the restart's resumed
+  // continuation both carry the event in history, while the wake itself is admitted and handed over once.
+  crashRow(ID.dt03, `9a (${D.d4})`, 'admitted, crash inside its first request before durable model progress → restart resumes the same context: one wake admission, two model requests in total, no re-delivery', 'fishballMidTurn', (r) => {
+    assert.equal(r.admissions, 1, 'Fishball wake admissions in total')
+    assert.equal(r.handOvers, 1, 'wake message queued in the Fishball inbox once (no re-delivery)')
+    assert.equal(r.modelRequestsTotal, 2, 'model requests carrying the event: crashed and resumed requests, both processes')
+    assert.equal(r.modelRequestsAfterRestart, 1, 'one resumed model request after the restart')
+    assert.equal(r.requestsAfterRestart, 1, 'one resumed turn ran after the restart')
   })
   crashRow(ID.dt03, '9c', 'durably admitted and acked before request → resume once without another admission', 'admittedBeforeRequest', (r) => {
     assert.ok(r.acked && r.ledgerStates.includes(CORE.admitted))

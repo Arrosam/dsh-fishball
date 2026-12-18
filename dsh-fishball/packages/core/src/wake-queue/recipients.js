@@ -49,6 +49,9 @@ const UNAVAILABLE = heldFor(WAKE_RECIPIENTS.reason.unavailable)
 const CLOSED = heldFor(WAKE_RECIPIENTS.reason.closed)
 const ARCHIVED = heldFor(WAKE_RECIPIENTS.reason.archived)
 const UNBOUND = Object.freeze({ state: STANDING.retired, reason: WAKE_RECIPIENTS.reason.unbound })
+/** S04a: the brief is not yet admitted in the task Session; later input waits behind it (kept outside the Q04 enum). */
+const BRIEF_REASON = WAKE_DRIVER.heldReason.briefPending
+const BRIEF_PENDING = heldFor(BRIEF_REASON)
 
 /**
  * @param options.driver - the wake driver (driver.js `createWakeDriver`).
@@ -60,6 +63,9 @@ const UNBOUND = Object.freeze({ state: STANDING.retired, reason: WAKE_RECIPIENTS
  *   `opened`), so its task port is coming; default never.
  * @param [options.archived] - `(sessionId) => boolean`: whether DSH archived that Session (its workspace registry);
  *   default never. DSH's own pre-step gate is not relied on: an archived Session can still be driven directly.
+ * @param [options.briefPending] - `(sessionId) => boolean`: S04a task-brief gate; true while that task Session's
+ *   first brief is not yet admitted in its history, so its wake lane is held and later inputs wait behind it.
+ * @param [options.admission] - L00 task-admission.js instance; default builds one over `port` and `archived`.
  * @returns {Readonly<{activate(target: object): Promise<object>, prepareTask(agentCtx: object, live: object): void,
  *   publishTask(live: object): void, targetOfTask(taskId: string): object, enqueueForTask(taskId: string, events: object|object[]): Promise<void>,
  *   ownerOfWork(event: object): {taskId: string, stepId: string|null, bindingId: string}|null, standing(target: object): object}>}
@@ -94,7 +100,7 @@ const UNBOUND = Object.freeze({ state: STANDING.retired, reason: WAKE_RECIPIENTS
  *     back (a refused close, a reopen, an unarchive, the port's registration), so nothing is withdrawn for it;
  *     otherwise `current` with `identity: {taskId, generation}`.
  */
-export function createWakeRecipients({ driver, queue, port, activateMain, logger, boardStarting = () => false, archived = () => false, admission = createTaskAdmission({ port, archived }) }) {
+export function createWakeRecipients({ driver, queue, port, activateMain, logger, boardStarting = () => false, archived = () => false, briefPending = () => false, admission = createTaskAdmission({ port, archived }) }) {
   /** Task Agents prepared by their role setup and not yet disposed: the only Agents a task lane accepts. */
   const tasks = new WeakSet()
 
@@ -120,7 +126,12 @@ export function createWakeRecipients({ driver, queue, port, activateMain, logger
 
   function taskLaneStanding(sessionId) {
     const verdict = admission.admitSession(sessionId, { taskSession: true })
-    if (verdict.ok) return Object.freeze({ state: STANDING.current, identity: Object.freeze({ taskId: verdict.taskId, generation: verdict.generation }) })
+    if (verdict.ok) {
+      let waitingBrief
+      try { waitingBrief = briefPending(sessionId) === true } catch { return UNAVAILABLE }
+      if (waitingBrief) return BRIEF_PENDING
+      return Object.freeze({ state: STANDING.current, identity: Object.freeze({ taskId: verdict.taskId, generation: verdict.generation }) })
+    }
     switch (verdict.reason) {
       case TASK_ADMISSION.reason.unbound:
       case TASK_ADMISSION.reason.bindingChanged:

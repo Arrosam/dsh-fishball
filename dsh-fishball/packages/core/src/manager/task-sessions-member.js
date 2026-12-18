@@ -12,19 +12,24 @@ import { NOTICES, observeProducers } from '../wake-queue/notices.js'
 import { wakeRefusal } from '../wake-queue/store.js'
 
 export const TASK_SESSIONS = Object.freeze({
-  member: 'taskSessions', create: 'taskSessions.create', withdrawInput: 'taskSessions.withdrawInput',
-  restoreInput: 'taskSessions.restoreInput', services: Object.freeze({ agents: 'agents' }),
+  member: 'taskSessions', create: 'taskSessions.create', reserve: 'taskSessions.reserve', ensure: 'taskSessions.ensure',
+  withdrawInput: 'taskSessions.withdrawInput', restoreInput: 'taskSessions.restoreInput',
+  services: Object.freeze({ agents: 'agents' }),
 })
 
 /**
  * @param {object} ctx - core main's row context (caller tracing).
- * @param {{create(request: {taskId: string, brief: object[]}): Promise<{sessionId: string, handle: object}>}} handoff
+ * @param {{create(request: {taskId: string, brief: object[]}): Promise<{sessionId: string, handle: object}>,
+ *   reserve(request: {requestId: string, position: number}): {sessionId: string},
+ *   ensure(request: {taskId: string, sessionId: string, requestId: string, position: number, brief: object[]}): Promise<{sessionId: string, admitted: boolean, state: string}>}} handoff
  *   - task-handoff.js createTaskHandoff.
  * @param {(taskId: string) => number} [withdrawInput] - L00: suspends the task Session's pending inbox input for a
  *   whole-task close (main/index.js composes it with the gate/wake driver); default removes nothing.
  * @param {(taskId: string, restore: boolean) => number} [restoreInput] - L00: settles that suspension with the close's
  *   outcome: true restores same-generation foreign input on a refused/overtaken close, false discards it.
- * @returns {Readonly<{create(request: {taskId: string, brief: object[]}): Promise<{sessionId: string, handle: object}>,
+ * @returns {Readonly<{reserve(request: {requestId: string, position: number}): {sessionId: string},
+ *   create(request: {taskId: string, brief: object[]}): Promise<{sessionId: string, handle: object}>,
+ *   ensure(request: {taskId: string, sessionId: string, requestId: string, position: number, brief: object[]}): Promise<{sessionId: string, admitted: boolean, state: string}>,
  *   withdrawInput(taskId: string): number, restoreInput(taskId: string, restore?: boolean): number}>}
  *   `create` authenticates its traced caller as the board producer (board.js boardCallerOf) and
  *   refuses anything else `wake-invalid` before any Session exists; it passes only `taskId` and `brief`
@@ -37,11 +42,22 @@ export function createTaskSessionsMember(ctx, handoff, withdrawInput = () => 0, 
   observeProducers(ctx)
   const member = Object.freeze({
     [NOTICES.tracker]: NOTICES.trackerOptions,
+    /** S04a: the deterministic Session id of one item of a host request; pure, creates nothing. */
+    reserve(request) {
+      boardCallerOf(ctx, member, this, TASK_SESSIONS.reserve)
+      return handoff.reserve({ requestId: request?.requestId, position: request?.position })
+    },
     async create(request) {
       boardCallerOf(ctx, member, this, TASK_SESSIONS.create)
-      // Not re-checked after creation: the handoff binds through the port held then, and disposes a Session it
-      // cannot bind. Recovering a handoff a restart interrupted belongs to S04a/S05.
       return handoff.create({ taskId: request?.taskId, brief: request?.brief })
+    },
+    /** S04a: reentrant create/verify/bind/brief under the reserved Session id from actual store and history evidence. */
+    async ensure(request) {
+      boardCallerOf(ctx, member, this, TASK_SESSIONS.ensure)
+      return handoff.ensure({
+        taskId: request?.taskId, sessionId: request?.sessionId, requestId: request?.requestId,
+        position: request?.position, brief: request?.brief,
+      })
     },
     withdrawInput(taskId) {
       boardCallerOf(ctx, member, this, TASK_SESSIONS.withdrawInput)

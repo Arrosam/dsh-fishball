@@ -1,0 +1,121 @@
+/**
+ * The task brief gate (DESIGN §41.1, split task S04a): a task's brief is its first ordinary input, and nothing
+ * may be handed to that task Session (a wake, an instruction, a restored pending input) before the brief is
+ * admitted in the Session's own history. An armed record names the exact reserved Session, task, message id
+ * and brief blocks; the gate holds that Session's wake lane (`recipients.js`) until a persisted `user/message`
+ * carries the same id, source and content. The evidence is the Session log itself, never a flag on the board.
+ */
+import { isDeepStrictEqual } from 'node:util'
+import { freezeMessage } from '@deepseek-ai/dsh-llm'
+import { TASK_BRIEF } from '../../contracts/constants.js'
+import { HOST } from '../events/constants.js'
+
+export const TASK_BRIEF_GATE = Object.freeze({
+  text: Object.freeze({
+    admittedFailed: 'a task brief admission could not be settled on the board (%s)',
+  }),
+})
+
+/** The one brief message identity and shape: id by task, source Fishball's own task-brief kind, exact blocks. */
+export function taskBriefMessage({ taskId, messageId, brief }) {
+  return freezeMessage({ id: messageId, role: 'user', content: brief, source: { kind: TASK_BRIEF.sourceKind, taskId } })
+}
+
+/** Whether a persisted Session event is exactly this brief's admission credential (same generation). */
+export function briefEventIs(record, event) {
+  return event?.type === HOST.userMessage && event.data?.id === record.messageId
+    && event.data?.role === 'user' && event.data?.source?.kind === TASK_BRIEF.sourceKind
+    && event.data?.source?.taskId === record.taskId && isDeepStrictEqual(event.data?.content, record.brief)
+}
+
+/** Whether any event in `events` proves this brief has been admitted into the Session's formal history. */
+export function briefAdmittedIn(events, record) {
+  return Array.isArray(events) && events.some((event) => briefEventIs(record, event))
+}
+
+/**
+ * @param {object} [options]
+ * @param {(record: object, agent: object) => void} [options.onAdmitted] - called once when the brief is admitted;
+ *   clears the gate before it runs, so one failure never keeps later inputs blocked.
+ * @param {{warn: Function}} [options.logger]
+ */
+export function createTaskBriefGate({ onAdmitted = () => {}, logger } = {}) {
+  /** sessionId → frozen record `{taskId, sessionId, messageId, brief}` while the brief is not yet admitted. */
+  const pending = new Map()
+
+  function arm({ taskId, sessionId, messageId, brief }) {
+    const record = Object.freeze({ taskId, sessionId, messageId, brief: structuredClone(brief) })
+    pending.set(sessionId, record)
+    return record
+  }
+
+  function settle(record, agent) {
+    if (pending.get(record.sessionId) !== record) return false
+    pending.delete(record.sessionId)
+    try { onAdmitted(record, agent) } catch (error) { logger?.warn(TASK_BRIEF_GATE.text.admittedFailed, error?.code ?? error?.name ?? error) }
+    return true
+  }
+
+  function admittedIn(live, record) {
+    const session = live?.session
+    const events = typeof session?.snapshotEvents === 'function' ? session.snapshotEvents() : []
+    return briefAdmittedIn(events, record)
+  }
+
+  return Object.freeze({
+    arm,
+    disarm: (sessionId) => { pending.delete(sessionId) },
+    holding: (sessionId) => pending.has(sessionId),
+    admittedIn,
+    settle,
+    /** Observe one task Agent's own Session events; an admission that matches the armed credential clears the gate. */
+    watch(agentCtx, live) {
+      agentCtx.on(HOST.sessionEvent, (session, event) => {
+        if (session !== live.session) return
+        const record = pending.get(live.id)
+        if (record !== undefined && briefEventIs(record, event)) settle(record, live)
+      })
+      // No proposed step may admit later input ahead of the brief: while armed and not yet admitted, the brief is
+      // put first in that step's messages. DSH claims every next-step message before the first next-turn one and
+      // appends decision.messages in order, so any existing copy is replaced by one fresh brief at index 0.
+      agentCtx.on(HOST.preStep, async (payload, next) => {
+        if (payload?.agent !== undefined && payload.agent !== live) return next()
+        const decision = await next()
+        if (decision?.kind !== HOST.enter) return decision
+        const record = pending.get(live.id)
+        if (record === undefined) return decision
+        if (admittedIn(live, record)) { settle(record, live); return decision }
+        return {
+          ...decision,
+          messages: [taskBriefMessage(record), ...decision.messages.filter((message) => message?.id !== record.messageId)],
+        }
+      })
+    },
+    /**
+     * Before DSH publishes a resumed Session, make the brief the first pending input when restored input is
+     * already waiting: DSH claims next-step before next-turn, so the brief goes to the front of the queue it
+     * will be claimed from. A fresh Session with no pending input is left alone; ensure hands the brief after
+     * publication.
+     */
+    prepare(live) {
+      const record = pending.get(live.id)
+      if (record === undefined) return
+      if (admittedIn(live, record)) { settle(record, live); return }
+      const nextStep = live.inbox?.nextStep ?? []
+      const nextTurn = live.inbox?.nextTurn ?? []
+      const queued = [...nextStep, ...nextTurn]
+      if (queued.length === 0) return
+      // DSH claims next-step[0..] before next-turn[0]: only that first claimed message is safe ahead of the rest.
+      const first = nextStep.length > 0 ? nextStep[0] : nextTurn[0]
+      if (queued.some((message) => message.id === record.messageId)) {
+        if (first?.id === record.messageId) return
+        live.inbox.remove(record.messageId)
+      }
+      const message = taskBriefMessage(record)
+      const remainingNextStep = nextStep.filter((queuedMessage) => queuedMessage.id !== record.messageId)
+      if (remainingNextStep.length > 0) live.inbox.prepend('next-step', message)
+      else live.inbox.prepend('next-turn', message)
+    },
+    close: () => { pending.clear() },
+  })
+}

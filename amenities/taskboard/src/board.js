@@ -7,6 +7,7 @@ import { ID, LIMITS } from './constants/persistence.js'
 import { PROJECT } from './constants/projects.js'
 import { INITIAL_STATUSES_BY_KIND, isClosed, isWatching, STATUS, STATUSES, TASK_DEFAULTS, TASK_KIND } from './constants/statuses.js'
 import { CODE, REMOVED_STATUS_HINT, TRANSITION_CODE, TRANSITION_HINT } from './constants/transitions.js'
+import { FACT_RECIPIENT, SCHEDULE } from './constants/scheduling.js'
 import { checkFields, checkVersion, invalid, isRecord, nonblank, refusal, revisedTask, taskText, transitionError, trimmedText } from './input.js'
 import { HOOK, normalizeBlock } from './blocks.js'
 import { transitionRefusal } from './rules.js'
@@ -16,6 +17,7 @@ import { projectById, projection, resolveProject } from './projects.js'
 import { rearmed, snapshotOf } from './procedures.js'
 import { DEFAULT_LIMITS } from './limits.js'
 import { NO_OWNER_WORDS } from './owner-words.js'
+import { hasTaskSession, withNotice } from './tasks.js'
 
 const BRIEF_FIELDS = Object.freeze(['goal', 'criteria', 'background'])
 
@@ -27,6 +29,10 @@ const FIELD = Object.freeze({
   addArgs: Object.freeze(['project', 'tasks']),
   update: Object.freeze(['title', 'note', 'status', 'procedure']),
   updateArgs: Object.freeze(['id', 'title', 'note', 'status', 'expectedVersion', 'block', 'review', 'watch', 'project_id', 'procedure']),
+  /** taskboard_append: one ordered addition after the brief; never a replacement of any card field (B06). */
+  appendArgs: Object.freeze(['id', 'text', 'expectedVersion']),
+  /** taskboard_append_own: the same addition for the caller's own card, selected by its verified taskId (B06). */
+  appendOwnArgs: Object.freeze(['taskId', 'text', 'expectedVersion']),
   /** A move is its own shape: only these may travel with `project_id`. */
   moveArgs: Object.freeze(['id', 'project_id', 'expectedVersion']),
   readArgs: Object.freeze(['taskIds', 'project']),
@@ -258,6 +264,33 @@ export function armWatchingTask(doc, args, hook, at, newId, author) {
 }
 
 export const readArgs = (args) => { checkFields(args, FIELD.readArgs); return args }
+/**
+ * One explicit incremental addition to a card (split task B06): appended in commit order with its own stable id,
+ * beside the original brief, owner's words and note (never replacing them, and never reusing the brief as input).
+ * `own` selects the task-role shape (taskId, already guarded to the caller's binding); main uses id. Every committed
+ * addition of a card with its own task Session becomes one task-addressed queue fact keyed by its addition id, so
+ * only still-pending additions are handed over, in commit order, and a later append never resends an admitted one.
+ */
+export function appendTask(doc, args, at, newId, { own = false } = {}) {
+  checkFields(args, own ? FIELD.appendOwnArgs : FIELD.appendArgs)
+  const field = own ? 'taskId' : 'id'
+  const taskId = args[field]
+  if (typeof taskId !== 'string') invalid(field)
+  if (!nonblank(args.text)) invalid('text')
+  const index = doc.tasks.findIndex((task) => task.id === taskId)
+  if (index < 0) throw refusal(CODE.notFound, field)
+  const previous = doc.tasks[index]
+  checkVersion(previous, args.expectedVersion)
+  if (isClosed(previous)) throw refusal(CODE.taskClosed, field)
+  const addition = { id: newId(ID.addition), text: args.text, at }
+  const task = revisedTask(previous, { additions: [...(previous.additions ?? []), addition] }, at)
+  const revised = withRevised(doc, index, previous, task)
+  // Without a task Session there is no task lane to address; the card keeps the addition and main is not woken.
+  if (!hasTaskSession(task)) return { doc: revised.doc, task, addition }
+  const noticeId = SCHEDULE.notice.addition + addition.id
+  const notice = { noticeId, taskIds: [task.id], additionId: addition.id, text: addition.text, wake: true, recipient: FACT_RECIPIENT.task }
+  return { doc: withNotice(revised.doc, notice), task, addition }
+}
 export function changeMemo(doc, args, at, newId) {
   checkFields(args, FIELD.memoArgs)
   if (args.id === undefined) {

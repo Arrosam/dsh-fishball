@@ -5,11 +5,12 @@
  */
 import { CLOSE, END_REASON } from './constants/closes.js'
 import { HOST, ROUTE } from './constants/host.js'
+import { ID } from './constants/persistence.js'
 import { SCHEDULE } from './constants/scheduling.js'
 import { CLOSED_STATUSES, isClosed, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { checkOwnWatch, publicWatch, saveWatch } from './watches.js'
-import { addTasks, armWatchingTask, changeMemo, checkUpdateArm, readArgs, updateTask, watchHookArgs } from './board.js'
+import { addTasks, appendTask, armWatchingTask, changeMemo, checkUpdateArm, readArgs, updateTask, watchHookArgs } from './board.js'
 import { answeredBlock, checkNoOwnerQuestion, checkOwnBlock, linkedCard, linkedFeedback, pendingHook } from './blocks.js'
 import { defaultLimits } from './limits.js'
 import { TASK_SESSION } from './constants/persistence.js'
@@ -23,7 +24,10 @@ import { resolveProject } from './projects.js'
 import { createOwnerService } from './owner.js'
 import { createProcedureService } from './procedure-service.js'
 import { createProjectService } from './project-service.js'
-import { handOff } from './handoff.js'
+import {
+  HANDOFF, createHandoffRunner, handOff, handoffIncomplete, handoffRecordOf, handoffRecords,
+  markBriefAdmitted, markHandoffBound, newHandoffRequest, pruneHandoffs,
+} from './handoff.js'
 
 /** The worker arguments the attach and the task port's workSession read. */
 const WORKER = Object.freeze({ sessionField: 'sessionId', stepField: 'stepId', taskField: 'taskId', targetField: 'target' })
@@ -37,8 +41,9 @@ const ownerOf = (doc, taskSessionId) => doc.tasks.find((task) => task.taskSessio
  * `limits()`: the board's caps now (limits.js boardLimits). `cards()`: core's task question cards
  * (`fishballInstance.taskCards`, split task C04), or undefined without them, read on use.
  */
-export function createService({ store, sessions, stateOf, scheduler, instance, model, now, limits = defaultLimits, cards = () => undefined }) {
+export function createService({ store, sessions, stateOf, scheduler, instance, model, now, limits = defaultLimits, cards = () => undefined, logger }) {
   const board = boardStore({ store, scheduler, now })
+  const handoffs = createHandoffRunner({ store, instance, board, logger })
   const sessionsFor = (doc) => (taskId) => sessionsOf(doc, taskId, stateOf)
 
   function view({ taskIds, project } = {}) {
@@ -159,6 +164,27 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   }
 
   /**
+   * Main's explicit requirement addition (split task B06): append one text entry after the brief in commit order,
+   * leaving brief, owner words and note untouched. The card is the target (id); a closed card is TASK_CLOSED. A
+   * task with its own Session gets one task-addressed queue fact keyed by the addition id, so only undelivered
+   * additions are handed over, in order, and an admitted batch is never sent again. Returns the addition and the card.
+   */
+  async function append(args) {
+    const done = await board.write((doc, at) => appendTask(doc, args, at, newId))
+    return { ok: true, revision: done.revision, addition: done.addition, task: taskOut(args.id) }
+  }
+
+  /**
+   * A task's own requirement addition (split task B06): the task board entry guard has already pinned taskId to
+   * the caller's binding (S02), and the write applies the same append rules as main's append. Answers its own
+   * card as readOwn does; a refusal writes nothing, so a foreign id reaches no card and no queue record.
+   */
+  async function appendOwn({ taskId, text, expectedVersion }) {
+    await board.write((doc, at) => appendTask(doc, { taskId, text, expectedVersion }, at, newId, { own: true }))
+    return readOwn({ taskId })
+  }
+
+  /**
    * A watching task arming its own watch (split task A02): `hook` is the structured definition its own Session submits
    * (a timer or an instant, watches.js OWN_WATCH_KINDS), `author` the calling Agent's id from the execution
    * (task-entries.js), never an argument. One write, in this order: the open card at `expectedVersion` (`stale`,
@@ -257,13 +283,18 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   // Like everAttached, identity is host bookkeeping, not a user edit or a procedure claim.
   function bindTaskSession({ taskId, taskSessionId }) {
     if (!nonblank(taskSessionId)) invalid(TASK_SESSION.field)
-    return board.write((doc) => {
+    return board.write((doc, at) => {
       const owner = ownerOf(doc, taskSessionId)
-      if (owner && owner.id === taskId) return {}
+      if (owner && owner.id === taskId) {
+        const next = markHandoffBound(doc, taskId, taskSessionId, at)
+        return next === doc ? {} : { doc: next }
+      }
       // Closed cards retain their pair but can be pruned in this very commit.
       const task = openTaskIn(doc, taskId)
       if (task.taskSessionId != null || owner) throw refusal(CODE.sessionAlreadyBound, TASK_SESSION.field)
-      return { doc: withTask(doc, task, { ...task, taskSessionId }) }
+      // S04a: the journal records the binding in the same write, so a restart after binding knows it was reached.
+      const next = markHandoffBound(doc, taskId, taskSessionId, at)
+      return { doc: { ...withTask(next, task, { ...task, taskSessionId }) } }
     })
   }
 
@@ -302,6 +333,14 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
      * name the task in main's silent copy of that question and answer. Synchronous and read-only, like the lookups above.
      */
     taskTitle: (taskId) => taskById(taskId)?.title ?? null,
+    /**
+     * S04a: core verified that the first brief was admitted in the bound Session's history (`messageId`, same
+     * generation source/content). Settles that item of the handoff journal; a repeat or another pair writes nothing.
+     */
+    briefAdmitted: portMethod(async ({ taskId, sessionId, messageId }) => {
+      if (!nonblank(taskId) || !nonblank(sessionId) || !nonblank(messageId)) invalid('messageId')
+      return board.write((doc, at) => markBriefAdmitted(doc, { taskId, sessionId, messageId, at }))
+    }),
     check: portMethod(async ({ taskId, stepId }) => {
       attachedDoc(store.read(), { taskId, stepId }, undefined, now())
       return { ok: true }
@@ -417,20 +456,59 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
 
   /**
    * taskboard_add: the batch is committed first, then each created card is handed off to its own Session
-   * (handoff.js, split task S04). The call waits for those handoffs, never for a task's turn, and each created card
-   * answers its own `handoff`; a failed one leaves the card created. `ownerWords`: the host's snapshot for this call
-   * (owner-words.js), never a tool argument.
-   * A watching card (split task A01) is created and handed off the same way, unarmed: no subagent, hook or arm is made
-   * here, so its own Session is briefed before anything decides its trigger. Main's own wake for it (wake.js
-   * awaitsFishball: an unarmed watching task) cannot overtake that brief: main is inside this very call until every
-   * handoff answered, and core's wake driver hands main a board wake only once main is idle or with a later step's
-   * direct input (core wake-queue/driver.js).
+   * (handoff.js, split tasks S04/S04a). `options.requestId` is the host-stable identity of this request
+   * (the tool's call id): replaying the same request finds the journaled cards, creates none, and retries only
+   * the items whose handoff is not yet admitted. Without core's `reserve`/`ensure` members it falls back to
+   * S04's one-shot `create` handoff. `ownerWords`: the host's snapshot for this call (owner-words.js).
+    * A watching card (split task A01) is created and handed off the same way, unarmed: no subagent, hook or arm
+    * is made here, so its own Session is briefed before anything decides its trigger, and the brief gate keeps
+    * every later input behind the first brief.
    */
-  async function add(args, ownerWords) {
-    const done = await board.write((doc, at) => addTasks(doc, args, at, newId, limits().openTasks, ownerWords))
-    const handoffs = await handOff(store, instance(), done.created)
-    // Each bind is a board write of its own, so the answer names the board's revision after them.
-    return { ...done, revision: store.read().revision, created: done.created.map((task, index) => ({ ...task, handoff: handoffs[index] })) }
+  async function add(args, ownerWords, options = {}) {
+    const supportsJournal = (() => {
+      const current = instance()?.[HANDOFF.member]
+      return typeof current?.reserve === 'function' && typeof current?.ensure === 'function'
+    })()
+    if (!supportsJournal) {
+      const done = await board.write((doc, at) => addTasks(doc, args, at, newId, limits().openTasks, ownerWords))
+      const handoffs = await handOff(store, instance(), done.created)
+      return { ...done, revision: store.read().revision, created: done.created.map((task, index) => ({ ...task, handoff: handoffs[index] })) }
+    }
+    const requestId = nonblank(options?.requestId) ? options.requestId : newId(ID.handoffRequest)
+    const done = await board.write((doc, at) => {
+      const existing = handoffRecordOf(doc, requestId)
+      if (existing !== undefined) return { request: existing }
+      const added = addTasks(doc, args, at, newId, limits().openTasks, ownerWords)
+      const sessions = instance()?.[HANDOFF.member]
+      if (typeof sessions?.reserve !== 'function') throw refusal(CODE.unavailable)
+      const reservations = added.created.map((_card, position) => {
+        const reserved = sessions.reserve({ requestId, position })
+        if (!nonblank(reserved?.sessionId)) throw refusal(CODE.unavailable)
+        return reserved
+      })
+      const record = newHandoffRequest({
+        requestId, at, project: added.project, created: added.created,
+        tasks: added.doc.tasks, reservations,
+      })
+      const handoffs = pruneHandoffs([...handoffRecords(doc), record])
+      return { doc: { ...added.doc, handoffs }, project: added.project, created: added.created, request: record }
+    })
+    const record = done.request
+    const results = await handoffs.run(requestId)
+    const revision = store.read().revision
+    const created = record.created.map((card, index) => {
+      const item = record.items.find((candidate) => candidate.position === index)
+      const result = results[record.items.indexOf(item)] ?? { ok: false, code: HANDOFF.code.failed }
+      return { ...card, handoff: result.ok === true ? { ok: true, taskSessionId: item.sessionId } : { ok: false, code: result.code } }
+    })
+    return { ok: true, revision, project: record.project, created }
+  }
+
+  /** Retry every incomplete journaled handoff (split task S04a): called on attach at cold start and safe any time. */
+  async function recoverHandoffs() {
+    if (typeof instance()?.[HANDOFF.member]?.ensure !== 'function') return []
+    const pending = handoffRecords(store.read()).filter(handoffIncomplete).map((record) => record.requestId)
+    return Promise.all(pending.map((requestId) => handoffs.run(requestId)))
   }
 
   function setZone(zone) {
@@ -439,9 +517,9 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   }
 
   return Object.freeze({
-    view, read, readOwn, blockOwn, submitOwn, watchOwn, setZone, saveWatchHook,
+    view, read, readOwn, blockOwn, submitOwn, watchOwn, append, appendOwn, setZone, saveWatchHook,
     checkWatchHook: (args, author) => watchHookArgs(store.read(), args, author),
-    add,
+    add, recoverHandoffs,
     update: updateTaskTool,
     memo: (args) => board.write((doc, at) => changeMemo(doc, args, at, newId)),
     attach: attachSession, detach: detachSession, settings, taskPort,

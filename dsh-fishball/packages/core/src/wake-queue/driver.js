@@ -32,6 +32,12 @@
  *   any other unadmitted end of that step gives it back with its stored deadline (ARCH "Direct-
  *   message drain" 4). DSH's checkpoint before a model request (`session/flush`) waits for those
  *   settlement writes.
+ * - Reconciliation (Q05): DSH's session log and the queue can commit in either order. Before a binding
+ *   delivers, its persisted `user/message` history and restored inbox are aligned with the queue by target
+ *   and delivery identity: admitted copies are settled as missing outcomes and their source updates
+ *   replayed; unabsorbed pending records stay pending; pending inbox copies are never counted as history.
+ *   A continuation is cleared only on durable model progress (`assistant/message` / `assistant/attempt`) or
+ *   a live turn end, never when `llm/stream` is entered before the model runs.
  * - Turn facts: every turn end of the bound session is published once to `onTurnEnd` listeners,
  *   off the publication stack; a turn end this binding did not see is never invented (ruling c).
  * - Standing (Q04): before a task lane activates, after each wait returns (idle, activation), inside the maintenance
@@ -44,24 +50,34 @@
  * Deterministic: the clock (`now`) and timers are injected; host times come from session events.
  */
 import { isDeepStrictEqual } from 'node:util'
+import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-store'
 import { decodeWakeSource, turnOutcomeOf, WAKE_ORIGIN, WAKE_REFUSAL } from 'fishball-shared/wake-source'
 import { REASON, WAKE_QUEUE } from '../../contracts/constants.js'
 import { HOST } from '../events/constants.js'
 import { codeOf } from '../events/diagnostics.js'
 import { createHandover } from '../events/handover.js'
 import { CONNECTOR_WAKE } from '../events/wake.js'
-import { buildWakeMessage, completeWakeItems, freezeWakeMessage, verifyAdmission } from './message.js'
+import { buildWakeMessage, completeWakeItems, freezeWakeMessage, verifyAdmission, wakeDigest } from './message.js'
 import { isWakeMessageId } from './queue.js'
 import { MAIN_TARGET, matchesTarget, WAKE_STORE, wakeRefusal, wakeTarget } from './store.js'
 
+const HELD_REASON = Object.freeze({ unavailable: 'unavailable', briefPending: 'brief-pending' })
+
 /**
- * - `retryMs`: a failed activation or hand-over is checked again after this long (and at any
+ * - `retryMs`: a failed activation, hand-over or reconciliation is checked again after this long (and at any
  *   earlier progress): the interval ARCH "No admission" names for the queue;
  * - `log`: background log lines (printf format); never a message, a payload or a summary.
  */
 export const WAKE_DRIVER = Object.freeze({
   retryMs: 5_000,
+  /** DSH's stream hook name; no longer a dispatch checkpoint (Q05: entering it proves no model run). */
   stream: 'llm/stream',
+  /**
+   * Q05: the DSH plugin record appended to a Session before its handoff can be admitted. It carries the
+   * frozen message's digest in the same append-only log as the `user/message`, so no second store write
+   * or crash window exists; plugin records never enter the model-visible surface.
+   */
+  handoffRecord: Object.freeze({ type: 'plugin:fishball/wake-handoff', version: 1 }),
   resumePrefix: 'fb_resume_',
   resumeBlock: Object.freeze({ type: 'text', text: 'Continue the interrupted wake in the preceding context.' }),
   /**
@@ -86,8 +102,11 @@ export const WAKE_DRIVER = Object.freeze({
    * withdrawn) or `retired` (this Session never receives the lane's records again: they are withdrawn).
    */
   standing: Object.freeze({ current: 'current', held: 'held', retired: 'retired' }),
+  /** Held reasons that are not an L00 close/archive refusal: `unavailable` (standing unreadable) and S04a `brief-pending`. */
+  heldReason: HELD_REASON,
   /** A held lane whose board standing could not be read: no closing/archived state is known, so a direct owner input still enters. */
-  inputAllowedHeldReason: 'unavailable',
+  inputAllowedHeldReason: HELD_REASON.unavailable,
+  inputAllowedHeldReasons: Object.freeze([HELD_REASON.unavailable, HELD_REASON.briefPending]),
   /** The log's reason for withdrawing records of a current lane: they carry another delivery identity. */
   identityChanged: 'identity-changed',
   /** The log's reason for giving up a continuation admitted in another Session incarnation (id or creation time). */
@@ -103,6 +122,7 @@ export const WAKE_DRIVER = Object.freeze({
     isolated: 'wake %s: %d member(s) this session no longer receives were withdrawn (%s)',
     withheld: 'wake %s was withheld from its step at admission (%s)',
     continuationDropped: 'the interrupted wake %s will not be resumed (%s)',
+    reconcileFailed: 'the wake queue could not reconcile session history (%s); it checks again later',
   }),
 })
 
@@ -119,7 +139,9 @@ const deliverable = (standing) => (record) => sameDelivery(record.delivery, stan
 /** A continuation credential still names the lane's current identity (Q04). */
 const continues = (request, standing) => standing.state === STANDING.current && sameDelivery(request.delivery, standing.identity)
 /** …and the very Session incarnation it was admitted in. */
-const sameIncarnation = (request, agent) => agent.id === request.sessionId && agent.session.header?.createdAt === request.createdAt
+const sameIncarnation = (request, agent) => agent.id === request.sessionId
+  && (agent.session?.header?.id === undefined || agent.session.header.id === agent.id)
+  && agent.session?.header?.createdAt === request.createdAt
 /** Whether `agent` may resume the continuation `request` now; else why not (a log reason). */
 function resumeRefusal(request, standing, agent) {
   if (!sameIncarnation(request, agent)) return WAKE_DRIVER.sessionChanged
@@ -131,6 +153,70 @@ const isMail = (record) => record.origin === WAKE_ORIGIN.mail
 const withoutMail = (record) => !isMail(record)
 const hasInput = (message) => message.source?.kind !== WAKE_DRIVER.runtimeContext
 export const restoredMessages = (agent) => [...(agent.inbox?.nextTurn ?? []), ...(agent.inbox?.nextStep ?? [])]
+
+/** The Session's creation identity, when it is well formed and names `agent` itself (Q05). */
+const sessionCreationOf = (agent) => {
+  const header = agent?.session?.header
+  if (header === null || typeof header !== 'object') return undefined
+  if (header.id !== undefined && header.id !== agent.id) return undefined
+  if (!Number.isSafeInteger(header.createdAt) || header.createdAt < 0) return undefined
+  return header
+}
+
+const sessionEventsOf = (agent) => {
+  const session = agent?.session
+  return typeof session?.snapshotEvents === 'function' ? session.snapshotEvents() : []
+}
+
+/**
+ * Whether durable model progress followed the admitted event at `seq` (Q05): an assistant response
+ * or attempt, or a live turn end. DSH's crash repair appends a synthetic `turn/end` with reason
+ * `interrupted`; that is recovery, not proof the model ran, so entering `llm/stream` alone never counts.
+ */
+function modelProgressAfter(events, seq) {
+  for (const event of events) {
+    if (!(event.seq > seq)) continue
+    if (event.type === HOST.assistantMessage || event.type === HOST.assistantAttempt) return true
+    if (event.type === HOST.turnEnd && event.data?.reason?.kind !== HOST.turnInterrupted) return true
+  }
+  return false
+}
+
+const resumeMessage = (messageId) => freezeWakeMessage(WAKE_DRIVER.resumePrefix + messageId, { items: [], content: [WAKE_DRIVER.resumeBlock] })
+
+/** Whether this Session log durably admitted this wake's continuation and has model progress after it. */
+function continuationDone(events, messageId) {
+  if (messageId === undefined) return false
+  const expected = resumeMessage(messageId)
+  return events.some((event) => event.type === HOST.userMessage && isDeepStrictEqual(event.data, expected)
+    && modelProgressAfter(events, event.seq))
+}
+
+/** One validated Q05 handoff record, or undefined for any other event. */
+function handoffRecordOf(event) {
+  const record = pluginRecordOf(event)
+  if (record?.type !== WAKE_DRIVER.handoffRecord.type) return undefined
+  const data = record.data
+  if (data?.version !== WAKE_DRIVER.handoffRecord.version || typeof data.messageId !== 'string' || typeof data.digest !== 'string') return undefined
+  return data
+}
+
+/** The latest digest recorded for `messageId` before the admission event at `admissionSeq`, if any. */
+function recordedHandoffDigest(events, admissionSeq, messageId) {
+  let digest
+  for (const event of events) {
+    if (event.seq >= admissionSeq) break
+    const data = handoffRecordOf(event)
+    if (data?.messageId === messageId) digest = data.digest
+  }
+  return digest
+}
+
+/** The continuation request recorded for a verified admission, under the delivery identity it was claimed with. */
+const continuationRequest = (messageId, agent, identity) => Object.freeze({
+  messageId, sessionId: agent.id, createdAt: agent.session.header?.createdAt,
+  ...(identity === undefined ? {} : { delivery: identity }),
+})
 
 // A direct step can change the ordered membership without changing the host's claimed id.
 // Carry its original digest input, not references to stripped members or their content.
@@ -216,6 +302,10 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       drained: new Map(),
       /** messageId → the delivery identity its handoff was claimed under (Q04), checked again at admission. */
       claims: new Map(),
+      /** Binding agent whose persisted Session history has been aligned with the queue (Q05). */
+      reconciledFor: undefined,
+      /** The one in-flight reconciliation for this lane, coalescing concurrent checks (Q05). */
+      reconciling: undefined,
       /**
        * The continuation request whose resume input a held lane took back out of a step (`admitCurrent`): that step's
        * rejected turn must not finish it (`fold`), so it resumes once the lane is current again.
@@ -256,7 +346,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   // Drop quiescent task lanes so archived tasks do not accumulate driver state.
   function pruneLane(lane) {
     if (closed || lane.target === MAIN_TARGET) return
-    if (lane.bound || lane.timer || lane.posted || lane.activating || lane.waitingGate
+    if (lane.bound || lane.timer || lane.posted || lane.activating || lane.waitingGate || lane.reconciling
       || lane.dispatchPaused || lane.backoffUntilMs > now()
       || lane.frozen.size || lane.drained.size || lane.writes.size || lane.listeners.size) return
     try {
@@ -397,6 +487,109 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   // are already running; queue notifications must not wake them again.
   const needsResume = (lane) => lane.recovery !== undefined && lane.queue.awaitingRequest()?.messageId === lane.recovery.messageId
 
+  /** The binding is still the same Agent and its delivery standing is still the identity we read (Q04). */
+  function stillCurrent(lane, standing, agent) {
+    if (closed || lane.bound?.agent !== agent) return false
+    const now = standingOf(lane)
+    return now.state === STANDING.current && sameDelivery(now.identity, standing.identity)
+  }
+
+  /** Whether the verified admission of `messageId` is followed in this Session log by durable model progress. */
+  function admittedProgress(lane, events, messageId) {
+    return typeof messageId === 'string' && messageId !== ''
+      && events.some((event) => event.type === HOST.userMessage && event.data?.id === messageId
+        && matchesTarget(lane.target, messageId) && ownedItems(lane, event.data) !== undefined
+        && modelProgressAfter(events, event.seq))
+  }
+
+  /**
+   * Q05: aligns one binding's persisted Session history with the queue before any delivery. Formal
+   * `user/message` events are admission evidence only when they are complete, queue-owned composites
+   * of this target and the lane's current delivery identity (Q04), and match what was frozen at handoff:
+   * the digest of the plugin record appended before admission (Q05, in the same Session log, required for
+   * renders that are not deterministic, such as a fresh connector fence or board ages), else a rebuild
+   * through `present` for pre-Q05 messages; `verifyAdmission` then verifies the member partition against
+   * the persisted message.
+   * Pending inbox copies (`agent/inbox/spliced` / restored inbox) are not formal history and never settle
+   * anything. Missing outcomes are committed with a continuation only while no durable model progress
+   * followed; source projections run through `queue.settle`, and an outcome whose projection fails stays
+   * unapplied for the next `replayOutcomes`. A continuation already executed in this Session (resume input
+   * followed by progress, or an admitted original wake followed by progress) is finished without another
+   * resume input. Standing is re-read after every await, so a held/retired lane settles nothing further.
+   */
+  async function reconcileSession(lane, standing, agent) {
+    if (closed || lane.bound?.agent !== agent) return
+    const header = sessionCreationOf(agent)
+    if (header === undefined) { lane.reconciledFor = agent; return }
+    const events = sessionEventsOf(agent)
+    const request = lane.queue.awaitingRequest()
+    if (request !== undefined && continues(request, standing) && sameIncarnation(request, agent)
+      && (continuationDone(events, request.messageId) || admittedProgress(lane, events, request.messageId))) {
+      if (lane.recovery?.messageId === request.messageId) lane.recovery = undefined
+      await track(lane, lane.queue.finishRequest(request.messageId))
+      if (!stillCurrent(lane, standing, agent)) return
+    }
+    const pending = lane.queue.pending().filter(deliverable(standing))
+    if (pending.length > 0) {
+      const bySeq = new Map(pending.map((record) => [record.seq, record]))
+      for (const event of events) {
+        if (!stillCurrent(lane, standing, agent)) return
+        const data = event.data
+        if (event.type !== HOST.userMessage || !matchesTarget(lane.target, data?.id)) continue
+        const items = completeWakeItems(data)
+        if (!items || !lane.queue.ownsCopy(data.id, items, data.source.idSeqs)) continue
+        const memberSeqs = items.map(({ seq }) => seq)
+        if (!memberSeqs.length || !memberSeqs.every((seq) => bySeq.has(seq))) continue
+        const recorded = [recordedHandoffDigest(events, event.seq, data.id)]
+        if (typeof lane.queue.rendered === 'function') recorded.push(lane.queue.rendered(data.id))
+        const digests = recorded.filter((value) => typeof value === 'string')
+        let frozen
+        if (digests.length > 0) {
+          if (!digests.includes(wakeDigest(data))) continue
+          const storedItems = items.map(({ legacy, ...item }) => item)
+          frozen = freezeWakeMessage(data.id, { content: data.content, items: storedItems })
+        } else {
+          const records = memberSeqs.map((seq) => bySeq.get(seq))
+          frozen = buildWakeMessage(data.id, records, present)
+          if (Array.isArray(data.source?.idSeqs)) {
+            frozen = underOriginalId(frozen, { source: Object.freeze({ idSeqs: data.source.idSeqs }) })
+          }
+        }
+        const verdict = admissionVerdict(frozen, data)
+        const admitted = verdict.verified.filter((seq) => bySeq.has(seq))
+        // Unverified non-deck members were never in the admitted message; they stay pending. Deck members are dismissed.
+        const dismissed = verdict.dismissed.filter((seq) => bySeq.has(seq))
+        if (!admitted.length && !dismissed.length) continue
+        const seqs = [...admitted, ...dismissed]
+        const continuation = admitted.length && !modelProgressAfter(events, event.seq)
+          ? continuationRequest(data.id, agent, standing.identity) : undefined
+        const entry = await settleAdmission(lane, data.id, seqs, dismissed, continuation)
+        if (!stillCurrent(lane, standing, agent)) return
+        if (entry === null) continue
+        for (const seq of seqs) bySeq.delete(seq)
+        if (continuation !== undefined) lane.recovery = continuation
+      }
+    }
+    if (!stillCurrent(lane, standing, agent)) return
+    // A still-pending continuation resumes only on this same Session incarnation and delivery identity.
+    const current = lane.queue.awaitingRequest()
+    if (current !== undefined && lane.recovery === undefined && continues(current, standing) && sameIncarnation(current, agent)) {
+      lane.recovery = current
+    }
+    lane.reconciledFor = agent
+  }
+
+  function reconcileLane(lane, standing, agent) {
+    if (lane.reconciling !== undefined) return lane.reconciling
+    let run
+    run = reconcileSession(lane, standing, agent).finally(() => {
+      if (lane.reconciling === run) lane.reconciling = undefined
+      pruneLane(lane)
+    })
+    lane.reconciling = run
+    return run
+  }
+
   async function checkLane(lane) {
     if (!canDispatch(lane)) return
     const standing = standingOf(lane)
@@ -409,6 +602,19 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     if (standing.state === STANDING.retired) {
       disarmLane(lane)
       return pruneLane(lane)
+    }
+    const binding = lane.bound
+    if (binding !== undefined && lane.reconciledFor !== binding.agent) {
+      try {
+        await reconcileLane(lane, standing, binding.agent)
+      } catch (error) {
+        if (closed) return
+        warn(WAKE_DRIVER.log.reconcileFailed, codeOf(error))
+        return retryLater(lane)
+      }
+      if (!canDispatch(lane)) return
+      // Reconciliation can settle pending work or finish a continuation: decide from fresh facts.
+      return checkLane(lane)
     }
     const include = both(automatic(lane), deliverable(standing))
     const dueAt = needsResume(lane) ? now() : lane.queue.dueAt(include)
@@ -464,12 +670,13 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
    * the message, recording the delivery `identity` it is claimed under; undefined when none is eligible. A failure to
    * build gives the members back.
    */
-  function takeFrozen(lane, include, messageId, identity) {
+  function takeFrozen(lane, include, messageId, identity, agent) {
     const handoff = lane.queue.take({ include, messageId })
     if (handoff === null) return undefined
     disarmLane(lane)
     try {
       const message = underOriginalId(buildWakeMessage(handoff.messageId, handoff.members, present), lane.frozen.get(messageId))
+      recordHandoff(lane, agent, handoff.messageId, message)
       lane.frozen.set(handoff.messageId, message)
       lane.claims.set(handoff.messageId, identity)
       return message
@@ -479,6 +686,24 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       giveBack(lane, handoff.messageId)
       throw error
     }
+  }
+
+  /**
+   * Q05: the digest travels in the Session's own append-only log (a plugin record appended before the
+   * message can be admitted), so real hosts have no second write or crash window. A Session that cannot
+   * carry a plugin record (fake/in-memory test Sessions) falls back to the queue's durable digest.
+   */
+  function recordHandoff(lane, agent, messageId, message) {
+    const fingerprint = wakeDigest(message)
+    try {
+      appendPluginRecord(agent.session, WAKE_DRIVER.handoffRecord.type, {
+        version: WAKE_DRIVER.handoffRecord.version, messageId, digest: fingerprint,
+      })
+      return
+    } catch {
+      // Not a DSH store-owned Session: use the queue fallback below.
+    }
+    if (typeof lane.queue.remember === 'function') track(lane, lane.queue.remember(messageId, fingerprint))
   }
 
   // The history decoder is deliberately tolerant. Destructive housekeeping and untracked
@@ -521,7 +746,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
           if (refusal !== undefined) return dropRequest(lane, messageId, refusal)
           const id = WAKE_DRIVER.resumePrefix + messageId
           if (!restoredMessages(agent).some((copy) => copy.id === id)) {
-            agent.followup(freezeWakeMessage(id, { items: [], content: [WAKE_DRIVER.resumeBlock] }))
+            agent.followup(resumeMessage(messageId))
           }
           lane.recovery = undefined
           lane.backoffUntilMs = 0
@@ -533,7 +758,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
         const dueAt = lane.queue.dueAt(include)
         if (dueAt === null) return disarmLane(lane)
         if (dueAt > now()) return armLane(lane, dueAt)
-        message = takeFrozen(lane, include, undefined, standing.identity)
+        message = takeFrozen(lane, include, undefined, standing.identity, agent)
         if (message === undefined) return
         const collision = restoredMessages(agent).find((copy) => copy.id === message.id)
         if (collision && !removeOwnedCopy(lane, agent, collision)) {
@@ -583,7 +808,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     if (lane.target !== MAIN_TARGET) {
       const taskStanding = standingOf(lane)
       const blocked = taskStanding.state === STANDING.retired
-        || (taskStanding.state === STANDING.held && taskStanding.reason !== WAKE_DRIVER.inputAllowedHeldReason)
+        || (taskStanding.state === STANDING.held && !WAKE_DRIVER.inputAllowedHeldReasons.includes(taskStanding.reason))
       if (blocked && decision.messages.some(hasInput)) {
         warn(WAKE_DRIVER.log.withheld, decision.messages[0]?.id ?? '-', taskStanding.reason ?? WAKE_DRIVER.identityChanged)
         return WAKE_DRIVER.reject
@@ -598,7 +823,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     if (carried && !ownedItems(lane, carried)) return decision
     const claimedBefore = new Set(lane.queue.members(carried?.id).map(({ seq }) => seq))
     let message
-    try { message = takeFrozen(lane, both(withoutMail, deliverable(standing)), carried?.id, standing.identity) } catch (error) {
+    try { message = takeFrozen(lane, both(withoutMail, deliverable(standing)), carried?.id, standing.identity, agent) } catch (error) {
       warn(WAKE_DRIVER.log.handOverFailed, carried?.id ?? '-', codeOf(error))
       return decision
     }
@@ -688,6 +913,11 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
         return { ...item, blocks: [start, content.length] }
       })
       const filtered = underOriginalId(freezeWakeMessage(message.id, { content, items: kept }), original)
+      try { recordHandoff(lane, agent, message.id, filtered) } catch (error) {
+        warn(WAKE_DRIVER.log.handOverFailed, message.id, codeOf(error))
+        restore()
+        continue
+      }
       lane.frozen.set(message.id, filtered)
       messages.push(filtered)
     }
@@ -696,6 +926,28 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   }
 
   // ------------------------------------------------------------------ outcomes
+
+  /**
+   * Splits a persisted admission against the frozen message: verified members settle as admitted,
+   * edited deck members are dismissed, and any other unverified member is returned for correction
+   * (live) or left pending (reconciliation). Shared by the live admission and Q05 reconciliation.
+   */
+  function admissionVerdict(frozen, admittedMessage) {
+    const { verified, unverified } = verifyAdmission(frozen, admittedMessage)
+    const deck = new Set(decodeWakeSource(frozen).filter(isDeck).map(({ seq }) => seq))
+    return {
+      verified,
+      dismissed: unverified.filter((seq) => deck.has(seq)),
+      retry: unverified.filter((seq) => !deck.has(seq)),
+    }
+  }
+
+  /** One admitted settlement write, recorded with its continuation request (if any) and told to mail. */
+  function settleAdmission(lane, messageId, seqs, dismissed, request) {
+    const write = track(lane, lane.queue.settle(messageId, OUTCOME.admitted, seqs, dismissed, request))
+    mail()?.admission(messageId, write)
+    return write
+  }
 
   function admitted(messageId, admittedMessage, admittedAgent) {
     const lane = laneOf(admittedAgent)
@@ -711,20 +963,14 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       if (!members.length) return
       message = buildWakeMessage(messageId, members, present)
     }
-    const { verified, unverified } = verifyAdmission(message, admittedMessage)
     // Restoring an edited answer alone would strand it without its marker. Return it for
     // correction instead; retryable failures BEFORE admission still restore the whole handoff.
-    const deck = new Set(decodeWakeSource(message).filter(isDeck).map(({ seq }) => seq))
-    const dismissed = unverified.filter((seq) => deck.has(seq))
-    const retry = unverified.filter((seq) => !deck.has(seq))
+    const { verified, dismissed, retry } = admissionVerdict(message, admittedMessage)
     if (retry.length) giveBack(lane, messageId, retry)
     if (verified.length || dismissed.length) {
       const agent = admittedAgent ?? lane.bound?.agent
-      const request = verified.length && agent
-        ? { messageId, sessionId: agent.id, createdAt: agent.session.header?.createdAt, ...(claim === undefined ? {} : { delivery: claim }) }
-        : undefined
-      const write = track(lane, lane.queue.settle(messageId, OUTCOME.admitted, [...verified, ...dismissed], dismissed, request))
-      mail()?.admission(messageId, write)
+      const request = verified.length && agent ? continuationRequest(messageId, agent, claim) : undefined
+      settleAdmission(lane, messageId, [...verified, ...dismissed], dismissed, request)
     }
     forgetMessage(lane, messageId)
   }
@@ -795,13 +1041,24 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     } else if (event.type === HOST.userMessage) {
       lane.turn ??= { turn: undefined, startedAtMs: null, admitted: [] }
       lane.turn.admitted.push(...decodeWakeSource(event.data))
+    } else if (event.type === HOST.assistantMessage || event.type === HOST.assistantAttempt) {
+      // Q05: the model actually ran (or its durable attempt failed). Entering `llm/stream` alone is not
+      // proof: a crash before this durable event must still find and resume the continuation.
+      const request = lane.queue.awaitingRequest()
+      if (request !== undefined) {
+        if (lane.recovery?.messageId === request.messageId) lane.recovery = undefined
+        track(lane, lane.queue.finishRequest(request.messageId))
+      }
     } else if (event.type === HOST.turnEnd) {
       // A live turn end (including Stop) is not a process crash.
+      // DSH's crash repair appends a synthetic `turn/end` with reason `interrupted` on resume; it is not
+      // a live turn end and proves no model progress, so it must not finish the continuation (Q05).
+      const crashRepair = event.data?.reason?.kind === HOST.turnInterrupted
       const request = lane.queue.awaitingRequest()
       // A continuation a held lane took back out of this turn's step was not resumed in it (Q04 `admitCurrent`).
       const withheld = request !== undefined && lane.withheldRequest === request.messageId
       lane.withheldRequest = undefined
-      if (request && !withheld) {
+      if (request && !withheld && !crashRepair) {
         if (lane.recovery?.messageId === request.messageId) lane.recovery = undefined
         track(lane, lane.queue.finishRequest(request.messageId))
       }
@@ -819,23 +1076,9 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     }
   }
 
-  // DSH has completed session/flush. Commit dispatch before entering the adapter,
-  // not at turn end (a crash inside the adapter must not repeat the request).
-  async function* dispatch(lane, messageId, next) {
-    if (lane.recovery?.messageId === messageId) lane.recovery = undefined
-    await lane.queue.finishRequest(messageId)
-    yield* next()
-  }
-
   function follow(agent) {
     if (followed.has(agent)) return
     followed.add(agent)
-    agent.ctx.on(WAKE_DRIVER.stream, (options, next) => {
-      const lane = existingLaneOf(agent)
-      if (closed || !lane || lane.bound?.agent !== agent || options.sessionId !== agent.id) return next()
-      const request = lane.queue.awaitingRequest()
-      return request ? dispatch(lane, request.messageId, next) : next()
-    })
     agent.ctx.on(HOST.sessionEvent, (session, event) => { if (session === agent.session) fold(agent, event) })
     agent.ctx.on(HOST.agentStatus, (payload) => {
       const lane = existingLaneOf(agent)
@@ -929,6 +1172,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       lane.waitingGate = undefined
       lane.turn = undefined
       lane.withheldRequest = undefined
+      lane.reconciledFor = undefined
       agentTargets.set(agent, normalized)
       postLane(lane)
     },

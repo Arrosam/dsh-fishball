@@ -178,12 +178,20 @@ const terminalOf = (outcome, messageId) => (record) => Object.freeze({
 /** Removes `records` from pending and retains their terminal identities (`settled`: the outcome awaiting projections, if any). */
 function closeOut(state, records, outcome, messageId, settled) {
   const gone = seqSet(records)
-  return {
+  const next = {
     ...state,
     pending: state.pending.filter((record) => !gone.has(record.seq)),
     settled: settled === undefined ? state.settled : [...state.settled, settled],
     terminal: [...state.terminal, ...records.map(terminalOf(outcome, messageId))],
   }
+  // Q05: drop a settled message's fallback digest and every digest whose records all left pending.
+  if (state.rendered !== undefined) {
+    const keep = new Set(next.pending.map((record) => record.seq))
+    const rendered = state.rendered.filter((entry) => (messageId === null || entry.messageId !== messageId)
+      && entry.seqs.some((seq) => keep.has(seq)))
+    if (rendered.length !== state.rendered.length) next.rendered = rendered
+  }
+  return next
 }
 
 /**
@@ -369,6 +377,29 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
     return Object.freeze({
       /** The pending records not handed, in `seq` order (read-only). */
       pending: () => Object.freeze(available()),
+      /**
+       * Q05 fallback: durably records what the queue froze for `messageId` (`message.js` `wakeDigest`),
+       * tied to its current member seqs. Used when the host Session cannot carry a plugin record. A retry
+       * replaces an earlier digest; settling or discarding its records removes it. No handoff is emitted.
+       */
+      remember(messageId, fingerprint) {
+        if (!text(messageId) || !text(fingerprint)) invalid()
+        const members = trackedBy(messageId)
+        if (members === undefined) return Promise.resolve()
+        const seqs = Object.freeze(members.map(({ seq }) => seq))
+        return store.commit((state) => {
+          const rendered = state.rendered ?? []
+          const existing = rendered.find((entry) => entry.messageId === messageId)
+          if (existing?.digest === fingerprint && isDeepStrictEqual(existing.seqs, seqs)) return { state, value: undefined }
+          const entry = Object.freeze({ messageId, digest: fingerprint, seqs })
+          const next = existing === undefined ? [...rendered, entry] : rendered.map((item) => item === existing ? entry : item)
+          return { state: { ...state, rendered: next }, value: undefined }
+        })
+      },
+      /** Q05 fallback: the digest recorded for `messageId`, or undefined (e.g. a plugin-record host). */
+      rendered(messageId) {
+        return (store.read().rendered ?? []).find((entry) => entry.messageId === messageId)?.digest
+      },
       /**
        * When the eligible set is due, in clock milliseconds, or null when nothing triggers (empty,
        * context only, or answers of open decks): the earliest arrival of an immediate record (D1, D3,

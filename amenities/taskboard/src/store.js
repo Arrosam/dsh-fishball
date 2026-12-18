@@ -54,6 +54,21 @@ function assertDoc(value) {
     taskSessions.add(task.taskSessionId)
   }
   if (!isRecord(value.updater) || !(value.paused === null || isRecord(value.paused)) || !(value.deletion === null || isRecord(value.deletion))) broken()
+  // Handoff journal (S04a) is optional: a board saved before it has none, and it holds no content revision.
+  if (value.handoffs !== undefined) {
+    if (!Array.isArray(value.handoffs)) broken()
+    const requests = new Set()
+    for (const record of value.handoffs) {
+      if (!isRecord(record) || !nonblank(record.requestId) || requests.has(record.requestId) || !Array.isArray(record.items) || !Array.isArray(record.created)) broken()
+      requests.add(record.requestId)
+      const positions = new Set()
+      for (const item of record.items) {
+        if (!isRecord(item) || !Number.isSafeInteger(item.position) || item.position < 0 || positions.has(item.position)) broken()
+        if (!nonblank(item.taskId) || !nonblank(item.sessionId) || !nonblank(item.messageId) || !Array.isArray(item.brief) || !nonblank(item.state)) broken()
+        positions.add(item.position)
+      }
+    }
+  }
   // A board saved before the close journal existed has no `closing` (undefined): no close in flight. An L00 early marker
   // names its phase, the covered binding and generation; a journal (phase absent) only needs its sessions.
   if (!(value.closing == null || (isRecord(value.closing) && Array.isArray(value.closing.sessions)

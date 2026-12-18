@@ -21,6 +21,10 @@ export const TOOL = Object.freeze({
   submitOwn: 'taskboard_submit_own',
   /** The task role's arm of its own watching card with a definition it submits (split task A02, task-entries.js). */
   watchOwn: 'taskboard_watch_own',
+  /** Append one ordered requirement addition to a card (split task B06). */
+  append: 'taskboard_append',
+  /** A task appending one ordered requirement addition to its own card only (split task B06, task-entries.js). */
+  appendOwn: 'taskboard_append_own',
 })
 
 /** The guide's prompt section, right after the persona prefix (past core's private-skills section). */

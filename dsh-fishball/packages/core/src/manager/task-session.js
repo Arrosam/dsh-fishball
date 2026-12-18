@@ -27,7 +27,7 @@
  * them.
  */
 import path from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
 import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
@@ -62,6 +62,8 @@ export const TASK_SESSION = Object.freeze({
     cwd: 'an absolute working directory is required',
     taskId: 'a non-blank taskId is required',
     unavailable: 'Fishball cannot create a task session: DSH agents or agent presets are not available.',
+    reservation: 'reserve requires a non-blank requestId and a non-negative integer position',
+    sessionId: 'a reserved task session id must start with the task session prefix',
   }),
 })
 
@@ -75,6 +77,25 @@ export class TaskSessionError extends Error {
 }
 
 function usage(message) { return new TypeError(TASK_SESSION.message.prefix + message) }
+
+/** Deterministic reserved ids (S04a): host request identity + batch position, hashed to fixed hex chars. */
+const TASK_RESERVATION = Object.freeze({ sessionDigestChars: 32, separator: '\u0000' })
+
+/**
+ * The reserved Session id for one item of one host request (S04a): a pure function of the request identity and
+ * the item's position in the batch. Persisted before the Session exists, so a retry in another process derives
+ * the same id and can check the actual Session store instead of creating a second Session.
+ * @param {string} requestId - the host-stable request identity.
+ * @param {number} position - zero-based batch position.
+ * @returns {string}
+ */
+export function reservedTaskSessionId(requestId, position) {
+  if (typeof requestId !== 'string' || requestId.trim() === '' || !Number.isSafeInteger(position) || position < 0) {
+    throw new TypeError(TASK_SESSION.message.prefix + TASK_SESSION.message.reservation)
+  }
+  const digest = createHash('sha256').update(requestId + TASK_RESERVATION.separator + String(position)).digest('hex').slice(0, TASK_RESERVATION.sessionDigestChars)
+  return TASK_SESSION.sessionPrefix + digest
+}
 
 /**
  * Create the task-session factory over one row context.
@@ -101,7 +122,7 @@ function usage(message) { return new TypeError(TASK_SESSION.message.prefix + mes
  *   (`task-session-unavailable`) when DSH's agents or preset registry is absent, and otherwise with
  *   DSH's own creation error. It never touches the manager's record or session id.
  */
-export function createTaskSessions(ctx, options) {
+function taskSessionFactory(ctx, options) {
   if (!ctx || typeof ctx.get !== 'function') throw usage(TASK_SESSION.message.context)
   const { model, setup, published } = options ?? {}
   if (typeof model !== 'function') throw usage(TASK_SESSION.message.model)
@@ -159,7 +180,11 @@ export function createTaskSessions(ctx, options) {
     // Resolved before the directory is made, as DSH's controller does: a missing preset leaves nothing.
     const presetId = (await presets.resolve(TASK_SESSION.preset)).id
     const recordedCwd = await ensureDirectory(cwd)
-    const sessionId = TASK_SESSION.sessionPrefix + randomUUID()
+    const reserved = request?.sessionId
+    if (reserved !== undefined && (typeof reserved !== 'string' || !reserved.startsWith(TASK_SESSION.sessionPrefix))) {
+      throw usage(TASK_SESSION.message.sessionId)
+    }
+    const sessionId = reserved ?? TASK_SESSION.sessionPrefix + randomUUID()
     // Only the metadata this Session needs: no parentSession, seed or fork marker, so it starts
     // blank with no lineage to main or another task (§41.1).
     const handle = await agents.create({
@@ -181,5 +206,48 @@ export function createTaskSessions(ctx, options) {
     return { sessionId: handle.agent.id, handle }
   }
 
+  /**
+   * Resume the one persisted task Session `request.sessionId` with the same role composition as `create`,
+   * without appending creation-only policy events (DSH folds the sandbox mode from the log on resume).
+   * The caller has already checked the stored record and binding; this only composes and publishes the Agent.
+   * @param {{sessionId: string, taskId: string, cwd?: string}} request
+   * @returns {Promise<{sessionId: string, handle: object}>}
+   */
+  async function resume(request) {
+    const sessionId = request?.sessionId
+    const taskId = request?.taskId
+    if (typeof sessionId !== 'string' || !sessionId.startsWith(TASK_SESSION.sessionPrefix)) throw usage(TASK_SESSION.message.sessionId)
+    if (!isTaskId(taskId)) throw usage(TASK_SESSION.message.taskId)
+    const { agents, presets } = requireServices()
+    const selection = model()
+    const presetId = (await presets.resolve(TASK_SESSION.preset)).id
+    const handle = await agents.resume({
+      resumeSessionId: sessionId,
+      agentOptions: selection == null ? followDefault() : { ...selection },
+      setup: async (agentCtx, agent) => {
+        installModelSelection(agentCtx)
+        await presets.mount(agentCtx, presetId)
+        await setup(agentCtx, agent, { taskId })
+      },
+    })
+    published?.(handle.agent)
+    return { sessionId: handle.agent.id, handle }
+  }
+
+  return { create, resume }
+}
+
+/**
+ * S01's public factory: exactly `{create}` (a frozen single-member capability). S04a's resume lives on its own
+ * capability so existing callers and contracts keep their shape; the task board's handoff takes both.
+ */
+export function createTaskSessions(ctx, options) {
+  const { create } = taskSessionFactory(ctx, options)
   return Object.freeze({ create })
+}
+
+/** S04a: resume an existing reserved task Session under the same role composition as `create`. */
+export function createTaskSessionResumer(ctx, options) {
+  const { resume } = taskSessionFactory(ctx, options)
+  return Object.freeze({ resume })
 }

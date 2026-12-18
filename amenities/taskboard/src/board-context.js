@@ -13,7 +13,7 @@ import { runOf } from './procedures.js'
 import { followsSteps } from './rules.js'
 import { anyIn, factAddress, hasTaskSession, unitOf, unitSessions, withWakeActivity, workersOf } from './tasks.js'
 import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, GROUP, isEligible, isStopped, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
-import { watchNoticeCurrent } from './watches.js'
+import { firedWatchNotice, watchNoticeCurrent } from './watches.js'
 
 export const newId = (prefix) => prefix + randomUUID()
 export const taskIn = (doc, taskId) => {
@@ -131,7 +131,8 @@ const eligible = (task, unit, sessions, owner) => (unit === task && followsSteps
   : isEligible({ task, unit, sessions }))
 /**
  * Whether a unit's current wake went to its task's own Session (FACT_RECIPIENT.task): its derived edge (`wake.recipient`,
- * split task B04) or its standing owner instruction (`wake.owner.recipient`, L02: the owner's send-back). While it
+ * split task B04), its watch fire notice (`wake.recipient`, A04: watches.js fire) or its standing owner instruction
+ * (`wake.owner.recipient`, L02: the owner's send-back). While it
  * stands, main's turn-end follow-ups and restart recovery leave that unit out: they would tell main about the task's own
  * work and, by taking over the unit's latest key, make the task's own undelivered copy obsolete. The task is told once
  * when the edge is derived and followed up only at its own Session's completed turn ends (B05, laneTurn); recovering its
@@ -167,7 +168,8 @@ function followUp({ wakes, facts }, task, key, units, address) {
  * copy turns obsolete (projection: its edge is no longer the unit's) before main, still in the turn that added the
  * card, is handed it. A binding never changes, so this happens at most once per edge. Not withdrawn: an owner
  * instruction (it keeps the lane it was given), and a watching task's edge, which is its fire notice (watches.js),
- * not a derived one.
+ * not a derived one. A fire notice carries its task recipient from the start (A04: watches.js fire; rememberNotice
+ * keeps it on the wake edge).
  * The re-derived fact stays behind the task's brief (core task-handoff.js hands the brief over in the bind answer's
  * continuation): this fact reaches core only from the publisher's microtask through core's durable queue write, and
  * as an ordinary record it then waits out the quiet window before its lane takes it.
@@ -192,6 +194,7 @@ function derive(doc, { stateOf, held, newId, restart }, turn) {
   for (const task of doc.tasks) {
     const sessions = workersOf(doc, task, stateOf)
     const address = factAddress(task)
+    const fireEdge = firedWatchNotice(task)
     const due = []
     const ownDue = []
     const ownerKey = wakes[task.id]?.owner?.noticeId
@@ -210,7 +213,11 @@ function derive(doc, { stateOf, held, newId, restart }, turn) {
       const blocked = holds.has(task.id) || holds.has(id)
       const moved = wake.run !== undefined && wake.run !== run
       if (task.status !== STATUS.done) delete wake.approval
-      if (!awaitsFishball(task, unit) || answered(own) || moved || misrouted(task, wake)) {
+      // An attached worker running or waiting answers the task, but the current fire notice on the task's own lane is
+      // still undelivered: dropping its edge here would derive a fresh generic follow-up once the worker goes idle,
+      // duplicating a fire the task has not yet handled (A04). Re-arming or closing clears it via !awaitsFishball.
+      const keepFire = unit === task && answered(own) && wake.edge === fireEdge && wake.recipient === FACT_RECIPIENT.task
+      if (!awaitsFishball(task, unit) || (answered(own) && !keepFire) || moved || misrouted(task, wake)) {
         delete wake.edge
         delete wake.recipient
         delete wake.pendingKey
@@ -294,6 +301,12 @@ function projection(doc, { stateOf, held, stopping }, available) {
       if (answered(own)) return undefined
       return { ref, ready: open && !holds.has(unit.id) && canRemind(unit, own) }
     }
+    // B06: one committed requirement addition is current while its task stays open and holds that addition;
+    // a closed task or a vanished addition can never be delivered (the queue withdraws it as obsolete).
+    if (ref.additionId) {
+      if (isClosed(task) || !task.additions?.some((addition) => addition.id === ref.additionId)) return undefined
+      return { ref, task, ready: open }
+    }
     if (ref.watchId && !watchNoticeCurrent(ref, task)) return undefined
     if (!ref.units) return { ref, ready: open && !holds.has(ref.stepId) }
     const units = []
@@ -329,6 +342,9 @@ function projection(doc, { stateOf, held, stopping }, available) {
    */
   function entriesOf(record, at, grouped) {
     return runnable(record).map(({ ref, task, sessions, units }) => {
+      // A requirement addition is its own exact text, one block per committed addition, in queue order;
+      // no board entry, brief, owner words or other task rides with it (B06).
+      if (ref.additionId) return task.additions?.find((addition) => addition.id === ref.additionId)?.text ?? ''
       if (!units) {
         const watched = grouped && ref.watchId ? tasks.get(ref.taskIds[0]) : undefined
         return watched ? wakeEntry({ ...watched, now: at, tally: tallyOf(watched.task.id, record, at) }) : ref.text ?? record.summary

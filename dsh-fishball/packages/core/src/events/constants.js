@@ -42,12 +42,17 @@ export const RETIRED_BOARD_EVENT = Object.freeze({
 /**
  * DSH host vocabulary the delivery list observes live (dsh-agent / dsh-session types, the same on
  * 0.2.1-rc.5 and 0.2.2-rc.1). It is read from the agent's own session events as they are appended,
- * never from the session log (decision 4.A).
+ * never from a host log (decision 4.A); Q05 reconciliation also reads the same agent Session's
+ * persisted `snapshotEvents()` at bind to align an admission whose queue settlement was lost.
  */
 export const HOST = Object.freeze({
   userMessage: 'user/message',
+  assistantMessage: 'assistant/message',
+  assistantAttempt: 'assistant/attempt',
   turnStart: 'turn/start',
   turnEnd: 'turn/end',
+  /** A crash-recovery synthetic `turn/end` (dsh-session `interruptedTurnClosers`), not a live turn end. */
+  turnInterrupted: 'interrupted',
   /** A turn took a pending message, `{agent, message, turn}`. */
   inboxClaimed: 'agent/inbox/claimed',
   /** A message was inserted into an Agent's pending inbox, `{agent, message}` (L00 tracking). */

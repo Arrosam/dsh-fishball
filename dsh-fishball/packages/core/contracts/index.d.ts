@@ -147,9 +147,20 @@ export interface FishballInstance extends FishballTargetBound {
    * non-boolean `restore` is `wake-invalid`.
    */
   readonly taskSessions?: {
+    /** S04a: deterministic reserved Session id of one item (`requestId`, `position`) of one host request; pure. */
+    reserve(request: { readonly requestId: string; readonly position: number }): { readonly sessionId: string }
     create(request: { readonly taskId: string; readonly brief: readonly TaskBriefBlock[] }): Promise<{ readonly sessionId: string; readonly handle: { readonly agent: { readonly id: string }; dispose(): Promise<void> } }>
     withdrawInput?(taskId: string): number
     restoreInput?(taskId: string, restore?: boolean): number
+    /**
+     * S04a: reentrant handoff of one journaled item under its reserved `sessionId` (`reserve` of the same
+     * `requestId`/`position`). It reads the actual Session store and history: an admitted brief (its exact
+     * message id, source and content in persisted `user/message` history) answers `admitted: true` without
+     * creating or resuming anything; otherwise it verifies the stored Session belongs to this task, binds the
+     * card idempotently, resumes that same Session (or creates it only when absent) and queues the brief once
+     * as its first input, answering `queued`. It never appends a second brief while one is admitted or pending.
+     */
+    ensure(request: { readonly taskId: string; readonly sessionId: string; readonly requestId: string; readonly position: number; readonly brief: readonly TaskBriefBlock[] }): Promise<{ readonly sessionId: string; readonly admitted: boolean; readonly state: 'admitted' | 'queued' }>
   }
   /**
    * Additive in v2 (bound task ids, DESIGN §41.1): register a tool of a task session's role. `tools` is
@@ -208,7 +219,7 @@ export type TaskBriefBlock = { readonly type: string; readonly [field: string]: 
  * `TASK_BRIEF.refusal`: the `code` of a rejected `taskSessions.create` (besides a port refusal's own code, passed
  * on unchanged, and DSH's creation errors).
  */
-export type TaskBriefRefusalCode = 'task-session-unavailable' | 'task-session-unbound' | 'task-brief-undelivered'
+export type TaskBriefRefusalCode = 'task-session-unavailable' | 'task-session-unbound' | 'task-brief-undelivered' | 'task-session-mismatch'
 
 /** `TASK_TOOL.refusal`: the `code` of a thrown `TaskToolRefusal`. */
 export type TaskToolRefusalCode = 'task-id-required' | 'task-not-owned'
@@ -351,6 +362,14 @@ export interface FishballTaskSessionPort extends FishballTaskPort {
    * sent, to name the task in main's silent copy of that question and answer. Optional: without it a copy's title is null.
    */
   taskTitle?(taskId: string): string | null
+  /**
+   * S04a: core verified that the task's first brief was admitted into its bound Session history (same message
+   * id, source and content as the journaled credential). The board settles that handoff item as admitted; a
+   * repeat or another pair writes nothing. Optional: without it the board settles on its next recovery check.
+   */
+  briefAdmitted?(args: { readonly taskId: string; readonly sessionId: string; readonly messageId: string }): Promise<
+    { readonly ok: true; readonly settled: boolean } | TaskPortRefusal
+  >
 }
 
 /** One question of a task's own card: the issuing task Session, its task, the card and the question (C04). */

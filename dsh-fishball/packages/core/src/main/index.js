@@ -67,8 +67,10 @@ import { isPluginNoticeFrom } from '../manager/notice-source.js'
 import { registerMessageTools } from '../manager/message-user.js'
 import { createManagerService, RETIRED_MAIL } from '../manager/service.js'
 import { createManagerSession } from '../manager/session.js'
-import { createTaskSessions } from '../manager/task-session.js'
+import { createCommitGate } from '../manager/commit-gate.js'
+import { createTaskSessionResumer, createTaskSessions } from '../manager/task-session.js'
 import { createTaskHandoff } from '../manager/task-handoff.js'
+import { TASK_BRIEF_GATE, createTaskBriefGate } from '../manager/task-brief-gate.js'
 import { createTaskModels } from '../manager/task-model.js'
 import { TASK_SESSIONS, createTaskSessionsMember } from '../manager/task-sessions-member.js'
 import { PENDING_REQUESTS, RequestScope, TaskRequestScope, watchPendingRequests } from '../manager/pending-requests.js'
@@ -184,6 +186,20 @@ export async function apply(ctx, config) {
   const archivedSession = (sessionId) => ctx.get(MAIN.workspaceRegistry)?.[MAIN.archivedSessions]?.includes(sessionId) === true
   // L00: the one admission decision every task-session input path reads (wake driver, schedule resolver, agent gate).
   const admission = createTaskAdmission({ port: taskPorts.port, archived: archivedSession })
+  // S04a: a task Session's brief must be admitted before any other input reaches it. The gate holds that Session's
+  // wake lane while armed and clears only on the persisted user/message credential; admission also settles the
+  // board's handoff journal through the held port (a failure there leaves the journal for the next recovery).
+  const briefGate = createTaskBriefGate({
+    logger: wakeLog,
+    onAdmitted(record) {
+      const held = taskPorts.port()
+      if (typeof held?.briefAdmitted === 'function') {
+        Promise.resolve().then(() => held.briefAdmitted({ taskId: record.taskId, sessionId: record.sessionId, messageId: record.messageId }))
+          .catch((error) => wakeLog?.warn(TASK_BRIEF_GATE.text.admittedFailed, codeOf(error)))
+      }
+      driver.recheck()
+    },
+  })
   // Q04: every hand-over to a task Session re-reads that lane's standing through the recipients (forward reference too).
   const driver = createWakeDriver({
     queue, now, activate: (target) => recipients.activate(target), logger: wakeLog, isDirectInput: channels.isDirect,
@@ -194,22 +210,28 @@ export async function apply(ctx, config) {
   const boardOpening = { isLive: () => false }
   const recipients = createWakeRecipients({
     driver, queue, port: taskPorts.port, activateMain: () => session.activate(), logger: wakeLog, boardStarting: () => boardOpening.isLive(),
-    archived: archivedSession, admission,
+    archived: archivedSession, briefPending: (sessionId) => briefGate.holding(sessionId), admission,
   })
   // L00: the DSH-level gates for input that does not pass the wake driver: native schedules, raw resume and input
   // already in a task Session's inbox.
   const taskGate = installTaskDeliveryGate(ctx, { admission, logger, driver })
   const service = createManagerService(ctx, { queue, turns: driver, channels, migration, journal })
+  // C05a: one gate serializes main's Clear switch (the recorded main-id rename) with a task round's formal send
+  // (storing its copies and committing its close), so the main a copy pins has a decidable order against the switch.
+  const commitGate = createCommitGate()
   // C05: main's silent copy of each task card round sent (asks/answer-copies.js). The question cards store the copies with
-  // the round they close (below); they are written into the main recorded at the send and join main's next natural step.
+  // the round they close (below); they are written into the main pinned at the send and join main's next natural step.
+  // C05a: a cold or retired target is written through its stored log without resuming its Agent (agentOf/openLog).
   const answerCopies = createAnswerCopies({
     known: () => questions.answerCopies(), mainOf: () => session.recordedId(), activateMain: () => session.activate(),
+    agentOf: (id) => ctx.get(QUESTION_CARD.services.agents)?.get?.(id),
+    openLog: (id, access) => ctx.get(WAKE.persistence).open(id, access),
     titleOf: (taskId) => taskPorts.port()?.taskTitle?.(taskId), idOf: (...parts) => digest(parts),
     flush: () => ctx.get(WAKE.persistence).flush(), logger,
   })
   let published
   const session = createManagerSession(ctx, {
-    setup: service.setup, model: () => setting('model'),
+    setup: service.setup, model: () => setting('model'), commitGate,
     prepareWake(live) {
       driver.prepare(live, MAIN_TARGET)
       questions.prepare(live)
@@ -252,17 +274,21 @@ export async function apply(ctx, config) {
     if (typeof sessionId !== 'string' || sessionId === '') return undefined
     return ctx.get(TASK_SESSIONS.services.agents)?.get?.(sessionId)
   }
+  const taskSessionOptions = {
+    model: () => session.currentModel(),
+    async setup(agentCtx, live, request) {
+      await service.setupTask(agentCtx, live, request)
+      briefGate.watch(agentCtx, live)
+      recipients.prepareTask(agentCtx, live)
+      briefGate.prepare(live)
+      await taskModels.follow(agentCtx, live)
+    },
+    published: recipients.publishTask,
+  }
   const taskSessions = createTaskSessionsMember(ctx, createTaskHandoff(ctx, {
-    sessions: createTaskSessions(ctx, {
-      model: () => session.currentModel(),
-      async setup(agentCtx, live, request) {
-        await service.setupTask(agentCtx, live, request)
-        recipients.prepareTask(agentCtx, live)
-        await taskModels.follow(agentCtx, live)
-      },
-      published: recipients.publishTask,
-    }),
+    sessions: { ...createTaskSessions(ctx, taskSessionOptions), ...createTaskSessionResumer(ctx, taskSessionOptions) },
     port: taskPorts.port,
+    gate: briefGate,
     logger,
   }), (taskId) => {
     // L00: a whole-task close suspends pending inbox input of the task's live Session before stopping anything; handed
@@ -274,7 +300,7 @@ export async function apply(ctx, config) {
     if (live === undefined) return 0
     return restore ? taskGate.restore(live) : taskGate.discard(live)
   })
-  ctx.effect(() => () => { driver.close(); session.close(); service.close() })
+  ctx.effect(() => () => { briefGate.close(); driver.close(); session.close(); service.close() })
   await service.start()
   const legacy = service.legacyJournal()
 
@@ -349,7 +375,7 @@ export async function apply(ctx, config) {
     // An answer's attachments are admitted for the Agent it goes to: the manager's (resumed on demand), or a task
     // Session's live Agent (a cold task Session is not resumed here: S05).
     resolveAgent: (id) => session.resolveAgent(id, () => ctx.get(QUESTION_CARD.services.agents)?.get(id)),
-    logger, waiting: () => waiting, managerSessionId: session.sessionId, copies: answerCopies,
+    logger, waiting: () => waiting, managerSessionId: session.sessionId, copies: answerCopies, commitGate,
     // Core's private directory under the profile home: it survives a restart.
     imageDirectory: path.join(ctx.get(QUESTION_IMAGE.profileService).home, ...QUESTION_IMAGE.directory),
     // The composer's images and files an answer carries (DSH's attachment and upload services, read on use).
