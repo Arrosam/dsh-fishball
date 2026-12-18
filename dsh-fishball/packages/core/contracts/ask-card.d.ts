@@ -64,13 +64,21 @@ export interface FishballQuestionReply {
   readonly answers: readonly { readonly id: string; readonly selected: readonly string[]; readonly custom?: string }[]
 }
 
-/** POST deck-close. Only the current manager's live round can release answers. */
+/**
+ * POST deck-close: the formal send of one issuer's live round (C02). `sessionId` names the Session that filed the
+ * round's cards (main's while it is the manager's, or a task's own Session while it is bound to that task), never the
+ * page's; `deckId` is that issuer's current round (`AskCardFrame.decks`). Only that round's held answers are released,
+ * on that Session's own wake lane.
+ */
 export interface FishballDeckClose {
   readonly sessionId: string
   readonly deckId: string
 }
 
-/** POST answer. Retry the identical body, including the same submissionId, on uncertain acceptance. */
+/**
+ * POST answer. Retry the identical body, including the same submissionId, on uncertain acceptance. Every card must be
+ * the round's issuer's (`sessionId`, and the card's task for a task's card); answers are held until that round closes.
+ */
 export interface FishballQuestionSend extends FishballDeckClose {
   readonly submissionId: string
   readonly cards: readonly FishballQuestionReply[]
@@ -86,11 +94,23 @@ type DeckAccepted = { readonly ok: true; readonly closed: boolean }
 export type FishballDeckResult = DeckAccepted | DeckRefusal
 export type FishballAnswerResult = (DeckAccepted & { readonly queued: true }) | DeckRefusal
 
+/** One issuer's current round (C02): main's (no `taskId`) or a task Session's. */
+export interface AskCardRound {
+  readonly sessionId: string
+  readonly taskId?: string
+  readonly deckId: string
+  /** Answers and skips held in this round, not yet sent. */
+  readonly queuedCount: number
+}
+
 /** Snapshot on the asks-only SSE route and the shared page stream's asks topic. */
 export interface AskCardFrame {
   readonly managerSessionId: string | null
+  /** Main's current round (also in `decks` while it has an open question or held answers). */
   readonly deckId: string | null
   /** Answers and skips held in the current round, not including previously closed rounds. */
   readonly queuedCount: number
+  /** Every current issuer's round with a listed open question or held answers, main's included (C02). */
+  readonly decks: readonly AskCardRound[]
   readonly cards: readonly FishballQuestionCard[]
 }

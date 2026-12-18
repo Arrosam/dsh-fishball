@@ -145,9 +145,14 @@ export function admittedAnswerBlocks(sessionId, content, { origin, source, key, 
  *   `createAnswerAttachments`), or the send's refusal; without it a send with attachments is refused
  * @param {(sessionId: string) => string | null} [options.taskOf] the board task a session is bound to now (task-tools.js
  *   `taskOf`), or null; without it no session is a task's, so no task card is current
+ * @param {(taskId: string, events: object[], sessionId: string) => Promise<void>} [options.enqueueForTask] the one entry
+ *   for a task's wakes (wake-queue/recipients.js `enqueueForTask`): a task round's answers and close go only through it,
+ *   onto that task Session's own lane with its delivery identity (C02); `sessionId` is the issuing Session the task's
+ *   binding must still name (main/index.js refuses otherwise); without it a task round is refused and nothing is written
  */
 export function createQuestionCards({ table, resolveAgent, ownsSession, queue, logger, waiting, managerSessionId, imageDirectory,
-  admitAttachments = async () => refusal(REFUSAL.operationFailed), taskOf = () => null }) {
+  admitAttachments = async () => refusal(REFUSAL.operationFailed), taskOf = () => null,
+  enqueueForTask = () => Promise.reject(new Error(Q.answerUnavailable)) }) {
   const listeners = new Set()
   const images = createImageStore(imageDirectory)
   const warnFailed = (error) => logger?.warn(ASK_LOG.commitFailed, Q.kind, codeOf(error))
@@ -207,6 +212,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     })
   }
   const projected = () => liveCards().map(({ card }) => card)
+  /** The projected cards of `sessionId`'s round: only main's are projected, so a task's round has none (C02). */
+  const projectedFor = (sessionId) => projected().filter((card) => card.sessionId === sessionId)
   function recordOf(cardId, live = projected()) {
     const stored = table.get(cardId)
     if (stored && !stored.source) return stored
@@ -227,6 +234,24 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   const initialDeck = (sessionId) => digest([Q.deck.source, sessionId])
   const currentDeck = (sessionId) => rounds.get(sessionId) ?? initialDeck(sessionId)
   const currentSession = (sessionId) => ownsSession(sessionId) && managerSessionId?.() === sessionId
+  /**
+   * The issuer whose round `sessionId` names now (C02): main's while that Session is the manager's, a task's while its
+   * Session is bound to a task (taskOf); else undefined. A round is always one issuing Session's, so an answer goes to
+   * the Session that asked, never to the page's (main's) identity; every card of a send must be this issuer's.
+   */
+  function issuerOfSession(sessionId) {
+    if (currentSession(sessionId)) return { sessionId }
+    const taskId = taskOf(sessionId)
+    return nonBlank(taskId) ? { sessionId, taskId } : undefined
+  }
+  /** Whether `issuer` still issues `sessionId`'s round, read again after an await (attachment admission). */
+  const stillIssuer = (issuer) => {
+    const now = issuerOfSession(issuer.sessionId)
+    return now !== undefined && sameIssuer(now, issuer)
+  }
+  // A task's round lives on that task Session's own lane (C02), so recovery and settlement read every lane, not only main's.
+  const laneOf = (target) => (typeof queue?.forTarget === 'function' ? queue.forTarget(target) : queue)
+  const lanes = () => (typeof queue?.targets === 'function' ? queue.targets().map(laneOf) : [queue].filter(Boolean))
   function rememberClose(round) {
     ended.add(roundKey(round))
     rounds.set(round.sessionId, digest(roundKey(round)))
@@ -246,18 +271,33 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       applied.add(receipt.seq)
     }
   }
-  for (const { origin, seq, payloadRef: ref } of [...(queue?.pending() ?? []), ...(queue?.unapplied() ?? []).flatMap(({ members }) => members)]) {
+  for (const { origin, seq, payloadRef: ref } of lanes().flatMap((lane) => [...lane.pending(), ...lane.unapplied().flatMap(({ members }) => members)])) {
     if (origin === WAKE_ORIGIN.deckClose) markers.push({ ...ref, seq })
     if (origin === WAKE_ORIGIN.cardAnswer && !applied.has(seq)) rememberAnswer(ref)
   }
   markers.sort((a, b) => a.seq - b.seq).forEach(rememberClose)
 
   const held = (round) => [...claims.values()].filter((ref) => roundKey(ref) === roundKey(round))
+  /** An issuer's current round as the frame names it: its issuer, round id and the answers and skips it holds (deck). */
+  function roundOf(issuer) {
+    const deckId = currentDeck(issuer.sessionId)
+    return { ...issuer, deckId, queuedCount: held({ sessionId: issuer.sessionId, deckId }).length }
+  }
+  /**
+   * Main's round as before (`deckId`, `queuedCount`), and `decks` (C02): the round of every current issuer, main's
+   * included, with a listed open question or answers held in its current round, so a held answer can be looked up and a
+   * client learns the round id it answers and closes a task's cards under.
+   */
   function deck() {
     const sessionId = managerSessionId?.()
-    if (!sessionId || !ownsSession(sessionId)) return { deckId: null, queuedCount: 0 }
-    const deckId = currentDeck(sessionId)
-    return { deckId, queuedCount: held({ sessionId, deckId }).length }
+    const main = sessionId && ownsSession(sessionId) ? roundOf({ sessionId }) : { deckId: null, queuedCount: 0 }
+    const open = new Set(visibleRecords().filter((record) => pendingOf(record).length > 0).map((record) => record.sessionId))
+    const decks = [...new Set([...open, ...[...claims.values()].map((ref) => ref.sessionId)])].flatMap((id) => {
+      const issuer = issuerOfSession(id)
+      const round = issuer === undefined ? undefined : roundOf(issuer)
+      return round !== undefined && (open.has(id) || round.queuedCount > 0) ? [round] : []
+    })
+    return { deckId: main.deckId, queuedCount: main.queuedCount, decks }
   }
   const claimedAnswers = ({ sessionId, cardId, outbox = [] }) => [
     ...outbox.flatMap(({ answers }) => answers), // Legacy claims until recovery.
@@ -366,27 +406,37 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     }
     if (sources.some((source) => !waiting?.()?.questionSource(source))) return false
     const removing = new Set(proposed.map(claimId))
-    // Only the round's own session's questions hold its close: a task's pending card is not answered from this deck (C01).
+    // Only the round's own issuer's questions hold its close: each issuer has its own round (C02), so another's pending card neither holds nor completes it.
     return !visibleRecords(live).some((record) => record.sessionId === round.sessionId && pendingOf(record)
       .some(({ id }) => !removing.has(claimId({ sessionId: round.sessionId, cardId: record.cardId, questionId: id }))))
   }
 
+  /**
+   * Queues a round's inputs on its issuer's own lane (C02): main's on main's lane as before; a task's only through
+   * `enqueueForTask`, which addresses the task's bound Session (the board's one binding pair, the same one `taskOf` read)
+   * and stamps the task's delivery identity, so the driver re-checks binding and generation at hand-over (Q04) and the
+   * answers never reach main.
+   */
+  const enqueueFor = (issuer, inputs) => (issuer.taskId === undefined ? queue.enqueue(inputs) : enqueueForTask(issuer.taskId, inputs, issuer.sessionId))
+
   // The marker, not an independent pending flag, releases the whole round. The queue's one
-  // append is the transaction: never publish a partial multi-card submission or a close alone.
-  async function commitRound(round, events, finish) {
+  // append is the transaction: never publish a partial multi-card submission or a close alone. An explicit close and
+  // the close a last answer completes both commit here.
+  async function commitRound(issuer, round, events, finish) {
     const inputs = [...events]
     if (finish) inputs.push({ origin: WAKE_ORIGIN.deckClose, source: Q.deck.source, key: roundKey(round),
       wake: true, summary: Q.deck.markerSummary, payloadRef: round })
-    await queue.enqueue(inputs)
+    await enqueueFor(issuer, inputs)
     for (const event of events) rememberAnswer(event.payloadRef)
     if (finish) rememberClose(round)
     publish()
   }
 
   async function finishIfComplete(sessionId) {
-    if (!currentSession(sessionId)) return
+    const issuer = issuerOfSession(sessionId)
+    if (issuer === undefined) return
     const round = { sessionId, deckId: currentDeck(sessionId) }
-    if (held(round).length && completeRound(round, projected())) await commitRound(round, [], true)
+    if (held(round).length && completeRound(round, projectedFor(sessionId))) await commitRound(issuer, round, [], true)
   }
 
   function closeDeck(body) {
@@ -394,21 +444,23 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     const { sessionId, deckId } = body
     const round = { sessionId, deckId }
     return run(async () => {
-      if (!currentSession(sessionId)) return expired()
+      const issuer = issuerOfSession(sessionId)
+      if (issuer === undefined) return expired()
       if (ended.has(roundKey(round))) return { ok: true, closed: true }
       if (currentDeck(sessionId) !== deckId) return expired()
       if (!held(round).length) return { ok: true, closed: false }
-      await commitRound(round, [], true)
+      await commitRound(issuer, round, [], true)
       return { ok: true, closed: true }
     })
   }
 
-  function checkCards(sessionId, cards, live) {
+  /** Each card of a send, item by item: the round's own `issuer`'s (C02), at its offered version, with open questions only. */
+  function checkCards(issuer, cards, live) {
     const checked = []
     for (const { cardId, version, answers: input } of cards) {
       const record = recordOf(cardId, live)
       if (!record || record.deckId !== undefined) return refusal(table.get(cardId)?.source ? REFUSAL.expired : SEAM_TARGETS.refusal.unknownTarget)
-      if (record.sessionId !== sessionId) return expired()
+      if (!sameIssuer(record, issuer)) return expired()
       if (record.settled) {
         if (Array.isArray(input) && input.some(answer => record.withdrawnIds?.includes(answer?.id))) return expired()
         return refusal(REFUSAL.alreadySettled)
@@ -420,7 +472,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       for (const answer of answers) {
         if (record.withdrawnIds?.includes(answer.id)) return expired()
         if (!open.has(answer.id)) return refusal(REFUSAL.alreadySettled)
-        checked.push({ record, answer, sessionId, cardId, version, questionId: answer.id })
+        checked.push({ record, answer, sessionId: issuer.sessionId, cardId, version, questionId: answer.id })
       }
     }
     return { ok: true, members: checked }
@@ -440,7 +492,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   }
 
   /** Accept one immutable submission. An exact retry, even after admission/compaction, returns
-   * its original result without resolving an expired upload or touching the next round. */
+   * its original result without resolving an expired upload or touching the next round. `sessionId` names the round's
+   * issuing Session (C02), main's or a task's, and every card must be that issuer's; the answers go to its lane only. */
   function answer(body) {
     if (!validRound(body) || !nonBlank(body.submissionId)) return Promise.resolve(invalid())
     const { sessionId, deckId, submissionId, cards, attachments } = structuredClone(body)
@@ -449,23 +502,25 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     const round = { sessionId, deckId }
     const requestHash = digest([round, cards, parts])
     return run(async () => {
-      if (!currentSession(sessionId)) return expired()
+      const issuer = issuerOfSession(sessionId)
+      if (issuer === undefined) return expired()
       const retry = submissions.get(retryId({ sessionId, submissionId }))
       if (retry) return retry.requestHash === requestHash ? accepted(retry.closed) : refusal(REFUSAL.alreadySettled)
       if (deckId !== currentDeck(sessionId)) return expired()
-      let live = projected()
-      let checked = checkCards(sessionId, cards, live)
+      let live = projectedFor(sessionId)
+      let checked = checkCards(issuer, cards, live)
       if (!checked.ok) return checked
       let admission = NO_ATTACHMENTS
       if (parts.length) {
+        // Admitted for the issuing Session's own Agent: the one the answer is delivered to.
         const agent = await resolveAgent(sessionId)
-        if (agent?.id !== sessionId || !currentSession(sessionId)) return expired()
+        if (agent?.id !== sessionId || !stillIssuer(issuer)) return expired()
         admission = await admitAttachments(agent, parts)
         if (!admission.ok) return refusal(admission.code)
-        if (!currentSession(sessionId)) return expired()
+        if (!stillIssuer(issuer)) return expired()
         // Projected questions can change during upload, independently of the card writer.
-        live = projected()
-        checked = checkCards(sessionId, cards, live)
+        live = projectedFor(sessionId)
+        checked = checkCards(issuer, cards, live)
         if (!checked.ok) return checked
       }
       const providers = providersOf(sessionId, live)
@@ -473,15 +528,25 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       const submission = { deckId, submissionId, requestHash, closed: finish, providers }
       const events = checked.members.map((member, index, all) => answerEvent(member, submission,
         index === all.length - 1 ? admission.content : NO_ATTACHMENTS.content))
-      await commitRound(round, events, finish)
+      await commitRound(issuer, round, events, finish)
       return accepted(finish)
     })
   }
 
-  const isCurrent = ({ payloadRef }) => !closed && ownsSession(payloadRef.sessionId)
-  async function settleAnswer({ seq, key, summary, payloadRef }, outcome) {
+  /**
+   * Whether a round's records of `sessionId` may be handed over (C02): main's recorded Session, as before (also before
+   * it is published), or a Session bound to a task; the task lane's own standing (Q04) re-checks the binding and
+   * generation at every hand-over and admission.
+   */
+  const issuesRecords = (sessionId) => ownsSession(sessionId) || nonBlank(taskOf(sessionId))
+  const isCurrent = ({ payloadRef }) => !closed && issuesRecords(payloadRef.sessionId)
+  async function settleAnswer({ seq, key, summary, payloadRef, target }, outcome) {
     const { sessionId, submissionId, cardId, questionId, version, answer, projected, requestHash, closed: finished } = payloadRef
-    if (applied.has(seq) || !ownsSession(sessionId)) return
+    // A retired manager's outcome is not applied (as before). A task lane's outcome always is: it was admitted or
+    // dismissed in its own Session (Q04 checked that identity), and it touches only that Session's own card. Its binding
+    // is not read here: a replay at start can run before the board registers its port, and an outcome resolved
+    // unapplied would be dropped for good, leaving the question open to a second answer after the next restart.
+    if (applied.has(seq) || (target?.sessionId === undefined ? !ownsSession(sessionId) : target.sessionId !== sessionId)) return
     const stored = table.get(cardId)
     const record = projected ? { ...(stored?.sessionId === sessionId ? stored : {}), ...projected, cardId, sessionId } : stored
     if (!record || record.sessionId !== sessionId || record.settled) throw new Error(Q.malformed)
@@ -502,7 +567,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     applied.add(seq)
     // Snapshots can read between writes even without a change notification. Keep
     // dismissed answers claimed until the whole return is durable, then expose it once.
-    const entry = queue.unapplied().find(({ members }) => members.some(member => member.seq === seq))
+    const entry = laneOf(target).unapplied().find(({ members }) => members.some(member => member.seq === seq))
     const answers = entry?.members.filter(member => member.origin === WAKE_ORIGIN.cardAnswer) ?? []
     const returning = entry?.outcome === WAKE_STORE.outcome.dismissed
     if (!returning) claims.delete(claimId(payloadRef))

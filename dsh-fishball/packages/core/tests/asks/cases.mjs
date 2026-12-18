@@ -159,7 +159,10 @@ export function registerAskCases() {
     assert.deepEqual(await stream.next(), { managerSessionId: FIXTURE.managerSession, ...w.questions.deck(), cards: [] })
     const cardId = await w.ask(Q.headed)
     const frame = await stream.next()
-    assert.deepEqual(Object.keys(frame).sort(), ['cards', 'deckId', 'managerSessionId', 'queuedCount'])
+    // C02: the frame also carries `decks`, one entry per current issuer with an open listed question or staged answers;
+    // here only main's own round (no taskId), mirroring the frame's main deckId with nothing staged.
+    assert.deepEqual(Object.keys(frame).sort(), ['cards', 'deckId', 'decks', 'managerSessionId', 'queuedCount'])
+    assert.deepEqual(frame.decks, [{ sessionId: FIXTURE.managerSession, deckId: frame.deckId, queuedCount: 0 }])
     assert.deepEqual(frame.cards.map((c) => [c.kind, c.cardId]), [[CARD.kind, cardId]])
     await w.withdraw(cardId)
     assert.deepEqual((await stream.next()).cards, [])
