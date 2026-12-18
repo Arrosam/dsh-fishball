@@ -278,6 +278,20 @@ neither its requests nor its first one after a compaction carry another card.
 
 **Report navigation (split task U13).** The report on a card is its own native button, outside the card's quote action: Enter or Space opens it, a click stops at the entry and never quotes the task. The browser first asks `GET /api/fishball-taskboard/task-session?taskId=<taskId>` (owner-only connection.fetch, `service.js` `taskSession`), which reads only that card's committed `taskSessionId` from the board document and answers `{ok: true, taskId, sessionId}`; a missing/blank task id is 400 `invalid-input`, and an unknown card or a card without a current task-session binding is 409 `TASK_SESSION_UNAVAILABLE`. Nothing is located from work sessions, task titles or report text, and a refusal or failed lookup shows one outcome line and changes no session. Only the latest click's answer is used, and an unmounted board ignores it. The verified `{taskId, sessionId}` is passed to fishball-page's client service `fishballPageView.openTask`; it is a separate approved target, never the manager id. The page reuses `ctx.uiWorkspace.openSession`, supersedes any earlier pending selection, and marks the page ready only when the gate is protected and the actually displayed session is either the manager or that approved task session (`data-fishball-main-view` marks the manager view). Approved task views keep DSH's native conversation presentation and composer; the main-only process hiding, history-preview hiding and manager chat filters do not apply there. A task session is never registered as main, and the board tab and its header entry remain main-only. The page's explicit return to main (its Fishball footer control, or any selection of the manager) clears the approved target and reuses the manager selection and history subscription. Acceptance of the browser navigation and direct send is deferred to the batch run with U12's report rendering.
 
+**Completed-work answers (split task L13).** Main answers questions about completed or dropped work from the
+task record alone. `taskboard_read`/`boardView` carry the brief, owner words, note, latest report, activity and an
+approved task's `approvedReview: {whatToReview, howToVerify}`; the card view strips `taskSessionId`, pending
+`review`, `everAttached` and `statusAt` and lists only active work sessions, so a closed card carries no
+task-session binding or transcript. The dynamic prompt context (`registerPrompt`) renders only live board data
+(armed watches, unresolved dependency hooks, open feedback answers), never session history. The main guide
+(`src/prompt.js`) and the core main persona (`dsh-fishball/packages/core/src/persona.js`) tell main to answer from
+the record, say plainly when a requested detail (raw tool output, command output, transcript) is missing, not
+guess, and never read/list/search session history, unarchive or resume the archived session, reopen the task, or
+message its session to recover it; only the owner's Reopen resumes it. These are read-only boundaries: asking
+main changes no board state, queues no wake or turn, leaves a closed task `done`/`dropped` with its committed
+`taskSessionId` and archive unchanged, and keeps ordinary board queries. Runtime marker isolation (L13-1…3) is
+deferred to the batch session.
+
 **Own block (split task B03).** `taskboard_block_own {taskId, block: {reason, hook}, expectedVersion?}` blocks the
 caller's own card, never another: the outer `taskId` is the guard's, `block.hook.taskId` only names the task waited
 for, and `status` or `id` is `invalid-input`. The hook is exactly one `{kind: "time", at}` (a future instant, ISO with
