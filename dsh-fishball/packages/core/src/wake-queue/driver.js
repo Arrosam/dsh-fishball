@@ -584,7 +584,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       const taskStanding = standingOf(lane)
       const blocked = taskStanding.state === STANDING.retired
         || (taskStanding.state === STANDING.held && taskStanding.reason !== WAKE_DRIVER.inputAllowedHeldReason)
-      if (blocked) {
+      if (blocked && decision.messages.some(hasInput)) {
         warn(WAKE_DRIVER.log.withheld, decision.messages[0]?.id ?? '-', taskStanding.reason ?? WAKE_DRIVER.identityChanged)
         return WAKE_DRIVER.reject
       }
@@ -944,25 +944,32 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       pruneLane(lane)
     },
     /**
-     * L00: withdraw a task Session's pending undelivered input (its next-turn/next-step inbox) as delivery-retired:
-     * a message this lane handed is settled with `REASON.deliveryRetired`, never as a user Stop; any other pending
-     * input (a schedule or a direct message already in the inbox) is removed from the inbox. Returns how many were removed.
+     * L00: suspend a task Session's pending undelivered input (its next-turn/next-step inbox) without admitting it.
+     * A message this lane handed is removed from the inbox silently and returned to the lane's pending set with its
+     * stored deadline (the Q04 held contract: never dismissed as a user Stop, so a refused/overtaken close keeps it);
+     * any other pending input (a schedule notice, a restored copy or a direct message already in the inbox) is removed.
+     * `match(messageId)` limits which pending messages are suspended. Returns how many were removed.
      */
-    withdrawInbox(agent) {
+    suspendInbox(agent, match = () => true) {
       const lane = existingLaneOf(agent)
       let removed = 0
       for (const message of restoredMessages(agent)) {
+        if (!match(message.id)) continue
         if (lane !== undefined && lane.frozen.has(message.id)) {
           if (!handover.removeCopy(agent, message.id)) continue
           const seqs = lane.queue.members(message.id).map(({ seq }) => seq)
           forgetMessage(lane, message.id)
-          if (seqs.length > 0) dismiss(lane, message.id, seqs, REASON.deliveryRetired)
+          if (seqs.length > 0) giveBack(lane, message.id, seqs)
           removed++
           continue
         }
         try { if (agent.inbox.remove(message.id)) removed++ } catch { /* a rejected copy stays for the pre-step gate */ }
       }
       return removed
+    },
+    /** Whether this driver holds a lane for `agent` (L00: its lane applies admission at pre-step; another gate does not). */
+    tracks(agent) {
+      return existingLaneOf(agent) !== undefined
     },
     /** Calls `listener(ManagerTurnEnd)` off the publication stack for every turn end of the target's bound session. Returns the unsubscribe. */
     onTurnEnd(listener, target = MAIN_TARGET) {

@@ -6,22 +6,31 @@
  * the board preset, bound to that card and given its brief; no other plugin may create one (the owner's decision
  * 2026-12-18: board-only, as boardQueue).
  */
+import { WAKE_REFUSAL } from 'fishball-shared/wake-source'
 import { boardCallerOf } from '../wake-queue/board.js'
 import { NOTICES, observeProducers } from '../wake-queue/notices.js'
+import { wakeRefusal } from '../wake-queue/store.js'
 
-export const TASK_SESSIONS = Object.freeze({ member: 'taskSessions', create: 'taskSessions.create' })
+export const TASK_SESSIONS = Object.freeze({
+  member: 'taskSessions', create: 'taskSessions.create', withdrawInput: 'taskSessions.withdrawInput',
+  services: Object.freeze({ agents: 'agents' }),
+})
 
 /**
  * @param {object} ctx - core main's row context (caller tracing).
  * @param {{create(request: {taskId: string, brief: object[]}): Promise<{sessionId: string, handle: object}>}} handoff
  *   - task-handoff.js createTaskHandoff.
- * @returns {Readonly<{create(request: {taskId: string, brief: object[]}): Promise<{sessionId: string, handle: object}>}>}
+ * @param {(taskId: string) => number} [withdrawInput] - L00: suspends the task Session's pending inbox input for a
+ *   whole-task close (main/index.js composes it with the wake driver); default removes nothing.
+ * @returns {Readonly<{create(request: {taskId: string, brief: object[]}): Promise<{sessionId: string, handle: object}>,
+ *   withdrawInput(taskId: string): number}>}
  *   `create` authenticates its traced caller as the board producer (board.js boardCallerOf) and
  *   refuses anything else `wake-invalid` before any Session exists; it passes only `taskId` and `brief`
  *   on (core chooses the directory), and answers the handoff's result (the handle's `dispose()` releases the
- *   task) or rejection.
+ *   task) or rejection. `withdrawInput` is board-only too: a blank task id is `wake-invalid`; it answers how many
+ *   pending inbox messages were suspended/removed (0 for a cold or unknown task Session).
  */
-export function createTaskSessionsMember(ctx, handoff) {
+export function createTaskSessionsMember(ctx, handoff, withdrawInput = () => 0) {
   observeProducers(ctx)
   const member = Object.freeze({
     [NOTICES.tracker]: NOTICES.trackerOptions,
@@ -30,6 +39,11 @@ export function createTaskSessionsMember(ctx, handoff) {
       // Not re-checked after creation: the handoff binds through the port held then, and disposes a Session it
       // cannot bind. Recovering a handoff a restart interrupted belongs to S04a/S05.
       return handoff.create({ taskId: request?.taskId, brief: request?.brief })
+    },
+    withdrawInput(taskId) {
+      boardCallerOf(ctx, member, this, TASK_SESSIONS.withdrawInput)
+      if (typeof taskId !== 'string' || taskId === '') throw wakeRefusal(WAKE_REFUSAL.invalid)
+      return withdrawInput(taskId)
     },
   })
   return member

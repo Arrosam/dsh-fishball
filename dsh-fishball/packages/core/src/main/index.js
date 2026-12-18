@@ -258,7 +258,14 @@ export async function apply(ctx, config) {
     }),
     port: taskPorts.port,
     logger,
-  }))
+  }), (taskId) => {
+    // L00: a whole-task close suspends pending inbox input of the task's live Session before stopping anything; queue
+    // work handed by the driver goes back to pending, and foreign parked input is removed.
+    const sessionId = taskPorts.port()?.taskSessionIdFor?.(taskId)
+    if (typeof sessionId !== 'string' || sessionId === '') return 0
+    const live = ctx.get(TASK_SESSIONS.services.agents)?.get?.(sessionId)
+    return live === undefined ? 0 : driver.suspendInbox(live)
+  })
   ctx.effect(() => () => { driver.close(); session.close(); service.close() })
   await service.start()
   const legacy = service.legacyJournal()

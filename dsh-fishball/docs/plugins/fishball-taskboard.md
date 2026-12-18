@@ -421,10 +421,14 @@ at each use: task, binding, generation, closing, closed and DSH-archived input i
 `absent`). The wake driver's standing uses it, and a task lane that is not current refuses even a direct
 owner input at pre-step. Host paths that bypass Fishball's queue pass the same gate
 (`dsh-fishball/packages/core/src/task-delivery-gate.js`): a non-admitted task Session fails at
-`agent/created` on raw resume, refuses `agent.send` (followup/steer/inject) before its inbox, rejects input
-already in the inbox at `agent/pre-step`, withdraws pending inbox input at turn end as `delivery-retired`,
-and refuses DSH's `schedule/resolve-agent` delivery without editing or deleting the schedule. Only a
-verified owner reopen (L07/L08) changes the board's open state and advances the generation.
+`agent/created` on raw resume, refuses `agent.send` (followup/steer/inject) before its inbox, records live
+inbox insertions by task identity and drops refused ones, rejects input already in a non-lane task Session's
+inbox at `agent/pre-step` without blocking a continuation step of an already-admitted turn, suspends pending
+inbox input at turn end (handed queue work returns to pending, parked foreign input is removed), removes
+restored old-generation input on an admitted reopened resume, and refuses DSH's `schedule/resolve-agent`
+delivery without editing or deleting the schedule. A whole-task close also calls the board-only
+`fishballInstance.taskSessions.withdrawInput(taskId)` before its first stop. Only a verified owner reopen
+(L07/L08) changes the board's open state and advances the generation.
 
 **Work task:**
 

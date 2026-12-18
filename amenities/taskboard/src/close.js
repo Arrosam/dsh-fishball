@@ -172,10 +172,15 @@ export function createCloseService({ board, instance, scheduler }) {
         marked = true
         await board.change((doc) => {
           const task = doc.tasks.find((item) => item.id === taskId)
-          return task === undefined ? {} : { doc: markClosing(doc, taskId, closeIdentity(task), board.now()) }
+          return task === undefined ? { operationId } : { doc: markClosing(doc, taskId, closeIdentity(task), board.now()), operationId }
         })
       }
       const withdrawal = select === undefined ? await withdrawCards(instance, board.read().tasks.find((task) => task.id === taskId)) : undefined
+      if (select === undefined) {
+        // L00: suspend the task Session's pending inbox input before the first stop (handed queue work returns to pending;
+        // parked foreign input is removed). Older cores have no member; the admission gates still refuse old input.
+        try { await instance()?.[HOST.taskSessions]?.withdrawInput?.(taskId) } catch { /* fail-closed gates still apply */ }
+      }
       const plan = closePlan(board.read(), taskId, select)
       for (const binding of plan) closingSessions.add(sessionKey(binding))
       const stopped = new Map()
@@ -203,7 +208,7 @@ export function createCloseService({ board, instance, scheduler }) {
       return { ...extra, ok: true, revision: done.revision, results, overtaken, ...(withdrawal === undefined ? {} : { withdrawal }) }
     } catch (error) {
       if (marked && !committed) {
-        try { await board.change((doc) => ({ doc: clearEarlyClosing(doc, taskId) })) } catch { /* the store's own failure is reported by the close's error */ }
+        try { await board.change((doc) => ({ doc: clearEarlyClosing(doc, taskId), operationId })) } catch { /* the store's own failure is reported by the close's error */ }
       }
       throw error
     } finally {

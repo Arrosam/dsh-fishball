@@ -31,6 +31,8 @@ export const TASK_ADMISSION = Object.freeze({
   }),
   errorName: 'TaskAdmissionRefusal',
   errorCode: 'task-admission-refused',
+  /** The contract's generation for a task that never recorded one (`TaskStanding`); only a formal reopen advances it. */
+  firstGeneration: 1,
   log: Object.freeze({
     refused: 'task delivery refused for session %s (%s)',
     inboxPurged: 'task session %s: %d input(s) removed while %s',
@@ -67,7 +69,7 @@ const isTaskSessionId = (sessionId) => typeof sessionId === 'string' && sessionI
 /**
  * @param options.port - `() => FishballTaskSessionPort|undefined`: the task port the board holds now.
  * @param options.archived - `(sessionId) => boolean`: whether DSH's workspace registry lists the Session archived.
- * @returns the admission boundary: `admitTask`, `admitSession`, `isTaskSession`.
+ * @returns the admission boundary: `admitSession`, `isTaskSession`.
  */
 export function createTaskAdmission({ port, archived = () => false }) {
   const heldPort = () => { try { return port() } catch { return undefined } }
@@ -84,10 +86,9 @@ export function createTaskAdmission({ port, archived = () => false }) {
     if (sessionId === null || sessionId === undefined) return false
     try { return archived(sessionId) === true } catch { return undefined }
   }
-  function judge(taskId, task, { sessionId, bindingId, generation } = {}) {
+  function judge(taskId, task, { sessionId, generation } = {}) {
     const identity = { taskId, bindingId: task.taskSessionId ?? null, generation: task.generation }
     if (sessionId !== undefined && task.taskSessionId !== sessionId) return refused(TASK_ADMISSION.reason.bindingChanged, identity)
-    if (bindingId !== undefined && task.taskSessionId !== bindingId) return refused(TASK_ADMISSION.reason.bindingChanged, identity)
     if (task.closing === true) return refused(TASK_ADMISSION.reason.closing, identity)
     if (task.open !== true) return refused(TASK_ADMISSION.reason.closed, identity)
     const archivedState = archivedNow(task.taskSessionId ?? sessionId)
@@ -95,12 +96,6 @@ export function createTaskAdmission({ port, archived = () => false }) {
     if (archivedState) return refused(TASK_ADMISSION.reason.archived, identity)
     if (generation !== undefined && task.generation !== generation) return refused(TASK_ADMISSION.reason.generationChanged, identity)
     return admitted(taskId, task)
-  }
-  /** Admit one input named by its task, binding and generation (generation optional for inputs without one). */
-  function admitTask(taskId, options = {}) {
-    if (!isTaskId(taskId)) return refused(TASK_ADMISSION.reason.unbound)
-    const found = standingOf(taskId)
-    return found.error === undefined ? judge(taskId, found.task, options) : refused(found.error)
   }
   /** Whether `sessionId` is a task Session (bound to a task now, or still carrying the task-session prefix). */
   function isTaskSession(sessionId) {
@@ -130,5 +125,5 @@ export function createTaskAdmission({ port, archived = () => false }) {
     if (found.error !== undefined) return refused(found.error, { taskId })
     return judge(taskId, found.task, { sessionId, generation })
   }
-  return Object.freeze({ admitTask, admitSession, isTaskSession })
+  return Object.freeze({ admitSession, isTaskSession })
 }
