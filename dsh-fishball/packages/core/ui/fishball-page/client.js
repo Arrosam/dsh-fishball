@@ -199,13 +199,19 @@ window.__ModuleLoader__.load({
       tickMs: 20, msPerSecond: 1000,
       minElapsedMs: 0, fullProgress: 1, fullOpacity: 1,
       reducedQuery: '(prefers-reduced-motion: reduce)', motionQuery: '(prefers-reduced-motion: no-preference)',
-      // An inline style value that hands the property back to the stylesheet, and the float-in offset's unit.
-      clearStyle: '', transformUnit: 'px',
+      // The float-in offset's unit; the fade is linear over fadeForSeconds, as the deck's float-in.
+      transformUnit: 'px', fadeEasing: 'linear',
     })
     const BUBBLE_MOTION = Object.freeze({
       ...SURFACE,
       change: Object.freeze({ replace: 'replace', prepend: 'prepend', append: 'append' }),
       enteringAttr: 'data-fishball-entering',
+      clearStyle: '',
+    })
+    /** SURFACE's float-in as Web Animation keyframes: the fade and the spring-eased rise. */
+    const FLOAT_IN = Object.freeze({
+      fade: Object.freeze([{ opacity: 0 }, { opacity: SURFACE.fullOpacity }]),
+      rise: Object.freeze([{ transform: `translateY(${SURFACE.dyPx}${SURFACE.transformUnit})` }, { transform: `translateY(0${SURFACE.transformUnit})` }]),
     })
     // Classic page scripts cannot import fishball-shared/wake-source. Mirror only the v1
     // projection vocabulary and assembleWake's model-only context header (wake-queue/notices.js).
@@ -419,6 +425,20 @@ window.__ModuleLoader__.load({
     const springEase = `linear(${Array.from({ length: samples + 1 }, (_, i) =>
       i === samples ? SURFACE.fullProgress : dampedSpring(i * SURFACE.ms / samples / SURFACE.msPerSecond, SURFACE)).join()})`
     const springTiming = `${SURFACE.ms}ms ${springEase}`
+    /**
+     * SURFACE's float-in on the elements as one motion, through Web Animations (as the removal
+     * departure): no inline style and no page timer, so the shortcut gate's waits stay purely
+     * event-driven, and cancelling returns the elements to the stylesheet at once. Only these
+     * elements move: no remount, so focus, the live region and their children stay as they are.
+     * Returns its stopper.
+     */
+    function floatIn(elements) {
+      const animations = elements.filter(element => element?.animate).flatMap(element => [
+        element.animate(FLOAT_IN.fade, { duration: SURFACE.fadeForSeconds * SURFACE.msPerSecond, easing: SURFACE.fadeEasing }),
+        element.animate(FLOAT_IN.rise, { duration: SURFACE.ms, easing: springEase }),
+      ])
+      return () => { for (const animation of animations) animation.cancel() }
+    }
     /** Whether a node is actually painted for the owner, as a removal's departure requires. */
     const painted = node => node.checkVisibility?.(REMOVAL.visibility) && !document.hidden
     /**
@@ -1140,37 +1160,22 @@ window.__ModuleLoader__.load({
         onStop()
       }
     }
-    /**
-     * The live-change float-in (SURFACE) on the elements' own inline opacity and transform, as one
-     * motion; both are handed back to the stylesheet when it ends or is stopped, then onFinish runs.
-     * Only these elements move: no remount, so focus, selection and their children stay as they are.
-     */
-    function floatIn(elements, onFinish) {
-      const targets = elements.filter(element => element?.style)
-      const finish = () => {
-        for (const element of targets) {
-          element.style.opacity = SURFACE.clearStyle
-          element.style.transform = SURFACE.clearStyle
-        }
-        onFinish?.()
-      }
-      return runMotion(SURFACE.ms, (t) => {
-        const opacity = String(Math.min(SURFACE.fullOpacity, t / SURFACE.fadeForSeconds))
-        const transform = `translateY(${SURFACE.dyPx * (SURFACE.fullProgress - dampedSpring(t, SURFACE))}${SURFACE.transformUnit})`
-        for (const element of targets) {
-          element.style.opacity = opacity
-          element.style.transform = transform
-        }
-      }, finish, finish)
-    }
     /** Animate only the outer bubble wrapper once; leave Markdown children untouched. */
     function animateBubbleEnter(element, onFinish) {
       if (!element?.style) return () => {}
-      element.setAttribute?.(BUBBLE_MOTION.enteringAttr, BUBBLE_MOTION.clearStyle)
-      return floatIn([element], () => {
+      const finish = () => {
+        element.style.opacity = BUBBLE_MOTION.clearStyle
+        element.style.transform = BUBBLE_MOTION.clearStyle
         element.removeAttribute?.(BUBBLE_MOTION.enteringAttr)
         onFinish?.()
-      })
+      }
+      element.setAttribute?.(BUBBLE_MOTION.enteringAttr, BUBBLE_MOTION.clearStyle)
+      return runMotion(BUBBLE_MOTION.ms, (t) => {
+        const opacity = Math.min(BUBBLE_MOTION.fullOpacity, t / BUBBLE_MOTION.fadeForSeconds)
+        const offset = BUBBLE_MOTION.dyPx * (BUBBLE_MOTION.fullProgress - dampedSpring(t, BUBBLE_MOTION))
+        element.style.opacity = String(opacity)
+        element.style.transform = `translateY(${offset}${BUBBLE_MOTION.transformUnit})`
+      }, finish, finish)
     }
     /**
      * Per-session bubble entrance tracker: seeds a baseline from the history snapshot and rebuilds
@@ -1463,14 +1468,25 @@ window.__ModuleLoader__.load({
       // DSH starts with the browser language, then adopts the saved child preference from this
       // form. A match before that first read (e.g. browser en, saved zh) is only provisional.
       const form = ctx.configForms.get(CONTINUATION.lang.settingsNamespace)
-      if (form.getSnapshot().value !== undefined) return settle()
-      const unsubscribe = form.subscribe(() => {
-        if (form.getSnapshot().value === undefined) return
-        unsubscribe()
-        settle()
-      })
-      own(unsubscribe)
+      if (formRead(form)) return settle()
+      own(onFirstRead(form, settle))
       apply()
+    }
+
+    /**
+     * Whether DSH has read a config form's value. Like DSH's own locale adoption (which returns
+     * while the value is undefined), this waits for a value: should the locale form never load one,
+     * the admission continuation stays provisional and no language swap is animated.
+     */
+    const formRead = form => form.getSnapshot().value !== undefined
+    /** Call onRead once, at the first notification with a value; returns the unsubscriber. */
+    function onFirstRead(form, onRead) {
+      const unsubscribe = form.subscribe(() => {
+        if (!formRead(form)) return
+        unsubscribe()
+        onRead()
+      })
+      return unsubscribe
     }
 
     // Producer contract (fishball-core src/session/route.js): document-relative, native cookie auth, no-store.
@@ -1868,8 +1884,7 @@ window.__ModuleLoader__.load({
     function mountLanguageSwaps(ctx) {
       const swaps = createCell(LANGUAGE_SWAPS.none)
       const form = ctx.configForms.get(CONTINUATION.lang.settingsNamespace)
-      const read = () => form.getSnapshot().value !== undefined
-      let restoring = !read()
+      let restoring = !formRead(form)
       let copy = pageText(ctx.locale.getLocale())
       const stopLocale = ctx.locale.subscribe(() => {
         const next = pageText(ctx.locale.getLocale())
@@ -1877,16 +1892,10 @@ window.__ModuleLoader__.load({
         copy = next
         if (!restoring) swaps.set(swaps.get() + LANGUAGE_SWAPS.step)
       })
-      let stopForm = null
-      if (restoring) {
-        stopForm = form.subscribe(() => {
-          if (!read()) return
-          // DSH's adoption and applyLanguage's settle publish synchronously inside this same
-          // notification, in subscription order; ending restoration a microtask later covers both
-          // whichever of the form's listeners runs first.
-          queueMicrotask(() => { restoring = false; stopForm?.(); stopForm = null })
-        })
-      }
+      // DSH's adoption and applyLanguage's settle publish synchronously inside the form's first
+      // notification with a value, in subscription order; ending restoration a microtask later
+      // covers both whichever of the form's listeners runs first.
+      const stopForm = restoring ? onFirstRead(form, () => queueMicrotask(() => { restoring = false })) : null
       return Object.freeze({ swaps, dispose: () => { stopLocale(); stopForm?.(); swaps.clear() } })
     }
     /** One stopper for several motions that make up one change. */
@@ -2058,6 +2067,8 @@ window.__ModuleLoader__.load({
         own(mountSheet(ctx, drawerBar))
         // Stable across renders, so React subscribes once; LocaleRuntime methods need `this`.
         const locale = { subscribe: listener => ctx.locale.subscribe(listener), get: () => ctx.locale.getLocale() }
+        /** Row 9: the element in `ref` floats in once per live substitution of the page's copy. */
+        const useLanguageSwap = ref => useLiveChange(useCell(language.swaps), () => floatIn([ref.current]))
         /**
          * One page control in the sidebar, drawn as DSH draws the sidebar's own: in the wide column
          * a row with its icon and name; in the rail and the bar the icon alone, named by `label`
@@ -2086,18 +2097,19 @@ window.__ModuleLoader__.load({
           const state = useCell(gate)
           const narrow = useNarrow()
           const theme = useCell(brandTheme)
-          const swaps = useCell(language.swaps)
           const footer = React.useRef(null)
           const status = navStatus(text, { starting: !answered, unavailable: lookupFailed || selectFailed || assigned === null, gate: state })
           const parts = () => Array.from(footer.current?.querySelectorAll(STATUS_PARTS) ?? [])
           // Row 7: a change of status kind or presence, never of its translated text. The new status
-          // and Retry float in where they stand (the live region stays the same node, so its text is
-          // announced once); a status that leaves recedes as row 5's footprint, which takes no click.
+          // and Retry float in where they stand (from one kind to another the live region stays the
+          // same node, so its new text is announced once, not re-inserted); a status that leaves
+          // recedes as row 5's footprint, which takes no click. Only a leaving status is measured.
           useLiveChange(status?.kind ?? null, (boxes) => status !== null ? floatIn(parts())
             : stopAll(boxes.map(box => departFootprint(box))),
-          () => parts().filter(painted).map(part => part.getBoundingClientRect()))
-          // Row 9: the entry's copy changes as one unit, whatever status it shows.
-          useLiveChange(swaps, () => floatIn([footer.current]))
+          () => status === null ? parts().filter(painted).map(part => part.getBoundingClientRect()) : [])
+          // Row 9: the entry's copy changes as one unit, whatever status it shows. A status change in
+          // the same commit (rare) also plays its own motion on its parts.
+          useLanguageSwap(footer)
           return h('div', { ref: footer, className: PAGE.css.footer, 'data-wide': wide ? '' : undefined },
             h(PageControl, { wide, kind: NAV.fishball, label: text.back, Icon: BRAND_ICON[theme], onClick: () => session.back() }),
             status === null ? null : h(React.Fragment, null,
@@ -2121,7 +2133,7 @@ window.__ModuleLoader__.load({
           const wide = ownerWide && !bar
           const text = useText(locale)
           const button = React.useRef(null)
-          useLiveChange(useCell(language.swaps), () => floatIn([button.current]))
+          useLanguageSwap(button)
           return h(PageControl, { wide, kind: NAV.settings, label: text.settings, Icon: IconSettingsOutlineRegular, controlRef: button,
             shortcutKeys: settingsShortcut?.keys, className: PAGE.settingsButton, 'aria-keyshortcuts': settingsShortcut?.aria,
             'aria-haspopup': 'dialog', 'aria-expanded': settingsOpen, onClick: openSettings })
