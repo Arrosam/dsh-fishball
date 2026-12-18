@@ -18,7 +18,8 @@
  * 5. the manager-scope contributions: every target's façade tools (namespaced, PLAN-MULTI §4.4), the
  *    message_user tool, the question tools, the private Skills and the turn-end reminder
  *    of undecided managed-session requests (manager/pending-requests.js), registered through X2 so
- *    they reach only the manager;
+ *    they reach only the manager; a task Session's own reminder of its workers' requests (W04) is
+ *    registered through the task setup;
  * 6. the routes (the target routes, the web callback, the question cards, the Quick access URL Test); the
  *    session route is its own row.
  *
@@ -65,7 +66,7 @@ import { createManagerService, RETIRED_MAIL } from '../manager/service.js'
 import { createManagerSession } from '../manager/session.js'
 import { createTaskSessions } from '../manager/task-session.js'
 import { TASK_SESSIONS, createTaskSessionsMember } from '../manager/task-sessions-member.js'
-import { PENDING_REQUESTS, watchPendingRequests } from '../manager/pending-requests.js'
+import { PENDING_REQUESTS, RequestScope, TaskRequestScope, watchPendingRequests } from '../manager/pending-requests.js'
 import { attachPrivateSkills } from '../manager/skills.js'
 import { createPageStream } from '../page/stream.js'
 import { STATUS_MODEL, createStatus } from '../status/index.js'
@@ -87,7 +88,7 @@ import { createMigration } from '../wake-queue/migration.js'
 import { NOTICES, observeProducers, NO_LEGACY_EVIDENCE, noticeRecord } from '../wake-queue/notices.js'
 import { createWakeQueue } from '../wake-queue/queue.js'
 import { createWakeRecipients } from '../wake-queue/recipients.js'
-import { MAIN_TARGET, openWakeStore, WAKE_STORE, wakeRefusal } from '../wake-queue/store.js'
+import { MAIN_TARGET, openWakeStore, taskTarget, WAKE_STORE, wakeRefusal } from '../wake-queue/store.js'
 import { Config, valueAt } from './config.js'
 import { openGeneratedId, saveGeneratedId } from './identity.js'
 import { MAIN } from './constants.js'
@@ -344,14 +345,30 @@ export async function apply(ctx, config) {
   // Each role's own schedules (F06): main's copies here; a task's in its task role setup (S03), behind the guard.
   ctx.effect(() => service.coreSetup.registerSetup(OWN_SCHEDULE.setupId, mountingTools(ownSchedules.mountMain)))
   ctx.effect(() => service.coreSetup.registerTaskSetup(OWN_SCHEDULE.setupId, mountingTools(ownSchedules.mountTask)))
-  // Undecided managed-session requests at a turn end: one reminder to Fishball, never the user. It
-  // names each target's callable answer tool, and leaves out requests an open card asks about.
-  ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.pendingRequests, (agentCtx, live) => {
-    watchPendingRequests({
-      agentCtx, agent: live, cards: () => questions.list(), onTurnEnd: driver.onTurnEnd, enqueueWake: queue.enqueue, logger,
-      targets: { list: () => targets?.service.list(), callTool: ports.callTool, toolName: (source, rawName) => targets?.toolName(source, rawName) },
-    })
-  }))
+  // Undecided managed-session requests at a turn end: one reminder to the Session that owns them, never the user. It
+  // names each target's callable answer tool, and leaves out requests an open card asks about. W04: a request is
+  // the task's whose active binding holds its worker on that target epoch (the rule W03 routes work events by), else
+  // main's; each role Session reminds only about its own, on its own lane.
+  const workerOwner = ({ targetId, endpointEpoch, sessionId }) => recipients.ownerOfWork({ sourceSessionId: sessionId, source: { targetId, endpointEpoch } })
+  /** The Session the board binds `taskId` to now, or undefined (no binding, or none readable). */
+  const taskSessionOf = (taskId) => {
+    try { return recipients.targetOfTask(taskId).sessionId } catch { return undefined }
+  }
+  /** One watcher of `live`'s turn ends on its own lane (`onTurnEnd`, `enqueueWake`), reminding about `scope`'s requests. */
+  const watchRequests = (agentCtx, live, lane) => watchPendingRequests({
+    agentCtx, agent: live, cards: () => questions.list(), logger, ...lane,
+    targets: { list: () => targets?.service.list(), callTool: ports.callTool, toolName: (source, rawName) => targets?.toolName(source, rawName) },
+  })
+  ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.pendingRequests, (agentCtx, live) => watchRequests(agentCtx, live, {
+    onTurnEnd: driver.onTurnEnd, enqueueWake: queue.enqueue, scope: new RequestScope({ ownerOf: workerOwner, logger }),
+  })))
+  ctx.effect(() => service.coreSetup.registerTaskSetup(MAIN.setupId.pendingRequests, (agentCtx, live, { taskId }) => watchRequests(agentCtx, live, {
+    onTurnEnd: (listener) => driver.onTurnEnd(listener, taskTarget(live.id)),
+    enqueueWake: (input) => recipients.enqueueForTask(taskId, input),
+    // The board's binding of the task must still name this very Session when the reads return (a resumed or replaced
+    // Session has its own watcher); an unreadable binding is no binding.
+    scope: new TaskRequestScope({ ownerOf: workerOwner, logger, taskId, isBound: () => taskSessionOf(taskId) === live.id }),
+  })))
 
   // Install all settlement handlers before even native session creation can request a replay.
   driver.registerSource(pluginNotices(ctx, () => published))
@@ -359,7 +376,8 @@ export async function apply(ctx, config) {
   for (const source of questions.wakeSources) driver.registerSource(source)
   driver.registerSource({
     origin: WAKE_ORIGIN.pendingRequest,
-    isCurrent: (record) => record.key.startsWith(PENDING_REQUESTS.key(session.recordedId(), '')),
+    // Main's reminders are current for the recorded manager session; a task's (W04) for the task Session its lane serves.
+    isCurrent: (record) => record.key.startsWith(PENDING_REQUESTS.key(record.target.sessionId ?? session.recordedId(), '')),
     settle() {},
   })
   driver.registerSource({
