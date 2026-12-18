@@ -42,7 +42,7 @@ import { createScheduler } from '../src/scheduler.js'
 import { createService } from '../src/service.js'
 import { completed, ids, importFacts } from './unit/scheduler.mjs'
 import { withBrief } from './work-brief.mjs'
-import { BLOCK, PROCEDURE, REVIEW, SESSION_STATE, START, STATUS, answer, json, memoryBoardStore } from './v4-support.mjs'
+import { BLOCK, PROCEDURE, REVIEW, SESSION_STATE, START, STATUS, WITHDRAWING_CORE, answer, json, memoryBoardStore } from './v4-support.mjs'
 import { BOARD_WAKE, WAKE_ENTRY } from './system/constants/wake.mjs'
 
 /** The B04 oracle (the lead's requirements, 2026-12-19). */
@@ -174,7 +174,7 @@ async function b04World(t, { doc, mainRecords = [], at: from = START, mainOpen =
     stateOf: () => SESSION_STATE.idle, memberTitle: () => 'fbtest worker', complete: () => true,
   }
   const caps = Object.freeze({ openTasks: 500, closedTasks: 500, watchHooks: 500 })
-  const service = createService({ store, sessions, stateOf, scheduler: forward, instance: () => null, model: { has: async () => false }, now: () => at, limits: () => caps })
+  const service = createService({ store, sessions, stateOf, scheduler: forward, instance: () => WITHDRAWING_CORE, model: { has: async () => false }, now: () => at, limits: () => caps })
   core.port = service.taskPort
   let stops = 0
   const w = {
