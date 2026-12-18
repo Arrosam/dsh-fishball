@@ -164,6 +164,10 @@ window.__ModuleLoader__.load({
       failed: Object.freeze({ kind: 'failed', dot: 'error', retry: true }),
       pending: Object.freeze({ kind: 'pending', dot: 'ongoing', retry: true }),
     })
+    /** The footer's status parts: the status and its Retry, which enter and leave together. */
+    const STATUS_PARTS = `[${PAGE.statusKind}],[${PAGE.navKind}="${NAV.retry}"]`
+    /** The count of live page-copy substitutions (see mountLanguageSwaps). */
+    const LANGUAGE_SWAPS = Object.freeze({ none: 0, step: 1 })
     /** DSH's turn group keeps Fishball's Markdown bubbles outside the process disclosure. */
     const MESSAGE = Object.freeze({
       tool: 'message_user', argument: 'message', meta: 'fishballMessage',
@@ -186,7 +190,8 @@ window.__ModuleLoader__.load({
      * The live-change spring (DESIGN.md §41.4): damped spring matching the ask deck's surface
      * float-in (client.asks-resources.js MOTION.surface). Shared by the bubble entrance (U02/U03,
      * outer bubble only so Markdown, selection and scroll anchoring stay untouched) and the page's
-     * readiness, removal and drawer/sheet transitions (U04).
+     * readiness, removal and drawer/sheet transitions (U04), and the footer's status and language
+     * substitutions (U05).
      */
     const SURFACE = Object.freeze({
       // Mirrors client.asks-resources.js MOTION.surface (this classic module cannot import fishball-ui chunks).
@@ -194,13 +199,13 @@ window.__ModuleLoader__.load({
       tickMs: 20, msPerSecond: 1000,
       minElapsedMs: 0, fullProgress: 1, fullOpacity: 1,
       reducedQuery: '(prefers-reduced-motion: reduce)', motionQuery: '(prefers-reduced-motion: no-preference)',
+      // An inline style value that hands the property back to the stylesheet, and the float-in offset's unit.
+      clearStyle: '', transformUnit: 'px',
     })
     const BUBBLE_MOTION = Object.freeze({
       ...SURFACE,
       change: Object.freeze({ replace: 'replace', prepend: 'prepend', append: 'append' }),
       enteringAttr: 'data-fishball-entering',
-      clearStyle: '',
-      transformUnit: 'px',
     })
     // Classic page scripts cannot import fishball-shared/wake-source. Mirror only the v1
     // projection vocabulary and assembleWake's model-only context header (wake-queue/notices.js).
@@ -414,6 +419,26 @@ window.__ModuleLoader__.load({
     const springEase = `linear(${Array.from({ length: samples + 1 }, (_, i) =>
       i === samples ? SURFACE.fullProgress : dampedSpring(i * SURFACE.ms / samples / SURFACE.msPerSecond, SURFACE)).join()})`
     const springTiming = `${SURFACE.ms}ms ${springEase}`
+    /** Whether a node is actually painted for the owner, as a removal's departure requires. */
+    const painted = node => node.checkVisibility?.(REMOVAL.visibility) && !document.hidden
+    /**
+     * One receding footprint over a box that was visible (row 5's removal motion, also the status
+     * row's exit): never a copy of the label, icon or handler, and inert, aria-hidden and
+     * pointer-events:none, so it never takes a click, focus or the reading order from what is under
+     * it. Returns its stopper; `onEnd` runs when it finishes or is stopped.
+     */
+    function departFootprint(box, onEnd) {
+      const layer = document.createElement(REMOVAL.tag)
+      layer.inert = true
+      layer.setAttribute(REMOVAL.marker, '')
+      layer.setAttribute(REMOVAL.ariaHidden, REMOVAL.hiddenValue)
+      Object.assign(layer.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` })
+      document.body.append(layer)
+      const animation = layer.animate(REMOVAL.frames, { duration: SURFACE.ms, easing: springEase, fill: REMOVAL.fill })
+      const clear = () => { layer.remove(); onEnd?.() }
+      animation.onfinish = clear
+      return () => { animation.cancel(); clear() }
+    }
 
     function mountStyles() {
       if (typeof CSSStyleSheet !== 'function' || !('adoptedStyleSheets' in document)) {
@@ -505,7 +530,6 @@ window.__ModuleLoader__.load({
       const visible = new WeakSet()
       const tracked = new Set()
       const exits = new Map()
-      const painted = node => node.checkVisibility?.(REMOVAL.visibility) && !document.hidden
       // Intersection is geometry only; paint is checked when the label is removed. An opacity or
       // visibility change (the readiness fade starts at 0) fires no later intersection entry.
       const visibility = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
@@ -517,16 +541,7 @@ window.__ModuleLoader__.load({
       // Never copy a newly forbidden label, icon or handler. Only the old footprint recedes;
       // the control itself leaves layout, hit testing and the accessibility tree immediately.
       function depart(node, box) {
-        const layer = document.createElement(REMOVAL.tag)
-        layer.inert = true
-        layer.setAttribute(REMOVAL.marker, '')
-        layer.setAttribute(REMOVAL.ariaHidden, REMOVAL.hiddenValue)
-        Object.assign(layer.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` })
-        document.body.append(layer)
-        const animation = layer.animate(REMOVAL.frames, { duration: SURFACE.ms, easing: springEase, fill: REMOVAL.fill })
-        const clear = () => { layer.remove(); exits.delete(node) }
-        exits.set(node, () => { animation.cancel(); clear() })
-        animation.onfinish = clear
+        exits.set(node, departFootprint(box, () => exits.delete(node)))
       }
       const reduced = window.matchMedia(SURFACE.reducedQuery)
       const clearExits = () => { for (const stop of exits.values()) stop() }
@@ -1125,22 +1140,37 @@ window.__ModuleLoader__.load({
         onStop()
       }
     }
+    /**
+     * The live-change float-in (SURFACE) on the elements' own inline opacity and transform, as one
+     * motion; both are handed back to the stylesheet when it ends or is stopped, then onFinish runs.
+     * Only these elements move: no remount, so focus, selection and their children stay as they are.
+     */
+    function floatIn(elements, onFinish) {
+      const targets = elements.filter(element => element?.style)
+      const finish = () => {
+        for (const element of targets) {
+          element.style.opacity = SURFACE.clearStyle
+          element.style.transform = SURFACE.clearStyle
+        }
+        onFinish?.()
+      }
+      return runMotion(SURFACE.ms, (t) => {
+        const opacity = String(Math.min(SURFACE.fullOpacity, t / SURFACE.fadeForSeconds))
+        const transform = `translateY(${SURFACE.dyPx * (SURFACE.fullProgress - dampedSpring(t, SURFACE))}${SURFACE.transformUnit})`
+        for (const element of targets) {
+          element.style.opacity = opacity
+          element.style.transform = transform
+        }
+      }, finish, finish)
+    }
     /** Animate only the outer bubble wrapper once; leave Markdown children untouched. */
     function animateBubbleEnter(element, onFinish) {
       if (!element?.style) return () => {}
-      const finish = () => {
-        element.style.opacity = BUBBLE_MOTION.clearStyle
-        element.style.transform = BUBBLE_MOTION.clearStyle
+      element.setAttribute?.(BUBBLE_MOTION.enteringAttr, BUBBLE_MOTION.clearStyle)
+      return floatIn([element], () => {
         element.removeAttribute?.(BUBBLE_MOTION.enteringAttr)
         onFinish?.()
-      }
-      element.setAttribute?.(BUBBLE_MOTION.enteringAttr, BUBBLE_MOTION.clearStyle)
-      return runMotion(BUBBLE_MOTION.ms, (t) => {
-        const opacity = Math.min(BUBBLE_MOTION.fullOpacity, t / BUBBLE_MOTION.fadeForSeconds)
-        const offset = BUBBLE_MOTION.dyPx * (BUBBLE_MOTION.fullProgress - dampedSpring(t, BUBBLE_MOTION))
-        element.style.opacity = String(opacity)
-        element.style.transform = `translateY(${offset}${BUBBLE_MOTION.transformUnit})`
-      }, finish, finish)
+      })
     }
     /**
      * Per-session bubble entrance tracker: seeds a baseline from the history snapshot and rebuilds
@@ -1819,9 +1849,71 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /** The page's own copy for a locale snapshot: TEXT.zh for Chinese, TEXT.en for every other language. */
+    const pageText = snapshot => snapshot.active.startsWith(PAGE.chinese) ? TEXT.zh : TEXT.en
     /** The active language's copy; `locale` is one stable {subscribe, get} pair per apply. */
     function useText(locale) {
-      return React.useSyncExternalStore(locale.subscribe, locale.get).active.startsWith(PAGE.chinese) ? TEXT.zh : TEXT.en
+      return pageText(React.useSyncExternalStore(locale.subscribe, locale.get))
+    }
+    /**
+     * Live substitutions of the page's own copy (row 9, U05): `swaps` counts the changes of that
+     * copy (TEXT.zh <-> TEXT.en) the owner watches happen; a notification that keeps it (a dictionary
+     * or catalog registration, en -> ja) is not one. Restoration is loading, not a change: DSH first
+     * shows the browser language and adopts the saved preference when the `locale` form's first
+     * value arrives, and applyLanguage applies the admission continuation in that same form
+     * notification; both only move the baseline. Mount this after applyLanguage, so a continuation
+     * it applies synchronously is the baseline too. A choice made before that first value arrives
+     * cannot be told from restoration and is not animated either.
+     */
+    function mountLanguageSwaps(ctx) {
+      const swaps = createCell(LANGUAGE_SWAPS.none)
+      const form = ctx.configForms.get(CONTINUATION.lang.settingsNamespace)
+      const read = () => form.getSnapshot().value !== undefined
+      let restoring = !read()
+      let copy = pageText(ctx.locale.getLocale())
+      const stopLocale = ctx.locale.subscribe(() => {
+        const next = pageText(ctx.locale.getLocale())
+        if (next === copy) return
+        copy = next
+        if (!restoring) swaps.set(swaps.get() + LANGUAGE_SWAPS.step)
+      })
+      let stopForm = null
+      if (restoring) {
+        stopForm = form.subscribe(() => {
+          if (!read()) return
+          // DSH's adoption and applyLanguage's settle publish synchronously inside this same
+          // notification, in subscription order; ending restoration a microtask later covers both
+          // whichever of the form's listeners runs first.
+          queueMicrotask(() => { restoring = false; stopForm?.(); stopForm = null })
+        })
+      }
+      return Object.freeze({ swaps, dispose: () => { stopLocale(); stopForm?.(); swaps.clear() } })
+    }
+    /** One stopper for several motions that make up one change. */
+    const stopAll = stoppers => () => { for (const stop of stoppers) stop() }
+    /**
+     * After a commit in which `value` differs from the previous commit's, play(before) starts that
+     * change's one motion and returns its stopper; a newer change or the unmount stops it, so a
+     * stale frame never lands. The mount only records the baseline, so a remount (rail <-> column,
+     * refresh) never replays a change, and under reduced motion nothing plays: the end state is
+     * already drawn. `measure`, when given, runs during the render that brings the change, the only
+     * point where a function component still sees the outgoing DOM attached (the role
+     * getSnapshotBeforeUpdate has in a class); its result is play's `before`.
+     */
+    function useLiveChange(value, play, measure) {
+      const last = React.useRef(null)
+      const before = React.useRef(undefined)
+      const stop = React.useRef(null)
+      if (measure && last.current !== null && !Object.is(last.current.value, value)) before.current = measure()
+      React.useLayoutEffect(() => {
+        const previous = last.current
+        last.current = { value }
+        if (previous === null || Object.is(previous.value, value)) return
+        stop.current?.()
+        stop.current = reducedMotion() ? null : play(before.current)
+        before.current = undefined
+      }, [value])
+      React.useLayoutEffect(() => () => stop.current?.(), [])
     }
     const useCell = cell => React.useSyncExternalStore(cell.subscribe, cell.get)
     /** The empty occupant of a shadowed slot. */
@@ -1914,6 +2006,8 @@ window.__ModuleLoader__.load({
         for (const name of SHADOWED_SLOTS) own(occupy(name, Empty))
         const continuation = readContinuation()
         applyLanguage(ctx, continuation.lang, own)
+        const language = mountLanguageSwaps(ctx)
+        own(language.dispose)
         own(mountStyles())
         // Created before the footer that reads it; mountBrand keeps it on the saved logo theme.
         const brandTheme = createCell(AVATAR.brand.default)
@@ -1969,10 +2063,10 @@ window.__ModuleLoader__.load({
          * a row with its icon and name; in the rail and the bar the icon alone, named by `label`
          * (aria-label) and shown in DSH's Tooltip. `kind` is its `data-fishball-nav` hook.
          */
-        function PageControl({ wide, kind, label, Icon, shortcutKeys, className, ...props }) {
+        function PageControl({ wide, kind, label, Icon, shortcutKeys, className, controlRef, ...props }) {
           const narrow = useNarrow()
           const classes = [PAGE.css.iconButton, wide ? PAGE.css.row : PAGE.css.rail, className].filter(Boolean).join(' ')
-          const button = h(Button, { ...PAGE.button, type: 'button', ...props, className: classes, [PAGE.navKind]: kind, 'aria-label': label },
+          const button = h(Button, { ...PAGE.button, type: 'button', ...props, ref: controlRef, className: classes, [PAGE.navKind]: kind, 'aria-label': label },
             h(Icon, { size: wide ? PAGE.icon.wide : PAGE.icon.rail }), wide ? h('span', null, label) : null)
           return h(Tooltip, { ...(narrow ? PAGE.tooltip.bar : PAGE.tooltip.rail), label, shortcutKeys, disabled: wide }, button)
         }
@@ -1992,8 +2086,19 @@ window.__ModuleLoader__.load({
           const state = useCell(gate)
           const narrow = useNarrow()
           const theme = useCell(brandTheme)
+          const swaps = useCell(language.swaps)
+          const footer = React.useRef(null)
           const status = navStatus(text, { starting: !answered, unavailable: lookupFailed || selectFailed || assigned === null, gate: state })
-          return h('div', { className: PAGE.css.footer, 'data-wide': wide ? '' : undefined },
+          const parts = () => Array.from(footer.current?.querySelectorAll(STATUS_PARTS) ?? [])
+          // Row 7: a change of status kind or presence, never of its translated text. The new status
+          // and Retry float in where they stand (the live region stays the same node, so its text is
+          // announced once); a status that leaves recedes as row 5's footprint, which takes no click.
+          useLiveChange(status?.kind ?? null, (boxes) => status !== null ? floatIn(parts())
+            : stopAll(boxes.map(box => departFootprint(box))),
+          () => parts().filter(painted).map(part => part.getBoundingClientRect()))
+          // Row 9: the entry's copy changes as one unit, whatever status it shows.
+          useLiveChange(swaps, () => floatIn([footer.current]))
+          return h('div', { ref: footer, className: PAGE.css.footer, 'data-wide': wide ? '' : undefined },
             h(PageControl, { wide, kind: NAV.fishball, label: text.back, Icon: BRAND_ICON[theme], onClick: () => session.back() }),
             status === null ? null : h(React.Fragment, null,
               // In the rail and the bar the status is its dot: its text stays in the live region for
@@ -2015,7 +2120,9 @@ window.__ModuleLoader__.load({
           const bar = useCell(drawerBar)
           const wide = ownerWide && !bar
           const text = useText(locale)
-          return h(PageControl, { wide, kind: NAV.settings, label: text.settings, Icon: IconSettingsOutlineRegular,
+          const button = React.useRef(null)
+          useLiveChange(useCell(language.swaps), () => floatIn([button.current]))
+          return h(PageControl, { wide, kind: NAV.settings, label: text.settings, Icon: IconSettingsOutlineRegular, controlRef: button,
             shortcutKeys: settingsShortcut?.keys, className: PAGE.settingsButton, 'aria-keyshortcuts': settingsShortcut?.aria,
             'aria-haspopup': 'dialog', 'aria-expanded': settingsOpen, onClick: openSettings })
         }
