@@ -30,6 +30,13 @@ export const emptyDoc = () => ({
   migration: null,
 })
 /** A task the v4 reader accepts: a known kind in one of that kind's statuses (no todo, no watching work task). */
+/** L09: one close journal (early marker or effective journal) or a displaced one in `closings`. */
+const validClosing = (closing) => isRecord(closing) && Array.isArray(closing.sessions)
+  && (closing.phase === undefined || Object.values(CLOSING.phase).includes(closing.phase))
+  && (closing.taskSessionId === undefined || closing.taskSessionId === null || typeof closing.taskSessionId === 'string')
+  && (closing.generation === undefined || Number.isSafeInteger(closing.generation))
+  && (closing.archive === undefined || (isRecord(closing.archive) && typeof closing.archive.sessionId === 'string'
+    && Object.values(TASK_ARCHIVE.outcome).includes(closing.archive.outcome)))
 const validTask = (task) => isRecord(task) && typeof task.id === 'string' && Number.isSafeInteger(task.version)
   && Object.hasOwn(KIND_STATUSES, taskKind(task)) && KIND_STATUSES[taskKind(task)].includes(task.status)
 
@@ -82,14 +89,10 @@ function assertDoc(value) {
     }
   }
   // A board saved before the close journal existed has no `closing` (undefined): no close in flight. An L00 early marker
-  // names its phase, the covered binding and generation; a journal (phase absent) only needs its sessions.
-  if (!(value.closing == null || (isRecord(value.closing) && Array.isArray(value.closing.sessions)
-    && (value.closing.phase === undefined || Object.values(CLOSING.phase).includes(value.closing.phase))
-    && (value.closing.taskSessionId === undefined || value.closing.taskSessionId === null || typeof value.closing.taskSessionId === 'string')
-    && (value.closing.generation === undefined || Number.isSafeInteger(value.closing.generation))
-    && (value.closing.archive === undefined || (isRecord(value.closing.archive)
-      && typeof value.closing.archive.sessionId === 'string'
-      && Object.values(TASK_ARCHIVE.outcome).includes(value.closing.archive.outcome)))))) broken()
+  // names its phase, the covered binding and generation; a journal (phase absent) only needs its sessions. L09 displaced
+  // unfinished journals live in the optional `closings` list with the same shape.
+  if (!(value.closing == null || validClosing(value.closing))) broken()
+  if (value.closings !== undefined && !(Array.isArray(value.closings) && value.closings.every(validClosing))) broken()
   assertForest(value)
   // A procedure belongs to the board (null) or to a live Project; a Project deletion removes its own.
   const projects = new Set(value.projects.map((project) => project.id))

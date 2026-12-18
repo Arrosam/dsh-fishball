@@ -5,7 +5,7 @@
 import { isClosed } from './constants/statuses.js'
 import { HOOK } from './blocks.js'
 import { claimOf } from './projects.js'
-import { activeBindings, isActive, unitsOf } from './tasks.js'
+import { activeBindings, closingJournals, isActive, unitsOf } from './tasks.js'
 import { armedWatch, WATCH_KIND } from './watches.js'
 
 /**
@@ -27,7 +27,7 @@ function referencedTasks(doc, before) {
   }
   for (const binding of activeBindings(doc)) ids.add(binding.taskId)
   // The journal's task stays through the commit that clears it, so a close's own reply still finds it.
-  for (const closing of [doc.closing, before.closing]) if (closing?.taskId !== undefined) ids.add(closing.taskId)
+  for (const closing of [...closingJournals(doc), ...closingJournals(before)]) if (closing?.taskId !== undefined) ids.add(closing.taskId)
   // A task this write closed is never its own write's casualty (the caller answers with it).
   const was = new Map(before.tasks.map((task) => [task.id, task]))
   for (const task of doc.tasks) if (isClosed(task) && !(was.has(task.id) && isClosed(was.get(task.id)))) ids.add(task.id)

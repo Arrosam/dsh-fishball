@@ -473,9 +473,10 @@ session; the result names its outcome (`released`, `stopped`, `detached`, `faile
 a notice naming it. So a closed task never has attachments, attaching to one is refused `TASK_CLOSED`,
 and a reopened task starts with no work-session attachment (its own original task Session is resumed by L07). A session the close planned and stopped stays the close's
 until its release, even if a detach ended its binding meanwhile: it is released once and reported. The
-detach commit journals every planned session (`closing`); a restart before the record commit reports
-them once in Fishball's close notice, a session whose release was pending as `unknown`, and never
-repeats a stop or release.
+detach commit journals every planned session (`closing`) with its target epoch; a restart before the
+record commit keeps the marker and resumes only missing releases, archive and record steps as described
+under interrupted close recovery (L09) below, never repeating a recorded stop or release. A step close
+keeps its report-once notice behavior.
 
 **Approved close archive (split task L03).** Only an owner Approve of the whole task (not a step
 review, and only once its version, review and final procedure checks pass and its status change
@@ -583,6 +584,39 @@ older core without them records `unknown` / un-attempted instead of failing or
 claiming success. The dropped card keeps its original `taskSessionId`, history and id; an overtaken or refused
 close archives nothing. DSH stops active plans itself during the forced archive (paused and ended native plans
 stay as DSH leaves them; Fishball does not edit or delete schedules).
+
+**Interrupted close recovery (split task L09).** A whole-task close writes its durable early marker (`closing`,
+phase `closing`) before any stop with the original task identity (`before: {id,title,status}`), committed
+`taskSessionId`/generation, trusted `source`, stored `reason`, stable `noticeId`, a serializable decision
+`intent` (owner Drop, owner Approve with `reviewId` and decision fields, or the validated tool update) and
+`progress` stages. Stages are recorded after each answered step: input suspension, task Session activity stop,
+card withdrawal report (`cards`), and the planned work bindings before the first `session_stop`, then each stop
+outcome. The detach commit replaces it with the effective journal, keeping the intent, notice id, original
+identity and cards report and recording each session's `endpointEpoch` so missing releases can be addressed after
+a restart. `service.recoverClose` runs before any new close: a Project deletion's claimed close and a step close
+keep their own paths. For a whole task it verifies the task's committed binding and generation against the marker;
+a mismatch, an early marker with no reconstructible or valid intent, is kept unfinished. A later close (whole-task
+or step) never discards another task's unfinished journal: the earlier one is displaced into `closings` and stays
+held while the new close takes the `closing` slot; startup recovery finishes the current journal first and then
+promotes each displaced one independently. Only a Project deletion's recovery re-closing its own claimed task
+supersedes (drops) that task's stale project-delete journal; any other earlier journal, including one of another
+operation on the same task, is displaced so its archive, notice or completion obligation is still settled. Recovery
+resumes only missing
+stages: an early marker re-checks card withdrawal through the idempotent `withdrawCards` call, stops only work
+bindings with no recorded stop, then commits the original decision through the shared intent apply/record/notice
+rules; an effective journal releases only sessions still recorded `unknown` (using the recorded endpoint epoch),
+then verifies the actual archive: approval journals call `taskSessions.archive` and require `archived: true` with
+the same Session id; abandonment journals call `taskSessions.archiveTask` and require its verified archive result
+when the task has its own Session. A failed, unverified or unavailable archive stays in the journal (approval's
+`archive-failed` / abandonment's unverified `taskSession.archive`) and sends no completion notice. Only after the
+archive and results are confirmed does one `closeRecord` write settle the approval's completion fact under its
+original `owner:<reviewId>` key (or the legacy pending fact), settle the input suspension (`restoreInput`: false when
+the close stands, true when overtaken), and record the owner Drop activity/notice or close cleanup context. A
+session whose release was still pending at the crash is still named as interrupted context under the journal's
+original notice id even when the resumed release now succeeds; a tool drop whose releases had already completed
+records no notice. The same commit clears the journal.
+Restarting again repeats none of the recorded stops, releases or notices, and another task's S05 recovery state
+is untouched. Runtime acceptance remains for the batch session.
 
 **Work task:**
 

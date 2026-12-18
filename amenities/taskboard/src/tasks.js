@@ -14,6 +14,11 @@ import { nonblank, refusal, revisedTask } from './input.js'
 import { firedWatch, recordWatchEvents } from './watches.js'
 import { advanced, changedStep, claimStep, currentSteps, isComplete, isUnopened, opened, resetSteps, runOf, stepReviews, unendedSteps, withStep } from './procedures.js'
 
+/** L09: every whole-task close journal still holding unfinished work: the current slot and displaced ones. */
+export const closingJournals = (doc) => [
+  ...(doc.closing ? [doc.closing] : []),
+  ...(Array.isArray(doc.closings) ? doc.closings : []),
+]
 export const isActive = (binding) => binding.endedAt === null
 export const activeBindings = (doc, taskId) => doc.bindings.filter((binding) => isActive(binding) && (taskId === undefined || binding.taskId === taskId))
 export const sessionKey = ({ targetId, endpointEpoch, sessionId }) => JSON.stringify([targetId, endpointEpoch, sessionId])

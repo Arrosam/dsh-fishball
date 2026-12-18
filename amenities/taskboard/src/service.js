@@ -18,6 +18,7 @@ import { invalid, isRecord, isTimeZone, nonblank, refusal, refusalValue } from '
 import { boardStore, boundTask, newId, openTaskIn, sessionsOut, taskIn, toldByAnswer, unpaused } from './board-context.js'
 import { activeBindings, attach, closeBindings, hasTaskSession, sessionKey, sessionsOf, settleProcedure, unitsOf, withTask, withTasks, zoneOf } from './tasks.js'
 import { closeNotice, createCloseService } from './close.js'
+import { toolUpdateIntent } from './whole-close.js'
 import { boardView, taskView } from './view.js'
 import { workersRefusal } from './reviews.js'
 import { resolveProject } from './projects.js'
@@ -433,6 +434,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     const done = await closes.closeApplying({
       taskId: args.id, reason: CLOSE.reason.fishball, endReason: END_REASON.closed, noticePrefix: SCHEDULE.notice.close, apply, notice: closeNotice,
       source: args.status === STATUS.dropped ? CLOSE_SOURCE.toolDrop : CLOSE_SOURCE.toolDone,
+      // L09: persist the validated update as the close's decision before its first stop so recovery can apply it.
+      intent: toolUpdateIntent(args),
     })
     return {
       ok: true, revision: done.revision, task: taskOut(args.id), sessions: sessionsOut(done.results),
