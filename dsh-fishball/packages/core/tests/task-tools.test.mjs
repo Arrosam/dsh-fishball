@@ -28,6 +28,12 @@
  *
  * Counters: attempts = calls the harness made (guard level); handler = business handler entries; writes =
  * per-task document/todo mutations; connector = spy link callTool calls; wakes = spy enqueues.
+ * writes, connector and wakes are moved by the probe's handler alone, on purpose: the guard sits before the
+ * handler, so "0 side effects" means "the handler was never entered", and a side effect could only come from
+ * a guard that let the call through. That the guard itself ran (rather than DSH refusing for another reason)
+ * is shown by the refusal's own identity, error.info {name: 'TaskToolRefusal', code} (the step path reads it
+ * from the session log's tool/result event), and by the port's recorded taskIdForSession lookups.
+ * Real board: not exercised here; see the note above the last case.
  *
  * Call matrix (paths: step = model ToolStep, native = ctx.tools.execute, def = definition.execute):
  * | # | caller       | requested taskId                    | actual binding | outcome          | handler writes connector wakes |
@@ -45,11 +51,11 @@
  * |11 | A            | t_A                                 | no port / port without taskIdForSession / throwing port | task-not-owned | 0 0 0 0 |
  * |12 | A            | t_A, then t_A2                      | port withdrawn, then re-registered with t_A2 -> A | not-owned, then accepted | 0, then +1 |
  * |13 | A            | t_A                                 | t_A, A's registration disposed | not executable | 0 0 0 0           |
+ * |14 | def, A       | getter taskId -> t_A / t_B; inherited taskId (prototype) t_A / t_B | t_A | task-id-required | 0 0 0 0 |
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
-import * as CONTRACTS from '../contracts/constants.js'
 import { bootCore } from './support/core-world.mjs'
 import { TOOL_WORLD as T } from './task-tools/names.mjs'
 
@@ -59,7 +65,7 @@ const S02 = Object.freeze({
   /** The real board would register its own port; this world's port is the preset binding state. */
   overlay: Object.freeze([Object.freeze({ id: 'fishball-taskboard', disabled: true })]),
   task: Object.freeze({ A: 't_A', B: 't_B', unknown: 't_unknown', A2: 't_A2' }),
-  /** The requirement's words (the contract test checks contracts/constants.js TASK_TOOL against them). */
+  /** The requirement's words (K3a-TASKTOOL-* checks contracts/constants.js TASK_TOOL against them). */
   argument: 'taskId', refusalName: 'TaskToolRefusal',
   code: Object.freeze({ required: 'task-id-required', notOwned: 'task-not-owned' }),
 })
@@ -151,9 +157,7 @@ async function refuseAll(rows, label) {
 
 // ---------------------------------------------------------------------------------------- contract
 
-test('S02 contract: contracts TASK_TOOL names the argument and both refusal codes', OPTIONS, () => {
-  assert.deepEqual(CONTRACTS.TASK_TOOL, { argument: S02.argument, refusal: { taskIdRequired: S02.code.required, notOwned: S02.code.notOwned } })
-})
+// TASK_TOOL's values and the TaskToolRefusalCode declaration: contracts/task-tool-cases.mjs (K3a-TASKTOOL-*).
 
 test('S02 declaration: each scope (A, B, unbound U, main) declares taskId as a required string; own properties and required names kept; the given definition is not changed', OPTIONS, async () => {
   await fresh()
@@ -209,6 +213,19 @@ function seeded() {
   }
   return { docs, pending }
 }
+
+// Only an own data property counts: a getter or a prototype's taskId reads as absent, whatever id it yields.
+const SHAPES = Object.freeze([T.argsShape.getter, T.argsShape.inherited].flatMap((kind) => [S02.task.A, S02.task.B].map((taskId) => ({ kind, taskId }))))
+
+test('S02-1 own data property only: on the definition path a taskId getter or an inherited taskId (even A\'s own id) is task-id-required; the handler is not entered', OPTIONS, async () => {
+  await fresh()
+  const rows = SHAPES.map((argsShape) => ({ caller: W.A, via: T.via.definition, args: argsOf(ABSENT), more: { argsShape }, code: S02.code.required, exec: `${argsShape.kind} ${argsShape.taskId}` }))
+  await refuseAll(rows, 'own data only')
+  assert.deepEqual(await W.h.call('business'), seeded(), 'no document or wake moved')
+  // Control: the same own id as an own data property is accepted.
+  const out = await call(W.A, T.via.definition, argsOf(S02.task.A))
+  assertAccepted(out, (await W.h.call('handled')).at(-1)?.value, 'own data property t_A')
+})
 
 // ------------------------------------------------------------------------------ S02-2 foreign id
 
@@ -379,10 +396,11 @@ test('S02 ST port: held (accepted) -> withdrawn (refused) -> registered later wi
 
 // --------------------------------------------------------------------------- registration contract
 
-test('S02 registration: a non-object definition or one without an execute function throws TypeError and registers nothing; the disposer withdraws the tool (nothing runs) and a new registration works again', OPTIONS, async () => {
+test('S02 registration: a non-object definition, one without an execute function, or one whose parameters are absent, null, an array or a string throws TypeError and registers nothing; the disposer withdraws the tool (nothing runs) and a new registration works again', OPTIONS, async () => {
   await fresh()
   for (const kind of Object.values(T.invalid)) {
     const probe = `fbtest_s02_invalid_${kind.replaceAll('-', '_')}`
+    // A definition that is not an object cannot carry this name; presence is still read for it.
     const out = await W.h.call('registerInvalid', { sessionId: W.U, kind, name: probe })
     assert.equal(out.threw?.isTypeError, true, `${kind}: TypeError at registration: ${json(out)}`)
     assert.equal(out.present, false, `${kind}: nothing registered`)
@@ -407,3 +425,14 @@ test('S02 registration: a non-object definition or one without an execute functi
   assertAccepted(out, handled.at(-1)?.value, 're-registered')
   assert.equal(handled.length, 1)
 })
+// Real board (fishball-taskboard enabled, no preset port): not a case of this file, for two concrete reasons.
+// 1. No entry point binds a task session on the real board. bindTaskSession exists only on the port object the
+//    board hands to fishballInstance.taskPort.register; core keeps that port in a private holder and publishes
+//    only register (contracts index.d.ts), and the board publishes no service, owner route or tool that binds a
+//    session (its routes are drop/approve/sendBack/reopen/settings/projectDelete/procedure; its tools are the
+//    manager's). Calling it here would mean reaching into either package's internals or replacing the port,
+//    which is the fake this case is meant to avoid.
+// 2. TESTING.md "Independence": cross-package scenarios belong in the release-only integration workspaces, and
+//    support/core-world.mjs states that a row needing fishball-taskboard beside core is an integration row.
+// Once a public binding path exists (e.g. core binding the task sessions it creates), the case belongs in
+// packages/integration-release with the same oracles as S02-2 and S02-3 above.

@@ -94,6 +94,13 @@ export function ops(input) {
     pending: Object.fromEntries([...state.pending].map(([k, v]) => [k, [...v]])),
   })
 
+  /** `args` as given, or with taskId moved to an own getter or onto the prototype (`shape.taskId` its value). */
+  function shaped(args, shape) {
+    if (!shape) return structuredClone(args)
+    if (shape.kind === W.argsShape.inherited) return Object.assign(Object.create({ taskId: shape.taskId }), structuredClone(args))
+    return Object.defineProperty(structuredClone(args), 'taskId', { get: () => shape.taskId, enumerable: true, configurable: true })
+  }
+
   async function execOf(kind, agent, otherSessionId) {
     if (kind === W.exec.noAgent) return { signal: new AbortController().signal }
     if (kind === W.exec.agentWithoutId) return { agent: {}, signal: new AbortController().signal }
@@ -124,17 +131,23 @@ export function ops(input) {
     /** One invalid definition registered into the session's scope: the throw, and whether the tool appeared. */
     async registerInvalid({ sessionId, kind, name }) {
       const agent = await world.agentOf(sessionId)
+      const output = { schema: { type: 'string' }, render: () => [] }
+      /** A definition complete but for its parameters (`absent` omits the key). */
+      const withParameters = (parameters, absent = false) => ({ name, description: name, ...(absent ? {} : { parameters }), output, execute: () => name })
       const definitions = {
         [W.invalid.undefined]: undefined, [W.invalid.null]: null, [W.invalid.string]: name, [W.invalid.number]: 42,
+        [W.invalid.parametersAbsent]: withParameters(undefined, true), [W.invalid.parametersNull]: withParameters(null),
+        [W.invalid.parametersArray]: withParameters([]), [W.invalid.parametersString]: withParameters('object'),
         [W.invalid.noExecute]: { name, description: name, parameters: { type: 'object', properties: {} }, output: { schema: { type: 'string' }, render: () => [] } },
         [W.invalid.executeNotFunction]: { name, description: name, parameters: { type: 'object', properties: {} }, output: { schema: { type: 'string' }, render: () => [] }, execute: name },
       }
       let threw = null
-      try {
-        const dispose = instance().taskTools.register(agent.ctx.tools, definitions[kind])
-        if (typeof dispose === 'function') await dispose()
-      } catch (error) { threw = { isTypeError: error instanceof TypeError, ...world.errorInfo(error) } }
-      return { threw, present: agent.ctx.tools.getAll(agent).some((t) => t.name === name) }
+      let dispose
+      try { dispose = instance().taskTools.register(agent.ctx.tools, definitions[kind]) } catch (error) { threw = { isTypeError: error instanceof TypeError, ...world.errorInfo(error) } }
+      // Read before any cleanup, so a wrongly accepted registration is seen.
+      const present = agent.ctx.tools.getAll(agent).some((t) => t.name === name)
+      if (typeof dispose === 'function') await dispose()
+      return { threw, present }
     },
     /** Register a port of `kind` seeded with `bindings` ({taskId: sessionId}) through bindTaskSession. */
     async portRegister({ kind = W.port.full, bindings = {} }) {
@@ -170,7 +183,7 @@ export function ops(input) {
       return { declared: declared.map((t) => ({ description: t.description, parameters: t.parameters })), resolved: resolved ? { parameters: resolved.parameters } : null }
     },
     /** One call of the counting tool by `sessionId` on `via`; `exec` shapes the definition path's exec. */
-    async call({ sessionId, via, args, exec: execKind = W.exec.own, otherSessionId }) {
+    async call({ sessionId, via, args, exec: execKind = W.exec.own, otherSessionId, argsShape }) {
       state.attempts += 1
       const agent = await world.agentOf(sessionId)
       const callId = randomUUID()
@@ -199,7 +212,7 @@ export function ops(input) {
       const exec = await execOf(execKind, agent, otherSessionId)
       state.passedExec = exec
       try {
-        const value = await definition.execute(structuredClone(args), exec)
+        const value = await definition.execute(shaped(args, argsShape), exec)
         const entry = state.handler.at(-1)
         return { via, resolved: true, threw: false, value, identical: entry?.value === value }
       } catch (error) {

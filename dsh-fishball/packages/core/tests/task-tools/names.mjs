@@ -8,6 +8,11 @@ export const TOOL_WORLD = Object.freeze({
   exec: Object.freeze({ own: 'own', noAgent: 'no-agent', agentWithoutId: 'agent-without-id', other: 'other-agent' }),
   /** Port shapes: the full board port, one without taskIdForSession, one whose taskIdForSession throws. */
   port: Object.freeze({ full: 'full', noLookup: 'no-lookup', throws: 'throws' }),
-  invalid: Object.freeze({ undefined: 'undefined', null: 'null', string: 'string', number: 'number', noExecute: 'no-execute', executeNotFunction: 'execute-not-function' }),
+  invalid: Object.freeze({
+    undefined: 'undefined', null: 'null', string: 'string', number: 'number', noExecute: 'no-execute', executeNotFunction: 'execute-not-function',
+    parametersAbsent: 'parameters-absent', parametersNull: 'parameters-null', parametersArray: 'parameters-array', parametersString: 'parameters-string',
+  }),
+  /** Arguments built in the child (IPC carries data only): taskId as an own getter, or inherited from the prototype. */
+  argsShape: Object.freeze({ getter: 'getter', inherited: 'inherited' }),
   lookupFailure: 'fbtest: taskIdForSession failed',
 })
