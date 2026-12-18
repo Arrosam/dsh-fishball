@@ -269,8 +269,8 @@ window.__ModuleLoader__.load({
      * counts while `ready` is false: the first value once it is true is the baseline, and a value
      * seen while not ready (a loading or stale placeholder) never becomes one. Each mounted component
      * keeps its own baseline, so a remount (rail <-> wide column, drawer, a refresh) adopts what it
-     * finds instead of replaying a change it never showed. A newer change, `allowed` turning false
-     * (reduced motion) or the unmount stops the one playing. `marker` and `moving` are refs read when
+     * finds instead of replaying a change it never showed. A newer change, `ready` turning false (a
+     * stale stream), `allowed` turning false (reduced motion) or the unmount stops the one playing. `marker` and `moving` are refs read when
      * a change lands; `cardMotion` is `cardMotion(ctx, name)`'s holder.
      */
     function useStateSwap({ value, ready, allowed, cardMotion: motion, marker, moving, attribute }) {
@@ -278,7 +278,8 @@ window.__ModuleLoader__.load({
       const stop = React.useRef(null)
       const halt = React.useCallback(() => { stop.current?.(); stop.current = null }, [])
       React.useLayoutEffect(() => {
-        if (!ready) return
+        // A placeholder must not finish a live arrival's spring: whatever plays stops at its end.
+        if (!ready) { halt(); return }
         const previous = last.current
         last.current = value
         if (previous === null || previous === value) return
@@ -557,4 +558,4 @@ window.__ModuleLoader__.load({
     return { name: UI.name, apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): a136e69425b1bb56 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): e1f4c28a13930f5e */
