@@ -32,7 +32,11 @@ window.__ModuleLoader__.load({
           drop: 'api/fishball-taskboard/drop', approve: 'api/fishball-taskboard/approve', reopen: 'api/fishball-taskboard/reopen',
           projectDelete: 'api/fishball-taskboard/project/delete',
           procedure: 'api/fishball-taskboard/procedure',
+          taskSession: 'api/fishball-taskboard/task-session',
         }),
+        /** The report lookup's query key (the host's ROUTE.taskIdParam) and the page view service's client name. */
+        taskSessionQuery: '?taskId=',
+        pageView: Object.freeze({ client: 'fishballPageView' }),
         /** Home in the view's navigation: no Project (the host's Projects at Home have no parent). */
         home: null,
         homeCrumb: 'home',
@@ -292,7 +296,8 @@ window.__ModuleLoader__.load({
         openByStatus: 'Open tasks by status', clean: 'Well done, board clean',
         // A card.
         quoteTask: 'Quote {title} in Fishball chat', quoteLabel: 'Task', quotedTip: 'Quoted',
-        quoteRefused: "Can't add a quote to this composer right now.",
+          quoteRefused: "Can't add a quote to this composer right now.",
+          openTaskUnavailable: 'Not done: this task session is not available right now.',
         running1: '1 session running', runningN: '{n} sessions running',
         sessionsOf: 'Sessions attached to {title}', untitledSession: 'Untitled session',
         'session.running': 'running', 'session.waiting': 'waiting for you', 'session.idle': 'idle', 'session.unknown': 'unknown', unassigned: 'Unassigned sessions',
@@ -346,6 +351,7 @@ window.__ModuleLoader__.load({
         openByStatus: '按状态统计的未结束任务', clean: '干得好，任务板清空了',
         quoteTask: '在 Fishball 对话中引用 {title}', quoteLabel: '任务', quotedTip: '已引用',
         quoteRefused: '现在无法向此输入框添加引用。',
+        openTaskUnavailable: '未完成：该任务会话当前不可用。',
         running1: '1 个会话运行中', runningN: '{n} 个会话运行中',
         sessionsOf: '{title} 的关联会话', untitledSession: '无标题会话',
         'session.running': '运行中', 'session.waiting': '等待你处理', 'session.idle': '空闲', 'session.unknown': '未知', unassigned: '未分配的会话',

@@ -78,6 +78,19 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   }
 
   /**
+   * One card's current task-session binding for the owner page's report entry (split task U13). Read by the
+   * task id from the committed board only: a card with no binding is TASK_SESSION_UNAVAILABLE, never a work
+   * session, another card or main. A missing/blank task id is invalid input; an unknown or unbound card is
+   * the same refusal so the browser can show one outcome and navigate nowhere.
+   */
+  function taskSession({ taskId }) {
+    if (!nonblank(taskId)) invalid('taskId')
+    const task = store.read().tasks.find((candidate) => candidate.id === taskId)
+    if (task === undefined || !nonblank(task.taskSessionId)) throw refusal(CODE.taskSessionUnavailable, 'taskId')
+    return { ok: true, taskId: task.id, sessionId: task.taskSessionId }
+  }
+
+  /**
    * One task changed under taskboard_update's rules (board.js updateTask), with its status activity (withTasks).
    * `author`: the calling Session's id, which an arm (status watching) needs to be the card's own (A02);
    * `feedback`: how a userFeedback block is taken (main's projected question unless given, C04).
@@ -525,7 +538,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   }
 
   return Object.freeze({
-    view, read, readOwn, blockOwn, submitOwn, watchOwn, append, appendOwn, reportOwn, setZone, saveWatchHook,
+    view, read, readOwn, taskSession, blockOwn, submitOwn, watchOwn, append, appendOwn, reportOwn, setZone, saveWatchHook,
     checkWatchHook: (args, author) => watchHookArgs(store.read(), args, author),
     add, recoverHandoffs,
     update: updateTaskTool,
