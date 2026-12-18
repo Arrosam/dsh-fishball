@@ -22,7 +22,7 @@
  * persona's rubric decides that label (DESIGN, high-risk row).
  */
 import { APPROVAL, MCP } from '../../contracts/constants.js'
-import { FACADE_TEXT } from '../bridge/index.js'
+import { TEXT as FACADE_TEXT } from '../bridge/constants.js'
 import { isRecord } from './question-shape.js'
 
 export const HIGH_RISK = Object.freeze({
@@ -41,6 +41,17 @@ export const HIGH_RISK = Object.freeze({
   }),
   /** The extra argument this gate reads and strips. */
   argument: 'userApproval',
+  /**
+   * C06: the caller context a bridge hands the gate (and the gate passes to `useApproval`).
+   * `task` is present only for a task's work-tool call, after the bridge has admitted the
+   * work-session binding and pending offer; main's and plugin scoped calls carry only the
+   * target epoch, so main cannot decide a request an active task owns.
+   */
+  caller: Object.freeze({
+    task: 'task', taskId: 'taskId', bindingId: 'bindingId',
+    taskSessionId: 'taskSessionId', workerSessionId: 'workerSessionId',
+    requestId: 'requestId', offerId: 'offerId', targetId: 'targetId', endpointEpoch: 'endpointEpoch',
+  }),
   /** Every refusal of the gate and of the cards' one-shot approval (questions.js `useApproval`). */
   refusal: Object.freeze({
     needed: 'user-approval-required',
@@ -58,6 +69,9 @@ export const HIGH_RISK = Object.freeze({
     'user-approval-not-given': 'The user has not approved on that question (no answer yet, skipped, or another option). Do not allow.',
     'user-approval-used': 'That approval was already used; ask the user again.',
     'user-approval-other-request': 'That question approves another request: its request {sessionId, requestId} must name this session and this approvalId (or promptId). Ask the user about this request.',
+    [MCP.refusal.forbidden]: 'This request is not yours to answer: only the task that owns the worker may decide its work request. Nothing was sent.',
+    [MCP.refusal.expired]: 'That work request is no longer open to this task (not its latest pending offer under the admitted binding). Nothing was sent.',
+    [MCP.refusal.alreadySettled]: 'That work request is already answered, settled or withdrawn. Nothing was sent.',
     unchecked: 'The approval could not be checked; nothing was sent. Try again.',
   }),
   /** The JSON schema of the argument, added to the gated tools' own (façade tool definitions). */
@@ -78,11 +92,16 @@ const notAccepted = (result) => result?.ok !== true && result?.message !== FACAD
 /**
  * @param {object} options
  * @param {() => boolean} options.enabled the setting, read at each call
- * @param {(ref: {cardId: string, questionId: string}, request: {sessionId: string, requestId: string}, give?: boolean) => Promise<{ok: boolean, code?: string}>} options.useApproval
- *   the question cards' one-shot approval (questions.js)
+ * @param {(ref: {cardId: string, questionId: string}, request: {sessionId: string, requestId: string}, give?: boolean, caller?: object) => Promise<{ok: boolean, code?: string}>} options.useApproval
+ *   the question cards' one-shot approval (questions.js); `caller` is the context the bridge attached to
+ *   this call, so a task card is accepted only by the bound task Session that issued it
+ * @param {(request: {sessionId: string, requestId: string}, caller: object | undefined) => Promise<{ok: boolean, code?: string}>} [options.authorize]
+ *   C06: whether the actual caller may decide this request, checked on every guarded call whether
+ *   the high-risk switch is on or off; the card proof below is the extra threshold for a high-risk
+ *   allow, never the permission to decide at all
  * @returns the bridge's `guard` option
  */
-export function createHighRiskGate({ enabled, useApproval }) {
+export function createHighRiskGate({ enabled, useApproval, authorize }) {
   /** `record` without the gate's own field. */
   const dropRef = ({ [HIGH_RISK.argument]: _ref, ...rest }) => rest
   /** `args` without the gate's field, at the top level and in the `nested` object. */
@@ -97,18 +116,27 @@ export function createHighRiskGate({ enabled, useApproval }) {
     tools: Object.freeze(Object.keys(HIGH_RISK.tools)),
     argument: HIGH_RISK.argument,
     schema: HIGH_RISK.schema,
-    async guard(name, args, send) {
+    async guard(name, args, send, caller) {
       const { decision, risk, request, nested } = HIGH_RISK.tools[name](args)
       const sendWithout = () => send(withoutRef(args, nested))
+      // C06: permission is a precondition for both tools and both kinds of decision, with the switch on or off.
+      if (authorize !== undefined) {
+        let allowed
+        try { allowed = await authorize(request, caller) } catch { allowed = undefined }
+        if (allowed?.ok !== true) {
+          const code = allowed?.code ?? MCP.refusal.operationFailed
+          return refusal(code, HIGH_RISK.text[code] ?? HIGH_RISK.text.unchecked)
+        }
+      }
       if (!enabled() || decision !== APPROVAL.decision.allow || risk !== APPROVAL.risk.high) return sendWithout()
       const ref = refOf(args, nested)
       if (ref === undefined) return refusal(HIGH_RISK.refusal.needed, HIGH_RISK.text[HIGH_RISK.refusal.needed])
       if (!isText(ref?.cardId) || !isText(ref?.questionId)) return refusal(HIGH_RISK.refusal.invalid, HIGH_RISK.text[HIGH_RISK.refusal.invalid])
-      const used = await useApproval(ref, request)
+      const used = await useApproval(ref, request, false, caller)
       if (used.ok !== true) return refusal(used.code, HIGH_RISK.text[used.code] ?? HIGH_RISK.text.unchecked)
       const result = await sendWithout()
       // Spent unless the call surely did not land: a maybe-sent call could have used it already.
-      if (notAccepted(result)) await useApproval(ref, request, true)
+      if (notAccepted(result)) await useApproval(ref, request, true, caller)
       return result
     },
   })

@@ -525,7 +525,7 @@ row(world, 'A02-1', 'own timer', 'ST unarmed → armed: a watching card created 
   assert.deepEqual(Object.keys(params?.properties ?? {}).sort(), [...A02.parameters], json(params))
   const names = [...TOOLS, A02.tool]
   const visible = await tb.call('visibleTools', { sessionId: A.session, names })
-  assert.deepEqual(visible, Object.fromEntries(names.map((n) => [n, n === A02.tool])), 'a task: the own watch, no management tool')
+  assert.deepEqual(visible, Object.fromEntries(names.map((n) => [n, n === A02.tool || n === TOOL.step])), 'a task: the own watch and its own step (B07), no other management tool')
   assert.equal((await tb.call('visibleTools', { sessionId: tb.manager, names: [A02.tool] }))[A02.tool], false, 'main has no own watch')
   assert.ok((await tb.call('coreTaskRoles')).taskTools.includes(A02.tool), 'registered through taskTools.register')
 })

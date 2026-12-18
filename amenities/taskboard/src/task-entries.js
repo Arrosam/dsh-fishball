@@ -13,6 +13,7 @@
 import { HOST, TOOL } from './constants/host.js'
 import { CLOSED_STATUSES } from './constants/statuses.js'
 import { LIMITS } from './constants/persistence.js'
+import { PROCEDURE } from './constants/procedures.js'
 import { BLOCK } from './blocks.js'
 import { CODE } from './constants/transitions.js'
 import { extraKey, isRecord, refusal } from './input.js'
@@ -22,6 +23,7 @@ import { boardTool, fieldsOf } from './tools.js'
 /** Field descriptions more than one own operation declares. */
 const OWN_FIELD = Object.freeze({
   expectedVersion: 'Optional: your task version as you read it; a changed task is refused stale.',
+  block: `Required with ${PROCEDURE.stepAction.block}: {reason, hook}. reason: why you cannot continue (nonblank, up to ${BLOCK.reasonChars.max} characters). hook: exactly one {kind: "time", at}, {kind: "dependency", taskId} or {kind: "userFeedback", cardId, questionId} (an unanswered question of your own ask_user card).`,
 })
 
 /**
@@ -33,6 +35,7 @@ const OWN_FIELD = Object.freeze({
  * C04 let that block wait for the owner's decision: a link to a question its own Session filed with ask_user.
  * L02 added its submission for the owner's final acceptance; deciding it (approve, send back) stays the owner's.
  * A02 added a watching task's arm of its own watch with a definition it submits.
+ * B07 added a restricted taskboard_step for the task's own step: done/skip/block on the current stage, redo on the current or an earlier stage (no revise or procedure library edit).
  * B06 added appending one ordered requirement addition to its own card.
  * U12 added publishing the latest report on its own card.
  * Declare flat fields: the guard checks top-level arguments only, so an operation must not pass caller data on to
@@ -58,10 +61,7 @@ export const TASK_OPERATIONS = Object.freeze([
   Object.freeze({
     name: TOOL.blockOwn,
     description: 'Block your own task when you cannot go on: say why and give the one condition that lets you continue. Your task becomes blocked with that reason and hook, and is not nudged until the hook resolves. Exactly one hook: {kind: "time", at: a future instant (ISO with time zone, or epoch milliseconds)}, {kind: "dependency", taskId: another unfinished task you wait for}, or {kind: "userFeedback", cardId, questionId} when you cannot continue without the owner\'s decision: first ask it with ask_user, then name that card and question here (it must still be unanswered; one card per decision, never a second one). A question card alone does not stop your reminders; this block does, until the owner\'s answer reaches you, which unlocks it. While it waits you cannot re-block or submit. A dependency on yourself, or one that would wait in a circle, is refused. It changes only your own task; a refusal changes nothing.',
-    fields: Object.freeze({
-      block: `Required: {reason, hook}. reason: why you cannot continue (nonblank, up to ${BLOCK.reasonChars.max} characters). hook: exactly one {kind: "time", at}, {kind: "dependency", taskId} or {kind: "userFeedback", cardId, questionId} (an unanswered question of your own ask_user card).`,
-      expectedVersion: OWN_FIELD.expectedVersion,
-    }),
+    fields: Object.freeze({ block: OWN_FIELD.block, expectedVersion: OWN_FIELD.expectedVersion }),
     run: (service, { taskId, block, expectedVersion }) => service.blockOwn({ taskId, block, expectedVersion }),
   }),
   /**
@@ -117,6 +117,23 @@ export const TASK_OPERATIONS = Object.freeze([
       expectedVersion: OWN_FIELD.expectedVersion,
     }),
     run: (service, { taskId, text, expectedVersion }) => service.reportOwn({ taskId, text, expectedVersion }),
+  }),
+  /**
+   * B07: the task's own procedure step, under the same name as main's step tool but only in a task Session's scope and with
+   * the guard's taskId. It keeps the existing step rules and close, but never accepts `stages`/`revise` (no procedure editing).
+   */
+  Object.freeze({
+    name: TOOL.step,
+    description: 'Advance your own task\'s procedure step: done, skip and block act on a step of your own task\'s current stage; redo may target a step of the current or an earlier stage. action "done" ends an open step: its work session is stopped, released and detached; a step flagged for the owner\'s review instead needs review {whatToReview, howToVerify} and waits for the owner, and done of the last step may carry your task\'s final review. "skip" ends an unfinished non-review current step. "redo" reopens a non-review step as a new run needing a new work session, only when no current step awaits the owner\'s review and it rewinds no owner-approved step; its own and any later unfinished steps\' sessions end; optional note tells the next session what to fix. "block" waits on exactly one hook as in taskboard_block_own. A task can never skip or redo past the owner\'s review (OWNER_REVIEW_REQUIRED), give up a step waiting on its own pending owner question (OWNER_QUESTION_PENDING), and editing later stages is not available to a task. It changes only your own task; a refusal changes nothing.',
+    fields: Object.freeze({
+      action: `Required: ${PROCEDURE.stepAction.done} | ${PROCEDURE.stepAction.skip} | ${PROCEDURE.stepAction.redo} | ${PROCEDURE.stepAction.block}.`,
+      stepId: 'Required: the id (ps_…) of a step of your own task: a current-stage step for done, skip or block; redo may name a step of the current or an earlier stage.',
+      expectedVersion: OWN_FIELD.expectedVersion,
+      review: `Required with ${PROCEDURE.stepAction.done} on a review step: {whatToReview, howToVerify} (each nonblank, up to ${REVIEW.text.max} characters); the step waits for the owner, never self-approved. On the last step it may carry your task\'s final review.`,
+      note: `Optional with ${PROCEDURE.stepAction.redo}: why the step is redone, up to ${PROCEDURE.noteChars.max} characters; kept on the step for its next work session.`,
+      block: OWN_FIELD.block,
+    }),
+    run: (service, args) => service.stepOwn(args),
   }),
 ])
 

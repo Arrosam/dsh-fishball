@@ -757,17 +757,30 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
 
   /**
    * One user approval for a high-risk allow (high-risk.js; the user, 2026-11-30): `{cardId,
-   * questionId}` of a card of the manager's whose delivered answer approved that question
-   * (`approvedIds`), and whose question names exactly `request` (`{sessionId, requestId}`): an
-   * approval authorises only the request it was asked about. It is used up here, so one answer
-   * approves one request once; `give` returns it after a call that surely did not land.
+   * questionId}` of a card of the manager's, or (C06) of the bound task Session issuing this
+   * work-tool call, whose delivered answer approved that question (`approvedIds`), and whose
+   * question names exactly `request` (`{sessionId, requestId}`): an approval authorises only the
+   * request it was asked about. The caller must be the card's own issuer: main's current manager
+   * for a main card, or the task Session bound to the card's task and to this call's worker for a
+   * task's card (the bridge admitted the work-session binding and pending work request before the
+   * gate called this). Knowing a card or question id proves nothing. It is used up here, so one
+   * answer approves one request once; `give` returns it after a call that surely did not land.
    * Serialized with every other card write.
    * @returns {Promise<{ok: true} | {ok: false, code: string}>}
    */
-  function useApproval({ cardId, questionId }, request, give = false) {
+  function useApproval({ cardId, questionId }, request, give = false, caller) {
     return run(async () => {
       const record = table.get(cardId)
-      if (record === undefined || !ownsSession(record.sessionId)) return refusal(HIGH_RISK.refusal.unknownCard)
+      const C = HIGH_RISK.caller
+      const task = caller?.[C.task]
+      // C06: the caller's identity is the DSH task Session bound to the card's task (task tools guard and
+      // bridge workTask), never an argument naming a card/question/request; main's card stays main's.
+      const owns = record !== undefined && (task === undefined
+        ? record.taskId === undefined && ownsSession(record.sessionId)
+        : isRecord(task) && nonBlank(task[C.taskId]) && nonBlank(caller[C.taskSessionId]) && nonBlank(caller[C.workerSessionId])
+          && record.taskId === task[C.taskId] && record.sessionId === caller[C.taskSessionId]
+          && request?.[Q.requestFields.sessionId] === caller[C.workerSessionId] && issuerCurrent(record))
+      if (!owns) return refusal(HIGH_RISK.refusal.unknownCard)
       const used = record.usedApprovalIds ?? []
       if (give) {
         if (used.includes(questionId)) await table.put(cardId, { ...record, usedApprovalIds: used.filter((id) => id !== questionId) })

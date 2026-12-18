@@ -1101,6 +1101,25 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       if (target === undefined) postAll()
       else postLane(laneFor(target))
     },
+    /**
+     * S05: whether `target`'s lane has no waking record that can trigger a handoff, resumable continuation,
+     * unapplied outcome or in-flight/executing work now. Context-only pending records never trigger a turn on a cold
+     * lane and may ride the next message, so they do not block a restart recovery. A read-only, synchronous check
+     * for a source deciding whether recovery may be queued without competing with the queue or a live Session.
+     */
+    laneQuiet(target = MAIN_TARGET) {
+      if (closed) return false
+      const normalized = wakeTarget(target)
+      const consumer = targetQueueOf(normalized)
+      try {
+        if (consumer.dueAt() !== null || consumer.awaitingRequest() !== undefined || consumer.unapplied().length > 0) return false
+      } catch { return false }
+      const lane = lanes.get(normalized.sessionId)
+      if (lane === undefined) return true
+      return lane.bound === undefined && !lane.activating && !lane.reconciling && !lane.waitingGate && lane.backoffUntilMs <= now()
+        && lane.turn === undefined && lane.frozen.size === 0 && lane.drained.size === 0 && lane.claims.size === 0
+        && lane.recovery === undefined && lane.withheldRequest === undefined && lane.writes.size === 0
+    },
     // A stop creates an idle edge before commit. Keep the binding and pending
     // records intact, but do not start another turn on that edge.
     pauseDispatch(paused, target = MAIN_TARGET) {

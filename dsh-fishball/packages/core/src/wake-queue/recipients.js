@@ -11,9 +11,9 @@
  * `taskSessionIdFor`), never by a task number found in content and never by falling back to main: without a
  * binding the enqueue is refused. Each lane then takes, builds and settles only its own records (driver.js), so
  * a direct owner input drains only the lane of the Session it was typed into and stays native input itself.
- * A cold task lane is not activated here: resuming a task's Session by its id is S05's. Until then its wakes
- * stay pending and the lane waits quietly (`WAKE_DRIVER.awaitBinding`); the Session's publication binds the
- * lane and checks it.
+ * S05: a cold task lane is activated through `activateTask`, which resumes the task's original Session by its id
+ * under the same role composition (the manager's session is never activated for a task). Without that port the
+ * lane waits quietly (`WAKE_DRIVER.awaitBinding`) for its Session's publication, which binds the lane and checks it.
  * W03: a connector work event is addressed by the board's active binding of the worker that raised it
  * (`ownerOfWork`), then by that task's Session as above.
  * Q04: an address is not a permission to deliver. Each task record is stamped at enqueue with the task's delivery
@@ -58,6 +58,8 @@ const BRIEF_PENDING = heldFor(BRIEF_REASON)
  * @param options.queue - the open queue (queue.js `createWakeQueue`).
  * @param options.port - `() => FishballTaskSessionPort|undefined`: the task port core holds now (main/index.js).
  * @param options.activateMain - `() => Promise<object>`: the manager's background activation.
+ * @param [options.activateTask] - `(target: {kind: 'task', sessionId: string}) => Promise<object>`: S05 resume of a
+ *   task's original Session by id; default resolves `WAKE_DRIVER.awaitBinding` (wait for publication).
  * @param [options.logger] - `{warn}` background log (the driver's).
  * @param [options.boardStarting] - `() => boolean`: whether a live board opened its queue capability (board.js
  *   `opened`), so its task port is coming; default never.
@@ -69,8 +71,10 @@ const BRIEF_PENDING = heldFor(BRIEF_REASON)
  * @returns {Readonly<{activate(target: object): Promise<object>, prepareTask(agentCtx: object, live: object): void,
  *   publishTask(live: object): void, targetOfTask(taskId: string): object, enqueueForTask(taskId: string, events: object|object[]): Promise<void>,
  *   ownerOfWork(event: object): {taskId: string, stepId: string|null, bindingId: string}|null, standing(target: object): object}>}
- *   - `activate`: the driver's `activate` port. Main activates the manager; a task target resolves
- *     `WAKE_DRIVER.awaitBinding` (S05 resumes task Sessions) and never activates main.
+ *   - `activate`: the driver's `activate` port. Main activates the manager; a task target calls `activateTask`
+ *     (S05 resumes task Sessions) and never activates main.
+ *   - `isTaskAgent`: whether core's task role setup prepared `live` (recipients.js tasks): only such an Agent may
+ *     occupy a task lane.
  *   - `prepareTask`: in the task role setup of `live` (agentCtx: its Agent scope), after `setupTask`: the driver's
  *     restored-input housekeeping for its lane, and its unbinding when the Agent is disposed. It throws what that
  *     housekeeping throws (a queue refusal), which rolls the creation back as any setup rejection does.
@@ -100,7 +104,7 @@ const BRIEF_PENDING = heldFor(BRIEF_REASON)
  *     back (a refused close, a reopen, an unarchive, the port's registration), so nothing is withdrawn for it;
  *     otherwise `current` with `identity: {taskId, generation}`.
  */
-export function createWakeRecipients({ driver, queue, port, activateMain, logger, boardStarting = () => false, archived = () => false, briefPending = () => false, admission = createTaskAdmission({ port, archived }) }) {
+export function createWakeRecipients({ driver, queue, port, activateMain, activateTask = async () => WAKE_DRIVER.awaitBinding, logger, boardStarting = () => false, archived = () => false, briefPending = () => false, admission = createTaskAdmission({ port, archived }) }) {
   /** Task Agents prepared by their role setup and not yet disposed: the only Agents a task lane accepts. */
   const tasks = new WeakSet()
 
@@ -146,8 +150,9 @@ export function createWakeRecipients({ driver, queue, port, activateMain, logger
   return Object.freeze({
     async activate(target) {
       if (target === MAIN_TARGET) return activateMain()
-      return WAKE_DRIVER.awaitBinding
+      return activateTask(target)
     },
+    isTaskAgent: (live) => tasks.has(live),
     prepareTask(agentCtx, live) {
       const target = taskTarget(live.id)
       // Installed first: Cordis refuses an effect on a disposed scope, so a disposed Agent is never prepared. The

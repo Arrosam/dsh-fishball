@@ -47,6 +47,7 @@ import { SEAM_PAGE_STREAM, SEAM_TARGETS, UI_SEAM } from 'fishball-shared/ui-seam
 import { decodeWakeSource, WAKE_ORIGIN, WAKE_REFUSAL, WAKE_SOURCE } from 'fishball-shared/wake-source'
 import { QUESTION_CARD, QUESTION_IMAGE } from '../asks/constants.js'
 import { createQuestionCards, digest, openQuestionCards } from '../asks/questions.js'
+import { isRecord, nonBlank } from '../asks/question-shape.js'
 import { createAnswerCopies } from '../asks/answer-copies.js'
 import { createAnswerAttachments } from '../asks/attachments.js'
 import { createAskNotices } from '../asks/notices.js'
@@ -87,7 +88,7 @@ import { createTaskTools } from '../task-tools.js'
 import { OWN_SCHEDULE } from '../schedule/constants.js'
 import { openScheduleOwners } from '../schedule/store.js'
 import { createOwnSchedules } from '../schedule/tools.js'
-import { TASK_TOOL } from '../../contracts/constants.js'
+import { MCP, TASK_TOOL } from '../../contracts/constants.js'
 import { connectorSourceView, createWakeDriver, restoredMessages, WAKE_DRIVER } from '../wake-queue/driver.js'
 import { BOARD_QUEUE, createBoardQueue, createTaskTurns } from '../wake-queue/board.js'
 import { createDirectChannels, DIRECT_CHANNELS } from '../wake-queue/channels.js'
@@ -118,6 +119,11 @@ const WAKE = Object.freeze({
  * outcome}`) as legacyEvidence replays it: its two inboxes and the outcome of an explicit removal.
  */
 const INBOX_SPLICE = Object.freeze({ event: 'agent/inbox/spliced', target: Object.freeze({ turn: 'next-turn', step: 'next-step' }), canceled: 'canceled' })
+/** C06: the high-risk gate's permission verdicts for a guarded answer call (`authorizeApproval`). */
+const ANSWER_CALL = Object.freeze({
+  allowed: Object.freeze({ ok: true }),
+  forbidden: Object.freeze({ ok: false, code: MCP.refusal.forbidden }),
+})
 
 
 /**
@@ -209,7 +215,7 @@ export async function apply(ctx, config) {
   // a work event is not read as "no board" (wake-queue/recipients.js `ownerOfWork`).
   const boardOpening = { isLive: () => false }
   const recipients = createWakeRecipients({
-    driver, queue, port: taskPorts.port, activateMain: () => session.activate(), logger: wakeLog, boardStarting: () => boardOpening.isLive(),
+    driver, queue, port: taskPorts.port, activateMain: () => session.activate(), activateTask: activateTaskLane, logger: wakeLog, boardStarting: () => boardOpening.isLive(),
     archived: archivedSession, briefPending: (sessionId) => briefGate.holding(sessionId), admission,
   })
   // L00: the DSH-level gates for input that does not pass the wake driver: native schedules, raw resume and input
@@ -285,21 +291,27 @@ export async function apply(ctx, config) {
     },
     published: recipients.publishTask,
   }
-  const taskSessions = createTaskSessionsMember(ctx, createTaskHandoff(ctx, {
-    sessions: { ...createTaskSessions(ctx, taskSessionOptions), ...createTaskSessionResumer(ctx, taskSessionOptions) },
-    port: taskPorts.port,
-    gate: briefGate,
-    logger,
-  }), (taskId) => {
-    // L00: a whole-task close suspends pending inbox input of the task's live Session before stopping anything; handed
-    // queue work returns to pending and foreign input is held for the close outcome (restoreInput below).
+  const taskSessionControls = Object.freeze({
+    ...createTaskSessions(ctx, taskSessionOptions), ...createTaskSessionResumer(ctx, taskSessionOptions),
+  })
+  // L00: a whole-task close suspends pending inbox input of the task's live Session before stopping anything; handed
+  // queue work returns to pending and foreign input is held for the close outcome (restoreInput below).
+  const suspendTaskInput = (taskId) => {
     const live = liveTaskAgent(taskId)
     return live === undefined ? 0 : taskGate.suspend(live)
-  }, (taskId, restore) => {
+  }
+  const restoreTaskInput = (taskId, restore) => {
     const live = liveTaskAgent(taskId)
     if (live === undefined) return 0
     return restore ? taskGate.restore(live) : taskGate.discard(live)
+  }
+  const taskHandoff = createTaskHandoff(ctx, {
+    sessions: taskSessionControls,
+    port: taskPorts.port,
+    gate: briefGate,
+    logger,
   })
+  const taskSessions = createTaskSessionsMember(ctx, taskHandoff, suspendTaskInput, restoreTaskInput)
   ctx.effect(() => () => { briefGate.close(); driver.close(); session.close(); service.close() })
   await service.start()
   const legacy = service.legacyJournal()
@@ -324,6 +336,46 @@ export async function apply(ctx, config) {
   }
   // A task session's tools are refused unless their taskId is the caller's own binding, read from that port (S02).
   const taskTools = createTaskTools({ port: taskPorts.port })
+  /**
+   * C06: whether the actual caller may decide the request an answer tool names, checked on every guarded
+   * call whether approvals.highRiskNeedsUser is on or off. A task answers only its own work request: the
+   * bridge admitted the worker's active work binding (`workSession`, including its step) and core's pending
+   * offer (`workAnswers.check`) before the guard; here the caller Session must be bound to that task, the
+   * request must be the one this call names and still the latest pending offer routed to that task under the
+   * admitted binding. Main and plugin scoped clients may decide only a request no active task owns on this
+   * target epoch; a task-owned worker's request belongs to that task alone. The high-risk card proof is a
+   * separate threshold inside the gate, never the permission to answer.
+   */
+  async function authorizeApproval(request, caller) {
+    const C = HIGH_RISK.caller
+    const task = caller?.[C.task]
+    if (task !== undefined) {
+      if (!isRecord(task)) return ANSWER_CALL.forbidden
+      const taskId = task[C.taskId]
+      const taskSessionId = caller?.[C.taskSessionId]
+      const targetId = caller?.[C.targetId]
+      const endpointEpoch = caller?.[C.endpointEpoch]
+      const bindingId = caller?.[C.bindingId]
+      const workerSessionId = caller?.[C.workerSessionId]
+      const offerId = caller?.[C.offerId]
+      const requestId = request?.[QUESTION_CARD.requestFields.requestId]
+      const sessionId = request?.[QUESTION_CARD.requestFields.sessionId]
+      if (![taskId, taskSessionId, targetId, endpointEpoch, bindingId, workerSessionId, offerId, requestId, sessionId].every(nonBlank)
+        || caller?.[C.requestId] !== requestId || sessionId !== workerSessionId) return ANSWER_CALL.forbidden
+      if (taskTools.taskOf(taskSessionId) !== taskId) return ANSWER_CALL.forbidden
+      const checked = events.answers.check({ taskId, bindingId, targetId, endpointEpoch, sessionId, requestId, offerId })
+      if (checked?.ok !== true) return nonBlank(checked?.code) ? { ok: false, code: checked.code } : ANSWER_CALL.forbidden
+      return ANSWER_CALL.allowed
+    }
+    const targetId = caller?.[C.targetId]
+    const endpointEpoch = caller?.[C.endpointEpoch]
+    if (!nonBlank(targetId) || !nonBlank(endpointEpoch)) return ANSWER_CALL.allowed
+    let owner
+    try {
+      owner = recipients.ownerOfWork({ sourceSessionId: request?.[QUESTION_CARD.requestFields.sessionId], source: { targetId, endpointEpoch } })
+    } catch { return ANSWER_CALL.forbidden }
+    return owner === null ? ANSWER_CALL.allowed : ANSWER_CALL.forbidden
+  }
   // Each session manages only the schedules it created (F06): main's copies and each task's (behind the guard
   // above) mount through the role setups below. DSH's scheduler is read on use.
   const ownSchedules = createOwnSchedules({
@@ -341,7 +393,8 @@ export async function apply(ctx, config) {
     // Fishball's high-risk approval gate on every target's approval_answer (asks/high-risk.js).
     guard: createHighRiskGate({
       enabled: () => setting('highRiskNeedsUser') ?? HIGH_RISK.default,
-      useApproval: (ref, request, give) => questions.useApproval(ref, request, give),
+      useApproval: (ref, request, give, caller) => questions.useApproval(ref, request, give, caller),
+      authorize: authorizeApproval,
     }),
     // The required task start on every target's start tools (bridge/index.js `startTask`). `port` reads the holder
     // on each start because the task board registers and withdraws at any time; while none is held it answers
@@ -372,9 +425,9 @@ export async function apply(ctx, config) {
       if (typeof port.feedbackAnswered !== 'function') return
       if ((await port.feedbackAnswered(answered))?.ok !== true) throw wakeRefusal(WAKE_REFUSAL.unavailable)
     },
-    // An answer's attachments are admitted for the Agent it goes to: the manager's (resumed on demand), or a task
-    // Session's live Agent (a cold task Session is not resumed here: S05).
-    resolveAgent: (id) => session.resolveAgent(id, () => ctx.get(QUESTION_CARD.services.agents)?.get(id)),
+    // An answer's attachments are admitted for the Agent it goes to: the manager's (resumed on demand), or a task's
+    // own Agent, resumed under its bound id when cold (S05).
+    resolveAgent: (id) => session.resolveAgent(id, () => activateTaskForAnswer(id)),
     logger, waiting: () => waiting, managerSessionId: session.sessionId, copies: answerCopies, commitGate,
     // Core's private directory under the profile home: it survives a restart.
     imageDirectory: path.join(ctx.get(QUESTION_IMAGE.profileService).home, ...QUESTION_IMAGE.directory),
@@ -473,6 +526,56 @@ export async function apply(ctx, config) {
     }
   }
   /**
+   * S05: the task the held board port binds `sessionId` to, or null when none or unreadable.
+   */
+  function taskIdOfSession(sessionId) {
+    const held = taskPorts.port()
+    try { return typeof held?.taskIdForSession === 'function' ? held.taskIdForSession(sessionId) : null } catch { return null }
+  }
+  /**
+   * S05: resume a task's original Session for its wake lane (never main, never a replacement, never ahead of its
+   * brief). Undefined leaves the lane waiting quietly for its publication (`WAKE_DRIVER.awaitBinding`).
+   */
+  async function activateTaskLane(target) {
+    const taskId = taskIdOfSession(target.sessionId)
+    if (typeof taskId !== 'string' || taskId === '') return WAKE_DRIVER.awaitBinding
+    const live = await taskHandoff.resumeForTask({ taskId, sessionId: target.sessionId })
+    if (live === undefined || !recipients.isTaskAgent(live)) return WAKE_DRIVER.awaitBinding
+    return live
+  }
+  /** S05: the task's own Agent for an answer's attachments, resuming its bound Session when cold. */
+  async function activateTaskForAnswer(sessionId) {
+    const live = ctx.get(QUESTION_CARD.services.agents)?.get?.(sessionId)
+    if (live !== undefined) return live
+    const taskId = taskIdOfSession(sessionId)
+    if (typeof taskId !== 'string' || taskId === '') return undefined
+    try {
+      return await taskHandoff.resumeForTask({ taskId, sessionId })
+    } catch (error) {
+      logger.warn(MAIN.text.failed, MAIN.text.taskResume, codeOf(error))
+      return undefined
+    }
+  }
+  /**
+   * S05: whether a task lane has no pending, continuable, executing or in-flight handoff work, so the board's
+   * restart recovery may queue one task fact without competing with the queue or a live Session.
+   */
+  function taskRecoverableFor(taskId) {
+    try {
+      if (typeof taskId !== 'string' || taskId === '') return false
+      const held = taskPorts.port()
+      if (typeof held?.taskSessionIdFor !== 'function' || typeof held?.taskIdForSession !== 'function') return false
+      const sessionId = held.taskSessionIdFor(taskId)
+      if (typeof sessionId !== 'string' || sessionId === '' || taskIdOfSession(sessionId) !== taskId) return false
+      const target = taskTarget(sessionId)
+      if (recipients.standing(target).state !== WAKE_DRIVER.standing.current) return false
+      if (briefGate.holding(sessionId)) return false
+      const agents = ctx.get(QUESTION_CARD.services.agents)
+      if (typeof agents?.get === 'function' && agents.get(sessionId) !== undefined) return false
+      return driver.laneQuiet(target) === true
+    } catch { return false }
+  }
+  /**
    * One watcher of `live`'s turn ends on its own lane (`onTurnEnd`, `enqueueWake`), reminding about `scope`'s requests.
    * It reads only `live`'s own cards (C01): the owner's list also holds other Sessions' cards, which this Session
    * neither asked nor may withdraw, so another's card about a request never quiets this Session's reminder.
@@ -525,6 +628,7 @@ export async function apply(ctx, config) {
     // L02: the board's facts for one task (the owner's send-back) go only to that task's Session, through Q03's entry.
     enqueueForTask: recipients.enqueueForTask,
     taskTurns,
+    taskRecoverable: taskRecoverableFor,
     opened: (isLive) => { boardOpening.isLive = isLive },
   })
 

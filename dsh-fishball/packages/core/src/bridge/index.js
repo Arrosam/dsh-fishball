@@ -61,6 +61,7 @@ import { CODE, FACADE, LOG, MARKER, MISUSE, TASK, TEXT, TOOL_OUTPUT, TOOL_TEXT, 
 import { imageContent } from './image.js'
 import { offerOf } from './names.js'
 import { withProperties, withRequired } from '../tool-schema.js'
+import { HIGH_RISK } from '../asks/high-risk.js'
 
 export { FACADE, MODEL_NAME, TEXT as FACADE_TEXT, TOOL_TEXT } from './constants.js'
 export { modelNameOf, offerOf } from './names.js'
@@ -298,6 +299,12 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
   }
   if (workAnswers !== undefined && (typeof workAnswers?.check !== 'function' || typeof workAnswers.answered !== 'function')) throw new TypeError(MISUSE.workAnswers)
   const mounts = new Set()
+  // C06: main's and plugin clients' guarded calls carry their target epoch so the gate can ask the board
+  // whether an active task owns the request's worker; a task scope adds its admitted task/binding.
+  const baseCaller = Object.freeze(target === undefined ? {} : {
+    [HIGH_RISK.caller.targetId]: target.targetId,
+    [HIGH_RISK.caller.endpointEpoch]: target.endpointEpoch,
+  })
   const listeners = new Set()
   // Connector names already logged as not offered: each is logged once, not on every re-list.
   // Per façade, which is per process in production (F-WIRE makes one); a test's own façade
@@ -331,8 +338,8 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
    * the connector is then unknown, so the caller must check before repeating it).
    * @param {object} [exec] the DSH tool execution, present only for the model's own calls
    */
-  function call(name, args, exec) {
-    const guarded = (sent) => (guard?.tools.includes(name) ? guard.guard(name, sent, (out) => send(name, out, exec)) : send(name, sent, exec))
+  function call(name, args, exec, caller = baseCaller) {
+    const guarded = (sent) => (guard?.tools.includes(name) ? guard.guard(name, sent, (out) => send(name, out, exec), caller) : send(name, sent, exec))
     return TASK.tools.includes(name) ? startTask(args, guarded) : guarded(args)
   }
 
@@ -455,6 +462,9 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
     const admitted = await askPort(LOG.portWork, () => port.workSession(worker), { message: TEXT.notSent })
     if (admitted.ok !== true) return admitted
     const sent = withoutTaskArguments(args)
+    // C06 invariant: every guarded tool offered to a task (WORK.offered) must also be in WORK.answers so it
+    // reaches answerTask with the task caller context; a guarded follow-up sent through call() is evaluated
+    // as main's caller (baseCaller) and must not exist.
     return Object.hasOwn(WORK.answers, name) ? answerTask(name, { taskId: task.taskId, bindingId: admitted.bindingId }, sent, exec) : call(name, sent, exec)
   }
 
@@ -478,7 +488,18 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
     if (checked?.ok !== true) {
       return typeof checked?.code === 'string' ? refusal(checked.code, { message: WORK.text[checked.code] }) : refusal(CODE.failed, { message: TEXT.notSent })
     }
-    const result = await call(name, args, exec)
+    // C06: the caller context binds this call to the task, its task Session and admitted binding once the
+    // board's workSession and core's pending-offer check passed; the gate never trusts bare ids in the args.
+    const caller = Object.freeze({
+      ...baseCaller,
+      [HIGH_RISK.caller.task]: Object.freeze({ [HIGH_RISK.caller.taskId]: owner.taskId }),
+      [HIGH_RISK.caller.bindingId]: owner.bindingId,
+      [HIGH_RISK.caller.taskSessionId]: exec?.agent?.id,
+      [HIGH_RISK.caller.workerSessionId]: args[FACADE.sessionArgument],
+      [HIGH_RISK.caller.requestId]: args[WORK.answers[name]],
+      [HIGH_RISK.caller.offerId]: args[WORK.offerArgument],
+    })
+    const result = await call(name, args, exec, caller)
     if (result?.ok === true) {
       try { await workAnswers.answered(checked.key) } catch (error) { logger?.warn(LOG.answerRecordFailed, codeOf(error)) }
     }

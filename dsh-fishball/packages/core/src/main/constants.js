@@ -92,6 +92,7 @@ export const MAIN = Object.freeze({
     recover: 'recovering the acceptance ledger',
     resume: 'resuming pending notices',
     taskTurnEnd: 'publishing a task turn end',
+    taskResume: 'resuming a task session',
     questionRecovery: 'recovering pending question replies',
     model: 'applying Fishball\'s model',
     id: 'applying Fishball\'s id setting',

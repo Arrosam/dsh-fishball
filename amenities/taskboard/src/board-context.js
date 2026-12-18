@@ -8,6 +8,7 @@ import { FACT_RECIPIENT, PAUSE_REASON, SCHEDULE } from './constants/scheduling.j
 import { isClosed, isWatching, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { checkVersion, invalid, refusal } from './input.js'
+import { handoffInFlight } from './handoff.js'
 import { claimOf } from './projects.js'
 import { runOf } from './procedures.js'
 import { followsSteps } from './rules.js'
@@ -135,8 +136,8 @@ const eligible = (task, unit, sessions, owner) => (unit === task && followsSteps
  * (`wake.owner.recipient`, L02: the owner's send-back). While it
  * stands, main's turn-end follow-ups and restart recovery leave that unit out: they would tell main about the task's own
  * work and, by taking over the unit's latest key, make the task's own undelivered copy obsolete. The task is told once
- * when the edge is derived and followed up only at its own Session's completed turn ends (B05, laneTurn); recovering its
- * lane after a restart is S05's (by the Session's actual progress, not by the admission recorded here).
+ * when the edge is derived and followed up only at its own Session's completed turn ends (B05, laneTurn), or once
+ * after a restart when core confirms its lane is free of queued, continuable and executing work (S05).
  */
 const toTaskOnly = (wake) => wake.recipient === FACT_RECIPIENT.task || wake.owner?.recipient === FACT_RECIPIENT.task
 /**
@@ -186,11 +187,15 @@ const misrouted = (task, wake) => hasTaskSession(task) && wake.edge !== undefine
  * `turn`: a completed turn end (`{key, sessionId, taskId?}`, absent for any other evaluation): main's, or (B05) one task's
  * own Session's; each follows up only the units of its own lane (laneTurn).
  */
-function derive(doc, { stateOf, held, newId, restart }, turn) {
+function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn }, turn) {
   const wakes = { ...doc.wakes }
   const facts = { ...doc.facts }
   const current = new Set()
   const holds = held(doc)
+  const recoverTask = (task) => {
+    if (typeof taskRecovery !== 'function') return true
+    try { return taskRecovery(task.id) === true } catch (error) { warn?.(error); return false }
+  }
   for (const task of doc.tasks) {
     const sessions = workersOf(doc, task, stateOf)
     const address = factAddress(task)
@@ -249,10 +254,23 @@ function derive(doc, { stateOf, held, newId, restart }, turn) {
           wake.latest = noticeId
           facts[noticeId] = { noticeId, taskIds: [task.id], wake: true, units: [{ id, edge: noticeId }], ...address }
         }
-        if (ownTurn !== undefined || (!toTask && !wake.pendingKey)) {
+        // S05: a task-addressed unit's inherited admission (from before this binding) is considered once for restart
+        // recovery. Core's lane query is the evidence that no queued item, resumable continuation or live Session owns
+        // the next step; board eligibility and the Stop latches still decide whether this task may be told at all.
+        const inherited = toTask && !fresh && ownTurn === undefined && !wake.pendingKey
+          && wake.admission !== undefined && restart.get(id) === wake.admission
+        if (inherited && handoffInFlight(doc, task.id, task.taskSessionId)) {
+          // S04a's handoff retry still owns this card's first brief; decide when its journal is settled.
+        } else if (ownTurn !== undefined || (!toTask && !wake.pendingKey) || inherited) {
           if (!toTask && wake.admission && restart.get(id) === wake.admission && !doc.paused) recovery ??= newId(SCHEDULE.notice.wake)
-          const lane = toTask ? ownDue : due
-          lane.push({ id, edge: wake.edge })
+          if (inherited) {
+            restart.delete(id)
+            if (!doc.paused && !isStopped(doc, task.id) && recoverTask(task)) recovery ??= newId(SCHEDULE.notice.wake)
+          }
+          if (ownTurn !== undefined || !toTask || recovery !== undefined) {
+            const lane = toTask ? ownDue : due
+            lane.push({ id, edge: wake.edge })
+          }
         }
       } else if (unit === task && followsSteps(task) && !wake.owner) {
         delete wake.edge
@@ -263,8 +281,8 @@ function derive(doc, { stateOf, held, newId, restart }, turn) {
       else delete wakes[id]
     }
     followUp({ wakes, facts }, task, laneTurn(task, turn, false) ?? recovery, due, {})
-    // Only filled at the task's own turn end (no restart recovery of a task's lane here: S05's).
-    followUp({ wakes, facts }, task, turn?.key, ownDue, address)
+    // At the task's own completed turn end, or (S05) this binding's one restart recovery of its lane.
+    followUp({ wakes, facts }, task, laneTurn(task, turn, true) ?? recovery, ownDue, address)
   }
   for (const id of Object.keys(wakes)) if (id.startsWith(ID.step) && !current.has(id)) delete wakes[id]
   return isDeepStrictEqual(wakes, doc.wakes) && isDeepStrictEqual(facts, doc.facts) ? doc : { ...doc, wakes, facts }
@@ -514,7 +532,7 @@ function publisher({ store, manager, enqueueForTask, warn, setTimer, clearTimer 
  * wakeSource before dispatch and uses changed(view) to recheck, discarding obsolete (not held)
  * pending records. No manager lifecycle, idle or delivery operation belongs to this binding.
  */
-export function createBoardFacts({ store, manager, enqueueForTask, stateOf, held = () => new Set(), now, newId: issue = newId,
+export function createBoardFacts({ store, manager, enqueueForTask, taskRecovery, stateOf, held = () => new Set(), now, newId: issue = newId,
   changed = () => {}, warn = () => {}, setTimer = setTimeout, clearTimer = clearTimeout }) {
   let closed = false
   let view
@@ -535,7 +553,7 @@ export function createBoardFacts({ store, manager, enqueueForTask, stateOf, held
     if (count > 0) stopWrites.set(lane, count)
     else stopWrites.delete(lane)
   }
-  const options = { stateOf, newId: issue, held: holds, restart, stopping: fenced }
+  const options = { stateOf, newId: issue, held: holds, restart, stopping: fenced, taskRecovery, warn }
   const available = () => !closed && !fenced(FACT.mainLane) && store.canWrite()
   const publications = publisher({ store, manager, enqueueForTask, warn, setTimer, clearTimer })
   const wakeSource = Object.freeze({
