@@ -105,7 +105,7 @@
 <header class="top">
   <h1>Project sessions · PS1 UI draft</h1>
   <p><span class="badge draft">Design draft · revised after owner review</span> Static local fixture. No build, server, live board or browser acceptance; runtime and visual evidence are deferred to the batch test session.</p>
-  <p><strong>Owner answers:</strong> reuse Fishball's existing conversation/session styling. On the Project side change only the <strong>avatar</strong> and the <strong>name</strong>: the avatar is the Project's icon — a small set of distinct SVG icons, editable at any time — and the name is the Project's name. In <strong>every Fishball conversation UI (main chat and Project conversation alike)</strong> the <strong>user's avatar and user name are not displayed at all</strong> — the user is always simply the user; owner rows show only the owner bubble. Main remains the overall coordinator (总管): it creates Projects and reads the index, keeps talking with the owner across Projects, and then messages/steers the corresponding Project sessions rather than mutating their tasks. Archiving simply suspends the current Project and sub-Projects' Project sessions via DSH's existing archive.</p>
+  <p><strong>Owner answers:</strong> reuse Fishball's existing conversation/session styling. On the Project side change only the <strong>avatar</strong> and the <strong>name</strong>: the avatar is the Project's icon — a small set of distinct SVG icons, editable at any time — and the name is the Project's name. In <strong>every Fishball conversation UI (main chat and Project conversation alike)</strong> the <strong>user's avatar and user name are not displayed at all</strong> — the user is always simply the user; owner rows show only the owner bubble. Main remains the overall coordinator (总管): it creates Projects and reads the index, keeps talking with the owner across Projects, and then messages/steers the corresponding Project sessions rather than mutating their tasks. Main conversation shows and can answer all cards across all Projects; a Project conversation shows and can answer cards issued in its own Project and sub-Projects (same subtree scope; a parent-level session shows its own + descendant cards). Archiving simply suspends the current Project and sub-Projects' Project sessions via DSH's existing archive.</p>
 </header>
 <main>
 
@@ -118,8 +118,27 @@
         Project「发布 v3」已建好，初始说明交给了它的 Project 会话（目标：完成 v3 发布说明与迁移检查）。去 Home 的「发布 v3」Project 页面打开 Project 会话开始工作；任务拆分和推进由那个会话负责，我这边保留只读索引。
         <div class="hint">The clickable Open Project session action lives on Fishball-controlled surfaces (the Project page strip / Home tile shortcut), backed by the verified project-session lookup; main's reply is plain text, never a model-written session link.</div>
       </div></div>
+      <div class="deck" aria-label="All cards visible and answerable in main">
+        <div class="deck-head"><span>Waiting for you · all Projects</span><span>3 cards</span></div>
+        <div class="card">
+          <div class="issuer">Issued by Project session · 发布 v3</div>
+          <div class="q">这次发布的版本号用哪个？</div>
+          <div class="options"><button class="btn">3.0</button><button class="btn">3.0-rc</button></div>
+        </div>
+        <div class="card">
+          <div class="issuer">Issued by task · Migration checklist (发布 v3)</div>
+          <div class="q">Review: Migration checklist</div>
+          <div class="options"><button class="btn primary">Accept</button><button class="btn">Send back…</button></div>
+        </div>
+        <div class="card">
+          <div class="issuer">Issued by Project session · 网站改版</div>
+          <div class="q">首页先做中文还是双语？</div>
+          <div class="options"><button class="btn">中文</button><button class="btn">双语</button></div>
+        </div>
+      </div>
+      <div class="composer" role="textbox" aria-label="Reply or answer the open card">Reply, or answer the open card…</div>
     </div>
-    <p class="legend">Main uses the existing Fishball conversation style and read-only index. Owner rows in main chat show only the owner bubble — no user avatar and no user name/label, here and in the Project conversation alike. Main stays the overall coordinator (总管): the owner can keep chatting with main to advance tasks across different Projects; main then messages/steers the corresponding Project sessions (`taskboard_project_message`) instead of changing tasks directly. The Project page, Home tile and Project conversation show the Project's icon and name from the live Project record — here the icon is <svg class="picon" style="display:inline-block;vertical-align:-3px;color:var(--accent)"><use href="#icon-rocket"/></svg> (rocket) and the name is 「发布 v3」.</p>
+    <p class="legend">Main uses the existing Fishball conversation style and read-only index. Its deck shows and can answer ALL cards — main-issued, Project-issued and task-issued cards across every Project, plus every review/feedback row; answering here still sends the answer to each card's issuer, not the viewing conversation (a main-issued card's issuer is main). Owner rows in main chat show only the owner bubble — no user avatar and no user name/label, here and in the Project conversation alike. Main stays the overall coordinator (总管): the owner can keep chatting with main to advance tasks across different Projects; main then messages/steers the corresponding Project sessions (`taskboard_project_message`) instead of changing tasks directly. The Project page, Home tile and Project conversation show the Project's icon and name from the live Project record — here the icon is <svg class="picon" style="display:inline-block;vertical-align:-3px;color:var(--accent)"><use href="#icon-rocket"/></svg> (rocket) and the name is 「发布 v3」.</p>
   </div>
 </section>
 
@@ -167,7 +186,7 @@
 </section>
 
 <section class="screen" id="project-session">
-  <div class="screen-head"><h2>3 · Project session conversation + scoped card deck</h2><span>Same Fishball conversation/session styles, bubbles, composer, deck dock and motions as main. Project side: Project icon + Project name. User side: no avatar and no user name/label — owner rows are just the owner bubble.</span></div>
+  <div class="screen-head"><h2>3 · Project session conversation + scoped card deck</h2><span>Same Fishball conversation/session styles, bubbles, composer, deck dock and motions as main. Project side: Project icon + Project name. User side: no avatar and no user name/label — owner rows are just the owner bubble. Deck scope: current Project + sub-Projects (same subtree); a parent-level session shows its own + descendant cards.</span></div>
   <div class="screen-body">
     <div class="grid2">
       <div class="chat" aria-label="Fishball-conversation-styled Project session">
@@ -175,8 +194,8 @@
         <div class="msg owner"><div class="bubble">先把发布说明写出来，迁移检查单独给我确认。</div></div>
         <div class="msg project"><div class="avatar" aria-label="Project 发布 v3 avatar"><svg class="picon"><use href="#icon-rocket"/></svg></div><div class="bubble"><div class="who">发布 v3</div>我拆成了一个正在写的发布说明任务，和一个等待你验收的迁移检查任务。迁移检查的验收点我放在下面的卡片里；有不确定的地方我会用卡片问你。</div></div>
         <div class="msg project"><div class="avatar" aria-label="Project 发布 v3 avatar"><svg class="picon"><use href="#icon-rocket"/></svg></div><div class="bubble"><div class="who">发布 v3</div>还有一个问题需要你定：这次发布的版本号用 3.0 还是 3.0-rc？</div></div>
-        <div class="deck" aria-label="Cards for this Project">
-          <div class="deck-head"><span>Waiting for you · 发布 v3</span><span>2 cards</span></div>
+        <div class="deck" aria-label="Cards in this Project subtree scope">
+          <div class="deck-head"><span>Waiting for you · 发布 v3 + sub-Projects (same scope)</span><span>3 cards</span></div>
           <div class="card">
             <div class="issuer">Issued by Project session · 发布 v3</div>
             <div class="q">这次发布的版本号用哪个？</div>
@@ -189,9 +208,14 @@
 How to verify: Read the checklist card; the task's latest report is on its record.</div>
             <div class="options"><button class="btn primary">Accept</button><button class="btn">Send back…</button></div>
           </div>
+          <div class="card">
+            <div class="issuer">Issued by sub-Project session · 发布素材</div>
+            <div class="q">发布封面用哪一版？</div>
+            <div class="options"><button class="btn">A · 深色</button><button class="btn">B · 浅色</button></div>
+          </div>
         </div>
         <div class="composer" role="textbox" aria-label="Reply or answer the expanded card">Reply, or answer the open card…</div>
-        <div class="hint">Same bubbles, composer, deck dock and motions as Fishball's main conversation. Project messages keep the Project icon avatar and Project name; owner messages show no user avatar and no user name at all. Answers return only to the card's issuer.</div>
+        <div class="hint">Same bubbles, composer, deck dock and motions as Fishball's main conversation. Project messages keep the Project icon avatar and Project name; owner messages show no user avatar and no user name at all. This deck shows/answers cards in the current Project + sub-Projects scope; answers return only to the card's issuer.</div>
       </div>
       <div class="chat">
         <div class="rules-title">Styling and scoping rules</div>
@@ -200,10 +224,10 @@ How to verify: Read the checklist card; the task's latest report is on its recor
           <li>Project side avatar = Project's current SVG icon in the Fishball avatar seat (shown here as rocket); displayed name = Project's current name (shown here as 发布 v3).</li>
           <li>User side in every Fishball conversation (main chat and Project conversation alike): no user avatar and no user name/label at all — owner messages are only the existing owner bubble, with no fallback "Owner"/"You" row, because the user is always simply the user.</li>
           <li>The header/avatar icon picker is available here too, and at any Project lifecycle state. Changing icon or renaming updates this conversation live without restarting its session or touching its history.</li>
-          <li>Project card answers go to the Project session; task card answers go to the issuing task session, never to the Project conversation that displays them, and never to main.</li>
-          <li>Cards from another Project never appear here; task conversations have no owner deck.</li>
-          <li>Review rows (Accept / Send back) and userFeedback questions are filtered to this Project's tasks and use the same Fishball deck/card styling.</li>
-          <li>Task-card Q&amp;A is copied durably into this Project session's log without starting a turn (Project-card answers arrive as ordinary Project-session input); main gets no copy or wake.</li>
+          <li>Project card answers go to the issuing Project session; task card answers go to the issuing task session; main card answers go to main — always to the issuer, never to the conversation that displays the card (even when answered from main or a parent Project conversation).</li>
+          <li>Main conversation shows and can answer all cards across all Projects. This Project conversation shows/answers only cards issued within this Project and its sub-Projects (same subtree scope): a parent-level session shows its own + descendant cards; a child does not show parent or sibling cards; main-issued cards appear only in main; task conversations have no owner deck.</li>
+          <li>Review rows (Accept / Send back) and userFeedback questions use the same scope: main shows all; this Project conversation shows tasks in its own Project + sub-Projects; they use the same Fishball deck/card styling.</li>
+          <li>A card shown in several scopes shares one round: first accepted answer settles it everywhere; duplicate/stale answers fail. Task-card Q&amp;A is copied durably into the owning Project session's log without starting a turn (Project-card answers arrive as ordinary Project-session input); no extra main wake/copy is added (a main-issued card's answer goes to main as its issuer).</li>
         </ul>
       </div>
     </div>
