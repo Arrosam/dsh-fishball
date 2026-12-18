@@ -16,6 +16,9 @@ const DENIED = Object.freeze([
   'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update',
   // dsh-tool-skill, dsh-cua (raw and program), dsh-tool-registry-ptc
   'skill', 'cua', 'cua_run_code', 'run_code',
+  // dsh-tool-schedule: Host-wide by id and able to target new sessions; Fishball's own_schedule_* tools
+  // (src/schedule/) replace them with creator-only management (F06)
+  'schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit',
 ])
 
 /**
