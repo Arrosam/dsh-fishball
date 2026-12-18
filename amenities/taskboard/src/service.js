@@ -11,7 +11,7 @@ import { CLOSED_STATUSES, isClosed, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { checkOwnWatch, publicWatch, saveWatch } from './watches.js'
 import { addTasks, appendTask, armWatchingTask, changeMemo, checkUpdateArm, readArgs, updateTask, watchHookArgs } from './board.js'
-import { answeredBlock, checkNoOwnerQuestion, checkOwnBlock, linkedCard, linkedFeedback, pendingHook } from './blocks.js'
+import { answeredBlock, checkNoOwnerQuestion, checkOwnBlock, linkedCard, linkedFeedback, openQuestionFor, pendingHook } from './blocks.js'
 import { defaultLimits } from './limits.js'
 import { TASK_SESSION } from './constants/persistence.js'
 import { invalid, isRecord, isTimeZone, nonblank, refusal, refusalValue } from './input.js'
@@ -57,7 +57,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
 
   const closes = createCloseService({ board, instance, scheduler })
   const reviews = createOwnerService({ board, inventory: sessions, closes, sessionsFor, stateOf, taskOut })
-  const procedures = createProcedureService({ board, closes, sessionsFor, taskOut })
+  const procedures = createProcedureService({ board, closes, sessionsFor, taskOut, cards })
   const projects = createProjectService({ board, closes, scheduler })
 
   function read(args) {
@@ -112,8 +112,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       const task = openTaskIn(doc, taskId, expectedVersion)
       checkOwnBlock(task, block)
       // Asked of core for this card's own Session: never a question of main's or of another task's.
-      const isOpen = (card) => cards()?.isOpen?.({ sessionId: task.taskSessionId, taskId, ...card }) === true
-      return { doc: updatedDoc(doc, { id: taskId, status: STATUS.blocked, block }, at, { feedback: linkedFeedback(isOpen) }) }
+      return { doc: updatedDoc(doc, { id: taskId, status: STATUS.blocked, block }, at, { feedback: linkedFeedback(openQuestionFor(task, cards)) }) }
     })
     return readOwn({ taskId })
   }
