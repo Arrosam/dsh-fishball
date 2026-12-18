@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { WAKE_ORIGIN } from 'fishball-shared/wake-source'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
-import { MCP } from '../../contracts/constants.js'
+import { MCP, TASK_TOOL } from '../../contracts/constants.js'
 import { codeOf } from '../events/diagnostics.js'
 import { WAKE_STORE } from '../wake-queue/store.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
@@ -95,7 +95,17 @@ const listedImages = (cardId, images) => images.map(({ width, height, caption },
 // Queue storage sorts JSON object keys. Hash the same data before and after that round trip.
 const digest = (value) => replyContentHash(JSON.stringify(value, (_, item) => isRecord(item)
   ? Object.fromEntries(Object.keys(item).sort().map((key) => [key, item[key]])) : item))
-const versionOf = ({ cardId, sessionId, source, questions, askedAt }) => digest({ cardId, sessionId, source, questions, askedAt })
+// The issuer (sessionId and, for a task's card, taskId) is part of the version: an answer is bound to whom it answers.
+const versionOf = ({ cardId, sessionId, taskId, source, questions, askedAt }) => digest({ cardId, sessionId, taskId, source, questions, askedAt })
+/** A card's issuer as stored and listed (C01): its session, and its task for a task's card (question-shape.js validIssuer). */
+const issuerOf = ({ sessionId, taskId }) => (taskId === undefined ? { sessionId } : { sessionId, taskId })
+/**
+ * The issuer of a task's tool call: the calling Agent's session (never an argument) and the task the call names, which the
+ * bound-task guard (task-tools.js) has already matched to that session's binding; undefined without a usable task id, so
+ * a definition called outside the guard can never file or withdraw as main.
+ */
+const taskCaller = (input, exec) => (nonBlank(input?.[TASK_TOOL.argument])
+  ? { sessionId: exec?.agent?.id, taskId: input[TASK_TOOL.argument] } : undefined)
 const claimId = ({ sessionId, cardId, questionId }) => keyOf(sessionId, cardId, questionId)
 const retryId = ({ sessionId, submissionId }) => keyOf(sessionId, submissionId)
 const answerKey = ({ sessionId, deckId, submissionId, cardId, questionId }) => keyOf(sessionId, deckId, submissionId, cardId, questionId)
@@ -133,9 +143,11 @@ export function admittedAnswerBlocks(sessionId, content, { origin, source, key, 
  * @param {(agent: object, parts: object[]) => Promise<{ok: true, content: object[]} | {ok: false, code: string}>} [options.admitAttachments]
  *   the durable blocks of a send's composer attachments for the manager's agent (attachments.js
  *   `createAnswerAttachments`), or the send's refusal; without it a send with attachments is refused
+ * @param {(sessionId: string) => string | null} [options.taskOf] the board task a session is bound to now (task-tools.js
+ *   `taskOf`), or null; without it no session is a task's, so no task card is current
  */
 export function createQuestionCards({ table, resolveAgent, ownsSession, queue, logger, waiting, managerSessionId, imageDirectory,
-  admitAttachments = async () => refusal(REFUSAL.operationFailed) }) {
+  admitAttachments = async () => refusal(REFUSAL.operationFailed), taskOf = () => null }) {
   const listeners = new Set()
   const images = createImageStore(imageDirectory)
   const warnFailed = (error) => logger?.warn(ASK_LOG.commitFailed, Q.kind, codeOf(error))
@@ -153,6 +165,14 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   }
   const run = (task) => serialize(task).catch(() => refusal(REFUSAL.operationFailed))
   const publish = () => emitIsolated(listeners)
+  /**
+   * Whether an issuer still holds its cards (C01): main's while its session is the manager's, as before; a task's while
+   * its session is still bound to that task on the board. The two are separate on purpose: a main Clear changes only
+   * the manager's id, so it neither hides nor withdraws a task's card, and no task can hold a card of main's or of
+   * another task, whatever it names.
+   */
+  const issuerCurrent = ({ sessionId, taskId }) => (taskId === undefined ? ownsSession(sessionId) : taskOf(sessionId) === taskId)
+  const sameIssuer = (record, issuer) => record.sessionId === issuer.sessionId && record.taskId === issuer.taskId
   const records = () => [...table.entries()].flatMap(([, record]) => record.deckId === undefined ? [record] : [])
   /**
    * Stores a card's next state; a settled stub keeps no images, so their copies go with it. A
@@ -244,13 +264,19 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     ...[...claims.values()].filter((ref) => ref.sessionId === sessionId && ref.cardId === cardId).map(({ answer }) => answer),
   ]
   const queuedIds = (record) => claimedAnswers(record).map(({ id }) => id)
-  function pendingOf(record) {
-    if (!record || record.settled || !ownsSession(record.sessionId)) return []
+  /** A stored card's questions still open to an answer, whether or not its issuer is current now. */
+  function openOf(record) {
+    if (!record || record.settled) return []
     const claimed = new Set([...(record.answeredIds ?? []), ...(record.withdrawnIds ?? []), ...queuedIds(record)])
     return record.questions.filter(({ id }) => !claimed.has(id))
   }
+  /** The questions the panel lists: a current issuer's open ones (issuerCurrent). */
+  const pendingOf = (record) => (record && issuerCurrent(record) ? openOf(record) : [])
 
-  /** The manager's cards the panel may show: its own stored cards, then the projected ones. */
+  /**
+   * The cards the panel may show: the stored cards (main's and the tasks'; pendingOf keeps only current issuers'), then
+   * the projected ones. This is what the owner sees, not what a caller may operate: each tool acts on its own issuer's.
+   */
   function visibleRecords(live = projected()) {
     return [...records().filter(({ source }) => !source), ...live.map(({ cardId }) => recordOf(cardId, live)).filter((record) => record?.source)]
   }
@@ -278,7 +304,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
    * Stubs settled by builds before ask_user_withdraw kept no ids: their questions report `unknown`.
    */
   const settledOr = (record, next) => {
-    const { cardId, sessionId, questions, withdrawnIds = [], approvedIds = [], usedApprovalIds = [] } = next
+    const { cardId, questions, withdrawnIds = [], approvedIds = [], usedApprovalIds = [] } = next
     const answeredIds = next.answeredIds ?? []
     if (next.outbox?.length || answeredIds.length + withdrawnIds.length !== questions.length) return next
     // The requests the approved questions name, so an approval still in hand stays bound after the card settles.
@@ -286,7 +312,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       const approves = questions.find((question) => question.id === id)?.[Q.requestField]
       return approves === undefined ? [] : [[id, approves]]
     }))
-    return { cardId, sessionId, ...(record.source ? { source: record.source } : {}), settled: true, receipts: next.receipts, answeredIds, skippedIds: skippedIds(next), withdrawnIds, approvedIds, usedApprovalIds, approvedRequests }
+    return { cardId, ...issuerOf(next), ...(record.source ? { source: record.source } : {}), settled: true, receipts: next.receipts, answeredIds, skippedIds: skippedIds(next), withdrawnIds, approvedIds, usedApprovalIds, approvedRequests }
   }
 
   /**
@@ -340,7 +366,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     }
     if (sources.some((source) => !waiting?.()?.questionSource(source))) return false
     const removing = new Set(proposed.map(claimId))
-    return !visibleRecords(live).some((record) => pendingOf(record)
+    // Only the round's own session's questions hold its close: a task's pending card is not answered from this deck (C01).
+    return !visibleRecords(live).some((record) => record.sessionId === round.sessionId && pendingOf(record)
       .some(({ id }) => !removing.has(claimId({ sessionId: round.sessionId, cardId: record.cardId, questionId: id }))))
   }
 
@@ -605,14 +632,16 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   }
 
   /**
-   * ask_user_withdraw: removes still-pending questions of `sessionId`'s own card. Answered,
+   * ask_user_withdraw: removes still-pending questions of `issuer`'s own card. Answered,
    * queued and skipped questions stand (they are reported, not refused); repeats are idempotent.
-   * Only cards this module files are reachable.
+   * Only cards this module files are reachable, and only by their issuer while it is current (issuerCurrent): another
+   * session's or task's card answers exactly as an unknown one, so the refusal tells nothing about it.
    */
-  function withdraw(sessionId, { cardId, questionIds }) {
+  function withdraw(issuer, { cardId, questionIds }) {
     return run(async () => {
       const record = table.get(cardId)
-      if (record === undefined || record.deckId !== undefined || record.source || record.sessionId !== sessionId || !ownsSession(sessionId)) return refusal(Q.withdraw.unknownCard)
+      if (issuer === undefined || record === undefined || record.deckId !== undefined || record.source || !sameIssuer(record, issuer)
+        || !issuerCurrent(issuer)) return refusal(Q.withdraw.unknownCard)
       const { questions = [], answeredIds = [], withdrawnIds = [] } = record
       const skipped = new Set([...skippedIds(record), ...claimedAnswers(record).filter(isSkip).map(({ id }) => id)])
       const answered = new Set([...answeredIds, ...queuedIds(record)])
@@ -631,13 +660,88 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
         publish()
       }
       // Retrying an already durable withdrawal must also repair a refused marker write.
-      if (report.withdrawn.length) await finishIfComplete(sessionId)
+      if (report.withdrawn.length) await finishIfComplete(issuer.sessionId)
       return report
     })
   }
 
+  /**
+   * ask_user for one kind of caller. `callerOf(input, exec)` names the issuer `{sessionId, taskId?}` the card is filed
+   * for (issuerOf), or undefined; the card is written only while that issuer is current (issuerCurrent).
+   */
+  const fileTool = (callerOf) => ({
+    name: ASK_TOOL.fileCard,
+    description: Q.description,
+    parameters: QUESTION_PARAMETERS,
+    output: { schema: ASK_TOOL_DEFINITION.schema, render: renderJson },
+    async execute(input, exec) {
+      const issuer = callerOf(input, exec)
+      // A raw definition gets no validation from DSH (constants.js ASK_TOOL_DEFINITION).
+      const problems = askProblems(input)
+      if (problems.length > 0) throw new TypeError(invalidText(problems))
+      // The files are read once, here: the copy kept is the bytes checked.
+      const read = await readImages(input[QUESTION_IMAGE.field])
+      if (read.problems.length > 0) throw new TypeError(invalidText(read.problems))
+      const questions = questionsOf(input.questions)
+      const context = input[Q.invalid.contextField]
+      const result = await run(async () => {
+        if (issuer === undefined || !issuerCurrent(issuer)) return refusal(REFUSAL.expired)
+        const cardId = Q.idPrefix + randomUUID()
+        const record = {
+          cardId, questions, ...issuerOf(issuer), askedAt: Date.now(),
+          ...(context === undefined ? {} : { [Q.invalid.contextField]: context }),
+          ...(read.images.length === 0 ? {} : { [QUESTION_IMAGE.field]: read.images.map(({ bytes, ...kept }) => kept) }),
+        }
+        // Copies first, so a stored card never names a missing copy; a failed write leaves none.
+        try {
+          if (read.images.length > 0) await images.save(cardId, read.images)
+          await table.put(cardId, record)
+        } catch (error) {
+          await images.remove(cardId).catch(() => {})
+          throw error
+        }
+        publish()
+        return { cardId }
+      })
+      if (result.cardId === undefined) throw new Error(Q.fileUnavailable)
+      return result
+    },
+  })
+  /** ask_user_withdraw for one kind of caller (`callerOf` as fileTool's). */
+  const withdrawTool = (callerOf) => ({
+    name: ASK_TOOL.withdrawQuestions,
+    description: Q.withdraw.description,
+    parameters: WITHDRAW_PARAMETERS,
+    output: { schema: ASK_TOOL_DEFINITION.schema, render: renderJson },
+    async execute(input, exec) {
+      // A raw definition gets no validation from DSH (constants.js ASK_TOOL_DEFINITION).
+      const withdrawal = withdrawalOf(input)
+      if (withdrawal === undefined) throw new TypeError(Q.withdraw.invalid)
+      return withdraw(callerOf(input, exec), withdrawal)
+    },
+  })
+
+  /** `record`'s panel item with its `pending` questions as given, or none when there are none (list, openStored). */
+  function cardItem(record, pending) {
+    const { cardId, askedAt, [Q.invalid.contextField]: context, [QUESTION_IMAGE.field]: kept } = record
+    // Answers DSH did not deliver come back marked; projected feedback can't be skipped.
+    const returned = (record.returnedAnswers ?? []).filter(({ id }) => pending.some((question) => question.id === id))
+    return pending.length === 0 ? [] : [{
+      kind: Q.kind, handle: cardId, cardId, ...issuerOf(record), version: versionOf(record), questions: pending, askedAt, state: CARD_STATE.open,
+      ...(context === undefined ? {} : { [Q.invalid.contextField]: context }),
+      ...(kept === undefined ? {} : { [QUESTION_IMAGE.field]: listedImages(cardId, kept) }),
+      // A projected card names its source, so the deck can tag it (a Task Board review reads as Review).
+      ...(record.source ? { requiresAnswer: true, source: record.source } : {}),
+      ...(returned.length > 0 ? { returnedAnswers: returned } : {}),
+    }]
+  }
+
   return Object.freeze({
-    /** The panel's cards, oldest first: every card of the manager with a pending question. */
+    /**
+     * The panel's cards, oldest first: every card with a pending question of a current issuer (the manager's, and each
+     * task's still bound to it), each naming its issuer (`sessionId`, and `taskId` for a task's). The owner's view only:
+     * never a tool's result, so no caller reads another issuer's questions through it.
+     */
     list: () => {
       const live = liveCards()
       providersOf(managerSessionId?.(), live.map(({ card }) => card))
@@ -645,21 +749,16 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       // as core persisted it (liveCards).
       const display = new Map(live.map(({ card, shown }) => [card.cardId, shown]))
       const shownOf = (cardId, question) => (display.get(cardId)?.id === question.id ? display.get(cardId) : question)
-      return Object.freeze(visibleRecords(live.map(({ card }) => card)).flatMap((record) => {
-        const { sessionId, cardId, askedAt, [Q.invalid.contextField]: context, [QUESTION_IMAGE.field]: kept } = record
-        const pending = pendingOf(record).map((question) => (record.source ? shownOf(cardId, question) : question))
-        // Answers DSH did not deliver come back marked; projected feedback can't be skipped.
-        const returned = (record.returnedAnswers ?? []).filter(({ id }) => pending.some((question) => question.id === id))
-        return pending.length === 0 ? [] : [{
-          kind: Q.kind, handle: cardId, cardId, sessionId, version: versionOf(record), questions: pending, askedAt, state: CARD_STATE.open,
-          ...(context === undefined ? {} : { [Q.invalid.contextField]: context }),
-          ...(kept === undefined ? {} : { [QUESTION_IMAGE.field]: listedImages(cardId, kept) }),
-          // A projected card names its source, so the deck can tag it (a Task Board review reads as Review).
-          ...(record.source ? { requiresAnswer: true, source: record.source } : {}),
-          ...(returned.length > 0 ? { returnedAnswers: returned } : {}),
-        }]
-      }).sort((a, b) => a.askedAt - b.askedAt))
+      return Object.freeze(visibleRecords(live.map(({ card }) => card)).flatMap((record) =>
+        cardItem(record, pendingOf(record).map((question) => (record.source ? shownOf(record.cardId, question) : question))))
+        .sort((a, b) => a.askedAt - b.askedAt))
     },
+    /**
+     * Every stored own card with an open question as list() would show it, also those it does not list now because
+     * their issuer is not current (C01: a task's card before the board's port registers, or while it is away). Only the
+     * notices' memory reads it (notices.js), so a card listed again is not announced as new; never shown, never a tool result.
+     */
+    openStored: () => records().filter(({ source }) => !source).flatMap((record) => cardItem(record, openOf(record))),
     providerChanged() {
       publish()
       void run(() => finishIfComplete(managerSessionId?.()))
@@ -674,70 +773,31 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       }
     },
     onChange: (fn) => subscribe(listeners, fn),
+    /** The board's task bindings may have changed (its port came or went): which task cards are listed may differ (C01). */
+    bindingsChanged: publish,
     answer, closeDeck, deck, wakeSources, prepare, recover,
     /**
-     * Image n (1-based) of an unsettled card of the manager's: `{bytes, type}`, or undefined for an
+     * Image n (1-based) of an unsettled listed card (a current issuer's): `{bytes, type}`, or undefined for an
      * unknown card or index, a settled card, or a copy no longer on disk. A card whose answers are
      * queued but not yet delivered is still served: a refused or returned send shows it again.
      */
     async image(cardId, n) {
       const record = typeof cardId === 'string' ? table.get(cardId) : undefined
-      const kept = record && !record.settled && !record.source && ownsSession(record.sessionId) ? record[QUESTION_IMAGE.field] : undefined
+      const kept = record && !record.settled && !record.source && issuerCurrent(record) ? record[QUESTION_IMAGE.field] : undefined
       const meta = Number.isSafeInteger(n) && n >= 1 ? kept?.[n - 1] : undefined
       if (meta === undefined) return undefined
       const bytes = await images.read(cardId, n)
       return bytes === undefined ? undefined : { bytes, type: meta.type }
     },
     useApproval,
-    toolFor: (sessionId) => ({
-      name: ASK_TOOL.fileCard,
-      description: Q.description,
-      parameters: QUESTION_PARAMETERS,
-      output: { schema: ASK_TOOL_DEFINITION.schema, render: renderJson },
-      async execute(input) {
-        // A raw definition gets no validation from DSH (constants.js ASK_TOOL_DEFINITION).
-        const problems = askProblems(input)
-        if (problems.length > 0) throw new TypeError(invalidText(problems))
-        // The files are read once, here: the copy kept is the bytes checked.
-        const read = await readImages(input[QUESTION_IMAGE.field])
-        if (read.problems.length > 0) throw new TypeError(invalidText(read.problems))
-        const questions = questionsOf(input.questions)
-        const context = input[Q.invalid.contextField]
-        const result = await run(async () => {
-          if (!ownsSession(sessionId)) return refusal(REFUSAL.expired)
-          const cardId = Q.idPrefix + randomUUID()
-          const record = {
-            cardId, questions, sessionId, askedAt: Date.now(),
-            ...(context === undefined ? {} : { [Q.invalid.contextField]: context }),
-            ...(read.images.length === 0 ? {} : { [QUESTION_IMAGE.field]: read.images.map(({ bytes, ...kept }) => kept) }),
-          }
-          // Copies first, so a stored card never names a missing copy; a failed write leaves none.
-          try {
-            if (read.images.length > 0) await images.save(cardId, read.images)
-            await table.put(cardId, record)
-          } catch (error) {
-            await images.remove(cardId).catch(() => {})
-            throw error
-          }
-          publish()
-          return { cardId }
-        })
-        if (result.cardId === undefined) throw new Error(Q.fileUnavailable)
-        return result
-      },
-    }),
-    withdrawToolFor: (sessionId) => ({
-      name: ASK_TOOL.withdrawQuestions,
-      description: Q.withdraw.description,
-      parameters: WITHDRAW_PARAMETERS,
-      output: { schema: ASK_TOOL_DEFINITION.schema, render: renderJson },
-      async execute(input) {
-        // A raw definition gets no validation from DSH (constants.js ASK_TOOL_DEFINITION).
-        const withdrawal = withdrawalOf(input)
-        if (withdrawal === undefined) throw new TypeError(Q.withdraw.invalid)
-        return withdraw(sessionId, withdrawal)
-      },
-    }),
+    toolFor: (sessionId) => fileTool(() => ({ sessionId })),
+    withdrawToolFor: (sessionId) => withdrawTool(() => ({ sessionId })),
+    /**
+     * A task Session's ask_user and ask_user_withdraw (C01), to be registered only through the bound-task guard
+     * (fishballInstance.taskTools.register), which requires the caller's own taskId. The issuer is the calling Agent's
+     * session with that task (taskCaller), checked again against the board when the card is written or withdrawn.
+     */
+    taskToolDefinitions: () => [fileTool(taskCaller), withdrawTool(taskCaller)],
     close() {
       closed = true
       listeners.clear()

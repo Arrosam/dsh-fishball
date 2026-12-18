@@ -215,6 +215,9 @@ expanded every message is an ordinary message and answers nothing.
 `ask_user_withdraw({cardId, questionIds?})` removes still-pending questions from one of these cards
 at once (omitted `questionIds`: all pending); it reports which were withdrawn, already answered,
 skipped or unknown, and nothing is ever delivered for a withdrawn question.
+A task Session gets the same two tools behind its own `taskId` (DESIGN §41, C01): its card names that
+Session and task, is listed for the owner while the Session stays bound to the task, and only its issuer
+can withdraw it.
 
 The asks stream and the page's asks topic share one frame:
 `{managerSessionId, deckId, queuedCount, cards, rows?}`. Both IDs are nullable strings; refresh before

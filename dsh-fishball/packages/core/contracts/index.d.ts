@@ -31,6 +31,7 @@
  *   brief (below). Runtime values: `constants.js` `TASK_BRIEF`.
  * - Own schedules (2026-12-18, F06): no member. Core registers each role's `own_schedule_*` tools through
  *   its own role setups (main: `registerSetup`; task: `registerTaskSetup` behind `taskTools`).
+ * - Hand-over identity (2026-12-18, Q04): the board port's `taskStanding`, re-read before every hand-over to a task.
  */
 export type {
   FishballInstanceEvents, InterceptRegistration, InterceptHandler, InterceptControl, InterceptedEvent,
@@ -270,6 +271,12 @@ export interface FishballTaskSessionPort extends FishballTaskPort {
   taskSessionIdFor(taskId: string): string | null
   taskIdForSession(taskSessionId: string): string | null
   /**
+   * Q04: what core re-reads before every hand-over to `taskId`'s Session (DESIGN §41.2 Q04), as the board is now:
+   * its committed Session, its generation and whether it still takes deliveries. Synchronous, reads only; null for an
+   * unknown task. Core delivers nothing to a task's Session without it.
+   */
+  taskStanding(taskId: string): TaskStanding | null
+  /**
    * W01: whether the worker `sessionId` on `targetId`'s epoch `endpointEpoch` is an active work binding of
    * `taskId` on exactly the call's step: a binding on a step needs that `stepId` on every call, and a binding
    * without one takes none (absent or null). Reads only: no write, no remote call. Any other worker, an ended or
@@ -287,6 +294,19 @@ export interface FishballTaskSessionPort extends FishballTaskPort {
    * to main, as before W03.
    */
   workOwner?(args: { readonly targetId: TargetId; readonly endpointEpoch: EndpointEpoch; readonly sessionId: string }): TaskWorkOwner | null
+}
+
+/**
+ * `taskStanding`'s answer (Q04):
+ * - `taskSessionId`: the committed Session (`taskSessionIdFor`), null while unbound;
+ * - `generation`: the task's generation, a safe integer a reopen advances (not a model turn, not a Session's
+ *   creation time); a card that never recorded one is in generation 1;
+ * - `open`: false while the task takes no deliveries: its card is done or dropped (a close in flight is L00's to mark).
+ */
+export interface TaskStanding {
+  readonly taskSessionId: string | null
+  readonly generation: number
+  readonly open: boolean
 }
 
 /** `workOwner`'s answer: the owning task, the binding's step (null without one) and the binding. */

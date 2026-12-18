@@ -47,7 +47,7 @@ const S03 = Object.freeze({
   /** A fixture extension plugin (any non-board package) and other real producer names. */
   ext: 'fbtest-s03-ext', other: 'fbtest-s03-other', nonBoard: Object.freeze(['fbtest-s03-other', 'fishball-heartbeat', 'fishball-consultant']),
   prefix: 'session-fishball-task-',
-  tools: Object.freeze({ main: 'fbtest_s03_main_probe', task: 'fbtest_s03_task_probe', late: 'fbtest_s03_late_probe', message: 'message_user', card: 'ask_user' }),
+  tools: Object.freeze({ main: 'fbtest_s03_main_probe', task: 'fbtest_s03_task_probe', late: 'fbtest_s03_late_probe', message: 'message_user', card: 'ask_user', cardWithdraw: 'ask_user_withdraw' }),
   persona: 'You are Fishball',
   directReply: 'plugin:fishball/direct-reply',
   heartbeat: Object.freeze({ id: 'fishball-heartbeat', idle: Object.freeze({ intervalSeconds: 3600, maxConsecutive: 1 }), fast: Object.freeze({ intervalSeconds: 1, maxConsecutive: 1 }) }),
@@ -414,7 +414,9 @@ test('S03-2 system: after each session finishes a turn only main declares messag
   assert.ok(mainFirst.system.includes(S03.persona), 'control: main runs with the persona')
   for (const key of ['a', 'b']) {
     for (const request of turns[key].requests) {
-      for (const name of [S03.tools.message, S03.tools.card, S03.tools.main]) assert.equal(once(request.tools, name), 0, `${key} declares ${name}: ${request.tools}`)
+      for (const name of [S03.tools.message, S03.tools.main]) assert.equal(once(request.tools, name), 0, `${key} declares ${name}: ${request.tools}`)
+      // C01 (DESIGN §41.1 S03: task card access is C01's): a task Session has Fishball's own card tools.
+      for (const name of [S03.tools.card, S03.tools.cardWithdraw]) assert.equal(once(request.tools, name), 1, `${key} declares ${name} once: ${request.tools}`)
       assert.equal(once(request.tools, S03.tools.task), 1, `${key} declares its task-registration tool once: ${request.tools}`)
       assert.ok(!request.system.includes(S03.persona), `${key} carries the manager persona`)
     }

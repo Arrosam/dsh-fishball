@@ -75,6 +75,9 @@ export function ops(input) {
         return null
       },
       async workSession(args) { record(W.method.workSession, args); return workAnswer(args) },
+      // Q04: a task's standing as the board answers it (every stand-in task is open, in its first generation);
+      // core stamps each task wake with it and re-checks it at hand-over.
+      taskStanding: (taskId) => (state.sessions.has(taskId) ? { taskSessionId: state.sessions.get(taskId), generation: 1, open: true } : null),
     }
     if (kind === W.port.full) port.workOwner = (args) => { record(W.method.workOwner, args); return ownerAnswer(args) }
     return port

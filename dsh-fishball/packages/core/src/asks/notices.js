@@ -29,7 +29,8 @@ function rowsOf(cards) {
 
 /**
  * @param {object} options
- * @param {{list(): object[], onChange(fn: Function): Function}} options.feed the panel's card feed
+ * @param {{list(): object[], onChange(fn: Function): Function, openStored?(): object[]}} options.feed the panel's card feed;
+ *   `openStored`: its open cards also when not listed now (questions.js), remembered rather than announced again
  * @param {{list(): {targets: object[]}|undefined, callTool(source: object, name: string, args: object): Promise<object>}} options.targets
  *   the target snapshot (`fishballInstance.ui.targets`) and a call through one target epoch's link
  * @param {{warn: Function}} [options.logger]
@@ -54,10 +55,13 @@ export function createAskNotices({ feed, targets, logger }) {
     }
   }
 
-  const changed = watchRows(rowsOf(feed.list()), ASK_NOTICE.several)
+  // Cards the feed keeps but does not list now (`openStored`, C01: a task's card while the board's port is away) stay
+  // known and open: listing them at the port's registration, or again after a board reload, is not an arrival.
+  const stored = () => feed.openStored?.() ?? []
+  const changed = watchRows([...rowsOf(feed.list()), ...rowsOf(stored())], ASK_NOTICE.several)
   const off = feed.onChange((value) => {
     const cards = Array.isArray(value) ? value : feed.list()
-    changed(rowsOf(cards), new Set(openCards(cards).map(({ cardId }) => cardId)))
+    changed(rowsOf(cards), new Set(openCards([...cards, ...stored()]).map(({ cardId }) => cardId)))
   })
   return Object.freeze({ watchRows, close() { closed = true; off() } })
 }

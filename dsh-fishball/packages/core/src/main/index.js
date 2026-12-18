@@ -36,7 +36,8 @@
  * not wait for its wake migration (fishball-taskboard's `boardQueue.open()` resolves only after this
  * recovery) to register. A change of the client metadata URL or `identity.id` reconnects every link;
  * a change of `identity.name` asks every pairing to send it (R-NAME-03); a change of the instance's
- * target reconnects the parent; a change of `model` is applied to the live manager; a change of the
+ * target reconnects the parent; a change of `model` is applied to the live manager and to every open
+ * task Session after its current turn (S07, manager/task-model.js); a change of the
  * quick access URL is offered to every target, the parent included (targets/offer.js).
  */
 import path from 'node:path'
@@ -66,6 +67,7 @@ import { createManagerService, RETIRED_MAIL } from '../manager/service.js'
 import { createManagerSession } from '../manager/session.js'
 import { createTaskSessions } from '../manager/task-session.js'
 import { createTaskHandoff } from '../manager/task-handoff.js'
+import { createTaskModels } from '../manager/task-model.js'
 import { TASK_SESSIONS, createTaskSessionsMember } from '../manager/task-sessions-member.js'
 import { PENDING_REQUESTS, RequestScope, TaskRequestScope, watchPendingRequests } from '../manager/pending-requests.js'
 import { attachPrivateSkills } from '../manager/skills.js'
@@ -168,15 +170,23 @@ export async function apply(ctx, config) {
   // Recipients need the driver, so the driver's activate reaches them by a forward reference: it is only called
   // after `driver.start()` (recovery, below), long after both exist.
   const wakeLog = ctx.logger(WAKE_DRIVER.log.name)
-  const driver = createWakeDriver({ queue, now, activate: (target) => recipients.activate(target), logger: wakeLog, isDirectInput: channels.isDirect })
+  // Q04: every hand-over to a task Session re-reads that lane's standing through the recipients (forward reference too).
+  const driver = createWakeDriver({
+    queue, now, activate: (target) => recipients.activate(target), logger: wakeLog, isDirectInput: channels.isDirect,
+    standing: (target) => recipients.standing(target),
+  })
   // W03: a registered board port can tell the owners of work events that waited for it (events/delivery.js). The board
   // registers only through the published instance, after `events` below exists, so this never runs before it.
-  const taskPorts = taskPortHolder(() => { void events.republish() })
+  // Q04: task lanes held while no port could answer their standing are checked again once one is registered.
+  // C01: which task cards are current is read through the port, so the owner's card list changes with it.
+  const taskPorts = taskPortHolder(() => { driver.recheck(); void events.republish(); questions.bindingsChanged() }, () => questions.bindingsChanged())
   // W03: a live board that opened its queue capability (below) registers its task port soon; until then the owner of
   // a work event is not read as "no board" (wake-queue/recipients.js `ownerOfWork`).
   const boardOpening = { isLive: () => false }
   const recipients = createWakeRecipients({
     driver, queue, port: taskPorts.port, activateMain: () => session.activate(), logger: wakeLog, boardStarting: () => boardOpening.isLive(),
+    // Q04: DSH's workspace registry, read on use (see MAIN.inject); without one no Session is archived.
+    archived: (sessionId) => ctx.get(MAIN.workspaceRegistry)?.[MAIN.archivedSessions]?.includes(sessionId) === true,
   })
   const service = createManagerService(ctx, { queue, turns: driver, channels, migration, journal })
   let published
@@ -214,12 +224,15 @@ export async function apply(ctx, config) {
   // service's task setup with the id the board preset, then bound to its card through the board's port and given
   // its brief (task-handoff.js). Only the board reaches it (task-sessions-member.js).
   // Its wake lane (Q03) is prepared in that setup, before DSH releases input, and bound once DSH published it.
+  // Its model follows main's effective selection from that setup on, before its first input (S07).
+  const taskModels = createTaskModels({ effective: session.effectiveModel, sync: session.syncModel })
   const taskSessions = createTaskSessionsMember(ctx, createTaskHandoff(ctx, {
     sessions: createTaskSessions(ctx, {
       model: () => session.currentModel(),
       async setup(agentCtx, live, request) {
         await service.setupTask(agentCtx, live, request)
         recipients.prepareTask(agentCtx, live)
+        await taskModels.follow(agentCtx, live)
       },
       published: recipients.publishTask,
     }),
@@ -280,6 +293,8 @@ export async function apply(ctx, config) {
   })
   questions = createQuestionCards({
     table: questionTable, queue, ownsSession: session.ownsSession,
+    // A task's cards are its while its Session is bound to that task (C01), read as the bound-task guard reads it.
+    taskOf: taskTools.taskOf,
     resolveAgent: (id) => session.resolveAgent(id, () => undefined),
     logger, waiting: () => waiting, managerSessionId: session.sessionId,
     // Core's private directory under the profile home: it survives a restart.
@@ -348,6 +363,11 @@ export async function apply(ctx, config) {
     agentCtx.tools.register(questions.toolFor(live.id))
     agentCtx.tools.register(questions.withdrawToolFor(live.id))
   }))
+  // A task asks the owner only with Fishball cards (DESIGN §41.2 Q1, C01): its own ask_user and ask_user_withdraw, each
+  // behind the bound-task guard (S02), so a card names the calling Session and its own task, never main or another task.
+  ctx.effect(() => service.coreSetup.registerTaskSetup(MAIN.setupId.questions, (agentCtx) => {
+    for (const definition of questions.taskToolDefinitions()) taskTools.register(agentCtx.tools, definition)
+  }))
   // Private skills (K01): all six tools for main; list and read for each task, behind the bound-task guard.
   ctx.effect(() => attachPrivateSkills(ctx, service.coreSetup, { guard: taskTools.register, taskArgument: TASK_TOOL.argument }))
   // Each role's own schedules (F06): main's copies here; a task's in its task role setup (S03), behind the guard.
@@ -369,9 +389,13 @@ export async function apply(ctx, config) {
       throw error
     }
   }
-  /** One watcher of `live`'s turn ends on its own lane (`onTurnEnd`, `enqueueWake`), reminding about `scope`'s requests. */
+  /**
+   * One watcher of `live`'s turn ends on its own lane (`onTurnEnd`, `enqueueWake`), reminding about `scope`'s requests.
+   * It reads only `live`'s own cards (C01): the owner's list also holds other Sessions' cards, which this Session
+   * neither asked nor may withdraw, so another's card about a request never quiets this Session's reminder.
+   */
   const watchRequests = (agentCtx, live, lane) => watchPendingRequests({
-    agentCtx, agent: live, cards: () => questions.list(), logger, ...lane,
+    agentCtx, agent: live, cards: () => questions.list().filter(({ sessionId }) => sessionId === live.id), logger, ...lane,
     targets: { list: () => targets?.service.list(), callTool: ports.callTool, toolName: (source, rawName) => targets?.toolName(source, rawName) },
   })
   ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.pendingRequests, (agentCtx, live) => watchRequests(agentCtx, live, {
@@ -471,7 +495,7 @@ export async function apply(ctx, config) {
   ctx.provide(MAIN.service, instance)
   ctx.provide(STATUS_MODEL.serviceName, status)
 
-  followSettings(ctx, { targets, session, setting, clientId, warn })
+  followSettings(ctx, { targets, session, taskModels, setting, clientId, warn })
 
   // The instance must be discoverable for plugins to register. Publication to the driver is
   // separate: do not dispatch while the ledger, journal or legacy answer claims are restoring.
@@ -531,9 +555,9 @@ export async function apply(ctx, config) {
  * The one task port core holds (contracts `fishballInstance.taskPort`, `FishballTaskPort`). `register` throws
  * a `TypeError` while a port is held and then registers nothing, so the held port stays. Its returned function
  * withdraws only its own registration: a late or repeated call never removes a port registered after it.
- * `registered()` runs after each accepted registration (W03).
+ * `registered()` runs after each accepted registration (W03), `withdrawn()` after the held port is withdrawn (C01).
  */
-function taskPortHolder(registered) {
+function taskPortHolder(registered, withdrawn) {
   let held
   return Object.freeze({
     /** The port held now, or undefined. */
@@ -543,7 +567,11 @@ function taskPortHolder(registered) {
       const registration = { port }
       held = registration
       registered()
-      return () => { if (held === registration) held = undefined }
+      return () => {
+        if (held !== registration) return
+        held = undefined
+        withdrawn()
+      }
     },
   })
 }
@@ -659,7 +687,7 @@ function idInForce(read, generated, logger) {
  * fields through DSH's loader event, the instance's child settings through the settings document
  * event. Each change is compared with the last value seen, so an unrelated save changes nothing.
  */
-function followSettings(ctx, { targets, session, setting, clientId, warn }) {
+function followSettings(ctx, { targets, session, taskModels, setting, clientId, warn }) {
   // The effective id, so saving the generated one at the first start is no change.
   const snapshot = () => JSON.stringify([setting('metadataUrl'), clientId()])
   let linkKey = snapshot()
@@ -676,7 +704,11 @@ function followSettings(ctx, { targets, session, setting, clientId, warn }) {
     // The instance's target (the parent's URL) and its presence are read by the collection itself.
     targets.settingsChanged({ link, name, quickAccess: quickAccessChanged() })
     const nextModel = JSON.stringify(setting('model'))
-    if (nextModel !== modelKey) { modelKey = nextModel; void session.applyModel().catch(warn(MAIN.text.model)) }
+    if (nextModel !== modelKey) {
+      modelKey = nextModel
+      void session.applyModel().catch(warn(MAIN.text.model))
+      void taskModels.changed().catch(warn(MAIN.text.model))
+    }
   }
   ctx.on(MAIN.event.volatileUpdate, changed)
   ctx.on(MAIN.event.settingsUpdated, changed)

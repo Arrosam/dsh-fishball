@@ -36,6 +36,12 @@ export const MAIN = Object.freeze({
   /** DSH's upload service (dsh-client-file-upload), read on use: an answer's staged files resolve through it. */
   fileUploads: 'fileUploads',
   /**
+   * DSH's workspace registry (dsh-workspace), read on use like `llm`, and its list of archived Session ids: a task
+   * Session listed there takes no wake (Q04, wake-queue/recipients.js `archived`).
+   */
+  workspaceRegistry: 'workspaceRegistry',
+  archivedSessions: 'archivedSessionIds',
+  /**
    * `fishballInstance` (K3 `index.d.ts`, its name fishball-shared's `UI_INSTANCE.service`) and its
    * version: MULTI-0's 2 (`index.d.ts` `FishballInstance.apiVersion`: `ui`, `bridge` and `attention`
    * changed shape). Not `UI_INSTANCE.apiVersion`, which still reads 1 since R-FIX-FUI and which no
