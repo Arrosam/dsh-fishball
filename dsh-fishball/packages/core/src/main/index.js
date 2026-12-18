@@ -374,7 +374,7 @@ export async function apply(ctx, config) {
   ctx.effect(() => service.coreSetup.registerSetup(OWN_SCHEDULE.setupId, mountingTools(ownSchedules.mountMain)))
   ctx.effect(() => service.coreSetup.registerTaskSetup(OWN_SCHEDULE.setupId, mountingTools(ownSchedules.mountTask)))
   // Undecided managed-session requests at a turn end: one reminder to the Session that owns them, never the user. It
-  // names each target's callable answer tool, and leaves out requests an open card asks about. W04: a request is a
+  // names each target's callable answer tool, and leaves out requests its own open card asks about. W04: a request is a
   // task's when its worker's active binding on that target epoch is the task's (the binding W03 routes work events by)
   // and the task's answer check (W03) admits its offer, so a reminder never offers a call the task's answer tool
   // refuses; one answered or ended is nobody's, any other main's. Each role Session reminds only about its own, on its own lane.

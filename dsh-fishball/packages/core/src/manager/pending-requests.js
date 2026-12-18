@@ -398,7 +398,7 @@ const notWantedOption = (kinds, role) => P.text.options.notWanted(Object.values(
  * @param {{session: {id: string}}} options.agent the live agent
  * @param {{list(): {targets: object[]}|undefined, callTool(source: object, name: string, args: object): Promise<object>, toolName?(source: object, rawName: string): string|undefined}} options.targets
  *   `toolName`: the model-facing name the target's façade offers for a connector tool now (undefined: show the raw name)
- * @param {() => readonly object[]} [options.cards] Fishball's open question cards (asks/questions.js `list`)
+ * @param {() => readonly object[]} [options.cards] the watched Session's own open question cards (C01: core passes asks/questions.js `list` filtered by `sessionId`)
  * @param {(listener: (fact: object) => void) => () => void} options.onTurnEnd core's turn facts of this agent's own lane (`manager.onTurnEnd`)
  * @param {(event: object) => Promise<void>} options.enqueueWake core's wake-queue port of this agent's own lane (`CoreWakeInput`)
  * @param {() => number} [options.now] the clock (ms) the ages are measured on
