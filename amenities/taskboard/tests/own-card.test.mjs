@@ -39,6 +39,8 @@ const B02 = Object.freeze({
   submit: 'taskboard_submit_own',
   /** A02: the task table's fourth entry, the own watch of a watching task. */
   watch: 'taskboard_watch_own',
+  /** B07: the task table's fifth entry, the restricted step tool sharing main's taskboard_step name. */
+  step: 'taskboard_step',
   code: Object.freeze({ required: 'task-id-required', notOwned: 'task-not-owned', invalidInput: 'invalid-input' }),
   /** R2: the board shell, none of which an own read may answer. */
   shell: Object.freeze(['revision', 'managerSessionId', 'timeZone', 'now', 'paused', 'updater', 'targets', 'unassigned', 'unfinished', 'memos', 'watchHooks', 'defaultProjectId', 'projects', 'procedures', 'home', 'scope', 'tasks']),
@@ -155,21 +157,21 @@ row(world, 'B02-1', 'own card', 'EP valid: A and B each read their own card: {ok
   assert.deepEqual(await boardState(tb), before, 'reads write nothing')
 })
 
-row(world, 'B02-2', 'declaration', 'A\'s Session declares taskboard_read_own {taskId: string, required}, beside B03\'s own block, L02\'s own submit and A02\'s own watch, and no management tool; main keeps the ten tools and has no own tool; taskTools.register is called for the four own tools only', async (tb) => {
+row(world, 'B02-2', 'declaration', 'A\'s Session declares taskboard_read_own {taskId: string, required}, beside B03\'s own block, L02\'s own submit, A02\'s own watch and B07\'s own step, and no management tool; main keeps the ten tools and has no own-only tool; taskTools.register is called for the five own tools only', async (tb) => {
   const s = await scene(tb)
   const params = await tb.call('toolParameters', { sessionId: s.taskA, name: B02.tool })
   assert.deepEqual(Object.keys(params?.properties ?? {}), [B02.argument], 'only taskId: ' + json(params))
   assert.equal(params.properties[B02.argument].type, B02.argumentType)
   assert.deepEqual(params.required, [B02.argument])
-  const ownTools = [B02.tool, B02.block, B02.submit, B02.watch]
-  const names = [...TOOLS, ...ownTools]
-  assert.deepEqual(await tb.call('visibleTools', { sessionId: s.taskA, names }), Object.fromEntries(names.map((n) => [n, ownTools.includes(n)])), 'A: the own read, block, submit and (A02) watch only')
-  assert.deepEqual(await tb.call('visibleTools', { sessionId: tb.manager, names }), Object.fromEntries(names.map((n) => [n, !ownTools.includes(n)])), 'main: the ten tools, no own tool')
+  const ownTools = [B02.tool, B02.block, B02.submit, B02.watch, B02.step]
+  const names = [...new Set([...TOOLS, ...ownTools])]
+  assert.deepEqual(await tb.call('visibleTools', { sessionId: s.taskA, names }), Object.fromEntries(names.map((n) => [n, ownTools.includes(n)])), 'A: the own read, block, submit, (A02) watch and (B07) own step only')
+  assert.deepEqual(await tb.call('visibleTools', { sessionId: tb.manager, names }), Object.fromEntries(names.map((n) => [n, TOOLS.includes(n)])), 'main: the ten tools, no own-only tool')
   assert.deepEqual([...new Set((await tb.call('coreTaskRoles')).taskTools)].sort(), [...ownTools].sort(), 'every task tool registration is an own tool')
   const requests = await tb.call('turn', { sessionId: s.taskA, text: DATA.turnText })
   const offered = requests[0]?.tools ?? []
   assert.ok(offered.includes(B02.tool), 'A\'s model request offers the own read: ' + json(offered))
-  assert.deepEqual(offered.filter((n) => TOOLS.includes(n)), [], 'and no management tool')
+  assert.deepEqual(offered.filter((n) => TOOLS.includes(n)), [B02.step], 'and no management tool (the own step shares main\'s name)')
 })
 
 row(world, 'B02-3', 'refusals', 'DT/BVA: missing or blank or non-string taskId (incl. whole-board shapes) → task-id-required; B\'s, unknown or near-miss id, B\'s Session for A, main\'s Agent → task-not-owned; own taskId with any other key → invalid-input naming it; no record, nothing written', async (tb) => {

@@ -9,15 +9,20 @@ import { invalid, isRecord, refusal, transitionError } from './input.js'
 import { newId, openTaskIn, sessionsOut } from './board-context.js'
 import { hostChange, settleProcedure, unitSessions, withActivity, withChange } from './tasks.js'
 import { stepCloseNotice } from './close.js'
-import { normalizeBlock } from './blocks.js'
+import { HOOK, checkNoOwnerQuestion, checkOwnBlock, linkedFeedback, normalizeBlock, openQuestionFor, pendingHook } from './blocks.js'
 import { REVIEW, normalizeReview, reviewOf, workersRefusal } from './reviews.js'
 import { projection, resolveProject } from './projects.js'
-import { advanced, availableTo, createProcedure, deleteProcedure, isComplete, libraryEntry, procedureArgs, stepArgs, stepped, updateProcedure } from './procedures.js'
+import { advanced, availableTo, createProcedure, currentSteps, deleteProcedure, isComplete, libraryEntry, procedureArgs, redoesReview, stepArgs, stepped, updateProcedure } from './procedures.js'
 import { transitionRefusal } from './rules.js'
 
-export function createProcedureService({ board, closes, sessionsFor, taskOut }) {
+/** The progress, redo and wait actions a task may take on its own step: never revise (it changes the task's later stages). */
+const OWN_STEP_ACTIONS = Object.freeze([
+  PROCEDURE.stepAction.done, PROCEDURE.stepAction.skip, PROCEDURE.stepAction.redo, PROCEDURE.stepAction.block,
+])
+
+export function createProcedureService({ board, closes, sessionsFor, taskOut, cards = () => undefined }) {
   /** One step change with its activity line, filed review and the procedure's hold in one commit; `closing`: the steps whose sessions end. */
-  function stepCommit(doc, args, at) {
+  function stepCommit(doc, args, at, ownRole) {
     const task = openTaskIn(doc, args.taskId, args.expectedVersion)
     // A task awaiting its final review has a complete procedure: the owner decides it first.
     if (reviewOf(task)) throw refusal(CODE.procedureComplete, 'taskId')
@@ -39,9 +44,21 @@ export function createProcedureService({ board, closes, sessionsFor, taskOut }) 
       const waiting = forced?.status === STATUS.blocked ? forced : undefined
       const refused = transitionRefusal({ task: waiting ? { ...unit, ...waiting } : unit, to: STATUS.blocked, sessions: own })
       if (refused) throw transitionError(refused)
-      return { status: STATUS.blocked, ...waiting, block: normalizeBlock(doc, task, args.block, at, newId) }
+      // A task's own step wait follows its own block rules (C04): a card link to its own ask_user question, never a question projected by the board.
+      if (ownRole) checkOwnBlock(unit, args.block)
+      const feedback = ownRole ? linkedFeedback(openQuestionFor(task, cards)) : undefined
+      return { status: STATUS.blocked, ...waiting, block: normalizeBlock(doc, task, args.block, at, newId, undefined, feedback) }
     }
     const { procedure, closing, step } = stepped(task.procedure, { ...args, review: stepReview, block: stepBlock }, { at, newId })
+    // A task may not dispose of the owner's review: only the owner approves, sends back or asks for a redo past its review.
+    if (ownRole && step) {
+      // C04: a task cannot give up its own wait for the owner's decision; only the owner's admitted answer resolves it.
+      checkNoOwnerQuestion(step)
+      if (args.action === PROCEDURE.stepAction.redo && currentSteps(task.procedure).some((item) => pendingHook(item)?.kind === HOOK.feedback)) throw refusal(CODE.ownerQuestionPending, 'taskId')
+      if (args.action === PROCEDURE.stepAction.skip && (step.review || step.status === STATUS.awaitingReview)) throw refusal(CODE.reviewOwnerOnly, 'stepId')
+      if (args.action === PROCEDURE.stepAction.redo
+        && (currentSteps(task.procedure).some((item) => item.status === STATUS.awaitingReview) || redoesReview(task.procedure, args.stepId))) throw refusal(CODE.reviewOwnerOnly, 'stepId')
+    }
     const finishing = isComplete(advanced(procedure)) && !isComplete(task.procedure)
     const taskReview = args.review !== undefined && !step?.review
     if (taskReview && !finishing) invalid('review')
@@ -59,14 +76,13 @@ export function createProcedureService({ board, closes, sessionsFor, taskOut }) 
   }
 
   /** Fishball's taskboard_step (and the step judge's, with `ready` and its activity `line` in the step's commit): ending steps' sessions only go through the close; a review step's done keeps its session. */
-  async function step(args, ready, line = (doc) => doc) {
-    stepArgs(args)
+  async function stepRun(args, ready, line, own) {
     let closing = []
     const done = await closes.closeApplying({
       taskId: args.taskId, reason: PROCEDURE.reason, endReason: END_REASON.closed, noticePrefix: SCHEDULE.notice.close, ready,
       // The check's apply picks what is stopped; the commit plans again on the same queue (another write: overtaken).
       apply: (doc, at) => {
-        const committed = stepCommit(doc, args, at)
+        const committed = stepCommit(doc, args, at, own)
         closing = committed.closing
         return { ...committed, doc: line(committed.doc, at) }
       },
@@ -74,6 +90,18 @@ export function createProcedureService({ board, closes, sessionsFor, taskOut }) 
       notice: stepCloseNotice,
     })
     return { ok: true, revision: done.revision, task: taskOut(args.taskId), sessions: sessionsOut(done.results) }
+  }
+
+  async function step(args, ready, line = (doc) => doc) {
+    stepArgs(args)
+    return stepRun(args, ready, line, false)
+  }
+
+  /** A task Session's restricted taskboard_step: its own card only (task-entries.js guard) and only progress actions. */
+  async function stepOwn(args) {
+    stepArgs(args)
+    if (!OWN_STEP_ACTIONS.includes(args.action)) invalid('action')
+    return stepRun(args, undefined, (doc) => doc, true)
   }
 
   const libraryWrite = (change) => board.writeEntry(change, (doc, id) => ({
@@ -103,7 +131,7 @@ export function createProcedureService({ board, closes, sessionsFor, taskOut }) 
   }
 
   return Object.freeze({
-    step: (args) => step(args), procedure, judged,
+    step: (args) => step(args), stepOwn, procedure, judged,
     ownerProcedure: (body) => (isRecord(body) && body.action === PROCEDURE.action.list ? invalid('action') : procedure(body)),
   })
 }

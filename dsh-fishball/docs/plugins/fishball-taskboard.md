@@ -226,7 +226,7 @@ The board tells main from a task by the identity core hands each role setup (`ma
 
 A task Session gets only the operations in `TASK_OPERATIONS` (`src/task-entries.js`), registered through core's
 `taskTools.register` (S02: `taskId` required and equal to the caller's binding). B01 left that table **empty** (the
-owner, 2026-12-18); each own operation is added by its own task, B02's being `taskboard_read_own`, B03's `taskboard_block_own`, L02's `taskboard_submit_own` and A02's `taskboard_watch_own`. Every entry passes one guard before its work, in
+owner, 2026-12-18); each own operation is added by its own task, B02's being `taskboard_read_own`, B03's `taskboard_block_own`, L02's `taskboard_submit_own`, A02's `taskboard_watch_own` and B07's restricted `taskboard_step`. Every entry passes one guard before its work, in
 this order: another Agent than the setup's, or a `taskId` that is not exactly the setup identity's, is
 `task-not-owned`; any argument other than `taskId` and its declared fields (the main tools' card selector `id`, a
 self-declared manager flag) is `invalid-input` naming it; a `status` of `done` or `dropped` is
@@ -300,6 +300,21 @@ new review id; it wakes nobody. A submission while the card already awaits revie
 does: the new id replaces the pending one, whose owner decision is then `REVIEW_REPLACED`. A refusal writes nothing. The owner's Send back of a card with its own task Session
 goes to that Session alone (§3.1 Send back).
 
+**Own step (split task B07).** A task Session's `taskboard_step {taskId, stepId, action, expectedVersion?, review?, note?, block?}`
+advances only its own task's procedure step: the outer `taskId` is the guard's, `action` is one of `done`, `skip`, `redo` or
+`block`, and `revise`/`stages` is `invalid-input` (no procedure editing or library access from a task). `done`, `skip` and
+`block` act on a current-stage step; `redo` may target a current or earlier stage step. It runs the same step commit, close
+restricted to the ending bindings and task session continuity as main's `taskboard_step` (above): `done` and `skip` stop,
+release and detach only that step's work sessions, never the task Session or a parallel sibling step's worker; `redo` keeps
+its existing rework scope (its own step and later-stage unfinished steps' sessions end; same-stage siblings stay). A stage
+switch creates no task, task Session or extra compaction. A task can never skip or redo past the owner's review
+(`OWNER_REVIEW_REQUIRED`): no skipping a review-flagged step, no redo while a current step awaits the owner's review, and no
+redo of a review-flagged step or past an owner-approved step. `block` uses the task's own block rules (C04): only one time,
+dependency or linked `userFeedback` card-question hook, never a board-projected question, and it refuses over a pending
+owner question (`OWNER_QUESTION_PENDING`); likewise a task cannot done, skip or redo a step waiting on its own pending
+owner question. The response has the same shape as main's step tool (`{ok, revision, task,
+sessions}`, `task` the own card view). Refusals change nothing.
+
 | Operation | Main | Task |
 |---|---|---|
 | Read the whole board or filter it (`taskboard_read`) | yes | no |
@@ -311,7 +326,7 @@ goes to that Session alone (§3.1 Send back).
 | Drop a task (`taskboard_update` dropped), delete a Project (`taskboard_project` delete with `confirm_token`) | yes | no |
 | Approve a review, send back, reopen (the owner's HTTP routes only) | no | no |
 | Attach / detach any session (`taskboard_attach`, `_detach`) | yes | no (own work sessions via core's work-session tools: W01, mounted by core's task role setup since W02) |
-| Steps (`taskboard_step`), saved watch hooks (`taskboard_write_watch_hook`; a watching task is created by `taskboard_add`, A01) | yes | no |
+| Steps (`taskboard_step`), saved watch hooks (`taskboard_write_watch_hook`; a watching task is created by `taskboard_add`, A01) | yes (including stage revision) | own step only (done, skip, block on the current stage; redo on the current or an earlier stage; B07), never past the owner's review, no revision |
 | Arm or re-arm a watching task (`taskboard_watch_own`) | no (its `taskboard_update` re-arm and `taskboard_write_watch_hook` with `taskId` are `task-not-owned`, A02) | own watching card only (A02) |
 
 ### Projects

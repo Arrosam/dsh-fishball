@@ -22,7 +22,8 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   A02). There is no `todo`.
 - **Manager-only tools**: `taskboard_read`, `taskboard_add`, `taskboard_update`, `taskboard_project`,
   `taskboard_memo`, `taskboard_attach`, `taskboard_detach`, `taskboard_write_watch_hook`,
-  `taskboard_procedure`, `taskboard_step`.
+  `taskboard_procedure`; `taskboard_step` is also mounted in a task Session with only its own task's
+  progress actions (done, skip, redo, block), never stage revision (split task B07).
 - **Procedures**: a library (global or per Project, inherited by subprojects) of ordered stages of
   one or more parallel steps. A task copies one when it is added. Each step of the current stage is an
   internal task (no child task on the board) with its own status, session, hooks and wakes; a work
