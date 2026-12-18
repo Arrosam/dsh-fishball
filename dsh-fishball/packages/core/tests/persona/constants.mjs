@@ -60,6 +60,7 @@ export const TASK_START_RULE = Object.freeze({
   startTools: Object.freeze(['session_start', 'watchdog_session_start']),
   taskId: 'taskId',
   attachTool: 'taskboard_attach',
+  genericLoader: /use the skill tool/i,
   /** One rule per row: [row name, pattern a passage of the rule must match]. */
   rules: Object.freeze([
     ['taskId required', /\brequire[sd]?\b[^.]*\btaskId\b/i],
@@ -81,7 +82,6 @@ export const TASK_START_RULE = Object.freeze({
     'Never substitute another folder or Ungrouped.',
     'On workspaceError, report the failure and existing session ID; do not start a replacement.',
     'Pass the same arguments plus purpose and approvable scope.',
-    'use the skill tool to load and follow the standard fishball-task-dispatch skill',
   ]),
   keptSkill: Object.freeze([
     '(`STEP_ALREADY_STAFFED`)',
