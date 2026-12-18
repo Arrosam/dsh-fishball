@@ -149,8 +149,8 @@ export const TASK = Object.freeze({
     /** `sessionId` and `cleanup` are fields of the same answer. */
     undone: 'The session started, but attaching it to the task was refused (see code), so it was stopped and then released (see sessionId and cleanup).',
     leftover: 'The session started, but attaching it to the task was refused (see code), and stopping or releasing it failed (see cleanup): the session in sessionId may still be running and managed by you. Check it before you start another.',
-    /** W02 (`staleStart`): the start reached the target's previous endpoint, which was replaced before the attach. */
-    staleStart: 'The session in sessionId was started on this target\'s previous endpoint, but the target moved to a new endpoint before the session could be attached to the task. It was neither attached nor stopped or released, and nothing was sent to the new endpoint. Start a new session if the task still needs one.',
+    /** W02 (`staleStart`): the start reached the target's endpoint, which was retired (removed or re-pointed) before the attach. */
+    staleStart: 'The session in sessionId was started on this target\'s previous endpoint, but that endpoint was retired (the target was removed or its URL changed) before the session could be attached to the task. It was neither attached nor stopped or released, and nothing was sent to any other endpoint. Start a new session if the task still needs one.',
   }),
 })
 
