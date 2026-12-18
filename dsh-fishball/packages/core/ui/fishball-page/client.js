@@ -1762,7 +1762,7 @@ window.__ModuleLoader__.load({
         if (shows(target)) return
         Promise.resolve().then(() => {
           if (disposed || generation !== selectionGeneration) return
-          ctx.uiWorkspace.openSession(target)
+          return ctx.uiWorkspace.openSession(target)
         }).catch(() => { if (!disposed && generation === selectionGeneration && !shows(manager.get())) selectFailed.set(true) })
       }
       /**
@@ -1783,12 +1783,25 @@ window.__ModuleLoader__.load({
         selectionGeneration += 1
         ctx.layout.selectPanel(null)
         if (!shows(sessionId)) {
+          let pending
           try {
-            ctx.uiWorkspace.openSession(sessionId)
+            pending = ctx.uiWorkspace.openSession(sessionId)
           } catch {
             if (approved.get()?.taskId === taskId && approved.get()?.sessionId === sessionId) approved.set(null)
             mark()
             return false
+          }
+          // DSH's real openSession is synchronous; a test/renderer double may return a promise. Handle
+          // both so a refusal never leaves the target approved or reports success.
+          if (pending !== null && typeof pending === 'object' && typeof pending.then === 'function') {
+            const mine = () => approved.get()?.taskId === taskId && approved.get()?.sessionId === sessionId
+            return Promise.resolve(pending).then(() => {
+              if (!disposed && mine()) mark()
+              return !disposed && mine()
+            }, () => {
+              if (!disposed && mine()) { approved.set(null); mark() }
+              return false
+            })
           }
         }
         mark()
