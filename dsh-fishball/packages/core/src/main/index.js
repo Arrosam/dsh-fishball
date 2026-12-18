@@ -285,13 +285,21 @@ export async function apply(ctx, config) {
     settings: { clientId, clientMetadataUrl: () => setting('metadataUrl'), name: () => setting('name'), quickAccessUrl: () => setting('quickAccessUrl') },
     logger: ctx.logger(TARGET_LOG.name),
   })
-  // 5. Contributions. Each is one X2 registration: only the manager's scope receives it.
+  /** W01: a task scope's work-session tools of every target, each registered through the bound-task guard (S02). */
+  function mountWork(tools) {
+    // Checked here: a later per-tool failure would only be logged, leaving the task scope silently without tools.
+    if (typeof tools?.register !== 'function') throw new TypeError(MAIN.text.workToolsService)
+    return targets.mountWork({ register: (definition) => taskTools.register(tools, definition) })
+  }
+  // 5. Contributions. Each is one X2 registration: only its role's scope receives it (main's, or each task's).
   // A tool registered through the agent's own `tools` goes with the X2 fiber (dsh-tools traces the
   // caller); every target's façade re-registers on its `tools/list`, so the mount's disposer is an
   // effect of that fiber.
   /** A setup that mounts tools into the setup's own scope; `mount(tools)` returns their disposer. */
   const mountingTools = (mount) => (agentCtx) => { agentCtx.effect(() => mount(agentCtx.tools)) }
   ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.bridge, mountingTools(targets.mount)))
+  // A task Session's own work-session tools (DESIGN §41.1, W01/W02): every target's, each behind the bound-task guard.
+  ctx.effect(() => service.coreSetup.registerTaskSetup(MAIN.setupId.work, mountingTools(mountWork)))
   ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.message, (agentCtx) => { registerMessageTools(agentCtx.tools) }))
   ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.questions, (agentCtx, live) => {
     agentCtx.tools.register(questions.toolFor(live.id))
@@ -351,11 +359,7 @@ export async function apply(ctx, config) {
     // façade's board check always runs for the caller's own task.
     taskTools: Object.freeze({
       register: taskTools.register,
-      mountWork(tools) {
-        // Checked here: a later per-tool failure would only be logged, leaving the task scope silently without tools.
-        if (typeof tools?.register !== 'function') throw new TypeError(MAIN.text.workToolsService)
-        return targets.mountWork({ register: (definition) => taskTools.register(tools, definition) })
-      },
+      mountWork,
     }),
     bridge: targets.targetBound.bridge,
     attention: targets.targetBound.attention,

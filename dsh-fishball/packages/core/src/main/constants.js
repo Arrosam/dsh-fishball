@@ -71,6 +71,8 @@ export const MAIN = Object.freeze({
   setupId: Object.freeze({
     bridge: 'fishball-core-bridge', questions: 'fishball-core-questions',
     message: 'fishball-core-message-user', pendingRequests: PENDING_REQUESTS.pluginId,
+    /** The task-role setup (`registerTaskSetup`) that mounts a task Session's work-session tools. */
+    work: 'fishball-core-work-sessions',
   }),
   /** The image input modality of a model (dsh-llm `inputModalities`, 0.2.2; absent = unknown, allowed, as the V2 image gate judged it). */
   imageModality: 'image',

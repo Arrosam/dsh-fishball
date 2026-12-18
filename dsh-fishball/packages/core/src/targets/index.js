@@ -190,6 +190,9 @@ export function createTargets(ctx, { tables, identityRecords, events, recovered,
     const runtime = runtimes.get(id)
     if (runtime === undefined) return undefined
     runtimes.delete(id)
+    // W02: the published list follows `live()` at once. A plugin judging an epoch's currency from it (the board's
+    // attach write) must not see a stopped epoch as current while a renewal's durable writes are still awaited.
+    refresh()
     // Its epoch is no longer live, so its expired event records may be pruned now (events retention).
     events.sweepSoon()
     for (const mount of mounts) { mount.disposers.get(runtime)?.(); mount.disposers.delete(runtime) }
