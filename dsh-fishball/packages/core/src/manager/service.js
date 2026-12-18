@@ -20,6 +20,7 @@ import { NOTICES, observeProducers, NO_LEGACY_EVIDENCE, WakeRefusal, callerOf, c
 import { PENDING_REQUESTS, reminderKeyOfLegacy } from './pending-requests.js'
 import { journalLimits } from './journal-limits.js'
 import { ownerInputBlocks } from './owner-input.js'
+import { answerCopies } from '../asks/answer-copies.js'
 import { isTaskId, sessionIdentity } from './roles.js'
 import { MAIN_TARGET } from '../wake-queue/store.js'
 
@@ -761,7 +762,7 @@ export function createManagerService(ctx, { journal = () => undefined, queue, tu
   const manager = Object.freeze({
     [NOTICES.tracker]: NOTICES.trackerOptions,
     sessionId: () => session?.sessionId(), directReply: () => session?.directReply?.(), ensureSession, clearSession, registerSetup, registerTaskSetup, notify, userTexts,
-    ownerInputBlocks, enqueueWake, onTurnEnd,
+    ownerInputBlocks, answerCopies, enqueueWake, onTurnEnd,
   })
   return {
     // Only composition holds this port. Core contributions use internal ids, not loader names.

@@ -46,7 +46,8 @@ import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { SEAM_PAGE_STREAM, SEAM_TARGETS, UI_SEAM } from 'fishball-shared/ui-seam'
 import { decodeWakeSource, WAKE_ORIGIN, WAKE_REFUSAL, WAKE_SOURCE } from 'fishball-shared/wake-source'
 import { QUESTION_CARD, QUESTION_IMAGE } from '../asks/constants.js'
-import { createQuestionCards, openQuestionCards } from '../asks/questions.js'
+import { createQuestionCards, digest, openQuestionCards } from '../asks/questions.js'
+import { createAnswerCopies } from '../asks/answer-copies.js'
 import { createAnswerAttachments } from '../asks/attachments.js'
 import { createAskNotices } from '../asks/notices.js'
 import { createWaitingRows } from '../asks/waiting.js'
@@ -180,7 +181,8 @@ export async function apply(ctx, config) {
   // registers only through the published instance, after `events` below exists, so this never runs before it.
   // Q04: task lanes held while no port could answer their standing are checked again once one is registered.
   // C01: which task cards are current is read through the port, so the owner's card list changes with it.
-  const taskPorts = taskPortHolder(() => { driver.recheck(); void events.republish(); questions.bindingsChanged() }, () => questions.bindingsChanged())
+  // C04: a task's admitted card answer whose report to the board waited for a port is replayed once one is registered.
+  const taskPorts = taskPortHolder(() => { driver.recheck(); void events.republish(); questions.bindingsChanged(); questions.replayAnswers() }, () => questions.bindingsChanged())
   // W03: a live board that opened its queue capability (below) registers its task port soon; until then the owner of
   // a work event is not read as "no board" (wake-queue/recipients.js `ownerOfWork`).
   const boardOpening = { isLive: () => false }
@@ -190,6 +192,13 @@ export async function apply(ctx, config) {
     archived: (sessionId) => ctx.get(MAIN.workspaceRegistry)?.[MAIN.archivedSessions]?.includes(sessionId) === true,
   })
   const service = createManagerService(ctx, { queue, turns: driver, channels, migration, journal })
+  // C05: main's silent copy of each task card round sent (asks/answer-copies.js). The question cards store the copies with
+  // the round they close (below); they are written into the main recorded at the send and join main's next natural step.
+  const answerCopies = createAnswerCopies({
+    known: () => questions.answerCopies(), mainOf: () => session.recordedId(), activateMain: () => session.activate(),
+    titleOf: (taskId) => taskPorts.port()?.taskTitle?.(taskId), idOf: (...parts) => digest(parts),
+    flush: () => ctx.get(WAKE.persistence).flush(), logger,
+  })
   let published
   const session = createManagerSession(ctx, {
     setup: service.setup, model: () => setting('model'),
@@ -209,6 +218,8 @@ export async function apply(ctx, config) {
     async published(live) {
       if (!session.ownsSession(live.id)) return
       published = live
+      // A copy a crash or a failed write left unwritten is written before the driver can hand main anything (C05).
+      await answerCopies.recover(live)
       driver.bind(live, MAIN_TARGET)
       if (queue.unapplied().some(({ members }) => members.some((record) => noticeRecord(record)))) {
         await queue.replayOutcomes()
@@ -303,10 +314,19 @@ export async function apply(ctx, config) {
       if (recipients.targetOfTask(taskId).sessionId !== sessionId) throw wakeRefusal(WAKE_REFUSAL.unavailable)
       return recipients.enqueueForTask(taskId, events)
     },
+    // C04: the owner's answer to a task's card, admitted in its Session, goes to the board's port so a block of that task
+    // waiting on exactly that question unlocks. No port yet, or a refusal: rejected, so the outcome waits for a replay
+    // (registered above). A port without the method (a board before C04) has no such block to unlock.
+    async feedbackAnswered(answered) {
+      const port = taskPorts.port()
+      if (port === undefined) throw wakeRefusal(WAKE_REFUSAL.unavailable)
+      if (typeof port.feedbackAnswered !== 'function') return
+      if ((await port.feedbackAnswered(answered))?.ok !== true) throw wakeRefusal(WAKE_REFUSAL.unavailable)
+    },
     // An answer's attachments are admitted for the Agent it goes to: the manager's (resumed on demand), or a task
     // Session's live Agent (a cold task Session is not resumed here: S05).
     resolveAgent: (id) => session.resolveAgent(id, () => ctx.get(QUESTION_CARD.services.agents)?.get(id)),
-    logger, waiting: () => waiting, managerSessionId: session.sessionId,
+    logger, waiting: () => waiting, managerSessionId: session.sessionId, copies: answerCopies,
     // Core's private directory under the profile home: it survives a restart.
     imageDirectory: path.join(ctx.get(QUESTION_IMAGE.profileService).home, ...QUESTION_IMAGE.directory),
     // The composer's images and files an answer carries (DSH's attachment and upload services, read on use).
@@ -316,7 +336,7 @@ export async function apply(ctx, config) {
       imagesSupported,
     }).admit,
   })
-  // C07: the board withdraws a closing task's open cards through this board-only member before it unbinds the task.
+  // C04/C07: the board's task question cards (isOpen; withdrawTask retracts a closing task's open cards before it unbinds).
   const taskCards = createTaskCardsMember(ctx, questions)
   // New question rows get one Fishball notice (asks/notices.js). `targets` is bound below; a notice
   // before then has no target to go to.
@@ -371,6 +391,8 @@ export async function apply(ctx, config) {
   // A task Session's own work-session tools (DESIGN §41.1, W01/W02): every target's, each behind the bound-task guard.
   ctx.effect(() => service.coreSetup.registerTaskSetup(MAIN.setupId.work, mountingTools(mountWork)))
   ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.message, (agentCtx) => { registerMessageTools(agentCtx.tools) }))
+  // C05: main's next natural step carries the task answers copied into its log and not yet read (asks/answer-copies.js).
+  ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.answerCopies, (agentCtx, live) => answerCopies.install(agentCtx, live)))
   ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.questions, (agentCtx, live) => {
     agentCtx.tools.register(questions.toolFor(live.id))
     agentCtx.tools.register(questions.withdrawToolFor(live.id))
@@ -468,7 +490,7 @@ export async function apply(ctx, config) {
     get [DIRECT_CHANNELS.member]() { return channels.service },
     // Additive in apiVersion 2 (S03): the board's task-session creation (task-sessions-member.js).
     get [TASK_SESSIONS.member]() { return taskSessions },
-    // Additive in apiVersion 2 (C07): the board's withdrawal of a closing task's cards (asks/task-cards.js).
+    // Additive in apiVersion 2 (C04, C07): the board's task card member, isOpen and withdrawal before close (asks/task-cards.js).
     get [TASK_CARDS.member]() { return taskCards },
     waiting: Object.freeze({ register: waiting.register }),
     // Additive in apiVersion 2: the task board's one port (contracts `taskPort`).

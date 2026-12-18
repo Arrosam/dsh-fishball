@@ -107,6 +107,8 @@ export const CODE = Object.freeze({
   dependencyCycle: 'DEPENDENCY_CYCLE',
   /** A task's own block (B03) over its card's pending owner question, which only the owner's answer resolves. */
   ownerQuestionPending: 'OWNER_QUESTION_PENDING',
+  /** A task's own userFeedback block (C04) naming a card question core does not hold open for that task's Session now. */
+  questionNotOpen: 'QUESTION_NOT_OPEN',
   sessionNotManaged: 'SESSION_NOT_MANAGED',
   sessionAlreadyBound: 'SESSION_ALREADY_BOUND',
   /** The task port's workSession (core contracts TASK_WORK.refusal.notBound): the worker is not an active binding of that task. */

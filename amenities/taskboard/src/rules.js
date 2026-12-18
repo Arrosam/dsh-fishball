@@ -4,6 +4,8 @@
  * - done and dropped are closed: no session state moves them; only a manual change leaves them.
  * - A waiting session forces an open work unit to blocked (waiting_for_owner); waiting beats running. When
  *   none waits and none is unknown, that block returns to in_progress. Unknown moves nothing.
+ *   Except (split task C04): a unit whose pending hook waits for the owner's decision (userFeedback) keeps that block
+ *   and its hook while a session waits and after it returns to idle, so the owner's question is never lost to it.
  * - Otherwise a running session forces an open work unit to in_progress. Nobody sets in_progress by hand.
  * - A watching task's sessions never move its status (it is watching or dropped, the owner 2026-12-09).
  * - A manual change follows its kind's MANUAL_TARGETS; while a session waits or runs on a work task only
@@ -14,14 +16,22 @@ import { BLOCKED_REASON, CLOSED_STATUSES, isWatching, SESSION_STATE, STATUS, tas
 import { MANUAL_TARGETS, TRANSITION_CODE, TRANSITION_HINT } from './constants/transitions.js'
 import { anyIn, runsProcedure } from './tasks.js'
 import { isIncomplete, unendedSteps } from './procedures.js'
+import { HOOK, pendingHook } from './blocks.js'
 
 const inState = (sessions, state) => sessions.filter((session) => session.state === state)
 const isOpen = (task) => !CLOSED_STATUSES.includes(task.status)
 /** A unit whose status its sessions force: an open task or step, never a watching task. */
 const hostDriven = (unit) => isOpen(unit) && !isWatching(unit)
 export const blockedForWaiting = (task) => task.status === STATUS.blocked && task.blockedReason === BLOCKED_REASON.waitingForOwner
-export const forcedBlocked = (task, sessions) => hostDriven(task) && !blockedForWaiting(task) && anyIn(sessions, SESSION_STATE.waiting)
-export const waitEnded = (task, sessions) => blockedForWaiting(task)
+/** A unit waiting for the owner's decision (a pending userFeedback hook): a waiting session never replaces that block (C04). */
+const awaitsOwnerAnswer = (unit) => pendingHook(unit)?.kind === HOOK.feedback
+export const forcedBlocked = (task, sessions) => hostDriven(task) && !blockedForWaiting(task) && !awaitsOwnerAnswer(task)
+  && anyIn(sessions, SESSION_STATE.waiting)
+/**
+ * A host-held wait ends when no session waits and none is unknown. A task may re-block over that hold (the same-status
+ * write keeps its waiting_for_owner reason): a pending owner question it filed so stays when the wait ends (C04).
+ */
+export const waitEnded = (task, sessions) => blockedForWaiting(task) && !awaitsOwnerAnswer(task)
   && !anyIn(sessions, SESSION_STATE.waiting) && !anyIn(sessions, SESSION_STATE.unknown)
 
 export const forcedInProgress = (task, sessions) => hostDriven(task) && task.status !== STATUS.inProgress

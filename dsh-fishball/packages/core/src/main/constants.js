@@ -77,6 +77,8 @@ export const MAIN = Object.freeze({
   setupId: Object.freeze({
     bridge: 'fishball-core-bridge', questions: 'fishball-core-questions',
     message: 'fishball-core-message-user', pendingRequests: PENDING_REQUESTS.pluginId,
+    /** Main's setup that hands main's next natural step the task answers copied into its log (C05). */
+    answerCopies: 'fishball-core-answer-copies',
     /** The task-role setup (`registerTaskSetup`) that mounts a task Session's work-session tools. */
     work: 'fishball-core-work-sessions',
     /** The task-role setup that publishes the task Session's own turn ends to the board (B05, `boardQueue.onTaskTurnEnd`). */

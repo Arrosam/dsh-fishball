@@ -108,6 +108,27 @@ export interface FishballInstance extends FishballTargetBound {
    */
   readonly taskPort?: { register(port: FishballTaskPort): () => void }
   /**
+   * Additive in v2 (C04, C07, DESIGN §41.2): the board's task question cards.
+   * - `isOpen` (C04): answers whether question `questionId` of card `cardId` still waits in the owner's deck for
+   *   exactly the issuer `{sessionId, taskId}`: a stored card (ask_user) that task Session filed for that task, not
+   *   settled, with that question neither answered, withdrawn nor holding a queued answer. Synchronous, reads only;
+   *   false for anything else, malformed input included. The task board asks it before a task's own block waits on it.
+   * - `withdrawTask` (C07): only for the task board (its traced caller must be the board producer, else `wake-invalid`
+   *   before anything is read). Before a whole task closes, while the board still binds its Session, `withdrawTask`
+   *   withdraws every still-open question of the task's own Fishball cards (as `ask_user_withdraw` withdraws one
+   *   card's, without completing any round, so it delivers and wakes nothing) and resolves once that is durable:
+   *   `{ok: true, taskId, cards}`, one `TaskCardWithdrawal` per stored card of the task (repeats report the same ids
+   *   and write nothing). `{ok: false, code}`: `invalid-arguments` (blank id), `task-not-owned` (an open card whose
+   *   issuing Session the board's binding does not confirm now; nothing is written) or `operation-failed` (a write
+   *   failed; a retry repeats only what is missing). Answered, queued and skipped questions stand.
+   */
+  readonly taskCards?: {
+    isOpen(query: TaskQuestion): boolean
+    withdrawTask(taskId: string): Promise<
+      { readonly ok: true; readonly taskId: string; readonly cards: readonly TaskCardWithdrawal[] } | { readonly ok: false; readonly code: string }
+    >
+  }
+  /**
    * Additive in v2 (S03, S04): hand a new board task to its one ordinary Session, only for the task board
    * (its traced caller must be the board producer, else `wake-invalid`). `taskId` must be one non-blank path
    * segment and `brief` a non-empty array of content blocks (TypeError before any Session exists). Core creates
@@ -121,21 +142,6 @@ export interface FishballInstance extends FishballTargetBound {
    */
   readonly taskSessions?: {
     create(request: { readonly taskId: string; readonly brief: readonly TaskBriefBlock[] }): Promise<{ readonly sessionId: string; readonly handle: { readonly agent: { readonly id: string }; dispose(): Promise<void> } }>
-  }
-  /**
-   * Additive in v2 (C07, DESIGN §41.2): only for the task board (its traced caller must be the board producer, else
-   * `wake-invalid` before anything is read). Before a whole task closes, while the board still binds its Session,
-   * `withdrawTask` withdraws every still-open question of the task's own Fishball cards (as `ask_user_withdraw`
-   * withdraws one card's, without completing any round, so it delivers and wakes nothing) and resolves once that is
-   * durable: `{ok: true, taskId, cards}`, one `TaskCardWithdrawal` per stored card of the task (repeats report the same
-   * ids and write nothing). `{ok: false, code}`: `invalid-arguments` (blank id), `task-not-owned` (an open card whose
-   * issuing Session the board's binding does not confirm now; nothing is written) or `operation-failed` (a write failed;
-   * a retry repeats only what is missing). Answered, queued and skipped questions stand.
-   */
-  readonly taskCards?: {
-    withdrawTask(taskId: string): Promise<
-      { readonly ok: true; readonly taskId: string; readonly cards: readonly TaskCardWithdrawal[] } | { readonly ok: false; readonly code: string }
-    >
   }
   /**
    * Additive in v2 (bound task ids, DESIGN §41.1): register a tool of a task session's role. `tools` is
@@ -320,6 +326,31 @@ export interface FishballTaskSessionPort extends FishballTaskPort {
    * to main, as before W03.
    */
   workOwner?(args: { readonly targetId: TargetId; readonly endpointEpoch: EndpointEpoch; readonly sessionId: string }): TaskWorkOwner | null
+  /**
+   * C04: core's report that the owner's answer to a task's card question was admitted in the Session that filed it,
+   * sent before the card settles and again on a replay of that outcome (so a repeat must change nothing). The board
+   * unlocks the block of that task, still bound to that Session, that waits on exactly that question, with the answer
+   * as its evidence and without a wake of its own (the delivered answer already continued the task), and answers
+   * `resolved`. Anything else changes nothing (`resolved: false`). A refusal, a rejection, or no port at all leaves the
+   * outcome unapplied, so the question stays claimed and the report is retried when a port is registered and at start.
+   * Optional: without it a task's answer settles as before C04.
+   */
+  feedbackAnswered?(args: TaskQuestion & { readonly answer: { readonly id: string; readonly selected: readonly string[]; readonly custom?: string } }): Promise<
+    { readonly ok: true; readonly resolved: boolean } | TaskPortRefusal
+  >
+  /**
+   * C05: the card's current title, null for an unknown task. Reads only. Core asks it when a task's card round is
+   * sent, to name the task in main's silent copy of that question and answer. Optional: without it a copy's title is null.
+   */
+  taskTitle?(taskId: string): string | null
+}
+
+/** One question of a task's own card: the issuing task Session, its task, the card and the question (C04). */
+export interface TaskQuestion {
+  readonly sessionId: string
+  readonly taskId: string
+  readonly cardId: string
+  readonly questionId: string
 }
 
 /**
@@ -460,6 +491,31 @@ export interface FishballWakeManager {
  */
 export interface FishballOwnerInput {
   ownerInputBlocks(session: { readonly id: string; readonly inheritedEventCount: number; readEvents(fromSeq?: number): Promise<readonly unknown[]> }, turn: number): Promise<readonly unknown[]>
+}
+
+/**
+ * One task question and answer main learned silently (C05, DESIGN §41.2 Q8): `recordSeq` is the main log's durable
+ * record written when the task's round was sent, `nativeSeq` the native user message it became before main's next
+ * natural model request (null until then). `title` is the card's title at the send, null when the board gave none.
+ */
+export interface TaskAnswerCopy {
+  readonly copyId: string
+  readonly taskId: string
+  readonly title: string | null
+  readonly question: string
+  readonly selected: readonly string[]
+  readonly custom?: string
+  readonly recordSeq: number
+  readonly nativeSeq: number | null
+}
+
+/**
+ * The silent-history member of `fishballInstance.manager` (C05).
+ * - `answerCopies`: every task question and answer copied into `session`'s log, one item per copy in record order,
+ *   its record and its native message merged. Reads only; session read errors reject.
+ */
+export interface FishballAnswerCopies {
+  answerCopies(session: { readonly id: string; readonly inheritedEventCount: number; readEvents(fromSeq?: number): Promise<readonly unknown[]> }): Promise<readonly TaskAnswerCopy[]>
 }
 
 /**

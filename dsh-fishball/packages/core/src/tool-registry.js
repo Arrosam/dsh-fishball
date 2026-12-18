@@ -21,14 +21,27 @@ const DENIED = Object.freeze([
   'schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit',
 ])
 
+// Local file writes and command lines (§41.3 External monitoring, owner decision; A03): a task writes and runs
+// its own check script with DSH's native `write` and `bash`/`pwsh` (the task preset mounts them), main gets
+// neither. Denied in main's root rather than only left out of its preset, because a Host row, another preset
+// layer or an Agent-local registration could still give main one (R05: a restriction alone misses Agent-local
+// tools, a call guard alone still declares them). dsh-tool-fs, dsh-tool-str-replace-editor, dsh-tool-bash(-persistent),
+// dsh-tool-pwsh(-persistent) and dsh-tool-terminal, by their rc.2 names.
+const LOCAL_EFFECTS = Object.freeze([
+  'write', 'edit', 'apply_patch', 'str_replace_editor',
+  'bash', 'pwsh',
+  'terminal_open', 'terminal_send', 'terminal_signal', 'terminal_read', 'terminal_list', 'terminal_close',
+])
+
 /**
- * Denials per Fishball role (§41.2 Q1). Main keeps DSH's native ask-user beside
- * Fishball cards; a task asks the owner only through cards. The role is fixed by
+ * Denials per Fishball role (§41.2 Q1, §41.3). Main keeps DSH's native ask-user beside
+ * Fishball cards; a task asks the owner only through cards. A task keeps its local
+ * write and command tools; main is denied them (LOCAL_EFFECTS). The role is fixed by
  * which entry the trusted preset or Agent composition mounts (apply or applyTask),
  * never by anything the model sends.
  */
 const ROLE_DENIED = Object.freeze({
-  main: new Set(DENIED),
+  main: new Set([...DENIED, ...LOCAL_EFFECTS]),
   task: new Set([...DENIED, QUESTION_CARD.nativeTool]),
 })
 
