@@ -242,7 +242,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   function issuerOfSession(sessionId) {
     if (currentSession(sessionId)) return { sessionId }
     const taskId = taskOf(sessionId)
-      return nonBlank(taskId) ? { sessionId, taskId } : undefined
+    return nonBlank(taskId) ? { sessionId, taskId } : undefined
   }
   /** Whether `issuer` still issues `sessionId`'s round, read again after an await (attachment admission). */
   const stillIssuer = (issuer) => {
