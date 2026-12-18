@@ -200,6 +200,32 @@ attached to no task (shown, never turned into tasks). `unfinished` counts tasks 
   a close still releasing the session), refuses a new attachment with `SESSION_ALREADY_BOUND`. Detach
   never stops, releases or restarts the session; a closed or unknown binding is a no-op (`closed: false`).
 
+### Roles (split task B01, DESIGN §41.1)
+
+The board tells main from a task by the identity core hands each role setup (`manager.registerSetup` /
+`manager.registerTaskSetup`, `{role, sessionId, taskId?}`), never by an argument. The tools above mount only on the
+`main` identity and refuse any other calling Agent `not-manager` before their work starts, so a forced call (a direct
+`execute` with a task's Agent) reaches no close, stop or release, managed-session query, board write or notice.
+
+A task Session gets only the operations in `TASK_OPERATIONS` (`src/task-entries.js`), registered through core's
+`taskTools.register` (S02: `taskId` required and equal to the caller's binding). In B01 that table is **empty** (the
+owner, 2026-12-18); each own operation is added by its own task. Every entry passes one guard before its work, in
+this order: another Agent than the setup's, or a `taskId` that is not exactly the setup identity's, is
+`task-not-owned`; any argument other than `taskId` and its declared fields (the main tools' card selector `id`, a
+self-declared manager flag) is `invalid-input` naming it; a `status` of `done` or `dropped` is
+`SELF_CLOSE_NOT_ALLOWED`. The operation then sees `{taskId, …declared fields}` only. An operation may not declare
+`taskId` or `id` (a TypeError at setup).
+
+| Operation | Main | Task |
+|---|---|---|
+| Read the whole board or filter it (`taskboard_read`) | yes | no (own card: B02) |
+| Create tasks, Projects, procedures, memos (`taskboard_add`, `_project`, `_procedure`, `_memo`) | yes | no |
+| Update any task (`taskboard_update`), incl. done/dropped | yes | no (own block: B03; own note append: B06) |
+| Request acceptance (`awaiting_review` with a review) | yes | no (own submit: L02) |
+| Approve, send back, drop, reopen, delete a Project (owner routes) | no | no |
+| Attach / detach any session (`taskboard_attach`, `_detach`) | yes | no (own work sessions via core: W01) |
+| Steps (`taskboard_step`), watch hooks (`taskboard_write_watch_hook`) | yes | no (own watch: A02) |
+
 ### Projects
 
 `taskboard_project` takes only the keys of its action (any other is `invalid-input`):
