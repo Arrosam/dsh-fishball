@@ -179,6 +179,8 @@ test('TB4-SM-ST-06: the owner\'s moves by kind: Drop closes an armed watching ta
   const drop = (id) => answer(() => w.service.drop({ taskId: id, expectedVersion: w.task(id).version }))
   const watching = await w.watching('fbtest owner watching')
   const work = await w.addOne('fbtest owner work')
+  await w.bindTask(watching)
+  await w.bindTask(work)
   for (const id of [watching, work]) {
     const out = await drop(id)
     assert.equal(out.ok, true, json(out))

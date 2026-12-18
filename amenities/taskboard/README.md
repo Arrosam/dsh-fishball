@@ -38,7 +38,9 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 - **Acceptance evidence**: the board and `taskboard_read` return the last accepted final review as
   read-only `approvedReview: {whatToReview, howToVerify}` when recorded. It contains neither owner
   feedback nor a decision ID. Only a pending `review` can be accepted or sent back; step approvals
-  and ordinary status changes do not write `approvedReview`.
+  and ordinary status changes do not write `approvedReview`. After an owner Reopen the old record
+  stays as history but is not a current acceptance: the reopened task needs a fresh submission and
+  a fresh approval.
 - **Latest report**: a task's own Session publishes its latest report with `taskboard_report_own`
   (split task U12). The board stores only the latest one per task; ordinary updates, notes, reviews
   and process output never replace it, and the card shows it even without a note. The report is its
@@ -51,8 +53,9 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   the allowed statuses and a hint; the [contract](<../../dsh-fishball/docs/plugins/fishball-taskboard.md#31-status-rules-host-code-the-same-rules-for-every-manual-change>) lists the transition rules.
 - **Wakes**: no status is passive. Unattended In progress work (including new, reopened, sent-back
   and migrated tasks), unattended blocked tasks whose hook resolved, and watching tasks with no arm
-  wake Fishball; a fired watch is delivered only to its own task Session (A04). The owner's Reopen
-  and Send back instructions ride on those wakes. After each completed
+  wake Fishball; a fired watch is delivered only to its own task Session (A04). Send back's
+  instruction rides the task's wake; the owner's Reopen resumes the task's original Session and
+  delivers its instruction there alone, never to main (L07). After each completed
   turn the board queues unresolved conditions again. Core applies the shared quiet window and
   waits for idle before starting an automatic turn. There are no
   routines, daily limits or expiries. Each wake (the shared `fishball-shared/wake-notice` shape) says why

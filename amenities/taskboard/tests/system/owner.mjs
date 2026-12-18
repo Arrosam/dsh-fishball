@@ -16,9 +16,18 @@ export async function approveBodyOf(tb, id, extra = {}) {
   const { version, review } = await tb.task(id)
   return { taskId: id, expectedVersion: version, reviewId: review?.id ?? APPROVE.noReview, ...extra }
 }
-/** v4: a task reopened by the owner (to in_progress): done by hand if open, then the owner's Reopen. Answers its answer. */
+/** L07: a task gets its committed original task Session before it is closed or reopened (test precondition). */
+export async function ensureTaskSession(tb, id, taskSessionId) {
+  const out = await tb.call('boardEnsureTaskSession', { taskId: id, ...(taskSessionId === undefined ? {} : { taskSessionId }) })
+  assert.equal(out?.ok, true, 'precondition: task ' + id + ' has its committed task Session: ' + json(out))
+  return out.taskSessionId
+}
+/** v4/L07: a task reopened by the owner (to in_progress): ensure its original Session, done by hand if open, then reopen. */
 export async function reopenTask(tb, id) {
-  if (![STATUS.done, STATUS.dropped].includes((await tb.task(id)).status)) await tb.ok(TOOL.update, { id, status: STATUS.done })
+  if (![STATUS.done, STATUS.dropped].includes((await tb.task(id)).status)) {
+    await ensureTaskSession(tb, id)
+    await tb.ok(TOOL.update, { id, status: STATUS.done })
+  } else await ensureTaskSession(tb, id)
   const r = await reopen(tb, await reopenBodyOf(tb, id))
   assert.equal(r.status, ROUTE.status.ok, 'precondition: the owner reopens the task: ' + r.text)
   return r
@@ -56,6 +65,8 @@ export const activityHas = (task, text, kind) => (task?.activity ?? []).some((a)
  */
 export async function closedTask(tb, label, status, { project } = {}) {
   const id = await tb.addBlocked(FIXTURE.title(label), {}, project)
+  // L07: a closed card carries its own committed task Session; Reopen resumes it by id (bind while still open).
+  await ensureTaskSession(tb, id)
   await tb.ok(TOOL.update, { id, status: STATUS.dropped })
   if (status !== STATUS.dropped) await tb.ok(TOOL.update, statusChange(id, status))
   return id

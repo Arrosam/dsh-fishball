@@ -132,9 +132,14 @@ const TARGET = Object.freeze({ targetId: 't-fbtestv4aaaaaaaaaa', endpointEpoch: 
  * it board-unavailable without that answer); it offers no other member, as the null core these worlds had before.
  */
 const WITHDRAWING_ARCHIVE = archiveStandIn()
+/** L07 unit stand-in: the board-only reopen answers ok for the bound original pair (the unit world checks board commits). */
+const WITHDRAWING_SESSIONS = Object.freeze({
+  ...WITHDRAWING_ARCHIVE.taskSessions,
+  async reopen(request) { return { ok: true, taskId: request?.taskId, sessionId: request?.sessionId } },
+})
 export const WITHDRAWING_CORE = Object.freeze({
   taskCards: Object.freeze({ withdrawTask: async (taskId) => ({ ok: true, taskId, cards: [] }) }),
-  taskSessions: WITHDRAWING_ARCHIVE.taskSessions,
+  taskSessions: WITHDRAWING_SESSIONS,
 })
 /** L03: the simulated archives recorded by WITHDRAWING_CORE's stand-in taskSessions.archive. */
 export const WITHDRAWING_CORE_ARCHIVE = WITHDRAWING_ARCHIVE
@@ -171,7 +176,7 @@ export async function v4World(t, { limits = {}, states = {}, runPoll = async () 
   const store = await memoryBoardStore(doc, () => caps)
   const notices = []
   let at = START
-  const host = wakeHost(notices, { now: () => at, taskSessionOf: (taskId) => store.read().tasks.find((task) => task.id === taskId)?.taskSessionId })
+  const host = wakeHost(notices, { now: () => at, taskSessionOf: (taskId) => store.read().tasks.find((task) => task.id === taskId)?.taskSessionId, taskGenerationOf: (taskId) => store.read().tasks.find((task) => task.id === taskId)?.generation ?? 1 })
   const stateOf = (binding) => states[binding.sessionId] ?? SESSION_STATE.idle
   await importFacts(store, stateOf, host.manager)
   const commits = []

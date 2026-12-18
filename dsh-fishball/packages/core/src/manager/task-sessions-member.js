@@ -48,7 +48,8 @@ const NO_LIFECYCLE = Object.freeze({
  * @param {object} ctx - core main's row context (caller tracing).
  * @param {{create(request: {taskId: string, brief: object[]}): Promise<{sessionId: string, handle: object}>,
  *   reserve(request: {requestId: string, position: number}): {sessionId: string},
- *   ensure(request: {taskId: string, sessionId: string, requestId: string, position: number, brief: object[]}): Promise<{sessionId: string, admitted: boolean, state: string}>}} handoff
+ *   ensure(request: {taskId: string, sessionId: string, requestId: string, position: number, brief: object[]}): Promise<{sessionId: string, admitted: boolean, state: string}>,
+ *   reopen(request: {taskId: string, sessionId: string}): Promise<{ok: true, taskId: string, sessionId: string} | {ok: false, code: string, taskId: string, sessionId: string}>}} handoff
  *   - task-handoff.js createTaskHandoff.
  * @param {(taskId: string) => number} [withdrawInput] - L00: suspends the task Session's pending inbox input for a
  *   whole-task close (main/index.js composes it with the gate/wake driver); default removes nothing.

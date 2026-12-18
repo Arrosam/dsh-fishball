@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { AUTHORED, CLOSE_END, FIXTURE, JUDGE, JUDGE_FIXTURE, OWNER, PROCEDURE, ROUTE, SEND_BACK, SESSION_STATE, STATUS, TARGET, TOOL, WAKE_ENTRY } from './system/constants.mjs'
 import { inputs, refusedWith, row, sessionOf, setWorker, statusChange, worker } from './system/cases.mjs'
-import { approve, assertStopThenRelease, bodyOf as ownerBodyOf, drop, reopen, reopenBodyOf, sessionOps } from './system/owner.mjs'
+import { approve, assertStopThenRelease, bodyOf as ownerBodyOf, drop, ensureTaskSession, reopen, reopenBodyOf, sessionOps } from './system/owner.mjs'
 import { connected, failed, json, sharedWorld } from './system/world.mjs'
 import {
   STEP_REVIEW, assertStatuses, bodyOf, createProcedure, finish, taskWith, inReview, listed,
@@ -282,6 +282,7 @@ row(world, 'TBPF-ST-09', 'step review send back', '(v4 §4) Send back of a step 
 
 row(world, 'TBPF-ST-14', 'drop and reopen', '(updated, §0) the owner\'s Drop of a task with a step in review: dropped, the snapshot kept (steps, stage) with the current unfinished step back to in_progress (v4) and no record, the done step kept; Reopen: in_progress with the same step statuses; attaching the open step staffs it (still in_progress)', async (tb) => {
   const id = await taskWith(tb, 'drop reopen', [['A'], [reviewStep('R')], ['B']])
+  await ensureTaskSession(tb, id)
   await finish(tb, id, 'A')
   await inReview(tb, id, 'R')
   const before = await tb.task(id)
