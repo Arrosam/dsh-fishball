@@ -72,6 +72,9 @@ const OPEN_GATE = Object.freeze({ send: () => ALLOW })
 
 const refusal = (code, extra) => Object.freeze({ ...extra, ok: false, code })
 
+/** A call on a façade whose epoch is retired (`close`): nothing is sent (MULTI-0 `unknown-target`). */
+const RETIRED = refusal(CODE.unknownTarget)
+
 const isPortLink = (link) => FACADE.linkMembers.every((member) => typeof link?.[member] === 'function')
 
 const textBlock = (text) => [{ type: TOOL_OUTPUT.blockType, text }]
@@ -304,7 +307,7 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
 
   /** Steps 1–4 of the header: a refusal, or `undefined` when the call may be sent. Sends nothing. */
   async function check(name, args, exec) {
-    if (closed) return refusal(CODE.unknownTarget)
+    if (closed) return RETIRED
     if (link.status()?.state !== LINK.state.connected) return refusal(CODE.disconnected)
     if (!listed(name)) return refusal(CODE.unsupported)
     if (Object.hasOwn(FACADE.sendOperations, name)) {
@@ -312,7 +315,8 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
       if (refused !== undefined) return refused
     }
     if (exec !== undefined && FACADE.imageTools.includes(name) && !(await imagesSupported(exec))) return refusal(CODE.imagesUnsupported)
-    return undefined
+    // W02: the await above can span this epoch's retirement, so the façade's currency is read again just before sending.
+    return closed ? RETIRED : undefined
   }
 
   /**
@@ -379,6 +383,8 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
    *    façade's target epoch. An answer without one (a refusal, a failure) is returned as it is: there is
    *    no session to attach or undo;
    * 6. a refused attach → `undoStart`.
+   * W02: an epoch retired while step 4 or 5 was awaited (`closed`) ends the start with `staleStart` instead of
+   * steps 5 or 6, so the old answer is never attached or undone afterwards (see there).
    * The check reserves nothing (contracts `FishballTaskPort`), so the attach checks again and can refuse
    * what the check let pass. Known limit: a start the turn stopped waiting for (`raced`) answers without a
    * session id, so a session it still creates is neither attached nor undone.
@@ -391,8 +397,22 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
     const result = await send(withoutTaskArguments(args))
     const sessionId = result?.[TASK.startedSession]
     if (typeof sessionId !== 'string' || sessionId === '') return result
+    if (closed) return staleStart(sessionId)
     const attached = await askPort(LOG.portAttach, () => port.attach({ ...task, targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId }))
-    return attached.ok === true ? result : undoStart(attached, sessionId)
+    if (attached.ok === true) return result
+    return closed ? staleStart(sessionId) : undoStart(attached, sessionId)
+  }
+
+  /**
+   * W02: a start the old endpoint accepted (it answered `sessionId`) after this façade's epoch was retired. The start
+   * is refused `unknown-target`, naming the session, and nothing more is tried: the attach would ask the board about a
+   * target whose replacement endpoint may hold a session of the same id, which proves nothing about this start, and
+   * an undo has no endpoint left to reach (this façade's link is the old one's, and it is stopped). The log records
+   * that the start was sent to, and accepted by, the retired epoch.
+   */
+  function staleStart(sessionId) {
+    logger?.warn(LOG.staleStart, target.targetId)
+    return refusal(CODE.unknownTarget, { sessionId, message: TASK.text.staleStart })
   }
 
   /**

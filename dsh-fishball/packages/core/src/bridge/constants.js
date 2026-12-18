@@ -149,6 +149,8 @@ export const TASK = Object.freeze({
     /** `sessionId` and `cleanup` are fields of the same answer. */
     undone: 'The session started, but attaching it to the task was refused (see code), so it was stopped and then released (see sessionId and cleanup).',
     leftover: 'The session started, but attaching it to the task was refused (see code), and stopping or releasing it failed (see cleanup): the session in sessionId may still be running and managed by you. Check it before you start another.',
+    /** W02 (`staleStart`): the start reached the target's previous endpoint, which was replaced before the attach. */
+    staleStart: 'The session in sessionId was started on this target\'s previous endpoint, but the target moved to a new endpoint before the session could be attached to the task. It was neither attached nor stopped or released, and nothing was sent to the new endpoint. Start a new session if the task still needs one.',
   }),
 })
 
@@ -242,6 +244,8 @@ export const LOG = Object.freeze({
   portFailed: 'the task port\'s %s failed (%s)',
   /** Required task start: a started session whose attach was refused could not be stopped and released (attach code). */
   cleanupFailed: 'a started session whose attach was refused (%s) could not be stopped and released',
+  /** W02: a start sent to and accepted by target %s's retired epoch; its session is neither attached nor undone. */
+  staleStart: 'a start was accepted by target %s on an endpoint retired before its attach: the session is neither attached nor undone',
   /** `portFailed`'s code for an answer that is neither `{ok: true}` nor a refusal with a code. */
   malformed: 'malformed',
   /** `portFailed`'s method names. */
