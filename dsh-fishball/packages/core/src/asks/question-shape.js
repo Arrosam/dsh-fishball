@@ -30,7 +30,7 @@ export const QUESTION_PARAMETERS = objectOf({
 export const WITHDRAW_PARAMETERS = objectOf({ cardId: string, questionIds: arrayOf(string) }, ['cardId'])
 
 const isString = (value) => typeof value === 'string'
-const nonBlank = (value) => isString(value) && value.trim() !== ''
+export const nonBlank = (value) => isString(value) && value.trim() !== ''
 export const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 /** A refused operation of the ask services: `{ok: false, code}`. */
 export const refusal = (code) => ({ ok: false, code })
@@ -287,6 +287,12 @@ export function withdrawalOf(input) {
 
 /** A skipped answer: no option and no text (the persona's "empty selections ... mean skipped"). */
 export const isSkip = ({ selected, custom }) => selected.length === 0 && !custom
+
+/** One answer's readable line (QUESTION_CARD.answerSummary): the reply's summary line and main's silent copy (C05). */
+export function answerLine(question, answer) {
+  const { answerSummary: S } = QUESTION_CARD
+  return isSkip(answer) ? S.skipped(question) : S.answered(question, [...answer.selected, ...(answer.custom ? [answer.custom] : [])].join(S.choiceSeparator))
+}
 
 /** A note as core keeps it: trimmed, without the deck's composer mark (QUESTION_CARD.composerMark). */
 const noteOf = (custom) => custom?.replaceAll(QUESTION_CARD.composerMark, '').trim()

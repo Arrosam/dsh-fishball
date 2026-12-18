@@ -272,6 +272,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     })
   }
 
+  /** The card with `taskId` as the board is now, or undefined: the port's synchronous lookups by task. */
+  const taskById = (taskId) => store.read().tasks.find((task) => task.id === taskId)
   /**
    * The host port keeps ordinary session ownership separate from guarded remote starts:
    * - check: the attach rules against the board as it is now, with no session yet; the next document is dropped, so it
@@ -282,7 +284,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    */
   const taskPort = Object.freeze({
     bindTaskSession: portMethod(bindTaskSession),
-    taskSessionIdFor: (taskId) => store.read().tasks.find((task) => task.id === taskId)?.taskSessionId ?? null,
+    taskSessionIdFor: (taskId) => taskById(taskId)?.taskSessionId ?? null,
     taskIdForSession: (taskSessionId) => nonblank(taskSessionId) ? ownerOf(store.read(), taskSessionId)?.id ?? null : null,
     feedbackAnswered: portMethod(feedbackAnswered),
     /**
@@ -293,7 +295,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
      * it adds nothing; marking a close as closing before its first stop is split task L00's.
      */
     taskStanding(taskId) {
-      const task = store.read().tasks.find((item) => item.id === taskId)
+      const task = taskById(taskId)
       if (task === undefined) return null
       return {
         taskSessionId: task.taskSessionId ?? null,
@@ -301,6 +303,11 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
         open: !isClosed(task),
       }
     },
+    /**
+     * C05: the card's current title, or null for an unknown task. Core reads it when a task's card round is sent, to
+     * name the task in main's silent copy of that question and answer. Synchronous and read-only, like the lookups above.
+     */
+    taskTitle: (taskId) => taskById(taskId)?.title ?? null,
     check: portMethod(async ({ taskId, stepId }) => {
       attachedDoc(store.read(), { taskId, stepId }, undefined, now())
       return { ok: true }

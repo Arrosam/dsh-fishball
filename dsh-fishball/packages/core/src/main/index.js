@@ -46,7 +46,8 @@ import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { SEAM_PAGE_STREAM, SEAM_TARGETS, UI_SEAM } from 'fishball-shared/ui-seam'
 import { decodeWakeSource, WAKE_ORIGIN, WAKE_REFUSAL, WAKE_SOURCE } from 'fishball-shared/wake-source'
 import { QUESTION_CARD, QUESTION_IMAGE } from '../asks/constants.js'
-import { createQuestionCards, openQuestionCards } from '../asks/questions.js'
+import { createQuestionCards, digest, openQuestionCards } from '../asks/questions.js'
+import { createAnswerCopies } from '../asks/answer-copies.js'
 import { createAnswerAttachments } from '../asks/attachments.js'
 import { createAskNotices } from '../asks/notices.js'
 import { createWaitingRows } from '../asks/waiting.js'
@@ -190,6 +191,13 @@ export async function apply(ctx, config) {
     archived: (sessionId) => ctx.get(MAIN.workspaceRegistry)?.[MAIN.archivedSessions]?.includes(sessionId) === true,
   })
   const service = createManagerService(ctx, { queue, turns: driver, channels, migration, journal })
+  // C05: main's silent copy of each task card round sent (asks/answer-copies.js). The question cards store the copies with
+  // the round they close (below); they are written into the main recorded at the send and join main's next natural step.
+  const answerCopies = createAnswerCopies({
+    known: () => questions.answerCopies(), mainOf: () => session.recordedId(), activateMain: () => session.activate(),
+    titleOf: (taskId) => taskPorts.port()?.taskTitle?.(taskId), idOf: (...parts) => digest(parts),
+    flush: () => ctx.get(WAKE.persistence).flush(), logger,
+  })
   let published
   const session = createManagerSession(ctx, {
     setup: service.setup, model: () => setting('model'),
@@ -209,6 +217,8 @@ export async function apply(ctx, config) {
     async published(live) {
       if (!session.ownsSession(live.id)) return
       published = live
+      // A copy a crash or a failed write left unwritten is written before the driver can hand main anything (C05).
+      await answerCopies.recover(live)
       driver.bind(live, MAIN_TARGET)
       if (queue.unapplied().some(({ members }) => members.some((record) => noticeRecord(record)))) {
         await queue.replayOutcomes()
@@ -315,7 +325,7 @@ export async function apply(ctx, config) {
     // An answer's attachments are admitted for the Agent it goes to: the manager's (resumed on demand), or a task
     // Session's live Agent (a cold task Session is not resumed here: S05).
     resolveAgent: (id) => session.resolveAgent(id, () => ctx.get(QUESTION_CARD.services.agents)?.get(id)),
-    logger, waiting: () => waiting, managerSessionId: session.sessionId,
+    logger, waiting: () => waiting, managerSessionId: session.sessionId, copies: answerCopies,
     // Core's private directory under the profile home: it survives a restart.
     imageDirectory: path.join(ctx.get(QUESTION_IMAGE.profileService).home, ...QUESTION_IMAGE.directory),
     // The composer's images and files an answer carries (DSH's attachment and upload services, read on use).
@@ -378,6 +388,8 @@ export async function apply(ctx, config) {
   // A task Session's own work-session tools (DESIGN §41.1, W01/W02): every target's, each behind the bound-task guard.
   ctx.effect(() => service.coreSetup.registerTaskSetup(MAIN.setupId.work, mountingTools(mountWork)))
   ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.message, (agentCtx) => { registerMessageTools(agentCtx.tools) }))
+  // C05: main's next natural step carries the task answers copied into its log and not yet read (asks/answer-copies.js).
+  ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.answerCopies, (agentCtx, live) => answerCopies.install(agentCtx, live)))
   ctx.effect(() => service.coreSetup.registerSetup(MAIN.setupId.questions, (agentCtx, live) => {
     agentCtx.tools.register(questions.toolFor(live.id))
     agentCtx.tools.register(questions.withdrawToolFor(live.id))
