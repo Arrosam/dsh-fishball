@@ -216,7 +216,7 @@ export async function apply(ctx, config) {
   // Each session manages only the schedules it created (F06): main's copies mount below, a task's through its
   // preset's entry (schedule/task-entry.js) behind the guard above. DSH's scheduler is read on use.
   const ownSchedules = createOwnSchedules({
-    owners: scheduleOwners, schedule: () => ctx.get(OWN_SCHEDULE.service), guard: taskTools.register, taskArgument: TASK_TOOL.argument,
+    owners: scheduleOwners, schedule: () => ctx.get(OWN_SCHEDULE.service), guard: taskTools.register, taskArgument: TASK_TOOL.argument, logger,
   })
   const bridgeOptions = Object.freeze({
     logger: ctx.logger(BRIDGE_LOG.name),

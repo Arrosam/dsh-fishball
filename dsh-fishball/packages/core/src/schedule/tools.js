@@ -16,9 +16,9 @@
  * read or write. DSH's own input errors come back as values `{code, message}` with DSH's code, as its stock
  * tools return them, because they describe the request (a bad rrule, a past time) rather than the caller.
  */
-import { HarnessError } from '@deepseek-ai/dsh-llm'
-import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, ScheduleInputError, formatScheduleLocalTime } from '@deepseek-ai/dsh-schedule'
+import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_TITLE_LENGTH, ScheduleInputError, formatScheduleLocalTime } from '@deepseek-ai/dsh-schedule'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { ToolRefusal } from '../refusal.js'
 import { renderJson } from '../tool-output.js'
 import { OWN_SCHEDULE } from './constants.js'
 
@@ -31,8 +31,8 @@ const TEXT = Object.freeze({
   list: 'List the schedules this session created with own_schedule_create. Schedules of other sessions are never shown or counted.',
   view: 'View one schedule this session created, by id.',
   edit: 'Update (title, prompt, rrule, or active: false pauses, true resumes) or delete one schedule this session created, by id. '
-    + 'Its destination cannot change. Deleting does not retract a message already delivered.',
-  title: 'Short name of the schedule: action plus object, without timing.',
+    + 'Its destination cannot change. Deleting does not retract a message already queued.',
+  title: `Short name of the schedule, at most ${MAX_TITLE_LENGTH} characters: action plus object, without timing.`,
   prompt: 'Instruction delivered at each occurrence.',
   rrule: 'DSH\'s rrule: one DTSTART line, a newline, and one RRULE line, e.g. "DTSTART;TZID=Asia/Singapore:20260901T080000\\nRRULE:FREQ=DAILY;COUNT=1" for one delivery.',
   id: 'Schedule id returned by own_schedule_create or own_schedule_list.',
@@ -49,6 +49,8 @@ const TEXT = Object.freeze({
   page: `limit must be 1-${MAX_LIST_LIMIT} and offset a non-negative integer.`,
   updateFields: 'update requires at least one of title, prompt, rrule or active.',
   deleteFields: 'delete accepts only id, action and expectedUpdatedAt.',
+  /** Log only, never model-facing. */
+  orphaned: 'own schedule %s has no saved credential and could not be deleted again; it may still deliver (%s)',
 })
 
 const STRING = Object.freeze({ type: 'string' })
@@ -64,9 +66,7 @@ const PATCH = Object.freeze({
 })
 
 /** A refused call (`code`: one of OWN_SCHEDULE.refusal), thrown before any schedule read or write. */
-export class ScheduleRefusal extends HarnessError {
-  constructor(code, message) { super(message, code) }
-}
+export class ScheduleRefusal extends ToolRefusal {}
 
 const refuse = (code, message) => { throw new ScheduleRefusal(code, message) }
 
@@ -93,11 +93,13 @@ function viewOf(entry) {
  * @param {(tools: object, definition: object) => () => void} options.guard - the S02 task-tool registration
  *   (`fishballInstance.taskTools.register`).
  * @param {string} options.taskArgument - the argument that guard adds (TASK_TOOL.argument).
+ * @param {{warn(format: string, ...values: unknown[]): void}} options.logger - reports a schedule left without a
+ *   credential that could not be taken back.
  * @returns {Readonly<{mountMain(tools: object): () => void, mountTask(tools: object): () => void}>} each registers
  *   the four tools into one scope's DSH `tools` service and returns their disposer: `mountMain` as they are,
  *   `mountTask` through the guard, so a task call must also carry its own bound taskId.
  */
-export function createOwnSchedules({ owners, schedule, guard, taskArgument }) {
+export function createOwnSchedules({ owners, schedule, guard, taskArgument, logger }) {
   /** Whether `entry` still delivers to `caller`'s own session alone. */
   const targets = (entry, caller) => entry.target.kind === NATIVE.target && entry.target.sessionId === caller
   const owns = (entry, caller) => owners.creatorOf(entry.id) === caller && targets(entry, caller)
@@ -118,8 +120,10 @@ export function createOwnSchedules({ owners, schedule, guard, taskArgument }) {
     try {
       await owners.record(entry.id, caller)
     } catch (error) {
-      // Without its credential no one could manage the schedule, yet it would still deliver: take it back.
-      await service.edit({ id: entry.id, action: NATIVE.delete }, caller).catch(() => {})
+      // Without its credential no one could manage the schedule, yet it would still deliver: take it back. If that
+      // fails too (DSH stopping), only the log can name the schedule the owner must remove by hand.
+      await service.edit({ id: entry.id, action: NATIVE.delete }, caller)
+        .catch((cause) => { logger.warn(TEXT.orphaned, entry.id, String(cause)) })
       throw error
     }
     return viewOf(entry)
