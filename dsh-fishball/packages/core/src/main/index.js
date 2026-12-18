@@ -50,6 +50,7 @@ import { createQuestionCards, openQuestionCards } from '../asks/questions.js'
 import { createAnswerAttachments } from '../asks/attachments.js'
 import { createAskNotices } from '../asks/notices.js'
 import { createWaitingRows } from '../asks/waiting.js'
+import { TASK_CARDS, createTaskCardsMember } from '../asks/task-cards.js'
 import { registerAskRoutes } from '../asks/routes.js'
 import { HIGH_RISK, createHighRiskGate } from '../asks/high-risk.js'
 import { LOG as BRIDGE_LOG } from '../bridge/constants.js'
@@ -315,6 +316,8 @@ export async function apply(ctx, config) {
       imagesSupported,
     }).admit,
   })
+  // C07: the board withdraws a closing task's open cards through this board-only member before it unbinds the task.
+  const taskCards = createTaskCardsMember(ctx, questions)
   // New question rows get one Fishball notice (asks/notices.js). `targets` is bound below; a notice
   // before then has no target to go to.
   const notices = createAskNotices({
@@ -458,6 +461,8 @@ export async function apply(ctx, config) {
     get [DIRECT_CHANNELS.member]() { return channels.service },
     // Additive in apiVersion 2 (S03): the board's task-session creation (task-sessions-member.js).
     get [TASK_SESSIONS.member]() { return taskSessions },
+    // Additive in apiVersion 2 (C07): the board's withdrawal of a closing task's cards (asks/task-cards.js).
+    get [TASK_CARDS.member]() { return taskCards },
     waiting: Object.freeze({ register: waiting.register }),
     // Additive in apiVersion 2: the task board's one port (contracts `taskPort`).
     taskPort: Object.freeze({ register: taskPorts.register }),

@@ -697,8 +697,30 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   }
 
   /**
-   * ask_user_withdraw: removes still-pending questions of `issuer`'s own card. Answered,
-   * queued and skipped questions stand (they are reported, not refused); repeats are idempotent.
+   * Withdrawing `questionIds` (every question the card asked when omitted) of a stored own card, the one rule both
+   * withdrawals share: the report `{ok, cardId, withdrawn, answered, skipped, unknown}` and the card's next state, or
+   * undefined when no question is newly withdrawn. Answered, queued and skipped questions stand (reported, not refused);
+   * a question withdrawn before is reported withdrawn again without a write, so repeats are idempotent.
+   */
+  function withdrawalFrom(record, questionIds) {
+    const { cardId, questions = [], answeredIds = [], withdrawnIds = [] } = record
+    const skipped = new Set([...skippedIds(record), ...claimedAnswers(record).filter(isSkip).map(({ id }) => id)])
+    const answered = new Set([...answeredIds, ...queuedIds(record)])
+    const asked = new Set([...questions.map(({ id }) => id), ...answered, ...withdrawnIds])
+    const requested = questionIds ?? [...asked]
+    const report = { ok: true, cardId, withdrawn: [], answered: [], skipped: [], unknown: [] }
+    for (const id of requested) {
+      if (!asked.has(id)) report.unknown.push(id)
+      else if (skipped.has(id)) report.skipped.push(id)
+      else if (answered.has(id)) report.answered.push(id)
+      else report.withdrawn.push(id)
+    }
+    const added = report.withdrawn.filter((id) => !withdrawnIds.includes(id))
+    return { report, next: added.length === 0 ? undefined : settledOr(record, { ...record, withdrawnIds: [...withdrawnIds, ...added] }) }
+  }
+
+  /**
+   * ask_user_withdraw: removes still-pending questions of `issuer`'s own card (withdrawalFrom).
    * Only cards this module files are reachable, and only by their issuer while it is current (issuerCurrent): another
    * session's or task's card answers exactly as an unknown one, so the refusal tells nothing about it.
    */
@@ -707,26 +729,51 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       const record = table.get(cardId)
       if (issuer === undefined || record === undefined || record.deckId !== undefined || record.source || !sameIssuer(record, issuer)
         || !issuerCurrent(issuer)) return refusal(Q.withdraw.unknownCard)
-      const { questions = [], answeredIds = [], withdrawnIds = [] } = record
-      const skipped = new Set([...skippedIds(record), ...claimedAnswers(record).filter(isSkip).map(({ id }) => id)])
-      const answered = new Set([...answeredIds, ...queuedIds(record)])
-      const asked = new Set([...questions.map(({ id }) => id), ...answered, ...withdrawnIds])
-      const requested = questionIds ?? [...asked]
-      const report = { ok: true, cardId, withdrawn: [], answered: [], skipped: [], unknown: [] }
-      for (const id of requested) {
-        if (!asked.has(id)) report.unknown.push(id)
-        else if (skipped.has(id)) report.skipped.push(id)
-        else if (answered.has(id)) report.answered.push(id)
-        else report.withdrawn.push(id)
-      }
-      const added = report.withdrawn.filter((id) => !withdrawnIds.includes(id))
-      if (added.length > 0) {
-        await save(record, settledOr(record, { ...record, withdrawnIds: [...withdrawnIds, ...added] }))
+      const { report, next } = withdrawalFrom(record, questionIds)
+      if (next !== undefined) {
+        await save(record, next)
         publish()
       }
       // Retrying an already durable withdrawal must also repair a refused marker write.
       if (report.withdrawn.length) await finishIfComplete(issuer.sessionId)
       return report
+    })
+  }
+
+  /**
+   * C07: every still-open question of `taskId`'s own cards withdrawn before the board closes the task (done or dropped),
+   * while the task still binds its Session. Cards are found by their recorded task, and each one with an open question is
+   * withdrawn only while the board's binding still names its issuing Session for that task (issuerCurrent, read in the
+   * card writer, so no answer or new card interleaves): one it cannot confirm (no port, a failed read, another binding)
+   * refuses the whole call `task-not-owned` with nothing written, since the close must not unbind a task whose cards may
+   * still stand. A card with no open question needs no confirmation and is only reported.
+   * Unlike ask_user_withdraw this never completes a round (finishIfComplete): an answer the owner already gave stays
+   * held on the task's lane as it was, so a closing task gets no answer and no extra wake from its own close.
+   * @returns {Promise<{ok: true, taskId: string, cards: object[]} | {ok: false, code: string}>} `cards`: one
+   *   withdrawalFrom report per stored card of the task, settled stubs included, so a repeat reports the same ids;
+   *   `invalid-arguments` for a blank id; a failed write `operation-failed` (a retry repeats only what is missing).
+   */
+  function withdrawTask(taskId) {
+    if (!nonBlank(taskId)) return Promise.resolve(invalid())
+    return run(async () => {
+      const own = records().filter((record) => !record.source && record.taskId === taskId)
+      if (own.some((record) => openOf(record).length > 0 && !issuerCurrent(record))) return refusal(TASK_TOOL.refusal.notOwned)
+      const cards = []
+      let changed = false
+      try {
+        for (const record of own) {
+          const { report, next } = withdrawalFrom(record)
+          if (next !== undefined) {
+            await save(record, next)
+            changed = true
+          }
+          cards.push(report)
+        }
+      } finally {
+        // Whatever became durable is shown at once, also when a later card's write failed.
+        if (changed) publish()
+      }
+      return { ok: true, taskId, cards }
     })
   }
 
@@ -855,6 +902,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       return bytes === undefined ? undefined : { bytes, type: meta.type }
     },
     useApproval,
+    /** C07: the board's withdrawal of a closing task's open questions (withdrawTask), only through `taskCards` (task-cards.js). */
+    withdrawTask,
     toolFor: (sessionId) => fileTool(() => ({ sessionId })),
     withdrawToolFor: (sessionId) => withdrawTool(() => ({ sessionId })),
     /**

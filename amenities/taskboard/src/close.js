@@ -9,7 +9,7 @@ import { SCHEDULE } from './constants/scheduling.js'
 import { isClosed } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { refusal } from './input.js'
-import { activeBindings, closeBindings, sessionKey, settleProcedure, withNotice } from './tasks.js'
+import { activeBindings, closeBindings, hasTaskSession, sessionKey, settleProcedure, withNotice } from './tasks.js'
 import { newId } from './board-context.js'
 import { claimOf } from './projects.js'
 import { serialQueue } from './store.js'
@@ -93,6 +93,22 @@ async function controlSession(instance, binding, name, reason) {
   } catch { return false }
 }
 
+/**
+ * C07: a whole task's open question cards withdrawn by core (`fishballInstance.taskCards`) while the board still binds
+ * the task's Session, so a close never leaves a card that is only hidden from the list but still pending in core's store
+ * (the binding is what lists it). A task without its own Session (hasTaskSession) filed no card, so core is not asked.
+ * Core's answer is awaited and anything but `{ok: true}` (no core or member, a rejection, a refusal) refuses the close
+ * `unavailable` before any stop: nothing was unbound, and a retry withdraws only what is still open.
+ * @returns {Promise<object|undefined>} core's answer (`{ok, taskId, cards}`), or undefined when core was not asked.
+ */
+async function withdrawCards(instance, task) {
+  if (!hasTaskSession(task)) return undefined
+  let answer
+  try { answer = await instance()?.[HOST.taskCards]?.withdrawTask(task.id) } catch { answer = undefined }
+  if (answer?.ok !== true) throw refusal(CODE.unavailable)
+  return answer
+}
+
 export function createCloseService({ board, instance, scheduler }) {
   const enqueue = serialQueue()
   // A close still owns its worker until stop/release finishes, even after detachment.
@@ -101,6 +117,8 @@ export function createCloseService({ board, instance, scheduler }) {
   /**
    * The close, in the user's order:
    * 1. `check(doc)` throws a refusal before anything is touched;
+   *    then, for a whole task's close (no `select`: a step's close ends only that step's sessions and leaves the task's
+   *    cards), its open cards are withdrawn and that is durable before anything below unbinds (withdrawCards; C07);
    * 2. each attached session is stopped (its turn, subagents and background jobs);
    * 3. one commit detaches every attachment and applies `change` (closeCommit), journaling the plan;
    * 4. each stopped session is released (only after its detach, so the release's unlisting never
@@ -108,7 +126,8 @@ export function createCloseService({ board, instance, scheduler }) {
    * 5. one commit records what was done to each (`record`) and the `notice` to Fishball.
    * The task is held meanwhile (scheduler.hold). Nothing is stopped while the board cannot be written,
    * or for a claimed task unless this is its Project deletion's own close (`operationId`).
-   * @returns {Promise<{ok, revision, results, overtaken, ...extra}>} `extra`: what `change` returned beside its doc
+   * @returns {Promise<{ok, revision, results, overtaken, withdrawal?, ...extra}>} `extra`: what `change` returned beside
+   *   its doc; `withdrawal`: core's answer for the task's cards (withdrawCards), when it was asked
    */
   const closeTask = (close) => enqueue(() => closeNow(close))
   async function closeNow({ taskId, check, reason, endReason, noticePrefix, change, record = (doc) => doc, notice, ownerApproval, operationId, select }) {
@@ -118,6 +137,7 @@ export function createCloseService({ board, instance, scheduler }) {
     await check(board.read())
     const unhold = scheduler.hold(taskId)
     try {
+      const withdrawal = select === undefined ? await withdrawCards(instance, board.read().tasks.find((task) => task.id === taskId)) : undefined
       const plan = closePlan(board.read(), taskId, select)
       for (const binding of plan) closingSessions.add(sessionKey(binding))
       const stopped = new Map()
@@ -141,7 +161,7 @@ export function createCloseService({ board, instance, scheduler }) {
       }
       const { overtaken, before, extra } = closed
       const done = await board.write((doc, at) => ({ doc: closeRecord(doc, { taskId, before, results, overtaken, at, record, notice }), operationId }))
-      return { ...extra, ok: true, revision: done.revision, results, overtaken }
+      return { ...extra, ok: true, revision: done.revision, results, overtaken, ...(withdrawal === undefined ? {} : { withdrawal }) }
     } finally {
       // Closes are serialized, so nothing else can own a reservation here.
       closingSessions.clear()

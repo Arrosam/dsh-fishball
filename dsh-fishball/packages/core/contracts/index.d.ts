@@ -32,6 +32,7 @@
  * - Own schedules (2026-12-18, F06): no member. Core registers each role's `own_schedule_*` tools through
  *   its own role setups (main: `registerSetup`; task: `registerTaskSetup` behind `taskTools`).
  * - Hand-over identity (2026-12-18, Q04): the board port's `taskStanding`, re-read before every hand-over to a task.
+ * - Withdraw before closing (C07): `fishballInstance.taskCards`, the board's withdrawal of a closing task's cards (below).
  */
 export type {
   FishballInstanceEvents, InterceptRegistration, InterceptHandler, InterceptControl, InterceptedEvent,
@@ -122,6 +123,21 @@ export interface FishballInstance extends FishballTargetBound {
     create(request: { readonly taskId: string; readonly brief: readonly TaskBriefBlock[] }): Promise<{ readonly sessionId: string; readonly handle: { readonly agent: { readonly id: string }; dispose(): Promise<void> } }>
   }
   /**
+   * Additive in v2 (C07, DESIGN §41.2): only for the task board (its traced caller must be the board producer, else
+   * `wake-invalid` before anything is read). Before a whole task closes, while the board still binds its Session,
+   * `withdrawTask` withdraws every still-open question of the task's own Fishball cards (as `ask_user_withdraw`
+   * withdraws one card's, without completing any round, so it delivers and wakes nothing) and resolves once that is
+   * durable: `{ok: true, taskId, cards}`, one `TaskCardWithdrawal` per stored card of the task (repeats report the same
+   * ids and write nothing). `{ok: false, code}`: `invalid-arguments` (blank id), `task-not-owned` (an open card whose
+   * issuing Session the board's binding does not confirm now; nothing is written) or `operation-failed` (a write failed;
+   * a retry repeats only what is missing). Answered, queued and skipped questions stand.
+   */
+  readonly taskCards?: {
+    withdrawTask(taskId: string): Promise<
+      { readonly ok: true; readonly taskId: string; readonly cards: readonly TaskCardWithdrawal[] } | { readonly ok: false; readonly code: string }
+    >
+  }
+  /**
    * Additive in v2 (bound task ids, DESIGN §41.1): register a tool of a task session's role. `tools` is
    * the DSH `tools` service of the scope it belongs to (a task Agent's `agentCtx.tools`); the returned
    * function is that registration's disposer. The registered copy declares `TASK_TOOL.argument`
@@ -159,6 +175,16 @@ export interface FishballInstance extends FishballTargetBound {
      */
     mountWork(tools: { register(definition: TaskToolDefinition): () => void }): () => void
   }
+}
+
+/** One card's part of `taskCards.withdrawTask`: its question ids by what they are now (as `ask_user_withdraw` reports). */
+export interface TaskCardWithdrawal {
+  readonly ok: true
+  readonly cardId: string
+  readonly withdrawn: readonly string[]
+  readonly answered: readonly string[]
+  readonly skipped: readonly string[]
+  readonly unknown: readonly string[]
 }
 
 /** One DSH content block of a task's brief (`@deepseek-ai/dsh-llm` `ContentBlock`), passed to DSH unchanged. */

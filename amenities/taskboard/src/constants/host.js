@@ -78,6 +78,8 @@ export const HOST = Object.freeze({
   sessionStop: 'session_stop', sessionRelease: 'session_release',
   /** fishball-core's own question card tool, named in a board wake's options. */
   askUser: 'ask_user',
+  /** fishball-core's board-only card member (core src/asks/task-cards.js TASK_CARDS.member): a closing task's cards withdrawn (C07). */
+  taskCards: 'taskCards',
   outcomeCompleted: 'completed', targetConnected: 'connected',
   sessionIdPattern: /^[A-Za-z0-9_.:-]{1,256}$/,
   /** The page stream's query parameter for the reader's IANA zone (fishball-shared SEAM_PAGE_STREAM.zoneParameter). */
