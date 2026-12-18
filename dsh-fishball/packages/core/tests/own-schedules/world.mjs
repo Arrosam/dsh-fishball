@@ -11,7 +11,10 @@
  * - `ownCall`: one call of any tool by a session on a path: `step` (scripted model turn), `native`
  *   (`agent.ctx.tools.execute`) or `definition` (the definition DSH resolves for the Agent, its own execute).
  * - `nativeCreate` / `nativeEdit`: seeding straight through ctx.schedule, as a Remote or other plugin could.
- * - `mountNative` / `mountTaskSchedules` / `unmount`: the stock tools Agent-locally, core's task mount.
+ * - `createTask` / `releaseTask`: a task Session made the S03 way, `fishballInstance.taskSessions.create({cwd, taskId})`
+ *   called from a loader row named fishball-taskboard (the board producer; manager/traced-receiver.mjs loadCaller), so
+ *   core's task role setup runs for it; `handle.dispose()` releases it. The real board stays off in this world.
+ * - `mountNative` / `unmount`: DSH's stock schedule tools mounted Agent-locally.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -19,6 +22,7 @@ import { randomUUID } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { importRuntime } from 'fishball-test-helpers/runtime'
 import { CORE_WORLD } from '../support/core-world-names.mjs'
+import { loadCaller, rootContext } from '../manager/traced-receiver.mjs'
 import { ops as taskToolOps } from '../task-tools/world.mjs'
 import { OWN } from './names.mjs'
 export { prepare, ready } from '../support/core-world-ext.mjs'
@@ -45,7 +49,7 @@ export function ops(input) {
   const { ctx, world, model } = input
   const instance = () => ctx.get(CORE_WORLD.services.instance)
   const schedule = () => ctx.get(OWN.service)
-  const state = { originals: null, calls: [], mounts: new Map() }
+  const state = { originals: null, calls: [], mounts: new Map(), handles: new Map(), board: null, released: new Map() }
   /** A real service call the spy does not record (the oracle's own reads and seeds). */
   const native = (method, ...args) => (state.originals?.[method] ?? schedule()[method].bind(schedule()))(...args)
 
@@ -106,9 +110,39 @@ export function ops(input) {
   return {
     ...taskToolOps(input),
     surfaceF06: () => ({
-      mount: typeof instance()?.taskSchedules?.mount, register: typeof instance()?.taskTools?.register,
-      port: typeof instance()?.taskPort?.register, schedule: Boolean(schedule()),
+      taskSchedules: typeof instance()?.taskSchedules, taskSessions: typeof instance()?.taskSessions?.create,
+      register: typeof instance()?.taskTools?.register, port: typeof instance()?.taskPort?.register, schedule: Boolean(schedule()),
     }),
+    /** A task Session through the board's taskSessions.create (S03 role setup); answers its id and agent facts. */
+    async createTask({ taskId }) {
+      state.board ??= loadCaller(await rootContext(ctx), OWN.board)
+      const { instance: board } = await state.board
+      const { sessionId, handle } = await board.taskSessions.create({ cwd: world.cwd, taskId })
+      state.handles.set(sessionId, handle)
+      const live = ctx.agents.get(sessionId)
+      const resolved = await world.agentOf(sessionId)
+      return { sessionId, live: live === handle.agent, sameAgent: resolved === handle.agent }
+    },
+    /**
+     * handle.dispose() of a created task. Answers what the DISPOSED Agent object still resolves and runs of
+     * `names` (a throw from its released scope counts as neither), and whether DSH still holds that Agent.
+     */
+    async releaseTask({ sessionId, names }) {
+      const handle = state.handles.get(sessionId)
+      const agent = handle.agent
+      await handle.dispose()
+      state.handles.delete(sessionId)
+      const resolved = []
+      const executed = []
+      for (const name of names) {
+        try { if (agent.ctx.tools.get(name, agent) !== undefined) resolved.push(name) } catch { /* released scope */ }
+        try {
+          const batch = await agent.ctx.tools.execute({ agent, signal: signal(), calls: [{ type: OWN.callType, id: randomUUID(), name, arguments: '{}' }] })
+          if (!batch.results[0].result.isError) executed.push(name)
+        } catch { /* released scope */ }
+      }
+      return { resolved, executed, stillLive: ctx.agents.get(sessionId) === agent }
+    },
     spyInstall() {
       const service = schedule()
       if (!service) return { present: false }
@@ -181,13 +215,6 @@ export function ops(input) {
       await fork.await()
       state.mounts.set(key, () => fork.dispose())
       return true
-    },
-    /** Core's task mount into the session's own tools; answers the disposer's type. */
-    async mountTaskSchedules({ sessionId, key }) {
-      const agent = await world.agentOf(sessionId)
-      const dispose = instance().taskSchedules.mount(agent.ctx.tools)
-      if (typeof dispose === 'function') state.mounts.set(key, dispose)
-      return typeof dispose
     },
     async unmount({ key }) {
       await state.mounts.get(key)?.()

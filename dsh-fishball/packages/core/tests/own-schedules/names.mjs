@@ -20,5 +20,7 @@ export const OWN = Object.freeze({
   via: Object.freeze({ step: 'step', native: 'native', definition: 'definition' }),
   /** How the definition path builds exec: the caller's own Agent, or none at all. */
   exec: Object.freeze({ own: 'own', noAgent: 'no-agent' }),
+  /** The board producer's package name: only its taskSessions.create makes a task Session (S03). */
+  board: 'fishball-taskboard',
   callType: 'tool-call', toolResultEvent: 'tool/result', stackFrames: 80, listAll: 500,
 })

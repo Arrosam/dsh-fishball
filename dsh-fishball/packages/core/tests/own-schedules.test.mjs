@@ -18,16 +18,20 @@
  *   key: target, sessionId, actorSessionId, create, agentPreset, operator; main does not declare taskId),
  *   'schedule-not-owned' (no credential: unknown, another session's, seeded through ctx.schedule, deleted, retargeted;
  *   one code and one message for all), 'schedule-no-caller' (no exec.agent), 'schedule-unavailable' (no schedule service).
- * - main: the manager Agent's own scope only. task: preset-fishball-task row {id: task-schedules, name:
- *   fishball-core/task-schedules} mounts them through fishballInstance.taskSchedules.mount(tools) -> dispose, each through
- *   the S02 guard (task-id-required / task-not-owned before any schedule read or write).
+ * - main: the manager Agent's own scope only (core's main role setup). task (contract change 2026-12-18, after S03): no
+ *   preset row, no ./task-schedules export, no fishballInstance.taskSchedules member; core registers the four through its
+ *   S03 task role setup (registerTaskSetup), each through the S02 guard (task-id-required / task-not-owned before any
+ *   schedule read or write). So exactly a Session made by fishballInstance.taskSessions.create({cwd, taskId}) (board
+ *   producer only) gets them; a plain fishball-task preset Session or an ordinary one does not; handle.dispose()
+ *   (releaseTask) removes them.
  * - Both Fishball roots deny schedule_create/list/view/edit by exact name (inherited, Agent-local, late) and retract their
  *   'tool:schedule' guidance; an ordinary preset keeps them. ui-schedule stays disabled.
  *
  * Level: a booted DSH with core (support/core-world.mjs) and DSH's REAL schedule service and tool registry. Sessions:
- * M = the Fishball manager; A, B = ordinary fishball-task sessions bound to t_A, t_B through the S02 world's preset port
- * (fishball-taskboard off, as in task-tools.test.mjs); U = an unbound fishball-task session; O = an ordinary control
- * preset (DSH's native registry). DSH's stock schedule tools are inserted as a HOST row, so every scope inherits them.
+ * M = the Fishball manager; A, B, C = task Sessions made the S03 way (taskSessions.create from a loader row named
+ * fishball-taskboard, task ids t_A, t_B, t_C); the S02 world's preset port binds t_A -> A and t_B -> B only, so C has the
+ * tools but no binding (the real fishball-taskboard stays off, as in task-tools.test.mjs); U = a plain fishball-task preset
+ * Session that never went through task role setup; O = an ordinary control preset (DSH's native registry). DSH's stock schedule tools are inserted as a HOST row, so every scope inherits them.
  * Oracles: the native record (ctx.schedule view/catalog, read unrecorded), core's owners table, the live session ids, and
  * an observing spy on ctx.schedule that records which calls core's own source made (it never changes a result).
  * Out of scope (F06 contract §5): delivery at the due time, archive retention, the Fishball wake queue.
@@ -35,7 +39,7 @@
  * Case table (EP = equivalence partition, BVA = boundary value, DT = decision table, ST = state transition):
  * | id | technique | input | expected |
  * |---|---|---|---|
- * | F06-DECL | EP | one plain turn of M, A, U, O | M: 4 own tools, no taskId; A/U: same + taskId required; O: none; schedule_* only on O |
+ * | F06-DECL | EP | one plain turn of M, A, C, U, O | M: 4 own tools, no taskId; A/C: same + taskId required; U and O: none; schedule_* only on O |
  * | F06-1 | ST | M and A: create, list, view, update title+prompt (current revision), rrule, pause, resume, stale revision, invalid_selector, delete | each answer equals the native record's view; conflict/selector change nothing; after delete: native not found, own view refused not-owned, unlisted |
  * | F06-1 paths | EP | create/delete by model step, view/list/pause by ctx.tools.execute | not errors; native catalog moves exactly as asked |
  * | F06-1 list | BVA/EP | limit 1, 100 (default), 500; offset 0..count+1; active true/false/absent; limit 0, 501, -1; offset -1; non-integers 1.5, 0.5 | the contract list from the native order / returned invalid_rule, nothing changed / an error from DSH's argument validation, nothing changed |
@@ -44,19 +48,18 @@
  * | F06-3 | EP/ST | ctx.schedule.create targeting A (actor none, actor A; M likewise); A's own retargeted to B natively, then back | invisible and unmanageable; retargeted: refused for A and B, visible again after the way back; A's own still fully managed |
  * | F06-3 msg | EP | not-owned refusals: unknown id, B on A's, seeded, deleted, retargeted | one code and one message |
  * | F06-4 args | DT | M and A, create/edit/list/view with target new/new_once/this_session/{kind}/other session, sessionId, actorSessionId, create, agentPreset, operator (M also taskId) | schedule-argument-refused; catalog, owners, live sessions unchanged; core made no schedule call |
- * | F06-4 stock | DT | schedule_* by M, A, B, U (host-inherited, then Agent-local, then after a turn) on 3 paths; O control | never declared, resolved or executed in Fishball scopes; O runs them; guidance retracted in Fishball scopes only |
- * | F06-S02 | EP/BVA | every task tool: taskId absent, '', ' ', B's from A, A's from B, A's from unbound U | task-id-required / task-not-owned; no schedule call by core; nothing changed; control: A's own id works |
+ * | F06-4 stock | DT | schedule_* by M, A, B, C, U (host-inherited, then Agent-local, then after a turn) on 3 paths; O control | never declared, resolved or executed in Fishball scopes; O runs them; guidance retracted in Fishball scopes only |
+ * | F06-S02 | EP/BVA | every task tool: taskId absent, '', ' ', B's from A, A's from B, A's or its own set-up id from unbound C | task-id-required / task-not-owned; no schedule call by core; nothing changed; control: A's own id works |
  * | F06-CALLER | EP | the main definitions executed without exec.agent | schedule-no-caller, nothing changed |
- * | F06-MOUNT | ST | taskSchedules.mount into O's tools -> bound call -> dispose | declared with taskId, works for O's binding, gone after dispose |
+ * | F06-ROLE | ST/DT | taskSessions.create D (t_D) -> unbound call -> bound -> create/view/delete -> handle.dispose(); plain preset U; M | no taskSchedules member; D: 4 tools with taskId, task-not-owned until bound, then works; after dispose neither resolved nor executable (disposed Agent and a re-resolved Session); U lacks them; M has them without taskId |
  * | F06-UNAVAIL | EP | a DSH with the schedule row off | M and A (bound) refused schedule-unavailable; A without taskId still task-id-required |
- * | F06-PATCH | EP | core's manifest and patch | ./task-schedules exported; the task preset carries the row once, main's preset not; ui-schedule disabled; no stock tool row |
+ * | F06-PATCH | EP | core's manifest and patch | no ./task-schedules export; neither Fishball preset carries a task-schedules row; ui-schedule disabled; no stock tool row |
  */
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
 import { bootCore } from './support/core-world.mjs'
-import { CORE_FILES, coreManifest, corePatchRows, insertedRows } from './support/core-static.mjs'
+import { coreManifest, corePatchRows, insertedRows } from './support/core-static.mjs'
 import { OWN } from './own-schedules/names.mjs'
 import { TOOL_WORLD } from './task-tools/names.mjs'
 
@@ -66,7 +69,7 @@ const F = Object.freeze({
   extension: path.join(import.meta.dirname, 'own-schedules', 'world.mjs'),
   taskPreset: 'fishball-task', ordinaryPreset: 'fbtest-f06-ordinary',
   presetModule: '@deepseek-ai/dsh-agent-preset', ordinaryRegistry: '@deepseek-ai/dsh-tool-registry-native',
-  taskId: Object.freeze({ A: 't_A', B: 't_B', O: 't_O' }),
+  taskId: Object.freeze({ A: 't_A', B: 't_B', C: 't_C', D: 't_D' }),
   argument: 'taskId',
   code: Object.freeze({
     argument: 'schedule-argument-refused', notOwned: 'schedule-not-owned', noCaller: 'schedule-no-caller', unavailable: 'schedule-unavailable',
@@ -120,16 +123,18 @@ before(async () => {
   assert.equal(W.surface.schedule, true, 'harness: DSH schedule service is present')
   assert.deepEqual(await W.h.call('spyInstall'), { present: true }, 'harness: spy on ctx.schedule')
   const create = async (agentPreset) => (await W.h.call('create', { agentPreset })).sessionId
-  const ids = { A: await create(F.taskPreset), B: await create(F.taskPreset), U: await create(F.taskPreset), O: await create(F.ordinaryPreset) }
-  ids.M = (await W.h.call('ensure')).id
+  const ids = { M: (await W.h.call('ensure')).id }
+  for (const label of ['A', 'B', 'C']) ids[label] = await createTask(W.h, F.taskId[label])
+  Object.assign(ids, { U: await create(F.taskPreset), O: await create(F.ordinaryPreset) })
   W.role = Object.freeze({
     M: Object.freeze({ id: ids.M, label: 'M' }),
     A: Object.freeze({ id: ids.A, label: 'A', taskId: F.taskId.A }),
     B: Object.freeze({ id: ids.B, label: 'B', taskId: F.taskId.B }),
+    C: Object.freeze({ id: ids.C, label: 'C', taskId: F.taskId.C }),
     U: Object.freeze({ id: ids.U, label: 'U' }),
     O: Object.freeze({ id: ids.O, label: 'O' }),
   })
-  for (const [label, presetId] of [['A', F.taskPreset], ['B', F.taskPreset], ['U', F.taskPreset], ['O', F.ordinaryPreset]]) {
+  for (const [label, presetId] of [['A', F.taskPreset], ['B', F.taskPreset], ['C', F.taskPreset], ['U', F.taskPreset], ['O', F.ordinaryPreset]]) {
     assert.equal((await W.h.call('presets', { sessionId: ids[label] })).preset, presetId, 'harness: ' + label + ' runs ' + presetId)
   }
   if (W.surface.port === 'function') assert.deepEqual(await portBind(defaultBindings()), { ok: true }, 'harness: the preset port binds A and B')
@@ -138,6 +143,13 @@ before(async () => {
   assert.ok(seen.some((c) => c.method === 'catalog'), 'harness: the spy records calls through an Agent scope: ' + json(seen))
 })
 after(() => W.h?.stop())
+
+/** A task Session made the S03 way in world h; answers its id (harness checks: DSH holds and resolves that very Agent). */
+async function createTask(h, taskId) {
+  const out = await h.call('createTask', { taskId })
+  assert.deepEqual({ live: out.live, sameAgent: out.sameAgent }, { live: true, sameAgent: true }, 'harness: task ' + taskId + ': ' + json(out))
+  return out.sessionId
+}
 
 const defaultBindings = () => ({ [F.taskId.A]: W.role.A.id, [F.taskId.B]: W.role.B.id })
 async function portBind(bindings) {
@@ -277,15 +289,20 @@ const expectedShape = (name, task) => {
   return task ? { props: sorted([...props, F.argument]), required: sorted([...required, F.argument]) } : { props: sorted(props), required: sorted(required) }
 }
 
-test('F06-DECL M, task A and unbound task U declare the four own tools (task: + required taskId, no target anywhere); ordinary O none; stock schedule_* only in O', OPTIONS, async () => {
-  assert.equal(W.surface.mount, 'function', 'fishballInstance.taskSchedules.mount is offered: ' + json(W.surface))
-  for (const role of [W.role.M, W.role.A, W.role.U, W.role.O]) {
+test('F06-DECL M and set-up tasks A (bound) and C (unbound) declare the four own tools (task: + required taskId, no target anywhere); plain preset U and ordinary O none; stock schedule_* only in O', OPTIONS, async () => {
+  assert.equal(W.surface.taskSessions, 'function', 'harness: fishballInstance.taskSessions.create (S03): ' + json(W.surface))
+  for (const role of [W.role.M, W.role.A, W.role.C, W.role.U, W.role.O]) {
     const { declared, resolved, listed } = await W.h.call('schedDeclared', { sessionId: role.id })
     const names = declared.map((d) => d.name)
     const where = role.label + ' declares ' + json(names)
     if (role === W.role.O) {
       assert.deepEqual(sorted(names), sorted(OWN.native), where + ': control keeps the stock tools and gets no own tool')
       assert.deepEqual(sorted(resolved), sorted(OWN.native), role.label + ' resolves')
+      continue
+    }
+    if (role === W.role.U) {
+      assert.deepEqual(names, [], where + ': no task role setup, so no own tool; the task root still denies the stock tools')
+      assert.deepEqual(resolved, [], role.label + ' resolves none: ' + json(resolved))
       continue
     }
     assert.deepEqual(sorted(names), sorted(OWN_TOOLS), where + ': each own tool once, no stock tool')
@@ -583,7 +600,7 @@ const stockArgs = (id) => ({
 async function stockDenied(id, label) {
   const args = stockArgs(id)
   await unchanged(label, async () => {
-    for (const role of [W.role.M, W.role.A, W.role.B, W.role.U]) {
+    for (const role of [W.role.M, W.role.A, W.role.B, W.role.C, W.role.U]) {
       for (const name of OWN.native) {
         for (const via of [VIA.definition, VIA.native]) assertAbsent(await run(role.id, name, args[name], via), label + ': ' + role.label + ' ' + name)
       }
@@ -599,7 +616,7 @@ function guidanceRetracted(system) {
   return !system.includes(text) || system.lastIndexOf(text) < system.lastIndexOf(retraction(section))
 }
 
-test('F06-4 DT stock schedule_* (host-inherited, then Agent-local in M and A, then after a turn) are never declared, resolved or run in M, A, B, U; their guidance is retracted there; ordinary O runs them', OPTIONS, async () => {
+test('F06-4 DT stock schedule_* (host-inherited, then Agent-local in M and A, then after a turn) are never declared, resolved or run in M, A, B, C, U; their guidance is retracted there; ordinary O runs them', OPTIONS, async () => {
   const { id } = await createOwn(W.role.M, 'F06-4 stock target')
   // Control: the stock tools really are mounted and runnable where Fishball does not deny them.
   const control = await run(W.role.O.id, 'schedule_view', { id }, VIA.definition)
@@ -616,7 +633,7 @@ test('F06-4 DT stock schedule_* (host-inherited, then Agent-local in M and A, th
   }
   try {
     await stockDenied(id, 'Agent-local')
-    for (const role of [W.role.M, W.role.A, W.role.B, W.role.U]) {
+    for (const role of [W.role.M, W.role.A, W.role.B, W.role.C, W.role.U]) {
       const { declared, system, resolved } = await W.h.call('schedDeclared', { sessionId: role.id })
       assert.deepEqual(declared.map((d) => d.name).filter((n) => OWN.native.includes(n)), [], role.label + ' declares no stock tool')
       assert.deepEqual(resolved.filter((n) => OWN.native.includes(n)), [], role.label + ' resolves no stock tool')
@@ -632,8 +649,8 @@ test('F06-4 DT stock schedule_* (host-inherited, then Agent-local in M and A, th
 
 // ------------------------------------------------------------------------------------ S02 negatives
 
-test('F06-S02 EP/BVA every task tool: taskId absent, empty, blank, B\'s from A, A\'s from B, A\'s from unbound U are refused before any schedule read or write; A\'s own id works', OPTIONS, async () => {
-  const { A, B, U } = W.role
+test('F06-S02 EP/BVA every task tool: taskId absent, empty, blank, B\'s from A, A\'s from B, A\'s or its own set-up id from unbound C are refused before any schedule read or write; A\'s own id works', OPTIONS, async () => {
+  const { A, B, C } = W.role
   const { id } = await createOwn(A, 'F06-S02')
   const base = {
     [T.create]: { title: 'F06-S02 create', prompt: 'F06-S02', rrule: F.rrule.first }, [T.list]: {},
@@ -643,7 +660,7 @@ test('F06-S02 EP/BVA every task tool: taskId absent, empty, blank, B\'s from A, 
   const rows = [
     { who: A, taskId: undefined, code: F.code.required }, { who: A, taskId: '', code: F.code.required }, { who: A, taskId: ' ', code: F.code.required },
     { who: A, taskId: F.taskId.B, code: F.code.taskNotOwned }, { who: B, taskId: F.taskId.A, code: F.code.taskNotOwned },
-    { who: U, taskId: F.taskId.A, code: F.code.taskNotOwned }, { who: U, taskId: undefined, code: F.code.required },
+    { who: C, taskId: F.taskId.A, code: F.code.taskNotOwned }, { who: C, taskId: F.taskId.C, code: F.code.taskNotOwned }, { who: C, taskId: undefined, code: F.code.required },
   ]
   await unchanged('S02 refusals', async () => {
     for (const name of OWN_TOOLS) {
@@ -671,30 +688,47 @@ test('F06-CALLER EP the main definitions executed without exec.agent are refused
   await deleteOwn(W.role.M, id)
 })
 
-// ---------------------------------------------------------------------------------------- mount
+// ---------------------------------------------------------------------------------- role setup
 
-test('F06-MOUNT ST taskSchedules.mount(tools) in ordinary O: declared with taskId, a call bound to O works, dispose withdraws all four', OPTIONS, async () => {
-  const O = Object.freeze({ ...W.role.O, taskId: F.taskId.O })
-  const key = crypto.randomUUID()
-  assert.equal(await W.h.call('mountTaskSchedules', { sessionId: O.id, key }), 'function', 'mount answers the disposer')
+test('F06-ROLE ST/DT S03 task role setup: no taskSchedules member; a task Session from taskSessions.create declares the four with taskId, is refused until bound, then manages its own; handle.dispose() withdraws them; a plain preset Session never had them; M keeps them without taskId', OPTIONS, async () => {
+  assert.equal(W.surface.taskSchedules, 'undefined', 'fishballInstance has no taskSchedules member: ' + json(W.surface))
+  const D = Object.freeze({ id: await createTask(W.h, F.taskId.D), label: 'D', taskId: F.taskId.D })
+  assert.equal((await W.h.call('presets', { sessionId: D.id })).preset, F.taskPreset, 'harness: D runs ' + F.taskPreset)
+  const { declared } = await W.h.call('schedDeclared', { sessionId: D.id })
+  assert.deepEqual(sorted(declared.map((d) => d.name)), sorted(OWN_TOOLS), 'D declares each own tool once and no stock tool')
+  for (const { name, parameters } of declared) assert.deepEqual(shapeOf(parameters), expectedShape(name, true), 'D ' + name)
   try {
-    const { declared } = await W.h.call('schedDeclared', { sessionId: O.id })
-    const own = declared.filter((d) => OWN_TOOLS.includes(d.name))
-    assert.deepEqual(sorted(own.map((d) => d.name)), sorted(OWN_TOOLS), 'O declares the mounted tools once each')
-    for (const { name, parameters } of own) assert.deepEqual(shapeOf(parameters), expectedShape(name, true), 'mounted ' + name)
-    await unchanged('O unbound', async () => assertRefused(await call(O, T.list, {}), F.code.taskNotOwned, 'O before its binding'))
-    assert.deepEqual(await portBind({ ...defaultBindings(), [F.taskId.O]: O.id }), { ok: true })
-    const { id, value } = await createOwn(O, 'F06-MOUNT')
-    assert.deepEqual(value.target, { kind: F.sessionKind, sessionId: O.id }, 'O targets itself')
-    await agrees(valueOf(await call(O, T.view, { id }), 'O view'), id, 'O view')
-    await deleteOwn(O, id)
+    await unchanged('D unbound', async () => {
+      const args = { [T.create]: { title: 'F06-ROLE unbound', prompt: 'x', rrule: F.rrule.first }, [T.list]: {}, [T.view]: { id: F.missingId }, [T.edit]: { id: F.missingId, action: F.remove } }
+      for (const name of OWN_TOOLS) assertRefused(await call(D, name, args[name]), F.code.taskNotOwned, 'D ' + name + ' before its binding')
+    })
+    assert.deepEqual(await portBind({ ...defaultBindings(), [F.taskId.D]: D.id }), { ok: true })
+    const { id, value } = await createOwn(D, 'F06-ROLE')
+    assert.deepEqual(value.target, { kind: F.sessionKind, sessionId: D.id }, 'D targets itself')
+    await agrees(valueOf(await call(D, T.view, { id }), 'D view'), id, 'D view')
+    assert.deepEqual(valueOf(await call(D, T.list, {}), 'D list'), await expectedList(D), 'D list')
+    await deleteOwn(D, id)
+    const released = await W.h.call('releaseTask', { sessionId: D.id, names: OWN_TOOLS })
+    assert.deepEqual({ resolved: released.resolved, executed: released.executed }, { resolved: [], executed: [] }, 'disposed task Agent: neither resolved nor executable: ' + json(released))
+    assert.equal(released.stillLive, false, 'DSH no longer holds the disposed Agent')
+    // The same Session resolved again (the world re-opens it, so it is live again before the snapshot) is a plain
+    // fishball-task Session: no task role setup ran for it, so no own tool.
+    assert.deepEqual((await W.h.call('schedDeclared', { sessionId: D.id })).resolved, [], 'D after dispose resolves no own tool')
+    await unchanged('D re-resolved after dispose', async () => {
+      for (const name of OWN_TOOLS) assertAbsent(await run(D.id, name, { [F.argument]: D.taskId }, VIA.native), 'D after dispose ' + name)
+    }, CALLS.writes)
   } finally {
-    await W.h.call('unmount', { key })
     await portBind(defaultBindings())
   }
-  const { resolved } = await W.h.call('schedDeclared', { sessionId: O.id })
-  assert.deepEqual(resolved.filter((n) => OWN_TOOLS.includes(n)), [], 'disposed: O resolves no own tool')
-  for (const name of OWN_TOOLS) assertAbsent(await run(O.id, name, { [F.argument]: F.taskId.O }, VIA.native), 'disposed ' + name)
+  // Plain preset U (never set up as a task): absent on every path, with any taskId; M keeps its own without taskId.
+  await unchanged('plain preset U', async () => {
+    for (const name of OWN_TOOLS) {
+      for (const via of [VIA.definition, VIA.native]) assertAbsent(await run(W.role.U.id, name, { [F.argument]: F.taskId.A }, via), 'U ' + name)
+    }
+    assertAbsent(await run(W.role.U.id, T.list, { [F.argument]: F.taskId.A }, VIA.step), 'U step list')
+  }, CALLS.writes)
+  const main = (await W.h.call('schedDeclared', { sessionId: W.role.M.id })).declared
+  for (const { name, parameters } of main) if (OWN_TOOLS.includes(name)) assert.deepEqual(shapeOf(parameters), expectedShape(name, false), 'M ' + name)
 })
 
 // ---------------------------------------------------------------------------------- unavailable
@@ -704,7 +738,7 @@ test('F06-UNAVAIL EP without DSH\'s schedule row: M and bound A are refused sche
   t.after(() => h.stop())
   assert.equal((await h.call('surfaceF06')).schedule, false, 'harness: no schedule service')
   const M = (await h.call('ensure')).id
-  const A = (await h.call('create', { agentPreset: F.taskPreset })).sessionId
+  const A = await createTask(h, F.taskId.A)
   assert.deepEqual(await h.call('portRegister', { kind: TOOL_WORLD.port.full, bindings: { [F.taskId.A]: A } }), { ok: true })
   const args = { [T.create]: { title: 'F06 unavailable', prompt: 'x', rrule: F.rrule.first }, [T.list]: {}, [T.view]: { id: F.missingId }, [T.edit]: { id: F.missingId, action: F.remove } }
   const ask = (sessionId, name, a, via = VIA.definition) => h.call('ownCall', { sessionId, name, args: a, via })
@@ -719,16 +753,17 @@ test('F06-UNAVAIL EP without DSH\'s schedule row: M and bound A are refused sche
 
 // --------------------------------------------------------------------------------------- static
 
-test('F06-PATCH EP core exports ./task-schedules; preset-fishball-task carries {task-schedules, fishball-core/task-schedules} once, preset-fishball does not; ui-schedule stays disabled; no stock schedule tool row', async () => {
-  const target = coreManifest().exports?.[F.patch.exportKey]
-  assert.equal(typeof target, 'string', 'exports ' + F.patch.exportKey + ': ' + json(coreManifest().exports))
-  assert.ok(fs.existsSync(path.join(CORE_FILES.dir, target)), target + ' exists')
+test('F06-PATCH EP no ./task-schedules export; neither preset-fishball-task nor preset-fishball carries a task-schedules row; ui-schedule stays disabled; no stock schedule tool row', async () => {
+  assert.equal(Object.hasOwn(coreManifest().exports ?? {}, F.patch.exportKey), false, 'exports: ' + json(coreManifest().exports))
   const patches = await corePatchRows()
   const top = patches.flatMap((p) => p?.insert ?? [])
-  const pluginsOf = (id) => top.find((row) => row?.id === id)?.config?.plugins ?? []
-  const taskRows = pluginsOf(F.patch.taskPreset).filter((row) => row?.name === F.patch.row.name || row?.id === F.patch.row.id)
-  assert.deepEqual(taskRows.map(({ id, name }) => ({ id, name })), [F.patch.row], 'the task preset row')
-  assert.deepEqual(pluginsOf(F.patch.mainPreset).filter((row) => row?.name === F.patch.row.name || row?.id === F.patch.row.id), [], "main's preset has no task-schedules row")
+  const pluginsOf = (id) => top.find((row) => row?.id === id)?.config?.plugins
+  const scheduleRow = (row) => row?.name === F.patch.row.name || row?.id === F.patch.row.id
+  for (const id of [F.patch.taskPreset, F.patch.mainPreset]) {
+    assert.ok(Array.isArray(pluginsOf(id)), 'harness: core inserts ' + id + ' with plugins')
+    assert.deepEqual(pluginsOf(id).filter(scheduleRow), [], id + ' has no task-schedules row')
+  }
+  assert.deepEqual(insertedRows(patches).filter(scheduleRow), [], 'no task-schedules row anywhere in core\'s patch')
   const ui = patches.filter((p) => p?.id === F.patch.uiSchedule)
   assert.ok(ui.length > 0 && ui.every((p) => p.disabled === true), 'ui-schedule disabled: ' + json(ui))
   assert.deepEqual(insertedRows(patches).filter((row) => row?.name === OWN.nativeModule), [], 'core inserts no stock schedule tool row')
