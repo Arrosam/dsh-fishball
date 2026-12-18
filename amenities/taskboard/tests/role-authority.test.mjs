@@ -6,9 +6,10 @@
  * Case matrix (measured input → observation points → expected result):
  * B01-1 (R1, R2; system world, the fake core offering registerTaskSetup, taskTools and taskPort as real core does)
  *   main creates a Project and retitles B → main's taskboard_read → the Project listed, B's new title; main's scope → all
- *   ten taskboard_* tools; task Sessions of A (in_progress, running worker) and R (awaiting_review), bound and set up as
- *   core does → none of them; core's records → task setups only under 'fishball-taskboard', no taskTools.register call
- *   (the B01 table is empty); main's setup run on another Session with a task identity or none → no tool there.
+*   ten taskboard_* tools; task Sessions of A (in_progress, running worker) and R (awaiting_review), bound and set up as
+*   core does → none of them; core's records → task setups only under 'fishball-taskboard', no taskTools.register call
+ *   but the own-card read B02 adds (taskboard_read_own); main's setup run on another Session with a task identity or
+ *   none → no tool there.
  * B01-2 (R3; same world) main's taskboard_update executed with A's / R's Agent: A drops itself, marks itself done,
  *   retitles / drops B; R (awaiting_review) marks itself done / drops itself; each with and without its own taskId;
  *   every main tool with bare arguments → {ok: false, code: 'not-manager'}; per call and after a quiet spell: the stored
@@ -23,7 +24,8 @@
  *   taskTools or the scope. EP over the identity main's setup receives (none, null, {}, a task identity, role 'Main',
  *   ' main', the string 'main') → no tool.
  * B01-5..10 (R4; src/task-entries.js over the real board service of the v4 harness, a counting operation):
- *   5 TASK_OPERATIONS frozen and empty, the default table → no entry. 6 an operation declaring 'taskId' or 'id', alone
+ *   5 TASK_OPERATIONS frozen; since B02 it holds exactly taskboard_read_own (no management operation), the default
+ *   table → that one entry. 6 an operation declaring 'taskId' or 'id', alone
  *   or beside a valid one → TypeError. 7 decision table of the four checks in order (agent × taskId × extra key ×
  *   status) → the first failing check's refusal, run never called, no commit. 8 BVA/EP of taskId, of extra keys and of
  *   status → refused or run once with exactly {taskId, declared fields passed}; the entry's shape. 9 run's value
@@ -60,6 +62,8 @@ const B01 = Object.freeze({
   /** R4: the closing statuses a task may not set; requesting acceptance or blocking is not deciding. */
   selfClose: Object.freeze([STATUS.done, STATUS.dropped]),
   passing: Object.freeze([STATUS.awaitingReview, STATUS.blocked, STATUS.inProgress]),
+  /** B02 (DESIGN §41.1, docs Roles "Own card"): the one task operation the table holds since B02. */
+  ownRead: 'taskboard_read_own',
 })
 /** Test data and harness switches only. */
 const DATA = Object.freeze({
@@ -154,7 +158,7 @@ row(world, 'B01-1', 'main and task roles', 'main creates a Project and retitles 
   for (const [label, sessionId] of [['task A', s.taskA], ['task R', s.taskR]]) assert.deepEqual(await visibleTools(tb, sessionId), visibility(false), label + ' has no management entry')
   const roles = await tb.call('coreTaskRoles')
   assert.ok(roles.taskSetups.length > 0 && roles.taskSetups.every((id) => id === PLUGIN_ID), 'task setups under the board\'s id: ' + json(roles))
-  assert.deepEqual(roles.taskTools, [], 'the B01 task table is empty')
+  assert.deepEqual([...new Set(roles.taskTools)], [B01.ownRead], 'the task table registers only B02\'s own-card read: ' + json(roles.taskTools))
 
   // No main-identity control here: a second main would take over the board's one manager for the later rows (B01-4
   // shows the same setup mounting the ten tools for the main identity).
@@ -258,7 +262,7 @@ for (const [label, members] of [
     if (!(members.taskSetup && members.taskTools)) return
     assert.ok(rec.taskSetups.length > 0 && rec.taskSetups.every(({ pluginId }) => pluginId === PLUGIN_ID), 'task setups under the board\'s id: ' + json(rec.taskSetups.map((s) => s.pluginId)))
     const task = await runBoardSetups(rec.taskSetups, TASK)
-    assert.deepEqual([task.names, rec.taskTools], [[], []], 'the empty task table registers nothing')
+    assert.deepEqual([task.names, rec.taskTools], [[B01.ownRead], [B01.ownRead]], 'the task table registers only B02\'s own-card read')
   })
 }
 
@@ -314,11 +318,11 @@ async function assertRuns(g, counter, args, exec, expected) {
   assert.equal(out, counter.value, 'run\'s value unchanged')
 }
 
-test('B01-5: TASK_OPERATIONS is frozen and empty; the default table gives a task no entry', async (t) => {
+test('B01-5: TASK_OPERATIONS is frozen and holds only B02\'s taskboard_read_own; the default table gives a task that one entry', async (t) => {
   const w = await v4World(t)
   assert.ok(Object.isFrozen(TASK_OPERATIONS))
-  assert.deepEqual([...TASK_OPERATIONS], [])
-  assert.deepEqual(taskEntries({ service: w.service, agent: { id: DATA.session.task }, identity: TASK }), [])
+  assert.deepEqual(TASK_OPERATIONS.map((op) => op.name), [B01.ownRead])
+  assert.deepEqual(taskEntries({ service: w.service, agent: { id: DATA.session.task }, identity: TASK }).map((e) => e.name), [B01.ownRead])
 })
 
 test('B01-6 EP: an operation declaring taskId or id, or whose fields are not a record, is a TypeError, alone or beside a valid one', async (t) => {
