@@ -15,7 +15,8 @@
  * - R4 Dependency: D in_progress → awaiting_review does not unlock A and gives A no WAKING record (a silent context
  *   record to A's lane is allowed, never to main); D → done unlocks A (resolution: task D is done), one waking record.
  * - R5 Main's completed turn ends while A is still due produce no main follow-up about A and no second record for A;
- *   a restart does not re-send A's admitted wake to main.
+ *   a restart does not re-send A's admitted wake to main. Updated for S05-3: after the restart A's own lane gets the
+ *   one recovery follow-up and later stops add none.
  * - R6 An unrelated bound task B whose state did not change receives nothing; main receives nothing for A.
  * - R7 A task WITHOUT its own Session keeps main: manager.enqueueWake, with main's turn-end repeats.
  * - R8 Bind race: a card created in_progress gets its first fact before its Session is bound; once bindTaskSession
@@ -472,7 +473,7 @@ test('B04-4 (ST refused → retried → admitted, R9): core rejects A\'s directe
 
 // ------------------------------------------------------------------------------------------------ partitions
 
-test('B04-R5 (ST main stops and restart): A due on its own lane and admitted: main\'s completed turn ends neither tell main about A nor add a record for A; a restart and later stops do not re-send A\'s wake to main', async (t) => {
+test('B04-R5 (ST main stops and restart; updated S05-3): A due on its own lane and admitted: main\'s completed turn ends neither tell main about A nor add a record for A; a restart gives A\'s own lane one recovery follow-up (never main) and later stops do not re-send A\'s wake to main or duplicate it', async (t) => {
   const w = await b04World(t)
   const first = w.mark()
   const { id: a, worker } = await workingTask(w, 'A')
@@ -490,7 +491,10 @@ test('B04-R5 (ST main stops and restart): A due on its own lane and admitted: ma
   await w.observe()
   s = since(w, mark)
   assert.deepEqual(s.mainAbout(a), [], 'restart: A\'s admitted wake is not re-sent to main: ' + show(s))
-  assert.deepEqual(s.lane(a), [], 'restart: no new record for A on its lane: ' + show(s))
+  const recovered = oneWaking(s.lane(a), a, s, 'restart recovery')
+  handedText(w, recovered, B04.reason.attended, 'restart recovery')
+  assert.deepEqual(s.lane(a).map((r) => r.key), [recovered.key], 'restart and later stops: one recovery follow-up only on A\'s lane: ' + show(s))
+  mainNothing(s, 'restart recovery')
   assert.deepEqual(since(w, first).mainAbout(a), [], 'main never heard of A')
 })
 

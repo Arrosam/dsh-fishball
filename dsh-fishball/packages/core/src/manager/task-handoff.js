@@ -21,7 +21,7 @@ import { TASK_BRIEF } from '../../contracts/constants.js'
 import { fishballDirectoryOf } from './session.js'
 import { isTaskId } from './roles.js'
 import { TASK_SESSION, TaskSessionError, reservedTaskSessionId } from './task-session.js'
-import { briefAdmittedIn, createTaskBriefGate, taskBriefMessage } from './task-brief-gate.js'
+import { briefAdmittedIn, briefCredentialIn, createTaskBriefGate, taskBriefMessage } from './task-brief-gate.js'
 
 export const TASK_HANDOFF = Object.freeze({
   /** Each task's own working directory, `<home>/fishball/tasks/<taskId>` (owner decision 2026-12-18), beside main's. */
@@ -83,6 +83,8 @@ async function eventsOf(live) {
 export function createTaskHandoff(ctx, { sessions, port, gate = createTaskBriefGate(), logger }) {
   /** Handles this row created or resumed: only they may be disposed when a fresh Session cannot be bound. */
   const handles = new Map()
+  /** S05: one in-flight resume per Session, shared by a handoff retry and a wake-lane activation. */
+  const resuming = new Map()
 
   function tasksFolder() {
     const directory = fishballDirectoryOf(ctx)
@@ -116,13 +118,14 @@ export function createTaskHandoff(ctx, { sessions, port, gate = createTaskBriefG
   async function storedEvidence(sessionId) {
     let persistence
     try { persistence = ctx.get(TASK_HANDOFF.services.persistence) } catch { persistence = undefined }
-    if (typeof persistence?.open !== 'function') return { exists: false }
+    // `available` separates a missing persistence service (a composition without a store) from a missing log.
+    if (typeof persistence?.open !== 'function') return { exists: false, available: false }
     let handle
     try { handle = await persistence.open(sessionId, 'read') }
-    catch (error) { if (error?.name === TASK_HANDOFF.error.logMissing) return { exists: false }; throw error }
+    catch (error) { if (error?.name === TASK_HANDOFF.error.logMissing) return { exists: false, available: true }; throw error }
     try {
       const result = await handle.read()
-      return { exists: true, events: result?.events ?? [], header: handle.header }
+      return { exists: true, available: true, events: result?.events ?? [], header: handle.header }
     } finally { await handle.close() }
   }
 
@@ -149,6 +152,56 @@ export function createTaskHandoff(ctx, { sessions, port, gate = createTaskBriefG
     if (held === undefined) return
     handles.delete(sessionId)
     await held.dispose().catch((error) => logger?.warn(TASK_HANDOFF.text.disposeFailed, error?.code ?? error?.name))
+  }
+
+  /** Resume one stored task Session under its reserved id, coalescing concurrent callers (S04a/S05). */
+  function resumeSession(taskId, sessionId) {
+    const running = resuming.get(sessionId)
+    if (running !== undefined) return running
+    const work = (async () => {
+      const resumed = await sessions.resume({ sessionId, taskId })
+      handles.set(sessionId, resumed.handle)
+      return resumed.handle.agent
+    })().finally(() => { if (resuming.get(sessionId) === work) resuming.delete(sessionId) })
+    resuming.set(sessionId, work)
+    return work
+  }
+
+  /**
+   * S05: activate a task's original Session for its wake lane, or for admitting an answer's attachments, without
+   * creating a replacement or sending its brief again. The board binding must still name this task/Session pair
+   * and the task must be open; when a stored log is readable its header must belong to the task folder and its
+   * history must already carry the first-brief credential (a brief still owed is S04a's handoff, never bypassed).
+   * @param {{taskId: string, sessionId: string}} request
+   * @returns {Promise<object|undefined>} the live task Agent, or undefined when it must not be resumed.
+   */
+  async function resumeForTask({ taskId, sessionId } = {}) {
+    if (!isFolderName(taskId) || typeof sessionId !== 'string' || !sessionId.startsWith(TASK_SESSION.sessionPrefix)) return undefined
+    const held = port()
+    if (typeof held?.taskSessionIdFor !== 'function' || typeof held?.taskIdForSession !== 'function') return undefined
+    let bound, owner
+    try { bound = held.taskSessionIdFor(taskId); owner = held.taskIdForSession(sessionId) } catch { return undefined }
+    if (bound !== sessionId || owner !== taskId) return undefined
+    if (typeof held.taskStanding !== 'function') return undefined
+    let standing
+    try { standing = held.taskStanding(taskId) } catch { return undefined }
+    if (standing === null || standing === undefined || standing.taskSessionId !== sessionId || standing.open !== true) return undefined
+    const live = liveOf(sessionId)
+    if (live !== undefined) return live
+    const evidence = await storedEvidence(sessionId)
+    if (evidence.available) {
+      if (!evidence.exists) return undefined
+      const cwd = path.join(tasksFolder(), taskId)
+      try { await verifyHeader(evidence.header, sessionId, cwd) } catch { return undefined }
+      if (!briefCredentialIn(evidence.events, taskId)) return undefined
+    }
+    if (typeof sessions?.resume !== 'function') return undefined
+    try {
+      return await resumeSession(taskId, sessionId)
+    } catch (error) {
+      if (error?.name === TASK_HANDOFF.error.logMissing) return undefined
+      throw error
+    }
   }
 
   /**
@@ -208,10 +261,8 @@ export function createTaskHandoff(ctx, { sessions, port, gate = createTaskBriefG
       if (live === undefined) {
         if (typeof sessions?.resume !== 'function') throw new TaskSessionError(TASK_BRIEF.refusal.unavailable, TASK_HANDOFF.text.unavailable)
         try {
-          const resumed = await sessions.resume({ sessionId, taskId })
-          handle = resumed.handle
-          handles.set(sessionId, handle)
-          live = handle.agent
+          live = await resumeSession(taskId, sessionId)
+          handle = handles.get(sessionId)
         } catch (error) {
           if (error?.name !== TASK_HANDOFF.error.logMissing) throw error
           const created = await sessions.create({ cwd, taskId, sessionId })
@@ -289,5 +340,5 @@ export function createTaskHandoff(ctx, { sessions, port, gate = createTaskBriefG
     return { sessionId: done.sessionId, admitted: done.admitted, state: done.state }
   }
 
-  return Object.freeze({ create, reserve, ensure })
+  return Object.freeze({ create, reserve, ensure, resumeForTask })
 }

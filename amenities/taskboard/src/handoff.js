@@ -78,6 +78,9 @@ export const handoffMessageId = (taskId) => HANDOFF.message.prefix + taskId
 export const handoffRecords = (doc) => (Array.isArray(doc.handoffs) ? doc.handoffs : [])
 export const handoffRecordOf = (doc, requestId) => handoffRecords(doc).find((record) => record.requestId === requestId)
 export const handoffIncomplete = (record) => record.items.some((item) => item.state !== HANDOFF.state.admitted && item.state !== HANDOFF.state.cancelled)
+/** Whether a card's journaled handoff is still incomplete for the task/Session pair (S04a recovery owns it). */
+export const handoffInFlight = (doc, taskId, sessionId) => handoffRecords(doc).some((record) => record.items.some((item) =>
+  item.taskId === taskId && item.sessionId === sessionId && item.state !== HANDOFF.state.admitted && item.state !== HANDOFF.state.cancelled))
 
 /** One request record for a committed add batch; `reservations[position]` is core's reserved `{sessionId}`. */
 export function newHandoffRequest({ requestId, at, project, created, tasks, reservations }) {

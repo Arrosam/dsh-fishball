@@ -85,11 +85,14 @@ export function createTaskTurns(warn) {
  * `opened(isLive)` (W03) is told of each authenticated `open()` call, with that caller's liveness: the board is then
  * starting and will register its task port, so work events wait for it instead of going to main
  * (wake-queue/recipients.js `ownerOfWork`).
+ * - `taskRecoverable(taskId)` (S05, returned by `open()`): whether the held task's lane is free of pending,
+ *   continuable, executing or in-flight handoff work, so a restart recovery fact may be queued for it now. Read-only,
+ *   synchronous; false for anything else or when the board's binding is not readable.
  * - `onTaskTurnEnd(listener)` (B05): `listener({...ManagerTurnEnd, taskId})` for every turn end of each task Session's
  *   own lane (`taskTurns`, createTaskTurns), while the registering board context lives; returns the unsubscribe. The
  *   board's follow-ups and Stop for one task come only from that task's own turn ends, never another Session's.
  */
-export function createBoardQueue({ ctx, driver, queue, migration, journal, imported, warn, enqueueForTask, taskTurns, opened = () => {} }) {
+export function createBoardQueue({ ctx, driver, queue, migration, journal, imported, warn, enqueueForTask, taskTurns, taskRecoverable = () => false, opened = () => {} }) {
   observeProducers(ctx)
   const board = (record) => record.origin === WAKE_ORIGIN.board
   const pendingOwned = (dedupeKey) => queue.pending().some((record) => board(record) && record.key === dedupeKey)
@@ -159,7 +162,10 @@ export function createBoardQueue({ ctx, driver, queue, migration, journal, impor
         assertLive()
         return result
       }
-      return Object.freeze({ migration: Object.freeze({ importSource }), journal: guarded(journal), pendingOwned: guarded(pendingOwned) })
+      return Object.freeze({
+        migration: Object.freeze({ importSource }), journal: guarded(journal), pendingOwned: guarded(pendingOwned),
+        taskRecoverable: guarded((taskId) => { try { return taskRecoverable(taskId) === true } catch { return false } }),
+      })
     },
     setSource(next) {
       const owner = boardCaller(this, BOARD_QUEUE.setSource)

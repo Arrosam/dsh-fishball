@@ -23,13 +23,13 @@ export function plan(doc, { now, stateOf, held = new Set() }) {
  * such a card, B04); without it such a fact's publication fails and is retried like any failed one, never sent to main
  * instead.
  */
-export function createScheduler({ store, stateOf, manager, enqueueForTask, changed, now, newId, logger, runPoll }) {
+export function createScheduler({ store, stateOf, manager, enqueueForTask, taskRecovery, changed, now, newId, logger, runPoll }) {
   let timer
   const holds = new Map()
   let disposed = false
   let runningPoll
   const warn = (error) => logger.warn(SCHEDULE.factFailed, error?.code ?? error?.name)
-  const facts = createBoardFacts({ store, manager, enqueueForTask, changed, stateOf, held: () => holds.keys(), now, newId, warn })
+  const facts = createBoardFacts({ store, manager, enqueueForTask, taskRecovery, changed, stateOf, held: () => holds.keys(), now, newId, warn })
   // A Project deletion's claimed tasks are held too, also before its close loop takes them (and after
   // a restart until it resumes): the store fences them, so planning them would fail the whole commit.
   const heldTasks = (doc) => {

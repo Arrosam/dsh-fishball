@@ -736,6 +736,8 @@ A dependency status change that does not resolve the hook never starts a turn on
 as context in a wake that happens anyway. Consecutive wakes of a
 task keep one activity line, the latest. A Project create, rename, move or deletion is never a wake.
 
+**Restart recovery (split S05).** A restart first lets core reconcile each task lane with its original Session. A due pending item is delivered once to the same Session; an admitted wake whose model did not execute continues with the queue's resume input, not a second copy of the original message. Only when core confirms a task lane has no pending record, continuation, live Session or in-flight work does the board consider one recovery follow-up for a task-addressed unit whose previous wake was admitted and whose handoff brief is already admitted: the existing eligibility and Stop rules still apply, so a running or unknown worker, an unresolved linked feedback block (not an ordinary unanswered card), awaiting_review, a closed task or a user-stopped task is not nudged. That one decision is consumed for the inherited admission, is addressed to the task's own Session (never main), and adds no timer, scanner, failure counter or wait timeout.
+
 **Wake text** (docs/design/wake-prompt-optimization §7–§8; the shared `fishball-shared/wake-notice` shape). A merged wake reads:
 `Task board: <n> task(s) need(s) you; the longest-standing has woken you <k>× over <age>.`, then `Why now:` (Fishball's last turn ended and each
 task still needs it), `Clears when:` (a session runs or waits, or the status changes; ending the turn without one of the options does **not** stop

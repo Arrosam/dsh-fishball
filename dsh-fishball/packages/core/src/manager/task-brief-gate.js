@@ -22,15 +22,25 @@ export function taskBriefMessage({ taskId, messageId, brief }) {
 }
 
 /** Whether a persisted Session event is exactly this brief's admission credential (same generation). */
+const briefDataOf = (event) => (event?.type === HOST.userMessage && event.data?.role === 'user'
+  && event.data?.source?.kind === TASK_BRIEF.sourceKind ? event.data : undefined)
 export function briefEventIs(record, event) {
-  return event?.type === HOST.userMessage && event.data?.id === record.messageId
-    && event.data?.role === 'user' && event.data?.source?.kind === TASK_BRIEF.sourceKind
-    && event.data?.source?.taskId === record.taskId && isDeepStrictEqual(event.data?.content, record.brief)
+  const data = briefDataOf(event)
+  return data !== undefined && data.id === record.messageId
+    && data.source?.taskId === record.taskId && isDeepStrictEqual(data.content, record.brief)
 }
 
 /** Whether any event in `events` proves this brief has been admitted into the Session's formal history. */
 export function briefAdmittedIn(events, record) {
   return Array.isArray(events) && events.some((event) => briefEventIs(record, event))
+}
+
+/** Whether a persisted event carries this task's brief credential (id, role and source), without its content snapshot. */
+export function briefCredentialIn(events, taskId) {
+  return Array.isArray(events) && events.some((event) => {
+    const data = briefDataOf(event)
+    return data !== undefined && data.id === TASK_BRIEF.messageIdPrefix + taskId && data.source?.taskId === taskId
+  })
 }
 
 /**
