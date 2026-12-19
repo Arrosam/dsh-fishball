@@ -10,20 +10,49 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 ## What it does
 
 - **One board** (domain `fishball_task_scopes_v4`): flat tasks, each in one Project (a nestable
-  folder; a fresh board has only **Default Project**), notes, memos. A task has one of two kinds. A
-  **work** task is `in_progress`, `blocked`, `awaiting_review`, `done` or `dropped`, and is created
-  by `taskboard_add` with an explicit `in_progress` or `blocked` (with a hook). Fishball writes its
-  goal, criteria and background; the host stores the owner's own words from that turn beside them as
-  `ownerWords` (content blocks, `[]` for none), never a tool argument. A **watching** task
-  keeps monitoring something that keeps happening; each time it fires its own task Session is told
-  why and takes its reaction, then re-arms itself (split task A04). It is `watching` or `dropped` and
-  is created by `taskboard_add` with `kind` and `status`
-  `watching`, unarmed, then armed only by its own task Session with `taskboard_watch_own` (split task
-  A02). There is no `todo`.
-- **Manager-only tools**: `taskboard_read`, `taskboard_add`, `taskboard_update`, `taskboard_project`,
-  `taskboard_memo`, `taskboard_attach`, `taskboard_detach`, `taskboard_write_watch_hook`,
-  `taskboard_procedure`; `taskboard_step` is also mounted in a task Session with only its own task's
-  progress actions (done, skip, redo, block), never stage revision (split task B07).
+  folder; a fresh board has only **Default Project**), notes, memos. A non-Default Project has a
+  built-in SVG icon (default `folder`), a 1:1 Project session binding/start status/immutable brief and
+  handoff record; Default Project is sessionless because main is its root Project session. Archived
+  and running states are read live from DSH/the live Agent, not stored on the Project. A task has one
+  of two kinds. A **work** task is `in_progress`, `blocked`, `awaiting_review`, `done` or `dropped`, and
+  is created by `taskboard_add` with an explicit `in_progress` or `blocked` (with a hook). Fishball
+  writes its goal, criteria and background; the host stores the owner's own words from that turn
+  beside them as `ownerWords` (content blocks, `[]` for none), never a tool argument. A **watching**
+  task keeps monitoring something that keeps happening; each time it fires its own task Session (if
+  it has one) is told why and takes its reaction, then re-arms itself (split task A04). It is `watching`
+  or `dropped` and is created by `taskboard_add` with `kind` and `status` `watching`, unarmed, then
+  armed only by its own task Session with `taskboard_watch_own` (split task A02). There is no `todo`.
+  Automatic task sessions are off by default (`taskSessions: false`): a new task is a board card with
+  no task session of its own, and a watching task without a task Session cannot be armed; task
+  sessions and watch arming are opt-in through the row setting (Project sessions still work).
+- **Tools by role.** Main gets the all-Project read-only index (`taskboard_read`), Project
+  `create`/`start` (`taskboard_project`, `rename`/`list`/`delete` refused `project-not-allowed`), the
+  guarded `taskboard_project_message` to a non-Default Project session, main-only memos, and the
+  Default-pinned own-Project entries (`taskboard_add`, `taskboard_update`, `taskboard_append`,
+  `taskboard_attach`, `taskboard_detach`, `taskboard_procedure`, `taskboard_step`). Main has no
+  `taskboard_write_watch_hook` and no owner-decision tool. A non-Default Project session gets the same
+  own-Project entries restricted to its own Project (direct tasks writable, subtree read-only), plus
+  refusal-only `taskboard_project`/`taskboard_write_watch_hook` entries (`project-not-allowed`) and
+  core's Project cards/message/final replies; no memo, no project message, no owner routes, read-only
+  files (`read`/`read_image`). Task sessions (only when they exist) get only their own-card
+  operations: `taskboard_read_own`, `taskboard_block_own`, `taskboard_submit_own`, `taskboard_watch_own`,
+  `taskboard_append_own`, `taskboard_report_own` and restricted `taskboard_step` (done, skip, redo,
+  block; never stage revision), guarded by the bound `taskId`.
+- **Project sessions (PS1).** Each non-Default Project gets one blank ordinary DSH session under a
+  reserved `session-fishball-project-…` id in `<profile home>/fishball/projects/<projectId>` with
+  preset `fishball-project` (dedicated read-only project tool root, read/read_image only, built-in
+  compaction, model follows main) and the trusted `{role:'project', projectId}` identity. The first
+  brief (goal, criteria, background, host owner words) is sent once as the first ordinary message,
+  never rewritten or resent; failures leave `start-failed` with the same reserved id for retry.
+  `taskboard_project_message {project, text}` delivers one coordinator message to a non-Default
+  Project session (`fishball-project-message` source, not owner words, no board revision). Project
+  archive/unarchive suspend/resume the bound Project sessions of the Project and its descendants via
+  DSH's archive/unarchive; Default refuses `default-project`. Project deletion archives the removed
+  Projects' bound Project sessions **before** closing their tasks, then moves the closed tasks to
+  Default. Project `icon`/rename/archive/unarchive/delete are owner routes; `GET project-session` is
+  the verified lookup behind Open Project session. W16/TBROUTE items (owner start route, archive
+  frame publication, durable unarchive instruction/notice) are not yet in staging; give-up/abnormal
+  failure notices also do not exist on the board yet (only final-approval completion and owner Drop).
 - **Procedures**: a library (global or per Project, inherited by subprojects) of ordered stages of
   one or more parallel steps. A task copies one when it is added. Each step of the current stage is an
   internal task (no child task on the board) with its own status, session, hooks and wakes; a work
@@ -53,11 +82,16 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   the allowed statuses and a hint; the [contract](<../../dsh-fishball/docs/plugins/fishball-taskboard.md#31-status-rules-host-code-the-same-rules-for-every-manual-change>) lists the transition rules.
 - **Wakes**: no status is passive. Unattended In progress work (including new, reopened, sent-back
   and migrated tasks), unattended blocked tasks whose hook resolved, and watching tasks with no arm
-  wake Fishball; a fired watch is delivered only to its own task Session (A04). Send back's
-  instruction rides the task's wake; the owner's Reopen resumes the task's original Session and
-  delivers its instruction there alone, never to main (L07). After each completed
-  turn the board queues unresolved conditions again. Core applies the shared quiet window and
-  waits for idle before starting an automatic turn. There are no
+  wake the owning manager: the owning Project session for a non-Default task, or main as the root
+  Project session for a Default task. Final-approval completion, owner Drop and task moves of a
+  non-Default task go only to its owning Project session and never wake main; Default tasks wake
+  main. A fired watch is delivered only to its own task Session (A04) when it has one. Send back's
+  instruction rides the task's lane (its own task Session when it has one, else its owning Project
+  manager); the owner's Reopen resumes the task's original Session and delivers its instruction there
+  alone (L07), while a dropped task without its own Session uses the owning-manager path. After each
+  completed turn of the owning manager's lane the board queues unresolved conditions again; Project
+  sessions also follow up at their own turn ends for tasks currently in their Project. Core applies
+  the shared quiet window and waits for idle before starting an automatic turn. There are no
   routines, daily limits or expiries. Each wake (the shared `fishball-shared/wake-notice` shape) says why
   now, what clears it (ending the turn does not) and per task only the options valid now. One turn is
   one notice: a task that woke Fishball alone keeps its own notice; several tasks share one heading,
@@ -79,14 +113,30 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 - **Task board tab** on the Fishball page. **Home** is a cockpit: a dark band with four numerals
   (In progress, Blocked, Awaiting review and Watching; no bars), then **Needs you** (with Approve), Running and Blocked rows across Projects
   (two rows, the third peeking; a zone has no click of its own: its heading or body presses its numeral — Needs you Awaiting review, Running In progress, Blocked Blocked — which is highlighted and lists that status), root Project tiles; the band's Procedures button
-  opens the global procedures. A **Project** shows its child Projects and its own tasks in status sections
+  opens the global procedures. **Projects** tiles show the Project's current built-in SVG icon (six-icon
+  picker on each tile and on a Project page header; saves through the owner `project-icon` route,
+  available outside deletion in every state) and a session shortcut for active bound Project sessions;
+  archived Projects are excluded from open tiles/counts/zones and listed behind a collapsed
+  **Archived (N)** disclosure. A **Project** shows its child Projects and its own tasks in status sections
   under a sticky breadcrumb (its name quotes the Project) and a summary with a stacked status bar (work
-  statuses only; watching tasks are not in it) and counts. A watching task's card shows a Watch badge and
+  statuses only; watching tasks are not in it) and counts. A non-Default Project page header carries
+  the Project session strip: icon avatar, live inline-renamed Project name, state chip
+  (Starting/Active/Start failed/Running/Idle/Archived/Unavailable), Open Project session (verified
+  `GET project-session` lookup then `openProjectSession`, using `uiWorkspace.openSession`), Archive
+  project primary action with a short confirmation, More overflow with Delete, and when archived a
+  banner with optional unarchive instruction and danger-area Delete; archived pages hide task owner
+  writes and the procedures entry. Default Project's header has only its editable icon/name metadata
+  (no strip, Open, Archive or Delete). Archive/unarchive change no board revision or task/card/watch
+  state; archive frame publication and the durable unarchive instruction/notice await W16/TBROUTE,
+  and TBUI's Retry start / Start with brief controls target the owner start route that is also not yet
+  in staging. A watching task's card shows a Watch badge and
   a Watching or Fired chip. Screens, rows and sections move with shared CSS motions (off under reduced motion). A card quotes its task into the
   composer; a procedure task shows its current stage's steps and a link to its flow. **Procedures**
-  lists and edits the library. The owner can Drop, Approve, Reopen and delete a Project (its
-  tasks are dropped and kept in Default Project), and decide reviews and feedback in the chat waiting
-  panel. **Compaction reminder**: memos after compaction.
+  lists and edits the library. The owner can Drop, Approve, Reopen, Send back, edit a Project's icon/name,
+  Archive/Unarchive a Project and delete a Project (archive its Project sessions first, drop its
+  tasks and keep them in Default Project), and decide reviews and feedback in the chat waiting panel
+  (and in Project conversations, scoped to that Project's subtree). **Compaction reminder**: memos
+  after compaction in main only (Project sessions get a filtered live snapshot and no memo reminder).
 - **v4 migration**: the first v4 start copies the v3.2 board to a byte-checked `.bak` beside it, then
   migrates it once (`todo` becomes `in_progress`; a `watching` task becomes a watching task, split
   from its work when a session is attached). The v3.2 file is never deleted. The older alpha reset of
@@ -96,10 +146,10 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 
 | path | what |
 |---|---|
-| `index.js` | the row: store, reset, routes; while core is bound: tools, prompt, panels, observers, scheduler, page topic |
+| `index.js` | the row: store, reset, routes; while core is bound: main/Project/task role setups, prompts, panels, observers, scheduler, page topic |
 | `client.js` | the Task board tab (browser half): the entry, which loads its parts and starts the tab |
 | `client.resources.js`, `client.kit.js`, `client.style.js` | the browser constants and copy (en/zh); the shared kit (requests, write outcomes, primitives, the board feed); the style sheet |
-| `client.directory.js`, `client.procedure.js` | the screen frame, directory and scrollport (places, scroll, focus); procedures |
+| `client.directory.js`, `client.procedure.js`, `client.project.js` | the screen frame, directory and scrollport (places, scroll, focus); procedures; Project header strip, icon picker, rename, archive/unarchive and brief/retry UI |
 | `client.cards.js`, `client.board.js` | a Project page's cards and review decisions (with the chat review row); the manager's board, Home, settings and the registrations |
 | `src/board.js`, `src/rules.js`, `src/tasks.js` | task/memo rules; the status rules; bindings, activity and host-forced statuses |
 | `src/input.js` | the input boundary (refusals, key checks, bounded text, explicit instants, versioned records, action → keys dispatch) |
@@ -107,9 +157,9 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 | `src/wake.js`, `src/scheduler.js` | reminder eligibility, wake text and delivery |
 | `src/blocks.js`, `src/watches.js`, `src/watch-runner.js` | block resolution; reusable watch definitions and arms; running watches and subagent authoring |
 | `src/sessions.js`, `src/updater.js`, `src/model.js`, `src/updater-constants.js` | session states; returns and the step judge; the model port |
-| `src/service.js`, `src/tools.js`, `src/routes.js`, `src/view.js` | shared task operations composing the services below; tools; owner routes; the board view |
+| `src/service.js`, `src/tools.js`, `src/project-tools.js`, `src/project-entries.js`, `src/project-handoff.js`, `src/project-prompt.js`, `src/config.js` | shared task operations composing the services below; main coordinator tools; own-Project tool text/entries; Project handoff/brief/live view helpers; Project-filtered prompt/live context; typed settings (`taskSessions` default off); `src/routes.js`, `src/view.js`: owner routes and board/Project view |
 | `src/close.js`, `src/owner.js`, `src/reviews.js` | the one close queue, its recovery and the connector's stop and release; the owner's Drop, Approve, Send back and Reopen; review payloads and the decision rule |
-| `src/procedure-service.js`, `src/project-service.js`, `src/board-context.js` | steps and the procedure library; Projects and their deletion; the services' shared Store and helpers |
+| `src/procedure-service.js`, `src/project-service.js`, `src/board-context.js` | steps and the procedure library; Projects, create/start/handoff, owner icon/rename/archive/unarchive routes and deletion (archive Project sessions before task close); the services' shared Store, fact routing/move bookkeeping and helpers |
 | `src/store.js`, `src/migration.js`, `src/prompt.js`, `src/panels.js` | the store, its one-at-a-time queue and the one-time alpha reset; the v3.2 → v4 migration; the prompt guide, live board context and compaction reminder; core's waiting panel and sidebar notices |
 | `src/constants/*.js`, `src/constants.js` | the values by business area (host names, statuses, transitions and refusal codes, persistence, closes, Projects, procedures, presentation, scheduling); `constants.js` re-exports them all |
 
