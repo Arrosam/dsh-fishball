@@ -35,10 +35,7 @@ import { WATCH_FINISH_CONTRACT, WATCH_FINISH_REFUSAL } from '../src/watch/finish
 import { WATCH_V2_INPUT_SCHEMA, WATCH_FINISH_RESULT_SCHEMA } from '../src/watch/schemas.js'
 import * as readModel from '../src/watch/read-model.js'
 import { migrateWatchBoard, attachWatchCoordinator } from '../src/watch/coordinator-hook.js'
-import { provideWatchHost } from '../src/watch/host-port.js'
 import { registerWatchRoutes } from '../src/watch-routes.js'
-import * as toolRootPlugin from '../src/watch/tool-root.js'
-import * as finishPlugin from '../src/watch/finish-plugin.js'
 
 const FIXTURE_SCHEDULE_ID = 'schedule-21281e85-bbbc-404f-9d01-32f7cc6cbc9a'
 const FIXTURE_OCCURRENCE_AT = '2026-12-19T12:51:54.000Z'
@@ -959,18 +956,8 @@ test('coordinator-hook migration and attach stubs are harmless no-ops', async ()
   assert.equal(attachWatchCoordinator(input), undefined)
 })
 
-test('provideWatchHost returns undefined without calling ctx.provide', () => {
-  const calls = []
-  const ctx = {
-    provide(...args) {
-      calls.push(args)
-    },
-  }
-  const input = Object.freeze({})
-  assert.equal(provideWatchHost(ctx, input), undefined)
-  assert.deepEqual(calls, [])
-})
-
+// Slice B replaced the plugin/tool-root/finish/Host-port stubs; their behavior is covered by the
+// watch-b-* tests. Slice C still owns the registerWatchRoutes no-op stub assertion.
 test('registerWatchRoutes returns a safe no-op disposer returning undefined', () => {
   const calls = []
   const ctx = new Proxy({}, {
@@ -987,23 +974,3 @@ test('registerWatchRoutes returns a safe no-op disposer returning undefined', ()
   assert.equal(dispose(), undefined)
   assert.equal(calls.length, callsBeforeDispose, 'disposer should not call context methods')
 })
-
-for (const [name, plugin] of [['tool-root', toolRootPlugin], ['finish-plugin', finishPlugin]]) {
-  test(name + ' is a safe no-op Cordis plugin stub exporting name and apply', () => {
-    assert.equal(typeof plugin.name, 'string')
-    assert.ok(plugin.name.trim().length > 0)
-    assert.equal(typeof plugin.apply, 'function')
-    const calls = []
-    const ctx = new Proxy({}, {
-      get(_target, property) {
-        if (property === 'then') return undefined
-        return (...args) => {
-          calls.push([property, args])
-        }
-      },
-    })
-    assert.equal(plugin.apply(ctx), undefined)
-    assert.deepEqual(calls, [], name + ' apply must not call context methods')
-    assert.equal(plugin.apply({}), undefined)
-  })
-}

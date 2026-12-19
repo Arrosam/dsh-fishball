@@ -47,7 +47,7 @@ export const NATIVE_GOAL_ROW_IDS = Object.freeze(['goal-round-driver', 'ui-goal'
  * Notice rows) in patch order. Their values are other areas' rows (wire, child-plugins, status).
  */
 export const CORE_OWN = Object.freeze({
-  inserted: Object.freeze(['preset-fishball', 'preset-fishball-task', 'preset-fishball-project', 'fishball-core-guards', 'fishball-core', 'fishball-core-session', 'fishball-ui', 'fishball-page', 'fishball-recommend-plugins', 'fishball-child-plugins']),
+  inserted: Object.freeze(['preset-fishball', 'preset-fishball-task', 'preset-fishball-project', 'preset-fishball-watch', 'fishball-core-guards', 'fishball-core', 'fishball-core-session', 'fishball-ui', 'fishball-page', 'fishball-recommend-plugins', 'fishball-child-plugins']),
   entries: Object.freeze([
     // F05 inherits the shipped scheduler; the global schedule UI stays guarded below.
     'open-in-app', 'terminal-controller', 'dsh-instance',
