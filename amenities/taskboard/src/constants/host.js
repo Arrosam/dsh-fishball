@@ -50,6 +50,7 @@ export const ROUTE = Object.freeze({
   projectRename: '/api/fishball-taskboard/project/rename',
   projectArchive: '/api/fishball-taskboard/project/archive',
   projectUnarchive: '/api/fishball-taskboard/project/unarchive',
+  projectStart: '/api/fishball-taskboard/project/start',
   projectSession: '/api/fishball-taskboard/project-session',
   procedure: '/api/fishball-taskboard/procedure',
   models: '/api/fishball-taskboard/models',
