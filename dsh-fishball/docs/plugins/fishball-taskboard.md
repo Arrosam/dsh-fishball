@@ -247,10 +247,10 @@ and `fishball-taskboard/watch-finish`). The root exposes exactly `watch_finish` 
 read-only MCP allowlist from slice B's source manifests. Source health is resolved live at runtime from connected MCP servers and registered public tool definitions; the Gmail manifest pins `account_name: "personal"` at the tool root and the inspected mcp-email-server 1.17.0 input-schema digests, so a missing/drifted tool fails closed. The preset filters its scoped system-prompt assembly so global and `mcp:*` server-instruction sections do not leak into Watch Sessions. `watch_finish` takes `{status:'found', reply:{source, conversation, sender, receivedAt?, excerpt, evidence}, coverage:[…]} | {status:'none', coverage:[…]} | {status:'unavailable', unavailable:[…], reason}`
 (`coverage` is required for both `found` and `none` and must cover every selected source exactly once),
 derives identity only from the host `source.kind='schedule'` user message plus the matching
-`schedule.history` receipt (model-supplied ids ignored; host-recorded provider ids from the Session's MCP tool results drive the fingerprint; waits boundedly and returns retryable
+`schedule.history` receipt (model-supplied ids ignored; host-recorded provider ids plus sender/subject/date/conversation metadata from the Session's MCP tool results drive the fingerprint, with aliases of one message canonicalized to one preferred id and claimed ids required to match record metadata; waits boundedly and returns retryable
 `receipt-pending`), and returns `{ok:true, watchId, taskId, runId, identity, outcome, stop}` or a
 refusal (`unknown-watch`, `paused`, `stopped`, `duplicate`, `invalid`, `source-not-selected`,
-`coverage-incomplete`). Empty/duplicate/error runs are silent; an unhealthy selected source records an
+`coverage-incomplete`, retryable `pending-full` when the pending-report FIFO is at capacity). Empty/duplicate/error runs are silent; an unhealthy selected source records an
 `error/source_unavailable` run immediately with no report. A new reply creates one durable project-level
 report (surviving task drop/close/move) on the owning manager lane from a FIFO pending queue of immutable
 event snapshots, and pauses the Host schedule when stop rules are met (the silent pause still runs while

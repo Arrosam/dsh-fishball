@@ -57,10 +57,15 @@ session also has a `runtime-context` user message with `source.kind='runtime-con
    (fail closed; an unhealthy selected source is recorded as an `error/source_unavailable` run by the
    coordinator). `unavailable` is an error run, never silence; malformed/no call is reconciled as error.
 5. Coordinator/port validate selected-source membership and coverage through the shared validator.
-   The finish tool captures host-side provider ids from recorded MCP `tool/result` events; the host
-   computes the fingerprint from those trusted ids (rejecting mismatched model evidence claims and
-   using the frozen fallback only when no provider id exists) and notification/pause intents.
-   Model wording is never a credential.
+   The finish tool captures host-side provider ids plus sender/subject/date/conversation metadata from
+   recorded MCP `tool/result` events; aliases of one provider message collapse to one preferred stable
+   id (message_id > email_id > thread_id). The host computes the fingerprint from that trusted id
+   only, refusing a claimed id whose record metadata does not corroborate the reported reply fields,
+   and using a unique metadata-matched record (or the frozen fallback when no provider id exists) for
+   omitted ids. Only explicitly keyed evidence claims parse as provider ids; ordinary email display
+   strings are not claims. Model wording is never a credential. A full bounded pending-notification
+   queue refuses a new found finish retryably (`pending-full`) instead of dropping the oldest; Host
+   catalog/view awaits are bounded and cancellable.
 
 ### Host watch service port
 
