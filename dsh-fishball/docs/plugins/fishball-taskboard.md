@@ -244,13 +244,18 @@ with the `[fishball-watch] watch_id=w_…` first-line prompt marker, and exposes
 `fishballWatch` with `finish`/`inspect`/`reconcile`. The core patch inserts preset
 `preset-fishball-watch` (id `fishball-watch`, order 920, plugins `fishball-taskboard/watch-tool-root`
 and `fishball-taskboard/watch-finish`). The root exposes exactly `watch_finish` plus the vetted
-read-only MCP allowlist from slice B's source manifests; `watch_finish` takes `{status:'found', reply:{source, conversation, sender, receivedAt?, excerpt, evidence}} | {status:'none', coverage:[…]} | {status:'unavailable', unavailable:[…], reason}`,
+read-only MCP allowlist from slice B's source manifests. Source health is resolved live at runtime from connected MCP servers and registered public tool definitions; the Gmail manifest pins `account_name: "personal"` at the tool root and the inspected mcp-email-server 1.17.0 input-schema digests, so a missing/drifted tool fails closed. The preset filters its scoped system-prompt assembly so global and `mcp:*` server-instruction sections do not leak into Watch Sessions. `watch_finish` takes `{status:'found', reply:{source, conversation, sender, receivedAt?, excerpt, evidence}, coverage:[…]} | {status:'none', coverage:[…]} | {status:'unavailable', unavailable:[…], reason}`
+(`coverage` is required for both `found` and `none` and must cover every selected source exactly once),
 derives identity only from the host `source.kind='schedule'` user message plus the matching
-`schedule.history` receipt (model-supplied ids ignored; waits boundedly and returns retryable
+`schedule.history` receipt (model-supplied ids ignored; host-recorded provider ids from the Session's MCP tool results drive the fingerprint; waits boundedly and returns retryable
 `receipt-pending`), and returns `{ok:true, watchId, taskId, runId, identity, outcome, stop}` or a
 refusal (`unknown-watch`, `paused`, `stopped`, `duplicate`, `invalid`, `source-not-selected`,
-`coverage-incomplete`). Empty/duplicate/error runs are silent; a new reply creates one durable report
-on the owning manager lane and pauses the Host schedule when stop rules are met. See
+`coverage-incomplete`). Empty/duplicate/error runs are silent; an unhealthy selected source records an
+`error/source_unavailable` run immediately with no report. A new reply creates one durable project-level
+report (surviving task drop/close/move) on the owning manager lane from a FIFO pending queue of immutable
+event snapshots, and pauses the Host schedule when stop rules are met (the silent pause still runs while
+owner Stop holds report delivery). The read model exposes safe pending-intent states for the card
+(`Reply found — delivery held`, `Stop pending`). See
 [the Watch redesign](<../../../docs/design/watch-redesign/README.md>) and its contract.
 
 TaskView = Task (with `kind`) + `project_path`, `sessions:[{bindingId, targetId, endpointEpoch, sessionId, title, state, lastReport?}]`,
@@ -288,7 +293,8 @@ attached to no task (shown, never turned into tasks). `unfinished` counts tasks 
   - `kind` is omitted or `"work"` (a work task requiring the work brief `goal`/`criteria`/`background`), or
     `"watching"` (scheduled Watch redesign): a watching item requires a complete schema:2 `watch`
     `{schedule, waitFor, lookIn, replyCriteria, stop}` and is refused `invalid-input` on its `watch` field when
-    missing or when given a legacy arm; it takes no `goal`/`criteria`/`background`, no `block` and no `procedure`.
+    missing or when given a legacy arm; it takes no `goal`/`criteria`/`background` (present brief fields are
+    refused `invalid-input`, never silently dropped), no `block` and no `procedure`.
     It starts in lifecycle `starting`, creates a Host schedule after the preset precheck, has no task Session,
     brief, procedure or attach, and answers `handoff: {ok:false, code:'scheduled-watch'}`. Any other `kind` value
     is `invalid-input` field `tasks[i].kind`. Existing legacy watching tasks keep their old arm/hook engine.

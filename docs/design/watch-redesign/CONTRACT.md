@@ -16,12 +16,12 @@ All live in `amenities/taskboard/src/watch/` and are re-exported by `fishball-ta
 |---|---|
 | `constants.js` | `WATCH_DOMAIN` (domain `fishball_task_scopes_v4`, schema/domain version `2`, compatible `[1]`, legacy marker `model:'legacy'`, scheduled `model:'scheduled'`), `WATCH_PRESET='fishball-watch'`, `WATCH_TOOL` (existing taskboard names + `taskboard_watch_pause`, `taskboard_watch_resume`, `taskboard_watch_convert`, `watch_finish`), `WATCH_HOST_PORT` (`fishballWatch` service; `finish`/`inspect`/`reconcile`), `WATCH_SERVICE_SURFACE`, `WATCH_PLUGIN`, `WATCH_ROUTE`, `WATCH_CADENCES`, `WATCH_LIMITS`, `WATCH_LIFECYCLE`, `WATCH_OUTCOME`, source kinds/health/ref pattern, `WATCH_PROFILE_SOURCES` (only `gmail-imap` connected; Slack/calendar absent), `WATCH_SOURCE_POLICY`. |
 | `contracts.js` | JSDoc typedefs for `WatchV2Record`, run/reply/pending/lifecycle, finish request/ack/refusal, and `WATCH_SERVICE_PORT` method signatures/doc comments for `finish`/`inspect`/`reconcile`. |
-| `schemas.js` | JSON Schema 2020-12 for `WATCH_V2_INPUT_SCHEMA` (model input only; coordinator-owned fields forbidden) and `WATCH_FINISH_RESULT_SCHEMA` (`found`/`none`/`unavailable`). Semantic checks (start<end, cadence-window alignment, no past stop date, source membership/coverage) remain domain validation in A/B. |
+| `schemas.js` | JSON Schema 2020-12 for `WATCH_V2_INPUT_SCHEMA` (model input only; coordinator-owned fields forbidden) and `WATCH_FINISH_RESULT_SCHEMA` (`found` requires reply AND complete selected-source `coverage`; `none` requires coverage; `unavailable`). Semantic checks (start<end, cadence-window alignment, no past stop date, at least one future occurrence, source membership/coverage) remain domain validation in A/B. `finish-validation.js` is the one shared finish-result validator for the preset tool and coordinator. |
 | `identity.js` | `canonicalOccurrenceAt`, `watchRunIdentity` (run identity key = `scheduleId` + canonical `occurrenceAt` ISO, key is JSON tuple), `watchPromptMarker`/`parseWatchPromptMarker` (first-line `[fishball-watch] watch_id=w_…`), `matchesWatchReceipt` (`targetSessionId`, `messageId`, canonical `scheduledAt`). |
 | `finish-contract.js` | `WATCH_FINISH_CONTRACT` (ignored model id arguments, schedule source, receipt fields, bounded retry) and `WATCH_FINISH_REFUSAL` (`receipt-pending`, `unknown-watch`, `paused`, `stopped`, `duplicate`, `invalid`, `source-not-selected`, `coverage-incomplete`). |
 | `schedule-message.js` | Version 1 parser for host text-line schedule messages (`source.kind='schedule'`): `WATCH_SCHEDULE_MESSAGE`, `parseScheduleMessageText`, `parseScheduleMessageEvent`, `readScheduleMessage` (requires exactly one schedule-sourced `user/message`, ignores runtime-context). `WatchContractError` codes are stable. |
 | `fixtures.js` | `WATCH_SCHEDULE_MESSAGE_FIXTURES`: valid host text/event from `spike/evidence.json`, runtime-context event, and invalid text strings (batch, missing occurrence, malformed id, invalid occurrence, duplicate, extra line). |
-| `read-model.js` | UI summary/detail shape constants `WATCH_STATUS_CHIP`, `WATCH_CHECK_OUTCOME`, `WATCH_RECENT_CHECKS_LIMIT=20`, `WATCH_READ_MODEL_SHAPE`, plus JSDoc `WatchSummaryView`/`WatchDetailView` (status chip, cadence/window/timezone/next check, last check, instructions/note, stop rules, source health, legacy info, bounded recent checks). |
+| `read-model.js` | UI summary/detail shape constants `WATCH_STATUS_CHIP`, `WATCH_CHECK_OUTCOME`, `WATCH_RECENT_CHECKS_LIMIT=20`, `WATCH_READ_MODEL_SHAPE`, plus JSDoc `WatchSummaryView`/`WatchDetailView` (status chip, cadence/window/timezone/next check, last check with `state`, safe `pending` notification/pause intent summary, instructions/note, stop rules, live source health, legacy info, bounded recent checks). |
 | `errors.js` | `WatchContractError` and parser/identity error codes. |
 
 ### Delivered schedule message format (version 1)
@@ -51,12 +51,16 @@ session also has a `runtime-context` user message with `source.kind='runtime-con
    `messageId === messageId`, and canonical `scheduledAt === occurrenceAt` (`matchesWatchReceipt`).
    The host enqueues the schedule message before its receipt flush commits, so wait/retry boundedly
    (respecting `exec.signal`) and return retryable `receipt-pending` until the receipt exists.
-4. Reject missing/unknown/paused/stopped Watch state, ambiguous/missing schedule message, no matching
+4. Reject missing/unknown/paused/stopped/closed Watch state, ambiguous/missing schedule message, no matching
    receipt, duplicate finish for the same run identity, malformed result, reply source outside selected
-   sources, `none` coverage that omits a selected source, or selected source missing/unclassified
-   (fail closed). `unavailable` is an error run, never silence; malformed/no call is reconciled as error.
-5. Coordinator/port validate selected-source membership and coverage; host computes fingerprint/dedupe
-   and notification/pause intents. Model wording is never a credential.
+   sources, `found`/`none` coverage that omits a selected source, or selected source missing/unclassified
+   (fail closed; an unhealthy selected source is recorded as an `error/source_unavailable` run by the
+   coordinator). `unavailable` is an error run, never silence; malformed/no call is reconciled as error.
+5. Coordinator/port validate selected-source membership and coverage through the shared validator.
+   The finish tool captures host-side provider ids from recorded MCP `tool/result` events; the host
+   computes the fingerprint from those trusted ids (rejecting mismatched model evidence claims and
+   using the frozen fallback only when no provider id exists) and notification/pause intents.
+   Model wording is never a credential.
 
 ### Host watch service port
 
@@ -82,10 +86,16 @@ session also has a `runtime-context` user message with `source.kind='runtime-con
   `hostSchedule.scheduleId` commits.
 - **Sources:** preset root is one static union of vetted read-only MCP tools + `watch_finish` per preset
   revision; prompt selects the Watch's sources; `watch_finish` and coordinator validate reply source and
-  coverage are within selected sources; missing/unclassified selected sources fail closed. Current
-  profile only has `gmail-imap`; Slack and calendar sources are unavailable.
+  coverage are within selected sources; live source health resolves connected MCP servers and registered
+  public tool definitions/schema digests at runtime (Gmail account argument and 1.17.0 input schemas are
+  pinned at the root), and missing/unclassified/schema-drifted selected sources fail closed. Current
+  profile only has `gmail-imap`; Slack and calendar sources are unavailable. The Watch preset also
+  filters its scoped system-prompt assembly so global and `mcp:*` server-instruction sections never
+  enter a Watch Session.
 - **Delivery metadata:** host-rendered text lines in `source.kind='schedule'` user/message, not structured
   metadata; runtime-context snapshot message is standard and accepted (no chat/prior-run history).
+  Pending reports are a bounded FIFO queue of immutable event snapshots retried under one `reportId`;
+  queued Watch reports are durable project-level records that survive task close/drop/move.
 - **Versioning:** stored Watch `schema: 2`, board domain version `2` with compatible `[1]`, legacy marker is
   read-model `model:'legacy'`; legacy arm never accepted as v2 and no auto-conversion.
 
