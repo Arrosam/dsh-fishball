@@ -49,8 +49,9 @@ const WATCH_RUN_REASONS = Object.freeze({
   duplicate: 'duplicate', overlap: 'overlap', interrupted: 'interrupted', sourceUnavailable: 'source_unavailable',
   noResult: 'no_result',
 })
-const finishRefusal = (code, field, retryable = false) => ({
+const finishRefusal = (code, field, retryable = false, hint) => ({
   ok: false, code, ...(field === undefined ? {} : { field }), ...(retryable ? { retryable: true } : {}),
+  ...(hint === undefined ? {} : { hint }),
 })
 const isStopped = (watch) => watch?.lifecycle?.state === WATCH_LIFECYCLE.states.stopped
 export function createWatchCoordinator(input = {}) {
@@ -220,12 +221,15 @@ export function createWatchCoordinator(input = {}) {
   }
 
   /** Delete one Host schedule entry silently; true when deleted or already absent/not found. */
-  async function deleteScheduleEntry(entry) {
+  async function deleteScheduleEntry(entry, { signal } = {}) {
     if (!isRecord(entry) || typeof entry.id !== 'string' || entry.id === '') return false
     const schedule = scheduleService()
     if (!schedule || typeof schedule.edit !== 'function') return false
     try {
-      const result = await schedule.edit({ id: entry.id, action: 'delete', expectedUpdatedAt: entry.updatedAt ?? null })
+      const result = await awaitCancellable(
+        schedule.edit({ id: entry.id, action: 'delete', expectedUpdatedAt: entry.updatedAt ?? null }),
+        { signal, timeoutMs: hostTimeoutMs() },
+      )
       return result?.deleted === true || result?.code === 'schedule_not_found'
     } catch (error) { warn(error, 'delete'); return false }
   }
@@ -254,10 +258,12 @@ export function createWatchCoordinator(input = {}) {
     } catch (error) { return { error } }
   }
 
-  async function editSchedule(request) {
+  async function editSchedule(request, { signal } = {}) {
     const schedule = scheduleService()
     if (!schedule || typeof schedule.edit !== 'function') throw refusal(CODE.watchScheduleFailed, 'watch')
-    try { return await schedule.edit(request) } catch (error) { throw refusal(CODE.watchScheduleFailed, 'watch', error) }
+    try {
+      return await awaitCancellable(schedule.edit(request), { signal, timeoutMs: hostTimeoutMs() })
+    } catch (error) { throw refusal(CODE.watchScheduleFailed, 'watch', error) }
   }
 
   /** Update only the stored Watch record (bookkeeping: lifecycle/runs/pending), never task.version. */
@@ -404,9 +410,9 @@ export function createWatchCoordinator(input = {}) {
             if (entry?.id === undefined) { acknowledged = false; break }
             let updated
             try {
-              updated = await schedule.edit({
+              updated = await awaitCancellable(schedule.edit({
                 id: entry.id, action: 'update', patch: { active: false }, expectedUpdatedAt: entry.updatedAt ?? null,
-              })
+              }), { timeoutMs: hostTimeoutMs() })
             } catch (error) { warn(error, 'pause'); updated = undefined }
             if (updated?.code === 'schedule_not_found') continue
             if (updated?.id !== undefined) { cacheSchedule(taskId, updated); continue }
@@ -429,10 +435,10 @@ export function createWatchCoordinator(input = {}) {
         } else if (entry?.id !== undefined) {
           let updated
           try {
-            updated = await schedule.edit({
+            updated = await awaitCancellable(schedule.edit({
               id: scheduleId, action: 'update', patch: { active: false },
               expectedUpdatedAt: entry.updatedAt ?? null,
-            })
+            }), { timeoutMs: hostTimeoutMs() })
           } catch (error) { warn(error, 'pause'); updated = undefined }
           if (updated?.code === 'schedule_conflict') { acknowledged = false }
           else if (updated?.code === 'schedule_not_found') acknowledged = true
@@ -760,7 +766,7 @@ export function createWatchCoordinator(input = {}) {
       await maybeStopAfterSilentRun(liveTask.id, at)
     } else {
       const trusted = resolveProviderId(result.reply, request.providerRecords)
-      if (trusted.reject) return finishRefusal(WATCH_FINISH_REFUSAL.invalid, 'result.reply.evidence')
+      if (trusted.reject) return finishRefusal(WATCH_FINISH_REFUSAL.invalid, 'result.reply.evidence', false, trusted.hint)
       const fingerprint = fingerprintReply(result.reply, trusted.id)
       const record = replyRecord(result.reply, fingerprint)
       const duplicate = isDuplicateFingerprint(watch, fingerprint)
@@ -957,13 +963,13 @@ export function createWatchCoordinator(input = {}) {
   }
 
   /** Repair Host prompt/title/timing drift to the committed board definition (crashed Host-first edit). */
-  async function repairHostDrift(task, watch, entry, at) {
+  async function repairHostDrift(task, watch, entry, at, signal) {
     const patch = scheduleDriftPatch(task, watch, entry, at)
     if (Object.keys(patch).length === 0) return entry
     try {
       const updated = await editSchedule({
         id: entry.id, action: 'update', patch, expectedUpdatedAt: entry.updatedAt ?? null,
-      })
+      }, { signal })
       if (updated?.id !== undefined && typeof updated.code !== 'string') {
         cacheSchedule(task.id, updated)
         return updated
@@ -1005,7 +1011,7 @@ export function createWatchCoordinator(input = {}) {
    * marker schedule(s) (retrying on delete failure) and only then clears the intent. Once the
    * board task is the scheduled owner of the same watchId, a stale intent is simply cleared.
    */
-  async function cleanupConversionIntents(entries) {
+  async function cleanupConversionIntents(entries, signal) {
     const removed = new Set()
     const doc = store.read()
     for (const intent of Object.values(doc.watchConversions ?? {})) {
@@ -1019,7 +1025,7 @@ export function createWatchCoordinator(input = {}) {
         && (entry?.id === intent.scheduleId || parseWatchPromptMarker(entry?.prompt) === intent.watchId))
       let cleaned = true
       for (const entry of matches) {
-        if (await deleteScheduleEntry(entry)) removed.add(entry.id)
+        if (await deleteScheduleEntry(entry, { signal })) removed.add(entry.id)
         else cleaned = false
       }
       if (cleaned) await clearConversionIntent(intent.watchId, intent.taskId)
@@ -1036,7 +1042,7 @@ export function createWatchCoordinator(input = {}) {
     // Marker/duplicate/orphan reconciliation needs the catalog. Pending notifications, committed
     // pause intents and interrupted receipt settlement do not, so they still run during an outage.
     if (entries !== undefined) {
-      entries = await cleanupConversionIntents(entries)
+      entries = await cleanupConversionIntents(entries, signal)
       const scoped = typeof request.scheduleId === 'string' || typeof request.taskId === 'string' || typeof request.watchId === 'string'
       if (!scoped) {
         // Audit all Fishball-marker schedules with no board owner (or only a stale conversion intent)
@@ -1048,7 +1054,7 @@ export function createWatchCoordinator(input = {}) {
         for (const entry of entries) {
           const marker = parseWatchPromptMarker(entry?.prompt)
           if (marker === null || owners.has(marker) || intentMarkers.has(marker)) continue
-          if (await deleteScheduleEntry(entry)) removed.add(entry.id)
+          if (await deleteScheduleEntry(entry, { signal })) removed.add(entry.id)
         }
         if (removed.size > 0) entries = entries.filter((entry) => !removed.has(entry?.id))
       }
@@ -1071,11 +1077,11 @@ export function createWatchCoordinator(input = {}) {
       if (!task) continue
       let watch = task.watch
 
-      if (entries !== undefined) {
-      // A dropped/closed task must never keep an armed Host schedule, even without a committed id.
+      // A dropped/closed task must never deliver queued reports. Cancel pending notifications from
+      // store state even while the Host catalog is unavailable; only Host marker checks need it.
       if (isClosed(task)) {
-        const hasMarker = entries.some((entry) => parseWatchPromptMarker(entry?.prompt) === watch.id)
-        const hasActiveMarker = entries.some((entry) => parseWatchPromptMarker(entry?.prompt) === watch.id && entry?.status === 'active')
+        const hasActiveMarker = entries !== undefined
+          && entries.some((entry) => parseWatchPromptMarker(entry?.prompt) === watch.id && entry?.status === 'active')
         const wasDropped = isStopped(watch) && watch.lifecycle?.reason === WATCH_LIFECYCLE.reasons.dropped
         const hasQueue = pendingNotifications(watch).length > 0
         const needsMarkerPause = !wasDropped || hasQueue
@@ -1099,6 +1105,7 @@ export function createWatchCoordinator(input = {}) {
         }
       }
 
+      if (entries !== undefined) {
       // Reconcile duplicate marker schedules: keep the committed id (or first active) and delete extras.
       let markerMatches = entries.filter((entry) => parseWatchPromptMarker(entry?.prompt) === watch.id)
       if (markerMatches.length > 1) {
@@ -1110,7 +1117,7 @@ export function createWatchCoordinator(input = {}) {
         const removed = new Set()
         for (const extra of markerMatches) {
           if (extra === keep) continue
-          if (await deleteScheduleEntry(extra)) removed.add(extra.id)
+          if (await deleteScheduleEntry(extra, { signal })) removed.add(extra.id)
           else cleaned = false
         }
         if (removed.size > 0) entries = entries.filter((entry) => !removed.has(entry?.id))
@@ -1252,7 +1259,7 @@ export function createWatchCoordinator(input = {}) {
           } else if (!isStopped(watch) && watch.pending?.pause) {
             await settlePendingRaw(taskId, at)
           } else if (!isClosed(task)) {
-            entry = await repairHostDrift(task, watch, entry, at)
+            entry = await repairHostDrift(task, watch, entry, at, signal)
           }
         } else if (state === WATCH_LIFECYCLE.states.paused) {
           if (entry.status === 'ended') {
@@ -1271,7 +1278,7 @@ export function createWatchCoordinator(input = {}) {
               ...current, lifecycle: { state: WATCH_LIFECYCLE.states.active, reason: WATCH_LIFECYCLE.reasons.owner, changedAt: at },
             }), at)
           } else if (!isClosed(task)) {
-            entry = await repairHostDrift(task, watch, entry, at)
+            entry = await repairHostDrift(task, watch, entry, at, signal)
           }
         } else if (state === WATCH_LIFECYCLE.states.stopped) {
           if (entry.status === 'active' && !watch.pending?.pause && watch.lifecycle?.reason !== WATCH_LIFECYCLE.reasons.scheduleLost) {
@@ -1506,6 +1513,10 @@ export function createWatchCoordinator(input = {}) {
             // Host title/prompt/timing up to the NEW definition before the board commits it. On
             // edit failure/conflict the catch leaves the intent for reconcile cleanup (delete).
             const patch = scheduleDriftPatch(taskForHost, tempWatch, entry, at)
+            // An adopted schedule that is paused or ended must be reactivated so it cannot stay
+            // inactive while the converted board Watch becomes active.
+            const needsActivation = entry.status !== undefined && entry.status !== 'active'
+            if (needsActivation) patch.active = true
             if (Object.keys(patch).length > 0) {
               const updated = await editSchedule({
                 id: entry.id, action: 'update', patch, expectedUpdatedAt: entry.updatedAt ?? null,
@@ -1515,6 +1526,7 @@ export function createWatchCoordinator(input = {}) {
               }
               entry = updated
             }
+            if (entry.status !== undefined && entry.status !== 'active') throw refusal(CODE.watchScheduleFailed, 'watch')
           }
           intent = Object.freeze({ ...intent, scheduleId: entry.id })
           await updateConversionIntent(watchId, intent)

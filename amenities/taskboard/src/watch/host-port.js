@@ -139,6 +139,7 @@ export function watchRefusalFromError(error) {
       code: error.code,
       ...(typeof error.field === 'string' ? { field: error.field } : {}),
       ...(typeof error.retryable === 'boolean' ? { retryable: error.retryable } : {}),
+      ...(typeof error.hint === 'string' ? { hint: error.hint } : {}),
     }
   }
   return unavailable()

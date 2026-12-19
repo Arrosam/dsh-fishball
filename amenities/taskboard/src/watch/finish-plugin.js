@@ -58,6 +58,7 @@ function normalizeRefusal(refusal) {
     code: refusal.code,
     ...(typeof refusal.field === 'string' ? { field: refusal.field } : {}),
     ...(typeof refusal.retryable === 'boolean' ? { retryable: refusal.retryable } : {}),
+    ...(typeof refusal.hint === 'string' ? { hint: refusal.hint } : {}),
   }
 }
 

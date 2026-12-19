@@ -6,7 +6,7 @@
  * connector exposes none); free-form model evidence is never treated as a trusted identifier.
  */
 import { WATCH_SOURCE_MANIFESTS } from './sources/index.js'
-import { normalizeSender, normalizeText, receivedAtMinute } from './dedupe.js'
+import { normalizeText, receivedAtMinute } from './dedupe.js'
 
 export const TRUSTED_ID = Object.freeze({
   maxRecords: 500,
@@ -14,6 +14,7 @@ export const TRUSTED_ID = Object.freeze({
   maxDepth: 6,
   maxIdChars: 256,
   maxFieldChars: 512,
+  threadIdRole: 'threadId',
   idFields: Object.freeze({
     messageId: Object.freeze(['message_id', 'messageId', 'provider_message_id', 'providerMessageId']),
     threadId: Object.freeze(['thread_id', 'threadId', 'provider_thread_id', 'providerThreadId']),
@@ -23,10 +24,60 @@ export const TRUSTED_ID = Object.freeze({
   // preferred stable identity; thread_id is conversation-scoped, so it is only a fallback/alias.
   idPreference: Object.freeze(['messageId', 'emailId', 'threadId']),
   metaFields: Object.freeze(['subject', 'sender', 'from', 'date', 'received_at', 'receivedAt', 'conversation', 'channel']),
+  metaFieldLabels: Object.freeze({
+    sender: 'sender',
+    conversation: 'conversation/subject',
+    receivedAt: 'receivedAt',
+  }),
+  hints: Object.freeze({
+    mismatchPrefix: 'Reply metadata did not match the recorded provider message: ',
+    unrecordedId: 'Reply evidence names a provider id that was not recorded for this source.',
+    ambiguousId: 'Reply did not identify exactly one recorded provider message; include the provider message id in evidence.',
+  }),
+  subjectLabel: /^\s*subject\s*:\s*/iu,
+  // Repeated reply/forward prefixes are transport wording, not part of the conversation title.
+  subjectPrefix: /^\s*(?:(?:re|fwd?|aw|sv|vs|tr|wg)(?:\s*\[\d+\])?\s*:\s*)+/iu,
+  senderAngle: /^(.*)<([^<>]+)>\s*$/su,
+  senderQuotes: /^["']+|["']+$/gu,
   // Only an explicitly keyed provider-id claim counts. Bare "<addr@example.com>" is an ordinary
   // email display/address string in prose (for example "Mia <mia@example.com>"), not a claim.
   keyedClaim: /(?:message[-_ ]?id|message_id|thread[-_ ]?id|thread_id|provider[-_ ]?id|email[-_ ]?id)\s*[:=]\s*<?([^\s>,;]+)>?/iu,
 })
+
+/** Trim, NFC and collapse whitespace. */
+function normalizeSubject(value) {
+  let text = normalizeText(value)
+  for (;;) {
+    const next = normalizeText(text.replace(TRUSTED_ID.subjectLabel, '').replace(TRUSTED_ID.subjectPrefix, ''))
+    if (next === text) return text
+    text = next
+  }
+}
+
+function normalizeSenderName(value) {
+  return normalizeText(value).replace(TRUSTED_ID.senderQuotes, '').trim().toLowerCase()
+}
+
+function senderParts(value) {
+  const text = normalizeText(value)
+  if (text === '') return { name: '', address: '' }
+  const angle = TRUSTED_ID.senderAngle.exec(text)
+  if (angle !== null) {
+    return { name: normalizeSenderName(angle[1]), address: angle[2].trim().toLowerCase() }
+  }
+  if (text.includes('@')) return { name: '', address: text.toLowerCase() }
+  return { name: normalizeSenderName(text), address: '' }
+}
+
+/** Compare senders by address when both expose one; otherwise a display name can match the other side's name. */
+function sameSender(a, b) {
+  const left = senderParts(a)
+  const right = senderParts(b)
+  if (left.address !== '' && right.address !== '') return left.address === right.address
+  if (left.address !== '') return right.name !== '' && right.name === left.name
+  if (right.address !== '') return left.name !== '' && left.name === right.name
+  return left.name !== '' && left.name === right.name
+}
 
 /** Canonical provider id: trimmed, unquoted, RFC angle brackets removed. */
 export function normalizeProviderId(value) {
@@ -125,16 +176,41 @@ function sameMeta(a, b) {
     if (a[key] === undefined || b[key] === undefined) continue
     compared += 1
     if (key === 'sender') {
-      if (normalizeSender(a[key]) !== normalizeSender(b[key])) return false
+      if (!sameSender(a[key], b[key])) return false
     } else if (key === 'date') {
       const am = receivedAtMinute(a[key])
       const bm = receivedAtMinute(b[key])
       if (am !== '' && bm !== '' ? am !== bm : normalizeText(a[key]) !== normalizeText(b[key])) return false
-    } else if (normalizeText(a[key]) !== normalizeText(b[key])) return false
+    } else if (normalizeSubject(a[key]) !== normalizeSubject(b[key])) return false
   }
   return compared > 0
 }
 const bestRank = (group) => Math.min(...group.ids.map((item) => item.rank))
+const THREAD_RANK = TRUSTED_ID.idPreference.indexOf(TRUSTED_ID.threadIdRole)
+const isPerMessageId = (item) => item.rank < THREAD_RANK
+const perMessageIds = (group) => new Set(group.ids.filter(isPerMessageId).map((item) => item.id))
+const sharesPerMessage = (a, b) => {
+  const ids = perMessageIds(b)
+  return a.ids.some((item) => isPerMessageId(item) && ids.has(item.id))
+}
+const sharesThread = (a, b) => {
+  const ids = new Set(b.ids.filter((item) => !isPerMessageId(item)).map((item) => item.id))
+  return a.ids.some((item) => !isPerMessageId(item) && ids.has(item.id))
+}
+const hasPerMessageConflict = (a, b) => {
+  const left = perMessageIds(a)
+  const right = perMessageIds(b)
+  if (left.size === 0 || right.size === 0) return false
+  for (const id of left) if (right.has(id)) return false
+  return true
+}
+/** A shared thread id is conversation-scoped; it only joins records whose metadata proves one message. */
+function sameMessageCandidate(group, candidate) {
+  if (sharesPerMessage(group, candidate)) return true
+  if (!sharesThread(group, candidate)) return false
+  if (hasPerMessageConflict(group, candidate)) return false
+  return sameMeta(group.meta, candidate.meta)
+}
 
 function mergeGroups(target, source, preferTargetMeta = true) {
   const ranks = new Map(target.ids.map((item) => [item.id, item.rank]))
@@ -151,12 +227,11 @@ function mergeGroups(target, source, preferTargetMeta = true) {
   else mergeMeta(source.meta, target.meta)
 }
 
-/** Merge candidates whose ids overlap (explicit aliases of one provider message) into one record. */
+/** Merge candidates that are aliases of one provider message into one record. */
 function mergeCandidates(candidates) {
   const groups = []
   for (const candidate of candidates) {
-    const candidateIds = new Set(candidate.ids.map((item) => item.id))
-    const matches = groups.filter((group) => group.ids.some((item) => candidateIds.has(item.id)))
+    const matches = groups.filter((group) => sameMessageCandidate(group, candidate))
     if (matches.length === 0) {
       const meta = {}
       mergeMeta(meta, candidate.meta)
@@ -164,7 +239,13 @@ function mergeCandidates(candidates) {
       continue
     }
     const merged = matches[0]
-    for (const extra of matches.slice(1)) groups.splice(groups.indexOf(extra), 1)
+    for (const extra of matches.slice(1)) {
+      // Do not bridge two separately identified messages through a thread-only candidate; two
+      // aliases explicitly exposed on one candidate object are already linked by that candidate.
+      if (hasPerMessageConflict(merged, extra) && !(sharesPerMessage(merged, candidate) && sharesPerMessage(extra, candidate))) continue
+      mergeGroups(merged, extra)
+      groups.splice(groups.indexOf(extra), 1)
+    }
     mergeGroups(merged, { ids: candidate.ids, meta: candidate.meta })
   }
   // Across separate tool results, a lower-precedence alias record (thread/email id) with the same
@@ -174,6 +255,7 @@ function mergeCandidates(candidates) {
     mergedAny = false
     for (let i = 0; i < groups.length && !mergedAny; i += 1) {
       for (let j = i + 1; j < groups.length; j += 1) {
+        if (hasPerMessageConflict(groups[i], groups[j])) continue
         if (bestRank(groups[i]) === bestRank(groups[j])) continue
         if (!sameMeta(groups[i].meta, groups[j].meta)) continue
         const keep = bestRank(groups[i]) < bestRank(groups[j]) ? i : j
@@ -264,21 +346,25 @@ const recordHasId = (record, id) => record.id === id || record.aliases.includes(
 /** Compare one recorded provider message's metadata with the fields the model reported for its reply. */
 function metadataMatch(record, reply) {
   let compared = 0
-  const replySender = normalizeSender(reply?.sender)
+  const replySender = normalizeText(reply?.sender)
   const recordSender = normalizeText(record.sender)
   if (replySender !== '' && recordSender !== '') {
     compared += 1
-    if (normalizeSender(record.sender) !== replySender) return { matched: false, compared }
+    if (!sameSender(record.sender, reply.sender)) {
+      return { matched: false, compared, mismatch: TRUSTED_ID.metaFieldLabels.sender }
+    }
   }
-  const replyConversation = normalizeText(reply?.conversation)
+  const replyConversation = normalizeSubject(reply?.conversation)
   if (replyConversation !== '') {
     const labels = [record.subject, record.conversation]
       .filter((value) => typeof value === 'string')
-      .map(normalizeText)
+      .map(normalizeSubject)
       .filter((value) => value !== '')
     if (labels.length > 0) {
       compared += 1
-      if (!labels.includes(replyConversation)) return { matched: false, compared }
+      if (!labels.includes(replyConversation)) {
+        return { matched: false, compared, mismatch: TRUSTED_ID.metaFieldLabels.conversation }
+      }
     }
   }
   const recordDate = normalizeText(record.date)
@@ -288,10 +374,29 @@ function metadataMatch(record, reply) {
     const recordMinute = receivedAtMinute(record.date)
     const replyMinute = receivedAtMinute(reply.receivedAt)
     if (recordMinute !== '' && replyMinute !== '') {
-      if (recordMinute !== replyMinute) return { matched: false, compared }
-    } else if (recordDate !== replyDate) return { matched: false, compared }
+      if (recordMinute !== replyMinute) {
+        return { matched: false, compared, mismatch: TRUSTED_ID.metaFieldLabels.receivedAt }
+      }
+    } else if (recordDate !== replyDate) {
+      return { matched: false, compared, mismatch: TRUSTED_ID.metaFieldLabels.receivedAt }
+    }
   }
   return { matched: true, compared }
+}
+
+function mismatchHint(results) {
+  const fields = [...new Set(results.filter((item) => !item.matched).map((item) => item.mismatch).filter(Boolean))]
+  return fields.length === 0 ? undefined : TRUSTED_ID.hints.mismatchPrefix + fields.join(', ')
+}
+
+/**
+ * Refusal with a non-enumerable diagnostic hint: existing callers/tests compare the structural
+ * result exactly as { reject: true }, while the coordinator can still forward the safe hint.
+ */
+function rejected(hint) {
+  const result = { reject: true }
+  if (hint !== undefined) Object.defineProperty(result, 'hint', { value: hint, enumerable: false })
+  return result
 }
 
 /**
@@ -318,24 +423,26 @@ export function resolveProviderId(reply, providerRecords) {
     const matches = records
       .filter((record) => recordHasId(record, claimed))
       .map((record) => ({ record, ...metadataMatch(record, reply) }))
-    if (matches.length === 0) return { reject: true }
-    if (matches.some((item) => !item.matched)) return { reject: true }
+    if (matches.length === 0) return rejected(TRUSTED_ID.hints.unrecordedId)
+    if (matches.some((item) => !item.matched)) {
+      return rejected(mismatchHint(matches))
+    }
     const corroborated = matches.filter((item) => item.compared > 0)
     if (corroborated.length > 0) {
       const ids = [...new Set(corroborated.map((item) => item.record.id))]
-      return ids.length === 1 ? { id: ids[0] } : { reject: true }
+      return ids.length === 1 ? { id: ids[0] } : rejected(TRUSTED_ID.hints.ambiguousId)
     }
     // No comparable metadata exists to correlate the claim. Safe only when the session recorded a
     // single provider message, so there is no other recorded message to rotate the claim onto.
-    return allIds.length === 1 ? { id: allIds[0] } : { reject: true }
+    return allIds.length === 1 ? { id: allIds[0] } : rejected(TRUSTED_ID.hints.ambiguousId)
   }
-  const matched = records
-    .map((record) => ({ record, ...metadataMatch(record, reply) }))
-    .filter((item) => item.matched && item.compared > 0)
+  const results = records.map((record) => ({ record, ...metadataMatch(record, reply) }))
+  const matched = results.filter((item) => item.matched && item.compared > 0)
   const matchedIds = [...new Set(matched.map((item) => item.record.id))]
   if (matchedIds.length === 1) return { id: matchedIds[0] }
   // A single recorded id needs no metadata disambiguation (frozen existing behavior); multiple
   // distinct records require a unique metadata match so the model cannot pick among them.
   if (allIds.length === 1) return { id: allIds[0] }
-  return { reject: true }
+  const hint = matchedIds.length === 0 ? mismatchHint(results) : undefined
+  return rejected(hint ?? TRUSTED_ID.hints.ambiguousId)
 }
