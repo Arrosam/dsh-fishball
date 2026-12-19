@@ -73,139 +73,173 @@ async function postMain(w) {
   return response.json.sessionId
 }
 
+/** The per-boot test helpers over one fresh real core+taskboard host. */
+async function ps1WorldOf(raw, taskSessions) {
+  const mainId = await postMain(raw)
+  const mainAgent = await waitFor(() => raw.ctx.agents.get(mainId), { label: 'main agent live' })
+  const projects = new Map()
+  const requestsOf = (sessionId) => raw.requests.filter((request) => request.sessionId === sessionId).length
+  const viewOf = async () => {
+    const response = await raw.http('GET', PS1.routes.board)
+    assert.equal(response.status, 200, 'board view: ' + response.text)
+    return response.json
+  }
+  const taskOf = async (taskId) => (await viewOf()).tasks.find((task) => task.id === taskId) ?? null
+  const ownerSessionOf = (projectId) => (projectId === PS1.defaultProject ? mainId : projects.get(projectId)?.sessionId ?? null)
+  function actorOf(projectId) {
+    if (projectId === PS1.defaultProject) return mainAgent
+    const sessionId = projects.get(projectId)?.sessionId
+    assert.ok(sessionId, 'precondition: known Project ' + projectId)
+    const agent = raw.ctx.agents.get(sessionId)
+    assert.ok(agent, 'precondition: Project session agent live for ' + projectId)
+    return agent
+  }
+  const world = {
+    raw, mainId, mainAgent, projects, taskSessions,
+    ownerSessionOf, requestsOf, viewOf, taskOf,
+    async createProject(name, parentId) {
+      const out = await callTool(mainAgent, 'taskboard_project', {
+        action: 'create', name, ...PS1.brief, ...(parentId === undefined ? {} : { parent_project_id: parentId }),
+      })
+      assert.equal(out.isError, false, 'taskboard_project create ' + name + ': ' + out.text)
+      assert.equal(out.value?.ok, true, 'taskboard_project create ' + name + ': ' + out.text)
+      const { id, projectSessionId } = out.value.project
+      assert.equal(typeof projectSessionId, 'string', 'created Project has a reserved Project session: ' + out.text)
+      projects.set(id, { id, name, parent: parentId ?? null, sessionId: projectSessionId, agent: null })
+      const agent = await waitFor(() => raw.ctx.agents.get(projectSessionId), { label: 'Project agent live for ' + name })
+      await waitFor(() => requestsOf(projectSessionId) > 0, { label: 'Project brief turn requested for ' + name })
+      await waitIdle(agent, 'Project brief idle for ' + name)
+      projects.get(id).agent = agent
+      return projects.get(id)
+    },
+    async addTask(projectId, title, extra = {}) {
+      const actor = actorOf(projectId)
+      await waitIdle(actor, 'actor idle before add ' + title)
+      const spec = { ...PS1.brief, title, status: 'in_progress', ...extra }
+      const out = await callTool(actor, 'taskboard_add', { tasks: [spec] })
+      assert.equal(out.isError, false, 'taskboard_add ' + title + ': ' + out.text)
+      assert.equal(out.value?.ok, true, 'taskboard_add ' + title + ': ' + out.text)
+      const created = out.value.created[0]
+      let taskSessionId = null
+      if (taskSessions && created.handoff?.ok === true) {
+        taskSessionId = created.handoff.taskSessionId
+        assert.equal(typeof taskSessionId, 'string', 'opt-in task session id: ' + json(created))
+        const agent = await waitFor(() => raw.ctx.agents.get(taskSessionId), { label: 'task agent live for ' + title })
+        await waitFor(() => requestsOf(taskSessionId) > 0, { label: 'task brief turn requested for ' + title })
+        await waitIdle(agent, 'task brief idle for ' + title)
+      }
+      return { taskId: created.id, taskSessionId, title }
+    },
+    async updateTask(projectId, taskId, patch) {
+      const actor = actorOf(projectId)
+      await waitIdle(actor, 'actor idle before update ' + taskId)
+      const current = await taskOf(taskId)
+      assert.ok(current, 'precondition: task ' + taskId + ' on the board')
+      const args = { id: taskId, ...(Object.hasOwn(patch, 'expectedVersion') ? {} : { expectedVersion: current.version }), ...patch }
+      const out = await callTool(actor, 'taskboard_update', args)
+      assert.equal(out.isError, false, 'taskboard_update ' + taskId + ': ' + out.text)
+      assert.equal(out.value?.ok, true, 'taskboard_update ' + taskId + ': ' + out.text)
+      return out.value.task
+    },
+    async fileReview(projectId, taskId, review = PS1.review) {
+      const task = await world.updateTask(projectId, taskId, { status: 'awaiting_review', review })
+      assert.equal(typeof task.review?.id, 'string', 'precondition: review id exists')
+      return task.review.id
+    },
+    async addFeedbackTask(projectId, title) {
+      const task = await world.addTask(projectId, title, { status: 'blocked', block: { reason: 'fbtest ask', hook: { kind: 'userFeedback', question: { question: 'fbtest feedback ' + title } } } })
+      const stored = await taskOf(task.taskId)
+      const cardId = stored?.block?.hook?.requestId
+      assert.equal(typeof cardId, 'string', 'precondition: feedback card id on task ' + task.taskId + ': ' + json(stored?.block))
+      return { ...task, cardId }
+    },
+    async projectCard(projectId, question) {
+      const actor = actorOf(projectId)
+      await waitIdle(actor, 'actor idle before card ' + question)
+      const out = await callTool(actor, 'ask_user', { questions: [{ id: 'pq-' + randomUUID(), question }] })
+      assert.equal(out.isError, false, 'Project ask_user: ' + out.text)
+      assert.equal(typeof out.value?.cardId, 'string', 'Project cardId: ' + out.text)
+      return out.value.cardId
+    },
+    async taskCard(task, question) {
+      const agent = raw.ctx.agents.get(task.taskSessionId)
+      assert.ok(agent, 'precondition: task session agent live')
+      await waitIdle(agent, 'task idle before card ' + question)
+      const out = await callTool(agent, 'ask_user', { taskId: task.taskId, questions: [{ id: 'q-' + randomUUID(), question }] })
+      assert.equal(out.isError, false, 'task ask_user: ' + out.text)
+      assert.equal(typeof out.value?.cardId, 'string', 'task cardId: ' + out.text)
+      return out.value.cardId
+    },
+    async mainCard(question) {
+      await waitIdle(mainAgent, 'main idle before card ' + question)
+      const out = await callTool(mainAgent, 'ask_user', { questions: [{ id: 'mq-' + randomUUID(), question }] })
+      assert.equal(out.isError, false, 'main ask_user: ' + out.text)
+      assert.equal(typeof out.value?.cardId, 'string', 'main cardId: ' + out.text)
+      return out.value.cardId
+    },
+    async frame(accept) {
+      if (accept === undefined) return pageFrame(raw, { timeoutMs: 10_000 })
+      return waitFor(async () => {
+        const candidate = await pageFrame(raw, { timeoutMs: 10_000 })
+        return accept(candidate) ? candidate : null
+      }, { label: 'asks frame condition' })
+    },
+    async answer(card, deckId, answers, submissionId = randomUUID()) {
+      assert.equal(typeof deckId, 'string', 'answer needs the issuer round deckId: ' + json(card))
+      return raw.http('POST', PS1.routes.answer, { body: {
+        sessionId: card.sessionId, deckId, submissionId, cards: [{ cardId: card.cardId, version: card.version, answers }],
+      } })
+    },
+    async logOf(sessionId) { return readLog(raw, sessionId) },
+    async waitRequest(sessionId, before, label) {
+      await waitFor(() => requestsOf(sessionId) > before, { label })
+      await waitIdle(raw.ctx.agents.get(sessionId), label + ' idle')
+      return requestsOf(sessionId)
+    },
+    async quiet() { await sleep(PS1.quietMs) },
+  }
+  return world
+}
+
+async function bootPs1(t, api, { taskSessions = false, wakeQuietSeconds } = {}, scenario) {
+  let result
+  await api.boot(async (raw) => {
+    await mountRealTaskboard(t, raw, { taskSessions })
+    const world = await ps1WorldOf(raw, taskSessions)
+    result = await scenario(world)
+  }, wakeQuietSeconds === undefined ? {} : { mainConfig: { wake: { quietWindowSeconds: wakeQuietSeconds } } })
+  return result
+}
+
 /** One booted real core+taskboard world; `taskSessions` is the taskboard row's opt-in config (default off). */
-export async function withPs1World(t, { taskSessions = false, wakeQuietSeconds } = {}, scenario) {
+export async function withPs1World(t, options = {}, scenario) {
   return withP4(t, async (api) => {
     // The taskboard's reset check expects the profile's storages directory to exist before its first open.
     await mkdir(path.join(api.home, 'storages'), { recursive: true })
-    await api.boot(async (raw) => {
-      await mountRealTaskboard(t, raw, { taskSessions })
-      const mainId = await postMain(raw)
-      const mainAgent = await waitFor(() => raw.ctx.agents.get(mainId), { label: 'main agent live' })
-      const projects = new Map()
-      const requestsOf = (sessionId) => raw.requests.filter((request) => request.sessionId === sessionId).length
-      const viewOf = async () => {
-        const response = await raw.http('GET', PS1.routes.board)
-        assert.equal(response.status, 200, 'board view: ' + response.text)
-        return response.json
-      }
-      const taskOf = async (taskId) => (await viewOf()).tasks.find((task) => task.id === taskId) ?? null
-      const ownerSessionOf = (projectId) => (projectId === PS1.defaultProject ? mainId : projects.get(projectId)?.sessionId ?? null)
-      function actorOf(projectId) {
-        if (projectId === PS1.defaultProject) return mainAgent
-        const sessionId = projects.get(projectId)?.sessionId
-        assert.ok(sessionId, 'precondition: known Project ' + projectId)
-        const agent = raw.ctx.agents.get(sessionId)
-        assert.ok(agent, 'precondition: Project session agent live for ' + projectId)
-        return agent
-      }
-      const world = {
-        raw, mainId, mainAgent, projects, taskSessions,
-        ownerSessionOf, requestsOf, viewOf, taskOf,
-        async createProject(name, parentId) {
-          const out = await callTool(mainAgent, 'taskboard_project', {
-            action: 'create', name, ...PS1.brief, ...(parentId === undefined ? {} : { parent_project_id: parentId }),
-          })
-          assert.equal(out.isError, false, 'taskboard_project create ' + name + ': ' + out.text)
-          assert.equal(out.value?.ok, true, 'taskboard_project create ' + name + ': ' + out.text)
-          const { id, projectSessionId } = out.value.project
-          assert.equal(typeof projectSessionId, 'string', 'created Project has a reserved Project session: ' + out.text)
-          projects.set(id, { id, name, parent: parentId ?? null, sessionId: projectSessionId, agent: null })
-          const agent = await waitFor(() => raw.ctx.agents.get(projectSessionId), { label: 'Project agent live for ' + name })
-          await waitFor(() => requestsOf(projectSessionId) > 0, { label: 'Project brief turn requested for ' + name })
-          await waitIdle(agent, 'Project brief idle for ' + name)
-          projects.get(id).agent = agent
-          return projects.get(id)
-        },
-        async addTask(projectId, title, extra = {}) {
-          const actor = actorOf(projectId)
-          await waitIdle(actor, 'actor idle before add ' + title)
-          const spec = { ...PS1.brief, title, status: 'in_progress', ...extra }
-          const out = await callTool(actor, 'taskboard_add', { tasks: [spec] })
-          assert.equal(out.isError, false, 'taskboard_add ' + title + ': ' + out.text)
-          assert.equal(out.value?.ok, true, 'taskboard_add ' + title + ': ' + out.text)
-          const created = out.value.created[0]
-          let taskSessionId = null
-          if (taskSessions && created.handoff?.ok === true) {
-            taskSessionId = created.handoff.taskSessionId
-            assert.equal(typeof taskSessionId, 'string', 'opt-in task session id: ' + json(created))
-            const agent = await waitFor(() => raw.ctx.agents.get(taskSessionId), { label: 'task agent live for ' + title })
-            await waitFor(() => requestsOf(taskSessionId) > 0, { label: 'task brief turn requested for ' + title })
-            await waitIdle(agent, 'task brief idle for ' + title)
-          }
-          return { taskId: created.id, taskSessionId, title }
-        },
-        async updateTask(projectId, taskId, patch) {
-          const actor = actorOf(projectId)
-          await waitIdle(actor, 'actor idle before update ' + taskId)
-          const current = await taskOf(taskId)
-          assert.ok(current, 'precondition: task ' + taskId + ' on the board')
-          const args = { id: taskId, ...(Object.hasOwn(patch, 'expectedVersion') ? {} : { expectedVersion: current.version }), ...patch }
-          const out = await callTool(actor, 'taskboard_update', args)
-          assert.equal(out.isError, false, 'taskboard_update ' + taskId + ': ' + out.text)
-          assert.equal(out.value?.ok, true, 'taskboard_update ' + taskId + ': ' + out.text)
-          return out.value.task
-        },
-        async fileReview(projectId, taskId, review = PS1.review) {
-          const task = await world.updateTask(projectId, taskId, { status: 'awaiting_review', review })
-          assert.equal(typeof task.review?.id, 'string', 'precondition: review id exists')
-          return task.review.id
-        },
-        async addFeedbackTask(projectId, title) {
-          const task = await world.addTask(projectId, title, { status: 'blocked', block: { reason: 'fbtest ask', hook: { kind: 'userFeedback', question: { question: 'fbtest feedback ' + title } } } })
-          const stored = await taskOf(task.taskId)
-          const cardId = stored?.block?.hook?.requestId
-          assert.equal(typeof cardId, 'string', 'precondition: feedback card id on task ' + task.taskId + ': ' + json(stored?.block))
-          return { ...task, cardId }
-        },
-        async projectCard(projectId, question) {
-          const actor = actorOf(projectId)
-          await waitIdle(actor, 'actor idle before card ' + question)
-          const out = await callTool(actor, 'ask_user', { questions: [{ id: 'pq-' + randomUUID(), question }] })
-          assert.equal(out.isError, false, 'Project ask_user: ' + out.text)
-          assert.equal(typeof out.value?.cardId, 'string', 'Project cardId: ' + out.text)
-          return out.value.cardId
-        },
-        async taskCard(task, question) {
-          const agent = raw.ctx.agents.get(task.taskSessionId)
-          assert.ok(agent, 'precondition: task session agent live')
-          await waitIdle(agent, 'task idle before card ' + question)
-          const out = await callTool(agent, 'ask_user', { taskId: task.taskId, questions: [{ id: 'q-' + randomUUID(), question }] })
-          assert.equal(out.isError, false, 'task ask_user: ' + out.text)
-          assert.equal(typeof out.value?.cardId, 'string', 'task cardId: ' + out.text)
-          return out.value.cardId
-        },
-        async mainCard(question) {
-          await waitIdle(mainAgent, 'main idle before card ' + question)
-          const out = await callTool(mainAgent, 'ask_user', { questions: [{ id: 'mq-' + randomUUID(), question }] })
-          assert.equal(out.isError, false, 'main ask_user: ' + out.text)
-          assert.equal(typeof out.value?.cardId, 'string', 'main cardId: ' + out.text)
-          return out.value.cardId
-        },
-        async frame(accept) {
-          if (accept === undefined) return pageFrame(raw, { timeoutMs: 10_000 })
-          return waitFor(async () => {
-            const candidate = await pageFrame(raw, { timeoutMs: 10_000 })
-            return accept(candidate) ? candidate : null
-          }, { label: 'asks frame condition' })
-        },
-        async answer(card, deckId, answers, submissionId = randomUUID()) {
-          assert.equal(typeof deckId, 'string', 'answer needs the issuer round deckId: ' + json(card))
-          return raw.http('POST', PS1.routes.answer, { body: {
-            sessionId: card.sessionId, deckId, submissionId, cards: [{ cardId: card.cardId, version: card.version, answers }],
-          } })
-        },
-        async logOf(sessionId) { return readLog(raw, sessionId) },
-        async waitRequest(sessionId, before, label) {
-          await waitFor(() => requestsOf(sessionId) > before, { label })
-          await waitIdle(raw.ctx.agents.get(sessionId), label + ' idle')
-          return requestsOf(sessionId)
-        },
-        async quiet() { await sleep(PS1.quietMs) },
-      }
-      return scenario(world)
-    }, wakeQuietSeconds === undefined ? {} : { mainConfig: { wake: { quietWindowSeconds: wakeQuietSeconds } } })
+    return bootPs1(t, api, options, scenario)
   })
+}
+
+/**
+ * Two cold boots over one home: `first` runs in the first host, its result is handed to `second` in a fresh host
+ * over the same persisted DSH and taskboard storage. The first host is fully closed before the second starts.
+ */
+export async function withPs1Restart(t, options = {}, first, second) {
+  return withP4(t, async (api) => {
+    await mkdir(path.join(api.home, 'storages'), { recursive: true })
+    const firstResult = await bootPs1(t, api, options, first)
+    return bootPs1(t, api, options, (world) => second(world, firstResult))
+  })
+}
+
+/** Waits until a Project's committed real-taskboard record has settled active and admitted. */
+export async function waitProjectSettled(w, projectId) {
+  return waitFor(async () => {
+    const storage = w.raw.ctx.storage ?? w.raw.ctx.get?.('storage')
+    const domain = storage?.domain?.get?.('fishball_task_scopes_v4')
+    const record = domain?.global?.get?.().projects?.find((project) => project.id === projectId)
+    return record?.projectSessionStatus === 'active' && record?.projectHandoff?.state === 'admitted' ? record : null
+  }, { label: 'Project handoff admitted and board writes settled' })
 }
 
 /** A frame's issuer round for `sessionId` (asserts one is listed). */
