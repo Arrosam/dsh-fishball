@@ -59,13 +59,19 @@ session also has a `runtime-context` user message with `source.kind='runtime-con
 5. Coordinator/port validate selected-source membership and coverage through the shared validator.
    The finish tool captures host-side provider ids plus sender/subject/date/conversation metadata from
    recorded MCP `tool/result` events; aliases of one provider message collapse to one preferred stable
-   id (message_id > email_id > thread_id). The host computes the fingerprint from that trusted id
+   id (message_id > email_id > thread_id). A conversation-scoped thread_id only aliases a record
+   whose metadata proves the same message and never merges separately identified messages or folds
+   distinct per-message ids. The host computes the fingerprint from that trusted id
    only, refusing a claimed id whose record metadata does not corroborate the reported reply fields,
    and using a unique metadata-matched record (or the frozen fallback when no provider id exists) for
-   omitted ids. Only explicitly keyed evidence claims parse as provider ids; ordinary email display
+   omitted ids; comparison normalizes subject prefixes (Subject:/Re:/Fwd:) and sender address/display
+   variants, and a genuine metadata mismatch is refused with a safe hint naming the mismatched field.
+   Only explicitly keyed evidence claims parse as provider ids; ordinary email display
    strings are not claims. Model wording is never a credential. A full bounded pending-notification
-   queue refuses a new found finish retryably (`pending-full`) instead of dropping the oldest; Host
-   catalog/view awaits are bounded and cancellable.
+   queue refuses a new found finish retryably (`pending-full`) instead of dropping the oldest
+   (duplicate/overlap checks take precedence); Host catalog/view/edit/delete awaits are bounded and
+   cancellable. Closed-task pending notification cancellation does not depend on catalog access, and
+   conversion retry reactivates or refuses an inactive adopted Host schedule.
 
 ### Host watch service port
 
