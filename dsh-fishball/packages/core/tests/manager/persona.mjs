@@ -174,15 +174,42 @@ export function registerPersonaCases() {
   })
 
   // ------------------------------------------------------------------ RELAY-PERSONA (the owner, 2026-12-06)
-  test(name('RELAY-PERSONA-EP-01', 'P01 main role: coordinate only — talk with the owner, create and manage board tasks/Projects/private skills, simple low-risk approvals; no analysis, research, design or judgement of its own; work is handed to task sessions'), async () => {
+  test(name('RELAY-PERSONA-EP-01', 'P01 main role: coordinate only — talk with the owner, create and manage board tasks/Projects/private skills, simple low-risk approvals; no analysis, research, design or judgement of its own; work is handed off by creating a board task (task sessions are default-off opt-in/bound)'), async () => {
     const text = await persona()
     const role = topic(text, /Your role\./)
     assert.ok(role, 'no Your role section')
     expectWords(role, [/\bcoordinate only\b/i, /\bmanag\w*\b/i, /\bboard tasks?\b/i, /\bProjects?\b/, /\bprivate skills?\b/i, /\b(?:simple|low[ -]risk)\b[^\n]*\bapprov\w*/i])
     const own = sentencesOf(text).filter((s) => RL.negation.test(s) && RL.noOwnWork.every((w) => w.test(s)))
     assert.ok(own.length >= 1, 'no sentence says Fishball does no analysis, research, design or judgement itself')
-    assert.match(text, /hand work to task sessions/i, 'no handoff of work to task sessions')
-    assert.match(text, RL.delegated, 'that work is not delegated to a session: ' + JSON.stringify(own))
+    assert.match(text, /hand work off by creating a board task/i, 'work is handed off by creating a board task')
+    assert.match(text, /Automatic task sessions are off by default/i, 'main persona states the default-off task-session setting')
+    assert.match(text, /board card only/i, 'main persona states a new task is a board card only by default')
+    assert.match(text, /taskSessions/i, 'main persona names the taskSessions opt-in setting')
+    assert.match(text, /already (?:has a bound|bound) (?:task )?Session/i, 'main persona preserves the already-bound task-session exception')
+    assert.match(text, /task gets its own Fishball task session/i, 'main persona describes the opt-in/bound task session')
+    assert.equal(/hand work to task sessions/i.test(text), false, 'main persona no longer claims work is handed to task sessions by default')
+    assert.equal(/Every task gets its own task session/i.test(text), false, 'main persona no longer promises a task session for every task by default')
+  })
+  test(name('CANCEL-PERSONA-MAIN-01', 'main persona matches taskSessions default false, the actual tool surface and Project wake rules: no available taskboard_write_watch_hook, watch arming only through a bound task session, and non-Default manager facts wake the owning Project session, never main'), async () => {
+    const text = await persona()
+    assert.match(text, /Automatic task sessions are off by default/i, 'default-off new-task mode is stated')
+    assert.match(text, /a new task is a board card only/i, 'new tasks are board cards only by default')
+    assert.match(text, /already (?:has a bound|bound) (?:task )?Session/i, 'already-bound task keeps its Session')
+    assert.match(text, /taskSessions/i, 'opt-in taskSessions setting is named')
+    assert.equal(/Each task gets its own Fishball task session/i.test(text), false, 'stale per-task-session-by-default claim is gone')
+    for (const line of personaLines(text).filter((l) => l.includes('taskboard_write_watch_hook'))) {
+      assert.match(line, /\b(?:no|not|never|cannot|can.t|without|refus\w*)\b/i, 'main persona may mention taskboard_write_watch_hook only as unavailable: ' + line)
+    }
+    assert.match(text, /no watch-hook tool|no taskboard_write_watch_hook tool|You have no[^\n]*watch[^\n]*tool/i, 'main persona says it has no write-watch-hook tool')
+    const watchLine = personaLines(text).find((line) => /arm[^\n]*\bwatch\b|\bwatch\b[^\n]*\barm/i.test(line) && /task session|Session/i.test(line))
+    assert.ok(watchLine, 'main persona states who may arm a watch')
+    assert.match(watchLine, /bound task session|bound Session/i, 'only a task with a bound task session may arm its watch')
+    const wakeLine = personaLines(text).find((line) => /Manager-level facts/i.test(line))
+    assert.ok(wakeLine, 'main persona states manager-level fact routing')
+    assert.match(wakeLine, /wake its owning Project session/i, 'manager-level facts wake the owning Project session')
+    assert.match(wakeLine, /Default Project/i, 'Default Project facts route to main as root Project session')
+    assert.match(wakeLine, /non-Default Project/i, 'non-Default facts route to the Project session')
+    assert.match(wakeLine, /never you/i, 'non-Default manager facts never wake main')
   })
   // | consultant_ask offered | a decision-type question (high-risk included) goes                         |
   // | yes                    | first to consultant_ask; its untrusted advice into the ask_user card or decision |

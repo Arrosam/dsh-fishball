@@ -618,20 +618,34 @@ export async function apply(ctx, config) {
   // PS1: Project Sessions are blank ordinary Sessions under their reserved ids, created/resumed only through the
   // board's fail-closed handoff. Their role setup runs the project ledger (persona, direct replies, message_user,
   // Project cards, silent answer copies), prepares/publishes their own wake lane and follows main's model.
+  /** Live Project Agents whose role setup this row already ran; one composition per Agent instance. */
+  const projectCompositions = new WeakMap()
+  /** Run the Project role setup once per live Agent, whether core's factory resumed it or DSH opened it natively. */
+  function composeProjectSession(agentCtx, live, request) {
+    let work = projectCompositions.get(live)
+    if (work === undefined) {
+      work = (async () => {
+        await service.setupProject(agentCtx, live, request)
+        projectBriefGate.watch(agentCtx, live)
+        recipients.prepareProject(agentCtx, live)
+        projectBriefGate.prepare(live)
+        await taskModels.follow(agentCtx, live)
+      })()
+      projectCompositions.set(live, work)
+      work.catch(() => { if (projectCompositions.get(live) === work) projectCompositions.delete(live) })
+    }
+    return work
+  }
+  function publishProjectSession(live) {
+    if (!recipients.isProjectAgent(live)) return
+    // Mirror main's published hook: write a copy pinned to this Project log before the lane is bound, so the
+    // driver cannot hand the resumed Project work before the copy record joins its next natural step.
+    void Promise.resolve(answerCopies.recover(live)).catch(() => {}).finally(() => recipients.publishProject(live))
+  }
   const projectSessionOptions = {
     model: () => session.currentModel(),
-    async setup(agentCtx, live, request) {
-      await service.setupProject(agentCtx, live, request)
-      projectBriefGate.watch(agentCtx, live)
-      recipients.prepareProject(agentCtx, live)
-      projectBriefGate.prepare(live)
-      await taskModels.follow(agentCtx, live)
-    },
-    published(live) {
-      // Mirror main's published hook: write a copy pinned to this Project log before the lane is bound, so the
-      // driver cannot hand the resumed Project work before the copy record joins its next natural step.
-      void Promise.resolve(answerCopies.recover(live)).catch(() => {}).finally(() => recipients.publishProject(live))
-    },
+    setup: (agentCtx, live, request) => composeProjectSession(agentCtx, live, request),
+    published: publishProjectSession,
   }
   const projectSessionControls = Object.freeze({
     ...createProjectSessions(ctx, projectSessionOptions), ...createProjectSessionResumer(ctx, projectSessionOptions),
@@ -645,6 +659,22 @@ export async function apply(ctx, config) {
   const projectSessions = createProjectSessionsMember(ctx, {
     handoff: projectHandoff, port: taskPorts.port, mainSessionId: () => session.sessionId(),
     queue, archived: archivedSession, logger,
+  })
+  // A Project Session opened natively (the Fishball page's openProjectSession or DSH's own open) is composed by
+  // DSH's session controller from the stored `fishball-project` preset, not through projectSessionControls. Its
+  // agent/created hook still runs before restored input is released: detect the committed Project binding from the
+  // held board port and apply the same Project role setup here, without creating a Session, resending the brief or
+  // appending history. Core's own factory already composed its Agent, so the WeakMap makes this a no-op for it.
+  ctx.effect(() => {
+    const off = ctx.on(HOST.agentCreated, async ({ agent: live, signal } = {}) => {
+      if (live === undefined || projectCompositions.has(live)) return
+      const projectId = live.id === undefined ? null : projectIdOfSession(live.id)
+      if (projectId === null) return
+      await composeProjectSession(live.ctx, live, { projectId })
+      if (signal?.aborted) return
+      publishProjectSession(live)
+    })
+    return () => { off?.() }
   })
   ctx.effect(() => () => { projectBriefGate.close(); briefGate.close(); driver.close(); session.close(); service.close() })
   await service.start()

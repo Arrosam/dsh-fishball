@@ -75,6 +75,32 @@ test('PS1 PROJECT_PERSONA_ROLE: Project manager, own-Project writes, subtree rea
   assert.match(lower, /read[- ]only|only\b[^.\n]*\bread\b|\bread\b[^.\n]*only/, 'file tools are read/read_image only')
 })
 
+test('PS1 PROJECT_PERSONA_ROLE CANCEL-IMPL copy: default-off new tasks with opt-in/already-bound exception, refusal-only Project tools, manager facts wake this Project not main, and no stale own-task-session wording', () => {
+  const text = persona.PROJECT_PERSONA_ROLE
+  const lines = text.split('\n').map((line) => line.trim()).filter(Boolean)
+  assert.match(text, /Automatic task sessions are off by default/i, 'states automatic task sessions are off by default')
+  assert.match(text, /taskSessions/i, 'names the taskSessions opt-in setting')
+  assert.match(text, /board card only/i, 'states a new task is a board card only by default')
+  assert.match(text, /already has a bound (?:task )?Session/i, 'states the already-bound task-session exception')
+  assert.match(text, /opt(?:ed)?[ -]?in/i, 'states the opt-in taskSessions exception')
+  assert.match(text, /a task that already has a bound Session keeps it|already has a bound Session keeps it/i, 'the already-bound task keeps its Session')
+  for (const stale of [
+    /Each task is managed through the board and its own task session/i,
+    /steer their task sessions/i,
+    /A task gets its own brief and session when created/i,
+    /Each task gets its own (?:Fishball )?task session/i,
+  ]) assert.doesNotMatch(text, stale, 'conflicting early own-task-session wording is gone: ' + stale)
+  const refusal = lines.find((line) => line.includes('taskboard_project') && line.includes('taskboard_write_watch_hook'))
+  assert.ok(refusal, 'names both refusal-only Project entries (taskboard_project, taskboard_write_watch_hook)')
+  assert.match(refusal, /refusal-only/i, 'Project entries are refusal-only: ' + refusal)
+  assert.match(refusal, /project-not-allowed/i, 'refusal code is project-not-allowed: ' + refusal)
+  const facts = lines.find((line) => /Manager-level facts/i.test(line))
+  assert.ok(facts, 'states manager-level fact routing')
+  assert.match(facts, /wake this Project session/i, 'manager-level facts wake this Project session: ' + facts)
+  assert.match(facts, /main is not woken/i, 'main is not woken for this Project fact: ' + facts)
+  assert.match(facts, /bound task session directly/i, 'task-session wakes reach a bound task session directly: ' + facts)
+})
+
 test('PS1 applyProjectPersona: mounts project prefix/suffix with runtime context included and hidden entries shadowed; no first-owner welcome context', () => {
   assert.equal(typeof managerPersona.applyProjectPersona, 'function')
   const sp = fakeSystemPrompt()

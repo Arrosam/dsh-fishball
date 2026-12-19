@@ -736,7 +736,14 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
         if (!checked.ok) return checked
       }
       const providers = providersOf(sessionId, live)
+      // A projected waiting-provider question (a task board review or feedback row) is an owner decision whose
+      // provider.onAnswer performs the board write. Finish its round on this answer even while other cards of
+      // the same issuer round stay open: the round close is the deck-close wake that promptly resumes the owning
+      // Project session (or main for a Default task, Q10) and releases the held card-answer under the existing
+      // on-deck-close rule. The remaining open cards move to the issuer's next round and stay answerable.
+      const projectedAnswer = checked.members.some(({ record }) => record.source !== undefined)
       const finish = completeRound(round, live, checked.members, providers)
+        || (projectedAnswer && providers.every((source) => waiting?.()?.questionSource(source)))
       const submission = { deckId, submissionId, requestHash, closed: finish, providers }
       const events = checked.members.map((member, index, all) => answerEvent(member, submission,
         index === all.length - 1 ? admission.content : NO_ATTACHMENTS.content))

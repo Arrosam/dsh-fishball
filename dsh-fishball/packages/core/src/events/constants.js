@@ -60,6 +60,8 @@ export const HOST = Object.freeze({
   /** A pending message was removed from the inbox unrun, `{agent, message}`. */
   inboxDiscarded: 'agent/inbox/discarded',
   agentStatus: 'agent/status',
+  /** DSH's serial creation announcement, after setup and before restored input is released. */
+  agentCreated: 'agent/created',
   /** Each appended session event, `(session, event)`, scoped to the agent's context. */
   sessionEvent: 'session/event',
   /** The awaited durability checkpoint DSH runs before every model request (checkpoint policy). */
