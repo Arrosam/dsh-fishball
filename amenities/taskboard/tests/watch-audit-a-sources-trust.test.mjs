@@ -150,7 +150,11 @@ test('B1 convert: legacy conversion with an unhealthy live source is refused bef
 test('B3 trusted provider id: varying model evidence/wording for the same recorded provider message dedupes as duplicate without a second notification', async (t) => {
   const h = await coordinatorHarness(t)
   const a = await activeWatch(h, { input: makeWatchInput({ stop: { notAfter: { date: '2026-12-31' } } }) })
-  const providerRecords = [{ source: 'gmail:personal', id: 'venue-1@example.com', sender: 'Mia Chen <mia@example.com>', subject: 'Subject: Re: Offsite venue options' }]
+  const providerRecords = [{
+    source: 'gmail:personal', id: 'venue-1@example.com', sender: 'Mia Chen <mia@example.com>',
+    subject: 'Subject: Re: Offsite venue options', conversation: 'Subject: Re: Offsite venue options',
+    date: '2026-12-24T08:12:00Z',
+  }]
   const firstReq = { ...a.request(foundResult({ evidence: 'message-id:<venue-1@example.com>' })), providerRecords: clone(providerRecords) }
   const first = await h.coordinator.finish(firstReq)
   ok(first, 'first found finish')
@@ -160,7 +164,7 @@ test('B3 trusted provider id: varying model evidence/wording for the same record
   assert.match(firstFp, /^sha256:[0-9a-f]{64}$/)
   const variations = [
     { evidence: 'https://mail.example.test/thread/venue-1', excerpt: 'Harbour Room is available, hold placed.' },
-    { evidence: 'message id: venue-1@example.com', excerpt: 'Different excerpt wording for the same mail', conversation: 'Re: venue (renamed)' },
+    { evidence: 'Message-ID: <venue-1@example.com>', excerpt: 'Different excerpt wording for the same mail' },
   ]
   let occurrence = Date.parse(SCHEDULED_AT)
   for (const [index, variation] of variations.entries()) {
@@ -184,6 +188,31 @@ test('B3 trusted provider id: varying model evidence/wording for the same record
   assert.equal(h.delivered.length, 1, 'only the first report is ever delivered')
   assert.equal(h.watch(a.taskId).notified.length, 1)
   assert.equal(h.watch(a.taskId).runs.filter((run) => run.outcome === 'duplicate').length, 2)
+
+  // A claimed id is only trusted when the recorded metadata matches the reported reply:
+  // wrong conversation/subject, sender or date refuses invalid with no run or notification.
+  const mismatches = [
+    ['conversation', { conversation: 'Re: venue (renamed)' }],
+    ['sender', { sender: 'Eve <eve@example.com>' }],
+    ['date', { receivedAt: '2026-12-24T09:12:00Z' }],
+  ]
+  const runsBefore = h.watch(a.taskId).runs.length
+  for (const [index, [label, override]] of mismatches.entries()) {
+    occurrence += 60 * 60 * 1000
+    const occurrenceAt = new Date(occurrence).toISOString()
+    const messageId = 'msg-trust-mismatch-' + index
+    const sessionId = 'sess-trust-mismatch-' + index
+    h.setHistory({ records: [...(h.historyState?.records ?? []), { scheduledAt: occurrenceAt, deliveredAt: new Date(occurrence + 5000).toISOString(), messageId, targetSessionId: sessionId }] })
+    const ack = await h.coordinator.finish({
+      ...a.request(foundResult({ evidence: 'message id: venue-1@example.com', ...override }), { occurrenceAt, messageId, sessionId }),
+      providerRecords: clone(providerRecords),
+    })
+    assert.equal(ack.ok, false, label + ' mismatch must refuse: ' + JSON.stringify(ack))
+    assert.equal(ack.code, 'invalid', label + ' mismatch refusal code')
+    assert.equal(ack.field, 'result.reply.evidence', label + ' mismatch refusal field')
+    assert.equal(h.watch(a.taskId).runs.length, runsBefore, label + ' mismatch commits no run')
+    assert.equal(h.delivered.length, 1, label + ' mismatch does not notify')
+  }
 })
 
 test('B3 trusted provider id: model evidence claiming an id not present in host-captured provider records is refused with no run or notification', async (t) => {

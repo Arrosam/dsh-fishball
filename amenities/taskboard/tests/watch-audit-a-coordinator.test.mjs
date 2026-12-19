@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { activeWatch, clone, coordinatorHarness, foundResult, gmailLiveToolDefinitions, makeWatchInput, NOW, SCHEDULED_AT } from './watch-slice-a/helpers.mjs'
 import { WATCH_LIMITS } from '../src/watch/constants.js'
+import { WATCH_FINISH_REFUSAL } from '../src/watch/finish-contract.js'
 import { validateWatchInput } from '../src/watch/validation.js'
 import { provideWatchHost } from '../src/watch/host-port.js'
 
@@ -412,31 +413,60 @@ test('B6 exact fingerprint resolution only: pending intent never falls back to a
   assert.equal(after.notified.length, 0)
 })
 
-test('B6 bounded FIFO queue prunes at WATCH_LIMITS.pendingNotifications keeping the newest report', async (t) => {
-  const h = await coordinatorHarness(t, { enqueueFailAt: () => true })
+test('B6 bounded FIFO queue refuses pending-full at WATCH_LIMITS.pendingNotifications keeping all queued intents; after clearing, the next found finish succeeds', async (t) => {
+  let failEnqueue = true
+  const h = await coordinatorHarness(t, { enqueueFailAt: () => failEnqueue })
   const a = await activeWatch(h, { input: makeWatchInput({ stop: { notAfter: { date: '2026-12-31' } } }) })
   const limit = WATCH_LIMITS.pendingNotifications
   assert.equal(limit > 0, true)
   const start = Date.parse(SCHEDULED_AT)
   const receipts = []
-  for (let index = 0; index < limit + 1; index += 1) {
+  const finishAt = async (index) => {
     const occurrenceAt = new Date(start + index * 15 * 60_000).toISOString()
     const messageId = 'msg-cap-' + index
     const sessionId = 'sess-cap-' + index
     receipts.push({ scheduledAt: occurrenceAt, deliveredAt: new Date(start + index * 15 * 60_000 + 5000).toISOString(), messageId, targetSessionId: sessionId })
     h.setHistory({ records: receipts })
     h.setClock(start + index * 15 * 60_000 + 10_000)
-    const ack = await h.coordinator.finish(a.request(foundResult({ evidence: 'message-id:<cap-' + index + '@example>', excerpt: 'Cap reply ' + index }), { occurrenceAt, messageId, sessionId }))
+    return h.coordinator.finish(a.request(foundResult({ evidence: 'message-id:<cap-' + index + '@example>', excerpt: 'Cap reply ' + index }), { occurrenceAt, messageId, sessionId }))
+  }
+  for (let index = 0; index < limit; index += 1) {
+    const ack = await finishAt(index)
     ok(ack, 'cap finish ' + index)
     assert.equal(ack.outcome, 'found')
   }
-  const watch = h.watch(a.taskId)
-  assert.equal(pendingQueue(watch).length, limit, 'queue bounded at the configured limit')
-  const ids = pendingQueue(watch).map((intent) => intent.reportId)
-  assert.equal(new Set(ids).size, limit, 'all retained intents distinct')
-  assert.match(String(pendingQueue(watch).at(-1).event.summary), new RegExp('Cap reply ' + limit))
-  assert.doesNotMatch(JSON.stringify(pendingQueue(watch).map((intent) => intent.event?.summary)), new RegExp('Cap reply 0\\\\b'), 'oldest intent pruned at the limit')
+  const atLimit = h.watch(a.taskId)
+  assert.equal(pendingQueue(atLimit).length, limit, 'queue at the configured limit')
+  const ids = pendingQueue(atLimit).map((intent) => intent.reportId)
+  assert.equal(new Set(ids).size, limit, 'all queued intents distinct')
+  assert.match(String(pendingQueue(atLimit)[0].event.summary), /Cap reply 0/)
+  const runsAtLimit = atLimit.runs.length
+  const overflowAck = await finishAt(limit)
+  assert.equal(overflowAck.ok, false, 'overflow finish must be refused: ' + JSON.stringify(overflowAck))
+  assert.equal(overflowAck.code, WATCH_FINISH_REFUSAL.pendingFull)
+  assert.equal(overflowAck.code, 'pending-full')
+  assert.equal(overflowAck.retryable, true)
+  const afterOverflow = h.watch(a.taskId)
+  assert.equal(pendingQueue(afterOverflow).length, limit, 'queue still bounded at the configured limit')
+  assert.deepEqual(pendingQueue(afterOverflow).map((intent) => intent.reportId), ids, 'all existing intents kept in FIFO order; oldest intact')
+  assert.match(String(pendingQueue(afterOverflow)[0].event.summary), /Cap reply 0/, 'oldest intent was not dropped')
+  assert.equal(afterOverflow.runs.length, runsAtLimit, 'refused overflow records no new run')
+  assert.deepEqual(afterOverflow.notified, [], 'refused overflow records no notified entry')
   assert.equal(h.delivered.length, 0)
+
+  failEnqueue = false
+  for (let sweep = 0; sweep < 5 && pendingQueue(h.watch(a.taskId)).length > 0; sweep += 1) {
+    const cleared = await h.coordinator.reconcile()
+    ok(cleared, 'reconcile clears queued notifications after core recovers')
+  }
+  assert.equal(pendingQueue(h.watch(a.taskId)).length, 0, 'queue cleared')
+  assert.equal(h.delivered.length, limit)
+  receipts.length = 0
+  const nextAck = await finishAt(limit + 1)
+  ok(nextAck, 'next found finish succeeds once queue has room')
+  assert.equal(nextAck.outcome, 'found')
+  assert.ok(h.watch(a.taskId).runs.some((run) => run.reply?.excerpt === 'Cap reply ' + (limit + 1)), 'accepted finish recorded its run in the bounded ledger')
+  assert.equal(h.delivered.length, limit + 1)
 })
 
 test('M1 Owner Stop latch: report notification stays pending while Host schedule is still silently paused', async (t) => {
