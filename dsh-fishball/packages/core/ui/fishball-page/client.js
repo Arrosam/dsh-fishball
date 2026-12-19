@@ -2208,9 +2208,9 @@ window.__ModuleLoader__.load({
       }
       /**
        * PS1/CUI2: live Project records from the board/frame update only the approved target's
-       * displayed name/icon; the verified session id never changes. A missing target Project or a
-       * different session binding fails closed (clears the approval) so stale conversation chrome is
-       * never shown as an approved Project.
+       * displayed name/icon; the verified session id never changes. A missing target Project fails
+       * closed (clears the approval) so stale conversation chrome is never shown as an approved
+       * Project; a record naming another session cannot replace the verified session (see below).
        */
       function syncProjects(projects) {
         const list = Array.isArray(projects) ? projects
