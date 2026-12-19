@@ -124,7 +124,13 @@ export class Taskboard {
   async task(id) { return (await this.read([id])).tasks.find((t) => t.id === id) }
   async attach(taskId, sessionId, target) { return this.ok(TOOL.attach, { taskId, sessionId, ...opt('target', target) }) }
   project(args) { return this.tool(TOOL.project, args) }
-  async createProject(name, parent) { return (await this.ok(TOOL.project, { action: PROJECT.action.create, name, ...opt('parent_project_id', parent) })).project }
+  /** PS1: a valid Project brief (required nonblank goal/criteria/background; test data). */
+  async createProject(name, parent, extra = {}) {
+    return (await this.ok(TOOL.project, {
+      action: PROJECT.action.create, name, ...opt('parent_project_id', parent),
+      goal: 'fbtest project goal', criteria: 'fbtest project criteria', background: 'fbtest project background', ...extra,
+    })).project
+  }
   async chain(names, parent) {
     const made = []
     for (const name of names) made.push(await this.createProject(name, made.at(-1)?.id ?? parent))

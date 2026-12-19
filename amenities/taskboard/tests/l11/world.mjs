@@ -9,7 +9,9 @@ import { setImmediate } from 'node:timers/promises'
 import { WAKE_ORIGIN, wakeClassOf } from 'fishball-shared/wake-source'
 import { createScheduler } from '../../src/scheduler.js'
 import { createService } from '../../src/service.js'
+import { bindProjectRuntime } from '../../src/project-handoff.js'
 import { WORK_BRIEF } from '../work-brief.mjs'
+import { projectSessionsDouble, projectSessionsState } from '../ps1/fake-project-sessions.mjs'
 import { SESSION_STATE, START, STATUS, answer, json, memoryBoardStore } from '../v4-support.mjs'
 import { ids, importFacts } from '../unit/scheduler.mjs'
 
@@ -75,6 +77,9 @@ export function fakeMainQueue(now) {
 function coreInstance(controls) {
   const calls = { bridge: [], archive: [], withdrawInput: [], restoreInput: [], withdrawTask: [] }
   const holds = []
+  controls.ps1 ??= projectSessionsState()
+  const projectDouble = projectSessionsDouble({ getPort: () => controls.port, plans: controls.ps1, archived: controls.ps1.archived, held: controls.ps1.held })
+  calls.project = projectDouble.calls
   const instance = Object.freeze({
     manager: Object.freeze({ sessionId: () => L11.manager }),
     bridge: () => Object.freeze({
@@ -101,6 +106,7 @@ function coreInstance(controls) {
       withdrawInput(taskId) { calls.withdrawInput.push(taskId); return 0 },
       restoreInput(taskId, overtaken) { calls.restoreInput.push([taskId, overtaken]); return 0 },
     }),
+    projectSessions: projectDouble.projectSessions,
   })
   return { instance, calls, holds, release() { for (const resolve of holds.splice(0)) resolve() } }
 }
@@ -133,6 +139,13 @@ export async function boardWorld(t, { stop = 'ok', release = 'ok', doc } = {}) {
   const service = createService({
     store, sessions, stateOf, scheduler, instance: () => coreDouble.instance,
     model: { has: async () => false }, now: () => at, limits: () => L11.caps,
+  })
+  controls.port = service.taskPort
+  // TB1 keeps service.js frozen: project-service/project-handoff resolve core through this module runtime.
+  bindProjectRuntime({
+    core: () => coreDouble.instance,
+    agents: () => ({ get: () => undefined }),
+    archivedIds: () => [...controls.ps1.archived],
   })
   const commits = []
   store.onChange((after) => commits.push(after))

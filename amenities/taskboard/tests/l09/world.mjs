@@ -10,7 +10,9 @@ import { setImmediate } from 'node:timers/promises'
 import { createScheduler } from '../../src/scheduler.js'
 import { createService } from '../../src/service.js'
 import { emptyDoc } from '../../src/store.js'
+import { bindProjectRuntime } from '../../src/project-handoff.js'
 import { WORK_BRIEF } from '../work-brief.mjs'
+import { projectSessionsDouble, projectSessionsState } from '../ps1/fake-project-sessions.mjs'
 import { SESSION_STATE, START, STATUS, answer, json, memoryBoardStore } from '../v4-support.mjs'
 import { ids, importFacts, wakeHost } from '../unit/scheduler.mjs'
 
@@ -43,6 +45,7 @@ export function createCoreState() {
     cards: new Map(),
     inputWithdrawn: new Set(),
     port: undefined,
+    projectArchived: new Set(),
   }
 }
 
@@ -60,6 +63,9 @@ export function createFakeCore(state, spec = {}) {
     reopen: { mode: 'unexpected', ...(spec.reopen ?? {}) },
   }
   const calls = { archive: [], archiveTask: [], withdrawTask: [], withdrawInput: [], restoreInput: [], stopActivity: [], bridge: [], reopen: [] }
+  const projectPlans = projectSessionsState()
+  const projectDouble = projectSessionsDouble({ getPort: () => state.port, plans: projectPlans, archived: state.projectArchived, held: projectPlans.held })
+  calls.project = projectDouble.calls
   const recordArchived = (taskId, sessionId) => {
     if (typeof sessionId === 'string') {
       state.archived.add(sessionId)
@@ -161,9 +167,11 @@ export function createFakeCore(state, spec = {}) {
     bridge,
     taskCards,
     taskSessions: Object.freeze(taskSessions),
+    projectSessions: projectDouble.projectSessions,
   })
   return {
     instance, calls, options, state,
+    releaseProjectHeld() { return projectDouble.release() },
     releaseBridge() { for (const resolve of bridgeHolds.splice(0)) resolve() },
   }
 }
@@ -204,6 +212,13 @@ export async function openL09(t, { doc = emptyDoc(), state = createCoreState(), 
     model: { has: async () => false }, now: () => at, limits: () => L09.caps,
   })
   state.port = service.taskPort
+  // TB1 keeps service.js frozen: project-service/project-handoff resolve core through this module runtime.
+  state.projectArchived ??= new Set()
+  bindProjectRuntime({
+    core: () => core.instance,
+    agents: () => ({ get: () => undefined }),
+    archivedIds: () => [...state.projectArchived],
+  })
 
   const flush = async (yields = 20) => { for (let i = 0; i < yields; i += 1) await setImmediate() }
   const findTask = (taskId) => store.read().tasks.find((task) => task.id === taskId)

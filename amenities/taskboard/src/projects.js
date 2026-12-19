@@ -1,7 +1,10 @@
 /**
- * Projects (docs/design/taskboard-v3): nested board folders; every task lives in exactly one. One
- * projection per snapshot answers paths and counts for the tools, the board and the deletion preview
- * alike, so they never disagree. Pure: the caller passes ids and clocks.
+ * Projects (docs/design/taskboard-v3, docs/design/project-session): nested board folders; every task lives
+ * in exactly one. One projection per snapshot answers paths and counts for the tools, the board and the
+ * deletion preview alike, so they never disagree. Pure: the caller passes ids and clocks.
+ *
+ * PS1 Project records also carry their built-in icon, reserved Project Session id/status, immutable brief
+ * and single handoff record (validated here and in project-handoff.js). Default Project is sessionless.
  */
 import { createHash } from 'node:crypto'
 import { ID, LIMITS } from './constants/persistence.js'
@@ -9,7 +12,11 @@ import { PROJECT } from './constants/projects.js'
 import { STATUSES } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { activeBindings, sessionKey } from './tasks.js'
-import { actionArgs, invalid, isRecord, refusal, taskText } from './input.js'
+import { actionArgs, invalid, isRecord, nonblank, refusal, taskText } from './input.js'
+import {
+  boundProjectSessionId, buildProjectBrief, projectIconId, projectIconOf, projectSessionArchived,
+  projectSessionRunning, validProjectBrief, validProjectHandoff, validSessionStatus,
+} from './project-handoff.js'
 
 const zero = () => Object.fromEntries(STATUSES.map((status) => [status, 0]))
 const add = (into, counts) => { for (const status of STATUSES) into[status] += counts[status] }
@@ -49,10 +56,19 @@ export function projection(doc) {
     }
     return ids
   }
-  const entry = (project) => ({
-    id: project.id, name: project.name, parent_project_id: project.parent_project_id, project_path: paths.get(project.id),
-    direct: direct.get(project.id), subtree: subtree.get(project.id),
-  })
+  /** One Project entry for the board/frame and Project answers: live icon/session/archive/running state. */
+  const entry = (project) => {
+    const sessionless = project.id === PROJECT.defaultId
+    return {
+      id: project.id, name: project.name, parent_project_id: project.parent_project_id, project_path: paths.get(project.id),
+      icon: projectIconOf(project),
+      projectSessionId: sessionless ? null : (project.projectSessionId ?? null),
+      projectSessionStatus: sessionless ? null : (project.projectSessionStatus ?? null),
+      archived: projectSessionArchived(project),
+      running: projectSessionRunning(project),
+      direct: direct.get(project.id), subtree: subtree.get(project.id),
+    }
+  }
   return Object.freeze({
     byId, children: (id) => children.get(id) ?? [], path: (id) => paths.get(id), descendants, home,
     order, entry, entries: () => order.map(entry),
@@ -60,7 +76,10 @@ export function projection(doc) {
   })
 }
 
-/** Structural integrity at every write: Default at Home, unique IDs, existing parents, no cycle (unreachable), every task in a live Project. */
+/**
+ * Structural integrity at every write: Default at Home, unique IDs, existing parents, no cycle (unreachable),
+ * every task in a live Project, and valid optional PS1 Project fields (legacy records without them stay valid).
+ */
 export function assertForest(doc) {
   if (!doc.projects.every((project) => isRecord(project) && typeof project.id === 'string' && typeof project.name === 'string'
     && (project.parent_project_id === null || typeof project.parent_project_id === 'string'))) corrupt()
@@ -68,6 +87,27 @@ export function assertForest(doc) {
   if (ids.size !== doc.projects.length || doc.projects.find((project) => project.id === PROJECT.defaultId)?.parent_project_id !== null) corrupt()
   if (doc.projects.some((project) => project.parent_project_id !== null && !ids.has(project.parent_project_id))) corrupt()
   if (doc.tasks.some((task) => !ids.has(task.project_id))) corrupt()
+  const sessions = new Set()
+  for (const project of doc.projects) {
+    if (project.icon != null && (typeof project.icon !== 'string' || !PROJECT.icons.includes(project.icon))) corrupt()
+    if (project.id === PROJECT.defaultId) {
+      // Default Project never stores a separate Project session, brief or handoff (main is its root session).
+      if (project.projectSessionId != null || project.projectSessionStatus != null
+        || project.brief != null || project.projectHandoff != null) corrupt()
+      continue
+    }
+    if (project.projectSessionId == null) {
+      // A legacy non-default Project has no session group; a partial/corrupt group is refused.
+      if (project.projectSessionStatus != null || project.brief != null || project.projectHandoff != null) corrupt()
+      continue
+    }
+    if (!nonblank(project.projectSessionId) || !project.projectSessionId.startsWith(PROJECT.session.prefix)) corrupt()
+    if (sessions.has(project.projectSessionId)) corrupt()
+    sessions.add(project.projectSessionId)
+    if (!validSessionStatus(project.projectSessionStatus)) corrupt()
+    if (!validProjectHandoff(project.projectHandoff)) corrupt()
+    if (!validProjectBrief(project, project.brief)) corrupt()
+  }
   if (projection(doc).order.length !== doc.projects.length) corrupt()
 }
 
@@ -103,30 +143,65 @@ export function resolveProject(doc, value, field, view = projection(doc)) {
 
 const takenUnder = (doc, parent, name, except) => doc.projects.some((project) => project.parent_project_id === parent && project.name === name && project.id !== except)
 const ARGS = Object.freeze({
-  [PROJECT.action.create]: Object.freeze(['action', 'name', 'parent_project_id']),
+  [PROJECT.action.create]: Object.freeze(['action', 'name', 'parent_project_id', 'icon', 'goal', 'criteria', 'background']),
+  [PROJECT.action.start]: Object.freeze(['action', 'id', 'icon', 'goal', 'criteria', 'background']),
   [PROJECT.action.rename]: Object.freeze(['action', 'id', 'name']),
   [PROJECT.action.list]: Object.freeze(['action']),
   [PROJECT.action.delete]: Object.freeze(['action', 'id', 'confirm_token']),
 })
 export const projectArgs = (args) => actionArgs(args, ARGS)
-export function createProject(doc, args, newId) {
+
+/**
+ * Create one Project record atomically with its reserved Project Session id, immutable brief and single
+ * handoff record. `options.reserve` is core's pure reserve called only after forest/icon/brief validation
+ * passes; `options.sessionId` is accepted for direct callers. No Session is created or brief sent here.
+ */
+export function createProject(doc, args, newId, options = {}) {
+  const { at = Date.now(), ownerWords = [], attachments, requestId: givenRequestId, reserve, sessionId: givenSessionId } = options
   const name = projectName(args.name, 'name')
   const parent = args.parent_project_id ?? null
   if (parent !== null) projectById(doc, parent, 'parent_project_id')
   if (takenUnder(doc, parent, name)) throw refusal(CODE.projectNameTaken, 'name')
-  const project = { id: newId(ID.project), name, parent_project_id: parent }
-  return { doc: { ...doc, projects: [...doc.projects, project] }, id: project.id }
+  const icon = args.icon === undefined ? PROJECT.defaultIcon : projectIconId(args.icon, 'icon')
+  const id = newId(ID.project)
+  // Validates all three brief fields atomically before any reservation or write.
+  const brief = buildProjectBrief(args, { projectId: id, at, ownerWords, attachments })
+  const requestId = nonblank(givenRequestId) ? givenRequestId : newId(ID.handoffRequest)
+  let sessionId = givenSessionId
+  if (sessionId === undefined) {
+    if (typeof reserve !== 'function') throw refusal(CODE.projectSessionUnavailable)
+    const reserved = reserve({ requestId, position: PROJECT.session.position })
+    sessionId = isRecord(reserved) ? reserved.sessionId : undefined
+  }
+  if (!nonblank(sessionId) || !sessionId.startsWith(PROJECT.session.prefix)) throw refusal(CODE.projectSessionUnavailable)
+  const project = {
+    id, name, parent_project_id: parent, icon,
+    projectSessionId: sessionId,
+    projectSessionStatus: PROJECT.session.status.starting,
+    brief,
+    projectHandoff: { requestId, state: PROJECT.session.handoff.reserved },
+  }
+  return { doc: { ...doc, projects: [...doc.projects, project] }, id: project.id, project }
 }
 
-export function renameProject(doc, args) {
-  const project = projectById(doc, args.id, 'id')
+export function renameProject(doc, args, field = 'id') {
+  const project = projectById(doc, args.id, field)
   const name = projectName(args.name, 'name')
   if (project.name === name) return { doc, id: project.id }
   if (takenUnder(doc, project.parent_project_id, name, project.id)) throw refusal(CODE.projectNameTaken, 'name')
   return { doc: { ...doc, projects: doc.projects.with(doc.projects.indexOf(project), { ...project, name }) }, id: project.id }
 }
 
-/** The deletion's exact scope; its confirm token binds the caller and every member, so a changed scope is stale even at equal counts. */
+/** Change only a Project's built-in icon (the caller checks deletion claim/project existence first). */
+export function changeProjectIcon(doc, id, icon, field = 'projectId') {
+  const nextIcon = projectIconId(icon, 'icon')
+  const project = projectById(doc, id, field)
+  if (projectIconOf(project) === nextIcon) return { doc, id: project.id }
+  const next = { ...project, icon: nextIcon }
+  return { doc: { ...doc, projects: doc.projects.with(doc.projects.indexOf(project), next) }, id: project.id }
+}
+
+/** The deletion's exact scope; its confirm token binds the caller and every member and Project session, so a changed scope is stale even at equal counts. */
 export function deletionScope(doc, id, caller) {
   if (id === PROJECT.defaultId) throw refusal(CODE.defaultProject, 'id')
   projectById(doc, id, 'id')
@@ -137,16 +212,19 @@ export function deletionScope(doc, id, caller) {
   const taskIds = new Set(tasks.map((task) => task.id))
   const bindings = activeBindings(doc).filter((binding) => taskIds.has(binding.taskId))
   const sessions = new Set(bindings.map(sessionKey))
+  // PS1: removed Projects' bound Project Sessions are archived before finalizing; snapshot their ids in the claim.
+  const projectSessionIds = projectIds.map((projectId) => boundProjectSessionId(view.byId.get(projectId))).filter((sessionId) => sessionId !== null)
   // The subtree's own procedures go with it; tasks keep their copies (docs/design/taskboard-procedure §2.6).
   const procedureIds = doc.procedures.filter((item) => inside.has(item.project_id)).map((item) => item.id)
   const path = view.path(id)
   // Every member's path is reviewed in the preview, so a renamed descendant is a changed scope too.
   const token = createHash(PROJECT.token.algorithm).update(JSON.stringify([
-    caller, id, projectIds.map((projectId) => [projectId, view.path(projectId)]), tasks.map((task) => [task.id, task.version]), bindings.map((binding) => binding.bindingId), procedureIds,
+    caller, id, projectIds.map((projectId) => [projectId, view.path(projectId)]), tasks.map((task) => [task.id, task.version]), bindings.map((binding) => binding.bindingId), procedureIds, projectSessionIds,
   ])).digest(PROJECT.token.encoding)
   return {
     id, project_path: path, project_ids: projectIds, projects: projectIds.length, task_ids: [...taskIds], tasks: taskIds.size,
     procedure_ids: procedureIds, procedures: procedureIds.length,
+    project_session_ids: projectSessionIds, project_sessions: projectSessionIds.length,
     sessions: sessions.size, destination: view.ref(PROJECT.defaultId), confirm_token: token,
   }
 }

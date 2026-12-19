@@ -45,11 +45,18 @@ export const ROUTE = Object.freeze({
   /** U13a: the owner's first formal message in a closed task session opens it through the formal reopen. */
   reopenMessage: '/api/fishball-taskboard/reopen-message',
   projectDelete: '/api/fishball-taskboard/project/delete',
+  /** PS1 owner Project lifecycle routes (project-icon and project-session use the design's names). */
+  projectIcon: '/api/fishball-taskboard/project-icon',
+  projectRename: '/api/fishball-taskboard/project/rename',
+  projectArchive: '/api/fishball-taskboard/project/archive',
+  projectUnarchive: '/api/fishball-taskboard/project/unarchive',
+  projectSession: '/api/fishball-taskboard/project-session',
   procedure: '/api/fishball-taskboard/procedure',
   models: '/api/fishball-taskboard/models',
   /** The owner page's report navigation lookup (split task U13): one card's current task-session binding. */
   taskSession: '/api/fishball-taskboard/task-session',
   taskIdParam: 'taskId',
+  projectIdParam: 'projectId',
   zoneParam: 'tz',
   get: 'GET',
   post: 'POST',
@@ -95,6 +102,11 @@ export const HOST = Object.freeze({
   taskCards: 'taskCards',
   /** fishball-core's board-only task-session member (core src/manager/task-sessions-member.js TASK_SESSIONS.member): L00 input suspension. */
   taskSessions: 'taskSessions',
+  /** PS1 core fishballInstance board-only Project-session capability and DSH agent/archive lookups. */
+  projectSessions: 'projectSessions',
+  workspaceRegistry: 'workspaceRegistry',
+  /** DSH's live agent service: Project session running state is read from its live Agent. */
+  agents: 'agents',
   outcomeCompleted: 'completed', targetConnected: 'connected',
   sessionIdPattern: /^[A-Za-z0-9_.:-]{1,256}$/,
   /** The page stream's query parameter for the reader's IANA zone (fishball-shared SEAM_PAGE_STREAM.zoneParameter). */
@@ -114,6 +126,6 @@ export const HOST = Object.freeze({
    * setup callback, and the task role's own task id argument, which core's guarded registration requires on every
    * task call (contracts constants.js `TASK_TOOL.argument`).
    */
-  role: Object.freeze({ main: 'main', task: 'task' }),
+  role: Object.freeze({ main: 'main', project: 'project', task: 'task' }),
   taskIdArgument: 'taskId',
 })

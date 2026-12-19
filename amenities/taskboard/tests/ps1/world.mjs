@@ -1,0 +1,106 @@
+// PS1 service-level harness: the board's real store and service over an in-memory storage domain
+// that survives a cold start (s04a/world.mjs openBoard), with the fake core's projectSessions
+// boundary double (./fake-project-sessions.mjs) and a mutable main session id. Used for the board
+// port contract, brief/ownerWords storage, legacy migration, and restart recovery/delete rows.
+import { answer, json } from '../v4-support.mjs'
+import { memoryDomain, openBoard } from '../s04a/world.mjs'
+import { emptyDoc } from '../../src/store.js'
+import { bindProjectRuntime } from '../../src/project-handoff.js'
+import { projectSessionsDouble, projectSessionsState, reservedProjectSessionId } from './fake-project-sessions.mjs'
+
+export { json, memoryDomain, reservedProjectSessionId }
+
+/** A fresh in-memory board domain whose stored Projects are Default plus `projects` (legacy fixtures). */
+export function domainWithProjects(projects = []) {
+  const base = emptyDoc()
+  return memoryDomain({ ...base, projects: [...base.projects, ...projects.map((p) => JSON.parse(JSON.stringify(p)))] })
+}
+export const PS1_MAIN = 'session-fbtest-ps1-main'
+export const PS1_BRIEF = Object.freeze({
+  goal: 'fbtest PS1 goal: ship the Project session',
+  criteria: 'fbtest PS1 criteria: every handoff idempotent',
+  background: 'fbtest PS1 background: derived from requirements only',
+})
+export const PS1_DEFAULTS = Object.freeze({
+  icon: 'folder', icons: Object.freeze(['folder', 'flag', 'rocket', 'book', 'wrench', 'flask']),
+  sessionPrefix: 'session-fishball-project-', briefPrefix: 'fb_project_brief_', defaultProjectId: 'p_default',
+  status: Object.freeze({ starting: 'starting', active: 'active', startFailed: 'start-failed' }),
+  handoff: Object.freeze({ reserved: 'reserved', bound: 'bound', queued: 'queued', admitted: 'admitted', failed: 'failed' }),
+})
+
+export function ps1FakeCore({ main = PS1_MAIN } = {}) {
+  const ps1 = projectSessionsState()
+  let mainSessionId = main
+  const core = { state: { port: undefined }, ps1 }
+  const double = projectSessionsDouble({ getPort: () => core.state.port, plans: ps1, archived: ps1.archived, held: ps1.held })
+  core.calls = double.calls
+  core.release = double.release
+  core.held = ps1.held
+  core.taskSessions = Object.freeze({
+    async archive(request) { return { ok: true, taskId: request?.taskId, sessionId: request?.sessionId, archived: true } },
+    async reopen(request) { return { ok: true, taskId: request?.taskId, sessionId: request?.sessionId } },
+    withdrawInput: () => 0, restoreInput: () => 0,
+  })
+  core.taskCards = Object.freeze({ withdrawTask: async (taskId) => ({ ok: true, taskId, cards: [] }) })
+  core.instance = Object.freeze({
+    manager: Object.freeze({ sessionId: () => mainSessionId }),
+    taskSessions: core.taskSessions,
+    taskCards: core.taskCards,
+    projectSessions: double.projectSessions,
+  })
+  core.setMain = (sessionId) => { mainSessionId = sessionId; return true }
+  return core
+}
+
+/** Open one PS1 board over `domain` with `core`; exposes service/project/start/view/port/recovery helpers. */
+export async function openPs1(t, { core = ps1FakeCore(), domain = memoryDomain(), clock = { at: 1_000 } } = {}) {
+  const board = await openBoard(t, domain, core, clock)
+  const { service, store } = board
+  // PS1: the board's Project-session methods live on service.projectPort (TB1 keeps service.taskPort's task methods).
+  const projectPort = service.projectPort ?? service.taskPort
+  core.state.port = projectPort
+  // TB1 keeps service.js frozen: project-service/project-handoff read core through the runtime resolver routes bind.
+  bindProjectRuntime({
+    core: () => core.instance,
+    agents: () => ({ get: () => undefined }),
+    archivedIds: () => [...core.ps1.archived],
+  })
+  const w = {
+    ...board, core, domain, service, store,
+    port: () => service.projectPort ?? service.taskPort,
+    project: (args, options) => answer(() => service.project(args, options)),
+    start: (args, options) => answer(() => service.project({ action: 'start', ...args }, options)),
+    create: (name, extra = {}, options) => answer(() => service.project({ action: 'create', name, ...PS1_BRIEF, ...extra }, options)),
+    view: () => service.view(),
+    entry: (projectId) => service.view().projects.find((project) => project.id === projectId) ?? null,
+    stored: (projectId) => store.read().projects.find((project) => project.id === projectId) ?? null,
+    storedProjects: () => store.read().projects,
+    async recoverProjects() { await service.recoverProjects(); for (let i = 0; i < 10; i += 1) await Promise.resolve(); return true },
+    async recoverDeletion() { await service.recoverDeletion(); for (let i = 0; i < 10; i += 1) await Promise.resolve(); return true },
+    release: () => core.release(),
+    calls: () => core.calls,
+  }
+  return w
+}
+
+/** Deep clone through JSON (test values only). */
+export const clone = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)))
+/** The text of a brief block array. */
+export const textOf = (blocks) => (Array.isArray(blocks) ? blocks.map((b) => (typeof b?.text === 'string' ? b.text : '')).join('\n') : '')
+/** Owner-word blocks appear in the ensure brief blocks unchanged and in order (other blocks may sit between them). */
+export function assertOwnerBlocksInOrder(blocks, ownerWords) {
+  let from = 0
+  for (const word of ownerWords) {
+    let found = -1
+    for (let i = from; i < blocks.length; i += 1) if (json(blocks[i]) === json(word)) { found = i; break }
+    if (found < 0) throw new Error('owner word block present in order: ' + json(word) + ' in ' + json(blocks))
+    from = found + 1
+  }
+}
+
+/** A refusal {ok:false,code,field?} (field checked only when given). */
+export function refused(out, code, field) {
+  if (out?.ok !== false || out.code !== code) throw new Error('expected refusal ' + code + ': ' + json(out))
+  if (field !== undefined && out.field !== field) throw new Error('expected field ' + field + ': ' + json(out))
+  return out
+}
