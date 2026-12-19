@@ -15,13 +15,16 @@ export const WATCH_CHECK_OUTCOME = Object.freeze({ found: 'found', none: 'none',
 
 /** Runtime field lists, also documented as JSDoc typedefs below. */
 export const WATCH_READ_MODEL_SHAPE = Object.freeze({
-  summary: Object.freeze(['model', 'watchId', 'statusChip', 'statusReason', 'cadence', 'lastCheck']),
+  summary: Object.freeze(['model', 'watchId', 'statusChip', 'statusReason', 'cadence', 'lastCheck', 'pending']),
   detail: Object.freeze([
-    'model', 'watchId', 'statusChip', 'statusReason', 'cadence', 'lastCheck',
+    'model', 'watchId', 'statusChip', 'statusReason', 'cadence', 'lastCheck', 'pending',
     'instructions', 'stopRules', 'sources', 'recentChecks', 'legacy',
   ]),
   cadence: Object.freeze(['label', 'everyMinutes', 'window', 'timeZone', 'nextCheckAt']),
-  lastCheck: Object.freeze(['at', 'outcome', 'runState', 'reason']),
+  lastCheck: Object.freeze(['at', 'outcome', 'state', 'reason']),
+  pending: Object.freeze(['notifications', 'pause', 'deliveryHeld']),
+  pendingNotification: Object.freeze(['reportId', 'at']),
+  pendingPause: Object.freeze(['reason', 'at']),
   instructions: Object.freeze(['waitFor', 'lookIn', 'replyCriteria', 'note']),
   stopRule: Object.freeze(['kind', 'detail', 'met']),
   source: Object.freeze(['id', 'kind', 'label', 'health', 'selected']),
@@ -43,6 +46,11 @@ export const WATCH_READ_MODEL_SHAPE = Object.freeze({
  * @property {'succeeded'|'error'} state
  * @property {string|null} reason - sanitized error/lifecycle code, never raw provider text
  *
+ * @typedef {Object} WatchPendingView
+ * @property {{reportId:string,at:number}[]} notifications - pending report intents still awaiting delivery (FIFO)
+ * @property {{reason:string,at:number}|null} pause - pending Host pause intent (for example Stop pending)
+ * @property {boolean} deliveryHeld - true while at least one found reply report is pending delivery
+ *
  * @typedef {Object} WatchSummaryView
  * @property {'scheduled'|'legacy'} model
  * @property {string|null} watchId
@@ -50,6 +58,7 @@ export const WATCH_READ_MODEL_SHAPE = Object.freeze({
  * @property {string|null} statusReason
  * @property {WatchCadenceView|null} cadence - null for legacy watches
  * @property {WatchLastCheckView|null} lastCheck - null when never checked/legacy
+ * @property {WatchPendingView|null} pending - safe pending-intent summary; null for legacy
  *
  * @typedef {Object} WatchSourceHealthView
  * @property {string} id - stable source reference (`gmail:personal`)

@@ -6,7 +6,7 @@ import { isClosed } from './constants/statuses.js'
 import { HOOK } from './blocks.js'
 import { claimOf } from './projects.js'
 import { activeBindings, closingJournals, isActive, unitsOf } from './tasks.js'
-import { armedWatch, WATCH_KIND } from './watches.js'
+import { armedWatch, isScheduledWatch, WATCH_KIND } from './watches.js'
 
 /**
  * The closed tasks something still names, never pruned:
@@ -35,18 +35,23 @@ function referencedTasks(doc, before) {
   for (const item of doc.outbox ?? Object.values(doc.facts)) for (const id of item.taskIds ?? []) ids.add(id)
   // An approval still needs its task after the durable enqueue, until admission or withdrawal.
   for (const [id, wake] of Object.entries(doc.wakes)) if (wake.approval) ids.add(id)
+  // A closed scheduled Watch keeps its Host pause intent until acknowledged: pruning it first would orphan the schedule.
+  for (const task of doc.tasks) if (isClosed(task) && isScheduledWatch(task) && task.watch?.pending?.pause) ids.add(task.id)
   return ids
 }
 
 /** `doc` without the `gone` tasks and their own bookkeeping (activity, wake record, ended bindings). */
 function withoutTasks(doc, gone) {
   const keep = (id) => !gone.has(id)
+  const watchConversions = doc.watchConversions === undefined ? undefined
+    : Object.fromEntries(Object.entries(doc.watchConversions).filter(([, intent]) => keep(intent?.taskId)))
   return {
     ...doc,
     tasks: doc.tasks.filter((task) => keep(task.id)),
     bindings: doc.bindings.filter((binding) => isActive(binding) || keep(binding.taskId)),
     activity: Object.fromEntries(Object.entries(doc.activity).filter(([id]) => keep(id))),
     wakes: Object.fromEntries(Object.entries(doc.wakes).filter(([id]) => keep(id))),
+    ...(watchConversions === undefined ? {} : { watchConversions }),
   }
 }
 

@@ -15,8 +15,15 @@ import { latchDependencyChanges } from './blocks.js'
 import { assertForest, fenceDeletion } from './projects.js'
 import { pruneClosedTasks } from './prune.js'
 import { defaultLimits } from './limits.js'
+import { WATCH_CADENCES, WATCH_LIFECYCLE, WATCH_SCHEMA_VERSION } from './watch/constants.js'
+import { WATCH_ID_PATTERN } from './watch/identity.js'
 
-const CONTENT = Object.freeze(['projects', 'procedures', 'tasks', 'memos', 'bindings', 'watchHooks'])
+const CONTENT = Object.freeze(['projects', 'procedures', 'tasks', 'memos', 'bindings', 'watchHooks', 'watchConversions'])
+const CONVERSION_INTENT = Object.freeze({
+  keys: Object.freeze(['watchId', 'taskId', 'title', 'note', 'definition', 'at', 'scheduleId']),
+  requiredKeys: Object.freeze(['watchId', 'taskId', 'title', 'note', 'definition', 'at']),
+  definitionKeys: Object.freeze(['schema', 'schedule', 'waitFor', 'lookIn', 'replyCriteria', 'stop']),
+})
 const LISTS = Object.freeze(['projects', 'procedures', 'tasks', 'memos', 'bindings', 'receipts', 'watchHooks', 'deletions'])
 const MAPS = Object.freeze(['wakes', 'activity'])
 const broken = () => { throw refusal(CODE.unavailable) }
@@ -26,6 +33,8 @@ export const emptyDoc = () => ({
   revision: STORE.emptyRevision, projects: [{ id: PROJECT.defaultId, name: PROJECT.defaultName, parent_project_id: null }],
   procedures: [], tasks: [], memos: [], bindings: [], wakes: {}, activity: {}, watchHooks: [], receipts: [], outbox: [],
   paused: null, updater: { model: null }, timeZone: null, deletion: null, closing: null, deletions: [], reset: null,
+  /** Durable Watch conversion intents keyed by stable watch id (content field counted in revision; cleaned on commit/reconcile/prune). */
+  watchConversions: {},
   /** The one-time v3.2 → v4 migration's stamp (migration.js); null until the first v4 start settles it. */
   migration: null,
 })
@@ -39,6 +48,47 @@ const validClosing = (closing) => isRecord(closing) && Array.isArray(closing.ses
     && Object.values(TASK_ARCHIVE.outcome).includes(closing.archive.outcome)))
 const validTask = (task) => isRecord(task) && typeof task.id === 'string' && Number.isSafeInteger(task.version)
   && Object.hasOwn(KIND_STATUSES, taskKind(task)) && KIND_STATUSES[taskKind(task)].includes(task.status)
+  && validScheduledWatch(task)
+const validScheduledWatch = (task) => {
+  const watch = task?.watch
+  if (!isRecord(watch) || watch.schema !== WATCH_SCHEMA_VERSION) return true
+  if (task.kind !== 'watching' || typeof watch.id !== 'string' || !/^w_[A-Za-z0-9-]+$/.test(watch.id)) return false
+  if (!isRecord(watch.schedule) || !isRecord(watch.lifecycle)) return false
+  if (!Object.values(WATCH_LIFECYCLE.states).includes(watch.lifecycle.state)) return false
+  if (watch.runs !== undefined && !Array.isArray(watch.runs)) return false
+  if (watch.notified !== undefined && !Array.isArray(watch.notified)) return false
+  if (watch.pending !== undefined && !isRecord(watch.pending)) return false
+  return true
+}
+
+const validConversionSchedule = (schedule) => isRecord(schedule)
+  && isRecord(schedule.frequency) && WATCH_CADENCES.includes(schedule.frequency.everyMinutes)
+  && isRecord(schedule.window) && nonblank(schedule.window.start) && nonblank(schedule.window.end)
+  && nonblank(schedule.timeZone)
+const validConversionLookIn = (lookIn) => isRecord(lookIn)
+  && Array.isArray(lookIn.sources) && lookIn.sources.length > 0 && lookIn.sources.every(nonblank)
+  && (lookIn.guidance === undefined || nonblank(lookIn.guidance))
+const validConversionStop = (stop) => isRecord(stop)
+  && (stop.whenReplyReceived === true || nonblank(stop.whenTaskClosed)
+    || (isRecord(stop.notAfter) && nonblank(stop.notAfter.date)))
+const validConversionDefinition = (definition) => isRecord(definition)
+  && CONVERSION_INTENT.definitionKeys.every((key) => Object.hasOwn(definition, key))
+  && Object.keys(definition).every((key) => CONVERSION_INTENT.definitionKeys.includes(key))
+  && definition.schema === WATCH_SCHEMA_VERSION
+  && validConversionSchedule(definition.schedule) && nonblank(definition.waitFor)
+  && validConversionLookIn(definition.lookIn) && nonblank(definition.replyCriteria)
+  && validConversionStop(definition.stop)
+
+const validConversionIntent = (watchId, intent) => WATCH_ID_PATTERN.test(watchId)
+  && isRecord(intent)
+  && CONVERSION_INTENT.requiredKeys.every((key) => Object.hasOwn(intent, key))
+  && Object.keys(intent).every((key) => CONVERSION_INTENT.keys.includes(key))
+  && intent.watchId === watchId
+  && nonblank(intent.taskId)
+  && typeof intent.title === 'string' && typeof intent.note === 'string'
+  && validConversionDefinition(intent.definition)
+  && typeof intent.at === 'number' && Number.isFinite(intent.at)
+  && (intent.scheduleId === undefined || nonblank(intent.scheduleId))
 
 /** Structural checks only, so corrupt data is refused (never repaired) and a later, smaller field bound never makes a board unreadable. */
 function assertDoc(value) {
@@ -88,6 +138,14 @@ function assertDoc(value) {
       submissions.add(record.submissionId)
     }
   }
+  // Watch conversion intents are optional on boards saved before the watch v2 code/migration and are
+  // always a map keyed by the intent's stable watch id; corrupt bookkeeping is refused, never repaired.
+  if (value.watchConversions !== undefined) {
+    if (!isRecord(value.watchConversions)) broken()
+    for (const [watchId, intent] of Object.entries(value.watchConversions)) {
+      if (!validConversionIntent(watchId, intent)) broken()
+    }
+  }
   // A board saved before the close journal existed has no `closing` (undefined): no close in flight. An L00 early marker
   // names its phase, the covered binding and generation; a journal (phase absent) only needs its sessions. L09 displaced
   // unfinished journals live in the optional `closings` list with the same shape.
@@ -115,7 +173,7 @@ export function serialQueue() {
 }
 
 const SPEC = Object.freeze({
-  name: STORE.domain, version: STORE.version, tables: {},
+  name: STORE.domain, version: STORE.version, compatibleVersions: STORE.compatibleVersions, tables: {},
   global: { schema: schemaOf(assertDoc), initial: emptyDoc() },
 })
 
@@ -166,9 +224,22 @@ export async function openStore(ctx, { defineDomain, limits = defaultLimits }) {
     })
   }
 
+  /** Rewrite the current document under the current domain version without content changes (watch v2 restamp). */
+  function restamp() {
+    return queue(async () => {
+      if (writesUncertain) throw refusal(CODE.unavailable)
+      const current = domain.global.get()
+      try { await domain.global.set(assertDoc(current)) } catch (error) {
+        writesUncertain = true
+        throw refusal(CODE.unavailable, undefined, error)
+      }
+      return current
+    })
+  }
+
   return Object.freeze({
     read: () => domain.global.get(),
-    change, bindFacts,
+    change, restamp, bindFacts,
     canWrite: () => !writesUncertain,
     onChange: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
     close: () => domain.close(),

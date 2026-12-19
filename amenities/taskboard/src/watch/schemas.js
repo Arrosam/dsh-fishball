@@ -53,7 +53,7 @@ export const WATCH_FINISH_RESULT_SCHEMA = Object.freeze({
   $schema: DIALECT,
   title: 'Fishball watch_finish result',
   oneOf: [
-    closed({ status: { const: 'found' }, reply }, ['status', 'reply']),
+    closed({ status: { const: 'found' }, reply, coverage: sourceRefs }, ['status', 'reply', 'coverage']),
     closed({ status: { const: 'none' }, coverage: sourceRefs }, ['status', 'coverage']),
     closed({ status: { const: 'unavailable' }, unavailable: sourceRefs, reason: nonblankText(WATCH_LIMITS.instructionChars) }, ['status', 'unavailable', 'reason']),
   ],

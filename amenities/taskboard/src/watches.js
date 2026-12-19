@@ -8,10 +8,11 @@ import { explicitInstant, extraKey, invalid, isRecord, nonblank, refusal, revise
 import { withNotice, withTask, withTasks } from './tasks.js'
 import { opened, rearmed } from './procedures.js'
 import { DEFAULT_LIMITS } from './limits.js'
+import { isScheduledWatch, watchReplied } from './watch/classification.js'
 
 export const WATCH_KIND = Object.freeze({ timer: 'timer', time: 'time', taskDone: 'taskDone', poll: 'poll' })
 export const POLL = Object.freeze({ minIntervalMs: 60_000, maxIntervalMs: 86_400_000, maxScriptBytes: 16_384, attemptPrefix: 'wp_' })
-export { WATCH_STATE }
+export { WATCH_STATE, isScheduledWatch, watchReplied }
 const FIELD = Object.freeze({
   output: 'hook', kind: 'hook.kind', arm: 'watch', hookId: 'watch.hookId', taskId: 'watch.taskId', hooks: 'watchHooks',
   delay: 'hook.delayMs', at: 'hook.at', title: 'hook.title', script: 'hook.script', interval: 'hook.intervalMs',
@@ -37,9 +38,9 @@ const WATCH = Object.freeze({
 
 export const savedWatches = (doc) => doc.watchHooks ?? []
 /** An open watching task's live arm (only a watching task is ever armed, Task Board v4). */
-export const armedWatch = (task) => isWatching(task) && task.status === STATUS.watching && task.watch?.state === WATCH_STATE.armed ? task.watch : undefined
+export const armedWatch = (task) => isWatching(task) && !isScheduledWatch(task) && task.status === STATUS.watching && task.watch?.state === WATCH_STATE.armed ? task.watch : undefined
 /** An open watching task whose watch fired, or that has no arm (new, A01, or reopened): it waits for its own task session to arm or re-arm it (or the owner/board to drop it). */
-export const unarmedWatching = (task) => isWatching(task) && task.status === STATUS.watching && armedWatch(task) === undefined
+export const unarmedWatching = (task) => isWatching(task) && !isScheduledWatch(task) && task.status === STATUS.watching && armedWatch(task) === undefined
 export const firedWatch = (task) => (unarmedWatching(task) && task.watch?.state === WATCH_STATE.fired ? task.watch : undefined)
 /** Notice id of `task`'s current fired watch arm; undefined unless the watch fired and awaits its reaction. */
 export const firedWatchNotice = (task) => {

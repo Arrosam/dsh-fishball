@@ -18,6 +18,7 @@ import { emptyDoc } from '../../src/store.js'
 import { WORK_BRIEF } from '../work-brief.mjs'
 import { START, STATUS, json } from '../v4-support.mjs'
 import { archiveStandIn } from '../l03/archive-standin.mjs'
+import { seedLegacyWatching } from '../watch-seed.mjs'
 
 /** The board's and core's published names the lane world relies on (restated from B05, 2026-12-19). */
 export const LANE = Object.freeze({
@@ -189,15 +190,7 @@ function fakeCore({ taskTurnEnds = true, taskCards = true, waiting = false } = {
     /** CORE S04: creates the task's Session, binds it through the board's port, then runs the task setups on it. */
     taskSessions: {
       ...archive.taskSessions,
-      async create({ taskId }) {
-        if (!core.createSessions) throw Object.assign(new Error('fbtest: no task Session'), { code: 'task-session-unavailable' })
-        const sessionId = LANE_DATA.taskSession(++core.sessionCount)
-        const bound = await core.port.bindTaskSession({ taskId, taskSessionId: sessionId })
-        if (bound?.ok !== true) throw Object.assign(new Error('fbtest: bind'), { code: bound?.code })
-        core.taskSessions.set(sessionId, taskId)
-        for (const setup of core.taskSetups) runTask(setup, sessionId)
-        return { sessionId }
-      },
+      create: async ({ taskId }) => ({ sessionId: await core.createTaskSessionFor(taskId) }),
     },
     ui: { targets: { list: view, onChange: subscribe(core.targetListeners) } },
     bridge,
@@ -216,6 +209,20 @@ function fakeCore({ taskTurnEnds = true, taskCards = true, waiting = false } = {
   }
   /** C04: files (open true) or closes (answered, queued, withdrawn or settled: false) one card question in the fake's table. */
   core.fileCard = (question, open = true) => { core.cards.set(cardKey(question), open) }
+  /** Create and bind a task Session to an already stored card (the fake core's half of taskboard_add). */
+  core.createTaskSessionFor = async (taskId) => {
+    if (!core.createSessions) throw Object.assign(new Error('fbtest: no task Session'), { code: 'task-session-unavailable' })
+    const sessionId = LANE_DATA.taskSession(++core.sessionCount)
+    const bound = await core.port.bindTaskSession({ taskId, taskSessionId: sessionId })
+    if (bound?.ok !== true) throw Object.assign(new Error('fbtest: bind'), { code: bound?.code })
+    core.adoptTaskSession(taskId, sessionId)
+    return sessionId
+  }
+  /** Register a pre-bound task Session for a stored fixture card and run the task setups, without a board write. */
+  core.adoptTaskSession = (taskId, sessionId) => {
+    core.taskSessions.set(sessionId, taskId)
+    for (const setup of core.taskSetups) runTask(setup, sessionId)
+  }
   /** C04: every question the board's waiting providers project into the owner's deck now. */
   core.projected = () => [...core.waitingProviders.values()].flatMap((provider) => provider.questions?.list?.() ?? [])
 
@@ -293,7 +300,7 @@ function boardDomain() {
     await settle()
     return m
   }
-  return { mount, stored: () => domain.doc }
+  return { mount, stored: () => domain.doc, set: (next) => { domain.doc = next } }
 }
 
 /**
@@ -323,6 +330,21 @@ export async function laneWorld(t, options = {}) {
     async add(name, extra = {}, { ownSession = true } = {}) {
       core.createSessions = ownSession
       try {
+        // Watch redesign: legacy schema-less watching cards are seeded as fixtures (taskboard_add now requires v2 watch).
+        if (extra.kind === 'watching' && extra.watch === undefined) {
+          const seeded = seedLegacyWatching(w.domain.stored(), { ...WORK_BRIEF, title: LANE_DATA.title(name), ...extra }, { at: Date.now(), newId: (prefix) => prefix + 'laneseed-' + (++core.seq) })
+          if (ownSession) {
+            const sessionId = LANE_DATA.taskSession(++core.sessionCount)
+            seeded.task.taskSessionId = sessionId
+            core.adoptTaskSession(seeded.task.id, sessionId)
+          }
+          // Hold a quiet pre-arm edge so a scheduler pass between seeding and the test's own arm does not publish a
+          // generic unarmed-watching wake; arming clears the edge before any fact is emitted.
+          const hold = 'wake:seed-' + seeded.task.id
+          seeded.doc = { ...seeded.doc, wakes: { ...seeded.doc.wakes, [seeded.task.id]: { edge: hold, recipient: 'task', pendingKey: hold, latest: hold } } }
+          w.domain.set(seeded.doc)
+          return seeded.task.id
+        }
         const out = await w.ok(LANE.tool.add, { tasks: [{ ...WORK_BRIEF, title: LANE_DATA.title(name), status: STATUS.inProgress, ...extra }] })
         const id = out.created[0].id
         assert.equal(Boolean(core.sessionOf(id)), ownSession, 'precondition: ' + name + (ownSession ? ' has' : ' has no') + ' own Session: ' + json(out))

@@ -436,6 +436,12 @@ function projection(doc, { stateOf, held, stopping }, available) {
   function resolve(key, ref) {
     const [taskId] = ref.taskIds ?? []
     if (!taskId) return { ref, ready: true }
+    // Watch reports are durable manager reports (payloadRef.reportId). Once queued they stay
+    // deliverable independent of open-task currency: a later Drop/close or task move must not
+    // withdraw the owner's reply report from its original owning lane.
+    if (typeof ref.reportId === 'string' && ref.reportId !== '') {
+      return { ref, task: tasks.get(taskId)?.task, ready: true }
+    }
     const current = tasks.get(taskId)
     if (!current) return undefined
     const { task, sessions } = current

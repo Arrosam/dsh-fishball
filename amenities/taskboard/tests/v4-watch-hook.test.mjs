@@ -18,7 +18,7 @@ import { CODE as SYS_CODE, PROJECT, TOOL } from './system/constants.mjs'
 import { sharedWorld } from './system/world.mjs'
 import { withBrief } from './work-brief.mjs'
 import { registerPrompt } from '../src/prompt.js'
-import { BLOCK, CODE, HOOK_DEF, KIND, PREFIX, PROCEDURE, STATUS, WATCH_STATE, json, refused, stepsOf, v4World } from './v4-support.mjs'
+import { BLOCK, CODE, HOOK_DEF, KIND, PREFIX, PROCEDURE, STATUS, WATCH_STATE, answer, json, refused, stepsOf, v4World } from './v4-support.mjs'
 
 const world = sharedWorld('tb-v4-watch-hook')
 let n = 0
@@ -32,12 +32,11 @@ async function write(tb, args, output) {
 }
 const calls = async (tb) => (await tb.call('fakeWatchCalls')).length
 /** A01: a watching card created unarmed by taskboard_add (kind and status watching); answers its id. */
-const addWatching = async (tb, label, extra = {}) => tb.addOne(title(label), { kind: KIND.watching, status: STATUS.watching, ...extra })
+const addWatching = async (tb, label, extra = {}) => tb.seedLegacyWatching({ title: title(label), ...extra })
 /** An armed watching task: the card by taskboard_add (A01), its arm seeded (A02); answers {id, out: {hook, task}}. */
 async function armedWatching(tb, label, output = ARMED(label), { sourceTaskId } = {}) {
-  const id = await addWatching(tb, label)
-  const out = await tb.rearmByHook(id, { output, sourceTaskId })
-  return { id, out }
+  const out = await tb.watchTask({ title: title(label) }, { output, sourceTaskId })
+  return { id: out.id, out }
 }
 /** TB2a: main has no write_watch_hook; a Project-role call is only a project-not-allowed refusal before any child or write. */
 async function projectRefusesWriteHook(tb, session, args, output) {
@@ -67,7 +66,7 @@ row(world, 'TB4-WH-ST-01', 'arm a created card refused', '(TB2a) main has no wri
   const session = await projectRefusalSession(tb, 'st01')
   await projectRefusesWriteHook(tb, session, { taskId: id }, ARMED('create'))
   const task = await tb.task(id)
-  assert.deepEqual([task.kind, task.status, task.watch ?? null, task.note], [KIND.watching, STATUS.watching, null, 'fbtest then follow up'], json(task))
+  assert.deepEqual([task.kind, task.status, task.watch?.state ?? null, task.watch?.model, task.note], [KIND.watching, STATUS.watching, null, 'legacy', 'fbtest then follow up'], json(task))
   assert.deepEqual(stepsOf(task).map((s) => s.status), ['pending'], 'the reaction procedure is unopened')
 })
 
@@ -80,7 +79,7 @@ row(world, 'TB4-WH-ST-02', 're-arm refused and neither', '(TB2a) main has no wri
   const source = await tb.addOne(title('source'))
   const onDone = await addWatching(tb, 'on done')
   await projectRefusesWriteHook(tb, session, { taskId: onDone, sourceTaskId: source }, HOOK_DEF.taskDone(title('done hook')))
-  assert.equal((await tb.task(onDone)).watch ?? null, null, 'still unarmed')
+  assert.equal((await tb.task(onDone)).watch?.state ?? null, null, 'still unarmed')
 })
 
 row(world, 'TB4-WH-EP-01', 'arguments first', 'refused before the subagent starts (no call, no revision): task and taskId together, taskId of a work task (TASK_KIND_WATCHING), of an unknown task (not-found), sourceTaskId without taskId, and (updated, A01) any task argument: a valid title, a bad title or an unknown key', async (tb) => {
@@ -131,7 +130,7 @@ row(world, 'TB4-WH-EP-03', 'add takes the kind', '(updated, A01: taskboard_add n
   }
   const hooks = (await tb.read()).watchHooks.map((h) => h.id)
   const task = await tb.task(await addWatching(tb, 'kind'))
-  assert.deepEqual([task.kind, task.status, task.watch ?? null], [KIND.watching, STATUS.watching, null], json(task))
+  assert.deepEqual([task.kind, task.status, task.watch?.state ?? null, task.watch?.model], [KIND.watching, STATUS.watching, null, 'legacy'], json(task))
   assert.deepEqual((await tb.read()).watchHooks.map((h) => h.id), hooks, 'no hook saved')
 })
 
@@ -143,7 +142,7 @@ test('TB4-WH-BVA-01: the saved-hook cap: with every saved hook in use by an arme
   // so the arms filling the cap are seeded and the new hook is a definition-only write (main's taskId is refused).
   const accepted = await w.writeWatch({}, HOOK_DEF.timer('fbtest cap b'))
   assert.equal(accepted.ok, true, 'one more hook up to the cap: ' + json(accepted))
-  const second = await w.addOne('fbtest cap b', { kind: KIND.watching, status: STATUS.watching })
+  const second = (await w.legacyWatching('fbtest cap b')).task.id
   await w.seedArm(second, { hookId: accepted.hook.id })
   const before = w.doc()
   refused(await w.writeWatch({}, HOOK_DEF.timer('fbtest cap c')), CODE.limitReached)
@@ -154,7 +153,7 @@ test('TB4-WH-BVA-02: the open-task cap: at cap - 1 open tasks a new watching tas
   await w.addOne('fbtest open a')
   const id = await w.watching('fbtest open b')
   const before = w.doc()
-  refused(await w.add([{ title: 'fbtest open c', kind: KIND.watching, status: STATUS.watching }]), CODE.limitReached)
+  refused(await answer(() => w.legacyWatching('fbtest open c')), CODE.limitReached, 'tasks')
   assert.equal(w.doc(), before, 'nothing saved')
   refused(await w.writeWatch({ taskId: id }, HOOK_DEF.timer('fbtest open d')), CODE.taskNotOwned)
   assert.equal(w.doc(), before, 'nothing saved')

@@ -146,7 +146,7 @@ Statuses per kind (v4; a task saved without `kind` is work, and `kind` never cha
 | Kind | Statuses | Created by |
 |---|---|---|
 | work | `in_progress`, `blocked`, `awaiting_review`, `done`, `dropped` | `taskboard_add` with an explicit `in_progress` or `blocked` (§3) |
-| watching | `watching` (no arm, armed or fired: `watch.state`), `dropped` | `taskboard_add` with `kind: "watching"` and `status: "watching"`, unarmed (split task A01; §3 Add) |
+| watching | `watching` (scheduled v2 lifecycle active/paused/stopped/starting/error; legacy arms keep armed or fired `watch.state`), `dropped` | `taskboard_add` with `kind: "watching"`, `status: "watching"` and a complete schema:2 `watch` (§3 Add) |
 
 There is no `todo`. Task notes are optional strings with no length limit. Leading and trailing whitespace
 is trimmed; an empty string clears the note. Limits: title 1–200, memo 1–4000, ≤ 200 memos; tasks and saved watch hooks
@@ -206,18 +206,19 @@ returns the new `revision`. An unknown key is refused first, before any other ch
 `invalid-input` naming it (`tasks[i].<key>` for an item): the removed `parentId`, `subtasks` and
 `progress` are refused even as `null`, `[]` or `0`. A refused call changes nothing (no revision, no wake).
 
-**Main's registered tools (11).** The coordinator tools `taskboard_read`, `taskboard_project`
+**Main's registered tools (14).** The coordinator tools `taskboard_read`, `taskboard_project`
 (`create`/`start` only; `rename`/`list`/`delete` are refused `project-not-allowed`), `taskboard_project_message`
 (main only), `taskboard_memo` (main only), plus the Default-pinned own-Project entries
 `taskboard_add`, `taskboard_update`, `taskboard_append`, `taskboard_attach`, `taskboard_detach`,
-`taskboard_procedure` and `taskboard_step` (the same operations and rules as a Project session, with the
-trusted scope pinned to `p_default`). Main has **no** `taskboard_write_watch_hook` and no owner-decision tool.
+`taskboard_procedure`, `taskboard_step`, `taskboard_watch_pause`, `taskboard_watch_resume` and
+`taskboard_watch_convert` (the same operations and rules as a Project session, with the trusted scope
+pinned to `p_default`). Main has **no** `taskboard_write_watch_hook` and no owner-decision tool.
 
 | Tool | Parameters | Success |
 |---|---|---|
 | `taskboard_read` | main: `taskIds?` (subset), `project?` (ID or exact path); Project session: `taskIds?` (own direct tasks only), `project?` (own Project ID or exact path; any other is `project-not-owned`) | main: `{ok, revision, managerSessionId, timeZone, now, paused, updater, targets:[{targetId, name, state}], unassigned:[{targetId, sessionId, title, state}], unfinished, memos, watchHooks, defaultProjectId, projects:[{id, name, parent_project_id, project_path, icon, projectSessionId, projectSessionStatus, archived, running, direct, subtree}], procedures, home, scope?, tasks:[TaskView]}`; Project session: `{ok, revision, timeZone, now, paused, targets, defaultProjectId, projects:[own + descendant entries], procedures:[available to own Project], scope:{project, direct, subtree}, tasks:[own direct TaskView]}` (no memos, watchHooks, unassigned, home or other Projects' tasks) |
-| `taskboard_add` | `tasks` (1+ `{title, goal, criteria, background, note?, status, block?, procedure?, kind?}`), `project?` (main: omitted or `p_default`/its path only, anything else `project-not-owned`; Project session: own Project ID/path or omitted, anything else `project-not-owned`) | `{ok, revision, project:{id, project_path}, created:[{id, title, project_id, handoff}]}` (`handoff`: `{ok: true, taskSessionId}` with `taskSessions: true`, else `{ok: false, code: 'task-sessions-disabled'}`, Add below) |
-| `taskboard_update` | `id`, `expectedVersion?`, and either edits (`title, note, status, block?, review?, watch?, procedure?`) or a move (`project_id` alone); `watch` only with `status: watching` on a watching task (a re-arm), else `invalid-input` field `watch`; that re-arm is the card's own task Session's alone (A02), so main's/Project's is `task-not-owned`, checked before the write and again in it | `{ok, revision, task}`; a close move also carries `sessions` / `taskSession` where defined |
+| `taskboard_add` | `tasks` (1+ work `{title, goal, criteria, background, note?, status, block?, procedure?, kind?}`, or watching `{title, note?, status: "watching", kind: "watching", watch}` with a complete schema:2 `watch`), `project?` (main: omitted or `p_default`/its path only, anything else `project-not-owned`; Project session: own Project ID/path or omitted, anything else `project-not-owned`) | `{ok, revision, project:{id, project_path}, created:[{id, title, project_id, handoff}]}` (`handoff`: scheduled Watch `{ok: false, code: 'scheduled-watch'}`; work card `{ok: true, taskSessionId}` with `taskSessions: true`, else `{ok: false, code: 'task-sessions-disabled'}`, Add below) |
+| `taskboard_update` | `id`, `expectedVersion?`, and either edits (`title, note, status, block?, review?, watch?, procedure?`) or a move (`project_id` alone); a scheduled Watch edits `title`/`note`/complete schema:2 `watch` through the coordinator (Host prompt/timing edit first); a schema:2 `watch` on a legacy watching card is an explicit conversion; a legacy arm `{hookId, taskId?}` is only for an existing bound legacy task Session (A02) | `{ok, revision, task}`; a close move also carries `sessions` / `taskSession` where defined |
 | `taskboard_append` | `id`, `text`, `expectedVersion?` (B06): append one requirement addition in order; the brief, owner words and note are never replaced | `{ok, revision, addition, task}` (a card with no task Session queues no task wake; with `taskSessions` off that is every new card) |
 | `taskboard_project` | main only: `action: "create" {name, parent_project_id?, icon?, goal, criteria, background}`, or `action: "start" {id, icon?, goal?, criteria?, background?}`; `rename`/`list`/`delete` are refused `project-not-allowed`; a Project session gets a refusal-only entry answering `project-not-allowed` | `{ok, revision, project:<Project view entry>, session:{sessionId, status}, handoff:{ok:true, sessionId} | {ok:false, code}}`; see Projects/Project sessions below |
 | `taskboard_project_message` | main only: `project` (ID or exact path), `text` (nonblank, exact text kept) | `{ok: true, project:{id, project_path}, sessionId, state: "queued"}`; see Project sessions below |
@@ -226,8 +227,36 @@ trusted scope pinned to `p_default`). Main has **no** `taskboard_write_watch_hoo
 | `taskboard_detach` | `taskId`, `bindingId` | `{ok, revision, closed: bool}` |
 | `taskboard_procedure` | `action: list {project?} | create {name, stages, project_id?} | update {id, expectedVersion, name?, stages?} | delete {id}` | a Project session (and main's `p_default` scope) lists only procedures available to its own Project (own + ancestors + global), creates only its own Project's procedure, and updates/deletes only its own Project's procedures; foreign/global/ancestor are `project-not-owned` |
 | `taskboard_step` | `taskId`, `stepId?`, `action: done | skip | redo | block | revise`, `expectedVersion?`, `review?`, `note?`, `block?`, `stages?` | the existing step rules, scoped to own direct tasks (`task-not-in-project` for a foreign/missing task; `revise` only on its own task copy) |
+| `taskboard_watch_pause` | `id`, `expectedVersion?` | `{ok, revision, task}`; pauses the Host schedule with `edit({active:false})` (silent: no `actorSessionId`), sets lifecycle paused(owner); refuses legacy/non-watching `watch-not-scheduled`, closed `TASK_CLOSED`, pending/stop conflict `watch-state-conflict`, missing schedule `schedule_not_found` |
+| `taskboard_watch_resume` | `id`, `expectedVersion?` | `{ok, revision, task}`; resumes via pinned `edit({active:true})` or recreates a vanished schedule after preset precheck; refuses met stop rules with `watch-stop-met` and dropped/closed tasks |
+| `taskboard_watch_convert` | `id`, `watch` (complete schema:2), `expectedVersion?` | `{ok, revision, task}`; explicitly converts a legacy watching card: creates the Host schedule, stores v2 `watch`, clears the old arm/unused hook, preserves task id, Project, note, title and status; a failure leaves the legacy card untouched |
 
 `taskboard_project_message` is listed in its own row above and detailed under Project sessions.
+
+**Scheduled Watch tools and preset.** A new watching item requires a complete schema:2
+`watch {schema:2, schedule:{frequency:{everyMinutes}, window:{start,end}, timeZone}, waitFor, lookIn:{sources, guidance?}, replyCriteria, stop:{whenReplyReceived?, whenTaskClosed?, notAfter?:{date}}}`; a legacy arm or
+mixed legacy/v2 shape is refused `invalid-input` on `watch`. `lookIn.sources` must name connected
+vetted read-only sources (currently only `gmail:personal` from the `gmail-imap` manifest); absent
+`slack:*`/`calendar:*` sources are unavailable and refused `watch-source-unavailable`. The coordinator
+calls `agentPresets.resolve('fishball-watch')` before any board/Host write, omits `actorSessionId`
+on every `schedule.create/edit/delete` call (silent actor), passes `timing:{kind:'rrule', rrule}`
+with the `[fishball-watch] watch_id=w_…` first-line prompt marker, and exposes the Host port
+`fishballWatch` with `finish`/`inspect`/`reconcile`. The core patch inserts preset
+`preset-fishball-watch` (id `fishball-watch`, order 920, plugins `fishball-taskboard/watch-tool-root`
+and `fishball-taskboard/watch-finish`). The root exposes exactly `watch_finish` plus the vetted
+read-only MCP allowlist from slice B's source manifests. Source health is resolved live at runtime from connected MCP servers and registered public tool definitions; the Gmail manifest pins `account_name: "personal"` at the tool root and the inspected mcp-email-server 1.17.0 input-schema digests, so a missing/drifted tool fails closed. The preset filters its scoped system-prompt assembly so global and `mcp:*` server-instruction sections do not leak into Watch Sessions. `watch_finish` takes `{status:'found', reply:{source, conversation, sender, receivedAt?, excerpt, evidence}, coverage:[…]} | {status:'none', coverage:[…]} | {status:'unavailable', unavailable:[…], reason}`
+(`coverage` is required for both `found` and `none` and must cover every selected source exactly once),
+derives identity only from the host `source.kind='schedule'` user message plus the matching
+`schedule.history` receipt (model-supplied ids ignored; host-recorded provider ids plus sender/subject/date/conversation metadata from the Session's MCP tool results drive the fingerprint, with aliases of one message canonicalized to one preferred id and claimed ids required to match record metadata; waits boundedly and returns retryable
+`receipt-pending`), and returns `{ok:true, watchId, taskId, runId, identity, outcome, stop}` or a
+refusal (`unknown-watch`, `paused`, `stopped`, `duplicate`, `invalid`, `source-not-selected`,
+`coverage-incomplete`, retryable `pending-full` when the pending-report FIFO is at capacity). Empty/duplicate/error runs are silent; an unhealthy selected source records an
+`error/source_unavailable` run immediately with no report. A new reply creates one durable project-level
+report (surviving task drop/close/move) on the owning manager lane from a FIFO pending queue of immutable
+event snapshots, and pauses the Host schedule when stop rules are met (the silent pause still runs while
+owner Stop holds report delivery). The read model exposes safe pending-intent states for the card
+(`Reply found — delivery held`, `Stop pending`). See
+[the Watch redesign](<../../../docs/design/watch-redesign/README.md>) and its contract.
 
 TaskView = Task (with `kind`) + `project_path`, `sessions:[{bindingId, targetId, endpointEpoch, sessionId, title, state, lastReport?}]`,
 `latestReport?` (the task's own published latest report, absent until one is published),
@@ -261,14 +290,17 @@ attached to no task (shown, never turned into tasks). `unfinished` counts tasks 
     never created; the only hook-less `blocked` is the host's `waiting_for_owner` hold (§3.1 rule 0).
     A dependency hook may name an earlier item of the same call, `{kind: "dependency", item: <index>}`
     (stored as that task's ID; only earlier items, so a batch has no cycle).
-  - `kind` is omitted or `"work"` (a work task), or `"watching"` (split task A01): a watching task created with
-    no arm, no saved hook and no subagent (`goal`, `criteria` and `background` are required as for work; its `note`
-    is its reaction). Any other value is `invalid-input` field `tasks[i].kind`. It is armed afterwards (§3 Saved
-    watches); until then it is an unarmed watching task (§5). With automatic task sessions off it has no
-    task Session and cannot be armed (`taskboard_watch_own` is a task-role tool), so it stays an unarmed
-    watching task that wakes its owning manager until dropped or task sessions are opted in.
-  - `procedure` is allowed with any status (§9); a watching task's stays unopened until its watch fires.
-  - **Handoff (split tasks S04/S04a; only with `taskSessions: true`).** With the default-off setting (§2
+  - `kind` is omitted or `"work"` (a work task requiring the work brief `goal`/`criteria`/`background`), or
+    `"watching"` (scheduled Watch redesign): a watching item requires a complete schema:2 `watch`
+    `{schedule, waitFor, lookIn, replyCriteria, stop}` and is refused `invalid-input` on its `watch` field when
+    missing or when given a legacy arm; it takes no `goal`/`criteria`/`background` (present brief fields are
+    refused `invalid-input`, never silently dropped), no `block` and no `procedure`.
+    It starts in lifecycle `starting`, creates a Host schedule after the preset precheck, has no task Session,
+    brief, procedure or attach, and answers `handoff: {ok:false, code:'scheduled-watch'}`. Any other `kind` value
+    is `invalid-input` field `tasks[i].kind`. Existing legacy watching tasks keep their old arm/hook engine.
+  - `procedure` is allowed with any work status (§9); it is refused on a scheduled Watch.
+  - **Handoff (split tasks S04/S04a; only with `taskSessions: true`).** Scheduled watching items are
+    excluded from handoff (their created entry carries `handoff: {ok:false, code:'scheduled-watch'}`). With the default-off setting (§2
     Automatic task sessions) none of this journal/handoff runs and each created card answers `handoff:
     {ok: false, code: 'task-sessions-disabled'}`. When the setting is on, the batch commit also writes one
     `handoffs` request keyed by the
@@ -724,26 +756,32 @@ pre-CANCEL-IMPL/pre-PS1 wording (code copy outside this contract; DESIGN §42.8)
 
 ### Saved watches
 
+**Scheduled Watch checks (Watch redesign, approved 2026-12-20).** Existing watching tasks with a
+stored legacy arm and saved hook keep their old trigger, bound task Session, wakes and poll runner
+unchanged; legacy arms are never converted automatically. New watching cards are scheduled schema:2
+Watches created by `taskboard_add` with a complete `watch` (no task Session, brief, procedure or
+attach), edited by `taskboard_update`, and paused/resumed/converted by the owner tools/routes above.
+The legacy text below describes the existing armed-arm engine that continues to run for migrated
+legacy cards; `taskboard_watch_own` still re-arms only a legacy card's own bound task Session.
+
 `taskboard_write_watch_hook` is **not mounted on any current role**: main has no such tool (TB2a), a
 Project session receives only a refusal-only entry answering `project-not-allowed`, and task
 sessions never get it. The service/watch-runner implementation (`checkWatchHook`,
 `saveWatchHook`, `createWatchAuthor`) and the saved-hook schema remain for the board's internal and
 legacy paths; no model tool currently saves a new definition or arms a card through this path. A
-**watching task** is created unarmed by `taskboard_add` (split task A01): `kind: "watching"`,
-`status: "watching"`, with a complete brief and its nonblank note as the reaction. It creates no
-task or subagent hook and accepts no `task` argument. Only an existing watching card's own task
-Session arms or re-arms it with `taskboard_watch_own` (A02, below); with automatic task sessions off
-(default) a newly created watching task has no task Session and cannot be armed, while an already
-bound watching task keeps its Session and can still be armed. A saved definition (if present
-from an older board or internal path) still appears in `taskboard_read.watchHooks` until pruned
-under `maxWatchHooks` (Caps, §2), and a `taskDone` `sourceTaskId` names its source task. The host
+**legacy watching task** (an existing schema-less arm from an older board) keeps its old
+`watch {id, hookId, title, kind, state, dueAt?, firedAt?}`; only its own bound task Session arms or
+re-arms it with `taskboard_watch_own` (A02, below). New legacy arm creation is refused; new watching
+cards are scheduled schema:2 Watches. A saved definition (if present from an older board or internal
+path) still appears in `taskboard_read.watchHooks` until pruned under `maxWatchHooks` (Caps, §2), and
+a `taskDone` `sourceTaskId` names its source task. The host
 accepts a positive delay from each arm (`timer`), a future instant with an explicit UTC offset or
 epoch milliseconds (`time`), a real transition of another board task to Done (`taskDone`), or a
 sampled condition (`poll`). The board shows poll metadata, not its Bash source; the source is
 stored as data in the board. Never embed credentials. Remote worker lifecycle subscriptions are not
 supported.
 
-A watching task's purpose is to keep monitoring something that keeps happening and take a specified reaction when it does: its note, and optionally a procedure (§9). It may carry sessions, but they never change its status (§3.1). Only its own task Session arms or re-arms it, with `taskboard_watch_own` (A02, below); an arm from main's/Project's `taskboard_update({id, status: 'watching', watch: {hookId, taskId?}, expectedVersion?})` passes the same author rule and is refused `task-not-owned` (and main has no `taskboard_write_watch_hook` tool). `watch` is accepted only there; on a work task it is `invalid-input` field `watch`. `taskId` is required only for a `taskDone` source, which cannot be the watching task or be Done already. Fishball can inspect the arm in `task.watch`. Only an armed watching task is checked or fired. When its arm fires, in one commit the task **stays `watching`** with `watch.state: 'fired'`, `firedAt` and the evidence; dependency hooks on it resolve (Authored blocks); and one durable wake cause is reserved. It then publishes that trigger fact to its own task Session (§5 and below; an unarmed watching task with no task Session instead wakes its owning manager as "no arm"). This uses the board's merged stop/idle delivery, not a second scheduler or session. The saved definition is not consumed.
+A legacy watching task's purpose is to keep monitoring something that keeps happening and take a specified reaction when it does: its note, and optionally a procedure (§9). It may carry sessions, but they never change its status (§3.1). Only its own task Session arms or re-arms it, with `taskboard_watch_own` (A02, below); an arm from main's/Project's `taskboard_update({id, status: 'watching', watch: {hookId, taskId?}, expectedVersion?})` passes the same author rule and is refused `task-not-owned` (and main has no `taskboard_write_watch_hook` tool). `watch` is accepted only there; on a work task it is `invalid-input` field `watch`. `taskId` is required only for a `taskDone` source, which cannot be the watching task or be Done already. Fishball can inspect the arm in `task.watch`. Only an armed watching task is checked or fired. When its arm fires, in one commit the task **stays `watching`** with `watch.state: 'fired'`, `firedAt` and the evidence; dependency hooks on it resolve (Authored blocks); and one durable wake cause is reserved. It then publishes that trigger fact to its own task Session (§5 and below; an unarmed watching task with no task Session instead wakes its owning manager as "no arm"). This uses the board's merged stop/idle delivery, not a second scheduler or session. The saved definition is not consumed.
 
 The fire is delivered only to that card's own task Session, addressed by its card id through core's task queue; a missing binding is refused and retried there, never falling back to main (split task A04). Its notice carries why it fired (watch title, kind and evidence) and the card's response requirement (its reaction note). The projection reuses `watchNoticeCurrent` before handoff, so a notice whose watch was re-armed or whose card closed is obsolete: replaying the old notice or re-observing the board before the new deadline neither delivers it again nor replaces the new arm. The task checks external state itself (A03), writes its response, and re-arms with `taskboard_watch_own` (A02): `armWatch` mints a new arm id and replaces the fired state with one new armed deadline. A later expiry fires the same card and Session again. An attached worker running or waiting does not clear the current fire or derive a second follow-up when it goes idle; only that task Session's own completed turns follow up a fire it has not handled (B05), so no second generic nudge starts a duplicate check or re-arm. This uses the board's existing deadline chain and merged stop/idle delivery, not a second scheduler, scanner, timeout, failure threshold or session. The saved definition is not consumed.
 
@@ -1121,8 +1159,8 @@ conversation (the page stream's frame names `managerSessionId`); another session
 board belongs to Fishball and shows no data. **The board has no task editing UI**: there is no task
 detail editor, no edit mode and no hard delete. Tasks, notes and statuses are set by Fishball with its
 tools; the owner tells Fishball in chat. The owner's writes are the task decision routes (Drop,
-Approve, Reopen, Send back) and the owner-only Project routes (icon, rename, archive, unarchive,
-start, delete; §3 Projects and Project sessions). The approved mockup is the
+Approve, Reopen, Send back), the Watch Pause/Resume routes and the owner-only Project routes (icon,
+rename, archive, unarchive, start, delete; §3 Projects and Project sessions). The approved mockup is the
 [v3 design](<../../../docs/design/taskboard-v3/README.md>); quotes follow
 [docs/proposals/taskboard-quotes/](<../proposals/taskboard-quotes/README.md>).
 
@@ -1194,10 +1232,29 @@ start, delete; §3 Projects and Project sessions). The approved mockup is the
   line. Every attached session is listed (`S-…` short id, title, running / waiting for you / idle /
   unknown). While an attached session waits on the owner the chip reads blocked and the wake line
   reads "Waiting for you", beside any running work. No progress or percentages.
-- **A watching task's card** adds an eye **Watch** badge beside its chip. The chip reads **Watching**
-  (armed) or **Fired** (accent tone). Its watch line reads "<hook title> · next <time>" while armed,
-  "Fired <time> · <hook title>" once fired, and "No armed watch" after a Reopen; the note (its
-  reaction) shows as on any card. A dropped watching task sits in Dropped with its badge.
+- **A watching task's card** ([Watch redesign](<../../../docs/design/watch-redesign/README.md>), approved
+  2026-12-20) keeps the eye **Watch** badge. Its state chip uses the Watch read model: **Active**,
+  **Paused**, **Stopped** (plus Starting / Error when the lifecycle is not settled), or **Legacy** for
+  an old arm. Scheduled cards show the cadence label, window `start–end`, stored timezone and next check
+  (while active) on the watch line, and the last result (`Last check <time> · no reply / reply found /
+  failed / duplicate`, or `No checks yet`) below it. Paused and stopped cards stay in the Watching
+  section muted. A legacy card shows `Old hook · <kind> · <armed/fired/none>` and keeps its old trigger
+  explanation until converted. A dropped watching task sits in Dropped condensed with its badge and
+  Reopen.
+  A **Details / Hide details** control opens the read-only Watch panel under the card: **Schedule**
+  (cadence, window, timezone, next check or `after Resume`), **Stop when** tags (✓ met / ○ unmet),
+  **Wait for**, **Where to look** (guidance and selected sources), **What counts as a reply**,
+  **Your note**, **Connected sources** (all profile sources with available/unavailable/unclassified/
+  missing health and selected state, so absent Slack/calendar read unavailable), and **Recent checks**
+  (latest 20, newest first; `No reply` rows collapsed to time and outcome; found rows show excerpt,
+  sender, source, conversation, received time and evidence as a safe http(s) link only; failures show a
+  bounded single-line sanitized reason). The panel has no field editor: **Pause** / **Resume** (per
+  lifecycle; stopped shows a disabled `Watch stopped`), **Drop** with the existing confirmation, and
+  **Ask Fishball to edit**, which uses the existing card quote action. The legacy panel shows the old
+  trigger, why conversion is manual, what stays on conversion, **Convert in chat** (the same quote
+  action) and **Drop** — never Pause/Resume. Archived Project pages keep owner writes hidden. Found-reply
+  chat bubbles are posted by the coordinator/manager lane, not by the browser; the card and Recent
+  checks only display the stored state.
 - **Quote.** A card's title is one native button with a quote mark at the card's top right; a click on
   the card's plain parts, Enter or Space quotes the task into Fishball's composer through DSH's own
   session action `inputActions.insertQuote(text, summary)` (the one DSH's selection Quote calls): the
@@ -1248,6 +1305,8 @@ start, delete; §3 Projects and Project sessions). The approved mockup is the
 | `POST /api/fishball-taskboard/approve` | `{taskId, expectedVersion, reviewId, feedback?}` → `{ok, revision, task, sessions, archive?}` (§3.1; `archive: {sessionId, outcome: 'archived'}` when the whole task's Session was archived) |
 | `POST /api/fishball-taskboard/send-back` | `{taskId, reviewId, feedback}` → `{ok, revision, task}` (§3.1) |
 | `POST /api/fishball-taskboard/drop` | `{taskId, expectedVersion}` → `{ok, revision, task, sessions:[{bindingId, sessionId, targetId, outcome}]}` with outcome `released`, `stopped`, `detached` or `failed` (§3.1) |
+| `POST /api/fishball-taskboard/watch/pause` | `{taskId|id, expectedVersion?}` (the UI sends `{taskId, expectedVersion}`) → `{ok, ...serviceResult}` from `service.watchPause`; pauses the scheduled Watch and its Host schedule; 400 `invalid-input`/`limit-reached`/`default-project`, 404 `not-found`/`project-not-found`/`procedure-not-found`, 409 `stale`/transition codes/other refusals, 503 `board-unavailable` unbound or `watch-unavailable` when the bound service lacks the Watch owner method; invalid JSON/non-object body 400 `invalid-input`; POST only |
+| `POST /api/fishball-taskboard/watch/resume` | `{taskId|id, expectedVersion?}` (the UI sends `{taskId, expectedVersion}`) → `{ok, ...serviceResult}` from `service.watchResume`; resumes a paused scheduled Watch, refusing stopped/dropped/closed or unmet rules through the service's envelope; same JSON/refusal statuses and POST-only owner route as pause |
 | `POST /api/fishball-taskboard/reopen` | `{taskId, expectedVersion, instruction}` → `{ok, revision, task}` (§3.1); 409 `TASK_SESSION_UNAVAILABLE` for a closed card without its committed task Session; 503 `TASK_REOPEN_FAILED` with `sessionId` and `reason` when core's controlled resume fails |
 | `POST /api/fishball-taskboard/reopen-message` | `{taskId, sessionId, expectedVersion, message, submissionId}` → `{ok, revision, task, submissionId, noticeId}` (U13a; same errors as Reopen, plus 400 `invalid-input` field `submissionId`, 409 `stale` field `sessionId` on binding mismatch or `submissionId` on a conflicting replay) |
 | `POST /api/fishball-taskboard/project/delete` | `{id}` → `{ok, revision, preview}`; `{id, confirm_token}` → `{ok, revision, deleted}` (preview includes `procedure_ids`/`procedures` and `project_session_ids`/`project_sessions`; shapes in §3 Projects) |
@@ -1275,6 +1334,7 @@ codes above, `TASK_SESSION_UNAVAILABLE`, `project-deleting`,
 `task-not-in-project`, `project-not-allowed`, and core archive/unarchive refusal codes
 (`archive-failed`, `archive-unverified`, `archive-unavailable`, `project-reopen-*`) returned as
 conflicts; 503 `board-unavailable` without compatible core or with an unwritable board,
+`watch-unavailable` when a bound taskboard service lacks the Watch Pause/Resume owner methods,
 `TASK_ARCHIVE_INCOMPLETE` when an approval cannot archive its task Session (with `sessionId`, `outcome` and `archiveCode`), and
 `TASK_REOPEN_FAILED` when a reopen cannot resume the original task Session (with `sessionId` and `reason`). The
 board is also the page-stream topic `fishball-taskboard`, frame `{managerSessionId, board}`; any

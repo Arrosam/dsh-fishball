@@ -15,7 +15,7 @@ import { createScheduler } from '../src/scheduler.js'
 import { createService } from '../src/service.js'
 import { emptyDoc, openStore } from '../src/store.js'
 import { saveWatch } from '../src/watches.js'
-import { seedArm } from './watch-seed.mjs'
+import { seedArm, seedLegacyWatching } from './watch-seed.mjs'
 import { refusalValue } from '../src/input.js'
 import { START, ids, completed, importFacts, wakeHost } from './unit/scheduler.mjs'
 import { BOARD_WAKE, WATCH_WAKE } from './system/constants/wake.mjs'
@@ -236,9 +236,17 @@ export async function v4World(t, { limits = {}, states = {}, runPoll = async () 
      * in the stored board (./watch-seed.mjs); the card stays unbound.
      */
     async watching(title, output = HOOK_DEF.timer(), task = {}, extra = {}) {
-      const id = await w.addOne(title, { kind: KIND.watching, status: STATUS.watching, ...task })
-      await w.seedArm(id, { output, ...extra })
-      return id
+      const { task: card } = await w.legacyWatching(title, task)
+      await w.seedArm(card.id, { output, ...extra })
+      return card.id
+    },
+    /** Legacy watching fixture for tests of the existing armed engine (new watching cards are scheduled v2). */
+    async legacyWatching(title, fields = {}) {
+      const { result } = await store.change((d) => {
+        const seeded = seedLegacyWatching(d, { ...fields, title }, { at, newId, maxOpen: caps.openTasks })
+        return { doc: seeded.doc, task: seeded.task, created: seeded.created }
+      })
+      return result
     },
     /**
      * Updated, A02: the stored arm of the watching card `id` (./watch-seed.mjs): a new definition from `output`, or

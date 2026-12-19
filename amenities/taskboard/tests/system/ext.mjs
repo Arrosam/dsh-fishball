@@ -13,7 +13,7 @@ import { FakeAdapter, chunksFor } from 'fishball-test-helpers/fake-llm'
 import { importRuntime } from 'fishball-test-helpers/runtime'
 import { until } from 'fishball-test-helpers/wait'
 import { DSH, FAKE_CORE, STORE, WAIT } from './constants.mjs'
-import { seedArm } from '../watch-seed.mjs'
+import { seedArm, seedLegacyWatching } from '../watch-seed.mjs'
 
 const { createUserMessage } = await importRuntime('dsh-llm')
 
@@ -102,6 +102,19 @@ export const ops = ({ ctx, model, world }) => {
     }
   }
   let callSeq = 0
+  /** Seed one stored-board fixture as one revision, then nudge targets so facts/deadlines are evaluated. */
+  async function seedStoredBoard(mutate) {
+    const domain = ctx.storage.domain.get(STORE.domain)
+    const doc = domain.global.get()
+    let seeded
+    try { seeded = mutate(doc) } catch (error) {
+      return { ok: false, code: error?.code ?? String(error?.message), ...(error?.field === undefined ? {} : { field: error.field }) }
+    }
+    const revision = doc.revision + 1
+    await domain.global.set({ ...seeded.doc, revision })
+    core().api.targetsChanged()
+    return { ok: true, revision, ...seeded.result }
+  }
   return {
     fakeWatchOutput({ output }) { watchOutput = output; return true },
     fakeWatchCalls: () => watchCalls,
@@ -113,16 +126,20 @@ export const ops = ({ ctx, model, world }) => {
      * Answers {ok: true, revision, hook, task} or the board's refusal {ok: false, code, field?}.
      */
     async boardSeedArm({ taskId, output, hookId, sourceTaskId }) {
-      const domain = ctx.storage.domain.get(STORE.domain)
-      const doc = domain.global.get()
-      let seeded
-      try { seeded = seedArm(doc, taskId, { output, hookId, sourceTaskId }, { at: Date.now(), newId: (prefix) => prefix + randomUUID() }) } catch (error) {
-        return { ok: false, code: error?.code ?? String(error?.message), ...(error?.field === undefined ? {} : { field: error.field }) }
-      }
-      const revision = doc.revision + 1
-      await domain.global.set({ ...seeded.doc, revision })
-      core().api.targetsChanged()
-      return { ok: true, revision, hook: seeded.hook, task: seeded.task }
+      return seedStoredBoard((doc) => {
+        const seeded = seedArm(doc, taskId, { output, hookId, sourceTaskId }, { at: Date.now(), newId: (prefix) => prefix + randomUUID() })
+        return { doc: seeded.doc, result: { hook: seeded.hook, task: seeded.task } }
+      })
+    },
+    /** Legacy-fixture precondition: a schema-less watching card in the stored board (new cards are scheduled v2). */
+    async boardSeedLegacyWatching({ output, hookId, sourceTaskId, project, ...fields }) {
+      return seedStoredBoard((doc) => {
+        const newId = (prefix) => prefix + randomUUID()
+        const seeded = seedLegacyWatching(doc, fields, { at: Date.now(), newId, ...(project === undefined ? {} : { project }) })
+        if (output === undefined && hookId === undefined) return { doc: seeded.doc, result: { task: seeded.task } }
+        const armed = seedArm(seeded.doc, seeded.task.id, { output, hookId, sourceTaskId }, { at: Date.now(), newId })
+        return { doc: armed.doc, result: { task: armed.task, hook: armed.hook } }
+      })
     },
     failNextTurn({ sessionId, code }) { model.queue(sessionId, [{ fail: code }]); return true },
     // ---- the fake core

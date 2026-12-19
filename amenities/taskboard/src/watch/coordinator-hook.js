@@ -1,22 +1,40 @@
 /**
- * Slice A extension point (service/migration/cadence/coordinator/stop/dedupe/notification/read-model).
- * Currently a safe no-op: taskboard index calls these two hooks at stable points, so slice A only
- * needs to implement this file and its new src/watch/ modules without re-editing index.js.
- *
- * migrateWatchBoard({ctx, store, now, newId, logger}): called once inside the board-open try
- * block, after migrateBoard and before `ready = true`. Slice A owns the v1→v2 domain migration,
- * backup-before-write and the live STORE/domain version bump.
- *
- * attachWatchCoordinator({ctx, store, service, current, instance, scheduler, manager, now, newId,
- * logger, notifyChanged, enqueueForTask, enqueueForProject, withdrawProjectTask}): called per
- * core binding after `bound = service`. May return an optional object with:
- *   dispose(): cleanup for this binding;
- *   onManagerSetup(agentCtx, {agent, identity}): mount taskboard watch tools/prompt for main;
- *   onProjectSetup(agentCtx, {agent, identity}): mount them for a Project manager;
- *   onTaskSetup(agentCtx, {agent, identity}): mount legacy-compatible task tools if needed.
- * Keep all schedule.create/edit calls actor-silent (omit actorSessionId), pre-resolve
- * agentPresets.resolve('fishball-watch'), and never trust model-supplied run/watch ids.
+ * Slice A extension point for the taskboard index: the v1→v2 Watch migration hook and the per-core
+ * Watch coordinator binding. attachWatchCoordinator binds service.watch + owner watch methods and
+ * subscribes to the payload-less schedule/changed event, always re-reading catalog/view/history.
  */
-export async function migrateWatchBoard(_input) {}
+import { migrateWatchBoard as migrateWatchBoardImpl } from './migration.js'
+import { createWatchCoordinator } from './coordinator.js'
+import { bindWatchRuntime } from './runtime.js'
 
-export function attachWatchCoordinator(_input) {}
+export async function migrateWatchBoard(input) {
+  return migrateWatchBoardImpl(input)
+}
+
+export function attachWatchCoordinator(input) {
+  if (!input || !input.store || !input.service) return undefined
+  const coordinator = createWatchCoordinator(input)
+  const unbind = bindWatchRuntime(input.service, coordinator)
+  let off
+  try {
+    if (typeof input.ctx?.on === 'function') {
+      const disposer = input.ctx.on('schedule/changed', () => coordinator.onScheduleChanged())
+      if (typeof disposer === 'function') off = disposer
+    }
+  } catch { /* the coordinator still works without the Host event */ }
+  // Restart recovery: reconcile pending intents and orphaned schedule markers once per binding.
+  void coordinator.reconcile().catch((error) => input.logger?.warn?.('Task Board watch startup reconcile failed (%s)', error?.code ?? error?.name))
+  let disposed = false
+  return {
+    dispose() {
+      if (disposed) return
+      disposed = true
+      try { off?.() } catch { /* each disposer runs */ }
+      unbind()
+      coordinator.dispose()
+    },
+    onManagerSetup() {},
+    onProjectSetup() {},
+    onTaskSetup() {},
+  }
+}

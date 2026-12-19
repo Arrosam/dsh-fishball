@@ -35,10 +35,7 @@ import { WATCH_FINISH_CONTRACT, WATCH_FINISH_REFUSAL } from '../src/watch/finish
 import { WATCH_V2_INPUT_SCHEMA, WATCH_FINISH_RESULT_SCHEMA } from '../src/watch/schemas.js'
 import * as readModel from '../src/watch/read-model.js'
 import { migrateWatchBoard, attachWatchCoordinator } from '../src/watch/coordinator-hook.js'
-import { provideWatchHost } from '../src/watch/host-port.js'
 import { registerWatchRoutes } from '../src/watch-routes.js'
-import * as toolRootPlugin from '../src/watch/tool-root.js'
-import * as finishPlugin from '../src/watch/finish-plugin.js'
 
 const FIXTURE_SCHEDULE_ID = 'schedule-21281e85-bbbc-404f-9d01-32f7cc6cbc9a'
 const FIXTURE_OCCURRENCE_AT = '2026-12-19T12:51:54.000Z'
@@ -870,7 +867,7 @@ test('WATCH_FINISH_RESULT_SCHEMA defines closed found, none, and unavailable var
   assert.equal(variants.size, 3)
 
   const found = variants.get('found')
-  assertRequiredIncludes(found.required, ['status', 'reply'], 'found')
+  assertRequiredIncludes(found.required, ['status', 'reply', 'coverage'], 'found')
   const reply = found.properties?.reply
   assert.equal(reply?.type, 'object')
   for (const field of ['source', 'conversation', 'sender', 'excerpt', 'evidence']) {
@@ -882,6 +879,17 @@ test('WATCH_FINISH_RESULT_SCHEMA defines closed found, none, and unavailable var
   assert.ok(receivedAt, 'found must define optional receivedAt')
   assert.equal((receivedAt.owner.required ?? []).includes('receivedAt'), false, 'receivedAt must be optional')
   assertIsoTimestampSchema(receivedAt.node, 'receivedAt')
+  const foundCoverage = found.properties?.coverage
+  assert.equal(foundCoverage?.type, 'array', 'found requires a coverage array')
+  assert.equal(foundCoverage.minItems, 1)
+  assert.equal(foundCoverage.uniqueItems, true)
+  const foundCoverageItem = Array.isArray(foundCoverage.items) ? foundCoverage.items[0] : foundCoverage.items
+  assert.equal(foundCoverageItem?.type, 'string')
+  if (typeof foundCoverageItem?.pattern === 'string') {
+    const coveragePattern = new RegExp(foundCoverageItem.pattern)
+    assert.equal(coveragePattern.test('gmail:personal'), true, 'found coverage pattern accepts a source ref')
+    assert.equal(coveragePattern.test('Not A Source'), false, 'found coverage pattern rejects a non-ref')
+  }
 
   const none = variants.get('none')
   assertRequiredIncludes(none.required, ['status', 'coverage'], 'none')
@@ -948,6 +956,9 @@ test('read-model exports status chips, check outcomes, recent-check limit, and o
     for (const field of ['instructions', 'stopRules', 'sources', 'recentChecks']) {
       assert.ok(detailTokens.has(field), 'read-model detail shape must cover ' + field)
     }
+    const lastCheckTokens = collectStringsAndKeys(shape.lastCheck)
+    assert.ok(lastCheckTokens.has('state'), 'read-model lastCheck shape uses state')
+    assert.equal(lastCheckTokens.has('runState'), false, 'read-model lastCheck shape does not drift to runState')
   }
 })
 
@@ -959,51 +970,30 @@ test('coordinator-hook migration and attach stubs are harmless no-ops', async ()
   assert.equal(attachWatchCoordinator(input), undefined)
 })
 
-test('provideWatchHost returns undefined without calling ctx.provide', () => {
-  const calls = []
+// Slices A/B/C replaced the migration/attach/plugin/tool-root/finish/Host-port/route stubs; their
+// behavior is covered by the slice-specific tests. The contract suite keeps the route registration check.
+test('registerWatchRoutes registers the two owner POST watch routes and returns a disposer withdrawing both', async () => {
+  const registered = []
+  const withdrawn = []
   const ctx = {
-    provide(...args) {
-      calls.push(args)
+    connection: {
+      fetch: {
+        register(entry) {
+          registered.push(entry)
+          return async () => { withdrawn.push(entry.path) }
+        },
+      },
     },
   }
-  const input = Object.freeze({})
-  assert.equal(provideWatchHost(ctx, input), undefined)
-  assert.deepEqual(calls, [])
-})
-
-test('registerWatchRoutes returns a safe no-op disposer returning undefined', () => {
-  const calls = []
-  const ctx = new Proxy({}, {
-    get(_target, property) {
-      if (property === 'then') return undefined
-      return (...args) => {
-        calls.push([property, args])
-      }
-    },
-  })
-  const dispose = registerWatchRoutes(ctx, {})
+  const bound = { watchPause() { return { ok: true } }, watchResume() { return { ok: true } } }
+  const dispose = registerWatchRoutes(ctx, { service: () => bound, models: async () => [], onBoard: () => () => {} })
   assert.equal(typeof dispose, 'function')
-  const callsBeforeDispose = calls.length
-  assert.equal(dispose(), undefined)
-  assert.equal(calls.length, callsBeforeDispose, 'disposer should not call context methods')
+  assert.deepEqual(registered.map((entry) => entry.path).sort(), [WATCH_ROUTE.pause, WATCH_ROUTE.resume].sort())
+  for (const entry of registered) {
+    assert.deepEqual(entry.methods, ['POST'])
+    assert.equal(entry.requestBody, 'buffered')
+    assert.equal(typeof entry.fetch, 'function')
+  }
+  await dispose()
+  assert.deepEqual(withdrawn.sort(), [WATCH_ROUTE.pause, WATCH_ROUTE.resume].sort())
 })
-
-for (const [name, plugin] of [['tool-root', toolRootPlugin], ['finish-plugin', finishPlugin]]) {
-  test(name + ' is a safe no-op Cordis plugin stub exporting name and apply', () => {
-    assert.equal(typeof plugin.name, 'string')
-    assert.ok(plugin.name.trim().length > 0)
-    assert.equal(typeof plugin.apply, 'function')
-    const calls = []
-    const ctx = new Proxy({}, {
-      get(_target, property) {
-        if (property === 'then') return undefined
-        return (...args) => {
-          calls.push([property, args])
-        }
-      },
-    })
-    assert.equal(plugin.apply(ctx), undefined)
-    assert.deepEqual(calls, [], name + ' apply must not call context methods')
-    assert.equal(plugin.apply({}), undefined)
-  })
-}

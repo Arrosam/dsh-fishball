@@ -11,7 +11,7 @@ import { importBoardFacts } from '../../src/migration.js'
 import { latchDependencyChanges } from '../../src/blocks.js'
 import { boardEventKey } from '../../src/board-context.js'
 import { saveWatch } from '../../src/watches.js'
-import { seedArm } from '../watch-seed.mjs'
+import { seedArm, seedLegacyWatching } from '../watch-seed.mjs'
 import { SESSION_STATE } from './constants.mjs'
 
 /** Test data: one saved poll watch and the clock's start. */
@@ -201,9 +201,8 @@ export const FIXTURE_KIND = Object.freeze({ watching: 'watching', work: 'work' }
  * refusal {ok: false, …} the add answered; an arm the board refuses throws.
  */
 export function addArmedWatching(doc, task, hook, at, newId, { sourceTaskId, maxOpen } = {}) {
-  const added = addTasks(doc, { tasks: [{ ...WORK_BRIEF, ...task, kind: FIXTURE_KIND.watching, status: FIXTURE_KIND.watching }] }, at, newId, ...(maxOpen === undefined ? [] : [maxOpen]))
-  if (added?.ok === false) return added
-  const armed = seedArm(added.doc, added.created[0].id, { hookId: hook.id, sourceTaskId }, { at, newId })
+  const added = seedLegacyWatching(doc, { ...WORK_BRIEF, ...task }, { at, newId, ...(maxOpen === undefined ? {} : { maxOpen }) })
+  const armed = seedArm(added.doc, added.task.id, { hookId: hook.id, sourceTaskId }, { at, newId })
   return { doc: armed.doc, task: armed.task }
 }
 /**

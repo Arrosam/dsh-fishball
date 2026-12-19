@@ -64,6 +64,7 @@ export const WATCH_LIMITS = Object.freeze({
   excerptChars: 1000,
   recentRuns: 20,
   notifiedFingerprints: 100,
+  pendingNotifications: 100,
 })
 
 export const WATCH_LIFECYCLE = Object.freeze({
@@ -71,7 +72,7 @@ export const WATCH_LIFECYCLE = Object.freeze({
   reasons: Object.freeze({
     created: 'created', owner: 'owner', replyReceived: 'reply_received', taskClosed: 'task_closed',
     dateReached: 'date_reached', dropped: 'dropped', scheduleLost: 'schedule_lost',
-    scheduleCreateFailed: 'schedule_create_failed',
+    scheduleCreateFailed: 'schedule_create_failed', sourceUnavailable: 'source_unavailable',
   }),
 })
 
