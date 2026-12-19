@@ -38,6 +38,7 @@ const B = TB2B.project.b.id
 const P_DEFAULT = TB2B.defaultProject
 const clone = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)))
 const eventsOf = (calls) => calls.flatMap((call) => (call.events ?? []).map((event) => ({ call, event })))
+const flatten = (calls) => calls.flatMap((call) => (Array.isArray(call) ? call : [call]))
 const projectEventsFor = (calls, key) => eventsOf(calls).filter(({ event }) => event.key === key)
 const DROP_NOTICE_PREFIX = 'Task board: the owner dropped task '
 const dropFactsFor = (calls, taskId) => eventsOf(calls).filter(({ event }) => String(event.summary ?? '').startsWith(DROP_NOTICE_PREFIX + taskId + ' '))
@@ -244,11 +245,10 @@ test('PS1-W1-MOVE-STANDING-01 after a move the real TB port names the destinatio
   assert.equal(core.recipients.standing(targetB).accepts({ key: 'old-b-stamp', delivery: { projectId: B, taskId: task } }), false, 'old Project B standing rejects task moved into Default')
 })
 
-test('PS1-W8-DROP-ROUTING-01 owner Drop in a non-Default Project is one waking ordinary fact on the owning Project lane (never main); Default Drop resolves p_default to main through real core', async (t) => {
+test('PS1-W8-DROP-ROUTING-01 owner Drop in a non-Default Project is one waking ordinary fact on the owning Project lane (never main); Default Drop is one waking ordinary fact on the manager/main wake path (no Project-lane call)', async (t) => {
   const w = await openTb2b(t)
   const port = w.service.taskPort
   const core = realCore(port)
-  const targetA = projectTarget(w.project(A).projectSessionId)
 
   async function checkDrop(projectId, label, { bind = false } = {}) {
     const title = TB2B.title(label)
@@ -263,6 +263,21 @@ test('PS1-W8-DROP-ROUTING-01 owner Drop in a non-Default Project is one waking o
     await w.tick()
     await w.flush()
     const since = w.since(before)
+    assert.equal(w.task(taskId).status, STATUS.dropped, label + ': task is dropped')
+    assert.equal(since.laneCalls.flatMap((lane) => lane.events ?? []).length, 0, label + ': Drop fact is manager-level, never task-lane')
+    if (projectId === P_DEFAULT) {
+      // Default Project keeps its existing synchronous main wake path (manager.enqueueWake), with no Project-lane call.
+      const mainDropEvents = flatten(since.mainCalls).filter((event) => String(event?.summary ?? '').startsWith(DROP_NOTICE_PREFIX + taskId + ' '))
+      assert.equal(mainDropEvents.length, 1, label + ': exactly one Default Drop event on TB main wake calls: ' + json(since.mainCalls))
+      const event = mainDropEvents[0]
+      assertDropNotice(event, { taskId, title }, label)
+      assert.equal(flatten(since.mainCalls).filter((item) => item?.key === event.key).length, 1, label + ': main wake carries the Drop event exactly once')
+      assert.equal(dropFactsFor(since.projectCalls, taskId).length, 0, label + ': Default Drop makes no Project-lane call: ' + json(since.projectCalls))
+      assert.equal(eventsOf(since.projectCalls).filter(({ event: item }) => item.key === event.key).length, 0, label + ': no Project-lane dual copy of the Default Drop event')
+      assert.equal(core.recipients.targetOfProject(P_DEFAULT), MAIN_TARGET, label + ': p_default still resolves to main through real core')
+      assert.equal(core.recipients.standing(MAIN_TARGET).accepts(event), true, label + ': main standing accepts the unstamped Default Drop wake event')
+      return { taskId, event }
+    }
     const drops = dropFactsFor(since.projectCalls, taskId)
     assert.equal(drops.length, 1, label + ': exactly one owner Drop fact on Project lanes: ' + json(since.projectCalls))
     const { call, event } = drops[0]
@@ -270,32 +285,23 @@ test('PS1-W8-DROP-ROUTING-01 owner Drop in a non-Default Project is one waking o
     assert.equal(call.taskId, null, label + ': closed Drop fact uses Project-level taskId null stamp')
     assertDropNotice(event, { taskId, title }, label)
     assert.equal(since.mainCalls.length, 0, label + ': TB never also hands the Drop fact to main: ' + json(since.mainCalls))
-    assert.equal(since.laneCalls.flatMap((lane) => lane.events ?? []).filter((item) => item.key === event.key).length, 0, label + ': Drop fact is manager-level, not task-lane')
-    assert.equal(w.task(taskId).status, STATUS.dropped, label + ': task is dropped')
     const record = await core.enqueue(projectId, event, call.taskId, label)
-    if (projectId === P_DEFAULT) {
-      assert.deepEqual(record.target, MAIN_TARGET, label + ': p_default resolves to main through real core')
-      assert.deepEqual(record.delivery, { projectId: P_DEFAULT, taskId: null }, label + ': p_default Drop stamp')
-      assert.equal(core.recipients.standing(MAIN_TARGET).accepts(record), true, label + ': main standing accepts Default Drop fact')
-      const beforeActivate = core.activations.length
-      await core.recipients.activate(MAIN_TARGET)
-      assert.deepEqual(core.activations.slice(beforeActivate), [MAIN_TARGET], label + ': activating main wakes main')
-    } else {
-      assert.deepEqual(record.target, targetA, label + ': real core enqueues Drop fact on Project A session lane')
-      assert.equal(record.target.kind, 'project', label + ': target is a Project target, not main')
-      assert.equal(record.target.sessionId, w.project(projectId).projectSessionId, label + ': target names the Project session')
-      assert.deepEqual(record.delivery, { projectId, taskId: null }, label + ': Project Drop stamp')
-      assert.equal(core.recipients.standing(MAIN_TARGET).accepts(record), false, label + ': main standing rejects non-Default Drop fact')
-      assert.equal(core.recipients.standing(targetA).accepts(record), true, label + ': owning Project standing accepts Project-level Drop fact')
-      const beforeActivate = core.activations.length
-      await core.recipients.activate(targetA)
-      assert.deepEqual(core.activations.slice(beforeActivate), [targetA], label + ': activating the target wakes the Project lane, never main')
-    }
+    const target = projectTarget(w.project(projectId).projectSessionId)
+    assert.deepEqual(record.target, target, label + ': real core enqueues Drop fact on the owning Project session lane')
+    assert.equal(record.target.kind, 'project', label + ': target is a Project target, not main')
+    assert.equal(record.target.sessionId, w.project(projectId).projectSessionId, label + ': target names the Project session')
+    assert.deepEqual(record.delivery, { projectId, taskId: null }, label + ': Project Drop stamp')
+    assert.equal(core.recipients.standing(MAIN_TARGET).accepts(record), false, label + ': main standing rejects non-Default Drop fact')
+    assert.equal(core.recipients.standing(target).accepts(record), true, label + ': owning Project standing accepts Project-level Drop fact')
+    const beforeActivate = core.activations.length
+    await core.recipients.activate(target)
+    assert.deepEqual(core.activations.slice(beforeActivate), [target], label + ': activating the target wakes the Project lane, never main')
     return { taskId, event, call }
   }
 
   await checkDrop(A, 'drop A unbound')
   await checkDrop(A, 'drop A bound', { bind: true })
+  await checkDrop(B, 'drop B unbound')
   await checkDrop(P_DEFAULT, 'drop Default')
 })
 

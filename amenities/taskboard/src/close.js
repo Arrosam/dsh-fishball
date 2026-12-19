@@ -14,6 +14,7 @@ import { isRecord, nonblank, refusal } from './input.js'
 import { activeBindings, closeBindings, hasTaskSession, managerAddress, sessionKey, settleProcedure, withActivity, withNotice } from './tasks.js'
 import { newId } from './board-context.js'
 import { TASK_SESSION } from './constants/persistence.js'
+import { PROJECT } from './constants/projects.js'
 import { claimOf } from './projects.js'
 import { serialQueue } from './store.js'
 import { CLOSE_INTENT, applyCloseIntent, settlePendingCompletion, settleRecoveredCompletion } from './whole-close.js'
@@ -190,14 +191,15 @@ function closeRecord(doc, { taskId, before, results, overtaken, at, record, noti
   if (!text) return next
   // Pre-queue close journals did not have a notice ID.
   const noticeId = doc.closing.noticeId ?? newId(SCHEDULE.notice.close)
-  // PS1: a successful owner Drop is a manager-level fact of the task's owning Project (Default p_default
-  // resolves to main at call time inside core), never a main wake for a non-Default task. The dropped task
-  // is already closed, so core's Project-lane task stamp refuses it; the fact stays task-named but publishes
-  // as the Project's project-level record (`outcome: dropped`), the same stamping rule as closed completion.
+  // PS1: a successful owner Drop of a non-Default Project task is a manager-level fact of that owning Project,
+  // never a main wake. The dropped task is already closed, so core's Project-lane task stamp refuses it; the fact
+  // stays task-named but publishes as the Project's project-level record (`outcome: dropped`), the same stamping
+  // rule as closed completion. A Default Project task keeps its existing waking main notice (main is the root
+  // Project session and manager.enqueueWake delivers it), so Default Drops wake main exactly as before.
   const projectId = doc.closing.drop?.projectId ?? task?.project_id ?? before?.project_id
-  const addressed = ownerDrop && nonblank(projectId)
+  const addressed = ownerDrop && nonblank(projectId) && projectId !== PROJECT.defaultId
   return withNotice(next, {
-    noticeId, taskIds: ownerDrop ? [taskId] : [], text, wake: ownerDrop,
+    noticeId, taskIds: addressed ? [taskId] : [], text, wake: ownerDrop,
     ...(addressed ? { ...managerAddress({ project_id: projectId }), outcome: STATUS.dropped } : {}),
   })
 }
