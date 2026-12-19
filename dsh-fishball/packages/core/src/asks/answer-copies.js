@@ -65,10 +65,11 @@ export const ANSWER_COPY = Object.freeze({
   log: Object.freeze({
     noMain: 'a task\'s card answers were sent while no main Session is recorded; main gets no copy of them',
     noProjectSession: 'a task\'s card answers were sent while its Project %s has no bound Project Session; no silent copy was written',
-    noQuestion: 'a sent answer of task %s names no question its card still holds; main gets no copy of it',
-    untitled: 'the task board did not give task %s a title for main\'s copy of its answers (%s)',
-    writeFailed: 'main\'s copy of a task\'s card answers could not be written (%s); the next main start writes it',
-    noLog: 'main Session %s has no stored log yet; the task answer copies pinned to it wait for its creation',
+    projectLookup: 'the task board did not give task %s a Project; no silent copy was written',
+    noQuestion: 'a sent answer of task %s names no question its card still holds; no copy was made',
+    untitled: 'the task board did not give task %s a title for the copy of its answers (%s)',
+    writeFailed: 'the copy of a task\'s card answers could not be written (%s); the next start writes it',
+    noLog: 'Session %s has no stored log yet; the task answer copies pinned to it wait for its creation',
   }),
 })
 
@@ -159,8 +160,11 @@ export async function answerCopies(session) {
  * @param {() => Promise<object>} options.activateMain the recorded main's live Agent, opened without a turn (session.js
  *   `activate`); used only when that current main has no stored log yet, never to wake an archived old main
  * @param {(taskId: string) => string|null|undefined} [options.projectOfTask] PS1: the task's current project_id on the
- *   board. When omitted, copies keep the pre-PS1 main-only destination and record shape. When given, blank/null/
- *   p_default resolves to main at this send; a non-Default Project resolves through `projectSessionOf` (never main).
+ *   board. When omitted, copies keep the pre-PS1 main-only destination and record shape. When given: `p_default`
+ *   (or undefined/null/blank for a legacy task with no Project) resolves to main at this send; a non-Default Project
+ *   resolves through `projectSessionOf` (never main). The board read MUST distinguish an unavailable board/port by
+ *   throwing (or a non-string malformed value), which writes no copy (fail closed, never assumed Default); P4 must
+ *   not return undefined merely because the board port is absent.
  * @param {(projectId: string) => string|null|undefined} [options.projectSessionOf] PS1: bound Project session of a
  *   non-Default Project; a missing binding writes no copy (no minting, no fallback to main).
  * @param {(taskId: string) => string|null|undefined} options.titleOf the card's title on the board now (port `taskTitle`)
@@ -172,7 +176,7 @@ export async function answerCopies(session) {
  * @returns {Readonly<{of: Function, sent: Function, recover(live: object): Promise<void>, install(agentCtx: object, live: object): Promise<void>}>}
  */
 export function createAnswerCopies({ known, mainOf, activateMain, titleOf, idOf, flush, agentOf = () => undefined, openLog, logger,
-  projectOfTask, projectSessionOf = () => undefined, taskProjectOf }) {
+  projectOfTask, projectSessionOf = () => undefined }) {
   /** Per-target write chains: two reconciles of one main never read and append the same seq concurrently. */
   const chains = new Map()
 
@@ -193,13 +197,15 @@ export function createAnswerCopies({ known, mainOf, activateMain, titleOf, idOf,
    * never main and never a freshly minted Session. Without a destination no copy is made.
    */
   function destinationOf(taskId) {
-    const readTaskProject = typeof projectOfTask === 'function' ? projectOfTask : taskProjectOf
-    if (typeof readTaskProject !== 'function') {
+    if (typeof projectOfTask !== 'function') {
       const mainSessionId = mainOf()
       return nonBlank(mainSessionId) ? { sessionId: mainSessionId } : undefined
     }
     let raw
-    try { raw = readTaskProject(taskId) } catch { raw = undefined }
+    try { raw = projectOfTask(taskId) } catch { return { lookupFailed: true } }
+    // Undefined/null/blank is a legacy task with no Project (the Default root -> main); a malformed non-string value
+    // or a thrown read fails closed so a non-Default task's copy can never be pinned to main by accident.
+    if (raw !== undefined && raw !== null && typeof raw !== 'string') return { lookupFailed: true }
     const projectId = nonBlank(raw) ? raw : Q.project.defaultProjectId
     if (projectId === Q.project.defaultProjectId) {
       const mainSessionId = mainOf()
@@ -218,7 +224,9 @@ export function createAnswerCopies({ known, mainOf, activateMain, titleOf, idOf,
   function of(round, taskId, answers) {
     const destination = destinationOf(taskId)
     if (!nonBlank(destination?.sessionId)) {
-      if (destination?.projectId !== undefined && destination.projectId !== Q.project.defaultProjectId) {
+      if (destination?.lookupFailed === true) {
+        logger?.warn(ANSWER_COPY.log.projectLookup, taskId)
+      } else if (destination?.projectId !== undefined && destination.projectId !== Q.project.defaultProjectId) {
         logger?.warn(ANSWER_COPY.log.noProjectSession, destination.projectId)
       } else {
         logger?.warn(ANSWER_COPY.log.noMain)
