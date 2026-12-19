@@ -309,9 +309,12 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn }, turn
       if (Object.keys(wake).length) wakes[id] = wake
       else delete wakes[id]
     }
-    followUp({ wakes, facts }, task, laneTurn(task, turn, false) ?? recovery, due, address)
+    // Manager-lane follow-ups always address the owning Project manager, even when the task has its own Session
+    // (a pre-binding manager wake edge on a watching task, or a recovered manager follow-up); task-lane own units
+    // keep the task's factAddress.
+    followUp({ wakes, facts }, task, laneTurn(task, turn, false) ?? recovery, due, managerAddress(task))
     // At the task's own completed turn end, or (S05) this binding's one restart recovery of its lane.
-    followUp({ wakes, facts }, task, laneTurn(task, turn, true) ?? recovery, ownDue, address)
+    followUp({ wakes, facts }, task, laneTurn(task, turn, true) ?? recovery, ownDue, factAddress(task))
   }
   for (const id of Object.keys(wakes)) if (id.startsWith(ID.step) && !current.has(id)) delete wakes[id]
   return isDeepStrictEqual(wakes, doc.wakes) && isDeepStrictEqual(facts, doc.facts) ? doc : { ...doc, wakes, facts }
@@ -671,22 +674,31 @@ function publisher({ store, manager, enqueueForTask, enqueueForProject, warn, se
       // completion, even when another task's close has since replaced doc.closing; recovery (L09) settles it under
       // this original key.
       if (item[COMPLETION.pending] === true) continue
+      // A closed completion outcome is still published under its original key after a later move/deletion sink:
+      // it follows the task to its current owning Project (Default resolves to main at call time).
+      let effective = item
+      if (item.recipient === FACT_RECIPIENT.project && item.closed === true && item.taskIds?.length) {
+        const task = doc.tasks.find((candidate) => candidate.id === item.taskIds[0])
+        if (task !== undefined && task.project_id !== item.projectId) effective = { ...item, projectId: task.project_id }
+      }
       // A queued Project fact whose existing task already moved away is stale: never hand it to the old lane, even in
       // the transitional p_default-without-enqueueForProject fallback that has no core delivery stamp. A vanished
       // task's fact is left to projection obsolescence/discard.
-      if (item.recipient === FACT_RECIPIENT.project && item.projectId && item.taskIds?.length
-        && doc.tasks.some((task) => task.id === item.taskIds[0] && task.project_id !== item.projectId)) {
-        stale.push(item.noticeId)
+      if (effective.recipient === FACT_RECIPIENT.project && effective.closed !== true && effective.projectId && effective.taskIds?.length
+        && doc.tasks.some((task) => task.id === effective.taskIds[0] && task.project_id !== effective.projectId)) {
+        stale.push(effective.noticeId)
         continue
       }
-      busy.add(item.noticeId)
+      busy.add(effective.noticeId)
       // Project facts are grouped per record stamp (projectId + taskId) so one stamped taskId is never applied to
       // another task's event on a shared Project turn end. Main/legacy grouping is unchanged.
-      const stamp = item.recipient === FACT_RECIPIENT.project
-        ? [SCHEDULE.group.project, item.projectId ?? '', item.taskIds?.[0] ?? ''].join(SCHEDULE.group.separator) : ''
-      const id = (item.turn ?? item.noticeId) + stamp
+      // The transitional p_default fallback (no enqueueForProject callback) keeps main's old per-turn batch key.
+      const split = effective.recipient === FACT_RECIPIENT.project
+        && !(effective.projectId === PROJECT.defaultId && typeof enqueueForProject !== 'function')
+      const stamp = split ? [SCHEDULE.group.project, effective.projectId ?? '', effective.taskIds?.[0] ?? ''].join(SCHEDULE.group.separator) : ''
+      const id = (effective.turn ?? effective.noticeId) + stamp
       if (!groups.has(id)) groups.set(id, [])
-      groups.get(id).push(item)
+      groups.get(id).push(effective)
     }
     for (const group of groups.values()) void send(group)
     if (stale.length > 0 && store.canWrite()) void store.change((current) => {
