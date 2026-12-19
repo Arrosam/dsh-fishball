@@ -9,25 +9,30 @@
  * archive/unarchive act only on verified bound non-Default Project sessions through DSH's native
  * registry calls; message delegates to project-message.js's guarded queue write.
  */
-import { freezeMessage } from '@deepseek-ai/dsh-llm'
-import { WAKE_REFUSAL } from 'fishball-shared/wake-source'
+import { randomUUID } from 'node:crypto'
+import { WAKE_ORIGIN, WAKE_REFUSAL } from 'fishball-shared/wake-source'
 import { PROJECT_REFUSAL, PROJECT_SESSION, PROJECT_SESSIONS } from '../../contracts/constants.js'
-import { HOST } from '../events/constants.js'
 import { boardCallerOf } from '../wake-queue/board.js'
 import { NOTICES, observeProducers } from '../wake-queue/notices.js'
-import { digest, wakeRefusal } from '../wake-queue/store.js'
+import { digest, projectTarget, wakeRefusal } from '../wake-queue/store.js'
 import { PROJECT_RECORD, createProjectMessage, projectRecordOf, projectSessionAvailable } from './project-message.js'
 
 export const PROJECT_SESSIONS_MEMBER = Object.freeze({
-  services: Object.freeze({ workspaceRegistry: 'workspaceRegistry', archivedSessions: 'archivedSessionIds', agents: 'agents' }),
+  services: Object.freeze({ workspaceRegistry: 'workspaceRegistry', archivedSessions: 'archivedSessionIds' }),
   registryArchive: 'archiveSession',
   registryUnarchive: 'unarchiveSession',
   /** DSH's native forced archive also stops the Project session's current activity; no custom hook. */
   archiveOptions: Object.freeze({ stopActivity: true }),
   archiveError: Object.freeze({ unavailable: 'archive-unavailable', failed: 'archive-failed', unverified: 'archive-unverified' }),
+  /** Per-transition queue key prefixes: each real archived -> unarchived transition queues once under a fresh cycle id. */
   instructionPrefix: 'fb_project_unarchive_',
-  textBlock: 'text',
-  instructionFailed: 'a project unarchive instruction could not be delivered (%s)',
+  noticePrefix: 'fb_project_unarchived_notice_',
+  /** The non-waking notice a resumed Project session gets when no owner instruction was given (design §6.2). */
+  unarchivedText: 'Project unarchived',
+  /** Queue source for core's Project-lane unarchive instruction/notice occurrences. */
+  source: 'fishball-core-project-sessions',
+  queueUnavailable: 'queue-unavailable',
+  instructionFailed: 'a project unarchive input could not be queued (%s)',
 })
 
 const plain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -129,23 +134,67 @@ export function createProjectSessionsMember(ctx, { handoff, port, mainSessionId,
     }
   }
 
-  /** Optional owner instruction reaches the resumed Project session as one owner message on its next turn. */
-  function deliverInstruction(projectId, sessionId, instruction) {
-    if (!nonBlank(instruction)) return
-    let agents
-    try { agents = ctx.get(services.agents) } catch { return }
-    const live = typeof agents?.get === 'function' ? agents.get(sessionId) : undefined
-    if (live === undefined || typeof live.followup !== 'function') return
+  /**
+   * Durable Project-lane delivery through the wake queue, not live.followup: the resumed Project session may not
+   * be live yet, and a queue record survives until the lane can hand it over. Its delivery stamp names this
+   * Project with no task so the Project lane's standing accepts it. Best effort: a failed queue write is logged
+   * and never turns a successful resume into an unarchive failure.
+   */
+  async function queueProjectRecord(projectId, sessionId, { key, wake, summary }) {
+    if (typeof queue?.enqueue !== 'function') {
+      logger?.warn(PROJECT_SESSIONS_MEMBER.instructionFailed, PROJECT_SESSIONS_MEMBER.queueUnavailable)
+      return
+    }
+    let target
+    try { target = projectTarget(sessionId) } catch (error) {
+      logger?.warn(PROJECT_SESSIONS_MEMBER.instructionFailed, error?.code ?? error?.name ?? typeof error)
+      return
+    }
     try {
-      const id = PROJECT_SESSIONS_MEMBER.instructionPrefix + digest(JSON.stringify([projectId, sessionId, instruction]))
-      const message = freezeMessage({
-        id, role: 'user', content: [{ type: PROJECT_SESSIONS_MEMBER.textBlock, text: instruction }],
-        source: { kind: HOST.userSource },
+      await queue.enqueue({
+        origin: WAKE_ORIGIN.plugin,
+        target,
+        source: PROJECT_SESSIONS_MEMBER.source,
+        key,
+        wake,
+        summary,
+        payloadRef: { projectId },
+        delivery: { projectId, taskId: null },
       })
-      live.followup(message)
     } catch (error) {
       logger?.warn(PROJECT_SESSIONS_MEMBER.instructionFailed, error?.code ?? error?.name ?? typeof error)
     }
+  }
+
+  /**
+   * A nonblank owner instruction is one waking Project-lane occurrence with the exact instruction text; without
+   * one (absent or blank), the resumed Project session gets one non-waking 'Project unarchived' context notice
+   * that rides its next natural step. `cycle` is a fresh per archived -> unarchived transition identity, so a
+   * later archive/unarchive cycle queues its input again while retries of one transition never duplicate it.
+   */
+  function deliverUnarchiveInput(projectId, sessionId, instruction, cycle) {
+    if (nonBlank(instruction)) {
+      return queueProjectRecord(projectId, sessionId, {
+        key: PROJECT_SESSIONS_MEMBER.instructionPrefix + digest(JSON.stringify([projectId, sessionId, instruction, cycle])),
+        wake: true,
+        summary: instruction,
+      })
+    }
+    return queueProjectRecord(projectId, sessionId, {
+      key: PROJECT_SESSIONS_MEMBER.noticePrefix + digest(JSON.stringify([projectId, sessionId, cycle])),
+      wake: false,
+      summary: PROJECT_SESSIONS_MEMBER.unarchivedText,
+    })
+  }
+
+  /** One Project's unarchive transitions run in order so a double request sees the first's archive transition. */
+  const unarchiving = new Map()
+  function serializeUnarchive(projectId, work) {
+    const previous = unarchiving.get(projectId) ?? Promise.resolve()
+    const run = previous.catch(() => undefined).then(work)
+    const tracked = run.catch(() => undefined).finally(() => { if (unarchiving.get(projectId) === tracked) unarchiving.delete(projectId) })
+    unarchiving.set(projectId, tracked)
+    return run
   }
 
   const member = Object.freeze({
@@ -196,47 +245,52 @@ export function createProjectSessionsMember(ctx, { handoff, port, mainSessionId,
       const { projectId, ids } = checked
       const primary = primaryBinding(projectId)
       if (primary.failure) return primary.failure
-      const sessions = boundProjectSessions(primary.held, ids)
-      const registry = registryOf()
-      if (typeof registry?.[PROJECT_SESSIONS_MEMBER.registryUnarchive] !== 'function') {
-        return failure(PROJECT_SESSIONS_MEMBER.archiveError.unavailable, projectId)
-      }
-      if (typeof handoff?.checkReopen !== 'function' || typeof handoff?.resumeReopen !== 'function') {
-        return failure(PROJECT_SESSION.reopenError.unavailable, projectId)
-      }
-      // Fail closed on the stored log/credential BEFORE any archive state changes (P1 checkReopen).
-      try { await handoff.checkReopen({ projectId, sessionId: primary.record.sessionId }) }
-      catch (error) { return failure(reopenCodeOf(error), projectId) }
-      const before = registryArchived()
-      if (!Array.isArray(before)) return failure(PROJECT_SESSIONS_MEMBER.archiveError.failed, projectId)
-      const wasArchived = sessions.filter((sessionId) => before.includes(sessionId))
-      const unarchived = []
-      for (const sessionId of sessions) {
-        try {
-          await registry[PROJECT_SESSIONS_MEMBER.registryUnarchive](sessionId)
-          unarchived.push(sessionId)
-        } catch {
+      return serializeUnarchive(projectId, async () => {
+        const sessions = boundProjectSessions(primary.held, ids)
+        const registry = registryOf()
+        if (typeof registry?.[PROJECT_SESSIONS_MEMBER.registryUnarchive] !== 'function') {
+          return failure(PROJECT_SESSIONS_MEMBER.archiveError.unavailable, projectId)
+        }
+        if (typeof handoff?.checkReopen !== 'function' || typeof handoff?.resumeReopen !== 'function') {
+          return failure(PROJECT_SESSION.reopenError.unavailable, projectId)
+        }
+        // Fail closed on the stored log/credential BEFORE any archive state changes (P1 checkReopen).
+        try { await handoff.checkReopen({ projectId, sessionId: primary.record.sessionId }) }
+        catch (error) { return failure(reopenCodeOf(error), projectId) }
+        const before = registryArchived()
+        if (!Array.isArray(before)) return failure(PROJECT_SESSIONS_MEMBER.archiveError.failed, projectId)
+        const wasArchived = sessions.filter((sessionId) => before.includes(sessionId))
+        const transition = before.includes(primary.record.sessionId)
+        const unarchived = []
+        for (const sessionId of sessions) {
+          try {
+            await registry[PROJECT_SESSIONS_MEMBER.registryUnarchive](sessionId)
+            unarchived.push(sessionId)
+          } catch {
+            await restoreArchived(registry, unarchived.filter((id) => wasArchived.includes(id)))
+            return failure(PROJECT_SESSIONS_MEMBER.archiveError.failed, projectId)
+          }
+        }
+        const after = registryArchived()
+        if (!Array.isArray(after) || sessions.some((sessionId) => after.includes(sessionId))) {
           await restoreArchived(registry, unarchived.filter((id) => wasArchived.includes(id)))
           return failure(PROJECT_SESSIONS_MEMBER.archiveError.failed, projectId)
         }
-      }
-      const after = registryArchived()
-      if (!Array.isArray(after) || sessions.some((sessionId) => after.includes(sessionId))) {
-        await restoreArchived(registry, unarchived.filter((id) => wasArchived.includes(id)))
-        return failure(PROJECT_SESSIONS_MEMBER.archiveError.failed, projectId)
-      }
-      let resumeCode
-      try { await handoff.resumeReopen({ projectId, sessionId: primary.record.sessionId }) }
-      catch (error) { resumeCode = reopenCodeOf(error) }
-      if (resumeCode !== undefined) {
-        // L07/L08 discipline: a failed explicit resume must not leave an archive lifted with no live session.
-        await restoreArchived(registry, wasArchived)
-        return failure(resumeCode, projectId)
-      }
-      if (typeof request.instruction === 'string') {
-        deliverInstruction(projectId, primary.record.sessionId, request.instruction)
-      }
-      return Object.freeze({ ok: true, projectId, sessions: Object.freeze(sessions) })
+        let resumeCode
+        try { await handoff.resumeReopen({ projectId, sessionId: primary.record.sessionId }) }
+        catch (error) { resumeCode = reopenCodeOf(error) }
+        if (resumeCode !== undefined) {
+          // L07/L08 discipline: a failed explicit resume must not leave an archive lifted with no live session.
+          await restoreArchived(registry, wasArchived)
+          return failure(resumeCode, projectId)
+        }
+        // Only a real archived -> unarchived transition queues input; a retry of an already unarchived Project
+        // sends nothing new, while a later archive cycle gets a fresh occurrence identity.
+        if (transition) {
+          await deliverUnarchiveInput(projectId, primary.record.sessionId, request.instruction, randomUUID())
+        }
+        return Object.freeze({ ok: true, projectId, sessions: Object.freeze(sessions) })
+      })
     },
     /** Read-only Project session standing for the board (null for unknown or Default). */
     standing(projectId) {
