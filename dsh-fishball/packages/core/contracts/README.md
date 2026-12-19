@@ -225,13 +225,17 @@ same in standalone and hosted mode, and no plugin injects a section into it.
 - **Guarded rows:** the ten session-creating rows and `dsh-instance`.
 - **Shipped presets:** `preset-standard`, `preset-ptc`, `preset-cordis` and `preset-minimal` are
   switched off, not deleted. They are the same on both SDKs.
-- **Offered preset:** `fishball`, the default and the only DSH-shipped one left. An amenity may add
-  its own (fishball-consultant's tool-less consultant preset), which DSH lists too.
+- **Offered presets:** `fishball`, the default and the only DSH-shipped one left; Fishball's own
+  `fishball-task` (used by task sessions when automatic task sessions are opted in) and
+  `fishball-project` (used by each non-Default Project session); and an amenity's own
+  (fishball-consultant's tool-less consultant preset), which DSH lists too.
 - **Policy:** sandbox `read-only`; approval `ask`; permission
   presets `[read-only]`, default `read-only`.
 - **Manager tools:** expected host tools `read`, `read_image` and `working_directory`.
   The main session also keeps DSH's native `ask_user_question` (DESIGN §41.2 Q1); a task session's
-  root (`fishball-core/task-tool-registry`) denies it.
+  root (`fishball-core/task-tool-registry`) denies it, and a Project session's root
+  (`fishball-core/project-tool-registry`) denies it plus the local-effect tools (`write`, `edit`,
+  `apply_patch`, shell/terminal), keeping Project sessions read-only with `read`/`read_image` only.
 - **Reorder:** `moved`, `unchanged` or `failed` (PROPOSED), once per DSH. Core never moves itself
   back.
 - **Leftover sessions** are archived (`workspaceController.archiveSession`). That is X-MIG's
@@ -239,8 +243,11 @@ same in standalone and hosted mode, and no plugin injects a section into it.
 
 ## Fishball’s own question cards
 
-The manager-only `ask_user({questions: [{id, question, header?, options?: [{label, description?}], multi_select?}]})`
-returns `{cardId}` after local persistence, not after an answer. `multi_select: true` allows
+Fishball's `ask_user({questions: [{id, question, header?, options?: [{label, description?}], multi_select?}]})`
+returns `{cardId}` after local persistence, not after an answer. It is available to main (unprefixed
+cards), each Project session (Project-issued cards scoped to its own Project/subtree; never C06
+high-risk proof — a Project card is refused `user-approval-project-card`) and each task session
+(behind its bound `taskId`). `multi_select: true` allows
 several options (`selected` lists them all); a misnamed `multiSelect` is refused, other unknown
 fields are dropped. Owner-only cards use the
 `asks` page-stream topic. The wire card groups the remaining questions under the
@@ -249,7 +256,7 @@ answer route accepts one send `{cards: [{cardId, answers}]}`: for each card any 
 its still-pending questions, all or nothing (a question already answered, queued or withdrawn
 refuses the whole send). The older `{cardId, answers}` body is a send of one card. Each accepted
 send queues ONE ordinary user-role message for all its cards (the user, 2026-11-30), whose envelope
-is `{cards: [{cardId, answers: [{id, selected, custom?}]}]}`, cards in send order and answers in question order. A skip has no selection or custom text. Unanswered rows remain pending. The send is steered to the manager as an ordinary user message;
+is `{cards: [{cardId, answers: [{id, selected, custom?}]}]}`, cards in send order and answers in question order. A skip has no selection or custom text. Unanswered rows remain pending. The send is steered to the issuing Session's own lane (main, Project lane, or task lane; `p_default` resolves to main at call time) and the deck frame carries `projects`/`projectSessions`/`viewers` so main sees all cards and a Project conversation its own-plus-descendants subtree (task conversations none);
 one DSH does not deliver returns its questions with the answers (`returnedAnswers` on the card). There is no connector RPC, remote offer, or target epoch for this flow.
 One answer may carry an option and the user's note (`custom`) together; a single-choice answer
 selects at most one option. A question may set `choiceRequired: true` (text with no option is refused,

@@ -25,7 +25,8 @@ This is the Fishball component’s documentation index. See the [monorepo README
 - [planning/v3-multi-dsh.md](<planning/v3-multi-dsh.md>): PLAN-MULTI, several DSH targets.
 - [planning/v3-tasks.md](<planning/v3-tasks.md>): the V3 task table.
 - [package-layout.md](<package-layout.md>): the packages, their folders and the rules between them.
-- [plugins/fishball-taskboard.md](<plugins/fishball-taskboard.md>): the task board's design.
+- [plugins/fishball-taskboard.md](<plugins/fishball-taskboard.md>): the task board's contract (v4, PS1 Project sessions, task/Project tools, wakes, Project UI).
+- [../../docs/design/project-session/README.md](<../../docs/design/project-session/README.md>): PS1 Project sessions design and implementation status (Main → Project session → Task session).
 - [spikes/](<spikes/>): the V3 spikes S6, S7b and S7c.
 - [../SMART-PROMPT.md](<../SMART-PROMPT.md>): the original brief.
 

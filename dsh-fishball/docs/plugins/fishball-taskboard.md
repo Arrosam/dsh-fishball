@@ -1,32 +1,55 @@
-# `fishball-taskboard`: Fishball's task board, with Projects, task-scoped sessions and wakes
+# `fishball-taskboard`: Fishball's task board, with Projects, Project sessions, task-scoped sessions and wakes
 
 Status: Task Board v4 (2026-12-09, `design/taskboard-v4`), the owner-approved
 [v4 design](<../../../docs/design/taskboard-v4/README.md>) (its "Owner's final answers" and "Decisions taken in
 the build" win) on the [v3 design](<../../../docs/design/taskboard-v3/README.md>) and the
 [task-scope proposal](<../proposals/task-scopes/README.md>). Package, folder and row keep the name
-`fishball-taskboard` (`amenities/taskboard`).
+`fishball-taskboard` (`amenities/taskboard`). PS1 Project sessions
+([design](<../../../docs/design/project-session/README.md>)) are implemented through the
+current staging: Project creation/start and handoff, Project-role board/chat surfaces, Project
+routing and review rows, Project page/Home/icon/archive UI, Fishball-styled Project
+conversation and the default-off `taskSessions` switch (CANCEL-IMPL). The W16/TBROUTE items —
+the owner start route, publishing a board frame after archive/unarchive, and the durable
+unarchive instruction/non-waking notice — are not yet implemented and are listed under
+"Not yet in staging" below. W17b updates this contract for them after W16 lands.
 
 ## 1. What it is
 
-- **One board, Fishball's own.** One durable board per Fishball profile. Its tools, guide and memo
-  restore exist only in the Fishball manager's scope (`manager.registerSetup`). No other DSH session
-  has a board, a tool, a tab or a judge. Without a compatible `fishballInstance` (apiVersion 2) the
-  row is inert: no tools, no timers, no model calls, and its routes answer 503 `board-unavailable`.
+- **One board, Fishball's own.** One durable board per Fishball profile. Its coordinator tools,
+  all-Project index, guide and memo pad exist in the Fishball manager's main scope
+  (`manager.registerSetup`); a non-Default Project gets its own Project session
+  (`manager.registerProjectSetup`) with own-Project board tools and a Project-filtered guide and
+  live context; a task session (only when automatic task sessions are enabled or a task already
+  has its Session) gets only its own-card operations. No other DSH session has a board tab or
+  judge. Without a compatible `fishballInstance` (apiVersion 2) the row is inert: no tools, no
+  timers, no model calls, and its routes answer 503 `board-unavailable`.
 - **Projects.** Tasks are flat; each lives in exactly one Project, a board folder (not a DSH working
   directory). Projects nest without a depth limit and own no status, worker, review, hook or wake.
-  Dependencies between tasks are block hooks by task ID, never containment.
-- **Sessions under tasks.** Fishball attaches managed sessions to tasks (`taskboard_attach`). A
-  session is identified by `(targetId, endpointEpoch, sessionId)`: core's local target id and epoch
-  and the remote root session id. Each session may be attached to only one live task.
+  Each non-Default Project carries a built-in SVG `icon` (default `folder`), a reserved 1:1 Project
+  session (`projectSessionId`), its start status, and one immutable first brief for that session;
+  `archived` and `running` are live read views (DSH's archive list and the live Agent), never
+  stored Project fields. Default Project has no separate Project session: main is its root Project
+  session. Dependencies between tasks are block hooks by task ID, never containment.
+- **Sessions under tasks.** Fishball attaches managed worker sessions to tasks
+  (`taskboard_attach`). A worker session is identified by `(targetId, endpointEpoch, sessionId)`:
+  core's local target id and epoch and the remote root session id. Each worker session may be
+  attached to only one live task. Separately, the old split's automatic task session per card is
+  off by default (`taskSessions: false`, §2 "Automatic task sessions"): without opt-in a task is a
+  board card with no task session of its own.
 - **Two task kinds** (v4, the owner 2026-12-09). A **work** task is worked by sessions. A **watching**
   task keeps monitoring something that keeps happening; each time its watch fires, its own task
-  Session is told why and takes its reaction (A04). There is no backlog status: `todo` and the
+  Session is told why and takes its reaction (A04). With automatic task sessions off a watching
+  task has no task Session and cannot be armed. There is no backlog status: `todo` and the
   `watching` status of a work task are gone.
 - **Host-enforced statuses** (§3.1). No model approves or infers a transition.
-- **Wakes** (§5): no status is passive. Unattended In progress work, unlocked blocks, watching tasks
-  with no arm, and the owner's instructions wake Fishball; a fired watch notice goes to its own
-  task Session alone (A04). Every condition keeps waking Fishball after each of its turns until it
-  is resolved. Routines and wake limits are removed.
+- **Wakes** (§5): no status is passive. Unattended work and unlocked blocks wake the owning
+  Project manager: the non-Default Project's Project session, or main as root Project session for
+  Default tasks. A watching task with no arm wakes its owning manager; a fired watch notice goes
+  to that task's own Session alone (A04) when it has one. Final-approval completion, owner Drop,
+  manager follow-ups and task moves of a Default task wake main; the same manager-level facts of a
+  non-Default task wake only its owning Project session, never main (owner decisions 1 and 2,
+  2026-12-19). Every condition keeps waking its owning manager after each of its turns until it is
+  resolved. Routines and wake limits are removed.
 - **Auto-update model = step judge** (§7): when an attached session of a procedure step with auto-judge
   instructions returns, one request to the model the owner picked from Fishball's own DSH must answer with one
   `step_transition` call (done, redo or unsure). Task statuses stay host rules; it writes no notes.
@@ -53,22 +76,34 @@ The stored value:
   wakes:  { [taskId]: WakeState },  // last wake, dependency observation and standing owner instruction
   stops:  '<managerSessionId>|<seq>' | null,  // the last manager stop that carried a wake (one wake per stop)
   heldStop: same | null,            // a stop that arrived while delivery was held; used when it opens
-  outbox: [{noticeId, taskIds, text, wake, …}],  // reserved notices until core accepts them (same dedupe key on retry)
+  facts?: { [noticeId]: Fact },     // derived board facts/notices until core accepts them (same dedupe key on retry;
+                                    // the legacy pre-queue `outbox` is imported once and retired)
   receipts: string[],               // return receipts already handled (dedupe across restarts; latest 64)
   paused: null | { reason: 'owner-stop', at },// owner Stop of Fishball latches automatic delivery
   updater: { model: null | { provider, model } },
   timeZone: string | null,          // owner's IANA zone (last sent by the owner's page), else the host's
-  deletion: null | Claim,           // a Project deletion in flight; fences its members, resumed after restart
+  deletion: null | Claim,           // a Project deletion in flight; fences its members, resumes after restart, and snapshots
+                                    // the subtree's project_session_ids (and procedures) when confirmed
   closing: null | { taskId, step, overtaken, sessions: [{taskId, bindingId, sessionId, targetId, outcome}],
                      phase?: 'closing', taskSessionId?: string | null, generation?: number, at?: number },
                                     // L00: a whole-task close's early marker (phase 'closing', binding/generation covered) before
                                     // its first stop; the close journal between detach and record commit (§3.1); reported once after a restart
   deletions: [{token, deleted}],    // finished deletion receipts (latest 64), so a replayed confirm repeats its receipt
+  ownerReopens?: [{submissionId, taskId, sessionId, expectedVersion, instruction, noticeId}], // U13a first-message reopen receipts
+  closings?: Closing[],              // L09 displaced unfinished close journals
   handoffs?: HandoffRequest[],       // S04a card-creation handoff journal (optional; not part of revision): incomplete requests are never pruned
   reset: null | { at },             // the one-time alpha reset ran (§8)
   migration: { from: 'v3_2' | null, at, report?, backup? },  // the one-time v3.2 → v4 migration ran (§8)
   activity: { [taskId]: Activity[] } }  // Activity = {at, kind, text}; latest 20 per task, newest first
-Project = { id: 'p_default' | 'p_<uuid>', name, parent_project_id: string | null }   // null: a root under Home
+Project = { id: 'p_default' | 'p_<uuid>', name, parent_project_id: string | null,  // null: a root under Home
+            icon?: 'folder'|'flag'|'rocket'|'book'|'wrench'|'flask',  // legacy records without one resolve to 'folder' on read
+            projectSessionId?: 'session-fishball-project-<digest>',   // reserved on creation, bound once; absent for legacy/Default
+            projectSessionStatus?: 'starting' | 'active' | 'start-failed',
+            brief?: { goal, criteria, background, ownerWords: ContentBlock[], messageId, createdAt, attachments?: [] },
+            projectHandoff?: { requestId, state: 'reserved'|'bound'|'queued'|'admitted'|'failed', lastError? } }
+            // p_default never stores the session group above: main is its root Project session.
+            // Project view entries add live fields icon (resolved), projectSessionId, projectSessionStatus,
+            // archived (DSH archivedSessionIds / core capability) and running (live Agent), plus direct/subtree counts.
 Task    = { id: 't_<uuid>', kind: 'work' | 'watching', project_id, title, note, status, version, createdAt, updatedAt,
             blockedReason?: 'waiting_for_owner', block?, review?, procedure?,
             additions?: [{ id: 'ad_<uuid>', text, at }],  // ordered requirement additions after the brief (B06)
@@ -91,7 +126,13 @@ A fresh board holds one Project, `p_default` named **Default Project**, at Home;
 ID and never deleted. Project names are trimmed NFC text of 1–200 code points, without `/`, not `.` or
 `..` and not an ID spelling (`p_default`, `p_<uuid>`); siblings (roots included) have unique,
 case-sensitive names. A path joins the names from Home with `/` (`Work/Fishball`, no leading slash)
-and is derived, never stored: a rename changes descendants' paths and nothing else.
+and is derived, never stored: a rename changes descendants' paths and nothing else. `icon` is one
+of the six built-in IDs `folder`, `flag`, `rocket`, `book`, `wrench`, `flask` (`PROJECT_ICONS`;
+default `folder`; unknown is `invalid-input` field `icon` on routes/tools; older records without
+one read as `folder` without a migration write). A non-Default Project created with a session
+group stores its reserved Project-session id, `starting`/`active`/`start-failed` status, brief and
+single handoff record; a legacy non-Default Project has none of them and a partial/corrupt group
+is refused.
 
 Ordinary edits and automatic note updates apply directly. An explicit move to `awaiting_review`
 files one review on the task with what the owner is accepting and how they can verify it. The
@@ -122,12 +163,12 @@ board that had ever held 500 tasks refused every add.
 
 ### Automatic task sessions (`taskSessions`, default off)
 
-The owner-approved CANCEL-IMPL setting `taskSessions` (boolean, volatile, default `false`) turns the old "split" behavior back on when explicitly set `true`: every new card is handed off to its own Fishball task session (S04/S04a, with the `handoffs` journal; the disabled handoff code is not used). With the default `false`, `taskboard_add` commits cards only and returns each created card with `handoff: {ok: false, code: 'task-sessions-disabled'}` (no `taskSessionId`, no reserve/ensure call, no journal entry, no brief and no tasks folder); `recoverHandoffs` is a no-op, including for an incomplete journal left by an earlier run. The old code paths stay for opt-in. Prompts and tool copy describe the default-off mode truthfully (a new task is a board card only; a watching task gets no session and cannot be armed while off). Project sessions (PS1) are unchanged and work whether or not task sessions are on.
+The owner-approved CANCEL-IMPL setting `taskSessions` (boolean, volatile, default `false`) turns the old "split" behavior back on when explicitly set `true`: every new card is handed off to its own Fishball task session (S04/S04a, with the `handoffs` journal; the disabled handoff code is not used). With the default `false`, `taskboard_add` commits cards only and returns each created card with `handoff: {ok: false, code: 'task-sessions-disabled'}` (no `taskSessionId`, no reserve/ensure call, no journal entry, no brief and no tasks folder); `recoverHandoffs` is a no-op, including for an incomplete journal left by an earlier run. The old code paths stay for opt-in; a task that already carries a committed `taskSessionId` keeps its bound Session under the split's own-card/wake rules. Prompts and tool copy are built at agent setup/remount from the live setting and describe the default-off mode truthfully (a new task is a board card only; a watching task gets no session and cannot be armed while off). Project sessions (PS1) are unchanged and work whether or not task sessions are on; main's read-only tool policy predates the split and stays read-only, and Project sessions are read-only too.
 
 A closed task is **referenced**, so never pruned, while: an open task or its current procedure step
 carries a dependency block on it (pending or already unlocked); an armed `taskDone` watch names it; it
 has an active binding; it is the close journal's task (`closing`, also in the commit that clears it); a
-Project deletion's claim holds it; a queued outbox notice names it; or this very write closed it (a
+  Project deletion's claim holds it; a queued board fact/notice names it; or this very write closed it (a
 close's reply always finds its task). A saved hook is **referenced** while any task's `watch` (armed, or
 fired and still on its watching task) names its ID. Pruning is derived bookkeeping applied after
 the deletion fence, like the dependency latch, and never runs on a no-op change.
@@ -139,12 +180,12 @@ Each active binding has a **state**, never stored as a task status:
   (`running` true) or any of its direct subagents running (`runningSubagents` above 0): the same
   source and the same rule as the sidebar's running list (fishball-shared `sessionRunning`, DSH's
   spinner rule, 2026-11-29). A root whose own turn ended while its subagents still work stays
-  `running`, so it holds its task `in_progress` and does not wake Fishball; a connector without
+  `running`, so it holds its task `in_progress` and does not wake the owning manager; a connector without
   `runningSubagents` reads 0;
 - `waiting` (2026-11-30): the summary's `pendingInteraction` is true: the session waits on the owner
   (a question, plan review or permission prompt; fishball-shared `sessionWaiting`). Waiting beats
   running, as DSH's amber warning dot beats its spinner (Rows.tsx `sessionStatuses`), so such a
-  session is never also `running`. It holds its tasks `blocked` (§3.1 rule 0) and never wakes Fishball,
+  session is never also `running`. It holds its tasks `blocked` (§3.1 rule 0) and never wakes the owning manager,
   which gets the question through its normal channel;
 - `idle`: connected, still managed by this Fishball, not running or waiting (or its `turn-finished` was just seen);
 - `unknown`: the target is not connected, its epoch retired, or no answer yet.
@@ -155,24 +196,35 @@ endpoint epoch. A missing target or a failed read proves nothing; the binding st
 The owner's Drop and a Project deletion close a task's bindings with `dropped`; any other close uses
 `closed` (§3.1); `taskboard_detach` closes one with `detached`.
 
-## 3. Tools (Fishball's manager scope only)
+## 3. Tools by role (main, Project and task)
 
 A refusal is the returned value `{ok: false, code, field?, …}`; tools never throw. Every successful write
 returns the new `revision`. An unknown key is refused first, before any other check, as
 `invalid-input` naming it (`tasks[i].<key>` for an item): the removed `parentId`, `subtasks` and
 `progress` are refused even as `null`, `[]` or `0`. A refused call changes nothing (no revision, no wake).
 
+**Main's registered tools (11).** The coordinator tools `taskboard_read`, `taskboard_project`
+(`create`/`start` only; `rename`/`list`/`delete` are refused `project-not-allowed`), `taskboard_project_message`
+(main only), `taskboard_memo` (main only), plus the Default-pinned own-Project entries
+`taskboard_add`, `taskboard_update`, `taskboard_append`, `taskboard_attach`, `taskboard_detach`,
+`taskboard_procedure` and `taskboard_step` (the same operations and rules as a Project session, with the
+trusted scope pinned to `p_default`). Main has **no** `taskboard_write_watch_hook` and no owner-decision tool.
+
 | Tool | Parameters | Success |
 |---|---|---|
-| `taskboard_read` | `taskIds?` (subset), `project?` (ID or exact path) | `{ok, revision, managerSessionId, timeZone, now, paused, updater, targets:[{targetId, name, state}], unassigned:[{targetId, sessionId, title, state}], unfinished, memos, watchHooks, defaultProjectId, projects, home, scope?, tasks:[TaskView]}` (`home`: the Home scope's counts per status, every task on the board) |
-| `taskboard_add` | `tasks` (1+ `{title, goal, criteria, background, note?, status, block?, procedure?, kind?}`), `project?` (ID or exact path) | `{ok, revision, project:{id, project_path}, created:[{id, title, project_id, handoff}]}` (`handoff`: `{ok: true, taskSessionId}` or `{ok: false, code}`, Add below) |
-| `taskboard_update` | `id`, `expectedVersion?`, and either edits (`title, note, status, block?, review?, watch?, procedure?`) or a move (`project_id` alone); `watch` only with `status: watching` on a watching task (a re-arm), else `invalid-input` field `watch`; that re-arm is the card's own task Session's alone (A02), so main's is `task-not-owned`, checked before the write and again in it | `{ok, revision, task}` |
-| `taskboard_append` | `id`, `text`, `expectedVersion?` (B06): append one requirement addition in order; the brief, owner words and note are never replaced | `{ok, revision, addition, task}` |
-| `taskboard_project` | `action`: `create {name, parent_project_id?}`, `rename {id, name}`, `list`, `delete {id, confirm_token?}` | see Projects below |
-| `taskboard_memo` | `id?`, `text?`, `delete?`: no `id` adds a memo (`text`); `id` + `text` replaces its text; `id` + `delete: true` deletes it | `{ok, revision, memo}`; a delete answers `{ok, revision, deleted: id}` |
-| `taskboard_attach` | `taskId`, `sessionId`, `target?` (targetId or target name; optional when exactly one target is connected), `expectedVersion?` | `{ok, revision, bindingId, sessionState, from, to}` |
+| `taskboard_read` | main: `taskIds?` (subset), `project?` (ID or exact path); Project session: `taskIds?` (own direct tasks only), `project?` (own Project ID or exact path; any other is `project-not-owned`) | main: `{ok, revision, managerSessionId, timeZone, now, paused, updater, targets:[{targetId, name, state}], unassigned:[{targetId, sessionId, title, state}], unfinished, memos, watchHooks, defaultProjectId, projects:[{id, name, parent_project_id, project_path, icon, projectSessionId, projectSessionStatus, archived, running, direct, subtree}], procedures, home, scope?, tasks:[TaskView]}`; Project session: `{ok, revision, timeZone, now, paused, targets, defaultProjectId, projects:[own + descendant entries], procedures:[available to own Project], scope:{project, direct, subtree}, tasks:[own direct TaskView]}` (no memos, watchHooks, unassigned, home or other Projects' tasks) |
+| `taskboard_add` | `tasks` (1+ `{title, goal, criteria, background, note?, status, block?, procedure?, kind?}`), `project?` (main: omitted or `p_default`/its path only, anything else `project-not-owned`; Project session: own Project ID/path or omitted, anything else `project-not-owned`) | `{ok, revision, project:{id, project_path}, created:[{id, title, project_id, handoff}]}` (`handoff`: `{ok: true, taskSessionId}` with `taskSessions: true`, else `{ok: false, code: 'task-sessions-disabled'}`, Add below) |
+| `taskboard_update` | `id`, `expectedVersion?`, and either edits (`title, note, status, block?, review?, watch?, procedure?`) or a move (`project_id` alone); `watch` only with `status: watching` on a watching task (a re-arm), else `invalid-input` field `watch`; that re-arm is the card's own task Session's alone (A02), so main's/Project's is `task-not-owned`, checked before the write and again in it | `{ok, revision, task}`; a close move also carries `sessions` / `taskSession` where defined |
+| `taskboard_append` | `id`, `text`, `expectedVersion?` (B06): append one requirement addition in order; the brief, owner words and note are never replaced | `{ok, revision, addition, task}` (a card with no task Session queues no task wake; with `taskSessions` off that is every new card) |
+| `taskboard_project` | main only: `action: "create" {name, parent_project_id?, icon?, goal, criteria, background}`, or `action: "start" {id, icon?, goal?, criteria?, background?}`; `rename`/`list`/`delete` are refused `project-not-allowed`; a Project session gets a refusal-only entry answering `project-not-allowed` | `{ok, revision, project:<Project view entry>, session:{sessionId, status}, handoff:{ok:true, sessionId} | {ok:false, code}}`; see Projects/Project sessions below |
+| `taskboard_project_message` | main only: `project` (ID or exact path), `text` (nonblank, exact text kept) | `{ok: true, project:{id, project_path}, sessionId, state: "queued"}`; see Project sessions below |
+| `taskboard_memo` | main only: `id?`, `text?`, `delete?`: no `id` adds a memo (`text`); `id` + `text` replaces its text; `id` + `delete: true` deletes it | `{ok, revision, memo}`; a delete answers `{ok, revision, deleted: id}` |
+| `taskboard_attach` | `taskId`, `sessionId`, `target?` (targetId or target name; optional when exactly one target is connected), `expectedVersion?`, `stepId?` | `{ok, revision, bindingId, sessionState, from, to}` |
 | `taskboard_detach` | `taskId`, `bindingId` | `{ok, revision, closed: bool}` |
-| `taskboard_write_watch_hook` | `instruction`, `taskId?` (arm or re-arm that watching task: only its own task Session may, A02, so main's is `task-not-owned` before the subagent starts), `sourceTaskId?` (with `taskId`) | `{ok, revision, hook, task?}` (§3 Saved watches) |
+| `taskboard_procedure` | `action: list {project?} | create {name, stages, project_id?} | update {id, expectedVersion, name?, stages?} | delete {id}` | a Project session (and main's `p_default` scope) lists only procedures available to its own Project (own + ancestors + global), creates only its own Project's procedure, and updates/deletes only its own Project's procedures; foreign/global/ancestor are `project-not-owned` |
+| `taskboard_step` | `taskId`, `stepId?`, `action: done | skip | redo | block | revise`, `expectedVersion?`, `review?`, `note?`, `block?`, `stages?` | the existing step rules, scoped to own direct tasks (`task-not-in-project` for a foreign/missing task; `revise` only on its own task copy) |
+
+`taskboard_project_message` is listed in its own row above and detailed under Project sessions.
 
 TaskView = Task (with `kind`) + `project_path`, `sessions:[{bindingId, targetId, endpointEpoch, sessionId, title, state, lastReport?}]`,
 `latestReport?` (the task's own published latest report, absent until one is published),
@@ -183,9 +235,9 @@ unknown session locks the status), `wake: {state, reason, nextAt?, lastAt?}` (`s
 `waiting-for-owner` while an attached session waits, the card's "Waiting for you"; `reason` is the
 state; `delivery: 'unconfirmed'` while a reserved wake was not accepted by core), `activity`.
 `projects` lists every Project in preorder (parent first, siblings in creation order), empty and
-completed ones included: `{id, name, parent_project_id, project_path, direct, subtree}`, where
-`direct` and `subtree` count tasks by each of the six statuses, the five work statuses and `watching` (subtree: the Project and all its
-descendants). `unassigned` lists the managed sessions the connected targets list now that are
+completed ones included: `{id, name, parent_project_id, project_path, icon, projectSessionId, projectSessionStatus, archived, running, direct, subtree}`, where
+`direct` and `subtree` count tasks by each of the seven statuses, the five work statuses and `watching` (subtree: the Project and all its
+descendants). `archived` and `running` are live read state (DSH `archivedSessionIds` / the live Project Agent), never stored on the Project. `unassigned` lists the managed sessions the connected targets list now that are
 attached to no task (shown, never turned into tasks). `unfinished` counts tasks not `done`/`dropped`.
 
 - **Read** without `project` returns the whole board. With `project` it returns only the tasks whose
@@ -193,7 +245,7 @@ attached to no task (shown, never turned into tasks). `unfinished` counts tasks 
   `scope: {project:{id, project_path}, direct, subtree}`; memos, targets, unassigned and watch hooks
   are not filtered.
 - **Add** puts the whole batch in one Project. Only an omitted `project` selects Default Project;
-  `null`, `''` or a non-string is `invalid-input`. A miss is `PROJECT_NOT_FOUND` (field `project`)
+  `null`, `''` or a non-string is `invalid-input`. A miss is `project-not-found` (field `project`)
   with `near_matches:[{id, project_path}]`, the children of the longest exactly matching prefix (Home
   when none); no folder is ever created. The whole batch is validated before anything is written,
   and one refused item refuses it all. Creation rules (v4):
@@ -209,7 +261,9 @@ attached to no task (shown, never turned into tasks). `unfinished` counts tasks 
   - `kind` is omitted or `"work"` (a work task), or `"watching"` (split task A01): a watching task created with
     no arm, no saved hook and no subagent (`goal`, `criteria` and `background` are required as for work; its `note`
     is its reaction). Any other value is `invalid-input` field `tasks[i].kind`. It is armed afterwards (§3 Saved
-    watches); until then it is an unarmed watching task (§5).
+    watches); until then it is an unarmed watching task (§5). With automatic task sessions off it has no
+    task Session and cannot be armed (`taskboard_watch_own` is a task-role tool), so it stays an unarmed
+    watching task that wakes its owning manager until dropped or task sessions are opted in.
   - `procedure` is allowed with any status (§9); a watching task's stays unopened until its watch fires.
   - **Handoff (split tasks S04/S04a; only with `taskSessions: true`).** With the default-off setting (§2
     Automatic task sessions) none of this journal/handoff runs and each created card answers `handoff:
@@ -243,9 +297,18 @@ attached to no task (shown, never turned into tasks). `unfinished` counts tasks 
     of any later or restored input until the admitted history credential clears it; S04's one-shot `create`
     remains the fallback when core has no `reserve`/`ensure`.
 - **Move** is exactly `{id, project_id, expectedVersion?}`; `project_id` with any other edit field is
-  `invalid-input` naming that field. `project_id` must be an existing Project ID (a path is
-  `PROJECT_NOT_FOUND`). Same destination is a no-op. A move changes only `project_id`, `version` and
-  `updatedAt`: status, bindings, review, block or watch arm and pending notices stay; no session call, no wake.
+  `invalid-input` naming that field. Only the task's current owning manager (its Project session, or main
+  for a Default task) may move a direct own-Project task; a foreign/missing task is `task-not-in-project`
+  before any change. `project_id` must be an existing Project ID (a path is `project-not-found`); a
+  destination under deletion is `project-deleting`; an archived Project is `project-archived`; a
+  legacy/starting/start-failed destination or one without a bound active Project session is
+  `project-session-unavailable`; Default is always an active destination through main's root Project
+  session. Same destination is a no-op. A move changes only `project_id`, `version` and `updatedAt`:
+  status, `taskSessionId`, generation, brief, owner words, additions, note, review, block or watch arm and
+  work-session bindings stay; no session call is made. The old manager loses write access on the next
+  guard read; queued old-Project manager facts for the task are withdrawn and refused by their
+  `{projectId, taskId}` stamp, and the destination manager receives one manager-level move fact
+  (task lane facts/instructions are untouched).
 - **Attach** verifies with a fresh managed-sessions read that the session exists on that target and
   is managed by this Fishball (`SESSION_NOT_MANAGED`; `TARGET_UNAVAILABLE` when the target is not
   connected; `TARGET_AMBIGUOUS` when `target` is omitted and not exactly one is connected). An
@@ -253,12 +316,25 @@ attached to no task (shown, never turned into tasks). `unfinished` counts tasks 
   a close still releasing the session), refuses a new attachment with `SESSION_ALREADY_BOUND`. Detach
   never stops, releases or restarts the session; a closed or unknown binding is a no-op (`closed: false`).
 
-### Roles (split task B01, DESIGN §41.1)
+### Roles (split task B01, DESIGN §41.1; PS1 Project role in DESIGN §42)
 
-The board tells main from a task by the identity core hands each role setup (`manager.registerSetup` /
-`manager.registerTaskSetup`, `{role, sessionId, taskId?}`), never by an argument. The tools above mount only on the
-`main` identity and refuse any other calling Agent `not-manager` before their work starts, so a forced call (a direct
-`execute` with a task's Agent) reaches no close, stop or release, managed-session query, board write or notice.
+The board tells roles apart by the frozen identity core hands each role setup (`manager.registerSetup`
+main `{role:'main', sessionId}`, `manager.registerProjectSetup` Project `{role:'project', sessionId, projectId}`,
+`manager.registerTaskSetup` task `{role:'task', sessionId, taskId}`), never by an argument. Main's
+coordinator tools refuse any other calling Agent `not-manager`; main's Default-pinned entries and a
+Project session's entries refuse a foreign/missing task or Project before side effects and re-check the
+trusted scope inside every write (`task-not-in-project` / `project-not-owned`). Every role's tool
+guard runs inside its own `execute`, so a direct/forced call reaches no close, stop, release,
+managed-session query, board write or wake. A Project session gets its own-Project entries
+(`project-entries.js`, `project-tools.js`) and the refusal-only `taskboard_project` and
+`taskboard_write_watch_hook` entries (`project-not-allowed`); it never gets `taskboard_memo`,
+`taskboard_project_message`, owner-decision routes or task-session control. A task session gets only
+`TASK_OPERATIONS` when core provides its guarded task setup; main's session never mounts task entries.
+Canonical Project refusal codes are lowercase (`default-project`, `project-not-found`,
+`project-name-taken`, `project-deleting`, `project-session-unavailable`, `project-archived`,
+`project-not-owned`, `task-not-in-project`, `project-not-allowed`); the old uppercase spellings
+`PROJECT_NOT_FOUND`, `PROJECT_NAME_TAKEN`, `DEFAULT_PROJECT` and `PROJECT_DELETING` are accepted as
+legacy aliases and mapped to them.
 
 A task Session gets only the operations in `TASK_OPERATIONS` (`src/task-entries.js`), registered through core's
 `taskTools.register` (S02: `taskId` required and equal to the caller's binding). B01 left that table **empty** (the
@@ -276,9 +352,10 @@ or any other key is `invalid-input` naming it, and S02 refuses a missing or fore
 `{ok: true, task}`: the same card view `taskboard_read` gives for that task (brief, owner's words, note, status and
 version, procedure steps, review, block, its work sessions, wake, allowed moves, activity), with no board shell (no
 `revision`, counts, memos, Projects, procedures, targets, watch hooks or unassigned sessions). A refusal carries no
-record and writes nothing. Dynamic context is split the same way: the guide, the live board context and the
-post-compaction memo reminder are registered in main's setup only; a task Session registers no board context, so
-neither its requests nor its first one after a compaction carry another card.
+record and writes nothing. Dynamic context is split by role setup: main's guide, all-board live context and
+post-compaction memo reminder are registered in main's setup; a Project session registers only its own
+Project guide and filtered live context (no memos, no other Projects); a task Session registers no board
+context, so neither its requests nor its first one after a compaction carry another card.
 
 **Incremental append (split task B06).** `taskboard_append {id, text, expectedVersion?}` (main only) and `taskboard_append_own {taskId, text, expectedVersion?}` (a task's own card only; another id is `task-not-owned` before any write) append one ordered requirement addition without replacing the brief, the owner's words or the note. All checks run in one write: unknown keys and nonblank `text` (`invalid-input` naming the key or `text`), then the open card at `expectedVersion` (`not-found`, `stale`, `TASK_CLOSED`). Success stores `{id: 'ad_…', text, at}` on `task.additions` in commit order and raises the task version; the card view lists them after the original requirements. Each committed addition of a card with its own task Session creates one task-addressed queue fact (`recipient: task`, key `addition:<additionId>`, never main), published like any board fact. The task's next input carries only the not-yet-delivered additions in commit order, each as one text block of its exact text (no brief, owner words or other task); while its current turn runs the queue waits, and after a batch is admitted a later append delivers only the new additions. An ordinary `taskboard_update` note edit creates no addition and queues nothing. A refusal writes no addition, version, activity or queue fact.
 
@@ -371,62 +448,231 @@ owner question (`OWNER_QUESTION_PENDING`); likewise a task cannot done, skip or 
 owner question. The response has the same shape as main's step tool (`{ok, revision, task,
 sessions}`, `task` the own card view). Refusals change nothing.
 
-| Operation | Main | Task |
-|---|---|---|
-| Read the whole board or filter it (`taskboard_read`) | yes | no |
-| Read its own card (`taskboard_read_own`) | no | yes (B02) |
-| Block its own card with one time or dependency hook (`taskboard_block_own`) | no | yes (B03), or on its own open question card (C04) |
-| Create tasks, Projects, procedures, memos (`taskboard_add`, `_project`, `_procedure`, `_memo`) | yes | no |
-| Update any task (`taskboard_update`), incl. done and dropped under §3.1 (an `awaiting_review` task is approved by the owner only) | yes | no (own block: `taskboard_block_own`, B03; own append: `taskboard_append_own`, B06) |
-| Publish the latest report on a card (`taskboard_report_own`) | no | own open card only (U12) |
-| Request acceptance (`awaiting_review` with a review) | yes | own card only (`taskboard_submit_own`, L02) |
-| Drop a task (`taskboard_update` dropped), delete a Project (`taskboard_project` delete with `confirm_token`) | yes | no |
-| Approve a review, send back, reopen (the owner's HTTP routes only) | no | no |
-| Attach / detach any session (`taskboard_attach`, `_detach`) | yes | no (own work sessions via core's work-session tools: W01, mounted by core's task role setup since W02) |
-| Steps (`taskboard_step`), saved watch hooks (`taskboard_write_watch_hook`; a watching task is created by `taskboard_add`, A01) | yes (including stage revision) | own step only (done, skip, block on the current stage; redo on the current or an earlier stage; B07), never past the owner's review, no revision |
-| Arm or re-arm a watching task (`taskboard_watch_own`) | no (its `taskboard_update` re-arm and `taskboard_write_watch_hook` with `taskId` are `task-not-owned`, A02) | own watching card only (A02) |
+| Operation | Main | Project session | Task session |
+|---|---|---|---|
+| Read the all-Project index or filter it (`taskboard_read`) | yes (every Project, read-only) | own direct tasks + read-only subtree summary/procedures only | no |
+| Read its own card (`taskboard_read_own`) | no | no | yes (B02) |
+| Block its own card (`taskboard_block_own`) | no | no | yes (B03), or on its own open question card (C04) |
+| Create tasks (`taskboard_add`) | Default only (pinned `p_default`) | own Project only | no |
+| Manage a Project (`taskboard_project`) | `create`/`start` only; `rename`/`list`/`delete` refused `project-not-allowed` | refusal-only entry: `project-not-allowed` | no tool |
+| Message a Project session (`taskboard_project_message`) | yes (non-Default Project only) | no | no |
+| Memos (`taskboard_memo`) | yes (main only) | no | no |
+| Procedure library (`taskboard_procedure`) | Default-owned procedures; list Default's available set | own Project's procedures; list own + ancestors + global; foreign/global/ancestor refused `project-not-owned` | no |
+| Update a task (`taskboard_update`), incl. done/dropped under §3.1 and move out | Default direct tasks only | own direct tasks only | no (own block/submit/append/report/steps below) |
+| Append a requirement (`taskboard_append`) | Default direct tasks only | own direct tasks only | own card only (`taskboard_append_own`, B06) |
+| Publish the latest report (`taskboard_report_own`) | no | no | own open card only (U12) |
+| Request acceptance (`awaiting_review` with review) | Default direct tasks under the status rules | own direct tasks under the status rules | own card only (`taskboard_submit_own`, L02) |
+| Drop via tool (`taskboard_update` dropped); delete a Project | Default only; Project delete only owner route | own direct tasks only; no Project delete | no |
+| Approve a review, send back, reopen, owner Drop (owner HTTP routes only) | no | no | no |
+| Attach / detach a worker session (`taskboard_attach`, `_detach`) | Default direct tasks only | own direct tasks only | no (own work sessions via core's work-session tools: W01/W02) |
+| Steps (`taskboard_step`) | Default direct tasks incl. stage revision of own task copy | own direct tasks incl. stage revision of own task copy | own step only (done, skip, block on current stage; redo current/earlier; B07), never past the owner's review, no revision |
+| Arm or re-arm a watching task (`taskboard_watch_own`) | no (its `taskboard_update` re-arm is `task-not-owned`, A02) | no (`task-not-owned`) | own watching card only (A02) |
+| Saved watch hook tool (`taskboard_write_watch_hook`) | no tool mounted | refusal-only entry: `project-not-allowed` | no tool |
+| Fishball cards (`ask_user`, `ask_user_withdraw`) | main-issued cards | Project-issued cards scoped to own Project/subtree; never high-risk proof | task-issued cards behind bound `taskId` |
+
+Main's coordinator tools are checked against the manager Agent; its own-Project entries are pinned to
+`p_default` and refuse any other Project's task (`task-not-in-project`) or Project selector
+(`project-not-owned`). A Project session's entries re-read its trusted `identity.projectId` inside
+every write. A task session with `taskSessions` off does not exist, so no task-role tool is mounted;
+when task sessions are opted in, each task's own entries are mounted through core's `taskTools.register`
+as described below. Project sessions also receive `message_user`, Project card tools and the shared
+Fishball direct-reply presentation from core; they receive no private-skill tools, no own-schedule
+tools, no session-control/subagent tools and no MCP target tools.
 
 ### Projects
 
-`taskboard_project` takes only the keys of its action (any other is `invalid-input`):
+Main's `taskboard_project` takes only the keys of its action (any other is `invalid-input`), and
+only `create` and `start` are accepted there; `rename`, `list` and `delete` are refused
+`project-not-allowed` (Project listing is part of `taskboard_read`; rename/archive/unarchive/icon/delete
+are owner routes). A Project session gets a refusal-only `taskboard_project` entry answering
+`project-not-allowed`.
 
-- `create {name, parent_project_id?}` and `rename {id, name}` answer `{ok, revision, project:{id, name,
-  parent_project_id, project_path}}`. A missing parent is `PROJECT_NOT_FOUND` (field
-  `parent_project_id`), an unknown id `PROJECT_NOT_FOUND` (field `id`), a sibling collision
-  `PROJECT_NAME_TAKEN`, a bad name `invalid-input`. Rename changes only the name (no reparenting);
-  the same name is a no-op.
-- `list` answers `{ok, revision, projects}`, the same entries as the board view.
-- `delete {id}` is a preview with no effects: `{ok, revision, preview:{id, project_path, project_ids,
-  projects, task_ids, tasks, sessions, destination:{id:'p_default', project_path:'Default Project'},
-  confirm_token}}`; `sessions` counts the distinct live attached sessions. Default Project is
-  `DEFAULT_PROJECT`.
-- `delete {id, confirm_token}` commits only if nothing in the scope changed since the preview (a
-  member task's version, membership, a binding, the Project set or a path); otherwise `stale` (field
-  `confirm_token`) with no stops. Every subtree task is closed like the owner's Drop (§3.1: stop,
-  detach, release; Done becomes Dropped, Dropped stays), then all of them move to Default Project,
-  where they can be reopened, and the subtree's Projects are removed. While a deletion is claimed,
-  other writes to its members are refused `PROJECT_DELETING` and its tasks are held from host-forced
-  statuses, hooks and wakes; a restart, or a retried confirm with the same token, resumes it. It answers
-  `{ok, revision, deleted:{operation_id, id, project_path, removed_project_ids, task_ids, destination,
-  sessions:[{taskId, bindingId, sessionId, targetId, outcome}]}}` with outcome `released`, `stopped`,
-  `failed`, `detached` or `unknown`. Replaying the same token returns the same receipt and does
-  nothing more. The owner's deletion is told to Fishball once (never a wake); Fishball's own only for a session it must
-  check. A token is valid only for the caller that
-  previewed it (the manager tool or the owner's route).
+- `create {name, parent_project_id?, icon?, goal, criteria, background}` commits one Project with a
+  reserved Project session id, `projectSessionStatus: 'starting'`, immutable brief (`goal`,
+  `criteria`, `background`, host-extracted `ownerWords`, `messageId`, `createdAt`) and one
+  `projectHandoff` record in one write, then hands off through core (Project sessions below). A
+  missing/foreign parent is `project-not-found` (field `parent_project_id`), a sibling collision
+  `project-name-taken`, an unknown/non-built-in icon or bad name `invalid-input`, and a blank/missing
+  brief field `invalid-input` naming `goal`, `criteria` or `background` — atomically, creating zero
+  Projects and reserving zero sessions. The action answers `{ok, revision, project:<entry>,
+  session:{sessionId, status}, handoff:{ok:true, sessionId} | {ok:false, code}}`; the same host tool call
+  id replays the committed Project and retries only its handoff (never a second Project, session id or
+  brief).
+- `start {id, icon?, goal?, criteria?, background?}` retries an existing non-Default Project's handoff
+  under its stored reserved id and stored brief; for a legacy non-Default Project with no session group
+  it is an explicit migration and requires all three brief fields (`invalid-input` naming the field),
+  optionally with icon. On a Project that already has a stored brief, supplying any brief field is
+  `invalid-input` naming it (the stored brief is immutable); `icon` may change the icon. Default start
+  refuses `default-project`; unknown `id` is `project-not-found`; a claimed deletion `project-deleting`.
+  A failed ensure leaves `projectSessionStatus: 'start-failed'` (with `lastError`) and the same
+  reserved id, and a later `start` retries it without minting a second session or brief.
+- Rename is the owner route `POST /api/fishball-taskboard/project/rename {projectId|id, name}` (same
+  name rules; unknown `project-not-found`, sibling collision `project-name-taken`, deleting
+  `project-deleting`; changes only the name, no reparenting, same name is a no-op) answering
+  `{ok, revision, project:<entry>}`.
+- Delete stays the owner route `POST /api/fishball-taskboard/project/delete` `{id}` (preview) and
+  `{id, confirm_token}` (confirm). The preview has no effects: `{ok, revision, preview:{id,
+  project_path, project_ids, projects, task_ids, tasks, procedure_ids, procedures,
+  project_session_ids, project_sessions, sessions, destination:{id:'p_default',
+  project_path:'Default Project'}, confirm_token}}`; `sessions` counts distinct live attached worker
+  sessions and `project_sessions` counts the subtree's bound Project sessions (`project_session_ids`
+  skips legacy/unbound/start-failed descendants). Default Project refuses `default-project`.
+  Confirm commits only if nothing in the scope changed since the preview (member task versions,
+  membership, bindings, procedures, Project set/paths or bound Project session ids); otherwise `stale`
+  (field `confirm_token`) with no stops. The claim snapshots `project_session_ids`; the cascade **first
+  archives the removed Projects' bound Project sessions** through core's `projectSessions.archive`
+  (DSH `archiveSession(..., {stopActivity:true})`; if that fails before any task mutation the claim is
+  released and the refusal returned; once task/session mutations are recorded the claim stays for
+  recovery), **then closes every subtree task** like the owner's Drop (§3.1: stop, detach, release;
+  Done becomes Dropped, Dropped stays), **then finalizes in one write** by moving those closed records
+  to Default Project, removing the subtree Projects and their procedures and keeping the receipt. A
+  restart or a retried confirm with the same token resumes the claim/receipt. While claimed, other
+  writes to members are refused `project-deleting` and their tasks are held from host-forced statuses,
+  hooks and wakes. Confirm answers `{ok, revision, deleted:{operation_id, id, project_path,
+  removed_project_ids, task_ids, destination, sessions:[{taskId, bindingId, sessionId, targetId,
+  outcome}]}}` with outcome `released`, `stopped`, `failed`, `detached` or `unknown`; replaying the
+  same token returns the same receipt and does nothing more. The owner's deletion is told to Fishball
+  once (never a wake); Fishball's own only for a session it must check. A token is valid only for the
+  caller that previewed it (the owner's route here; the manager tool no longer deletes Projects).
+
+### Project sessions (PS1)
+
+**Record and binding.** Each non-Default Project created through `taskboard_project create` carries
+`icon`, `projectSessionId` (`session-fishball-project-<digest>` reserved deterministically from the
+host request id and position 0), `projectSessionStatus` (`starting` until the brief is queued or
+admitted, `active` after, `start-failed` after a failed start/handoff), the immutable `brief`
+(`goal`, `criteria`, `background`, host-extracted `ownerWords`, `messageId`
+`fb_project_brief_<projectId>`, `createdAt`; optional `attachments` exists in the stored shape but the
+current create path supplies owner words only) and the single handoff record `{requestId, state:
+'reserved'|'bound'|'queued'|'admitted'|'failed', lastError?}`. A legacy non-Default Project has none
+of that group and refuses session actions `project-session-unavailable` until an explicit `start`
+with a complete brief migrates it; nothing silently mints a session or brief. `p_default` never
+stores any of it — main is Default Project's root Project session, resolved by the board port at call
+time (`projectSessionIdFor('p_default')` → current main session id; `projectIdentity`/roles never
+store a session id). `archived` and `running` are read live from DSH's `archivedSessionIds`/core
+`projectSessions.archived` and the live Agent, never stored on the Project.
+
+**Handoff and brief.** The board commits the Project + reserved id + brief + handoff record (replay
+by host request id returns that Project and retries only its handoff), then `projectSessions.ensure`
+checks the committed record against the actual Session store/history: a stored log must have the
+reserved id, the Project's own folder `<home>/fishball/projects/<projectId>`, ordinary header (no
+parent/seed/fork) and preset `fishball-project`, and its brief credential (`user/message` id
+`fb_project_brief_<projectId>`, source `{kind:'fishball-project-brief', projectId}`) must be exact or
+absent; any other credential or a lost log fails closed (`project-session-mismatch`,
+`project-session-log-missing`, `project-brief-undelivered`, `project-session-unbound`, …), never
+creating a replacement. A fresh reserved/failed-before-bind record with no stored log creates one
+blank ordinary Session under the reserved id in the Project folder, binds it (`bindProjectSession`)
+before handing over the brief once as its first ordinary user message via role setup + `followup`
+(no main history; the brief is `Fishball project <id>` with Goal, Acceptance criteria, Background and,
+only when owner words exist, `Owner's words:` + the admitted blocks); returns once queued, not waiting
+for the turn. A stored log with the brief already admitted binds idempotently and reports
+`projectBriefAdmitted` without creating/sending again. Restart/refresh `recoverProjects` re-runs the
+reentrant ensure for every non-settled non-claimed Project; a Project session's wake-lane activation
+resumes its original Session via `resumeForProject` only with a committed bound/queued/admitted record
+and a verified stored log; an archived session is not activated until unarchived. The brief is never
+rewritten by rename/icon/task changes and never resent on resume/unarchive.
+
+**Project message (main only).** `taskboard_project_message {project, text}` is mounted only in main's
+setup (not Project or task). `project` is a Project id or exact path; `text` must be nonblank and is
+kept exactly; unknown keys/blank values are `invalid-input`. The board guard resolves the Project on
+the committed board and refuses `default-project` for `p_default`, `project-not-found`, and
+`project-session-unavailable` when there is no bound session, status is not `active`, or the handoff
+is not `queued`/`admitted` (legacy/starting/start-failed included); an archived Project session is
+`project-archived`; missing core capability is `project-session-unavailable`. Core then queues one
+durable occurrence on that Project's lane: origin `project-message`, target `{kind:'project',
+sessionId}`, source `{kind:'fishball-project-message', projectId, fromSessionId}`, key = the host tool
+call id (or a digest fallback), exact text, wake true, payload `{projectId, fromSessionId}`, delivery
+stamp `{projectId, taskId:null}`. Same tool call id + same text is idempotent; same id with another
+message is `invalid-input` field `messageId`. It commits no board change, bumps no revision and
+touches no task; idle Project resumes/wakes, busy queues for its next turn. The message is coordinator
+input, never owner input: owner-word extraction, direct replies and reportable-work checks exclude
+it. Success answers `{ok:true, project:{id, project_path}, sessionId, state:'queued'}`; main cannot
+target a task session or a Default Project directly.
+
+**Project wake lane.** Core lane target `{kind:'project', sessionId}` resolves from the board's
+`projectSessionIdFor` (`p_default` → main's current session at call time; non-Default → its committed
+projectSessionId; never a fallback to main for a non-Default Project). Project-lane records are
+stamped `{projectId, taskId}` by `boardQueue.enqueueForProject(projectId, events, taskId)`; manager
+facts of an open task carry its `taskId`, while terminal facts of an already closed task (final
+approval completion `closed:true`, owner Drop `outcome:'dropped'`) are project-level records
+(`taskId:null`) that still name the task in `payloadRef`. Standing re-reads the board at hand-over:
+the Project session must still be the Project's bound active non-archived Session, and a non-null
+`taskId` stamp must still be open, not closing, and in that Project (`taskAcceptable`); a stale stamp
+is retired, an unreadable one held. `taskboard_update` moves withdraw the old Project lane's queued
+records for that task (`withdrawProjectTask`) and re-address manager facts; task-lane records
+(task-session facts/instructions) stay on the task lane. A Project session's own completed turn ends
+(`boardQueue.onProjectTurnEnd`, tagged with its `projectId`) follow up only tasks currently in that
+Project; main's turn end follows up only Default tasks. Stopping a Project session's turn has no
+board pause/latch (main Stop pauses the board; a task Session's Stop latches that task alone).
+
+**Archive and unarchive.** `POST /api/fishball-taskboard/project/archive {projectId|id}` archives the
+bound Project sessions of the current Project and every descendant Project through core
+`projectSessions.archive` → DSH `archiveSession(sessionId, {stopActivity:true})` for each verified
+non-Default bound Project session, then verifies every archived id is in `archivedSessionIds`. The
+current Project must have a bound Project session or the route refuses `project-session-unavailable`;
+descendants without one are skipped; Default refuses `default-project`; a deletion-claimed Project
+refuses `project-deleting`; the core archive codes (`archive-failed`, `archive-unverified`,
+`archive-unavailable`) propagate as 409. It answers `{ok:true, projectId, sessions}` and changes no
+board revision, task, card, review, watch, worker binding or scheduler rule; archived state is read
+live from DSH's archive list on the next board read/frame. `POST .../project/unarchive {projectId|id,
+instruction?}` validates a present `instruction` as nonblank (`invalid-input` field `instruction`),
+verifies the committed binding and stored log/brief credential (`checkReopen`: `project-reopen-*`
+failures) before touching archive state, calls `unarchiveSession` for the same verified sessions
+(rolling back previously archived ids if a later call/verification fails), then resumes the current
+Project's original Session under the same id/history/model via `resumeReopen` (disposing a stale live
+Agent first; never creating a replacement; brief not resent). If `instruction` is present and the
+resumed Project Agent is live, core sends it once as an owner-role follow-up message (`source.kind:
+'user'`, id derived from project/session/instruction); with no live Agent it is not queued. The
+unarchive route answers `{ok:true, projectId, sessions}`. Neither archive nor unarchive writes a
+board revision or publishes a frame in current staging (see "Not yet in staging"). DSH-side archive/
+unarchive of a Project session is ordinary DSH behavior; views reflect `archivedSessionIds` on use.
+
+**Verified lookup.** `GET /api/fishball-taskboard/project-session?projectId=<id>` is the owner-only
+lookup behind Open Project session: missing/blank `projectId` is 400 `invalid-input` field
+`projectId`; unknown, Default, legacy, `starting` or `start-failed` Project, or one without a
+queued/admitted bound active session, is 409 `project-session-unavailable`; success answers
+`{ok:true, projectId, sessionId}` from the committed record (an archived Project still names its
+binding here; the UI hides Open for archived Projects). It never resolves from a work session,
+title or model text.
+
+**Not yet in staging (W16/TBROUTE, to be documented by W17b).** There is no owner
+`POST /api/fishball-taskboard/project/start` route in the current staging (the TBUI Retry start /
+Start with brief controls target it; main's `taskboard_project start` tool is the only implemented
+start path). Archive/unarchive do not write the board or publish a frame, so an open page updates on
+the next board frame/reload. The durable queued unarchive instruction and the non-waking "Project
+unarchived" notice are not implemented; only the live-follow-up path above exists. Explicit give-up /
+abnormal-exit failure facts (L05/L12) also do not exist on the board yet; the only manager outcome
+facts currently produced are final-approval completion and the owner's Drop.
 
 ### Saved watches
 
-`taskboard_write_watch_hook({instruction, taskId?, sourceTaskId?})` starts the local DSH `spawn` subagent in the manager's normal composition and saves its validated structured definition. With `taskId` it would arm (or re-arm) that existing watching task with the new hook in the same commit (a work task is `TASK_KIND_WATCHING`), but arming is the watching task's own task Session's alone (split task A02, below), so main's call with `taskId` is `task-not-owned` before the subagent starts. Without it it only saves a reusable definition. It creates no task: a **watching task** is created unarmed by `taskboard_add` (split task A01, superseding the owner's 2026-12-09 one-step creation here), so its own task Session exists before anything decides its trigger; a `task` argument is `invalid-input` before the subagent starts. `sourceTaskId` names the source of a `taskDone` hook and needs `taskId`. It returns `{ok, revision, hook, task?}`. If any part is refused (invalid subagent output or the hook cap), nothing is saved; `WATCH_NOT_WRITTEN` and `WATCH_AUTHOR_UNAVAILABLE` keep their meaning. The host accepts a positive delay from each arm (`timer`), a future instant with an explicit UTC offset or epoch milliseconds (`time`), a real transition of another board task to Done (`taskDone`), or a sampled condition (`poll`). Saved definitions appear in `taskboard_read.watchHooks` until pruned under `maxWatchHooks` (Caps, §2); since A02 no path arms a card with a saved definition's id (main's re-arm is refused and `taskboard_watch_own` takes a whole definition). The board shows poll metadata, not its Bash source. The source is stored as data in the board; never embed credentials. Remote worker lifecycle subscriptions are not supported.
+`taskboard_write_watch_hook` is **not mounted on any current role**: main has no such tool (TB2a), a
+Project session receives only a refusal-only entry answering `project-not-allowed`, and task
+sessions never get it. The service/watch-runner implementation (`checkWatchHook`,
+`saveWatchHook`, `createWatchAuthor`) and the saved-hook schema remain for the board's internal and
+legacy paths; no model tool currently saves a new definition or arms a card through this path. A
+**watching task** is created unarmed by `taskboard_add` (split task A01): `kind: "watching"`,
+`status: "watching"`, with a complete brief and its nonblank note as the reaction. It creates no
+task or subagent hook and accepts no `task` argument. Only an existing watching card's own task
+Session arms or re-arms it with `taskboard_watch_own` (A02, below); with automatic task sessions off
+(default) a watching task has no task Session and cannot be armed. A saved definition (if present
+from an older board or internal path) still appears in `taskboard_read.watchHooks` until pruned
+under `maxWatchHooks` (Caps, §2), and a `taskDone` `sourceTaskId` names its source task. The host
+accepts a positive delay from each arm (`timer`), a future instant with an explicit UTC offset or
+epoch milliseconds (`time`), a real transition of another board task to Done (`taskDone`), or a
+sampled condition (`poll`). The board shows poll metadata, not its Bash source; the source is
+stored as data in the board. Never embed credentials. Remote worker lifecycle subscriptions are not
+supported.
 
-A watching task's purpose is to keep monitoring something that keeps happening and take a specified reaction when it does: its note, and optionally a procedure (§9). It may carry sessions, but they never change its status (§3.1). Only its own task Session arms or re-arms it, with `taskboard_watch_own` (A02, below); main's `taskboard_update({id, status: 'watching', watch: {hookId, taskId?}, expectedVersion?})` (a saved hook) and `taskboard_write_watch_hook({instruction, taskId})` (a new one) pass the same author rule and are therefore `task-not-owned`. `watch` is accepted only there; on a work task it is `invalid-input` field `watch`. `taskId` is required only for a `taskDone` source, which cannot be the watching task or be Done already. Fishball can inspect the arm in `task.watch`. Only an armed watching task is checked or fired. When its arm fires, in one commit the task **stays `watching`** with `watch.state: 'fired'`, `firedAt` and the evidence; dependency hooks on it resolve (Authored blocks); and one durable wake cause is reserved. It then publishes that trigger fact to its own task Session (§5 and below). This uses the board's merged stop/idle delivery, not a second scheduler or session. The saved definition is not consumed.
+A watching task's purpose is to keep monitoring something that keeps happening and take a specified reaction when it does: its note, and optionally a procedure (§9). It may carry sessions, but they never change its status (§3.1). Only its own task Session arms or re-arms it, with `taskboard_watch_own` (A02, below); an arm from main's/Project's `taskboard_update({id, status: 'watching', watch: {hookId, taskId?}, expectedVersion?})` passes the same author rule and is refused `task-not-owned` (and main has no `taskboard_write_watch_hook` tool). `watch` is accepted only there; on a work task it is `invalid-input` field `watch`. `taskId` is required only for a `taskDone` source, which cannot be the watching task or be Done already. Fishball can inspect the arm in `task.watch`. Only an armed watching task is checked or fired. When its arm fires, in one commit the task **stays `watching`** with `watch.state: 'fired'`, `firedAt` and the evidence; dependency hooks on it resolve (Authored blocks); and one durable wake cause is reserved. It then publishes that trigger fact to its own task Session (§5 and below; an unarmed watching task with no task Session instead wakes its owning manager as "no arm"). This uses the board's merged stop/idle delivery, not a second scheduler or session. The saved definition is not consumed.
 
 The fire is delivered only to that card's own task Session, addressed by its card id through core's task queue; a missing binding is refused and retried there, never falling back to main (split task A04). Its notice carries why it fired (watch title, kind and evidence) and the card's response requirement (its reaction note). The projection reuses `watchNoticeCurrent` before handoff, so a notice whose watch was re-armed or whose card closed is obsolete: replaying the old notice or re-observing the board before the new deadline neither delivers it again nor replaces the new arm. The task checks external state itself (A03), writes its response, and re-arms with `taskboard_watch_own` (A02): `armWatch` mints a new arm id and replaces the fired state with one new armed deadline. A later expiry fires the same card and Session again. An attached worker running or waiting does not clear the current fire or derive a second follow-up when it goes idle; only that task Session's own completed turns follow up a fire it has not handled (B05), so no second generic nudge starts a duplicate check or re-arm. This uses the board's existing deadline chain and merged stop/idle delivery, not a second scheduler, scanner, timeout, failure threshold or session. The saved definition is not consumed.
 
-**Own watch (split task A02).** Only a watching card's own task Session arms it (the owner: neither main nor a temporary subagent sets it on the task's behalf). `taskboard_watch_own {taskId, hook, expectedVersion?}` takes the whole definition, never a saved hook id (an id grants nothing): `hook` is `{title, kind: 'timer', delayMs}` or `{title, kind: 'time', at}`; any other kind (`taskDone`, `poll`) is `invalid-input` on `hook.kind`, and `watch`, `hookId`, `status`, `id` or any other argument is `invalid-input` naming it. The author is the calling Agent (`exec.agent.id`), never an argument. All checks run in one write, in this order: the card (`not-found`, `stale`, `TASK_CLOSED` on `taskId`), the hook kind, the saved-definition checks (`hook`, `hook.title` 1–200, `hook.delayMs` a positive whole number, `hook.at` an explicit instant later than the write's clock; the `maxWatchHooks` cap), the card's kind (`TASK_KIND_WATCHING`) and the author against the card's binding in that write (`task-not-owned` when it no longer names the caller). Success saves the definition and replaces the card's arm with a new one (`{id: 'wa_…', hookId, title, kind, state: 'armed', armedAt, dueAt}`; `dueAt` is the write's clock plus `delayMs`, or `at`) in one commit, also after a fire, and answers `{ok: true, task}` like `taskboard_read_own`. A refusal writes nothing: neither a definition nor an arm, version or activity. The same author rule (`watches.js` `checkWatchAuthor`) guards every arming path, main's included (above).
+**Own watch (split task A02).** Only a watching card's own task Session arms it (the owner: neither main nor a temporary subagent sets it on the task's behalf). `taskboard_watch_own {taskId, hook, expectedVersion?}` takes the whole definition, never a saved hook id (an id grants nothing): `hook` is `{title, kind: 'timer', delayMs}` or `{title, kind: 'time', at}`; any other kind (`taskDone`, `poll`) is `invalid-input` on `hook.kind`, and `watch`, `hookId`, `status`, `id` or any other argument is `invalid-input` naming it. The author is the calling Agent (`exec.agent.id`), never an argument. All checks run in one write, in this order: the card (`not-found`, `stale`, `TASK_CLOSED` on `taskId`), the hook kind, the saved-definition checks (`hook`, `hook.title` 1–200, `hook.delayMs` a positive whole number, `hook.at` an explicit instant later than the write's clock; the `maxWatchHooks` cap), the card's kind (`TASK_KIND_WATCHING`) and the author against the card's binding in that write (`task-not-owned` when it no longer names the caller). Success saves the definition and replaces the card's arm with a new one (`{id: 'wa_…', hookId, title, kind, state: 'armed', armedAt, dueAt}`; `dueAt` is the write's clock plus `delayMs`, or `at`) in one commit, also after a fire, and answers `{ok: true, task}` like `taskboard_read_own`. A refusal writes nothing: neither a definition nor an arm, version or activity. The same author rule (`watches.js` `checkWatchAuthor`) guards every arming path, including main's/Project's `taskboard_update` re-arm (above).
 
 #### Poll scripts
 
-The subagent authors `{title, kind: 'poll', intervalMs, script}`. The interval is a whole number of milliseconds from 60,000 to 86,400,000 inclusive; `script` is nonblank Bash source, at most 16,384 UTF-8 bytes, with no NUL. No script is run by saving the definition. It is armed on a watching task as above.
+The legacy authoring path produces `{title, kind: 'poll', intervalMs, script}` (no current model tool mounts that authoring path; existing armed poll records still run). The interval is a whole number of milliseconds from 60,000 to 86,400,000 inclusive; `script` is nonblank Bash source, at most 16,384 UTF-8 bytes, with no NUL. No script is run by saving the definition. It is armed on a watching task as above.
 
 - Read one explicitly authorized source per check. Return exit code 0 and only `{"matched":true}` or `{"matched":false}` on stdout (JSON whitespace is allowed; up to 256 bytes total). Exit nonzero on a failed, partial or untrusted read. A malformed result, nonzero exit, truncation, timeout, policy denial or cancellation cannot fire a watch. The board wake records a fixed match reason, not script text, stdout, stderr, or mailbox contents.
 - A check uses the idle manager's ordinary DSH session, tool policy and fully enforcing foreground Bash sandbox, with a ten-second check budget, then terminates and drains the process range DSH owns before another check. If DSH cannot confirm cleanup, that process provider stops serving polls. Do not run detached jobs; process tracking has the same platform limits as DSH Bash. The board does not spill raw output. A check does not launch a model turn or background Bash job, widen permissions or approve a request. If the session or sandbox cannot run the check, the arm stays armed. Do not author a check that sends messages or changes an external source.
@@ -551,8 +797,10 @@ or closing reopen, or a failed resume answers `{ok: false, code, taskId, session
 best-effort restores the archive it lifted). No replacement Session is created and no schedule is
 recreated, resumed, paused or deleted by the reopen; DSH's native schedule lifecycle is untouched. A
 dropped task without its own Session, or a composition with an older core lacking the controlled reopen
-member, keeps the legacy main-wake reopen; an accepted (`done`) task without its committed Session is
-refused `TASK_SESSION_UNAVAILABLE`.
+member, keeps the legacy manager-wake reopen: its instruction notice is addressed through
+`factAddress(reopened)` (`managerAddress` → the owning Project's lane, `p_default` resolving to main at
+call time), so a non-Default task wakes only its owning Project session and a Default task wakes main;
+an accepted (`done`) task without its committed Session is refused `TASK_SESSION_UNAVAILABLE`.
 
 **First-message reopen (split task U13a).** The owner may open a closed task's original Session from its
 report and read its history or type a draft without calling Reopen or unarchiving anything. The first
@@ -657,7 +905,7 @@ replacement.
    attached to becomes `blocked` with `blockedReason: 'waiting_for_owner'` (replacing any authored
    block) and stays there; waiting beats running (one waiting, one running: `blocked`). When no
    attached session waits any more and none is `unknown`, the task returns to `in_progress` and the
-   usual rules apply (with nothing running it wakes Fishball; an unknown session moves nothing, so the
+   usual rules apply (with nothing running it wakes the owning manager; an unknown session moves nothing, so the
    task stays blocked until its state is known).
    Except (split task C04): a unit whose pending hook waits for the owner's decision (`userFeedback`, main's
    question or a task's linked one) keeps its block, hook and request id while a session waits and after it
@@ -714,10 +962,14 @@ or its review ID, never the board revision. Edits to unrelated tasks do not inva
   Fishball is told what was done. The owner gets `stale` if it is still open, or
   `STATUS_TRANSITION_NOT_ALLOWED` if it closed meanwhile, with the outcomes of any session cleanup.
   On success: every attachment of the task closed (`dropped`), status `dropped`, an `owner` activity
-  line, and one waking notice to Fishball (`wake: true`, keyed by the committed close journal's notice id)
-  naming the dropped task and that the owner dropped it, plus each session and what happened to it.
-  It is the only close notice that wakes Fishball: Fishball's own `taskboard_update` close and every
-  cleanup exception are recorded as non-waking context (`wake: false`).
+  line, and one waking notice (`wake: true`, keyed by the committed close journal's notice id) naming
+  the dropped task and that the owner dropped it, plus each session and what happened to it. A
+  non-Default task's Drop fact is addressed to its owning Project session (`recipient: 'project'`,
+  `projectId`, `outcome: 'dropped'`, published as a project-level stamp with `taskId: null` because the
+  task is already closed) and wakes only that Project session, never main (owner decision 2). A
+  Default task's Drop keeps the main wake through `manager.enqueueWake` (main is Default's root Project
+  session). It is the only close notice that wakes the owning manager: Fishball's own
+  `taskboard_update` close and every cleanup exception are recorded as non-waking context (`wake: false`).
   Refusals: `invalid-input`, `not-found`, `stale`, and `STATUS_TRANSITION_NOT_ALLOWED` for a done or
   dropped task.
 - **Reopen** (a `done` or `dropped` task, `POST …/reopen {taskId, expectedVersion, instruction}`):
@@ -730,15 +982,16 @@ or its review ID, never the board revision. Edits to unrelated tasks do not inva
   own words and history. A failed or unavailable resume rejects `TASK_REOPEN_FAILED` and changes
   nothing. `instruction`: required (the user, 2026-11-30: a reopen says why and how to go on), one
   line, 1 to 500 code points after trimming; missing, blank, multi-line or longer is `invalid-input`
-  field `instruction`. An open task is refused `STATUS_TRANSITION_NOT_ALLOWED`; a closed card without
-  its own committed task Session is refused `TASK_SESSION_UNAVAILABLE`.
+  field `instruction`. An open task is refused `STATUS_TRANSITION_NOT_ALLOWED`; a closed `done` card
+  without its own committed task Session is refused `TASK_SESSION_UNAVAILABLE` (a dropped card without
+  one follows the legacy owning-manager reopen: Default main, non-Default owning Project session).
 - **First-message reopen** (split task U13a, `POST …/reopen-message {taskId, sessionId,
   expectedVersion, message, submissionId}`): the owner's first formal send from a closed task's
   session view. It validates the owner route, the task at `expectedVersion`, that it is closed
   (`done` or `dropped`) and that its committed `taskSessionId` is exactly `sessionId`; `message`
   is the formal Reopen's instruction (one line, 1 to 500 code points after trimming), with no
   second prompt. It enters the same controlled Reopen (core `taskSessions.reopen`, never the
-  legacy main-wake path, so a missing original log or failed resume is `TASK_REOPEN_FAILED` and
+  legacy manager-wake path, so a missing original log or failed resume is `TASK_REOPEN_FAILED` and
   leaves the card closed). `submissionId` is the client's stable identity for that first send;
   the settled receipt is kept on the board (`ownerReopens`, newest 64). Replaying the same
   submission id with the same payload answers `{ok: true, revision, task, submissionId,
@@ -754,23 +1007,26 @@ or its review ID, never the board revision. Edits to unrelated tasks do not inva
 
   | At decision time | Answer |
   |---|---|
-  | Same pending review; no attached session, or all verified idle (even a different set than at filing) | Accept: `in_progress`, review closed, feedback in the activity, one wake (dedupe key ending `owner:<reviewId>`): for a card with its own task Session (split task L02) only on that Session's lane (core's `boardQueue.enqueueForTask`; main gets no wake, a failed publication is retried there, and while the instruction stands the unit is left out of main's follow-ups and restart recovery, so the feedback is never repeated to main), else the coordinator's (repeated while the task awaits Fishball, §5). Idle bindings stay attached; no session is started. |
+  | Same pending review; no attached session, or all verified idle (even a different set than at filing) | Accept: `in_progress`, review closed, feedback in the activity, one wake (dedupe key ending `owner:<reviewId>`): for a card with its own task Session (split task L02) only on that Session's lane (core's `boardQueue.enqueueForTask`; main gets no wake, a failed publication is retried there, and while the instruction stands the unit is left out of manager follow-ups and restart recovery, so the feedback is never repeated), else on the owning Project manager's lane via `factAddress`/`managerAddress` — the owning Project session for a non-Default task, or main as root Project session for a Default task (repeated while the task awaits its manager, §5). Idle bindings stay attached; no session is started. |
   | The task left `awaiting_review` | 409 `REVIEW_STATUS_CHANGED` with its current `status` |
   | Still awaiting review, but a newer review was filed | 409 `REVIEW_REPLACED` |
   | An attached session runs or waits for the owner | 409 `REVIEW_SESSION_BUSY` with `sessionId`, `targetId`, `state`; nothing is stopped |
   | An attached session's state is unknown (target unreachable) | 409 `REVIEW_UNAVAILABLE` with `sessionId`, `targetId`; retry after it is known |
 
-  An unknown task is 404 `not-found`. A refusal changes nothing (state, outbox). A repeated Send back
+  An unknown task is 404 `not-found`. A refusal changes nothing (state, facts). A repeated Send back
   is refused (the task is `in_progress` now) and queues no second notice. A Project move or a title or note
   edit does not make it refuse.
 - **Approve** (`POST …/approve {taskId, expectedVersion, reviewId, feedback?}`): the same review and
   session checks as Send back, plus the task version; then `done` via the shared close (L03: its
   original task Session archived with `stopActivity: true` and verified, answer `archive` when so)
-  and one information-only completion fact for main (`owner:<reviewId>`, `recipient: 'main'`, `closed: true`).
-  Its rendered form names only the finished task and that its final review was approved: worker transcripts,
-  chat, tool output, owner feedback and follow-up instructions never enter it. Approvals inside one quiet
-  window are taken as one main batch by the wake queue, so main gets one turn with each task's ID once; a retry
-  reuses the same `owner:<reviewId>` key, and each member settles separately. A failed archive or unfinished
+  and one information-only manager completion fact (`owner:<reviewId>`, `closed: true`, `wake: true`)
+  addressed to the task's owning Project through `managerAddress`: a Default task's `p_default` resolves
+  to main as root Project session, while a non-Default task's fact publishes as a project-level record
+  to that Project session only and never wakes main (owner decision 1). Its rendered form names only
+  the finished task and that its final review was approved: worker transcripts, chat, tool output, owner
+  feedback and follow-up instructions never enter it. Approvals for the same owning Project inside one
+  quiet window are taken as one batch by the wake queue, so that manager gets one turn with each task's ID
+  once; a retry reuses the same `owner:<reviewId>` key, and each member settles separately. A failed archive or unfinished
   close keeps the fact durable (`completionPending`) but unpublished until the close record commit; another task's
   close never releases it, and L09 recovery settles it under the same key, never announcing completion early. On success the accepted
   `whatToReview`/`howToVerify` stay readable as `approvedReview`; a failed archive rejects
@@ -781,10 +1037,11 @@ or its review ID, never the board revision. Edits to unrelated tasks do not inva
 
 The right-sidebar **Task board** tab and its header entry appear only on the Fishball manager's
 conversation (the page stream's frame names `managerSessionId`); another session's tab says the task
-board belongs to Fishball and shows no data. **The board is read-only** (the user, 2026-11-30): there
-is no task detail, no edit mode and no hard delete. Tasks, notes, statuses and Projects are set by
-Fishball with its tools; the owner tells Fishball in chat. The owner's only writes are Drop, Approve,
-Reopen, Send back and deleting a Project. The approved mockup is the
+board belongs to Fishball and shows no data. **The board has no task editing UI**: there is no task
+detail editor, no edit mode and no hard delete. Tasks, notes and statuses are set by Fishball with its
+tools; the owner tells Fishball in chat. The owner's writes are the task decision routes (Drop,
+Approve, Reopen, Send back) and the owner-only Project routes (icon, rename, archive, unarchive,
+delete; §3 Projects and Project sessions). The approved mockup is the
 [v3 design](<../../../docs/design/taskboard-v3/README.md>); quotes follow
 [docs/proposals/taskboard-quotes/](<../proposals/taskboard-quotes/README.md>).
 
@@ -799,9 +1056,15 @@ Reopen, Send back and deleting a Project. The approved mockup is the
     or an unanswered question hook.
   - **Running**.
   - **Blocked**: the rest of Blocked, such as "Needs a session".
-  - **Projects** as tiles: open counts as dots and numbers, child names and a badge counting what
-    needs the owner inside. Tiles with something that needs the owner come first, then by open count,
-    then by name. A root whose whole subtree is done or dropped is hidden behind "Show completed (N)".
+  - **Projects** as tiles: each tile draws the Project's current built-in SVG icon and name, open
+    counts as dots and numbers, child names and a badge counting what needs the owner inside. Tiles with
+    something that needs the owner come first, then by open count, then by name. A root whose whole
+    subtree is done or dropped is hidden behind "Show completed (N)". An open non-Default Project tile
+    with a bound active Project session also carries a session shortcut (verified Project-session
+    lookup then `fishballPageView.openProjectSession`) and every tile has the shared six-icon picker
+    trigger. Archived Projects (and their descendants) are excluded from Home's open tiles, status
+    counts, zones and numerals; topmost archived Projects are listed behind a collapsed **Archived (N)**
+    disclosure as icon/name-only tiles (still with the icon picker), never as open tiles.
   - **Unassigned sessions**, shown only when there are any.
   - **Memos**.
 
@@ -819,7 +1082,27 @@ Reopen, Send back and deleting a Project. The approved mockup is the
   level's name quotes the Project into Fishball's chat. It lists all its child Projects (empty and
   completed included) as rows, then its **direct** tasks in status sections: In progress, Blocked,
   Awaiting review, **Watching** (watching tasks, fired first), Done, Dropped. There is no To do
-  section. Open sections start expanded; closed ones start collapsed with condensed rows.
+  section. Open sections start expanded; closed ones start collapsed with condensed rows. A non-Default
+  Project's header also carries the **Project session strip**: the Project's built-in icon avatar (opens
+  the icon picker; **Change icon** is the same trigger), the live **Project name** as an inline rename
+  button (same name grammar; no reparting), a text state chip (`Starting`, `Active`, `Start failed`,
+  `Running`, `Idle`, `Archived`, or `Unavailable` for a legacy Project with no session group; the chip is
+  null on Default), **Open Project session** when the Project is non-archived and its session is active
+  (verified `GET /api/fishball-taskboard/project-session?projectId=…` lookup then
+  `openProjectSession(target)`, which checks the reserved Project-session prefix, refuses Default/main/
+  an unlisted or mismatched id and reuses `uiWorkspace.openSession` with rollback on failure), **Archive
+  project** as the primary action for an active non-archived Project, and a **More project actions**
+  overflow containing **Delete project** (plus the archived danger area below). The icon picker lists the
+  six built-in SVG icons (`folder`, `flag`, `rocket`, `book`, `wrench`, `flask`), marks the current one
+  pressed and saves through owner `POST project-icon`; it is available in active, starting, start-failed
+  and archived states, and refused only while a deletion claim holds the Project. Default Project's
+  header shows only its editable icon avatar/name metadata — no strip, Open, Archive or Delete. An
+  archived non-Default Project shows the **This Project is archived.** banner with an optional
+  instruction field and **Unarchive project**, plus the danger-area Delete; its task cards hide owner
+  Drop/Reopen/Approve-step controls and the procedures entry is hidden (read-only cues). A failed
+  Project write shows its failure/retry line with the lowercase canonical code. The page, Home tile and
+  open Project conversation repaint live name/icon/state from board frames; archive/unarchive currently
+  reflect archived state on the next board read/frame or reload (see "Not yet in staging").
 - **A card**: title, status, and what keeps the task going: "1 session running" / "N sessions
   running" (running confirmed in this snapshot; idle and unknown never count), else the host's wake
   line. Every attached session is listed (`S-…` short id, title, running / waiting for you / idle /
@@ -853,10 +1136,16 @@ Reopen, Send back and deleting a Project. The approved mockup is the
   (attach, detach, release) and session-state changes, keeping the owner's typed feedback. **Send
   back** opens a field for the owner’s reason or question; a successful decision removes the row
   without adding a success strip to chat.
-- **Delete project** (a trash button in the breadcrumb, not on Default Project): the server's preview
-  opens "Delete <path>?" with Projects to delete, Tasks to drop, Sessions to stop and release and the
-  task destination (Default Project); **Delete project** confirms with the preview's token, Cancel
-  does nothing. The view then moves to the nearest surviving ancestor (Home if none).
+- **Archive / Unarchive / Delete project** (not on Default Project): **Archive project** is the primary
+  header action on an active Project and opens a short confirmation explaining that archiving suspends
+  this Project's and its sub-Projects' Project sessions through DSH while tasks, cards, reviews, watches
+  and work sessions keep their behavior and records; confirming calls `POST project/archive`.
+  **Unarchive project** submits `POST project/unarchive` with the optional nonblank instruction.
+  **Delete project** lives in the More overflow for non-archived Projects and in the archived banner's
+  danger area for archived ones: the server's preview opens "Delete <path>?" with Projects to delete,
+  Tasks to drop, Sessions to stop and release, Procedures to delete when any, and the task destination
+  (Default Project); **Delete project** confirms with the preview's token, Cancel does nothing. The view
+  then moves to the nearest surviving ancestor (Home if none).
 - **Settings**: an icon-only gear in the board header's top-right corner opens the auto-update model
   picker (with its privacy note) and the paused-by-Stop state with Resume; its way back, an icon-only
   close "Back to task board", sits in that same corner at the same size (the user, 2026-11-29: after a
@@ -872,54 +1161,84 @@ Reopen, Send back and deleting a Project. The approved mockup is the
 | `POST /api/fishball-taskboard/drop` | `{taskId, expectedVersion}` → `{ok, revision, task, sessions:[{bindingId, sessionId, targetId, outcome}]}` with outcome `released`, `stopped`, `detached` or `failed` (§3.1) |
 | `POST /api/fishball-taskboard/reopen` | `{taskId, expectedVersion, instruction}` → `{ok, revision, task}` (§3.1); 409 `TASK_SESSION_UNAVAILABLE` for a closed card without its committed task Session; 503 `TASK_REOPEN_FAILED` with `sessionId` and `reason` when core's controlled resume fails |
 | `POST /api/fishball-taskboard/reopen-message` | `{taskId, sessionId, expectedVersion, message, submissionId}` → `{ok, revision, task, submissionId, noticeId}` (U13a; same errors as Reopen, plus 400 `invalid-input` field `submissionId`, 409 `stale` field `sessionId` on binding mismatch or `submissionId` on a conflicting replay) |
-| `POST /api/fishball-taskboard/project/delete` | `{id}` → `{ok, revision, preview}`; `{id, confirm_token}` → `{ok, revision, deleted}` (the shapes of §3 Projects) |
+| `POST /api/fishball-taskboard/project/delete` | `{id}` → `{ok, revision, preview}`; `{id, confirm_token}` → `{ok, revision, deleted}` (preview includes `procedure_ids`/`procedures` and `project_session_ids`/`project_sessions`; shapes in §3 Projects) |
+| `POST /api/fishball-taskboard/project-icon` | `{projectId, icon}` → `{ok, revision, project}`; unknown icon 400 `invalid-input` field `icon`; deleting 409 `project-deleting`; unknown Project 404 `project-not-found`; every other state (Default metadata included) accepts it; changes only the icon/revision |
+| `POST /api/fishball-taskboard/project/rename` | `{projectId|id, name}` → `{ok, revision, project}`; unknown 404 `project-not-found`; sibling collision 409 `project-name-taken`; deleting 409 `project-deleting`; changes only the name (no reparenting); same name is a no-op |
+| `POST /api/fishball-taskboard/project/archive` | `{projectId|id}` → `{ok, projectId, sessions:[sessionId…]}`; archives the bound Project sessions of the Project and its descendants through core/DSH; Default 400 `default-project`; unbound current Project or missing core 409 `project-session-unavailable`; deleting 409 `project-deleting`; core archive failures surface as 409; no board revision/task/card/watch change |
+| `POST /api/fishball-taskboard/project/unarchive` | `{projectId|id, instruction?}` → `{ok, projectId, sessions}`; validates a present `instruction` as nonblank (400 `invalid-input` field `instruction`), unarchives the same sessions, resumes the current Project's original session under the same id (verified log/brief credential); core failures (`archive-failed`, `project-reopen-*`, …) surface as 409; no board revision/task/card/watch change |
 | `POST /api/fishball-taskboard/settings` | exactly one of `{updaterModel: null|{provider, model}}`, `{resume: true}` |
 | `GET /api/fishball-taskboard/models` | `{ok, models:[{provider, model, providerName, name}]}` (Fishball's own DSH catalog) |
 | `GET /api/fishball-taskboard/task-session?taskId=<id>` | `{ok, taskId, sessionId}`: that card's current committed task-session binding (U13); 400 `invalid-input` for a blank/missing id, 409 `TASK_SESSION_UNAVAILABLE` for an unknown or unbound card |
+| `GET /api/fishball-taskboard/project-session?projectId=<id>` | `{ok, projectId, sessionId}`: the committed bound active Project session for a non-Default Project (the archived Project still answers its binding); 400 `invalid-input` field `projectId` when missing/blank; 409 `project-session-unavailable` for unknown/Default/legacy/starting/start-failed/unbound Projects |
 | `GET /api/fishball-taskboard/events` | SSE board frames (fallback when the page stream is absent): each frame is the board view itself, carrying `managerSessionId` at its top level (the page stream's frame wraps it as `{managerSessionId, board}`) |
 
-Errors: 400 `invalid-input`/`limit-reached` with `field`, and `DEFAULT_PROJECT`; 404 `not-found` and
-`PROJECT_NOT_FOUND`; 409 `stale`, the transition codes of §3.1, the review codes above and
-`PROJECT_DELETING` and `TASK_SESSION_UNAVAILABLE`; 503 `board-unavailable` without compatible core or with an unwritable board,
+There is no owner `POST /api/fishball-taskboard/project/start` route in current staging (W16/TBROUTE
+pending; main's `taskboard_project start` tool is the implemented start path). The page-stream topic
+`fishball-taskboard` frame is `{managerSessionId, board, projects: board.projects, projectSessions:
+{sessionId: projectId}}`, where `projects`/`projectSessions` feed the Fishball page's live Project
+name/icon sync; `projects` entries carry `projectSessionId` for non-Default Projects (null for
+Default). The Fishball page's `fishballPageView.syncProjects` uses these board frames; the
+Project-session lookup itself is the taskboard route above.
+
+Errors: 400 `invalid-input`/`limit-reached` with `field`, `default-project`; 404 `not-found`,
+`project-not-found`, `procedure-not-found`; 409 `stale`, the transition codes of §3.1, the review
+codes above, `TASK_SESSION_UNAVAILABLE`, `project-deleting`,
+`project-name-taken`, `project-session-unavailable`, `project-archived`, `project-not-owned`,
+`task-not-in-project`, `project-not-allowed`, and core archive/unarchive refusal codes
+(`archive-failed`, `archive-unverified`, `archive-unavailable`, `project-reopen-*`) returned as
+conflicts; 503 `board-unavailable` without compatible core or with an unwritable board,
 `TASK_ARCHIVE_INCOMPLETE` when an approval cannot archive its task Session (with `sessionId`, `outcome` and `archiveCode`), and
 `TASK_REOPEN_FAILED` when a reopen cannot resume the original task Session (with `sessionId` and `reason`). The
 board is also the page-stream topic `fishball-taskboard`, frame `{managerSessionId, board}`; any
 content change, an empty new Project included, raises the revision and publishes a frame.
 
-## 5. Waking Fishball
+## 5. Waking the owning manager
 
 **No passive status** (v4, the owner 2026-12-09; it supersedes "a todo task never wakes Fishball").
 Every open task is worked by a running session, waits (on a hook, an armed watch, the owner's review
-or a session's question), or wakes Fishball. The prompt context lists no backlog. Whenever Fishball
-runs for something else it sees each dependency block's current dependency status (a work task's
-status, or `fired` for a watching task), admitted feedback answers for blocks that are still open, and
-the **armed watching tasks** (`{id, title, project_path, hook, dueAt?}`) it can block work on by ID.
+or a session's question), or wakes its owning manager: main as the root Project session for a Default
+task, or the task's own Project session for a non-Default Project (owner decisions 1 and 2, 2026-12-19).
+The prompt context lists no backlog. Whenever the owning manager runs for something else it sees each
+dependency block's current dependency status (a work task's status, or `fired` for a watching task),
+admitted feedback answers for blocks that are still open, and the **armed watching tasks** (`{id,
+title, project_path, hook, dueAt?}`) it can block work on by ID. Main never reads another Project's
+session transcript; a Project session's prompt/live context carries only its own Project's direct
+tasks and read-only subtree summary, and a task session has no board context.
 
 **Active** (the owner, 2026-12-05: every wake condition keeps waking, not once). These conditions
-wake the coordinator, for any task with no running, waiting or unknown attached session:
+wake the task's owning manager, for any task with no running, waiting or unknown attached session:
 
 | Condition | Resolved when |
 |---|---|
 | A work task `in_progress`, including one just created, reopened, sent back or migrated | a session runs or waits, or the status changes |
 | A current procedure step (§9), by the rows above on its own sessions; a step with no session in its current run wakes as "Needs a session" | the step's session runs or waits, it changes status or ends, or the task closes |
 | Blocked with a resolved hook (time, completed dependency or **fired watch**, user feedback answer): "constraint lifted, task still blocked" | a session runs or waits, or the task leaves Blocked or is re-blocked |
-| A **fired** watching task: its own task Session receives the trigger notice with what it watched for and its reaction (its note) (A04); main is not woken | that task Session re-arms it (`taskboard_watch_own`), or the task is dropped |
-| A watching task with no arm (new, A01, or reopened): it wakes with what it watched for and its reaction (its note) (a new card's brief still precedes any wake; only its own task Session can arm it, A02) | Fishball drops it, or the owner re-plans it |
+| A **fired** watching task: its own task Session receives the trigger notice with what it watched for and its reaction (its note) (A04); the owning manager is not woken by that trigger | that task Session re-arms it (`taskboard_watch_own`), or the task is dropped |
+| A watching task with no arm (new, A01, or reopened): it wakes its owning manager with what it watched for and its reaction (its note) (a new card's brief still precedes any wake; only its own task Session can arm it, A02 — with `taskSessions` off it has none and cannot be armed) | the owning manager drops it (or the owner re-plans it) |
 
 The owner's Reopen or Send back instruction leads its unit's entry and stands while the unit is due
 by these rows (no longer "while todo"). **Quiet:** `blocked` with a pending hook or `waiting_for_owner`,
 `awaiting_review`, an armed watching task, `done` and `dropped`.
 
-Unless paused by the owner's Stop, the board submits unresolved conditions again after each
-completed turn, including a turn that only handled board notices and did not change the task.
+Unless paused by the owner's Stop (board-wide main Stop; task sessions use their own per-task latch),
+the board submits unresolved conditions again after each completed turn of the owning manager's lane
+(main for Default tasks, the owning Project session for non-Default tasks), including a turn that only
+handled board notices and did not change the task.
 Conditions from the same turn are queued together. Board wakes are ordinary events: they restart
 core's shared quiet window. Core waits for idle before starting an automatic turn; the board
 has no separate idle check or timer. See [the wake queue](<../../DESIGN.md#29-one-wake-queue-per-manager-2026-12-14>).
-A task with its own Session (split B05, DESIGN §41) is submitted again only after each completed turn of that
-Session (core's `boardQueue.onTaskTurnEnd`), on its own lane; main's and other tasks' turns never re-submit it.
+A task with its own Session (split B05, DESIGN §41; only with `taskSessions: true` or on an already bound
+task) is submitted again only after each completed turn of that Session (core's `boardQueue.onTaskTurnEnd`),
+on its own task lane; main's, a Project's and other tasks' turns never re-submit it. A manager-addressed
+task without its own Session is followed up at its owning manager's completed turn end
+(`boardQueue.onProjectTurnEnd` tagged with `projectId` for a Project session; main's turn end for
+Default): main's turn end never follows up a non-Default task, and a Project session's turn end follows
+up only tasks currently in that Project (`managerTurn`).
 The owner's Stop of that Session's turn latches the task alone (`wakes[taskId].paused`): its waking board records are
 held and its turns re-submit nothing, and one non-waking notice tells the Session that the owner stopped it manually.
 The notice's admission, or the owner's own message or card answer in that Session, lifts the latch; the task decides.
+A Project session's Stop has no board latch or board-wide pause; its stopped turn simply derives no
+completed-turn follow-up. Main's Stop stays board-wide (`doc.paused`).
 A dependency status change that does not resolve the hook never starts a turn on its own; it rides
 as context in a wake that happens anyway. Consecutive wakes of a
 task keep one activity line, the latest. A Project create, rename, move or deletion is never a wake.
@@ -944,11 +1263,13 @@ watching task with no arm. A watching task's entry reads, for example:
   Why: its watch "Unread mail from dispatch@example.com" (poll) fired 1m ago: the script check matched. Your reaction when it fires (quoted): "Then follow up with the release notes."
   Options:
   a. React now → attach a session with taskboard_attach (with stepId on its procedure) and brief it with the reaction.
-  b. Reacted, keep watching → status "watching" with watch {hookId} (its own hook, or another saved one) or taskboard_write_watch_hook {instruction, taskId} for a new one (quiet until it fires again).
-  c. No longer wanted → status "dropped".
+  b. No longer wanted → status "dropped".
 ```
 
-A dependency change that rides as context has its Why and no options. A fired watch's own notice is no longer part of main's wake: it is
+Only a watching task's own task Session can arm or re-arm it with `taskboard_watch_own`; main and a
+Project session have no write-watch-hook tool and their re-arm attempts are `task-not-owned` (A02).
+
+A dependency change that rides as context has its Why and no options. A fired watch's own notice is not part of the owning manager's wake: it is
 delivered to the task's own lane with the trigger reason and reaction (A04). A legacy fired notice still resolves by `watchNoticeCurrent`
 before handoff and turns obsolete once the task re-arms or closes.
 
@@ -1043,7 +1364,7 @@ and one activity line per changed task, `v4 migration: <from> → <to>`:
 
 | v3.2 | v4 |
 |---|---|
-| `todo` | `in_progress`, bindings kept, stamped `migratedFrom: 'todo'` (it wakes Fishball, §5) |
+| `todo` | `in_progress`, bindings kept, stamped `migratedFrom: 'todo'` (it wakes its owning manager, §5) |
 | a `todo` step | `in_progress`; `run`, `note` and `workers` kept |
 | `watching` with an active session | split: the work task becomes `blocked` on a `dependency` hook (reason `Waits for watch "<hook title>" (v4 migration)`) on a new watching task "Watch: <hook title>" in the same Project, which takes over the arm; the bindings stay on the work task |
 | `watching` without an active session | a watching task with the same arm (a poll's in-flight attempt cleared) and its procedure, if any |
@@ -1065,6 +1386,7 @@ rollback's `*.rollback-*.bak` copies beside the old store files are the owner's 
 The owner-approved [procedure design](<../../../docs/design/taskboard-procedure/README.md>) (2026-12-04; owner answers: the step gate wakes, skip and redo happen in chat, every other open question as recommended).
 
 - **Library** (`board.procedures`): `{id: 'pr_…', project_id | null, name, stages: [{steps: [{name, instruction, review, autoJudge}]}], version}`. 1–20 stages, 1–5 parallel steps each, names in the Project name grammar (unique per scope), step names 1–200 and instructions 0–2000 and auto-judge instructions (`autoJudge`, §7) 0–1000 code points, at most 100 per board. A task in a Project may use the global procedures and those of its Project and every ancestor. Deleting a Project deletes the procedures of its subtree (preview `procedure_ids`, `procedures`).
+- **Scoped procedure/step callers (PS1).** Main's Default-pinned entries and a Project session use the same rules with their trusted own-Project scope: `taskboard_procedure list` returns only procedures available to that Project (its own, its ancestors' and the global ones; a foreign `project` selector is `project-not-owned`); `create` pins `project_id` to that own Project (global/ancestor/other is `project-not-owned`); `update`/`delete` may change only procedures owned by that own Project (missing/foreign/global/ancestor ids are one `project-not-owned` refusal). `taskboard_step` acts only on direct tasks of that own Project (`task-not-in-project` for a foreign/missing task; `revise` only for its own task copy); stage revision of a task's copy stays available to the own-Project manager, never to a task Session. Owner routes remain unscoped and may manage global procedures. Default Project cannot be deleted, so its own procedures and global procedures are handled by the owner; main's scoped `create` creates only Default-owned procedures.
 - **Task copy** (`task.procedure`): `{source | null, name, stage, stages}` with step ids `ps_…` and step statuses (see below), copied on `taskboard_add` (or set by `taskboard_update` before the task ever had a binding; else `PROCEDURE_STARTED`). Library edits never change a task. Each binding names its `stepId`; while the procedure is incomplete an attach needs an unstaffed in_progress or blocked step of the current stage, or a first-stage step of an unopened procedure (`STEP_REQUIRED`, `STEP_NOT_OPEN`, `STEP_ALREADY_STAFFED`).
 - **When it opens (v4).** On a task created `in_progress`, stage 1 opens at once: its steps are `in_progress` with no session, and each shows and wakes as "Needs a session". On a task created `blocked`, the block is the task's own and the procedure stays **unopened** (stage-1 steps `pending`) until Fishball attaches a session to a first-stage step, which opens the stage. On a **watching** task the procedure is its reaction: it stays unopened while the watch is armed and opens when the watch fires; its steps then work and wake like any task's, but the watching task's status never follows them. A re-arm resets a finished (or unopened) reaction to unopened from its first stage, ready for the next fire; one still in flight continues.
 - **Loops** (the owner, 2026-12-07): `taskboard_step redo` takes `note?` (0–1000 code points), kept on the redone step for its next session and shown on its wake line. A step's `run` (absent: 1) counts its openings: +1 on a redo and on its stage reopening after a rewind; information only. A rewind drops the redone and the re-pended steps' owner `decision` and note. A step's wake line adds ` · run N` (N > 1), ` · auto-judge "…"`, ` · redo note "…"` and ` · step judge: <verdict> "…"` when present.

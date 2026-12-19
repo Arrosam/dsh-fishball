@@ -28,18 +28,32 @@ The guard override notice was removed by user decision. Other status and pairing
   load loses only its part):
   - `client.entries.js`: the Fishball page's "Fishball settings" and "DSH settings" entries and the
     `view=settings` continuation;
-  - `client.asks.js`: the ask cards in Fishball's own conversation (`conversation.input.dock`), answered
-    through core's `/api/fishball/asks/answer`;
+  - `client.asks.js` (with `client.asks-model.js`, `client.asks-deck.js`, `client.asks-card.js`,
+    `client.asks-resources.js`, `client.asks-motion.js`, `client.asks-style.js`): the viewer-scoped ask
+    deck (`conversation.input.dock`), answered through core's `/api/fishball/asks/answer`. `viewerOf`
+    resolves main's session to all cards/rows across Projects, a Project session to its own-plus-
+    descendants subtree from the frame's `viewers`/`projects`/`projectSessions` mapping, and task/
+    unknown sessions to no deck; each entry is keyed to its issuer round and per-viewing-session state
+    (drafts, pending post, closed decks, live frame) is kept apart;
   - `client.strip.js`: each DSH target in the sidebar, its inline details, Connect / Cancel / Retry, its
     pairing choices and its running managed sessions;
   - `client.brand.js`: Fishball's logo, wordmark and state in DSH's sidebar brand row; the wide brand
     button opens the one manager session (LOGO-BUTTON);
   - One EventSource for the page (core's `/api/fishball/page/events`), demultiplexed by topic; other
     browser code (fishball-taskboard's tab) subscribes through the client service `fishballPageStream`.
-- **`fishball-page/`**: the Fishball page itself (the manager's conversation): the shortcut and launcher
-  guards that keep the page on the manager session, the narrow 44px bottom bar, the
-  `message_user` rows (DESIGN §32: assistant replies are folded, only `message_user` messages stay in
-  view) and the reply avatar.
+- **`fishball-page/`**: the Fishball page itself: the shortcut and launcher guards, the narrow 44px
+  bottom bar, the `message_user` rows (DESIGN §32: assistant replies are folded, only `message_user`
+  messages stay in view) and the reply avatar/name seat. It renders Fishball's existing conversation
+  styling and owner rows (DSH already draws owner rows bubble-only; the page adds no user avatar/name/
+  label) for main and for an approved Project conversation (PS1/CUI2): the Project conversation is
+  marked `data-fishball-project-view`, its avatar seat draws the Project's current built-in SVG icon
+  and its sender name is the live `Project.name` synced from board frames via `syncProjects`; it
+  fetches that session's direct-reply boundary from `GET /api/fishball/session?sessionId=<id>` and is
+  opened only through `fishballPageView.openProjectSession({projectId, sessionId})` (verified
+  taskboard `project-session` lookup, reserved Project-session prefix, listed session id, rollback on
+  refusal). Approved task views keep DSH's native conversation presentation and have no deck; the
+  board tab/header entry remain main-only. Owner rows stay bubble-only in both main and Project
+  conversations (W13 regression test `CUI2-OWNER-BUBBLE-ONLY-01`).
 - **`fishball-recommend-plugins/`** (standalone only): the **Fishball Recommended** tab on DSH's Plugins
   page and its `GET /api/fishball/recommended` (data: fishball-shared's `recommended`, which core's persona
   reads too).
@@ -62,7 +76,8 @@ Which of the last two runs, and whether any of fishball-ui runs, is decided by c
 | `src/stream.js` | the live view route helper |
 | `src/view-line.js` | `viewLine`: one immutable line of plain text in a view |
 | `src/core-missing.js` | a dormant row that would log `fishball-core-missing` (exported as `./core-missing`; no patch row inserts it, and fishball-ui never runs without core) |
-| `fishball-page/`, `fishball-recommend-plugins/`, `fishball-child-plugins/` | sub-packages, each with `index.js` and `client.js` |
+| `client.asks-{card,deck,model,motion,resources,style}.js` | the viewer-scoped deck parts (model `viewerOf`/`entriesOf`/`roundsOf`, per-conversation deck controller, card/row rendering) |
+| `fishball-page/`, `fishball-recommend-plugins/`, `fishball-child-plugins/` | sub-packages, each with `index.js` and `client.js`; `fishball-page/client.js` renders main and approved Project conversations, task-session views, and exposes `openTask`/`openProjectSession`/`syncProjects` |
 | `assets/` | the plugin icon |
 | `tests/` | fishball-ui's own tests (not shipped) |
 
@@ -91,6 +106,9 @@ and counts):
 | `pairing.test.mjs` | the pairing view model |
 | `recommended.test.mjs` | the Fishball Recommended tab |
 | `stream.test.mjs` | stream health of the ask cards, ask-card time locale |
+| `cui1-viewer-scope.test.mjs` | CUI1 Q10 viewer-scope model in Node: `viewerOf` decision table (main all, Project subtree, task/unknown none), card/round filtering, review/feedback row scoping |
+| `cui1-project-deck.test.mjs` | CUI1 Project conversation deck and Q10 scoped cards/rows/answers |
+| `cui2-project-conversation.test.mjs` | CUI2 Project conversation presentation, `openProjectSession`/`syncProjects`, six Project icons, live rename/icon, and W13 owner-row bubble-only regression (`CUI2-OWNER-BUBBLE-ONLY-01`) |
 
 Rows that need fishball-core (or fishball-taskboard) beside fishball-ui run in the integration packages
 before a release: [`integration-page-stream`](<../../integration-page-stream/>) (the page stream with
