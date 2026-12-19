@@ -9,6 +9,7 @@
  * `ask_user({offer_id})` filing tool and the automatic and turn-end escalations are removed.
  */
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
+import { PROJECT_CARD, PROJECT_SESSION } from '../../contracts/constants.js'
 
 /** A listed card's state (`FishballQuestionCard.state`): only pending questions are listed. */
 export const CARD_STATE = Object.freeze({ open: 'open' })
@@ -23,20 +24,27 @@ export const ASK_TOOL = Object.freeze({ fileCard: 'ask_user', withdrawQuestions:
  */
 function cardDescription(role) {
   const task = role === 'task'
-  const actor = task ? 'owner' : 'user'
+  const project = role === 'project'
+  const actor = task || project ? 'owner' : 'user'
   return [
     task
       ? "Show one card in Fishball's main deck and return its cardId immediately. As a task session this is your only way to ask the owner; you have no native question tool."
-      : 'Show one card in Fishball and return its cardId immediately.',
+      : project
+        ? "Show one card in Fishball and return its cardId immediately. As a Project session this is your only way to ask the owner; you have no native question tool."
+        : 'Show one card in Fishball and return its cardId immediately.',
     `Make the card self-contained: the ${actor} answers from the card alone, so state what is decided and why, and the facts by name (session, task, file, error, numbers); put each option's consequence in its description, recommended option first.`,
     `Long material goes in context (card-level Markdown) or a question's detail (Markdown), not in the question line. Images the ${actor} needs (e.g. screenshots) go in images [{path, caption?}] (absolute local file paths: PNG, JPEG, GIF or WebP); place image n in context with ![caption](image:n). Do not wait or poll. Answers and skips are held until the user finishes or dismisses the deck, then arrive together in one wake ${task ? 'to this task session' : 'alongside other work'}: each readable summary is followed by the envelope {cards: [{cardId, answers}]} naming the card, each answer naming its question id with selected (the chosen option labels) and custom (the user's own text); an empty selection without text means skipped. Other questions may still be pending.`,
     'A user message without that envelope answers no question: it is an ordinary message, and your questions stay pending.',
     task
       ? "To ask the owner to approve a high-risk permission request of your worker, use one single-choice question with request {sessionId, requestId} (the request's approvalId, or a prompt's promptId) and choiceRequired: true, whose approving option has approve: true (its other options then need the user's text: rejecting is never a bare choice); after the owner answers, cite that cardId and question id as userApproval in the allow of that very request."
-      : "To ask the user to approve a high-risk permission request, use one single-choice question with request {sessionId, requestId} (the request's approvalId, or a prompt's promptId) and choiceRequired: true, whose approving option has approve: true (its other options then need the user's text: rejecting is never a bare choice); then cite that cardId and question id as userApproval in the allow of that very request.",
+      : project
+        ? "A Project card is never proof of the owner's high-risk approval (C06); only a main-manager card or a bound task's own card can approve a high-risk permission request."
+        : "To ask the user to approve a high-risk permission request, use one single-choice question with request {sessionId, requestId} (the request's approvalId, or a prompt's promptId) and choiceRequired: true, whose approving option has approve: true (its other options then need the user's text: rejecting is never a bare choice); then cite that cardId and question id as userApproval in the allow of that very request.",
     task
       ? "When a question asks the owner about a worker's request, set about {sessionId, requestId} (requestId: the request's approvalId): that request is then named as already asked in your undecided-request reminder while the question is open."
-      : "When a question asks the user about a managed session's request, set about {sessionId, requestId} (requestId: the request's approvalId): that request is then not reminded while the question is open.",
+      : project
+        ? "When a question asks the owner about a managed session's request, set about {sessionId, requestId} (requestId: the request's approvalId): that request is then not reminded while the question is open."
+        : "When a question asks the user about a managed session's request, set about {sessionId, requestId} (requestId: the request's approvalId): that request is then not reminded while the question is open.",
     'For a multi-choice question set multi_select: true (snake_case): the user may tick several options, and the answer lists them all.',
     "An answer may carry a chosen option and the user's note (custom) together. Set needsNote: true on an option that needs the user's text with it.",
     'For information that needs no reply, file a notice question: set notice: true and give no options (never invent acknowledgement or OK options); the card shows only Skip. A notice takes no options, multi_select or request.',
@@ -110,6 +118,14 @@ export const QUESTION_CARD = Object.freeze({
   description: cardDescription('main'),
   /** A task session's ask_user: its only owner channel (C01/C02/C06), with the task role's wording. */
   taskDescription: cardDescription('task'),
+  /** A Project session's ask_user: its only owner channel, scoped to its Project and never approval proof (C06). */
+  projectDescription: cardDescription('project'),
+  /** Project card invariants shared with the contracts (PS1). */
+  project: Object.freeze({ defaultProjectId: PROJECT_SESSION.defaultProjectId, approvalProof: PROJECT_CARD.approvalProof }),
+  /** A Project card tool's trusted identity comes from its role setup, never from a tool argument. */
+  projectTools: Object.freeze({ identity: 'a Project card tool requires a non-blank sessionId and projectId other than p_default' }),
+  /** Viewer scope vocabulary of the asks deck/waiting rows (contracts ProjectCardViewerScope; task = none). */
+  viewerScope: Object.freeze({ kind: 'kind', all: PROJECT_CARD.scope.all, subtree: PROJECT_CARD.scope.subtree, none: 'none', projectId: 'projectId', projectIds: 'projectIds' }),
   answerPrefix: 'Fishball question card answer: ',
   /** The readable lines above the envelope (questions.js replyText): "Answered: 测试 1 → 能看到". */
   answerSummary: Object.freeze({

@@ -1,5 +1,6 @@
 /** The native ask-user vocabulary, with Fishball's own non-blocking lifecycle. */
 import path from 'node:path'
+import { SESSION_ROLE } from '../manager/roles.js'
 import { QUESTION_CARD, QUESTION_IMAGE } from './constants.js'
 
 const string = { type: 'string' }
@@ -348,11 +349,14 @@ const storedImages = (images) => Array.isArray(images) && images.every((item) =>
   && IMAGE_TYPES.has(item.type) && isSize(item.width) && isSize(item.height) && optional(item.caption, isString))
 
 /**
- * A card's issuer (C01): `sessionId` is the session that filed it; a task's card also names the task that session was
- * bound to (`taskId`, non-blank), so its ownership can be checked against the board later. A provider's projected card
- * (`source`) is the provider's, never a task's, so it carries no task.
+ * A card's issuer (C01; PS1 Project cards): `sessionId` is the session that filed it; a task's card also names the task
+ * that session was bound to (`taskId`, non-blank) and may carry the Project binding (`projectId`) stored at issue; a
+ * Project card carries `projectId` without `taskId`; a main card carries neither. A provider's projected card
+ * (`source`) is the provider's, never a task's, so it carries no task; it may name its owning Project (`projectId`).
+ * Older stored cards without `projectId` stay valid.
  */
-const validIssuer = ({ taskId, source }) => taskId === undefined || (nonBlank(taskId) && source === undefined)
+const validIssuer = ({ taskId, projectId, source }) => optional(projectId, nonBlank)
+  && (taskId === undefined || (nonBlank(taskId) && source === undefined))
 
 export const questionSchema = Object.freeze({
   parse(stored) {
@@ -393,3 +397,33 @@ export const questionSchema = Object.freeze({
     return value
   },
 })
+
+/**
+ * Normalize a viewer argument of the asks list/deck/waiting readers to the contracts
+ * `ProjectCardViewerScope` plus `none` (task conversations have no deck). `undefined` keeps the legacy
+ * global/main view (all cards incl. Default); `null` is the task/no-deck view. A role identity
+ * (`{role:'main'}`, `{role:'project', projectId, projectIds?}`, `{role:'task'}`) is accepted as a
+ * convenience. A subtree always includes its own Project id.
+ */
+export function viewerScopeOf(viewer) {
+  const V = QUESTION_CARD.viewerScope
+  if (viewer === undefined) return Object.freeze({ kind: V.all })
+  if (viewer === null) return Object.freeze({ kind: V.none })
+  if (!isRecord(viewer)) return Object.freeze({ kind: V.none })
+  const kind = viewer[V.kind] ?? (viewer.role === SESSION_ROLE.main ? V.all
+    : viewer.role === SESSION_ROLE.task ? V.none
+      : viewer.role === SESSION_ROLE.project || nonBlank(viewer[V.projectId]) ? V.subtree : undefined)
+  if (kind === V.all) return Object.freeze({ kind: V.all })
+  if (kind !== V.subtree || !nonBlank(viewer[V.projectId])) return Object.freeze({ kind: V.none })
+  const projectId = viewer[V.projectId]
+  const listed = Array.isArray(viewer[V.projectIds]) ? viewer[V.projectIds].filter(nonBlank) : []
+  return Object.freeze({ kind: V.subtree, projectId, projectIds: Object.freeze([...new Set([projectId, ...listed])]) })
+}
+
+/** Whether a card/row of owning Project `projectId` (undefined for main-issued, unscoped rows) is in `scope`. */
+export function viewerScopeIncludes(scope, projectId) {
+  const V = QUESTION_CARD.viewerScope
+  if (scope?.[V.kind] === V.all) return true
+  if (scope?.[V.kind] !== V.subtree || !nonBlank(projectId)) return false
+  return projectId === scope[V.projectId] || (scope[V.projectIds] ?? []).includes(projectId)
+}

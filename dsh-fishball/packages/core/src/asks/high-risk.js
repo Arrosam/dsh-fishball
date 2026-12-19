@@ -60,6 +60,8 @@ export const HIGH_RISK = Object.freeze({
     notApproved: 'user-approval-not-given',
     used: 'user-approval-used',
     otherRequest: 'user-approval-other-request',
+    /** C06/PS1: a Project-issued card (or Project-scoped projected card) is never approval proof. */
+    projectCard: 'user-approval-project-card',
   }),
   /** Model-facing reasons (PROPOSED wording). The tool names are base names; the model sees each target's own. */
   text: Object.freeze({
@@ -69,6 +71,7 @@ export const HIGH_RISK = Object.freeze({
     'user-approval-not-given': 'The user has not approved on that question (no answer yet, skipped, or another option). Do not allow.',
     'user-approval-used': 'That approval was already used; ask the user again.',
     'user-approval-other-request': 'That question approves another request: its request {sessionId, requestId} must name this session and this approvalId (or promptId). Ask the user about this request.',
+    'user-approval-project-card': 'A Project card is not proof of the user\'s high-risk approval: only a main-manager card or the bound task\'s own card can approve a request. Nothing was sent.',
     [MCP.refusal.forbidden]: 'This request is not yours to answer: only the task that owns the worker may decide its work request. Nothing was sent.',
     [MCP.refusal.expired]: 'That work request is no longer open to this task (not its latest pending offer under the admitted binding). Nothing was sent.',
     [MCP.refusal.alreadySettled]: 'That work request is already answered, settled or withdrawn. Nothing was sent.',
