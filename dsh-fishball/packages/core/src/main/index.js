@@ -237,11 +237,11 @@ export async function apply(ctx, config) {
       // A Project-capable board that omits the task's Project cannot be guessed as Default; an older
       // board without any Project methods still owns only Default/legacy tasks.
       if (typeof held.projectHandoffState === 'function' || typeof held.projectSessionIdFor === 'function'
-        || typeof held.projectIdForSession === 'function') throw wakeRefusal(WAKE_REFUSAL.unavailable)
+        || typeof held.projectIdForSession === 'function' || typeof held.projectStanding === 'function') throw wakeRefusal(WAKE_REFUSAL.unavailable)
     }
     return undefined
   }
-  /** The asks/task-card read of a task's current Project; unknown/unavailable reads as undefined (fail closed in the asks). */
+  /** The asks/task-card read of a task's current Project; unknown/unavailable reads as undefined (asks falls back to its stored issue snapshot). */
   const taskProjectOfBoard = (taskId) => {
     try {
       const held = taskPorts.port()
@@ -254,7 +254,7 @@ export async function apply(ctx, config) {
       return undefined
     } catch { return undefined }
   }
-  /** The Project a Project Session is committed to now (board's projectIdForSession), or null/unavailable. */
+  /** The Project a Project Session is committed to now (board's projectIdForSession); undefined when unreadable. */
   const projectOfSession = (sessionId) => {
     try {
       const held = taskPorts.port()
@@ -566,9 +566,9 @@ export async function apply(ctx, config) {
       await taskModels.follow(agentCtx, live)
     },
     published(live) {
-      recipients.publishProject(live)
-      // A copy pinned to this Project log while it was cold/archived is written before the driver hands it work.
-      void answerCopies.recover(live)
+      // Mirror main's published hook: write a copy pinned to this Project log before the lane is bound, so the
+      // driver cannot hand the resumed Project work before the copy record joins its next natural step.
+      void Promise.resolve(answerCopies.recover(live)).catch(() => {}).finally(() => recipients.publishProject(live))
     },
   }
   const projectSessionControls = Object.freeze({
@@ -880,6 +880,8 @@ export async function apply(ctx, config) {
   async function activateProjectLane(target) {
     const projectId = projectIdOfSession(target.sessionId)
     if (projectId === null) return WAKE_DRIVER.awaitBinding
+    // A Project archived in DSH stays suspended: its lane cannot activate or compose a session until unarchive.
+    if (archivedSession(target.sessionId)) return WAKE_DRIVER.awaitBinding
     const live = await projectHandoff.resumeForProject({ projectId, sessionId: target.sessionId })
     if (live === undefined || !recipients.isProjectAgent(live)) return WAKE_DRIVER.awaitBinding
     return live
@@ -888,6 +890,9 @@ export async function apply(ctx, config) {
   async function activateProjectForAnswer(sessionId) {
     const projectId = projectIdOfSession(sessionId)
     if (projectId === null) return undefined
+    // An archived Project stays suspended: an attachment answer to one of its cards must never compose or resume
+    // the archived Project Agent (the card stays open and answerable without attachments; unarchive resumes it).
+    try { if (archivedSession(sessionId) === true) return undefined } catch { return undefined }
     try {
       return await projectHandoff.resumeForProject({ projectId, sessionId })
     } catch (error) {
