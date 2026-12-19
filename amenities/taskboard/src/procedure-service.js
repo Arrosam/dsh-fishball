@@ -143,6 +143,7 @@ export function createProcedureService({ board, closes, sessionsFor, taskOut, ca
       case PROCEDURE.action.create: return libraryWrite((doc, at) => {
         if (scope === undefined) return createProcedure(doc, args, at, newId)
         projectInScope(doc, scope.projectId, 'project_id', scope)
+        if (args.project_id === null) throw refusal(CODE.projectNotOwned, 'project_id')
         if (args.project_id !== undefined) {
           if (typeof args.project_id !== 'string') invalid('project_id')
           if (args.project_id !== scope.projectId) throw refusal(CODE.projectNotOwned, 'project_id')

@@ -100,7 +100,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       const direct = new Set(doc.tasks.filter((task) => task.project_id === own.id).map((task) => task.id))
       if (taskIds.some((id) => !direct.has(id))) throw refusal(CODE.taskNotInProject, 'taskIds')
     }
-    const raw = view({ taskIds, project: own.id })
+    const raw = view({ taskIds, project: own })
     const subtree = new Set(projects.descendants(own.id))
     const available = new Set(availableTo(doc, own.id).map((item) => item.id))
     const entry = projects.entry(own)
