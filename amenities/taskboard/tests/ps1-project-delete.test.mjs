@@ -84,7 +84,7 @@ row(world, 'PS1-DEL-PREVIEW-01', 'preview snapshot and token staleness', 'delete
 
 row(world, 'PS1-DEL-ST-01', 'archives before task close and claim snapshot', 'while the confirm\'s projectSessions.archive is held: the deletion claim exists with project_session_ids, every task is still open/attached, no task session stop/release happened and the Projects remain; releasing completes the deletion, closes tasks to Default and removes the Projects', async (tb) => {
   const f = await makeSubtree(tb, 'held')
-  const preview = await previewViaTool(tb, f.root.id)
+  const preview = await previewViaRoute(tb, f.root.id)
   const boundIds = sorted([f.root, f.child, f.grand].map((project) => project.projectSessionId))
   const before = { task: await tb.task(f.task), bridge: await tb.call('coreBridgeCount'), archive: (await ps1Calls(tb)).archive.length }
   await setPs1(tb, { archive: [{ action: 'wait' }] })
@@ -110,7 +110,7 @@ row(world, 'PS1-DEL-ST-01', 'archives before task close and claim snapshot', 'wh
 
 row(world, 'PS1-DEL-FAIL-01', 'archive refusal releases claim and retry', 'when core projectSessions.archive refuses or throws, the confirm returns the refusal, releases deletion (board.deletion null), leaves tasks/bindings/Projects unmutated and writes no receipt; retrying the same confirm_token succeeds and archives once; a partial archive failure likewise releases the claim and the retry re-archives idempotently and finalizes', async (tb) => {
   const f = await makeSubtree(tb, 'refuse')
-  const preview = await previewViaTool(tb, f.root.id)
+  const preview = await previewViaRoute(tb, f.root.id)
   const boundIds = sorted([f.root, f.child, f.grand].map((project) => project.projectSessionId))
   const before = { read: await tb.read(), task: await tb.task(f.task), bridge: await tb.call('coreBridgeCount'), stored: await storedProjects(tb), revisions: (await tb.storedBoard()).deletions?.length ?? 0, archive: (await ps1Calls(tb)).archive.length }
   try {
@@ -141,7 +141,7 @@ row(world, 'PS1-DEL-FAIL-01', 'archive refusal releases claim and retry', 'when 
 
   // Partial archive failure: claim released, retry same token re-archives idempotently and finalizes.
   const p = await makeSubtree(tb, 'partial')
-  const partialPreview = await previewViaTool(tb, p.root.id)
+  const partialPreview = await previewViaRoute(tb, p.root.id)
   const partialIds = sorted([p.root, p.child, p.grand].map((project) => project.projectSessionId))
   const partialBefore = { read: await tb.read(), task: await tb.task(p.task), stored: await storedProjects(tb), receipts: ((await tb.storedBoard()).deletions ?? []).length, archive: (await ps1Calls(tb)).archive.length }
   try {

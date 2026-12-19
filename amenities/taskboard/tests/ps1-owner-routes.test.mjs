@@ -21,7 +21,8 @@ const claimHelper = async (tb, projectId) => {
     const calls = await ps1Calls(tb)
     return calls.archive.length > before.archive.length && Boolean((await tb.storedBoard()).deletion)
   }, 'precondition: deletion claim held before archive')
-  return deleting
+  // Do not return the pending promise directly from this async helper: it would await the held deletion.
+  return { deleting }
 }
 
 row(world, 'PS1-ICON-DT-01', 'project-icon refusals and accepted states', 'POST project-icon refuses missing/nonstring/unknown icon invalid-input field icon, missing/blank/nonstring projectId invalid-input field projectId and an unknown Project 404 project-not-found field projectId, writing nothing; the same icon is a no-op; changing it at active/starting/start-failed/archived accepts, bumps revision/frame and returns {ok, revision, project} with every built-in icon accepted, changing no session id, brief, status, tasks, wakes, cards or history', async (tb) => {
@@ -62,7 +63,8 @@ row(world, 'PS1-ICON-DT-01', 'project-icon refusals and accepted states', 'POST 
   const storedAfter = await storedProject(tb, p.id)
   assert.equal(storedAfter.icon, 'rocket')
   for (const key of ['projectSessionId', 'projectSessionStatus', 'brief', 'projectHandoff', 'id', 'name', 'parent_project_id']) assert.deepEqual(storedAfter[key], stored0[key], 'icon change keeps ' + key)
-  assert.deepEqual([(await tb.task(task)), await tb.read(), await tb.noticeMark(), sessionCalls(await ps1Calls(tb))], [taskBefore, { ...readBefore, revision: body.revision }, mark, sessionCalls(callsBefore)], 'icon change touches no task, wake, card or session call')
+  const readAfterIcon = await tb.read()
+  assert.deepEqual([await tb.task(task), readAfterIcon.tasks, readAfterIcon.memos, readAfterIcon.targets, readAfterIcon.watchHooks, readAfterIcon.unassigned, readAfterIcon.revision, await tb.noticeMark(), sessionCalls(await ps1Calls(tb))], [taskBefore, readBefore.tasks, readBefore.memos, readBefore.targets, readBefore.watchHooks, readBefore.unassigned, body.revision, mark, sessionCalls(callsBefore)], 'icon change touches no task, other read data, wake, card or session call')
   assert.ok((await tb.call('coreWatchCount', { kind: FAKE_CORE.watch.topic, name: FAKE_CORE.topic })) > framesBefore, 'icon change republishes a frame')
   const frame = await tb.call('coreFrame', { topic: FAKE_CORE.topic })
   assert.equal(frame.managerSessionId, tb.manager)
@@ -217,7 +219,8 @@ row(world, 'PS1-ARCHIVE-ST-01', 'archive/unarchive routes', 'POST project/archiv
     assert.equal(archivedIds.includes(outside.projectSessionId), false, 'outside Project skipped')
     for (const p of [root, child, grand]) assert.equal((await entryOf(tb, p.id)).archived, true, p.name + ' archived in view')
     for (const id of [failed.id, legacyId, outside.id]) assert.equal((await entryOf(tb, id)).archived, false, id + ' not archived')
-    assert.deepEqual({ revision: (await tb.read()).revision, read: await tb.read(), task: await tb.task(task), mark: await tb.noticeMark(), bridge: await tb.call('coreBridgeCount'), stored: await storedProjects(tb) }, { revision: before.revision, read: before.read, task: before.task, mark: before.mark, bridge: before.bridge, stored: before.stored }, 'archive changes no board revision/task/wake/bridge/record')
+    const readAfterArchive = await tb.read()
+    assert.deepEqual({ revision: readAfterArchive.revision, tasks: readAfterArchive.tasks, memos: readAfterArchive.memos, targets: readAfterArchive.targets, watchHooks: readAfterArchive.watchHooks, unassigned: readAfterArchive.unassigned, task: await tb.task(task), mark: await tb.noticeMark(), bridge: await tb.call('coreBridgeCount'), stored: await storedProjects(tb) }, { revision: before.revision, tasks: before.read.tasks, memos: before.read.memos, targets: before.read.targets, watchHooks: before.read.watchHooks, unassigned: before.read.unassigned, task: before.task, mark: before.mark, bridge: before.bridge, stored: before.stored }, 'archive changes no board revision/task/wake/bridge/record')
     const again = await archiveRoute(tb, { id: root.id })
     assert.equal(again.status, ROUTE.status.ok, 'idempotent archive: ' + again.text)
     assert.deepEqual([again.json.ok, sorted(again.json.sessions)], [true, expected])
@@ -360,7 +363,7 @@ row(world, 'PS1-CLAIM-DT-01', 'deleting refusals', 'while a deletion claim is he
   const p = await tb.createProject(FIXTURE.name('ps1 deleting refusals'))
   let deleting
   try {
-    deleting = await claimHelper(tb, p.id)
+    deleting = (await claimHelper(tb, p.id)).deleting
     const storedBefore = await storedProject(tb, p.id)
     const revision = (await tb.read()).revision
     refusedRoute(await iconRoute(tb, { projectId: p.id, icon: 'flag' }), ROUTE.status.conflict, code.deleting)
