@@ -724,9 +724,8 @@ function deckState() {
         // The removed answer field and its arrow (R1): every text field and the old hooks inside the front card.
         fields: qa('textarea, input:not([type=checkbox]):not([type=radio]), [contenteditable]:not([contenteditable=false])', front).length,
         notApproving: qa('[data-fishball-deck-not-approving]', front).filter(shown).map(text),
-        // D3 / D4: the refusal reason line and the too-long line.
+        // D3 / D4: the refusal reason line (the old too-long line is gone with the answer cap).
         refused: qa('[data-fishball-deck-refused]', front).filter(shown).map(text),
-        tooLong: qa('[data-fishball-deck-too-long]', front).filter(shown).map(text),
         // v2 (2026-12-15): why a send is held back: a choice required (text with no option), a note needed (needsNote).
         choiceNeeded: qa('[data-fishball-deck-choice-needed]', front).filter(shown).map(text),
         noteNeeded: qa('[data-fishball-deck-note-needed]', front).filter(shown).map(text),

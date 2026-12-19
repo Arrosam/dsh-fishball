@@ -32,9 +32,10 @@
  *       the open window of the manager's conversation, a send (Enter, the Send button) is swallowed: no POST and no DSH
  *       chat message; with the window closed sends stay DSH's own even when stale (SEND-GUARD-STALE-DT-01, -ST-01);
  * R3-M1 a frame refreshing the same card / question ids while the send's attachments serialize: an answer-relevant change
- *       (options' labels or approve flag, multi_select, maxLength, the approve request, the card's session, the card no
+ *       (options' labels or approve flag, multi_select, the approve request, the card's session, the card no
  *       longer answerable) posts nothing and keeps the card and the draft; a display-only change (question text, header,
- *       detail, an option's description, the card's context) still posts (SEND-GUARD-M1-DT-01, -DT-02);
+ *       detail, an option's description, the card's context, a legacy maxLength field) still posts
+ *       (SEND-GUARD-M1-DT-01, -DT-02);
  * R3-L1 blocks.set throwing synchronously at a post's start leaves no stuck post: a later valid send answers, the guard
  *       released (SEND-GUARD-L1-ST-01).
  *
@@ -528,6 +529,7 @@ deckCase('SEND-GUARD-STALE-ST-01', 'stale → fresh', 'R3-H2 (ST): the stream st
 const M1 = Object.freeze({
   request: Object.freeze({ sessionId: 'fbtest-m1-session', requestId: 'apr_' + '1'.repeat(32) }),
   other: Object.freeze({ sessionId: 'fbtest-m1-session', requestId: 'apr_' + '2'.repeat(32) }),
+  /** A legacy field a provider might still send: card answers have no length cap, so it is display-only. */
   maxLength: 100,
 })
 const opt = (label, extra = {}) => ({ label, ...extra })
@@ -539,8 +541,6 @@ const RELEVANT = Object.freeze([
   ['the approve flag set on the picked option', { request: M1.request }, (A) => withQ(A, (q) => ({ ...q, options: [opt(LINT, { approve: true }), opt(DOCS)] }))],
   ['the approve flag moved to the other option', { approveOn: LINT, request: M1.request }, (A) => withQ(A, (q) => ({ ...q, options: [opt(LINT), opt(DOCS, { approve: true })] }))],
   ['multi_select turned on', {}, (A) => withQ(A, (q) => ({ ...q, multi_select: true }))],
-  ['maxLength lowered by one', { maxLength: M1.maxLength }, (A) => withQ(A, (q) => ({ ...q, maxLength: M1.maxLength - 1 }))],
-  ['maxLength set', {}, (A) => withQ(A, (q) => ({ ...q, maxLength: M1.maxLength }))],
   ['the approve request changed', { approveOn: LINT, request: M1.request }, (A) => withQ(A, (q) => ({ ...q, request: M1.other }))],
 ])
 const LEAVES = Object.freeze([
@@ -553,11 +553,12 @@ const DISPLAY = Object.freeze([
   ['the detail', (A) => withQ(A, (q) => ({ ...q, detail: 'FBTEST-M1 detail' }))],
   ['an option\'s description', (A) => withQ(A, (q) => ({ ...q, options: q.options.map((o) => (o.label === LINT ? { ...o, description: 'FBTEST-M1 what Lint does' } : o)) }))],
   ['the card\'s context', (A) => ({ ...A, context: 'FBTEST-M1 context' })],
+  ['a legacy maxLength field set (answers have no length cap)', (A) => withQ(A, (q) => ({ ...q, maxLength: M1.maxLength }))],
 ])
-/** A filed with 'extra' ({approveOn, request, maxLength}); answered by Enter with "Lint" and the image, serialization held. */
-async function serializingA(t, { approveOn, request, maxLength } = {}) {
+/** A filed with 'extra' ({approveOn, request}); answered by Enter with "Lint" and the image, serialization held. */
+async function serializingA(t, { approveOn, request } = {}) {
   const options = NM1.labels.map((l) => opt(l, l === approveOn ? { approve: true } : {}))
-  const A = qCard([single('q', 'FBTEST-M1 which?', options, { ...(request ? { request } : {}), ...(maxLength ? { maxLength } : {}) })])
+  const A = qCard([single('q', 'FBTEST-M1 which?', options, { ...(request ? { request } : {}) })])
   const [B] = freeCards(1, 'FBTEST-M1 next')
   const d = await opened(t, deckFrame([A, B]))
   await d.setAttachmentParts({ [NM1.att.id]: NM1.att.part })

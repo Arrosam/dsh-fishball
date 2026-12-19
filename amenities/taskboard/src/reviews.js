@@ -14,7 +14,9 @@ export const REVIEW = Object.freeze({
   /** What a review decides (the owner, 2026-12-06): one procedure step, or the task's final result. */
   kind: Object.freeze({ step: 'step', final: 'final' }),
   fields: Object.freeze(['whatToReview', 'howToVerify']),
-  text: Object.freeze({ min: 1, max: 2000 }), feedback: Object.freeze({ min: 1, max: 500 }),
+  text: Object.freeze({ min: 1, max: 2000 }),
+  /** The owner's typed review-card answer (Accept note or Send back reason): non-blank, with no length cap. */
+  feedback: Object.freeze({ min: 1 }),
   approved: 'Review approved', sentBack: 'Review sent back',
   notice: (task, action, detail, feedback) => [
     'Task board: ' + action + ' ' + JSON.stringify(task.title) + ' (task ' + task.id + '). ' + detail,

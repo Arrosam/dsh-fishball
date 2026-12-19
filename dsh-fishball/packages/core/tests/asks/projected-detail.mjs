@@ -9,12 +9,12 @@
  * - core checks each provider card's persisted form before offering it: a card that could not be persisted / answered
  *   (no question id, no question text, colliding or duplicate labels, a malformed option) is not listed.
  * The Task Board is simulated by a provider returning its card shape (one question; the option "Accept" for a final
- * review or "Approve" for a step review; typed text is the send-back reason, maxLength 500): cross-package scenarios
- * with the real Task Board are release-only integration rows.
+ * review or "Approve" for a step review; typed text is the send-back reason, with no length bound): cross-package
+ * scenarios with the real Task Board are release-only integration rows.
  *
  * Black box over createQuestionCards(…).list / answer and the waiting rows' provider (composer.mjs answerWorld).
  * Techniques: BVA REVIEW-BVA-01 (combined detail 2000 / 2001; each field 2000 (combined > 4000); astral code points;
- * with and without a roster) × DT (final / step × the option / a typed reason of 1 and 500 code points); ST
+ * with and without a roster) × DT (final / step × the option / typed reasons of 1, 500, 501 and 620 code points); ST
  * REVIEW-ST-01 (refused → back with its full detail → answered), REVIEW-ST-02 (answered, not admitted → restart →
  * listed in full → admitted → taken); EP REVIEW-EP-01 (provider cards that could not be persisted are not listed).
  */
@@ -23,8 +23,8 @@ import assert from 'node:assert/strict'
 import { json, row, turns } from './world.mjs'
 import { answerWorld, cardOf, projectedCard, wire } from './composer.mjs'
 
-/** The requirements' values: core's detail cap, a review field's cap and the send-back reason's maxLength (code points). */
-const CAP = Object.freeze({ detail: 2000, field: 2000, reason: 500 })
+/** The requirements' values: core's detail cap and a review field's cap (code points). */
+const CAP = Object.freeze({ detail: 2000, field: 2000 })
 /** A Task Board review's words as test data (the lead's: Accept / Approve, the two headings, a roster). */
 const REVIEW = Object.freeze({
   option: Object.freeze({ final: 'Accept', step: 'Approve' }),
@@ -50,8 +50,8 @@ function fieldsFor(total, roster, unit = 'w') {
   assert.equal(codePoints(detailOf(what, how, roster)), total, 'harness: the detail is ' + total + ' code points')
   return { what, how }
 }
-/** The provider's review question: one option, the reason's maxLength, the detail it shows. */
-const reviewQuestion = (id, kind, detail) => ({ id, header: 'FBTEST task ' + id, question: REVIEW.question[kind], detail, maxLength: CAP.reason, options: [{ label: REVIEW.option[kind] }] })
+/** The provider's review question: one option and the detail it shows (a card answer has no maxLength bound). */
+const reviewQuestion = (id, kind, detail) => ({ id, header: 'FBTEST task ' + id, question: REVIEW.question[kind], detail, options: [{ label: REVIEW.option[kind] }] })
 /** A provider refusal carrying a reason (as the Task Board words it). */
 const refusalWith = (reason) => Object.assign(new Error('fbtest: the provider refused the answer'), { [REVIEW.reasonField]: reason })
 
@@ -66,11 +66,17 @@ const SIZES = Object.freeze([
   ['step, each field 2000, roster', 'step', () => ({ what: 'w'.repeat(CAP.field), how: 'h'.repeat(CAP.field) }), REVIEW.roster],
   ['step, each field 2000 astral, roster', 'step', () => ({ what: '\u{1F600}'.repeat(CAP.field), how: '\u{4E2D}'.repeat(CAP.field) }), REVIEW.roster],
 ])
+/** Typed send-back reasons at the old 500-code-point bound and beyond it, in multibyte and astral text. */
+const REASONS = Object.freeze([
+  ['a 1-character reason', 'x'],
+  ['a 500-character reason', 'r'.repeat(500)],
+  ['a 501-character reason', '返'.repeat(501)],
+  ['a 620-character multibyte/astral reason', '退回 🚀'.repeat(155)],
+])
 /** The decisions: [row, the wire answer for the question, what onAnswer gets (beside cardId / questionId)]. */
 const DECISIONS = Object.freeze([
   ['the option', (q) => wire(q.id, [q.options[0].label]), (q) => ({ selected: [q.options[0].label] })],
-  ['a 1-character reason', (q) => wire(q.id, [], 'x'), () => ({ selected: [], custom: 'x' })],
-  ['a 500-character reason', (q) => wire(q.id, [], 'r'.repeat(CAP.reason)), () => ({ selected: [], custom: 'r'.repeat(CAP.reason) })],
+  ...REASONS.map(([label, reason]) => [label, (q) => wire(q.id, [], reason), () => ({ selected: [], custom: reason })]),
 ])
 
 /**
@@ -140,7 +146,7 @@ export function registerProjectedDetailCases() {
       assert.deepEqual(w.returned(cardId), [{ ...first, [REVIEW.reasonField]: REVIEW.refusal }], 'given back with the reason')
       assertNotPersisted(w, cardId, fields, 'after the refusal')
       refuse = false
-      const reason = 'FBTEST send back: ' + 'r'.repeat(CAP.reason - 18)
+      const reason = 'FBTEST send back: ' + '退回 🚀'.repeat(155)
       await w.send([cardOf(cardId, wire(q.id, [], reason))])
       assert.deepEqual(w.projected.source.calls.at(-1), { cardId, questionId: q.id, selected: [], custom: reason })
       assert.equal(w.listed(), undefined, 'taken: the review left the list')

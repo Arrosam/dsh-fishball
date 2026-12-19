@@ -359,12 +359,12 @@ window.__ModuleLoader__.load({
       const markRuleOf = (question) => (isSingle(question) ? MARK_PICK : LABEL_PICK)
       /**
        * What of `question` an answer is built against (R3-M1), as one comparable value: its id, single or multi
-       * choice, its typed-answer bound, the request its approve option authorises, whether it requires a choice, and
+       * choice, the request its approve option authorises, whether it requires a choice, and
        * each option's label, approve mark and needsNote mark. Display-only fields (the question's text, header and detail, option descriptions) are not:
        * a refresh of those leaves an answer captured before it valid.
        */
       const answerShapeOf = (question) => JSON.stringify([
-        question.id, question.multi_select === true, question[ASKS_UI.answerMaxField] ?? null, question[ASKS_UI.requestField] ?? null,
+        question.id, question.multi_select === true, question[ASKS_UI.requestField] ?? null,
         question[ASKS_UI.choiceRequiredFlag] === true,
         (question.options ?? []).map((option) => [option.label, option[ASKS_UI.approveFlag] === true, option[ASKS_UI.needsNoteFlag] === true]),
       ])
@@ -394,11 +394,6 @@ window.__ModuleLoader__.load({
        * refused it (core keeps it on the given-back answer), or undefined. Data from the refusal, not a guess.
        */
       const refusalOf = (entry) => entry.card?.returnedAnswers?.find((item) => item.id === entry.question?.id)?.[ASKS_UI.refusedReason]
-      /** The bound `text` exceeds (the question's maxLength, in code points as the provider counts), or 0. */
-      const overLimitOf = (question, text) => {
-        const max = question?.[ASKS_UI.answerMaxField]
-        return Number.isSafeInteger(max) && [...trimmed(plainOf(text))].length > max ? max : 0
-      }
       const HELD = ASKS_UI.held
       /**
        * One question of a deck card, read by the rules of its card's kind (kindOf). Abstract: cardOf constructs a kind, and
@@ -450,14 +445,12 @@ window.__ModuleLoader__.load({
         }
         /**
          * Why a send of the composer `text` as the question's answer is held back, or null when it may go (the deck posts
-         * nothing then and keeps the draft; the card shows the reason): `{reason: HELD.tooLong, max}` over the question's
-         * bound; `{reason: HELD.blank}` with no option and no text. Every kind's holds. The choice and note holds are an
-         * approval's and a review's only (decisionHeldOf; the owner's ruling): on a question card, choiceRequired text with no
-         * option goes as selected [] plus that text, and a needsNote option goes without text.
+         * nothing then and keeps the draft; the card shows the reason): `{reason: HELD.blank}` with no option and no text.
+         * Every kind's holds. The choice and note holds are an approval's and a review's only (decisionHeldOf; the owner's
+         * ruling): on a question card, choiceRequired text with no option goes as selected [] plus that text, and a
+         * needsNote option goes without text.
          */
         heldOf(text, chosen) {
-          const max = overLimitOf(this.question, text)
-          if (max) return Object.freeze({ reason: HELD.tooLong, max })
           const { picks, rest } = this.selectionOf(text, chosen)
           return picks.length === 0 && !rest.some(Boolean) ? Object.freeze({ reason: HELD.blank }) : null
         }

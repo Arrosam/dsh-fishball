@@ -63,7 +63,7 @@ import test from 'node:test'
 import { importBound } from 'fishball-test-helpers/bind'
 import { until } from 'fishball-test-helpers/wait'
 import { inputs, row } from './system/cases.mjs'
-import { FAKE_CORE, FIXTURE, PLUGIN_ID, ROUTE, SEND_BACK, STATUS, TOOL, TOOLS, WAIT, codePoints } from './system/constants.mjs'
+import { CARD_ANSWER, FAKE_CORE, FIXTURE, PLUGIN_ID, ROUTE, SEND_BACK, STATUS, TOOL, TOOLS, WAIT, codePoints } from './system/constants.mjs'
 import { inReview, reviewStep, taskWith } from './system/procedures.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 import { BLOCK, PROCEDURE, SESSION_STATE, answer, v4World } from './v4-support.mjs'
@@ -84,7 +84,7 @@ const L02 = Object.freeze({
   step: 'taskboard_step',
   /** Declared fields; board tool fields are free JSON, never schema-required (the lead): a missing review is refused at run time. */
   parameters: Object.freeze(['expectedVersion', 'review', 'taskId']),
-  reviewIdPrefix: 'review:', kind: 'final', textMax: 2000, feedbackMax: SEND_BACK.feedbackMax,
+  reviewIdPrefix: 'review:', kind: 'final', textMax: 2000,
   code: Object.freeze({
     invalidInput: 'invalid-input', notFound: 'not-found', stale: 'stale', closed: 'TASK_CLOSED', notAllowed: 'STATUS_TRANSITION_NOT_ALLOWED',
     incomplete: 'PROCEDURE_INCOMPLETE', notOwned: 'task-not-owned', required: 'task-id-required',
@@ -478,7 +478,8 @@ const laneRecord = async (tb, taskId, reviewId) => (await tb.call('coreTaskLane'
 /** The fact (or its presentation) quotes text. */
 async function quotes(tb, event, taskId, reviewId, text) {
   const record = await laneRecord(tb, taskId, reviewId)
-  assert.ok(String(event.summary).includes(text) || String(record?.text).includes(text), 'the fact quotes the feedback: ' + json({ event, record }))
+  assert.ok(String(event.summary).includes(text), 'the fact quotes the complete feedback: ' + json({ event, record }))
+  assert.ok(String(record?.text).includes(text), 'the task lane copy quotes the complete feedback: ' + json({ event, record }))
 }
 /** A refused Send back changes nothing: the status, version and review of the task. */
 async function refusedSendBack(tb, taskId, body, status, code, field) {
@@ -614,11 +615,15 @@ row(world, 'L02-4', 'no own Session', 'EP: a task without its own Session keeps 
   assert.deepEqual(await queued(tb, m.queue), [], 'no directed queue call')
 })
 
-row(world, 'L02-5', 'feedback and reviewId bounds', 'BVA: feedback missing, empty, blank or 501 code points and reviewId missing or empty are 400 invalid-input on that field, a blank reviewId REVIEW_REPLACED, none queues anything; 1 and 500 code points (blank-padded) are accepted, each published once to its own task\'s lane', async (tb) => {
+row(world, 'L02-5', 'feedback and reviewId bounds', 'BVA: feedback missing, empty or blank and reviewId missing or empty are 400 invalid-input on that field, a blank reviewId REVIEW_REPLACED, none queues anything; 1, 500, 501 and 620 code points (blank-padded, astral, multibyte) are accepted and published once to the task\'s own lane with the complete trimmed feedback (no length cap)', async (tb) => {
   const A = await boundTask(tb, 'l02 bounds A')
   const C = await boundTask(tb, 'l02 bounds C')
+  const D = await boundTask(tb, 'l02 bounds D')
+  const E = await boundTask(tb, 'l02 bounds E')
   const rA = await submitted(tb, A, DATA.review)
   const rC = await submitted(tb, C, DATA.review)
+  const rD = await submitted(tb, D, DATA.review)
+  const rE = await submitted(tb, E, DATA.review)
   await tb.quiet()
   const m = await marks(tb)
   const valid = DATA.feedback(DATA.marker())
@@ -627,8 +632,6 @@ row(world, 'L02-5', 'feedback and reviewId bounds', 'BVA: feedback missing, empt
     ['feedback missing', { reviewId: rA }, ...bad(undefined, L02.field.feedback)],
     ['feedback empty', { reviewId: rA, feedback: '' }, ...bad(undefined, L02.field.feedback)],
     ['feedback blank', { reviewId: rA, feedback: DATA.blank }, ...bad(undefined, L02.field.feedback)],
-    ['feedback 501 code points', { reviewId: rA, feedback: DATA.astral.repeat(L02.feedbackMax + 1) }, ...bad(undefined, L02.field.feedback)],
-    ['feedback 501 code points, blank-padded', { reviewId: rA, feedback: ' ' + 'f'.repeat(L02.feedbackMax + 1) + ' ' }, ...bad(undefined, L02.field.feedback)],
     ['reviewId missing', { feedback: valid }, ...bad(undefined, L02.field.reviewId)],
     ['reviewId empty', { reviewId: '', feedback: valid }, ...bad(undefined, L02.field.reviewId)],
     // The lead (2026-12-19, the existing owner-route contract): a whitespace-only id names no review: REVIEW_REPLACED.
@@ -637,15 +640,21 @@ row(world, 'L02-5', 'feedback and reviewId bounds', 'BVA: feedback missing, empt
   await tb.quiet()
   assert.deepEqual(await queued(tb, m.queue), [], 'no refusal queues anything')
 
-  const max = DATA.astral.repeat(L02.feedbackMax)
+  const max = DATA.astral.repeat(CARD_ANSWER.legacyMax)
+  const boundary = CARD_ANSWER.make('l02 501', CARD_ANSWER.legacyMax + 1)
+  const long = CARD_ANSWER.make('l02 long')
   await inputs([
     ['1 code point', A, rA, DATA.oneCodePoint, DATA.oneCodePoint],
     ['500 code points, blank-padded', C, rC, ' ' + max + '\n', max],
+    ['501 code points, multibyte/astral, blank-padded', D, rD, ' \n' + boundary + '\t ', boundary],
+    ['620 code points, multibyte/astral', E, rE, long, long],
   ], async (label, t, reviewId, feedback, trimmed) => {
     assert.equal(codePoints(feedback.trim()), codePoints(trimmed), 'test data')
     await sentBack(tb, t.id, reviewId, feedback)
     const calls = await queuedFor(tb, m.queue, reviewId)
     assert.deepEqual(calls.map((c) => c.taskId), [t.id], 'once, to its own lane')
+    const record = await laneRecord(tb, t.id, reviewId)
+    assert.equal(record?.summary, factIn(calls[0], reviewId).summary, 'the lane record keeps the fact\'s summary')
     await quotes(tb, factIn(calls[0], reviewId), t.id, reviewId, trimmed)
     assert.deepEqual(await mainFacts(tb, m.notices, reviewId), [], 'never main')
   })

@@ -71,16 +71,35 @@ export const APPROVE = Object.freeze({
 /** V3 (the lead, 2026-12-04): the refusals of an owner review decision, Send back's and Approve's alike. */
 export const REVIEW_DECISION = Object.freeze({ statusChanged: 'REVIEW_STATUS_CHANGED', replaced: 'REVIEW_REPLACED', busy: 'REVIEW_SESSION_BUSY', unavailable: 'REVIEW_UNAVAILABLE' })
 /**
- * V3 Send back (the lead's contract, "Owner routes"): the route, the feedback bound (code points after trimming), the
- * refusal codes and the wake's dedupe-key ending. The waiting panel's review row is gone (the owner, 2026-12-11): see
- * REVIEW_CARD.
+ * V3 Send back (the lead's contract, "Owner routes"): the route, the refusal codes and the wake's dedupe-key ending.
+ * Card answers (Send back's feedback and Accept's optional note) have no length cap (the owner removed the
+ * 500-code-point bound); only non-blank text is required. The waiting panel's review row is gone (the owner,
+ * 2026-12-11): see REVIEW_CARD.
  */
 export const SEND_BACK = Object.freeze({
   route: '/api/fishball-taskboard/send-back',
-  feedbackMax: 500, field: 'feedback',
+  field: 'feedback',
   code: REVIEW_DECISION,
   dedupeEnd: (reviewId) => 'owner:' + reviewId,
   feedback: (label) => 'fbtest feedback ' + label + ' ' + unique(),
+})
+/**
+ * Test data for card answers: the removed 500-code-point bound and answers at and beyond it, in multibyte and astral
+ * text (emoji count as one code point each, so a UTF-16 truncation would lose the end).
+ */
+const CARD_ANSWER_LEGACY_MAX = 500
+const CARD_ANSWER_LONG = CARD_ANSWER_LEGACY_MAX + 120
+export const CARD_ANSWER = Object.freeze({
+  legacyMax: CARD_ANSWER_LEGACY_MAX,
+  long: CARD_ANSWER_LONG,
+  /** An answer of exactly `length` code points: trimmed, Chinese words, astral emoji and a trailing astral marker. */
+  make: (label, length = CARD_ANSWER_LONG) => {
+    const cells = [...('fbtest ' + label + ' 退回理由 🚀 ')]
+    const cycle = ['修', '改', '🐟', '补', '图', '返', '回']
+    for (let index = 0; cells.length < length - 1; index += 1) cells.push(cycle[index % cycle.length])
+    cells.push('🎯')
+    return cells.join('')
+  },
 })
 /**
  * The owner's decision of 2026-12-11 (T1–T4): a pending review is a question card in the waiting panel, exactly like
@@ -113,7 +132,6 @@ const REVIEW_WORDS = Object.freeze({
     refused: {
       busy: (session, state) => 'Not done: session ' + session + ' is working (' + state + '). Try again once it is idle.',
       unreachable: (session) => 'Not done: session ' + session + ' could not be reached. Try again once it is available.',
-      tooLong: (max) => 'Not done: a send-back reason is at most ' + max + ' characters.',
       stale: 'Not done: this task changed meanwhile. Check it and try again.',
       boardUnavailable: 'Not done: the task board is unavailable right now. Try again later.',
       other: (code) => 'Not done: ' + code,
@@ -126,7 +144,6 @@ const REVIEW_WORDS = Object.freeze({
     refused: {
       busy: (session, state) => '未完成：会话 ' + session + ' 正在工作（' + state + '），请在它空闲后重试。',
       unreachable: (session) => '未完成：无法连接会话 ' + session + '。请在它可用后重试。',
-      tooLong: (max) => '未完成：退回理由最多 ' + max + ' 字。',
       stale: '未完成：任务已更新，请重新查看后再决定。',
       boardUnavailable: '未完成：任务板暂不可用，请稍后重试。',
       other: (code) => '未完成：' + code,
@@ -148,8 +165,6 @@ export const REVIEW_CARD = Object.freeze({
   preference: Object.freeze({ unset: null, en: 'en', zh: 'zh', other: 'ja' }),
   /** Test data: a label no copy has. */
   unknownLabel: 'fbtest Maybe',
-  /** D2: the review question's answer bound (code points, as the Send back feedback). */
-  maxLength: 500,
   bullet: '- ',
   sessionLine: (name, state) => REVIEW_CARD.bullet + name + ' (' + state + ')',
 })

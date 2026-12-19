@@ -8,7 +8,7 @@
 // English here (review-locale.test.mjs covers the preference itself).
 import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
-import { APPROVE, FAKE_CORE, FIXTURE, PROCEDURE, REVIEW_CARD, SEND_BACK, SESSION_STATE, STATUS, TARGET, TOOL, WAIT } from './system/constants.mjs'
+import { APPROVE, CARD_ANSWER, FAKE_CORE, FIXTURE, PROCEDURE, REVIEW_CARD, SEND_BACK, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, codePoints } from './system/constants.mjs'
 import { inputs, row, sessionOf, setWorker, worker } from './system/cases.mjs'
 import { activityHas, openTask, reviewTask, sessionOps } from './system/owner.mjs'
 import { inReview, reviewStep, staff, startedTask, STEP_REVIEW, stepOk, stepsOf, taskWith, assertStatuses } from './system/procedures.mjs'
@@ -24,6 +24,12 @@ const changes = (tb) => tb.call('coreWatchCount', watch)
 const TITLE = Object.freeze({ a: 'fbtest step A worker', b: 'fbtest step B worker', untitled: '' })
 /** Test data: the feedback typed on a card (surrounding blanks are trimmed by the decision). */
 const typed = (label) => '  ' + SEND_BACK.feedback(label) + ' \n'
+/** Test data: a multibyte/astral card answer of exactly `length` code points, trimmed and complete. */
+const longFeedback = (label, length = CARD_ANSWER.long) => {
+  const text = CARD_ANSWER.make(label, length)
+  assert.equal(codePoints(text), length, 'harness: ' + length + ' code points')
+  return text
+}
 const cardById = async (tb, cardId) => (await reviewCards(tb)).find((c) => c.cardId === cardId)
 
 /**
@@ -31,8 +37,9 @@ const cardById = async (tb, cardId) => (await reviewCards(tb)).find((c) => c.car
  * 2026-12-15), choiceRequired and the Markdown detail's review fields in order (the world's language: English, the preference unset).
  */
 function assertCard(card, task, review, question, option) {
-  assert.deepEqual([card?.cardId, card?.askedAt, card?.question?.id, card?.question?.header, card?.question?.question, card?.question?.options, card?.question?.choiceRequired, card?.question?.maxLength],
-    [review.id, task.updatedAt, review.id, task.title, question, [{ label: option }, { label: OPTION.sendBack, needsNote: true }], true, REVIEW_CARD.maxLength], 'the card (D2: maxLength ' + REVIEW_CARD.maxLength + '): ' + json(card))
+  assert.deepEqual([card?.cardId, card?.askedAt, card?.question?.id, card?.question?.header, card?.question?.question, card?.question?.options, card?.question?.choiceRequired],
+    [review.id, task.updatedAt, review.id, task.title, question, [{ label: option }, { label: OPTION.sendBack, needsNote: true }], true], 'the card: ' + json(card))
+  assert.equal(Object.hasOwn(card?.question ?? {}, 'maxLength'), false, 'the review card question carries no maxLength bound: ' + json(card))
   const detail = String(card.question.detail ?? '')
   const at = [REVIEW_CARD.heading.what, review.whatToReview, REVIEW_CARD.heading.how, review.howToVerify].map((s) => detail.indexOf(s))
   assert.ok(at.every((i, n) => i >= 0 && (n === 0 || i > at[n - 1])), REVIEW_CARD.heading.what + ', then ' + REVIEW_CARD.heading.how + ', each with its text: ' + json(detail))
@@ -167,8 +174,8 @@ row(world, 'RC-T3-07', 'other answers refused', 'T3 (v2): on a pending final rev
   ]
   await inputs(cases, (label, answer) => assertPropagated(tb, f.id, f.reviewId, answer, label))
 })
-row(world, 'RC-T3-02', 'accept', 'T3: selected exactly [' + OPTION.final + '] approves at the current version (after a title edit raised it), with or without a custom text: done with the owner\'s approve line, the custom recorded as the approval\'s feedback (v2, 2026-12-15), the card gone, onChange told; the same reply again is a no-op', async (tb) => {
-  await inputs([['no custom', undefined], ['with custom', 'fbtest accept note ' + Date.now()]], async (label, custom) => {
+row(world, 'RC-T3-02', 'accept', 'T3: selected exactly [' + OPTION.final + '] approves at the current version (after a title edit raised it), with or without a custom text, including a >500-character multibyte/astral note: done with the owner\'s approve line, the complete custom recorded as the approval\'s feedback (v2, 2026-12-15), the card gone, onChange told; the same reply again is a no-op', async (tb) => {
+  await inputs([['no custom', undefined], ['with custom', 'fbtest accept note ' + Date.now()], ['with >500-character multibyte/astral feedback', longFeedback('accept long')]], async (label, custom) => {
     const f = await filed(tb, 'accept ' + label)
     await tb.ok(TOOL.update, { id: f.id, title: FIXTURE.title('review card accept edited ' + label) })
     assert.ok((await tb.task(f.id)).version > f.task.version, 'precondition: the version rose')
@@ -176,7 +183,10 @@ row(world, 'RC-T3-02', 'accept', 'T3: selected exactly [' + OPTION.final + '] ap
     await answerReview(tb, f.reviewId, answer)
     const done = await tb.taskWhen(f.id, (t) => t.status === STATUS.done, OPTION.final + ' approves (done)')
     assert.ok(activityHas(done, APPROVE.ownerText), 'the Approve route\'s owner line: ' + json(done.activity))
-    if (custom !== undefined) assert.equal(activityHas(done, custom), true, 'the note rides with the approval as its feedback: ' + json(done.activity))
+    if (custom !== undefined) {
+      assert.equal(activityHas(done, custom), true, 'the note rides with the approval as its feedback: ' + json(done.activity))
+      assert.ok((done.activity ?? []).some((a) => a.kind === 'review' && a.text === 'Review approved: ' + custom), 'the complete note is stored in one review activity line: ' + json(done.activity))
+    }
     assert.equal(await reviewCard(tb, f.id), undefined, 'the card leaves')
     await assertNoOp(tb, f.id, f.reviewId, answer, 'replay')
   })
@@ -286,22 +296,45 @@ row(world, 'RC-D2-01', 'busy and unreachable reasons', 'D2: ' + OPTION.final + '
     await inputs(replies('unreachable'), (label, answer) => assertRefused(tb, f.id, f.reviewId, answer, REVIEW_CARD.refused.unreachable(FIXTURE.remoteTitle), 'unreachable / ' + label))
   } finally { await tb.call('coreTargets', { targets: [connected(TARGET.a)] }) }
 })
-/** D2 BVA: the Send back reason's length in code points after trimming (500 accepted, 501 refused). */
+/** D2 (the owner removed the 500-code-point bound): Send back accepts every non-blank answer, kept complete. */
 const ASTRAL = '\u{1F600}'
 const FEEDBACK = Object.freeze([
-  ['500 characters', 'x'.repeat(SEND_BACK.feedbackMax), true],
-  ['501 characters', 'x'.repeat(SEND_BACK.feedbackMax + 1), false],
-  ['500 astral characters (1000 UTF-16 units)', ASTRAL.repeat(SEND_BACK.feedbackMax), true],
-  ['501 astral characters', ASTRAL.repeat(SEND_BACK.feedbackMax + 1), false],
-  ['500 characters padded with blanks (trimmed)', '  ' + 'x'.repeat(SEND_BACK.feedbackMax) + ' \n', true],
+  ['500 characters', 'x'.repeat(CARD_ANSWER.legacyMax)],
+  ['501 characters', 'x'.repeat(CARD_ANSWER.legacyMax + 1)],
+  ['500 astral characters (1000 UTF-16 units)', ASTRAL.repeat(CARD_ANSWER.legacyMax)],
+  ['501 astral characters', ASTRAL.repeat(CARD_ANSWER.legacyMax + 1)],
+  ['620 mixed multibyte/astral characters', longFeedback('send back mixed')],
+  ['500 characters padded with blanks (trimmed)', '  ' + 'x'.repeat(CARD_ANSWER.legacyMax) + ' \n'],
 ])
-row(world, 'RC-D2-02', 'send back length', 'D2: a typed send back of ' + FEEDBACK.map(([label, , ok]) => label + (ok ? ' → sent back' : ' → refused "' + REVIEW_CARD.refused.tooLong(SEND_BACK.feedbackMax) + '"')).join('; '), async (tb) => {
-  await inputs(FEEDBACK, async (label, custom, ok) => {
+row(world, 'RC-D2-02', 'send back long answers', 'D2 (no length cap): a typed send back of ' + FEEDBACK.map(([label]) => label).join('; ') + ' → accepted; the complete trimmed text is stored in the activity and quoted in the owner wake, nothing truncated', async (tb) => {
+  await inputs(FEEDBACK, async (label, custom) => {
     const f = await filed(tb, 'length ' + label)
-    if (!ok) return assertRefused(tb, f.id, f.reviewId, { selected: [OPTION.sendBack], custom }, REVIEW_CARD.refused.tooLong(SEND_BACK.feedbackMax), label)
+    await tb.quiet()
+    const mark = await tb.noticeMark()
     assert.deepEqual(await answerOutcome(tb, f.reviewId, { selected: [OPTION.sendBack], custom }), { taken: true }, label)
-    await tb.taskWhen(f.id, (t) => t.status === STATUS.inProgress, label + ': sent back')
+    const after = await tb.taskWhen(f.id, (t) => t.status === STATUS.inProgress, label + ': sent back')
+    await tb.quiet()
+    const trimmed = custom.trim()
+    assert.ok((after.activity ?? []).some((a) => a.kind === 'review' && a.text === 'Review sent back: ' + trimmed), label + ': the complete trimmed feedback is stored in the activity: ' + json(after.activity))
+    const wakes = (await tb.wakes(mark)).filter((n) => String(n.dedupeKey).endsWith(SEND_BACK.dedupeEnd(f.reviewId)))
+    assert.equal(wakes.length, 1, label + ': one owner wake: ' + json(wakes))
+    assert.ok(String(wakes[0].text).includes(JSON.stringify(trimmed)), label + ': the wake quotes the complete feedback: ' + wakes[0].text)
   })
+})
+row(world, 'RC-T3-08', 'step approve long feedback', 'T3 on a step review of [R] → [B]: [' + OPTION.step + '] with a >500-character multibyte/astral note approves the step, stores the complete note in the activity, and the step-approval notice quotes it complete', async (tb) => {
+  const spec = [[reviewStep('R')], ['B']]
+  const id = await taskWith(tb, 'review card step long approve', spec)
+  const { recordId } = await inReview(tb, id, 'R')
+  await tb.quiet()
+  const mark = await tb.noticeMark()
+  const feedback = longFeedback('step approve')
+  await answerReview(tb, recordId, { selected: [OPTION.step], custom: feedback })
+  const approved = await tb.taskWhen(id, (t) => stepsOf(t).R?.status === STEP_STATUS.done, 'the step is approved with the long note')
+  await tb.quiet()
+  assert.ok((approved.activity ?? []).some((a) => a.kind === 'review' && a.text === 'Step review approved: ' + feedback), 'the complete note is stored in one review activity line: ' + json(approved.activity))
+  const quoted = 'Owner’s reason or question (quoted): ' + JSON.stringify(feedback)
+  const named = await tb.noticesOf(id, mark)
+  assert.ok(named.some((n) => String(n.text).includes(quoted)), 'the step-approval notice quotes the complete note: ' + json(named.map((n) => n.text)))
 })
 row(world, 'RC-D2-03', 'gone review', 'D2: a reply to a review no longer listed (decided) stays a silent no-op: onAnswer resolves (no refusal, no reason)', async (tb) => {
   const f = await filed(tb, 'gone')

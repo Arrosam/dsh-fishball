@@ -226,20 +226,20 @@ export function registerQuestionCases(sdk) {
       await check(w, sid, res)
     })
   }
-  for (const [label, n, ok] of [['= feedbackChars', L.feedbackChars, true], ['feedbackChars + 1', L.feedbackChars + 1, false]]) {
-    row(sdk, 'PLN-12', `BVA (${label}: ${n})`, ok ? 'accepted; it reaches the agent' : `→ ${REFUSAL.limitExceeded}; the review stays open`, async (t) => {
+  // The old feedbackChars = 500 cap is removed: plan-review feedback is the card's typed answer text, with no length
+  // bound (the owner's decision; the card-answer cap is gone from the schema, PAYLOAD_LIMITS and payload rules).
+  for (const [label, feedback] of [
+    ['501 (the former cap + 1)', 'f'.repeat(501)],
+    ['501 astral code points (1002 UTF-16 units)', '🚀'.repeat(501)],
+    ['620 mixed multibyte/astral characters', '退回 🚀'.repeat(155)],
+  ]) {
+    row(sdk, 'PLN-12', `BVA (feedback ${label})`, 'accepted; the complete feedback reaches the agent', async (t) => {
       const { w, p, sid } = await planWorld(t)
       const r = await planned(w, p, sid)
-      const feedback = 'f'.repeat(n)
       const reply = await qAnswer(p, r, { feedback })
-      if (ok) {
-        assert.deepEqual(reply, accepted)
-        assert.ok((await resultOf(w, sid, r.id)).text.includes(feedback))
-      } else {
-        assert.deepEqual([reply.ok, reply.code], [false, REFUSAL.limitExceeded])
-        await assertOpen(w, p, r)
-        await free(w, sid)
-      }
+      assert.deepEqual(reply, accepted)
+      const res = await resultOf(w, sid, r.id)
+      assert.ok(res.text.includes(feedback), 'the complete feedback reaches the agent: ' + res.text.slice(0, 300))
       await w.call('planCommand', { sessionId: sid, off: true })
     })
   }
@@ -357,8 +357,9 @@ export function registerQuestionCases(sdk) {
       })
     }
   }
-  // C08 (DESIGN §41.1 Q2): an ordinary free-form answer (answers[].custom) has no length bound; the old
-  // customChars = 500 cap is removed, not raised. Review feedback/reason still keep their 500 caps (PLN-12, APR-05).
+  // C08 (DESIGN §41.1 Q2) and the card-answer cap removal: ordinary free-form answers (answers[].custom) and plan-review
+  // feedback have no length bound (the old customChars/feedbackChars = 500 caps are removed, not raised). Decision
+  // reasons (APR-05, prompt/grant/release) still keep PAYLOAD_LIMITS.reasonChars = 500.
   for (const [label, n] of [['501 (the former customChars cap + 1)', 501], ['10,001', 10_001]]) {
     row(sdk, 'C08-VAL-06', `BVA (answers[].custom length ${label})`, 'accepted; the result is exactly the batch with custom unchanged', async (t) => {
       const { w, p, sid } = await asking(t)
