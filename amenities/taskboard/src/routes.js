@@ -24,6 +24,11 @@ const json = (status, value) => new Response(JSON.stringify(value), { status, he
 // Project codes are canonicalized to lowercase before answering.
 const refused = (error) => {
   const code = canonicalProjectCode(error?.code)
+  // Core Project-session refusals can carry a typed code outside the board's own CODE table; preserve
+  // it as a conflict (the fallback status) instead of collapsing it to board-unavailable.
+  if (!error?.transition && typeof code === 'string' && code !== '' && !Object.values(CODE).includes(code)) {
+    return json(ROUTE.status.conflict, { ok: false, code, ...(error.field === undefined ? {} : { field: error.field }), ...(error.details ?? {}) })
+  }
   const value = refusalValue(code === error?.code ? error : { ...error, code })
   return json(STATUS_OF[value.code] ?? ROUTE.status.conflict, value)
 }

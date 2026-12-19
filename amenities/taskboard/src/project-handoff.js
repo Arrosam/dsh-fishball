@@ -177,7 +177,7 @@ export function projectHandoffStateOf(project) {
     sessionId: project.projectSessionId ?? null,
     status: project.projectSessionStatus ?? null,
     handoff,
-    ...(bound ? { bound: true } : {}),
+    bound,
     messageId: project.brief?.messageId ?? '',
     ...(project.brief === undefined ? {} : { brief: structuredClone(project.brief) }),
   }

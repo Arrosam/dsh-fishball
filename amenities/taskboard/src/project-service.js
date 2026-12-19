@@ -542,9 +542,11 @@ export function createProjectService({ board, closes, scheduler, instance }) {
       const done = await board.write((doc) => {
         const project = doc.projects.find((item) => item.id === projectId)
         if (!project) throw refusal(CODE.projectNotFound, 'projectId')
-        if (project.projectSessionId !== projectSessionId || !project.projectHandoff || !project.brief) {
-          throw refusal(CODE.invalidInput, 'projectSessionId')
+        // A legacy/unbound Project has no reserved handoff pair to bind; a bound pair mismatch is invalid input.
+        if (!nonblank(project.projectSessionId) || !project.projectHandoff || !project.brief) {
+          throw refusal(CODE.projectSessionUnavailable, 'projectId')
         }
+        if (project.projectSessionId !== projectSessionId) throw refusal(CODE.invalidInput, 'projectSessionId')
         if (doc.projects.some((item) => item.id !== project.id && item.projectSessionId === projectSessionId)) {
           throw refusal(CODE.invalidInput, 'projectSessionId')
         }
