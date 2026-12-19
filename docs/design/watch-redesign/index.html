@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Watch redesign · scheduled fresh-session checks · Fishball</title>
+  <link rel="stylesheet" href="../taskboard-v3/board.css">
+  <link rel="stylesheet" href="../taskboard-home/home.css">
+  <link rel="stylesheet" href="watch.css">
+  <script defer src="mockup.js"></script>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" class="sprite"><defs>
+  <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="quote" viewBox="0 0 24 24"><path d="M4 5h7v6l-4 6H4l3-6H4z M14 5h7v6l-4 6h-3l3-6h-3z" stroke-width="1.6"/></symbol>
+  <symbol id="chevron" viewBox="0 0 16 16"><path d="M4 6L7.3 9.3a1 1 0 0 0 1.4 0L12 6"/></symbol>
+  <symbol id="fish" viewBox="1.6 4.6 17.8 17.8"><path fill="currentColor" stroke="none" d="M7.4 16.6V9.9l3.9-4.3h7.1v7.1l-4.3 3.9ZM7.4 16.6l-4.8 4.8h4.8Z"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></symbol>
+  <symbol id="chat" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></symbol>
+  <symbol id="cal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></symbol>
+</defs></svg>
+<header class="mock-top">
+  <div class="mock-title"><span class="fish-mark"><svg><use href="#fish"/></svg></span><div><strong>Watch redesign</strong><p>Scheduled checks · new session each run · reply-only chat report · self-pause</p></div></div>
+  <div class="mock-controls" role="group" aria-label="Scenario">
+    <button type="button" data-scenario="active" class="seg-btn">1 · Active</button>
+    <button type="button" data-scenario="reply" class="seg-btn">2 · Reply found</button>
+    <button type="button" data-scenario="paused" class="seg-btn">3 · Paused</button>
+    <button type="button" data-scenario="legacy" class="seg-btn">4 · Legacy</button>
+    <button type="button" id="theme-btn" class="outline">Dark</button>
+  </div>
+</header>
+<div id="scenario-caption" class="mock-caption" role="status"></div>
+<div class="stage">
+  <figure class="pane-figure">
+    <figcaption>Project page · read-only Watch detail + pause/resume/drop</figcaption>
+    <main id="board-pane" class="pane fb-tb" aria-label="Task board Project"></main>
+  </figure>
+  <figure class="pane-figure chat-figure">
+    <figcaption>Owner conversation · only a found reply posts here</figcaption>
+    <main id="chat-pane" class="pane fb-tb chat-pane" aria-label="Fishball conversation"></main>
+  </figure>
+</div>
+<div id="announce" class="fb-tb-sr-only" role="status"></div>
+</body>
+</html>
