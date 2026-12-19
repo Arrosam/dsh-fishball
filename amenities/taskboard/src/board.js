@@ -19,12 +19,15 @@ import { rearmed, snapshotOf } from './procedures.js'
 import { DEFAULT_LIMITS } from './limits.js'
 import { NO_OWNER_WORDS } from './owner-words.js'
 import { hasTaskSession, withNotice, withTasks } from './tasks.js'
+import { validateWatchInput } from './watch/validation.js'
+import { isScheduledWatch } from './watch/classification.js'
+import { WATCH_LIFECYCLE, WATCH_SCHEMA_VERSION } from './watch/constants.js'
 
 const BRIEF_FIELDS = Object.freeze(['goal', 'criteria', 'background'])
 
 /** Every accepted key: anything else (a withdrawn `parentId` or `progress`) is refused by name before any value is read. */
 const FIELD = Object.freeze({
-  addItem: Object.freeze(['title', ...BRIEF_FIELDS, 'note', 'status', 'block', 'procedure', 'kind']),
+  addItem: Object.freeze(['title', ...BRIEF_FIELDS, 'note', 'status', 'block', 'procedure', 'kind', 'watch']),
   /** taskboard_write_watch_hook saves a hook and, with taskId, re-arms that watching task; it creates none (A01). */
   watchHookArgs: Object.freeze(['instruction', 'taskId', 'sourceTaskId']),
   addArgs: Object.freeze(['project', 'tasks']),
@@ -153,7 +156,7 @@ const newTask = (newId, at) => ({
  * A watching item is stored with no `watch`: it is armed later, and its note is the reaction its brief carries.
  * @returns {{doc, project: {id, project_path}, created: {id, title, project_id}[]}}
  */
-export function addTasks(doc, args, at, newId, maxOpen = DEFAULT_LIMITS.openTasks, ownerWords = NO_OWNER_WORDS, scope) {
+export function addTasks(doc, args, at, newId, maxOpen = DEFAULT_LIMITS.openTasks, ownerWords = NO_OWNER_WORDS, scope, watchOptions = {}) {
   checkFields(args, FIELD.addArgs)
   if (!Array.isArray(args.tasks) || args.tasks.length === 0) invalid('tasks')
   args.tasks.forEach((item, index) => checkFields(item, FIELD.addItem, itemPath('tasks', index)))
@@ -174,19 +177,39 @@ export function addTasks(doc, args, at, newId, maxOpen = DEFAULT_LIMITS.openTask
       ...newTask(newId, at), kind, project_id: project.id,
       title: TASK_FIELD.title(fields.title, path + '.title'), note: TASK_FIELD.note(fields.note, path + '.note'),
       status: initialStatus(given.status, kind, path + '.status'),
+    }
+    const scheduledWatch = kind === TASK_KIND.watching
+    if (scheduledWatch) {
+      // A new scheduled Watch is a schedule, not a work card: full v2 input, no brief, no procedure, no task session.
+      if (!Object.hasOwn(given, 'watch')) {
+        throw refusal(CODE.invalidInput, path + '.watch', undefined, { hint: 'A new watching task requires a complete schema:2 watch {schedule, waitFor, lookIn, replyCriteria, stop}.' })
+      }
+      if (Object.hasOwn(given, 'procedure')) invalid(path + '.procedure')
+      const watchId = newId(ID.watch)
+      const definition = validateWatchInput(given.watch, {
+        fieldPrefix: path + '.watch', task: { id: task.id, title: task.title, note: task.note }, doc: working,
+        now: at, mode: 'create', watchId, noteField: path + '.note', ...watchOptions,
+      })
+      task.watch = {
+        ...definition, id: watchId,
+        lifecycle: { state: WATCH_LIFECYCLE.states.starting, reason: WATCH_LIFECYCLE.reasons.created, changedAt: at },
+        runs: [], notified: [], pending: {},
+      }
+    } else {
+      if (Object.hasOwn(given, 'watch')) invalid(path + '.watch')
       // A copy per card: the blocks are kept exactly as admitted (no trim, summary or cap), and no later edit
       // of one card, update or reopen included, can reach another card's words.
-      ownerWords: structuredClone(ownerWords),
-    }
-    for (const field of BRIEF_FIELDS) {
-      if (!nonblank(given[field])) invalid(path + '.' + field)
-      task[field] = given[field]
+      task.ownerWords = structuredClone(ownerWords)
+      for (const field of BRIEF_FIELDS) {
+        if (!nonblank(given[field])) invalid(path + '.' + field)
+        task[field] = given[field]
+      }
+      if (given.procedure !== undefined) task.procedure = snapshotOf(doc, project.id, given.procedure, newId, path + '.procedure', opensNow(task))
     }
     // blocked needs its block and in_progress or watching takes none: a hook-less block would never resolve or wake Fishball.
     const blockField = path + '.block'
     if ((task.status === STATUS.blocked) !== (given.block !== undefined)) invalid(blockField)
     if (given.block !== undefined) task.block = normalizeBlock(working, task, batchBlock(given.block, added, blockField), at, newId, blockField)
-    if (given.procedure !== undefined) task.procedure = snapshotOf(doc, project.id, given.procedure, newId, path + '.procedure', opensNow(task))
     added.push(task)
     working = { ...working, tasks: [...working.tasks, task] }
   })
@@ -260,6 +283,7 @@ export function updateTask(doc, args, at, sessionsOf, { newId, author, feedback,
   const index = taskIndex(doc, args)
   const previous = doc.tasks[index]
   checkVersion(previous, args.expectedVersion)
+  if (isScheduledWatch(previous) && Object.hasOwn(args, 'watch')) invalid('watch')
   if (Object.hasOwn(args, 'procedure')) changes.procedure = replacedProcedure(doc, previous, args.procedure, newId)
   if (changes.status !== undefined) {
     // A procedure set in the same call governs the status at once (its steps derive it): refused, never half applied.

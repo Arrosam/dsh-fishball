@@ -141,6 +141,25 @@ export const CODE = Object.freeze({
   archiveIncomplete: 'TASK_ARCHIVE_INCOMPLETE',
   /** L07/L08: the owner's reopen could not restore the closed task's original Session; the card stays closed. */
   reopenFailed: 'TASK_REOPEN_FAILED',
+  /** Watch redesign (slice A): scheduled Watches are not work cards, and finish/tool refusals keep their own codes. */
+  watchSourceUnavailable: 'watch-source-unavailable',
+  watchPresetUnavailable: 'watch-preset-unavailable',
+  watchNotScheduled: 'watch-not-scheduled',
+  watchStopMet: 'watch-stop-met',
+  watchStateConflict: 'watch-state-conflict',
+  watchScheduleFailed: 'watch-schedule-failed',
+  watchScheduleConflict: 'schedule_conflict',
+  watchScheduleNotFound: 'schedule_not_found',
+  watchNotAttachable: 'watch-not-attachable',
+  watchNoTaskSession: 'watch-no-task-session',
+  receiptPending: 'receipt-pending',
+  unknownWatch: 'unknown-watch',
+  paused: 'paused',
+  stopped: 'stopped',
+  duplicate: 'duplicate',
+  invalid: 'invalid',
+  sourceNotSelected: 'source-not-selected',
+  coverageIncomplete: 'coverage-incomplete',
   ...TRANSITION_CODE,
 })
 
