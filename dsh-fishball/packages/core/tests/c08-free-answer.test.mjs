@@ -14,15 +14,19 @@
  *  C08-3 a projected review or an approval with choiceRequired refuses a long text-only answer without selecting an
  *        option; a plain question accepts the long answer alone, and an approval/review accepts its option plus a
  *        long note.
+ *  C08-4 a question carrying the legacy maxLength 500 field accepts typed answers of 501 and 620 code points
+ *        (multibyte and astral): answersOf keeps them unchanged and the answer route delivers them unchanged to the
+ *        card's provider; no question.maxLength/answerMaxField cap is enforced.
  * Techniques: EP (plain / projected review / approval; free text / option + note), BVA (the 10,000-code-point
- * boundary and the former 500 cap), state transition (answer route → close → queue → wake message).
+ * boundary, the former 500 cap at 501 and 620 code points, astral counted once), state transition (answer route →
+ * close → queue → wake message).
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { importBound } from 'fishball-test-helpers/bind'
 import { WAKE_ORIGIN, WAKE_SOURCE, decodeWakeSource } from 'fishball-shared/wake-source'
 import { FIXTURE, SUBJECT } from './asks/constants.mjs'
-import { answerWorld, cardOf, wire } from './asks/composer.mjs'
+import { answerWorld, cardOf, projectedCard, wire } from './asks/composer.mjs'
 import { contextBlock } from './asks/submission.mjs'
 import { row, subject } from './asks/world.mjs'
 import { C08, LONG_ANSWER, REPEATED_ANSWER, countOf, envelopeOf, summaryOf } from './c08/data.mjs'
@@ -135,4 +139,29 @@ row('C08-3', 'answer route choice-required refusal', 'an approval card given onl
   assert.equal(envelopeOf(answerMember(message).answerBlock.text).cards[0].answers[0].custom, LONG_ANSWER)
   // The ordinary answer is accepted, not refused for length; its route receipt was accepted and closed.
   assert.ok(message, 'harness: the ordinary long answer produced a wake')
+})
+
+row('C08-4', 'legacy maxLength ignored', 'a card carrying the old maxLength 500 field takes typed answers of 501 and 620 code points (multibyte and astral) through answersOf and the answer route; the provider receives each complete answer unchanged', async (t) => {
+  const { answersOf } = await shape()
+  const legacy = Object.freeze({ ...FREE, maxLength: 500 })
+  const answers = Object.freeze([
+    ['501 code points', '返'.repeat(501)],
+    ['620 mixed multibyte/astral code points', '退回 🚀'.repeat(155)],
+  ])
+  for (const [label, custom] of answers) assert.equal([...custom].length, label.startsWith('501') ? 501 : 620, 'harness: ' + label)
+  for (const [label, custom] of answers) {
+    assert.deepEqual(answersOf([legacy], [answerOf(legacy, custom)]), [{ id: legacy.id, selected: [], custom }], label + ': answersOf keeps the complete answer')
+  }
+  const w = await answerWorld(t)
+  const cards = answers.map(([, custom], index) => ({ cardId: 'fbtest-c08-boundary-' + index, answer: wire(FREE.id, [], custom) }))
+  const { source } = w.project(cards.map(({ cardId }) => projectedCard(cardId, legacy)))
+  for (const [index, { cardId, answer }] of cards.entries()) {
+    const [label, custom] = answers[index]
+    assert.equal(answer.custom, custom, 'harness: the wire answer carries the complete custom text')
+    const message = await w.send([cardOf(cardId, answer)])
+    assert.equal(message?.role, 'user', label + ': the accepted answer travels in a wake message')
+    const { answerBlock } = answerMember(message)
+    assert.deepEqual(envelopeOf(answerBlock.text), { cards: [{ cardId, answers: [{ id: FREE.id, selected: [], custom }] }] }, label + ': the delivered wake carries the complete custom unchanged')
+  }
+  assert.deepEqual(source.calls, cards.map(({ cardId, answer }) => ({ cardId, questionId: FREE.id, selected: [], custom: answer.custom })), 'the provider receives each complete answer unchanged')
 })

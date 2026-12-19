@@ -187,7 +187,7 @@ the code, the offer still listed, the call still waiting.
 | HLD-01 ×2 | ST | timed question past its own timeout | still waiting; principal's / user's answer is the result |
 | PLN-01 | UC | plan review | one plan-review event, one question with intent {plan-review, approve, callId} |
 | PLN-02 / 03 / 04 | DT | approve true / feedback / approve false | approved, plan mode off / feedback reaches A, plan mode on / keep planning |
-| PLN-12 ×2 | BVA | feedbackChars 500 / 501 | accepted / limit-exceeded, stays open |
+| PLN-12 ×3 | BVA | feedback 501 / 501 astral / 620 mixed multibyte+astral (the old feedbackChars 500 cap is removed) | accepted; the complete feedback reaches the agent |
 | PLN-07 | ST | user approves first | late answer refused |
 | PLN-09 ×6 | DT | answers on plan; approve on question; approve+feedback; note alone; empty; unknown id | bad-answer ×3, invalid-arguments (note: undeclared since 2026-11-30; empty: C-TOOLS payload rule), expired; stays open |
 | VAL-02 ×5 | DT | unoffered label; two labels single; unknown id; empty batch; id twice | bad-answer ×3 / limit-exceeded / invalid-arguments (C-TOOLS payload rules first); then a good batch |

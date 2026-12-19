@@ -66,13 +66,11 @@ window.__ModuleLoader__.load({
          */
         choiceMark: '\u2060',
         // Why a send is held back (client.asks-model.js heldOf): the card says so, the draft stays.
-        held: Object.freeze({ tooLong: 'tooLong', blank: 'blank', choice: 'choice', note: 'note' }),
+        held: Object.freeze({ blank: 'blank', choice: 'choice', note: 'note' }),
         // A notice question's mark (core QUESTION_CARD.notice.flag): a question with no options; only Skip shows.
         noticeFlag: 'notice',
-        // A given-back answer's refusal reason (core QUESTION_CARD.refusedReason), and the question field that
-        // bounds a typed answer's length (a Task Board review's Send back reason: REVIEW_CARD.answerMaxField).
+        // A given-back answer's refusal reason (core QUESTION_CARD.refusedReason).
         refusedReason: 'reason',
-        answerMaxField: 'maxLength',
         // The request a question's approve option authorises (core QUESTION_CARD.requestField).
         requestField: 'request',
         // Core's published answer route (ASK_ROUTE.answer, page-relative) and its body field: one POST per
@@ -166,7 +164,7 @@ window.__ModuleLoader__.load({
           pickWarning: 'data-fishball-deck-pick-warning',
           // On the sheet while it slides open (its contents move inside it, client.asks-motion.js slideOpen).
           opening: 'data-fishball-deck-opening',
-          refused: 'data-fishball-deck-refused', tooLong: 'data-fishball-deck-too-long',
+          refused: 'data-fishball-deck-refused',
           // Why an approval's or a review's send is held back: text with no option on a choiceRequired question, a needsNote option without text.
           choiceNeeded: 'data-fishball-deck-choice-needed', noteNeeded: 'data-fishball-deck-note-needed',
           // The chip naming a task's card's task (its value the task id).
@@ -276,7 +274,6 @@ window.__ModuleLoader__.load({
         pickClears: PICK_CLEARS, skipClears: SKIP_CLEARS,
         chooseOne: (labels) => 'Choose ' + labels.join(' or '),
         needsNote: (label) => '“' + label + '” needs text',
-        tooLong: (max) => 'At most ' + max + ' characters.',
         'kind.ask': 'Question', 'kind.notice': 'Notice', 'kind.approval': 'Approval', 'kind.review': 'Review',
         highRisk: 'High risk',
         approves: 'Approves the high-risk action',
@@ -295,7 +292,6 @@ window.__ModuleLoader__.load({
         pickClears: PICK_CLEARS, skipClears: SKIP_CLEARS,
         chooseOne: (labels) => '选择' + labels.join('或'),
         needsNote: (label) => '「' + label + '」需填写文字',
-        tooLong: (max) => '最多 ' + max + ' 字。',
         'kind.ask': '问题', 'kind.notice': '通知', 'kind.approval': '审批', 'kind.review': '复核',
         highRisk: '高风险',
         approves: '选择此项即批准该高风险操作',

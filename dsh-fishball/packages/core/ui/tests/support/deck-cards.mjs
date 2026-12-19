@@ -42,8 +42,6 @@ export const WORDS = Object.freeze({
   noteNeeded: Object.freeze({ en: (label) => '“' + label + '” needs text', zh: (label) => '「' + label + '」需填写文字' }),
   /** v2: the invisible mark a single-choice click puts in DSH's draft (U+2060 WORD JOINER) instead of the label. */
   mark: '\u2060',
-  /** R2: a question's maxLength exceeded by the draft's trimmed text (code points). */
-  tooLong: Object.freeze({ en: (n) => 'At most ' + n + ' characters.', zh: (n) => '最多 ' + n + ' 字。' }),
   /** R5 / R2: an unknown refusal code is shown as-is after fishball-ui's conflict sentence (client.js's shared refusal words). */
   /** H2 (the audit fixes, 2026-12-12): the reason of DSH's composer block while an answer posts. */
   posting: Object.freeze({ en: 'Sending your answer…', zh: '正在发送回答…' }),
@@ -75,6 +73,8 @@ export const HOOK = Object.freeze({
   retry: '[data-fishball-stream-retry]',
   /** The wake-queue rewrite (32d4929de): the deck's Retry of an answer whose result is uncertain (no answer, a 5xx). */
   answerRetry: '[data-fishball-deck-retry]',
+  /** The removed answer-length hook: card answers have no length cap (no tooLong hold or hint). */
+  removedTooLong: '[data-fishball-deck-too-long]',
 })
 
 /**

@@ -56,8 +56,6 @@ export const REVIEW_CARD = Object.freeze({
    * (Accept) or the reason (Send back, which needs one).
    */
   decision: Object.freeze({ accept: 'accept', sendBack: 'sendBack' }),
-  /** The question field bounding a typed answer's length (fishball-ui's deck reads it, ASKS_UI.answerMaxField). */
-  answerMaxField: 'maxLength',
   /** Core's general answer rules (QUESTION_CARD.choiceRequiredFlag / needsNoteFlag), restated (the board imports nothing of core). */
   choiceRequiredField: 'choiceRequired',
   needsNoteField: 'needsNote',
@@ -67,8 +65,6 @@ export const REVIEW_CARD = Object.freeze({
    * core's QUESTION_CARD.refusedReason, restated (the board imports nothing of core).
    */
   refusedField: 'reason',
-  /** The owner service's Send back argument its length refusal names (owner.js `sendBack`). */
-  feedbackField: 'feedback',
   copy: Object.freeze({
     en: reviewCopy({
       option: { final: 'Accept', step: 'Approve', sendBack: 'Send back' },
@@ -80,7 +76,6 @@ export const REVIEW_CARD = Object.freeze({
       refused: {
         busy: (session, state) => `Not done: session ${session} is working (${state}). Try again once it is idle.`,
         unreachable: (session) => `Not done: session ${session} could not be reached. Try again once it is available.`,
-        tooLong: (max) => `Not done: a send-back reason is at most ${max} characters.`,
         stale: 'Not done: this task changed meanwhile. Check it and try again.',
         boardUnavailable: 'Not done: the task board is unavailable right now. Try again later.',
         other: (code) => `Not done: ${code}`,
@@ -96,7 +91,6 @@ export const REVIEW_CARD = Object.freeze({
       refused: {
         busy: (session, state) => `未完成：会话 ${session} 正在工作（${state}），请在它空闲后重试。`,
         unreachable: (session) => `未完成：无法连接会话 ${session}。请在它可用后重试。`,
-        tooLong: (max) => `未完成：退回理由最多 ${max} 字。`,
         stale: '未完成：任务已更新，请重新查看后再决定。',
         boardUnavailable: '未完成：任务板暂不可用，请稍后重试。',
         other: (code) => `未完成：${code}`,

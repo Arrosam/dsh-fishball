@@ -424,7 +424,7 @@ export const IMAGE_TYPES = Object.freeze([IMAGE_MEDIA.png, IMAGE_MEDIA.jpeg, IMA
  * envelope's and the V2 attach's, which have no MCP meaning, and minus the ordinary answer's
  * free-form `custom` bound (owner decision Q2, split task C08: free-form answers have no length
  * limit). A value over a remaining bound is `limit-exceeded`, never clamped. Character bounds count
- * code points.
+ * code points. `question_answer`'s typed `feedback` is card-answer text too and has no length bound.
  */
 const MIB = KIB * KIB
 export const PAYLOAD_LIMITS = Object.freeze({
@@ -439,7 +439,6 @@ export const PAYLOAD_LIMITS = Object.freeze({
   chunkBytes: 512 * KIB,
   hostRefTtlMs: 10 * MINUTE_MS,
   reasonChars: 500,
-  feedbackChars: 500,
   labelChars: 200,
   titleChars: 200,
   quoteBytes: 2048,

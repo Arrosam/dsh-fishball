@@ -98,7 +98,6 @@ window.__ModuleLoader__.load({
        * draft has none (nothing to say).
        */
       const HELD_LINES = Object.freeze({
-        [HELD.tooLong]: Object.freeze({ hook: HOOK.tooLong, words: (copy, held) => copy.tooLong(held.max) }),
         [HELD.choice]: Object.freeze({ hook: HOOK.choiceNeeded, words: (copy, held) => copy.chooseOne(held.labels) }),
         [HELD.note]: Object.freeze({ hook: HOOK.noteNeeded, words: (copy, held) => copy.needsNote(held.label) }),
       })

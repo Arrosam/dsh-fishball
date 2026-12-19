@@ -136,8 +136,6 @@ const reviewCard = (found, copy) => ({
     detail: reviewDetail(found, copy),
     options: [{ label: copy.option[kindOf(found)] }, { label: copy.option.sendBack, [REVIEW_CARD.needsNoteField]: true }],
     [REVIEW_CARD.choiceRequiredField]: true,
-    // The note's bound (REVIEW.feedback, either option's text): the deck holds a longer one back before it is sent.
-    [REVIEW_CARD.answerMaxField]: REVIEW.feedback.max,
   },
 })
 
@@ -149,7 +147,6 @@ function refusedReason(error, found, words) {
   const session = (id) => found.sessions.find((item) => item.sessionId === id)?.title || id
   if (refused.code === CODE.reviewSessionBusy) return words.busy(session(refused.sessionId), refused.state)
   if (refused.code === CODE.reviewUnavailable) return words.unreachable(session(refused.sessionId))
-  if (refused.code === CODE.invalidInput && refused.field === REVIEW_CARD.feedbackField) return words.tooLong(REVIEW.feedback.max)
   if (refused.code === CODE.stale) return words.stale
   // refusalValue files a code the board does not list under board-unavailable; the reason names the code thrown.
   return words.other(typeof error?.code === 'string' ? error.code : refused.code)

@@ -43,7 +43,8 @@ export function trimmedText(value, field) {
 export function taskText(value, bounds, field) {
   const trimmed = trimmedText(value, field)
   const length = codePoints(trimmed)
-  if (length < bounds.min || length > bounds.max) invalid(field)
+  // A bound may omit `max`: card answers have no per-field cap, only overall transport/storage bounds.
+  if (length < bounds.min || (bounds.max !== undefined && length > bounds.max)) invalid(field)
   return trimmed
 }
 

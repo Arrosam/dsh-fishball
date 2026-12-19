@@ -129,7 +129,7 @@ function questionAnswer(args) {
     answerItems(args.answers)
     if (has(args, FIELD.approve) || has(args, FIELD.feedback)) invalid(RULE_TEXT.exclusive(FIELD.answers, [FIELD.approve, FIELD.feedback]))
   }
-  if (has(args, 'feedback')) chars(args.feedback, PAYLOAD_LIMITS.feedbackChars)
+  // `feedback` is the card's typed text (a plan review's notes), like an answer's custom text: no length bound.
 }
 
 /** attachment_put's lower bounds: one byte, one chunk. */

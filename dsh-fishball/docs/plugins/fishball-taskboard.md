@@ -1080,7 +1080,8 @@ or its review ID, never the board revision. Edits to unrelated tasks do not inva
   never also as a native archived-session prompt.
 - **Send back** (`POST …/send-back {taskId, reviewId, feedback}`; an `expectedVersion` is ignored):
   the owner answers that review, not the roster of workers that filed it. `feedback` is the owner's
-  reason or question, 1–500 code points after trimming (else `invalid-input` field `feedback`). The
+  reason or question, a non-empty string after trimming with no length cap (else `invalid-input` field
+  `feedback`); long feedback is stored and delivered whole. The
   host refreshes the **currently attached** sessions (detached or ended ones are ignored), then decides
   in one commit:
 
@@ -1096,7 +1097,8 @@ or its review ID, never the board revision. Edits to unrelated tasks do not inva
   is refused (the task is `in_progress` now) and queues no second notice. A Project move or a title or note
   edit does not make it refuse.
 - **Approve** (`POST …/approve {taskId, expectedVersion, reviewId, feedback?}`): the same review and
-  session checks as Send back, plus the task version; then `done` via the shared close (L03: its
+  session checks as Send back, plus the task version (`feedback`, when given, is the same non-empty,
+  unbounded review-card text as Send back); then `done` via the shared close (L03: its
   original task Session archived with `stopActivity: true` and verified, answer `archive` when so)
   and one information-only manager completion fact (`owner:<reviewId>`, `closed: true`, `wake: true`)
   addressed to the task's owning Project through `managerAddress`: a Default task's `p_default` resolves

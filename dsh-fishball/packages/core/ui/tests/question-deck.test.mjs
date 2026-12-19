@@ -26,8 +26,9 @@
  * composition × menu × phase), the interception's conditions (window × front × session × live frame), the draft text
  * → wire answer, and the route's answer → what the card shows; equivalence partitions (EP) for titles, image
  * markers, storage, refusals and host faces; boundary values (BVA) for the pile count (0, 1, 99, 100), the pairing
- * width (471/472 for the 440px content rule, 599/600 for narrow), the behind-card caps, blank drafts and maxLength
- * (499 / 500 / 501, astral, padded); state transitions (ST) for open/close, arrivals, a send in flight, refusal →
+ * width (471/472 for the 440px content rule, 599/600 for narrow), the behind-card caps, blank drafts and long card
+ * answers (legacy maxLength ignored: 499 / 500 / 501 / 620, astral, padded); state transitions (ST) for open/close,
+ * arrivals, a send in flight, refusal →
  * resend, the pick tooltip (shown → second click / gone → shown again / moved), staleness and given-back answers; for
  * the window height, EP of its re-measure triggers, BVA of the distance around the clamp at 0 and the rounding, a
  * DT of the reference top, and ST of open → move → event and close → reopen. The hit-area rows probe Chromium's
@@ -1750,54 +1751,46 @@ for (const [row, draft] of [['empty', ''], ['spaces', '   '], ['blank lines and 
   })
 }
 
-/** R2 maxLength (BVA on code points of the trimmed draft; review cards carry 500). */
-const LIMIT = Object.freeze({ max: 500, plain: 'x', astral: '\u{1F600}', pad: '  ' })
+/** R2 long card answers (the owner removed the cap): a legacy maxLength 500 field is ignored, never holds the send. */
+const LIMIT = Object.freeze({ legacyMax: 500, plain: 'x', astral: '\u{1F600}', pad: '  ', mixed: '退回 🚀'.repeat(155) })
 const LENGTHS = Object.freeze([
-  ['499', LIMIT.plain.repeat(LIMIT.max - 1), true],
-  ['500', LIMIT.plain.repeat(LIMIT.max), true],
-  ['501', LIMIT.plain.repeat(LIMIT.max + 1), false],
-  ['500 astral (1000 UTF-16 units)', LIMIT.astral.repeat(LIMIT.max), true],
-  ['501 astral', LIMIT.astral.repeat(LIMIT.max + 1), false],
-  ['500 padded with blanks (trimmed)', LIMIT.pad + LIMIT.plain.repeat(LIMIT.max) + LIMIT.pad, true],
+  ['499', LIMIT.plain.repeat(LIMIT.legacyMax - 1), true],
+  ['500', LIMIT.plain.repeat(LIMIT.legacyMax), true],
+  ['501', LIMIT.plain.repeat(LIMIT.legacyMax + 1), true],
+  ['500 astral (1000 UTF-16 units)', LIMIT.astral.repeat(LIMIT.legacyMax), true],
+  ['501 astral', LIMIT.astral.repeat(LIMIT.legacyMax + 1), true],
+  ['620 mixed multibyte/astral', LIMIT.mixed, true],
+  ['500 padded with blanks (trimmed)', LIMIT.pad + LIMIT.plain.repeat(LIMIT.legacyMax) + LIMIT.pad, true],
 ])
-for (const [row, text, ok] of LENGTHS) {
-  deckCase('DECK-LONG-BVA-01', row, 'R2: maxLength ' + LIMIT.max + ', a draft of ' + row + ' code points sent → ' + (ok ? 'posted (trimmed), no length hint' : 'held: the hint "' + WORDS.tooLong.en(LIMIT.max) + '", nothing posted, nothing reaches DSH, the text kept'), async (t) => {
-    const cards = [qCard([free('q', 'FBTEST-L bounded?', { maxLength: LIMIT.max })]), qCard([free('q', 'FBTEST-L other?')])]
+const noTooLongHook = (d) => d.run('document.querySelector(' + JSON.stringify(HOOK.removedTooLong) + ') === null')
+for (const [row, text] of LENGTHS) {
+  deckCase('DECK-LONG-BVA-01', row, 'R2: a card carrying the old maxLength ' + LIMIT.legacyMax + ', a draft of ' + row + ' code points sent → posted (trimmed), no length hint or too-long hook', async (t) => {
+    const cards = [qCard([free('q', 'FBTEST-L bounded?', { maxLength: LIMIT.legacyMax })]), qCard([free('q', 'FBTEST-L other?')])]
     const d = await opened(t, deckFrame(cards))
     await d.setDraft(text)
+    assert.equal(await noTooLongHook(d), true, row + ': no too-long hook')
     await d.enter()
     assert.equal(await dshSaw(d, 'key'), 0, 'DSH saw it')
-    if (ok) {
-      await assertPosts(d, [answerBody(cards[0], cards[0].questions[0], [], text.trim())], row)
-      return
-    }
-    const s = await until(d, (x) => (x.deck?.front?.tooLong ?? []).length > 0)
-    assert.deepEqual(s.deck.front.tooLong, [WORDS.tooLong.en(LIMIT.max)])
-    await assertNoPost(d, row)
-    assert.equal((await d.input()).draft, text, 'the text kept')
-    assert.equal(s.deck.front.key, entryKey(cards[0]))
+    await assertPosts(d, [answerBody(cards[0], cards[0].questions[0], [], text.trim())], row)
   })
 }
-deckCase('DECK-LONG-ST-01', 'cut back, zh, review', 'R2 (zh): a task review (maxLength 500): 501 characters sent → "' + WORDS.tooLong.zh(LIMIT.max) + '", nothing posted; cut to 500 and sent → posted; a question without maxLength takes 600 characters', async (t) => {
+deckCase('DECK-LONG-ST-01', 'long review reason and plain answer, zh', 'R2 (zh): a task review carrying the old maxLength 500: Send back (退回) selected and a 501-character reason sent → posted complete, no length hint or hook; then a question takes a 620-character multibyte/astral answer → posted complete', async (t) => {
   const review = reviewCard('fbtest-long-review', 'FBTEST-L review', { question: REVIEW.question.final })
-  review.questions[0].maxLength = LIMIT.max
+  review.questions[0].maxLength = LIMIT.legacyMax
   const plain = qCard([free('q', 'FBTEST-L unbounded?')])
   const d = await opened(t, deckFrame([review, plain]), { lang: 'zh' })
   // v2 (2026-12-15): the review requires a choice; Send back (退回) selected, its reason typed. The owner's second ruling
   // (the same day): Send back puts no mark in the draft, so the reason is the draft alone.
   await pick(d, [REVIEW.option.sendBack])
   await until(d, (x) => pickedLabels(x).includes(REVIEW.option.sendBack))
-  await d.setDraft('退'.repeat(LIMIT.max + 1))
-  await d.enter()
-  const s = await until(d, (x) => (x.deck?.front?.tooLong ?? []).length > 0)
-  assert.deepEqual(s.deck.front.tooLong, [WORDS.tooLong.zh(LIMIT.max)])
-  await assertNoPost(d, '501')
-  await d.setDraft('退'.repeat(LIMIT.max))
+  const longReason = '退'.repeat(LIMIT.legacyMax + 1)
+  await d.setDraft(longReason)
+  assert.equal(await noTooLongHook(d), true, 'no too-long hook on the review reason')
   await confirmBy(d, () => d.enter())
-  const long = LIMIT.plain.repeat(600)
+  const long = LIMIT.mixed
   await d.setDraft(long)
-  await d.enter()
-  await assertPosts(d, [answerBody(review, review.questions[0], [REVIEW.option.sendBack], '退'.repeat(LIMIT.max)), answerBody(plain, plain.questions[0], [], long)])
+  await confirmBy(d, () => d.enter())
+  await assertPosts(d, [answerBody(review, review.questions[0], [REVIEW.option.sendBack], longReason), answerBody(plain, plain.questions[0], [], long)])
 })
 
 // ------------------------------------------------------------------ R2 the draft's text → the wire answer (DT)

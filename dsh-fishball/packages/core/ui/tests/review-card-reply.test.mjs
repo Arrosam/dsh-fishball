@@ -10,13 +10,13 @@
  * U4 a needsNote option without text is held back with "“A” needs text" / "「A」需填写文字"; nothing posted. Text with no
  *    option on a review card is its Send back (the owner's second ruling, 2026-12-15: a send without the mark is the
  *    rejection; accept-only-mark.test.mjs covers it for both card kinds).
- * U5 over the question's maxLength the send is held (the mark does not count); a double send posts once; a refused post
- *    brings the card back with its selection and text.
+ * U5 a review card's note has no length cap: 500, 501 and 620 code points (astral and multibyte too) post complete with
+ *    the selected option; a double send posts once; a refused post brings the card back with its selection and text.
  * U6 deleting the mark clears the accepting selection (over text the send is then the rejection); an IME composition is never written into (the click selects nothing then).
  * U7 while the mark is in the draft the selection holds: after a reload that restores the draft with its mark, and after
  *    an undo that brings a deleted mark back (a redo that deletes it again clears it again); mark and selection go together.
  * U8 the mark is no typed content: Skip over a draft holding only the mark skips at once, without its confirmation.
- * Techniques: ST (select → type → send), DT (send way × draft), BVA (maxLength 500/501), EP (paste, copy, IME).
+ * Techniques: ST (select → type → send), DT (send way × draft), BVA (500 / 501 / 620 characters, astral), EP (paste, copy, IME).
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
@@ -32,11 +32,9 @@ const opened = openedWith(live)
 const MARK = WORDS.mark
 const NOTE = 'FBTEST 版本号用 3.2.0'
 const [ACCEPT, BACK] = [REVIEW.option.final, REVIEW.option.sendBack]
-const MAX = 500
-/** A Task Board review card as projected (two options, choiceRequired, 退回 needsNote) with the note's bound. */
+/** A Task Board review card as projected (two options, choiceRequired, 退回 needsNote); card answers have no length bound. */
 function review(id = 'fbtest-rcr') {
-  const card = reviewCard(id, 'FBTEST-RCR task')
-  return { ...card, questions: [{ ...card.questions[0], maxLength: MAX }] }
+  return reviewCard(id, 'FBTEST-RCR task')
 }
 const nextCard = () => qCard([free('q', 'FBTEST-RCR next?')])
 const visible = (draft) => draft.split(MARK).join('')
@@ -99,27 +97,35 @@ for (const [way, send] of SEND_WAYS) {
   })
 }
 
-/** BVA of the note's bound: [row, the note's length, posted?]. The mark is not counted. */
-for (const [row, length, ok] of [['500 characters', MAX, true], ['501 characters', MAX + 1, false]]) {
-  deckCase('RCR-BVA-01', row, 'U5: a review card (maxLength ' + MAX + '); ' + ACCEPT + ' clicked and a note of ' + row + ' (plus the mark) → ' + (ok ? 'posted' : 'the "最多 500 字。" line, nothing posted; the text and the selection kept'), async (t) => {
-    const card = review('fbtest-rcr-' + length)
+/** BVA of the removed length cap: [row, note]. The complete note posts; no length hook or hint exists. */
+const LONG_NOTES = Object.freeze([
+  ['500 characters', 'x'.repeat(500)],
+  ['501 characters', 'x'.repeat(501)],
+  ['501 astral characters (1002 UTF-16 units)', '🚀'.repeat(501)],
+  ['620 mixed multibyte/astral characters', '退回 🚀'.repeat(155)],
+])
+const noTooLongHook = (d) => d.run('document.querySelector(' + JSON.stringify(HOOK.removedTooLong) + ') === null')
+for (const [row, note] of LONG_NOTES) {
+  deckCase('RCR-BVA-01', row, 'U5: a review card (no length cap); ' + ACCEPT + ' clicked and a note of ' + row + ' (plus the mark) → ONE POST {selected: [' + ACCEPT + '], custom: the complete note}, no length hint or hook', async (t) => {
+    const card = review('fbtest-rcr-' + row.length)
     const d = await opened(t, deckFrame([card, nextCard()]), { lang: 'zh' })
     const s0 = await select(d, ACCEPT)
-    const note = 'x'.repeat(length)
     await d.setDraft(s0.draft + note)
-    if (ok) {
-      await confirmBy(d, () => d.enter())
-      await assertPosts(d, [answerBody(card, card.questions[0], [ACCEPT], note)], row)
-      return
-    }
-    const s = await until(d, (x) => (x.deck.front.tooLong ?? []).length === 1)
-    assert.deepEqual(s.deck.front.tooLong, [WORDS.tooLong.zh(MAX)])
-    await d.enter()
-    await assertNoPost(d, row)
-    const after_ = await d.state()
-    assert.deepEqual([pickedLabels(after_), visible(after_.draft)], [[ACCEPT], note])
+    assert.equal(await noTooLongHook(d), true, row + ': no too-long hook')
+    await confirmBy(d, () => d.enter())
+    await assertPosts(d, [answerBody(card, card.questions[0], [ACCEPT], note)], row)
   })
 }
+deckCase('RCR-BVA-02', '620 mixed characters, send back', 'U5: a review card (no length cap); ' + BACK + ' clicked and a 620-code-point multibyte/astral reason typed → ONE POST {selected: [' + BACK + '], custom: the complete reason}, no length hint or hook', async (t) => {
+  const card = review('fbtest-rcr-back-long')
+  const d = await opened(t, deckFrame([card, nextCard()]), { lang: 'zh' })
+  await select(d, BACK)
+  const reason = '退回 🚀'.repeat(155)
+  await d.setDraft(reason)
+  assert.equal(await noTooLongHook(d), true, 'no too-long hook')
+  await confirmBy(d, () => d.enter())
+  await assertPosts(d, [answerBody(card, card.questions[0], [BACK], reason)], 'send back 620')
+})
 
 deckCase('RCR-ST-02', 'double send posts once', 'U5: a review card, ' + ACCEPT + ' clicked; the route holds the post; the Send button clicked twice and Enter pressed twice → exactly one POST; released → the card gone', async (t) => {
   const card = review()
