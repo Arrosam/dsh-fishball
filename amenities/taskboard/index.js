@@ -12,7 +12,7 @@ import { LOG } from './src/constants/presentation.js'
 import { BOARD_QUEUE, SCHEDULE } from './src/constants/scheduling.js'
 import { CODE } from './src/constants/transitions.js'
 import { openStore, resetRetiredBoards } from './src/store.js'
-import { refusal } from './src/input.js'
+import { nonblank, refusal } from './src/input.js'
 import { importBoardFacts, migrateBoard } from './src/migration.js'
 import { boardLimits } from './src/limits.js'
 import { createModelPort } from './src/model.js'
@@ -24,8 +24,10 @@ import { registerPanels } from './src/panels.js'
 import { profileLanguage } from './src/language.js'
 import { createTools } from './src/tools.js'
 import { taskEntries } from './src/task-entries.js'
+import { projectEntries, projectScopeOf } from './src/project-entries.js'
+import { registerProjectPrompt } from './src/project-prompt.js'
 import { ownerWordsOf } from './src/owner-words.js'
-import { createWatchAuthor, createWatchRunner } from './src/watch-runner.js'
+import { createWatchRunner } from './src/watch-runner.js'
 import { createReturns, returnRegistration } from './src/updater.js'
 import { registerRoutes } from './src/routes.js'
 import { registerPrompt } from './src/prompt.js'
@@ -56,6 +58,8 @@ const onResume = (agentCtx, agent, resume) => agentCtx.on(HOST.sessionEvent, (se
 })
 
 export const name = NAMESPACE
+/** Additive page-frame fields for the Project conversation/UI (same vocabulary as core's asks frame viewer scope). */
+const FRAME_FIELDS = Object.freeze({ projects: 'projects', projectSessions: 'projectSessions' })
 export { Config } from './src/config.js'
 // `fishballInstance` and `llm` are looked up, never injected, so the row loads without core (R-FB-06).
 export const inject = ['storage', 'storageDomain', 'connection']
@@ -147,10 +151,17 @@ export async function apply(ctx, config) {
     if (!current()) return
 
     const sourceChanged = (view) => instance[BOARD_QUEUE.member].setSource(view)
+    const boardQueue = instance[BOARD_QUEUE.member]
     // Called on the traced member, so core authenticates this plugin as the board producer (split task L02).
-    const enqueueForTask = (taskId, event) => instance[BOARD_QUEUE.member].enqueueForTask(taskId, event)
+    const enqueueForTask = (taskId, event) => boardQueue.enqueueForTask(taskId, event)
+    // PS1: Project-lane manager facts and move withdrawal through core's board-only queue capability; an older
+    // core without them still binds main/task behavior (the scheduler treats absent callbacks as unavailable).
+    const enqueueForProject = typeof boardQueue.enqueueForProject === 'function'
+      ? (projectId, events, taskId) => boardQueue.enqueueForProject(projectId, events, taskId) : undefined
+    const withdrawProjectTask = typeof boardQueue.withdrawProjectTask === 'function'
+      ? (projectId, taskId) => boardQueue.withdrawProjectTask(projectId, taskId) : undefined
     const scheduler = createScheduler({
-      store, stateOf, manager, enqueueForTask, changed: sourceChanged, now, newId, logger,
+      store, stateOf, manager, enqueueForTask, enqueueForProject, withdrawProjectTask, changed: sourceChanged, now, newId, logger,
       taskRecovery: typeof ports.taskRecoverable === 'function' ? (taskId) => ports.taskRecoverable(taskId) : undefined,
       runPoll: createWatchRunner({ newId, context: managerScope }),
     })
@@ -159,9 +170,15 @@ export async function apply(ctx, config) {
     // Split task B05: each task Session's own turn ends (core's board-only member), for that task's follow-ups and Stop.
     // A core without the member gives neither: its tasks are told once per edge (B04) and never re-nudged.
     // Only a fact naming its task is a task's (board-context.js tells main's by the absent taskId).
-    if (typeof instance[BOARD_QUEUE.member].onTaskTurnEnd === 'function') {
-      disposers.push(instance[BOARD_QUEUE.member].onTaskTurnEnd((fact) => {
+    if (typeof boardQueue.onTaskTurnEnd === 'function') {
+      disposers.push(boardQueue.onTaskTurnEnd((fact) => {
         if (current() && typeof fact?.taskId === 'string') void scheduler.evaluate(fact)
+      }))
+    }
+    // PS1: each Project session's own turn ends tagged with its projectId, for that Project lane's follow-ups.
+    if (typeof boardQueue.onProjectTurnEnd === 'function') {
+      disposers.push(boardQueue.onProjectTurnEnd((fact) => {
+        if (current() && typeof fact?.projectId === 'string') void scheduler.evaluate(fact)
       }))
     }
     /** One Stop latch lifted by `change` (a board write); a lifted latch lets the board re-derive at once. */
@@ -182,6 +199,11 @@ export async function apply(ctx, config) {
     // S04a: retry card handoffs a restart interrupted (board already committed, bound or briefed partially), in
     // item order per request; core decides every step from actual Session store and history evidence.
     void service.recoverHandoffs()
+      .catch((error) => logger.warn(LOG.handoffRecoveryFailed, error?.code ?? error?.name ?? error))
+      .then(() => { if (current()) return scheduler.evaluate() })
+    // PS1: retry every non-settled Project handoff from its committed record under the same reserved id
+    // (reentrant ensure; concurrent coalescing makes the later deletion sweep's recovery call a no-op).
+    void service.recoverProjects()
       .catch((error) => logger.warn(LOG.handoffRecoveryFailed, error?.code ?? error?.name ?? error))
       .then(() => { if (current()) return scheduler.evaluate() })
 
@@ -212,8 +234,9 @@ export async function apply(ctx, config) {
     returnsReady.resolve(returns)
     disposers.push(instance.events.observeTurnFinished((event) => returns.observe(event)))
 
-    // Board authority by role (split task B01): the role is the identity core initialised the Session with, never a
-    // tool argument. Only main gets the management surface; a callback for any other identity mounts nothing.
+    // Board authority by role (split task B01, PS1): the role is the identity core initialised the Session with, never a
+    // tool argument. Main gets the coordinator surface plus Default-pinned own-Project entries; a callback for any other
+    // identity mounts nothing (Project has its own setup below; task has the guarded setup below that).
     disposers.push(manager.registerSetup(NAMESPACE, (agentCtx, agent, identity) => {
       // Fail closed: mounting is refused rather than guessed, and logged so an outdated core is visible.
       if (identity?.role !== HOST.role.main) return void logger.warn(LOG.roleSetupMissing)
@@ -223,9 +246,12 @@ export async function apply(ctx, config) {
       const pollScope = { ctx: agentCtx, agent, signal: pollLifetime.signal }
       pollContext = pollScope
       const isManager = (exec) => exec?.agent === agent && managerScope() === pollScope
-      const writeWatchHook = createWatchAuthor({ ctx: agentCtx, board: service, isManager })
       const ownerWords = (exec) => ownerWordsOf(manager, exec)
-      for (const tool of createTools({ service, isManager, notManager: { ok: false, code: CODE.notManager }, writeWatchHook, ownerWords })) agentCtx.tools.register(tool)
+      // Main's coordinator tools (read index, Project create/start, project message, memos) plus its own-Project
+      // entries pinned to Default Project p_default (the same guarded operations a Project session gets for its own
+      // Project). No write-watch-hook tool and no Project list/rename/delete tool: those are removed or owner routes.
+      for (const tool of createTools({ service, isManager, notManager: { ok: false, code: CODE.notManager }, ownerWords })) agentCtx.tools.register(tool)
+      for (const tool of projectEntries({ service, agent, identity, ownerWords })) agentCtx.tools.register(tool)
       registerPrompt(agentCtx, agent, store)
       onResume(agentCtx, agent, () => { if (managerScope() === pollScope) lift(unpaused) })
       agentCtx.effect(() => () => {
@@ -252,13 +278,35 @@ export async function apply(ctx, config) {
         onResume(agentCtx, agent, () => { if (current()) lift((doc) => taskResumed(doc, identity.taskId, identity.sessionId)) })
       }))
     }
+    // PS1: a Project session gets its own-Project manager entries (the trusted identity.projectId pins every write)
+    // and its filtered Project prompt/live context (no memos, no other Projects). Fail closed without a valid
+    // Project identity: mounting is skipped and logged rather than guessed. Cards, message_user, persona and model
+    // following are core's own Project role contributions.
+    if (typeof manager.registerProjectSetup === 'function') {
+      disposers.push(manager.registerProjectSetup(NAMESPACE, (agentCtx, agent, identity) => {
+        const scope = projectScopeOf(identity)
+        if (scope?.role !== HOST.role.project) return void logger.warn(LOG.roleSetupMissing)
+        notifyChanged()
+        const ownerWords = (exec) => ownerWordsOf(manager, exec)
+        for (const tool of projectEntries({ service, agent, identity, ownerWords })) agentCtx.tools.register(tool)
+        registerProjectPrompt(agentCtx, service, scope)
+        agentCtx.effect(() => () => notifyChanged())
+      }))
+    }
 
     // The board on core's one page stream; the page tells the owner's zone in its query.
     const topic = instance[HOST.pageMember]?.register?.(HOST.pageTopic, {
       frame: (url) => {
         const zone = url ? new URL(url, HOST.urlBase).searchParams.get(HOST.zoneParam) : null
         if (zone) service.setZone(zone)
-        return { managerSessionId: instance.manager.sessionId?.() ?? null, board: service.view() }
+        const board = service.view()
+        const projectSessions = Object.fromEntries(board.projects
+          .filter((project) => nonblank(project.projectSessionId))
+          .map((project) => [project.projectSessionId, project.id]))
+        return {
+          managerSessionId: instance.manager.sessionId?.() ?? null, board,
+          [FRAME_FIELDS.projects]: board.projects, [FRAME_FIELDS.projectSessions]: projectSessions,
+        }
       },
       onChange: onBoard,
     })
