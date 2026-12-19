@@ -22,7 +22,7 @@ export const state = (globalThis[FAKE_CORE.stateKey] ??= {
   targets: [], sessions: {}, sessionOps: {}, heldOps: [], listHold: false, heldLists: [], targetListeners: new Set(), cards: [], asksOffered: false, cardListeners: new Set(), topics: new Map(), waitingProviders: new Map(),
   ownerInput: { mode: FAKE_CORE.ownerInput.contract, blocks: [] }, ownerInputCalls: [], ownerInputAnswers: [],
   taskSetups: [], taskToolCalls: [], taskPort: null,
-  taskQueue: [], taskRefuse: false, projectQueue: [],
+  taskQueue: [], taskRefuse: false, projectQueue: [], projectWithdrawals: [],
   ps1: undefined,
 })
 export const name = FAKE_CORE.row
@@ -288,12 +288,18 @@ function boardPorts(ctx) {
     }
     if (state.refuse) { call.receipt = FAKE_CORE.refused; throw refusal(FAKE_CORE.refused) }
   }
+  /** CORE PS1 boardQueue.withdrawProjectTask(projectId, taskId): retire the moved task's queued old-Project records. */
+  async function withdrawProjectTask(projectId, taskId) {
+    state.projectWithdrawals.push({ projectId, taskId, at: Date.now() })
+  }
   const boardQueue = Object.freeze({
     async open() { return { migration, journal: (key) => state.journal.has(key), pendingOwned: (key) => pending.has(key) || taskLane.has(key) } },
     setSource(next) { view = next; dispatch() },
     enqueueForTask,
     enqueueForProject,
+    withdrawProjectTask,
   })
+  state.boardQueue = boardQueue
   async function enqueueWake(input) {
     // Record one observation per occurrence, even for an atomic group refused by the case.
     const batch = ++batchSeq
