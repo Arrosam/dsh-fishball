@@ -1,0 +1,412 @@
+{
+  "runtime": "~/Library/Application Support/DSH/data/versions/0.3.0-rc.2/node_modules",
+  "startedAt": "2026-12-19T12:51:48.377Z",
+  "checks": {
+    "boot": {
+      "schedule": "ScheduleService",
+      "sessionController": "SessionController",
+      "presets": [
+        {
+          "id": "standard",
+          "broken": null
+        },
+        {
+          "id": "chat",
+          "broken": null
+        },
+        {
+          "id": "ptc",
+          "broken": null
+        },
+        {
+          "id": "minimal",
+          "broken": null
+        },
+        {
+          "id": "cordis",
+          "broken": null
+        },
+        {
+          "id": "fishball-watch",
+          "broken": null
+        }
+      ]
+    },
+    "designCadence": {
+      "rrule": "DTSTART;TZID=Pacific/Auckland:20261222T090000\nRRULE:FREQ=DAILY;BYHOUR=9,10,11,12,13,14,15,16,17,18,19,20;BYMINUTE=0;UNTIL=20261222T105959Z",
+      "scheduledAt": "2026-12-21T20:00:00.000Z",
+      "status": "active",
+      "target": {
+        "kind": "new",
+        "create": {
+          "cwd": "<tmp-home>/workspace",
+          "agentPreset": "fishball-watch"
+        }
+      },
+      "involvedSessionIds": [],
+      "hasLastDelivery": false,
+      "deleted": true
+    },
+    "presetValidation": {
+      "unknownPresetAcceptedAtCreate": true,
+      "unknownTarget": {
+        "kind": "new",
+        "create": {
+          "cwd": "<tmp-home>/workspace",
+          "agentPreset": "preset-that-does-not-exist"
+        }
+      },
+      "unknownDeleted": true,
+      "emptyPresetRejected": {
+        "code": "invalid_rule",
+        "message": "target create cwd and agentPreset must be non-empty when present."
+      }
+    },
+    "created": {
+      "keys": [
+        "createdAt",
+        "id",
+        "involvedSessionIds",
+        "kind",
+        "prompt",
+        "rrule",
+        "scheduledAt",
+        "status",
+        "target",
+        "title",
+        "updatedAt"
+      ],
+      "id": "schedule-21281e85-bbbc-404f-9d01-32f7cc6cbc9a",
+      "kind": "rrule",
+      "title": "Watch spike fresh session",
+      "prompt": "Spike scheduled Watch check. watch_id=w_spike_fast_marker. Return watch_finish with status none.",
+      "rrule": "DTSTART:20261219T125154Z\nRRULE:FREQ=DAILY;COUNT=1",
+      "scheduledAt": "2026-12-19T12:51:54.000Z",
+      "status": "active",
+      "target": {
+        "kind": "new",
+        "create": {
+          "cwd": "<tmp-home>/workspace",
+          "agentPreset": "fishball-watch"
+        }
+      },
+      "involvedSessionIds": [],
+      "hasLastDelivery": false
+    },
+    "delivered": {
+      "dueAt": "2026-12-19T12:51:54.367Z",
+      "scheduleChangedEvents": 7,
+      "scheduleChangedSnapshots": [
+        {
+          "trackedId": null,
+          "afterEvent": null,
+          "viewError": null
+        },
+        {
+          "trackedId": null,
+          "afterEvent": null,
+          "viewError": null
+        },
+        {
+          "trackedId": null,
+          "afterEvent": null,
+          "viewError": null
+        },
+        {
+          "trackedId": null,
+          "afterEvent": null,
+          "viewError": null
+        },
+        {
+          "trackedId": null,
+          "afterEvent": null,
+          "viewError": null
+        },
+        {
+          "trackedId": "schedule-21281e85-bbbc-404f-9d01-32f7cc6cbc9a",
+          "afterEvent": {
+            "status": "active",
+            "hasLastDelivery": false,
+            "targetSessionId": null,
+            "scheduledAt": "2026-12-19T12:51:54.000Z"
+          },
+          "viewError": null
+        },
+        {
+          "trackedId": "schedule-21281e85-bbbc-404f-9d01-32f7cc6cbc9a",
+          "afterEvent": {
+            "status": "ended",
+            "hasLastDelivery": true,
+            "targetSessionId": "session-1ac560b0-1aee-43f8-b550-b4ff6381edac",
+            "scheduledAt": "2026-12-19T12:51:54.000Z"
+          },
+          "viewError": null
+        }
+      ],
+      "view": {
+        "id": "schedule-21281e85-bbbc-404f-9d01-32f7cc6cbc9a",
+        "status": "ended",
+        "scheduledAt": "2026-12-19T12:51:54.000Z",
+        "target": {
+          "kind": "new",
+          "create": {
+            "cwd": "<tmp-home>/workspace",
+            "agentPreset": "fishball-watch"
+          }
+        },
+        "involvedSessionIds": [],
+        "lastDelivery": {
+          "scheduledAt": "2026-12-19T12:51:54.000Z",
+          "deliveredAt": "2026-12-19T12:51:54.262Z",
+          "messageId": "39c2d749-2d61-4ec8-8615-2d5479765195",
+          "targetSessionId": "session-1ac560b0-1aee-43f8-b550-b4ff6381edac"
+        }
+      },
+      "history": {
+        "id": "schedule-21281e85-bbbc-404f-9d01-32f7cc6cbc9a",
+        "records": [
+          {
+            "scheduledAt": "2026-12-19T12:51:54.000Z",
+            "deliveredAt": "2026-12-19T12:51:54.262Z",
+            "messageId": "39c2d749-2d61-4ec8-8615-2d5479765195",
+            "targetSessionId": "session-1ac560b0-1aee-43f8-b550-b4ff6381edac",
+            "prompt": "Spike scheduled Watch check. watch_id=w_spike_fast_marker. Return watch_finish with status none."
+          }
+        ],
+        "earlierRecordsUnavailable": false,
+        "earlierRecordsPruned": false,
+        "retention": {
+          "days": 30,
+          "records": 200
+        }
+      },
+      "session": {
+        "id": "session-1ac560b0-1aee-43f8-b550-b4ff6381edac",
+        "header": {
+          "version": 4,
+          "id": "session-1ac560b0-1aee-43f8-b550-b4ff6381edac",
+          "createdAt": 1797684714068,
+          "cwd": "/private<tmp-home>/workspace",
+          "isSeeded": false,
+          "agentPreset": "fishball-watch"
+        },
+        "eventTypes": [
+          "permission/preset",
+          "sandbox/mode",
+          "approval/policy",
+          "session/title",
+          "agent/inbox/spliced",
+          "turn/start",
+          "agent/inbox/spliced",
+          "step/start",
+          "system/message",
+          "user/message",
+          "user/message",
+          "request/header",
+          "request/context",
+          "assistant/message",
+          "tool/call",
+          "tool/result",
+          "step/end",
+          "step/start",
+          "assistant/message",
+          "tool/call",
+          "tool/result",
+          "step/end",
+          "step/start",
+          "assistant/message",
+          "step/end",
+          "turn/end"
+        ],
+        "userMessages": [
+          {
+            "source": {
+              "kind": "schedule"
+            },
+            "text": "[SCHEDULE REMINDER]\nThis is a scheduled message from the user\nschedule_id_json: \"schedule-21281e85-bbbc-404f-9d01-32f7cc6cbc9a\"\noccurrence_at: 2026-12-19T12:51:54.000Z\nreminder_prompt_json: \"Spike scheduled Watch check. watch_id=w_spike_fast_marker. Return watch_finish with status none.\""
+          },
+          {
+            "source": {
+              "kind": "runtime-context",
+              "form": "snapshot",
+              "sections": [
+                {
+                  "name": "working-directory:current",
+                  "text": "Current working directory: \"/private<tmp-home>/workspace\"."
+                },
+                {
+                  "name": "sandbox:policy",
+                  "text": "Current DSH file policy: workspace-write. Any available operation enforced by the DSH file sandbox may modify files under the session workspace: \"/private<tmp-home>/workspace\". Some platform temporary areas may also be writable."
+                },
+                {
+                  "name": "approval:policy",
+                  "text": "Approval prompts are enabled in this session: operations that require approval may ask through the configured answerers; without an available answerer, the request fails closed."
+                },
+                {
+                  "name": "harness:source",
+                  "text": "Current DeepSeek Harness implementation checkout: \"/Users/samuel/Library/Application Support/DSH/data/versions/0.3.0-rc.2/\"."
+                },
+                {
+                  "name": "app:web-surface",
+                  "text": "Current DeepSeek Harness Web GUI URL: \"http://127.0.0.1:52405\"."
+                }
+              ]
+            },
+            "text": "<system-reminder>\nThe following information describes your current session:\n\nCurrent working directory: \"/private<tmp-home>/workspace\".\n\nCurrent DSH file policy: workspace-write. Any available operation enforced by the DSH file sandbox may modify files under the session workspace: \"/private<tmp-home>/workspace\". Some platform temporary areas may also be writable.\n\nApproval prompts are enabled in this session: operations that require approval may ask through the configured answerers; without an available answerer, the request fails closed.\n\nCurrent DeepSeek Harness implementation checkout: \"/Users/samuel/Library/Application Support/DSH/data/versions/0.3.0-rc.2/\".\n\nCurrent DeepSeek Harness Web GUI URL: \"http://127.0.0.1:52405\".\n</system-reminder>"
+          }
+        ],
+        "toolResults": [
+          {
+            "type": "tool/result",
+            "keys": [
+              "turn",
+              "step",
+              "message",
+              "error"
+            ],
+            "callId": "call_watch_hidden",
+            "text": "Error: unknown tool \"mcp__gmail__send_email\"; tools you can call directly: mcp__gmail__search_emails, mcp__gmail__read_message, mcp__slack__search_messages, mcp__calendar__list_events, watch_finish",
+            "isError": true
+          },
+          {
+            "type": "tool/result",
+            "keys": [
+              "turn",
+              "step",
+              "message"
+            ],
+            "callId": "call_watch_finish",
+            "text": "{\"ok\":true}",
+            "isError": false
+          }
+        ],
+        "requests": [
+          {
+            "sessionId": "session-1ac560b0-1aee-43f8-b550-b4ff6381edac",
+            "purpose": null,
+            "scheduled": true,
+            "toolNames": [
+              "mcp__calendar__list_events",
+              "mcp__gmail__read_message",
+              "mcp__gmail__search_emails",
+              "mcp__slack__search_messages",
+              "watch_finish"
+            ],
+            "userTexts": [
+              "[SCHEDULE REMINDER]\nThis is a scheduled message from the user\nschedule_id_json: \"schedule-21281e85-bbbc-404f-9d01-32f7cc6cbc9a\"\noccurrence_at: 2026-12-19T12:51:54.000Z\nreminder_prompt_json: \"Spike scheduled Watch check. watch_id=w_spike_fast_marker. Return watch_finish with status none.\"",
+              "<system-reminder>\nThe following information describes your current session:\n\nCurrent working directory: \"/private<tmp-home>/workspace\".\n\nCurrent DSH file policy: workspace-write. Any available operation enforced by the DSH file sandbox may modify files under the session workspace: \"/private<tmp-home>/workspace\". Some platform temporary areas may also be writable.\n\nApproval prompts are enabled in this session: operations that require approval may ask through the configured answerers; without an available answerer, the request fails closed.\n\nCurrent DeepSeek Harness implementation checkout: \"/Users/samuel/Library/Application Support/DSH/data/versions/0.3.0-rc.2/\".\n\nCurrent DeepSeek Harness Web GUI URL: \"http://127.0.0.1:52405\".\n</system-reminder>"
+            ],
+            "lastRole": "user",
+            "lastSource": "runtime-context"
+          },
+          {
+            "sessionId": "session-1ac560b0-1aee-43f8-b550-b4ff6381edac",
+            "purpose": null,
+            "scheduled": true,
+            "toolNames": [
+              "mcp__calendar__list_events",
+              "mcp__gmail__read_message",
+              "mcp__gmail__search_emails",
+              "mcp__slack__search_messages",
+              "watch_finish"
+            ],
+            "userTexts": [
+              "[SCHEDULE REMINDER]\nThis is a scheduled message from the user\nschedule_id_json: \"schedule-21281e85-bbbc-404f-9d01-32f7cc6cbc9a\"\noccurrence_at: 2026-12-19T12:51:54.000Z\nreminder_prompt_json: \"Spike scheduled Watch check. watch_id=w_spike_fast_marker. Return watch_finish with status none.\"",
+              "<system-reminder>\nThe following information describes your current session:\n\nCurrent working directory: \"/private<tmp-home>/workspace\".\n\nCurrent DSH file policy: workspace-write. Any available operation enforced by the DSH file sandbox may modify files under the session workspace: \"/private<tmp-home>/workspace\". Some platform temporary areas may also be writable.\n\nApproval prompts are enabled in this session: operations that require approval may ask through the configured answerers; without an available answerer, the request fails closed.\n\nCurrent DeepSeek Harness implementation checkout: \"/Users/samuel/Library/Application Support/DSH/data/versions/0.3.0-rc.2/\".\n\nCurrent DeepSeek Harness Web GUI URL: \"http://127.0.0.1:52405\".\n</system-reminder>"
+            ],
+            "lastRole": "tool",
+            "lastSource": "tool"
+          },
+          {
+            "sessionId": "session-1ac560b0-1aee-43f8-b550-b4ff6381edac",
+            "purpose": null,
+            "scheduled": true,
+            "toolNames": [
+              "mcp__calendar__list_events",
+              "mcp__gmail__read_message",
+              "mcp__gmail__search_emails",
+              "mcp__slack__search_messages",
+              "watch_finish"
+            ],
+            "userTexts": [
+              "[SCHEDULE REMINDER]\nThis is a scheduled message from the user\nschedule_id_json: \"schedule-21281e85-bbbc-404f-9d01-32f7cc6cbc9a\"\noccurrence_at: 2026-12-19T12:51:54.000Z\nreminder_prompt_json: \"Spike scheduled Watch check. watch_id=w_spike_fast_marker. Return watch_finish with status none.\"",
+              "<system-reminder>\nThe following information describes your current session:\n\nCurrent working directory: \"/private<tmp-home>/workspace\".\n\nCurrent DSH file policy: workspace-write. Any available operation enforced by the DSH file sandbox may modify files under the session workspace: \"/private<tmp-home>/workspace\". Some platform temporary areas may also be writable.\n\nApproval prompts are enabled in this session: operations that require approval may ask through the configured answerers; without an available answerer, the request fails closed.\n\nCurrent DeepSeek Harness implementation checkout: \"/Users/samuel/Library/Application Support/DSH/data/versions/0.3.0-rc.2/\".\n\nCurrent DeepSeek Harness Web GUI URL: \"http://127.0.0.1:52405\".\n</system-reminder>"
+            ],
+            "lastRole": "tool",
+            "lastSource": "tool"
+          }
+        ]
+      },
+      "watchFinish": {
+        "argsSeen": {
+          "status": "none",
+          "coverage": [
+            "gmail:personal"
+          ],
+          "watchId": "spoofed-watch",
+          "runId": "spoofed-run",
+          "occurrenceAt": "1999-01-01T00:00:00.000Z"
+        },
+        "agentId": "session-1ac560b0-1aee-43f8-b550-b4ff6381edac",
+        "sessionId": "session-1ac560b0-1aee-43f8-b550-b4ff6381edac",
+        "agentPreset": "fishball-watch",
+        "delegationDepth": null,
+        "parentSession": null,
+        "cwd": "/private<tmp-home>/workspace",
+        "eventType": "user/message",
+        "messageKeys": [
+          "content",
+          "id",
+          "role",
+          "source"
+        ],
+        "source": {
+          "kind": "schedule"
+        },
+        "scheduleId": "schedule-21281e85-bbbc-404f-9d01-32f7cc6cbc9a",
+        "occurrenceAt": "2026-12-19T12:51:54.000Z",
+        "prompt": "Spike scheduled Watch check. watch_id=w_spike_fast_marker. Return watch_finish with status none.",
+        "text": "[SCHEDULE REMINDER]\nThis is a scheduled message from the user\nschedule_id_json: \"schedule-21281e85-bbbc-404f-9d01-32f7cc6cbc9a\"\noccurrence_at: 2026-12-19T12:51:54.000Z\nreminder_prompt_json: \"Spike scheduled Watch check. watch_id=w_spike_fast_marker. Return watch_finish with status none.\"",
+        "hasScheduleService": true,
+        "scheduleApi": true
+      },
+      "fakeToolCalls": [],
+      "requestTools": [
+        [
+          "mcp__calendar__list_events",
+          "mcp__gmail__read_message",
+          "mcp__gmail__search_emails",
+          "mcp__slack__search_messages",
+          "watch_finish"
+        ],
+        [
+          "mcp__calendar__list_events",
+          "mcp__gmail__read_message",
+          "mcp__gmail__search_emails",
+          "mcp__slack__search_messages",
+          "watch_finish"
+        ],
+        [
+          "mcp__calendar__list_events",
+          "mcp__gmail__read_message",
+          "mcp__gmail__search_emails",
+          "mcp__slack__search_messages",
+          "watch_finish"
+        ]
+      ]
+    },
+    "assumptions": {
+      "allowedOnlyAtModel": true,
+      "deniedToolBlocked": true,
+      "presetWatchFinishShadowsDecoy": true,
+      "sessionInReceipt": true,
+      "occurrenceMatchesReceipt": true,
+      "scheduleIdMatches": true,
+      "spoofedArgsIgnoredForIdentity": true,
+      "freshSession": true,
+      "scheduleServiceVisibleFromPresetTool": true
+    }
+  },
+  "errors": [],
+  "finishedAt": "2026-12-19T12:51:54.536Z"
+}
