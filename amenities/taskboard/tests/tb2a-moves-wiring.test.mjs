@@ -75,6 +75,11 @@ test('TB2A-MOVE-DT: only the source manager can move its own task; destination m
     }
   })
   const info = await w.projectInfo(ids.source)
+  // With TB2b's Project routing, startup derives manager facts for the source Project's unattended tasks
+  // (10 tasks = 10 enqueueForProject calls). Refused moves must add neither a destination fact nor a withdrawal.
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const factsBefore = w.queueCalls.enqueueForProject.length
+  const withdrawalsBefore = w.queueCalls.withdrawProjectTask.length
   const rows = [
     ['missing id', tid(10), pid(999), C.projectNotFound],
     ['path not id', tid(11), 'fbtest Move Dest', undefined],
@@ -90,8 +95,8 @@ test('TB2A-MOVE-DT: only the source manager can move its own task; destination m
     refusal(out, code)
     assert.equal(w.doc().tasks.find((task) => task.id === taskId).project_id, ids.source, label + ': task stays in source')
     unchanged(w, before, label)
-    assert.equal(w.queueCalls.enqueueForProject.length, 0, label + ': no destination fact')
-    assert.equal(w.queueCalls.withdrawProjectTask.length, 0, label + ': no old-fact withdrawal')
+    assert.equal(w.queueCalls.enqueueForProject.length, factsBefore, label + ': no destination fact')
+    assert.equal(w.queueCalls.withdrawProjectTask.length, withdrawalsBefore, label + ': no old-fact withdrawal')
   }
   // Active destination.
   const ok = await w.callProject(info, T.update, { id: tid(17), project_id: ids.dest }, { callId: 'call-move-active' })
