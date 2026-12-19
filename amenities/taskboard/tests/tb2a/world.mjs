@@ -280,10 +280,10 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
         onChange: () => () => {},
       },
     },
-    bridge: (_namespace, _args) => ({
+    bridge: (_namespace, bridgeArgs, bridgeContext) => ({
       call: async (method, payload) => {
-        state.bridgeCalls.push({ method, payload: clone(payload) })
-        if (method === 'sessions_list') return { ok: true, sessions: clone(state.listed.get(payload?.targetId) ?? []) }
+        state.bridgeCalls.push({ method, args: clone(bridgeArgs), context: clone(bridgeContext), payload: clone(payload) })
+        if (method === 'sessions_list') return { ok: true, sessions: clone(state.listed.get(bridgeContext?.targetId ?? payload?.targetId) ?? []) }
         return { ok: true }
       },
     }),

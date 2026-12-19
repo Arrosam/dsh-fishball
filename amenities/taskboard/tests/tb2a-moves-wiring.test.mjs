@@ -54,6 +54,16 @@ function moveFixture() {
 test('TB2A-MOVE-DT: only the source manager can move its own task; destination must exist, be an ID, active (bound non-archived session) and not deleting; archived -> project-archived, legacy/starting/start-failed -> project-session-unavailable; active destination and Default moves succeed', async (t) => {
   const { ids, doc } = moveFixture()
   const w = await indexWorld(t, { doc })
+  // Startup recovery retried the seeded unfinished handoffs with the fake core's default success;
+  // restore the intended starting/start-failed destination states before testing move guards.
+  w.seed((d) => {
+    const starting = d.projects.find((p) => p.id === ids.starting)
+    const failed = d.projects.find((p) => p.id === ids.failed)
+    starting.projectSessionStatus = TB2A.session.status.starting
+    starting.projectHandoff = { requestId: starting.projectHandoff.requestId, state: TB2A.session.handoff.reserved }
+    failed.projectSessionStatus = TB2A.session.status.startFailed
+    failed.projectHandoff = { requestId: failed.projectHandoff.requestId, state: TB2A.session.handoff.failed, lastError: 'fbtest-start-failure' }
+  })
   w.archiveProject(ids.archived)
   // Put the deleting destination under a deletion claim without tasks; the store fence/guard refuses moves into it.
   w.seed((d) => {

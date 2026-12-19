@@ -62,12 +62,12 @@ test('TB2A-MAIN-SURFACE-EP: main registers the coordinator + Default-pinned own-
       : action === 'rename'
         ? { action, id: pid(1), name: 'fbtest renamed by main' }
         : { action, id: pid(1) }, { callId: 'call-project-' + action })
-    refusal(out, C.invalidInput)
+    refusal(out, C.projectNotAllowed)
     assertUnchanged(w, before, 'taskboard_project ' + action + ' refusal')
   }
   // Even a delete-shaped call carrying a token is not an accepted action.
   const delBefore = snapshot(w)
-  refusal(await w.callMain(T.project, { action: 'delete', id: pid(1), confirm_token: 'fbtest-token' }), C.invalidInput)
+  refusal(await w.callMain(T.project, { action: 'delete', id: pid(1), confirm_token: 'fbtest-token' }), C.projectNotAllowed)
   assertUnchanged(w, delBefore, 'delete with token refused')
 
   const readBefore = snapshot(w)
@@ -370,6 +370,16 @@ test('TB2A-MESSAGE-EP/BVA/DT: taskboard_project_message validates args (exact te
     projectRecord({ id: archivedId, name: 'fbtest Archived' }),
   ]
   const w = await indexWorld(t, { doc: makeDoc({ projects }) })
+  // Startup recovery retried the seeded unfinished handoffs with the fake core's default success;
+  // restore the intended starting/start-failed fixture states before testing the message guard.
+  w.seed((d) => {
+    const starting = d.projects.find((p) => p.id === startingId)
+    const failed = d.projects.find((p) => p.id === failedId)
+    starting.projectSessionStatus = TB2A.session.status.starting
+    starting.projectHandoff = { requestId: starting.projectHandoff.requestId, state: TB2A.session.handoff.reserved }
+    failed.projectSessionStatus = TB2A.session.status.startFailed
+    failed.projectHandoff = { requestId: failed.projectHandoff.requestId, state: TB2A.session.handoff.failed, lastError: 'fbtest-start-failure' }
+  })
   const rootSession = w.doc().projects.find((p) => p.id === rootId).projectSessionId
   const childSession = w.doc().projects.find((p) => p.id === childId).projectSessionId
 
