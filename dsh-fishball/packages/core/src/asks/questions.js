@@ -16,7 +16,7 @@ import { HIGH_RISK } from './high-risk.js'
 import { ASK_LOG, ASK_ROUTE, ASK_TOOL, ASK_TOOL_DEFINITION, CARD_STATE, QUESTION_CARD as Q, QUESTION_IMAGE } from './constants.js'
 import { createImageStore, readImages } from './images.js'
 import { attachmentPartsOf } from './attachments.js'
-import { answerLine, answersOf, askProblems, isRecord, nonBlank, isSkip, offerProblems, refusal, questionsOf, questionSchema, QUESTION_PARAMETERS, WITHDRAW_PARAMETERS, withdrawalOf } from './question-shape.js'
+import { answerLine, answersOf, askProblems, isRecord, nonBlank, isSkip, offerProblems, refusal, questionsOf, questionSchema, QUESTION_PARAMETERS, WITHDRAW_PARAMETERS, viewerScopeIncludes, viewerScopeOf, withdrawalOf } from './question-shape.js'
 
 const { refusal: REFUSAL } = MCP
 const ok = Object.freeze({ ok: true })
@@ -98,10 +98,15 @@ const listedImages = (cardId, images) => images.map(({ width, height, caption },
 // Queue storage sorts JSON object keys. Hash the same data before and after that round trip.
 export const digest = (value) => replyContentHash(JSON.stringify(value, (_, item) => isRecord(item)
   ? Object.fromEntries(Object.keys(item).sort().map((key) => [key, item[key]])) : item))
-// The issuer (sessionId and, for a task's card, taskId) is part of the version: an answer is bound to whom it answers.
-const versionOf = ({ cardId, sessionId, taskId, source, questions, askedAt }) => digest({ cardId, sessionId, taskId, source, questions, askedAt })
-/** A card's issuer as stored and listed (C01): its session, and its task for a task's card (question-shape.js validIssuer). */
-const issuerOf = ({ sessionId, taskId }) => (taskId === undefined ? { sessionId } : { sessionId, taskId })
+// The issuer (sessionId and, for a task's card, taskId; plus any Project binding) is part of the version: an answer is
+// bound to whom it answers. A task card's Project binding is its issue snapshot and never changes on a task move.
+const versionOf = ({ cardId, sessionId, taskId, projectId, source, questions, askedAt }) => digest({ cardId, sessionId, taskId, projectId, source, questions, askedAt })
+/** A card's issuer as stored and listed (C01; PS1 projectId binding): its session, task and/or Project binding. */
+const issuerOf = ({ sessionId, taskId, projectId }) => ({
+  sessionId,
+  ...(taskId === undefined ? {} : { taskId }),
+  ...(projectId === undefined ? {} : { projectId }),
+})
 /**
  * The issuer of a task's tool call: the calling Agent's session (never an argument) and the task the call names, which the
  * bound-task guard (task-tools.js) has already matched to that session's binding; undefined without a usable task id, so
@@ -155,6 +160,19 @@ export function admittedAnswerBlocks(sessionId, content, { origin, source, key, 
  *   for a task's wakes (wake-queue/recipients.js `enqueueForTask`): a task round's answers and close go only through it,
  *   onto that task Session's own lane with its delivery identity (C02); `sessionId` is the issuing Session the task's
  *   binding must still name (main/index.js refuses otherwise); without it a task round is refused and nothing is written
+ * @param {(sessionId: string) => string|null|undefined} [options.projectOf] PS1: the Project a Project Session is bound
+ *   to now (the board's committed `projectIdForSession`), or null. Archive state is ignored here so a Project card of an
+ *   archived Project stays listed and answerable from main; the Project lane's standing holds delivery.
+ * @param {(projectId: string) => string|null|undefined} [options.projectSessionOf] PS1: the bound Session id of a
+ *   non-Default Project (the board's committed `projectSessionIdFor`). `p_default` is resolved internally to main's
+ *   current Session id at call time and never stored or looked up here.
+ * @param {(projectId: string, events: object[], sessionId: string) => Promise<void>} [options.enqueueForProject] PS1:
+ *   the Project lane's enqueue (like `enqueueForTask`, with the Project binding and delivery identity); a non-Default
+ *   Project round goes only through it; without it a Project round is refused and nothing is written
+ * @param {(taskId: string) => string|null|undefined} [options.taskProjectOf] PS1: the task's current `project_id` on the
+ *   board (`p_default` for a Default/legacy task; undefined/null when unknown or unavailable). Used for a new task
+ *   card's issue-time `projectId` snapshot and for the live viewer scope of its listed card and round (a later move
+ *   changes the live scope, never the stored snapshot or version).
  * @param {{of(round: {sessionId: string, deckId: string}, taskId: string, answers: {cardId: string, question: string, answer: object}[]): object[],
  *   sent(copies: object[]): void|Promise<void>}} [options.copies] main's silent copy of a task round's answers (C05, answer-copies.js
  *   `createAnswerCopies`): `of` makes them when the round's close is sent; they are stored before the close and count
@@ -170,7 +188,10 @@ export function admittedAnswerBlocks(sessionId, content, { origin, source, key, 
  */
 export function createQuestionCards({ table, resolveAgent, ownsSession, queue, logger, waiting, managerSessionId, imageDirectory,
   admitAttachments = async () => refusal(REFUSAL.operationFailed), taskOf = () => null,
-  enqueueForTask = () => Promise.reject(new Error(Q.answerUnavailable)), feedbackAnswered = async () => {}, copies, commitGate = NO_COMMIT_GATE }) {
+  projectOf = () => null, projectSessionOf = () => null,
+  enqueueForTask = () => Promise.reject(new Error(Q.answerUnavailable)),
+  enqueueForProject = () => Promise.reject(new Error(Q.answerUnavailable)), taskProjectOf,
+  feedbackAnswered = async () => {}, copies, commitGate = NO_COMMIT_GATE }) {
   const listeners = new Set()
   const images = createImageStore(imageDirectory)
   const warnFailed = (error) => logger?.warn(ASK_LOG.commitFailed, Q.kind, codeOf(error))
@@ -188,15 +209,58 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   }
   const run = (task) => serialize(task).catch(() => refusal(REFUSAL.operationFailed))
   const publish = () => emitIsolated(listeners)
+  /** Board Project reads are optional and fail closed (no port / a port away = no bound Project). */
+  const projectOfSession = (sessionId) => {
+    try { const projectId = nonBlank(sessionId) ? projectOf(sessionId) : undefined; return nonBlank(projectId) && projectId !== Q.project.defaultProjectId ? projectId : undefined } catch { return undefined }
+  }
+  /** `p_default` resolves at call time to main's current Session id; a non-Default Project uses its bound Session. */
+  const projectSessionOfId = (projectId) => {
+    if (!nonBlank(projectId)) return undefined
+    if (projectId === Q.project.defaultProjectId) { const main = managerSessionId?.(); return nonBlank(main) ? main : undefined }
+    try { const id = projectSessionOf(projectId); return nonBlank(id) ? id : undefined } catch { return undefined }
+  }
+  /** A task's current Project on the board; undefined when no task-project read is wired (legacy card behavior). */
+  const projectOfTaskId = (taskId) => {
+    if (typeof taskProjectOf !== 'function' || !nonBlank(taskId)) return undefined
+    try { const projectId = taskProjectOf(taskId); return nonBlank(projectId) ? projectId : undefined } catch { return undefined }
+  }
+  /** A task issuer gains its issue-time Project snapshot when the board read is available (never an argument). */
+  const taskProjectIssuer = (issuer) => {
+    if (issuer === undefined || issuer.taskId === undefined || issuer.projectId !== undefined) return issuer
+    const projectId = projectOfTaskId(issuer.taskId)
+    return projectId === undefined ? issuer : { ...issuer, projectId }
+  }
   /**
    * Whether an issuer still holds its cards (C01): main's while its session is the manager's, as before; a task's while
-   * its session is still bound to that task on the board. The two are separate on purpose: a main Clear changes only
-   * the manager's id, so it neither hides nor withdraws a task's card, and no task can hold a card of main's or of
-   * another task, whatever it names.
+   * its session is still bound to that task on the board; a Project's while its Session is still bound to that Project
+   * (archive state is deliberately not read here: an archived Project's cards stay answerable from main and only their
+   * Project-lane delivery is held). A main card has neither binding. A main Clear changes only the manager's id, so it
+   * neither hides nor withdraws a task's or Project's card.
    */
-  const issuerCurrent = ({ sessionId, taskId }) => (taskId === undefined ? ownsSession(sessionId) : taskOf(sessionId) === taskId)
+  const issuerCurrent = ({ sessionId, taskId, projectId }) => (
+    taskId !== undefined ? taskOf(sessionId) === taskId
+      : projectId !== undefined && projectId !== Q.project.defaultProjectId ? projectOfSession(sessionId) === projectId
+        : ownsSession(sessionId))
+  /**
+   * Same issuer identity. A task's identity is its session + task (its stored projectId is an issue snapshot, never
+   * compared with a moved task's live Project); a Project card's is its session + projectId; main's is its session
+   * alone (also accepting a p_default-scoped projected card owned by main).
+   */
   const sameIssuer = (record, issuer) => record.sessionId === issuer.sessionId && record.taskId === issuer.taskId
+    && (issuer.projectId === undefined
+      ? (issuer.taskId !== undefined || record.projectId === undefined || record.projectId === Q.project.defaultProjectId)
+      : record.projectId === issuer.projectId)
   const records = () => [...table.entries()].flatMap(([, record]) => record.deckId === undefined && !isCopies(record) ? [record] : [])
+  /** A task card/round's live scope Project: current project_id, else its stored issue snapshot (or the issuer's). */
+  function taskScopeProjectOf(sessionId, taskId, issuerProjectId) {
+    if (taskId === undefined) return issuerProjectId
+    const live = projectOfTaskId(taskId)
+    if (live !== undefined) return live
+    const storedCards = records().filter((record) => record.sessionId === sessionId && record.taskId === taskId && nonBlank(record.projectId))
+    const stored = storedCards.find((record) => !record.settled && openOf(record).length > 0)
+      ?? storedCards.reduce((latest, record) => (record.askedAt ?? 0) > (latest?.askedAt ?? -1) ? record : latest, undefined)
+    return nonBlank(stored?.projectId) ? stored.projectId : issuerProjectId
+  }
   /**
    * Stores a card's next state; a settled stub keeps no images, so their copies go with it. A
    * failed removal is only logged: the answer stands, and the next start's prune removes them.
@@ -217,11 +281,36 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
    * at all (logged), so the deck never shows a card that cannot be answered.
    */
   const unoffered = new Set()
+  /**
+   * The providers' live cards, each with the issuer lane its answer goes to: a card naming projectId `p_default`
+   * belongs to main at call time (current manager Session); a card naming a non-Default Project belongs to that
+   * Project's bound Session and is never silently routed to main when the binding is missing (legacy Project without a
+   * session stays unavailable). A card naming no Project is main's as before.
+   */
   const liveCards = () => {
-    const sessionId = managerSessionId?.()
-    if (!sessionId || !ownsSession(sessionId)) return []
-    return (waiting?.()?.questions() ?? []).flatMap(({ cardId, question, askedAt, source }) => {
-      const card = { cardId, sessionId, questions: [persistedQuestion(question)], askedAt, source }
+    const mainSessionId = managerSessionId?.()
+    const mainOwned = nonBlank(mainSessionId) && ownsSession(mainSessionId)
+    // During main's own composition the notices read the feed before `waiting` is assigned; only that TDZ access is
+    // guarded (a provider's own ReferenceError still propagates). Once the registry exists this sees every provider.
+    let registry
+    try { registry = waiting?.() } catch (error) {
+      if (error instanceof ReferenceError) return []
+      throw error
+    }
+    const listed = registry?.questions() ?? []
+    return listed.flatMap(({ cardId, question, askedAt, source, projectId }) => {
+      let sessionId = mainSessionId
+      if (projectId === undefined) {
+        if (!mainOwned) return []
+      } else if (!nonBlank(projectId)) {
+        return []
+      } else if (projectId === Q.project.defaultProjectId) {
+        if (!mainOwned) return []
+      } else {
+        sessionId = projectSessionOfId(projectId)
+        if (!nonBlank(sessionId)) return []
+      }
+      const card = { cardId, sessionId, questions: [persistedQuestion(question)], askedAt, source, ...(projectId === undefined ? {} : { projectId }) }
       if (offerable(card)) return [{ card, shown: question }]
       // Read on every frame: each card is reported once, not on every read.
       const reported = keyOf(source, cardId)
@@ -262,7 +351,9 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   function issuerOfSession(sessionId) {
     if (currentSession(sessionId)) return { sessionId }
     const taskId = taskOf(sessionId)
-    return nonBlank(taskId) ? { sessionId, taskId } : undefined
+    if (nonBlank(taskId)) return { sessionId, taskId }
+    const projectId = projectOfSession(sessionId)
+    return projectId !== undefined ? { sessionId, projectId } : undefined
   }
   /** Whether `issuer` still issues `sessionId`'s round, read again after an await (attachment admission). */
   const stillIssuer = (issuer) => {
@@ -299,17 +390,23 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   markers.sort((a, b) => a.seq - b.seq).forEach(rememberClose)
 
   const held = (round) => [...claims.values()].filter((ref) => roundKey(ref) === roundKey(round))
-  /** An issuer's current round as the frame names it: its issuer, round id and the answers and skips it holds (deck). */
+  /**
+   * An issuer's current round as the frame names it: its issuer, round id and the answers and skips it holds (deck).
+   * A task round also names the task's live Project scope when the board read is available, so a Project viewer can
+   * filter rounds by the task's current `project_id`.
+   */
   function roundOf(issuer) {
     const deckId = currentDeck(issuer.sessionId)
-    return { ...issuer, deckId, queuedCount: held({ sessionId: issuer.sessionId, deckId }).length }
+    const projectId = taskScopeProjectOf(issuer.sessionId, issuer.taskId, issuer.projectId)
+    return { ...issuer, ...(projectId === undefined ? {} : { projectId }), deckId, queuedCount: held({ sessionId: issuer.sessionId, deckId }).length }
   }
   /**
    * Main's round as before (`deckId`, `queuedCount`), and `decks` (C02): the round of every current issuer, main's
    * included, with a listed open question or answers held in its current round, so a held answer can be looked up and a
    * client learns the round id it answers and closes a task's cards under.
    */
-  function deck() {
+  function deck(viewer) {
+    const scope = viewerScopeOf(viewer)
     const sessionId = managerSessionId?.()
     const main = sessionId && ownsSession(sessionId) ? roundOf({ sessionId }) : { deckId: null, queuedCount: 0 }
     const open = new Set(visibleRecords().filter((record) => pendingOf(record).length > 0).map((record) => record.sessionId))
@@ -318,7 +415,9 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       const round = issuer === undefined ? undefined : roundOf(issuer)
       return round !== undefined && (open.has(id) || round.queuedCount > 0) ? [round] : []
     })
-    return { deckId: main.deckId, queuedCount: main.queuedCount, decks }
+    if (scope.kind === Q.viewerScope.all) return { deckId: main.deckId, queuedCount: main.queuedCount, decks }
+    // A Project/task viewer's own deck is looked up in `decks`; main's round is not part of its scope.
+    return { deckId: null, queuedCount: 0, decks: decks.filter((entry) => viewerScopeIncludes(scope, entry.projectId)) }
   }
   const claimedAnswers = ({ sessionId, cardId, outbox = [] }) => [
     ...outbox.flatMap(({ answers }) => answers), // Legacy claims until recovery.
@@ -447,12 +546,17 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   }
 
   /**
-   * Queues a round's inputs on its issuer's own lane (C02): main's on main's lane as before; a task's only through
-   * `enqueueForTask`, which addresses the task's bound Session (the board's one binding pair, the same one `taskOf` read)
-   * and stamps the task's delivery identity, so the driver re-checks binding and generation at hand-over (Q04) and the
-   * answers never reach main.
+   * Queues a round's inputs on its issuer's own lane (C02; PS1 Project lane): main's (including a p_default-scoped
+   * projected card owned by main) on main's lane as before; a task's only through `enqueueForTask`; a Project's only
+   * through `enqueueForProject`, which addresses that Project's bound Session and stamps its delivery identity, so the
+   * driver re-checks the binding before hand-over and answers never reach main. `p_default` never uses the Project lane:
+   * its owning Project session is main, resolved at call time.
    */
-  const enqueueFor = (issuer, inputs) => (issuer.taskId === undefined ? queue.enqueue(inputs) : enqueueForTask(issuer.taskId, inputs, issuer.sessionId))
+  const enqueueFor = (issuer, inputs) => {
+    if (issuer.taskId !== undefined) return enqueueForTask(issuer.taskId, inputs, issuer.sessionId)
+    if (issuer.projectId !== undefined && issuer.projectId !== Q.project.defaultProjectId) return enqueueForProject(issuer.projectId, inputs, issuer.sessionId)
+    return queue.enqueue(inputs)
+  }
 
   /**
    * Main's copies of a task round's answers at its close (C05): the answers it already holds and those this commit adds,
@@ -556,7 +660,10 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       ...binding, ...submission,
       // Native questions already have a durable record. A provider can unload immediately
       // after acceptance, so keep its validated, display-free question until settlement.
-      ...(record.source ? { projected: { source: record.source, questions: record.questions, askedAt: record.askedAt } } : {}),
+      ...(record.source ? { projected: {
+        source: record.source, questions: record.questions, askedAt: record.askedAt,
+        ...(record.projectId === undefined ? {} : { projectId: record.projectId }),
+      } } : {}),
       ...(attachments.length ? { attachments } : {}),
     }
     payloadRef.contentHash = digest([summary, payloadRef])
@@ -610,7 +717,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
    * it is published), or a Session bound to a task; the task lane's own standing (Q04) re-checks the binding and
    * generation at every hand-over and admission.
    */
-  const issuesRecords = (sessionId) => ownsSession(sessionId) || nonBlank(taskOf(sessionId))
+  const issuesRecords = (sessionId) => ownsSession(sessionId) || nonBlank(taskOf(sessionId)) || projectOfSession(sessionId) !== undefined
   const isCurrent = ({ payloadRef }) => !closed && issuesRecords(payloadRef.sessionId)
   async function settleAnswer({ seq, key, summary, payloadRef, target }, outcome) {
     const { sessionId, submissionId, cardId, questionId, version, answer, projected, requestHash, closed: finished } = payloadRef
@@ -771,12 +878,16 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   function useApproval({ cardId, questionId }, request, give = false, caller) {
     return run(async () => {
       const record = table.get(cardId)
+      // C06/PS1: a Project card (projectId, no taskId) — or a Project-scoped projected card — is never approval proof,
+      // even when its question carries approve:true and the owner picked it. Bound task cards (taskId + projectId)
+      // and main-manager cards keep their proof; the switch-off path stays in high-risk.js.
+      if (record !== undefined && record.taskId === undefined && record.projectId !== undefined) return refusal(HIGH_RISK.refusal.projectCard)
       const C = HIGH_RISK.caller
       const task = caller?.[C.task]
       // C06: the caller's identity is the DSH task Session bound to the card's task (task tools guard and
       // bridge workTask), never an argument naming a card/question/request; main's card stays main's.
       const owns = record !== undefined && (task === undefined
-        ? record.taskId === undefined && ownsSession(record.sessionId)
+        ? record.taskId === undefined && record.projectId === undefined && ownsSession(record.sessionId)
         : isRecord(task) && nonBlank(task[C.taskId]) && nonBlank(caller[C.taskSessionId]) && nonBlank(caller[C.workerSessionId])
           && record.taskId === task[C.taskId] && record.sessionId === caller[C.taskSessionId]
           && request?.[Q.requestFields.sessionId] === caller[C.workerSessionId] && issuerCurrent(record))
@@ -887,7 +998,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     parameters: QUESTION_PARAMETERS,
     output: { schema: ASK_TOOL_DEFINITION.schema, render: renderJson },
     async execute(input, exec) {
-      const issuer = callerOf(input, exec)
+      const issuer = taskProjectIssuer(callerOf(input, exec))
       // A raw definition gets no validation from DSH (constants.js ASK_TOOL_DEFINITION).
       const problems = askProblems(input)
       if (problems.length > 0) throw new TypeError(invalidText(problems))
@@ -932,14 +1043,38 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       return withdraw(callerOf(input, exec), withdrawal)
     },
   })
+  /**
+   * A Project session's trusted card identity: from its project role setup (never a tool argument), never `p_default`
+   * (Default is main's root Project session, whose cards are main cards). A blank/unsafe identity is a wiring error.
+   */
+  function projectIdentityOf(identity, projectIdArg) {
+    const sessionId = typeof identity === 'string' ? identity : identity?.sessionId
+    const projectId = typeof identity === 'string' ? projectIdArg : identity?.projectId
+    if (!nonBlank(sessionId) || !nonBlank(projectId) || projectId === Q.project.defaultProjectId) throw new TypeError(Q.projectTools.identity)
+    return Object.freeze({ sessionId, projectId })
+  }
+  const projectDefinitions = (identity, projectIdArg) => {
+    const trusted = projectIdentityOf(identity, projectIdArg)
+    return [fileTool(() => trusted, Q.projectDescription), withdrawTool(() => trusted)]
+  }
 
+  /** The live viewer scope Project of a card: a task card follows its task's current project_id; others their binding. */
+  function scopeProjectOf(record) {
+    if (record.taskId !== undefined) {
+      const live = projectOfTaskId(record.taskId)
+      if (live !== undefined) return live
+    }
+    return nonBlank(record.projectId) ? record.projectId : undefined
+  }
   /** `record`'s panel item with its `pending` questions as given, or none when there are none (list, openStored). */
   function cardItem(record, pending) {
-    const { cardId, askedAt, [Q.invalid.contextField]: context, [QUESTION_IMAGE.field]: kept } = record
+    const { cardId, askedAt, sessionId, taskId, [Q.invalid.contextField]: context, [QUESTION_IMAGE.field]: kept } = record
+    const projectId = scopeProjectOf(record)
+    const issuer = { sessionId, ...(taskId === undefined ? {} : { taskId }), ...(projectId === undefined ? {} : { projectId }) }
     // Answers DSH did not deliver come back marked; projected feedback can't be skipped.
     const returned = (record.returnedAnswers ?? []).filter(({ id }) => pending.some((question) => question.id === id))
     return pending.length === 0 ? [] : [{
-      kind: Q.kind, handle: cardId, cardId, ...issuerOf(record), version: versionOf(record), questions: pending, askedAt, state: CARD_STATE.open,
+      kind: Q.kind, handle: cardId, cardId, ...issuer, version: versionOf(record), questions: pending, askedAt, state: CARD_STATE.open,
       ...(context === undefined ? {} : { [Q.invalid.contextField]: context }),
       ...(kept === undefined ? {} : { [QUESTION_IMAGE.field]: listedImages(cardId, kept) }),
       // A projected card names its source, so the deck can tag it (a Task Board review reads as Review).
@@ -951,18 +1086,30 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   return Object.freeze({
     /**
      * The panel's cards, oldest first: every card with a pending question of a current issuer (the manager's, and each
-     * task's still bound to it), each naming its issuer (`sessionId`, and `taskId` for a task's). The owner's view only:
+     * task's still bound to it, and each Project session still bound to its Project), each naming its issuer
+     * (`sessionId`, `taskId` for a task's, `projectId` for a task's/Project's live scope). Optional `viewer` filters
+     * by the Q10 scope (all for main incl. Default, subtree for a Project, none for a task). The owner's view only:
      * never a tool's result, so no caller reads another issuer's questions through it.
      */
-    list: () => {
+    list: (viewer) => {
+      const scope = viewerScopeOf(viewer)
+      if (scope.kind === Q.viewerScope.none) return Object.freeze([])
       const live = liveCards()
-      providersOf(managerSessionId?.(), live.map(({ card }) => card))
+      const bySession = new Map()
+      for (const { card } of live) {
+        if (!bySession.has(card.sessionId)) bySession.set(card.sessionId, [])
+        bySession.get(card.sessionId).push(card)
+      }
+      const mainId = managerSessionId?.()
+      providersOf(mainId, bySession.get(mainId) ?? [])
+      for (const [sessionId, cards] of bySession) if (sessionId !== mainId) providersOf(sessionId, cards)
       // A projected question shows as its provider draws it now (its display text, the current roster), never
       // as core persisted it (liveCards).
       const display = new Map(live.map(({ card, shown }) => [card.cardId, shown]))
       const shownOf = (cardId, question) => (display.get(cardId)?.id === question.id ? display.get(cardId) : question)
       return Object.freeze(visibleRecords(live.map(({ card }) => card)).flatMap((record) =>
         cardItem(record, pendingOf(record).map((question) => (record.source ? shownOf(record.cardId, question) : question))))
+        .filter((item) => viewerScopeIncludes(scope, item.projectId))
         .sort((a, b) => a.askedAt - b.askedAt))
     },
     /**
@@ -973,7 +1120,14 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     openStored: () => records().filter(({ source }) => !source).flatMap((record) => cardItem(record, openOf(record))),
     providerChanged() {
       publish()
-      void run(() => finishIfComplete(managerSessionId?.()))
+      // A provider may belong to main or to a Project: their held-answer rounds are asked to finish. Task rounds are
+      // deliberately left alone here: a provider change is not a task card send/close.
+      const sessions = new Set()
+      for (const ref of claims.values()) {
+        const issuer = issuerOfSession(ref.sessionId)
+        if (issuer !== undefined && issuer.taskId === undefined) sessions.add(ref.sessionId)
+      }
+      for (const sessionId of sessions) void run(() => finishIfComplete(sessionId))
       // onAnswer itself can publish a provider change. Do not recursively replay a projection
       // in flight; retry only when a previously missing provider actually becomes available.
       const rebound = [...missingProviders].filter((source) => waiting?.()?.questionSource(source))
@@ -1007,6 +1161,15 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     withdrawTask,
     toolFor: (sessionId) => fileTool(() => ({ sessionId })),
     withdrawToolFor: (sessionId) => withdrawTool(() => ({ sessionId })),
+    /**
+     * PS1: a Project session's ask_user and ask_user_withdraw, mounted only by its Project role setup. The trusted
+     * `{sessionId, projectId}` comes from that setup's identity, never from tool arguments; the issuer is current
+     * only while the Project session is still bound to that Project (issuerCurrent), and its rounds answer/close on
+     * the Project lane (enqueueForProject). A Project card is never C06 approval proof.
+     */
+    projectToolDefinitions: (identity, projectId) => projectDefinitions(identity, projectId),
+    projectToolFor: (identity, projectId) => projectDefinitions(identity, projectId)[0],
+    projectWithdrawToolFor: (identity, projectId) => projectDefinitions(identity, projectId)[1],
     /**
      * A task Session's ask_user and ask_user_withdraw (C01), to be registered only through the bound-task guard
      * (fishballInstance.taskTools.register), which requires the caller's own taskId. The issuer is the calling Agent's

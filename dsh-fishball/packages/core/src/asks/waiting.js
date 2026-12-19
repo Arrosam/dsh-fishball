@@ -1,4 +1,12 @@
-/** Amenity rows join the existing owner-only asks feed; their sources own persistence and writes. */
+/**
+ * Amenity rows join the existing owner-only asks feed; their sources own persistence and writes. Rows and provider
+ * questions may name their owning Project (`projectId`); the optional viewer reads filter by the Q10 scope: main
+ * (undefined viewer or `kind:'all'`) sees everything including main-only (unscoped) rows and `p_default`; a Project
+ * subtree sees only rows/questions of its own or descendant Projects; task/none sees nothing. No-argument reads stay
+ * the global feed the frame carries (each row/card keeps its `projectId` for the client to scope).
+ */
+import { viewerScopeIncludes, viewerScopeOf } from './question-shape.js'
+import { QUESTION_CARD } from './constants.js'
 const MISUSE = Object.freeze({
   provider: 'waiting rows require a source and a list/onChange provider',
   taken: (source) => `waiting rows already registered: ${source}`,
@@ -12,8 +20,17 @@ export function createWaitingRows({ watchRows }) {
   const changed = () => { for (const fn of [...listeners]) fn() }
 
   return Object.freeze({
-    list: () => [...sources.values()].flatMap((rows) => rows),
-    questions: () => [...questionSources].flatMap(([source, provider]) => provider.list().map((card) => ({ ...card, source }))),
+    list: (viewer) => {
+      const scope = viewerScopeOf(viewer)
+      if (scope.kind === QUESTION_CARD.viewerScope.none) return []
+      return [...sources.values()].flatMap((rows) => rows).filter((row) => viewerScopeIncludes(scope, row.projectId))
+    },
+    questions: (viewer) => {
+      const scope = viewerScopeOf(viewer)
+      if (scope.kind === QUESTION_CARD.viewerScope.none) return []
+      return [...questionSources].flatMap(([source, provider]) => provider.list().map((card) => ({ ...card, source })))
+        .filter((card) => viewerScopeIncludes(scope, card.projectId))
+    },
     questionSource: (source) => questionSources.get(source),
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn) },
     register(source, provider) {
