@@ -4,9 +4,10 @@
 > This component documents the Fishball-side packages (`fishball-core`, its amenities, etc.) for **advanced users and developers**. For the one-click embedded bundle (`dsh-fishball-bundle`), standalone setup, and MCP integration guide, see **[`dsh-fishball-bundle`](https://github.com/Arrosam/dsh-fishball/tree/main)**.
 
 Fishball is an always-on personal assistant for DeepSeek Harness (DSH). It keeps one long-lived
-session that gathers information from your other sessions, from plugins and from you. It reads,
-sorts, decides and delegates, but does no work itself and never writes local files (its own
-private Skills are the one exception).
+main session plus one read-only Project session for each non-Default Project (and, only when
+explicitly opted in, one task session per board card) that gather information from your other
+sessions, from plugins and from you. It reads, sorts, decides and delegates, but does no work itself
+and never writes local files (its own private Skills are the one exception).
 
 Fishball is an ordinary MCP agent. A DSH exposes its sessions over MCP through `dsh-connector`, and
 Fishball is a set of plugins that turns another DSH into a single-session assistant that uses that
@@ -39,9 +40,9 @@ These are the **Fishball-side** packages (installed in a Fishball DSH: either a 
 
 | Package | What it does |
 | --- | --- |
-| [`fishball-core`](packages/core) | One plugin with 2 components: **`fishball-core`** (manager session, preset, persona, reminders, private Skills, MCP link, Connect, interception, status, ask cards, guard rows, bundle settings page) and **`fishball-ui`** (`./ui/`, Fishball page, Recommended tab (standalone only), the instance-run child's Plugins page notice, sidebar targets & pairing views, ask cards, brand row). |
+| [`fishball-core`](packages/core) | One plugin with 2 components: **`fishball-core`** (manager session, Project/task session roles and handoff, presets, persona, private Skills, creator-only own schedules, MCP link, Connect, interception, status, viewer-scoped ask cards, guard rows, bundle settings page) and **`fishball-ui`** (`./ui/`, Fishball page with main and Project conversations, Recommended tab (standalone only), the instance-run child's Plugins page notice, sidebar targets & pairing views, ask cards, brand row). |
 | [`fishball-heartbeat`](../amenities/heartbeat/README.md) | Amenity: keeps Fishball's prompt cache warm with useful heartbeat turns while it is idle; its own settings page. Its own bundle; installed with `fishball-core`. |
-| [`fishball-taskboard`](../amenities/taskboard/README.md) | Amenity: Fishball's task board and memo pad, with the right sidebar's **Task board** tab. Its own bundle; installed with `fishball-core`. |
+| [`fishball-taskboard`](../amenities/taskboard/README.md) | Amenity: Fishball's task board, Projects with their own Project sessions, task moves and review panels, and main-only memo pad, with the right sidebar's **Task board** tab. Its own bundle; installed with `fishball-core`. |
 | [`fishball-consultant`](../amenities/consultant/README.md) | Amenity: advisory-only second opinions from a tool-less subagent of Fishball's own session. Its own bundle; installed with `fishball-core`. |
 | [`fishball-shared`](packages/shared) | A library inside the Fishball-side tarballs (the core/ui seam and the amenities' instance follower). Not a plugin. |
 
