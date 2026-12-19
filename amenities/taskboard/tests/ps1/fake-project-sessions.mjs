@@ -71,10 +71,10 @@ export function projectSessionsDouble({ getPort, plans, archived, held }) {
     try {
       if (spec.action === 'wait') await wait()
       if (spec.action === 'reject' && !spec.afterBind) throw refusal(spec.code)
-      // The board port's Project methods live on service.projectPort; TB1's registered taskPort has only
-      // task methods, so bind only when the held port exposes it (the service-level harness sets projectPort).
-      const heldPort = port()
-      if (spec.bind !== false && typeof heldPort?.bindProjectSession === 'function') {
+      // Bind through the held registered board port: it carries both task and Project methods.
+      if (spec.bind !== false) {
+        const heldPort = port()
+        if (typeof heldPort?.bindProjectSession !== 'function') throw refusal('project-session-unavailable')
         const bound = await heldPort.bindProjectSession({ projectId: request?.projectId, projectSessionId: request?.sessionId })
         call.bound = clone(bound)
         if (bound?.ok !== true) throw refusal(bound?.code ?? 'project-session-unavailable')

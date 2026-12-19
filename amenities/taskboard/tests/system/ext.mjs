@@ -13,8 +13,6 @@ import { FakeAdapter, chunksFor } from 'fishball-test-helpers/fake-llm'
 import { importRuntime } from 'fishball-test-helpers/runtime'
 import { until } from 'fishball-test-helpers/wait'
 import { DSH, FAKE_CORE, STORE, WAIT } from './constants.mjs'
-// Test-only seam: mirror the TB2a index wiring of core's Project-lane callbacks into the board's scheduler.
-import './tb2a-wiring.mjs'
 import { seedArm } from '../watch-seed.mjs'
 
 const { createUserMessage } = await importRuntime('dsh-llm')
