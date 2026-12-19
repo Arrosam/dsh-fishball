@@ -32,7 +32,8 @@ row(world, 'PS1-CREATE-EP-01', 'create success', 'taskboard_project create with 
   assert.equal(stored.icon, 'rocket')
   assert.equal(stored.projectSessionId, p.projectSessionId)
   assert.equal(stored.projectSessionStatus, 'active')
-  assert.ok(stored.projectHandoff.requestId.startsWith('hr_'), 'tool create generates an hr_ requestId: ' + stored.projectHandoff.requestId)
+  // TB2a: the main tool passes the host-stable tool call id as the handoff requestId (no generated hr_ id).
+  assert.ok(stored.projectHandoff.requestId.startsWith('fbtest-tb-call-'), 'tool create passes the host call requestId: ' + stored.projectHandoff.requestId)
   assert.deepEqual(stored.projectHandoff, { requestId: stored.projectHandoff.requestId, state: PROJECT.handoff.queued })
   assert.equal(stored.brief.goal, BRIEF.goal)
   assert.equal(stored.brief.criteria, BRIEF.criteria)
@@ -109,7 +110,7 @@ row(world, 'PS1-CREATE-ST-01', 'create failure and start retry', 'when core ensu
     assert.deepEqual(failed.handoff, { ok: false, code: 'fbtest-tool-ensure-fail' })
     const storedFailed = await storedProject(tb, p.id)
     const requestId = storedFailed.projectHandoff.requestId
-    assert.ok(requestId.startsWith('hr_'))
+    assert.ok(requestId.startsWith('fbtest-tb-call-'), 'host call requestId: ' + requestId)
     assert.equal(storedFailed.projectSessionId, p.projectSessionId)
     assert.equal(storedFailed.projectSessionStatus, PROJECT.status.startFailed)
     assert.deepEqual(storedFailed.projectHandoff, { requestId, state: PROJECT.handoff.failed, lastError: 'fbtest-tool-ensure-fail' })
@@ -215,7 +216,7 @@ row(world, 'PS1-LEGACY-ST-01', 'legacy tool start', 'a seeded legacy non-default
   assert.deepEqual(made.handoff, { ok: true, sessionId: p.projectSessionId })
   const stored = await storedProject(tb, legacyId)
   const requestId = stored.projectHandoff.requestId
-  assert.ok(requestId.startsWith('hr_'), 'legacy start generates hr_ requestId: ' + requestId)
+  assert.ok(requestId.startsWith('fbtest-tb-call-'), 'legacy start passes the host call requestId: ' + requestId)
   assert.equal(stored.projectSessionId, p.projectSessionId)
   assert.equal(p.projectSessionId, reservedProjectSessionId(requestId, 0))
   assert.deepEqual(stored.projectHandoff, { requestId, state: PROJECT.handoff.queued })

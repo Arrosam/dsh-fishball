@@ -13,7 +13,8 @@ import { HOOK, normalizeBlock } from './blocks.js'
 import { transitionRefusal } from './rules.js'
 import { normalizeReview, reviewOf } from './reviews.js'
 import { armWatch, checkWatchAuthor, firedWatch } from './watches.js'
-import { projectById, projection, resolveProject } from './projects.js'
+import { claimOf, projectById, projection, resolveProject } from './projects.js'
+import { boundProjectSessionId, projectSessionArchived } from './project-handoff.js'
 import { rearmed, snapshotOf } from './procedures.js'
 import { DEFAULT_LIMITS } from './limits.js'
 import { NO_OWNER_WORDS } from './owner-words.js'
@@ -53,6 +54,45 @@ const TASK_FIELD = Object.freeze({
   note: trimmedText,
   status,
 })
+
+/**
+ * Trusted own-Project scope from a role setup (`{role, projectId}`), never a tool argument. Unscoped
+ * callers (owner routes, internal work, a task's own-card entries) keep the pre-role rules.
+ */
+export function taskInScope(doc, taskId, field, scope) {
+  if (typeof taskId !== 'string') invalid(field)
+  const task = doc.tasks.find((item) => item.id === taskId)
+  if (scope === undefined) {
+    if (!task) throw refusal(CODE.notFound, field)
+    return task
+  }
+  // A missing card and another Project's card are one refusal: a scoped caller learns nothing about foreign ids.
+  if (!task || task.project_id !== scope.projectId) throw refusal(CODE.taskNotInProject, field)
+  return task
+}
+
+/** The scoped caller's own Project, or a project selector that resolves to it; missing/foreign is project-not-owned. */
+export function projectForScope(doc, value, field, view, scope) {
+  const own = doc.projects.find((item) => item.id === scope.projectId)
+  if (!own) throw refusal(CODE.projectNotOwned, field)
+  if (value === undefined) return own
+  let project
+  try { project = resolveProject(doc, value, field, view) } catch (error) {
+    if (error?.code === CODE.projectNotFound) throw refusal(CODE.projectNotOwned, field)
+    throw error
+  }
+  if (project.id !== own.id) throw refusal(CODE.projectNotOwned, field)
+  return project
+}
+
+/** A Project by id for a scoped write: missing or foreign is project-not-owned (no hint). */
+export function projectInScope(doc, projectId, field, scope) {
+  if (scope === undefined) return projectById(doc, projectId, field)
+  if (projectId !== scope.projectId) throw refusal(CODE.projectNotOwned, field)
+  const project = doc.projects.find((item) => item.id === scope.projectId)
+  if (!project) throw refusal(CODE.projectNotOwned, field)
+  return project
+}
 
 const itemPath = (field, index) => field + '[' + index + ']'
 const isOpen = (task) => !isClosed(task)
@@ -113,12 +153,14 @@ const newTask = (newId, at) => ({
  * A watching item is stored with no `watch`: it is armed later, and its note is the reaction its brief carries.
  * @returns {{doc, project: {id, project_path}, created: {id, title, project_id}[]}}
  */
-export function addTasks(doc, args, at, newId, maxOpen = DEFAULT_LIMITS.openTasks, ownerWords = NO_OWNER_WORDS) {
+export function addTasks(doc, args, at, newId, maxOpen = DEFAULT_LIMITS.openTasks, ownerWords = NO_OWNER_WORDS, scope) {
   checkFields(args, FIELD.addArgs)
   if (!Array.isArray(args.tasks) || args.tasks.length === 0) invalid('tasks')
   args.tasks.forEach((item, index) => checkFields(item, FIELD.addItem, itemPath('tasks', index)))
   const view = projection(doc)
-  const project = Object.hasOwn(args, 'project') ? resolveProject(doc, args.project, 'project', view) : view.byId.get(PROJECT.defaultId)
+  const project = scope === undefined
+    ? (Object.hasOwn(args, 'project') ? resolveProject(doc, args.project, 'project', view) : view.byId.get(PROJECT.defaultId))
+    : projectForScope(doc, Object.hasOwn(args, 'project') ? args.project : undefined, 'project', view, scope)
   const added = []
   // Each item's block is checked against the board with the earlier items of this call (a batch-local dependency).
   let working = doc
@@ -156,13 +198,32 @@ export function addTasks(doc, args, at, newId, maxOpen = DEFAULT_LIMITS.openTask
   }
 }
 
+/**
+ * A destination for a move: Default is active through main's root Project session; any other Project must be
+ * live (not under deletion), unarchived and carry a bound active Project session. Legacy/starting/failed
+ * Projects refuse project-session-unavailable rather than receiving a task no Project session can manage.
+ */
+function moveDestination(doc, destination, field, archivedOf) {
+  if (destination.id === PROJECT.defaultId) return destination
+  if (claimOf(doc)?.projects.has(destination.id)) throw refusal(CODE.projectDeleting, field)
+  if (archivedOf ? archivedOf(destination) : projectSessionArchived(destination)) throw refusal(CODE.projectArchived, field)
+  if (!nonblank(boundProjectSessionId(destination)) || destination.projectSessionStatus !== PROJECT.session.status.active) {
+    throw refusal(CODE.projectSessionUnavailable, field)
+  }
+  return destination
+}
+
 /** A move to an existing Project ID (never a path): it keeps everything else, so it can never close, wake or re-arm a task. */
-function moveTask(doc, args, at) {
+function moveTask(doc, args, at, scope, archivedOf) {
   checkFields(args, FIELD.moveArgs)
-  const index = taskIndex(doc, args)
-  const previous = doc.tasks[index]
+  if (typeof args.id !== 'string') invalid('id')
+  const previous = taskInScope(doc, args.id, 'id', scope)
   checkVersion(previous, args.expectedVersion)
-  const task = revisedTask(previous, { project_id: projectById(doc, args.project_id, 'project_id').id }, at)
+  const destination = moveDestination(doc, projectById(doc, args.project_id, 'project_id'), 'project_id', archivedOf)
+  const index = doc.tasks.indexOf(previous)
+  // Only project_id (with version/updatedAt) changes: the task session, generation, brief, owner words, additions,
+  // note, review and work-session bindings stay exactly as they were; the new manager address follows project_id.
+  const task = revisedTask(previous, { project_id: destination.id }, at)
   return withRevised(doc, index, previous, task)
 }
 
@@ -189,9 +250,10 @@ function replacedProcedure(doc, task, value, newId) {
  * an arm (status watching) is refused unless it is the card's own task Session (watches.js checkWatchAuthor, A02).
  * `feedback`: how a userFeedback block is taken (blocks.js normalizeBlock; main's projected question unless given, C04).
  */
-export function updateTask(doc, args, at, sessionsOf, { newId, author, feedback } = {}) {
+export function updateTask(doc, args, at, sessionsOf, { newId, author, feedback, scope, archivedOf } = {}) {
   checkFields(args, FIELD.updateArgs)
-  if (Object.hasOwn(args, 'project_id')) return moveTask(doc, args, at)
+  if (Object.hasOwn(args, 'project_id')) return moveTask(doc, args, at, scope, archivedOf)
+  if (scope !== undefined) taskInScope(doc, args.id, 'id', scope)
   const names = FIELD.update.filter((name) => Object.hasOwn(args, name))
   if (names.length === 0) invalid(FIELD.update.join('|'))
   const changes = Object.fromEntries(names.filter((name) => name !== 'procedure').map((name) => [name, TASK_FIELD[name](args[name], name)]))
@@ -273,12 +335,13 @@ export const readArgs = (args) => { checkFields(args, FIELD.readArgs); return ar
  * addition of a card with its own task Session becomes one task-addressed queue fact keyed by its addition id, so
  * only still-pending additions are handed over, in commit order, and a later append never resends an admitted one.
  */
-export function appendTask(doc, args, at, newId, { own = false } = {}) {
+export function appendTask(doc, args, at, newId, { own = false, scope } = {}) {
   checkFields(args, own ? FIELD.appendOwnArgs : FIELD.appendArgs)
   const field = own ? 'taskId' : 'id'
   const taskId = args[field]
   if (typeof taskId !== 'string') invalid(field)
   if (!nonblank(args.text)) invalid('text')
+  if (!own && scope !== undefined) taskInScope(doc, taskId, field, scope)
   const index = doc.tasks.findIndex((task) => task.id === taskId)
   if (index < 0) throw refusal(CODE.notFound, field)
   const previous = doc.tasks[index]

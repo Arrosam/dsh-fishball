@@ -89,9 +89,10 @@ row(world, 'TBP-ST-01', 'rename', 'the owner rename route renames a middle folde
   const after = await tb.task(id)
   assert.deepEqual([after.id, after.version, after.project_id, after.project_path], [id, before.version, c.id, pathOf(names[0], renamed, names[2])])
   const snap = await snapshot(tb)
+  // TB2a: main is pinned to Default, so a stale/foreign Project path on main's add is project-not-owned (no near matches).
   const miss = await tb.tool(TOOL.add, { project: pathOf(...names), tasks: titled('old path') })
-  refusedWith(miss, code.notFound, field.project)
-  assert.ok((miss.near_matches ?? []).some((m) => m.id === b.id), 'near matches: the children of the longest exact prefix: ' + json(miss.near_matches))
+  refusedWith(miss, code.notOwned, field.project)
+  assert.equal(miss.near_matches, undefined, 'no near-match hint for a foreign Project selector')
   const unknown = await rename(tb, { projectId: PROJECT.missingId, name: FIXTURE.name('x') })
   assert.deepEqual([unknown.status, unknown.json?.ok, unknown.json?.code, unknown.json?.field], [ROUTE.status.notFound, false, code.notFound, field.routeProjectId], unknown.text)
   refusedWith(await tb.project({ action: action.rename, id: c.id, name: FIXTURE.name('x'), parent_project_id: a.id }), CODE.invalidInput, field.parent)
@@ -110,11 +111,11 @@ row(world, 'TBP-EP-03', 'add selectors', 'add by Project ID or exact path; null 
   for (const project of [fishball.id, fishball.project_path]) assert.equal((await tb.ok(TOOL.add, { project, tasks: titled('selector') })).created[0].project_id, fishball.id)
   const before = await snapshot(tb)
   refusedWith(await tb.tool(TOOL.add, { project: null, tasks: titled('bad selector') }), CODE.invalidInput, field.project)
+  // TB2a: main is pinned to Default; any foreign/missing Project selector on main's add is project-not-owned (no near matches).
   const typo = await tb.tool(TOOL.add, { project: fishball.project_path.slice(0, -1), tasks: titled('typo') })
-  refusedWith(typo, code.notFound, field.project)
-  assert.deepEqual(typo.near_matches, [{ id: fishball.id, project_path: fishball.project_path }])
-  const root = (await tb.tool(TOOL.add, { project: FIXTURE.name('nowhere'), tasks: titled('root miss') })).near_matches ?? []
-  assert.ok(root.some((m) => m.id === PROJECT.defaultId) && root.some((m) => m.id === work.id) && root.every((m) => m.id !== fishball.id), 'Home\'s children: ' + json(root))
+  refusedWith(typo, code.notOwned, field.project)
+  assert.equal(typo.near_matches, undefined, 'no near-match hint for a foreign selector')
+  refusedWith(await tb.tool(TOOL.add, { project: FIXTURE.name('nowhere'), tasks: titled('root miss') }), code.notOwned, field.project)
   refusedWith(await tb.tool(TOOL.add, { project: work.id, tasks: [...titled('batch ok'), { ...WORK_BRIEF, title: FIXTURE.title('batch done'), status: STATUS.done }] }), CODE.initialNotAllowed)
   await nothingChanged(tb, before, 'refused adds')
 })

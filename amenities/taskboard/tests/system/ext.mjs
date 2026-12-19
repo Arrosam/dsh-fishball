@@ -169,6 +169,12 @@ export const ops = ({ ctx, model, world }) => {
       await core().api.runTaskSetups(await world.agentOf(sessionId), taskId)
       return bound
     },
+    /** PS1/TB2a: a Project Session's Agent — its project-role setups run with the trusted {role:'project', projectId} identity. */
+    async coreProjectSession({ sessionId, projectId }) {
+      await until(() => core().projectSetups.length > 0, WAIT.untilMs, WAIT.pollMs)
+      await core().api.runProjectSetups(await world.agentOf(sessionId), projectId)
+      return true
+    },
     /** The main setups on another session with `identity` (null: none at all), as a wrongly routed core would. */
     async coreSetupAs({ sessionId, identity }) { await core().api.runSetupsAs(await world.agentOf(sessionId), identity ?? undefined); return true },
     /** The plugin ids of the task setups, each taskTools.register call's definition name and whether a port is held. */

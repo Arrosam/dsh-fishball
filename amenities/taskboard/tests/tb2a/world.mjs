@@ -1,0 +1,417 @@
+/**
+ * TB2a direct harness: boots the taskboard row (index.js) over a fake Cordis host and a fake
+ * fishballInstance core / DSH surface. The board store and service are real; only core's
+ * task/project session boundaries, the connector bridge and host setup callbacks are scripted.
+ * Tests observe the registered main/project tools, prompts, page frame and port; the stored board
+ * is read from the in-memory storage domain. No production implementation is restated as an oracle.
+ */
+import path from 'node:path'
+import { createHash } from 'node:crypto'
+import { FISHBALL_HOST } from 'fishball-shared/instance-follower'
+import { rowModule } from 'fishball-test-helpers/bind'
+import { emptyDoc } from '../../src/store.js'
+
+export const TB2A = Object.freeze({
+  pluginId: 'fishball-taskboard',
+  defaultProjectId: 'p_default',
+  defaultProjectName: 'Default Project',
+  projectSessionPrefix: 'session-fishball-project-',
+  taskSessionPrefix: 'session-fishball-task-',
+  briefPrefix: 'fb_project_brief_',
+  sessionSeparator: '\u0000',
+  code: Object.freeze({
+    invalidInput: 'invalid-input', projectNotFound: 'project-not-found',
+    defaultProject: 'default-project', projectSessionUnavailable: 'project-session-unavailable',
+    projectArchived: 'project-archived', projectNotOwned: 'project-not-owned',
+    taskNotInProject: 'task-not-in-project', projectNotAllowed: 'project-not-allowed',
+    notFound: 'not-found', projectDeleting: 'project-deleting',
+  }),
+  tool: Object.freeze({
+    read: 'taskboard_read', add: 'taskboard_add', update: 'taskboard_update', append: 'taskboard_append',
+    attach: 'taskboard_attach', detach: 'taskboard_detach', procedure: 'taskboard_procedure', step: 'taskboard_step',
+    project: 'taskboard_project', projectMessage: 'taskboard_project_message', memo: 'taskboard_memo',
+    writeWatchHook: 'taskboard_write_watch_hook',
+  }),
+  status: Object.freeze({
+    inProgress: 'in_progress', blocked: 'blocked', awaitingReview: 'awaiting_review', done: 'done', dropped: 'dropped', watching: 'watching',
+  }),
+  session: Object.freeze({
+    handoff: Object.freeze({ reserved: 'reserved', bound: 'bound', queued: 'queued', admitted: 'admitted', failed: 'failed' }),
+    status: Object.freeze({ starting: 'starting', active: 'active', startFailed: 'start-failed' }),
+  }),
+})
+
+export const json = (value) => JSON.stringify(value)
+export const clone = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)))
+
+export function reservedId(prefix, requestId, position = 0) {
+  const digest = createHash('sha256').update(String(requestId) + TB2A.sessionSeparator + String(position)).digest('hex').slice(0, 32)
+  return prefix + digest
+}
+
+export const pid = (n) => 'p_10000000-0000-4000-8000-' + String(n).padStart(12, '0')
+export const tid = (n) => 't_20000000-0000-4000-8000-' + String(n).padStart(12, '0')
+export const prid = (n) => 'pr_30000000-0000-4000-8000-' + String(n).padStart(12, '0')
+export const mid = (n) => 'm_40000000-0000-4000-8000-' + String(n).padStart(12, '0')
+export const bid = (n) => 'b_50000000-0000-4000-8000-' + String(n).padStart(12, '0')
+
+/** A valid stored Project record. status defaults to active (with session + brief + queued handoff). */
+export function projectRecord({ id, name, parent = null, icon = 'folder', status = TB2A.session.status.active, sessionId, requestId = 'hr_' + id }) {
+  const base = { id, name, parent_project_id: parent, icon }
+  if (status === 'legacy') return base
+  const sid = sessionId ?? reservedId(TB2A.projectSessionPrefix, 'seed-project-' + id)
+  const brief = {
+    goal: 'fbtest goal ' + id, criteria: 'fbtest criteria ' + id, background: 'fbtest background ' + id,
+    ownerWords: [], messageId: TB2A.briefPrefix + id, createdAt: 1,
+  }
+  const handoffState = status === TB2A.session.status.active ? TB2A.session.handoff.queued
+    : status === TB2A.session.status.starting ? TB2A.session.handoff.reserved : TB2A.session.handoff.failed
+  return {
+    ...base, projectSessionId: sid, projectSessionStatus: status, brief,
+    projectHandoff: { requestId, state: handoffState, ...(handoffState === TB2A.session.handoff.failed ? { lastError: 'fbtest-start-failure' } : {}) },
+  }
+}
+
+/** A valid stored task record with optional fields passed through. */
+export function taskRecord({ id, projectId = TB2A.defaultProjectId, title = 'fbtest task ' + id, status = TB2A.status.inProgress, ...rest }) {
+  return {
+    id, version: 1, createdAt: 1, updatedAt: 1, kind: 'work', project_id: projectId, title,
+    goal: 'fbtest goal ' + id, criteria: 'fbtest criteria ' + id, background: 'fbtest background ' + id,
+    status, ownerWords: [], ...rest,
+  }
+}
+
+/** Initial board with the real empty document plus the given fixtures (projects excludes Default; it is always first). */
+export function makeDoc({ projects = [], tasks = [], procedures = [], memos = [], bindings = [], ...extra } = {}) {
+  const base = emptyDoc()
+  return {
+    ...base, ...extra,
+    projects: [base.projects[0], ...projects.map(clone)],
+    tasks: tasks.map(clone), procedures: procedures.map(clone), memos: memos.map(clone), bindings: bindings.map(clone),
+  }
+}
+
+export function procedureRecord({ id, projectId = null, name = 'fbtest procedure ' + id, stages = [{ steps: [{ name: 'A' }] }] }) {
+  return { id, project_id: projectId, name, stages: clone(stages), version: 1, createdAt: 1, updatedAt: 1 }
+}
+
+const STAMP = Object.freeze({ at: 1 })
+const QUEUE_PORTS = Object.freeze({
+  migration: { async importSource({ collect, cleanup }) { const { quarantined } = await collect(); await cleanup({ mapping: [], quarantined }) } },
+  journal: () => false, pendingOwned: () => false,
+})
+
+function fakeScope(agent) {
+  const tools = new Map()
+  const sections = []
+  const contexts = []
+  const handlers = []
+  const effects = []
+  const scope = {
+    agent,
+    tools: { register(definition) { tools.set(definition?.name, definition); return () => {} } },
+    systemPrompt: {
+      getSectionOrder: () => 0,
+      section(spec) { sections.push(spec); return () => {} },
+      context(spec) { contexts.push(spec); return () => {} },
+    },
+    on(name, fn) { handlers.push({ name, fn }); return () => {} },
+    effect(fn) { const dispose = fn(); if (typeof dispose === 'function') effects.push(dispose); return dispose },
+    logger: () => ({ warn() {}, error() {}, info() {}, debug() {} }),
+  }
+  return { scope, tools, sections, contexts, handlers, effects }
+}
+
+async function waitFor(predicate, label, timeoutMs = 4000) {
+  const start = Date.now()
+  while (Date.now() - start < timeoutMs) {
+    if (predicate()) return true
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  throw new Error('tb2a harness timed out waiting for ' + label)
+}
+
+/**
+ * Boot the row over a fake host and fake core. Exposes:
+ *  - doc(), revision(), writes (domain snapshots), warnings
+ *  - core.calls: projectSessions/taskSessions/bridge/queue records
+ *  - mainInfo/projectInfo(projectId): registered tools, prompt sections/contexts
+ *  - callMain/callProject: execute registered tools as the setup agent with a host exec
+ *  - planEnsure/planTaskEnsure/planMessage, archiveProject, runningProject, addTarget/listSession
+ */
+export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId = 'session-tb2a-main', targets = [], ownerWordsByTurn = {} } = {}) {
+  const row = await rowModule(path.join(import.meta.dirname, '..', '..', 'index.js'))
+  const state = {
+    doc: { ...clone(initialDoc), reset: STAMP, migration: { from: null, ...STAMP } },
+    writes: [], warnings: [], callSeq: 0,
+    mainSessionId,
+    mainSetups: [], taskSetups: [], projectSetups: [],
+    registeredPorts: [], bridgeCalls: [], toolEvents: [], ownerWordsByTurn: clone(ownerWordsByTurn), ownerInputCalls: [],
+    targets: clone(targets), listed: new Map(),
+    projectCalls: { reserve: [], ensure: [], archive: [], unarchive: [], standing: [], archived: [], message: [] },
+    taskCalls: { reserve: [], ensure: [], archive: [], reopen: [], withdrawInput: [], restoreInput: [] },
+    queueCalls: { setSource: [], enqueueForTask: [], enqueueForProject: [], withdrawProjectTask: [] },
+    listeners: { turnEnd: [], taskTurnEnd: [], projectTurnEnd: [] },
+    ensurePlan: null, taskEnsurePlan: null, messagePlan: null,
+    archivedProjects: new Set(), runningProjects: new Set(), page: undefined,
+  }
+  const domain = {
+    global: { get: () => state.doc, set: async (next) => { state.doc = next; state.writes.push(next) } },
+    close() {},
+  }
+  const mainAgent = {
+    id: mainSessionId,
+    session: {
+      id: mainSessionId,
+      inheritedEventCount: 0,
+      snapshotEvents: () => [],
+      readEvents: async () => state.toolEvents,
+    },
+  }
+  const core = { state, mainAgent }
+  const instance = {
+    apiVersion: FISHBALL_HOST.apiVersion,
+    manager: {
+      sessionId: () => state.mainSessionId,
+      enqueueWake: async () => {},
+      onTurnEnd: (fn) => { state.listeners.turnEnd.push(fn); return () => {} },
+      ownerInputBlocks: async (_session, turn) => { state.ownerInputCalls.push({ turn }); return clone(state.ownerWordsByTurn[turn] ?? []) },
+      registerSetup: (pluginId, fn) => { state.mainSetups.push({ pluginId, fn }); return () => {} },
+      registerTaskSetup: (pluginId, fn) => { state.taskSetups.push({ pluginId, fn }); return () => {} },
+      registerProjectSetup: (pluginId, fn) => { state.projectSetups.push({ pluginId, fn }); return () => {} },
+    },
+    events: { intercept: () => () => {}, observeTurnFinished: () => () => {} },
+    boardQueue: {
+      open: async () => QUEUE_PORTS,
+      setSource: (view) => { state.queueCalls.setSource.push(view) },
+      enqueueForTask: async (taskId, event) => { state.queueCalls.enqueueForTask.push(clone({ taskId, event })); return { ok: true } },
+      enqueueForProject: async (projectId, events, taskId) => { state.queueCalls.enqueueForProject.push(clone({ projectId, events, taskId })); return { ok: true } },
+      withdrawProjectTask: async (projectId, taskId) => { state.queueCalls.withdrawProjectTask.push({ projectId, taskId }); return { ok: true } },
+      onTaskTurnEnd: (fn) => { state.listeners.taskTurnEnd.push(fn); return () => {} },
+      onProjectTurnEnd: (fn) => { state.listeners.projectTurnEnd.push(fn); return () => {} },
+    },
+    taskPort: {
+      register: (port) => { state.registeredPorts.push(port); return () => {} },
+    },
+    taskCards: { withdrawTask: async (taskId) => ({ ok: true, taskId, cards: [] }) },
+    taskTools: { register: (agentTools, definition) => agentTools.register(definition) },
+    taskSessions: {
+      reserve: (request) => {
+        state.taskCalls.reserve.push({ request: clone(request), argCount: arguments.length })
+        return { sessionId: reservedId(TB2A.taskSessionPrefix, request?.requestId, request?.position ?? 0) }
+      },
+      async ensure(request) {
+        state.taskCalls.ensure.push({ request: clone(request), argCount: arguments.length, bound: null })
+        const call = state.taskCalls.ensure.at(-1)
+        const spec = (typeof state.taskEnsurePlan === 'function' ? state.taskEnsurePlan(request) : null) ?? {}
+        if (spec.reject) throw Object.assign(new Error('fbtest task ensure rejected'), { code: spec.reject })
+        const port = state.registeredPorts.at(-1)
+        if (spec.bind !== false && typeof port?.bindTaskSession === 'function') {
+          const bound = await port.bindTaskSession({ taskId: request.taskId, taskSessionId: request.sessionId })
+          call.bound = clone(bound)
+          if (bound?.ok !== true) throw Object.assign(new Error('fbtest task bind refused'), { code: bound?.code ?? 'task-session-unavailable' })
+        }
+        if (spec.admitted && typeof port?.briefAdmitted === 'function') await port.briefAdmitted({ taskId: request.taskId, sessionId: request.sessionId, messageId: 'fb_brief_' + request.taskId })
+        return { sessionId: request.sessionId, admitted: spec.admitted === true, state: spec.admitted === true ? 'admitted' : 'queued' }
+      },
+      async archive(request) { state.taskCalls.archive.push(clone(request)); return { ok: true, taskId: request?.taskId, sessionId: request?.sessionId, archived: true } },
+      async reopen(request) { state.taskCalls.reopen.push(clone(request)); return { ok: true, taskId: request?.taskId, sessionId: request?.sessionId } },
+      withdrawInput: () => 0, restoreInput: () => 0,
+    },
+    projectSessions: {
+      reserve: (request) => {
+        state.projectCalls.reserve.push({ request: clone(request), argCount: arguments.length })
+        return { sessionId: reservedId(TB2A.projectSessionPrefix, request?.requestId, request?.position ?? 0) }
+      },
+      async ensure(request) {
+        state.projectCalls.ensure.push({ request: clone(request), argCount: arguments.length, bound: null })
+        const call = state.projectCalls.ensure.at(-1)
+        const spec = (typeof state.ensurePlan === 'function' ? state.ensurePlan(request) : null) ?? {}
+        if (spec.wait) await spec.wait
+        if (spec.reject) throw Object.assign(new Error('fbtest project ensure rejected'), { code: spec.reject })
+        const port = state.registeredPorts.at(-1)
+        if (spec.bind !== false && typeof port?.bindProjectSession === 'function') {
+          const bound = await port.bindProjectSession({ projectId: request.projectId, projectSessionId: request.sessionId })
+          call.bound = clone(bound)
+          if (bound?.ok !== true) throw Object.assign(new Error('fbtest project bind refused'), { code: bound?.code ?? 'project-session-unavailable' })
+        }
+        if (spec.afterBindReject) throw Object.assign(new Error('fbtest project ensure rejected after bind'), { code: spec.afterBindReject })
+        if (spec.briefAdmitted && typeof port?.projectBriefAdmitted === 'function') {
+          call.briefAdmitted = clone(await port.projectBriefAdmitted({ projectId: request.projectId, sessionId: request.sessionId, messageId: TB2A.briefPrefix + request.projectId }))
+        }
+        const admitted = spec.admitted === true
+        return { sessionId: request.sessionId, admitted, state: admitted ? 'admitted' : 'queued' }
+      },
+      async archive(request) {
+        state.projectCalls.archive.push({ request: clone(request), argCount: arguments.length })
+        for (const id of request?.projectSessionIds ?? []) state.archivedProjects.add(id)
+        return { ok: true, projectId: request?.projectId, sessions: clone(request?.projectSessionIds ?? []) }
+      },
+      async unarchive(request) {
+        state.projectCalls.unarchive.push({ request: clone(request), argCount: arguments.length })
+        for (const id of request?.projectSessionIds ?? []) state.archivedProjects.delete(id)
+        return { ok: true, projectId: request?.projectId, sessions: clone(request?.projectSessionIds ?? []) }
+      },
+      standing(projectId) {
+        state.projectCalls.standing.push({ projectId })
+        const port = state.registeredPorts.at(-1)
+        const base = typeof port?.projectStanding === 'function' ? port.projectStanding(projectId) : null
+        if (base === null || base === undefined) return state.runningProjects.has(projectId) ? { projectId, running: true } : null
+        return { ...base, running: state.runningProjects.has(projectId) }
+      },
+      archived(projectId) {
+        state.projectCalls.archived.push({ projectId })
+        const port = state.registeredPorts.at(-1)
+        const sessionId = typeof port?.projectSessionIdFor === 'function' ? port.projectSessionIdFor(projectId) : null
+        return state.archivedProjects.has(projectId) || (typeof sessionId === 'string' && state.archivedProjects.has(sessionId))
+      },
+      async message(request) {
+        state.projectCalls.message.push({ request: clone(request), argCount: arguments.length })
+        const spec = typeof state.messagePlan === 'function' ? await state.messagePlan(request) : undefined
+        if (spec !== undefined) return clone(spec)
+        const port = state.registeredPorts.at(-1)
+        const sessionId = typeof port?.projectSessionIdFor === 'function' ? port.projectSessionIdFor(request.projectId) : null
+        return { ok: true, projectId: request.projectId, sessionId, state: 'queued' }
+      },
+    },
+    ui: {
+      targets: {
+        list: () => ({ targets: state.targets.map((target) => ({ ...target, state: target.state ?? 'connected' })) }),
+        onChange: () => () => {},
+      },
+    },
+    bridge: (_namespace, bridgeArgs, bridgeContext) => ({
+      call: async (method, payload) => {
+        state.bridgeCalls.push({ method, args: clone(bridgeArgs), context: clone(bridgeContext), payload: clone(payload) })
+        if (method === 'sessions_list') return { ok: true, sessions: clone(state.listed.get(bridgeContext?.targetId ?? payload?.targetId) ?? []) }
+        return { ok: true }
+      },
+    }),
+    page: { register: (topic, spec) => { state.page = { topic, spec }; return () => {} } },
+  }
+  const listeners = []
+  const effects = []
+  const ctx = {
+    logger: () => ({ warn: (...line) => state.warnings.push(line), error: (...line) => state.warnings.push(line), info() {}, debug() {} }),
+    storage: { domain: { open: async () => domain } },
+    connection: { fetch: { register: () => () => {} } },
+    get: (name) => (name === FISHBALL_HOST.service ? instance : undefined),
+    on: (name, fn) => { listeners.push({ name, fn }); return () => {} },
+    effect: (fn) => { const dispose = fn(); if (typeof dispose === 'function') effects.push(dispose); return dispose },
+  }
+  t.after(() => { for (const dispose of effects.splice(0).reverse()) { try { dispose() } catch { /* cleanup */ } } })
+  const applyPromise = row.apply(ctx, {})
+  await applyPromise
+  await waitFor(() => state.mainSetups.length > 0 && state.page !== undefined, 'the board attach (main setup + page topic)')
+  core.instance = instance
+
+  const w = {
+    row, state, core, instance, domain, warnings: state.warnings,
+    doc: () => state.doc,
+    revision: () => state.doc.revision,
+    writes: () => state.writes,
+    mainAgent,
+    projectCalls: state.projectCalls, taskCalls: state.taskCalls, queueCalls: state.queueCalls, bridgeCalls: state.bridgeCalls,
+    ownerInputCalls: state.ownerInputCalls,
+    seed(mutate) {
+      const next = clone(state.doc)
+      mutate(next)
+      state.doc = next
+      return state.doc
+    },
+    planEnsure(fn) { state.ensurePlan = fn; return true },
+    planTaskEnsure(fn) { state.taskEnsurePlan = fn; return true },
+    planMessage(fn) { state.messagePlan = fn; return true },
+    archiveProject(id) { state.archivedProjects.add(id); return true },
+    runningProject(id, value = true) { if (value) state.runningProjects.add(id); else state.runningProjects.delete(id); return true },
+    addTarget(target) { state.targets.push(clone(target)); return target },
+    listSession(targetId, session) { state.listed.set(targetId, [...(state.listed.get(targetId) ?? []), clone(session)]); return session },
+    makeExec(agent, { callId, rootCallId, turn, ownerWords } = {}) {
+      const omitCallId = callId === null
+      const id = omitCallId ? undefined : (callId ?? ('call-tb2a-' + (++state.callSeq)))
+      if (turn !== undefined) {
+        state.toolEvents.push({ type: 'tool/call', data: { callId: rootCallId ?? id, turn } })
+        if (ownerWords !== undefined) state.ownerWordsByTurn[turn] = clone(ownerWords)
+      }
+      return { ...(id === undefined ? {} : { callId: id }), ...(rootCallId === undefined ? {} : { rootCallId }), agent, signal: new AbortController().signal }
+    },
+    async runSetup(setup, agent, identity) {
+      const info = fakeScope(agent)
+      let error
+      try { await setup.fn(info.scope, agent, identity) } catch (thrown) { error = thrown }
+      return { ...info, error, agent, identity }
+    },
+    async mainInfo() {
+      if (w._mainInfo) return w._mainInfo
+      const setup = state.mainSetups[0]
+      if (!setup) return undefined
+      w._mainInfo = await w.runSetup(setup, mainAgent, { role: 'main', sessionId: mainAgent.id })
+      return w._mainInfo
+    },
+    async projectInfo(projectId, { identity, agent } = {}) {
+      const project = state.doc.projects.find((item) => item.id === projectId)
+      const agentId = agent?.id ?? project?.projectSessionId ?? ('session-fishball-project-agent-' + projectId)
+      const projectAgent = agent ?? {
+        id: agentId,
+        session: { id: agentId, inheritedEventCount: 0, snapshotEvents: () => [], readEvents: async () => state.toolEvents },
+      }
+      const base = fakeScope(projectAgent)
+      let error
+      for (const setup of state.projectSetups) {
+        try { await setup.fn(base.scope, projectAgent, identity === undefined ? { role: 'project', sessionId: projectAgent.id, projectId } : identity) } catch (thrown) { error = thrown }
+      }
+      return { ...base, error, agent: projectAgent, identity: identity === undefined ? { role: 'project', sessionId: projectAgent.id, projectId } : identity }
+    },
+    async callMain(name, args, opts = {}) {
+      const info = await w.mainInfo()
+      const tool = info?.tools.get(name)
+      if (!tool) return { ok: false, __missing: true, code: 'fbtest-missing-tool', name }
+      const exec = w.makeExec(mainAgent, opts)
+      return executeTool(tool, args, exec)
+    },
+    async callProject(info, name, args, opts = {}) {
+      const tool = info?.tools.get(name)
+      if (!tool) return { ok: false, __missing: true, code: 'fbtest-missing-tool', name }
+      const exec = w.makeExec(opts.agent ?? info.agent, { ...opts, callId: opts.callId })
+      // Project tools take no ownerWords extraction; still record tool/call when opts.turn is supplied.
+      return executeTool(tool, args, exec)
+    },
+  }
+  return w
+}
+
+export async function executeTool(tool, args, exec) {
+  try { return await tool.execute(args, exec) } catch (error) {
+    return { ok: false, code: error?.code ?? error?.name ?? 'fbtest-threw', ...(error?.field === undefined ? {} : { field: error.field }), __error: String(error?.stack ?? error) }
+  }
+}
+
+export function evaluateContexts(info, args = {}) {
+  const signal = new AbortController().signal
+  return info.contexts.map((context) => {
+    let value
+    try { value = typeof context.text === 'function' ? context.text({ signal, ...args }) : context.text } catch (error) { value = 'fbtest-context-error:' + String(error?.stack ?? error) }
+    return { name: context.name, text: typeof value === 'string' ? value : String(value) }
+  })
+}
+
+export function guideText(info) {
+  return info.sections.map((section) => String(section.text ?? '')).join('\n')
+}
+
+/** Frame projectSessions mapping in either supported form (object sessionId->projectId or list of entries). */
+export function frameProjectSessions(frame, sessionId) {
+  const mapping = frame?.projectSessions
+  if (mapping && !Array.isArray(mapping) && typeof mapping === 'object' && typeof mapping[sessionId] === 'string') return mapping[sessionId]
+  if (Array.isArray(mapping)) {
+    const hit = mapping.find((item) => item && (item.sessionId === sessionId || item.projectSessionId === sessionId))
+    return hit?.projectId ?? null
+  }
+  return null
+}
+
+export function frameProjects(frame) {
+  if (Array.isArray(frame?.projects)) return frame.projects
+  if (Array.isArray(frame?.board?.projects)) return frame.board.projects
+  return []
+}

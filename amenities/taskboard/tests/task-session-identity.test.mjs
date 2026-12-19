@@ -209,7 +209,7 @@ test('T03-host: private ownership survives disk schema parsing and a manager edi
   const cold = await v4World(t, { doc: await tb.storedBoard() })
   assert.equal(cold.task(id).note, EDIT.note)
   checkCard(cold, id, ID.a)
-  for (const name of [TOOL.add, TOOL.update, TOOL.writeWatchHook]) {
+  for (const name of [TOOL.add, TOOL.update]) {
     const schema = await tb.call('toolParameters', { sessionId: tb.manager, name })
     assert.ok(schema.properties, name)
     privateOwnership(schema)

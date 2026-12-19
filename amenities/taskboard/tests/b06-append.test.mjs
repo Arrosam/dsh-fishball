@@ -47,7 +47,7 @@ const B06 = Object.freeze({
   source: 'fishball-taskboard',
   keyPrefix: 'addition:',
   additionPrefix: 'ad_',
-  code: Object.freeze({ invalidInput: 'invalid-input', notFound: 'not-found', stale: 'stale', closed: 'TASK_CLOSED', notOwned: 'task-not-owned', notManager: 'not-manager' }),
+  code: Object.freeze({ invalidInput: 'invalid-input', notFound: 'not-found', stale: 'stale', closed: 'TASK_CLOSED', notOwned: 'task-not-owned', notManager: 'not-manager', taskNotInProject: 'task-not-in-project' }),
   field: Object.freeze({ text: 'text', expectedVersion: 'expectedVersion' }),
   answerKeys: Object.freeze(['ok', 'revision', 'addition', 'task']),
   additionKeys: Object.freeze(['id', 'text', 'at']),
@@ -401,7 +401,8 @@ row(world, 'B06-BOUND', 'refusals: keys, text, lookup, version, closed, note edi
     ['own forged status argument', () => own({ taskId: a, text: 'fbtest refused key own status', status: STATUS.done }), B06.code.invalidInput, 'status'],
   ]
   const stateRows = [
-    ['main unknown task id', () => main({ id: FIXTURE.oldId(3), text: 'fbtest unknown task' }), B06.code.notFound, undefined],
+    // TB2a: main's Default-pinned append refuses a missing/foreign task with task-not-in-project (not not-found).
+    ['main unknown task id', () => main({ id: FIXTURE.oldId(3), text: 'fbtest unknown task' }), B06.code.taskNotInProject, undefined],
     ['main expectedVersion v − 1', () => main({ id: a, text: 'fbtest stale minus', expectedVersion: v - 1 }), B06.code.stale, B06.field.expectedVersion],
     ['main expectedVersion v + 1', () => main({ id: a, text: 'fbtest stale plus', expectedVersion: v + 1 }), B06.code.stale, B06.field.expectedVersion],
     ['own expectedVersion v − 1', () => own({ taskId: a, text: 'fbtest own stale minus', expectedVersion: v - 1 }), B06.code.stale, B06.field.expectedVersion],

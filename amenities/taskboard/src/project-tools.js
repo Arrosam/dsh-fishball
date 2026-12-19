@@ -1,0 +1,78 @@
+/**
+ * The own-Project manager tool surface shared by a Project session (trusted identity.projectId) and
+ * main's Default-pinned entries (projectId p_default). Descriptions and fields only; the guard and
+ * wiring live in project-entries.js, and the board rules in board.js/service.js/procedure-service.js.
+ */
+import { TOOL } from './constants/host.js'
+import { LIMITS } from './constants/persistence.js'
+import { PROCEDURE } from './constants/procedures.js'
+import { PROJECT } from './constants/projects.js'
+import { INITIAL_STATUSES_BY_KIND, STATUS, TASK_KIND } from './constants/statuses.js'
+import { TASK_START_TEXT } from './constants/transitions.js'
+
+const open = [STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped].join(' | ')
+
+/** The coordinator-message tool main mounts (never a Project session). */
+export const PROJECT_MESSAGE_TOOL = Object.freeze({
+  name: 'taskboard_project_message',
+  description: `Send one coordinator message to a non-Default Project's Project session (Q4). The project may be a Project ID (p_…) or an exact path. The exact text is queued once on that Project's Project session lane and wakes/resumes it if idle (queued for its next turn when busy); main never talks to a task session directly and cannot write that Project's tasks. Refusals: ${PROJECT.defaultName} -> default-project; unknown Project -> project-not-found; no bound active Project session/legacy/starting/start-failed -> project-session-unavailable; archived Project session -> project-archived. The call commits no board change and bumps no revision. The message is coordinator input, never the owner's words.`,
+  fields: Object.freeze({
+    project: 'The target Project: its ID (p_…) or exact path ("Work/Fishball"). Non-Default only.',
+    text: 'The coordinator message to deliver to that Project session (a nonblank string, exact text kept).',
+  }),
+})
+
+/** Descriptions of the own-Project manager tools (same names in a Project session and main's Default surface). */
+export const OWN_PROJECT_TEXT = Object.freeze({
+  read: `Read your Project board. A Project session sees only its own Project: its direct tasks, a read-only subtree summary, the procedures available to it and connected targets; it never sees another Project's tasks, main-only memos or unassigned sessions. Pass taskIds to read only your own direct tasks; pass project with your own Project ID or exact path (any other Project is refused project-not-owned). A closed task record keeps its brief, note, latest report, activity and approved review, never the task session transcript.`,
+  taskIds: 'Optional: a JSON array of task ids (t_…) that are direct tasks of your own Project; any other task is refused task-not-in-project.',
+  project: 'Optional: your own Project ID (p_…) or exact path; any other Project is refused project-not-owned.',
+  add: `Add work tasks and watching tasks to your own Project only (main: ${PROJECT.defaultName}; a Project session: its own Project). Omit project or set it to your own Project; any other Project is refused project-not-owned. Every task needs a status: ${STATUS.inProgress} for work that should start now, ${STATUS.blocked} with block {reason, hook} for work that waits, or ${STATUS.watching} for a watching task (kind "watching"). Every task gets its own task session briefed with its goal, acceptance criteria, background and the owner's words. One invalid item refuses the whole call.`,
+  addProject: `Optional: the Project ID or exact path for every task in this call; omit for your own Project. Any Project other than your own is refused project-not-owned.`,
+  tasks: `A JSON array of 1 or more items {title, goal, criteria, background, note?, status, kind?, block?, procedure?}: title 1–${LIMITS.titleChars.max} characters, note optional. Required nonblank strings: goal, criteria, background. status: ${INITIAL_STATUSES_BY_KIND[TASK_KIND.work].join(' | ')} for work, ${INITIAL_STATUSES_BY_KIND[TASK_KIND.watching].join(' | ')} for a watching item. kind: "${TASK_KIND.work}" (default) or "${TASK_KIND.watching}". block: required with blocked, refused otherwise; same shape as ${TOOL.update}. procedure: a procedure ID available to your Project, or a temporary {name, stages}. The host records the owner's own words from this turn by itself.`,
+  update: `Update one direct task of your own Project, or move it out to another active Project (send only id, project_id and optionally expectedVersion). Foreign tasks are refused task-not-in-project before any change. Marking a task done or dropped closes it and stops/releases/detaches its attached sessions. Status rules are enforced by the host: in_progress is host-driven; blocked needs a hook; awaiting_review needs a review; done/dropped are manager moves under the board rules. A move changes only project_id (the task session, brief, generation and bindings stay unchanged); the destination must be active/not deleting/unarchived (archived -> project-archived; legacy/starting/start-failed -> project-session-unavailable). You cannot approve a pending review or reopen a closed task; those stay owner routes.`,
+  id: 'The task id (t_…) of a direct task of your own Project.',
+  append: `Append one supplementary requirement to an open direct task of your own Project without replacing its brief, the owner's words or its note. Additions keep commit order and stable ids and are delivered to that task's own session only; a foreign task is refused task-not-in-project. Memos stay main-only.`,
+  text: 'The requirement addition to append (a nonblank string, exact text kept).',
+  procedure: `Optional, only on a task that never had a session: a procedure ID available to your Project, a temporary {name, stages}, or null to remove it (else PROCEDURE_STARTED; use ${TOOL.step} revise).`,
+  title: `1–${LIMITS.titleChars.max} characters.`,
+  note: 'Replaces the note (no length limit).',
+  status: open + '.',
+  expectedVersion: 'Optional: the task version you read; a changed task is refused stale.',
+  watch: `Required with status watching, on a watching task only: {hookId, taskId?}. Only the watching task's own task session arms it (${TOOL.watchOwn}), so a re-arm from here is refused task-not-owned.`,
+  review: 'Required with status awaiting_review: {whatToReview, howToVerify}. Say what the owner is accepting and the steps or evidence to verify it.',
+  block: 'Required with status blocked: {reason, hook}. Give exactly one hook: {kind: "time", at: future timestamp}, {kind: "dependency", taskId: unfinished task}, or {kind: "userFeedback", question: {question, header?, options?: [{label, description?}], multi_select?}}. A resolved hook unlocks the task without changing its status.',
+  attach: `Attach a managed session to a direct task of your own Project. ${TASK_START_TEXT.rule} The host verifies the session is one you manage on that DSH; a foreign/missing task or worker is refused before any connector call. Attaching never changes status by itself; follow the task status rules and stepId rules. Foreign tasks are refused task-not-in-project.`,
+  sessionId: 'The managed session id on that DSH (as the board shows it).',
+  target: 'Optional: the DSH target id or name; may be omitted when exactly one DSH is connected.',
+  taskId: 'The task id (t_…) of a direct task of your own Project.',
+  stepId: `The procedure step id (ps_…). Attach: required while the task's procedure is incomplete (a current unstaffed working step, or a first-stage step of an unopened procedure: STEP_REQUIRED, STEP_NOT_OPEN, STEP_ALREADY_STAFFED); omit otherwise.`,
+  procedureTool: `Your procedure library: reusable ordered stages, each of 1–${PROCEDURE.steps.max} parallel steps {name, instruction?, review?, autoJudge?}. action "list" {project?} lists procedures available to your own Project (its own, its ancestors', the global ones); a foreign project selector is refused project-not-owned. "create" {name, stages, project_id?} creates a procedure owned by your own Project only (project_id omitted or your own id; global/other refused project-not-owned). "update" {id, expectedVersion, name?, stages?} and "delete" {id} may change only your own Project's procedures; global/ancestor/other procedures are refused project-not-owned. Tasks keep their own copies. At most ${PROCEDURE.perBoard} procedures.`,
+  procedureAction: 'list | create | update | delete.',
+  procedureName: `The procedure name: 1–${LIMITS.titleChars.max} characters, no "/".`,
+  procedureScope: 'Create only: your own Project ID (p_…), or omit to pin it to your own Project; any other scope is refused project-not-owned.',
+  procedureId: 'The procedure id (pr_…).',
+  procedureProject: 'List only: your own Project ID or exact path; omit to list the procedures available to your own Project.',
+  stages: 'A JSON array of stages [{steps: [{name, instruction?, review?, autoJudge?}]}].',
+  stepTool: `Push a direct own-Project task's procedure forward. Each step of the current stage has its own status and the task status follows them. action "done" {stepId}: finish a step (review step needs review {whatToReview, howToVerify} and idle workers). "skip" {stepId}, "redo" {stepId, note?}, "block" {stepId, block}, "revise" {stages} (only your own task's copy). Foreign tasks are refused task-not-in-project. Codes: NO_PROCEDURE, STEP_NOT_FOUND, STEP_NOT_OPEN, REVIEW_REQUIRED, REVIEW_SESSION_BUSY, PROCEDURE_COMPLETE, STATUS_TRANSITION_NOT_ALLOWED, stale.`,
+  stepAction: 'done | skip | redo | block | revise.',
+  stepReview: 'Optional with done: {whatToReview, howToVerify}. Required for a review step; on the last step, the task review.',
+  stepNote: `Optional with redo: why the step is redone, up to ${PROCEDURE.noteChars.max} characters.`,
+  detach: 'Detach one session from one direct task of your own Project (bindingId from taskboard_read). It never stops, releases or restarts the session and never changes task status. Foreign tasks are refused task-not-in-project.',
+  bindingId: 'The binding id (b_…) from taskboard_read.',
+  project_id: 'Move only: the destination active Project ID (p_…) that is not archived; it may be Default Project. Not a path.',
+})
+
+/** Refusal-only tools a Project session may call (never mounted on main): they answer project-not-allowed. */
+export const PROJECT_REFUSED_TOOLS = Object.freeze([
+  Object.freeze({
+    name: TOOL.project,
+    description: 'Not available in a Project session: Projects are created, started, renamed, archived and deleted by the owner or main only (project-not-allowed). Read your own Project header with taskboard_read.',
+    fields: Object.freeze({ action: 'Not available here.', name: 'Not available here.', parent_project_id: 'Not available here.', icon: 'Not available here.', goal: 'Not available here.', criteria: 'Not available here.', background: 'Not available here.', id: 'Not available here.' }),
+  }),
+  Object.freeze({
+    name: TOOL.writeWatchHook,
+    description: 'Not available in a Project session (project-not-allowed): a watching task arms its own watch through its own task session (taskboard_watch_own); the Project session does not write watch hooks.',
+    fields: Object.freeze({ instruction: 'Not available here.', taskId: 'Not available here.', sourceTaskId: 'Not available here.' }),
+  }),
+])

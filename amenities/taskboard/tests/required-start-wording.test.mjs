@@ -21,8 +21,9 @@ import { wakeEntry } from '../src/wake.js'
 import { saveWatch } from '../src/watches.js'
 import { START, WATCH, addArmedWatching, ids } from './unit/scheduler.mjs'
 
-// tools.js reads DSH's defineTool, so it is imported bound to the current DSH (as unit/subject.mjs does).
+// tools.js and project-entries.js read DSH's defineTool, so they are imported bound to the current DSH.
 const { createTools } = await importBound(path.join(import.meta.dirname, '..', 'src', 'tools.js'))
+const { projectEntries } = await importBound(path.join(import.meta.dirname, '..', 'src', 'project-entries.js'))
 
 /** The expected wording (the accepted rule; the start tools as Fishball sees them, as core's persona names them). */
 const RULE = 'Both session_start and watchdog_session_start require taskId (with stepId for a procedure step) and attach the session they start: never call taskboard_attach for a session you just started. Use taskboard_attach only for an existing session that is not yet on the task.'
@@ -82,14 +83,18 @@ test('TBRS-EP-01: the guide states the rule as its own line, staffs new work and
 })
 
 test('TBRS-EP-02: taskboard_attach\'s description carries the rule; its other rules stay', () => {
-  const defs = createTools({ service: {}, isManager: () => true, notManager: {} })
+  // TB2a: main's coordinator tools are createTools; the own-Project manager tools (add/update/attach/...) come from projectEntries pinned to Default.
+  const defs = [
+    ...createTools({ service: {}, isManager: () => true, notManager: {} }),
+    ...projectEntries({ service: {}, agent: {}, identity: { role: 'main', sessionId: 'fbtest-main' }, ownerWords: () => [] }),
+  ]
   const attach = defs.find((def) => def.name === 'taskboard_attach')
   assert.ok(attach, 'taskboard_attach is defined: ' + json(defs.map((def) => def.name)))
   const text = String(attach.description)
-  assert.ok(text.startsWith('Attach a managed session to a task. ' + RULE + ' '), 'the rule after the first sentence: ' + text)
-  for (const kept of ['TASK_CLOSED', 'SESSION_ALREADY_BOUND', 'Attaching never starts, stops or messages the session.']) assert.ok(text.includes(kept), json(kept) + ': ' + text)
+  assert.ok(text.startsWith('Attach a managed session to a direct task of your own Project. ' + RULE + ' '), 'the rule after the first sentence: ' + text)
+  for (const kept of ['The host verifies the session is one you manage on that DSH', 'a foreign/missing task or worker is refused before any connector call', 'Attaching never changes status by itself', 'Foreign tasks are refused task-not-in-project']) assert.ok(text.includes(kept), json(kept) + ': ' + text)
   const add = defs.find((def) => def.name === 'taskboard_add')
-  assert.ok(json(add?.parameters).includes('until you start or attach a session on a first-stage step'), 'taskboard_add\'s tasks field: ' + json(add?.parameters))
+  assert.ok(json(add?.parameters).includes('a procedure ID available to your Project'), 'taskboard_add\'s tasks field: ' + json(add?.parameters))
   for (const def of defs) assertNoRetired(json([def.description, def.parameters]), def.name)
 })
 

@@ -39,7 +39,7 @@ export const FAKE_CORE = Object.freeze({
    * CORE S02/S03 (contracts/index.d.ts SessionIdentity, taskTools, taskPort): the setup roles, and the switch that boots
    * a core offering registerTaskSetup, taskTools and taskPort (unset: a core without them). Harness switch only.
    */
-  role: Object.freeze({ main: 'main', task: 'task' }), taskRolesEnv: 'FBTEST_FAKE_CORE_TASK_ROLES', portHeld: 'fbtest a task port is already held',
+  role: Object.freeze({ main: 'main', task: 'task', project: 'project' }), taskRolesEnv: 'FBTEST_FAKE_CORE_TASK_ROLES', portHeld: 'fbtest a task port is already held',
   /** CORE L02 boardQueue.enqueueForTask: its WakeRefusal codes (contracts WAKE_REFUSAL) and the task lane's target kind (Q03). */
   wake: Object.freeze({ invalid: 'wake-invalid', unavailable: 'wake-unavailable', taskLane: 'task' }),
 })

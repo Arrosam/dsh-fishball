@@ -71,7 +71,7 @@ const L10 = Object.freeze({
   field: Object.freeze({ text: 'text', expectedVersion: 'expectedVersion', taskId: 'taskId' }),
   code: Object.freeze({
     invalidInput: CODE.invalidInput, stale: CODE.stale, notFound: CODE.notFound, closed: CODE.taskClosed,
-    notOwned: CODE.taskNotOwned, notManager: 'not-manager',
+    notOwned: CODE.taskNotOwned, notManager: 'not-manager', taskNotInProject: 'task-not-in-project',
   }),
   /** Existing review-decision refusal codes (V3/L02): the old page is refused, not accepted. */
   reviewRefusal: Object.freeze([REVIEW_DECISION.statusChanged, REVIEW_DECISION.replaced]),
@@ -675,7 +675,8 @@ l10Row('L10-BOUND', 'refused appends and ordinary note edit on final awaiting_re
     ['main non-string text', () => main({ id: a, text: 42 }), L10.code.invalidInput, L10.field.text],
     ['own blank text', () => own({ taskId: a, text: '   ' }), L10.code.invalidInput, L10.field.text],
     ['own missing text', () => own({ taskId: a }), L10.code.invalidInput, L10.field.text],
-    ['main unknown task', () => main({ id: FIXTURE.oldId(1010), text: 'fbtest l10 unknown task' }), L10.code.notFound, undefined],
+    // TB2a: main's Default-pinned append refuses a missing/foreign task with task-not-in-project.
+    ['main unknown task', () => main({ id: FIXTURE.oldId(1010), text: 'fbtest l10 unknown task' }), L10.code.taskNotInProject, undefined],
     ['own tool asking for B', () => own({ taskId: b, text: 'fbtest l10 foreign append' }), L10.code.notOwned, undefined],
     ['main tool forced as task A', () => callTool(tb, tb.manager, L10.mainAppend, { id: a, text: 'fbtest l10 forced manager' }, taskA), L10.code.notManager, undefined],
     ['main expectedVersion v - 1', () => main({ id: a, text: 'fbtest l10 stale minus', expectedVersion: v - 1 }), L10.code.stale, L10.field.expectedVersion],
