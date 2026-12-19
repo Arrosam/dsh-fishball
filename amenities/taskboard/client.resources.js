@@ -331,7 +331,7 @@ window.__ModuleLoader__.load({
         projectDeleted: 'Project deleted: {title}.', projectDeletedUnstopped: 'Project deleted: {title}. These sessions could not be stopped or released and were only detached: {sessions}. A notice is queued for Fishball.', projectChanged: 'Not done: this project changed meanwhile. Check it and try again.',
         // PS1 Project header, icons, lifecycle and Home archived list.
         projectSession: 'Project session', openProjectSession: 'Open Project session', openProjectSessionOf: 'Open Project session: {name}',
-        changeIcon: 'Change icon', changeProjectIcon: 'Change Project icon (current: {icon})', changeProjectIconOf: 'Change Project icon for {name} (current: {icon})', projectIconPicker: 'Project icon', projectIconOption: '{name} icon',
+        changeProjectIcon: 'Change Project icon (current: {icon})', changeProjectIconOf: 'Change Project icon for {name} (current: {icon})', projectIconPicker: 'Project icon', projectIconOption: '{name} icon',
         'projectIcon.folder': 'Folder', 'projectIcon.flag': 'Flag', 'projectIcon.rocket': 'Rocket', 'projectIcon.book': 'Book', 'projectIcon.wrench': 'Wrench', 'projectIcon.flask': 'Flask',
         'projectState.starting': 'Starting', 'projectState.active': 'Active', 'projectState.start-failed': 'Start failed', 'projectState.running': 'Running', 'projectState.idle': 'Idle', 'projectState.archived': 'Archived', 'projectState.unavailable': 'Unavailable',
         archiveProject: 'Archive project', archiveTitle: 'Archive project “{name}”?', archiveBody: 'Its Project session and its sub-Projects’ Project sessions will be suspended. Tasks, cards, reviews, watches and work sessions keep their existing behavior and records.',
@@ -398,7 +398,7 @@ window.__ModuleLoader__.load({
         sessionsToStop: '要停止并交还的会话', taskDestination: '任务去向',
         projectDeleted: '项目已删除：{title}。', projectDeletedUnstopped: '项目已删除：{title}。以下会话无法停止或交还，仅已解除关联：{sessions}。给 Fishball 的通知已排队。', projectChanged: '未完成：此项目已发生变化。请核对后重试。',
         projectSession: '项目会话', openProjectSession: '打开项目会话', openProjectSessionOf: '打开项目会话：{name}',
-        changeIcon: '更改图标', changeProjectIcon: '更改项目图标（当前：{icon}）', changeProjectIconOf: '更改项目图标：{name}（当前：{icon}）', projectIconPicker: '项目图标', projectIconOption: '{name}图标',
+        changeProjectIcon: '更改项目图标（当前：{icon}）', changeProjectIconOf: '更改项目图标：{name}（当前：{icon}）', projectIconPicker: '项目图标', projectIconOption: '{name}图标',
         'projectIcon.folder': '文件夹', 'projectIcon.flag': '旗帜', 'projectIcon.rocket': '火箭', 'projectIcon.book': '书本', 'projectIcon.wrench': '扳手', 'projectIcon.flask': '烧瓶',
         'projectState.starting': '启动中', 'projectState.active': '活跃', 'projectState.start-failed': '启动失败', 'projectState.running': '运行中', 'projectState.idle': '空闲', 'projectState.archived': '已归档', 'projectState.unavailable': '不可用',
         archiveProject: '归档项目', archiveTitle: '归档项目“{name}”？', archiveBody: '将挂起此项目及其子项目的项目会话。任务、卡片、复核、观察和工作会话保持现有行为和记录。',

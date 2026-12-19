@@ -88,7 +88,10 @@ export function buttonsIn(tab, root = tab.tree()) { return visibleIn(tab, root).
 
 export const PATTERN = Object.freeze({
   openSession: [/\bopen\b.*\bsession\b/i, /\bsession\b.*\bopen\b/i],
-  changeIcon: [/change\s+(project\s+)?icon/i],
+  // The Project-header avatar and each Home tile trigger name changing the Project icon.
+  changeIcon: [/\bchange\s+project\s+icon\b/i, /更改项目图标/],
+  // The separate outlined header text button that was removed (en and zh labels).
+  removedChangeIcon: [/^change\s+icon$/i, /^更改图标$/],
   archive: [/\barchive project\b/i],
   unarchive: [/\bunarchive project\b/i],
   retryStart: [/\bretry start\b/i],
@@ -106,6 +109,26 @@ export function findControls(tab, patterns, { root, includeMenus = true, enabled
 }
 export function findButton(tab, patterns, opts = {}) {
   return findControls(tab, patterns, opts).find((n) => n.tag === 'button' || opts.includeRole) ?? findControls(tab, patterns, opts)[0]
+}
+
+/** The native Project-header avatar button that opens the icon picker. */
+export function headerIconTrigger(tab, root = tab.tree()) {
+  return findControls(tab, PATTERN.changeIcon, { root }).find((n) => n.tag === 'button') ?? null
+}
+/** Separate text buttons labelled Change icon / 更改图标, which the Project header must not render. */
+export function changeIconTextButtons(tab, root = tab.tree()) {
+  return controlsIn(tab, root).filter((n) => matchesAnyName(tab, n, PATTERN.removedChangeIcon))
+}
+/** Empty generic containers in a header region: placeholders such as an actions wrapper with no actions. */
+export function emptyHeaderPlaceholders(tab, root = tab.tree()) {
+  return visibleIn(tab, root).filter((n) => {
+    if (!['div', 'section', 'span'].includes(n.tag)) return false
+    if ((n.children ?? []).some((child) => typeof child !== 'string')) return false
+    if (norm(textOf(n)) !== '') return false
+    const props = n.props ?? {}
+    if (props.role || props['aria-label'] || props['aria-labelledby'] || props['aria-controls']) return false
+    return true
+  })
 }
 
 export function iconOptions(tab, root = tab.tree()) {
@@ -196,8 +219,8 @@ export async function pressEscape(tab, node, stillOpen = () => true) {
 export async function ensurePicker(tab) {
   let options = iconOptions(tab)
   if (options.length > 0) return options
-  const trigger = findControls(tab, PATTERN.changeIcon)[0] ?? controlsIn(tab).find((n) => matchesAnyName(tab, n, [/project icon|avatar/i]))
-  if (trigger) await activate(tab, trigger, 'Change icon')
+  const trigger = headerIconTrigger(tab) ?? controlsIn(tab).find((n) => matchesAnyName(tab, n, [/project icon|avatar|项目图标/i]))
+  if (trigger) await activate(tab, trigger, 'Project icon avatar')
   options = iconOptions(tab)
   return options
 }

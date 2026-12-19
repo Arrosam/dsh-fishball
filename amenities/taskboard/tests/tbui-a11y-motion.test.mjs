@@ -10,7 +10,7 @@ import { BOUND, FIXTURE, HOME, HOOK, MOTION, THEME, V3 } from './view/constants.
 import { boardTab, inChromium } from './view/page.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
 import { installPageView, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
-import { PATTERN, accessibleName, activate, archivedDisclosure, buttonsIn, cancelIn, dialogs, ensurePicker, findControls, formFields, headerScope, iconOptions, isDisabled, norm, openBrief, overflowControl, projectEntryNode, projectStateChip, show, truthy, visibleText } from './view/tbui-readers.mjs'
+import { PATTERN, accessibleName, activate, archivedDisclosure, buttonsIn, cancelIn, changeIconTextButtons, dialogs, ensurePicker, findControls, formFields, headerIconTrigger, headerScope, iconOptions, isDisabled, norm, openBrief, overflowControl, projectEntryNode, projectStateChip, show, truthy, visibleText } from './view/tbui-readers.mjs'
 import { reducedMotion, tr } from './view/board-readers.mjs'
 
 const DEFAULT = tbuiProject(TBUI.defaultId, TBUI.defaultName, { isDefault: true, icon: 'folder' })
@@ -40,14 +40,17 @@ async function openArched(c) {
 
 export function registerTbuiA11yMotion() {
   after(stopBrowser)
-  caseTest('TBUI-A11Y-EP-01', 'native named controls and text state chip', 'All new Project controls are native buttons with accessible names: Open Project session, Change icon, Archive project, overflow, the archive dialog Cancel/Archive project, archived Unarchive project and Delete, legacy Start with brief, Home Archived (N) disclosure and session shortcut; picker options are native buttons with names and aria-pressed; the state chip is text', async (c) => {
+  caseTest('TBUI-A11Y-EP-01', 'native named controls and text state chip', 'All new Project controls are native buttons with accessible names: Open Project session, the icon avatar trigger, Archive project, overflow, the archive dialog Cancel/Archive project, archived Unarchive project and Delete, legacy Start with brief, Home Archived (N) disclosure and session shortcut; the header renders no separate Change icon text button; picker options are native buttons with names and aria-pressed; the state chip is text', async (c) => {
     const tab = await boardTab(c, { open: null })
     installPageView(tab)
     await tab.deliver(frame([DEFAULT, alpha, archived, legacy]))
     // Active Project page controls.
     await tab.openProject(alpha.id)
     assertNamedNativeButtons(tab, [findControls(tab, PATTERN.openSession).find((n) => n.tag === 'button')], 'Open Project session')
-    assertNamedNativeButtons(tab, findControls(tab, PATTERN.changeIcon).filter((n) => n.tag === 'button').slice(0, 1), 'Change icon')
+    const headerScopeNode = headerScope(tab, alpha.name)
+    assert.ok(headerScopeNode, 'Project header scope')
+    assertNamedNativeButtons(tab, [headerIconTrigger(tab)], 'Project icon avatar trigger')
+    assert.equal(changeIconTextButtons(tab, headerScopeNode).length, 0, 'no separate Change icon text button in the Project header')
     assertNamedNativeButtons(tab, [findControls(tab, PATTERN.archive).find((n) => n.tag === 'button')], 'Archive project')
     assertNamedNativeButtons(tab, [overflowControl(tab)], 'Project overflow')
     const chip = projectStateChip(tab, alpha.name)

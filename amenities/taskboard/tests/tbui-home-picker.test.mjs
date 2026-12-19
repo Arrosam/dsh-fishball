@@ -12,7 +12,7 @@ import { BOUND, MOTION, THEME, V3 } from './view/constants.mjs'
 import { boardTab, inChromium } from './view/page.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
 import { callShape, callsTo, installPageView, okJson, patchedFrame, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
-import { PATTERN, accessibleName, activate, activeElementIs, archivedDisclosure, assertFailureShown, buttonsIn, containsShape, controlsIn, ensurePicker, failureRetry, findControls, headerScope, iconOptions, isDisabled, matchesAnyName, norm, optionForIcon, parentMap, pressEscape, pressedOptions, projectEntryNode, show, svgNodesIn, svgSignature, truthy, visibleIn, visibleText } from './view/tbui-readers.mjs'
+import { PATTERN, accessibleName, activate, activeElementIs, archivedDisclosure, assertFailureShown, buttonsIn, changeIconTextButtons, containsShape, controlsIn, ensurePicker, failureRetry, findControls, headerIconTrigger, headerScope, iconOptions, isDisabled, matchesAnyName, norm, optionForIcon, parentMap, pressEscape, pressedOptions, projectEntryNode, show, svgNodesIn, svgSignature, truthy, visibleIn, visibleText } from './view/tbui-readers.mjs'
 import { reducedMotion, tilesOf, tr } from './view/board-readers.mjs'
 
 const HAN = /\p{Script=Han}/u
@@ -219,18 +219,14 @@ async function stripPickerReference(c, project, projects, lang = 'en', triggerIn
   installPageView(tab)
   await tab.deliver(frameOf(projects))
   await tab.openProject(project.id)
-  let index = triggerIndex
-  if (index === undefined) {
-    const trigger = findControls(tab, PATTERN.changeIcon).find(isNativeButton)
-    assert.ok(trigger, 'Project strip Change icon trigger')
-    index = buttonsIn(tab).indexOf(trigger)
-    assert.ok(index >= 0, 'strip trigger is a native button in the strip')
-    await activate(tab, trigger, 'strip Change icon')
-  } else {
-    const button = buttonsIn(tab)[index]
-    assert.ok(button, lang + ': strip Change icon button at index ' + index)
-    await activate(tab, button, 'strip Change icon ' + lang)
-  }
+  const trigger = headerIconTrigger(tab)
+  assert.ok(trigger, lang + ': Project strip icon avatar trigger')
+  assert.ok(accessibleName(tab, trigger).length > 0, lang + ': Project strip icon avatar trigger has an accessible name')
+  const index = buttonsIn(tab).indexOf(trigger)
+  assert.ok(index >= 0, lang + ': strip avatar trigger is a native button in the strip')
+  if (triggerIndex !== undefined) assert.equal(index, triggerIndex, lang + ': strip avatar trigger at the en index ' + triggerIndex)
+  assert.equal(changeIconTextButtons(tab, headerScope(tab, project.name) ?? tab.tree()).length, 0, lang + ': no separate Change icon text button in the Project header')
+  await activate(tab, trigger, 'strip icon avatar ' + lang)
   const options = iconOptions(tab)
   assert.equal(options.length, TBUI.icons.length, lang + ': Project strip picker has six options')
   return {
@@ -671,10 +667,15 @@ export function registerTbuiHomePicker() {
     const pageView = installPageView(tab)
     await tab.deliver(frameOf([DEFAULT, active]))
     await tab.openProject(active.id)
-    const trigger = findControls(tab, PATTERN.changeIcon).find(isNativeButton)
-    assert.ok(trigger, 'native named strip Change icon trigger')
-    assert.ok(accessibleName(tab, trigger).length > 0, 'strip trigger has an accessible name')
-    await activate(tab, trigger, 'open strip picker')
+    const trigger = headerIconTrigger(tab)
+    assert.ok(trigger, 'native named header icon avatar trigger')
+    assert.ok(accessibleName(tab, trigger).length > 0, 'header icon avatar trigger has an accessible name')
+    assert.equal(String(trigger.props?.['aria-expanded']), 'false', 'header icon picker starts closed')
+    assert.equal(changeIconTextButtons(tab, headerScope(tab, active.name) ?? tab.tree()).length, 0, 'no separate Change icon text button in the Project header')
+    await activate(tab, trigger, 'open header icon picker')
+    const openTrigger = headerIconTrigger(tab)
+    assert.ok(openTrigger, 'header icon avatar trigger while open')
+    assert.equal(String(openTrigger.props?.['aria-expanded']), 'true', 'header icon avatar trigger expanded after opening')
     const options = iconOptions(tab)
     assert.equal(options.length, TBUI.icons.length, 'six strip option buttons')
     assert.ok(options.every(isNativeButton), 'six native strip option buttons')
@@ -684,6 +685,11 @@ export function registerTbuiHomePicker() {
     assert.equal(pressedOptions(tab).length, 1, 'exactly one pressed strip option')
     assert.equal(pressedOptions(tab)[0], optionForIcon(tab, 'rocket'), 'rocket is the pressed strip option')
     assert.ok(containsShape(tab, headerScope(tab, active.name) ?? tab.tree().find(Boolean), shapes.rocket), 'strip avatar shows rocket')
+    await activate(tab, openTrigger, 'close header icon picker')
+    assert.equal(iconOptions(tab).length, 0, 'header icon avatar toggles the picker closed')
+    const reopened = await ensurePicker(tab)
+    assert.equal(reopened.length, TBUI.icons.length, 'header icon avatar reopens the six-option picker')
+    assert.equal(pressedOptions(tab)[0], optionForIcon(tab, 'rocket'), 'rocket is pressed after reopening')
     const responses = [refused(TBUI.code.deleting), okJson({ project: { ...active, icon: 'flag' } })]
     tab.answer(TBUI.route.icon, () => responses.shift() ?? okJson({ project: { ...active, icon: 'flag' } }))
     const before = tab.fetches().length

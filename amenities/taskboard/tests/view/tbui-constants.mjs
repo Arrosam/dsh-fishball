@@ -11,7 +11,7 @@ export const TBUI = Object.freeze({
   }),
   stateWords: Object.freeze(['Starting', 'Active', 'Start failed', 'Running', 'Idle', 'Archived', 'Unavailable']),
   label: Object.freeze({
-    openSession: 'Open Project session', changeIcon: 'Change icon', archive: 'Archive project',
+    openSession: 'Open Project session', removedChangeIcon: 'Change icon', archive: 'Archive project',
     unarchive: 'Unarchive project', retryStart: 'Retry start', startWithBrief: 'Start with brief',
     retry: 'Retry', cancel: 'Cancel',
   }),

@@ -7,7 +7,7 @@ import { FIXTURE, HOOK, V3 } from './view/constants.mjs'
 import { boardTab, task } from './view/page.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
 import { TBUI_DEFAULT, callShape, callsTo, installPageView, okJson, patchedFrame, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
-import { PATTERN, activate, activeElementIs, archiveDialog, archivedDisclosure, assertFailureShown, buttonsIn, cancelIn, confirmArchiveIn, containsShape, dialogs, ensurePicker, failureRetry, findControls, headerScope, iconOptions, iconShapesFromPicker, isDisabled, norm, openOverflow, optionForIcon, overflowControl, parentMap, pressedOptions, projectEntryNode, projectStateChip, renameProject, show, stateChips, statusLines, titleActions, truthy, visibleIn, visibleText } from './view/tbui-readers.mjs'
+import { PATTERN, accessibleName, activate, activeElementIs, archiveDialog, archivedDisclosure, assertFailureShown, buttonsIn, cancelIn, changeIconTextButtons, confirmArchiveIn, containsShape, dialogs, emptyHeaderPlaceholders, ensurePicker, failureRetry, findControls, headerIconTrigger, headerScope, iconOptions, iconShapesFromPicker, isDisabled, norm, openOverflow, optionForIcon, overflowControl, parentMap, pressedOptions, projectEntryNode, projectStateChip, renameProject, show, stateChips, statusLines, titleActions, truthy, visibleIn, visibleText } from './view/tbui-readers.mjs'
 
 const alpha = tbuiProject('p_alpha', 'Alpha lab', { icon: 'rocket', running: true })
 const beta = tbuiProject('p_beta', 'Beta bench', { parent: alpha, icon: 'flag', running: false })
@@ -44,7 +44,7 @@ async function openArchivedPage(tab, project, count = 1) {
 const controlsIn = (root) => findAll([root], (n) => n.tag === 'button' || n.props?.role === 'button' || n.props?.role === 'menuitem')
 
 export function registerTbuiProjectPage() {
-  caseTest('TBUI-PAGE-DT-01', 'state chip decision table and strip', 'A non-Default Project strip shows its icon avatar, live Project name, a text state chip, Open Project session and Change icon; the chip derives: archived wins over everything, starting -> Starting, start-failed -> Start failed, active+running -> Running, active+not-running -> Idle, active with running missing may show Active; state changes follow live frames', async (c) => {
+  caseTest('TBUI-PAGE-DT-01', 'state chip decision table and strip', 'A non-Default Project strip shows its icon avatar trigger, live Project name, a text state chip and Open Project session; the header renders no separate Change icon text button and no empty actions placeholder; the avatar has an accessible name and toggles the icon picker open and closed; the chip derives: archived wins over everything, starting -> Starting, start-failed -> Start failed, active+running -> Running, active+not-running -> Idle, active with running missing may show Active; state changes follow live frames', async (c) => {
     const { tab } = await atPage(c, alpha.id)
     const strip = () => headerScope(tab, alpha.name)
     const chip = () => projectStateChip(tab, alpha.name).map((n) => norm(textOf(n)))
@@ -54,8 +54,20 @@ export function registerTbuiProjectPage() {
     assert.deepEqual(chip(), [TBUI.state.running], 'active + running')
     const open = findControls(tab, PATTERN.openSession, { enabledOnly: true }).filter((n) => n.tag === 'button')
     assert.equal(open.length, 1, 'one native Open Project session button')
-    const change = findControls(tab, PATTERN.changeIcon).filter((n) => n.tag === 'button' && !isDisabled(n))
-    assert.ok(change.length >= 1, 'a native Change icon control')
+    const trigger = headerIconTrigger(tab)
+    assert.ok(trigger, 'a native header icon avatar trigger')
+    assert.equal(headerIconTrigger(tab), trigger, 'one header icon avatar trigger')
+    assert.ok(!isDisabled(trigger), 'header icon avatar trigger is enabled')
+    assert.ok(accessibleName(tab, trigger).length > 0, 'header icon avatar trigger has an accessible name')
+    assert.equal(changeIconTextButtons(tab, strip()).length, 0, 'no separate Change icon text button in the Project header')
+    assert.deepEqual(emptyHeaderPlaceholders(tab, strip()), [], 'no empty actions placeholder in the Project header')
+    const opened = await ensurePicker(tab)
+    assert.equal(opened.length, TBUI.icons.length, 'header icon avatar opens the six-option picker')
+    const openTrigger = headerIconTrigger(tab)
+    assert.ok(openTrigger, 'header icon avatar trigger while the picker is open')
+    await activate(tab, openTrigger, 'close header icon picker')
+    assert.equal(iconOptions(tab).length, 0, 'header icon avatar toggles the picker closed')
+    assert.equal(changeIconTextButtons(tab, strip()).length, 0, 'still no separate Change icon text button in the Project header')
     await ensurePicker(tab)
     const shapes = iconShapesFromPicker(tab)
     assert.ok(shapes.rocket && containsShape(tab, strip(), shapes.rocket), 'the strip avatar renders the Project icon')
@@ -75,14 +87,21 @@ export function registerTbuiProjectPage() {
     assert.deepEqual(chip(), [TBUI.state.idle], 'back to Idle live')
   })
 
-  caseTest('TBUI-PAGE-EP-DEFAULT', 'Default Project page', 'Default Project has no session strip/state chip, no Open Project session, no Archive/Unarchive/Delete and no Start with brief; its icon picker saves project-icon for p_default and its name is editable, both updating live from frames and syncing fishballPageView.syncProjects(board.projects)', async (c) => {
+  caseTest('TBUI-PAGE-EP-DEFAULT', 'Default Project page', 'Default Project has no session strip/state chip, no Open Project session, no Archive/Unarchive/Delete, no Start with brief, no separate Change icon text button and no empty actions placeholder; its icon avatar trigger has an accessible name and toggles the picker; its icon picker saves project-icon for p_default and its name is editable, both updating live from frames and syncing fishballPageView.syncProjects(board.projects)', async (c) => {
     const { tab, pageView } = await atPage(c, DEFAULT.id, { frameValue: frame(PROJECTS, []) })
     assert.equal(findControls(tab, PATTERN.openSession).length, 0, 'no Open Project session')
     for (const group of [PATTERN.archive, PATTERN.unarchive, PATTERN.startWithBrief, PATTERN.retryStart]) assert.equal(findControls(tab, group).length, 0, 'no Default action ' + show(group))
-    const scope = headerScope(tab, DEFAULT.name) ?? tab.tree()
+    const scope = headerScope(tab, DEFAULT.name)
+    assert.ok(scope, 'Default header meta scope')
     assert.deepEqual(stateChips(tab, scope).map((n) => norm(textOf(n))), [], 'no state chip on Default')
     assert.ok(!visibleText(tab).includes(TBUI.state.unavailable), 'Default is not Unavailable')
     assert.equal(findControls(tab, PATTERN.delete).length, 0, 'no Delete directly')
+    assert.equal(changeIconTextButtons(tab, scope).length, 0, 'no separate Change icon text button in the Default header')
+    assert.deepEqual(emptyHeaderPlaceholders(tab, scope), [], 'Default header leaves no empty actions placeholder')
+    const trigger = headerIconTrigger(tab)
+    assert.ok(trigger, 'Default header icon avatar trigger')
+    assert.ok(accessibleName(tab, trigger).length > 0, 'Default header icon avatar trigger has an accessible name')
+    assert.notEqual(accessibleName(tab, trigger), TBUI.label.removedChangeIcon, 'Default header icon avatar is not the removed text button')
     const more = overflowControl(tab)
     if (more) {
       await activate(tab, more, 'Default overflow')
@@ -90,6 +109,9 @@ export function registerTbuiProjectPage() {
     }
     const options = await ensurePicker(tab)
     assert.equal(options.length, TBUI.icons.length, 'six icon options on Default')
+    await activate(tab, headerIconTrigger(tab), 'close Default icon picker')
+    assert.equal(iconOptions(tab).length, 0, 'Default icon avatar toggles the picker closed')
+    await ensurePicker(tab)
     tab.answer(TBUI.route.icon, (call) => okJson({ project: { ...DEFAULT, icon: call.json().icon } }))
     const before = tab.fetches().length
     await activate(tab, optionForIcon(tab, 'flag'), 'flag icon')
@@ -116,6 +138,9 @@ export function registerTbuiProjectPage() {
 
   caseTest('TBUI-PAGE-ICON-EP-01', 'picker accessibility and live icon change', 'The picker has six native button options with distinct non-empty accessible names and aria-pressed true only for the current icon, each drawing a distinct SVG; choosing flag immediately POSTs project-icon {projectId, icon} once with the canonical id, the frame updates picker avatar and Home tile live, syncProjects receives board.projects, and the Project folder rows show their own Project icon', async (c) => {
     const { tab, pageView } = await atPage(c, alpha.id, { frameValue: frame(PROJECTS, [], 1) })
+    const headerTrigger = headerIconTrigger(tab)
+    assert.ok(headerTrigger && accessibleName(tab, headerTrigger).length > 0, 'header icon avatar trigger has an accessible name')
+    assert.equal(changeIconTextButtons(tab, headerScope(tab, alpha.name) ?? tab.tree()).length, 0, 'no separate Change icon text button in the Project header')
     const options = await ensurePicker(tab)
     assert.equal(options.length, TBUI.icons.length, 'six icon options')
     assert.ok(options.every((n) => n.tag === 'button'), 'options are native buttons')
@@ -170,6 +195,9 @@ export function registerTbuiProjectPage() {
       if (project.id === TBUI.defaultId) await tab.openProject(project.id)
       else if (archived) await openArchivedPage(tab, project, 1)
       else await tab.openProject(project.id)
+      const headerTrigger = headerIconTrigger(tab)
+      assert.ok(headerTrigger && accessibleName(tab, headerTrigger).length > 0, project.id + ': header icon avatar trigger has an accessible name')
+      assert.equal(changeIconTextButtons(tab, headerScope(tab, project.name) ?? tab.tree()).length, 0, project.id + ': no separate Change icon text button in the Project header')
       const options = await ensurePicker(tab)
       assert.equal(options.length, TBUI.icons.length, project.id + ': six options in the picker')
       const target = project.icon === 'folder' ? 'rocket' : 'folder'

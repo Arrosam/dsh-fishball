@@ -8,7 +8,7 @@ import { AP, DIR, FIXTURE, HARNESS, HOOK, HOME, Q, V3 } from './view/constants.m
 import { boardTab, session, task } from './view/page.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
 import { callShape, callsTo, installPageView, okJson, patchedFrame, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
-import { PATTERN, accessibleName, activate, activeElementIs, archiveDialog, archivedDisclosure, assertFailureShown, briefFields, buttonsIn, cancelIn, confirmArchiveIn, containsShape, descriptorsOf, dialogs, ensurePicker, failureRetry, fieldFor, findControls, formFields, headerScope, iconOptions, iconShapesFromPicker, inputValue, isDisabled, norm, openBrief, openOverflow, optionForIcon, overflowControl, parentMap, pressedOptions, projectEntryNode, projectStateChip, renameInput, renameProject, show, stateChips, statusLines, submitBrief, titleActions, truthy, unarchiveInput, visibleIn, visibleText, writeControls } from './view/tbui-readers.mjs'
+import { PATTERN, accessibleName, activate, activeElementIs, archiveDialog, archivedDisclosure, assertFailureShown, briefFields, buttonsIn, cancelIn, changeIconTextButtons, confirmArchiveIn, containsShape, descriptorsOf, dialogs, ensurePicker, failureRetry, fieldFor, findControls, formFields, headerIconTrigger, headerScope, iconOptions, iconShapesFromPicker, inputValue, isDisabled, norm, openBrief, openOverflow, optionForIcon, overflowControl, parentMap, pressedOptions, projectEntryNode, projectStateChip, renameInput, renameProject, show, stateChips, statusLines, submitBrief, titleActions, truthy, unarchiveInput, visibleIn, visibleText, writeControls } from './view/tbui-readers.mjs'
 import { openCompleted, reducedMotion } from './view/board-readers.mjs'
 
 const DEFAULT = tbuiProject(TBUI.defaultId, TBUI.defaultName, { isDefault: true, icon: 'folder' })
@@ -53,6 +53,11 @@ const taskRow = (tab, n) => tab.byAttr(Q.hook.task, FIXTURE.id(n))[0]
 export function registerTbuiArchiveLegacy() {
   caseTest('TBUI-ARCHIVE-ST-01', 'Archive primary, confirmation dialog, cancel/Escape, live archived page and focus', 'Active non-Default Project shows Archive project as a direct native primary action and keeps Delete out of the direct page; the dialog names the Project; Escape and Cancel close without a request (Cancel returns focus near the trigger); confirm POSTs project/archive {projectId} once; the archived frame shows Archived + Unarchive primary, removes Archive, puts Delete directly in the archived danger area, and returns focus to the Project title action', async (c) => {
     const { tab } = await activePage(c, alpha, [DEFAULT, alpha, beta], { dom: true })
+    const headerScopeNode = headerScope(tab, alpha.name)
+    assert.ok(headerScopeNode, 'active Project header scope')
+    assert.equal(changeIconTextButtons(tab, headerScopeNode).length, 0, 'no separate Change icon text button in the active Project header')
+    const iconTrigger = headerIconTrigger(tab)
+    assert.ok(iconTrigger && iconTrigger.tag === 'button' && accessibleName(tab, iconTrigger).length > 0, 'active Project header icon avatar trigger is a named native button')
     const archiveButton = () => findControls(tab, PATTERN.archive).find((n) => n.tag === 'button' && !isDisabled(n))
     assert.ok(archiveButton(), 'direct native Archive project action')
     assert.equal(findControls(tab, PATTERN.delete).length, 0, 'Delete is not a direct primary action on an active Project')
@@ -193,6 +198,9 @@ export function registerTbuiArchiveLegacy() {
     }
     const { sTab } = await runStartFailed(c, () => okJson({ project: { ...failed, projectSessionStatus: 'active' } }))
     assert.deepEqual(projectStateChip(sTab, failed.name).map((n) => norm(textOf(n))), [TBUI.state.startFailed], 'Start failed state chip')
+    assert.equal(changeIconTextButtons(sTab, headerScope(sTab, failed.name) ?? sTab.tree()).length, 0, 'no separate Change icon text button in the start-failed Project header')
+    const failedIconTrigger = headerIconTrigger(sTab)
+    assert.ok(failedIconTrigger && accessibleName(sTab, failedIconTrigger).length > 0, 'start-failed Project header icon avatar trigger is named')
     const retryStart = findControls(sTab, PATTERN.retryStart).find((n) => n.tag === 'button')
     assert.ok(retryStart && !isDisabled(retryStart), 'Retry start native button')
     assert.equal(findControls(sTab, PATTERN.archive).filter((n) => n.tag === 'button').length, 0, 'no Archive action for start-failed')
@@ -243,8 +251,14 @@ export function registerTbuiArchiveLegacy() {
     // No task owner write controls.
     assert.deepEqual(writeControls(tab).map((n) => [n.tag, norm(textOf(n))]), [], 'no Drop/Approve/Reopen owner write controls')
     // Icon and name remain editable while archived.
+    assert.equal(changeIconTextButtons(tab, headerScope(tab, arch.name) ?? tab.tree()).length, 0, 'no separate Change icon text button in the archived Project header')
     const options = await ensurePicker(tab)
     assert.equal(options.length, TBUI.icons.length, 'picker available while archived')
+    const archivedTrigger = headerIconTrigger(tab)
+    assert.ok(archivedTrigger && accessibleName(tab, archivedTrigger).length > 0, 'archived Project header icon avatar trigger is named')
+    await activate(tab, archivedTrigger, 'close archived header icon picker')
+    assert.equal(iconOptions(tab).length, 0, 'archived header icon avatar toggles the picker closed')
+    await ensurePicker(tab)
     const shapes = iconShapesFromPicker(tab)
     tab.answer(TBUI.route.icon, () => okJson({ project: { ...arch, icon: 'flag' } }))
     const beforeIcon = tab.fetches().length
@@ -347,6 +361,9 @@ export function registerTbuiArchiveLegacy() {
     assert.equal(findControls(tab, PATTERN.unarchive).length, 0, 'legacy has no Unarchive project')
     // No explanatory filler text in the legacy header strip.
     const strip = headerScope(tab, legacy.name) ?? tab.tree()
+    assert.equal(changeIconTextButtons(tab, strip).length, 0, 'no separate Change icon text button in the legacy Project header')
+    const legacyIconTrigger = headerIconTrigger(tab)
+    assert.ok(legacyIconTrigger && legacyIconTrigger.tag === 'button' && accessibleName(tab, legacyIconTrigger).length > 0, 'legacy Project header icon avatar trigger is a named native button')
     let rest = visibleText(tab, strip)
     for (const piece of [legacy.name, TBUI.state.unavailable, ...visibleIn(tab, strip).filter((n) => n.tag === 'button').map((n) => accessibleName(tab, n))]) if (piece) rest = rest.split(piece).join(' ')
     rest = norm(rest)
