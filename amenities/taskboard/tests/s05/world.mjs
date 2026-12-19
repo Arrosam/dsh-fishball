@@ -65,7 +65,7 @@ export async function s05World(t, { tasks = [{}], taskRecovery = () => true } = 
     targets: () => [{ ...S05.target, state: 'connected' }], listed: () => [], refresh: async () => true,
     stateOf: () => SESSION_STATE.idle, memberTitle: () => 'fbtest worker', complete: () => true,
   })
-  const service = createService({ store, sessions, stateOf, scheduler: schedulerRef, instance: () => WITHDRAWING_CORE, model: { has: async () => false }, now: () => at, limits: () => S05.cap })
+  const service = createService({ store, sessions, stateOf, scheduler: schedulerRef, instance: () => WITHDRAWING_CORE, model: { has: async () => false }, now: () => at, limits: () => S05.cap, taskSessions: () => true })
   // Every task gets its own original Session before the board derives anything for it.
   for (const [index, taskId] of taskIds.entries()) {
     const out = await service.taskPort.bindTaskSession({ taskId, taskSessionId: S05.taskSession(index + 1) })

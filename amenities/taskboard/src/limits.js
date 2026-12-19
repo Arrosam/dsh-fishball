@@ -19,7 +19,7 @@ export const LIMIT_SETTINGS = Object.freeze({
 })
 
 /** A volatile field's current value; a plain value is accepted too. */
-const valueOf = (field) => (typeof field?.get === 'function' ? field.get() : field)
+export const settingValue = (field) => (typeof field?.get === 'function' ? field.get() : field)
 
 /**
  * The caps now, keyed as LIMIT_SETTINGS (`{openTasks, closedTasks, watchHooks}`); an unset or
@@ -27,7 +27,7 @@ const valueOf = (field) => (typeof field?.get === 'function' ? field.get() : fie
  */
 export function boardLimits(config) {
   return Object.freeze(Object.fromEntries(Object.entries(LIMIT_SETTINGS).map(([key, { field, defaultValue, min }]) => {
-    const value = valueOf(config?.[field])
+    const value = settingValue(config?.[field])
     return [key, Number.isSafeInteger(value) && value >= min ? value : defaultValue]
   })))
 }

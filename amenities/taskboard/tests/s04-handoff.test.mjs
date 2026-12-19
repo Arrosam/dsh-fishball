@@ -79,7 +79,10 @@ function s04World(label, member) {
     const options = {
       packages: [SUBJECT.dir], env: { [S04_CORE.env]: member },
       extension: path.join(import.meta.dirname, 's04', 'ext.mjs'),
-      overlay: [{ insert: [{ id: FAKE_CORE.row, name: path.join(import.meta.dirname, 's04', 'fake-core-sessions.mjs') }] }],
+      overlay: [
+        { insert: [{ id: FAKE_CORE.row, name: path.join(import.meta.dirname, 's04', 'fake-core-sessions.mjs') }] },
+        { id: SUBJECT.name, config: { taskSessions: true } },
+      ],
     }
     const t = new Taskboard(await bootWorld(home, options))
     await t.startManager()

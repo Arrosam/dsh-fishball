@@ -36,6 +36,7 @@ export function bootL13(home) {
   return bootCore(home, {
     packages: [{ dir: TASKBOARD.abs, name: TASKBOARD.name, selected: false }],
     extension: path.join(import.meta.dirname, 'world.mjs'),
+    overlay: [{ id: TASKBOARD.name, config: { taskSessions: true } }],
     profileConfig: { wake: { quietWindowSeconds: 0 } },
   })
 }

@@ -175,7 +175,7 @@ async function b04World(t, { doc, mainRecords = [], at: from = START, mainOpen =
     stateOf: () => SESSION_STATE.idle, memberTitle: () => 'fbtest worker', complete: () => true,
   }
   const caps = Object.freeze({ openTasks: 500, closedTasks: 500, watchHooks: 500 })
-  const service = createService({ store, sessions, stateOf, scheduler: forward, instance: () => WITHDRAWING_CORE, model: { has: async () => false }, now: () => at, limits: () => caps })
+  const service = createService({ store, sessions, stateOf, scheduler: forward, instance: () => WITHDRAWING_CORE, model: { has: async () => false }, now: () => at, limits: () => caps, taskSessions: () => true })
   core.port = service.taskPort
   let stops = 0
   const w = {

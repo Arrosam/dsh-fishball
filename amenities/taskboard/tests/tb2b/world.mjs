@@ -209,7 +209,7 @@ export async function openTb2b(t, { projects, doc, withProjectCallback = true, h
     targets: () => [{ ...TB2B.target, state: 'connected' }], listed: () => [], refresh: async () => true,
     stateOf: () => SESSION_STATE.idle, memberTitle: () => 'fbtest worker', complete: () => true,
   }
-  const service = createService({ store, sessions, stateOf, scheduler: forward, instance: () => coreInstance, model: { has: async () => false }, now: () => at, limits: () => TB2B.caps })
+  const service = createService({ store, sessions, stateOf, scheduler: forward, instance: () => coreInstance, model: { has: async () => false }, now: () => at, limits: () => TB2B.caps, taskSessions: () => true })
   let stopSeq = 0
   let turnSeq = 0
   const flush = async (yields = 14) => { for (let i = 0; i < yields; i += 1) await setImmediate() }

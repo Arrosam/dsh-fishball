@@ -76,7 +76,10 @@ function b07World(label) {
       packages: [SUBJECT.dir],
       env: DATA.worldEnv,
       extension: path.join(import.meta.dirname, 'b07', 'ext.mjs'),
-      overlay: [{ insert: [{ id: FAKE_CORE.row, name: path.join(import.meta.dirname, 'b07', 'fake-core-b07.mjs') }] }],
+      overlay: [
+        { insert: [{ id: FAKE_CORE.row, name: path.join(import.meta.dirname, 'b07', 'fake-core-b07.mjs') }] },
+        { id: SUBJECT.name, config: { taskSessions: true } },
+      ],
     }
     const tb = new Taskboard(await bootWorld(home, options))
     await tb.startManager()

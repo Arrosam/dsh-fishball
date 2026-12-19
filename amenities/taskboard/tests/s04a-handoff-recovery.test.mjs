@@ -65,7 +65,7 @@ test('S04a-JOURNAL-1 one batch commits its cards and a reserved handoff record b
   const core = fakeCore()
   const gate = Promise.withResolvers()
   core.setPlan(() => ({ wait: gate.promise, admitted: false }))
-  const w = await openBoard(t, domain, core)
+  const w = await openBoard(t, domain, core, undefined, { taskSessions: true })
   const items = [item('journal one'), item('journal two')]
   const running = w.service.add({ tasks: items.map((entry) => entry.task) }, [], { requestId: R.one })
   running.catch(() => {})
@@ -128,7 +128,7 @@ test('S04a-REPLAY-1 a cold start retrying the same requestId after everything ad
   const domain = memoryDomain()
   const core = fakeCore()
   core.setPlan(() => ({ admitted: true, briefAdmitted: true }))
-  const w = await openBoard(t, domain, core)
+  const w = await openBoard(t, domain, core, undefined, { taskSessions: true })
   const itemEntry = item('replay admitted')
   const first = await w.service.add({ tasks: [itemEntry.task] }, [], { requestId: R.one })
   assert.equal(first.ok, true, 'precondition: add: ' + json(first))
@@ -141,7 +141,7 @@ test('S04a-REPLAY-1 a cold start retrying the same requestId after everything ad
   const ensures = core.ensureCalls.length
   const core2 = fakeCore()
   core2.setPlan(() => { throw new Error('fbtest: an admitted item was handed off again') })
-  const cold = await openBoard(t, domain, core2)
+  const cold = await openBoard(t, domain, core2, undefined, { taskSessions: true })
   const retried = await cold.service.add({ tasks: [itemEntry.task] }, [], { requestId: R.one })
   assert.equal(retried.ok, true, 'retry ok: ' + json(retried))
   assert.deepEqual(retried.created, first.created, 'the original created cards and handoffs')
@@ -167,7 +167,7 @@ test('S04a-1 crash right after the batch persisted: cold-start retry of the orig
   const core1 = fakeCore()
   const never = new Promise(() => {})
   core1.setPlan(() => ({ wait: never, admitted: false }))
-  const first = await openBoard(t, domain, core1)
+  const first = await openBoard(t, domain, core1, undefined, { taskSessions: true })
   const items = [item('crash add a'), item('crash add b')]
   const pending = first.service.add({ tasks: items.map((entry) => entry.task) }, [], { requestId: R.one })
   pending.catch(() => {})
@@ -180,7 +180,7 @@ test('S04a-1 crash right after the batch persisted: cold-start retry of the orig
   assert.deepEqual(before.handoffs[0].items.map((entry) => entry.state), [S04A.state.reserved, S04A.state.reserved], 'stopped before bind')
   const core2 = fakeCore()
   core2.setPlan(() => ({ admitted: true, briefAdmitted: true }))
-  const cold = await openBoard(t, domain, core2)
+  const cold = await openBoard(t, domain, core2, undefined, { taskSessions: true })
   const result = await cold.service.add({ tasks: items.map((entry) => entry.task) }, [], { requestId: R.one })
   assert.equal(result.ok, true, 'retry ok: ' + json(result))
   assert.deepEqual(result.created.map((entry) => entry.id), before.tasks.map((task) => task.id), 'retry returns the original cards')
@@ -212,7 +212,7 @@ test('S04a-REPLAY-2 absent or different requestIds always create new batches for
   const domain = memoryDomain()
   const core = fakeCore()
   core.setPlan(() => ({ admitted: true, briefAdmitted: true }))
-  const w = await openBoard(t, domain, core)
+  const w = await openBoard(t, domain, core, undefined, { taskSessions: true })
   const args = { tasks: [item('same content').task] }
   const a = await w.service.add(args, [], { requestId: R.one })
   const b = await w.service.add(args, [], { requestId: R.two })
@@ -239,7 +239,7 @@ test('S04a-BIND-1 bindTaskSession writes the card binding and the journal item b
   const domain = memoryDomain()
   const core = fakeCore()
   core.setPlan(() => ({ bind: false, reject: { code: 'fbtest-s04a-down' } }))
-  const w = await openBoard(t, domain, core)
+  const w = await openBoard(t, domain, core, undefined, { taskSessions: true })
   const result = await w.service.add({ tasks: [item('bind write').task] }, [], { requestId: R.one })
   assert.equal(result.ok, true, 'card created despite failed handoff: ' + json(result))
   assert.deepEqual(result.created[0].handoff, { ok: false, code: 'fbtest-s04a-down' }, 'handoff carries the refusal code')
@@ -272,7 +272,7 @@ test('S04a-ADMIT-1 briefAdmitted with the exact credentials settles a queued ite
   const domain = memoryDomain()
   const core = fakeCore()
   core.setPlan(() => ({ admitted: false }))
-  const w = await openBoard(t, domain, core)
+  const w = await openBoard(t, domain, core, undefined, { taskSessions: true })
   const result = await w.service.add({ tasks: [item('admit a').task, item('admit b').task] }, [], { requestId: R.one })
   assert.equal(result.ok, true, 'precondition: add: ' + json(result))
   const record = handoffOf(w.doc(), R.one)
@@ -314,7 +314,7 @@ test('S04a-ADMIT-2 core reporting the brief admitted through the board port duri
   const domain = memoryDomain()
   const core = fakeCore()
   core.setPlan(() => ({ admitted: true, briefAdmitted: true }))
-  const w = await openBoard(t, domain, core)
+  const w = await openBoard(t, domain, core, undefined, { taskSessions: true })
   const result = await w.service.add({ tasks: [item('admit during').task] }, [], { requestId: R.one })
   assert.equal(result.ok, true, 'add ok: ' + json(result))
   const call = core.ensureCalls[0]
@@ -332,7 +332,7 @@ test('S04a-4 partial progress in one batch: after a stop only the incomplete ite
   core1.setPlan((request) => request.position === 0
     ? { admitted: true, briefAdmitted: true }
     : { bind: false, reject: { code: 'fbtest-s04a-down' } })
-  const first = await openBoard(t, domain, core1)
+  const first = await openBoard(t, domain, core1, undefined, { taskSessions: true })
   const items = [item('partial a'), item('partial b')]
   const added = await first.service.add({ tasks: items.map((entry) => entry.task) }, [], { requestId: R.one })
   assert.equal(added.ok, true, 'precondition: add: ' + json(added))
@@ -349,7 +349,7 @@ test('S04a-4 partial progress in one batch: after a stop only the incomplete ite
     if (request.taskId === cardA.id) throw new Error('fbtest: admitted item A was continued again')
     return { admitted: true, briefAdmitted: true }
   })
-  const cold = await openBoard(t, domain, core2)
+  const cold = await openBoard(t, domain, core2, undefined, { taskSessions: true })
   const retried = await cold.service.add({ tasks: items.map((entry) => entry.task) }, [], { requestId: R.one })
   assert.equal(retried.ok, true, 'retry ok: ' + json(retried))
   assert.deepEqual(retried.created.map((entry) => entry.id), [cardA.id, cardB.id], 'the original cards')
@@ -385,7 +385,7 @@ test('S04a-4 two incomplete items at different progress: recovery attempts each 
   core1.setPlan((request) => request.position === 0
     ? { admitted: false }
     : { reject: { code: 'fbtest-s04a-late', afterBind: true } })
-  const first = await openBoard(t, domain, core1)
+  const first = await openBoard(t, domain, core1, undefined, { taskSessions: true })
   const items = [item('gap a'), item('gap b')]
   const added = await first.service.add({ tasks: items.map((entry) => entry.task) }, [], { requestId: R.one })
   assert.equal(added.ok, true, 'precondition: add: ' + json(added))
@@ -395,7 +395,7 @@ test('S04a-4 two incomplete items at different progress: recovery attempts each 
   assert.equal(recordBefore.items[1].lastError, 'fbtest-s04a-late', 'B remembers the late failure')
   const core2 = fakeCore()
   core2.setPlan((request) => ({ admitted: true, briefAdmitted: request.position === 0 }))
-  const cold = await openBoard(t, domain, core2)
+  const cold = await openBoard(t, domain, core2, undefined, { taskSessions: true })
   const retried = await cold.service.add({ tasks: items.map((entry) => entry.task) }, [], { requestId: R.one })
   assert.equal(retried.ok, true, 'retry ok: ' + json(retried))
   assert.deepEqual(retried.created, added.created.map((entry, index) => ({ ...entry, handoff: { ok: true, taskSessionId: recordBefore.items[index].sessionId } })), 'each card its original handoff')
@@ -424,7 +424,7 @@ test('S04a-RECOVER-1 service.recoverHandoffs() continues only incomplete journal
   core1.setPlan((request) => request.position === 0
     ? { admitted: true, briefAdmitted: true }
     : { bind: false, reject: { code: 'fbtest-s04a-down' } })
-  const first = await openBoard(t, domain, core1)
+  const first = await openBoard(t, domain, core1, undefined, { taskSessions: true })
   const items = [item('recover a'), item('recover b')]
   const added = await first.service.add({ tasks: items.map((entry) => entry.task) }, [], { requestId: R.one })
   assert.equal(added.ok, true, 'precondition: add: ' + json(added))
@@ -435,7 +435,7 @@ test('S04a-RECOVER-1 service.recoverHandoffs() continues only incomplete journal
     if (request.taskId === recordBefore.items[0].taskId) throw new Error('fbtest: admitted item continued by recoverHandoffs')
     return { admitted: true, briefAdmitted: true }
   })
-  const cold = await openBoard(t, domain, core2)
+  const cold = await openBoard(t, domain, core2, undefined, { taskSessions: true })
   assert.equal(typeof cold.service.recoverHandoffs, 'function', 'the service exports recoverHandoffs()')
   await cold.service.recoverHandoffs()
   assert.equal(core2.reserveCalls.length, 0, 'recovery reserves nothing new')
@@ -460,7 +460,7 @@ test('S04a-3 brief landed in the session but its receipt was incomplete at stop:
   const domain = memoryDomain()
   const core1 = fakeCore()
   core1.setPlan(() => ({ admitted: false }))
-  const first = await openBoard(t, domain, core1)
+  const first = await openBoard(t, domain, core1, undefined, { taskSessions: true })
   const items = [item('receipt a'), item('receipt b')]
   const added = await first.service.add({ tasks: items.map((entry) => entry.task) }, [], { requestId: R.one })
   assert.equal(added.ok, true, 'precondition: add: ' + json(added))
@@ -471,7 +471,7 @@ test('S04a-3 brief landed in the session but its receipt was incomplete at stop:
   // First retry: core verifies the brief in session history and answers admitted (no new brief); second retry must not call core.
   let retry = 0
   core2.setPlan(() => { retry += 1; return { bind: false, admitted: true } })
-  const cold = await openBoard(t, domain, core2)
+  const cold = await openBoard(t, domain, core2, undefined, { taskSessions: true })
   const firstRetry = await cold.service.add({ tasks: items.map((entry) => entry.task) }, [], { requestId: R.one })
   assert.equal(firstRetry.ok, true, 'first retry ok: ' + json(firstRetry))
   assert.deepEqual(firstRetry.created, added.created, 'first retry returns the original cards and handoffs')

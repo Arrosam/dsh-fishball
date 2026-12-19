@@ -68,7 +68,10 @@ const world = () => (sharedWorld ??= (async () => {
     packages: [SUBJECT.dir],
     env: { [FAKE_CORE.taskRolesEnv]: '1' },
     extension: path.join(import.meta.dirname, 'u13a', 'ext.mjs'),
-    overlay: [{ insert: [{ id: FAKE_CORE.row, name: path.join(import.meta.dirname, 'l07', 'fake-core-reopen.mjs') }] }],
+    overlay: [
+      { insert: [{ id: FAKE_CORE.row, name: path.join(import.meta.dirname, 'l07', 'fake-core-reopen.mjs') }] },
+      { id: SUBJECT.name, config: { taskSessions: true } },
+    ],
   }
   const tb = new Taskboard(await bootWorld(sharedHome, options))
   await tb.startManager()

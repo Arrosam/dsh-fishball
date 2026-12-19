@@ -69,7 +69,10 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 - **Caps** (row settings, default 500 each): `maxOpenTasks` open tasks (adding past it is refused
   `limit-reached`); `maxClosedTasks` done/dropped tasks, past which the oldest closed tasks nothing still
   references are removed; `maxWatchHooks` saved watch hooks, past which the oldest hooks no task's watch
-  names are removed (or the save is refused when none can go). See the contract §2 "Caps".
+  names are removed (or the save is refused when none can go). `taskSessions` (boolean, default `false`)
+  turns the old automatic split back on: when off, `taskboard_add` creates board cards only (no task session,
+  handoff journal or tasks folder) and `recoverHandoffs` is a no-op. See the contract §2 "Caps" and
+  "Automatic task sessions".
 - **Returns**: an attached session's `turn-finished` is the board's (no competing core wake); with an
   owner-picked Auto-update model, a returning step with auto-judge instructions is judged by one forced
   `step_transition` call (done, redo or a handoff to Fishball). Task statuses stay host rules.

@@ -83,6 +83,7 @@ async function boardWorld(t, { archive = undefined, refusePublish = () => false,
   }
   const service = createService({
     store, sessions, stateOf, scheduler, instance: () => instance, model: { has: async () => false }, now: () => at, limits: () => DATA.caps,
+    taskSessions: () => true,
   })
   const flush = async () => { for (let i = 0; i < 8; i += 1) await setImmediate() }
   const w = {

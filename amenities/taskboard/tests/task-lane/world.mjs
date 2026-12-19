@@ -289,7 +289,7 @@ function boardDomain() {
     m.provide = (next) => { instance = next; m.emit(FISHBALL_HOST.serviceEvent, FISHBALL_HOST.service) }
     m.dispose = () => { for (const dispose of m.effects.splice(0).reverse()) { try { dispose() } catch { /* each runs */ } } }
     core.hostEmit = m.emit
-    await row.apply(m.ctx, {})
+    await row.apply(m.ctx, { taskSessions: true })
     await settle()
     return m
   }

@@ -33,6 +33,8 @@ export const HANDOFF = Object.freeze({
   code: Object.freeze({
     /** Restated from core's contracts TASK_BRIEF.refusal.unavailable (a separate package): no core member to call. */
     unavailable: 'task-session-unavailable',
+    /** The config switch is off (the default): the card was created, but no task session was reserved or briefed. */
+    disabled: 'task-sessions-disabled',
     /** A rejection that carries no code of its own. */
     failed: 'handoff-failed',
     /** The card was closed or pruned before its handoff completed: nothing to run for it. */
@@ -42,6 +44,9 @@ export const HANDOFF = Object.freeze({
 })
 
 const text = (value) => ({ type: HANDOFF.textBlock, text: value })
+
+/** The truthful per-card handoff answer while automatic task sessions are disabled: no session id is invented. */
+export const disabledHandoff = () => Object.freeze({ ok: false, code: HANDOFF.code.disabled })
 
 /** The card's brief sections: the shared three, then a watching card's reaction when it has one. */
 function sectionsOf(task) {

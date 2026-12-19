@@ -63,6 +63,17 @@ export const OWN_PROJECT_TEXT = Object.freeze({
   project_id: 'Move only: the destination active Project ID (p_…) that is not archived; it may be Default Project. Not a path.',
 })
 
+/** Default-off copy for the own-Project tools whose old wording promised an automatic task session. */
+const TASK_SESSIONS_OFF_TEXT = Object.freeze({
+  add: `Add work tasks and watching tasks to your own Project only (main: ${PROJECT.defaultName}; a Project session: its own Project). Omit project or set it to your own Project; any other Project is refused project-not-owned. Every task needs a status: ${STATUS.inProgress} for work that should start now, ${STATUS.blocked} with block {reason, hook} for work that waits, or ${STATUS.watching} for a watching task (kind "watching"). Automatic task sessions are off (the board's taskSessions setting): a new task is a board card only and gets no task session of its own. One invalid item refuses the whole call.`,
+  append: `Append one supplementary requirement to an open direct task of your own Project without replacing its brief, the owner's words or its note. Additions keep commit order and stable ids and stay on the card; automatic task sessions are off, so no task session receives them. A foreign task is refused task-not-in-project. Memos stay main-only.`,
+})
+
+/** The own-Project tool copy for the current taskSessions switch (enabled keeps the split wording). */
+export function ownProjectText(taskSessions = false) {
+  return taskSessions === true ? OWN_PROJECT_TEXT : Object.freeze({ ...OWN_PROJECT_TEXT, ...TASK_SESSIONS_OFF_TEXT })
+}
+
 /** Refusal-only tools a Project session may call (never mounted on main): they answer project-not-allowed. */
 export const PROJECT_REFUSED_TOOLS = Object.freeze([
   Object.freeze({

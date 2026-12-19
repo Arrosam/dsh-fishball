@@ -19,7 +19,7 @@ test('S04a-ROW-1 taskboard_add keys the handoff request by exec.callId (preferre
   const domain = boardDomain()
   const core = rowCore()
   core.setPlan(() => ({ admitted: true, briefAdmitted: true }))
-  const mounted = await mountRow(t, domain, core)
+  const mounted = await mountRow(t, domain, core, { taskSessions: true })
   const args = { tasks: [item('row request id').task] }
   const first = await mounted.tool('taskboard_add', args, { callId: 'call-1', rootCallId: R.root })
   assert.equal(first.ok, true, 'first add ok: ' + json(first))
@@ -75,7 +75,7 @@ test('S04a-ROW-2 cold-start attach automatically recovers incomplete journal ite
   core1.setPlan((request) => request.position === 0
     ? { admitted: true, briefAdmitted: true }
     : { bind: false, reject: { code: 'fbtest-s04a-down' } })
-  const first = await mountRow(t, domain, core1)
+  const first = await mountRow(t, domain, core1, { taskSessions: true })
   const callArgs = { tasks: [item('row recover a').task, item('row recover b').task] }
   const added = await first.tool('taskboard_add', callArgs, { callId: R.root, rootCallId: R.other })
   assert.equal(added.ok, true, 'precondition: add: ' + json(added))
@@ -92,7 +92,7 @@ test('S04a-ROW-2 cold-start attach automatically recovers incomplete journal ite
     if (request.taskId === recordBefore.items[0].taskId) throw new Error('fbtest: attach recovery continued the admitted item')
     return { admitted: true, briefAdmitted: true }
   })
-  const second = await mountRow(t, domain, core2)
+  const second = await mountRow(t, domain, core2, { taskSessions: true })
   const settled = await until(() => {
     const record = handoffOf(domain.doc, R.root)
     return record && record.items.every((entry) => entry.state === S04A.state.admitted) ? record : null
@@ -127,7 +127,7 @@ test('S04a-ROW-3 cold-start attach recovers a batch stopped after its cards were
   const core1 = rowCore()
   const never = new Promise(() => {})
   core1.setPlan(() => ({ wait: never, admitted: false }))
-  const first = await mountRow(t, domain, core1)
+  const first = await mountRow(t, domain, core1, { taskSessions: true })
   const callArgs = { tasks: [item('row cold a').task, item('row cold b').task] }
   const pending = first.tool('taskboard_add', callArgs, { callId: R.root, rootCallId: R.other })
   pending.catch(() => {})
@@ -141,7 +141,7 @@ test('S04a-ROW-3 cold-start attach recovers a batch stopped after its cards were
   first.dispose()
   const core2 = rowCore()
   core2.setPlan(() => ({ admitted: true, briefAdmitted: true }))
-  const second = await mountRow(t, domain, core2)
+  const second = await mountRow(t, domain, core2, { taskSessions: true })
   const settled = await until(() => {
     const record = handoffOf(domain.doc, R.root)
     return record && record.items.every((entry) => entry.state === S04A.state.admitted) ? record : null

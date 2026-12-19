@@ -54,7 +54,7 @@ export function rowCore() {
 }
 
 /** Mount the real row over `domain` and `core`; answers its main tools and a dispose() (the host stopping). */
-export async function mountRow(t, domain, core) {
+export async function mountRow(t, domain, core, config = {}) {
   const m = { listeners: [], effects: [], warnings: [], disposed: false }
   let current = core.instance
   const ctx = {
@@ -71,7 +71,7 @@ export async function mountRow(t, domain, core) {
     for (const release of m.effects.splice(0).reverse()) { try { release() } catch { /* each disposer runs */ } }
   }
   t.after(dispose)
-  await row.apply(ctx, {})
+  await row.apply(ctx, config)
   await until(() => core.state.mainSetups.length > 0, 5_000, 10)
   const tools = new Map()
   const agent = { id: MAIN, session: { id: MAIN, inheritedEventCount: 0, readEvents: async () => [], snapshotEvents: () => [] } }

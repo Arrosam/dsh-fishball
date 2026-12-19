@@ -45,7 +45,10 @@ function l06World(label) {
     const options = {
       packages: [SUBJECT.dir], env: ENV,
       extension: path.join(import.meta.dirname, 'l06', 'ext.mjs'),
-      overlay: [{ insert: [{ id: FAKE_CORE.row, name: path.join(import.meta.dirname, 'l06', 'fake-core.mjs') }] }],
+      overlay: [
+        { insert: [{ id: FAKE_CORE.row, name: path.join(import.meta.dirname, 'l06', 'fake-core.mjs') }] },
+        { id: SUBJECT.name, config: { taskSessions: true } },
+      ],
     }
     const t = new Taskboard(await bootWorld(home, options))
     await t.startManager()
