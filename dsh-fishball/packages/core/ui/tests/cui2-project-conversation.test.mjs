@@ -1717,6 +1717,136 @@ const alphaSnap = rootSnapshot(tp)
   assert.equal(tp.ui.log.errors.length, 0, 'no page errors')
 })
 
+// ============================================================================ owner rows stay bubble-only
+// W13 regression boundary: in a Fishball conversation (main and approved Project) DSH's native owner
+// row (user) and steering owner row draw only their bubble. The page adds no avatar seat, sender name or
+// Owner/You identity label to them, keeps the existing owner bubble rule, and leaves the reply avatar/name
+// seat intact. The reference row sits outside main.conversation, so it carries no page row rule; its
+// computed style is the untouched baseline the owner and steering bubbles/rows must still match.
+const OWNER_REGRESSION = Object.freeze({
+  message: Object.freeze({ owner: 'fbtest user bubble text', steering: 'fbtest steering bubble text' }),
+  row: Object.freeze({ owner: 'owner', steering: 'steering', reply: 'reply', reference: 'reference', plain: 'plain' }),
+  labelPattern: /\b(?:owner|you)\b/i,
+  rule: '[data-fishball-page] [data-slot="main.conversation"] [data-chat-flow-kind="user"] [class$="_bubble"]{background:var(--dsw-specific-bubble);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2)}',
+})
+const ownerRowFixture = (name, kind, text) =>
+  '<div data-fbtest-row="' + name + '" data-chat-flow-kind="' + kind + '" data-chat-turn="1">' +
+  '<div data-slot="conversation.chat.node" style="display:contents"><div data-fbtest-bubble data-message-bubble="" class="fbtest_bubble"><div><p>' + text + '</p></div></div></div></div>'
+const OWNER_REGRESSION_BODY = '<div data-slot="main.conversation">' +
+  MESSAGE_ROW_FIXTURE +
+  ownerRowFixture(OWNER_REGRESSION.row.owner, 'user', OWNER_REGRESSION.message.owner) +
+  ownerRowFixture(OWNER_REGRESSION.row.steering, 'steering', OWNER_REGRESSION.message.steering) +
+  '</div>' +
+  '<div data-fbtest-row="' + OWNER_REGRESSION.row.reference + '"><div data-fbtest-bubble class="fbtest_bubble" style="background:var(--dsw-specific-bubble);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2)"></div></div>' +
+  '<div data-fbtest-row="' + OWNER_REGRESSION.row.plain + '"><div data-fbtest-bubble class="fbtest_bubble"></div></div>'
+const OWNER_REGRESSION_PROBE = String(function probeOwnerRows() {
+  const decode = (value) => {
+    const m = /url\("?((?:data|https?):[^")]*)"?\)/.exec(value || '')
+    if (!m || !m[1].startsWith('data:')) return null
+    const url = m[1]
+    const comma = url.indexOf(',')
+    const body = url.slice(comma + 1)
+    return /;base64$/.test(url.slice(0, comma)) ? atob(body) : decodeURIComponent(body)
+  }
+  const pseudo = (style) => {
+    const mask = [style.maskImage, style.webkitMaskImage].find((v) => v && v !== 'none') || 'none'
+    return {
+      content: style.content, mask, maskSvg: decode(mask), backgroundImage: style.backgroundImage, backgroundSvg: decode(style.backgroundImage),
+      backgroundColor: style.backgroundColor, box: [style.position, style.left, style.top, style.width, style.height].join(' '),
+    }
+  }
+  const out = {}
+  for (const el of document.querySelectorAll('[data-fbtest-row]')) {
+    const own = getComputedStyle(el)
+    const bubble = el.querySelector('[data-fbtest-bubble], [data-fishball-message]')
+    const inner = bubble ? getComputedStyle(bubble) : null
+    out[el.dataset.fbtestRow] = {
+      before: pseudo(getComputedStyle(el, '::before')),
+      after: pseudo(getComputedStyle(el, '::after')),
+      row: { display: own.display, visibility: own.visibility, margin: own.margin, padding: own.padding },
+      bubble: inner && {
+        display: inner.display, visibility: inner.visibility, backgroundColor: inner.backgroundColor, boxShadow: inner.boxShadow,
+        borderRadius: inner.borderRadius, padding: inner.padding, border: inner.borderTopWidth + ' ' + inner.borderTopStyle, color: inner.color,
+      },
+      text: (el.innerText ?? el.textContent ?? '').trim().replace(/\s+/g, ' '),
+      ariaLabel: el.getAttribute('aria-label') || '',
+      media: el.querySelectorAll('img, svg, [data-avatar], [class*="avatar"], [data-fishball-sender-name]').length,
+    }
+  }
+  return out
+})
+const pseudoAbsent = (value) => value === 'none' || value === 'normal' || value === ''
+const measureOwnerRows = (snap) => evaluateHtml(documentWith(snap, OWNER_REGRESSION_BODY), OWNER_REGRESSION_PROBE)
+
+caseTest('CUI2-OWNER-BUBBLE-ONLY-01', 'owner rows stay bubble-only in main and Project', 'in main and an approved Project conversation the ordinary owner row and steering owner row show only their bubble: visible row and bubble, no ::before/::after content, avatar mask/background or reply margin/padding, no owner name or Owner/You label in pseudo content or row text/aria-label; the owner bubble background/box-shadow match the untouched reference (the existing owner rule) and the stylesheet still carries that exact rule; Fishball reply rows keep their fish avatar and Fishball name in main and Alpha/Project icon in Project', async (c) => {
+  if (!hasChrome()) { c.skip('no Chromium binary'); return }
+  const tp = await createPage(c, { htmlMode: 'captured' })
+  await settled(tp)
+  const assertOwnerRows = (label, measured) => {
+    const reference = measured[OWNER_REGRESSION.row.reference]
+    const plain = measured[OWNER_REGRESSION.row.plain]
+    const reply = measured[OWNER_REGRESSION.row.reply]
+    const keys = [
+      [OWNER_REGRESSION.row.owner, OWNER_REGRESSION.message.owner],
+      [OWNER_REGRESSION.row.steering, OWNER_REGRESSION.message.steering],
+    ]
+    for (const [key, expectedText] of keys) {
+      const row = measured[key]
+      const tag = label + ' ' + key
+      assert.notEqual(row.row.display, 'none', tag + ': row visible')
+      assert.equal(row.row.visibility, 'visible', tag + ': row visibility')
+      assert.equal(row.row.margin, reference.row.margin, tag + ': no reply/owner margin rule')
+      assert.equal(row.row.padding, reference.row.padding, tag + ': no reply/owner padding rule')
+      assert.notEqual(row.row.margin + '|' + row.row.padding, reply.row.margin + '|' + reply.row.padding, tag + ': reply row rules did not widen to owner rows')
+      for (const side of ['before', 'after']) {
+        const pseudo = row[side]
+        assert.ok(pseudoAbsent(pseudo.content), tag + ': no ::' + side + ' content, got ' + JSON.stringify(pseudo.content))
+        assert.equal(pseudo.mask, 'none', tag + ': no ::' + side + ' avatar mask')
+        assert.equal(pseudo.maskSvg, null, tag + ': no ::' + side + ' avatar SVG')
+        assert.equal(pseudo.backgroundImage, 'none', tag + ': no ::' + side + ' avatar/name background')
+        assert.equal(pseudo.backgroundSvg, null, tag + ': no ::' + side + ' background SVG')
+        assert.equal(pseudo.backgroundColor, reference[side].backgroundColor, tag + ': no ::' + side + ' avatar seat background color')
+        assert.equal(pseudo.box, reference[side].box, tag + ': ::' + side + ' seat geometry unchanged')
+        assert.equal(OWNER_REGRESSION.labelPattern.test(unquote(pseudo.content)), false, tag + ': ::' + side + ' has no Owner/You label')
+      }
+      assert.equal(row.text.includes(expectedText), true, tag + ': bubble text renders')
+      assert.equal(OWNER_REGRESSION.labelPattern.test(row.text), false, tag + ': no Owner/You label text: ' + row.text)
+      assert.equal(OWNER_REGRESSION.labelPattern.test(row.ariaLabel), false, tag + ': no Owner/You aria-label: ' + row.ariaLabel)
+      assert.equal(row.media, 0, tag + ': no avatar/name element added')
+      assert.ok(row.bubble, tag + ': owner bubble present')
+      assert.notEqual(row.bubble.display, 'none', tag + ': bubble visible')
+      assert.equal(row.bubble.visibility, 'visible', tag + ': bubble visibility')
+      // The existing page rule restyles only the ordinary owner row (OWNER.row = user); steering keeps DSH's base bubble.
+      const styled = key === OWNER_REGRESSION.row.owner
+      assert.deepEqual(row.bubble, (styled ? reference : plain).bubble, tag + ': owner bubble style unchanged (the exact existing OWNER.row rule for user rows, no style added to steering rows)')
+    }
+  }
+  const assertReplyRow = (label, measured, expectedName, mainAvatar) => {
+    const reply = measured[OWNER_REGRESSION.row.reply]
+    assert.notEqual(reply.row.display, 'none', label + ': reply row visible')
+    assert.equal(unquote(reply.after.content), expectedName, label + ': reply sender name')
+    assert.equal(avatarPainted(reply.before), true, label + ': reply avatar seat painted')
+    if (mainAvatar) assert.notEqual(avatarSignature(reply.before), avatarSignature(mainAvatar), label + ': Project icon differs from main fish')
+    assert.equal(reply.media, 0, label + ': native reply avatar/name are pseudo-elements, not extra media')
+  }
+
+  const mainSnap = rootSnapshot(tp)
+  assert.ok(mainSnap.styles.includes(OWNER_REGRESSION.rule), 'main stylesheet still carries the exact owner bubble rule')
+  const mainMeasured = await measureOwnerRows(mainSnap)
+  assertOwnerRows('main', mainMeasured)
+  assertReplyRow('main', mainMeasured, AVATAR.name)
+
+  assert.equal(await tp.openProject({ projectId: 'p_cui2_a', sessionId: PROJECT.a, name: 'Alpha', icon: 'rocket' }), true, 'open project A')
+  await tp.ui.settle()
+  const projectSnap = rootSnapshot(tp)
+  assert.equal(Object.hasOwn(projectSnap.attrs, HOOK.mainView), false, 'project: not main view')
+  assert.ok(projectSnap.styles.includes(OWNER_REGRESSION.rule), 'project stylesheet still carries the exact owner bubble rule')
+  const projectMeasured = await measureOwnerRows(projectSnap)
+  assertOwnerRows('project', projectMeasured)
+  assertReplyRow('project', projectMeasured, 'Alpha', mainMeasured.reply.before)
+  assert.equal(tp.ui.log.errors.length, 0, 'no page errors')
+})
+
 caseTest('CUI2-ICONS-BROWSER-01', 'six built-in Project icons and folder fallback', 'each of the six built-in Project icon ids folder/flag/rocket/book/wrench/flask renders a painted, mutually distinct Project icon in the existing avatar seat (distinct from the main Fishball avatar); missing, unknown, uppercase or non-string icons fall back to the folder drawing and target icon becomes folder', async (c) => {
   if (!hasChrome()) { c.skip('no Chromium binary'); return }
   const tp = await createPage(c, { htmlMode: 'captured' })
@@ -1757,5 +1887,3 @@ caseTest('CUI2-ICONS-BROWSER-01', 'six built-in Project icons and folder fallbac
   assert.ok(unquote(secondMeasured.reply.after.content).includes('Second'), 'initial valid name honored in the name seat')
   assert.equal(tp.ui.log.errors.length, 0, 'no page errors')
 })
-
-
