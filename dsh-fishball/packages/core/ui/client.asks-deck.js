@@ -34,8 +34,9 @@ window.__ModuleLoader__.load({
   factory() {
     function part(kit) {
       const { React, h, ASKS_UI, LAYOUT, MOTION, COPY, DECK_CSS: C, DECK_ATTR: A, motion: M } = kit
-      const { entriesOf, roundsOf, roundIdOf, queuedOf, pickChoice, lapsedChoice, composerDraftOf, documentOf, draftOf, markFree, plainOf, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, answersAlike, heldOf, visibleOrderOf, expandedKeyOf, rotated, stackGeometry, BackLayer, FrontCard, ImageViewer, tabTitle } = kit
+      const { entriesOf, viewerOf, roundsOf, roundIdOf, queuedOf, pickChoice, lapsedChoice, composerDraftOf, documentOf, draftOf, markFree, plainOf, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, answersAlike, heldOf, visibleOrderOf, expandedKeyOf, rotated, stackGeometry, BackLayer, FrontCard, ImageViewer, tabTitle } = kit
       const MARK = ASKS_UI.choiceMark
+      const V = ASKS_UI.viewerScope
       const PHASE = ASKS_UI.inputPhase
       const DSH = ASKS_UI.composer
       const HISTORY = DSH.history
@@ -61,6 +62,8 @@ window.__ModuleLoader__.load({
       const INSIDE = [DSH.overlay, '.' + C.layer, '[' + HOOK.viewer + ']', DSH.card, '.' + C.sheet + '>:not(.' + C.stack + ')'].join(',')
       const NO_ATTACHMENTS = Object.freeze([])
       const NO_FRAME = Object.freeze({ managerSessionId: null, cards: Object.freeze([]) })
+      /** Whether a frame can serve this viewing conversation: live scope and, for main, its own deckId (Project decks need none). */
+      const readyFor = (frame, viewer) => viewer.kind !== V.none && (viewer.kind !== V.all || Boolean(frame?.deckId))
       /**
        * DSH's composer draft as the deck snapshots it (N-H1, N-H2, N-M1), in useComposerState's own fields: its
        * conversation `sessionId`, its text `draft`, its `attachmentIds` (a copy: DSH replaces its list on each change)
@@ -74,10 +77,32 @@ window.__ModuleLoader__.load({
       /** Whether the last post (an answer or a round's close) failed: its request is kept for Retry, and nothing is in flight. */
       const failedOf = ({ pending, posting, finishing }) => Boolean(pending) && !posting && !finishing
 
-      /** The deck's shared model: one frame stream, one store, one press store, for both slot trees. */
+      /**
+       * The deck's shared frame stream and its per-conversation controllers. Each mounted dock names its
+       * viewing conversation (sessionId); main's conversation and every Project conversation keep their own
+       * controller/store/draft/pending/closed-round state, all following the one asks frame stream.
+       */
       function createDeck({ ctx }) {
         const stream = kit.topicStream({ topic: kit.topic.asks, initial: NO_FRAME, valid: (next) => next !== null && typeof next === 'object' && Array.isArray(next.cards) })
-        const store = kit.deckStore()
+        const controllers = new Map()
+        function forSession(sessionId) {
+          let controller = controllers.get(sessionId)
+          if (controller === undefined) {
+            controller = createConversationDeck(ctx, stream, sessionId, () => {
+              if (controllers.get(sessionId) === controller) controllers.delete(sessionId)
+            })
+            controllers.set(sessionId, controller)
+          }
+          return controller
+        }
+        return Object.freeze({ ctx, stream, forSession })
+      }
+      /** One viewing conversation's deck controller: fixed `viewingSessionId`, its own store, composer port, undo fence and DOM view. */
+      function createConversationDeck(ctx, stream, viewingSessionId, evict) {
+        // Main's conversation keeps the legacy view-state keys; a Project conversation switches to its own on its first frame.
+        // A Project frame already in the stream names its scope before the first paint, so its own keys start clean.
+        const initialScope = viewerOf(stream.get().frame, viewingSessionId).kind === V.subtree ? viewingSessionId : null
+        const store = kit.deckStore(initialScope)
         /** The window's DOM, while open (the controller animates through it). */
         const view = { root: null, sheet: null, stack: null, ghosts: null }
         let tipTimer
@@ -157,10 +182,9 @@ window.__ModuleLoader__.load({
 
         // Never infer acceptance from an optimistic drop or from a missing card. Core can
         // publish the next round before the answer response reaches this tab.
-        /** The live frame of the conversation the deck is scoped to, or null (stale, none yet, or another manager's). */
         const liveFrame = () => {
           const { health, frame } = stream.get()
-          return health === kit.HEALTH.live && frame.managerSessionId === store.get().draftScope && frame.deckId ? frame : null
+          return health === kit.HEALTH.live && readyFor(frame, viewerOf(frame, viewingSessionId)) ? frame : null
         }
         /**
          * Whether issuer round `{sessionId, deckId}` (main's or a task's, C02) still takes answers and its close: the live
@@ -168,7 +192,7 @@ window.__ModuleLoader__.load({
          * round is judged on its own, so one issuer's closed round never locks another's cards (C03).
          */
         const roundOpen = ({ sessionId, deckId }, frame = liveFrame()) => frame !== null && Boolean(deckId)
-          && roundIdOf(frame, sessionId) === deckId && !store.get().closedDecks.includes(deckId)
+          && roundIdOf(frame, sessionId, viewerOf(frame, viewingSessionId)) === deckId && !store.get().closedDecks.includes(deckId)
         const closedWith = (deckId) => Object.freeze([...store.get().closedDecks, deckId])
         /** The round an entry's answer is posted and closed under: its card's issuer's (entriesOf), never the page's. */
         const roundOfEntry = (entry) => ({ sessionId: entry.card.sessionId, deckId: entry.deckId })
@@ -188,7 +212,7 @@ window.__ModuleLoader__.load({
          */
         function heldRounds(frame, first) {
           for (const [sessionId, round] of heldHere) if (!roundOpen(round, frame)) heldHere.delete(sessionId)
-          const rounds = [...roundsOf(frame).filter((round) => round.queuedCount > 0), ...heldHere.values()]
+          const rounds = [...roundsOf(frame, viewerOf(frame, viewingSessionId)).filter((round) => round.queuedCount > 0), ...heldHere.values()]
           return rounds.filter((round, at) => round.sessionId !== first?.sessionId && roundOpen(round, frame)
             && rounds.findIndex((other) => other.sessionId === round.sessionId) === at)
         }
@@ -384,7 +408,7 @@ window.__ModuleLoader__.load({
         // The owner's chat is a slot in its own right, including under a contributed review row.
         const draftSlot = () => expandedQuestion()?.key ?? ASKS_UI.home
         /**
-         * DSH's composer of the manager's conversation as the deck reaches it outside a render (H1, H2): `read()`, its
+         * DSH's composer of this viewing conversation as the deck reaches it outside a render (H1, H2): `read()`, its
          * latest state (useComposerState, with its conversation `sessionId`), `actions`, DSH's public input face,
          * `note`, the placeholder of its block while an answer posts, and `anchor`, the dock entry's seat beside it
          * (composerCardNear). Connected by the dock entry (useSendIntercept) only while that conversation is shown;
@@ -480,7 +504,7 @@ window.__ModuleLoader__.load({
           writeDraft(load, composer, actions)
           if (load.attachmentIds.length) actions.addAttachments(load.attachmentIds)
         }
-        // Settlement can outlive the dock, its editable phase, or even a manager change. Only remove
+        // Settlement can outlive the dock, its editable phase, or even a conversation change. Only remove
         // ids still present and the original text revision. A later edit belongs to no question.
         const retiring = new Map()
         function settle(composer, actions) {
@@ -652,27 +676,39 @@ window.__ModuleLoader__.load({
         }
 
         let connected = false
+        /** Whether this viewing conversation has been in scope while its controller lived (to close its window if scope is lost). */
+        let hadScope = false
         /**
-         * Follows the frame for the manager's conversation. Pruning, adopting returns and closing an emptied
-         * window are judged on live frames only (a stale one, none yet, or one without a manager may omit a
-         * card that is still open).
+         * Follows the frame for the viewing conversation (main's or a Project's; a task conversation has no
+         * deck). Pruning, adopting returns and closing an emptied window are judged on live frames only (a
+         * stale one, none yet, or one without this conversation's scope may omit a card that is still open).
+         * A Project conversation's frame may have no main deckId; its scope comes from the frame's Project
+         * mapping and its rounds from the frame's `decks`.
          */
         function follow() {
           const { frame, health } = stream.get()
-          const usable = health === kit.HEALTH.live && frame.managerSessionId != null && Boolean(frame.deckId)
-          const switched = store.get().draftScope !== frame.managerSessionId
+          const viewer = health === kit.HEALTH.live ? viewerOf(frame, viewingSessionId) : Object.freeze({ kind: V.none })
+          const usable = health === kit.HEALTH.live && readyFor(frame, viewer)
+          const switched = store.get().draftScope !== viewingSessionId
           const recover = !connected || switched
           connected = usable
-          if (!usable) return
-          lastEntries = entriesOf(frame, frame.managerSessionId)
+          if (!usable) {
+            // Only a live frame that no longer resolves this conversation's scope closes its window; a stale
+            // stream keeps the open window shown and locked behind StreamNotice until it recovers.
+            if (health === kit.HEALTH.live && viewer.kind === V.none && hadScope) { hadScope = false; if (store.get().open) store.set({ open: false }) }
+            return
+          }
+          hadScope = true
+          if (viewer.kind === V.subtree) store.setStorageScope(viewingSessionId)
+          lastEntries = entriesOf(frame, viewer)
           if (switched && store.get().draftScope !== null) finish()
-          // Rounds known held, and a close's rest, belong to the conversation left.
+          // This controller's first frame binds its store to its own viewing conversation.
           if (switched) { sweep = []; heldHere.clear() }
-          releaseAttachments(store.scope(frame.managerSessionId))
+          releaseAttachments(store.scope(viewingSessionId))
           releaseAttachments(store.follow(lastEntries))
           store.adopt(lastEntries)
           // A closed round the frame no longer names is over: its issuer moved on to a new round id.
-          const named = store.get().closedDecks.filter((deckId) => roundsOf(frame).some((round) => round.deckId === deckId))
+          const named = store.get().closedDecks.filter((deckId) => roundsOf(frame, viewer).some((round) => round.deckId === deckId))
           if (named.length !== store.get().closedDecks.length) store.set({ closedDecks: Object.freeze(named) })
           const state = store.get()
           // Nothing left to answer here (answered elsewhere, withdrawn): the window closes.
@@ -682,7 +718,7 @@ window.__ModuleLoader__.load({
           if (!state.pending) { if (recover) void closeNext(); return }
           // A second tab can end the round before this tab's close response arrives.
           // Do not block the new round on that response or close it by accident; the rest of the close goes on.
-          if (!state.pending.body && roundIdOf(frame, state.pending.sessionId) !== state.pending.deckId) {
+          if (!state.pending.body && roundIdOf(frame, state.pending.sessionId, viewer) !== state.pending.deckId) {
             store.set({ pending: null, finishing: false })
             void closeNext()
           } else if (recover && state.pending.close && !state.finishing) void retry()
@@ -694,12 +730,18 @@ window.__ModuleLoader__.load({
          */
         let readers = 0
         let release = null
+        /** Registers a mounted dock of this controller's viewing conversation while it follows the stream. */
         function hold() {
           readers += 1
-          if (readers === 1) { release = stream.subscribe(follow); follow() }
+          if (readers === 1) release = stream.subscribe(follow)
+          follow()
           return () => {
             readers -= 1
-            if (readers === 0) { release?.(); release = null; connected = false }
+            if (readers === 0) {
+              release?.(); release = null; connected = false
+              // A conversation that never resolved an owner scope (task dock) needs no retained controller.
+              if (!hadScope) evict?.()
+            }
           }
         }
 
@@ -713,8 +755,8 @@ window.__ModuleLoader__.load({
       }
 
       const useStore = (deck) => React.useSyncExternalStore(deck.store.subscribe, deck.store.get)
-      /** A mounted view keeps the deck following the frames (see `hold`). */
-      const useDeckSync = (deck) => React.useEffect(deck.hold, [])
+      /** A mounted view keeps its conversation's controller following the frames (see `hold`). */
+      const useDeckSync = (deck) => React.useEffect(() => deck.hold(), [deck])
       const useFrame = (deck) => React.useSyncExternalStore(deck.stream.subscribe, deck.stream.get)
       /** The entries in the deck's order, without the ones in flight. */
       const shownEntries = (deck, state, entries) => deck.visibleOrder(state).map((key) => entries.find((entry) => entry.key === key)).filter(Boolean)
@@ -873,7 +915,7 @@ window.__ModuleLoader__.load({
        * M1), whether the deck is `active` or not (R3-H2: a stale stream leaves the editor and its history mounted). A
        * send while a question card stays expanded on a stale stream (`own` but not `active`) is swallowed. This
        * composer is connected to the deck (deck.connect: `note`, its block's placeholder while an answer posts)
-       * whenever it is the manager's (`own`), live or stale (R3-H2): the draft binding and the undo fence it moves
+       * whenever it is this conversation's (`own`), live or stale (R3-H2): the draft binding and the undo fence it moves
        * (writeDraft) are local to DSH's editor and must follow a card switch on a stale stream too; only answering
        * needs the stream (`active`).
        */
@@ -900,7 +942,7 @@ window.__ModuleLoader__.load({
           /**
            * A send: swallowed while this composer's answer posts, even from a locked composer (the deck blocks it then,
            * H2, and DSH's primary button may show Stop: a click meant as a second send must neither send nor stop);
-           * else, one DSH would take while a question card is expanded in this (the manager's) conversation: its answer
+           * else, one DSH would take while a question card is expanded in this viewing conversation: its answer
            * while the deck is live, else swallowed (R3-H2: on a stale stream the expanded card stays shown, locked, and
            * a send there was meant for it; it must not reach the chat instead).
            */
@@ -976,15 +1018,23 @@ window.__ModuleLoader__.load({
 
       /**
        * The dock (v2 ①, v3 ⑤): closed, the pile line (the waiting count, the front's tag and title, three
-       * mini tabs); open, the answer window over the conversation. In the manager's conversation it always draws
-       * a hidden seat, from which it intercepts DSH's sends (useSendIntercept), open or closed, card or none.
+       * mini tabs); open, the answer window over the conversation. In a Fishball conversation in the deck's
+       * scope (main's or a Project's) it always draws a hidden seat, from which it intercepts DSH's sends
+       * (useSendIntercept), open or closed, card or none. A task conversation has no deck.
        */
-      function makePile(deck) {
-        const Window = makeWindow(deck)
+      function makePile(rootDeck) {
+        // WeakMap: an evicted task controller's cached Window type does not keep it alive.
+        const windows = new WeakMap()
+        /** The open-window component for one viewing conversation's controller (stable component type per controller). */
+        const windowFor = (deck) => {
+          let Window = windows.get(deck)
+          if (Window === undefined) { Window = makeWindow(deck); windows.set(deck, Window) }
+          return Window
+        }
         /** The closed pile's line, or null with nothing waiting and no sent note. */
-        function pileLine({ copy, lang, health, state, frame, shown, pile }) {
+        function pileLine(deck, { copy, lang, health, state, frame, shown, pile, viewer }) {
           // While expanded the sheet owns the live queue line and its controls, not the inert origin (Window).
-          const status = state.open ? null : queueLine(deck, { copy, frame, state, health })
+          const status = state.open ? null : queueLine(deck, { copy, frame, state, health, viewer })
           if (!shown.length && !status) return null
           const front = shown[0]
           return h('div', { className: kit.css.dock, [HOOK.pile]: true, [HOOK.stale]: health === kit.HEALTH.live ? undefined : health },
@@ -1003,10 +1053,14 @@ window.__ModuleLoader__.load({
             h('span', { className: C.chevron, 'aria-hidden': true }, h(Chevron, { way: 'up' }))) : null)
         }
         return function FishballAsks({ sessionId, renderSlot, inputActions, useInput }) {
+          const deck = rootDeck.forSession(sessionId)
+          const Window = windowFor(deck)
           const { lang, copy, frame, health, state, entries, shown } = useDeckView(deck, sessionId)
-          // Whether the stream can answer at all; a closed round locks only its own cards (the window's `locked`).
-          const live = health === kit.HEALTH.live && Boolean(frame.deckId)
-          const own = Boolean(sessionId) && sessionId === frame.managerSessionId
+          // Whether the stream can answer at all in this conversation's scope (main all / Project subtree / task none);
+          // a closed round locks only its own cards (the window's `locked`).
+          const viewer = viewerOf(frame, sessionId)
+          const own = viewer.kind !== V.none
+          const live = health === kit.HEALTH.live && readyFor(frame, viewer)
           // A new entry while the deck is closed lights the amber dot until it opens (v2 ①); never the
           // first frame of a newly shown conversation.
           const seen = React.useRef(null)
@@ -1024,7 +1078,7 @@ window.__ModuleLoader__.load({
           if (!own) return null
           // The same seat whatever is drawn beside it, so the interception's listeners stay where they are.
           return h(React.Fragment, null, h('span', { ref: setAnchor, hidden: true }),
-            state.open ? h(Window, { sessionId, renderSlot, composer, pileLine }) : pileLine({ copy, lang, health, state, frame, shown, pile }))
+            state.open ? h(Window, { sessionId, renderSlot, composer, pileLine: (args) => pileLine(deck, args) }) : pileLine(deck, { copy, lang, health, state, frame, shown, pile, viewer }))
         }
       }
 
@@ -1164,12 +1218,14 @@ window.__ModuleLoader__.load({
 
       // Only core's live frame counts accepted answers. A retry stays reachable even
       // when the last card has already left the frame or only passive rows remain.
-      function queueLine(deck, { copy, frame, state, health }) {
+      function queueLine(deck, { copy, frame, state, health, viewer }) {
         const { pending, finishing, closedDecks } = state
-        // Every issuer's held answers (C03): one line for the deck, whoever they answer.
-        const count = queuedOf(frame)
+        // Every issuer's held answers in this conversation's scope (C03): one line for the deck, whoever they answer.
+        const count = queuedOf(frame, viewer)
         const failed = failedOf(state)
-        const refresh = !frame.deckId && health === kit.HEALTH.live
+        // Main's round missing is the old refresh hint; a Project conversation's frame has no main deckId by
+        // design and its rounds live in `decks`, so it must not show the hint.
+        const refresh = viewer.kind === V.all && !frame.deckId && health === kit.HEALTH.live
         if (!count && !failed && !finishing && !refresh) return null
         const note = refresh ? copy.refresh : finishing ? copy.closing : failed ? (pending.body ? copy.uncertain : copy.closeFailed) : null
         return h('div', { className: C.sentLine, role: 'status', [HOOK.queued]: count },
@@ -1187,10 +1243,11 @@ window.__ModuleLoader__.load({
         /** `composer`: DSH's composer draft and whether DSH would take an edit now, as the pile's interception reads them. */
         return function FishballAskDeck({ sessionId, renderSlot, composer, pileLine }) {
           const { lang, labels, copy, frame, health, state, shown } = useDeckView(deck, sessionId)
-          // The manager moved to another conversation (history trim): this window closes; the pile there reopens it.
-          React.useEffect(() => { if (frame.managerSessionId != null && frame.managerSessionId !== sessionId) deck.store.set({ open: false }) }, [frame.managerSessionId, sessionId])
+          const viewer = viewerOf(frame, sessionId)
           const stale = health !== kit.HEALTH.live
-          const status = queueLine(deck, { copy, frame, state, health })
+          // Main's deck needs its own deckId; a Project conversation's frame has none and answers via its decks.
+          const ready = readyFor(frame, viewer)
+          const status = queueLine(deck, { copy, frame, state, health, viewer })
           const refs = { root: React.useRef(null), sheet: React.useRef(null), stack: React.useRef(null), ghosts: React.useRef(null), scroll: React.useRef(null),
             pile: React.useRef(null), outline: React.useRef(null), seal: React.useRef(null) }
           const [size, setSize] = React.useState(NO_SIZE)
@@ -1343,7 +1400,8 @@ window.__ModuleLoader__.load({
           const frontKey = front?.key
           // A closed round, or none named yet, locks only its own issuer's cards (C03): another issuer's card stays answerable.
           const roundLocked = front?.answerable === true && (!front.deckId || state.closedDecks.includes(front.deckId))
-          const locked = stale || state.closing || !frame.deckId || roundLocked || state.pending !== null || state.finishing
+          // A Project conversation has no main deckId: only its front card's own issuer round locks it (roundLocked).
+          const locked = stale || !ready || state.closing || roundLocked || state.pending !== null || state.finishing
           // A projected review owns a question slot; a contributed review uses the owner's chat.
           // Until the composer is rebound, never show the previous slot's draft on the new front.
           const text = deck.boundTo(front?.row ? ASKS_UI.home : frontKey) ? composer.draft : ''
@@ -1401,7 +1459,7 @@ window.__ModuleLoader__.load({
           }, [size])
           return h('div', { ref: refs.root, className: C.seat, [A.narrow]: narrow || undefined, [HOOK.deck]: true, [HOOK.stale]: stale ? health : undefined },
             front ? h('div', { className: C.origin, 'aria-hidden': true, inert: true },
-              pileLine({ copy, lang, health, state, frame, shown, pile: refs.pile })) : null,
+              pileLine({ copy, lang, health, state, frame, shown, pile: refs.pile, viewer })) : null,
             under ? h(Sleeve, { kind: front.kind, frame: under, refs }) : null,
             h('section', { ref: refs.sheet, className: C.sheet, [A.under]: under ? true : undefined, style: { height: size.height + 'px' }, 'aria-label': copy.waiting },
               h(kit.StreamNotice, { health, lang }),

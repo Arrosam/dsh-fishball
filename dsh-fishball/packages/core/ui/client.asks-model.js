@@ -17,6 +17,7 @@ window.__ModuleLoader__.load({
       const K = ASKS_UI.kinds
       const isOpenQuestion = (card) => card.state === ASKS_UI.openState && card.kind === ASKS_UI.questionKind
       const keyOf = (...parts) => JSON.stringify(parts)
+      const isText = (value) => typeof value === 'string' && value.trim() !== ''
       /** A card's title (ARCH §4.3): its first header, else its first question; shared by its entries. */
       const titleOf = (card) => card.questions.find((question) => question.header?.trim())?.header.trim() ?? card.questions[0]?.question ?? ''
       /**
@@ -31,43 +32,136 @@ window.__ModuleLoader__.load({
       const contributedRows = (rows) => (Array.isArray(rows) ? rows : [])
         .filter((row) => typeof row?.id === 'string' && typeof row.source === 'string' && typeof row.title === 'string')
 
+      const V = ASKS_UI.viewerScope
+      const F = V.frame
+      const FIELD = V.field
+      const ALL_SCOPE = Object.freeze({ kind: V.all })
+      const NONE_SCOPE = Object.freeze({ kind: V.none })
+      const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
       /**
-       * The issuer rounds `frame` names, each `{sessionId, taskId?, deckId, queuedCount}`: C02's `decks` (main's and each
-       * task's while it has a listed open question or held answers), plus main's round from the frame's own `deckId` and
-       * `queuedCount` when `decks` leaves it out (core names main's round even while it lists and holds nothing).
+       * Normalize a caller's viewer argument (core question-shape.js viewerScopeOf restated): a scope
+       * ({kind:'all'}, {kind:'subtree', projectId, projectIds}, {kind:'none'}) or a role identity
+       * ({role:'main'}, {role:'project', projectId, projectIds}, {role:'task'}). A subtree always
+       * includes its own Project id; anything unknown is the no-deck view.
        */
-      function roundsOf(frame) {
+      function viewerScopeOf(viewer) {
+        if (!isRecord(viewer)) return NONE_SCOPE
+        const projectId = isText(viewer[V.projectId]) ? viewer[V.projectId] : null
+        // Like core's viewerScopeOf: a named `kind` is authoritative (an unknown one is none, never a fallback to role).
+        const named = viewer[V.kind]
+        const kind = named !== undefined && named !== null
+          ? (named === V.all || named === V.subtree || named === V.none ? named : null)
+          : viewer[V.role] === V.roleMain ? V.all
+            : viewer[V.role] === V.roleTask ? V.none
+              : viewer[V.role] === V.roleProject || projectId !== null ? V.subtree : null
+        if (kind === V.all) return ALL_SCOPE
+        if (kind !== V.subtree || projectId === null) return NONE_SCOPE
+        const listed = Array.isArray(viewer[V.projectIds]) ? viewer[V.projectIds].filter(isText) : NO_LIST
+        return Object.freeze({ kind: V.subtree, [V.projectId]: projectId, [V.projectIds]: Object.freeze([...new Set([projectId, ...listed])]) })
+      }
+      /** Whether a card/row/round of owning Project `projectId` (undefined for main-issued, unscoped ones) is in `scope`. */
+      const scopeIncludes = (scope, projectId) => scope.kind === V.all
+        || (scope.kind === V.subtree && isText(projectId) && scope[V.projectIds].includes(projectId))
+      /**
+       * Q10 scope of viewing conversation `sessionId` in the global asks frame. Main's conversation is
+       * the all-cards scope. A Project conversation is its Project's subtree: the frame names its
+       * Project tree/session mapping (projects[] with {id, parent_project_id, projectSessionId}), or a
+       * viewers[sessionId] scope, and its Project id plus descendants are collected here. Every other
+       * Session (a task conversation) has no deck; the deck never guesses a Project from cards.
+       */
+      function viewerOf(frame, sessionId) {
+        if (!isRecord(frame) || !isText(sessionId)) return NONE_SCOPE
+        if (isText(frame.managerSessionId) && sessionId === frame.managerSessionId) return ALL_SCOPE
+        const viewers = frame[F.viewers]
+        if (isRecord(viewers) && Object.hasOwn(viewers, sessionId)) return viewerScopeOf(viewers[sessionId])
+        if (Array.isArray(viewers)) {
+          const hit = viewers.find((item) => isRecord(item) && item[FIELD.sessionId] === sessionId)
+          if (hit) return viewerScopeOf(hit[F.scope] ?? hit)
+        }
+        const projects = Array.isArray(frame[F.projects]) ? frame[F.projects].filter(isRecord) : NO_LIST
+        const bound = projects.find((project) => project[FIELD.projectSessionId] === sessionId || project[FIELD.sessionId] === sessionId)
+        const sessions = frame[F.projectSessions]
+        const mapped = isText(bound?.[FIELD.id]) ? bound[FIELD.id]
+          : isRecord(sessions) && isText(sessions[sessionId]) ? sessions[sessionId]
+            : Array.isArray(sessions)
+              ? sessions.find((item) => isRecord(item) && (item[FIELD.sessionId] === sessionId || item[FIELD.projectSessionId] === sessionId) && isText(item[FIELD.projectId]))?.[FIELD.projectId]
+              : null
+        if (!isText(mapped)) return NONE_SCOPE
+        const ids = new Set([mapped])
+        // Walk the frame's Project tree to include every descendant Project (own + descendants only).
+        for (let grew = true; grew;) {
+          grew = false
+          for (const project of projects) {
+            const id = project[FIELD.id]
+            const parent = project[FIELD.parentProjectId]
+            if (isText(id) && !ids.has(id) && isText(parent) && ids.has(parent)) {
+              ids.add(id)
+              grew = true
+            }
+          }
+        }
+        return Object.freeze({ kind: V.subtree, [V.projectId]: mapped, [V.projectIds]: Object.freeze([...ids]) })
+      }
+      /** Resolve a model argument: session id strings through viewerOf, scope objects through viewerScopeOf; omitted keeps `fallback`. */
+      function scopeOf(frame, viewer, fallback) {
+        if (viewer === undefined) return fallback
+        if (typeof viewer === 'string') return viewerOf(frame, viewer)
+        return viewerScopeOf(viewer)
+      }
+
+      /**
+       * The issuer rounds `frame` names, each `{sessionId, taskId?, projectId?, deckId, queuedCount}`: C02's `decks` (main's and each
+       * task's/Project's while it has a listed open question or held answers), plus main's round from the frame's own `deckId` and
+       * `queuedCount` when `decks` leaves it out (core names main's round even while it lists and holds nothing). With a `viewer`
+       * (scope or viewing session id) the rounds are filtered to that scope: main sees every round (including its own fallback), a
+       * Project conversation only its own Project's and descendants' rounds (main's round is never part of its scope), a task none.
+       * A Project conversation's frame may have no main `deckId` at all: its rounds come from `decks`.
+       */
+      function roundsOf(frame, viewer) {
         const decks = Array.isArray(frame?.decks) ? frame.decks : NO_LIST
         const main = frame?.managerSessionId
-        if (!main || !frame.deckId || decks.some((round) => round.sessionId === main)) return decks
-        return [...decks, Object.freeze({ sessionId: main, deckId: frame.deckId, queuedCount: frame.queuedCount ?? 0 })]
+        const rounds = !isText(main) || !isText(frame?.deckId) || decks.some((round) => round.sessionId === main)
+          ? decks
+          : [...decks, Object.freeze({ sessionId: main, deckId: frame.deckId, queuedCount: frame.queuedCount ?? 0 })]
+        const scope = scopeOf(frame, viewer, ALL_SCOPE)
+        if (scope.kind === V.all) return rounds
+        if (scope.kind !== V.subtree) return NO_LIST
+        return rounds.filter((round) => scopeIncludes(scope, round.projectId))
       }
       /**
        * The current round id of the issuing Session `sessionId` in `frame` (roundsOf), or null. A Session is one issuer
        * (core's issuerOfSession), so the Session alone finds its round.
        */
-      const roundIdOf = (frame, sessionId) => roundsOf(frame).find((round) => round.sessionId === sessionId)?.deckId ?? null
-      /** The answers `frame` says are held, over every issuer's round (the queue line's count). */
-      const queuedOf = (frame) => roundsOf(frame).reduce((sum, round) => sum + (Number.isSafeInteger(round.queuedCount) ? round.queuedCount : 0), 0)
+      const roundIdOf = (frame, sessionId, viewer) => roundsOf(frame, viewer).find((round) => round.sessionId === sessionId)?.deckId ?? null
+      /** The answers `frame` says are held, over every issuer's round in scope (the queue line's count). */
+      const queuedOf = (frame, viewer) => roundsOf(frame, viewer).reduce((sum, round) => sum + (Number.isSafeInteger(round.queuedCount) ? round.queuedCount : 0), 0)
 
       /**
-       * The deck's entries for `sessionId` (the manager's conversation only: the page's access rule), in arrival order:
-       * every pending question of every open card of every issuer the frame lists, main's and each task's (C03),
-       * then the contributed rows. An entry's `deckId` is its card's issuer's round (C02), the round its answer is posted
-       * and its close sent under, never the page's; null while the frame names no round for that issuer, when the card is
-       * shown but locked (the deck posts nothing without a round).
+       * The deck's entries for `viewer` (a viewing session id in the frame, or a scope object), in arrival order:
+       * every pending question of every open card in scope (Q10: main sees all cards of every issuer; a Project
+       * conversation sees its own Project and descendant Projects' Project-issued and task-issued cards), then the
+       * contributed rows in scope. An entry's `deckId` is its card's issuer's round (C02), the round its answer is
+       * posted and its close sent under, never the page's; null while the frame names no round for that issuer, when
+       * the card is shown but locked (the deck posts nothing without a round).
        */
-      function entriesOf(frame, sessionId) {
-        if (!sessionId || sessionId !== frame.managerSessionId) return []
-        // An issuer is main (this conversation's Session) or a task (a card naming its taskId, C01); a card of any other
-        // Session (a former manager's) is neither, as core lists none.
-        const cards = frame.cards.filter((card) => isOpenQuestion(card) && (card.sessionId === sessionId || typeof card.taskId === 'string'))
+      function entriesOf(frame, viewer) {
+        if (!isRecord(frame) || !Array.isArray(frame.cards)) return []
+        const scope = scopeOf(frame, viewer, NONE_SCOPE)
+        if (scope.kind === V.none) return []
+        const all = scope.kind === V.all
+        const rounds = roundsOf(frame, scope)
+        const deckIdOf = (sessionId) => rounds.find((round) => round.sessionId === sessionId)?.deckId ?? null
+        // An issuer is main (the frame's manager Session), a Project Session (a card naming its projectId), or a task
+        // (a card naming its taskId); a card of any other Session (a former manager's) is neither, as core lists none.
+        const cards = frame.cards.filter((card) => isOpenQuestion(card) && isText(card.sessionId)
+          && (card.sessionId === frame.managerSessionId || typeof card.taskId === 'string' || isText(card.projectId))
+          && (all || scopeIncludes(scope, card.projectId)))
           .sort((a, b) => a.askedAt - b.askedAt)
         const questions = cards.flatMap((card) => card.questions.map((question, index) => Object.freeze({
           key: keyOf(card.cardId, question.id), kind: kindOf(card, question), title: titleOf(card), card, question,
-          index, of: card.questions.length, answerable: true, deckId: roundIdOf(frame, card.sessionId),
+          index, of: card.questions.length, answerable: true, deckId: deckIdOf(card.sessionId),
         })))
-        const rows = contributedRows(frame.rows).map((row) => Object.freeze({
+        const rows = (all ? contributedRows(frame.rows) : contributedRows(frame.rows).filter((row) => scopeIncludes(scope, row.projectId))).map((row) => Object.freeze({
           key: keyOf(row.source, row.id), kind: K.review, title: row.title, row, index: 0, of: 1, answerable: false,
         }))
         return [...questions, ...rows]
@@ -504,7 +598,6 @@ window.__ModuleLoader__.load({
       }
       const strings = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string') : [])
       const without = (map, keys) => Object.fromEntries(Object.entries(map).filter(([key]) => !keys.includes(key)))
-      const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
       const S = ASKS_UI.storage
       const NO_LIST = Object.freeze([])
       const listOrNone = (list) => (list.length ? Object.freeze([...list]) : NO_LIST)
@@ -645,11 +738,15 @@ window.__ModuleLoader__.load({
        * draftKey identifies the active question, HOME (closed or a contributed row), or null after submission.
        * DSH owns that slot's current draft. Only inactive drafts live here, scoped to the same conversation.
        */
-      function deckStore() {
+      function deckStore(scope = null) {
+        // Main's conversation keeps the legacy tab keys (the existing contract); a Project conversation gets its own
+        // scoped open/order/returned keys through setStorageScope, so the two never share expanded card or order.
+        let keyScope = scope
+        const keys = () => (keyScope === null ? S : Object.freeze({ open: S.openOf(keyScope), order: S.orderOf(keyScope), adopted: S.adoptedOf(keyScope), openValue: S.openValue }))
         let state = Object.freeze({
-          open: readRaw(S.open) === S.openValue,
+          open: readRaw(keys().open) === keys().openValue,
           // Kept with `open` so a reload expands the same card (expandedKeyOf); `follow` prunes gone keys.
-          order: Object.freeze(strings(readJson(S.order, []))),
+          order: Object.freeze(strings(readJson(keys().order, []))),
           sending: Object.freeze([]),
           pending: null,
           finishing: false,
@@ -665,13 +762,13 @@ window.__ModuleLoader__.load({
           refused: Object.freeze({}),
           arrived: 0,
           motion: null,
-          // The conversation whose composer the binding describes (null until a live frame names the manager's).
+          // The viewing conversation whose composer the binding describes (null until a live frame scopes it: main's or a Project's).
           draftScope: null,
           ...NO_BINDING,
         })
         const listeners = new Set()
         let motionSeq = 0
-        // The manager may move before the previous conversation's input remounts. Its HOME files still belong to it.
+        // A conversation's input may remount while its deck controller persists. Its HOME files still belong to it.
         const parked = new Map()
         function binding(scope, saved = readBinding(scope)) {
           const home = parked.get(scope) ?? saved.home
@@ -680,8 +777,9 @@ window.__ModuleLoader__.load({
         }
         function set(patch) {
           const next = Object.freeze({ ...state, ...patch })
-          if (next.open !== state.open) write(S.open, next.open ? S.openValue : null)
-          if (next.order !== state.order) write(S.order, next.order.length ? JSON.stringify(next.order) : null)
+          const storeKeys = keys()
+          if (next.open !== state.open) write(storeKeys.open, next.open ? storeKeys.openValue : null)
+          if (next.order !== state.order) write(storeKeys.order, next.order.length ? JSON.stringify(next.order) : null)
           // A binding read for a new scope (`scope`) is stored already; a change within one is written to it.
           const rebound = next.draftKey !== state.draftKey || next.drafts !== state.drafts || next.chosen !== state.chosen
           if (rebound && next.draftScope !== null && next.draftScope === state.draftScope) writeBinding(next.draftScope, next)
@@ -695,6 +793,13 @@ window.__ModuleLoader__.load({
           get: () => state,
           subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
           set,
+          /** A Project conversation moves to its own persisted view-state keys (its store lives for that conversation only). */
+          setStorageScope(nextScope) {
+            if (nextScope === keyScope) return
+            keyScope = nextScope
+            const storeKeys = keys()
+            set({ open: readRaw(storeKeys.open) === storeKeys.openValue, order: Object.freeze(strings(readJson(storeKeys.order, []))) })
+          },
           /** A change with an animation for the window (`motion` = {kind, ...}). */
           move(patch, motion) { set({ ...patch, motion: Object.freeze({ ...motion, seq: ++motionSeq }) }) },
           /**
@@ -732,7 +837,7 @@ window.__ModuleLoader__.load({
             return goneIds
           },
           /**
-           * The binding now describes the composer of conversation `sessionId` (the manager's): another conversation
+            * The binding now describes the composer of viewing conversation `sessionId` (main's or a Project's): another conversation
            * reads its own stored binding (M2: one per composer, as DSH keeps one draft per conversation). Returns the
            * attachment ids of the drafts kept for the conversation left (the caller releases them: their cards are
            * no longer the deck's, and a reload would not keep them either).
@@ -746,7 +851,7 @@ window.__ModuleLoader__.load({
               closedDecks: NO_LIST, finishing: false, posting: null, refused: Object.freeze({}), sending: NO_LIST })
             return left
           },
-          /** A conversation that lost the manager can no longer display or answer its old card. */
+          /** A conversation that lost its deck scope can no longer display or answer its old card. */
           restoreHome(sessionId, current) {
             if (sessionId === state.draftScope) return null
             const saved = readBinding(sessionId)
@@ -792,12 +897,12 @@ window.__ModuleLoader__.load({
            * again, each return once (its returnedAt); the card then shows why (refusalOf).
            */
           adopt(entries) {
-            const adopted = new Set(readJson(S.adopted, []).filter?.((key) => typeof key === 'string') ?? [])
+            const adopted = new Set(readJson(keys().adopted, []).filter?.((key) => typeof key === 'string') ?? [])
             const current = entries.filter((entry) => entry.answerable).flatMap((entry) => (entry.card.returnedAnswers ?? [])
               .filter((item) => item.id === entry.question.id)
               .map((item) => ({ entry, item, key: keyOf(entry.card.sessionId, entry.key, item.returnedAt) })))
             const fresh = current.filter(({ key }) => !adopted.has(key))
-            write(S.adopted, current.length ? JSON.stringify(current.map(({ key }) => key)) : null)
+            write(keys().adopted, current.length ? JSON.stringify(current.map(({ key }) => key)) : null)
             if (fresh.length === 0) return
             const drafts = { ...state.drafts }
             for (const { entry, item } of fresh) {
@@ -811,7 +916,7 @@ window.__ModuleLoader__.load({
       }
 
       return {
-        entriesOf, roundsOf, roundIdOf, queuedOf, pickedOf, pickChoice, holdsChoice, lapsedChoice, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, answersAlike, refusalOf, heldOf, plainOf, visibleOrderOf, expandedKeyOf,
+        entriesOf, viewerOf, viewerScopeOf, roundsOf, roundIdOf, queuedOf, pickedOf, pickChoice, holdsChoice, lapsedChoice, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, answersAlike, refusalOf, heldOf, plainOf, visibleOrderOf, expandedKeyOf,
         reconcileOrder, rotated, stackGeometry, contextPieces, deckStore, draftOf, composerDraftOf, documentOf, markFree, EMPTY_DRAFT,
       }
     }
