@@ -195,6 +195,7 @@ export function createProjectService({ board, closes, scheduler, instance }) {
     }
     const pss = projectSessionsCapability()
     if (typeof pss?.ensure !== 'function') {
+      await settleHandoffFailure(projectId, sessionId, requestId, CODE.projectSessionUnavailable)
       return projectAnswer(projectId, { ok: false, code: CODE.projectSessionUnavailable })
     }
     try {
@@ -469,7 +470,11 @@ export function createProjectService({ board, closes, scheduler, instance }) {
     if (!isRecord(result) || result.ok !== true) throw refusalFrom(result, CODE.projectSessionUnavailable)
   }
 
-  /** A failed Project-session archive before any task mutation releases the claim, so a retry can start clean. */
+  /**
+   * A failed Project-session archive releases the claim only when no task mutation has been recorded yet
+   * (the archive runs before the first close). Once tasks/sessions are recorded, the claim must stay for
+   * recovery so their outcomes and the old confirm token are not lost.
+   */
   async function releaseDeletionClaim(claim) {
     await closes.enqueue(() => board.change((doc) => {
       if (doc.deletion?.operation_id !== claim.operation_id) return {}
@@ -481,7 +486,8 @@ export function createProjectService({ board, closes, scheduler, instance }) {
    * Archive removed Project sessions, close every claimed task through the shared close, then finalize
    * in one commit. Each task's outcomes are recorded with its close, so a restart closes the rest and
    * reports an interrupted one's ended bindings as `unknown` rather than repeating a remote effect.
-   * A Project-session archive failure before any close releases the claim and surfaces the refusal.
+   * A Project-session archive failure before any close releases the claim and surfaces the refusal;
+   * after a recorded task close/session outcome the claim stays for recovery and the refusal propagates.
    */
   async function finishDeletion() {
     const claim = board.read().deletion
@@ -489,7 +495,8 @@ export function createProjectService({ board, closes, scheduler, instance }) {
     try {
       await archiveRemovedProjectSessions(claim)
     } catch (error) {
-      await releaseDeletionClaim(claim)
+      const mutated = (claim.closed?.length ?? 0) > 0 || (claim.sessions?.length ?? 0) > 0
+      if (!mutated) await releaseDeletionClaim(claim)
       throw error
     }
     const unhold = claim.task_ids.map((taskId) => scheduler.hold(taskId))
