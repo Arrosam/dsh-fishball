@@ -73,7 +73,14 @@ export async function openTb2b(t, { projects, doc, withProjectCallback = true, h
   const initial = doc ?? docWithProjects(projects)
   const store = await memoryBoardStore(clone(initial), () => TB2B.caps)
   let at = START
-  let seq = 0
+  // Core sequence numbers are durable and monotonic: a restarted world continues above every
+  // admission/lastSeq already persisted in the snapshot, so a new admission never collides with
+  // the inherited admission it is replacing (which would re-trigger recovery on the next derive).
+  const persistedSeq = Math.max(0, ...Object.values(initial.wakes ?? {}).flatMap((wake) => [
+    Number.isSafeInteger(wake?.admission) ? wake.admission : 0,
+    Number.isSafeInteger(wake?.lastSeq) ? wake.lastSeq : 0,
+  ]))
+  let seq = persistedSeq
   const mainCalls = []
   const notices = []
   const projectCalls = []

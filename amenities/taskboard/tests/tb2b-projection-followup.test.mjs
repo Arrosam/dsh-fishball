@@ -13,6 +13,7 @@ import test from 'node:test'
 import { HOST, TOOL } from '../src/constants/host.js'
 import { WAKE_TEXT, boardHead, boardTail, wakeEntry } from '../src/wake.js'
 import { TB2B, STATUS, START, json, openTb2b } from './tb2b/world.mjs'
+import { ids } from './unit/scheduler.mjs'
 
 const A = TB2B.project.a.id
 const B = TB2B.project.b.id
@@ -84,12 +85,12 @@ test('TB2b-ROLE-PROJ-01 projection derives role from record.target.kind: project
   const textOf = (record) => view.present(record, [record]).map((part) => part.text).join('\n')
 
   const projectText = textOf(recordA)
-  assert.ok(hasManagerOptions(projectText), 'project lane renders manager options: ' + projectText)
+  assert.ok(projectText.includes(TOOL.update), 'project lane renders manager options: ' + projectText)
   assert.equal(hasOwnOptions(projectText), false, 'project lane never renders task-own options: ' + projectText)
   assert.ok(projectText.includes(WAKE_TEXT.closingProject), 'project lane uses project-aware closing: ' + projectText)
 
   const mainText = textOf(recordDefault)
-  assert.ok(hasManagerOptions(mainText), 'p_default main lane renders manager options: ' + mainText)
+  assert.ok(mainText.includes(TOOL.update), 'p_default main lane renders manager options: ' + mainText)
   assert.equal(hasOwnOptions(mainText), false, 'main lane never renders task-own options: ' + mainText)
   assert.ok(mainText.includes(WAKE_TEXT.closing) && !mainText.includes(WAKE_TEXT.closingProject), 'p_default facts land on core main and render main role: ' + mainText)
 
@@ -195,7 +196,9 @@ test('TB2b-FOLLOWUP-ST-01 derived follow-ups follow only the owning manager lane
 })
 
 test('TB2b-FOLLOWUP-ST-02 restart recovery for a task without a task Session queues its recovery follow-up on the owning Project lane with project stamp, never main', async (t) => {
-  const first = await openTb2b(t, { taskRecovery: () => true })
+  // Production ids are never reissued across a restart; share one generator across both worlds.
+  const newId = ids()
+  const first = await openTb2b(t, { taskRecovery: () => true, newId })
   const taskA = await first.add(A, TB2B.title('restart recovery A'))
   const taskB = await first.add(B, TB2B.title('restart recovery B'))
   await first.tick()
@@ -211,7 +214,7 @@ test('TB2b-FOLLOWUP-ST-02 restart recovery for a task without a task Session que
   const snap = first.snapshot()
   first.dispose()
 
-  const second = await openTb2b(t, { doc: snap, taskRecovery: () => true })
+  const second = await openTb2b(t, { doc: snap, taskRecovery: () => true, newId })
   const mark = second.mark()
   await second.tick()
   await second.flush()

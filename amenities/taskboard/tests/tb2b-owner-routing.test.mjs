@@ -15,6 +15,7 @@ import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { COMPLETION, SCHEDULE } from '../src/constants/scheduling.js'
 import { STATUS, TB2B, json, openTb2b } from './tb2b/world.mjs'
+import { ids } from './unit/scheduler.mjs'
 
 const A = TB2B.project.a.id
 const P_DEFAULT = TB2B.defaultProject
@@ -253,7 +254,8 @@ test('TB2b-OWNER-DT-05 reopen instruction: legacy task without task Session goes
 })
 
 test('TB2b-OWNER-ST-01 interrupted final approval keeps completion pending and unpublished; recovery settles once and publishes one completion to the owning Project, no duplicate on replay', async (t) => {
-  const first = await openTb2b(t)
+  const newId = ids()
+  const first = await openTb2b(t, { newId })
   const task = await first.add(A, TB2B.title('recover completion A'))
   await first.bindTask(task, TB2B.taskSession('recover'))
   const reviewId = await first.fileReview(task)
@@ -286,7 +288,7 @@ test('TB2b-OWNER-ST-01 interrupted final approval keeps completion pending and u
   first.dispose()
 
   // Restart on the persisted document with a working archive: recovery settles and publishes exactly once.
-  const second = await openTb2b(t, { doc: snap })
+  const second = await openTb2b(t, { doc: snap, newId })
   const mark = second.mark()
   await second.recoverClose()
   await second.flush()

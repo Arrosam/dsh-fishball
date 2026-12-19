@@ -58,9 +58,12 @@ function fakeCore() {
   const core = {
     calls,
     manager: { async enqueueWake(input) { calls.main.push(JSON.parse(JSON.stringify(input))) } },
-    async enqueueForTask(taskId, input) { calls.task.push({ taskId, events: JSON.parse(JSON.stringify(input)) }) },
+    async enqueueForTask(taskId, input) {
+      // The publisher passes one event object per task publication (an array is tolerated too).
+      calls.task.push({ taskId, events: JSON.parse(JSON.stringify(Array.isArray(input) ? input : [input])) })
+    },
     async enqueueForProject(projectId, input, taskId) {
-      calls.project.push({ projectId, taskId, events: JSON.parse(JSON.stringify(input)) })
+      calls.project.push({ projectId, taskId, events: JSON.parse(JSON.stringify(Array.isArray(input) ? input : [input])) })
     },
     changed(current) { view = current },
     view: () => view,

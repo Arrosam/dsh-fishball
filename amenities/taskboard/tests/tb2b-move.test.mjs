@@ -59,7 +59,8 @@ test('TB2b-MOVE-DT-01 moving A -> B withdraws old Project, removes old-A manager
   // (b) old-Project manager facts for the task are gone from the board document
   assert.deepEqual(projectFactsFor(after, A, task), [], 'old-A manager facts removed from document: ' + json(after.facts))
   // (c) destination fact: one named move fact addressed to B, taskIds [taskId], wake true
-  const movedFactKey = boardContext.movedNoticeId({ id: task, project_id: B })
+  // The move notice id includes the committed task's destination and version (the move commit bumped it).
+  const movedFactKey = boardContext.movedNoticeId(w.task(task))
   const bCalls = w.since(mark).projectCalls.filter((call) => call.projectId === B)
   const movedEvents = bCalls.flatMap((call) => call.events.map((event) => ({ call, event }))).filter(({ event }) => event.payloadRef?.taskIds?.includes(task))
   assert.equal(movedEvents.length, 1, 'exactly one destination fact published for the move: ' + json(w.since(mark).projectCalls))
@@ -168,10 +169,13 @@ test('TB2b-MOVE-UNIT-01 pure withMovedTaskFacts is idempotent, removes old facts
   const plain = await w.add(A, TB2B.title('helper plain'))
   const bound = await w.add(A, TB2B.title('helper bound'))
   await w.bindTask(bound, TB2B.taskSession('helper-bound'))
-  // Build a document fixture: manager wake for plain in A; task-lane wake/instruction/fact for bound.
+  // Build a document fixture shaped like the committed move: project_id, version and updatedAt already moved.
+  const at = START + 5_000
   const base = clone(w.doc())
+  base.tasks = base.tasks.map((task) => (task.id === plain
+    ? { ...task, project_id: B, version: task.version + 1, updatedAt: at }
+    : task))
   const taskPlain = base.tasks.find((task) => task.id === plain)
-  base.tasks = base.tasks.map((task) => (task.id === plain ? { ...task, project_id: B } : task))
   const taskBound = base.tasks.find((task) => task.id === bound)
   base.wakes = {
     ...base.wakes,
@@ -185,7 +189,6 @@ test('TB2b-MOVE-UNIT-01 pure withMovedTaskFacts is idempotent, removes old facts
     n_task_bound: { noticeId: 'n_task_bound', taskIds: [bound], wake: true, text: 'task fact', recipient: 'task' },
     n_other_task: { noticeId: 'n_other_task', taskIds: ['t_fbtest_other'], wake: true, text: 'other task old A', recipient: 'project', projectId: A },
   }
-  const at = START + 5_000
   const result = withMovedTaskFacts(base, plain, A, at, ids())
   const moved = result?.doc ?? result
   assert.equal(moved.tasks.find((task) => task.id === plain).project_id, B, 'task stays in its destination Project')
@@ -194,15 +197,16 @@ test('TB2b-MOVE-UNIT-01 pure withMovedTaskFacts is idempotent, removes old facts
   assert.equal(countOf(facts, (f) => f.noticeId === 'n_old_a_bound'), 1, 'old-A manager fact for another task in A stays untouched')
   assert.equal(countOf(facts, (f) => f.noticeId === 'n_other_task'), 1, 'unrelated task fact stays untouched')
   assert.equal(countOf(facts, (f) => f.noticeId === 'n_task_bound'), 1, 'task-lane fact survives')
-  const destinationKey = movedNoticeId(taskPlain)
-  const destination = facts.filter((f) => f.noticeId === destinationKey)
+  const movedPlain = moved.tasks.find((task) => task.id === plain)
+  const destination = facts.filter((f) => f.recipient === 'project' && f.projectId === B && (f.taskIds ?? []).includes(plain))
   assert.equal(destination.length, 1, 'one destination fact recorded: ' + json(facts))
   const dest = destination[0]
+  const destinationKey = dest.noticeId
+  assert.equal(destinationKey, movedNoticeId(movedPlain), 'destination uses movedNoticeId(moved task)')
   assert.equal(dest.recipient, 'project', 'destination addressed project')
   assert.equal(dest.projectId, B, 'destination addressed to new Project')
   assert.deepEqual(dest.taskIds, [plain], 'destination names moved task')
   assert.equal(dest.wake, true, 'destination wakes destination manager')
-  assert.equal(dest.noticeId, destinationKey, 'destination uses movedNoticeId(task)')
   assert.ok(String(dest.text ?? '').includes(plain) || typeof WAKE_TEXT.moved === 'function', 'destination fact carries moved notice text')
   assert.equal(moved.wakes[plain].recipient, 'project', 'manager wake repointed')
   assert.equal(moved.wakes[plain].projectId, B, 'manager wake projectId updated to B')
@@ -214,7 +218,8 @@ test('TB2b-MOVE-UNIT-01 pure withMovedTaskFacts is idempotent, removes old facts
   // Idempotent: applying the helper again (same task/from) never duplicates the destination fact.
   const secondResult = withMovedTaskFacts(moved, plain, A, at + 1_000, ids())
   const twice = secondResult?.doc ?? secondResult
-  const destinationTwice = Object.values(twice.facts).filter((f) => f.noticeId === destinationKey || (f.taskIds ?? []).includes(plain) && f.recipient === 'project' && f.projectId === B)
+  const destinationTwice = Object.values(twice.facts).filter((f) => f.recipient === 'project' && f.projectId === B && (f.taskIds ?? []).includes(plain))
   assert.equal(destinationTwice.length, 1, 'destination fact not duplicated when invoked twice: ' + json(Object.values(twice.facts)))
+  assert.equal(destinationTwice[0].noticeId, destinationKey, 'destination key stable across a retry')
   assert.equal(Object.values(twice.facts).filter((f) => f.recipient === 'project' && f.projectId === A && (f.taskIds ?? []).includes(plain)).length, 0, 'no stale old-A fact resurrected')
 })
