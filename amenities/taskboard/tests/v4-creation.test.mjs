@@ -59,7 +59,7 @@ const DECISIONS = Object.freeze([
   ['kind work', { status: STATUS.inProgress, kind: KIND.work }, null],
   // Updated, A01: taskboard_add creates watching cards; a watching kind needs status watching.
   ['kind watching, status in_progress', { status: STATUS.inProgress, kind: KIND.watching }, CODE.initialNotAllowed, 'tasks[0].status'],
-  ['kind watching, status watching', { status: STATUS.watching, kind: KIND.watching }, null],
+  ['kind watching, status watching without schema:2 watch', { status: STATUS.watching, kind: KIND.watching }, CODE.invalidInput, 'tasks[0].watch'],
 ])
 row(world, 'TB4-CR-DT-01', 'status × block × kind', 'decision table: ' + DECISIONS.map(([l, , c]) => l + ' → ' + (c ?? 'created')).join('; ') + '; every refusal is whole and writes nothing; a created task is of the given kind (work when omitted) in the given status, a watching one unarmed', async (tb) => {
   await inputs(DECISIONS, async (label, item, code, field) => {

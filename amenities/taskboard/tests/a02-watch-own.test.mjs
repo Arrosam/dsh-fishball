@@ -154,7 +154,11 @@ function ownPort(w, taskId, sessionId = DATA.session(taskId)) {
 }
 /** A new card (watching unless extra says otherwise) bound to its own task Session; answers its port. */
 async function ownCard(w, label, extra = { kind: KIND.watching, status: STATUS.watching }) {
-  const id = await w.addOne('fbtest a02 ' + label, extra)
+  let id
+  if (extra.kind === KIND.watching) {
+    const seeded = await w.legacyWatching('fbtest a02 ' + label, { note: extra.note })
+    id = seeded.task.id
+  } else id = await w.addOne('fbtest a02 ' + label, extra)
   const bound = await w.service.taskPort.bindTaskSession({ taskId: id, taskSessionId: DATA.session(id) })
   assert.equal(bound?.ok, true, 'precondition: bound to its own Session: ' + json(bound))
   await w.stop()
@@ -451,7 +455,7 @@ test('A02-U10 DT binding: the identity names the card but its latest persisted b
   await refusedUnit(w, intruder, ownArgs(A, timer(DATA.minuteMs)), A02.code.notOwned)
   assert.equal(armOf(w.task(A.id), w.doc().watchHooks), keep, 'A unchanged')
 
-  const unboundId = await w.addOne('fbtest a02 unbound', { kind: KIND.watching, status: STATUS.watching })
+  const unboundId = (await w.legacyWatching('fbtest a02 unbound')).task.id
   await w.stop()
   const unbound = ownPort(w, unboundId)
   await refusedUnit(w, unbound, ownArgs(unbound, timer(DATA.minuteMs)), A02.code.notOwned)
@@ -476,7 +480,8 @@ const world = sharedWorld('tb-a02', { env: DATA.worldEnv })
 
 /** A watching card made by main's taskboard_add, bound to a new task Session as core makes one: {id, session}. */
 async function watchingTask(tb, label) {
-  const id = (await tb.ok(TOOL.add, { tasks: [{ ...WORK_BRIEF, title: FIXTURE.title(label), kind: SYS_KIND.watching, status: SYS_STATUS.watching }] })).created[0].id
+  // Legacy armed-engine fixture: new watching cards are scheduled v2 and taskboard_add refuses legacy arms.
+  const id = await tb.seedLegacyWatching({ title: FIXTURE.title(label), goal: WORK_BRIEF.goal, criteria: WORK_BRIEF.criteria, background: WORK_BRIEF.background })
   return { id, session: await taskSession(tb, id) }
 }
 async function taskSession(tb, taskId) {

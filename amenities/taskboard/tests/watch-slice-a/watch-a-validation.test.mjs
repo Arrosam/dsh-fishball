@@ -83,7 +83,7 @@ test('validateWatchInput validates source references and connected read-only ava
     expectRefusal(() => validate(validInput({ lookIn: { sources: [ref] } })), { code: 'invalid-input', field: 'watch.lookIn.sources[0]' }, label)
   }
   assert.equal(sourceHealthOf('gmail:personal'), 'available')
-  assert.equal(sourceHealthOf('gmail:other'), 'available')
+  assert.equal(sourceHealthOf('gmail:other'), 'missing')
   assert.equal(sourceHealthOf('slack:workspace'), 'unavailable')
   assert.equal(sourceHealthOf('calendar:primary'), 'unavailable')
   assert.equal(sourceHealthOf('unknown:thing'), 'unclassified')

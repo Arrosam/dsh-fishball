@@ -204,7 +204,7 @@ test('finish unavailable is an error run: no notification, no firstReplyAt, life
 
 test('finish refuses source-not-selected, coverage-incomplete, invalid, unknown-watch, paused and stopped states without committing a run', async (t) => {
   {
-    const h = await coordinatorHarness(t)
+    const h = await coordinatorHarness(t, { coordinatorOptions: { sourceHealth: (id) => (id.startsWith('gmail:') ? 'available' : 'unavailable') } })
     const a = await activeWatch(h, { input: makeWatchInput({ lookIn: { sources: ['gmail:personal', 'gmail:work'], guidance: 'Search both' } }) })
     const sourceRefused = await h.coordinator.finish(a.request(foundResult({ source: 'slack:workspace' })))
     assert.equal(sourceRefused.ok, false)

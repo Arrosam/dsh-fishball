@@ -149,7 +149,19 @@ export class Taskboard {
    * taskboard_add of one task into `project` (an ID or exact path; omitted: Default). v4: a status is required; this
    * helper sends in_progress (work started now, which wakes Fishball while no session runs) unless `extra.status` is given.
    */
-  async addOne(title, extra = {}, project) { return (await this.ok(TOOL.add, { ...opt('project', project), tasks: [{ ...WORK_BRIEF, title, status: STATUS.inProgress, ...extra }] })).created[0].id }
+  async addOne(title, extra = {}, project) {
+    // Watch redesign: legacy schema-less watching cards can no longer be created by taskboard_add; tests of the
+    // existing armed legacy engine seed the card as a stored-board fixture instead.
+    if (extra.kind === KIND.watching) return this.seedLegacyWatching({ ...extra, title, ...opt('project', project) })
+    return (await this.ok(TOOL.add, { ...opt('project', project), tasks: [{ ...WORK_BRIEF, title, status: STATUS.inProgress, ...extra }] })).created[0].id
+  }
+  /** Seeds one legacy schema-less watching card in the stored board (fixture precondition; no tool creates one). */
+  async seedLegacyWatching(fields) {
+    const out = await this.call('boardSeedLegacyWatching', fields)
+    assert.equal(out?.ok, true, 'precondition: seeded legacy watching card: ' + json(out))
+    await until(async () => Boolean(await this.task(out.task.id)), WAIT.untilMs, WAIT.pollMs)
+    return out.task.id
+  }
   /** v4: a quiet work task: created blocked on a pending time hook (AUTHORED.block; `extra.block` replaces it). */
   addBlocked(title, extra = {}, project) { return this.addOne(title, { status: STATUS.blocked, block: AUTHORED.block, ...extra }, project) }
   /**
@@ -162,10 +174,10 @@ export class Taskboard {
    */
   async watchTask(task, { output = WATCH.armedOutput(task.title + ' hook'), sourceTaskId } = {}) {
     const { project, ...fields } = task
-    const added = await this.ok(TOOL.add, { ...opt('project', project), tasks: [{ ...WORK_BRIEF, ...fields, kind: KIND.watching, status: STATUS.watching }] })
-    const id = added.created[0].id
-    const out = await this.rearmByHook(id, { output, sourceTaskId })
-    return { ...out, id }
+    const out = await this.call('boardSeedLegacyWatching', { ...fields, ...opt('project', project), output, ...opt('sourceTaskId', sourceTaskId) })
+    assert.equal(out?.ok, true, 'precondition: seeded legacy watching card and arm: ' + json(out))
+    await until(async () => Boolean(await this.task(out.task.id)), WAIT.untilMs, WAIT.pollMs)
+    return { ...out, id: out.task.id }
   }
   /**
    * v4: the watching task `taskId` re-armed with a new hook from `output`, or with the saved `hookId`. Updated, A02:

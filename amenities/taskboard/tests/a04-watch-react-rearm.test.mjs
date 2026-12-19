@@ -451,11 +451,12 @@ test("A04-ST re-arm decision table: after the fire main's re-arm is refused task
   await w.observeTargets()
   const fired = await cardText(w, A.id)
   assert.deepEqual([fired.status, fired.watch?.state, fired.watch?.id], [STATUS.watching, WATCH_STATE.fired, arm1.id], 'precondition: fired')
-  const keep = { version: fired.version, watch: fired.watch, hooks: storedHooks(w).length }
+  const rawArm = (view) => ({ id: view.id, hookId: view.hookId, title: view.title, kind: view.kind, state: view.state, dueAt: view.dueAt, firedAt: view.firedAt, evidence: view.evidence })
+  const keep = { version: fired.version, view: fired.watch, raw: storedCard(w, A.id).watch, hooks: storedHooks(w).length }
   const mark = w.mark()
   const unchanged = async (label) => {
     const card = await cardText(w, A.id)
-    assert.deepEqual([card.version, card.watch, storedCard(w, A.id).watch], [keep.version, keep.watch, keep.watch], label + ': the fired card is unchanged')
+    assert.deepEqual([card.version, rawArm(card.watch), storedCard(w, A.id).watch], [keep.version, rawArm(keep.view), keep.raw], label + ': the fired card is unchanged')
     assert.equal(storedHooks(w).length, keep.hooks, label + ': no definition saved')
     const s = w.since(mark)
     assert.deepEqual([s.lanes, s.mainEvents], [[], []], label + ': nothing published: ' + show(s))

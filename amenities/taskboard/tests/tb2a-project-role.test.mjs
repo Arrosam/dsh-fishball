@@ -70,7 +70,7 @@ function fixtureDoc({ withTasks = true } = {}) {
 }
 
 const REQUIRED_PROJECT_TOOLS = Object.freeze([
-  T.read, T.add, T.update, T.append, T.attach, T.detach, T.procedure, T.step,
+  T.read, T.add, T.update, T.append, T.attach, T.detach, T.procedure, T.step, T.watchPause, T.watchResume, T.watchConvert,
 ].sort())
 const OPTIONAL_PROJECT_REFUSALS = Object.freeze([T.project, T.writeWatchHook])
 

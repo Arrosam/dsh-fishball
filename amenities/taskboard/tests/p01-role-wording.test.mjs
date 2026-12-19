@@ -142,7 +142,7 @@ caseTest('P01-TB-SYS-ROLES', 'main guide, contexts, descriptions and wakes are r
   assert.equal(JSON.stringify(await tb.task(b)).includes(markB), true, 'precondition: B card holds the marker')
 
   // Main wake for an unarmed watching task with no own Session: main's remaining options, never a re-arm.
-  const w = (await tb.ok(TOOL.add, { tasks: [{ ...WORK_BRIEF, title: FIXTURE.title('p01 W unarmed'), kind: KIND.watching, status: STATUS.watching }] })).created[0].id
+  const w = await tb.seedLegacyWatching({ ...WORK_BRIEF, title: FIXTURE.title('p01 W unarmed') })
   await tb.call('coreTargetsNotify')
   await tb.quiet()
   const wake = (await tb.wakes()).findLast((n) => String(n.text).includes(w))

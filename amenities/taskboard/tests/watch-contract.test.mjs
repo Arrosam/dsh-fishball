@@ -971,8 +971,6 @@ test('registerWatchRoutes registers the two owner POST watch routes and returns 
       },
     },
   }
-    },
-  }
   const bound = { watchPause() { return { ok: true } }, watchResume() { return { ok: true } } }
   const dispose = registerWatchRoutes(ctx, { service: () => bound, models: async () => [], onBoard: () => () => {} })
   assert.equal(typeof dispose, 'function')

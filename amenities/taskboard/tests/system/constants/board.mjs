@@ -20,8 +20,10 @@ export const TOOL = Object.freeze({
   append: 'taskboard_append',
   /** PS1/TB2a: no longer mounted on main; kept for the rows asserting its absence or the Project refusal. */
   writeWatchHook: 'taskboard_write_watch_hook',
+  /** Watch redesign: manager owner-intent tools mounted for main and Project sessions. */
+  watchPause: 'taskboard_watch_pause', watchResume: 'taskboard_watch_resume', watchConvert: 'taskboard_watch_convert',
 })
-/** Main's eleven mounted tools (TB2a: taskboard_project_message replaces main's taskboard_write_watch_hook). */
+/** Main's mounted tools (TB2a + Watch redesign's pause/resume/convert; taskboard_project_message replaces taskboard_write_watch_hook). */
 export const TOOLS = Object.freeze(Object.values(TOOL).filter((name) => name !== TOOL.writeWatchHook))
 export const AUTHORED = Object.freeze({
   block: Object.freeze({ reason: 'Wait for the fixture deadline', hook: Object.freeze({ kind: 'time', at: '2099-01-01T00:00:00Z' }) }),

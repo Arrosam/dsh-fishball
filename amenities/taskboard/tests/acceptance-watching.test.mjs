@@ -42,13 +42,13 @@ row(world, 'TBPICK-WATCH-ST', 'write → fire → re-arm', '(updated, A01, A02, 
   const title = FIXTURE.title('watched fixture')
   // Updated, TB2a: main has no write_watch_hook; the taskDone arm is seeded in the stored board (a precondition; A02
   // has no own tool for taskDone watches).
-  const card = (await tb.ok(TOOL.add, { tasks: [{ ...WORK_BRIEF, title: FIXTURE.title('refused arm'), kind: KIND.watching, status: STATUS.watching }] })).created[0].id
+  const card = await tb.seedLegacyWatching({ ...WORK_BRIEF, title: FIXTURE.title('refused arm') })
   const refusedRevision = (await tb.read()).revision
-  assert.deepEqual([await subagentCalls(tb), refusedRevision, (await tb.task(card)).watch ?? null], [calls, refusedRevision, null], 'no child call, nothing saved, the card unarmed')
+  assert.deepEqual([await subagentCalls(tb), refusedRevision, (await tb.task(card)).watch?.state ?? null, (await tb.task(card)).watch?.model], [calls, refusedRevision, null, 'legacy'], 'no child call, nothing saved, the card unarmed')
   await tb.ok(TOOL.update, { id: card, status: STATUS.dropped })
   const start = (await tb.read()).revision
   const made = await tb.watchTask({ title, note: DATA.note }, { output: WATCH.doneOutput(DATA.hook), sourceTaskId: source })
-  assert.equal(made.revision, start + 2, 'one revision creates the card (taskboard_add, no task Session member in this world), one saves the hook and arms it')
+  assert.equal(made.revision, start + 1, 'one fixture revision creates the legacy card, saves the hook and arms it')
   assert.ok(revision < start, 'precondition: the refused card was written before')
   assert.ok(made.hook.id.startsWith(WATCH.hookPrefix) && made.hook.title === DATA.hook && made.hook.kind === 'taskDone', json(made.hook))
   const { id } = made

@@ -44,9 +44,9 @@ test('CANCEL-CFG-1 row Config has a volatile boolean taskSessions field defaulti
 
 test('CANCEL-OFF-ADD default-off taskboard_add via main and a Project session creates cards only: per-card disabled handoff, no taskSessionId, no reserve/ensure/create, no journal, no brief', async (t) => {
   const w = await indexWorld(t, { doc: makeDoc({ projects: [projectRecord({ id: OWN, name: 'fbtest off own project' })] }), config: {} })
-  const mainAdd = await w.callMain(T.add, { tasks: [validTask('off main work'), validTask('off main watch', { kind: 'watching', status: S.watching, note: 'fbtest reaction' })] }, { callId: 'call-off-main' })
+  const mainAdd = await w.callMain(T.add, { tasks: [validTask('off main work')] }, { callId: 'call-off-main' })
   assert.equal(mainAdd?.ok, true, 'main add succeeds: ' + json(mainAdd))
-  assert.equal(mainAdd.created.length, 2, 'both cards created')
+  assert.equal(mainAdd.created.length, 1, 'the card is created')
   for (const entry of mainAdd.created) {
     assert.deepEqual(entry.handoff, DISABLED, 'explicit disabled handoff per created card: ' + json(entry))
     assert.equal(Object.hasOwn(entry, 'taskSessionId'), false, 'no taskSessionId on the result card')
@@ -58,8 +58,8 @@ test('CANCEL-OFF-ADD default-off taskboard_add via main and a Project session cr
   assert.deepEqual(projectAdd.created[0].handoff, DISABLED, 'own-Project disabled handoff')
   assert.equal(Object.hasOwn(projectAdd.created[0], 'taskSessionId'), false, 'own-Project result card has no taskSessionId')
   const doc = w.doc()
-  const tasks = doc.tasks.filter((task) => [mainAdd.created[0].id, mainAdd.created[1].id, projectAdd.created[0].id].includes(task.id))
-  assert.equal(tasks.length, 3, 'all cards committed: ' + json(doc.tasks.map((task) => task.id)))
+  const tasks = doc.tasks.filter((task) => [mainAdd.created[0].id, projectAdd.created[0].id].includes(task.id))
+  assert.equal(tasks.length, 2, 'all cards committed: ' + json(doc.tasks.map((task) => task.id)))
   for (const task of tasks) assert.equal(task.taskSessionId ?? null, null, 'stored card ' + task.id + ' has no taskSessionId binding')
   assert.equal(doc.tasks.find((task) => task.id === projectAdd.created[0].id).project_id, OWN, 'own-Project card belongs to the Project')
   assert.ok(doc.handoffs === undefined || doc.handoffs.length === 0, 'no handoff journal: ' + json(doc.handoffs))
@@ -229,9 +229,8 @@ const systemWorld = sharedWorld('tb-task-sessions-off', { taskSessions: null })
 
 row(systemWorld, 'CANCEL-SYS-OFF-ADD', 'system default-off add', 'in a real DSH booted with no taskSessions config (production default off), main and own-Project taskboard_add commit cards with the disabled handoff per card, no taskSessionId, no journal and no fishball/tasks folder', async (tb) => {
   const work = { ...WORK_BRIEF, title: FIXTURE.title('system off work'), status: STATUS.inProgress }
-  const watching = { ...WORK_BRIEF, title: FIXTURE.title('system off watch'), status: STATUS.watching, kind: KIND.watching, note: 'fbtest reaction' }
-  const main = await tb.ok(TOOL.add, { tasks: [work, watching] })
-  assert.equal(main.created.length, 2, 'two cards created')
+  const main = await tb.ok(TOOL.add, { tasks: [work] })
+  assert.equal(main.created.length, 1, 'the card is created')
   for (const entry of main.created) {
     assert.deepEqual(entry.handoff, DISABLED, 'disabled handoff per created card: ' + json(entry))
     assert.equal(Object.hasOwn(entry, 'taskSessionId'), false, 'result card has no taskSessionId')
@@ -242,9 +241,9 @@ row(systemWorld, 'CANCEL-SYS-OFF-ADD', 'system default-off add', 'in a real DSH 
   assert.deepEqual(own.created[0].handoff, DISABLED, 'own-Project disabled handoff')
   assert.equal(Object.hasOwn(own.created[0], 'taskSessionId'), false, 'own-Project result card has no taskSessionId')
   const stored = await tb.storedBoard()
-  const createdIds = [main.created[0].id, main.created[1].id, own.created[0].id]
+  const createdIds = [main.created[0].id, own.created[0].id]
   const cards = stored.tasks.filter((task) => createdIds.includes(task.id))
-  assert.equal(cards.length, 3, 'all cards committed')
+  assert.equal(cards.length, 2, 'all cards committed')
   for (const card of cards) assert.equal(card.taskSessionId ?? null, null, 'stored card ' + card.id + ' has no taskSessionId binding')
   assert.ok(stored.handoffs === undefined || stored.handoffs.length === 0, 'no handoff journal: ' + json(stored.handoffs))
   assert.equal(fs.existsSync(path.join(tb.w.home, 'fishball', 'tasks')), false, 'no tasks folder under the fishball home')

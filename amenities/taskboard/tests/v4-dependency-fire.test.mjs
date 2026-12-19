@@ -185,7 +185,7 @@ test('TB4-DF-EP-02: a taskDone watch cannot take a watching task as its source (
   const hook = await w.saveHook(HOOK_DEF.taskDone('fbtest df bad source'))
   // Updated, A01: creation is taskboard_add of an unarmed card; its first arm by write_watch_hook {taskId} stands for
   // the creation path the old {task} argument had.
-  const created = await w.addOne('fbtest df bad', { kind: KIND.watching, status: STATUS.watching })
+  const created = await w.watching('fbtest df bad')
   // Updated, A02: main may arm no watching card, so main's paths are refused task-not-owned before the source is looked
   // at; no tool arms a taskDone watch any more, so the source rule is shown on the board's own arm (the seeded arm).
   for (const args of [{ taskId: created, sourceTaskId: other }, { taskId: id, sourceTaskId: other }]) {

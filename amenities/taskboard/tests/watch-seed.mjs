@@ -10,6 +10,9 @@
  */
 import { revisedTask } from '../src/input.js'
 import { armWatch, saveWatch } from '../src/watches.js'
+import { addTasks } from '../src/board.js'
+import { snapshotOf } from '../src/procedures.js'
+import { WORK_BRIEF } from './work-brief.mjs'
 
 /** The status an armed watching card has. */
 const ARMED_STATUS = 'watching'
@@ -31,4 +34,21 @@ export function seedArm(doc, taskId, { output, hookId, sourceTaskId }, { at, new
   const watch = armWatch(next, card, { hookId: hook.id, ...(sourceTaskId === undefined ? {} : { taskId: sourceTaskId }) }, { at, newId })
   const task = revisedTask(card, { status: ARMED_STATUS, watch }, at)
   return { doc: { ...next, tasks: next.tasks.map((t) => (t.id === taskId ? task : t)) }, hook, task }
+}
+
+/**
+ * Legacy-fixture fixture (Watch redesign integration): new watching cards are scheduled schema:2 Watches and
+ * refuse legacy arms, but tests of the existing armed legacy engine still need a schema-less watching card in the
+ * stored board. Build the card through the board's own work add (so the strict reader and caps accept it), then
+ * stamp it watching; no model tool creates a legacy watching card any more.
+ */
+export function seedLegacyWatching(doc, fields, { at, newId, maxOpen, project } = {}) {
+  const added = addTasks(doc, { ...(project === undefined ? {} : { project }), tasks: [{ ...WORK_BRIEF, ...fields, kind: 'work', status: 'in_progress' }] }, at, newId, maxOpen)
+  const card = added.doc.tasks.find((task) => task.id === added.created[0].id)
+  // A legacy watching card's procedure stays unopened until its own session starts work; the work-add shape opened it.
+  const procedure = fields.procedure === undefined ? undefined
+    : snapshotOf(added.doc, added.project.id, fields.procedure, newId, 'procedure', false)
+  const task = { ...card, kind: 'watching', status: 'watching', ...(procedure === undefined ? {} : { procedure }) }
+  const next = { ...added.doc, tasks: added.doc.tasks.map((item) => (item.id === task.id ? task : item)) }
+  return { doc: next, task, created: added.created, project: added.project }
 }
