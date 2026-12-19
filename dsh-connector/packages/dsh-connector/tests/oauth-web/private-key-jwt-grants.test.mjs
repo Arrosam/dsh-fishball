@@ -20,8 +20,10 @@ const ASSERTION_TYPE = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer'
 const JWKS_URI = 'https://agent.example/jwks.json'
 const E = FIXTURE.entry
 const V = FIXTURE.value
+const CHATGPT_METHODS = Object.freeze([CLIENT_AUTH.none, CLIENT_AUTH.privateKeyJwt])
 
 const clean = (form) => Object.fromEntries(Object.entries(form).filter(([, value]) => value !== undefined))
+const noneClient = () => ({ method: CLIENT_AUTH.none, clientId: FIXTURE.clientId })
 const pkClient = ({ clientId, assertionType = ASSERTION_TYPE, assertion = 'fbtest-assertion' } = {}) => {
   const client = { method: CLIENT_AUTH.privateKeyJwt, assertionType, assertion }
   if (clientId !== undefined) client.clientId = clientId
@@ -57,27 +59,28 @@ const stubVerifier = (reply = { ok: true, clientId: FIXTURE.clientId }) => {
     },
   }
 }
-const declareMethod = (w, method) => {
+const declareMethod = (w, method, methods) => {
   const extra = method === CLIENT_AUTH.privateKeyJwt
-    ? { [DOC.authMethod]: method, jwks_uri: JWKS_URI }
+    ? { [DOC.authMethod]: method, [DOC.jwksUri]: JWKS_URI }
     : { [DOC.authMethod]: method }
+  if (methods !== undefined) extra[DOC.authMethods] = methods
   w.cimd.document(FIXTURE.clientId, documentOf(FIXTURE.clientId, [FIXTURE.redirect], extra))
 }
-const newFlow = async (w, method = CLIENT_AUTH.none) => {
-  declareMethod(w, method)
+const newFlow = async (w, method = CLIENT_AUTH.none, methods) => {
+  declareMethod(w, method, methods)
   w.tokens.add(5, V(5))
   const flow = await approve(w)
   assert.ok(flow.redirect?.params?.code, 'harness: no authorization code issued')
   return flow
 }
-const newChain = async (w, method = CLIENT_AUTH.none) => {
+const newChain = async (w, method = CLIENT_AUTH.none, methods) => {
   if (method === CLIENT_AUTH.privateKeyJwt) {
-    const flow = await newFlow(w, method)
+    const flow = await newFlow(w, method, methods)
     const { code } = grantsFor(w, stubVerifier())
     const body = assertGrantOk(await grantCall(code, w, codeForm(w, flow, { client_id: undefined }), pkClient()))
     return body.refresh_token
   }
-  const flow = await newFlow(w, method)
+  const flow = await newFlow(w, method, methods)
   const body = assertGrantOk(await redeem(w, flow))
   return body.refresh_token
 }
@@ -208,6 +211,54 @@ export function registerPrivateKeyJwtGrantCases(version) {
     verifier.reply({ ok: true, clientId: FIXTURE.clientId })
     const body = assertGrantOk(await grantCall(refresh, w, form, pkClient()))
     assert.notEqual(body.refresh_token, rt)
+  })
+
+  // ---- Multi-valued token_endpoint_auth_methods_supported (ChatGPT CIMD) ----
+  row('chatgpt doc code (PKCE none)', 'a ChatGPT-shaped document redeems its code with PKCE-only none and refreshes through none', async (w) => {
+    const verifier = stubVerifier()
+    const { code, refresh } = grantsFor(w, verifier)
+    const flow = await newFlow(w, CLIENT_AUTH.privateKeyJwt, CHATGPT_METHODS)
+    const first = assertGrantOk(await grantCall(code, w, codeForm(w, flow), noneClient()))
+    const record = w.store.getRefresh(digest(first.refresh_token))
+    assert.equal(record.clientId, FIXTURE.clientId)
+    assert.equal(Object.hasOwn(record, 'authMethod'), false, 'a none redemption must not record authMethod')
+    const second = assertGrantOk(await grantCall(refresh, w, refreshForm(w, first.refresh_token), noneClient()))
+    assert.notEqual(second.refresh_token, first.refresh_token)
+    assert.equal(Object.hasOwn(w.store.getRefresh(digest(second.refresh_token)), 'authMethod'), false)
+    assert.equal(verifier.calls.length, 0, 'a none request must not consult the assertion verifier')
+  })
+  row('chatgpt doc code (valid assertion)', 'a ChatGPT-shaped document accepts a verified assertion on the code grant; the refresh record then refuses none and accepts a fresh assertion', async (w) => {
+    const verifier = stubVerifier()
+    const { code, refresh } = grantsFor(w, verifier)
+    const flow = await newFlow(w, CLIENT_AUTH.privateKeyJwt, CHATGPT_METHODS)
+    const first = assertGrantOk(await grantCall(code, w, codeForm(w, flow, { client_id: undefined }), pkClient()))
+    assert.equal(verifier.calls.length, 1)
+    const record = w.store.getRefresh(digest(first.refresh_token))
+    assert.equal(record.authMethod, CLIENT_AUTH.privateKeyJwt, 'assertion redemption must record the authentication method used')
+    expectFailure(await grantCall(refresh, w, refreshForm(w, first.refresh_token), noneClient()), OAUTH_ERROR.invalidClient, true, 'none on assertion-issued record')
+    assert.equal(verifier.calls.length, 1, 'a none refresh must not consult the assertion verifier')
+    assert.equal(w.store.getRefresh(digest(first.refresh_token)).spentAt, undefined, 'the refused downgrade spent the refresh token')
+    const rotated = assertGrantOk(await grantCall(refresh, w, refreshForm(w, first.refresh_token, { client_id: undefined }), pkClient()))
+    assert.notEqual(rotated.refresh_token, first.refresh_token)
+    assert.equal(w.store.getRefresh(digest(rotated.refresh_token)).authMethod, CLIENT_AUTH.privateKeyJwt, 'rotation must preserve authMethod')
+    assert.equal(verifier.calls.length, 2)
+  })
+  row('chatgpt doc code (invalid assertion)', 'a presented but invalid assertion on a ChatGPT-shaped code is refused invalid_client counted and leaves the code unconsumed', async (w) => {
+    const verifier = stubVerifier({ ok: false, reason: REFUSAL.signatureInvalid })
+    const { code } = grantsFor(w, verifier)
+    const flow = await newFlow(w, CLIENT_AUTH.privateKeyJwt, CHATGPT_METHODS)
+    expectFailure(await grantCall(code, w, codeForm(w, flow, { client_id: undefined }), pkClient()), OAUTH_ERROR.invalidClient, true, 'invalid assertion')
+    assert.equal(verifier.calls.length, 1)
+    assertGrantOk(await grantCall(code, w, codeForm(w, flow), noneClient()))
+    assert.equal(verifier.calls.length, 1)
+  })
+  row('plural-only private_key_jwt code', 'a document permitting only private_key_jwt via the plural field refuses PKCE-only none and leaves the code unconsumed', async (w) => {
+    const verifier = stubVerifier()
+    const { code } = grantsFor(w, verifier)
+    const flow = await newFlow(w, CLIENT_AUTH.privateKeyJwt, [CLIENT_AUTH.privateKeyJwt])
+    expectFailure(await grantCall(code, w, codeForm(w, flow), noneClient()), OAUTH_ERROR.invalidClient, true, 'none downgrade')
+    assert.equal(verifier.calls.length, 0)
+    assertGrantOk(await grantCall(code, w, codeForm(w, flow, { client_id: undefined }), pkClient()))
   })
 
   // ---- invalid_request (uncounted) and invalid_client (counted) mapping ----

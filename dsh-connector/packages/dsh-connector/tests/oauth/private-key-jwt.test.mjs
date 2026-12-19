@@ -11,7 +11,7 @@ import { caseTest, forEachVersion } from 'dsh-connector-test-helpers/cases'
 import { importBound } from 'dsh-connector-test-helpers/sdk'
 import { CLIENT_AUTH, FAILURE_LIMIT, FIXTURE, GRANT, HTTP_WIRE, OAUTH_ERROR, OAUTH_ERROR_STATUS, PATHS, oauthUrls } from './constants.mjs'
 import {
-  ASSERTION_TYPE, CLIENT_ID, RSA, RSA_OTHER, basePayload, cimdDoc, fakeCimd, fakeJwks, jwkOf, makeJwt, rawToken,
+  ASSERTION_TYPE, AUTH_METHODS_FIELD, CLIENT_ID, RSA, RSA_OTHER, basePayload, chatgptDoc, cimdDoc, fakeCimd, fakeJwks, jwkOf, makeJwt, rawToken,
 } from '../support/private-key-jwt-fixtures.mjs'
 import { oauthWorld } from './subject.mjs'
 
@@ -41,10 +41,10 @@ export function registerPrivateKeyJwtEndpointCases(version) {
     payload: basePayload({ aud: oauthUrls(w.origin()).tokenEndpoint, ...payloadOverrides }),
   }).token
 
-  const setup = (w, mod, { cimdResult, jwksResult } = {}) => {
+  const setup = (w, mod, { cimdResult, jwksResult, clientDoc } = {}) => {
     let cimdFailure = cimdResult
     let jwksFailure = jwksResult
-    const cimd = fakeCimd((id) => cimdFailure ?? { ok: true, doc: cimdDoc({ client_id: id }) })
+    const cimd = fakeCimd((id) => cimdFailure ?? { ok: true, doc: clientDoc === undefined ? cimdDoc({ client_id: id }) : { ...clientDoc, client_id: id } })
     const jwks = fakeJwks(() => jwksFailure ?? { ok: true, doc: { keys: [jwkOf(RSA)] } })
     const assertions = mod.createClientAssertionVerifier({ cimd, jwks, logger: w.logger })
     const deps = { store: w.store, tokens: w.tokens, pairs: w.pairs, assertions }
@@ -79,6 +79,13 @@ export function registerPrivateKeyJwtEndpointCases(version) {
     grant_type: GRANT.refreshToken, refresh_token: rt, resource: oauthUrls(w.origin()).resource,
     ...(assertion === undefined ? {} : { client_assertion_type: ASSERTION_TYPE, client_assertion: assertion }),
     ...overrides,
+  })
+  const noneCodeRequest = (w, seed) => clean({
+    grant_type: GRANT.authorizationCode, code: seed.code, redirect_uri: seed.redirectUri, code_verifier: seed.verifier,
+    resource: oauthUrls(w.origin()).resource, client_id: CLIENT_ID,
+  })
+  const noneRefreshRequest = (w, rt) => clean({
+    grant_type: GRANT.refreshToken, refresh_token: rt, resource: oauthUrls(w.origin()).resource, client_id: CLIENT_ID,
   })
   const assertOAuthError = (res, error, label = '') => {
     assert.equal(res.status, OAUTH_ERROR_STATUS[error], label + ': expected ' + error + ', got ' + res.status + ' ' + res.text)
@@ -128,25 +135,51 @@ export function registerPrivateKeyJwtEndpointCases(version) {
   row('downgrade (code none)', 'a code issued to a private_key_jwt client cannot be redeemed with method none; 401 invalid_client and the code stays unconsumed', async (w, mod) => {
     setup(w, mod)
     const seed = seedCode(w, CLIENT_ID, FIXTURE.cimdRedirect, CLIENT_AUTH.privateKeyJwt)
-    const noneRequest = clean({
-      grant_type: GRANT.authorizationCode, code: seed.code, redirect_uri: seed.redirectUri, code_verifier: seed.verifier,
-      resource: oauthUrls(w.origin()).resource, client_id: CLIENT_ID,
-    })
-    assertOAuthError(await postToken(w, noneRequest), OAUTH_ERROR.invalidClient, 'none downgrade')
+    assertOAuthError(await postToken(w, noneCodeRequest(w, seed)), OAUTH_ERROR.invalidClient, 'none downgrade')
     assertTokenResponse(await postToken(w, clean(codeRequest(w, seed, assertionFor(w)))))
   })
   row('downgrade (refresh none)', 'a refresh token of a private_key_jwt client cannot be used with method none; 401 invalid_client and the token stays unspent', async (w, mod) => {
     setup(w, mod)
     const seed = seedCode(w, CLIENT_ID, FIXTURE.cimdRedirect, CLIENT_AUTH.privateKeyJwt)
     const first = assertTokenResponse(await postToken(w, clean(codeRequest(w, seed, assertionFor(w)))))
-    const noneRefresh = clean({
-      grant_type: GRANT.refreshToken, refresh_token: first.refresh_token,
-      resource: oauthUrls(w.origin()).resource, client_id: CLIENT_ID,
-    })
-    assertOAuthError(await postToken(w, noneRefresh), OAUTH_ERROR.invalidClient, 'none downgrade')
+    assertOAuthError(await postToken(w, noneRefreshRequest(w, first.refresh_token)), OAUTH_ERROR.invalidClient, 'none downgrade')
     const rotated = assertTokenResponse(await postToken(w, clean(refreshRequest(w, first.refresh_token, assertionFor(w)))))
     assert.notEqual(rotated.refresh_token, first.refresh_token)
     assert.equal(w.store.getRefresh(digest(rotated.refresh_token)).authMethod, CLIENT_AUTH.privateKeyJwt)
+  })
+
+  // ---- Multi-valued token_endpoint_auth_methods_supported (ChatGPT CIMD) ----
+  row('chatgpt doc (PKCE none code)', 'a ChatGPT-shaped document redeems a none-issued code with PKCE-only none and rotates the refresh token through none', async (w, mod) => {
+    setup(w, mod, { clientDoc: chatgptDoc() })
+    const seed = seedCode(w)
+    const first = assertTokenResponse(await postToken(w, noneCodeRequest(w, seed)))
+    assert.equal(Object.hasOwn(w.store.getRefresh(digest(first.refresh_token)), 'authMethod'), false, 'a none redemption must not record authMethod')
+    const second = assertTokenResponse(await postToken(w, noneRefreshRequest(w, first.refresh_token)))
+    assert.notEqual(second.refresh_token, first.refresh_token)
+  })
+  row('chatgpt doc (assertion code)', 'a ChatGPT-shaped document accepts a valid assertion on the code grant; the refresh record then refuses none and accepts a fresh assertion', async (w, mod) => {
+    setup(w, mod, { clientDoc: chatgptDoc() })
+    const seed = seedCode(w)
+    const first = assertTokenResponse(await postToken(w, clean(codeRequest(w, seed, assertionFor(w)))))
+    assert.equal(w.store.getRefresh(digest(first.refresh_token)).authMethod, CLIENT_AUTH.privateKeyJwt)
+    assertOAuthError(await postToken(w, noneRefreshRequest(w, first.refresh_token)), OAUTH_ERROR.invalidClient, 'none on assertion-issued record')
+    assert.equal(w.store.getRefresh(digest(first.refresh_token)).spentAt, undefined, 'the refused downgrade spent the refresh token')
+    const rotated = assertTokenResponse(await postToken(w, clean(refreshRequest(w, first.refresh_token, assertionFor(w)))))
+    assert.notEqual(rotated.refresh_token, first.refresh_token)
+    assert.equal(w.store.getRefresh(digest(rotated.refresh_token)).authMethod, CLIENT_AUTH.privateKeyJwt)
+  })
+  row('chatgpt doc (bad-signature assertion)', 'a bad-signature assertion on a ChatGPT-shaped code is 401 invalid_client and leaves the code unconsumed', async (w, mod) => {
+    setup(w, mod, { clientDoc: chatgptDoc() })
+    const seed = seedCode(w)
+    const bad = assertionFor(w, {}, { privateKey: RSA_OTHER.privateKey })
+    assertOAuthError(await postToken(w, clean(codeRequest(w, seed, bad))), OAUTH_ERROR.invalidClient, 'bad signature')
+    assertTokenResponse(await postToken(w, noneCodeRequest(w, seed)))
+  })
+  row('plural-only private_key_jwt (none refused)', 'a document permitting only private_key_jwt via the plural field refuses a PKCE-only none request with 401 invalid_client and leaves the code unconsumed', async (w, mod) => {
+    setup(w, mod, { clientDoc: cimdDoc({ [AUTH_METHODS_FIELD]: [CLIENT_AUTH.privateKeyJwt] }) })
+    const seed = seedCode(w, CLIENT_ID, FIXTURE.cimdRedirect, CLIENT_AUTH.privateKeyJwt)
+    assertOAuthError(await postToken(w, noneCodeRequest(w, seed)), OAUTH_ERROR.invalidClient, 'plural-only none downgrade')
+    assertTokenResponse(await postToken(w, clean(codeRequest(w, seed, assertionFor(w)))))
   })
 
   // ---- Replay refused across endpoint requests, code left unconsumed ----

@@ -12,8 +12,8 @@ import { caseTest, forEachVersion } from 'dsh-connector-test-helpers/cases'
 import { importBound } from 'dsh-connector-test-helpers/sdk'
 import { CLIENT_AUTH, oauthUrls } from '../../mcp-schema/index.js'
 import {
-  ASSERTION_TYPE, AUDIENCE, CLIENT_ID, ED25519, JWKS_URI, NOW, ORIGIN, OTHER_CLIENT_ID, OTHER_ORIGIN, P256, P384, P521,
-  REFUSAL, RSA, RSA_OTHER, b64url, basePayload, cimdDoc, docWithout, freshJti, jwkOf, makeJwt, payloadWithout, privateJwkOf, rawToken,
+  ASSERTION_TYPE, AUDIENCE, AUTH_METHODS_FIELD, CLIENT_ID, ED25519, JWKS_URI, NOW, ORIGIN, OTHER_CLIENT_ID, OTHER_ORIGIN, P256, P384, P521,
+  REFUSAL, RSA, RSA_OTHER, b64url, basePayload, chatgptDoc, cimdDoc, docWithout, freshJti, jwkOf, makeJwt, payloadWithout, privateJwkOf, rawToken,
 } from '../support/private-key-jwt-fixtures.mjs'
 
 const CLIENT_ASSERTION_FILE = fileURLToPath(new URL('../../src/mcp/oauth-web/client-assertion.js', import.meta.url))
@@ -347,6 +347,7 @@ export function registerPrivateKeyJwtVerifierCases(version) {
     ['method basic', cimdDoc({ token_endpoint_auth_method: CLIENT_AUTH.basic })],
     ['method post', cimdDoc({ token_endpoint_auth_method: CLIENT_AUTH.post })],
     ['method wrong case', cimdDoc({ token_endpoint_auth_method: 'PRIVATE_KEY_JWT' })],
+    ['method private_key_jwt with plural none', cimdDoc({ [AUTH_METHODS_FIELD]: [CLIENT_AUTH.none] })],
     ['jwks_uri missing', docWithout('jwks_uri')],
     ['jwks_uri http', cimdDoc({ jwks_uri: 'http://agent.example/jwks.json' })],
     ['jwks_uri relative', cimdDoc({ jwks_uri: '/jwks.json' })],
@@ -375,6 +376,18 @@ export function registerPrivateKeyJwtVerifierCases(version) {
     expectOk(await verify(verifier, clientOf({ assertion: makeJwt({ payload }).token })), OTHER_CLIENT_ID)
     assert.deepEqual(cimdCalls.map((c) => c.clientId), [OTHER_CLIENT_ID])
   })
+  for (const [label, doc] of [
+    ['ChatGPT-shaped (singular private_key_jwt, plural none + private_key_jwt)', chatgptDoc()],
+    ['plural private_key_jwt with singular none', cimdDoc({ token_endpoint_auth_method: CLIENT_AUTH.none, [AUTH_METHODS_FIELD]: [CLIENT_AUTH.privateKeyJwt] })],
+    ['plural private_key_jwt with singular absent', { ...docWithout('token_endpoint_auth_method'), [AUTH_METHODS_FIELD]: [CLIENT_AUTH.privateKeyJwt] }],
+  ]) {
+    row('metadata (' + label + ')', 'CIMD document ' + label + ' permits private_key_jwt and verifies the assertion', async (mod) => {
+      const { verifier, cimdCalls, jwksCalls } = makeWorld(mod, { cimd: { ok: true, doc } })
+      expectOk(await verify(verifier, clientOf()))
+      assert.equal(cimdCalls.length, 1)
+      assert.equal(jwksCalls.length, 1)
+    })
+  }
 
   // ---- JWKS failure, key selection and refresh retry ----
   row('jwks (fetch failed)', 'a failed JWKS fetch is refused jwks-unavailable', async (mod) => {

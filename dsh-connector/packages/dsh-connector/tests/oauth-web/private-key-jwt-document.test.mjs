@@ -19,6 +19,7 @@ const ID = 'PKJWT-CIMD'
 const CLIENT_ID = 'https://agent.example/cimd.json'
 const JWKS_URI = 'https://agent.example/jwks.json'
 const REDIRECT = 'http://127.0.0.1:7777/cb'
+const AUTH_METHODS = 'token_endpoint_auth_methods_supported'
 
 const baseDoc = (extra = {}) => ({
   client_id: CLIENT_ID, client_name: 'Agent W', redirect_uris: [REDIRECT],
@@ -28,9 +29,9 @@ const without = (doc, key) => { const copy = { ...doc }; delete copy[key]; retur
 
 export function registerPrivateKeyJwtDocumentCases(version) {
   const caseRow = (row, title, fn) => caseTest(version, ID, row, title, async () => {
-    const { documentProblem } = await importBound(version, RULES_FILE)
+    const { documentProblem, authMethodOf, authMethodsOf, supportsPrivateKeyJwt } = await importBound(version, RULES_FILE)
     const { CIMD_REFUSAL } = await importBound(version, fileURLToPath(new URL('../../src/mcp/oauth-web/constants.js', import.meta.url)))
-    await fn({ documentProblem, CIMD_REFUSAL })
+    await fn({ documentProblem, CIMD_REFUSAL, authMethodOf, authMethodsOf, supportsPrivateKeyJwt })
   })
 
   // ---- Requirement 1: mcp-schema vocabulary and metadata ----
@@ -120,7 +121,42 @@ export function registerPrivateKeyJwtDocumentCases(version) {
     assert.equal(CIMD_REFUSAL.jwksUriInvalid, 'jwks-uri-invalid')
     assert.equal(Object.isFrozen(CIMD_REFUSAL), true)
   })
+
+  // ---- Requirement 3: token_endpoint_auth_methods_supported and the auth-method helpers ----
+  const authMethodRows = [
+    ['ChatGPT-shaped (singular private_key_jwt, plural none + private_key_jwt)',
+      baseDoc({ token_endpoint_auth_method: CLIENT_AUTH.privateKeyJwt, [AUTH_METHODS]: [CLIENT_AUTH.none, CLIENT_AUTH.privateKeyJwt], jwks_uri: JWKS_URI }),
+      { methods: [CLIENT_AUTH.none, CLIENT_AUTH.privateKeyJwt], method: CLIENT_AUTH.none, supports: true }],
+    ['private_key_jwt-only (no plural)',
+      baseDoc({ token_endpoint_auth_method: CLIENT_AUTH.privateKeyJwt, jwks_uri: JWKS_URI }),
+      { methods: [CLIENT_AUTH.privateKeyJwt], method: CLIENT_AUTH.privateKeyJwt, supports: true }],
+    ['private_key_jwt-only (plural overrides singular none)',
+      baseDoc({ token_endpoint_auth_method: CLIENT_AUTH.none, [AUTH_METHODS]: [CLIENT_AUTH.privateKeyJwt], jwks_uri: JWKS_URI }),
+      { methods: [CLIENT_AUTH.privateKeyJwt], method: CLIENT_AUTH.privateKeyJwt, supports: true }],
+    ['none-only',
+      baseDoc({ token_endpoint_auth_method: CLIENT_AUTH.none }),
+      { methods: [CLIENT_AUTH.none], method: CLIENT_AUTH.none, supports: false }],
+    ['absent singular and plural',
+      without(baseDoc(), 'token_endpoint_auth_method'),
+      { methods: [CLIENT_AUTH.none], method: CLIENT_AUTH.none, supports: false }],
+    ['plural none overrides singular private_key_jwt',
+      baseDoc({ token_endpoint_auth_method: CLIENT_AUTH.privateKeyJwt, [AUTH_METHODS]: [CLIENT_AUTH.none], jwks_uri: JWKS_URI }),
+      { methods: [CLIENT_AUTH.none], method: CLIENT_AUTH.none, supports: false }],
+    ['non-array plural falls back to singular',
+      baseDoc({ token_endpoint_auth_method: CLIENT_AUTH.privateKeyJwt, [AUTH_METHODS]: CLIENT_AUTH.privateKeyJwt, jwks_uri: JWKS_URI }),
+      { methods: [CLIENT_AUTH.privateKeyJwt], method: CLIENT_AUTH.privateKeyJwt, supports: true }],
+  ]
+  for (const [label, doc, expected] of authMethodRows) {
+    caseRow('8 (auth methods)', label + ': authMethodsOf, authMethodOf and supportsPrivateKeyJwt', ({ authMethodsOf, authMethodOf, supportsPrivateKeyJwt }) => {
+      assert.deepEqual(authMethodsOf(doc), expected.methods)
+      assert.equal(authMethodOf(doc), expected.method)
+      assert.equal(supportsPrivateKeyJwt(doc), expected.supports)
+    })
+  }
+  caseRow(9, 'a ChatGPT-shaped document with a valid jwks_uri is allowed by documentProblem', ({ documentProblem }) => {
+    const doc = baseDoc({ token_endpoint_auth_method: CLIENT_AUTH.privateKeyJwt, [AUTH_METHODS]: [CLIENT_AUTH.none, CLIENT_AUTH.privateKeyJwt], jwks_uri: JWKS_URI })
+    assert.equal(documentProblem(doc, CLIENT_ID), undefined)
+  })
 }
 
 forEachVersion(registerPrivateKeyJwtDocumentCases)
-

@@ -103,6 +103,7 @@ export const SMUGGLED_ID_FIELDS = Object.freeze(['id', AUTHORIZE_EXTENSION.agent
 /** CIMD draft / RFC 7591 document members. */
 export const DOC = Object.freeze({
   clientId: 'client_id', clientName: 'client_name', redirectUris: 'redirect_uris', authMethod: 'token_endpoint_auth_method',
+  authMethods: 'token_endpoint_auth_methods_supported', jwksUri: 'jwks_uri',
 })
 export const HTTP_HEADER = Object.freeze({
   location: 'location', origin: 'origin', host: 'host', contentType: 'content-type', cacheControl: 'cache-control',
