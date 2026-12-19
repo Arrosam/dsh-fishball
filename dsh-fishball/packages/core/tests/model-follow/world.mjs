@@ -36,7 +36,6 @@ export function ops(input) {
   let board = null
   const handles = new Map()
   const agentOf = (sessionId) => handles.get(sessionId)?.agent ?? ctx.agents.get(sessionId)
-  const opOf = (value) => (value === W.unset ? { op: W.op.unset, path: [...W.settingPath] } : { op: W.op.set, path: [...W.settingPath], value })
   /** One board create; keeps the handle; never throws. */
   async function createTask({ taskId, text }) {
     board ??= loadCaller(await rootContext(ctx), W.board)
@@ -146,6 +145,15 @@ export function ops(input) {
     async s07EventCount({ sessionId }) { return (await world.logEvents(sessionId)).length },
     /** DSH's default-model selection (dsh-agent-default-model). */
     s07Default: () => ctx.agentDefaultModel.currentSelection(),
+    /** DSH's default-model selection changed live (the world rewrites its pinned overlay row and reconciles). */
+    async s07SetDefault({ selection }) { return world.ops.setDshDefaultModel({ selection }) },
+    /** Sequential live default changes; answers the last live selection. */
+    async s07SetDefaultMany({ selections }) {
+      for (const selection of selections) await world.ops.setDshDefaultModel({ selection })
+      return ctx.agentDefaultModel.currentSelection()
+    },
+    /** Core's stored settings row as DSH's settings service reports it (for the stale fishball-core.model check). */
+    s07CoreRow() { const row = ctx.settings.describe().find((d) => String(d.ns) === W.settingsNamespace); return row === undefined ? null : { value: row.value ?? null, user: row.user ?? null } },
     /**
      * The control: one request DSH's own llm service prepares and sends for {provider, model} with no effort chosen
      * (no Fishball in the path); answers the selection it reached the adapter with.
@@ -160,17 +168,6 @@ export function ops(input) {
     },
     /** Arms (ms > 0) or disarms the provider's slow lookups (./effort-llm.mjs). */
     s07Slow({ ms }) { model.s07.slowMs = ms; model.s07.listDelayArmed = ms > 0; return true },
-    /**
-     * Saves of core's model setting issued back to back, each started before the previous one settled (W.unset
-     * unsets); answers each outcome and the saved value after all.
-     */
-    async s07SaveMany({ values }) {
-      const runs = values.map((value) => ctx.settings.mutate(W.settingsNamespace, [opOf(value)]).then(() => ({ ok: true }), (error) => ({ ok: false, error: failureOf(error) })))
-      const outcomes = await Promise.all(runs)
-      const row = ctx.settings.describe().find((d) => String(d.ns) === W.settingsNamespace)
-      const saved = row?.value?.[W.settingPath[0]]
-      return { outcomes, saved: saved === undefined ? W.unset : saved }
-    },
     s07LogMark: () => world.logs.length,
     /** Error and warning log lines from index `from`. */
     s07Problems: ({ from }) => world.logs.slice(from).filter((l) => W.logTypes.includes(l.type)).map((l) => ({ name: l.name ?? null, type: l.type, text: String(l.text ?? '') })),

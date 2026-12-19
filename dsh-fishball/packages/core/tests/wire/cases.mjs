@@ -157,19 +157,21 @@ export function registerWireCases() {
     assert.equal((await h.request(C.routes.callback, { cookie: false })).status, C.status.missing)
     await h.call('targetAction', { op: 'remove', args: [added.targetId, { confirmed: true }] })
   })
-  sys('ST model unset/default → live set → unroutable/default', async () => {
+  sys('ST Fishball follows DSH\'s default model: a live DSH default change reaches the manager', async () => {
     const h = await get(); await h.call('ensure')
-    // The live selection is the model of the manager's next request (interface: "applied to the live
-    // manager session on activation and on every `model` change"); Agent.options is create-time.
+    // The live selection is the model of the manager's next request; Fishball has no model setting of its own.
     const requestModel = async () => (await h.call('managerTurn'))[0]?.model ?? null
-    const mutate = (ops) => h.call('mutate', { ns: C.core, ops })
     const waitModel = async (want) => { let last; await until(async () => (last = await requestModel()) === want, C.budget.call, C.budget.poll); return last }
+    const setDefault = async (selection) => {
+      const live = await h.call('setDshDefaultModel', { selection })
+      assert.equal(live.provider, selection.provider, 'DSH took provider: ' + JSON.stringify(live))
+      assert.equal(live.model, selection.model, 'DSH took model: ' + JSON.stringify(live))
+    }
     assert.equal(await requestModel(), C.defaultModel)
-    await mutate([{ op: 'set', path: C.modelSeam.path, value: C.selection }])
-    assert.equal(await waitModel(C.selection.model), C.selection.model)
-    await mutate([{ op: 'set', path: C.modelSeam.path, value: C.unroutable }])
-    assert.equal(await waitModel(C.defaultModel), C.defaultModel)
-    await mutate([{ op: 'unset', path: C.modelSeam.path }])
+    await setDefault(C.selection)
+    assert.equal(await waitModel(C.selection.model), C.selection.model, 'DSH default change reaches the live manager')
+    await setDefault({ provider: C.selection.provider, model: C.defaultModel })
+    assert.equal(await waitModel(C.defaultModel), C.defaultModel, 'DSH default change back reaches the live manager')
   })
   // MULTI-0 withdrew the `target.url` setting: a target added through ui.targets moves the status.
   sys('ST an added target appears in the status snapshot and leaves on removal', async () => {

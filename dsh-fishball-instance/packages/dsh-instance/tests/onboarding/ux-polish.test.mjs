@@ -29,7 +29,7 @@ const COPY = Object.freeze({
     fishball: (items) => 'Fishball is ready. Optional, and can be set up later in Plugins: ' + items + '.',
     almost: (items) => 'Almost ready. Not set up yet: ' + items + '.',
     handOver: 'Hand over any session whenever you want an extra pair of hands, and Fishball will keep watch, coordinate tasks, and nudge you only when it truly needs you.',
-    items: Object.freeze({ fishball: 'Fishball model', watchdog: 'Watchdog', memory: 'memory' }),
+    items: Object.freeze({ fishball: 'Fishball default model', watchdog: 'Watchdog', memory: 'memory' }),
     join: ', ',
     skip: 'Skip for now', next: 'Next', continue: 'Continue',
   }),

@@ -1,9 +1,7 @@
 import { WAKE_SOURCE, decodeWakeSource, originOfProducer } from 'fishball-shared/wake-source'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { FAKE, FAKE_MODELS } from 'fishball-test-helpers/fake-llm'
 import { until } from 'fishball-test-helpers/wait'
-import { FISHBALL_MODEL } from '../contracts/constants.js'
 import { EVENT_TYPE } from 'fishball-test-helpers/connector-contract/mcp-schema'
 import { FIX, fixture, mailboxEvent } from './pending-request-wake-fixture.mjs'
 import { CORE_WORLD, NATIVE_MANAGER, bootCore, post } from './support/core-world.mjs'
@@ -61,7 +59,6 @@ const welcomeAdmissions = (journal) => eventsOf(journal, CORE_WORLD.userMessage)
 async function manager(t, extension) {
   const h = await bootCore(undefined, { profileConfig: { ...NATIVE_MANAGER, wake: { quietWindowSeconds: 0 } }, extension })
   t.after(() => h.stop())
-  await h.call('mutate', { ns: CORE_WORLD.core, ops: [{ op: 'set', path: FISHBALL_MODEL.path, value: { provider: FAKE.provider, model: FAKE_MODELS.b } }] })
   const opened = await post(h, F.route)
   assert.ok(opened.status >= 200 && opened.status < 300, opened.text)
   const { sessionId, directReply } = opened.json

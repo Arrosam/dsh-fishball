@@ -161,6 +161,7 @@ export function apply(ctx, config) {
     const receiver = createChildModelReceiver({
       settings: ctx.settings,
       getCatalog: () => ctx.get(CHILD_MODEL.catalogService)?.catalog?.(),
+      getDefaultModel: () => ctx.get(CHILD_MODEL.defaultModelService),
     })
     const off = ctx.nativeRuntime.onChildModelTransport((transport) => receiver.attach(transport))
     return () => { off(); receiver.close() }

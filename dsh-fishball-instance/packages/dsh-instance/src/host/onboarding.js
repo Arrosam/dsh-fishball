@@ -5,16 +5,16 @@
  * - A marker file (`<home>/fishball/runtime/onboarding.json`) tracks onboarding progress inside
  *   the runtime tree so `uninstall.js` removes it along with the runtime tree:
  *   - `in_progress`: onboarding has started; kept on disk once onboarding enters step 1 or writes
- *     `fishball-core.model` so host reloads, child restarts, or full DSH restarts mid-wizard never
+ *     the child DSH default model so host reloads, child restarts, or full DSH restarts mid-wizard never
  *     reclassify the instance as `preconfigured`.
  *   - `completed` | `skipped` | `preconfigured`: onboarding finished and does not auto-open again.
  * - While the marker is absent (`absent`), `state()` inspects the ready child over `child-model`:
- *   - if `fishball-core.model` is already configured AND onboarding has not already started, the
+ *   - if the child DSH default model was explicitly configured AND onboarding has not already started, the
  *     child is treated as preconfigured: `preconfigured` is persisted and `needed` is `false`;
- *   - if `fishball-core.model` is unset, `in_progress` is persisted and `needed` stays `true`
- *     across reloads/restarts even after Step 1 writes `fishball-core.model`, until `complete()`
+ *   - if only the base default is present, `in_progress` is persisted and `needed` stays `true`
+ *     across reloads/restarts even after Step 1 writes the default model, until `complete()`
  *     explicitly finishes or skips the wizard.
- * - While the child is not yet ready (or `fishball-core`'s settings namespace is still warming up),
+ * - While the child is not yet ready (or DSH's default-model row is still warming up),
  *   `needed` is `null` so the client knows to wait rather than wrongly skipping or showing onboarding.
  * - A generation counter and serialized marker queue prevent `state()` or `selectModel()` from
  *   overwriting a concurrent `complete()`.
@@ -151,7 +151,7 @@ export function createOnboarding({ childModel, root, warn = () => {} }) {
       return { ok: true, completed: false, needed: true, childReady: true, model: snapshot.model, catalog: snapshot.catalog }
     },
 
-    /** Writes `{provider, model, reasoningEffort?}` to `fishball-core.model` inside the child. */
+    /** Saves `{provider, model, reasoningEffort?}` as the child DSH's default model through `agentDefaultModel`. */
     async selectModel(selection) {
       const gen = completionGen
       const normalized = normalizeModelSelection(selection)

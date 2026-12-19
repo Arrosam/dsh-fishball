@@ -3,7 +3,7 @@
  * ./inproc.mjs. R-FIX-CORE requirements:
  * - F05: a record naming a session whose log does not exist is created under that id; other resume failures still
  *   refuse chat-session and never create;
- * - F06: overlapping applyModel() calls and an activation during a setting change end on the newest setting;
+ * - F06: overlapping applyModel() calls and an activation during a DSH default-model change end on the newest default;
  * - F18: the manager's scope shadows harness:source (section and runtime context) with empty text.
  */
 import assert from 'node:assert/strict'
@@ -11,7 +11,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { INPROC, T, eventually, gate, name, openInproc } from './inproc.mjs'
+import { INPROC, T, eventually, name, openInproc } from './inproc.mjs'
 
 const M = INPROC.models
 const sel = (model) => Object.freeze({ provider: INPROC.provider, model })
@@ -107,39 +107,36 @@ function registerF05() {
 }
 
 // ================================================================== F06: last write wins
+/** Opens an in-process world whose DSH default-model service answers `selection()` (the test controls the live default). */
+async function withDefault(t, selection) {
+  const w = await openInproc(t)
+  const state = { selection }
+  const service = w.ctx.agentDefaultModel
+  const original = service.currentSelection.bind(service)
+  service.currentSelection = () => state.selection
+  w.defer(() => { service.currentSelection = original })
+  return { w, state }
+}
 function registerF06() {
-  test(name('RFIX-F06-ST-01', 'overlap', 'setting B validated slowly, then C validated fast → the live manager ends on C'), T, async (t) => {
-    let setting = sel(M.a)
-    const w = await openInproc(t, { model: () => setting })
+  test(name('RFIX-F06-ST-01', 'overlap', 'DSH default changes A → B then C with overlapping applyModel() calls → the live manager ends on C'), T, async (t) => {
+    const { w, state } = await withDefault(t, sel(M.a))
     await w.activate()
     assert.equal(await w.nextModel(), M.a, 'harness: the manager does not run on A')
-    const slowB = gate()
-    w.state.holdNext = slowB.wait()
-    setting = sel(M.b)
+    state.selection = sel(M.b)
     const applyB = w.manager.applyModel()
-    await sleep(INPROC.wait.quietMs)
-    assert.equal(w.state.holdNext, undefined, 'harness: B\'s validation made no catalog call')
-    setting = sel(M.c)
-    // C's validation is fast; an implementation that waits for B's first may only finish after B.
+    state.selection = sel(M.c)
+    // C is applied while B's application may still be in flight: the newest default must win.
     const applyC = w.manager.applyModel()
+    await Promise.all([applyB, applyC])
     await sleep(INPROC.wait.quietMs)
-    slowB.open()
-    await applyB
-    await applyC
-    await sleep(INPROC.wait.quietMs)
-    assert.deepEqual(w.manager.currentModel?.(), sel(M.c), 'currentModel after both applies')
+    assert.deepEqual(w.manager.currentModel(), sel(M.c), 'currentModel after both applies')
     assert.equal(await w.nextModel(), M.c, 'the model of the next request')
   })
-  test(name('RFIX-F06-ST-01', 'activation', 'the setting changes from B to C while the activation validates B → the manager ends on C'), T, async (t) => {
-    let setting = sel(M.b)
-    const slowB = gate()
-    const w = await openInproc(t, { model: () => setting })
-    w.state.holdNext = slowB.wait()
+  test(name('RFIX-F06-ST-01', 'activation', 'DSH default changes from B to C during activation → the manager ends on C'), T, async (t) => {
+    const { w, state } = await withDefault(t, sel(M.b))
     const activation = w.activate()
-    await sleep(INPROC.wait.quietMs)
-    setting = sel(M.c)
+    state.selection = sel(M.c)
     const apply = w.manager.applyModel()
-    slowB.open()
     await activation
     await apply
     assert.equal(await w.nextModel(), M.c)

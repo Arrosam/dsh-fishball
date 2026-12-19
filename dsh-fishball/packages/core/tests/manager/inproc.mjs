@@ -116,7 +116,6 @@ function fakeModel(LlmAdapter, state) {
 
 /**
  * Opens one world in `root` (a fresh one when omitted). Options:
- * - `model()`: core's own Fishball model setting (undefined = unset);
  * - `reminders`: also run core's reminders on the manager (its tools in the manager's scope);
  * - `faults.create(options, base)` / `faults.resume(options, base)`: wrap DSH's agents calls;
  * - `globalPrompt(ctx)`: registers global prompt entries before the manager (F18);
@@ -198,7 +197,6 @@ export async function openInproc(t, options = {}) {
       options.onUnpublished?.()
       wake?.driver.unbind(live)
     },
-    model: options.model ?? (() => undefined),
   })
   if (service) {
     service.bind(manager)

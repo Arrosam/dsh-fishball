@@ -1,10 +1,11 @@
 /**
  * The `child-model` channel of the lifecycle wire: lets the main host's onboarding wizard read
- * the child's available model catalog and `fishball-core`'s current `model` setting, and write a
- * chosen `{provider, model, reasoningEffort?}` selection.
+ * the child's available model catalog and the child DSH's current default model, and save a
+ * chosen `{provider, model, reasoningEffort?}` default selection.
  *
- * No Fishball-side code is imported: the child end talks only to DSH's own `settings` service
- * (namespace `fishball-core`, path `['model']`) and `modelController.catalog()`.
+ * No Fishball-side code is imported: the child end talks only to DSH's own
+ * `agentDefaultModel` service (row `agent-default-model`, which Fishball follows) and
+ * `modelController.catalog()`.
  */
 import { CHILD_MODEL, REFUSAL, NativeRuntimeError } from './constants.js'
 import { createChannelClient, createChannelReceiver, isRecord } from './channel-rpc.js'
@@ -25,6 +26,9 @@ export function normalizeModelSelection(value) {
   const reasoningEffort = nonEmpty(value.reasoningEffort)
   return reasoningEffort === '' ? { provider, model } : { provider, model, reasoningEffort }
 }
+
+const sameModelSelection = (a, b) => a !== null && b !== null && a.provider === b.provider && a.model === b.model
+  && (a.reasoningEffort ?? null) === (b.reasoningEffort ?? null)
 
 /**
  * Sanitizes DSH's live `ModelCatalog` to the minimal plain JSON shape needed by the model picker
@@ -55,8 +59,8 @@ export function sanitizeCatalog(catalog) {
   return { groups }
 }
 
-/** Finds `fishball-core`'s settings descriptor from DSH's `settings.describe(...)` array. */
-async function findCoreDescriptor(settings) {
+/** Finds DSH's default-model row descriptor from DSH's `settings.describe(...)` array. */
+async function findDefaultModelDescriptor(settings) {
   const descriptors = await Promise.resolve(settings.describe({ redactSecrets: true }))
   if (!Array.isArray(descriptors)) return undefined
   return descriptors.find((entry) => isRecord(entry) && entry.ns === CHILD_MODEL.settingsNamespace)
@@ -96,38 +100,40 @@ export function createChildModelClient(transport, { timeoutMs }) {
 
 /**
  * The child's end (mounted by `child-row.js`).
- * @param {{settings: object, getCatalog: () => Promise<object|undefined>|object|undefined}} deps
+ * @param {{settings: object, getCatalog: () => Promise<object|undefined>|object|undefined, getDefaultModel: () => object|undefined}} deps
  * @returns {{attach(transport): void, close(): void}}
  */
-export function createChildModelReceiver({ settings, getCatalog }) {
+export function createChildModelReceiver({ settings, getCatalog, getDefaultModel }) {
   async function answer(request) {
     if (request.op === OP.read) {
       const [descriptor, rawCatalog] = await Promise.all([
-        findCoreDescriptor(settings).catch(() => undefined),
+        findDefaultModelDescriptor(settings).catch(() => undefined),
         Promise.resolve().then(() => getCatalog?.()).catch(() => null),
       ])
       return {
         ok: true,
         namespacePresent: descriptor !== undefined,
-        model: normalizeModelSelection(descriptor?.value?.[CHILD_MODEL.path[0]]),
+        // Only an explicit user-layer default counts as chosen; a fresh child's base default reads as unset
+        // so first-run onboarding still asks for one.
+        model: normalizeModelSelection(descriptor?.user),
         catalog: sanitizeCatalog(rawCatalog),
       }
     }
     if (request.op === OP.set) {
       const selection = normalizeModelSelection(request.selection)
       if (selection === null) return { ok: false, code: CODE.invalidModel }
-      const descriptor = await findCoreDescriptor(settings)
+      const descriptor = await findDefaultModelDescriptor(settings)
       if (descriptor === undefined) return { ok: false, code: CODE.namespaceMissing }
+      const service = getDefaultModel?.()
+      if (typeof service?.saveSelection !== 'function') return { ok: false, code: CODE.writeFailed }
       try {
-        await settings.mutate(
-          CHILD_MODEL.settingsNamespace,
-          [{ op: CHILD_MODEL.mutateOp, path: [...CHILD_MODEL.path], value: selection }],
-          descriptor.revision,
-        )
+        await service.saveSelection(selection)
       } catch {
         return { ok: false, code: CODE.writeFailed }
       }
-      return { ok: true, model: selection }
+      const saved = normalizeModelSelection(service.currentSelection?.())
+      if (!sameModelSelection(saved, selection)) return { ok: false, code: CODE.writeFailed }
+      return { ok: true, model: saved }
     }
     return { ok: false, code: REFUSAL.invalid }
   }

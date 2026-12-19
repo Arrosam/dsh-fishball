@@ -89,10 +89,11 @@
 # The files plugin owns the Start card, the files tab and its shortcut/palette command.
 # Turn off the contribution at the source; individual document previews are a separate row.
 - { id: ui-sidebar-files, disabled: *ui-guard }
-# ui-model-selection: the composer's model seat and the /model popup (dsh-web-app, both SDKs). Only
-# core's settings choose Fishball's model (the user, 2026-11-16: "Hide it. Only core's settings
-# choose the model"); core's settings page (and dsh-instance's onboarding) write it. No other row
-# injects its `modelDirectories` service (checked in 0.2.1-rc.5 and 0.2.2-rc.1).
+# ui-model-selection: the composer's model seat and the /model popup (dsh-web-app, both SDKs).
+# Fishball follows the hosting DSH's default model (agentDefaultModel, row agent-default-model);
+# core's settings page edits that DSH default through DSH's settings form, and hosted onboarding
+# writes the child DSH default. No other row injects its `modelDirectories` service (checked in
+# 0.2.1-rc.5 and 0.2.2-rc.1).
 - { id: ui-model-selection, disabled: *ui-guard }
 
 # DSH's Preview Notice, in a hosted child only (E-FIX-3 B7; the user: the framed window is "完全一样"

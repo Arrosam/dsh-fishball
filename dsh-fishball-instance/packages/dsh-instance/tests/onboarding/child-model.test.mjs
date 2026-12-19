@@ -1,5 +1,8 @@
 /**
  * Part 2 tests: `child-model` Wire Channel & helpers (`constants.js`, `child-model.js`, `wire.js`).
+ * FOLLOWMODEL: the channel reads/writes the child DSH's default model through the
+ * `agent-default-model` settings descriptor (explicit user-layer selection; null for a fresh child
+ * still on its base default) and `agentDefaultModel.saveSelection`, never `fishball-core.model`.
  * Designed strictly from requirements using EP, BVA, DT, and ST.
  */
 import assert from 'node:assert/strict'
@@ -7,15 +10,18 @@ import { describe } from 'node:test'
 import { caseTest, eachSdk } from '@dsh-instance/test-helpers/cases'
 import { CHILD_MODEL_CONTRACT, FIXTURE, ONBOARDING_CONTRACT } from './constants.mjs'
 import { memoryWire } from '../support/fakes.mjs'
-import { childModelModule, fakeChildSettings, nativeConstantsModule, wirePair } from './subject.mjs'
+import { childModelModule, fakeChildSettings, fakeDefaultModel, nativeConstantsModule, onboardingModule, tempDir, wirePair } from './subject.mjs'
 
 eachSdk((sdk) => {
   describe(`dsh-instance child-model channel (SDK ${sdk})`, () => {
-    caseTest(sdk, 'ONBOARD-MODEL-EP-01', 'main', 'EP: constants.js exports CHILD_MODEL and ONBOARDING with exact contract values', async () => {
+    caseTest(sdk, 'ONBOARD-MODEL-EP-01', 'main', 'EP: constants.js exports CHILD_MODEL and ONBOARDING with exact contract values (child-model targets the child DSH default, not fishball-core.model)', async () => {
       const { CHILD_MODEL, ONBOARDING } = await nativeConstantsModule(sdk)
       assert.equal(CHILD_MODEL.channel, CHILD_MODEL_CONTRACT.channel)
       assert.equal(CHILD_MODEL.settingsNamespace, CHILD_MODEL_CONTRACT.settingsNamespace)
-      assert.deepEqual([...CHILD_MODEL.path], [...CHILD_MODEL_CONTRACT.path])
+      assert.notEqual(CHILD_MODEL.settingsNamespace, 'fishball-core')
+      assert.equal(CHILD_MODEL.defaultModelService, CHILD_MODEL_CONTRACT.defaultModelService)
+      assert.equal(CHILD_MODEL.catalogService, CHILD_MODEL_CONTRACT.catalogService)
+      assert.equal('path' in CHILD_MODEL, false, 'no fishball-core.model path remains')
       assert.deepEqual(CHILD_MODEL.op, CHILD_MODEL_CONTRACT.op)
       assert.deepEqual(CHILD_MODEL.code, CHILD_MODEL_CONTRACT.code)
 
@@ -196,125 +202,147 @@ eachSdk((sdk) => {
     })
 
     describe('createChildModelClient & createChildModelReceiver (DT + ST + BVA)', () => {
-      caseTest(sdk, 'ONBOARD-MODEL-DT-08', 'main', 'DT-1: read returns namespacePresent=true, normalized model, sanitized catalog, and passes redactSecrets: true', async (t) => {
-        const { createChildModelClient, createChildModelReceiver } = await childModelModule(sdk)
+      /** One receiver/client over memoryWire with the fake child services; returns the handles. */
+      function channel(t, { settings = fakeChildSettings(), defaultModel, catalog = FIXTURE.catalog } = {}) {
+        const { createChildModelClient, createChildModelReceiver } = clientMod
         const wire = memoryWire()
-        const settings = fakeChildSettings({
-          namespacePresent: true,
-          initialModel: { provider: ' deepseek ', model: ' deepseek-chat ', extra: 'ignored' },
-        })
-        let catalogCalls = 0
-        const receiver = createChildModelReceiver({
-          settings,
-          getCatalog: async () => { catalogCalls += 1; return FIXTURE.catalog },
-        })
+        const service = defaultModel === undefined ? fakeDefaultModel(settings) : defaultModel
+        const receiver = createChildModelReceiver({ settings, getCatalog: () => catalog, getDefaultModel: () => service })
         receiver.attach(wire.child)
         const client = createChildModelClient(wire.host, { timeoutMs: FIXTURE.replyBoundMs })
         t.after(() => { client.close(); receiver.close(); wire.lose() })
+        return { settings, service, receiver, client, wire }
+      }
+      let clientMod
+      const loadMod = async (sdk2) => (clientMod = await childModelModule(sdk2))
 
+      caseTest(sdk, 'ONBOARD-MODEL-DT-08', 'main', 'DT-1: read returns namespacePresent=true, the normalized explicitly saved user-layer model, sanitized catalog, and passes redactSecrets: true', async (t) => {
+        await loadMod(sdk)
+        const settings = fakeChildSettings({ user: { provider: ' deepseek ', model: ' deepseek-chat ', extra: 'ignored' } })
+        const { client } = channel(t, { settings })
         const res = await client.read()
         assert.equal(res.namespacePresent, true)
         assert.deepEqual(res.model, FIXTURE.modelA)
         assert.deepEqual(res.catalog, FIXTURE.catalog)
-        assert.equal(catalogCalls, 1)
         assert.deepEqual(settings.calls.describe, [{ redactSecrets: true }])
       })
 
-      caseTest(sdk, 'ONBOARD-MODEL-DT-09', 'main', 'DT-2: read when namespacePresent=true and model is unset returns model: null', async (t) => {
-        const { createChildModelClient, createChildModelReceiver } = await childModelModule(sdk)
-        const wire = memoryWire()
-        const settings = fakeChildSettings({ namespacePresent: true, initialModel: null })
-        const receiver = createChildModelReceiver({ settings, getCatalog: () => FIXTURE.catalog })
-        receiver.attach(wire.child)
-        const client = createChildModelClient(wire.host, { timeoutMs: FIXTURE.replyBoundMs })
-        t.after(() => { client.close(); receiver.close(); wire.lose() })
-
+      caseTest(sdk, 'ONBOARD-MODEL-DT-09', 'fresh child', 'DT-2: a fresh child on its base default (empty user layer) reads model: null, so onboarding still shows', async (t) => {
+        await loadMod(sdk)
+        const settings = fakeChildSettings({ user: null, base: { provider: 'fbtest-base-provider', model: 'fbtest-base-model' } })
+        const { client } = channel(t, { settings })
         const res = await client.read()
         assert.equal(res.namespacePresent, true)
-        assert.equal(res.model, null)
+        assert.equal(res.model, null, 'a base composition default is not an explicitly chosen default')
         assert.deepEqual(res.catalog, FIXTURE.catalog)
       })
 
-      caseTest(sdk, 'ONBOARD-MODEL-DT-10', 'main', 'DT-3: read when fishball-core namespace is absent returns namespacePresent=false, model=null', async (t) => {
-        const { createChildModelClient, createChildModelReceiver } = await childModelModule(sdk)
-        const wire = memoryWire()
-        const settings = fakeChildSettings({ namespacePresent: false })
-        const receiver = createChildModelReceiver({ settings, getCatalog: () => FIXTURE.catalog })
-        receiver.attach(wire.child)
-        const client = createChildModelClient(wire.host, { timeoutMs: FIXTURE.replyBoundMs })
-        t.after(() => { client.close(); receiver.close(); wire.lose() })
+      for (const [label, user] of [
+        ['provider only', { provider: 'openai' }],
+        ['model only', { model: 'gpt-5' }],
+        ['blank fields', { provider: ' ', model: '\t' }],
+        ['reasoningEffort only', { reasoningEffort: 'high' }],
+      ]) {
+        caseTest(sdk, 'ONBOARD-MODEL-DT-09', 'incomplete user ' + label, 'DT-2b: an incomplete user-layer default reads model: null', async (t) => {
+          await loadMod(sdk)
+          const settings = fakeChildSettings({ user })
+          const { client } = channel(t, { settings })
+          const res = await client.read()
+          assert.equal(res.namespacePresent, true)
+          assert.equal(res.model, null)
+        })
+      }
 
+      caseTest(sdk, 'ONBOARD-MODEL-DT-10', 'main', 'DT-3: read when the agent-default-model namespace is absent returns namespacePresent=false, model=null', async (t) => {
+        await loadMod(sdk)
+        const settings = fakeChildSettings({ namespacePresent: false, user: FIXTURE.modelA })
+        const { client } = channel(t, { settings })
         const res = await client.read()
         assert.equal(res.namespacePresent, false)
         assert.equal(res.model, null)
         assert.deepEqual(res.catalog, FIXTURE.catalog)
       })
 
-      caseTest(sdk, 'ONBOARD-MODEL-DT-11', 'main', 'DT-4: set with valid selection mutates fishball-core ["model"] with descriptor.revision and returns normalized model', async (t) => {
-        const { createChildModelClient, createChildModelReceiver } = await childModelModule(sdk)
-        const wire = memoryWire()
-        const settings = fakeChildSettings({ namespacePresent: true, initialModel: null, revision: 12 })
-        const receiver = createChildModelReceiver({ settings, getCatalog: () => FIXTURE.catalog })
-        receiver.attach(wire.child)
-        const client = createChildModelClient(wire.host, { timeoutMs: FIXTURE.replyBoundMs })
-        t.after(() => { client.close(); receiver.close(); wire.lose() })
-
+      caseTest(sdk, 'ONBOARD-MODEL-DT-11', 'main', 'DT-4: set with a valid selection saves DSH\'s default through agentDefaultModel.saveSelection (not a fishball-core mutate) and returns the normalized model', async (t) => {
+        await loadMod(sdk)
+        const settings = fakeChildSettings({ user: null })
+        const service = fakeDefaultModel(settings)
+        const { client } = channel(t, { settings, defaultModel: service })
         const res = await client.set({ provider: ' openai ', model: ' gpt-5 ', reasoningEffort: ' high ', extra: 1 })
         assert.deepEqual(res, { ok: true, model: FIXTURE.modelB })
-        assert.equal(settings.calls.mutate.length, 1)
-        assert.deepEqual(settings.calls.mutate[0], {
-          ns: CHILD_MODEL_CONTRACT.settingsNamespace,
-          ops: [{ op: 'set', path: ['model'], value: FIXTURE.modelB }],
-          expectedRevision: 12,
-        })
+        assert.deepEqual(service.calls.saveSelection, [FIXTURE.modelB], 'saveSelection must receive the complete normalized selection')
+        assert.equal(settings.calls.mutate.length, 0, 'must not write fishball-core or another settings namespace directly')
 
-        // Subsequent read reflects persisted model
+        // Subsequent read reflects the persisted explicit user-layer default.
         const after = await client.read()
         assert.deepEqual(after.model, FIXTURE.modelB)
       })
 
-      caseTest(sdk, 'ONBOARD-MODEL-DT-12', 'main', 'DT-5: set with invalid selection refuses cleanly with invalid-model without calling mutate', async (t) => {
-        const { createChildModelClient, createChildModelReceiver } = await childModelModule(sdk)
-        const wire = memoryWire()
-        const settings = fakeChildSettings({ namespacePresent: true })
-        const receiver = createChildModelReceiver({ settings, getCatalog: () => FIXTURE.catalog })
-        receiver.attach(wire.child)
-        const client = createChildModelClient(wire.host, { timeoutMs: FIXTURE.replyBoundMs })
-        t.after(() => { client.close(); receiver.close(); wire.lose() })
+      caseTest(sdk, 'ONBOARD-MODEL-DT-11b', 'main', 'DT-4b: set without an effort saves the complete selection with no reasoningEffort', async (t) => {
+        await loadMod(sdk)
+        const settings = fakeChildSettings({ user: null })
+        const service = fakeDefaultModel(settings)
+        const { client } = channel(t, { settings, defaultModel: service })
+        const res = await client.set(FIXTURE.modelA)
+        assert.deepEqual(res, { ok: true, model: FIXTURE.modelA })
+        assert.deepEqual(service.calls.saveSelection, [FIXTURE.modelA])
+        assert.equal('reasoningEffort' in service.calls.saveSelection[0], false)
+      })
 
+      caseTest(sdk, 'ONBOARD-MODEL-DT-12', 'main', 'DT-5: set with invalid selection refuses cleanly with invalid-model without calling saveSelection', async (t) => {
+        await loadMod(sdk)
+        const settings = fakeChildSettings({ user: null })
+        const service = fakeDefaultModel(settings)
+        const { client } = channel(t, { settings, defaultModel: service })
         for (const bad of [null, {}, { provider: '', model: 'gpt-5' }, { provider: 'openai', model: '  ' }]) {
           const res = await client.set(bad)
           assert.deepEqual(res, { ok: false, code: CHILD_MODEL_CONTRACT.code.invalidModel })
         }
-        assert.equal(settings.calls.mutate.length, 0)
+        assert.equal(service.calls.saveSelection.length, 0)
       })
 
-      caseTest(sdk, 'ONBOARD-MODEL-DT-13', 'main', 'DT-6: set when fishball-core namespace missing returns { ok: false, code: "namespace-missing" }', async (t) => {
-        const { createChildModelClient, createChildModelReceiver } = await childModelModule(sdk)
-        const wire = memoryWire()
+      caseTest(sdk, 'ONBOARD-MODEL-DT-13', 'main', 'DT-6: set when the agent-default-model namespace is missing returns { ok: false, code: "namespace-missing" } without saving', async (t) => {
+        await loadMod(sdk)
         const settings = fakeChildSettings({ namespacePresent: false })
-        const receiver = createChildModelReceiver({ settings, getCatalog: () => FIXTURE.catalog })
-        receiver.attach(wire.child)
-        const client = createChildModelClient(wire.host, { timeoutMs: FIXTURE.replyBoundMs })
-        t.after(() => { client.close(); receiver.close(); wire.lose() })
-
+        const service = fakeDefaultModel(settings)
+        const { client } = channel(t, { settings, defaultModel: service })
         const res = await client.set(FIXTURE.modelA)
         assert.deepEqual(res, { ok: false, code: CHILD_MODEL_CONTRACT.code.namespaceMissing })
-        assert.equal(settings.calls.mutate.length, 0)
+        assert.equal(service.calls.saveSelection.length, 0)
       })
 
-      caseTest(sdk, 'ONBOARD-MODEL-DT-14', 'main', 'DT-7: set when settings.mutate throws returns { ok: false, code: "write-failed" }', async (t) => {
-        const { createChildModelClient, createChildModelReceiver } = await childModelModule(sdk)
+      caseTest(sdk, 'ONBOARD-MODEL-DT-14', 'main', 'DT-7: set when agentDefaultModel.saveSelection rejects returns { ok: false, code: "write-failed" }', async (t) => {
+        await loadMod(sdk)
+        const settings = fakeChildSettings({ user: null })
+        const service = fakeDefaultModel(settings, { failSave: true })
+        const { client } = channel(t, { settings, defaultModel: service })
+        const res = await client.set(FIXTURE.modelA)
+        assert.deepEqual(res, { ok: false, code: CHILD_MODEL_CONTRACT.code.writeFailed })
+        assert.equal(service.calls.saveSelection.length, 1)
+      })
+
+      caseTest(sdk, 'ONBOARD-MODEL-DT-14b', 'main', 'DT-7b: set verifies agentDefaultModel.currentSelection() after saving; a mismatch returns write-failed', async (t) => {
+        await loadMod(sdk)
+        const settings = fakeChildSettings({ user: null })
+        const service = fakeDefaultModel(settings, { verifyMismatch: { provider: 'openai', model: 'other-model' } })
+        const { client } = channel(t, { settings, defaultModel: service })
+        const res = await client.set(FIXTURE.modelA)
+        assert.deepEqual(res, { ok: false, code: CHILD_MODEL_CONTRACT.code.writeFailed })
+        assert.equal(service.calls.saveSelection.length, 1)
+      })
+
+      caseTest(sdk, 'ONBOARD-MODEL-DT-14c', 'main', 'DT-7c: set when the agentDefaultModel service is unavailable returns write-failed without mutating settings', async (t) => {
+        await loadMod(sdk)
+        const settings = fakeChildSettings({ user: null })
         const wire = memoryWire()
-        const settings = fakeChildSettings({ namespacePresent: true, failMutate: true })
-        const receiver = createChildModelReceiver({ settings, getCatalog: () => FIXTURE.catalog })
+        const { createChildModelClient, createChildModelReceiver } = clientMod
+        const receiver = createChildModelReceiver({ settings, getCatalog: () => FIXTURE.catalog, getDefaultModel: () => undefined })
         receiver.attach(wire.child)
         const client = createChildModelClient(wire.host, { timeoutMs: FIXTURE.replyBoundMs })
         t.after(() => { client.close(); receiver.close(); wire.lose() })
-
         const res = await client.set(FIXTURE.modelA)
         assert.deepEqual(res, { ok: false, code: CHILD_MODEL_CONTRACT.code.writeFailed })
-        assert.equal(settings.calls.mutate.length, 1)
+        assert.equal(settings.calls.mutate.length, 0)
       })
 
       caseTest(sdk, 'ONBOARD-MODEL-ST-15', 'main', 'ST-1: client rejects read() with CHILD_MODEL_CHANNEL_UNAVAILABLE on timeout', async (t) => {
@@ -371,25 +399,23 @@ eachSdk((sdk) => {
       })
 
       caseTest(sdk, 'ONBOARD-MODEL-ST-18', 'main', 'ST-4: concurrent read/set calls correlate replies independently', async (t) => {
-        const { createChildModelClient, createChildModelReceiver } = await childModelModule(sdk)
-        const wire = memoryWire()
-        const settings = fakeChildSettings({ namespacePresent: true, initialModel: FIXTURE.modelA })
-        const receiver = createChildModelReceiver({ settings, getCatalog: () => FIXTURE.catalog })
-        receiver.attach(wire.child)
-        const client = createChildModelClient(wire.host, { timeoutMs: FIXTURE.replyBoundMs })
-        t.after(() => { client.close(); receiver.close(); wire.lose() })
-
+        await loadMod(sdk)
+        const settings = fakeChildSettings({ user: null })
+        const { client } = channel(t, { settings })
         const [r1, r2, r3] = await Promise.all([client.read(), client.set(FIXTURE.modelB), client.read()])
         assert.equal(r1.namespacePresent, true)
+        assert.equal(r1.model, null)
         assert.equal(r2.ok, true)
         assert.deepEqual(r2.model, FIXTURE.modelB)
         assert.equal(r3.namespacePresent, true)
+        assert.ok(r3.model === null || JSON.stringify(r3.model) === JSON.stringify(FIXTURE.modelB), 'a concurrent read sees before or after the save: ' + JSON.stringify(r3.model))
       })
 
       caseTest(sdk, 'ONBOARD-MODEL-UC-19', 'main', 'Integration: real Wire.childModelTransport carries read/set alongside sibling payload channels', async (t) => {
         const { createChildModelClient, createChildModelReceiver } = await childModelModule(sdk)
         const { hostWire, childWire } = await wirePair(t, sdk)
-        const settings = fakeChildSettings({ namespacePresent: true, initialModel: null })
+        const settings = fakeChildSettings({ user: null })
+        const service = fakeDefaultModel(settings)
 
         assert.equal(typeof hostWire.childModelTransport, 'function')
         assert.equal(typeof childWire.childModelTransport, 'function')
@@ -403,7 +429,7 @@ eachSdk((sdk) => {
         childSync?.onMessage((msg) => siblingReceived.push({ ch: 'sync', msg }))
         childCred?.onMessage((msg) => siblingReceived.push({ ch: 'cred', msg }))
 
-        const receiver = createChildModelReceiver({ settings, getCatalog: () => FIXTURE.catalog })
+        const receiver = createChildModelReceiver({ settings, getCatalog: () => FIXTURE.catalog, getDefaultModel: () => service })
         receiver.attach(childWire.childModelTransport())
         const client = createChildModelClient(hostWire.childModelTransport(), { timeoutMs: FIXTURE.replyBoundMs })
         t.after(() => { client.close(); receiver.close() })
@@ -418,6 +444,7 @@ eachSdk((sdk) => {
 
         const written = await client.set(FIXTURE.modelA)
         assert.deepEqual(written, { ok: true, model: FIXTURE.modelA })
+        assert.deepEqual(service.calls.saveSelection, [FIXTURE.modelA])
 
         const after = await client.read()
         assert.deepEqual(after.model, FIXTURE.modelA)
@@ -427,6 +454,57 @@ eachSdk((sdk) => {
           assert.ok(siblingReceived.some((e) => e.ch === 'sync' && e.msg.includes('sync-only')))
           assert.equal(siblingReceived.some((e) => e.msg.includes('deepseek-chat')), false, 'child-model payloads must not leak to sibling channels')
         }
+      })
+    })
+
+    describe('onboarding preconfigured/needed semantics over the real child-model channel', () => {
+      const open = async (t2, { settings, root }) => {
+        const { createChildModelClient, createChildModelReceiver } = await childModelModule(sdk)
+        const { createOnboarding } = await onboardingModule(sdk)
+        const wire = memoryWire()
+        const service = fakeDefaultModel(settings)
+        const receiver = createChildModelReceiver({ settings, getCatalog: () => FIXTURE.catalog, getDefaultModel: () => service })
+        receiver.attach(wire.child)
+        const client = createChildModelClient(wire.host, { timeoutMs: FIXTURE.replyBoundMs })
+        t2.after(() => { client.close(); receiver.close(); wire.lose() })
+        const onboarding = createOnboarding({ childModel: () => client, root: () => root, warn: () => {} })
+        return { onboarding, client }
+      }
+
+      caseTest(sdk, 'ONBOARD-MODEL-ST-20', 'main', 'ST-5: a fresh child (base default, no user-layer default) still shows onboarding; choosing a model saves DSH\'s default; completing onboarding does not re-show it', async (t) => {
+        const root = tempDir(t)
+        const settings = fakeChildSettings({ user: null })
+        const { onboarding } = await open(t, { settings, root })
+        const fresh = await onboarding.state()
+        assert.equal(fresh.ok, true)
+        assert.equal(fresh.needed, true, 'a fresh child must show onboarding')
+        assert.equal(fresh.completed, false)
+        assert.equal(fresh.model, null)
+
+        const saved = await onboarding.selectModel(FIXTURE.modelB)
+        assert.deepEqual(saved, { ok: true, model: FIXTURE.modelB })
+        assert.deepEqual(settings.user, FIXTURE.modelB, 'the choice is the explicit child DSH default')
+
+        const inProgress = await onboarding.state()
+        assert.equal(inProgress.needed, true)
+        assert.deepEqual(inProgress.model, FIXTURE.modelB)
+
+        assert.deepEqual(await onboarding.complete(ONBOARDING_CONTRACT.outcome.completed), { ok: true, completed: true, outcome: ONBOARDING_CONTRACT.outcome.completed })
+        const again = await open(t, { settings, root })
+        const done = await again.onboarding.state()
+        assert.equal(done.completed, true)
+        assert.equal(done.needed, false, 'a completed onboarding does not re-show')
+      })
+
+      caseTest(sdk, 'ONBOARD-MODEL-DT-21', 'main', 'DT-8: once the child DSH default has been explicitly saved (user layer set) and no marker exists yet, onboarding reports preconfigured and does not show the step', async (t) => {
+        const root = tempDir(t)
+        const settings = fakeChildSettings({ user: FIXTURE.modelA })
+        const { onboarding } = await open(t, { settings, root })
+        const state = await onboarding.state()
+        assert.equal(state.ok, true)
+        assert.equal(state.completed, true)
+        assert.equal(state.needed, false)
+        assert.deepEqual(state.model, FIXTURE.modelA)
       })
     })
   })

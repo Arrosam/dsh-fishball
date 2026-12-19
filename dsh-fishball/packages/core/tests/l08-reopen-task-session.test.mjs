@@ -44,10 +44,9 @@ before(async () => {
     extension: path.join(import.meta.dirname, 'l08', 'world.mjs'),
     overlay: [
       { insert: [{ id: L.row, name: path.join(import.meta.dirname, 'model-follow', 'effort-llm.mjs') }] },
-      { id: S07_WORLD.defaultModelRow, config: { provider: L.provider, model: M.dshDefault } },
+      { id: S07_WORLD.defaultModelRow, config: { provider: L.provider, model: M.deep, reasoningEffort: E.depth3 } },
     ],
     profileConfig: {
-      [S07_WORLD.settingPath[0]]: { provider: L.provider, model: M.deep, reasoningEffort: E.depth3 },
       wake: { quietWindowSeconds: L08_CORE.quietWindowSeconds },
     },
   })
@@ -84,8 +83,10 @@ async function newTask(label, briefMarker = marker('brief-' + label)) {
 }
 
 async function switchMain(setting, expected, label) {
-  const result = await call('s07SaveMany', { values: [setting] })
-  assert.equal(result.outcomes[0]?.ok, true, label + ': setting saved: ' + json(result))
+  const live = await call('s07SetDefault', { selection: setting })
+  assert.equal(live.provider, setting.provider, label + ': DSH default provider: ' + json(live))
+  assert.equal(live.model, setting.model, label + ': DSH default model: ' + json(live))
+  assert.equal(live.reasoningEffort ?? undefined, setting.reasoningEffort, label + ': DSH default effort: ' + json(live))
   let last = null
   const ok = await until(async () => {
     last = await call('s07Turn', { sessionId: H.main, text: marker('main-' + label) })

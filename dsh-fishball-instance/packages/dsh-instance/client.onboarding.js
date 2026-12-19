@@ -6,14 +6,14 @@
  *
  * Trigger & flow:
  * - On portal open, reads `GET api/dsh-instance/onboarding/state`. If onboarding was already
- *   completed/skipped or Fishball's model was already configured before onboarding started,
+ *   completed/skipped or Fishball's DSH default model was already configured before onboarding started,
  *   the gate immediately yields to `renderFrame()`.
  * - While the child is starting/warming up (`needed === null`), waits cleanly (with a Skip escape
  *   hatch) unless the child is `failed`, `disabled`, or `stopped` (in which case it yields to
  *   `renderFrame()` so DSH's normal error/Retry view is never blocked).
  * - When `needed === true`, walks the user through four skippable pages:
- *   1. Fishball model: one-click sync of main DSH providers into Fishball (`models/check` +
- *      `models/add`), then pick the model Fishball uses (`POST onboarding/model`);
+ *   1. Fishball default model: one-click sync of main DSH providers into Fishball (`models/check` +
+ *      `models/add`), then pick the child DSH default model Fishball follows (`POST onboarding/model`);
  *   2. Watchdog model: inline model selector writing `dsh-connector-watchdog`'s `model` field
  *      via `configForms` when ready, or distinct status callouts when not installed, disabled,
  *      in error, or on an older schema;
@@ -287,12 +287,12 @@ window.__ModuleLoader__.load({
       next: 'Next',
       skipStep: 'Skip for now',
       continue: 'Continue',
-      'step.fishball-model': 'Fishball Model',
+      'step.fishball-model': 'Fishball default model',
       'step.watchdog': 'Watchdog',
       'step.memory': 'Memory & Context',
       'step.welcome': 'Welcome',
-      'model.title': 'Set up Fishball\'s model',
-      'model.lead': 'Fishball runs in its own private DSH instance. Sync your model providers from this DSH to Fishball, then pick the model and reasoning effort Fishball should use.',
+      'model.title': 'Set the default model Fishball follows',
+      'model.lead': 'Fishball runs in its own private DSH instance and always follows that DSH\'s default model. Sync your model providers from this DSH to Fishball, then choose the default model and reasoning effort Fishball should use.',
       'model.syncSection': '1. Sync providers to Fishball',
       'model.syncButton': 'Sync models from DSH',
       'model.syncing': 'Syncing models…',
@@ -303,7 +303,7 @@ window.__ModuleLoader__.load({
       'model.syncNotOffered': 'Not synced automatically ({count})',
       'model.syncNotReady': 'Waiting for Fishball to finish starting…',
       'model.syncFailed': 'Could not sync models ({code}).',
-      'model.pickSection': '2. Choose Fishball\'s model',
+      'model.pickSection': '2. Choose Fishball\'s DSH default model',
       'model.refresh': 'Refresh models',
       'model.modelLabel': 'Model',
       'model.modelPlaceholder': 'Select a model',
@@ -312,7 +312,7 @@ window.__ModuleLoader__.load({
       'model.effortSelectModelFirst': 'Select a model first',
       'model.effortNotSupported': 'Not applicable',
       'model.effortHint': 'Pick a reasoning effort for this model to save your selection.',
-      'model.saved': 'Fishball model set to {model}.',
+      'model.saved': 'Fishball\'s DSH default model set to {model}.',
       'model.saveFailed': 'Could not save the selected model. Please try again.',
       'model.empty': 'No models are available in Fishball yet. Click "Sync models from DSH" above, or configure a model in DSH Settings first.',
       'model.effort': '{model} · {effort}',
@@ -354,13 +354,13 @@ window.__ModuleLoader__.load({
       'welcome.readyOptional': 'Fishball is ready. Optional, and can be set up later in Plugins: {items}.',
       'welcome.notReady': 'Almost ready. Not set up yet: {items}.',
       'welcome.handover': 'Hand over any session whenever you want an extra pair of hands, and Fishball will keep watch, coordinate tasks, and nudge you only when it truly needs you.',
-      'welcome.item.fishball': 'Fishball model',
+      'welcome.item.fishball': 'Fishball default model',
       'welcome.item.watchdog': 'Watchdog',
       'welcome.item.memory': 'memory',
       'welcome.itemSeparator': ', ',
       'welcome.start': 'Start using Fishball',
       'welcome.starting': 'Opening Fishball…',
-      'welcome.summaryFishball': 'Fishball model',
+      'welcome.summaryFishball': 'Fishball default model',
       'welcome.summaryWatchdog': 'Watchdog model',
       'welcome.summaryMemory': 'Memory & context plugin',
       'welcome.notSet': 'Not configured yet (can be set later)',
@@ -375,12 +375,12 @@ window.__ModuleLoader__.load({
       next: '下一步',
       skipStep: '暂不配置',
       continue: '继续',
-      'step.fishball-model': 'Fishball 模型',
+      'step.fishball-model': 'Fishball 默认模型',
       'step.watchdog': 'Watchdog 模型',
       'step.memory': '记忆与上下文',
       'step.welcome': '开始使用',
-      'model.title': '配置 Fishball 模型',
-      'model.lead': 'Fishball 运行在独立的私有 DSH 子实例中。先一键把当前 DSH 的模型提供商同步过去，再选择 Fishball 要使用的模型与思考强度。',
+      'model.title': '配置 Fishball 跟随的默认模型',
+      'model.lead': 'Fishball 运行在独立的私有 DSH 子实例中，并始终跟随该 DSH 的默认模型。先一键把当前 DSH 的模型提供商同步过去，再选择 Fishball 要使用的默认模型与思考强度。',
       'model.syncSection': '1. 同步模型到 Fishball',
       'model.syncButton': '从当前 DSH 同步模型',
       'model.syncing': '正在同步模型…',
@@ -391,7 +391,7 @@ window.__ModuleLoader__.load({
       'model.syncNotOffered': '未自动同步（{count} 个）',
       'model.syncNotReady': '正在等待 Fishball 启动完成…',
       'model.syncFailed': '同步模型失败（{code}）。',
-      'model.pickSection': '2. 选择 Fishball 模型',
+      'model.pickSection': '2. 选择 Fishball 所在 DSH 的默认模型',
       'model.refresh': '刷新模型列表',
       'model.modelLabel': '模型',
       'model.modelPlaceholder': '请选择模型',
@@ -400,7 +400,7 @@ window.__ModuleLoader__.load({
       'model.effortSelectModelFirst': '请先选择模型',
       'model.effortNotSupported': '不支持调整',
       'model.effortHint': '请为所选模型选择一个思考强度以保存配置。',
-      'model.saved': '已将 Fishball 模型设为 {model}。',
+      'model.saved': '已将 Fishball 所在 DSH 的默认模型设为 {model}。',
       'model.saveFailed': '未能保存所选模型，请重试。',
       'model.empty': 'Fishball 中暂时还没有可用模型。请点击上方“从当前 DSH 同步模型”，或先在 DSH 设置中配置模型。',
       'model.effort': '{model} · {effort}',
@@ -442,13 +442,13 @@ window.__ModuleLoader__.load({
       'welcome.readyOptional': 'Fishball 已就绪。以下为可选项，之后可在插件页设置：{items}。',
       'welcome.notReady': '即将就绪。尚未设置：{items}。',
       'welcome.handover': '随时把需要推进的会话交给 Fishball，它会默默帮你盯住进度、理顺任务，只在真正需要你拍板时轻轻提醒你。',
-      'welcome.item.fishball': 'Fishball 模型',
+      'welcome.item.fishball': 'Fishball 默认模型',
       'welcome.item.watchdog': 'Watchdog',
       'welcome.item.memory': '记忆插件',
       'welcome.itemSeparator': '、',
       'welcome.start': '开始使用 Fishball',
       'welcome.starting': '正在进入 Fishball…',
-      'welcome.summaryFishball': 'Fishball 模型',
+      'welcome.summaryFishball': 'Fishball 默认模型',
       'welcome.summaryWatchdog': 'Watchdog 模型',
       'welcome.summaryMemory': '记忆与上下文插件',
       'welcome.notSet': '暂未配置（进入后可随时设置）',
@@ -718,7 +718,7 @@ window.__ModuleLoader__.load({
       // the frame synchronously with zero loading flash and zero background polling.
       const sessionState = localState ?? { completedLocally: false }
 
-      /** Page 1: Sync models from DSH + choose Fishball's model and reasoning effort via side-by-side dropdowns. */
+      /** Page 1: Sync models from DSH + choose Fishball's DSH default model and reasoning effort via side-by-side dropdowns. */
       function FishballModelStep({ childReady, canRefresh, model, catalog, onRefreshState, onModelSaved }) {
         const [syncView, setSyncView] = React.useState({ phase: SYNC.idle })
         const [selectedModelKey, setSelectedModelKey] = React.useState(null)

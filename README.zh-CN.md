@@ -99,7 +99,7 @@ dsh plugin --profile web add dsh-fishball-bundle@1.3.1
 1. 启动 DSH，并在浏览器中使用 `http://127.0.0.1:<端口>` 或 `http://localhost:<端口>` 打开（为保证本地安全，Fishball 窗口仅允许本机回环地址访问）。
 2. 点击左侧边栏的小鱼图标（或进入 **插件 → Fishball → 打开 Fishball**）。
 3. 按首次启动引导向导完成配置：
-   - **Fishball 模型**：自动同步一次你的 API-key 模型供应商列表，并选择 Fishball 使用的模型。*（OAuth 登录型供应商与非 HTTPS 端点不会自动同步，如有需要可在 Fishball 窗口内单独登录。）*
+   - **Fishball 默认模型**：自动同步一次你的 API-key 模型供应商列表，并为 Fishball 所在 DSH 选择默认模型与思考强度；Fishball 始终跟随该 DSH 当前的默认模型。*（OAuth 登录型供应商与非 HTTPS 端点不会自动同步，如有需要可在 Fishball 窗口内单独登录。）*
    - **Watchdog 模型**：可选为 `dsh-connector-watchdog` 指定独立模型（未配置时默认停用）。
    - **推荐插件**：按需一键向 Fishball 子实例安装推荐扩展。
 4. 之后可随时打开 **插件 → Fishball** 在同一页面管理全部配置：

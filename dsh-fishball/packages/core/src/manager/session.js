@@ -11,10 +11,11 @@
  *   (activateAttached); background activations (activate) log a failed attach and proceed;
  * - resolveAgent is the activation owner the question cards need: after a restart only this
  *   module can resume Fishball's Session;
- * - the model is core's own Fishball setting when it is routable in this DSH, else DSH's default
- *   (the user's decision "所有版本：先用DSH的默认模型"); nothing else chooses Fishball's model. An effort
- *   the chosen model does not support is dropped instead, so that model runs on its own default effort
- *   (S07). The same effective selection is what task Sessions follow (task-model.js).
+ * - the model is the hosting DSH's current default model (its `agentDefaultModel` service), read
+ *   live on each open and effective-model read; Fishball keeps no model setting of its own, so a
+ *   change of the DSH default reaches main and, through task-model.js, every open task Session.
+ *   An effort the default's model does not support is dropped, so that model runs on its own
+ *   default effort (S07), while an unroutable default is kept as DSH reports it.
  */
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -28,6 +29,7 @@ import { installDirectReplies } from './direct-reply.js'
 import { mcpSettled } from './mcp-ready.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
 import { NO_COMMIT_GATE } from './commit-gate.js'
+import { defaultModelOf, sameSelection, selectionOf } from '../model/selection.js'
 
 const MANAGER_SESSION = Object.freeze({
   preset: 'fishball',
@@ -52,7 +54,6 @@ const MANAGER_SESSION = Object.freeze({
   services: Object.freeze({
     agents: 'agents',
     profileContext: 'profileContext',
-    defaultModel: 'agentDefaultModel',
     agentPresets: 'agentPresets',
     llm: 'llm',
     // dsh-workspace's registry, composed by the dsh-web-app bundle in both SDKs.
@@ -85,17 +86,13 @@ const MANAGER_SESSION = Object.freeze({
   modelEvent: Object.freeze({ selection: 'model/selection', header: 'request/header' }),
   /** Typed refusals of the activation entries; the session route maps any refusal to 503. */
   error: Object.freeze({ unavailable: 'chat-unavailable', session: 'chat-session' }),
-  /** The one log code for a Fishball model setting this DSH cannot route (never the setting's text). */
-  modelUnroutable: 'model-unavailable',
-  /** The one log code for a setting whose effort its model does not support (S07: the model is kept). */
+  /** The one log code for a DSH default whose effort its model does not support (S07: the model is kept). */
   effortDropped: 'effort-unsupported',
   unknownErrorName: 'Error',
   ellipsis: '…',
-  /** Background log lines (printf format); never a setting's text, a token or a message. */
+  /** Background log lines (printf format); never a model selection's text, a token or a message. */
   log: Object.freeze({
-    modelUnroutable: 'Fishball\'s model setting is not routable here; DSH\'s default is used (%s)',
-    effortDropped: 'Fishball\'s model setting names an effort its model does not support; the model\'s default effort is used (%s)',
-    settingUnreadable: 'Fishball\'s model setting could not be read (%s)',
+    effortDropped: 'DSH\'s default model names an effort its model does not support; the model\'s default effort is used (%s)',
     recordUnreadable: 'the manager session record could not be read (%s)',
     recordTooLarge: 'the manager session record is too large; it is ignored',
     recordNotJson: 'the manager session record is not JSON; it is ignored',
@@ -114,7 +111,7 @@ const MANAGER_SESSION = Object.freeze({
     prefix: 'fishball manager session: ',
     context: 'a Cordis context with get() is required',
     home: 'the profile home is required',
-    options: 'setup, published and model functions are required',
+    options: 'setup and published functions are required',
     next: 'resolveAgent needs the delegation continuation',
     unavailable: 'Fishball\'s manager session is not available.',
     session: 'Fishball could not open its session.',
@@ -148,17 +145,6 @@ function effortsOf(info) {
   const efforts = info?.reasoning?.efforts
   if (!Array.isArray(efforts)) return []
   return efforts.filter((effort) => typeof effort?.id === 'string' && effort.id !== '')
-}
-
-function selectionOf(value) {
-  if (!isRecord(value)) return undefined
-  const { provider, model, reasoningEffort } = value
-  if (typeof provider !== 'string' || provider === '' || typeof model !== 'string' || model === '') return undefined
-  return { provider, model, ...(typeof reasoningEffort === 'string' && reasoningEffort !== '' ? { reasoningEffort } : {}) }
-}
-
-function sameSelection(a, b) {
-  return a?.provider === b?.provider && a?.model === b?.model && a?.reasoningEffort === b?.reasoningEffort
 }
 
 /**
@@ -241,8 +227,6 @@ export function fishballDirectoryOf(ctx) {
  * @param {{run(work: Function): Promise<any>}} [options.commitGate] - serializes this switch's durable main-id
  *   commit with a task card round's formal send (C05a; main/index.js passes one shared gate to both), so the
  *   main recorded at the send and the Clear that changes it have a decidable order; defaults to no gate.
- * @param {() => ({provider: string, model: string, reasoningEffort?: string}|undefined)} options.model
- *   - core's own Fishball model setting, or undefined when unset.
  * @param {object} [options.logger] - defaults to `ctx.logger(MANAGER_SESSION.logger)`.
  * @returns {Readonly<{start(): Promise<void>, close(): void, activate(): Promise<object>,
  *   activateAttached(): Promise<object>, clear(): Promise<object>, sessionId(): string|undefined,
@@ -256,8 +240,8 @@ export function fishballDirectoryOf(ctx) {
  */
 export function createManagerSession(ctx, options) {
   if (!ctx || typeof ctx.get !== 'function') throw usage(MANAGER_SESSION.message.context)
-  const { setup, published, prepareRestored, prepareWake, unpublished, model, commitGate = NO_COMMIT_GATE } = options ?? {}
-  if (typeof setup !== 'function' || typeof published !== 'function' || typeof model !== 'function') {
+  const { setup, published, prepareRestored, prepareWake, unpublished, commitGate = NO_COMMIT_GATE } = options ?? {}
+  if (typeof setup !== 'function' || typeof published !== 'function') {
     throw usage(MANAGER_SESSION.message.options)
   }
   const directory = fishballDirectoryOf(ctx)
@@ -267,8 +251,8 @@ export function createManagerSession(ctx, options) {
   const recordPath = path.join(directory, MANAGER_SESSION.record.file)
   const cwd = path.join(directory, MANAGER_SESSION.record.cwd)
   const listeners = new Set()
-  // Distinct unroutable settings (and settings whose effort was dropped) already logged, so a setting is reported
-  // once, not per activation or per following task.
+  // Distinct DSH default selections whose effort was dropped already logged, so one default is reported once,
+  // not per activation or per following task.
   const reported = new Set()
   let sessionId
   // The live agent this module composed and published. Publication does not wait for the workspace
@@ -281,7 +265,7 @@ export function createManagerSession(ctx, options) {
   let activation
   // The sessionId() value listeners last heard, so they hear each change exactly once.
   let announced
-  // The newest read of the model setting, `{read, promise}`: a validation overtaken by a newer read
+  // The newest read of the DSH default, `{read, promise}`: a validation overtaken by a newer read
   // never applies its older choice (R-FIX F06: last write wins).
   let modelReads = 0
   let latestRead
@@ -330,13 +314,13 @@ export function createManagerSession(ctx, options) {
   }
 
   function defaultSelection() {
-    return selectionOf(ctx.get(services.defaultModel)?.currentSelection?.())
+    return defaultModelOf(ctx)
   }
 
   /**
    * Whether this DSH routes `selection` exactly: provider listed, model listed, effort advertised
    * when given, and the prepared call is the same route (an adapter that silently substitutes its
-   * default would change Fishball's model without the setting). Any failure reads as not routable.
+   * default would change Fishball's model). Any failure reads as not routable.
    */
   async function routable(selection) {
     const llm = ctx.get(services.llm)
@@ -357,7 +341,7 @@ export function createManagerSession(ctx, options) {
     }
   }
 
-  /** Log `code` (with its `line`) once per distinct setting; never the setting's text. */
+  /** Log `code` (with its `line`) once per distinct selection; never the selection's text. */
   function reportOnce(selection, line, code) {
     const key = JSON.stringify([code, selection.provider, selection.model, selection.reasoningEffort ?? null])
     if (reported.has(key)) return
@@ -366,46 +350,27 @@ export function createManagerSession(ctx, options) {
   }
 
   /**
-   * The form of `selection` this DSH routes, or `undefined` when its provider or model is not routable.
-   * Only an unsupported effort is not a reason to leave the chosen model (S07, task book step 1): the
-   * effort is dropped and the model's route checked again without it, so the model runs on its own
-   * default effort, as a session that chose none does. No effort level is assumed here; the model's
-   * catalog entry and DSH's prepared call decide. `routable` reads any failure as not routable, so a
-   * failed effort lookup (resolveModelInfo) also keeps the model without the effort, while a failed
-   * provider or model lookup still answers `undefined` on the second check.
+   * The DSH default in the form this DSH can run: when it names an effort its model does not support,
+   * the effort is dropped and the same model is kept on its own default effort (S07, task book step 1),
+   * as a session that chose none does. No effort level is assumed here; the model's catalog entry and
+   * DSH's prepared call decide. A provider or model DSH does not currently route is returned untouched:
+   * Fishball follows DSH's own default rather than inventing a fallback model.
    */
-  async function routeOf(selection) {
+  async function effectiveSelection(selection) {
+    if (selection === undefined || selection.reasoningEffort === undefined) return selection
     if (await routable(selection)) return selection
-    if (selection.reasoningEffort === undefined) return undefined
     const route = { provider: selection.provider, model: selection.model }
-    if (!await routable(route)) return undefined
+    if (!await routable(route)) return selection
     reportOnce(selection, MANAGER_SESSION.log.effortDropped, MANAGER_SESSION.effortDropped)
     return route
   }
 
   /**
-   * Core's setting in the form this DSH routes (routeOf), else `undefined`: DSH's own default then
-   * applies, as it does for any session that selects nothing, and follows a later change of that
-   * default. An unset or unreadable setting is not an error.
-   */
-  async function chosenSelection() {
-    let chosen
-    // A failing settings read must not block the session either: it reads as unset.
-    try { chosen = selectionOf(model()) } catch (error) { logger?.warn(MANAGER_SESSION.log.settingUnreadable, failureDetail(error).name) }
-    if (chosen === undefined) return undefined
-    const route = await routeOf(chosen)
-    if (route === undefined) reportOnce(chosen, MANAGER_SESSION.log.modelUnroutable, MANAGER_SESSION.modelUnroutable)
-    return route
-  }
-
-  /**
-   * The routable setting (`chosen`) and the selection the live manager should run on (`selection`:
-   * `chosen`, or DSH's current default when the setting is unset or unroutable; a session that once
-   * ran on the setting goes back to the default when the setting is cleared; `undefined` when DSH
-   * reports no default), for the newest setting. Routability is asynchronous, so the setting may
-   * change while it is checked: an answer overtaken by a newer read is not used, and that newer
-   * read's own promise is awaited instead. No caller starts another read for being overtaken, so
-   * overlapping callers never leapfrog each other: each read is started by one caller only.
+   * The selection the live manager should run on (`selection`, the DSH default in effective form;
+   * `undefined` when DSH reports no default), for the newest read. The effort check is asynchronous,
+   * so the default may change while it runs: an answer overtaken by a newer read is not used, and
+   * that newer read's own promise is awaited instead. No caller starts another read for being
+   * overtaken, so overlapping callers never leapfrog each other: each read is started by one caller.
    * @param {Promise<object>} [start] a read already begun (`readSelection`); by default a new one
    */
   async function latestSelection(start = readSelection()) {
@@ -414,18 +379,18 @@ export function createManagerSession(ctx, options) {
     return answer
   }
 
-  /** Begins one read of the setting and its routability; it becomes the newest read. */
+  /** Begins one read of the DSH default and its effort; it becomes the newest read. */
   function readSelection() {
     const read = ++modelReads
-    const promise = chosenSelection().then((chosen) => ({ read, chosen, selection: chosen ?? defaultSelection() }))
+    const promise = effectiveSelection(defaultSelection()).then((selection) => ({ read, selection }))
     latestRead = { read, promise }
     return promise
   }
 
   /**
-   * The effective selection for the newest setting (latestSelection's `selection`): what main runs on
-   * and what task Sessions follow (task-model.js), so both share one rule and one read order. Starts one
-   * read; a read overtaken meanwhile resolves to the newer read's answer.
+   * The effective selection for the newest DSH default (latestSelection's `selection`): what main runs
+   * on and what task Sessions follow (task-model.js), so both share one rule and one read order. Starts
+   * one read; a read overtaken meanwhile resolves to the newer read's answer.
    */
   async function effectiveModel() {
     return (await latestSelection()).selection
@@ -722,24 +687,24 @@ export function createManagerSession(ctx, options) {
   /**
    * Create or resume the Session, compose, apply the model and publish it. The model is applied
    * here too, not only through agentOptions: a resumed Session's log may record an older choice,
-   * and it must run on the current setting before recovery can drive a turn. Publication does not
+   * and it must run on the current DSH default before recovery can drive a turn. Publication does not
    * wait for the workspace attach (the activation entries below own it).
    */
   async function open() {
     if (closed) unavailable()
     const agents = requireAgents()
-    // Read once per open: routability lists providers and models, and the resume retries and the
-    // apply below must all use the same choice. Create and resume get the setting alone (none when
-    // unset, so DSH applies its own default as for any session); the sync below then moves a session
-    // that still runs on an earlier setting back to the default, and selects nothing when it already
-    // runs on it (on 0.2.1 every select appends a log event).
+    // Read once per open: an effort check lists providers and models, and the resume retries and the
+    // apply below must all use the same choice. Create and resume get the DSH default alone (none
+    // when DSH reports none, so DSH applies its own default as for any session); the sync below then
+    // moves a session that still runs on an earlier default to the current one, and selects nothing
+    // when it already runs on it (on 0.2.1 every select appends a log event).
     let read = await latestSelection()
-    const { chosen } = read
+    const { selection } = read
     await resolvePreset()
     if (closed) unavailable()
     const existing = sessionId === undefined ? undefined : agents.get(sessionId)
-    const live = existing ?? await (sessionId === undefined ? createSession(agents, chosen)
-      : sessionId === unborn ? createWithId(agents, sessionId, chosen) : resumeSession(agents, sessionId, chosen))
+    const live = existing ?? await (sessionId === undefined ? createSession(agents, selection)
+      : sessionId === unborn ? createWithId(agents, sessionId, selection) : resumeSession(agents, sessionId, selection))
     if (live.id === unborn) unborn = undefined
     if (closed) unavailable()
     // A live Agent missed by this generation's creation hook may carry old presentation. Only
@@ -754,7 +719,7 @@ export function createManagerSession(ctx, options) {
     }
     await composeOwn(live.ctx, live)
     if (closed) unavailable()
-    // A read of the setting made while the Session opened (`applyModel`) is newer: the latest is
+    // A read of the default made while the Session opened (`applyModel`) is newer: the latest is
     // applied, never the choice this open started with.
     if (read.read !== latestRead.read) read = await latestSelection(latestRead.promise)
     if (closed || live.id !== sessionId) unavailable()
@@ -961,12 +926,12 @@ export function createManagerSession(ctx, options) {
 
   /**
    * Re-read the effective selection and apply it to the live agent, if one exists. Never
-   * activates the Session: one not yet open gets the setting when it opens. Never rejects.
+   * activates the Session: one not yet open gets the default when it opens. Never rejects.
    */
   async function applyModel() {
     if (liveAgent() === undefined) {
-      // No live manager to apply to. An open in flight read the setting before this change: a
-      // newer read makes it apply the newest setting (`open`). Without one nothing is read.
+      // No live manager to apply to. An open in flight read the default before this change: a
+      // newer read makes it apply the newest default (`open`). Without one nothing is read.
       if (preparation !== undefined) await latestSelection()
       return
     }

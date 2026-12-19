@@ -84,25 +84,35 @@ export async function wirePair(t, sdk) {
 }
 
 /**
- * Fake DSH child `settings` service matching `@deepseek-ai/dsh-settings` public contract:
- * `describe({ redactSecrets })` -> `{ writable, hasDocument, namespaces: SettingsNamespaceView[] }`
- * `mutate(ns, ops, expectedRevision)` -> updates stored value and increments revision.
+ * Fake DSH child `settings` service matching `@deepseek-ai/dsh-settings` public contract for the
+ * `agent-default-model` row: `describe({redactSecrets})` -> the row with resolved value, base layer and
+ * explicit user layer; `mutate` updates the user layer. `user` is the explicitly saved selection (null
+ * for a fresh child still on its base default).
  */
 export function fakeChildSettings({
   namespacePresent = true,
-  initialModel = null,
+  base = { provider: 'fbtest-base-provider', model: 'fbtest-base-model' },
+  user = null,
   revision = 7,
-  failMutate = false,
   failDescribe = false,
 } = {}) {
-  let currentModel = initialModel
+  let currentBase = base === null ? null : { ...base }
+  let currentUser = user === null ? null : { ...user }
   let currentRevision = revision
   const calls = { describe: [], mutate: [] }
+  const userView = () => (currentUser === null ? {} : { ...currentUser })
+  const valueView = () => ({ ...(currentBase ?? {}), ...userView() })
+  const schema = { type: 'object', dict: { provider: { type: 'string' }, model: { type: 'string' }, reasoningEffort: { type: 'string' } } }
   return {
     calls,
-    get model() { return currentModel },
-    set model(v) { currentModel = v },
+    get base() { return currentBase === null ? null : { ...currentBase } },
+    get user() { return currentUser === null ? null : { ...currentUser } },
     get revision() { return currentRevision },
+    /** Marks `selection` as the explicitly saved user-layer default (null: back to the base default). */
+    setUser(selection) {
+      currentUser = selection === null ? null : { ...selection }
+      currentRevision += 1
+    },
     async describe(opts) {
       calls.describe.push(opts)
       if (failDescribe) throw new Error('fbtest describe failed')
@@ -110,8 +120,10 @@ export function fakeChildSettings({
         ? [{
             ns: CHILD_MODEL_CONTRACT.settingsNamespace,
             autoGenerate: false,
-            schema: { type: 'object', dict: { model: { type: 'object' } } },
-            value: currentModel === null ? {} : { model: currentModel },
+            schema,
+            value: valueView(),
+            base: currentBase === null ? {} : currentBase,
+            user: userView(),
             applies: 'live',
             secrets: [],
             revision: currentRevision,
@@ -120,20 +132,44 @@ export function fakeChildSettings({
     },
     async mutate(ns, ops, expectedRevision) {
       calls.mutate.push({ ns, ops, expectedRevision })
-      if (failMutate) throw new Error('fbtest mutate failed')
       if (!namespacePresent || ns !== CHILD_MODEL_CONTRACT.settingsNamespace) {
         throw new Error('unknown namespace: ' + ns)
       }
-      if (expectedRevision !== currentRevision) {
+      if (expectedRevision !== undefined && expectedRevision !== currentRevision) {
         throw new Error('revision conflict')
       }
       for (const op of ops) {
-        if (op.op === 'set' && Array.isArray(op.path) && op.path.length === 1 && op.path[0] === 'model') {
-          currentModel = op.value
+        if (Array.isArray(op.path) && op.path.length === 1 && ['provider', 'model', 'reasoningEffort'].includes(op.path[0])) {
+          const next = currentUser === null ? {} : { ...currentUser }
+          if (op.op === 'set') next[op.path[0]] = op.value
+          else delete next[op.path[0]]
+          currentUser = next
         }
       }
       currentRevision += 1
       return { ok: true, revision: currentRevision }
+    },
+  }
+}
+
+/**
+ * Fake DSH child `agentDefaultModel` service: `currentSelection()` answers the live default,
+ * `saveSelection(next)` persists the explicit user layer (through the fake settings) and keeps it as
+ * the current selection. Options inject save failures or a currentSelection verification mismatch.
+ */
+export function fakeDefaultModel(settings, { failSave = false, verifyMismatch = null } = {}) {
+  const base = settings.base ?? { provider: 'fbtest-base-provider', model: 'fbtest-base-model' }
+  let current = settings.user === null ? { ...base } : { ...settings.user }
+  const calls = { saveSelection: [] }
+  return {
+    calls,
+    currentSelection: () => ({ ...current }),
+    async saveSelection(next) {
+      calls.saveSelection.push({ ...next })
+      if (failSave) throw new Error('fbtest saveSelection failed')
+      if (verifyMismatch !== null) { current = { ...verifyMismatch }; return }
+      current = { ...next }
+      settings.setUser(next)
     },
   }
 }

@@ -487,14 +487,14 @@ export const INITIAL_SYNC = Object.freeze({
 
 /**
  * The `child-model` channel of the lifecycle wire: lets the main host's onboarding wizard read
- * the child's model catalog and `fishball-core`'s `model` selection, and save a chosen model,
- * through generic DSH services in `child-row.js` (no Fishball code imported).
+ * the child's model catalog and the child DSH's current default model, and save a chosen default,
+ * through generic DSH services in `child-row.js` (no Fishball code imported). Fishball follows its
+ * hosting DSH's default model (`@deepseek-ai/dsh-agent-default-model`, row `agent-default-model`).
  */
 export const CHILD_MODEL = Object.freeze({
   channel: 'child-model',
-  settingsNamespace: 'fishball-core',
-  path: Object.freeze(['model']),
-  mutateOp: 'set',
+  settingsNamespace: 'agent-default-model',
+  defaultModelService: 'agentDefaultModel',
   catalogService: 'modelController',
   op: Object.freeze({ read: 'read', set: 'set' }),
   code: Object.freeze({
@@ -529,7 +529,8 @@ export const CHILD_MODEL = Object.freeze({
  * - `route`: the child's own authenticated routes (child-row.js), `launchVersion` their answer's.
  */
 export const EXPOSURE = Object.freeze({
-  settingsNamespace: CHILD_MODEL.settingsNamespace,
+  // Core's own row settings still hold Fishball's Quick access URL; only the model moved to DSH's row.
+  settingsNamespace: 'fishball-core',
   urlPath: Object.freeze(['quickAccessUrl']),
   childPortField: 'childPort',
   channel: 'child-exposure',

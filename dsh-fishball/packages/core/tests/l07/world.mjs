@@ -8,7 +8,7 @@
  *   real registry unchanged);
  * - l07FailMode: failure injection at DSH's unarchiveSession or agents.resume boundary only (real, throw, missing),
  *   so the missing-log and resume-failure partitions are tested without faking DSH resume/unarchive/persistence;
- * - l07SetModel: save core's own model setting (the same DSH settings service the owner's page uses);
+ * - l07SetModel: change DSH's default model selection live (the same default Fishball follows);
  * - l07Calls/l07Mark/l07Control: the reasoning provider's per-request selection records and DSH's own no-effort
  *   control request (the model's default effort), as in S07;
  * - l07MoveSessionLog/l07RestoreSessionLog: move the isolated sample's on-disk Session log away and back;
@@ -22,7 +22,6 @@ import { importRuntime } from 'fishball-test-helpers/runtime'
 import { ops as l03Ops } from '../l03/world.mjs'
 import { CORE_WORLD } from '../support/core-world-names.mjs'
 import { loadCaller, rootContext } from '../manager/traced-receiver.mjs'
-import * as CONTRACTS from '../../contracts/constants.js'
 import { L07 } from './names.mjs'
 export { prepare, ready } from '../support/core-world-ext.mjs'
 
@@ -115,14 +114,8 @@ export function ops(input) {
       }
       return { unknownBoundary: boundary }
     },
-    /** Saves core's own model setting ({provider, model, reasoningEffort?}); answers the saved value. */
-    async l07SetModel({ value }) {
-      const namespace = CONTRACTS.FISHBALL_MODEL.settingsNamespace
-      const settingPath = [...CONTRACTS.FISHBALL_MODEL.path]
-      await ctx.settings.mutate(namespace, [value === undefined ? { op: 'unset', path: settingPath } : { op: 'set', path: settingPath, value }])
-      const row = ctx.settings.describe().find((d) => String(d.ns) === namespace)
-      return row?.value?.[CONTRACTS.FISHBALL_MODEL.path[0]] ?? null
-    },
+    /** Changes DSH's default model selection live ({provider, model, reasoningEffort?}); answers the live selection. */
+    async l07SetModel({ value }) { return world.ops.setDshDefaultModel({ selection: value }) },
     /** The record index now (a `from` for l07Calls). */
     l07Mark: () => records().length,
     /** The provider/model/effort of sessionId's conversation requests from global record index from. */

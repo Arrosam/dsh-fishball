@@ -2,7 +2,9 @@
  * Core's settings page in fishball-test-helpers' scripted DSH page: core's real client.js (which loads the
  * page chunk client.settings.js and the settings kit client.settings-kit.js) alone, applied by the current
  * DSH's own Cordis. This file adds what the page reads from DSH and from core's routes:
- * - core's namespace (core: null serves nothing) and, for a hosted child, the instance's child-side row
+ * - core's namespace (core: null serves nothing), DSH's default-model namespace (`agent-default-model`,
+ *   served with `dshDefault` as its value/base/user; the model control reads and writes it), and, for a
+ *   hosted child, the instance's child-side row
  *   namespace (dsh-instance-child), listed in configForms.describe() as DSH 0.2.2-rc.3 lists namespaces
  *   (rows {ns, ...});
  * - remote.models.catalog (CATALOG) and DSH's plugin manager (remote.pluginManager: listBundles,
@@ -95,7 +97,9 @@ function coreRoutes(world) {
  * @param options.hosted serve the instance's child-side row (a hosted child) when true.
  * @param options.* anything createWorld takes (lang, navigation, …).
  */
-export function settingsWorld({ core = {}, hosted = false, ...options } = {}) {
+const DEFAULT_MODEL = Object.freeze({ provider: CATALOG.groups[0].id, model: CATALOG.groups[0].models[0].id })
+
+export function settingsWorld({ core = {}, hosted = false, dshDefault = DEFAULT_MODEL, ...options } = {}) {
   const world = createWorld({
     base: FIXTURE.base, modal: true, hostRefs: true,
     remoteModels: { async catalog() { return { ok: true, value: CATALOG } } },
@@ -117,6 +121,7 @@ export function settingsWorld({ core = {}, hosted = false, ...options } = {}) {
   coreRoutes(world)
   if (core !== null) world.serve(CORE.namespace, core, { revision: FIXTURE.revision })
   if (hosted) world.serve(DSH.hostedNamespace, { targetUrl: FIXTURE.parentUrl })
+  if (dshDefault !== null) world.serve(DSH.defaultModelNamespace, dshDefault, { base: dshDefault, user: dshDefault, revision: FIXTURE.revision })
   return world
 }
 
@@ -146,6 +151,8 @@ export async function loadSettings(t, world) {
       await page.mount(DSH.settingsSection, () => world.renderEntry(entry, { close: () => { world.closed += 1 } }))
     },
     coreValue: () => world.valueOf(CORE.namespace),
+    /** DSH's default-model namespace value now (what the model/effort control read or wrote). */
+    defaultModel: () => world.valueOf(DSH.defaultModelNamespace),
     tabs: () => page.byAttr(MARK.tab, undefined, all()),
     tab: (id) => one(page.byAttr(MARK.tab, id, all()), 'tab ' + id),
     async selectTab(id) { await page.press(handle.tab(id)) },

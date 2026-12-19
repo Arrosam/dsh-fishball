@@ -136,9 +136,13 @@ Core's own page on DSH's Plugins page (`client.js` with `client.settings.js`, in
 - **Connect**: browser OAuth through the connector's approval page. A loopback target may be plain
   http; any other target must be https. From a browser on another machine, Fishball's page must be
   served over https (callback `/api/fishball/connect/callback`), else `web-callback-insecure`.
-- **Fishball's model** (`model`: provider, model, reasoning effort): the model the manager session
-  uses. Unset means this DSH's default model; nothing blocks. Written from this page or from
-  `dsh-instance`'s first-run onboarding wizard. The instance's model sync copies providers and model lists only and never sets it.
+- **DSH default model** (provider, model, reasoning effort): Fishball has no model setting of its
+  own; the manager session and open task sessions always follow this DSH's current default model
+  (`agentDefaultModel`), synced on startup/restart and on every change. This card reads and edits
+  DSH's own `agent-default-model` settings form, and Fishball follows the save through DSH's loader. The
+  hosted instance's first-run onboarding wizard writes the same child-DSH default. The instance's
+  model sync copies providers and model lists only and never sets the default; consultant, Watchdog
+  and task-board model choices are independent.
 - **Sidebar logo** (`brandStyle`): Fishball's fish or DeepSeek's whale in fishball-ui's sidebar brand
   row; absent or unknown reads as Fishball.
 - **Wake delay (seconds)** (`wake.quietWindowSeconds`, default 10, whole numbers 0–2,147,483):

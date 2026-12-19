@@ -174,6 +174,32 @@ const BASE_OPS = {
   settings: ({ ns }) => { const d = ctx.settings.describe().find((row) => String(row.ns) === ns); return d === undefined ? null : { value: d.value, user: d.user, revision: d.revision ?? null } },
   /** `settings.mutate(ns, ops)` (ops `[{op: 'set' | 'unset', path, value?}]`); answers `{ok}` or the error. */
   async mutate({ ns, ops }) { try { await ctx.settings.mutate(ns, ops); return { ok: true } } catch (e) { return { ok: false, error: errorInfo(e) } } },
+  /** DSH's current default model selection (`agentDefaultModel.currentSelection()`). */
+  dshDefaultModel: () => ctx.agentDefaultModel?.currentSelection() ?? null,
+  /**
+   * Change DSH's default model selection live: the world's launch overlay pins the default-model
+   * row (so DSH's own saveSelection refuses), so this rewrites that overlay row and lets DSH
+   * reconcile from disk, as `configForms`/settings saves do. Answers the live selection.
+   */
+  async setDshDefaultModel({ selection }) {
+    const config = { provider: selection.provider, model: selection.model, ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort }) }
+    const rows = JSON.parse(fs.readFileSync(overlay, 'utf8'))
+    let found = 0
+    for (const row of rows) if (row && row.id === CHILD.defaultModelRow) { row.config = { ...config }; found += 1 }
+    if (found === 0) rows.push({ id: CHILD.defaultModelRow, config: { ...config } })
+    fs.writeFileSync(overlay, JSON.stringify(rows, null, 2))
+    const { loadProfileDirectory, readProfilePatches, reconcileProfilePatches } = await importRuntime('dsh-app-boot')
+    const { Context } = await importRuntime('cordis')
+    const context = ctx.profileContext
+    await reconcileProfilePatches(ctx[Context.root], readProfilePatches('dsh', context, loadProfileDirectory('dsh', context.dir, context.installAnchor)), 'dsh', [CHILD.defaultModelRow])
+    const matches = () => {
+      const live = ctx.agentDefaultModel?.currentSelection()
+      return live !== undefined && live.provider === selection.provider && live.model === selection.model && (live.reasoningEffort ?? undefined) === selection.reasoningEffort
+    }
+    await until(matches, WORLD_BUDGET.readyMs, WORLD_BUDGET.pollMs)
+    if (!matches()) throw new Error('DSH default model did not become ' + JSON.stringify(config) + ': live ' + JSON.stringify(ctx.agentDefaultModel?.currentSelection()))
+    return ctx.agentDefaultModel.currentSelection()
+  },
   /** The settings-document candidates before this start and now, and DSH's own document path. */
   patches: () => {
     const documentPath = ctx.settings?.documentPath ?? null

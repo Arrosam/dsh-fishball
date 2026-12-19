@@ -36,9 +36,10 @@
  * not wait for its wake migration (fishball-taskboard's `boardQueue.open()` resolves only after this
  * recovery) to register. A change of the client metadata URL or `identity.id` reconnects every link;
  * a change of `identity.name` asks every pairing to send it (R-NAME-03); a change of the instance's
- * target reconnects the parent; a change of `model` is applied to the live manager and to every open
- * task Session after its current turn (S07, manager/task-model.js); a change of the
- * quick access URL is offered to every target, the parent included (targets/offer.js).
+ * target reconnects the parent; a change of this DSH's default model (`agentDefaultModel`, which
+ * Fishball follows instead of keeping a model setting) is applied to the live manager and to every
+ * open task Session after its current turn (S07, manager/task-model.js); a change of the quick access
+ * URL is offered to every target, the parent included (targets/offer.js).
  */
 import path from 'node:path'
 import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-store'
@@ -74,6 +75,7 @@ import { TASK_SESSION, createTaskSessionResumer, createTaskSessions } from '../m
 import { createTaskHandoff } from '../manager/task-handoff.js'
 import { TASK_BRIEF_GATE, createTaskBriefGate } from '../manager/task-brief-gate.js'
 import { createTaskModels } from '../manager/task-model.js'
+import { defaultModelOf } from '../model/selection.js'
 import { TASK_SESSIONS, createTaskSessionsMember } from '../manager/task-sessions-member.js'
 import { PENDING_REQUESTS, RequestScope, TaskRequestScope, watchPendingRequests } from '../manager/pending-requests.js'
 import { attachPrivateSkills } from '../manager/skills.js'
@@ -238,7 +240,7 @@ export async function apply(ctx, config) {
   })
   let published
   const session = createManagerSession(ctx, {
-    setup: service.setup, model: () => setting('model'), commitGate,
+    setup: service.setup, commitGate,
     prepareWake(live) {
       driver.prepare(live, MAIN_TARGET)
       questions.prepare(live)
@@ -1015,15 +1017,17 @@ function idInForce(read, generated, logger) {
 
 /**
  * Follows the settings the links and the manager read (the module header): the row's own volatile
- * fields through DSH's loader event, the instance's child settings through the settings document
- * event. Each change is compared with the last value seen, so an unrelated save changes nothing.
+ * fields and this DSH's default model through DSH's loader event, the instance's child settings
+ * through the settings document event. The loader event reaches only listeners on the updated
+ * row's own fiber, so the default-model follower listens globally while the row's own fields keep
+ * the local listener; each change is compared with the last value seen, so an unrelated save
+ * changes nothing.
  */
 function followSettings(ctx, { targets, session, taskModels, setting, clientId, warn }) {
   // The effective id, so saving the generated one at the first start is no change.
   const snapshot = () => JSON.stringify([setting('metadataUrl'), clientId()])
   let linkKey = snapshot()
   let nameKey = JSON.stringify(setting('name'))
-  let modelKey = JSON.stringify(setting('model'))
   const quickAccessChanged = changeOf(() => setting('quickAccessUrl'))
   const changed = () => {
     const nextLink = snapshot()
@@ -1034,15 +1038,26 @@ function followSettings(ctx, { targets, session, taskModels, setting, clientId, 
     nameKey = nextName
     // The instance's target (the parent's URL) and its presence are read by the collection itself.
     targets.settingsChanged({ link, name, quickAccess: quickAccessChanged() })
-    const nextModel = JSON.stringify(setting('model'))
-    if (nextModel !== modelKey) {
-      modelKey = nextModel
+  }
+  ctx.on(MAIN.event.volatileUpdate, changed)
+  ctx.on(MAIN.event.settingsUpdated, changed)
+  // The DSH default model can change on another row's fiber, so its own follower is global; an
+  // unrelated volatile save compares equal and does nothing.
+  const modelKey = () => JSON.stringify(defaultModelOf(ctx))
+  let seenModel = modelKey()
+  const modelChanged = () => {
+    const nextModel = modelKey()
+    if (nextModel !== seenModel) {
+      seenModel = nextModel
       void session.applyModel().catch(warn(MAIN.text.model))
       void taskModels.changed().catch(warn(MAIN.text.model))
     }
   }
-  ctx.on(MAIN.event.volatileUpdate, changed)
-  ctx.on(MAIN.event.settingsUpdated, changed)
+  // DSH updates the default model's volatile config references on the `agent-default-model` fiber
+  // and emits `loader/volatile-update` filtered to that fiber; Fishball's own row must receive it
+  // globally to follow a default saved by DSH's own picker or by core's settings form.
+  ctx.on(MAIN.event.volatileUpdate, modelChanged, { global: true })
+  ctx.on(MAIN.event.settingsUpdated, modelChanged)
 }
 
 /** `() => boolean`: whether `read()` differs from its value at the previous call (the first: at creation). */
