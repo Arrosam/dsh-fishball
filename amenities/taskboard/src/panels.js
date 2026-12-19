@@ -49,7 +49,7 @@ function watchStatusNotices({ store, instance, logger, reviewsInPanel = false })
 }
 
 const FEEDBACK_SOURCE = NAMESPACE + ':feedback'
-/** Main's projected questions only: a task's linked one (C04) is already a card of its own Session's, never shown twice. */
+/** Projected questions only: a task's linked one (C04) is already a card of its own Session's, never shown twice. */
 const requestOf = (unit) => {
   const hook = pendingHook(unit)
   return hook?.kind === HOOK.feedback && !hook.native && linkedCard(hook) === undefined ? hook.requestId : undefined
@@ -58,7 +58,11 @@ const requestOf = (unit) => {
 const questionsOf = ({ tasks }) => tasks.flatMap((task) => unitsOf(task).flatMap((unit) => (requestOf(unit) ? [{ task, unit, cardId: requestOf(unit) }] : [])))
 
 const questionOf = ({ task, unit }, id) => ({ id, header: task.title, question: unit.block.reason, ...unit.block.hook.question })
-const cardsOf = (doc) => questionsOf(doc).map((found) => ({ cardId: found.cardId, askedAt: found.unit.block.createdAt ?? found.task.updatedAt, question: questionOf(found, found.cardId) }))
+/** Each projected question carries the task's CURRENT Project id (Q10): core's waiting deck filters it per viewer. */
+const cardsOf = (doc) => questionsOf(doc).map((found) => ({
+  cardId: found.cardId, askedAt: found.unit.block.createdAt ?? found.task.updatedAt, question: questionOf(found, found.cardId),
+  projectId: found.task.project_id,
+}))
 
 function feedbackProvider(store, now) {
   return {
@@ -124,6 +128,8 @@ const kindOf = ({ step }) => (step ? REVIEW_KIND.step : REVIEW_KIND.final)
 const reviewCard = (found, copy) => ({
   cardId: found.review.id,
   askedAt: found.task.updatedAt,
+  // Q10: current task Project, never an issue-time snapshot; a move moves the row's viewer scope live.
+  projectId: found.task.project_id,
   question: {
     id: found.review.id, header: found.task.title,
     question: found.step ? copy.question.step(found.step) : copy.question.final,

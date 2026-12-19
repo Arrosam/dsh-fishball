@@ -17,8 +17,17 @@ export const BOARD_QUEUE = Object.freeze({ member: 'boardQueue' })
  * only the fact's task's own Session, through core's `boardQueue.enqueueForTask`; never main, not even on a failure.
  * Split task B04: every fact the board derives for a task with its own Session (board-context.js derive) is `task`.
  * Split task A04: a watch fire notice (watches.js fire) is `task` too, addressed by card id with no main fallback.
+ * PS1 Project manager facts are `project`: addressed to the task's owning Project session through core's
+ * `boardQueue.enqueueForProject(projectId, events, taskId)`, which applies the per-record `{projectId, taskId}`
+ * delivery stamp. Default Project (`p_default`) resolves to main at call time inside core, never to a stored
+ * main session id, and never falls back to main for a non-Default Project.
+ *
+ * Gap (not invented here): the design's coordinator-level batched final-acceptance completion summary and the
+ * explicit give-up/abnormal-exit failure notices (L05/L12) do not exist on this board yet. The only existing
+ * manager outcome fact is the final-approval completion fact (owner.js / whole-close.js), which is routed only to
+ * the owning Project (Default -> main at call time); no failure fact is fabricated.
  */
-export const FACT_RECIPIENT = Object.freeze({ main: 'main', task: 'task' })
+export const FACT_RECIPIENT = Object.freeze({ main: 'main', task: 'task', project: 'project' })
 
 /** L04: internal marker on a final approval's fact until its close is fully recorded (including a verified archive). */
 export const COMPLETION = Object.freeze({ pending: 'completionPending' })
@@ -26,10 +35,12 @@ export const COMPLETION = Object.freeze({ pending: 'completionPending' })
 export const SCHEDULE = Object.freeze({
   /** Recheck a distant deadline in steps so a woken machine sees clock changes. */
   maxTimerMs: 3_600_000,
-  notice: Object.freeze({ wake: 'wake:', report: 'return:', owner: 'owner:', close: 'close:', stop: 'stop:', addition: 'addition:', reopen: 'reopen:', separator: ':' }),
+  notice: Object.freeze({ wake: 'wake:', report: 'return:', owner: 'owner:', close: 'close:', stop: 'stop:', addition: 'addition:', reopen: 'reopen:', move: 'move:', separator: ':' }),
   /** Re-read attached targets: a session that starts by itself sends no event. */
   pollMs: 15000,
   /** Only for failed durable publication of source facts, never for delivery. */
   notifyRetry: Object.freeze({ firstMs: 5_000, maxMs: 300_000, factor: 2 }),
+  /** Publisher key parts: Project facts group per record stamp (projectId + taskId), never one task's stamp for another. */
+  group: Object.freeze({ project: '|project', separator: ':' }),
   factFailed: 'Task Board could not persist or publish a source fact (%s)',
 })
