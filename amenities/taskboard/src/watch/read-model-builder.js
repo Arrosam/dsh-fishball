@@ -11,6 +11,7 @@ import { cadenceLabel } from './cadence.js'
 import { stopRulesView } from './stop.js'
 import { sourceHealthOf, sourceLabelOf } from './validation.js'
 import { isScheduledWatch } from './classification.js'
+import { pendingNotifications } from './dedupe.js'
 
 export const READ_MODEL_LABELS = Object.freeze({
   legacy: 'Legacy watch',
@@ -41,6 +42,22 @@ function lastCheckOf(run) {
   if (!run || typeof run !== 'object') return null
   return {
     at: checkAt(run), outcome: outcomeOf(run), state: run.state ?? 'error', reason: run.reason ?? null,
+  }
+}
+
+/** Safe pending-intent summary for card/panel: ids, timestamps and sanitized reasons only, never provider text. */
+function pendingOf(watch) {
+  const notifications = pendingNotifications(watch).map((item) => ({
+    reportId: typeof item?.reportId === 'string' ? item.reportId : '',
+    at: Number.isFinite(item?.at) ? item.at : null,
+  }))
+  const pause = watch?.pending?.pause
+  return {
+    notifications,
+    pause: pause && typeof pause === 'object'
+      ? { reason: typeof pause.reason === 'string' ? pause.reason : '', at: Number.isFinite(pause.at) ? pause.at : null }
+      : null,
+    deliveryHeld: notifications.length > 0,
   }
 }
 
@@ -103,6 +120,7 @@ function scheduledSummary(watch, options) {
       nextCheckAt: nextCheckAtOf(watch, options.schedule ?? options.scheduleInfo ?? options.hostSchedule),
     },
     lastCheck: lastCheckOf(watch?.lastRun),
+    pending: pendingOf(watch),
   }
 }
 
@@ -138,6 +156,7 @@ function legacySummary(task) {
     statusReason: null,
     cadence: null,
     lastCheck: null,
+    pending: null,
   }
 }
 

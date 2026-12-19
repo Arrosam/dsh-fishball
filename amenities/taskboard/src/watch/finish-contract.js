@@ -30,6 +30,8 @@ export const WATCH_FINISH_CONTRACT = Object.freeze({
     'match schedule.history receipt targetSessionId, scheduledAt and messageId',
     'ignore watch/run/session/occurrence ids supplied in model arguments',
     'reject duplicate, unknown, paused, stopped and invalid finishes',
+    'found requires coverage of every selected source, same as none',
     'reject reply source/coverage outside selected sources or missing selected coverage',
+    'host computes the fingerprint from host-recorded provider tool identifiers, never model evidence',
   ]),
 })

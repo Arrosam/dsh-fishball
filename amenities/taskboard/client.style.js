@@ -394,6 +394,7 @@ window.__ModuleLoader__.load({
         `.${S.watchChip}{flex:none}`,
         `.${S.watchLine}{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin:0;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}`,
         `.${S.watchSub}{margin:0;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary)}`,
+        `.${S.watchPending}{margin:0;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-state-warn-primary)}`,
         `.${S.watchActions}{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-inline-start:auto;flex:none}`,
         `.${S.watchPanelWrap}{display:grid;min-width:0}`,
         `.${S.watchPanel}{display:grid;gap:12px;padding:12px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${mix(accentVar, BOARD.mix.reviewFill, layer)};min-width:0;cursor:auto}`,

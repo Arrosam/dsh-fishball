@@ -40,9 +40,14 @@ export function stopRulesView(watch, { now = Date.now(), doc, taskById } = {}) {
     const zone = watch?.schedule?.timeZone
     let met = false
     if (zone) {
-      try { met = localDateString(now, zone) > stop.notAfter.date } catch { met = false }
+      try {
+        const today = localDateString(now, zone)
+        // A stored date_reached reason proves the met stop only on/after the date itself; a future
+        // notAfter date must never be treated as reached (Host ended for another reason).
+        met = today > stop.notAfter.date
+          || (watch?.lifecycle?.reason === STOP_REASON.dateReached && today >= stop.notAfter.date)
+      } catch { met = false }
     }
-    if (!met && watch?.lifecycle?.reason === STOP_REASON.dateReached) met = true
     rules.push({ kind: 'date_reached', detail: stop.notAfter.date, met })
   }
   return rules
@@ -66,11 +71,14 @@ export function evaluateStop(watch, options = {}) {
     }
   }
   if (typeof stop.notAfter?.date === 'string') {
-    if (watch?.lifecycle?.reason === STOP_REASON.dateReached) return { met: true, reason: STOP_REASON.dateReached }
     const zone = watch?.schedule?.timeZone
     if (zone) {
       try {
-        if (localDateString(now, zone) > stop.notAfter.date) return { met: true, reason: STOP_REASON.dateReached }
+        const today = localDateString(now, zone)
+        if (today > stop.notAfter.date) return { met: true, reason: STOP_REASON.dateReached }
+        if (watch?.lifecycle?.reason === STOP_REASON.dateReached && today >= stop.notAfter.date) {
+          return { met: true, reason: STOP_REASON.dateReached }
+        }
       } catch { /* invalid stored zone: cannot prove date stop */ }
     }
   }

@@ -6,14 +6,13 @@ import {
   WATCH_CADENCES, WATCH_LIMITS, WATCH_PROFILE_SOURCES,
   WATCH_SOURCE_REF_PATTERN, WATCH_SCHEMA_VERSION,
 } from './constants.js'
-import { WATCH_FINISH_CONTRACT } from './finish-contract.js'
+import { normalizeFinishResult } from './finish-validation.js'
 import { sourceHealth as manifestSourceHealth } from './sources/index.js'
 import { CODE } from '../constants/transitions.js'
 import { isClosed, isWatching } from '../constants/statuses.js'
 import { codePoints, extraKey, isRecord, nonblank, refusal } from '../input.js'
-import { compileCadence } from './cadence.js'
+import { compileCadence, hasFutureOccurrence } from './cadence.js'
 import { compileWatchPrompt } from './prompt.js'
-import { canonicalOccurrenceAt } from './identity.js'
 import { isCalendarDate, isValidTimeZone, localDate } from './time.js'
 
 const F = Object.freeze({ prefix: 'watch', schedule: 'schedule', stop: 'stop', lookIn: 'lookIn' })
@@ -43,13 +42,17 @@ export function sourceHealthOf(source, options = {}) {
     if (isRecord(resolved) && typeof resolved.health === 'string') return resolved.health
   }
   if (typeof source !== 'string' || !SOURCE_REF.test(source)) return 'unclassified'
+  const profile = options.profile ?? {
+    // No static snapshot default: callers must supply live connected servers; absent evidence is fail-closed.
+    connectedMcpServerKeys: options.connectedMcpServerKeys ?? [],
+    absentSourceKinds: options.absentSourceKinds ?? WATCH_PROFILE_SOURCES.absentSourceKinds,
+  }
   return manifestSourceHealth(source, {
-    profile: {
-      connectedMcpServerKeys: options.connectedMcpServerKeys ?? WATCH_PROFILE_SOURCES.connectedMcpServerKeys,
-      absentSourceKinds: options.absentSourceKinds ?? WATCH_PROFILE_SOURCES.absentSourceKinds,
-    },
+    profile,
     ...(options.manifests === undefined ? {} : { manifests: options.manifests }),
     ...(options.toolNames === undefined ? {} : { toolNames: options.toolNames }),
+    ...(options.tools === undefined ? {} : { tools: options.tools }),
+    ...(options.toolDefinitions === undefined ? {} : { toolDefinitions: options.toolDefinitions }),
   })
 }
 
@@ -166,6 +169,10 @@ export function validateWatchInput(input, context = {}) {
     const today = localDate(nowMs, schedule.timeZone)
     if (stop.notAfter.date < today) throw invalidWatch(`${prefix}.stop.notAfter.date`, `Choose today or a future date in ${schedule.timeZone}.`)
   }
+  // DSH schedule.create requires a strictly future occurrence; precheck before any board/Host write.
+  if (!hasFutureOccurrence(schedule, { now: nowMs, notAfter: stop.notAfter?.date })) {
+    throw invalidWatch(`${prefix}.schedule`, 'No future check time remains in this cadence/window before notAfter; widen the window or choose a later date.')
+  }
   const definition = {
     schema: WATCH_SCHEMA_VERSION, schedule, waitFor,
     lookIn: { sources, ...(guidance === undefined ? {} : { guidance }) },
@@ -185,68 +192,9 @@ export function validateWatchInput(input, context = {}) {
   return definition
 }
 
-const stripIgnored = (value) => {
-  if (!isRecord(value)) return value
-  const copy = { ...value }
-  for (const key of WATCH_FINISH_CONTRACT.ignoredArgumentKeys) delete copy[key]
-  return copy
-}
-
-/** Validate a watch_finish result (model ids ignored) against selected sources. */
-export function validateFinishResult(rawResult, { selectedSources } = {}) {
-  const result = stripIgnored(rawResult)
-  const fail = (field, hint, code = CODE.invalid) => { throw invalidWatch(field, hint, code) }
-  if (!isRecord(result) || typeof result.status !== 'string') fail('result', 'watch_finish requires status found, none or unavailable.')
-  if (result.status === 'found') {
-    if (extraKey(result, ['status', 'reply']) !== undefined || !isRecord(result.reply)) fail('result', 'found requires reply and no other fields.')
-    const reply = stripIgnored(result.reply)
-    const extra = extraKey(reply, ['source', 'conversation', 'sender', 'receivedAt', 'excerpt', 'evidence'])
-    if (extra !== undefined) fail(`result.reply.${extra}`, 'reply has an unexpected field.')
-    if (typeof reply.source !== 'string' || !SOURCE_REF.test(reply.source)) fail('result.reply.source', 'Use a stable selected source reference.')
-    const conversation = boundedText(reply.conversation, 'result.reply.conversation', WATCH_LIMITS.instructionChars)
-    const sender = boundedText(reply.sender, 'result.reply.sender', WATCH_LIMITS.instructionChars)
-    const excerpt = boundedText(reply.excerpt, 'result.reply.excerpt', WATCH_LIMITS.excerptChars)
-    const evidence = boundedText(reply.evidence, 'result.reply.evidence', WATCH_LIMITS.instructionChars)
-    let receivedAt
-    if (reply.receivedAt !== undefined) {
-      if (typeof reply.receivedAt !== 'string' || reply.receivedAt.trim() === '') fail('result.reply.receivedAt', 'Use an ISO-8601 timestamp with a zone.')
-      try { canonicalOccurrenceAt(reply.receivedAt.trim()) } catch { fail('result.reply.receivedAt', 'Use an ISO-8601 timestamp with a zone.') }
-      receivedAt = reply.receivedAt.trim()
-    }
-    if (selectedSources !== undefined && !selectedSources.includes(reply.source)) fail('result.reply.source', 'The reply source must be one of the selected sources.', CODE.sourceNotSelected)
-    return { status: 'found', reply: { source: reply.source, conversation, sender, ...(receivedAt === undefined ? {} : { receivedAt }), excerpt, evidence } }
-  }
-  if (result.status === 'none') {
-    if (extraKey(result, ['status', 'coverage']) !== undefined || !Array.isArray(result.coverage) || result.coverage.length === 0) fail('result', 'none requires nonempty coverage.')
-    const coverage = result.coverage.map((ref, index) => {
-      if (typeof ref !== 'string' || !SOURCE_REF.test(ref)) fail(`result.coverage[${index}]`, 'Use stable source references.')
-      return ref
-    })
-    if (new Set(coverage).size !== coverage.length) fail('result.coverage', 'Coverage must not repeat a source.')
-    if (selectedSources !== undefined) {
-      if (selectedSources.some((source) => !coverage.includes(source))) {
-        throw invalidWatch('result.coverage', 'Report every selected source as covered; if one could not be searched use unavailable.', CODE.coverageIncomplete)
-      }
-      if (coverage.some((source) => !selectedSources.includes(source))) {
-        throw invalidWatch('result.coverage', 'Coverage may only name the selected sources.', CODE.sourceNotSelected)
-      }
-    }
-    return { status: 'none', coverage }
-  }
-  if (result.status === 'unavailable') {
-    if (extraKey(result, ['status', 'unavailable', 'reason']) !== undefined || !Array.isArray(result.unavailable) || result.unavailable.length === 0) fail('result', 'unavailable requires unavailable sources and a reason.')
-    const unavailable = result.unavailable.map((ref, index) => {
-      if (typeof ref !== 'string' || !SOURCE_REF.test(ref)) fail(`result.unavailable[${index}]`, 'Use stable source references.')
-      return ref
-    })
-    if (new Set(unavailable).size !== unavailable.length) fail('result.unavailable', 'List each unavailable source once.')
-    if (selectedSources !== undefined && unavailable.some((source) => !selectedSources.includes(source))) {
-      fail('result.unavailable', 'unavailable may only name selected sources.', CODE.sourceNotSelected)
-    }
-    const reason = boundedText(result.reason, 'result.reason', WATCH_LIMITS.instructionChars)
-    return { status: 'unavailable', unavailable, reason }
-  }
-  return fail('result.status', 'watch_finish status must be found, none or unavailable.')
+/** Validate a watch_finish result through the one shared contract validator. */
+export function validateFinishResult(rawResult, options = {}) {
+  return normalizeFinishResult(rawResult, options)
 }
 export const validateWatch = validateWatchInput
 export const normalizeWatchInput = validateWatchInput

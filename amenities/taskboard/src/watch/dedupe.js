@@ -21,7 +21,7 @@ export function normalizeSender(value) {
   return text.includes('@') ? text.toLowerCase() : text
 }
 
-/** Stable provider message/thread id embedded in evidence, when the connector exposed one. */
+/** Legacy helper: provider id claim embedded in free-form evidence (never trusted for fingerprinting). */
 export function trustedMessageId(evidence) {
   const text = normalizeText(evidence)
   if (!text) return ''
@@ -40,12 +40,23 @@ export function receivedAtMinute(value) {
 }
 
 /**
- * Fingerprint a reply: sha256(source connection + trusted provider id) when evidence carries a
- * stable id, else the bounded fallback tuple with normalized conversation/sender/minute/excerpt.
+ * Pending notification intents in FIFO order. New records use pending.notifications; a legacy
+ * single pending.notification is read as a one-item queue for stored-board compatibility.
  */
-export function fingerprintReply(reply = {}) {
+export function pendingNotifications(watch) {
+  const pending = watch?.pending
+  if (Array.isArray(pending?.notifications)) return pending.notifications
+  return pending?.notification !== undefined && pending?.notification !== null ? [pending.notification] : []
+}
+
+/**
+ * Fingerprint a reply from a HOST-TRUSTED provider id only (captured from recorded tool results),
+ * or the bounded frozen fallback tuple when the connector exposed no id. Free-form model evidence
+ * is never hashed: varying evidence wording can neither create a new fingerprint nor bypass dedupe.
+ */
+export function fingerprintReply(reply = {}, trustedProviderId = '') {
   const source = normalizeText(reply.source)
-  const trustedId = trustedMessageId(reply.evidence)
+  const trustedId = typeof trustedProviderId === 'string' ? trustedProviderId.trim() : ''
   const canonical = trustedId !== ''
     ? [REPLY_FINGERPRINT.version, REPLY_FINGERPRINT.trusted, source, trustedId]
     : [
@@ -61,7 +72,7 @@ export function fingerprintReply(reply = {}) {
 export function isDuplicateFingerprint(watch, fingerprint) {
   if (typeof fingerprint !== 'string' || fingerprint === '') return false
   if (Array.isArray(watch?.notified) && watch.notified.some((entry) => entry?.fingerprint === fingerprint)) return true
-  return watch?.pending?.notification?.fingerprint === fingerprint
+  return pendingNotifications(watch).some((entry) => entry?.fingerprint === fingerprint)
 }
 
 /** Append one notified fingerprint, keeping the latest WATCH_LIMITS.notifiedFingerprints. */

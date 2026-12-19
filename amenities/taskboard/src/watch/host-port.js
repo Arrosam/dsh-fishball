@@ -7,12 +7,15 @@
 import { WATCH_HOST_PORT, WATCH_SERVICE_SURFACE } from './constants.js'
 import { WATCH_FINISH_REFUSAL } from './finish-contract.js'
 import { matchesWatchReceipt, watchRunIdentity } from './identity.js'
+import { WATCH_ASYNC, awaitCancellable, sleep } from './async.js'
+import { TRUSTED_ID } from './trusted-provider-ids.js'
 import { isRecord } from '../input.js'
 
 export const WATCH_HOST_REFUSAL = Object.freeze({ unavailable: 'unavailable' })
 export const WATCH_HOST_PORT_LIMITS = Object.freeze({
   scheduleService: 'schedule',
   historyLimit: 20,
+  historyTimeoutMs: WATCH_ASYNC.timeoutMs,
   receiptAttempts: 4,
   receiptRetryMs: 50,
 })
@@ -33,18 +36,28 @@ function lookup(ctx, serviceName) {
 
 function aborted(signal) { return signal?.aborted === true }
 
-function wait(ms, signal) {
-  return new Promise((resolve) => {
-    if (aborted(signal)) { resolve(); return }
-    let timer
-    const done = () => {
-      if (timer !== undefined) clearTimeout(timer)
-      signal?.removeEventListener?.('abort', done)
-      resolve()
-    }
-    timer = setTimeout(done, ms)
-    signal?.addEventListener?.('abort', done, { once: true })
-  })
+async function wait(ms, signal) {
+  if (aborted(signal)) return
+  try { await sleep(ms, signal) } catch { /* abort ends the bounded retry loop */ }
+}
+
+function normalizeProviderRecords(value) {
+  if (!Array.isArray(value)) return []
+  const out = []
+  for (const item of value) {
+    if (out.length >= TRUSTED_ID.maxRecords) break
+    if (!isRecord(item) || typeof item.source !== 'string' || typeof item.id !== 'string') continue
+    const source = item.source.trim()
+    const id = item.id.trim()
+    if (source === '' || id === '' || id.length > TRUSTED_ID.maxIdChars) continue
+    out.push({
+      source, id,
+      ...(typeof item.subject === 'string' ? { subject: item.subject.slice(0, TRUSTED_ID.maxFieldChars) } : {}),
+      ...(typeof item.sender === 'string' ? { sender: item.sender.slice(0, TRUSTED_ID.maxFieldChars) } : {}),
+      ...(typeof item.date === 'string' ? { date: item.date.slice(0, TRUSTED_ID.maxFieldChars) } : {}),
+    })
+  }
+  return out
 }
 
 function normalizeRequest(request) {
@@ -68,31 +81,38 @@ function normalizeRequest(request) {
       sessionId: request.sessionId,
       messageId: request.messageId,
       result: request.result,
+      providerRecords: normalizeProviderRecords(request.providerRecords),
       ...(request.signal === undefined ? {} : { signal: request.signal }),
     },
   }
 }
 
-/** Bounded history wait for the receipt binding this session, message and canonical occurrence. */
+/** Bounded, cancellable history wait for the receipt binding this session, message and occurrence. */
 async function verifyReceipt(schedule, request) {
   const { identity, sessionId, messageId, signal } = request
   for (let attempt = 1; attempt <= WATCH_HOST_PORT_LIMITS.receiptAttempts; attempt += 1) {
-    if (aborted(signal)) return 'aborted'
+    if (aborted(signal)) return { status: 'aborted' }
     let page
     try {
-      page = await schedule.history({ id: identity.scheduleId, limit: WATCH_HOST_PORT_LIMITS.historyLimit })
-    } catch { return 'unavailable' }
-    if (aborted(signal)) return 'aborted'
-    const records = Array.isArray(page?.records) ? page.records : []
-    if (records.some((receipt) => matchesWatchReceipt(receipt, { sessionId, messageId, occurrenceAt: identity.occurrenceAt }))) {
-      return 'matched'
+      page = await awaitCancellable(
+        schedule.history({ id: identity.scheduleId, limit: WATCH_HOST_PORT_LIMITS.historyLimit }),
+        { signal, timeoutMs: WATCH_HOST_PORT_LIMITS.historyTimeoutMs },
+      )
+    } catch (error) {
+      if (aborted(signal) || error?.code === WATCH_ASYNC.aborted) return { status: 'aborted' }
+      if (error?.code === WATCH_ASYNC.timeout) return { status: 'unavailable' }
+      return { status: 'unavailable' }
     }
+    if (aborted(signal)) return { status: 'aborted' }
+    const records = Array.isArray(page?.records) ? page.records : []
+    const receipt = records.find((item) => matchesWatchReceipt(item, { sessionId, messageId, occurrenceAt: identity.occurrenceAt }))
+    if (receipt) return { status: 'matched', receipt, records }
     if (attempt < WATCH_HOST_PORT_LIMITS.receiptAttempts) {
       await wait(WATCH_HOST_PORT_LIMITS.receiptRetryMs, signal)
-      if (aborted(signal)) return 'aborted'
+      if (aborted(signal)) return { status: 'aborted' }
     }
   }
-  return 'pending'
+  return { status: 'pending' }
 }
 
 function currentCoordinator(service) {
@@ -136,9 +156,14 @@ export function createWatchHostPort(ctx, { service } = {}) {
       const schedule = lookup(ctx, WATCH_HOST_PORT_LIMITS.scheduleService)
       if (typeof schedule?.history !== 'function') return unavailable()
       const receipt = await verifyReceipt(schedule, request)
-      if (receipt === 'aborted' || receipt === 'pending') return receiptPending()
-      if (receipt === 'unavailable') return unavailable()
-      return delegate(service, methods.finish, request)
+      if (receipt.status === 'aborted' || receipt.status === 'pending') return receiptPending()
+      if (receipt.status === 'unavailable') return unavailable()
+      return delegate(service, methods.finish, {
+        ...request,
+        receiptVerified: true,
+        verifiedReceipt: receipt.receipt,
+        historyRecords: receipt.records,
+      })
     },
     inspect(query) {
       return delegate(service, methods.inspect, query)

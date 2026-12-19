@@ -4,7 +4,7 @@
  * inclusive stop date). DSH remains authoritative for recurrence arithmetic and DST resolution.
  */
 import { WATCH_CADENCES } from './constants.js'
-import { endOfLocalDayUntil, isValidTimeZone, localParts, parseWholeHour } from './time.js'
+import { endOfLocalDayUntil, isValidTimeZone, localParts, parseWholeHour, zonedTimeToUtc } from './time.js'
 
 export const CADENCE = Object.freeze({
   minutesInHour: 60,
@@ -50,6 +50,36 @@ export function cadenceSlots(schedule) {
 }
 
 const basicDate = (year, month, day) => `${String(year).padStart(4, '0')}${pad2(month)}${pad2(day)}`
+
+/** Local YYYY-MM-DD of an instant in the Watch zone, without relying on the runtime default zone. */
+function localDateOf(ms, timeZone) {
+  const p = localParts(ms, timeZone)
+  return `${String(p.year).padStart(4, '0')}-${pad2(p.month)}-${pad2(p.day)}`
+}
+
+/**
+ * Whether a strictly future occurrence remains for this schedule at nowMs (the Host create/edit
+ * rejects not_future only after the board commit otherwise). A valid daily cadence always has a
+ * future slot on a later day, so only a same-day/inclusive notAfter can exhaust the window.
+ */
+export function hasFutureOccurrence(schedule, { now = Date.now(), notAfter } = {}) {
+  if (!isValidTimeZone(schedule?.timeZone)) return false
+  const { slots } = cadenceSlots(schedule)
+  // Without a stop date the daily recurrence always has a future slot on a later day.
+  if (typeof notAfter !== 'string') return true
+  const today = localDateOf(now, schedule.timeZone)
+  if (notAfter < today) return false
+  if (notAfter > today) return true
+  const parts = localParts(now, schedule.timeZone)
+  for (const minute of slots) {
+    const instant = zonedTimeToUtc(schedule.timeZone, {
+      year: parts.year, month: parts.month, day: parts.day,
+      hour: Math.floor(minute / CADENCE.minutesInHour), minute: minute % CADENCE.minutesInHour, second: 0,
+    })
+    if (instant > now) return true
+  }
+  return false
+}
 
 /** Anchor date of the DTSTART line: options.anchorDate, else today's local date in the Watch zone. */
 function anchorDateOf(schedule, options, nowMs) {

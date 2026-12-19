@@ -1,7 +1,9 @@
 /**
- * Source manifest helpers shared by the Watch preset root and finish validation. A source manifest
- * is the vetted, exact-name read-only allowlist for one connected MCP source; unlisted tools are
- * never exposed. MCP tool public names follow DSH's deterministic server-qualified naming rule.
+ * Source manifest helpers shared by the Watch preset root, live source health and finish
+ * validation. A source manifest is the vetted, exact-name read-only allowlist for one connected MCP
+ * source; unlisted tools are never exposed. MCP tool public names follow DSH's deterministic
+ * server-qualified naming rule. Tool schema digests pin the inspected connector revision so a server
+ * schema drift fails closed instead of silently changing a read-only tool's contract.
  */
 import { createHash } from 'node:crypto'
 import { WATCH_SOURCE_KINDS, WATCH_SOURCE_REF_PATTERN } from '../constants.js'
@@ -29,16 +31,44 @@ export function mcpPublicToolName(serverKey, rawName) {
 
 function nonblank(value) { return typeof value === 'string' && value.trim() !== '' }
 
-/** One vetted read-only MCP tool. `guardedArguments` pins optional read-like switches to safe values. */
+function canonicalize(value) {
+  if (Array.isArray(value)) return value.map(canonicalize)
+  if (value !== null && typeof value === 'object') {
+    const sorted = {}
+    for (const key of Object.keys(value).sort()) {
+      if (value[key] !== undefined) sorted[key] = canonicalize(value[key])
+    }
+    return sorted
+  }
+  return value
+}
+
+/** Canonical JSON (sorted object keys) of a tool's JSON schema, independent of transport key order. */
+export const canonicalSchemaJson = (schema) => JSON.stringify(canonicalize(schema))
+
+/** Stable SHA-256 digest of one tool input schema as pinned from the connector source inspection. */
+export const inputSchemaDigest = (schema) => createHash('sha256').update(canonicalSchemaJson(schema), 'utf8').digest('hex')
+
+/**
+ * One vetted read-only MCP tool. `requiredArguments` pins source-binding selectors such as the
+ * account name (missing or any other value is refused); `guardedArguments` pins optional read-like
+ * switches to safe values; `schemaDigest` pins the inspected input schema.
+ */
 function readOnlyTool(serverKey, spec) {
   if (!spec || typeof spec !== 'object' || !nonblank(spec.rawName)) throw new Error('watch source manifest tool requires rawName')
   const publicName = mcpPublicToolName(serverKey, spec.rawName)
   const guardedArguments = spec.guardedArguments === undefined ? undefined : Object.freeze({ ...spec.guardedArguments })
+  const requiredArguments = spec.requiredArguments === undefined ? undefined : Object.freeze({ ...spec.requiredArguments })
+  if (spec.schemaDigest !== undefined && (typeof spec.schemaDigest !== 'string' || !/^[a-f0-9]{64}$/.test(spec.schemaDigest))) {
+    throw new Error('watch source manifest tool schemaDigest must be a sha256 hex digest')
+  }
   return Object.freeze({
     rawName: spec.rawName,
     publicName,
     readOnly: true,
     ...(guardedArguments === undefined ? {} : { guardedArguments }),
+    ...(requiredArguments === undefined ? {} : { requiredArguments }),
+    ...(spec.schemaDigest === undefined ? {} : { schemaDigest: spec.schemaDigest }),
   })
 }
 
@@ -58,12 +88,22 @@ export function createSourceManifest({ id, kind, label, serverKey, account, tool
   })
 }
 
-/** Whether the call's arguments keep a read-only tool's optional switches at their read-only values. */
+/**
+ * Whether the call's arguments keep a read-only tool's source binding and optional safe switches.
+ * Required binding arguments must be present with exactly the pinned value; guarded switches may
+ * be absent, but any present value must equal the safe value.
+ */
 export function readOnlyArgumentViolation(entry, args) {
+  const required = entry?.requiredArguments
   const guard = entry?.guardedArguments
-  if (guard === undefined) return undefined
-  if (args === null || typeof args !== 'object' || Array.isArray(args)) return Object.keys(guard)[0]
-  for (const [key, safeValue] of Object.entries(guard)) {
+  if (required === undefined && guard === undefined) return undefined
+  if (args === null || typeof args !== 'object' || Array.isArray(args)) {
+    return Object.keys(required ?? guard)[0]
+  }
+  for (const [key, expected] of Object.entries(required ?? {})) {
+    if (!Object.hasOwn(args, key) || args[key] !== expected) return key
+  }
+  for (const [key, safeValue] of Object.entries(guard ?? {})) {
     if (Object.hasOwn(args, key) && args[key] !== safeValue) return key
   }
   return undefined

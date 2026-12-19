@@ -18,8 +18,8 @@ export const WATCH_TOOL_TEXT = Object.freeze({
 })
 
 const WATCH_OPERATIONS = Object.freeze({
-  pause: Object.freeze({ tool: WATCH_TOOL.pause, fields: Object.freeze({ id: WATCH_TOOL_TEXT.id }), run: (service, args, _exec, scope) => service.watchPause(args, scope) }),
-  resume: Object.freeze({ tool: WATCH_TOOL.resume, fields: Object.freeze({ id: WATCH_TOOL_TEXT.id }), run: (service, args, _exec, scope) => service.watchResume(args, scope) }),
+  pause: Object.freeze({ tool: WATCH_TOOL.pause, fields: Object.freeze({ id: WATCH_TOOL_TEXT.id, expectedVersion: WATCH_TOOL_TEXT.expectedVersion }), run: (service, args, _exec, scope) => service.watchPause(args, scope) }),
+  resume: Object.freeze({ tool: WATCH_TOOL.resume, fields: Object.freeze({ id: WATCH_TOOL_TEXT.id, expectedVersion: WATCH_TOOL_TEXT.expectedVersion }), run: (service, args, _exec, scope) => service.watchResume(args, scope) }),
   convert: Object.freeze({
     tool: WATCH_TOOL.convert,
     fields: Object.freeze({ id: WATCH_TOOL_TEXT.id, watch: WATCH_TOOL_TEXT.watch, expectedVersion: WATCH_TOOL_TEXT.expectedVersion }),

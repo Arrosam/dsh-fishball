@@ -187,12 +187,14 @@ export function addTasks(doc, args, at, newId, maxOpen = DEFAULT_LIMITS.openTask
       if (!Object.hasOwn(given, 'watch')) {
         throw refusal(CODE.invalidInput, path + '.watch', undefined, { hint: 'A new watching task requires a complete schema:2 watch {schedule, waitFor, lookIn, replyCriteria, stop}.' })
       }
-      if (Object.hasOwn(given, 'procedure')) invalid(path + '.procedure')
       const watchId = newId(ID.watch)
       const definition = validateWatchInput(given.watch, {
         fieldPrefix: path + '.watch', task: { id: task.id, title: task.title, note: task.note }, doc: working,
         now: at, mode: 'create', watchId, noteField: path + '.note', ...watchOptions,
       })
+      if (Object.hasOwn(given, 'procedure')) invalid(path + '.procedure')
+      // A scheduled Watch is a schedule, not a work card: work brief fields are refused, never silently dropped.
+      for (const field of BRIEF_FIELDS) if (Object.hasOwn(given, field)) invalid(path + '.' + field)
       task.watch = {
         ...definition, id: watchId,
         lifecycle: { state: WATCH_LIFECYCLE.states.starting, reason: WATCH_LIFECYCLE.reasons.created, changedAt: at },

@@ -20,24 +20,28 @@ import { taskInScope } from '../board.js'
 import { WATCH_LIFECYCLE, WATCH_LIMITS, WATCH_OUTCOME, WATCH_PRESET, WATCH_PROFILE_SOURCES, WATCH_RUN_STATE, WATCH_SCHEMA_VERSION } from './constants.js'
 import { WATCH_FINISH_REFUSAL } from './finish-contract.js'
 import { canonicalOccurrenceAt, matchesWatchReceipt, parseWatchPromptMarker, watchPromptMarker, watchRunIdentity } from './identity.js'
-import { compileCadence } from './cadence.js'
+import { cadenceSlots, compileCadence } from './cadence.js'
 import { compileWatchPrompt } from './prompt.js'
 import { isScheduledWatch } from './classification.js'
 import { evaluateStop, STOP_REASON } from './stop.js'
-import { fingerprintReply, isDuplicateFingerprint, notifyFingerprint, runForFingerprint } from './dedupe.js'
+import { fingerprintReply, isDuplicateFingerprint, notifyFingerprint, pendingNotifications, runForFingerprint } from './dedupe.js'
+import { resolveProviderId } from './trusted-provider-ids.js'
 import { buildReplyReport, buildReportEvent, enqueueManagerReport } from './notification.js'
 import { sourceHealthOf, validateFinishResult, validateWatchInput } from './validation.js'
-import { listWatchSources, sourceHealth as resolveSourceHealth } from './sources/index.js'
+import { listWatchSources, readLiveSourceInventory, sourceHealth as resolveSourceHealth, WATCH_SOURCE_MANIFESTS } from './sources/index.js'
 import { buildWatchDetailView } from './read-model-builder.js'
-import { localDate } from './time.js'
+import { endOfLocalDayUntil, localDate, zonedTimeToUtc } from './time.js'
+import { WATCH_ASYNC, awaitCancellable, sleep } from './async.js'
 
 const SCHEDULE_TITLE_MAX = 120
 const DEFAULTS = Object.freeze({
   receiptAttempts: 6,
   receiptDelayMs: 10,
   receiptMaxDelayMs: 160,
+  historyTimeoutMs: WATCH_ASYNC.timeoutMs,
   runDeadlineMs: 10 * 60_000,
   sweepMs: 60_000,
+  settleLoops: 64,
 })
 const RECEIPT = Object.freeze({ historyLimit: 10, historyReconcileLimit: 20 })
 const WATCH_RUN_REASONS = Object.freeze({
@@ -48,27 +52,46 @@ const finishRefusal = (code, field, retryable = false) => ({
   ok: false, code, ...(field === undefined ? {} : { field }), ...(retryable ? { retryable: true } : {}),
 })
 const isStopped = (watch) => watch?.lifecycle?.state === WATCH_LIFECYCLE.states.stopped
-const sleep = (ms, signal) => new Promise((resolve, reject) => {
-  if (signal?.aborted) return reject(signal.reason ?? new Error('aborted'))
-  const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve() }, ms)
-  const onAbort = () => { clearTimeout(timer); reject(signal.reason ?? new Error('aborted')) }
-  signal?.addEventListener('abort', onAbort, { once: true })
-})
-
 export function createWatchCoordinator(input = {}) {
   const { ctx, store, service, current = () => true, manager, now = Date.now, logger, notifyChanged } = input
   const issue = input.newId ?? ((prefix) => prefix + randomUUID())
   const enqueueForProject = input.enqueueForProject
-  const sourceProfile = Object.freeze({
-    connectedMcpServerKeys: input.connectedMcpServerKeys ?? WATCH_PROFILE_SOURCES.connectedMcpServerKeys,
-    absentSourceKinds: input.absentSourceKinds ?? WATCH_PROFILE_SOURCES.absentSourceKinds,
-  })
-  const sourceOptions = () => ({
-    sourceHealth: input.sourceHealth ?? ((source) => resolveSourceHealth(source, { profile: sourceProfile })),
-    extraSources: input.extraSources ?? listWatchSources({ profile: sourceProfile }).map((source) => source.id),
-    ...(input.connectedMcpServerKeys === undefined ? {} : { connectedMcpServerKeys: input.connectedMcpServerKeys }),
-    ...(input.absentSourceKinds === undefined ? {} : { absentSourceKinds: input.absentSourceKinds }),
-  })
+  const sourceOptions = () => {
+    // Resolve live connected MCP servers and registered public tool definitions at call time from
+    // DSH host services; never fall back to a static profile snapshot (fail closed when absent).
+    const inventory = typeof input.resolveSourceInventory === 'function'
+      ? input.resolveSourceInventory()
+      : (() => {
+          const live = readLiveSourceInventory({ mcpManager: lookup(HOST.mcpManager), tools: lookup(HOST.tools) })
+          return {
+            connectedMcpServerKeys: input.connectedMcpServerKeys ?? live.connectedMcpServerKeys,
+            toolDefinitions: input.toolDefinitions ?? input.tools ?? live.toolDefinitions,
+            ...(input.toolNames === undefined ? {} : { toolNames: input.toolNames }),
+          }
+        })()
+    const profile = Object.freeze({
+      connectedMcpServerKeys: Array.isArray(inventory.connectedMcpServerKeys) ? inventory.connectedMcpServerKeys : [],
+      absentSourceKinds: input.absentSourceKinds ?? WATCH_PROFILE_SOURCES.absentSourceKinds,
+    })
+    const toolDefinitions = inventory.toolDefinitions ?? inventory.tools
+    const toolNames = inventory.toolNames
+    const manifests = input.manifests ?? WATCH_SOURCE_MANIFESTS
+    const manifestOptions = {
+      profile,
+      manifests,
+      ...(toolDefinitions === undefined ? {} : { tools: toolDefinitions }),
+      ...(toolNames === undefined ? {} : { toolNames }),
+    }
+    return {
+      sourceHealth: input.sourceHealth ?? ((source) => resolveSourceHealth(source, manifestOptions)),
+      extraSources: input.extraSources ?? listWatchSources(manifestOptions).map((source) => source.id),
+      connectedMcpServerKeys: profile.connectedMcpServerKeys,
+      absentSourceKinds: profile.absentSourceKinds,
+      ...(toolDefinitions === undefined ? {} : { tools: toolDefinitions }),
+      ...(toolNames === undefined ? {} : { toolNames }),
+      ...(input.manifests === undefined ? {} : { manifests: input.manifests }),
+    }
+  }
   const lookup = (name) => {
     try { return typeof ctx?.get === 'function' ? ctx.get(name) : ctx?.[name] } catch { return undefined }
   }
@@ -126,29 +149,51 @@ export function createWatchCoordinator(input = {}) {
     return resolved
   }
 
+  const scheduleTitleOf = (task) => {
+    const title = typeof task?.title === 'string' ? task.title : ''
+    return [...title].slice(0, SCHEDULE_TITLE_MAX).join('') || 'Fishball Watch'
+  }
+  const ruleLineOf = (rrule) => (typeof rrule === 'string' ? rrule.replace(/\r\n?/g, '\n').split('\n').find((line) => line.startsWith('RRULE:')) : undefined)
+
   function buildCreateRequest(task, watch, at) {
     const prompt = compileWatchPrompt(task, watch)
     const rrule = compileCadence(watch, { now: at })
-    const title = [...task.title].slice(0, SCHEDULE_TITLE_MAX).join('') || 'Fishball Watch'
     return {
-      title, prompt, timing: { kind: 'rrule', rrule },
+      title: scheduleTitleOf(task), prompt, timing: { kind: 'rrule', rrule },
       target: { kind: 'new', create: { cwd: cwd(), agentPreset: WATCH_PRESET } },
     }
   }
 
-  async function catalogEntries() {
+  /**
+   * Read the Host schedule catalog or fail closed. A catalog transport error/null result is NOT an
+   * empty catalog: treating it as empty would let activation/reconcile/convert create a second
+   * schedule for the same Watch marker. Callers surface watch-schedule-failed/refusal and retry.
+   */
+  async function readCatalog() {
     const schedule = scheduleService()
-    if (!schedule || typeof schedule.catalog !== 'function') return []
-    try {
-      const entries = await schedule.catalog()
-      return Array.isArray(entries) ? entries : []
-    } catch (error) { warn(error, 'catalog'); return [] }
+    if (!schedule || typeof schedule.catalog !== 'function') throw refusal(CODE.watchScheduleFailed, 'watch')
+    let entries
+    try { entries = await schedule.catalog() } catch (error) { warn(error, 'catalog'); throw refusal(CODE.watchScheduleFailed, 'watch', error) }
+    if (!Array.isArray(entries)) throw refusal(CODE.watchScheduleFailed, 'watch')
+    return entries
   }
 
-  async function findOrCreateSchedule(task, watch, at) {
+  /** Delete one Host schedule entry silently; true when deleted or already absent/not found. */
+  async function deleteScheduleEntry(entry) {
+    if (!isRecord(entry) || typeof entry.id !== 'string' || entry.id === '') return false
+    const schedule = scheduleService()
+    if (!schedule || typeof schedule.edit !== 'function') return false
+    try {
+      const result = await schedule.edit({ id: entry.id, action: 'delete', expectedUpdatedAt: entry.updatedAt ?? null })
+      return result?.deleted === true || result?.code === 'schedule_not_found'
+    } catch (error) { warn(error, 'delete'); return false }
+  }
+
+  async function findOrCreateSchedule(task, watch, at, entries) {
     const schedule = scheduleService()
     if (!schedule || typeof schedule.create !== 'function') throw refusal(CODE.watchScheduleFailed, 'watch')
-    const matches = (await catalogEntries()).filter((entry) => parseWatchPromptMarker(entry?.prompt) === watch.id)
+    const catalog = entries ?? await readCatalog()
+    const matches = catalog.filter((entry) => parseWatchPromptMarker(entry?.prompt) === watch.id)
     if (matches.length > 1) throw refusal(CODE.watchScheduleFailed, 'watch')
     if (matches.length === 1) return { entry: matches[0], adopted: true }
     let entry
@@ -191,12 +236,27 @@ export function createWatchCoordinator(input = {}) {
   }
 
   const pausePending = (watch) => watch?.pending?.pause
-  const notificationPending = (watch) => watch?.pending?.notification
   const withPendingPart = (watch, key, value) => {
     const pending = { ...(watch.pending ?? {}) }
     if (value === undefined) delete pending[key]
     else pending[key] = value
+    if (key === 'notifications') delete pending.notification
     return { ...watch, pending }
+  }
+  const withNotificationQueue = (watch, queue) => {
+    const next = withPendingPart(watch, 'notifications', queue.length === 0 ? undefined : queue)
+    delete next.pending.notification
+    return next
+  }
+  /** Append one immutable pending report snapshot; bounded FIFO keeps the newest intents. */
+  const enqueueNotificationIntent = (watch, intent) => {
+    const queue = [...pendingNotifications(watch), intent]
+    return withNotificationQueue(watch, queue.slice(-WATCH_LIMITS.pendingNotifications))
+  }
+  const removeNotificationHead = (watch, reportId) => {
+    const queue = pendingNotifications(watch)
+    if (queue.length === 0 || queue[0]?.reportId !== reportId) return watch
+    return withNotificationQueue(watch, queue.slice(1))
   }
 
   async function recordWatchError(taskId, reason, at = now()) {
@@ -208,55 +268,101 @@ export function createWatchCoordinator(input = {}) {
   }
 
   /**
-   * Drive pending intents in order: notification first, then Host pause, then clear intents and
-   * set the stopped lifecycle. Each step is idempotent across retries/restarts; failures stay pending.
+   * Drive pending intents: FIFO notification queue and Host pause. The pause intent is decoupled
+   * from delivery holds/failures (Owner Stop latch or unavailable core): it is processed even
+   * while a report remains pending, so the Host schedule never keeps delivering during Stop.
+   * Each step is idempotent across retries/restarts; failures stay pending for the next sweep.
    */
   async function settlePendingRaw(taskId, at = now()) {
-    for (let guard = 0; guard < 4; guard += 1) {
+    const maxLoops = input.settleLoops ?? DEFAULTS.settleLoops
+    let notificationBlocked = false
+    for (let guard = 0; guard < maxLoops; guard += 1) {
       const task = scheduledTaskById(taskId)
       if (!task) return
       const watch = task.watch
-      const notification = notificationPending(watch)
-      if (notification) {
-        // Owner Stop holds manager delivery; keep the durable pending report until it lifts.
-        if (store.read().paused) return
-        const run = runForFingerprint(watch, notification.fingerprint) ?? watch.lastRun
-        if (!run?.reply) {
-          await updateWatchRaw(taskId, (current) => (
-            notificationPending(current)?.reportId === notification.reportId
-              ? withPendingPart(current, 'notification', undefined) : current
-          ), at)
-          continue
+      const head = pendingNotifications(watch)[0]
+      if (head) {
+        if (store.read().paused) {
+          notificationBlocked = true
+        } else if (!notificationBlocked) {
+          let event = isRecord(head.event) ? head.event : undefined
+          let runId = typeof head.runId === 'string' ? head.runId : ''
+          if (event === undefined) {
+            // Legacy single-slot pending item (stored by an older build): resolve the exact run by
+            // fingerprint only, never an unrelated lastRun fallback, and build the report once now.
+            const run = runForFingerprint(watch, head.fingerprint)
+            if (!run?.reply) {
+              await updateWatchRaw(taskId, (current) => (
+                pendingNotifications(current)[0]?.reportId === head.reportId
+                  ? removeNotificationHead(current, head.reportId) : current
+              ), at)
+              continue
+            }
+            const stopReason = pausePending(watch)?.reason
+              ?? evaluateStop(watch, { now: at, doc: store.read(), replyAccepted: true }).reason
+              ?? (isStopped(watch) ? watch.lifecycle?.reason : undefined)
+            const text = buildReplyReport({
+              task, watch, reply: run.reply, projectPath: projectPathOf(store.read(), task), stopReason,
+            })
+            event = buildReportEvent({ task, reportId: head.reportId, text })
+            runId = run.runId ?? ''
+          }
+          try {
+            await enqueueManagerReport({ task, event, enqueueForProject, manager })
+          } catch (error) {
+            warn(error, 'notification')
+            notificationBlocked = true
+          }
+          if (!notificationBlocked) {
+            await updateWatchRaw(taskId, (current) => {
+              const liveHead = pendingNotifications(current)[0]
+              if (liveHead?.reportId !== head.reportId) return current
+              const next = removeNotificationHead(current, head.reportId)
+              const entry = { fingerprint: head.fingerprint, runId, at }
+              return { ...next, notified: notifyFingerprint(current.notified, entry, WATCH_LIMITS.notifiedFingerprints) }
+            }, at)
+            continue
+          }
         }
-        const stopReason = pausePending(watch)?.reason
-          ?? evaluateStop(watch, { now: at, doc: store.read(), replyAccepted: true }).reason
-          ?? (isStopped(watch) ? watch.lifecycle?.reason : undefined)
-        const docNow = store.read()
-        const text = buildReplyReport({
-          task, watch, reply: run.reply, projectPath: projectPathOf(docNow, task), stopReason,
-        })
-        const event = buildReportEvent({ task, reportId: notification.reportId, text })
-        try {
-          await enqueueManagerReport({ task, event, enqueueForProject, manager })
-        } catch (error) { warn(error, 'notification'); return }
-        await updateWatchRaw(taskId, (current) => {
-          if (notificationPending(current)?.reportId !== notification.reportId) return current
-          const entry = { fingerprint: notification.fingerprint, runId: run.runId ?? '', at }
-          const next = withPendingPart(current, 'notification', undefined)
-          return { ...next, notified: notifyFingerprint(current.notified, entry, WATCH_LIMITS.notifiedFingerprints) }
-        }, at)
-        continue
       }
       const pause = pausePending(watch)
       if (!pause) return
       const reason = pause.reason
       let acknowledged = false
       const schedule = scheduleService()
-      const scheduleId = watch.hostSchedule?.scheduleId
-      if (!scheduleId) acknowledged = true
-      else if (!schedule || typeof schedule.edit !== 'function') acknowledged = reason === STOP_REASON.dateReached && watch.stop?.notAfter?.date !== undefined
-        && localDate(at, watch.schedule.timeZone) > watch.stop.notAfter.date
-      else {
+      const scheduleId = scheduleIdOfWatch(watch)
+      if (!scheduleId) {
+        // No committed id (crash/drop before board bind): resolve any marker schedule(s) now.
+        if (!schedule || typeof schedule.catalog !== 'function') return
+        let entries
+        try { entries = await schedule.catalog() } catch (error) { warn(error, 'catalog'); return }
+        if (!Array.isArray(entries)) return
+        const matches = entries.filter((entry) => parseWatchPromptMarker(entry?.prompt) === watch.id)
+        // An empty catalog cannot prove there is no uncommitted marker schedule yet; keep the
+        // durable pause intent for reconcile (which confirms absence or pauses the marker).
+        if (matches.length === 0) acknowledged = false
+        else if (typeof schedule.edit !== 'function') acknowledged = false
+        else {
+          acknowledged = true
+          for (const entry of matches) {
+            if (entry?.status === 'ended' || entry?.status === 'paused') { cacheSchedule(taskId, entry); continue }
+            if (entry?.id === undefined) { acknowledged = false; break }
+            let updated
+            try {
+              updated = await schedule.edit({
+                id: entry.id, action: 'update', patch: { active: false }, expectedUpdatedAt: entry.updatedAt ?? null,
+              })
+            } catch (error) { warn(error, 'pause'); updated = undefined }
+            if (updated?.code === 'schedule_not_found') continue
+            if (updated?.id !== undefined) { cacheSchedule(taskId, updated); continue }
+            acknowledged = false
+            break
+          }
+        }
+      } else if (!schedule || typeof schedule.edit !== 'function') {
+        acknowledged = reason === STOP_REASON.dateReached && watch.stop?.notAfter?.date !== undefined
+          && localDate(at, watch.schedule.timeZone) > watch.stop.notAfter.date
+      } else {
         const viewed = await viewSchedule(scheduleId)
         if (viewed.unavailable) return
         if (viewed.error) return
@@ -286,6 +392,7 @@ export function createWatchCoordinator(input = {}) {
         if (isStopped(current) && current.lifecycle?.reason === reason) return next
         return { ...next, lifecycle: { state: WATCH_LIFECYCLE.states.stopped, reason, changedAt: at } }
       }, at)
+      continue
     }
   }
 
@@ -304,6 +411,12 @@ export function createWatchCoordinator(input = {}) {
     if (!task) return { ok: false, code: CODE.notFound }
     if (task.watch.hostSchedule?.scheduleId) return { ok: true, scheduleId: task.watch.hostSchedule.scheduleId }
     const at = now()
+    const unhealthy = (Array.isArray(task.watch.lookIn?.sources) ? task.watch.lookIn.sources : [])
+      .filter((source) => sourceHealthOf(source, sourceOptions()) !== 'available')
+    if (unhealthy.length > 0) {
+      await recordWatchError(taskId, WATCH_LIFECYCLE.reasons.sourceUnavailable, at)
+      return { ok: false, code: CODE.watchSourceUnavailable }
+    }
     try {
       await precheckPreset()
       const { entry } = await findOrCreateSchedule(task, task.watch, at)
@@ -363,17 +476,28 @@ export function createWatchCoordinator(input = {}) {
   }
 
   async function waitForReceipt(identity, request) {
-    if (request.receiptVerified === true) return { receipt: null, records: [] }
+    if (request.receiptVerified === true) {
+      // Host port already verified the history receipt; reuse that exact evidence (single
+      // verification path) rather than querying the Host a second time.
+      return {
+        receipt: isRecord(request.verifiedReceipt) ? request.verifiedReceipt : null,
+        records: Array.isArray(request.historyRecords) ? request.historyRecords : [],
+      }
+    }
     const schedule = scheduleService()
     if (!schedule || typeof schedule.history !== 'function') return { receipt: null, records: [] }
     const attempts = input.receiptAttempts ?? DEFAULTS.receiptAttempts
     const baseDelay = input.receiptDelayMs ?? DEFAULTS.receiptDelayMs
     const maxDelay = input.receiptMaxDelayMs ?? DEFAULTS.receiptMaxDelayMs
+    const timeoutMs = input.historyTimeoutMs ?? DEFAULTS.historyTimeoutMs
     let delay = baseDelay
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       if (request.signal?.aborted) return false
       try {
-        const page = await schedule.history({ id: identity.scheduleId, limit: RECEIPT.historyLimit })
+        const page = await awaitCancellable(
+          schedule.history({ id: identity.scheduleId, limit: RECEIPT.historyLimit }),
+          { signal: request.signal, timeoutMs },
+        )
         const records = Array.isArray(page?.records) ? page.records : []
         const receipt = records.find((item) => matchesWatchReceipt(item, {
           sessionId: request.sessionId, messageId: request.messageId, occurrenceAt: identity.occurrenceAt,
@@ -384,7 +508,10 @@ export function createWatchCoordinator(input = {}) {
           try { return canonicalOccurrenceAt(item?.scheduledAt) === identity.occurrenceAt } catch { return false }
         })
         if (sameOccurrence) return { mismatch: true }
-      } catch { /* receipt may not be flushed yet */ }
+      } catch (error) {
+        if (error?.code === WATCH_ASYNC.timeout) return false
+        /* receipt may not be flushed yet */
+      }
       if (attempt + 1 >= attempts) break
       try { await sleep(delay, request.signal) } catch { return false }
       delay = Math.min(maxDelay, delay * 2)
@@ -405,28 +532,58 @@ export function createWatchCoordinator(input = {}) {
     return { identity, task: undefined }
   }
 
+  const runsByOccurrence = (watch) => {
+    const map = new Map()
+    for (const run of [...(Array.isArray(watch?.runs) ? watch.runs : []), ...(watch?.lastRun ? [watch.lastRun] : [])]) {
+      if (!Number.isFinite(run?.occurrenceAt)) continue
+      const prior = map.get(run.occurrenceAt)
+      if (prior === undefined || (Number.isFinite(run.completedAt) && (!Number.isFinite(prior.completedAt) || run.completedAt > prior.completedAt))) {
+        map.set(run.occurrenceAt, run)
+      }
+    }
+    return map
+  }
+
+  /**
+   * Later-occurrence safety net (legacy/out-of-deadline ordering): an earlier occurrence finishing
+   * after a later occurrence was already accepted as found is stale and becomes error/overlap.
+   * A later duplicate did not notify, so it never suppresses the earlier authoritative run.
+   */
   function staleOverlap(watch, occurrenceMs) {
     const runs = Array.isArray(watch.runs) ? watch.runs : []
     return runs.some((run) => Number.isFinite(run.occurrenceAt) && run.occurrenceAt > occurrenceMs
-      && run.state === WATCH_RUN_STATE.succeeded)
+      && run.state === WATCH_RUN_STATE.succeeded && run.outcome === WATCH_OUTCOME.found)
   }
 
   /**
    * Whether this receipt was delivered while an earlier occurrence of the same Watch was still
-   * running (an earlier delivered receipt with no finished run yet). The later run is ignored.
+   * running. Decisions use durable delivery/completion facts, not finish order:
+   * - earlier run finished: it overlapped iff its completedAt is after this later run's delivery;
+   * - earlier run not yet finished: it was still running at this finish, within the run deadline.
+   * Thus a later occurrence is error/overlap regardless of which run finishes first.
    */
   function overlapsEarlierRun(records, watch, occurrenceMs, deliveredAtMs) {
     if (!Number.isFinite(deliveredAtMs)) return false
-    const deadline = input.runDeadlineMs ?? DEFAULTS.runDeadlineMs
-    const finished = new Set([...(watch.runs ?? []), ...(watch.lastRun ? [watch.lastRun] : [])].map((run) => run.occurrenceAt))
+    const runList = [...(Array.isArray(watch?.runs) ? watch.runs : []), ...(watch?.lastRun ? [watch.lastRun] : [])]
+      .filter((run) => Number.isFinite(run?.occurrenceAt))
+    const runs = runsByOccurrence(watch)
+    const oldestLedgerOccurrence = runList.length > 0 ? Math.min(...runList.map((run) => run.occurrenceAt)) : undefined
     return records.some((record) => {
       if (!isRecord(record)) return false
       let otherMs
       try { otherMs = Date.parse(canonicalOccurrenceAt(record.scheduledAt)) } catch { return false }
-      if (!Number.isFinite(otherMs) || otherMs >= occurrenceMs || finished.has(otherMs)) return false
+      if (!Number.isFinite(otherMs) || otherMs >= occurrenceMs) return false
       const otherDelivered = Date.parse(record.deliveredAt ?? '')
-      if (!Number.isFinite(otherDelivered)) return false
-      if (deliveredAtMs - otherDelivered > deadline) return false
+      if (!Number.isFinite(otherDelivered) || otherDelivered > deliveredAtMs) return false
+      const earlierRun = runs.get(otherMs)
+      if (earlierRun !== undefined && Number.isFinite(earlierRun.completedAt)) {
+        return earlierRun.completedAt > deliveredAtMs
+      }
+      // The bounded run ledger keeps the latest 20 runs: a missing earlier receipt older than
+      // the oldest retained run was already accounted/pruned, not still running.
+      if (oldestLedgerOccurrence !== undefined && otherMs < oldestLedgerOccurrence) return false
+      // No terminal run record in the current ledger window: the earlier delivered occurrence
+      // was still running when this later occurrence started, whichever later finishes first.
       return true
     })
   }
@@ -458,7 +615,10 @@ export function createWatchCoordinator(input = {}) {
     if (resolved.refusal) return resolved.refusal
     // A starting intent may not have committed its schedule id yet; bind by the catalog's prompt marker.
     if (!resolved.task) {
-      const entries = await catalogEntries()
+      let entries
+      try { entries = await readCatalog() } catch (error) {
+        return finishRefusal(typeof error?.code === 'string' ? error.code : CODE.watchScheduleFailed, 'watch')
+      }
       const entry = entries.find((candidate) => candidate?.id === identity.scheduleId)
       const markerId = parseWatchPromptMarker(entry?.prompt)
       if (markerId !== null) {
@@ -473,6 +633,7 @@ export function createWatchCoordinator(input = {}) {
     }
     const task = resolved.task
     if (!task) return finishRefusal(WATCH_FINISH_REFUSAL.unknownWatch)
+    if (isClosed(task)) return finishRefusal(WATCH_FINISH_REFUSAL.stopped)
     let watch = task.watch
     if (watch.lifecycle?.state === WATCH_LIFECYCLE.states.paused) return finishRefusal(WATCH_FINISH_REFUSAL.paused)
     if (watch.lifecycle?.state === WATCH_LIFECYCLE.states.stopped) return finishRefusal(WATCH_FINISH_REFUSAL.stopped)
@@ -501,6 +662,7 @@ export function createWatchCoordinator(input = {}) {
     if (resolved.refusal) return resolved.refusal
     const liveTask = resolved.task
     if (!liveTask) return finishRefusal(WATCH_FINISH_REFUSAL.unknownWatch)
+    if (isClosed(liveTask)) return finishRefusal(WATCH_FINISH_REFUSAL.stopped)
     watch = liveTask.watch
     if (watch.lifecycle?.state === WATCH_LIFECYCLE.states.paused) return finishRefusal(WATCH_FINISH_REFUSAL.paused)
     if (watch.lifecycle?.state === WATCH_LIFECYCLE.states.stopped) return finishRefusal(WATCH_FINISH_REFUSAL.stopped)
@@ -542,7 +704,9 @@ export function createWatchCoordinator(input = {}) {
       await updateWatchRaw(liveTask.id, (current) => withRunRecord(current, run), at)
       await maybeStopAfterSilentRun(liveTask.id, at)
     } else {
-      const fingerprint = fingerprintReply(result.reply)
+      const trusted = resolveProviderId(result.reply, request.providerRecords)
+      if (trusted.reject) return finishRefusal(WATCH_FINISH_REFUSAL.invalid, 'result.reply.evidence')
+      const fingerprint = fingerprintReply(result.reply, trusted.id)
       const record = replyRecord(result.reply, fingerprint)
       const duplicate = isDuplicateFingerprint(watch, fingerprint)
       if (overlapped || staleOverlap(watch, occurrenceMs)) {
@@ -564,15 +728,27 @@ export function createWatchCoordinator(input = {}) {
         outcome = WATCH_OUTCOME.found
         run = runRecord({ ...base, state: WATCH_RUN_STATE.succeeded, outcome, reason: null, reply: record })
         const reportId = issue(ID.watchReport)
+        const evaluated = evaluateStop({ ...watch, firstReplyAt: watch.firstReplyAt ?? at }, {
+          now: at, doc: store.read(), replyAccepted: true,
+        })
+        const stopReason = evaluated.met ? evaluated.reason : undefined
+        const text = buildReplyReport({
+          task: liveTask, watch, reply: record, projectPath: projectPathOf(store.read(), liveTask), stopReason,
+        })
+        const event = buildReportEvent({ task: liveTask, reportId, text })
         await updateWatchRaw(liveTask.id, (current) => {
           const next = withRunRecord(current, run)
           const firstReplyAt = current.firstReplyAt ?? at
-          const evaluated = evaluateStop({ ...next, firstReplyAt }, { now: at, doc: store.read(), replyAccepted: true })
-          const stopReason = evaluated.met ? evaluated.reason : undefined
-          const pending = { ...(current.pending ?? {}) }
-          pending.notification = { reportId, fingerprint, at }
-          if (stopReason && pending.pause?.reason !== stopReason) pending.pause = { reason: stopReason, at }
-          return { ...next, firstReplyAt, pending }
+          const liveEvaluated = evaluateStop({ ...next, firstReplyAt }, { now: at, doc: store.read(), replyAccepted: true })
+          const liveStopReason = liveEvaluated.met ? liveEvaluated.reason : undefined
+          // Snapshot the immutable report event/payload now: retries resend exactly this event under
+          // the same reportId, never re-rendering from mutable task title/project/stop state.
+          const intent = { reportId, fingerprint, runId, at, event }
+          let nextWatch = enqueueNotificationIntent({ ...next, firstReplyAt }, intent)
+          if (liveStopReason && pausePending(nextWatch)?.reason !== liveStopReason) {
+            nextWatch = withPendingPart(nextWatch, 'pause', { reason: liveStopReason, at })
+          }
+          return nextWatch
         }, at)
         await settlePendingRaw(liveTask.id, at)
       }
@@ -590,7 +766,7 @@ export function createWatchCoordinator(input = {}) {
     if (!task) return
     const stop = evaluateStop(task.watch, { now: at, doc: store.read(), replyAccepted: false })
     if (stop.met && stop.reason !== STOP_REASON.replyReceived) await requestStopRaw(taskId, stop.reason, at)
-    else if (task.watch.pending?.pause || task.watch.pending?.notification) await settlePendingRaw(taskId, at)
+    else if (task.watch.pending?.pause || pendingNotifications(task.watch).length > 0) await settlePendingRaw(taskId, at)
   }
 
   function finish(rawRequest) {
@@ -613,7 +789,14 @@ export function createWatchCoordinator(input = {}) {
       task = doc.tasks.find((item) => isScheduledWatch(item) && scheduleIdOfWatch(item.watch) === query.scheduleId)
       // A delivery can race the board commit of hostSchedule.scheduleId; resolve the starting Watch by its catalog marker.
       if (!task) {
-        const entry = (await catalogEntries()).find((candidate) => candidate?.id === query.scheduleId)
+        let entries
+        try { entries = await readCatalog() } catch (error) {
+          return {
+            ok: false, code: typeof error?.code === 'string' ? error.code : CODE.watchScheduleFailed,
+            ...(typeof error?.field === 'string' ? { field: error.field } : {}),
+          }
+        }
+        const entry = entries.find((candidate) => candidate?.id === query.scheduleId)
         const markerId = parseWatchPromptMarker(entry?.prompt)
         if (markerId !== null) task = doc.tasks.find((item) => isScheduledWatch(item) && item.watch.id === markerId)
       }
@@ -628,7 +811,7 @@ export function createWatchCoordinator(input = {}) {
         cacheSchedule(task.id, viewed.result)
       }
     }
-    const detail = buildWatchDetailView(task, { now: now(), doc, schedule, ...sourceOptions() })
+    const detail = buildWatchDetailView(task, { now: now(), doc, schedule, paused: Boolean(doc.paused), ...sourceOptions() })
     return { ok: true, detail }
   }
 
@@ -637,7 +820,12 @@ export function createWatchCoordinator(input = {}) {
     const scheduleId = scheduleIdOfWatch(watch)
     if (!schedule || typeof schedule.history !== 'function' || !scheduleId) return
     let page
-    try { page = await schedule.history({ id: scheduleId, limit: RECEIPT.historyReconcileLimit }) } catch { return }
+    try {
+      page = await awaitCancellable(
+        schedule.history({ id: scheduleId, limit: RECEIPT.historyReconcileLimit }),
+        { timeoutMs: input.historyTimeoutMs ?? DEFAULTS.historyTimeoutMs },
+      )
+    } catch { return }
     if (!Array.isArray(page?.records)) return
     const deadline = input.runDeadlineMs ?? DEFAULTS.runDeadlineMs
     const known = new Set([...(watch.runs ?? []), ...(watch.lastRun ? [watch.lastRun] : [])].map((run) => run.occurrenceAt))
@@ -672,9 +860,144 @@ export function createWatchCoordinator(input = {}) {
     }, nowMs)
   }
 
+  const localDateExceeded = (watch, at) => {
+    const date = watch?.stop?.notAfter?.date
+    const zone = watch?.schedule?.timeZone
+    if (typeof date !== 'string' || typeof zone !== 'string') return false
+    try { return localDate(at, zone) > date } catch { return false }
+  }
+
+  /**
+   * Whether Host status 'ended' proves the notAfter stop date was reached. A future notAfter date
+   * (with no verified matching UNTIL whose last allowed occurrence already passed) is NOT
+   * date_reached: classify it as schedule_lost/error instead of refusing Resume forever.
+   */
+  function hostEndedDateReached(watch, entry, at) {
+    const date = watch?.stop?.notAfter?.date
+    const zone = watch?.schedule?.timeZone
+    if (typeof date !== 'string' || typeof zone !== 'string') return false
+    if (localDateExceeded(watch, at)) return true
+    const rrule = entry?.rrule
+    if (typeof rrule !== 'string') return false
+    const ruleLine = ruleLineOf(rrule)
+    if (ruleLine === undefined) return false
+    let expectedUntil
+    try { expectedUntil = endOfLocalDayUntil(date, zone) } catch { return false }
+    const match = /(?:^|;)UNTIL=([0-9T]+Z)(?:;|$)/.exec(ruleLine)
+    if (!match || match[1] !== expectedUntil) return false
+    try {
+      const { slots } = cadenceSlots(watch.schedule)
+      const lastMinute = slots[slots.length - 1]
+      const [year, month, day] = date.split('-').map(Number)
+      const lastOccurrenceMs = zonedTimeToUtc(zone, {
+        year, month, day, hour: Math.floor(lastMinute / 60), minute: lastMinute % 60, second: 0,
+      })
+      return at >= lastOccurrenceMs
+    } catch { return false }
+  }
+
+  /** Repair Host prompt/title/rrule drift to the committed board definition (crashed Host-first edit). */
+  async function repairHostDrift(task, watch, entry, at) {
+    if (!isRecord(entry) || typeof entry.id !== 'string' || entry.code !== undefined) return entry
+    const expectedTitle = scheduleTitleOf(task)
+    const expectedPrompt = compileWatchPrompt(task, watch)
+    let compiled
+    try { compiled = compileCadence(watch, { now: at }) } catch { compiled = undefined }
+    const expectedRule = ruleLineOf(compiled)
+    const actualRule = ruleLineOf(entry.rrule)
+    const patch = {}
+    if (entry.title !== expectedTitle) patch.title = expectedTitle
+    if (entry.prompt !== expectedPrompt) patch.prompt = expectedPrompt
+    if (expectedRule !== undefined && actualRule !== undefined && expectedRule !== actualRule) {
+      patch.timing = { kind: 'rrule', rrule: compiled }
+    }
+    if (Object.keys(patch).length === 0) return entry
+    try {
+      const updated = await editSchedule({
+        id: entry.id, action: 'update', patch, expectedUpdatedAt: entry.updatedAt ?? null,
+      })
+      if (updated?.id !== undefined && typeof updated.code !== 'string') {
+        cacheSchedule(task.id, updated)
+        return updated
+      }
+    } catch (error) { warn(error, 'drift') }
+    return entry
+  }
+
+  async function saveConversionIntent(intent) {
+    await store.change((current) => ({
+      doc: { ...current, watchConversions: { ...(current.watchConversions ?? {}), [intent.watchId]: intent } },
+    }))
+  }
+
+  async function updateConversionIntent(watchId, intent) {
+    await store.change((current) => {
+      if (!isRecord(current.watchConversions?.[watchId])) return {}
+      return { doc: { ...current, watchConversions: { ...current.watchConversions, [watchId]: intent } } }
+    })
+  }
+
+  async function clearConversionIntent(watchId, taskId) {
+    let changed = false
+    await store.change((current) => {
+      const intent = current.watchConversions?.[watchId]
+      if (!isRecord(intent)) return {}
+      if (taskId !== undefined && intent.taskId !== taskId) return {}
+      const watchConversions = { ...current.watchConversions }
+      delete watchConversions[watchId]
+      changed = true
+      return { doc: { ...current, watchConversions } }
+    })
+    if (changed) { try { notifyChanged?.() } catch { /* listeners are contained */ } }
+  }
+
+  /**
+   * Roll back or clear durable conversion intents. A conversion persists its intent on the legacy
+   * task before Host create; a crash/failed commit leaves the intent so reconcile deletes any
+   * marker schedule(s) (retrying on delete failure) and only then clears the intent. Once the
+   * board task is the scheduled owner of the same watchId, a stale intent is simply cleared.
+   */
+  async function cleanupConversionIntents(entries) {
+    const removed = new Set()
+    const doc = store.read()
+    for (const intent of Object.values(doc.watchConversions ?? {})) {
+      if (!isRecord(intent) || typeof intent.watchId !== 'string') continue
+      const task = doc.tasks.find((item) => item.id === intent.taskId)
+      if (task !== undefined && isScheduledWatch(task) && task.watch?.id === intent.watchId) {
+        await clearConversionIntent(intent.watchId, intent.taskId)
+        continue
+      }
+      const matches = entries.filter((entry) => !removed.has(entry?.id)
+        && (entry?.id === intent.scheduleId || parseWatchPromptMarker(entry?.prompt) === intent.watchId))
+      let cleaned = true
+      for (const entry of matches) {
+        if (await deleteScheduleEntry(entry)) removed.add(entry.id)
+        else cleaned = false
+      }
+      if (cleaned) await clearConversionIntent(intent.watchId, intent.taskId)
+    }
+    return entries.filter((entry) => !removed.has(entry?.id))
+  }
+
   async function reconcileRaw(request = {}) {
     const at = Number.isFinite(request.now) ? request.now : now()
-    const entries = await catalogEntries()
+    let entries = await readCatalog()
+    entries = await cleanupConversionIntents(entries)
+    const scoped = typeof request.scheduleId === 'string' || typeof request.taskId === 'string' || typeof request.watchId === 'string'
+    if (!scoped) {
+      // Audit all Fishball-marker schedules with no board owner (or only a stale conversion intent)
+      // and remove them; failed deletes stay in the catalog and are retried on the next sweep.
+      const ownerDoc = store.read()
+      const owners = new Set(ownerDoc.tasks.filter((task) => isScheduledWatch(task)).map((task) => task.watch.id))
+      const intentMarkers = new Set(Object.keys(ownerDoc.watchConversions ?? {}))
+      const removed = new Set()
+      for (const entry of entries) {
+        const marker = parseWatchPromptMarker(entry?.prompt)
+        if (marker === null || owners.has(marker) || intentMarkers.has(marker)) continue
+        if (await deleteScheduleEntry(entry)) removed.add(entry.id)
+      }
+      if (removed.size > 0) entries = entries.filter((entry) => !removed.has(entry?.id))
+    }
     let doc = store.read()
     let candidates = doc.tasks.filter((task) => isScheduledWatch(task))
     if (typeof request.taskId === 'string') candidates = candidates.filter((task) => task.id === request.taskId)
@@ -692,11 +1015,85 @@ export function createWatchCoordinator(input = {}) {
       let task = scheduledTaskById(taskId)
       if (!task) continue
       let watch = task.watch
+
+      // A dropped/closed task must never keep an armed Host schedule, even without a committed id.
+      if (isClosed(task)) {
+        const hasMarker = entries.some((entry) => parseWatchPromptMarker(entry?.prompt) === watch.id)
+        const hasActiveMarker = entries.some((entry) => parseWatchPromptMarker(entry?.prompt) === watch.id && entry?.status === 'active')
+        const wasDropped = isStopped(watch) && watch.lifecycle?.reason === WATCH_LIFECYCLE.reasons.dropped
+        const hasQueue = pendingNotifications(watch).length > 0
+        const needsMarkerPause = !wasDropped || hasQueue
+          || (pausePending(watch)?.reason !== WATCH_LIFECYCLE.reasons.dropped && !scheduleIdOfWatch(watch) && hasActiveMarker)
+        if (needsMarkerPause) {
+          await updateWatchRaw(taskId, (current) => {
+            let next = current
+            if (!(isStopped(current) && current.lifecycle?.reason === WATCH_LIFECYCLE.reasons.dropped)) {
+              next = { ...next, lifecycle: { state: WATCH_LIFECYCLE.states.stopped, reason: WATCH_LIFECYCLE.reasons.dropped, changedAt: at } }
+            }
+            if (pendingNotifications(next).length > 0) next = withNotificationQueue(next, [])
+            const wantsPause = !wasDropped || (!scheduleIdOfWatch(next) && hasActiveMarker)
+            if (wantsPause && pausePending(next)?.reason !== WATCH_LIFECYCLE.reasons.dropped) {
+              next = withPendingPart(next, 'pause', { reason: WATCH_LIFECYCLE.reasons.dropped, at })
+            }
+            return next
+          }, at)
+          task = scheduledTaskById(taskId)
+          if (!task) continue
+          watch = task.watch
+        }
+      }
+
+      // Reconcile duplicate marker schedules: keep the committed id (or first active) and delete extras.
+      let markerMatches = entries.filter((entry) => parseWatchPromptMarker(entry?.prompt) === watch.id)
+      if (markerMatches.length > 1) {
+        const committed = scheduleIdOfWatch(watch)
+        const keep = markerMatches.find((entry) => entry?.id === committed)
+          ?? markerMatches.find((entry) => entry?.status === 'active')
+          ?? markerMatches[0]
+        let cleaned = true
+        const removed = new Set()
+        for (const extra of markerMatches) {
+          if (extra === keep) continue
+          if (await deleteScheduleEntry(extra)) removed.add(extra.id)
+          else cleaned = false
+        }
+        if (removed.size > 0) entries = entries.filter((entry) => !removed.has(entry?.id))
+        if (!cleaned) {
+          await recordWatchError(taskId, WATCH_LIFECYCLE.reasons.scheduleCreateFailed, at)
+          await settlePendingRaw(taskId, at)
+          continue
+        }
+        markerMatches = [keep]
+        if (scheduleIdOfWatch(watch) !== keep.id) {
+          cacheSchedule(taskId, keep)
+          await updateWatchRaw(taskId, (current) => (
+            scheduleIdOfWatch(current) === keep.id ? current : { ...current, hostSchedule: { scheduleId: keep.id } }
+          ), at)
+          task = scheduledTaskById(taskId)
+          if (!task) continue
+          watch = task.watch
+        }
+      }
+
       // Bind an orphaned schedule by its prompt marker / retry a crashed create before anything else.
-      if (!scheduleIdOfWatch(watch) && watch.lifecycle?.state !== WATCH_LIFECYCLE.states.stopped) {
-        const matches = entries.filter((entry) => parseWatchPromptMarker(entry?.prompt) === watch.id)
-        if (matches.length === 1) {
-          const entry = matches[0]
+      if (!scheduleIdOfWatch(watch)) {
+        if (isStopped(watch)) {
+          if (watch.lifecycle?.reason !== WATCH_LIFECYCLE.reasons.scheduleLost
+            && markerMatches.some((entry) => entry?.status === 'active')
+            && pausePending(watch)?.reason !== watch.lifecycle?.reason) {
+            await requestStopRaw(taskId, watch.lifecycle?.reason ?? WATCH_LIFECYCLE.reasons.dropped, at)
+          } else if (watch.pending?.pause) {
+            if (markerMatches.length === 0) {
+              await updateWatchRaw(taskId, (current) => (
+                isStopped(current) && current.pending?.pause
+                  ? withPendingPart(current, 'pause', undefined) : current
+              ), at)
+            } else {
+              await settlePendingRaw(taskId, at)
+            }
+          }
+        } else if (markerMatches.length === 1) {
+          const entry = markerMatches[0]
           cacheSchedule(taskId, entry)
           await updateWatchRaw(taskId, (current) => ({
             ...current, hostSchedule: { scheduleId: entry.id },
@@ -704,11 +1101,19 @@ export function createWatchCoordinator(input = {}) {
               ? current.lifecycle
               : { state: WATCH_LIFECYCLE.states.active, reason: WATCH_LIFECYCLE.reasons.created, changedAt: at },
           }), at)
-        } else if (matches.length > 1) {
-          await recordWatchError(taskId, WATCH_LIFECYCLE.reasons.scheduleCreateFailed, at)
         } else if (watch.lifecycle?.state === WATCH_LIFECYCLE.states.starting
-          || (watch.lifecycle?.state === WATCH_LIFECYCLE.states.error && watch.lifecycle?.reason === WATCH_LIFECYCLE.reasons.scheduleCreateFailed)) {
-          await activateStartingWatchRaw(taskId)
+          || (watch.lifecycle?.state === WATCH_LIFECYCLE.states.error
+            && (watch.lifecycle?.reason === WATCH_LIFECYCLE.reasons.scheduleCreateFailed
+              || watch.lifecycle?.reason === WATCH_LIFECYCLE.reasons.sourceUnavailable))) {
+          const unhealthy = (Array.isArray(watch.lookIn?.sources) ? watch.lookIn.sources : [])
+            .filter((source) => sourceHealthOf(source, sourceOptions()) !== 'available')
+          if (unhealthy.length > 0) {
+            // Never create a Host schedule while a selected live source is unavailable; fail closed
+            // and keep the starting/retry state visible until the source is available again.
+            await recordWatchError(taskId, WATCH_LIFECYCLE.reasons.sourceUnavailable, at)
+          } else {
+            await activateStartingWatchRaw(taskId)
+          }
         } else if (watch.lifecycle?.state === WATCH_LIFECYCLE.states.active) {
           await recordWatchError(taskId, WATCH_LIFECYCLE.reasons.scheduleLost, at)
         }
@@ -727,7 +1132,7 @@ export function createWatchCoordinator(input = {}) {
         }
       }
       // Stop rules evaluated from stored rules and Host state (task closed / local date reached).
-      if (!isStopped(watch)) {
+      if (!isStopped(watch) && !isClosed(task)) {
         const stop = evaluateStop(watch, { now: at, doc, replyAccepted: false })
         if (stop.met && stop.reason !== STOP_REASON.replyReceived) {
           await requestStopRaw(taskId, stop.reason, at)
@@ -744,25 +1149,41 @@ export function createWatchCoordinator(input = {}) {
         }
       }
       if (entry?.miss) {
-        if (!isStopped(watch) || watch.pending?.pause) {
-          if (isStopped(watch)) {
-            await updateWatchRaw(taskId, (current) => withPendingPart(current, 'pause', undefined), at)
-          } else {
-            const lost = { state: WATCH_LIFECYCLE.states.error, reason: WATCH_LIFECYCLE.reasons.scheduleLost, changedAt: at }
-            await updateWatchRaw(taskId, (current) => withPendingPart({
-              ...current, lifecycle: lost,
-            }, 'pause', undefined), at)
+        if (isStopped(watch)) {
+          if (watch.pending?.pause) {
+            await updateWatchRaw(taskId, (current) => (
+              isStopped(current) && current.pending?.pause
+                ? withPendingPart(current, 'pause', undefined) : current
+            ), at)
+          }
+        } else {
+          const alreadyLost = watch.lifecycle?.state === WATCH_LIFECYCLE.states.error
+            && watch.lifecycle?.reason === WATCH_LIFECYCLE.reasons.scheduleLost
+          const hasPause = watch.pending?.pause !== undefined
+          if (!alreadyLost || hasPause) {
+            await updateWatchRaw(taskId, (current) => {
+              if (isStopped(current)) return current
+              const currentLost = current.lifecycle?.state === WATCH_LIFECYCLE.states.error
+                && current.lifecycle?.reason === WATCH_LIFECYCLE.reasons.scheduleLost
+              if (currentLost && !current.pending?.pause) return current
+              const next = currentLost
+                ? withPendingPart(current, 'pause', undefined)
+                : withPendingPart({ ...current, lifecycle: { state: WATCH_LIFECYCLE.states.error, reason: WATCH_LIFECYCLE.reasons.scheduleLost, changedAt: at } }, 'pause', undefined)
+              return next
+            }, at)
           }
         }
       } else if (entry?.id !== undefined) {
         const state = watch.lifecycle?.state
         if (state === WATCH_LIFECYCLE.states.active) {
           if (entry.status === 'ended') {
-            if (watch.stop?.notAfter?.date) {
-              await updateWatchRaw(taskId, (current) => ({
-                ...withPendingPart(current, 'pause', undefined),
-                lifecycle: { state: WATCH_LIFECYCLE.states.stopped, reason: STOP_REASON.dateReached, changedAt: at },
-              }), at)
+            if (hostEndedDateReached(watch, entry, at)) {
+              if (!(isStopped(watch) && watch.lifecycle?.reason === STOP_REASON.dateReached)) {
+                await updateWatchRaw(taskId, (current) => ({
+                  ...withPendingPart(current, 'pause', undefined),
+                  lifecycle: { state: WATCH_LIFECYCLE.states.stopped, reason: STOP_REASON.dateReached, changedAt: at },
+                }), at)
+              }
             } else {
               await recordWatchError(taskId, WATCH_LIFECYCLE.reasons.scheduleLost, at)
             }
@@ -773,13 +1194,17 @@ export function createWatchCoordinator(input = {}) {
             }), at)
           } else if (!isStopped(watch) && watch.pending?.pause) {
             await settlePendingRaw(taskId, at)
+          } else if (!isClosed(task)) {
+            entry = await repairHostDrift(task, watch, entry, at)
           }
         } else if (state === WATCH_LIFECYCLE.states.paused) {
           if (entry.status === 'ended') {
-            if (watch.stop?.notAfter?.date) {
-              await updateWatchRaw(taskId, (current) => ({
-                ...current, lifecycle: { state: WATCH_LIFECYCLE.states.stopped, reason: STOP_REASON.dateReached, changedAt: at },
-              }), at)
+            if (hostEndedDateReached(watch, entry, at)) {
+              if (!(isStopped(watch) && watch.lifecycle?.reason === STOP_REASON.dateReached)) {
+                await updateWatchRaw(taskId, (current) => ({
+                  ...current, lifecycle: { state: WATCH_LIFECYCLE.states.stopped, reason: STOP_REASON.dateReached, changedAt: at },
+                }), at)
+              }
             } else {
               await recordWatchError(taskId, WATCH_LIFECYCLE.reasons.scheduleLost, at)
             }
@@ -788,6 +1213,8 @@ export function createWatchCoordinator(input = {}) {
             await updateWatchRaw(taskId, (current) => ({
               ...current, lifecycle: { state: WATCH_LIFECYCLE.states.active, reason: WATCH_LIFECYCLE.reasons.owner, changedAt: at },
             }), at)
+          } else if (!isClosed(task)) {
+            entry = await repairHostDrift(task, watch, entry, at)
           }
         } else if (state === WATCH_LIFECYCLE.states.stopped) {
           if (entry.status === 'active' && !watch.pending?.pause && watch.lifecycle?.reason !== WATCH_LIFECYCLE.reasons.scheduleLost) {
@@ -820,17 +1247,20 @@ export function createWatchCoordinator(input = {}) {
       // Retry any still-pending notification/pause intents (also when the Host service is unavailable).
       if (scheduledTaskById(taskId)) await settlePendingRaw(taskId, at)
     }
-    if (typeof request.scheduleId !== 'string' && typeof request.taskId !== 'string' && typeof request.watchId !== 'string') {
-      // Also settle a found reply whose task did not pass the filter? All scheduled tasks are candidates.
-    }
     return { ok: true, checked }
   }
 
   function reconcile(request) {
     return serial(async () => {
       try { return await reconcileRaw(isRecord(request) ? request : {}) } catch (error) {
-        warn(error, 'reconcile')
-        return { ok: false, code: WATCH_FINISH_REFUSAL.invalid }
+        // Expected fail-closed refusals (for example a taskboard row bound to a fake core with no
+        // Host schedule service) are returned without noisy warnings; unexpected errors are logged.
+        if (typeof error?.code !== 'string') warn(error, 'reconcile')
+        return {
+          ok: false,
+          code: typeof error?.code === 'string' && error.code !== '' ? error.code : WATCH_FINISH_REFUSAL.invalid,
+          ...(typeof error?.field === 'string' ? { field: error.field } : {}),
+        }
       }
     })
   }
@@ -904,6 +1334,8 @@ export function createWatchCoordinator(input = {}) {
       if (watch.lifecycle?.state === WATCH_LIFECYCLE.states.active && watch.lifecycle?.reason === WATCH_LIFECYCLE.reasons.owner) {
         return { ok: true, revision: doc.revision, task: taskOut(id) }
       }
+      // Resolve the Watch preset before ANY Host resume write, including an existing paused schedule.
+      await precheckPreset()
       const at = now()
       const scheduleId = scheduleIdOfWatch(watch)
       if (scheduleId) {
@@ -931,7 +1363,6 @@ export function createWatchCoordinator(input = {}) {
         }
       }
       // A dropped/reopened Watch whose Host schedule vanished is recreated only through this explicit Resume.
-      await precheckPreset()
       const { entry } = await findOrCreateSchedule(task, watch, at)
       cacheSchedule(id, entry)
       const { doc: after } = await updateWatchRaw(id, (current) => ({
@@ -970,7 +1401,10 @@ export function createWatchCoordinator(input = {}) {
       const at = now()
       const title = Object.hasOwn(body, 'title') ? taskText(body.title, LIMITS.titleChars, 'title') : task.title
       const note = Object.hasOwn(body, 'note') ? trimmedText(body.note, 'note') : (task.note ?? '')
-      const watchId = issue(ID.watch)
+      // Reuse a durable conversion intent's stable watch.id on retry, so a crash-created marker
+      // schedule is adopted/matched rather than orphaned by a new random id.
+      const existingIntent = Object.values(doc.watchConversions ?? {}).find((item) => isRecord(item) && item.taskId === id)
+      const watchId = typeof existingIntent?.watchId === 'string' ? existingIntent.watchId : issue(ID.watch)
       const definition = validateWatchInput(body.watch, {
         fieldPrefix: 'watch', task: { id: task.id, title, note }, doc, now: at, mode: 'convert',
         watchId, noteField: 'note', ...sourceOptions(),
@@ -982,15 +1416,39 @@ export function createWatchCoordinator(input = {}) {
         immediateClosed = target !== undefined && isClosed(target)
       }
       let entry
+      let intent
       if (!immediateClosed) {
         await precheckPreset()
+        // Fail closed before any intent/Host write if the catalog cannot prove no marker exists.
+        const catalog = await readCatalog()
+        // Durable conversion intent with a stable watch.id before the Host create. If the process
+        // crashes or the board commit fails, reconcile deletes every marker schedule for this intent
+        // (retrying delete failures) and clears the intent only after proof they are gone.
+        intent = Object.freeze({
+          watchId, taskId: id, title, note, definition, at,
+        })
+        await saveConversionIntent(intent)
         const tempWatch = {
           ...definition, id: watchId,
           lifecycle: { state: WATCH_LIFECYCLE.states.starting, reason: WATCH_LIFECYCLE.reasons.created, changedAt: at },
           runs: [], notified: [], pending: {},
         }
-        const created = await findOrCreateSchedule({ ...task, title, note }, tempWatch, at)
-        entry = created.entry
+        try {
+          const created = await findOrCreateSchedule({ ...task, title, note }, tempWatch, at, catalog)
+          entry = created.entry
+          intent = Object.freeze({ ...intent, scheduleId: entry.id })
+          await updateConversionIntent(watchId, intent)
+        } catch (error) {
+          // If the catalog is readable and proves no marker exists, clear the intent now; otherwise
+          // leave it durable so reconcile retries cleanup (crash/ambiguous create).
+          try {
+            const entries = await readCatalog()
+            if (!entries.some((candidate) => parseWatchPromptMarker(candidate?.prompt) === watchId)) {
+              await clearConversionIntent(watchId, id)
+            }
+          } catch { /* catalog unavailable: keep the durable intent for reconcile */ }
+          throw error
+        }
       }
       const legacyArm = task.watch && !isScheduledWatch(task) ? task.watch : undefined
       const legacyHookId = legacyArm?.hookId
@@ -1034,14 +1492,18 @@ export function createWatchCoordinator(input = {}) {
               nextDoc = { ...nextDoc, wakes }
             }
           }
+          if (intent !== undefined && isRecord(nextDoc.watchConversions?.[watchId])) {
+            const watchConversions = { ...nextDoc.watchConversions }
+            delete watchConversions[watchId]
+            nextDoc = { ...nextDoc, watchConversions }
+          }
           return { doc: nextDoc }
         })
       } catch (error) {
         if (entry?.id !== undefined) {
-          try {
-            const schedule = scheduleService()
-            if (schedule?.edit) await schedule.edit({ id: entry.id, action: 'delete' })
-          } catch { /* the orphaned marker is reconcilable */ }
+          // Not best-effort-only: the durable intent stays until delete is confirmed, and reconcile
+          // retries any failed delete on the next sweep (no permanent ownerless active schedule).
+          if (await deleteScheduleEntry(entry)) await clearConversionIntent(watchId, id)
         }
         throw error
       }
@@ -1064,6 +1526,9 @@ export function createWatchCoordinator(input = {}) {
       if (!isScheduledWatch(task)) throw refusal(CODE.watchNotScheduled, 'id')
       if (args.expectedVersion !== undefined) checkVersion(task, args.expectedVersion)
       if (isClosed(task)) throw refusal(CODE.taskClosed, 'id')
+      // A stopped Watch is terminal until an explicit Resume; editing a stopped Watch must never
+      // revive an ended Host schedule behind a stopped lifecycle (DSH edit can reactivate 'ended').
+      if (task.watch.lifecycle?.state === WATCH_LIFECYCLE.states.stopped) throw refusal(CODE.watchStateConflict, 'id')
       const allowed = ['id', 'taskId', 'title', 'note', 'watch', 'expectedVersion', 'status']
       const extra = Object.keys(args).find((key) => !allowed.includes(key))
       if (extra !== undefined) invalid(extra)
@@ -1103,6 +1568,9 @@ export function createWatchCoordinator(input = {}) {
       const entry = viewed.result
       if (entry?.code === 'schedule_not_found') throw refusal(CODE.watchScheduleNotFound, 'watch')
       if (entry?.id === undefined) throw refusal(CODE.watchScheduleFailed, 'watch')
+      // Editing a paused/active Watch whose Host schedule already ended (for any reason) refused
+      // instead of letting a timing edit flip the ended Host task back to active.
+      if (entry.status === 'ended') throw refusal(CODE.watchStateConflict, 'id')
       const nextWatch = { ...task.watch, ...definition }
       const prompt = compileWatchPrompt({ title, note }, nextWatch)
       const timingChanged = watchInputChanged && !sameTimingInput(task.watch, nextWatch)
@@ -1151,15 +1619,18 @@ export function createWatchCoordinator(input = {}) {
     if (!task) return { ok: true }
     const at = now()
     if (isScheduledWatch(task) && (task.status === STATUS.dropped || action === 'drop')) {
-      const scheduleId = scheduleIdOfWatch(task.watch)
       await updateWatchRaw(taskId, (watch) => {
-        if (watch.lifecycle?.state === WATCH_LIFECYCLE.states.stopped && watch.lifecycle?.reason === WATCH_LIFECYCLE.reasons.dropped
-          && !watch.pending?.notification) return watch
-        let next = withPendingPart(watch, 'notification', undefined)
+        const alreadyDropped = watch.lifecycle?.state === WATCH_LIFECYCLE.states.stopped
+          && watch.lifecycle?.reason === WATCH_LIFECYCLE.reasons.dropped
+        const queueEmpty = pendingNotifications(watch).length === 0 && watch.pending?.notification === undefined
+        const hasPause = watch.pending?.pause?.reason === WATCH_LIFECYCLE.reasons.dropped
+        if (alreadyDropped && queueEmpty && hasPause) return watch
+        // Cancel pending notification creation (an already queued core report stays deliverable),
+        // and persist the pause intent even when hostSchedule.scheduleId was never committed:
+        // settle resolves any marker schedule by watch.id from the Host catalog.
+        let next = withNotificationQueue(watch, [])
         next = { ...next, lifecycle: { state: WATCH_LIFECYCLE.states.stopped, reason: WATCH_LIFECYCLE.reasons.dropped, changedAt: at } }
-        if (scheduleId && !(next.pending?.pause?.reason === WATCH_LIFECYCLE.reasons.dropped)) {
-          next = withPendingPart(next, 'pause', { reason: WATCH_LIFECYCLE.reasons.dropped, at })
-        }
+        if (!hasPause) next = withPendingPart(next, 'pause', { reason: WATCH_LIFECYCLE.reasons.dropped, at })
         return next
       }, at)
       await settlePendingRaw(taskId, at)
@@ -1223,7 +1694,7 @@ export function createWatchCoordinator(input = {}) {
       && after.tasks.some((watchTask) => isScheduledWatch(watchTask) && watchTask.watch.stop?.whenTaskClosed === task.id
         && !isStopped(watchTask.watch) && watchTask.watch.pending?.pause?.reason !== STOP_REASON.taskClosed))
     const pendingAfterUnpause = before.paused && !after.paused
-      && after.tasks.some((task) => isScheduledWatch(task) && (task.watch.pending?.notification || task.watch.pending?.pause))
+      && after.tasks.some((task) => isScheduledWatch(task) && (pendingNotifications(task.watch).length > 0 || task.watch.pending?.pause))
     const work = []
     if (dropped) work.push(() => onTaskChangedRaw(dropped.id, { action: 'drop' }))
     for (const closed of closedTargets) work.push(() => onTaskChangedRaw(closed.id, { action: 'close' }))

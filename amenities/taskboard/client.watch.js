@@ -77,6 +77,17 @@ window.__ModuleLoader__.load({
         checkedAt: instantOf(check.checkedAt) ?? instantOf(check.occurrenceAt),
         state: text(check.state), outcome: text(check.outcome), reason: nullable(check.reason), reply: normalizeReply(check.reply),
       }))
+      const normalizePending = (value) => {
+        const source = recordOf(value)
+        const notifications = list(source.notifications).filter(isRecord).map((item) => ({
+          reportId: text(item.reportId), at: instantOf(item.at),
+        }))
+        const pause = isRecord(source.pause) ? { reason: text(source.pause.reason), at: instantOf(source.pause.at) } : null
+        return {
+          notifications, pause,
+          deliveryHeld: source.deliveryHeld === true || notifications.length > 0,
+        }
+      }
       const legacyOf = (task, raw) => {
         const arm = isRecord(raw.legacy) ? raw.legacy : recordOf(task.watch)
         const rawKind = text(arm.hookKind) || text(arm.kind)
@@ -99,7 +110,7 @@ window.__ModuleLoader__.load({
         if (model === W.models.legacy) {
           return {
             model, watchId: text(raw.watchId) || text(raw.id) || null, statusChip: STATUS.legacy, statusReason: null,
-            cadence: null, lastCheck: null, instructions, stopRules: [],
+            cadence: null, lastCheck: null, pending: null, instructions, stopRules: [],
             sources: normalizeSources(raw.sources, instructions.lookIn.sources), recentChecks: [], legacy: legacyOf(task, raw),
           }
         }
@@ -114,13 +125,13 @@ window.__ModuleLoader__.load({
         const lastSource = recordOf(raw.lastCheck)
         const lastCheck = isRecord(raw.lastCheck) ? {
           at: finiteOrNull(lastSource.at), outcome: text(lastSource.outcome) || OUTCOME.none,
-          state: text(lastSource.runState) || text(lastSource.state) || (lastSource.outcome === OUTCOME.error ? W.runStates.error : W.runStates.succeeded),
+          state: text(lastSource.state) || (lastSource.outcome === OUTCOME.error ? W.runStates.error : W.runStates.succeeded),
           reason: nullable(lastSource.reason),
         } : null
         const chip = [STATUS.active, STATUS.paused, STATUS.stopped, STATUS.starting, STATUS.error].includes(raw.statusChip) ? raw.statusChip : STATUS.error
         return {
           model, watchId: text(raw.watchId) || null, statusChip: chip, statusReason: nullable(raw.statusReason),
-          cadence, lastCheck, instructions, stopRules: normalizeStopRules(raw.stopRules),
+          cadence, lastCheck, pending: normalizePending(raw.pending), instructions, stopRules: normalizeStopRules(raw.stopRules),
           sources: normalizeSources(raw.sources, selectedIds), recentChecks: normalizeChecks(raw.recentChecks), legacy: null,
         }
       }
@@ -166,6 +177,15 @@ window.__ModuleLoader__.load({
         if (!watch.lastCheck) return t('watchNoChecksYet')
         const time = Number.isFinite(watch.lastCheck.at) ? (clock(watch.lastCheck.at) ?? t('watchNone')) : t('watchNone')
         return t('watchLastCheck', { time, result: resultLabel(t, effectiveOutcome(watch.lastCheck)) })
+      }
+      /** Explicit safe pending states: delivery held while a reply report awaits core delivery, and Stop pending. */
+      function PendingLines({ t, watch }) {
+        const pending = watch.pending
+        if (!pending) return null
+        const lines = []
+        if (pending.deliveryHeld || pending.notifications.length > 0) lines.push(h('p', { key: 'delivery', className: S.watchPending, 'data-watch-pending': 'delivery-held' }, t('watchDeliveryHeld')))
+        if (pending.pause) lines.push(h('p', { key: 'stop', className: S.watchPending, 'data-watch-pending': 'stop-pending' }, t('watchStopPending')))
+        return lines.length > 0 ? h(React.Fragment, null, lines) : null
       }
       function detailSubtitle(t, watch) {
         if (watch.model === W.models.legacy) return t('watchLegacySubtitle')
@@ -268,7 +288,8 @@ window.__ModuleLoader__.load({
         }
         return h('section', { className: classes(S.watchPanel, S.enter), [HOOK.watchPanel]: task.id, 'aria-label': t('watchPanelAria') },
           h('div', { className: S.watchPanelTop },
-            h('div', { className: S.grow }, h('h3', { className: S.watchPanelTitle }, task.title), h('p', { className: S.watchPanelSub }, detailSubtitle(t, watch))),
+            h('div', { className: S.grow }, h('h3', { className: S.watchPanelTitle }, task.title), h('p', { className: S.watchPanelSub }, detailSubtitle(t, watch)),
+              h(PendingLines, { t, watch })),
             h('div', { className: S.watchPanelActions },
               ...controls,
               button(quotedLabel(t('watchEdit')), (event) => view.quote(task, event), { variant: BOARD.variant.outline, [HOOK.action]: BOARD.action.watchEdit }),
@@ -348,6 +369,7 @@ window.__ModuleLoader__.load({
                 }))),
             h('p', { className: S.watchLine, [HOOK.watch]: watch.statusChip }, watchLineText(t, watch, view.clock)),
             h('p', { className: S.watchSub }, lastCheckText(t, watch, view.clock)),
+            h(PendingLines, { t, watch }),
             extras),
           h(Collapse, { open, attrs: { className: S.watchPanelWrap } },
             legacy ? h(LegacyPanel, { task, view, watch, dropSlot, dropConfirm }) : h(WatchPanel, { task, view, watch, dropSlot, dropConfirm })))
