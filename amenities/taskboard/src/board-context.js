@@ -5,15 +5,16 @@ import { TURN_OUTCOME, WAKE_CLASS, WAKE_ORIGIN, WAKE_PRODUCER } from 'fishball-s
 import { WAKE_NOTICE } from 'fishball-shared/wake-notice'
 import { HOST } from './constants/host.js'
 import { ID } from './constants/persistence.js'
+import { PROJECT } from './constants/projects.js'
 import { COMPLETION, FACT_RECIPIENT, PAUSE_REASON, SCHEDULE } from './constants/scheduling.js'
 import { isClosed, isWatching, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
-import { checkVersion, invalid, refusal } from './input.js'
+import { checkVersion, invalid, isRecord, refusal } from './input.js'
 import { handoffInFlight } from './handoff.js'
 import { claimOf } from './projects.js'
 import { runOf } from './procedures.js'
 import { followsSteps } from './rules.js'
-import { anyIn, closingJournals, factAddress, hasTaskSession, unitOf, unitSessions, withWakeActivity, workersOf } from './tasks.js'
+import { anyIn, closingJournals, factAddress, hasTaskSession, managerAddress, unitOf, unitSessions, unitsOf, withWakeActivity, workersOf } from './tasks.js'
 import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, completionFact, GROUP, isEligible, isStopped, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
 import { firedWatchNotice, watchNoticeCurrent } from './watches.js'
 
@@ -126,6 +127,19 @@ export function boardEvent({ noticeId, text, wake, recipient: _recipient, [COMPL
   return { source: FACT.source, key: noticeId, wake, summary: text ?? FACT.followUp(taskId), payloadRef }
 }
 
+/**
+ * The role a record is rendered for, by its lane target kind (PS1): main target -> main (this includes Default
+ * Project p_default facts, which core places on main's target), Project target -> project, task target -> task.
+ * Records stored before targets carried `kind` keep the old sessionId inference.
+ */
+const roleOfRecord = (record) => {
+  const target = record?.target
+  if (target?.kind === HOST.role.project) return HOST.role.project
+  if (target?.kind === HOST.role.task) return HOST.role.task
+  if (target?.kind === HOST.role.main) return HOST.role.main
+  return target?.sessionId === undefined ? HOST.role.main : HOST.role.task
+}
+
 /** A worker taking the work answers an instruction. Losing sight of it only defers it. */
 export const answered = (sessions) => anyIn(sessions, SESSION_STATE.running) || anyIn(sessions, SESSION_STATE.waiting)
 const taskUnits = (task) => followsSteps(task) ? [...wokenUnits(task), task] : wokenUnits(task)
@@ -149,9 +163,17 @@ const toTaskOnly = (wake) => wake.recipient === FACT_RECIPIENT.task || wake.owne
  * Session the board binds it to. So no other Session's turn, main's or another task's, re-nudges a task: those would
  * restart a task that is not idle, or one its owner stopped.
  */
+/**
+ * Whether `turn` is the completed turn end of `task`'s manager lane: main's turn end (no taskId/projectId) for a
+ * Default Project task, or Project P's own turn end (projectId P, no taskId) for a task currently in P. A Project
+ * session's turn never follows up another Project's tasks, and main's turn never follows up a non-Default task's
+ * manager-addressed work.
+ */
+const managerTurn = (task, turn) => (turn.taskId === undefined
+  && (task.project_id === PROJECT.defaultId ? turn.projectId === undefined : turn.projectId === task.project_id))
 const laneTurn = (task, turn, toTask) => (turn !== undefined && (toTask
   ? turn.taskId === task.id && turn.sessionId === task.taskSessionId
-  : turn.taskId === undefined) ? turn.key : undefined)
+  : managerTurn(task, turn)) ? turn.key : undefined)
 /**
  * The follow-up of `task` at the turn end `key` (a turn's, or a restart recovery's) for its due `units`, addressed by
  * `address` (main's when empty): it takes over each unit's pending and latest key, so an older queued one turns obsolete.
@@ -177,7 +199,7 @@ function followUp({ wakes, facts }, task, key, units, address) {
  * continuation): this fact reaches core only from the publisher's microtask through core's durable queue write, and
  * as an ordinary record it then waits out the quiet window before its lane takes it.
  */
-const misrouted = (task, wake) => hasTaskSession(task) && wake.edge !== undefined && wake.recipient === undefined
+const misrouted = (task, wake) => hasTaskSession(task) && wake.edge !== undefined && wake.recipient !== FACT_RECIPIENT.task
   && wake.owner === undefined && !isWatching(task)
 
 /**
@@ -227,6 +249,7 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn }, turn
       if (!awaitsFishball(task, unit) || (answered(own) && !keepFire) || moved || misrouted(task, wake)) {
         delete wake.edge
         delete wake.recipient
+        delete wake.projectId
         delete wake.pendingKey
         delete wake.latest
         delete wake.admission
@@ -285,12 +308,99 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn }, turn
       if (Object.keys(wake).length) wakes[id] = wake
       else delete wakes[id]
     }
-    followUp({ wakes, facts }, task, laneTurn(task, turn, false) ?? recovery, due, {})
+    followUp({ wakes, facts }, task, laneTurn(task, turn, false) ?? recovery, due, address)
     // At the task's own completed turn end, or (S05) this binding's one restart recovery of its lane.
     followUp({ wakes, facts }, task, laneTurn(task, turn, true) ?? recovery, ownDue, address)
   }
   for (const id of Object.keys(wakes)) if (id.startsWith(ID.step) && !current.has(id)) delete wakes[id]
   return isDeepStrictEqual(wakes, doc.wakes) && isDeepStrictEqual(facts, doc.facts) ? doc : { ...doc, wakes, facts }
+}
+
+/**
+ * Stable key of the one manager-level fact a move leaves for the destination Project: task, destination and the
+ * post-move version identify that move, so recording it again after a same-commit helper or a retry is a no-op.
+ */
+export const movedNoticeId = (task) => [SCHEDULE.notice.move + task.id, task.project_id, task.version].join(SCHEDULE.notice.separator)
+
+/**
+ * PS1 task move bookkeeping (design §5.3): retire the old Project's manager facts for `taskId`, leave one destination
+ * manager fact naming the moved task (addressed to the destination Project, p_default resolved to main by core), and
+ * re-address manager-addressed wake records to the destination. Task-session-addressed facts/instructions and their
+ * task lane stay untouched. Pure and idempotent; the caller's move commit or the scheduler's move observer may call
+ * it, and core's withdrawal of the old lane's queued records is a separate idempotent call.
+ */
+export function withMovedTaskFacts(doc, taskId, fromProjectId, at, issue = newId) {
+  const task = doc.tasks.find((item) => item.id === taskId)
+  // Closed records moved by a deletion sink or a closed-task rebind take no manager hand-over wake.
+  if (!task || task.project_id === fromProjectId || isClosed(task) || !isRecord(doc.facts)) return doc
+  const noticeId = movedNoticeId(task)
+  const address = managerAddress(task)
+  let changed = false
+  const nextFacts = {}
+  for (const [id, fact] of Object.entries(doc.facts)) {
+    if (id === noticeId) {
+      nextFacts[id] = fact
+      continue
+    }
+    if (!fact?.taskIds?.includes(taskId) || fact.recipient === FACT_RECIPIENT.task) {
+      nextFacts[id] = fact
+      continue
+    }
+    // A manager-addressed owner instruction still stands (its wake edge/latest was not settled): follow the task.
+    if (fact.instruction === true && !fact.closed) {
+      const moved = { ...fact, ...address }
+      nextFacts[id] = moved
+      if (!isDeepStrictEqual(moved, fact)) changed = true
+      continue
+    }
+    changed = true
+  }
+  if (!nextFacts[noticeId]) {
+    nextFacts[noticeId] = { noticeId, taskIds: [taskId], wake: true, ...address, text: WAKE_TEXT.moved(task, fromProjectId) }
+    changed = true
+  }
+  let wakesChanged = false
+  const wakes = { ...doc.wakes }
+  const ids = new Set([taskId, ...unitsOf(task).map((unit) => unit.id)])
+  for (const id of ids) {
+    const wake = wakes[id]
+    if (!wake) {
+      // A due manager-addressed task with no wake record yet: record its edge under the destination manager and tie
+      // this move fact to it, so derive does not add a second generic follow-up beside the move fact.
+      if (id === taskId && !hasTaskSession(task) && awaitsFishball(task)) {
+        wakes[id] = { edge: issue(SCHEDULE.notice.wake), ...address, pendingKey: noticeId, latest: noticeId }
+        wakesChanged = true
+      }
+      continue
+    }
+    if (wake.recipient === FACT_RECIPIENT.task || wake.owner?.recipient === FACT_RECIPIENT.task) continue
+    const updated = { ...wake, ...address }
+    if (updated.owner) updated.owner = { ...updated.owner, ...address }
+    const pendingExists = updated.pendingKey !== undefined && nextFacts[updated.pendingKey] !== undefined
+    if (!pendingExists) {
+      // The destination move fact itself is the task-level manager wake while the unit's old edge continues; a
+      // step's manager follow-up is derived again at the destination Project's next completed turn end.
+      if (id === taskId) {
+        if (updated.edge === undefined && !hasTaskSession(task) && awaitsFishball(task)) updated.edge = issue(SCHEDULE.notice.wake)
+        if (updated.edge !== undefined) {
+          updated.pendingKey = noticeId
+          updated.latest = noticeId
+        } else {
+          delete updated.pendingKey
+          delete updated.latest
+        }
+      } else {
+        delete updated.pendingKey
+        delete updated.latest
+      }
+    }
+    if (!isDeepStrictEqual(updated, wake)) {
+      wakes[id] = updated
+      wakesChanged = true
+    }
+  }
+  if (!changed && !wakesChanged) return doc
+  return { ...doc, ...(changed ? { facts: nextFacts } : {}), ...(wakesChanged ? { wakes } : {}) }
 }
 
 /**
@@ -315,7 +425,12 @@ function projection(doc, { stateOf, held, stopping }, available) {
     const { task, sessions } = current
     const open = !holds.has(taskId)
     const wake = doc.wakes[ref.stepId ?? taskId]
+    // A Project manager fact is stamped with the Project that owned the task when it was recorded. Once the task
+    // moves, the old Project's queued fact is stale (never delivered there); for live tasks a closed or closing task
+    // also makes a move/context/instruction fact obsolete (only the final completion fact below applies to a done task).
+    if (ref.projectId !== undefined && task.project_id !== ref.projectId) return undefined
     if (ref.closed) return task.status === STATUS.done && wake?.approval === key ? { ref, task, ready: open } : undefined
+    if (ref.projectId !== undefined && (isClosed(task) || holds.has(taskId))) return undefined
     if (ref.instruction) {
       const unit = unitOf(task, ref.stepId)
       if (wake?.latest && wake.latest !== key) return undefined
@@ -364,8 +479,8 @@ function projection(doc, { stateOf, held, stopping }, available) {
    * watch its watching task's entry (the watch, how it fired and the task it belongs to), under the group's heading.
    */
   function entriesOf(record, at, grouped) {
-    // The record's own lane decides the role: a task lane's target carries its sessionId, main's does not.
-    const role = record.target?.sessionId === undefined ? HOST.role.main : HOST.role.task
+    // The record's own lane target kind decides the role: main (incl. p_default resolved there), Project or task.
+    const role = roleOfRecord(record)
     return runnable(record).map(({ ref, task, sessions, units }) => {
       // A requirement addition is its own exact text, one block per committed addition, in queue order;
       // no board entry, brief, owner words or other task rides with it (B06).
@@ -418,7 +533,7 @@ function projection(doc, { stateOf, held, stopping }, available) {
       const { actionable, woken } = groupOf(siblings)
       const grouped = woken.size >= GROUP.minTasks
       const entries = entriesOf(record, at, grouped)
-      const role = record.target?.sessionId === undefined ? HOST.role.main : HOST.role.task
+      const role = roleOfRecord(record)
       if (grouped && actionable[0]?.seq === record.seq) entries.unshift(boardHead(woken.size, role))
       if (grouped && actionable.at(-1)?.seq === record.seq) entries.push(boardTail(role))
       return [{ type: FACT.text, text: entries.join(WAKE_NOTICE.lineSeparator) }]
@@ -443,6 +558,8 @@ function settleFact(doc, record, outcome, at) {
     next = { ...doc, legacy: remaining }
   }
   for (const ref of refs) for (const taskId of ref.taskIds ?? []) {
+    // A project-stamped fact from a Project that no longer owns the task cannot settle the destination's wake state.
+    if (ref.projectId !== undefined && next.tasks.find((task) => task.id === taskId)?.project_id !== ref.projectId) continue
     const prior = next.wakes[taskId]
     if (prior?.approval === key) {
       const { approval: _approval, ...rest } = prior
@@ -481,7 +598,7 @@ function settleFact(doc, record, outcome, at) {
  * In-flight suppression is per occurrence, never a gate on another call. Failures back off on
  * one persistence timer; a hung call consumes neither that timer nor any other fact's chance.
  */
-function publisher({ store, manager, enqueueForTask, warn, setTimer, clearTimer }) {
+function publisher({ store, manager, enqueueForTask, enqueueForProject, warn, setTimer, clearTimer }) {
   const busy = new Set()
   const failed = new Set()
   const retry = SCHEDULE.notifyRetry
@@ -503,7 +620,19 @@ function publisher({ store, manager, enqueueForTask, warn, setTimer, clearTimer 
       // which follows up that task alone. It goes to its task's Session alone, never to main, and a refusal is retried
       // there like any failed publication.
       if (first.recipient === FACT_RECIPIENT.task) await enqueueForTask(first.taskIds[0], events[0])
-      else await manager.enqueueWake(first.turn ? events : events[0])
+      else if (first.recipient === FACT_RECIPIENT.project) {
+        // PS1: Project manager facts go only to their owning Project lane, stamped per record with this task id.
+        // Core resolves p_default to main at call time; a non-Default Project never falls back to main. While core's
+        // Project-lane callbacks are not wired yet (TB2a), p_default may still take main's old manager entry; a
+        // non-Default fact stays failed and is retried exactly like any other failed publication.
+        // A final-approval completion fact describes a task that is already done, and core's Project-lane task stamp
+        // standing refuses closed tasks; it is therefore a Project-level stamp (taskId null) that still names the
+        // task in payloadRef, like core's own project-level Project records. Open-task manager facts carry their taskId.
+        const taskId = first.closed === true ? null : first.taskIds?.[0] ?? null
+        if (typeof enqueueForProject === 'function') await enqueueForProject(first.projectId, events, taskId)
+        else if (first.projectId === PROJECT.defaultId) await manager.enqueueWake(first.turn ? events : events[0])
+        else throw refusal(CODE.unavailable)
+      } else await manager.enqueueWake(first.turn ? events : events[0])
       if (!closed) await store.change((doc) => {
         if (closed) return {}
         const facts = { ...doc.facts }
@@ -535,7 +664,10 @@ function publisher({ store, manager, enqueueForTask, warn, setTimer, clearTimer 
       // this original key.
       if (item[COMPLETION.pending] === true) continue
       busy.add(item.noticeId)
-      const id = item.turn ?? item.noticeId
+      // Project facts are grouped per record stamp (projectId + taskId) so one stamped taskId is never applied to
+      // another task's event on a shared Project turn end. Main/legacy grouping is unchanged.
+      const stamp = item.recipient === FACT_RECIPIENT.project ? `|project:${item.projectId ?? ''}:${item.taskIds?.[0] ?? ''}` : ''
+      const id = (item.turn ?? item.noticeId) + stamp
       if (!groups.has(id)) groups.set(id, [])
       groups.get(id).push(item)
     }
@@ -551,7 +683,7 @@ function publisher({ store, manager, enqueueForTask, warn, setTimer, clearTimer 
  * wakeSource before dispatch and uses changed(view) to recheck, discarding obsolete (not held)
  * pending records. No manager lifecycle, idle or delivery operation belongs to this binding.
  */
-export function createBoardFacts({ store, manager, enqueueForTask, taskRecovery, stateOf, held = () => new Set(), now, newId: issue = newId,
+export function createBoardFacts({ store, manager, enqueueForTask, enqueueForProject, taskRecovery, stateOf, held = () => new Set(), now, newId: issue = newId,
   changed = () => {}, warn = () => {}, setTimer = setTimeout, clearTimer = clearTimeout }) {
   let closed = false
   let view
@@ -574,7 +706,7 @@ export function createBoardFacts({ store, manager, enqueueForTask, taskRecovery,
   }
   const options = { stateOf, newId: issue, held: holds, restart, stopping: fenced, taskRecovery, warn }
   const available = () => !closed && !fenced(FACT.mainLane) && store.canWrite()
-  const publications = publisher({ store, manager, enqueueForTask, warn, setTimer, clearTimer })
+  const publications = publisher({ store, manager, enqueueForTask, enqueueForProject, warn, setTimer, clearTimer })
   const wakeSource = Object.freeze({
     origin: WAKE_ORIGIN.board,
     isCurrent: (record) => view?.isCurrent(record) ?? false,
@@ -604,20 +736,24 @@ export function createBoardFacts({ store, manager, enqueueForTask, taskRecovery,
     if (end && seen.has(end)) return
     if (end) seen.add(end)
     // Fence handoff synchronously, even if the Stop write has to wait behind another commit. A task's Stop fences and
-    // latches that task's own lane only; main's pauses the whole board.
+    // latches that task's own lane only; main's pauses the whole board. A Project session's Stop has no board latch
+    // (design adds no Project Stop rule), so it neither pauses the board nor writes a task latch.
     const stopping = fact?.outcome === TURN_OUTCOME.stopped
     const taskId = fact?.taskId
-    const lane = taskId === undefined ? FACT.mainLane : fact.sessionId
-    if (stopping) fence(lane, 1)
+    const projectId = fact?.projectId
+    const projectStop = stopping && taskId === undefined && projectId !== undefined
+    const lane = taskId === undefined && projectId === undefined ? FACT.mainLane : fact.sessionId
+    if (stopping && !projectStop) fence(lane, 1)
     const { before, after } = await store.change((doc) => {
       if (closed) return {}
       if (stopping) {
+        if (projectStop) return {}
         return { doc: taskId === undefined ? { ...doc, paused: { reason: PAUSE_REASON.ownerStop, at: now() } } : taskStopped(doc, fact, now(), issue) }
       }
       const repeat = !doc.paused && fact?.outcome === TURN_OUTCOME.completed && (taskId === undefined || !isStopped(doc, taskId))
-      return { doc: derive(doc, options, repeat ? { key: end, sessionId: fact.sessionId, taskId } : undefined) }
+      return { doc: derive(doc, options, repeat ? { key: end, sessionId: fact.sessionId, taskId, projectId } : undefined) }
     })
-    if (stopping) fence(lane, -1)
+    if (stopping && !projectStop) fence(lane, -1)
     // A changed hold or worker observation need not have changed the document.
     if (after === before) refresh(store.read())
   }

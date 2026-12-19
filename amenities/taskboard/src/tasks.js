@@ -30,11 +30,19 @@ export const anyIn = (sessions, state) => sessions.some((session) => session.sta
  */
 export const hasTaskSession = (task) => nonblank(task?.taskSessionId)
 /**
- * A board fact's address for `task` (FACT_RECIPIENT), spread into the fact: `{recipient: task}` once it has its own
- * Session (hasTaskSession), else nothing, which is main. The one rule for the owner's send-back (L02) and the board's
- * derived facts (B04, board-context.js derive).
+ * The owning Project manager's address for `task` (PS1): a Project-lane fact carrying its Project id. Core resolves
+ * `p_default` to main as the root Project session at call time and stamps each record `{projectId, taskId}`; the
+ * fact never stores main's session id. Manager-level facts (final approval completion, step-approval information,
+ * a move destination notice) always use this address, even when the task has its own Session.
  */
-export const factAddress = (task) => (hasTaskSession(task) ? { recipient: FACT_RECIPIENT.task } : {})
+export const managerAddress = (task) => ({ recipient: FACT_RECIPIENT.project, projectId: task.project_id })
+/**
+ * A task-owned board fact's address (FACT_RECIPIENT), spread into the fact: `{recipient: task}` once it has its own
+ * Session (hasTaskSession), else the owning Project manager's address. The one rule for the owner's send-back (L02),
+ * reopen instruction and the board's derived follow-ups (B04, board-context.js derive). A task-session-owned fact
+ * keeps its task lane across a Project move; a manager-addressed one follows the destination manager.
+ */
+export const factAddress = (task) => (hasTaskSession(task) ? { recipient: FACT_RECIPIENT.task } : managerAddress(task))
 
 /**
  * A task working through its procedure's steps (the owner, m06870): an open task with an opened, incomplete procedure.
@@ -131,7 +139,7 @@ export function withNotice(doc, notice) {
 }
 
 /** Action identity also seeds the eligibility edge so the same transition isn't nudged twice. */
-export function rememberNotice(doc, { noticeId, taskIds, stepId, instruction, text, repeatText, closed, watchId, additionId, entry, wake, recipient }) {
+export function rememberNotice(doc, { noticeId, taskIds, stepId, instruction, text, repeatText, closed, watchId, additionId, entry, wake, recipient, projectId }) {
   if (!wake || !(instruction || closed || watchId || additionId || entry)) return doc
   const wakes = { ...doc.wakes }
   for (const taskId of taskIds) {
@@ -149,7 +157,7 @@ export function rememberNotice(doc, { noticeId, taskIds, stepId, instruction, te
       // adding one before the addition is handed over.
       ...((watchId || additionId) && recipient !== undefined ? { recipient } : {}),
       // The instruction's recipient stands with it (L02): main's follow-ups leave a task's own instruction alone.
-      ...(instruction ? { owner: { noticeId, text: repeatText ?? text, ...(recipient === undefined ? {} : { recipient }) } } : {}),
+      ...(instruction ? { owner: { noticeId, text: repeatText ?? text, ...(recipient === undefined ? {} : { recipient }), ...(projectId === undefined ? {} : { projectId }) } } : {}),
     }
     wakes[id] = { ...wakes[id], ...change }
   }
