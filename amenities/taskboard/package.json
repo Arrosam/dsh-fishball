@@ -31,6 +31,7 @@
     "client.directory.js",
     "client.kit.js",
     "client.procedure.js",
+    "client.project.js",
     "client.resources.js",
     "client.style.js",
     "src/",

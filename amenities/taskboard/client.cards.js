@@ -12,7 +12,7 @@ window.__ModuleLoader__.load({
       React, h, ui, BOARD, S, HOOK, statuses, list, request, outcomeOf, useLanguage, useWrite, isOpen, openStatusesOf,
       vocabText, statusText, plural, reducedMotion, classes, projectTarget, button, iconButton, native, chevron, disclosure, Chip, Notice,
       codePoints, overChars, sendable, SessionList, wakeText, runningOf, countText, tallyText, DeleteDialog, marked,
-      FolderSection, FolderRow, StepBadge, LoopMark, ProcHead, sessionsOfStep, isStepReview, stageNumbers, stageLabel, currentStepsOf, stepReviewsOf, QuoteGlyph, Collapse,
+      FolderSection, FolderRow, StepBadge, LoopMark, ProcHead, sessionsOfStep, isStepReview, stageNumbers, stageLabel, currentStepsOf, stepReviewsOf, QuoteGlyph, Collapse, projectIconOf,
     }) {
       const {
         IconArchiveOutlineRegular, IconCheckCircleFillRegular, IconCloseCircleFillRegular, IconCloseOutlineRegular, IconRefreshOutlineRegular, IconEyeOutlineRegular,
@@ -243,7 +243,7 @@ window.__ModuleLoader__.load({
               h('span', { className: S.stepName }, step.name), step.review ? h(LoopMark, { t }) : null, h(StepBadge, { t, state: step.status }),
               // Each step keeps its own wake line even when the task has a single follow-up.
               step.wake ? h(WakeLine, { wake: step.wake, text: wakeText(t, step.wake, view.clock) }) : null,
-              isStepReview(step) ? h(Approve, { view, decision: REVIEW_DECISION.step(view, task, step) }) : null),
+              isStepReview(step) && !view.readOnly ? h(Approve, { view, decision: REVIEW_DECISION.step(view, task, step) }) : null),
             h(StepSessions, { t, sessions: sessionsOfStep(task, step), step })))) : null)
       }
 
@@ -254,8 +254,8 @@ window.__ModuleLoader__.load({
       const FullRow = ({ task, view, view: { t } }) => h('li', { [HOOK.task]: task.id, [HOOK.status]: task.status },
         h('div', { className: S.card, onClick: cardClick(task, view) },
           h('div', { className: S.head }, h(QuoteButton, { task, view })),
-          h('div', { className: S.meta }, h(StatusMarks, { t, task }), h(OwnerActions, { task, kind: BOARD.owner.drop, view })),
-          isPending(view, task, BOARD.owner.drop) ? h(DropConfirm, { task, view }) : null,
+          h('div', { className: S.meta }, h(StatusMarks, { t, task }), view.readOnly ? null : h(OwnerActions, { task, kind: BOARD.owner.drop, view })),
+          !view.readOnly && isPending(view, task, BOARD.owner.drop) ? h(DropConfirm, { task, view }) : null,
           h(WatchLine, { t, task, clock: view.clock }),
           h(WakeMeta, { t, task, clock: view.clock }),
           task.procedure ? h(CardProcedure, { task, view }) : null,
@@ -273,8 +273,8 @@ window.__ModuleLoader__.load({
             h(QuoteButton, { task, view }),
             h(StatusMarks, { t, task }),
             hasDetails ? disclosure({ className: S.toggle, open, label: t('showDetails'), onClick: () => view.flip(BOARD.flip.details + task.id) }, chevron()) : null,
-            h(OwnerSlot, { task, kind: BOARD.owner.reopen, view })),
-          isPending(view, task, BOARD.owner.reopen) ? h('div', { className: S.details }, h(ReopenConfirm, { task, view })) : null,
+            view.readOnly ? null : h(OwnerSlot, { task, kind: BOARD.owner.reopen, view })),
+          !view.readOnly && isPending(view, task, BOARD.owner.reopen) ? h('div', { className: S.details }, h(ReopenConfirm, { task, view })) : null,
           hasDetails ? h(Collapse, { open, attrs: { className: S.details, [HOOK.details]: true } }, ...taskFacts(task, view, sessions)) : null)
       }
 
@@ -314,7 +314,7 @@ window.__ModuleLoader__.load({
       /** A Project page's child Projects as rows, each with its subtree's counts (Home shows tiles instead). */
       const FolderRows = ({ view, view: { t }, children }) => (children.length === 0 ? null : h(FolderSection, { title: t('projects') },
         h('ul', { className: S.list }, children.map((project) => h(FolderRow, {
-          key: project.id, glyph: BOARD.folderGlyph, name: project.name, line: tallyText(t, project.subtree),
+          key: project.id, icon: projectIconOf(project.icon), name: project.name, line: tallyText(t, project.subtree),
           attrs: { 'aria-label': project.name + BOARD.listSeparator + tallyText(t, project.subtree), ...projectTarget(view, project) },
         })))))
 

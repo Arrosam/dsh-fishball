@@ -94,6 +94,53 @@ window.__ModuleLoader__.load({
       const countLabel = (label, n) => joinText(label, String(n))
       /** A control that opens a Project: its hook and the jump by ID (a folder row, a tile). */
       const projectTarget = (view, project) => ({ [HOOK.project]: project.id, onClick: () => view.navigate(project.id) })
+      /** The resolved built-in icon id of a Project (missing/unknown old records resolve to folder like the host). */
+      const projectIconOf = (icon) => (BOARD.projectIcons.ids.includes(icon) ? icon : BOARD.projectIcons.default)
+      /** A Project's built-in SVG icon: decorative beside its accessible name (avatar button, tile, folder row, picker). */
+      const ProjectIcon = ({ icon, size = BOARD.projectIcons.size }) => {
+        const id = projectIconOf(icon)
+        return h('svg', { className: S.projectIcon, width: size, height: size, viewBox: `0 0 ${BOARD.projectIcons.box} ${BOARD.projectIcons.box}`, fill: 'currentColor', 'aria-hidden': true, [HOOK.projectGlyph]: id },
+          h('path', { d: BOARD.projectIcons.shapes[id] }))
+      }
+      /**
+       * A non-Default Project's header chip state: archived wins (reflects DSH's archive list), then start status
+       * (Starting / Start failed), then an active session is Running/Idle (Active if an older frame omits `running`);
+       * a legacy Project with no session group is Unavailable. Default has no separate session (null).
+       */
+      function projectStateOf(project, defaultProjectId) {
+        if (!project || project.id === defaultProjectId) return null
+        if (project.archived === true) return BOARD.projectState.archived
+        if (project.projectSessionStatus === BOARD.projectState.starting) return BOARD.projectState.starting
+        if (project.projectSessionStatus === BOARD.projectState.startFailed) return BOARD.projectState.startFailed
+        if (project.projectSessionStatus === BOARD.projectState.active) {
+          if (project.running === true) return BOARD.projectState.running
+          if (project.running === false) return BOARD.projectState.idle
+          return BOARD.projectState.active
+        }
+        return BOARD.projectState.unavailable
+      }
+      /** Whether a Project has a bound active Project session that can be opened (never Default, archived or legacy). */
+      const canOpenProjectSession = (project, defaultProjectId) => Boolean(project) && project.id !== defaultProjectId && project.archived !== true && project.projectSessionStatus === BOARD.projectState.active
+      /**
+       * Verified Project-session lookup then page open: GET the owner route by Project id, validate its answer names
+       * the same Project and a non-blank session id, then hand only that approved target to fishballPageView.
+       * Never opens an id from model text or falls back to main. Returns `{ ok, code?, hint? }` for the caller's line.
+       */
+      async function openProjectSessionOf(project, page) {
+        const path = BOARD.route.projectSession + BOARD.projectSessionQuery + encodeURIComponent(project.id)
+        const { status, body } = await request(path)
+        const sessionId = body?.sessionId
+        const valid = status === BOARD.http.ok && body?.ok === true && body.projectId === project.id && typeof sessionId === 'string' && sessionId.trim() !== ''
+        if (!valid) return { ok: false, ...(typeof body?.code === 'string' ? { code: body.code, hint: body.hint } : {}) }
+        let opened
+        try { opened = page?.get?.(BOARD.pageView.client)?.openProjectSession?.({ projectId: project.id, sessionId, name: project.name, icon: project.icon }) } catch { opened = false }
+        const done = await Promise.resolve(opened).catch(() => false)
+        return done === true ? { ok: true } : { ok: false }
+      }
+      /** The failure line for an unavailable/refused Project-session open, canonical lowercase code shown as returned. */
+      const projectOpenError = (t, result) => (typeof result?.code === 'string' && result.code !== ''
+        ? t('refused', { code: result.code.toLowerCase(), hint: result.hint ?? '' })
+        : t('openProjectUnavailable'))
       const button = (label, onClick, props) => h(Button, { ...BOARD.button, onClick, ...props }, label)
       const iconButton = (label, Icon, onClick, extra) => h(Tooltip, { ...BOARD.tooltip, label }, h(Button, { ...BOARD.button, 'aria-label': label, onClick, ...extra }, h(Icon, { size: BOARD.icon })))
       /** One of the view's own native buttons (DSH's Button is `button`). */
@@ -182,19 +229,31 @@ window.__ModuleLoader__.load({
       /** A titled list of rows (a Project's child Projects, one scope of the procedure library), `tools` beside its title. */
       const FolderSection = ({ title, tools, children }) => h('div', { className: S.folders }, h('div', { className: S.sectionBar }, h('h3', null, title), tools), children)
       /** One row that opens what it names: its glyph, its name over `line`, then the chevron; `attrs` are its hooks and press. */
-      const FolderRow = ({ glyph, name, line, attrs }) => h('li', null, native({ className: S.folder, ...attrs },
-        h(FolderIcon, { glyph }), h('span', { className: S.grow }, h('strong', null, name), h('span', { className: S.tally }, line)),
+      const FolderRow = ({ glyph, icon, name, line, attrs }) => h('li', null, native({ className: S.folder, ...attrs },
+        h('span', { className: S.folderIcon }, icon === undefined ? h(Glyph, { glyph }) : h(ProjectIcon, { icon })),
+        h('span', { className: S.grow }, h('strong', null, name), h('span', { className: S.tally }, line)),
         h('span', { className: S.ahead, 'aria-hidden': true }, h(IconChevronRightOutlineRegular, { size: BOARD.smallIcon }))))
+
+      /**
+       * Shared modal dialog shell: showModal where offered, focus its first action, and return focus to the
+       * trigger on unmount when that trigger is still on the page (a completed delete may have removed it).
+       */
+      function useDialogFocus(ref) {
+        const previousFocus = React.useRef(null)
+        React.useLayoutEffect(() => {
+          const dialog = ref.current
+          previousFocus.current = dialog?.ownerDocument?.activeElement ?? null
+          // Modal where the browser offers it (focus stays inside, the board stays put underneath).
+          if (typeof dialog?.showModal === 'function') { if (!dialog.open) dialog.showModal() } else dialog?.setAttribute('open', '')
+          dialog?.querySelector(marked(HOOK.action))?.focus({ preventScroll: true })
+          return () => { const previous = previousFocus.current; if (previous?.isConnected) previous.focus?.({ preventScroll: true }) }
+        }, [ref])
+      }
 
       /** A deletion's modal confirmation: its title, the facts confirmed (label key, value) and the destructive button. Cancel and Escape change nothing. */
       function DeleteDialog({ t, titleId, title, facts, confirm, onConfirm, onCancel, busy, hook }) {
         const ref = React.useRef(null)
-        React.useLayoutEffect(() => {
-          const dialog = ref.current
-          // Modal where the browser offers it (focus stays inside, the board stays put underneath).
-          if (typeof dialog?.showModal === 'function') { if (!dialog.open) dialog.showModal() } else dialog?.setAttribute('open', '')
-          dialog?.querySelector(marked(HOOK.action))?.focus({ preventScroll: true })
-        }, [])
+        useDialogFocus(ref)
         return h('dialog', { ref, className: classes(S.dialog, S.enter), ...hook, 'aria-labelledby': titleId, onCancel: (event) => { event.preventDefault(); onCancel() } },
           h('div', { className: S.dialogHead }, h(IconTrashOutlineRegular, { size: BOARD.icon }), h('h3', { id: titleId }, title)),
           h('dl', null, facts.map(([label, value]) => h(React.Fragment, { key: label }, h('dt', null, t(label)), h('dd', null, value)))),
@@ -294,9 +353,10 @@ window.__ModuleLoader__.load({
       const useFeed = (feed) => React.useSyncExternalStore(feed.subscribe, feed.get)
       return {
         statuses, list, request, useLanguage, outcomeOf, useWrite, isOpen, openOf, isCompleted, openStatusesOf, vocabText,
-        statusText, plural, reducedMotion, classes, joinText, countLabel, projectTarget, button, iconButton, native, chevron, disclosure,
+        statusText, plural, reducedMotion, classes, joinText, countLabel, projectTarget, projectIconOf, ProjectIcon, projectStateOf,
+        canOpenProjectSession, openProjectSessionOf, projectOpenError, button, iconButton, native, chevron, disclosure,
         Chip, QuoteGlyph, PRESENCE, usePresence, presenceClass, Collapse, Notice, Empty, Section, Fish, codePoints, overChars, sendable,
-        SessionList, wakeText, runningOf, liveState, countText, tallyText, Glyph, glyphIcon, DeleteDialog, marked, attr, Root,
+        SessionList, wakeText, runningOf, liveState, countText, tallyText, Glyph, glyphIcon, DeleteDialog, useDialogFocus, marked, attr, Root,
         FolderIcon, FolderSection, FolderRow, createFeed, useFeed,
       }
     }
