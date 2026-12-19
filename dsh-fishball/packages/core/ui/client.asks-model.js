@@ -764,6 +764,8 @@ window.__ModuleLoader__.load({
           motion: null,
           // The viewing conversation whose composer the binding describes (null until a live frame scopes it: main's or a Project's).
           draftScope: null,
+          // True after a live frame took this conversation's deck scope away and its HOME draft awaits restoreHome.
+          scopeLost: false,
           ...NO_BINDING,
         })
         const listeners = new Set()
@@ -848,7 +850,20 @@ window.__ModuleLoader__.load({
             if (state.home?.attachmentIds.length) parked.set(state.draftScope, state.home)
             // The binding brings back its active slot's pick (readBinding), so a reload keeps the selection its mark shows.
             set({ draftScope: sessionId, ...binding(sessionId), pending: readPending(sessionId),
-              closedDecks: NO_LIST, finishing: false, posting: null, refused: Object.freeze({}), sending: NO_LIST })
+              closedDecks: NO_LIST, finishing: false, posting: null, refused: Object.freeze({}), sending: NO_LIST, scopeLost: false })
+            return left
+          },
+          /**
+           * A live frame no longer resolves this conversation's deck scope (main moved or Project binding gone):
+           * release its kept drafts (the caller frees their attachments), park its HOME draft and drop the card
+           * binding, so showing the conversation again restores its owner chat draft (M2). An in-flight post
+           * keeps its own posting state to finish its cleanup.
+           */
+          loseScope() {
+            const left = Object.values(state.drafts).flatMap((draft) => draft.attachmentIds)
+            if (state.home?.attachmentIds.length && state.draftScope !== null) parked.set(state.draftScope, state.home)
+            set({ draftScope: null, scopeLost: true, ...NO_BINDING, pending: null, closedDecks: NO_LIST, finishing: false,
+              refused: Object.freeze({}), sending: NO_LIST, pickWarning: null })
             return left
           },
           /** A conversation that lost its deck scope can no longer display or answer its old card. */

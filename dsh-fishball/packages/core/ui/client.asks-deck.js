@@ -695,7 +695,11 @@ window.__ModuleLoader__.load({
           if (!usable) {
             // Only a live frame that no longer resolves this conversation's scope closes its window; a stale
             // stream keeps the open window shown and locked behind StreamNotice until it recovers.
-            if (health === kit.HEALTH.live && viewer.kind === V.none && hadScope) { hadScope = false; if (store.get().open) store.set({ open: false }) }
+            if (health === kit.HEALTH.live && viewer.kind === V.none && hadScope) {
+              hadScope = false
+              releaseAttachments(store.loseScope())
+              if (store.get().open) store.set({ open: false })
+            }
             return
           }
           hadScope = true
@@ -755,8 +759,9 @@ window.__ModuleLoader__.load({
       }
 
       const useStore = (deck) => React.useSyncExternalStore(deck.store.subscribe, deck.store.get)
-      /** A mounted view keeps its conversation's controller following the frames (see `hold`). */
-      const useDeckSync = (deck) => React.useEffect(() => deck.hold(), [deck])
+      /** A mounted view keeps its conversation's controller following the frames (see `hold`); layout effect so a
+       *  lost scope/restored HOME draft settles before the draft binding's own layout effect. */
+      const useDeckSync = (deck) => React.useLayoutEffect(() => deck.hold(), [deck])
       const useFrame = (deck) => React.useSyncExternalStore(deck.stream.subscribe, deck.stream.get)
       /** The entries in the deck's order, without the ones in flight. */
       const shownEntries = (deck, state, entries) => deck.visibleOrder(state).map((key) => entries.find((entry) => entry.key === key)).filter(Boolean)
@@ -863,15 +868,16 @@ window.__ModuleLoader__.load({
       // DSH can temporarily lock its input; wait for admission and the post result before switching slots. An answer
       // still pending (its body not yet confirmed or refused) keeps its slot too, so a retry replays it from there.
       // Stream health gates answering only: local draft swaps must still work while disconnected.
-      function useDraftBinding(deck, composer, actions, { posting, pending, draftKey, draftScope }) {
+      function useDraftBinding(deck, composer, actions, { posting, pending, draftKey, draftScope, scopeLost }) {
         const slot = composer.own ? deck.draftSlot() : ASKS_UI.home
-        const ready = Boolean(actions) && composer.editable && posting === null && draftScope !== null && !(composer.own && pending?.body)
+        // A detached conversation (it lost its scope) still restores its owner chat draft when shown again (M2).
+        const ready = Boolean(actions) && composer.editable && posting === null && (draftScope !== null || scopeLost === true) && !(composer.own && pending?.body)
         const empty = composer.draft === '' && composer.attachmentIds.length === 0
         React.useLayoutEffect(() => {
           if (!ready) return
           if (composer.own) deck.bindComposer(composer)
           else deck.restoreHome(composer, actions)
-        }, [slot, ready, draftKey, draftScope, composer.sessionId, composer.own, empty])
+        }, [slot, ready, draftKey, draftScope, scopeLost, composer.sessionId, composer.own, empty])
       }
       /**
        * The undo or redo a composer `event` asks for (HISTORY.undoInput / redoInput), or null: a beforeinput
