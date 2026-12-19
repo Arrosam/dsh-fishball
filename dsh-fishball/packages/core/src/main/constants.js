@@ -84,7 +84,24 @@ export const MAIN = Object.freeze({
     taskTurns: 'fishball-core-task-turns',
     /** The task-role setup that composes the task persona into each task Session (P01). */
     taskPersona: 'fishball-core-task-persona',
+    /** The Project-role setup that composes the fixed Project persona into each Project Session (PS1). */
+    projectPersona: 'fishball-core-project-persona',
+    /** The Project-role setup that installs direct replies (message_user bubbles and the final-reply fallback). */
+    projectReplies: 'fishball-core-project-direct-replies',
+    /** The Project-role setup that mounts message_user in each Project Session. */
+    projectMessage: 'fishball-core-project-message-user',
+    /** The Project-role setup that mounts the Project session's own Fishball card tools. */
+    projectQuestions: 'fishball-core-project-questions',
+    /** The Project-role setup that hands the Project's next natural step its silent task-answer copies (C05/PS1). */
+    projectAnswerCopies: 'fishball-core-project-answer-copies',
+    /** The Project-role setup that publishes each Project Session's own turn ends (PS1, `boardQueue.onProjectTurnEnd`). */
+    projectTurns: 'fishball-core-project-turns',
   }),
+  /**
+   * Internal `fishballInstance` member the session route reads for a named conversation's direct-reply
+   * boundary: main's attached manager or a live Project session composed by this row. Not a plugin seam.
+   */
+  sessionDirectReply: 'sessionDirectReply',
   /** The image input modality of a model (dsh-llm `inputModalities`, 0.2.2; absent = unknown, allowed, as the V2 image gate judged it). */
   imageModality: 'image',
   logger: 'fishball-core',
@@ -94,6 +111,8 @@ export const MAIN = Object.freeze({
     resume: 'resuming pending notices',
     taskTurnEnd: 'publishing a task turn end',
     taskResume: 'resuming a task session',
+    projectTurnEnd: 'publishing a project turn end',
+    projectResume: 'resuming a project session for an answer',
     taskWakeRetire: 'retiring a closing task session\'s wakes',
     questionRecovery: 'recovering pending question replies',
     model: 'applying Fishball\'s model',

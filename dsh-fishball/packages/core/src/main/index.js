@@ -10,7 +10,8 @@
  * 1. the durable tables (identity records, acceptance ledger, question cards, target records and
  *    tool bindings), each closed with the row;
  * 2. the durable wake queue, driver and one manager session, before anything that reads its model, and
- *    the board's task-session factory, whose Sessions run the task role's setups (S03);
+ *    the board's task-session factory (S03) and Project-session factory/handoff (PS1), whose Sessions
+ *    run the task or project role setups;
  * 3. the interception service (F-INTERCEPT) and Fishball's own question cards, once for every target;
  * 4. the target collection (src/targets/, MULTI-1): one link with its credentials, Connect, pairing,
  *    façade and poll pipeline per target epoch (PLAN-MULTI D01), the web callback (Q-A3 B) shared
@@ -19,7 +20,8 @@
  *    message_user tool, the question tools, the private Skills and the turn-end reminder
  *    of undecided managed-session requests (manager/pending-requests.js), registered through X2 so
  *    they reach only the manager; a task Session's own reminder of its workers' requests (W04) is
- *    registered through the task setup;
+ *    registered through the task setup; Project Sessions get their own project-ledger contributions
+ *    (persona, direct replies, message_user, Project cards, answer copies, lane turns);
  * 6. the routes (the target routes, the web callback, the question cards, the Quick access URL Test); the
  *    session route is its own row.
  *
@@ -69,11 +71,16 @@ import { isPluginNoticeFrom } from '../manager/notice-source.js'
 import { registerMessageTools } from '../manager/message-user.js'
 import { createManagerService, RETIRED_MAIL } from '../manager/service.js'
 import { createManagerSession } from '../manager/session.js'
-import { applyTaskPersona } from '../manager/persona.js'
+import { applyProjectPersona, applyTaskPersona } from '../manager/persona.js'
+import { installDirectReplies } from '../manager/direct-reply.js'
 import { createCommitGate } from '../manager/commit-gate.js'
 import { TASK_SESSION, createTaskSessionResumer, createTaskSessions } from '../manager/task-session.js'
 import { createTaskHandoff } from '../manager/task-handoff.js'
 import { TASK_BRIEF_GATE, createTaskBriefGate } from '../manager/task-brief-gate.js'
+import { createProjectBriefGate, PROJECT_BRIEF_GATE } from '../manager/project-brief-gate.js'
+import { createProjectSessions, createProjectSessionResumer } from '../manager/project-session.js'
+import { createProjectHandoff } from '../manager/project-handoff.js'
+import { createProjectSessionsMember } from '../manager/project-sessions-member.js'
 import { createTaskModels } from '../manager/task-model.js'
 import { defaultModelOf } from '../model/selection.js'
 import { TASK_SESSIONS, createTaskSessionsMember } from '../manager/task-sessions-member.js'
@@ -91,15 +98,15 @@ import { createTaskTools } from '../task-tools.js'
 import { OWN_SCHEDULE } from '../schedule/constants.js'
 import { openScheduleOwners } from '../schedule/store.js'
 import { createOwnSchedules } from '../schedule/tools.js'
-import { MCP, REASON, TASK_TOOL } from '../../contracts/constants.js'
+import { MCP, PROJECT_SESSION, PROJECT_SESSIONS, REASON, TASK_TOOL } from '../../contracts/constants.js'
 import { connectorSourceView, createWakeDriver, restoredMessages, WAKE_DRIVER } from '../wake-queue/driver.js'
-import { BOARD_QUEUE, createBoardQueue, createTaskTurns } from '../wake-queue/board.js'
+import { BOARD_QUEUE, createBoardQueue, createProjectTurns, createTaskTurns } from '../wake-queue/board.js'
 import { createDirectChannels, DIRECT_CHANNELS } from '../wake-queue/channels.js'
 import { createMigration } from '../wake-queue/migration.js'
 import { NOTICES, observeProducers, NO_LEGACY_EVIDENCE, noticeRecord } from '../wake-queue/notices.js'
 import { createWakeQueue } from '../wake-queue/queue.js'
 import { createWakeRecipients } from '../wake-queue/recipients.js'
-import { MAIN_TARGET, openWakeStore, taskTarget, WAKE_STORE, wakeRefusal } from '../wake-queue/store.js'
+import { MAIN_TARGET, openWakeStore, projectTarget, taskTarget, WAKE_STORE, wakeRefusal } from '../wake-queue/store.js'
 import { createTaskAdmission } from '../task-admission.js'
 import { installTaskDeliveryGate } from '../task-delivery-gate.js'
 import { Config, valueAt } from './config.js'
@@ -127,6 +134,25 @@ const ANSWER_CALL = Object.freeze({
   allowed: Object.freeze({ ok: true }),
   forbidden: Object.freeze({ ok: false, code: MCP.refusal.forbidden }),
 })
+
+/**
+ * Direct-reply presentations of live Project Agents, keyed by Agent (mirrors manager/session.js's
+ * per-Agent cache): a row reload re-runs the Project role setup, but the same Agent must keep its
+ * one presentation and cutover boundary. The session route reads the cutover by live Agent id.
+ */
+const projectReplies = new WeakMap()
+
+/** Install or reuse one Project Agent's direct replies; resolves to its cutover boundary. */
+async function composeProjectDirectReplies(agentCtx, live, logger) {
+  let presentation = projectReplies.get(live)
+  if (presentation === undefined) {
+    presentation = { ready: installDirectReplies(agentCtx, live, logger) }
+    projectReplies.set(live, presentation)
+  }
+  const direct = await presentation.ready
+  presentation.cutover = direct.cutover
+  return direct
+}
 
 
 /**
@@ -193,6 +219,60 @@ export async function apply(ctx, config) {
   const taskPorts = taskPortHolder(() => { driver.recheck(); void events.republish(); questions.bindingsChanged(); questions.replayAnswers() }, () => questions.bindingsChanged())
   // L00: DSH's workspace registry, read on use (see MAIN.inject); without one no Session is archived.
   const archivedSession = (sessionId) => ctx.get(MAIN.workspaceRegistry)?.[MAIN.archivedSessions]?.includes(sessionId) === true
+  /**
+   * PS1 board reads for the asks/answer-copy wiring. A task's current Project comes from the board's
+   * committed task read (taskProjectId, or the standing's optional projectId); an older board
+   * without either predates Projects, so its tasks are all Default/legacy. A missing board port
+   * throws so a copy fails closed instead of assuming Default. Undefined/null/blank means a
+   * legacy task with no Project (Default -> main).
+   */
+  function answerCopyProjectOfTask(taskId) {
+    const held = taskPorts.port()
+    if (held === undefined) throw wakeRefusal(WAKE_REFUSAL.unavailable)
+    if (typeof held.taskProjectId === 'function') return held.taskProjectId(taskId)
+    if (typeof held.taskStanding === 'function') {
+      const standing = held.taskStanding(taskId)
+      if (standing === null || standing === undefined) return undefined
+      if (Object.hasOwn(standing, 'projectId')) return standing.projectId
+      // A Project-capable board that omits the task's Project cannot be guessed as Default; an older
+      // board without any Project methods still owns only Default/legacy tasks.
+      if (typeof held.projectHandoffState === 'function' || typeof held.projectSessionIdFor === 'function'
+        || typeof held.projectIdForSession === 'function') throw wakeRefusal(WAKE_REFUSAL.unavailable)
+    }
+    return undefined
+  }
+  /** The asks/task-card read of a task's current Project; unknown/unavailable reads as undefined (fail closed in the asks). */
+  const taskProjectOfBoard = (taskId) => {
+    try {
+      const held = taskPorts.port()
+      if (held === undefined) return undefined
+      if (typeof held.taskProjectId === 'function') return held.taskProjectId(taskId)
+      if (typeof held.taskStanding === 'function') {
+        const standing = held.taskStanding(taskId)
+        return standing !== null && standing !== undefined && typeof standing.projectId === 'string' ? standing.projectId : undefined
+      }
+      return undefined
+    } catch { return undefined }
+  }
+  /** The Project a Project Session is committed to now (board's projectIdForSession), or null/unavailable. */
+  const projectOfSession = (sessionId) => {
+    try {
+      const held = taskPorts.port()
+      return typeof held?.projectIdForSession === 'function' ? held.projectIdForSession(sessionId) : null
+    } catch { return undefined }
+  }
+  /** The bound Session id of a non-Default Project (p_default is resolved by asks/answer-copies to main at call time). */
+  const projectSessionOf = (projectId) => {
+    try {
+      const held = taskPorts.port()
+      return typeof held?.projectSessionIdFor === 'function' ? held.projectSessionIdFor(projectId) : null
+    } catch { return undefined }
+  }
+  /** A Project card round's own lane enqueue; the board binding must still name the issuing Session. */
+  async function enqueueForProject(projectId, events, sessionId) {
+    if (recipients.targetOfProject(projectId).sessionId !== sessionId) throw wakeRefusal(WAKE_REFUSAL.unavailable)
+    return recipients.enqueueForProject(projectId, events)
+  }
   // L00: the one admission decision every task-session input path reads (wake driver, schedule resolver, agent gate).
   const admission = createTaskAdmission({ port: taskPorts.port, archived: archivedSession })
   // S04a: a task Session's brief must be admitted before any other input reaches it. The gate holds that Session's
@@ -209,6 +289,19 @@ export async function apply(ctx, config) {
       driver.recheck()
     },
   })
+  // PS1: the Project brief gate holds nothing before the stored brief is admitted and settles the board's
+  // single Project handoff record once the exact credential is in the Project Session history.
+  const projectBriefGate = createProjectBriefGate({
+    logger: wakeLog,
+    onAdmitted(record) {
+      const held = taskPorts.port()
+      if (typeof held?.projectBriefAdmitted === 'function') {
+        Promise.resolve().then(() => held.projectBriefAdmitted({ projectId: record.projectId, sessionId: record.sessionId, messageId: record.messageId }))
+          .catch((error) => wakeLog?.warn(PROJECT_BRIEF_GATE.text.admittedFailed, codeOf(error)))
+      }
+      driver.recheck()
+    },
+  })
   // Q04: every hand-over to a task Session re-reads that lane's standing through the recipients (forward reference too).
   const driver = createWakeDriver({
     queue, now, activate: (target) => recipients.activate(target), logger: wakeLog, isDirectInput: channels.isDirect,
@@ -218,7 +311,8 @@ export async function apply(ctx, config) {
   // a work event is not read as "no board" (wake-queue/recipients.js `ownerOfWork`).
   const boardOpening = { isLive: () => false }
   const recipients = createWakeRecipients({
-    driver, queue, port: taskPorts.port, activateMain: () => session.activate(), activateTask: activateTaskLane, logger: wakeLog, boardStarting: () => boardOpening.isLive(),
+    driver, queue, port: taskPorts.port, activateMain: () => session.activate(), activateTask: activateTaskLane,
+    activateProject: activateProjectLane, logger: wakeLog, boardStarting: () => boardOpening.isLive(),
     archived: archivedSession, briefPending: (sessionId) => briefGate.holding(sessionId), admission,
   })
   // L00: the DSH-level gates for input that does not pass the wake driver: native schedules, raw resume and input
@@ -231,12 +325,26 @@ export async function apply(ctx, config) {
   // C05: main's silent copy of each task card round sent (asks/answer-copies.js). The question cards store the copies with
   // the round they close (below); they are written into the main pinned at the send and join main's next natural step.
   // C05a: a cold or retired target is written through its stored log without resuming its Agent (agentOf/openLog).
-  const answerCopies = createAnswerCopies({
+  const rawAnswerCopies = createAnswerCopies({
     known: () => questions.answerCopies(), mainOf: () => session.recordedId(), activateMain: () => session.activate(),
     agentOf: (id) => ctx.get(QUESTION_CARD.services.agents)?.get?.(id),
     openLog: (id, access) => ctx.get(WAKE.persistence).open(id, access),
     titleOf: (taskId) => taskPorts.port()?.taskTitle?.(taskId), idOf: (...parts) => digest(parts),
     flush: () => ctx.get(WAKE.persistence).flush(), logger,
+    projectOfTask: answerCopyProjectOfTask, projectSessionOf,
+  })
+  // Default/legacy task copies keep their pre-Project record shape (the destination is already mainSessionId);
+  // naming p_default there would change every existing stored copy and its C05a readers. A non-Default Project
+  // copy keeps its projectId, with mainSessionId naming that Project's pinned log as answer-copies.js defines.
+  const answerCopies = Object.freeze({
+    ...rawAnswerCopies,
+    of(round, taskId, answers) {
+      return rawAnswerCopies.of(round, taskId, answers).map((copy) => {
+        if (copy.projectId !== PROJECT_SESSION.defaultProjectId) return copy
+        const { projectId: _defaultProject, ...legacy } = copy
+        return legacy
+      })
+    },
   })
   let published
   const session = createManagerSession(ctx, {
@@ -445,7 +553,38 @@ export async function apply(ctx, config) {
     logger,
   })
   const taskSessions = createTaskSessionsMember(ctx, taskHandoff, suspendTaskInput, restoreTaskInput, taskClose)
-  ctx.effect(() => () => { briefGate.close(); driver.close(); session.close(); service.close() })
+  // PS1: Project Sessions are blank ordinary Sessions under their reserved ids, created/resumed only through the
+  // board's fail-closed handoff. Their role setup runs the project ledger (persona, direct replies, message_user,
+  // Project cards, silent answer copies), prepares/publishes their own wake lane and follows main's model.
+  const projectSessionOptions = {
+    model: () => session.currentModel(),
+    async setup(agentCtx, live, request) {
+      await service.setupProject(agentCtx, live, request)
+      projectBriefGate.watch(agentCtx, live)
+      recipients.prepareProject(agentCtx, live)
+      projectBriefGate.prepare(live)
+      await taskModels.follow(agentCtx, live)
+    },
+    published(live) {
+      recipients.publishProject(live)
+      // A copy pinned to this Project log while it was cold/archived is written before the driver hands it work.
+      void answerCopies.recover(live)
+    },
+  }
+  const projectSessionControls = Object.freeze({
+    ...createProjectSessions(ctx, projectSessionOptions), ...createProjectSessionResumer(ctx, projectSessionOptions),
+  })
+  const projectHandoff = createProjectHandoff(ctx, {
+    sessions: projectSessionControls,
+    port: taskPorts.port,
+    gate: projectBriefGate,
+    logger,
+  })
+  const projectSessions = createProjectSessionsMember(ctx, {
+    handoff: projectHandoff, port: taskPorts.port, mainSessionId: () => session.sessionId(),
+    queue, archived: archivedSession, logger,
+  })
+  ctx.effect(() => () => { projectBriefGate.close(); briefGate.close(); driver.close(); session.close(); service.close() })
   await service.start()
   const legacy = service.legacyJournal()
 
@@ -549,6 +688,12 @@ export async function apply(ctx, config) {
       if (recipients.targetOfTask(taskId).sessionId !== sessionId) throw wakeRefusal(WAKE_REFUSAL.unavailable)
       return recipients.enqueueForTask(taskId, events)
     },
+    // PS1: a Project session's card rounds belong to its committed Project/Session pair and go only on that
+    // Project lane (p_default never uses it: main owns Default's cards at call time).
+    projectOf: projectOfSession,
+    projectSessionOf,
+    taskProjectOf: taskProjectOfBoard,
+    enqueueForProject,
     // C04: the owner's answer to a task's card, admitted in its Session, goes to the board's port so a block of that task
     // waiting on exactly that question unlocks. No port yet, or a refusal: rejected, so the outcome waits for a replay
     // (registered above). A port without the method (a board before C04) has no such block to unlock.
@@ -558,9 +703,9 @@ export async function apply(ctx, config) {
       if (typeof port.feedbackAnswered !== 'function') return
       if ((await port.feedbackAnswered(answered))?.ok !== true) throw wakeRefusal(WAKE_REFUSAL.unavailable)
     },
-    // An answer's attachments are admitted for the Agent it goes to: the manager's (resumed on demand), or a task's
-    // own Agent, resumed under its bound id when cold (S05).
-    resolveAgent: (id) => session.resolveAgent(id, () => activateTaskForAnswer(id)),
+    // An answer's attachments are admitted for the Agent it goes to: the manager's (resumed on demand), a task's
+    // own Agent (S05), or a Project's own Agent (resolved under its committed binding when cold).
+    resolveAgent: (id) => session.resolveAgent(id, () => activateAnswerAgent(id)),
     logger, waiting: () => waiting, managerSessionId: session.sessionId, copies: answerCopies, commitGate,
     // Core's private directory under the profile home: it survives a restart.
     imageDirectory: path.join(ctx.get(QUESTION_IMAGE.profileService).home, ...QUESTION_IMAGE.directory),
@@ -644,6 +789,19 @@ export async function apply(ctx, config) {
   ctx.effect(() => service.coreSetup.registerTaskSetup(OWN_SCHEDULE.setupId, mountingTools(ownSchedules.mountTask)))
   // P01: the task role's fixed persona, on create and every resume; the task preset mounts no persona row of its own.
   ctx.effect(() => service.coreSetup.registerTaskSetup(MAIN.setupId.taskPersona, (agentCtx) => { applyTaskPersona(agentCtx.systemPrompt) }))
+  // PS1: the Project role's own scope contributions. A Project session talks to the owner with message_user and final
+  // replies, asks only with its Fishball cards (never native ask_user_question), receives silent copies of its tasks'
+  // card answers, and has its own fixed persona. It has no own_schedule_* or private-skill tools: those stay main's
+  // and (private skills read-only) each task's. Direct replies are installed first, as for main.
+  ctx.effect(() => service.coreSetup.registerProjectSetup(MAIN.setupId.projectReplies, async (agentCtx, live) => {
+    await composeProjectDirectReplies(agentCtx, live, logger)
+  }))
+  ctx.effect(() => service.coreSetup.registerProjectSetup(MAIN.setupId.projectPersona, (agentCtx) => { applyProjectPersona(agentCtx.systemPrompt) }))
+  ctx.effect(() => service.coreSetup.registerProjectSetup(MAIN.setupId.projectMessage, (agentCtx) => { registerMessageTools(agentCtx.tools) }))
+  ctx.effect(() => service.coreSetup.registerProjectSetup(MAIN.setupId.projectQuestions, (agentCtx, live, identity) => {
+    for (const definition of questions.projectToolDefinitions(identity)) agentCtx.tools.register(definition)
+  }))
+  ctx.effect(() => service.coreSetup.registerProjectSetup(MAIN.setupId.projectAnswerCopies, (agentCtx, live) => answerCopies.install(agentCtx, live)))
   // Undecided managed-session requests at a turn end: one reminder to the Session that owns them, never the user. It
   // names each target's callable answer tool, and leaves out requests its own open card asks about. W04: a request is a
   // task's when its worker's active binding on that target epoch is the task's (the binding W03 routes work events by)
@@ -668,6 +826,22 @@ export async function apply(ctx, config) {
     try { return typeof held?.taskIdForSession === 'function' ? held.taskIdForSession(sessionId) : null } catch { return null }
   }
   /**
+   * PS1: one prepared conversation's direct-reply cutover boundary for the session route: main's attached manager or a
+   * live Project Agent composed by this row. Anything else is null (the route still echoes the requested session id,
+   * so the page fails closed on an absent boundary rather than showing ambiguous replies).
+   */
+  function directReplyOfSession(sessionId) {
+    if (typeof sessionId !== 'string' || sessionId.trim() === '') return null
+    if (sessionId === session.sessionId()) {
+      const cutover = session.directReply?.()
+      return cutover !== undefined && cutover !== null && cutover.sessionId === sessionId ? cutover : null
+    }
+    const live = ctx.get(QUESTION_CARD.services.agents)?.get?.(sessionId)
+    if (live === undefined) return null
+    const cutover = projectReplies.get(live)?.cutover
+    return cutover !== undefined && cutover !== null && cutover.sessionId === sessionId ? cutover : null
+  }
+  /**
    * S05: resume a task's original Session for its wake lane (never main, never a replacement, never ahead of its
    * brief). Undefined leaves the lane waiting quietly for its publication (`WAKE_DRIVER.awaitBinding`).
    */
@@ -690,6 +864,41 @@ export async function apply(ctx, config) {
       logger.warn(MAIN.text.failed, MAIN.text.taskResume, codeOf(error))
       return undefined
     }
+  }
+  /** PS1: the non-Default Project the held board port binds this Session to, or null when none/unreadable. */
+  function projectIdOfSession(sessionId) {
+    try {
+      const held = taskPorts.port()
+      const projectId = typeof held?.projectIdForSession === 'function' ? held.projectIdForSession(sessionId) : null
+      return typeof projectId === 'string' && projectId.trim() !== '' && projectId !== PROJECT_SESSION.defaultProjectId ? projectId : null
+    } catch { return null }
+  }
+  /**
+   * PS1: resume a Project's original Session for its wake lane (never a replacement, never main, never ahead of
+   * its brief). Undefined leaves the lane waiting quietly for its publication (`WAKE_DRIVER.awaitBinding`).
+   */
+  async function activateProjectLane(target) {
+    const projectId = projectIdOfSession(target.sessionId)
+    if (projectId === null) return WAKE_DRIVER.awaitBinding
+    const live = await projectHandoff.resumeForProject({ projectId, sessionId: target.sessionId })
+    if (live === undefined || !recipients.isProjectAgent(live)) return WAKE_DRIVER.awaitBinding
+    return live
+  }
+  /** PS1: a Project Session's own Agent for an answer's attachments, resuming its bound Original Session when cold. */
+  async function activateProjectForAnswer(sessionId) {
+    const projectId = projectIdOfSession(sessionId)
+    if (projectId === null) return undefined
+    try {
+      return await projectHandoff.resumeForProject({ projectId, sessionId })
+    } catch (error) {
+      logger.warn(MAIN.text.failed, MAIN.text.projectResume, codeOf(error))
+      return undefined
+    }
+  }
+  /** An answer's attachments resolve the issuing Agent: main, a task's or a Project's own (S05/PS1). */
+  async function activateAnswerAgent(sessionId) {
+    const live = await activateTaskForAnswer(sessionId)
+    return live !== undefined ? live : activateProjectForAnswer(sessionId)
   }
   /**
    * S05: whether a task lane has no pending, continuable, executing or in-flight handoff work, so the board's
@@ -758,11 +967,21 @@ export async function apply(ctx, config) {
   ctx.effect(() => service.coreSetup.registerTaskSetup(MAIN.setupId.taskTurns, (agentCtx, live, { taskId }) => {
     agentCtx.effect(() => driver.onTurnEnd((fact) => taskTurns.publish(taskId, fact), taskTarget(live.id)))
   }))
+  // PS1: each Project Session's own turn ends, tagged with its committed projectId (the role setup identity, never a
+  // lookup), for the board's Project follow-ups and Stop on that Project's lane.
+  const projectTurns = createProjectTurns(warn(MAIN.text.projectTurnEnd))
+  ctx.effect(() => service.coreSetup.registerProjectSetup(MAIN.setupId.projectTurns, (agentCtx, live, { projectId }) => {
+    agentCtx.effect(() => driver.onTurnEnd((fact) => projectTurns.publish(projectId, fact), projectTarget(live.id)))
+  }))
   const boardQueue = createBoardQueue({
     ctx, driver, queue, migration, imported: journalReady.promise, journal: service.journal, warn: warn(WAKE.projection),
     // L02: the board's facts for one task (the owner's send-back) go only to that task's Session, through Q03's entry.
     enqueueForTask: recipients.enqueueForTask,
     taskTurns,
+    // PS1: Project-lane manager facts are stamped per record ({projectId, taskId}) by the recipients port.
+    enqueueForProject: recipients.enqueueForProject,
+    withdrawProjectTask: recipients.withdrawForProjectTask,
+    projectTurns,
     taskRecoverable: taskRecoverableFor,
     opened: (isLive) => { boardOpening.isLive = isLive },
   })
@@ -780,6 +999,10 @@ export async function apply(ctx, config) {
     get [TASK_SESSIONS.member]() { return taskSessions },
     // Additive in apiVersion 2 (C04, C07): the board's task card member, isOpen and withdrawal before close (asks/task-cards.js).
     get [TASK_CARDS.member]() { return taskCards },
+    // Additive in apiVersion 2 (PS1): the board's Project-session capability (contracts projectSessions).
+    get [PROJECT_SESSIONS.member]() { return projectSessions },
+    // Core-row internal lookup for the session route's per-session direct-reply boundary (main or Project).
+    get [MAIN.sessionDirectReply]() { return directReplyOfSession },
     waiting: Object.freeze({ register: waiting.register }),
     // Additive in apiVersion 2: the task board's one port (contracts `taskPort`).
     taskPort: Object.freeze({ register: taskPorts.register }),
