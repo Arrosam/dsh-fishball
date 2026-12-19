@@ -23,6 +23,10 @@ const SESSION_ROUTE = Object.freeze({
   methodCode: 'METHOD_NOT_ALLOWED',
   unavailableCode: 'MANAGER_UNAVAILABLE',
   allowSeparator: ', ',
+  /** GET query selecting one conversation's direct-reply boundary (main or a live Project session). */
+  sessionQuery: 'sessionId',
+  /** Base for parsing request URLs that may be origin-relative; only the query is read. */
+  urlBase: 'http://fishball.invalid',
   headers: Object.freeze({ 'content-type': 'application/json', 'cache-control': 'no-store' }),
 })
 const METHODS = Object.freeze([SESSION_ROUTE.read, SESSION_ROUTE.ensure])
@@ -39,7 +43,17 @@ function manager(ctx, member) {
 }
 
 /** The boundary is additive, private to the native authenticated Fishball page route. */
-async function sessionView(ctx, ensure) {
+async function sessionView(ctx, ensure, requested) {
+  if (requested !== undefined) {
+    // Read-only per-session boundary lookup for a Project conversation (GET only; POST still ensures main).
+    const instance = ctx.get(SESSION_ROUTE.service)
+    if (instance?.apiVersion !== SESSION_ROUTE.apiVersion) throw new Error()
+    const lookup = instance[MAIN.sessionDirectReply]
+    if (typeof lookup !== 'function') throw new Error()
+    const boundary = lookup(requested)
+    if (boundary !== null && boundary !== undefined && (typeof boundary !== 'object' || boundary.sessionId !== requested)) throw new Error()
+    return { sessionId: requested, directReply: boundary ?? null }
+  }
   const owner = manager(ctx, ensure ? SESSION_ROUTE.ensureMember : SESSION_ROUTE.readMember)
   const sessionId = ensure ? await owner.ensureSession() : owner.sessionId()
   if ((ensure || sessionId !== undefined) && !isSessionId(sessionId)) throw new Error()
@@ -47,11 +61,24 @@ async function sessionView(ctx, ensure) {
   return { sessionId: sessionId ?? null, directReply: directReply && directReply.sessionId === sessionId ? directReply : null }
 }
 
+/** The optional `sessionId` query: absent for the manager route; a non-blank string for a per-session lookup. */
+function requestedSession(request) {
+  let url
+  try { url = new URL(request.url ?? '', SESSION_ROUTE.urlBase) } catch { throw new Error() }
+  const value = url.searchParams.get(SESSION_ROUTE.sessionQuery)
+  if (value === null) return undefined
+  if (!isSessionId(value)) throw new Error()
+  return value
+}
+
 /**
  * GET /api/fishball/session -> 200 {sessionId: string|null, directReply: Cutover|null}, read-only.
+ * GET /api/fishball/session?sessionId=<id> -> 200 {sessionId: id, directReply: Cutover|null}, read-only
+ *   per-session boundary lookup (PS1): main's attached manager or a live composed Project session;
+ *   a blank query is invalid (503), and an absent boundary is null so the page fails closed.
  * POST /api/fishball/session -> 200 {sessionId: string, directReply: Cutover|null}; ensures THE manager
- *   session via manager.ensureSession(), without starting a turn. Idempotent; the request body
- *   is ignored. Concurrent callers (page, notices, handover) share X0-C's one activation.
+ *   session via manager.ensureSession(), without starting a turn. Idempotent; request body and
+ *   query are ignored. Concurrent callers (page, notices, handover) share X0-C's one activation.
  * Either method: missing/incompatible/throwing/invalid X1 or ensureSession -> 503
  *   {code:"MANAGER_UNAVAILABLE"}.
  * Other methods -> 405 {code:"METHOD_NOT_ALLOWED"}, Allow: GET, POST (HEAD has no body).
@@ -73,7 +100,9 @@ export function registerSessionRoute(ctx) {
     requestBody: HTTP.requestBody,
     async fetch(request) {
       try {
-        return json(HTTP.ok, await sessionView(ctx, request.method === SESSION_ROUTE.ensure))
+        const ensure = request.method === SESSION_ROUTE.ensure
+        const requested = ensure ? undefined : requestedSession(request)
+        return json(HTTP.ok, await sessionView(ctx, ensure, requested))
       } catch {
         // Never serialize SDK exceptions, service objects or private native admission values.
         return json(SESSION_ROUTE.unavailable, { code: SESSION_ROUTE.unavailableCode })
