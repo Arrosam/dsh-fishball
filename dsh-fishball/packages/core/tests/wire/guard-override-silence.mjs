@@ -29,7 +29,8 @@ for (const { label, readImage, write, offered } of CASES) {
     const { id: sessionId } = await h.call('ensure')
     assert.ok(sessionId, 'Fishball did not open its manager session')
     // Saving settings after opening the manager exercises the running profile as well as boot.
-    assert.deepEqual(await h.call('mutate', { ns: C.core, ops: [{ op: 'set', path: C.modelSeam.path, value: C.selection }] }), { ok: true })
+    // A live volatile fishball-core setting (not the retired model field): saving it reconciles the running profile.
+    assert.deepEqual(await h.call('mutate', { ns: C.core, ops: [{ op: 'set', path: ['approvals', 'highRiskNeedsUser'], value: false }] }), { ok: true })
     const probe = async () => {
       const [request] = await h.call('turn', { sessionId })
       assert.ok(request, 'the manager did not complete a scripted turn')

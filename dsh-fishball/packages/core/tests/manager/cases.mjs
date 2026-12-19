@@ -17,7 +17,7 @@ import { scenario } from 'fishball-test-helpers/dsh-world'
 import { startFakeTarget } from 'fishball-test-helpers/fake-connector'
 import { sleep, until } from 'fishball-test-helpers/wait'
 import { CORE_EXTENSION, NATIVE_MANAGER, coreEnv, corePackages, post } from '../support/core-world.mjs'
-import { BUDGET, CONNECT_INPUT, FISHBALL_MODEL, GENERATED, HTTP, IDENTITY, MCP, MODEL, OP, PERSONA, RETIRED, ROUTE, TOOLS, WATCHDOG, WORLD } from './constants.mjs'
+import { BUDGET, CONNECT_INPUT, GENERATED, HTTP, IDENTITY, MCP, MODEL, OP, PERSONA, RETIRED, ROUTE, TOOLS, WATCHDOG, WORLD } from './constants.mjs'
 import { personaText, startLine } from './persona.mjs'
 
 const SYS = Object.freeze({ timeout: 900000 })
@@ -92,7 +92,8 @@ export function registerManagerCases() {
 
   const facts = scenario(WORLD.homeLabel, [
     async (boot, f) => {
-      const h = await boot()
+      // A stale Fishball-owned model setting is stored from the first start; it must never take effect.
+      const h = await boot({ env: coreEnv({ profileConfig: { ...NATIVE_MANAGER, model: MODEL.routable } }) })
       f.firstStart = (await h.call('info')).firstStart
       // R1: the first load saves the generated id into the settings document once the app is ready.
       f.savedA = await savedId(h)
@@ -119,17 +120,19 @@ export function registerManagerCases() {
       f.settingsConfigured = await settingsOf(h)
       f.connectA = await waitAgentId(h, (v) => v !== null)
 
-      // MGR-MOD: unset → set → unroutable → unset → set (kept for boot B's activation).
+      // MGR-MOD: Fishball follows DSH's default model live; a stale fishball-core.model is ignored.
+      const setDefault = async (selection) => {
+        const live = await h.call('setDshDefaultModel', { selection })
+        assert.equal(live?.provider, selection.provider, 'harness: DSH took provider: ' + JSON.stringify(live))
+        assert.equal(live?.model, selection.model, 'harness: DSH took model: ' + JSON.stringify(live))
+        return live
+      }
       f.modelUnset = (await turnOf(h, id))[0]?.model ?? null
-      await mutate(h, [set(FISHBALL_MODEL.path, MODEL.routable)])
+      await setDefault(MODEL.routable)
       f.modelSet = await waitModel(h, id, MODEL.routable.model)
-      await mutate(h, [set(FISHBALL_MODEL.path, MODEL.unroutable)])
-      f.modelUnroutable = await waitModel(h, id, MODEL.dshDefault.model)
-      await mutate(h, [set(FISHBALL_MODEL.path, MODEL.routable)])
-      await waitModel(h, id, MODEL.routable.model)
-      await mutate(h, [unset(FISHBALL_MODEL.path)])
+      await setDefault(MODEL.dshDefault)
       f.modelUnsetAgain = await waitModel(h, id, MODEL.dshDefault.model)
-      await mutate(h, [set(FISHBALL_MODEL.path, MODEL.routable)])
+      await setDefault(MODEL.routable)
       f.modelBeforeStop = await waitModel(h, id, MODEL.routable.model)
     },
     async (boot, f) => {
@@ -143,9 +146,11 @@ export function registerManagerCases() {
       f.postB = await post(h, ROUTE.session)
       f.getB = await h.request(ROUTE.session)
       const id = f.postB.json?.sessionId
+      // The launch overlay resets DSH's default to the scripted default; the stale Fishball setting is still ignored.
       f.modelOnActivation = (await turnOf(h, id))[0]?.model ?? null
-      await mutate(h, [unset(FISHBALL_MODEL.path)])
-      f.modelUnsetB = await waitModel(h, id, MODEL.dshDefault.model)
+      const live = await h.call('setDshDefaultModel', { selection: MODEL.routable })
+      assert.equal(live?.model, MODEL.routable.model, 'harness: DSH took the new default after restart: ' + JSON.stringify(live))
+      f.modelUnsetB = await waitModel(h, id, MODEL.routable.model)
       f.connectB = await waitAgentId(h, (v) => v !== null)
       await mutate(h, [set(IDENTITY.path, IDENTITY.user)])
       f.connectUser = await waitAgentId(h, (v) => v === IDENTITY.user)
@@ -366,14 +371,14 @@ export function registerManagerCases() {
     assert.equal(f.f09.longest.agentId, IDENTITY.longestValid)
   })
 
-  // ------------------------------------------------------------------ MGR-MOD: Fishball's model (DESIGN §20)
+  // ------------------------------------------------------------------ MGR-MOD: Fishball follows DSH's default model (FOLLOWMODEL)
   const modelRows = [
-    ['MGR-MOD-ST-01', 'unset: DSH\'s default', 'modelUnset', MODEL.dshDefault.model],
-    ['MGR-MOD-ST-02', 'set to a routable model: the live manager uses it, no restart', 'modelSet', MODEL.routable.model],
-    ['MGR-MOD-ST-03', 'set to an unroutable model: DSH\'s default is kept', 'modelUnroutable', MODEL.dshDefault.model],
-    ['MGR-MOD-ST-04', 'unset again: DSH\'s default', 'modelUnsetAgain', MODEL.dshDefault.model],
-    ['MGR-MOD-ST-05', 'set before a restart: the manager uses it on activation', 'modelOnActivation', MODEL.routable.model],
-    ['MGR-MOD-ST-06', 'unset after the restart: DSH\'s default', 'modelUnsetB', MODEL.dshDefault.model],
+    ['MGR-MOD-ST-01', 'stale fishball-core.model stored, DSH default used', 'modelUnset', MODEL.dshDefault.model],
+    ['MGR-MOD-ST-02', 'DSH default changed live to a routable model: the live manager uses it, no restart', 'modelSet', MODEL.routable.model],
+    ['MGR-MOD-ST-03', 'DSH default changed live back: the manager uses DSH\'s default', 'modelUnsetAgain', MODEL.dshDefault.model],
+    ['MGR-MOD-ST-04', 'DSH default changed to a routable model before a restart', 'modelBeforeStop', MODEL.routable.model],
+    ['MGR-MOD-ST-05', 'restart: stale fishball-core.model still stored, manager uses DSH\'s current default on activation', 'modelOnActivation', MODEL.dshDefault.model],
+    ['MGR-MOD-ST-06', 'DSH default changed live after restart: the manager uses it', 'modelUnsetB', MODEL.routable.model],
   ]
   for (const [id, text, key, want] of modelRows) {
     test(name(id, text), async () => {

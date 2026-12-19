@@ -6,8 +6,10 @@
 
 export const CHILD_MODEL_CONTRACT = Object.freeze({
   channel: 'child-model',
-  settingsNamespace: 'fishball-core',
-  path: Object.freeze(['model']),
+  /** The child DSH's default-model row (FOLLOWMODEL: onboarding reads/writes the DSH default, not fishball-core.model). */
+  settingsNamespace: 'agent-default-model',
+  defaultModelService: 'agentDefaultModel',
+  catalogService: 'modelController',
   op: Object.freeze({
     read: 'read',
     set: 'set',

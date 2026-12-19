@@ -52,12 +52,9 @@ export const S07_LLM = Object.freeze({
 })
 
 export const S07_WORLD = Object.freeze({
-  /** Core's model setting (K3 contracts FISHBALL_MODEL). */
+  /** Core's retired model setting (K3 contracts FISHBALL_MODEL): a stale stored value Fishball must ignore. */
   settingsNamespace: CONTRACTS.FISHBALL_MODEL.settingsNamespace,
   settingPath: Object.freeze([...CONTRACTS.FISHBALL_MODEL.path]),
-  op: Object.freeze({ set: 'set', unset: 'unset' }),
-  /** IPC stand-in: this list entry unsets the setting. */
-  unset: '$unset',
   board: 'fishball-taskboard',
   /** DSH's default-model row (dsh-agent-default-model) and the world's launch overlay that pins it. */
   defaultModelRow: 'agent-default-model',

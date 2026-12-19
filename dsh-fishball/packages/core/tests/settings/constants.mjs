@@ -33,6 +33,8 @@ export const DSH = Object.freeze({
   settingsSection: 'settings.section',
   settingsLabel: 'Fishball',
   pluginManager: 'remote.pluginManager',
+  /** DSH's default-model row namespace (the General model/effort control edits it through configForms). */
+  defaultModelNamespace: 'agent-default-model',
   focus: 'focus',
   /** The hosted child's row namespace: served only in an instance-run child (IMPLEMENTATION.md, Instance). */
   hostedNamespace: 'dsh-instance-child',
@@ -99,7 +101,7 @@ export const MARK = Object.freeze({
 
 /** The five tabs in order (requirement 1): id, English label and the section's purpose line (copy.js). */
 export const TABS = Object.freeze([
-  Object.freeze({ id: 'general', label: 'General', purpose: 'Fishball\'s model, sidebar logo and the identity it shows to each DSH.' }),
+  Object.freeze({ id: 'general', label: 'General', purpose: 'The DSH default model Fishball follows, sidebar logo and the identity it shows to each DSH.' }),
   Object.freeze({ id: 'connections', label: 'Connections', purpose: 'The DSHs Fishball manages, how it signs in, and how they open Fishball.' }),
   Object.freeze({ id: 'approvals', label: 'Approvals & wake', purpose: 'When Fishball must ask you first, and how events wake it.' }),
   Object.freeze({ id: 'addons', label: 'Add-ons', purpose: 'Optional helpers that run inside Fishball, each with its own switch.' }),
@@ -219,7 +221,13 @@ export const parentView = () => viewOf(TARGET.parentId, { kind: TARGET.kind.pare
 
 /** DSH's model catalog (remote.models.catalog() value; test data). */
 export const CATALOG = Object.freeze({
-  groups: Object.freeze([Object.freeze({ id: 'fbtest-p1', name: 'Fbtest Provider', models: Object.freeze([Object.freeze({ id: 'm-alpha', name: 'Fbtest Alpha' }), Object.freeze({ id: 'm-beta', name: 'Fbtest Beta' })]) })]),
+  groups: Object.freeze([Object.freeze({
+    id: 'fbtest-p1', name: 'Fbtest Provider',
+    models: Object.freeze([
+      Object.freeze({ id: 'm-alpha', name: 'Fbtest Alpha' }),
+      Object.freeze({ id: 'm-beta', name: 'Fbtest Beta', reasoning: Object.freeze({ defaultEffort: 'low', efforts: Object.freeze([Object.freeze({ id: 'low', name: 'Low' }), Object.freeze({ id: 'high', name: 'High' })]) }) }),
+    ]),
+  })]),
 })
 
 /** A token value made fresh per call, so no secret is a literal of this folder. */
