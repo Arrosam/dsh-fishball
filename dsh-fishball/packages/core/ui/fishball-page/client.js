@@ -15,9 +15,13 @@ window.__ModuleLoader__.load({
       root: 'data-fishball-page', ready: 'data-fishball-session',
       /** Root attribute while the approved view is main (not an approved task session, U13). */
       mainView: 'data-fishball-main-view',
-      /** The client service through which the task board asks the page to show a verified task target (U13). */
+      /** Root attribute while the approved view is a Project conversation (PS1/CUI2). */
+      projectView: 'data-fishball-project-view',
+      /** The client service through which the task board asks the page to show a verified task/Project target (U13/PS1). */
       service: 'fishballPageView',
-      view: Object.freeze({ main: 'main', task: 'task', none: 'none' }),
+      view: Object.freeze({ main: 'main', task: 'task', project: 'project', none: 'none' }),
+      /** The session route's optional conversation query (core src/session/route.js SESSION_ROUTE.sessionQuery). */
+      sessionQuery: 'sessionId',
       reveal: 'data-fishball-reveal', navigation: 'navigation', restored: Object.freeze(['reload', 'back_forward']),
       hidden: 'data-fishball-hidden', label: 'aria-label',
       /**
@@ -292,7 +296,7 @@ window.__ModuleLoader__.load({
     })
     const HISTORY_PREVIEW = CHAT.preview
     const CHAT_RELEVANT = `${CHAT.process},${CHAT.tail},${CHAT.tailActions},${MESSAGE_ROW},${MESSAGE_BUBBLE},${CHAT.railMark},${HISTORY_PREVIEW},${OWNER_ROWS},${OWNER.bubble},${OWNER.attachments}`
-    const CHAT_WATCHED = Object.freeze([CHAT.flowKind, OWNER.flowKey, CHAT.turnOf, CHAT.hidden, CHAT.nodeKey, CHAT.railDescription, PAGE.ready, PAGE.mainView, MESSAGE.final, MESSAGE.sent])
+    const CHAT_WATCHED = Object.freeze([CHAT.flowKind, OWNER.flowKey, CHAT.turnOf, CHAT.hidden, CHAT.nodeKey, CHAT.railDescription, PAGE.ready, PAGE.mainView, PAGE.projectView, MESSAGE.final, MESSAGE.sent])
     /**
      * The reply's avatar follows the sidebar logo's theme (core's `brandStyle`, LOGO-BUTTON; the user,
      * 2026-11-21): the Fishball theme draws Fishball's fish, V1's FISH_MARK (tag v0.1.0
@@ -328,6 +332,49 @@ window.__ModuleLoader__.load({
         style: Object.freeze({ fishball: 'fishball', deepseek: 'deepseek' }), default: 'fishball',
       }),
     })
+    /**
+     * PS1 Project conversation presentation (docs/design/project-session §4, CUI2). A Project
+     * conversation reuses the main conversation's rows/bubbles/styles; only the avatar seat draws
+     * the Project's built-in SVG icon and the sender name is the live Project name. This classic
+     * module cannot import taskboard's PROJECT_ICONS (amenities/taskboard/src/constants/projects.js),
+     * so the id list, SVG shapes and session prefix are restated here to match taskboard's
+     * constants (the board owns Project records).
+     * The page also never renders a user avatar or user name in any conversation (DSH already draws
+     * owner rows bubble-only; no extra hiding CSS is added).
+     */
+    const PROJECT = Object.freeze({
+      defaultId: 'p_default',
+      sessionPrefix: 'session-fishball-project-',
+      defaultIcon: 'folder',
+      icons: Object.freeze(['folder', 'flag', 'rocket', 'book', 'wrench', 'flask']),
+      shapes: Object.freeze({
+        folder: 'M3 6h6l2 2h10v10H3z',
+        flag: 'M5 3h2v18H5z M7.5 4h10l-2.2 3.5L17.5 11h-10z',
+        rocket: 'M12 2c2.8 2 4.2 5 4.2 8.2L19 13l-1.1 2.1-3.1-1H9.2l-3.1 1L5 13l2.8-2.8C7.8 7 9.2 4 12 2z M10.4 16h3.2l-.8 5h-1.6z',
+        book: 'M4 4h7v15H6a2 2 0 01-2-2z M13 4h7v13a2 2 0 01-2 2h-5z',
+        wrench: 'M14.5 3a5 5 0 00-4.9 6.3L3 15.9V21h5.1l6.6-6.6A5 5 0 0021 9.5l-2.8 2.8-2.7-.4-.4-2.7L17.9 6.4A5 5 0 0014.5 3z',
+        flask: 'M9 3h6v2h-1v4.2l4.2 7.4A2 2 0 0116.5 20h-9a2 2 0 01-1.7-3.4L10 9.2V5H9z M8.5 14h7l1.5 2.6a1 1 0 01-.9 1.4h-8.2a1 1 0 01-.9-1.4z',
+      }),
+      box: Object.freeze({ width: 24, height: 24 }),
+      /** Root hooks for the Project sender name/icon (inherited by the shared Fishball row seat). */
+      senderAttr: 'data-fishball-sender-name',
+      iconAttr: 'data-fishball-project-icon',
+      /** Root inline custom property carrying the quote CSS string of the live Project name. */
+      senderVar: '--fishball-sender-name',
+    })
+    const PROJECT_ICONS = PROJECT.icons
+    const projectIconOf = (icon) => (PROJECT_ICONS.includes(icon) ? icon : PROJECT.defaultIcon)
+    /** Set or clear one root inline custom property across browsers and minimal DOM stubs. */
+    function setRootStyle(root, name, value) {
+      const style = root.style
+      if (!style) return
+      if (value === null) {
+        if (typeof style.removeProperty === 'function') style.removeProperty(name)
+        else style.cssText = ''
+      } else if (typeof style.setProperty === 'function') style.setProperty(name, value)
+      else style.cssText = `${name}: ${value}`
+    }
+    const cssStringOf = (value) => '"' + String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]+/g, ' ') + '"'
     /**
      * The narrow sheet's dismissal and focus (the user, 2026-11-18, choice 8A): pointer/key events,
      * the first focusable control inside the sheet, and the key that closes it. rc.1's drawer has its
@@ -497,6 +544,8 @@ window.__ModuleLoader__.load({
       const message = `${PAGE.main} ${MESSAGE_ROW}`
       const avatarOf = `${message}::before`
       const deepseek = `[${AVATAR.brand.attribute}="${AVATAR.brand.style.deepseek}"]`
+      // Both main and Project conversations are Fishball conversations (task conversations are not).
+      const fishballView = `:is([${PAGE.mainView}],[${PAGE.projectView}])`
       const { fish } = AVATAR
       const fishBody = AVATAR.url(AVATAR.svg(fish.body, fish.box))
       const fishEye = AVATAR.url(AVATAR.svg(fish.eye, fish.box, fish.eyeColor))
@@ -515,10 +564,10 @@ window.__ModuleLoader__.load({
         `@media ${SURFACE.motionQuery}{${root}[${PAGE.ready}][${PAGE.reveal}] ${PAGE.main}>*{transition:opacity ${springTiming}}}`,
         // Keep even newly mounted and search-revealed rows out of layout before reconciliation.
         // Native footer actions use display:flex, which otherwise overrides the hidden attribute.
-        `${root}[${PAGE.ready}][${PAGE.mainView}] ${PAGE.main} :is(${CHAT.process},${CHAT.tailActions}[${CHAT.hidden}]){display:none!important}`,
+        `${root}[${PAGE.ready}]${fishballView} ${PAGE.main} :is(${CHAT.process},${CHAT.tailActions}[${CHAT.hidden}]){display:none!important}`,
         // DSH's turn outline carries raw previews outside the chat node projection. Keep the
         // rail and its accessible turn-number navigation, not its unfiltered tooltip.
-        ...(CSS.supports(PAGE.hasSupport) ? [`${root}[${PAGE.ready}][${PAGE.mainView}] ${PAGE.main} ${HISTORY_PREVIEW}{display:none!important}`] : []),
+        ...(CSS.supports(PAGE.hasSupport) ? [`${root}[${PAGE.ready}]${fishballView} ${PAGE.main} ${HISTORY_PREVIEW}{display:none!important}`] : []),
         // Square icon buttons: DSH's sm Button is 28px high; in the rail and the bar 36px, as DSH's
         // own rail rows. Restated, not shared, with fishball-ui's `fb-ui-icon-button` (client.js):
         // this page is its own package and loads no chunk of fishball-ui's client.
@@ -556,6 +605,12 @@ window.__ModuleLoader__.load({
         `${root}:not(${deepseek}) ${avatarOf}{background:${fishEye} center/contain no-repeat ${fish.bodyColor};${masked(fishBody)}}`,
         `${root}${deepseek} ${avatarOf}{background:${AVATAR.deepseekColor};${masked(deepseekMark)}}`,
         `${root} ${message}>[data-slot="conversation.chat.node"]>*{padding:8px 14px;border-radius:var(--dsw-radius-xs) var(--dsw-radius-xl) var(--dsw-radius-xl) var(--dsw-radius-xl);background:var(--dsw-alias-bg-module-platform);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2);min-width:0}`,
+        // Project conversation (PS1/CUI2): the same Fishball row/bubble/avatar seat as main, with
+        // only the sender name and built-in SVG icon replaced live by the page's approved Project
+        // target. Main keeps the fixed "Fishball" label and fish/DeepSeek mark above. No owner
+        // identity is drawn or hidden here: DSH already renders owner rows bubble-only in every view.
+        `${root}[${PAGE.projectView}] ${message}::after{content:var(${PROJECT.senderVar},"")}`,
+        ...PROJECT_ICONS.map((id) => `${root}[${PAGE.projectView}][${PROJECT.iconAttr}="${id}"] ${avatarOf}{background:var(--dsw-alias-label-primary);${masked(AVATAR.url(AVATAR.svg(PROJECT.shapes[id], PROJECT.box, '#000')))}`),
         // Tables stay inside the bubble and scroll there (the user, 2026-11-28: wide tables were cut
         // off at the bubble's edge). DSH's wide-table wrapper (`.md-table-wide`) breaks out of the
         // column and, on hover-capable pointers, scrolls only while hovered (overflow-x hidden
@@ -1345,14 +1400,16 @@ window.__ModuleLoader__.load({
 
     const holdsChatRow = (node) => node.nodeType === Node.ELEMENT_NODE && (node.matches(CHAT_RELEVANT) || node.querySelector(CHAT_RELEVANT) !== null)
     function chatRecord(record) {
-      if (record.type === 'attributes') return record.attributeName === PAGE.ready || record.attributeName === PAGE.mainView || record.attributeName === MESSAGE.final
+      if (record.type === 'attributes') return record.attributeName === PAGE.ready || record.attributeName === PAGE.mainView || record.attributeName === PAGE.projectView || record.attributeName === MESSAGE.final
         || record.target.matches(CHAT_RELEVANT)
       return [...record.addedNodes].some(holdsChatRow) || [...record.removedNodes].some(holdsChatRow)
     }
 
-    function mountChatVisibility(ctx, manager, entrance) {
+    function mountChatVisibility(ctx, manager, entrance, project) {
       const owned = new Set()
       const anchorAliases = new Map()
+      const activeSession = () => document.documentElement.hasAttribute(PAGE.projectView) && project.get() !== null
+        ? project.get().sessionId : manager.get()
       function reconcileAnchors(scope, sessionId, next) {
         const aliases = new Map()
         const replies = scope?.querySelectorAll(MESSAGE_BUBBLE)
@@ -1383,7 +1440,9 @@ window.__ModuleLoader__.load({
       }
       const descriptions = new WeakMap()
       function reconcile() {
-        const scope = document.documentElement.hasAttribute(PAGE.ready) && document.documentElement.hasAttribute(PAGE.mainView) ? document.querySelector(PAGE.main) : null
+        const root = document.documentElement
+        const fishballView = root.hasAttribute(PAGE.mainView) || root.hasAttribute(PAGE.projectView)
+        const scope = root.hasAttribute(PAGE.ready) && fishballView ? document.querySelector(PAGE.main) : null
         const next = new Set()
         if (scope !== null) {
           // Hidden tooltips can still supply accessible descriptions via IDREF. Drop only the
@@ -1414,16 +1473,18 @@ window.__ModuleLoader__.load({
             }
           }
         }
-        reconcileAnchors(scope, manager.get(), next)
+        reconcileAnchors(scope, scope === null ? null : activeSession(), next)
         entrance.reconcileOwners(scope)
         for (const seat of owned) if (!next.has(seat)) restoreSeat(seat, owned)
         for (const seat of next) hideSeat(seat, owned)
       }
       const observer = new MutationObserver((records) => { if (records.some(chatRecord)) reconcile() })
       observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: CHAT_WATCHED })
+      const offProject = project.subscribe(reconcile)
       reconcile()
       return () => {
         observer.disconnect()
+        offProject()
         for (const mark of document.querySelectorAll(`${PAGE.main} nav button[data-index]`)) {
           const id = descriptions.get(mark)
           if (id !== undefined && document.getElementById(id) && !mark.hasAttribute(CHAT.railDescription)) {
@@ -1523,14 +1584,19 @@ window.__ModuleLoader__.load({
     // GET is a read-only lookup (null = no manager yet); POST ensures THE manager and must
     // return an ID. 503/auth/transport/malformed responses reject and never select a guessed
     // or stale session.
-    async function requestSession(method, signal) {
-      const response = await fetch(new URL(PAGE.route, document.baseURI), {
+    async function requestSession(method, signal, sessionId) {
+      const url = new URL(PAGE.route, document.baseURI)
+      if (sessionId !== undefined) url.searchParams.set(PAGE.sessionQuery, sessionId)
+      const response = await fetch(url, {
         method, credentials: 'same-origin', cache: 'no-store', signal,
       })
       if (!response.ok) throw new Error(PAGE.requestFailed)
       const body = await response.json()
       const id = body?.sessionId
-      if (!(method === PAGE.read && id === null) && (typeof id !== 'string' || !id.trim())) throw new Error(PAGE.invalidSession)
+      if (sessionId !== undefined) {
+        // Per-session boundary lookup (P4 route): echo must be the exact requested session, else fail closed.
+        if (id !== sessionId) throw new Error(PAGE.invalidSession)
+      } else if (!(method === PAGE.read && id === null) && (typeof id !== 'string' || !id.trim())) throw new Error(PAGE.invalidSession)
       const boundary = body?.directReply
       const valid = typeof id === 'string' && boundary?.version === MESSAGE.cutoverVersion && boundary.sessionId === id
         && Number.isSafeInteger(boundary.afterSeq) && Number.isSafeInteger(boundary.lastLegacyTurn) && boundary.lastLegacyTurn >= 0
@@ -1547,6 +1613,42 @@ window.__ModuleLoader__.load({
         subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
         clear() { listeners.clear() },
       }
+    }
+    /**
+     * Per-session direct-reply cutover boundaries (PS1/CUI2). Main and each Project conversation
+     * keep their own boundary from the session route; none is synthesized from another session.
+     * React subscribes through get(sessionId) so a new boundary re-renders only the affected view.
+     */
+    function createBoundaries() {
+      const values = new Map()
+      const listeners = new Set()
+      const notify = () => { for (const listener of listeners) listener() }
+      return {
+        get: (sessionId) => (typeof sessionId === 'string' && sessionId !== '' ? values.get(sessionId) ?? null : null),
+        set(sessionId, boundary) {
+          if (typeof sessionId !== 'string' || sessionId === '') return
+          const previous = values.get(sessionId) ?? null
+          if (previous === boundary) return
+          if (boundary === null) values.delete(sessionId)
+          else values.set(sessionId, boundary)
+          notify()
+        },
+        subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
+        reset() { if (values.size === 0) return; values.clear(); notify() },
+        clear() { listeners.clear(); values.clear() },
+      }
+    }
+    /** The active Fishball conversational session of a viewed DSH session: main or approved Project, else null. */
+    function conversationSessionOf(viewedSessionId, mainId, projectTarget, activeView) {
+      if (activeView === PAGE.view.project) {
+        const viewed = viewedSessionId === undefined ? projectTarget?.sessionId : viewedSessionId
+        return projectTarget !== null && viewed === projectTarget.sessionId ? projectTarget.sessionId : null
+      }
+      if (activeView === PAGE.view.main) {
+        if (viewedSessionId === undefined) return mainId
+        return mainId !== null && viewedSessionId === mainId ? mainId : null
+      }
+      return null
     }
 
     // Normalized bindings (code-sorted, canonical modifier order), so field equality is binding
@@ -1718,19 +1820,28 @@ window.__ModuleLoader__.load({
      * main view shows is left alone; the conversation surface is simply not marked ready.
      * adapter.current is the public renderer-facing binding source in both versions; key is the ID.
      */
-    function mountSession(ctx, manager, gate, shortcuts, cutover, entrance) {
+    function mountSession(ctx, manager, gate, shortcuts, boundaries, project, entrance, viewKind) {
       const abort = new AbortController()
       const source = ctx.uiSession.adapter.current
       // The owner-approved target being viewed when it is not main (U13): `{taskId, sessionId}` or null.
       // It is kept apart from `manager` (always main), so the task board and manager presentation never
       // treat a task session as the manager. Only a verified, listed session can be approved here.
       const approved = createCell(null)
+      // PS1/CUI2: the approved Project conversation target (`{projectId, sessionId, name, icon}`) is
+      // likewise kept apart from `manager`, and from the task target: only one approved non-main
+      // conversation can be shown at a time. Its verified session id is never changed by live sync.
+      const approvedProject = project
+      // Live Project records seen through syncProjects; used only to cross-check the bound session
+      // when the board supplied a projectSessionId, and to seed live name/icon on open.
+      let projectRecords = []
       // The task target whose openSession has not yet been observed on screen; while one is in flight
       // the page stays unready instead of falling back to the main view.
       let opening = null
       let selectionGeneration = 0
       let disposed = false
       let lookup = null
+      const boundaryLookups = new Map()
+      const loadedBoundaries = new Set()
       let eventSource
       let eventSourceTarget = null
       let offEventSource
@@ -1752,15 +1863,41 @@ window.__ModuleLoader__.load({
       const ready = createCell(false)
       const shows = target => source.getSnapshot().key === target
       const nonblank = value => typeof value === 'string' && value.trim() !== ''
-      /** Which approved view the main surface currently shows: main, an approved task session, or none. */
+      /** Which approved view the main surface currently shows: main, task, Project, or none. */
       function viewOf() {
         const shown = source.getSnapshot().key
         const task = approved.get()
+        const projectTarget = approvedProject.get()
         const mainId = manager.get()
-        if (opening !== null) return task !== null && shown === task.sessionId ? PAGE.view.task : PAGE.view.none
+        if (opening !== null) {
+          if (task !== null && task.sessionId === opening.sessionId && shown === task.sessionId) return PAGE.view.task
+          if (projectTarget !== null && projectTarget.sessionId === opening.sessionId && shown === projectTarget.sessionId) return PAGE.view.project
+          return PAGE.view.none
+        }
         if (task !== null && shown === task.sessionId) return PAGE.view.task
+        if (projectTarget !== null && shown === projectTarget.sessionId) return PAGE.view.project
         if (mainId !== null && shown === mainId) return PAGE.view.main
         return PAGE.view.none
+      }
+      /** The conversational session whose Fishball rows/history are currently shown (main or Project; task view keeps main). */
+      function conversationSession() {
+        const projectTarget = approvedProject.get()
+        return viewOf() === PAGE.view.project && projectTarget !== null ? projectTarget.sessionId : manager.get()
+      }
+      /** Live Project sender name/icon on the root (inherited by the shared Fishball name/avatar seat). */
+      function syncPresentation() {
+        const root = document.documentElement
+        const target = viewOf() === PAGE.view.project ? approvedProject.get() : null
+        if (target === null) {
+          root.removeAttribute(PROJECT.iconAttr)
+          root.removeAttribute(PROJECT.senderAttr)
+          setRootStyle(root, PROJECT.senderVar, null)
+          return
+        }
+        const name = nonblank(target.name) ? target.name : ''
+        root.setAttribute(PROJECT.iconAttr, projectIconOf(target.icon))
+        root.setAttribute(PROJECT.senderAttr, name)
+        setRootStyle(root, PROJECT.senderVar, cssStringOf(name))
       }
       // Refresh/history restoration is a baseline, not a live switch back to Fishball.
       let restoring = PAGE.restored.includes(window.performance?.getEntriesByType?.(PAGE.navigation)[0]?.type)
@@ -1781,17 +1918,71 @@ window.__ModuleLoader__.load({
         if (disposed || target === null || gate.get() !== GATE.protected || !listed(target)) return
         selectedFor = target
         selectFailed.set(false)
-        // Explicit return to main: drop any approved task target and supersede a pending selection.
+        // Explicit return to main: drop any approved task/Project target and supersede a pending selection.
         approved.set(null)
+        approvedProject.set(null)
         opening = null
         selectionGeneration += 1
         const generation = selectionGeneration
         ctx.layout.selectPanel(null)
+        // Fail closed immediately: the old Project/task view must not stay marked ready while
+        // the main selection is pending, nor keep Project presentation after the target is cleared.
+        mark()
         if (shows(target)) return
         Promise.resolve().then(() => {
           if (disposed || generation !== selectionGeneration) return
           return ctx.uiWorkspace.openSession(target)
         }).catch(() => { if (!disposed && generation === selectionGeneration && !shows(manager.get())) selectFailed.set(true) })
+      }
+      /**
+       * Shared approved-target open flow for task and Project conversations: keeps the new target
+       * unready while openSession is pending, reuses DSH's openSession synchronously or as a promise,
+       * and restores the prior approval if the open throws/rejects/does not show its session.
+       */
+      function openApprovedTarget({ mine, sessionId, isMine, restore }) {
+        selectionGeneration += 1
+        const generation = selectionGeneration
+        ctx.layout.selectPanel(null)
+        const failed = () => {
+          if (disposed || !isMine(generation)) return false
+          restore()
+          if (opening === mine) opening = null
+          mark()
+          return false
+        }
+        if (shows(sessionId)) {
+          opening = null
+        } else {
+          opening = mine
+          mark()
+          let pending
+          try {
+            pending = ctx.uiWorkspace.openSession(sessionId)
+          } catch {
+            return failed()
+          }
+          // DSH's real openSession is synchronous; a test/renderer double may return a promise. Handle
+          // both so a refusal never leaves the target approved or reports success.
+          if (pending !== null && typeof pending === 'object' && typeof pending.then === 'function') {
+            const stillMine = () => !disposed && isMine(generation)
+            return Promise.resolve(pending).then(() => {
+              if (disposed) return false
+              if (!stillMine()) return true
+              if (!shows(sessionId)) return failed()
+              if (opening === mine) opening = null
+              mark()
+              return true
+            }, () => {
+              if (disposed) return false
+              if (!stillMine()) return true
+              return failed()
+            })
+          }
+          if (!shows(sessionId)) return failed()
+          opening = null
+        }
+        mark()
+        return true
       }
       /**
        * Show a task session the owner chose from its report (U13, Q7). `target.taskId`/`sessionId` is
@@ -1808,57 +1999,50 @@ window.__ModuleLoader__.load({
         if (!nonblank(taskId) || !nonblank(sessionId) || mainId === null || sessionId === mainId) return false
         if (!listed(sessionId)) return false
         const previous = approved.get()
+        const previousProject = approvedProject.get()
         const mine = Object.freeze({
           taskId, sessionId, closed: target?.closed === true,
           ...(Number.isSafeInteger(target?.version) ? { version: target.version } : {}),
           ...(typeof target?.status === 'string' ? { status: target.status } : {}),
         })
         approved.set(mine)
-        selectionGeneration += 1
-        ctx.layout.selectPanel(null)
-        /** The attempt failed before showing its target: restore the prior approval if it is still the owner's view. */
-        const restore = () => {
-          if (disposed || approved.get() !== mine) return false
-          approved.set(previous)
-          if (opening === mine) opening = null
-          mark()
-          return false
-        }
-        if (shows(sessionId)) {
-          opening = null
-        } else {
-          opening = mine
-          // Do not leave the previous view ready while the new target is pending: main must not accept
-          // input in the task's place if a promise-returning open has not shown the target yet.
-          mark()
-          let pending
-          try {
-            pending = ctx.uiWorkspace.openSession(sessionId)
-          } catch {
-            return restore()
-          }
-          // DSH's real openSession is synchronous; a test/renderer double may return a promise. Handle
-          // both so a refusal never leaves the target approved or reports success.
-          if (pending !== null && typeof pending === 'object' && typeof pending.then === 'function') {
-            const stillMine = () => approved.get() === mine
-            return Promise.resolve(pending).then(() => {
-              if (disposed) return false
-              if (!stillMine()) return true
-              if (!shows(sessionId)) return restore()
-              if (opening === mine) opening = null
-              mark()
-              return true
-            }, () => {
-              if (disposed) return false
-              if (!stillMine()) return true
-              return restore()
-            })
-          }
-          if (!shows(sessionId)) return restore()
-          opening = null
-        }
-        mark()
-        return true
+        approvedProject.set(null)
+        return openApprovedTarget({
+          mine, sessionId,
+          isMine: () => approved.get() === mine,
+          restore: () => { approved.set(previous); approvedProject.set(previousProject) },
+        })
+      }
+      /**
+       * PS1/CUI2: show a Project session the owner chose from the Project strip/Home. `target` is the
+       * board's verified `{projectId, sessionId}` lookup (plus optional live name/icon); the page validates
+       * the reserved Project-session prefix, refuses main/Default/task/arbitrary/unlisted ids and records
+       * the approved Project target apart from `manager`. Only `ctx.uiWorkspace.openSession` is reused;
+       * a failed/superseded open restores the prior approval and returns false without falling back to main.
+       */
+      function openProjectSession(target) {
+        const projectId = target?.projectId
+        const sessionId = target?.sessionId
+        if (disposed || gate.get() !== GATE.protected) return false
+        const mainId = manager.get()
+        if (!nonblank(projectId) || projectId === PROJECT.defaultId || !nonblank(sessionId) || mainId === null || sessionId === mainId) return false
+        if (!sessionId.startsWith(PROJECT.sessionPrefix) || !listed(sessionId)) return false
+        const known = projectRecords.find((item) => item?.id === projectId)
+        if (known !== undefined && 'projectSessionId' in known && known.projectSessionId !== sessionId) return false
+        const previous = approved.get()
+        const previousProject = approvedProject.get()
+        const mine = Object.freeze({
+          projectId, sessionId,
+          name: nonblank(target?.name) ? target.name : (nonblank(known?.name) ? known.name : ''),
+          icon: PROJECT_ICONS.includes(target?.icon) ? target.icon : projectIconOf(known?.icon),
+        })
+        approved.set(null)
+        approvedProject.set(mine)
+        return openApprovedTarget({
+          mine, sessionId,
+          isMine: (generation) => generation === selectionGeneration && approvedProject.get()?.sessionId === sessionId,
+          restore: () => { approvedProject.set(previousProject); approved.set(previous) },
+        })
       }
       /** The first selection of a newly known manager; select() itself waits for protection. */
       function selectOnce() {
@@ -1895,11 +2079,31 @@ window.__ModuleLoader__.load({
       }
       /** Another Session or event source: its replies must not be classified with this boundary. */
       function invalidateHistory() {
-        cutover.set(null)
+        // Boundaries are per Session: drop only the watched session's boundary, never another's.
+        if (eventSourceTarget !== null) {
+          boundaries.set(eventSourceTarget, null)
+          loadedBoundaries.delete(eventSourceTarget)
+        }
         rereadHistory()
       }
+      /** Fetch one Project session's direct-reply boundary from the session route; fail closed to null. */
+      function ensureProjectBoundary(sessionId) {
+        if (disposed || !nonblank(sessionId) || loadedBoundaries.has(sessionId) || boundaryLookups.has(sessionId)) return
+        const lookup = requestSession(PAGE.read, abort.signal, sessionId).then(value => {
+          if (disposed) return
+          const known = boundaries.get(sessionId)
+          // Same row-10 rule as main: an unpublished (null) boundary for an already known Session keeps it.
+          boundaries.set(sessionId, value.boundary ?? (known?.sessionId === sessionId ? known : null))
+          loadedBoundaries.add(sessionId)
+        }, () => {
+          if (disposed) return
+          boundaries.set(sessionId, null)
+          loadedBoundaries.add(sessionId)
+        }).finally(() => { boundaryLookups.delete(sessionId) })
+        boundaryLookups.set(sessionId, lookup)
+      }
       function syncViewVisibility() {
-        const target = manager.get()
+        const target = conversationSession()
         const activePanel = ctx.layout.panelInfo?.getSnapshot?.()?.activePanelId ?? null
         const nextShown = target !== null && shows(target) && gate.get() === GATE.protected && activePanel === null
         if (nextShown && !chatShown) entrance.resetBaseline(target, eventSource)
@@ -1907,15 +2111,24 @@ window.__ModuleLoader__.load({
       }
       function markReady() {
         const target = manager.get()
-        watchHistory(target)
         const shown = target !== null && shows(target)
         if (shown) selectFailed.set(false)
         if (opening !== null && shows(opening.sessionId)) opening = null
         const view = viewOf()
-        if (view === PAGE.view.main && approved.get() !== null && opening === null) approved.set(null)
+        viewKind.set(view)
+        const projectTarget = approvedProject.get()
+        const historyTarget = view === PAGE.view.project && projectTarget !== null ? projectTarget.sessionId : target
+        watchHistory(historyTarget)
+        if (view === PAGE.view.main && opening === null) {
+          if (approved.get() !== null) approved.set(null)
+          if (projectTarget !== null) approvedProject.set(null)
+        }
+        if (view === PAGE.view.project && projectTarget !== null) ensureProjectBoundary(projectTarget.sessionId)
         const isReady = view !== PAGE.view.none && gate.get() === GATE.protected
         const root = document.documentElement
         root.toggleAttribute(PAGE.mainView, view === PAGE.view.main)
+        root.toggleAttribute(PAGE.projectView, view === PAGE.view.project)
+        syncPresentation()
         if (isReady !== root.hasAttribute(PAGE.ready)) {
           root.toggleAttribute(PAGE.reveal, isReady && !restoring)
           root.toggleAttribute(PAGE.ready, isReady)
@@ -1938,6 +2151,9 @@ window.__ModuleLoader__.load({
       function refresh(ensure = false) {
         if (disposed) return Promise.resolve()
         if (lookup) return ensure ? lookup.then(() => refresh(true)) : lookup
+        const currentProject = approvedProject.get()
+        // A focus/list refresh re-reads the active Project boundary too, never another session's.
+        if (currentProject !== null) loadedBoundaries.delete(currentProject.sessionId)
         const generation = historyGeneration
         lookup = requestSession(PAGE.read, abort.signal).then(value => {
           if (value.id !== null || !ensure || disposed) return value
@@ -1951,13 +2167,20 @@ window.__ModuleLoader__.load({
           // One frozen boundary per Session id (core's direct-reply.js): a null answer for the Session
           // whose boundary is already known means "not published yet" (the core row is still activating
           // after a reconnect), never "changed", so it must not hide the replies already shown (row 10).
-          const known = cutover.get()
-          cutover.set(value.boundary ?? (known?.sessionId === value.id ? known : null))
+          const known = boundaries.get(value.id)
+          boundaries.set(value.id, value.boundary ?? (known?.sessionId === value.id ? known : null))
           manager.set(value.id)
           answered.set(true)
           mark()
         }, () => {
-          if (!disposed && generation === historyGeneration) { lookupFailed.set(true); cutover.set(null); manager.set(null); answered.set(true); mark() }
+          if (!disposed && generation === historyGeneration) {
+            lookupFailed.set(true)
+            const current = manager.get()
+            if (current !== null) boundaries.set(current, null)
+            manager.set(null)
+            answered.set(true)
+            mark()
+          }
         }).finally(() => { lookup = null })
         return lookup
       }
@@ -1982,6 +2205,40 @@ window.__ModuleLoader__.load({
         if (Number.isSafeInteger(current.version) && Number.isSafeInteger(version) && version < current.version) return
         if (closed === current.closed && version === current.version && status === current.status) return
         approved.set(Object.freeze({ ...current, closed, ...(version === undefined ? {} : { version }), ...(status === undefined ? {} : { status }) }))
+      }
+      /**
+       * PS1/CUI2: live Project records from the board/frame update only the approved target's
+       * displayed name/icon; the verified session id never changes. A missing target Project or a
+       * different session binding fails closed (clears the approval) so stale conversation chrome is
+       * never shown as an approved Project.
+       */
+      function syncProjects(projects) {
+        const list = Array.isArray(projects) ? projects
+          : Array.isArray(projects?.projects) ? projects.projects
+            : projects !== null && typeof projects === 'object' && typeof projects.id === 'string' ? [projects] : null
+        if (list === null) return
+        projectRecords = list
+        const current = approvedProject.get()
+        if (current === null) return
+        const record = list.find((item) => item?.id === current.projectId)
+        // A missing Project fails closed (the conversation is no longer an approved Project). A
+        // record naming another session cannot replace the verified session, so it only updates
+        // the live display metadata below and leaves the approved session id untouched.
+        if (record === undefined) {
+          approvedProject.set(null)
+          if (opening !== null && opening.projectId === current.projectId) opening = null
+          mark()
+          return
+        }
+        const name = nonblank(record.name) ? record.name : current.name
+        const icon = projectIconOf(record.icon)
+        if (name === current.name && icon === current.icon) return
+        approvedProject.set(Object.freeze({ ...current, name, icon }))
+        syncPresentation()
+      }
+      /** The current approved non-main conversation target (Project or task), or null when none/main. */
+      function viewTarget() {
+        return approvedProject.get() ?? approved.get()
       }
       /** U13a: the first-message reopen committed; mark this approved target open with its new version/status. */
       function reopened(target, task) {
@@ -2016,6 +2273,9 @@ window.__ModuleLoader__.load({
         openTask,
         taskTarget: approved,
         syncTasks,
+        openProjectSession,
+        syncProjects,
+        viewTarget,
         reopened,
         dispose() {
           disposed = true
@@ -2027,10 +2287,22 @@ window.__ModuleLoader__.load({
           selectFailed.clear()
           answered.clear()
           ready.clear()
+          boundaryLookups.clear()
+          loadedBoundaries.clear()
+          boundaries.reset()
+          projectRecords = []
+          approved.set(null)
+          approvedProject.set(null)
           approved.clear()
+          approvedProject.clear()
+          viewKind.set(PAGE.view.none)
           document.documentElement.removeAttribute(PAGE.ready)
           document.documentElement.removeAttribute(PAGE.reveal)
           document.documentElement.removeAttribute(PAGE.mainView)
+          document.documentElement.removeAttribute(PAGE.projectView)
+          document.documentElement.removeAttribute(PROJECT.iconAttr)
+          document.documentElement.removeAttribute(PROJECT.senderAttr)
+          setRootStyle(document.documentElement, PROJECT.senderVar, null)
         },
       }
     }
@@ -2449,10 +2721,14 @@ window.__ModuleLoader__.load({
         own(brandTheme.clear)
         own(mountBrand(ctx, brandTheme))
         // Keep the host-selected replies separate from DSH’s native process rows.
-        const cutover = createCell(null)
+        const boundaries = createBoundaries()
         const manager = createCell(null)
+        const approvedProject = createCell(null)
+        const viewKind = createCell(PAGE.view.none)
         const entrance = createBubbleEntrance(ctx)
-        own(cutover.clear)
+        own(boundaries.clear)
+        own(approvedProject.clear)
+        own(viewKind.clear)
         own(entrance.dispose)
         own(ctx.uiConversation.events.register(messageDefinition()))
         own(ctx.slots.inject(MESSAGE.slot, () => ctx.slots.register({ name: MESSAGE.slot, key: WAKE_INPUT.kind,
@@ -2460,10 +2736,13 @@ window.__ModuleLoader__.load({
         own(ctx.uiConversation.events.register(hiddenInputDefinition()))
         own(ctx.uiConversation.events.register(wakeInputDefinition()))
         function ManagerMessage(props) {
-          const sessionId = useCell(manager)
-          const boundary = useCell(cutover)
+          const managerId = useCell(manager)
+          const projectTarget = useCell(approvedProject)
+          const activeView = useCell(viewKind)
+          const sessionId = conversationSessionOf(props.viewedSessionId, managerId, projectTarget, activeView)
+          const boundary = React.useSyncExternalStore(boundaries.subscribe, () => boundaries.get(sessionId))
           const { turn, phase, seq } = props.node.data
-          if (sessionId === null || ((phase === MESSAGE.phase.sent || props.viewedSessionId !== undefined)
+          if (managerId === null || sessionId === null || ((phase === MESSAGE.phase.sent || props.viewedSessionId !== undefined)
             && props.viewedSessionId !== sessionId)) return null
           // A successful settlement identifies itself; refreshing the cutoff for ambiguous legacy
           // calls and final markers must not temporarily hide a delivered send.
@@ -2476,7 +2755,7 @@ window.__ModuleLoader__.load({
         }
         own(ctx.slots.inject(MESSAGE.slot, () => ctx.slots.register({ name: MESSAGE.slot, key: MESSAGE.kind,
           locale: MESSAGE.locale, inject: viewedSessionId => ({ viewedSessionId }) }, ManagerMessage)))
-        own(mountChatVisibility(ctx, manager, entrance))
+        own(mountChatVisibility(ctx, manager, entrance, approvedProject))
         own(ctx.uiConversation.userText.register(answerEnvelopeRule))
         document.documentElement.setAttribute(PAGE.root, '')
         own(() => document.documentElement.removeAttribute(PAGE.root))
@@ -2484,14 +2763,18 @@ window.__ModuleLoader__.load({
         own(() => { manager.clear(); gate.clear() })
         const shortcuts = mountShortcuts(ctx, gate)
         own(shortcuts.dispose)
-        const session = mountSession(ctx, manager, gate, shortcuts, cutover, entrance)
+        const session = mountSession(ctx, manager, gate, shortcuts, boundaries, approvedProject, entrance, viewKind)
         own(session.dispose)
         // Stable across renders, so React subscribes once; LocaleRuntime methods need `this`.
         const locale = { subscribe: listener => ctx.locale.subscribe(listener), get: () => ctx.locale.getLocale() }
         // The task board's report entry asks the page for the verified target it may show (U13); the
         // page remains the only owner of DSH selection and of the approved-view projection. U13a adds
         // the live target sync and the closed-task first-send interception dock.
-        const viewService = Object.freeze({ openTask: target => session.openTask(target), syncTasks: tasks => session.syncTasks(tasks) })
+        const viewService = Object.freeze({
+          openTask: target => session.openTask(target), syncTasks: tasks => session.syncTasks(tasks),
+          openProjectSession: target => session.openProjectSession(target), syncProjects: projects => session.syncProjects(projects),
+          viewTarget: () => session.viewTarget(),
+        })
         const provide = typeof ctx.provide === 'function' ? ctx.provide.bind(ctx)
           : typeof ctx.reflect?.provide === 'function' ? (name, value) => ctx.reflect.provide(name, value) : null
         if (provide) own(provide(PAGE.service, viewService))
