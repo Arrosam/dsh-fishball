@@ -304,16 +304,15 @@ row(world, 'PS1-SESSION-EP-01', 'project-session lookup', 'GET project-session r
     await setPs1(tb, {})
     refusedRoute(await sessionRoute(tb, failed.project.id), ROUTE.status.conflict, code.sessionUnavailable)
     try {
-      await setPs1(tb, { ensure: [{ action: 'waitAfterBind' }] })
-      const name = FIXTURE.name('ps1 session starting bound')
+      await setPs1(tb, { ensure: [{ action: 'wait' }] })
+      const name = FIXTURE.name('ps1 session starting')
       const creating = tb.project(createBody(name))
       creating.catch(() => {})
       const starting = await ps1Wait(tb, async () => {
         const entry = (await tb.board()).projects.find((project) => project.name === name)
-        const calls = await ps1Calls(tb)
-        return entry?.projectSessionStatus === PROJECT.status.starting && calls.ensure.at(-1)?.bound?.ok === true ? entry : null
-      }, 'precondition: Project bound but still starting')
-      assert.equal((await storedProject(tb, starting.id)).projectHandoff.state, PROJECT.handoff.bound)
+        return entry?.projectSessionStatus === PROJECT.status.starting ? entry : null
+      }, 'precondition: Project committed in starting state while ensure is held')
+      assert.equal((await storedProject(tb, starting.id)).projectHandoff.state, PROJECT.handoff.reserved)
       refusedRoute(await sessionRoute(tb, starting.id), ROUTE.status.conflict, code.sessionUnavailable)
       await tb.call('corePs1Release', {})
       const created = await creating

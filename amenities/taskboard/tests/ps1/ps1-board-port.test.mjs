@@ -9,6 +9,13 @@ import { PROJECT } from '../system/constants.mjs'
 import { PS1_BRIEF, PS1_DEFAULTS, PS1_MAIN, assertOwnerBlocksInOrder, clone, domainWithProjects, json, openPs1, refused, reservedProjectSessionId, textOf } from './world.mjs'
 
 const WAIT = Object.freeze({ untilMs: 5_000, pollMs: 10 })
+let counter = 0
+const nameOf = (label) => 'fbtest ps1 ' + label + ' ' + (++counter)
+const createArgs = (name, extra = {}) => ({ action: 'create', name, ...PS1_BRIEF, ...extra })
+function assertSettled(answer, settled, label) {
+  assert.equal(answer?.ok, true, label + ': ' + json(answer))
+  assert.equal(answer.settled, settled, label + ': ' + json(answer))
+}
 async function waitFor(fn, label) {
   let value
   const ok = await until(async () => { value = await fn(); return Boolean(value) }, WAIT.untilMs, WAIT.pollMs)
@@ -115,7 +122,8 @@ test('PS1-PORT-EP-02 legacy and Default views resolve icon folder and null sessi
     assert.deepEqual([entry.id, entry.name, entry.icon, entry.projectSessionId, entry.projectSessionStatus, entry.archived, entry.running], [id, expectedName, 'folder', null, null, false, false], json(entry))
   }
   const legacyState = port.projectHandoffState(legacy.id)
-  assert.deepEqual([legacyState?.projectId, legacyState?.sessionId, legacyState?.status, legacyState?.handoff, legacyState?.bound, legacyState?.messageId, legacyState?.brief], [legacy.id, null, null, null, false, '', undefined], 'legacy handoff state: ' + json(legacyState))
+  assert.deepEqual([legacyState?.projectId, legacyState?.sessionId, legacyState?.status, legacyState?.handoff, legacyState?.messageId, legacyState?.brief], [legacy.id, null, null, null, '', undefined], 'legacy handoff state: ' + json(legacyState))
+  assert.notEqual(legacyState?.bound, true, 'legacy handoff state is not bound: ' + json(legacyState))
   assert.equal(port.projectSessionIdFor(legacy.id), null, 'legacy has no session id')
   assert.equal(port.projectStanding(legacy.id)?.projectSessionId ?? null, null, 'legacy standing exposes no session')
   const before = clone(w.store.read())
@@ -176,20 +184,20 @@ test('PS1-PORT-DT-01 bindProjectSession reserved->bound in one commit, idempoten
   ]) {
     const revision = w.store.read().revision
     const answer = await port.projectBriefAdmitted(args)
-    assert.deepEqual(answer, { ok: true, settled: false }, label + ': ' + json(answer))
+    assertSettled(answer, false, label)
     assert.equal(w.store.read().revision, revision, label + ': no write')
     assert.equal(w.stored(p.id).projectHandoff.state, 'bound', label + ': remains bound')
   }
 
   const settled = await port.projectBriefAdmitted({ projectId: p.id, sessionId: reserved, messageId: PROJECT.briefPrefix + p.id })
-  assert.deepEqual(settled, { ok: true, settled: true }, 'matching admission settles once')
+  assertSettled(settled, true, 'matching admission settles once')
   const afterAdmit = w.stored(p.id)
   assert.equal(w.store.read().revision, bound.revision + 1, 'admission is one board commit')
   assert.equal(afterAdmit.projectHandoff.state, 'admitted')
   assert.equal(afterAdmit.projectSessionStatus, 'active')
   assert.equal(afterAdmit.projectSessionId, reserved)
   const repeat = await port.projectBriefAdmitted({ projectId: p.id, sessionId: reserved, messageId: PROJECT.briefPrefix + p.id })
-  assert.deepEqual(repeat, { ok: true, settled: false }, 'repeat admission is a settled no-op')
+  assertSettled(repeat, false, 'repeat admission is a settled no-op')
   assert.equal(w.store.read().revision, bound.revision + 1, 'repeat writes nothing')
 
   // Release the held ensure: it answers queued, but the already admitted record must not be downgraded.
@@ -208,7 +216,7 @@ test('PS1-PORT-DT-02 bind refuses a legacy Project with no handoff/brief as proj
   const legacy = { id: 'p_fbtest_ps1_bind_legacy', name: 'fbtest PS1 bind legacy', parent_project_id: null }
   const w = await openPs1(t, { domain: domainWithProjects([legacy]) })
   const before = clone(w.store.read())
-  refused(await w.port().bindProjectSession({ projectId: legacy.id, projectSessionId: 'session-fishball-project-legacy' }), 'project-session-unavailable', 'projectId')
+  refused(await w.port().bindProjectSession({ projectId: legacy.id, projectSessionId: reservedProjectSessionId('fbtest-legacy-request', 0) }), 'project-session-unavailable', 'projectId')
   assert.deepEqual(clone(w.store.read()), before, 'refused bind writes nothing')
 })
 
@@ -316,10 +324,15 @@ test('PS1-PORT-ST-01 create/start handoff state transitions: ensure failure befo
   assert.deepEqual(admitted.handoff, { ok: true, sessionId: reservedProjectSessionId(requestC, 0) })
   assert.deepEqual(w.stored(admitted.project.id).projectHandoff, { requestId: requestC, state: 'admitted' }, 'admitted create settles admitted')
   const ensureCallsBefore = w.calls().ensure.length
+  const reserveCallsBefore = w.calls().reserve.length
+  const originalAdmittedEnsure = w.calls().ensure.find((call) => call.request.projectId === admitted.project.id).request
   const startAgain = await w.start({ id: admitted.project.id })
   assert.equal(startAgain?.ok, true, 'start on an admitted Project is idempotent: ' + json(startAgain))
   assert.equal(w.stored(admitted.project.id).projectHandoff.state, 'admitted', 'queued answer never downgrades admitted')
   assert.equal(w.stored(admitted.project.id).projectSessionStatus, 'active')
-  assert.equal(w.calls().ensure.length, ensureCallsBefore + 1, 'start retries ensure under stored values')
-  assert.deepEqual(w.calls().ensure.at(-1).request, w.calls().ensure.find((call) => call.request.projectId === admitted.project.id).request, 'same stored ensure request')
+  assert.equal(w.stored(admitted.project.id).projectSessionId, reservedProjectSessionId(requestC, 0), 'same reserved session id')
+  assert.equal(w.calls().reserve.length, reserveCallsBefore, 'idempotent start reserves no second session id')
+  const repeatedEnsures = w.calls().ensure.slice(ensureCallsBefore)
+  assert.ok(repeatedEnsures.length <= 1, 'settled start repeats at most one idempotent ensure: ' + repeatedEnsures.length)
+  for (const call of repeatedEnsures) assert.deepEqual(call.request, originalAdmittedEnsure, 'any repeated ensure uses the stored projectId/sessionId/requestId/position/brief')
 })

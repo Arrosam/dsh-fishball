@@ -5,6 +5,7 @@
 import { answer, json } from '../v4-support.mjs'
 import { memoryDomain, openBoard } from '../s04a/world.mjs'
 import { emptyDoc } from '../../src/store.js'
+import { bindProjectRuntime } from '../../src/project-handoff.js'
 import { projectSessionsDouble, projectSessionsState, reservedProjectSessionId } from './fake-project-sessions.mjs'
 
 export { json, memoryDomain, reservedProjectSessionId }
@@ -55,9 +56,18 @@ export function ps1FakeCore({ main = PS1_MAIN } = {}) {
 export async function openPs1(t, { core = ps1FakeCore(), domain = memoryDomain(), clock = { at: 1_000 } } = {}) {
   const board = await openBoard(t, domain, core, clock)
   const { service, store } = board
+  // PS1: the board's Project-session methods live on service.projectPort (TB1 keeps service.taskPort's task methods).
+  const projectPort = service.projectPort ?? service.taskPort
+  core.state.port = projectPort
+  // TB1 keeps service.js frozen: project-service/project-handoff read core through the runtime resolver routes bind.
+  bindProjectRuntime({
+    core: () => core.instance,
+    agents: () => ({ get: () => undefined }),
+    archivedIds: () => [...core.ps1.archived],
+  })
   const w = {
     ...board, core, domain, service, store,
-    port: () => service.taskPort,
+    port: () => service.projectPort ?? service.taskPort,
     project: (args, options) => answer(() => service.project(args, options)),
     start: (args, options) => answer(() => service.project({ action: 'start', ...args }, options)),
     create: (name, extra = {}, options) => answer(() => service.project({ action: 'create', name, ...PS1_BRIEF, ...extra }, options)),

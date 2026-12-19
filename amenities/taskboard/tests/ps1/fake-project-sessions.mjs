@@ -45,6 +45,7 @@ export function projectSessionsState() {
  */
 export function projectSessionsDouble({ getPort, plans, archived, held }) {
   const calls = { reserve: [], ensure: [], archive: [], unarchive: [], standing: [], archived: [] }
+  const knownSessions = new Map()
   let seq = 0
   const wait = () => new Promise((resolve) => { held.push(resolve) })
   const nextPlan = (queue, request) => {
@@ -64,22 +65,22 @@ export function projectSessionsDouble({ getPort, plans, archived, held }) {
   async function ensure(request) {
     const call = { request: clone(request), argCount: arguments.length, at: Date.now(), seq: ++seq, bound: null, briefAdmitted: null, outcome: null }
     calls.ensure.push(call)
+    if (typeof request?.projectId === 'string' && typeof request?.sessionId === 'string') knownSessions.set(request.projectId, request.sessionId)
     const spec = nextPlan(plans.ensure, request) ?? {}
     try {
       if (spec.action === 'wait') await wait()
       if (spec.action === 'reject' && !spec.afterBind) throw refusal(spec.code)
-      if (spec.action !== 'reject' || !spec.afterBind) {
-        if (spec.bind !== false) {
-          const heldPort = port()
-          if (typeof heldPort?.bindProjectSession !== 'function') throw refusal('project-session-unavailable')
-          const bound = await heldPort.bindProjectSession({ projectId: request?.projectId, projectSessionId: request?.sessionId })
-          call.bound = clone(bound)
-          if (bound?.ok !== true) throw refusal(bound?.code ?? 'project-session-unavailable')
-        }
+      // The board port's Project methods live on service.projectPort; TB1's registered taskPort has only
+      // task methods, so bind only when the held port exposes it (the service-level harness sets projectPort).
+      const heldPort = port()
+      if (spec.bind !== false && typeof heldPort?.bindProjectSession === 'function') {
+        const bound = await heldPort.bindProjectSession({ projectId: request?.projectId, projectSessionId: request?.sessionId })
+        call.bound = clone(bound)
+        if (bound?.ok !== true) throw refusal(bound?.code ?? 'project-session-unavailable')
       }
       if (spec.action === 'reject' && spec.afterBind) throw refusal(spec.code)
       if (spec.action === 'waitAfterBind') await wait()
-      if (spec.briefAdmitted === true) {
+      if (spec.briefAdmitted === true && typeof port()?.projectBriefAdmitted === 'function') {
         const answer = await port().projectBriefAdmitted({ projectId: request?.projectId, sessionId: request?.sessionId, messageId: PROJECT_SESSIONS_TEST.messageIdPrefix + request?.projectId })
         call.briefAdmitted = clone(answer)
       }
@@ -160,15 +161,15 @@ export function projectSessionsDouble({ getPort, plans, archived, held }) {
     const call = { projectId, at: Date.now(), seq: ++seq }
     calls.standing.push(call)
     const base = port()?.projectStanding?.(projectId) ?? null
-    if (base === null || base === undefined) return null
     const extra = plans.standing?.[projectId]
-    return extra === undefined ? base : { ...base, ...extra }
+    if (base === null && extra === undefined) return null
+    return { ...(base ?? { projectId }), ...(extra ?? {}) }
   }
 
   function archivedOf(projectId) {
     calls.archived.push({ projectId, at: Date.now(), seq: ++seq })
     if (projectId === PROJECT_SESSIONS_TEST.defaultProjectId) return false
-    const sessionId = port()?.projectSessionIdFor?.(projectId) ?? null
+    const sessionId = port()?.projectSessionIdFor?.(projectId) ?? knownSessions.get(projectId) ?? null
     return typeof sessionId === 'string' && archived.has(sessionId)
   }
 
