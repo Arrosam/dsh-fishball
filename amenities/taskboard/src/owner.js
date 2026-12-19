@@ -252,9 +252,9 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
     const feedback = args.feedback === undefined ? undefined : taskText(args.feedback, REVIEW.feedback, 'feedback')
     const step = stepReviewOf(board.read().tasks.find((task) => task.id === args.taskId), args.reviewId)
     // Not a task close: Fishball hears it once, as information; the gate or completion wakes it.
-    if (step) return ownerClose(OWNER_CLOSE.approveStep, args, { action: REVIEW.step.approved, detail: REVIEW.step.approvedDetail(step), stepId: step.id, feedback, wake: false })
+    if (step) return ownerClose(OWNER_CLOSE.approveStep, args, { action: REVIEW.step.approved, detail: REVIEW.step.approvedDetail(step), stepId: step.id, feedback, wake: false, manager: true })
     // Manager-level completion: recordDecision addresses it to the task's owning Project (p_default -> main at call time).
-    return ownerClose(OWNER_CLOSE.approve, args, { action: REVIEW.approved, detail: REVIEW.approvedDetail, feedback, closed: true })
+    return ownerClose(OWNER_CLOSE.approve, args, { action: REVIEW.approved, detail: REVIEW.approvedDetail, feedback, closed: true, manager: true })
   }
 
   /**
@@ -262,7 +262,7 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
    * stay attached. The instruction's fact is keyed by this review (`owner:<reviewId>`), so a refiled review is a new
    * decision and this one's id is then refused (decisionRefusal) and queues nothing. Split task L02: a task with its own
    * Session is told alone (FACT_RECIPIENT.task: core's queue for that Session; main gets no wake); a task without one
-   * tells its owning Project manager (PS1 factAddress), as its work returns do (W03).
+   * tells its owning Project manager (PS1 factAddress).
    */
   async function sendBack(body) {
     const args = ownerArgs(body, false)

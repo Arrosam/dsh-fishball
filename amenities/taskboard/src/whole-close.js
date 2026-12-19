@@ -27,7 +27,7 @@ export const ownerApproveIntent = (args, decision) => Object.freeze({
   kind: CLOSE_SOURCE.ownerApprove, taskId: args.taskId, expectedVersion: args.expectedVersion, reviewId: args.reviewId,
   decision: Object.freeze({
     action: decision.action, detail: decision.detail, feedback: decision.feedback,
-    closed: decision.closed, recipient: decision.recipient,
+    closed: decision.closed,
   }),
 })
 /** Only the fields the update tool validated; undefined arguments are omitted as JSON persistence omits them. */
@@ -46,8 +46,10 @@ export const toolUpdateIntent = (args) => Object.freeze({
 export function recordDecision(doc, { taskId, reviewId }, { action, detail, feedback, wake = true, ...cause }, at) {
   const task = doc.tasks.find((item) => item.id === taskId)
   const next = withActivity(doc, taskId, ACTIVITY.review, feedback === undefined ? action : action + ': ' + feedback, at)
-  const { recipient, projectId, ...rest } = cause
-  const managerLevel = rest.closed === true || (wake === false && rest.stepId !== undefined)
+  const { recipient, projectId, manager, ...rest } = cause
+  // Callers name manager-level review facts explicitly (final completion, step-approval information); a recovered
+  // close's intent predates the marker but is always a completion (closed:true).
+  const managerLevel = manager === true || rest.closed === true
   const address = managerLevel ? managerAddress(task) : {
     ...(recipient === undefined ? {} : { recipient }),
     ...(projectId === undefined ? {} : { projectId }),

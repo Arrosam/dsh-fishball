@@ -40,5 +40,7 @@ export const SCHEDULE = Object.freeze({
   pollMs: 15000,
   /** Only for failed durable publication of source facts, never for delivery. */
   notifyRetry: Object.freeze({ firstMs: 5_000, maxMs: 300_000, factor: 2 }),
+  /** Publisher key parts: Project facts group per record stamp (projectId + taskId), never one task's stamp for another. */
+  group: Object.freeze({ project: '|project', separator: ':' }),
   factFailed: 'Task Board could not persist or publish a source fact (%s)',
 })

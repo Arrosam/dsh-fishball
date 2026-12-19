@@ -303,6 +303,7 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn }, turn
       } else if (unit === task && followsSteps(task) && !wake.owner) {
         delete wake.edge
         delete wake.recipient
+        delete wake.projectId
       }
       if (wake.edge && run !== undefined) wake.run = run
       if (Object.keys(wake).length) wakes[id] = wake
@@ -346,8 +347,9 @@ export function withMovedTaskFacts(doc, taskId, fromProjectId, at, issue = newId
       nextFacts[id] = fact
       continue
     }
-    // A manager-addressed owner instruction still stands (its wake edge/latest was not settled): follow the task.
-    if (fact.instruction === true && !fact.closed) {
+    // A manager-addressed owner instruction or non-waking Project context still stands: follow the task. Only
+    // waking manager facts of the old Project are withdrawn; the destination move fact replaces them.
+    if ((fact.instruction === true || fact.wake === false) && !fact.closed) {
       const moved = { ...fact, ...address }
       nextFacts[id] = moved
       if (!isDeepStrictEqual(moved, fact)) changed = true
@@ -413,6 +415,9 @@ export function withMovedTaskFacts(doc, taskId, fromProjectId, at, issue = newId
 function projection(doc, { stateOf, held, stopping }, available) {
   const holds = held(doc)
   const tasks = new Map(doc.tasks.map((task) => [task.id, { task, sessions: workersOf(doc, task, stateOf) }]))
+  /** A whole-task close journal (or deletion claim) still in flight holds the task as closing; a step close does not. */
+  const wholeTaskClosing = (taskId) => claimOf(doc)?.tasks.has(taskId) === true
+    || [doc.closing, ...(Array.isArray(doc.closings) ? doc.closings : [])].some((closing) => closing?.taskId === taskId && closing.step !== true)
   const stopped = new Set(doc.tasks.filter((task) => hasTaskSession(task) && isStopped(doc, task.id)).map((task) => task.taskSessionId))
   // Only what would wake a stopped task is held: its context (the stop notice above all) still rides its next input.
   const laneHeld = (record) => record.target?.sessionId !== undefined && !isContext(record)
@@ -430,7 +435,9 @@ function projection(doc, { stateOf, held, stopping }, available) {
     // also makes a move/context/instruction fact obsolete (only the final completion fact below applies to a done task).
     if (ref.projectId !== undefined && task.project_id !== ref.projectId) return undefined
     if (ref.closed) return task.status === STATUS.done && wake?.approval === key ? { ref, task, ready: open } : undefined
-    if (ref.projectId !== undefined && (isClosed(task) || holds.has(taskId))) return undefined
+    // A closed or whole-task-closing task can never take a non-completion Project fact. A step close (or any other
+    // transient scheduler hold on an open task) is not obsolescence: the hold rules below keep the fact pending.
+    if (ref.projectId !== undefined && (isClosed(task) || wholeTaskClosing(taskId))) return undefined
     if (ref.instruction) {
       const unit = unitOf(task, ref.stepId)
       if (wake?.latest && wake.latest !== key) return undefined
@@ -656,6 +663,7 @@ function publisher({ store, manager, enqueueForTask, enqueueForProject, warn, se
   function publish(doc) {
     if (closed) return
     const groups = new Map()
+    const stale = []
     for (const item of Object.values(doc.facts)) {
       if (busy.has(item.noticeId) || failed.has(item.noticeId)) continue
       // L04: a final approval's durable completion fact stays unpublished until its own close is fully recorded
@@ -663,15 +671,37 @@ function publisher({ store, manager, enqueueForTask, enqueueForProject, warn, se
       // completion, even when another task's close has since replaced doc.closing; recovery (L09) settles it under
       // this original key.
       if (item[COMPLETION.pending] === true) continue
+      // A queued Project fact whose task already moved away (or vanished) is stale: never hand it to the old lane,
+      // even in the transitional p_default-without-enqueueForProject fallback that has no core delivery stamp.
+      if (item.recipient === FACT_RECIPIENT.project && item.projectId && item.taskIds?.length
+        && doc.tasks.some((task) => task.id === item.taskIds[0] && task.project_id !== item.projectId)) {
+        stale.push(item.noticeId)
+        continue
+      }
       busy.add(item.noticeId)
       // Project facts are grouped per record stamp (projectId + taskId) so one stamped taskId is never applied to
       // another task's event on a shared Project turn end. Main/legacy grouping is unchanged.
-      const stamp = item.recipient === FACT_RECIPIENT.project ? `|project:${item.projectId ?? ''}:${item.taskIds?.[0] ?? ''}` : ''
+      const stamp = item.recipient === FACT_RECIPIENT.project
+        ? [SCHEDULE.group.project, item.projectId ?? '', item.taskIds?.[0] ?? ''].join(SCHEDULE.group.separator) : ''
       const id = (item.turn ?? item.noticeId) + stamp
       if (!groups.has(id)) groups.set(id, [])
       groups.get(id).push(item)
     }
     for (const group of groups.values()) void send(group)
+    if (stale.length > 0 && store.canWrite()) void store.change((current) => {
+      const facts = { ...current.facts }
+      let removed = false
+      for (const id of stale) {
+        const fact = facts[id]
+        if (!fact) continue
+        const task = current.tasks.find((item) => item.id === fact.taskIds?.[0])
+        if (task !== undefined && task.project_id !== fact.projectId) {
+          delete facts[id]
+          removed = true
+        }
+      }
+      return removed ? { doc: { ...current, facts } } : {}
+    }).catch(warn)
   }
   return { publish, close() { closed = true; clearTimer(timer) } }
 }
