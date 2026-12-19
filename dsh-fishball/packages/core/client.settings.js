@@ -5,7 +5,7 @@
  *
  * The settings redesign (docs/design/settings-redesign, approved 2026-12-06; contracts in IMPLEMENTATION.md):
  * one page, the same in both hosts (Fishball → Settings → Fishball, and Plugins → fishball-core), as five tabs:
- * - General: Fishball's model and effort, the sidebar logo with its live preview, the identity (name, id);
+ * - General: the DSH default model and effort Fishball follows, the sidebar logo with its live preview, the identity (name, id);
  * - Connections: the DSH targets (MULTI-1: add, per target its URL, its own write-only token, Connect / Cancel /
  *   Retry, Remove; a URL change to another endpoint and a removal ask first, Q07), in a hosted child the Exposed
  *   URL with its Test and the Fishball port, the quick access URL and the client metadata URL, and the bounds on a
@@ -56,7 +56,6 @@ window.__ModuleLoader__.load({
       connectState: Object.freeze({ needsConfiguration: 'needs-configuration', needsAuthorization: 'needs-authorization', authorizing: 'authorizing', authorized: 'authorized', failed: 'failed' }),
       configuration: Object.freeze(['metadata-url-missing', 'metadata-url-not-https', 'metadata-url-root-path', 'not-a-connector', 'web-callback-insecure']),
       path: Object.freeze({
-        model: Object.freeze(['model']),
         clientMetadataUrl: Object.freeze(['connect', 'clientMetadataUrl']),
         identityName: Object.freeze(['identity', 'name']),
         identityId: Object.freeze(['identity', 'id']),
@@ -83,6 +82,8 @@ window.__ModuleLoader__.load({
       }),
       brand: Object.freeze({ default: 'fishball', style: Object.freeze({ fishball: 'fishball', deepseek: 'deepseek' }) }),
       exposure: Object.freeze({ test: 'api/fishball/exposure/test' }),
+      /** DSH's own default-model settings row (dsh-base row id `agent-default-model`); Fishball follows it. */
+      defaultModel: Object.freeze({ namespace: 'agent-default-model', fields: Object.freeze({ provider: 'provider', model: 'model', reasoningEffort: 'reasoningEffort' }) }),
       hosted: Object.freeze({
         namespace: 'dsh-instance-child', launch: 'api/dsh-instance-child/launch', restart: 'api/dsh-instance-child/restart',
         // The launch answer's field naming the --trusted-host this start passed, and the restart refusals with shipped words.
@@ -169,7 +170,6 @@ window.__ModuleLoader__.load({
       'config.not-a-connector': 'The target is not a DSH connector.',
       'config.web-callback-insecure': 'Connect from this address needs https.',
       'config.unknown': 'Connect needs configuration ({code}).',
-      modelDefault: 'This DSH\'s default model',
       // dsh-instance's shipped restart refusals (client.status.js), restated: the child's restart route answers the same codes.
       'restartRefused.busy': 'A Fishball plugin change is still running. Wait for it, then restart.',
       'restartRefused.recovery-required': 'A failed plugin update left Fishball\'s plugin files unverified. Use Check for updates on Plugins → Fishball first.',
@@ -199,7 +199,6 @@ window.__ModuleLoader__.load({
       'config.not-a-connector': '目标不是 DSH connector。',
       'config.web-callback-insecure': '从这个地址使用 Connect 需要 https。',
       'config.unknown': 'Connect 需要先完成配置（{code}）。',
-      modelDefault: '此 DSH 的默认模型',
       'restartRefused.busy': 'Fishball 插件更改仍在进行。请等它结束后再重启。',
       'restartRefused.recovery-required': '一次失败的插件更新使 Fishball 的插件文件处于未验证状态。请先在“插件 → Fishball”中使用“检查更新”。',
       brandFishball: 'Fishball', brandDeepseek: 'DeepSeek',
@@ -352,26 +351,31 @@ window.__ModuleLoader__.load({
 
     // ---------------------------------------------------------------- the page
 
-    /** Everything a card needs: the kit, words, the form and its state. */
-    function useCardContext(ctx, kit, t) {
-      const form = ctx.configForms.get(SHARED.namespace)
+    /** One DSH settings form, its values and card state; `write` saves nested paths through DSH at once. */
+    function useConfigForm(ctx, kit, namespace) {
+      const form = React.useMemo(() => ctx.configForms.get(namespace), [ctx, namespace])
       const snapshot = useForm(form)
       const state = kit.formCardState(snapshot)
       /** Writes several nested paths in one save; true when DSH accepted them. */
       const write = async (ops) => {
         try { return Boolean(await form.mutate(ops)) } catch { return false }
       }
-      return { ctx, kit, t, form, value: snapshot.value ?? {}, state, disabled: state !== undefined, write }
+      return { form, value: snapshot.value ?? {}, state, disabled: state !== undefined, write }
     }
 
-    /** A card whose control saves at once, with its ✓ Saved and a failed-save line. */
-    function useImmediate(card) {
+    /** Everything a card needs: the kit, words, the form and its state. */
+    function useCardContext(ctx, kit, t) {
+      return { ctx, kit, t, ...useConfigForm(ctx, kit, SHARED.namespace) }
+    }
+
+    /** A card whose control saves at once, with its ✓ Saved and a failed-save line; `write` defaults to the card's own form. */
+    function useImmediate(card, write = card.write) {
       const [saved, flash] = card.kit.useSavedFlash()
       const [accepted, setAccepted] = React.useState(null)
       const save = async (ops) => {
         // A second save can start before the previous Saved flash expires.
         setAccepted(null)
-        const ok = await card.write(ops)
+        const ok = await write(ops)
         setAccepted(ok)
         if (ok) flash()
         return ok
@@ -396,12 +400,27 @@ window.__ModuleLoader__.load({
 
     // ---- General
 
+    /** DSH's saved default selection as the model control's value, or undefined when incomplete. */
+    function modelSelection(value) {
+      const F = SHARED.defaultModel.fields
+      if (!isObject(value) || typeof value[F.provider] !== 'string' || value[F.provider] === ''
+        || typeof value[F.model] !== 'string' || value[F.model] === '') return undefined
+      return { provider: value[F.provider], model: value[F.model],
+        ...(typeof value[F.reasoningEffort] === 'string' && value[F.reasoningEffort] !== '' ? { reasoningEffort: value[F.reasoningEffort] } : {}) }
+    }
+
     function ModelCard({ card }) {
-      const { kit, t } = card
-      const immediate = useImmediate(card)
-      return h(kit.Card, { k: 'fb.card.model', state: card.state, saved: immediate.saved },
-        h(kit.ModelRows, { k: 'fb.model', effortKey: 'fb.effort', value: at(card.value, SHARED.path.model), unsetLabel: t('modelDefault'), disabled: card.disabled,
-          onChange: (selection) => void immediate.save([op(SHARED.path.model, selection)]) }),
+      const { ctx, kit, t } = card
+      const model = useConfigForm(ctx, kit, SHARED.defaultModel.namespace)
+      const immediate = useImmediate({ kit, t, write: model.write })
+      const save = (selection) => {
+        const F = SHARED.defaultModel.fields
+        return immediate.save([op([F.provider], selection.provider), op([F.model], selection.model), op([F.reasoningEffort], selection.reasoningEffort)])
+      }
+      const state = model.state ?? card.state
+      return h(kit.Card, { k: 'fb.card.model', state, saved: immediate.saved },
+        h(kit.ModelRows, { k: 'fb.model', effortKey: 'fb.effort', value: modelSelection(model.value), disabled: model.disabled || card.disabled,
+          onChange: (selection) => { if (selection !== undefined) void save(selection) } }),
         immediate.error)
     }
 

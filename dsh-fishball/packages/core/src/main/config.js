@@ -1,17 +1,16 @@
 /**
- * The main row's settings (F-WIRE; F-SETTINGS `SETTINGS`, K3a `CONNECT.setting`, `FISHBALL_MODEL`).
+ * The main row's settings (F-WIRE; F-SETTINGS `SETTINGS`, K3a `CONNECT.setting`).
  * Settings are volatile:
  * saves from core's settings page or instance onboarding take effect without a restart. DSH's
  * loader commits a volatile-only change into the running fiber's references and emits
  * `loader/volatile-update` (cordis-plugin-loader, both SDKs), and the row reads each value live
  * through `valueAt`. The nested shape is the one every design text uses
- * (`connect.clientMetadataUrl`, `identity.id`, `identity.name`, `model`). MULTI-1 removed
+ * (`connect.clientMetadataUrl`, `identity.id`, `identity.name`). MULTI-1 removed
  * `target.url`: the targets are core's own records (src/targets/), added on the settings page.
  *
- * `model`'s fields are optional in the schema: an absent `model` must parse (it means "this DSH's
- * default model"), and schemastery applies an object's required fields to an absent value too.
- * Whether a stored selection is complete and routable is the manager session's rule
- * (src/manager/session.js), which reads an incomplete one as unset.
+ * Fishball's model is not a setting here: it always follows this DSH's current default model through
+ * DSH's `agentDefaultModel` service (src/model/selection.js). An old `model` value stored in the row
+ * is an unknown key, kept by DSH and never read.
  *
  * LOGO-BUTTON: `brandStyle` is the sidebar logo's theme, a plain top-level field because DSH's
  * config form writes a scalar field by name (core's settings page's control uses
@@ -53,7 +52,6 @@ export const Config = Schema.object({
   connect: Schema.object({ clientMetadataUrl: text() }),
   identity: Schema.object({ id: text(), name: text() }),
   [QUICK_ACCESS_FIELD]: text(),
-  model: Schema.object({ provider: Schema.string(), model: Schema.string(), reasoningEffort: Schema.string() }).volatile(),
   // An invalid stored value is presentation, not a reason to abort core's startup.
   [SEAM_BRAND.setting]: Schema.string().loose().volatile(),
   // HIGH-RISK: a malformed stored value reads as the default (on, `loose`): a safety switch fails

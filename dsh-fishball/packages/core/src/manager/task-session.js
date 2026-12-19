@@ -30,6 +30,7 @@ import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
+import { defaultModelOf } from '../model/selection.js'
 import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 import { isTaskId } from './roles.js'
 import { TASK_BRIEF } from '../../contracts/constants.js'
@@ -53,7 +54,7 @@ export const TASK_SESSION = Object.freeze({
    * `<home>/fishball/tasks/<taskId>`. A new caller must keep the cwd per task.
    */
   sandbox: 'workspace-write',
-  services: Object.freeze({ agents: 'agents', agentPresets: 'agentPresets', defaultModel: 'agentDefaultModel', fs: 'fs' }),
+  services: Object.freeze({ agents: 'agents', agentPresets: 'agentPresets', fs: 'fs' }),
   /** The same code a handoff answers without a binding port (contracts TASK_BRIEF): one task-session refusal. */
   error: Object.freeze({ unavailable: TASK_BRIEF.refusal.unavailable }),
   message: Object.freeze({
@@ -153,11 +154,10 @@ function taskSessionFactory(ctx, options) {
    * cover a composition without that setup.
    */
   function followDefault() {
-    const current = () => ctx.get(TASK_SESSION.services.defaultModel)?.currentSelection()
     return {
-      get provider() { return current()?.provider },
-      get model() { return current()?.model },
-      get reasoningEffort() { return current()?.reasoningEffort },
+      get provider() { return defaultModelOf(ctx)?.provider },
+      get model() { return defaultModelOf(ctx)?.model },
+      get reasoningEffort() { return defaultModelOf(ctx)?.reasoningEffort },
     }
   }
 

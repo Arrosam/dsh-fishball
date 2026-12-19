@@ -81,7 +81,7 @@ window.__ModuleLoader__.load({
     const COPY = {
       en: {
         "l.fb.general": "General",
-        "p.fb.general": "Fishball's model, sidebar logo and the identity it shows to each DSH.",
+        "p.fb.general": "The DSH default model Fishball follows, sidebar logo and the identity it shows to each DSH.",
         "l.fb.connections": "Connections",
         "p.fb.connections": "The DSHs Fishball manages, how it signs in, and how they open Fishball.",
         "l.fb.approvals": "Approvals & wake",
@@ -102,8 +102,8 @@ window.__ModuleLoader__.load({
         "p.cn.advanced": "Approval page, phone pairing, safety limits, and the adapter for other DSHs' connectors.",
         "l.cn.about": "About",
         "p.cn.about": "Version, components and the package README.",
-        "l.fb.card.model": "Fishball's model",
-        "p.fb.card.model": "The model Fishball's own session thinks with.",
+        "l.fb.card.model": "DSH default model",
+        "p.fb.card.model": "The default model of the DSH Fishball runs in; Fishball always follows it.",
         "l.fb.card.logo": "Sidebar logo",
         "p.fb.card.logo": "How Fishball's logo looks in the sidebar. Looks only.",
         "l.fb.card.identity": "Identity",
@@ -148,7 +148,7 @@ window.__ModuleLoader__.load({
         "l.cn.card.adapter": "Adapter",
         "p.cn.card.adapter": "Lets this DSH sign in to another DSH's connector and use its tools.",
         "l.fb.model": "Model",
-        "t.fb.model": "The model Fishball's own session uses, from Fishball's DSH model list. Until you pick one, it uses that DSH's default model. To add providers, use Check for new models on the Fishball instance page.",
+        "t.fb.model": "The default model of the DSH Fishball runs in. Fishball always uses it; changing it here updates Fishball's current model too. Providers come from that DSH's model list.",
         "l.fb.effort": "Reasoning effort",
         "t.fb.effort": "Shown when the chosen model offers effort levels. Higher levels usually think longer and cost more per turn.",
         "l.fb.logo": "Logo",
@@ -338,7 +338,7 @@ window.__ModuleLoader__.load({
       },
       zh: {
         "l.fb.general": "常规",
-        "p.fb.general": "Fishball 的模型、侧边栏标志，以及它向各 DSH 显示的身份。",
+        "p.fb.general": "Fishball 跟随的 DSH 默认模型、侧边栏标志，以及它向各 DSH 显示的身份。",
         "l.fb.connections": "连接",
         "p.fb.connections": "Fishball 管理哪些 DSH、如何登录，以及这些 DSH 如何打开 Fishball。",
         "l.fb.approvals": "批准与唤醒",
@@ -359,8 +359,8 @@ window.__ModuleLoader__.load({
         "p.cn.advanced": "授权页面、手机配对、安全限制，以及使用其他 DSH 的 connector 所需的 adapter。",
         "l.cn.about": "关于",
         "p.cn.about": "版本、组件和软件包 README。",
-        "l.fb.card.model": "Fishball 的模型",
-        "p.fb.card.model": "Fishball 自身会话思考所用的模型。",
+        "l.fb.card.model": "DSH 默认模型",
+        "p.fb.card.model": "Fishball 所在 DSH 的默认模型；Fishball 始终跟随它。",
         "l.fb.card.logo": "侧边栏标志",
         "p.fb.card.logo": "Fishball 在侧边栏中的标志样式，只影响外观。",
         "l.fb.card.identity": "身份",
@@ -405,7 +405,7 @@ window.__ModuleLoader__.load({
         "l.cn.card.adapter": "Adapter",
         "p.cn.card.adapter": "让此 DSH 登录另一个 DSH 的 connector 并使用其工具。",
         "l.fb.model": "模型",
-        "t.fb.model": "Fishball 自身会话使用的模型，取自 Fishball 所在 DSH 的模型列表。选择之前使用该 DSH 的默认模型。要添加提供商，请在 Fishball instance 页面使用“检查新模型”。",
+        "t.fb.model": "Fishball 所在 DSH 的默认模型。Fishball 始终使用它；在这里更改会同时更新 Fishball 当前使用的模型。提供商来自该 DSH 的模型列表。",
         "l.fb.effort": "推理强度",
         "t.fb.effort": "所选模型提供推理强度时显示。强度越高，每轮通常思考越久、费用越高。",
         "l.fb.logo": "标志",
@@ -1135,7 +1135,7 @@ window.__ModuleLoader__.load({
       }
 
 
-      // ---- models (one picker for every model field: Fishball, consultant, watchdog, triage, task board)
+      // ---- models (one picker for every model field: DSH default model, consultant, watchdog, triage, task board)
 
       /** DSH's model catalog (remote.models.catalog), read once per mount. */
       function useModelCatalog() {
@@ -1153,6 +1153,7 @@ window.__ModuleLoader__.load({
       /**
        * A model row and, when the chosen model offers efforts, its effort row (segmented: Not set + the efforts).
        * `value`: the saved {provider, model, reasoningEffort} or undefined; `onChange(selection | undefined)`.
+       * `unsetLabel`: when given, the select offers an empty choice with this label; absent, a model is required.
        * `groups`: a catalog's groups ([{id, name, models:[{id, name, reasoning}]}]); default: DSH's own catalog.
        * A saved model missing from the catalog stays visible, disabled, so the page never shows another as saved.
        */
@@ -1166,7 +1167,7 @@ window.__ModuleLoader__.load({
         const efforts = selected?.reasoning?.efforts ?? []
         const effortSaved = efforts.some((effort) => effort.id === value?.reasoningEffort) ? value.reasoningEffort : KIT.unset
         const options = [
-          { value: KIT.unset, label: unsetLabel },
+          ...(unsetLabel === undefined ? [] : [{ value: KIT.unset, label: unsetLabel }]),
           ...(current !== KIT.unset && !selected ? [{ value: current, label: value.provider + ' / ' + value.model, disabled: true }] : []),
           ...choices.map((choice) => ({ value: choice.value, label: choice.label })),
         ]

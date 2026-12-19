@@ -83,11 +83,10 @@ state under published names and as core's own copy of the MCP surface. K3a's ear
 ## F-WIRE amendment (K3/K3a, 2026-11-16)
 
 Additions only; no frozen name or value changes meaning:
-- **`FISHBALL_MODEL`** (`constants.js`, new): Fishball's own model is core's setting
-  `fishball-core.model` = `{provider, model, reasoningEffort?}`; absent, unroutable or unreadable
-  means this DSH's default model, and nothing blocks on it (the user: "同步只是同步model list，至于
-  fishball用什么还要在fishball内设置"; "所有版本：先用DSH的默认模型"). Only core's settings page and
-  fishball-ui's model dialog write it; no DSH-side package reads it.
+- **`FISHBALL_MODEL`** (`constants.js`, retired by FOLLOWMODEL): Fishball's own model setting is no
+  longer read or written. Fishball always follows its hosting DSH's current default model
+  (`agentDefaultModel`, row `agent-default-model`); core's settings card edits that DSH default
+  through DSH's own settings form for `agent-default-model`. The name stays exported so existing imports resolve.
 - **`ui.connect.begin()`** stays K3a's: no argument, the loopback callback (MULTI-0: now `ui.targets.begin(targetId)`, same rule). Core's own Connect route
   picks the web callback (Q-A3 B, `CONNECT.callback.webPath`) through a module-symbol member of the
   same object that no other plugin holds, so no plugin can choose a redirect URI.

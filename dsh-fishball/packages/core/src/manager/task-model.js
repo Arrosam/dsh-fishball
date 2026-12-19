@@ -1,11 +1,11 @@
 /**
  * Task Sessions follow main's model (DESIGN §41.1, split task S07).
  *
- * Main runs on one effective selection (manager/session.js `effectiveModel`: core's model setting in
- * the form this DSH routes, or DSH's default). Every open task Session follows that same selection:
+ * Main runs on one effective selection (manager/session.js `effectiveModel`: this DSH's current
+ * default model, with an unsupported effort dropped). Every open task Session follows that same selection:
  * - before its first input: `follow` applies it in the task's role setup, before DSH publishes the
  *   Session and so before S04's brief is delivered;
- * - after a change of the setting (`changed`): a task that is idle gets it at once, which only records
+ * - after a change of the DSH default (`changed`): a task that is idle gets it at once, which only records
  *   DSH's model selection and never wakes it; a task in a turn keeps the selection that turn started
  *   with and gets the new one once the turn has closed (its `turn/end`, however it ended), before its
  *   next turn's first request.
@@ -16,7 +16,7 @@
  *
  * The selection is applied through the manager session's own `syncModel`, so a task selects only a
  * change, as main does. Nothing here is task configuration: tasks have no model setting of their own
- * (task book S07 §4), and DSH's default model is never changed.
+ * (task book S07 §4), and a task never changes DSH's default model.
  */
 
 export const TASK_MODEL = Object.freeze({
@@ -41,7 +41,7 @@ export const TASK_MODEL = Object.freeze({
  * @returns {Readonly<{follow(agentCtx: object, live: object): Promise<void>, changed(): Promise<void>}>}
  *   - `follow`: in a task's role setup (agentCtx: its Agent scope): applies the effective selection and follows later
  *     changes until the scope is disposed. Throws what Cordis throws for a disposed scope.
- *   - `changed`: told after each change of core's model setting; resolves once the open tasks that are idle have the
+ *   - `changed`: told after each change of DSH's default model; resolves once the open tasks that are idle have the
  *     new selection. Never rejects.
  */
 export function createTaskModels({ effective, sync }) {

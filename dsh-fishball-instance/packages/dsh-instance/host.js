@@ -613,7 +613,7 @@ export async function apply(ctx, config) {
   // The model-sync routes (models/check, models/add) sit beside the page's routes, on the same
   // owner-only Fetch registry, with their own same-origin fence (§10).
   registerProviderSyncRoutes(ctx, service)
-  // First-run onboarding routes (state, Fishball model selection, completion marker).
+  // First-run onboarding routes (state, Fishball DSH default model selection, completion marker).
   // The runtime root is resolved through the layout proofs (F08) so an aliased mainHome or symlink
   // runtime folder is refused before onboarding.json is read or written.
   const onboarding = createOnboarding({

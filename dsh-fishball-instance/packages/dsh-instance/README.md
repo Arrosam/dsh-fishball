@@ -303,9 +303,11 @@ Limits:
 
 ## Model sync
 
-The instance copies the main DSH's API-key providers and model lists into the child. On first
-open, if Fishball does not have a configured model, onboarding asks for a model and lets you set
-its reasoning effort separately. After onboarding, change the model in Fishball's settings.
+The instance copies the main DSH's API-key providers and model lists into the child. Fishball
+always follows its hosting child DSH's current default model (set on startup/restart and on every
+change). On first open, if that default model has not been explicitly configured, onboarding lets
+you choose it and its reasoning effort and saves it through DSH's `agentDefaultModel`; afterward,
+change it in Fishball's settings (DSH default model), which updates Fishball too.
 
 - **Once, automatically, at first install:** when a newly created child first becomes ready, the
   instance runs a Check, then Adds every missing provider (`src/host/initial-sync.js`). The marker
