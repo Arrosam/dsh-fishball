@@ -671,8 +671,9 @@ function publisher({ store, manager, enqueueForTask, enqueueForProject, warn, se
       // completion, even when another task's close has since replaced doc.closing; recovery (L09) settles it under
       // this original key.
       if (item[COMPLETION.pending] === true) continue
-      // A queued Project fact whose task already moved away (or vanished) is stale: never hand it to the old lane,
-      // even in the transitional p_default-without-enqueueForProject fallback that has no core delivery stamp.
+      // A queued Project fact whose existing task already moved away is stale: never hand it to the old lane, even in
+      // the transitional p_default-without-enqueueForProject fallback that has no core delivery stamp. A vanished
+      // task's fact is left to projection obsolescence/discard.
       if (item.recipient === FACT_RECIPIENT.project && item.projectId && item.taskIds?.length
         && doc.tasks.some((task) => task.id === item.taskIds[0] && task.project_id !== item.projectId)) {
         stale.push(item.noticeId)

@@ -297,7 +297,9 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
       const reopened = next.tasks[doc.tasks.indexOf(task)]
       next = withActivity(next, task.id, ACTIVITY.owner, OWNER_TEXT.reopenActivity(instruction), at)
       const text = OWNER_TEXT.reopenNotice(wakeEntry({ task: reopened, sessions: sessionsOf(next, task.id, stateOf) }), instruction)
-      return { doc: withNotice(next, { noticeId: newId(SCHEDULE.notice.wake), taskIds: [task.id], text, wake: true, instruction: true, repeatText: OWNER_TEXT.reopenInstruction(instruction), ...factAddress(reopened) }) }
+      // The legacy main fallback for an older core without controlled reopen keeps its main instruction notice
+      // (L07); only a task without its own Session is manager-addressed by its owning Project (PS1).
+      return { doc: withNotice(next, { noticeId: newId(SCHEDULE.notice.wake), taskIds: [task.id], text, wake: true, instruction: true, repeatText: OWNER_TEXT.reopenInstruction(instruction), ...(hasTaskSession(reopened) ? {} : factAddress(reopened)) }) }
     })
     return { ...done, task: taskOut(args.taskId) }
   }
