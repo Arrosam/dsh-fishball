@@ -24,11 +24,14 @@ import { wakeRefusal } from './store.js'
 export const BOARD_QUEUE = Object.freeze({
   member: 'boardQueue',
   open: 'boardQueue.open', setSource: 'boardQueue.setSource', enqueueForTask: 'boardQueue.enqueueForTask', onTaskTurnEnd: 'boardQueue.onTaskTurnEnd',
+  enqueueForProject: 'boardQueue.enqueueForProject', withdrawProjectTask: 'boardQueue.withdrawProjectTask', onProjectTurnEnd: 'boardQueue.onProjectTurnEnd',
   producer: Object.keys(WAKE_PRODUCER).find((id) => WAKE_PRODUCER[id] === WAKE_ORIGIN.board),
   migration: 'fishball_task_scopes_v4',
   viewLabel: 'fishball-core: board source view',
   turnEndLabel: 'fishball-core: board task turn-end listener',
+  projectTurnEndLabel: 'fishball-core: board project turn-end listener',
   listenerMessage: 'boardQueue.onTaskTurnEnd requires a listener function',
+  projectListenerMessage: 'boardQueue.onProjectTurnEnd requires a listener function',
   viewMethods: Object.freeze(['isCurrent', 'isObsolete', 'present', 'settle']),
 })
 
@@ -49,21 +52,23 @@ export function boardCallerOf(ctx, service, self, member) {
  * subscribes through `boardQueue.onTaskTurnEnd`. Main's turn ends never pass here (they stay `manager.onTurnEnd`'s).
  * A throwing listener is logged with `warn` and never keeps the fact from another listener.
  */
-export function createTaskTurns(warn) {
+function createTurns(warn, field) {
   const listeners = new Set()
   return Object.freeze({
     subscribe(listener) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
     },
-    publish(taskId, fact) {
-      const tagged = Object.freeze({ ...fact, taskId })
+    publish(key, fact) {
+      const tagged = Object.freeze({ ...fact, [field]: key })
       for (const listener of listeners) {
         try { listener(tagged) } catch (error) { warn(error) }
       }
     },
   })
 }
+export const createTaskTurns = (warn) => createTurns(warn, 'taskId')
+export const createProjectTurns = (warn) => createTurns(warn, 'projectId')
 
 /**
  * The board's queue capability (`fishballInstance.boardQueue`, BOARD_QUEUE). Instance identity only
@@ -92,7 +97,7 @@ export function createTaskTurns(warn) {
  *   own lane (`taskTurns`, createTaskTurns), while the registering board context lives; returns the unsubscribe. The
  *   board's follow-ups and Stop for one task come only from that task's own turn ends, never another Session's.
  */
-export function createBoardQueue({ ctx, driver, queue, migration, journal, imported, warn, enqueueForTask, taskTurns, taskRecoverable = () => false, opened = () => {} }) {
+export function createBoardQueue({ ctx, driver, queue, migration, journal, imported, warn, enqueueForTask, taskTurns, taskRecoverable = () => false, opened = () => {}, enqueueForProject, withdrawProjectTask, projectTurns }) {
   observeProducers(ctx)
   const board = (record) => record.origin === WAKE_ORIGIN.board
   const pendingOwned = (dedupeKey) => queue.pending().some((record) => board(record) && record.key === dedupeKey)
@@ -193,6 +198,31 @@ export function createBoardQueue({ ctx, driver, queue, migration, journal, impor
       if (typeof listener !== 'function') throw new TypeError(BOARD_QUEUE.listenerMessage)
       if (typeof taskTurns?.subscribe !== 'function') throw new WakeRefusal(WAKE_REFUSAL.unavailable, BOARD_QUEUE.onTaskTurnEnd)
       return ownedRegistration(owner, BOARD_QUEUE.turnEndLabel, () => taskTurns.subscribe((fact) => {
+        if (owner.isLive()) listener(fact)
+      }))
+    },
+    /** PS1: project-lane board facts, stamped per record by `enqueueForProject(projectId, events, taskId)`. */
+    async enqueueForProject(projectId, events, taskId = null) {
+      const { caller, assertLive } = boardCaller(this, BOARD_QUEUE.enqueueForProject)
+      const inputOf = (event) => boardInputOf(event, caller, BOARD_QUEUE.enqueueForProject)
+      const inputs = Array.isArray(events) ? mapInputs(events, BOARD_QUEUE.enqueueForProject, inputOf) : inputOf(events)
+      assertLive()
+      if (typeof enqueueForProject !== 'function') throw new WakeRefusal(WAKE_REFUSAL.unavailable, BOARD_QUEUE.enqueueForProject)
+      return enqueueForProject(projectId, inputs, taskId)
+    },
+    /** PS1: withdraw one task's queued Project-lane facts after its move commit. */
+    async withdrawProjectTask(projectId, taskId) {
+      const { assertLive } = boardCaller(this, BOARD_QUEUE.withdrawProjectTask)
+      assertLive()
+      if (typeof withdrawProjectTask !== 'function') throw new WakeRefusal(WAKE_REFUSAL.unavailable, BOARD_QUEUE.withdrawProjectTask)
+      return withdrawProjectTask(projectId, taskId)
+    },
+    /** PS1: each Project session lane's turn ends tagged with `projectId`, like `onTaskTurnEnd`. */
+    onProjectTurnEnd(listener) {
+      const owner = boardCaller(this, BOARD_QUEUE.onProjectTurnEnd)
+      if (typeof listener !== 'function') throw new TypeError(BOARD_QUEUE.projectListenerMessage)
+      if (typeof projectTurns?.subscribe !== 'function') throw new WakeRefusal(WAKE_REFUSAL.unavailable, BOARD_QUEUE.onProjectTurnEnd)
+      return ownedRegistration(owner, BOARD_QUEUE.projectTurnEndLabel, () => projectTurns.subscribe((fact) => {
         if (owner.isLive()) listener(fact)
       }))
     },

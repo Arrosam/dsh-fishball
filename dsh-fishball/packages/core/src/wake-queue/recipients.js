@@ -23,11 +23,13 @@
  * moment a batch was taken.
  */
 import { WAKE_REFUSAL } from 'fishball-shared/wake-source'
+import { PROJECT_SESSION, REASON } from '../../contracts/constants.js'
 import { codeOf } from '../events/diagnostics.js'
-import { isTaskId } from '../manager/roles.js'
+import { isProjectId, isTaskId } from '../manager/roles.js'
+import { PROJECT_RECORD, projectRecordOf, projectSessionAvailable } from '../manager/project-message.js'
 import { createTaskAdmission, TASK_ADMISSION, validTaskStanding } from '../task-admission.js'
 import { WAKE_DRIVER } from './driver.js'
-import { MAIN_TARGET, taskTarget, wakeRefusal } from './store.js'
+import { MAIN_TARGET, projectTarget, taskTarget, wakeRefusal } from './store.js'
 
 /**
  * - `unbindLabel`: the effect that unbinds a task Agent's lane when that Agent is disposed;
@@ -39,11 +41,12 @@ import { MAIN_TARGET, taskTarget, wakeRefusal } from './store.js'
 export const WAKE_RECIPIENTS = Object.freeze({
   unbindLabel: 'fishball-core: task wake binding',
   bindFailed: 'a task session could not be bound to its wake lane (%s); its wakes wait unbound',
+  projectUnbindLabel: 'fishball-core: project wake binding',
+  projectBindFailed: 'a project session could not be bound to its wake lane (%s); its wakes wait unbound',
   reason: Object.freeze({ unavailable: WAKE_DRIVER.inputAllowedHeldReason, unbound: 'unbound', closed: 'closed', archived: 'archived' }),
 })
 
 const { standing: STANDING } = WAKE_DRIVER
-const MAIN_STANDING = Object.freeze({ state: STANDING.current })
 const heldFor = (reason) => Object.freeze({ state: STANDING.held, reason })
 const UNAVAILABLE = heldFor(WAKE_RECIPIENTS.reason.unavailable)
 const CLOSED = heldFor(WAKE_RECIPIENTS.reason.closed)
@@ -52,6 +55,8 @@ const UNBOUND = Object.freeze({ state: STANDING.retired, reason: WAKE_RECIPIENTS
 /** S04a: the brief is not yet admitted in the task Session; later input waits behind it (kept outside the Q04 enum). */
 const BRIEF_REASON = WAKE_DRIVER.heldReason.briefPending
 const BRIEF_PENDING = heldFor(BRIEF_REASON)
+const plain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
+const DEFAULT_PROJECT = PROJECT_SESSION.defaultProjectId
 
 /**
  * @param options.driver - the wake driver (driver.js `createWakeDriver`).
@@ -60,6 +65,8 @@ const BRIEF_PENDING = heldFor(BRIEF_REASON)
  * @param options.activateMain - `() => Promise<object>`: the manager's background activation.
  * @param [options.activateTask] - `(target: {kind: 'task', sessionId: string}) => Promise<object>`: S05 resume of a
  *   task's original Session by id; default resolves `WAKE_DRIVER.awaitBinding` (wait for publication).
+ * @param [options.activateProject] - `(target: {kind: 'project', sessionId: string}) => Promise<object>`: PS1 resume of a
+ *   Project's original Session by id; default resolves `WAKE_DRIVER.awaitBinding` (wait for publication).
  * @param [options.logger] - `{warn}` background log (the driver's).
  * @param [options.boardStarting] - `() => boolean`: whether a live board opened its queue capability (board.js
  *   `opened`), so its task port is coming; default never.
@@ -104,9 +111,82 @@ const BRIEF_PENDING = heldFor(BRIEF_REASON)
  *     back (a refused close, a reopen, an unarchive, the port's registration), so nothing is withdrawn for it;
  *     otherwise `current` with `identity: {taskId, generation}`.
  */
-export function createWakeRecipients({ driver, queue, port, activateMain, activateTask = async () => WAKE_DRIVER.awaitBinding, logger, boardStarting = () => false, archived = () => false, briefPending = () => false, admission = createTaskAdmission({ port, archived }) }) {
+export function createWakeRecipients({ driver, queue, port, activateMain, activateTask = async () => WAKE_DRIVER.awaitBinding, activateProject = async () => WAKE_DRIVER.awaitBinding, logger, boardStarting = () => false, archived = () => false, briefPending = () => false, admission = createTaskAdmission({ port, archived }) }) {
   /** Task Agents prepared by their role setup and not yet disposed: the only Agents a task lane accepts. */
   const tasks = new WeakSet()
+  /** Project Agents prepared by their role setup and not yet disposed: the only Agents a project lane accepts. */
+  const projects = new WeakSet()
+
+  /** The Project a task currently belongs to, from the board port's live task read (undefined when unreadable). */
+  function taskProjectOf(held, taskId, task) {
+    try {
+      if (typeof held?.taskProjectId === 'function') {
+        const projectId = held.taskProjectId(taskId)
+        if (typeof projectId === 'string' && projectId !== '') return projectId
+      }
+      if (task !== null && typeof task === 'object' && typeof task.projectId === 'string' && task.projectId !== '') return task.projectId
+    } catch { return undefined }
+    return undefined
+  }
+
+  /**
+   * Whether a Project-lane manager record's task stamp is still deliverable: the task must still
+   * exist, be open/not closing, and belong to `projectId`. `false` is a definite stale stamp
+   * (withdraw); `undefined` is unreadable (hold the record without delivering it).
+   */
+  function taskAcceptable(projectId, taskId, held) {
+    if (!isTaskId(taskId) || !plain(held) || typeof held.taskStanding !== 'function') return undefined
+    let task
+    try { task = held.taskStanding(taskId) } catch { return undefined }
+    if (task === null) return false
+    if (!validTaskStanding(task)) return undefined
+    if (task.closing === true || task.open !== true) return false
+    const owner = taskProjectOf(held, taskId, task)
+    if (owner === undefined) return undefined
+    return owner === projectId
+  }
+
+  /** Main's lane: unstamped records stay main's; Default Project stamps require their task still in p_default. */
+  function mainStanding() {
+    return Object.freeze({
+      state: STANDING.current,
+      accepts(record) {
+        if (record?.delivery === undefined) return true
+        if (record.delivery.projectId !== DEFAULT_PROJECT) return false
+        if (record.delivery.taskId === null) return true
+        return taskAcceptable(DEFAULT_PROJECT, record.delivery.taskId, port())
+      },
+    })
+  }
+
+  /** A Project lane's current standing, identity and per-record task stamp check. */
+  function projectLaneStanding(sessionId) {
+    const held = port()
+    if (!plain(held) || typeof held.projectIdForSession !== 'function') return UNAVAILABLE
+    let projectId
+    try { projectId = held.projectIdForSession(sessionId) } catch { return UNAVAILABLE }
+    if (projectId === null || projectId === undefined) return UNBOUND
+    if (!isProjectId(projectId) || projectId === DEFAULT_PROJECT) return UNBOUND
+    const found = projectRecordOf(held, projectId)
+    if (found.state === PROJECT_RECORD.state.unknown) return UNBOUND
+    if (found.state !== PROJECT_RECORD.state.ok) return UNAVAILABLE
+    const record = found.record
+    if (record.sessionId !== sessionId) return UNBOUND
+    if (!projectSessionAvailable(record)) return UNAVAILABLE
+    let isArchived
+    try { isArchived = archived(sessionId) === true } catch { return UNAVAILABLE }
+    if (isArchived) return ARCHIVED
+    return Object.freeze({
+      state: STANDING.current,
+      identity: Object.freeze({ projectId }),
+      accepts(entry) {
+        const delivery = entry?.delivery
+        if (!plain(delivery) || delivery.projectId !== projectId || !Object.hasOwn(delivery, 'taskId')) return false
+        if (delivery.taskId === null) return true
+        return taskAcceptable(projectId, delivery.taskId, held)
+      },
+    })
+  }
 
   function targetOfTask(taskId) {
     if (!isTaskId(taskId)) throw wakeRefusal(WAKE_REFUSAL.invalid)
@@ -119,6 +199,22 @@ export function createWakeRecipients({ driver, queue, port, activateMain, activa
     return taskTarget(sessionId)
   }
 
+  /** The destination of a Project's manager facts/messages: p_default resolves to main at call time, never stored. */
+  function targetOfProject(projectId) {
+    if (!isProjectId(projectId)) throw wakeRefusal(WAKE_REFUSAL.invalid)
+    if (projectId === DEFAULT_PROJECT) return MAIN_TARGET
+    const held = port()
+    if (!plain(held)) throw wakeRefusal(WAKE_REFUSAL.unavailable)
+    const found = projectRecordOf(held, projectId)
+    if (found.state === PROJECT_RECORD.state.unavailable) throw wakeRefusal(WAKE_REFUSAL.unavailable)
+    if (found.state !== PROJECT_RECORD.state.ok || !projectSessionAvailable(found.record)) throw wakeRefusal(WAKE_REFUSAL.invalid)
+    if (typeof held.projectIdForSession === 'function') {
+      let boundProject
+      try { boundProject = held.projectIdForSession(found.record.sessionId) } catch { throw wakeRefusal(WAKE_REFUSAL.unavailable) }
+      if (boundProject !== projectId) throw wakeRefusal(WAKE_REFUSAL.invalid)
+    }
+    return projectTarget(found.record.sessionId)
+  }
   /** The held port's `taskStanding(taskId)`, checked (`validTaskStanding`); throws `wake-unavailable` when it cannot answer. */
   function standingOfTask(held, taskId) {
     if (typeof held?.taskStanding !== 'function') throw wakeRefusal(WAKE_REFUSAL.unavailable)
@@ -150,9 +246,11 @@ export function createWakeRecipients({ driver, queue, port, activateMain, activa
   return Object.freeze({
     async activate(target) {
       if (target === MAIN_TARGET) return activateMain()
+      if (target?.kind === 'project') return activateProject(target)
       return activateTask(target)
     },
     isTaskAgent: (live) => tasks.has(live),
+    isProjectAgent: (live) => projects.has(live),
     prepareTask(agentCtx, live) {
       const target = taskTarget(live.id)
       // Installed first: Cordis refuses an effect on a disposed scope, so a disposed Agent is never prepared. The
@@ -170,7 +268,22 @@ export function createWakeRecipients({ driver, queue, port, activateMain, activa
       // A failed bind leaves no binding behind (driver.js `bind`), so the lane stays unbound and its wakes pending.
       try { driver.bind(live, target) } catch (error) { logger?.warn(WAKE_RECIPIENTS.bindFailed, codeOf(error)) }
     },
+    prepareProject(agentCtx, live) {
+      const target = projectTarget(live.id)
+      agentCtx.effect(() => () => {
+        projects.delete(live)
+        driver.unbind(live, target)
+      }, WAKE_RECIPIENTS.projectUnbindLabel)
+      driver.prepare(live, target)
+      projects.add(live)
+    },
+    publishProject(live) {
+      if (!projects.has(live)) return
+      const target = projectTarget(live.id)
+      try { driver.bind(live, target) } catch (error) { logger?.warn(WAKE_RECIPIENTS.projectBindFailed, codeOf(error)) }
+    },
     targetOfTask,
+    targetOfProject,
     ownerOfWork(event) {
       const sessionId = event?.sourceSessionId
       if (typeof sessionId !== 'string' || sessionId === '') return null
@@ -203,8 +316,28 @@ export function createWakeRecipients({ driver, queue, port, activateMain, activa
       const delivery = Object.freeze({ taskId, generation: task.generation })
       await queue.enqueue(inputs.map((event) => ({ ...event, target, delivery })))
     },
+    /**
+     * PS1: record one Project-lane fact batch for `projectId`'s lane (p_default -> main), each
+     * record stamped `delivery: {projectId, taskId}` ({taskId:null} for a project-level record).
+     */
+    async enqueueForProject(projectId, events, taskId = null) {
+      if (!isProjectId(projectId) || !(taskId === null || taskId === undefined || isTaskId(taskId))) throw wakeRefusal(WAKE_REFUSAL.invalid)
+      const target = targetOfProject(projectId)
+      const inputs = Array.isArray(events) ? events : [events]
+      if (inputs.some((event) => event?.target !== undefined || event?.delivery !== undefined)) throw wakeRefusal(WAKE_REFUSAL.invalid)
+      const delivery = Object.freeze({ projectId, taskId: taskId ?? null })
+      await queue.enqueue(inputs.map((event) => ({ ...event, target, delivery })))
+    },
+    /** Board-callable withdrawal of one task's queued Project-lane facts when the task moves away. */
+    async withdrawForProjectTask(projectId, taskId) {
+      if (!isProjectId(projectId) || !isTaskId(taskId)) throw wakeRefusal(WAKE_REFUSAL.invalid)
+      const target = targetOfProject(projectId)
+      return driver.retireDelivery(target, Object.freeze({ projectId, taskId }), REASON.deliveryRetired)
+    },
     standing(target) {
-      return target === MAIN_TARGET ? MAIN_STANDING : taskLaneStanding(target.sessionId)
+      if (target === MAIN_TARGET || target?.kind === 'main') return mainStanding()
+      if (target?.kind === 'project') return projectLaneStanding(target.sessionId)
+      return taskLaneStanding(target.sessionId)
     },
   })
 }

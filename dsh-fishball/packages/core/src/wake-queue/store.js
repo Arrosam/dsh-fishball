@@ -17,6 +17,7 @@
  */
 import { createHash } from 'node:crypto'
 import { WAKE_ORIGIN_RULE, WAKE_REFUSAL } from 'fishball-shared/wake-source'
+import { PROJECT_SESSION } from '../../contracts/constants.js'
 
 /**
  * - `domain`, `version`: the DSH storage domain (one global, no tables) and its format version;
@@ -42,6 +43,8 @@ export const WAKE_STORE = Object.freeze({
   firstSeq: 1,
   migrationVersion: 1,
   deckField: 'deckId',
+  /** Domain separation for a Project message's explicit deterministic handoff id. */
+  projectMessageTag: 'project-message',
   errorName: 'WakeRefusal',
 })
 
@@ -76,14 +79,16 @@ const text = (value) => typeof value === 'string' && value !== ''
 const whole = (value) => Number.isSafeInteger(value) && value >= 0
 const broken = () => { throw wakeRefusal(WAKE_REFUSAL.unavailable) }
 
-// Main survives a manager Clear. A task wake belongs to its original ordinary session,
-// never to a board id or the connector endpoint carried in payloadRef.targetId.
-const TARGET = Object.freeze({ main: 'main', task: 'task' })
+// Main survives a manager Clear. A task or Project wake belongs to its original ordinary
+// session, never to a board id or the connector endpoint carried in payloadRef.targetId.
+const TARGET = Object.freeze({ main: 'main', task: 'task', project: 'project' })
 export const MAIN_TARGET = Object.freeze({ kind: TARGET.main })
+const sessionTarget = (target, kind) => plain(target) && target.kind === kind && Object.hasOwn(target, 'sessionId')
+  && text(target.sessionId) && target.sessionId.trim() !== ''
+  && Object.keys(target).every((key) => key === 'kind' || key === 'sessionId')
 const validTarget = (target) => plain(target) && Object.hasOwn(target, 'kind') && (target.kind === TARGET.main
   ? Object.keys(target).every((key) => Object.hasOwn(MAIN_TARGET, key)) && target.sessionId === undefined
-  : target.kind === TARGET.task && Object.hasOwn(target, 'sessionId') && text(target.sessionId)
-    && target.sessionId.trim() !== '' && Object.keys(target).every((key) => key === 'kind' || key === 'sessionId'))
+  : sessionTarget(target, TARGET.task) || sessionTarget(target, TARGET.project))
 
 /** Only new producer inputs may omit a target. Stored records must always name one. */
 export function wakeTarget(target = MAIN_TARGET) {
@@ -94,6 +99,9 @@ export function wakeTarget(target = MAIN_TARGET) {
 
 /** The destination of a task's original ordinary Session `sessionId`; refused `wake-invalid` for a blank id. */
 export const taskTarget = (sessionId) => wakeTarget({ kind: TARGET.task, sessionId })
+
+/** The destination of a Project's original ordinary Session `sessionId`; refused `wake-invalid` for a blank id. */
+export const projectTarget = (sessionId) => wakeTarget({ kind: TARGET.project, sessionId })
 
 export const newHash = () => createHash(WAKE_STORE.messageIdDigest)
 export const digest = (value) => newHash().update(value).digest(WAKE_STORE.messageIdDigestEncoding)
@@ -108,6 +116,35 @@ export function matchesTarget(target, messageId) {
 }
 
 /**
+ * A Project-lane record's delivery stamp: the owning Project and, when the record concerns a
+ * task, that task. A project-level record (main's coordinator message) has `taskId: null`.
+ * Default Project manager facts live on main's lane stamped with `projectId: 'p_default'`.
+ */
+const nonBlank = (value) => typeof value === 'string' && value.trim() !== ''
+const validProjectStamp = (delivery) => plain(delivery) && nonBlank(delivery.projectId) && Object.hasOwn(delivery, 'taskId')
+  && (delivery.taskId === null || nonBlank(delivery.taskId))
+  && Object.keys(delivery).every((key) => key === 'projectId' || key === 'taskId')
+export function validDelivery(target, delivery) {
+  if (!plain(delivery)) return false
+  if (target.kind === TARGET.task) return true
+  if (target.kind === TARGET.project) return validProjectStamp(delivery)
+  return target.kind === TARGET.main && validProjectStamp(delivery) && delivery.projectId === PROJECT_SESSION.defaultProjectId
+}
+
+/**
+ * The deterministic handoff message id of main's coordinator message to a Project session:
+ * derived from the caller's message id under the destination's prefix, so a retry/replay names
+ * the same message and cannot deliver a second copy. Pure and stable across restarts.
+ * @param {object} target - a normalized wake target.
+ * @param {string} callerMessageId - the caller's nonblank message id.
+ */
+export function projectMessageIdOf(target, callerMessageId) {
+  const normalized = wakeTarget(target)
+  if (!nonBlank(callerMessageId)) throw wakeRefusal(WAKE_REFUSAL.invalid)
+  return prefixOf(normalized) + digest(JSON.stringify([WAKE_STORE.projectMessageTag, callerMessageId])).slice(0, WAKE_STORE.messageIdDigestChars)
+}
+
+/**
  * A stored record: see queue.js `inputOf`. Its class must be one its origin's rule allows. `delivery` (Q04) is the
  * task delivery identity a task record was stamped with when it was queued (recipients.js `enqueueForTask`).
  */
@@ -116,7 +153,7 @@ const validRecord = (record) => plain(record) && validTarget(record.target) && w
   && text(record.source) && text(record.key) && typeof record.summary === 'string' && text(record.print)
   && whole(record.timeMs) && (record.dueAtMs === undefined || whole(record.dueAtMs))
   && (record.payloadRef === undefined || plain(record.payloadRef))
-  && (record.delivery === undefined || (plain(record.delivery) && record.target.kind === TARGET.task))
+  && (record.delivery === undefined || validDelivery(record.target, record.delivery))
 const validTerminal = (entry) => plain(entry) && validTarget(entry.target) && whole(entry.seq)
   && text(entry.source) && text(entry.key) && text(entry.print) && OUTCOMES.has(entry.outcome)
   && (entry.messageId === null || (matchesTarget(entry.target, entry.messageId) && text(entry.binding)))

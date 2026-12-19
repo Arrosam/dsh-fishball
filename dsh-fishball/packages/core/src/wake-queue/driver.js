@@ -57,8 +57,8 @@ import { HOST } from '../events/constants.js'
 import { codeOf } from '../events/diagnostics.js'
 import { createHandover } from '../events/handover.js'
 import { CONNECTOR_WAKE } from '../events/wake.js'
-import { buildWakeMessage, completeWakeItems, freezeWakeMessage, verifyAdmission, wakeDigest } from './message.js'
-import { isWakeMessageId, messageIdOf } from './queue.js'
+import { buildProjectMessage, buildWakeMessage, completeWakeItems, freezeWakeMessage, isProjectMessage, isProjectMessageRecord, projectMessageMatches, verifyAdmission, wakeDigest } from './message.js'
+import { isWakeMessageId, messageIdOf, projectMessageIdOf } from './queue.js'
 import { MAIN_TARGET, matchesTarget, WAKE_STORE, wakeRefusal, wakeTarget } from './store.js'
 
 const HELD_REASON = Object.freeze({ unavailable: 'unavailable', briefPending: 'brief-pending' })
@@ -134,8 +134,21 @@ const STANDINGS = new Set(Object.values(STANDING))
 // Identities are small JSON objects (recipients.js); stored copies come back with sorted keys, so compare by value.
 const sameDelivery = (a, b) => isDeepStrictEqual(a ?? null, b ?? null)
 const both = (first, second) => (first === undefined ? second : (record) => first(record) && second(record))
-/** A record the lane's standing may deliver: stamped with exactly its identity (none on main). */
-const deliverable = (standing) => (record) => sameDelivery(record.delivery, standing.identity)
+/**
+ * One record's verdict under its lane standing: `true` deliver, `false` withdraw as stale, `undefined`
+ * hold (a Project-lane task stamp whose board read is transiently unavailable). A standing without an
+ * `accepts` predicate keeps the Q04 identity comparison (main: no delivery; task: exact identity).
+ */
+function recordVerdict(standing, record) {
+  if (typeof standing.accepts === 'function') {
+    try {
+      const verdict = standing.accepts(record)
+      return verdict === true ? true : verdict === false ? false : undefined
+    } catch { return undefined }
+  }
+  return sameDelivery(record.delivery, standing.identity)
+}
+const deliverable = (standing) => (record) => recordVerdict(standing, record) === true
 /** A continuation credential still names the lane's current identity (Q04). */
 const continues = (request, standing) => standing.state === STANDING.current && sameDelivery(request.delivery, standing.identity)
 /** …and the very Session incarnation it was admitted in. */
@@ -404,7 +417,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
    * from handing them meanwhile; their sources hear `REASON.deliveryRetired`, so nothing re-queues them.
    */
   function isolate(lane, standing) {
-    const stale = standing.state === STANDING.retired ? undefined : (record) => !deliverable(standing)(record)
+    const stale = standing.state === STANDING.retired ? undefined : (record) => recordVerdict(standing, record) === false
     const handoff = lane.queue.take({ include: stale })
     if (handoff === null) return
     warn(WAKE_DRIVER.log.isolated, handoff.messageId, handoff.members.length, standing.reason ?? WAKE_DRIVER.identityChanged)
@@ -497,9 +510,17 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   /** Whether the verified admission of `messageId` is followed in this Session log by durable model progress. */
   function admittedProgress(lane, events, messageId) {
     return typeof messageId === 'string' && messageId !== ''
-      && events.some((event) => event.type === HOST.userMessage && event.data?.id === messageId
-        && matchesTarget(lane.target, messageId) && ownedItems(lane, event.data) !== undefined
-        && modelProgressAfter(events, event.seq))
+      && events.some((event) => {
+        if (event.type !== HOST.userMessage || event.data?.id !== messageId
+          || !matchesTarget(lane.target, messageId) || !modelProgressAfter(events, event.seq)) return false
+        if (isProjectMessage(event.data)) {
+          const recorded = [recordedHandoffDigest(events, event.seq, messageId)]
+          if (typeof lane.queue.rendered === 'function') recorded.push(lane.queue.rendered(messageId))
+          const digests = recorded.filter((value) => typeof value === 'string')
+          return digests.length === 0 || digests.includes(wakeDigest(event.data))
+        }
+        return ownedItems(lane, event.data) !== undefined
+      })
   }
 
   /**
@@ -536,6 +557,23 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
         if (!stillCurrent(lane, standing, agent)) return
         const data = event.data
         if (event.type !== HOST.userMessage || !matchesTarget(lane.target, data?.id)) continue
+        if (isProjectMessage(data)) {
+          const record = pending.find((candidate) => isProjectMessageRecord(candidate)
+            && projectMessageIdOf(lane.target, candidate.key) === data.id && projectMessageMatches(candidate, data, data.id))
+          if (!record) continue
+          const recorded = [recordedHandoffDigest(events, event.seq, data.id)]
+          if (typeof lane.queue.rendered === 'function') recorded.push(lane.queue.rendered(data.id))
+          const digests = recorded.filter((value) => typeof value === 'string')
+          if (digests.length > 0 && !digests.includes(wakeDigest(data))) continue
+          const continuation = !modelProgressAfter(events, event.seq)
+            ? continuationRequest(data.id, agent, standing.identity) : undefined
+          const entry = await settleAdmission(lane, data.id, [record.seq], [], continuation)
+          if (!stillCurrent(lane, standing, agent)) return
+          if (entry === null) continue
+          bySeq.delete(record.seq)
+          if (continuation !== undefined) lane.recovery = continuation
+          continue
+        }
         const items = completeWakeItems(data)
         if (!items || !lane.queue.ownsCopy(data.id, items, data.source.idSeqs)) continue
         const memberSeqs = items.map(({ seq }) => seq)
@@ -675,7 +713,12 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     if (handoff === null) return undefined
     disarmLane(lane)
     try {
-      const message = underOriginalId(buildWakeMessage(handoff.messageId, handoff.members, present), lane.frozen.get(messageId))
+      // A Project coordinator message is its own raw exact-source message; every other handoff is
+      // the composite fishball-wake message.
+      const projectMessage = handoff.members.length === 1 && isProjectMessageRecord(handoff.members[0])
+      const message = projectMessage
+        ? buildProjectMessage(handoff.messageId, handoff.members[0])
+        : underOriginalId(buildWakeMessage(handoff.messageId, handoff.members, present), lane.frozen.get(messageId))
       recordHandoff(lane, agent, handoff.messageId, message)
       lane.frozen.set(handoff.messageId, message)
       lane.claims.set(handoff.messageId, identity)
@@ -713,7 +756,24 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     if (items && lane.queue.ownsCopy(message.id, items, message.source.idSeqs)) return items
   }
 
+  /** The pending Project-message record a raw coordinator message proves it owns, or undefined. */
+  function projectRecordForMessage(lane, message) {
+    if (!isProjectMessage(message)) return undefined
+    const candidates = [...lane.queue.members(message.id), ...lane.queue.pending()]
+    return candidates.find((record) => isProjectMessageRecord(record)
+      && projectMessageIdOf(lane.target, record.key) === message.id
+      && projectMessageMatches(record, message, message.id))
+  }
+
   function removeOwnedCopy(lane, agent, message) {
+    if (isProjectMessage(message)) {
+      if (!projectRecordForMessage(lane, message)) {
+        warn(WAKE_DRIVER.log.restoredKept, message.id)
+        return false
+      }
+      handover.removeCopy(agent, message.id)
+      return true
+    }
     const items = ownedItems(lane, message)
     if (!items) {
       warn(WAKE_DRIVER.log.restoredKept, message.id)
@@ -956,16 +1016,35 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     // Untracked (a restored copy): no claim this process made, so no identity a continuation could prove.
     const claim = lane.claims.get(messageId)
     if (message === undefined) {
+      if (isProjectMessage(admittedMessage)) {
+        const record = projectRecordForMessage(lane, admittedMessage)
+        if (!record) return
+        message = buildProjectMessage(messageId, record)
+      } else {
       const items = ownedItems(lane, admittedMessage)
       if (!items) return
       const seqs = new Set(items.map(({ seq }) => seq))
       const members = lane.queue.pending().filter((record) => seqs.has(record.seq))
       if (!members.length) return
       message = buildWakeMessage(messageId, members, present)
+      }
     }
     // Restoring an edited answer alone would strand it without its marker. Return it for
     // correction instead; retryable failures BEFORE admission still restore the whole handoff.
-    const { verified, dismissed, retry } = admissionVerdict(message, admittedMessage)
+    let verified
+    let dismissed
+    let retry
+    if (isProjectMessage(message)) {
+      const record = lane.queue.members(messageId).find(isProjectMessageRecord) ?? projectRecordForMessage(lane, message)
+      if (record && projectMessageMatches(record, admittedMessage, messageId)) {
+        verified = [record.seq]; dismissed = []; retry = []
+      } else {
+        verified = []; dismissed = []
+        retry = record ? [record.seq] : []
+      }
+    } else {
+      ({ verified, dismissed, retry } = admissionVerdict(message, admittedMessage))
+    }
     if (retry.length) giveBack(lane, messageId, retry)
     if (verified.length || dismissed.length) {
       const agent = admittedAgent ?? lane.bound?.agent

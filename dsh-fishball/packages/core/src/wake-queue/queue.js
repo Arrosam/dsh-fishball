@@ -20,7 +20,8 @@ import { isDeepStrictEqual } from 'node:util'
 import { WAKE_CLASS, WAKE_ORIGIN, WAKE_ORIGIN_RULE, WAKE_REFUSAL, WAKE_RELEASE, wakeClassOf } from 'fishball-shared/wake-source'
 import { WAKE_QUEUE } from '../../contracts/constants.js'
 import { journalLimits } from '../manager/journal-limits.js'
-import { MAIN_TARGET, WAKE_STORE, digest, matchesTarget, newHash, prefixOf, validRequest, wakeRefusal, wakeTarget } from './store.js'
+import { MAIN_TARGET, WAKE_STORE, digest, matchesTarget, newHash, prefixOf, projectMessageIdOf, validDelivery, validRequest, wakeRefusal, wakeTarget } from './store.js'
+export { projectMessageIdOf }
 
 const plain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const text = (value) => typeof value === 'string' && value !== ''
@@ -61,7 +62,14 @@ function inputOf(raw) {
   const target = wakeTarget(raw.target)
   const kind = wakeClassOf(raw.origin, raw.wake)
   if (kind === undefined || !(raw.payloadRef === undefined || plain(raw.payloadRef))) invalid()
-  if (raw.delivery !== undefined && !(plain(raw.delivery) && target.sessionId !== undefined)) invalid()
+  if (raw.delivery !== undefined && !validDelivery(target, raw.delivery)) invalid()
+  if (raw.origin === WAKE_ORIGIN.projectMessage) {
+    const ref = raw.payloadRef
+    // A coordinator message is a project-lane, project-scoped occurrence with no task: its
+    // payload names the project and sender, and its stamp is {projectId, taskId: null}.
+    if (target.kind !== 'project' || !plain(ref) || !text(ref.projectId) || !text(ref.fromSessionId)
+      || raw.delivery === undefined || raw.delivery.projectId !== ref.projectId || raw.delivery.taskId !== null) invalid()
+  }
   const payloadRef = raw.payloadRef === undefined ? undefined : jsonSnapshot(raw.payloadRef)
   const delivery = raw.delivery === undefined ? undefined : jsonSnapshot(raw.delivery)
   const print = digest(JSON.stringify([raw.origin, kind, raw.summary, payloadRef ?? null]))
@@ -431,10 +439,26 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
       take({ include = all, messageId } = {}) {
         const { eligible } = selected(include)
         if (eligible.length === 0) return null
-        const id = trackedBy(messageId) ? messageId : messageIdOf(eligible.map((record) => record.seq), target)
-        const members = Object.freeze([...(trackedBy(id) ?? []), ...eligible].sort((a, b) => a.seq - b.seq))
+        const tracked = messageId === undefined ? undefined : trackedBy(messageId)
+        // A raw coordinator message always travels alone under its deterministic caller-derived id.
+        // Never extend a composite handoff with one, and never mix one with other records.
+        if (tracked !== undefined && tracked[0]?.origin === WAKE_ORIGIN.projectMessage) return null
+        const raw = eligible.filter((record) => record.origin === WAKE_ORIGIN.projectMessage)
+        let id
+        let chosen
+        if (tracked === undefined && raw.length > 0) {
+          const record = raw[0]
+          id = projectMessageIdOf(target, record.key)
+          if (trackedBy(id) !== undefined) return null
+          chosen = [record]
+        } else {
+          chosen = eligible.filter((record) => record.origin !== WAKE_ORIGIN.projectMessage)
+          if (chosen.length === 0) return null
+          id = tracked !== undefined ? messageId : messageIdOf(chosen.map((record) => record.seq), target)
+        }
+        const members = Object.freeze([...(trackedBy(id) ?? []), ...chosen].sort((a, b) => a.seq - b.seq))
         handoffs.set(id, members)
-        for (const record of eligible) handed.add(record.seq)
+        for (const record of chosen) handed.add(record.seq)
         emit(self)
         return Object.freeze({ messageId: id, members })
       },
