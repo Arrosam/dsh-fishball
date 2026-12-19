@@ -17,7 +17,7 @@ import { checkVersion, codePoints, invalid, isRecord, nonblank, refusal, revised
 import { serialQueue } from '../store.js'
 import { projection } from '../projects.js'
 import { taskInScope } from '../board.js'
-import { WATCH_LIFECYCLE, WATCH_LIMITS, WATCH_OUTCOME, WATCH_PRESET, WATCH_RUN_STATE, WATCH_SCHEMA_VERSION } from './constants.js'
+import { WATCH_LIFECYCLE, WATCH_LIMITS, WATCH_OUTCOME, WATCH_PRESET, WATCH_PROFILE_SOURCES, WATCH_RUN_STATE, WATCH_SCHEMA_VERSION } from './constants.js'
 import { WATCH_FINISH_REFUSAL } from './finish-contract.js'
 import { canonicalOccurrenceAt, matchesWatchReceipt, parseWatchPromptMarker, watchPromptMarker, watchRunIdentity } from './identity.js'
 import { compileCadence } from './cadence.js'
@@ -27,6 +27,7 @@ import { evaluateStop, STOP_REASON } from './stop.js'
 import { fingerprintReply, isDuplicateFingerprint, notifyFingerprint, runForFingerprint } from './dedupe.js'
 import { buildReplyReport, buildReportEvent, enqueueManagerReport } from './notification.js'
 import { sourceHealthOf, validateFinishResult, validateWatchInput } from './validation.js'
+import { listWatchSources, sourceHealth as resolveSourceHealth } from './sources/index.js'
 import { buildWatchDetailView } from './read-model-builder.js'
 import { localDate } from './time.js'
 
@@ -58,8 +59,13 @@ export function createWatchCoordinator(input = {}) {
   const { ctx, store, service, current = () => true, manager, now = Date.now, logger, notifyChanged } = input
   const issue = input.newId ?? ((prefix) => prefix + randomUUID())
   const enqueueForProject = input.enqueueForProject
+  const sourceProfile = Object.freeze({
+    connectedMcpServerKeys: input.connectedMcpServerKeys ?? WATCH_PROFILE_SOURCES.connectedMcpServerKeys,
+    absentSourceKinds: input.absentSourceKinds ?? WATCH_PROFILE_SOURCES.absentSourceKinds,
+  })
   const sourceOptions = () => ({
-    ...(input.sourceHealth === undefined ? {} : { sourceHealth: input.sourceHealth }),
+    sourceHealth: input.sourceHealth ?? ((source) => resolveSourceHealth(source, { profile: sourceProfile })),
+    extraSources: input.extraSources ?? listWatchSources({ profile: sourceProfile }).map((source) => source.id),
     ...(input.connectedMcpServerKeys === undefined ? {} : { connectedMcpServerKeys: input.connectedMcpServerKeys }),
     ...(input.absentSourceKinds === undefined ? {} : { absentSourceKinds: input.absentSourceKinds }),
   })
@@ -603,8 +609,15 @@ export function createWatchCoordinator(input = {}) {
     let task
     if (typeof query.taskId === 'string') task = doc.tasks.find((item) => item.id === query.taskId)
     else if (typeof query.watchId === 'string') task = doc.tasks.find((item) => item.kind === 'watching' && item.watch?.id === query.watchId)
-    else if (typeof query.scheduleId === 'string') task = doc.tasks.find((item) => isScheduledWatch(item) && scheduleIdOfWatch(item.watch) === query.scheduleId)
-    else return { ok: true, detail: null }
+    else if (typeof query.scheduleId === 'string') {
+      task = doc.tasks.find((item) => isScheduledWatch(item) && scheduleIdOfWatch(item.watch) === query.scheduleId)
+      // A delivery can race the board commit of hostSchedule.scheduleId; resolve the starting Watch by its catalog marker.
+      if (!task) {
+        const entry = (await catalogEntries()).find((candidate) => candidate?.id === query.scheduleId)
+        const markerId = parseWatchPromptMarker(entry?.prompt)
+        if (markerId !== null) task = doc.tasks.find((item) => isScheduledWatch(item) && item.watch.id === markerId)
+      }
+    } else return { ok: true, detail: null }
     if (!task || task.kind !== 'watching') return { ok: true, detail: null }
     let schedule = scheduleSnapshot(task)
     const scheduleId = isScheduledWatch(task) ? scheduleIdOfWatch(task.watch) : undefined

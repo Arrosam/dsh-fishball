@@ -4,9 +4,10 @@
  */
 import {
   WATCH_CADENCES, WATCH_LIMITS, WATCH_PROFILE_SOURCES,
-  WATCH_SOURCE_KINDS, WATCH_SOURCE_REF_PATTERN, WATCH_SCHEMA_VERSION,
+  WATCH_SOURCE_REF_PATTERN, WATCH_SCHEMA_VERSION,
 } from './constants.js'
 import { WATCH_FINISH_CONTRACT } from './finish-contract.js'
+import { sourceHealth as manifestSourceHealth } from './sources/index.js'
 import { CODE } from '../constants/transitions.js'
 import { isClosed, isWatching } from '../constants/statuses.js'
 import { codePoints, extraKey, isRecord, nonblank, refusal } from '../input.js'
@@ -18,8 +19,6 @@ import { isCalendarDate, isValidTimeZone, localDate } from './time.js'
 const F = Object.freeze({ prefix: 'watch', schedule: 'schedule', stop: 'stop', lookIn: 'lookIn' })
 const SOURCE_REF = new RegExp(WATCH_SOURCE_REF_PATTERN)
 const TASK_ID = /^t_[A-Za-z0-9-]+$/
-const KNOWN_KINDS = new Set(Object.values(WATCH_SOURCE_KINDS))
-
 const invalidWatch = (field, hint, code = CODE.invalidInput, details) => refusal(code, field, undefined, {
   ...(hint === undefined ? {} : { hint }), ...(details === undefined ? {} : details),
 })
@@ -36,21 +35,22 @@ const boundedText = (value, field, max, hint) => {
   return text
 }
 
-/** Source health from an optional resolver, else the profile snapshot in the shared contract. */
+/** Source health from an optional resolver, else slice B's manifest/profile resolver. */
 export function sourceHealthOf(source, options = {}) {
   if (typeof options.sourceHealth === 'function') {
     const resolved = options.sourceHealth(source)
     if (typeof resolved === 'string') return resolved
     if (isRecord(resolved) && typeof resolved.health === 'string') return resolved.health
   }
-  if (!SOURCE_REF.test(source)) return 'unclassified'
-  const kind = source.slice(0, source.indexOf(':'))
-  if (!KNOWN_KINDS.has(kind)) return 'unclassified'
-  const connected = options.connectedMcpServerKeys ?? WATCH_PROFILE_SOURCES.connectedMcpServerKeys
-  const absent = options.absentSourceKinds ?? WATCH_PROFILE_SOURCES.absentSourceKinds
-  if (kind === 'gmail' && connected.includes('gmail-imap')) return 'available'
-  if (absent.includes(kind)) return 'unavailable'
-  return connected.includes(kind) ? 'available' : 'missing'
+  if (typeof source !== 'string' || !SOURCE_REF.test(source)) return 'unclassified'
+  return manifestSourceHealth(source, {
+    profile: {
+      connectedMcpServerKeys: options.connectedMcpServerKeys ?? WATCH_PROFILE_SOURCES.connectedMcpServerKeys,
+      absentSourceKinds: options.absentSourceKinds ?? WATCH_PROFILE_SOURCES.absentSourceKinds,
+    },
+    ...(options.manifests === undefined ? {} : { manifests: options.manifests }),
+    ...(options.toolNames === undefined ? {} : { toolNames: options.toolNames }),
+  })
 }
 
 const KIND_LABEL = Object.freeze({ gmail: 'Gmail', slack: 'Slack', calendar: 'Calendar' })

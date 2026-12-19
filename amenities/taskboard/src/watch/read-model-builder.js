@@ -106,8 +106,10 @@ function scheduledSummary(watch, options) {
   }
 }
 
+const legacyArmOf = (task) => (task?.watch && typeof task.watch === 'object' && task.watch.schema !== WATCH_SCHEMA_VERSION ? task.watch : undefined)
+
 function legacyView(task) {
-  const arm = task?.watch && typeof task.watch === 'object' && task.watch.schema !== WATCH_SCHEMA_VERSION ? task.watch : undefined
+  const arm = legacyArmOf(task)
   return {
     hookTitle: typeof arm?.title === 'string' ? arm.title : '',
     hookKind: typeof arm?.kind === 'string' ? arm.kind : null,
@@ -119,7 +121,17 @@ function legacyView(task) {
 
 function legacySummary(task) {
   const legacy = legacyView(task)
+  const arm = legacyArmOf(task)
+  // Legacy engine consumers/tests still read the old arm fields from TaskView; keep them beside the
+  // read-model summary for stored schema-less arms only (new scheduled Watches never expose them).
+  const armFields = arm === undefined ? {} : {
+    id: arm.id, hookId: arm.hookId, title: arm.title, kind: arm.kind, state: arm.state,
+    ...(arm.dueAt === undefined ? {} : { dueAt: arm.dueAt }), ...(arm.firedAt === undefined ? {} : { firedAt: arm.firedAt }),
+    ...(arm.armedAt === undefined ? {} : { armedAt: arm.armedAt }), ...(arm.taskId === undefined ? {} : { taskId: arm.taskId }),
+    ...(arm.evidence === undefined ? {} : { evidence: arm.evidence }),
+  }
   return {
+    ...armFields,
     model: WATCH_READ_MODEL.models.legacy,
     watchId: task?.watch?.id ?? null,
     statusChip: WATCH_STATUS_CHIP.legacy,

@@ -178,6 +178,9 @@ export function addTasks(doc, args, at, newId, maxOpen = DEFAULT_LIMITS.openTask
       title: TASK_FIELD.title(fields.title, path + '.title'), note: TASK_FIELD.note(fields.note, path + '.note'),
       status: initialStatus(given.status, kind, path + '.status'),
     }
+    // Preserve the existing structural refusal order: a block on a status that takes none is named before watch/brief fields.
+    const blockField = path + '.block'
+    if ((task.status === STATUS.blocked) !== (given.block !== undefined)) invalid(blockField)
     const scheduledWatch = kind === TASK_KIND.watching
     if (scheduledWatch) {
       // A new scheduled Watch is a schedule, not a work card: full v2 input, no brief, no procedure, no task session.
@@ -206,9 +209,7 @@ export function addTasks(doc, args, at, newId, maxOpen = DEFAULT_LIMITS.openTask
       }
       if (given.procedure !== undefined) task.procedure = snapshotOf(doc, project.id, given.procedure, newId, path + '.procedure', opensNow(task))
     }
-    // blocked needs its block and in_progress or watching takes none: a hook-less block would never resolve or wake Fishball.
-    const blockField = path + '.block'
-    if ((task.status === STATUS.blocked) !== (given.block !== undefined)) invalid(blockField)
+    // Block presence was checked before the kind-specific fields; a present block is normalized against the board here.
     if (given.block !== undefined) task.block = normalizeBlock(working, task, batchBlock(given.block, added, blockField), at, newId, blockField)
     added.push(task)
     working = { ...working, tasks: [...working.tasks, task] }
