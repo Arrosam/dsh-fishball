@@ -8,12 +8,13 @@ import { CLOSE, CLOSE_SOURCE, CLOSING, END_REASON, SESSION_OUTCOME, TASK_ARCHIVE
 import { HOST, NAMESPACE } from './constants/host.js'
 import { ACTIVITY } from './constants/presentation.js'
 import { SCHEDULE } from './constants/scheduling.js'
-import { isClosed } from './constants/statuses.js'
+import { isClosed, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { isRecord, nonblank, refusal } from './input.js'
-import { activeBindings, closeBindings, hasTaskSession, sessionKey, settleProcedure, withActivity, withNotice } from './tasks.js'
+import { activeBindings, closeBindings, hasTaskSession, managerAddress, sessionKey, settleProcedure, withActivity, withNotice } from './tasks.js'
 import { newId } from './board-context.js'
 import { TASK_SESSION } from './constants/persistence.js'
+import { PROJECT } from './constants/projects.js'
 import { claimOf } from './projects.js'
 import { serialQueue } from './store.js'
 import { CLOSE_INTENT, applyCloseIntent, settlePendingCompletion, settleRecoveredCompletion } from './whole-close.js'
@@ -150,7 +151,9 @@ function closeCommit(doc, { taskId, endReason, noticePrefix, at, change, select 
   if (early?.intent !== undefined) closing.intent = early.intent
   if (early?.progress?.cards !== undefined) closing.cards = early.progress.cards
   if (!overtaken && endReason === END_REASON.dropped && noticePrefix === SCHEDULE.notice.owner) {
-    closing.drop = { id: taskId, title: before.title, status: before.status }
+    // PS1: the owning Project travels with the drop marker so an interrupted close's recovery addresses the
+    // same Project lane even though the pre-close snapshot kept in the journal carries no Project.
+    closing.drop = { id: taskId, title: before.title, status: before.status, projectId: before.project_id }
   }
   if (!overtaken && archiveSessionId !== undefined) {
     closing.archive = { sessionId: archiveSessionId, outcome: TASK_ARCHIVE.outcome.pending }
@@ -183,11 +186,22 @@ function closeRecord(doc, { taskId, before, results, overtaken, at, record, noti
   // stays non-waking context; task text and tool arguments never select the origin.
   const ownerDrop = doc.closing.drop !== undefined
   const next = { ...record(doc, { results, overtaken, at }), closing: null }
-  const text = before && notice({ before, task: next.tasks.find((item) => item.id === taskId), results, overtaken })
+  const task = next.tasks.find((item) => item.id === taskId)
+  const text = before && notice({ before, task, results, overtaken })
   if (!text) return next
   // Pre-queue close journals did not have a notice ID.
   const noticeId = doc.closing.noticeId ?? newId(SCHEDULE.notice.close)
-  return withNotice(next, { noticeId, taskIds: [], text, wake: ownerDrop })
+  // PS1: a successful owner Drop of a non-Default Project task is a manager-level fact of that owning Project,
+  // never a main wake. The dropped task is already closed, so core's Project-lane task stamp refuses it; the fact
+  // stays task-named but publishes as the Project's project-level record (`outcome: dropped`), the same stamping
+  // rule as closed completion. A Default Project task keeps its existing waking main notice (main is the root
+  // Project session and manager.enqueueWake delivers it), so Default Drops wake main exactly as before.
+  const projectId = doc.closing.drop?.projectId ?? task?.project_id ?? before?.project_id
+  const addressed = ownerDrop && nonblank(projectId) && projectId !== PROJECT.defaultId
+  return withNotice(next, {
+    noticeId, taskIds: addressed ? [taskId] : [], text, wake: ownerDrop,
+    ...(addressed ? { ...managerAddress({ project_id: projectId }), outcome: STATUS.dropped } : {}),
+  })
 }
 
 /** A close a restart interrupted: its journal is reported once; no stop or release is repeated. */

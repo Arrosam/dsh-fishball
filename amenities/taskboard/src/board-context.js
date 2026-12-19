@@ -327,6 +327,14 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn }, turn
 export const movedNoticeId = (task) => [SCHEDULE.notice.move + task.id, task.project_id, task.version].join(SCHEDULE.notice.separator)
 
 /**
+ * A Project-lane fact recorded for a task that is already closed: final-approval completion (`closed: true`) or
+ * the owner's Drop (`outcome: dropped`). Core's Project-lane task stamp refuses closed tasks, so these facts
+ * publish as the owning Project's project-level record (taskId null, the task named in payloadRef.taskIds) and
+ * follow the task's current Project when a deletion sink moves its closed record to Default.
+ */
+const terminalProjectFact = (fact) => fact?.closed === true || fact?.outcome === STATUS.dropped
+
+/**
  * PS1 task move bookkeeping (design §5.3): retire the old Project's manager facts for `taskId`, leave one destination
  * manager fact naming the moved task (addressed to the destination Project, p_default resolved to main by core), and
  * re-address manager-addressed wake records to the destination. Task-session-addressed facts/instructions and their
@@ -438,6 +446,8 @@ function projection(doc, { stateOf, held, stopping }, available) {
     // also makes a move/context/instruction fact obsolete (only the final completion fact below applies to a done task).
     if (ref.projectId !== undefined && task.project_id !== ref.projectId) return undefined
     if (ref.closed) return task.status === STATUS.done && wake?.approval === key ? { ref, task, ready: open } : undefined
+    // PS1: an owner Drop notice stays deliverable only while its task is still dropped in that same Project.
+    if (ref.outcome === STATUS.dropped) return task.status === STATUS.dropped ? { ref, task, ready: open } : undefined
     // A closed or whole-task-closing task can never take a non-completion Project fact. A step close (or any other
     // transient scheduler hold on an open task) is not obsolescence: the hold rules below keep the fact pending.
     if (ref.projectId !== undefined && (isClosed(task) || wholeTaskClosing(taskId))) return undefined
@@ -570,6 +580,8 @@ function settleFact(doc, record, outcome, at) {
   for (const ref of refs) for (const taskId of ref.taskIds ?? []) {
     // A project-stamped fact from a Project that no longer owns the task cannot settle the destination's wake state.
     if (ref.projectId !== undefined && next.tasks.find((task) => task.id === taskId)?.project_id !== ref.projectId) continue
+    // A Drop notice tells the Project manager; it is not a wake edge of the dropped task (no task activity/latch).
+    if (ref.outcome === STATUS.dropped) continue
     const prior = next.wakes[taskId]
     if (prior?.approval === key) {
       const { approval: _approval, ...rest } = prior
@@ -635,10 +647,11 @@ function publisher({ store, manager, enqueueForTask, enqueueForProject, warn, se
         // Core resolves p_default to main at call time; a non-Default Project never falls back to main. While core's
         // Project-lane callbacks are not wired yet (TB2a), p_default may still take main's old manager entry; a
         // non-Default fact stays failed and is retried exactly like any other failed publication.
-        // A final-approval completion fact describes a task that is already done, and core's Project-lane task stamp
-        // standing refuses closed tasks; it is therefore a Project-level stamp (taskId null) that still names the
-        // task in payloadRef, like core's own project-level Project records. Open-task manager facts carry their taskId.
-        const taskId = first.closed === true ? null : first.taskIds?.[0] ?? null
+        // A final-approval completion fact or an owner Drop describes a task that is already closed, and core's
+        // Project-lane task stamp standing refuses closed tasks; they are therefore Project-level stamps (taskId
+        // null) that still name the task in payloadRef, like core's own project-level Project records. Open-task
+        // manager facts carry their taskId.
+        const taskId = terminalProjectFact(first) ? null : first.taskIds?.[0] ?? null
         if (typeof enqueueForProject === 'function') await enqueueForProject(first.projectId, events, taskId)
         else if (first.projectId === PROJECT.defaultId) await manager.enqueueWake(first.turn ? events : events[0])
         else throw refusal(CODE.unavailable)
@@ -674,17 +687,18 @@ function publisher({ store, manager, enqueueForTask, enqueueForProject, warn, se
       // completion, even when another task's close has since replaced doc.closing; recovery (L09) settles it under
       // this original key.
       if (item[COMPLETION.pending] === true) continue
-      // A closed completion outcome is still published under its original key after a later move/deletion sink:
-      // it follows the task to its current owning Project (Default resolves to main at call time).
+      // A terminal Project outcome (closed completion or owner Drop) is still published under its original key
+      // after a later move/deletion sink: it follows the task to its current owning Project (Default resolves to
+      // main at call time).
       let effective = item
-      if (item.recipient === FACT_RECIPIENT.project && item.closed === true && item.taskIds?.length) {
+      if (item.recipient === FACT_RECIPIENT.project && terminalProjectFact(item) && item.taskIds?.length) {
         const task = doc.tasks.find((candidate) => candidate.id === item.taskIds[0])
         if (task !== undefined && task.project_id !== item.projectId) effective = { ...item, projectId: task.project_id }
       }
       // A queued Project fact whose existing task already moved away is stale: never hand it to the old lane, even in
       // the transitional p_default-without-enqueueForProject fallback that has no core delivery stamp. A vanished
       // task's fact is left to projection obsolescence/discard.
-      if (effective.recipient === FACT_RECIPIENT.project && effective.closed !== true && effective.projectId && effective.taskIds?.length
+      if (effective.recipient === FACT_RECIPIENT.project && !terminalProjectFact(effective) && effective.projectId && effective.taskIds?.length
         && doc.tasks.some((task) => task.id === effective.taskIds[0] && task.project_id !== effective.projectId)) {
         stale.push(effective.noticeId)
         continue

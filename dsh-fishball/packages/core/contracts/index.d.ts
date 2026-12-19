@@ -400,6 +400,12 @@ export interface FishballTaskSessionPort extends FishballTaskPort {
    */
   taskStanding(taskId: string): TaskStanding | null
   /**
+   * PS1: the task's current committed Project id (p_default for Default/legacy tasks), or null for an
+   * unknown/blank task id. Reads only. Core asks it when accepting a task-stamped Project-lane fact;
+   * an older board without it is read through taskStanding(taskId).projectId instead.
+   */
+  taskProjectId?(taskId: string): string | null
+  /**
    * W01: whether the worker `sessionId` on `targetId`'s epoch `endpointEpoch` is an active work binding of
    * `taskId` on exactly the call's step: a binding on a step needs that `stepId` on every call, and a binding
    * without one takes none (absent or null). Reads only: no write, no remote call. Any other worker, an ended or
@@ -468,6 +474,11 @@ export interface TaskStanding {
   readonly generation: number
   readonly open: boolean
   readonly closing?: boolean
+  /**
+   * PS1 additive: the task's current committed Project id (p_default for Default/legacy tasks), for the
+   * Project-lane task-stamp check at hand-over. A board may answer it here or through taskProjectId.
+   */
+  readonly projectId?: string | null
 }
 
 /** `workOwner`'s answer: the owning task, the binding's step (null without one) and the binding. */

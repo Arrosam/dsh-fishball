@@ -411,6 +411,13 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       return { ...standing, open: !isClosed(task) && !closing, closing }
     },
     /**
+     * PS1: the task's committed Project id now (p_default for Default/legacy tasks), null for an unknown task.
+     * Core's wake recipients re-read this at hand-over (taskAcceptable), so a task-stamped Project fact is
+     * accepted only while the task still belongs to that Project. Kept beside taskStanding instead of adding
+     * a field there so the existing Q04/L08 standing shape stays exactly {taskSessionId, generation, open, closing}.
+     */
+    taskProjectId: (taskId) => taskById(taskId)?.project_id ?? null,
+    /**
      * C05: the card's current title, or null for an unknown task. Core reads it when a task's card round is sent, to
      * name the task in main's silent copy of that question and answer. Synchronous and read-only, like the lookups above.
      */
