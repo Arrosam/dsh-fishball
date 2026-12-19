@@ -194,9 +194,8 @@ export function renameProject(doc, args, field = 'id') {
 
 /** Change only a Project's built-in icon (the caller checks deletion claim/project existence first). */
 export function changeProjectIcon(doc, id, icon, field = 'projectId') {
-  projectIconId(icon, 'icon')
-  const project = projectById(doc, id, field)
   const nextIcon = projectIconId(icon, 'icon')
+  const project = projectById(doc, id, field)
   if (projectIconOf(project) === nextIcon) return { doc, id: project.id }
   const next = { ...project, icon: nextIcon }
   return { doc: { ...doc, projects: doc.projects.with(doc.projects.indexOf(project), next) }, id: project.id }

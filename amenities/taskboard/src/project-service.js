@@ -85,7 +85,7 @@ function projectTarget(body, extraKeys = []) {
   const hasProjectId = Object.hasOwn(body, 'projectId')
   const hasId = Object.hasOwn(body, 'id')
   if (hasProjectId && hasId) invalid('projectId')
-  const field = hasProjectId ? 'projectId' : 'id'
+  const field = hasId && !hasProjectId ? 'id' : 'projectId'
   checkFields(body, [field, ...extraKeys])
   if ((!hasProjectId && !hasId) || typeof body[field] !== 'string' || !nonblank(body[field])) invalid(field)
   return { id: body[field], field }
@@ -229,6 +229,12 @@ export function createProjectService({ board, closes, scheduler, instance }) {
   async function createProjectWithBrief(args, options = {}) {
     const requestId = nonblank(options?.requestId) ? options.requestId : newId(ID.handoffRequest)
     const done = await board.write((doc, at) => {
+      // S04a idempotent replay: the same host request identity finds its committed Project (if any)
+      // and retries only its handoff; it never creates a second Project, Session id or brief.
+      if (nonblank(options?.requestId)) {
+        const existing = doc.projects.find((project) => project.projectHandoff?.requestId === requestId)
+        if (existing !== undefined) return { id: existing.id }
+      }
       const result = createProject(doc, args, newId, {
         at,
         ownerWords: options?.ownerWords ?? NO_OWNER_WORDS,
@@ -406,7 +412,10 @@ export function createProjectService({ board, closes, scheduler, instance }) {
     switch (args.action) {
       case PROJECT.action.create: return createProjectWithBrief(args, options)
       case PROJECT.action.start: return startProject(args, options)
-      case PROJECT.action.rename: return projectWrite((doc) => renameProject(doc, args))
+      case PROJECT.action.rename: return projectWrite((doc) => {
+        if (claimOf(doc)?.projects.has(args.id)) throw refusal(CODE.projectDeleting)
+        return renameProject(doc, args)
+      })
       case PROJECT.action.list: {
         const doc = board.read()
         return { ok: true, revision: doc.revision, projects: projection(doc).entries() }
