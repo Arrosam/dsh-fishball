@@ -573,7 +573,7 @@ test('L09 robustness independent recovery: recovering one task close preserves a
 test('L09 boundary project deletion: a deleted Project claimed task close is left untouched by recoverClose and completed by deletion recovery', async (t) => {
   const state = createCoreState()
   const w1 = await openL09(t, { state })
-  const created = await w1.project({ action: 'create', name: 'L09 project' })
+  const created = await w1.project({ action: 'create', name: 'L09 project', goal: 'fbtest goal', criteria: 'fbtest criteria', background: 'fbtest background' })
   assert.equal(created?.ok, true, 'precondition: project created: ' + json(created))
   const projectId = created.project.id
   const id = await w1.add(L09.title('project-task'), {}, projectId)
@@ -922,7 +922,7 @@ test('L09 review fix step-close displacement: a step close displaces an unfinish
 test('L09 review fix deletion early marker: recoverClose leaves a claimed early closing marker to deletion recovery, which completes without stale closings; a later restart has nothing to recover and reopen works', async (t) => {
   const state = createCoreState()
   const w1 = await openL09(t, { state })
-  const created = await w1.project({ action: 'create', name: 'L09 deletion early project' })
+  const created = await w1.project({ action: 'create', name: 'L09 deletion early project', goal: 'fbtest goal', criteria: 'fbtest criteria', background: 'fbtest background' })
   assert.equal(created?.ok, true, 'precondition: project created: ' + json(created))
   const projectId = created.project.id
   const id = await w1.add(L09.title('deletion-early'), {}, projectId)
@@ -1007,7 +1007,7 @@ test('L09 review fix deletion early marker: recoverClose leaves a claimed early 
 test('L09 review fix same-task re-close: a Project deletion re-closing A displaces its unrelated approval journal, and later recovery still archives once and settles/publishes the original approval completion fact once', async (t) => {
   const state = createCoreState()
   const w1 = await openL09(t, { state })
-  const created = await w1.project({ action: 'create', name: 'L09 reclose approval project' })
+  const created = await w1.project({ action: 'create', name: 'L09 reclose approval project', goal: 'fbtest goal', criteria: 'fbtest criteria', background: 'fbtest background' })
   assert.equal(created?.ok, true, 'precondition: project created: ' + json(created))
   const projectId = created.project.id
   const id = await w1.add(L09.title('reclose-approval'), {}, projectId)

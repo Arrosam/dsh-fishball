@@ -7,16 +7,35 @@ export const PROJECT = Object.freeze({
   defaultId: 'p_default', defaultName: 'Default Project', idPrefix: 'p_', separator: '/', nameMax: 200,
   /** One level beyond the removed depth cap of five. */
   deepLevels: 7,
-  action: Object.freeze({ create: 'create', rename: 'rename', list: 'list', delete: 'delete' }),
-  /** C §3 Projects: `deleting` refuses a write to a member of a claimed deletion. */
-  code: Object.freeze({ notFound: 'PROJECT_NOT_FOUND', nameTaken: 'PROJECT_NAME_TAKEN', isDefault: 'DEFAULT_PROJECT', deleting: 'PROJECT_DELETING' }),
+  action: Object.freeze({ create: 'create', start: 'start', rename: 'rename', list: 'list', delete: 'delete' }),
+  /** C §3 Projects (PS1: canonical lowercase refusal codes; legacy uppercase spellings map to these). */
+  code: Object.freeze({
+    notFound: 'project-not-found', nameTaken: 'project-name-taken', isDefault: 'default-project', deleting: 'project-deleting',
+    sessionUnavailable: 'project-session-unavailable', archived: 'project-archived', notOwned: 'project-not-owned',
+    taskNotInProject: 'task-not-in-project', notAllowed: 'project-not-allowed', invalidInput: 'invalid-input',
+  }),
   field: Object.freeze({
     name: 'name', parent: 'parent_project_id', id: 'id', project: 'project', projectId: 'project_id',
     token: 'confirm_token', action: 'action', title: 'title', status: 'status',
+    routeProjectId: 'projectId', icon: 'icon', goal: 'goal', criteria: 'criteria', background: 'background', instruction: 'instruction',
   }),
-  entryKeys: Object.freeze(['direct', 'id', 'name', 'parent_project_id', 'project_path', 'subtree']),
+  entryKeys: Object.freeze(['archived', 'direct', 'icon', 'id', 'name', 'parent_project_id', 'projectSessionId', 'projectSessionStatus', 'project_path', 'running', 'subtree']),
+  /** PS1 Project record/session contract values (design §2.1; core contracts constants). */
+  icons: Object.freeze(['folder', 'flag', 'rocket', 'book', 'wrench', 'flask']),
+  iconDefault: 'folder',
+  sessionPrefix: 'session-fishball-project-',
+  briefPrefix: 'fb_project_brief_',
+  briefKeys: Object.freeze(['background', 'createdAt', 'criteria', 'goal', 'messageId', 'ownerWords']),
+  status: Object.freeze({ starting: 'starting', active: 'active', startFailed: 'start-failed' }),
+  handoff: Object.freeze({ reserved: 'reserved', bound: 'bound', queued: 'queued', admitted: 'admitted', failed: 'failed' }),
+  /** PS1 owner routes and the project-session lookup. */
+  routes: Object.freeze({
+    icon: '/api/fishball-taskboard/project-icon', rename: '/api/fishball-taskboard/project/rename',
+    archive: '/api/fishball-taskboard/project/archive', unarchive: '/api/fishball-taskboard/project/unarchive',
+    session: '/api/fishball-taskboard/project-session',
+  }),
   /** Updated, TBP3 §2.6: the preview also names the procedures owned by the subtree (procedure_ids, procedures count). */
-  previewKeys: Object.freeze(['confirm_token', 'destination', 'id', 'procedure_ids', 'procedures', 'project_ids', 'project_path', 'projects', 'sessions', 'task_ids', 'tasks']),
+  previewKeys: Object.freeze(['confirm_token', 'destination', 'id', 'procedure_ids', 'procedures', 'project_ids', 'project_path', 'project_session_ids', 'project_sessions', 'projects', 'sessions', 'task_ids', 'tasks']),
   deletedKeys: Object.freeze(['destination', 'id', 'operation_id', 'project_path', 'removed_project_ids', 'sessions', 'task_ids']),
   route: '/api/fishball-taskboard/project/delete',
   /** Test data: a Project-ID spelling of the uuid kind, and a well-formed id no board holds. */

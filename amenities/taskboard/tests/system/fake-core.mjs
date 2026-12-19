@@ -10,6 +10,7 @@ import { FISHBALL_HOST } from 'fishball-shared/instance-follower'
 import { decodeWakeSource, turnOutcomeOf, WAKE_ORIGIN, wakeClassOf, wakeSource } from 'fishball-shared/wake-source'
 import { DSH, FAKE_CORE, SUMMARY } from './constants.mjs'
 import { guardTaskTool } from './task-tools.mjs'
+import { projectSessionsDouble, projectSessionsState } from '../ps1/fake-project-sessions.mjs'
 
 const { createUserMessage } = await importRuntime('dsh-llm')
 const { isAppendSurfaceEvent } = await importRuntime('dsh-session')
@@ -22,6 +23,7 @@ export const state = (globalThis[FAKE_CORE.stateKey] ??= {
   ownerInput: { mode: FAKE_CORE.ownerInput.contract, blocks: [] }, ownerInputCalls: [], ownerInputAnswers: [],
   taskSetups: [], taskToolCalls: [], taskPort: null,
   taskQueue: [], taskRefuse: false,
+  ps1: undefined,
 })
 export const name = FAKE_CORE.row
 
@@ -381,6 +383,12 @@ export function apply(ctx) {
     })
   }
   const asksFace = Object.freeze({ list: () => state.cards, onChange(fn) { state.cardListeners.add(fn); return () => state.cardListeners.delete(fn) } })
+  // PS1: the fake core's fishballInstance.projectSessions boundary double (ensure binds through the board's held port;
+  // plans are scripted by ext.mjs corePs1Script; calls/archived/held live on state.ps1).
+  state.ps1 = projectSessionsState()
+  const projectDouble = projectSessionsDouble({ getPort: () => state.taskPort, plans: state.ps1, archived: state.ps1.archived, held: state.ps1.held })
+  state.ps1.calls = projectDouble.calls
+  state.ps1.release = projectDouble.release
   ctx.provide(FAKE_CORE.service, Object.freeze({
     // The core publishes the version the shared binding constant names (FISHBALL_HOST), never its own literal; a case may
     // override it through the environment to stand for a core of another version.
@@ -389,6 +397,7 @@ export function apply(ctx) {
     taskPort: roles.instance.taskPort ?? baseTaskPort,
     taskSessions: baseTaskSessions,
     taskCards: baseTaskCards,
+    projectSessions: projectDouble.projectSessions,
     waiting: registry(state.waitingProviders),
     page: registry(state.topics),
     ui: Object.freeze({

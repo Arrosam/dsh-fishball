@@ -430,7 +430,7 @@ test('L11-4d-ii boundary: a procedure step close never inherits user-drop wake e
 
 test('L11-4d-iii boundary: a Project deletion close never inherits user-drop wake eligibility', async (t) => {
   const w = await boardWorld(t, { stop: 'ok', release: 'refuse' })
-  const made = await w.service.project({ action: 'create', name: 'fbtest l11 project delete' })
+  const made = await w.service.project({ action: 'create', name: 'fbtest l11 project delete', goal: 'fbtest goal', criteria: 'fbtest criteria', background: 'fbtest background' })
   assert.equal(made?.ok, true, 'precondition: project created: ' + json(made))
   const projectId = made.project.id
   const title = 'fbtest l11 project task'

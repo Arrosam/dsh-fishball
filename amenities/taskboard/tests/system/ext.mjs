@@ -214,6 +214,29 @@ export const ops = ({ ctx, model, world }) => {
     /** Holds every current-work check in flight while `value`; false lets the held ones answer. */
     coreCurrentWorkHold({ value }) { core().currentWorkHold = value; if (!value) for (const release of core().heldChecks.splice(0)) release(); return true },
     coreCurrentWorkHeld: () => core().heldChecks.length,
+    /** PS1: script the fake core's projectSessions plans (queues consumed per call; empty = default ok) and standing overrides. */
+    corePs1Script({ ensure = [], archive = [], unarchive = [], standing = {} } = {}) {
+      const ps1 = core().ps1
+      const clone = (value) => JSON.parse(JSON.stringify(value))
+      ps1.ensure = clone(ensure); ps1.archive = clone(archive); ps1.unarchive = clone(unarchive); ps1.standing = clone(standing)
+      return true
+    },
+    /** PS1: every fake core projectSessions call so far, the simulated archived Project-session ids, and held waits. */
+    corePs1Calls: () => JSON.parse(JSON.stringify(core().ps1.calls)),
+    corePs1Held: () => core().ps1.held.length,
+    corePs1Release({ count } = {}) { return core().ps1.release(count) },
+    corePs1ArchiveSession({ sessionId }) { core().ps1.archived.add(sessionId); return true },
+    corePs1UnarchiveSession({ sessionId }) { core().ps1.archived.delete(sessionId); return true },
+    corePs1ArchivedIds: () => [...core().ps1.archived],
+    /** PS1 fixture: append a stored Project record (e.g. a legacy one) to the board domain as one revision. */
+    async boardSeedProject({ project }) {
+      const domain = ctx.storage.domain.get(STORE.domain)
+      const doc = domain.global.get()
+      const revision = doc.revision + 1
+      await domain.global.set({ ...doc, revision, projects: [...doc.projects, JSON.parse(JSON.stringify(project))] })
+      core().api.targetsChanged()
+      return { ok: true, revision }
+    },
     coreNotices: ({ from = 0 } = {}) => core().notices.slice(from),
     coreNoticeCount: () => core().notices.length,
     coreBridgeCalls: ({ from = 0 } = {}) => core().bridgeCalls.slice(from),
