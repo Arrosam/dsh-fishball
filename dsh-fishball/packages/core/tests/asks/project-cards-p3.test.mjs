@@ -102,7 +102,7 @@ async function p3World(t, options = {}) {
     taskOf: (sessionId) => state.taskOf.get(sessionId) ?? null,
     projectOf: (sessionId) => state.projectOf.get(sessionId) ?? null,
     projectSessionOf: (projectId) => state.projectSessionOf.get(projectId) ?? null,
-    taskProjectOf: (taskId) => state.taskProjectOf.get(taskId) ?? null,
+    taskProjectOf: (taskId) => state.taskProjectOf.get(taskId),
     resolveAgent: async (id) => {
       state.resolveAgentCalls.push(id)
       return typeof id === "string" && id.trim() !== "" ? agentFor(id) : undefined
@@ -127,6 +127,7 @@ async function p3World(t, options = {}) {
       if (options.routeLanes !== false && typeof sessionId === "string" && sessionId !== "") await routeLane(sessionId, list)
     },
   }
+  if (options.omitTaskProjectOf) delete cards.taskProjectOf
   if (options.copies !== undefined) cards.copies = options.copies
   if (options.copiesHolder !== undefined) {
     cards.copies = {
@@ -185,7 +186,7 @@ async function p3World(t, options = {}) {
     return { result, closeResult, body }
   }
   Object.assign(w, {
-    state, waiting, outcome, settleLane, answerBody, submitLane,
+    state, waiting, outcome, settleLane, answerBody, submitLane, cardsOptions: cards,
     list: (viewer) => clone(w.questions.list(viewer)),
     listed: (cardId, viewer) => clone(w.questions.list(viewer)).find((item) => item.cardId === cardId) ?? null,
     deck: (viewer) => clone(w.questions.deck(viewer)),
@@ -305,6 +306,16 @@ async function copyHarness(options = {}) {
     }
   }
   return { copies: createAnswerCopies(config), copyOf, ANSWER_COPY, state }
+}
+
+async function waitUntil(predicate, label, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (await predicate()) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    await turns()
+  }
+  assert.fail("timed out waiting for " + label)
 }
 
 async function assertProjectIdentityTypeError(create, label) {
@@ -771,6 +782,39 @@ test("P3-CARD-8 waiting provider cards with projectId resolve live to their Proj
   assert.equal(w.listed(cardA.cardId), null)
 })
 
+test("P3-CARD-8 providerChanged completes a held Project round through enqueueForProject when a projected Project card disappears", OPTIONS, async (t) => {
+  const w = await p3World(t, { projectOf: { [SESSION.projA]: PROJECT.A }, projectSessionOf: { [PROJECT.A]: SESSION.projA } })
+  const projected = { cardId: "fbtest-p3-held-projected", projectId: PROJECT.A, askedAt: 1, question: { id: "p3-held-pq", question: "FBTEST Projected pending?", options: [{ label: "One" }, { label: "Two" }] } }
+  const provider = await w.registerProvider("fbtest-p3-held-provider", [], [projected])
+  const ownCard = await w.askProject(SESSION.projA, PROJECT.A, [Q.one])
+  const held = await w.submitLane(SESSION.projA, ownCard, [{ id: Q.one.id, selected: ["One"] }], { settle: false, close: false })
+  assert.deepEqual(held.result, { ok: true, queued: true, closed: false }, "own answer held while provider card is pending: " + json(held.result))
+  assert.equal(w.state.projectEnqueues.length, 1, "one held answer enqueue")
+  assert.equal(w.state.projectEnqueues[0].events.some((event) => event.origin === WAKE_ORIGIN.deckClose), false, "no close while projected card is pending")
+  const round = w.deck().decks.find((item) => item.sessionId === SESSION.projA)
+  assert.ok(round && round.queuedCount === 1, "held Project round: " + json(round))
+  w.questions.providerChanged()
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  await turns()
+  assert.equal(w.state.projectEnqueues.length, 1, "provider card still pending: no close committed")
+  assert.ok(w.listed(projected.cardId), "projected card still listed")
+  provider.setCards([])
+  w.questions.providerChanged()
+  await waitUntil(() => w.state.projectEnqueues.length === 2, "Project held round close enqueue")
+  const closeEnqueue = w.state.projectEnqueues[1]
+  assert.equal(closeEnqueue.projectId, PROJECT.A)
+  assert.equal(closeEnqueue.sessionId, SESSION.projA)
+  assert.ok(closeEnqueue.events.some((event) => event.origin === WAKE_ORIGIN.deckClose && event.payloadRef?.sessionId === SESSION.projA), "close on Project lane: " + json(closeEnqueue.events))
+  assert.equal(closeEnqueue.events.some((event) => event.origin === WAKE_ORIGIN.cardAnswer), false, "close-only enqueue carries no duplicate answer")
+  assert.deepEqual(w.state.taskEnqueues, [])
+  assert.deepEqual(w.queue.pending(), [], "Project round never enters main's lane")
+  await w.settleLane(SESSION.projA)
+  assert.ok(w.stored(ownCard).value.answeredIds?.includes(Q.one.id), "held answer settled after providerChanged close")
+  assert.equal(w.listed(ownCard), null)
+  assert.equal(w.listed(projected.cardId), null)
+  assert.equal(w.state.projectEnqueues.length, 2)
+})
+
 // ============================================================================ viewer scope
 
 test("P3-VIEW-1 list(viewer) carries live viewer-scope projectId and filters all/subtree/none/main/task correctly", OPTIONS, async (t) => {
@@ -873,6 +917,54 @@ test("P3-VIEW-2 deck(viewer) filters Project/task rounds by live project scope a
   assert.deepEqual(sorted(subtreeB.decks.map((item) => item.sessionId)), sorted([SESSION.projB, SESSION.taskMoved]))
   assert.deepEqual(sorted(w.deck({ role: "project", projectId: PROJECT.B, projectIds: [] }).decks.map((item) => item.sessionId)), sorted([SESSION.projB, SESSION.taskMoved]))
   assert.deepEqual(w.deck(), allDeck, "no-arg deck stays global after filtered reads")
+})
+
+test("P3-VIEW-1/2 scope fallback: task cards and rounds with a stored projectId snapshot use that snapshot when taskProjectOf returns undefined transiently or is omitted", OPTIONS, async (t) => {
+  const w = await p3World(t, {
+    taskOf: { [SESSION.taskA]: TASK.A, [SESSION.taskDef]: TASK.DEF },
+    taskProjectOf: { [TASK.A]: PROJECT.A, [TASK.DEF]: PROJECT.DEFAULT },
+  })
+  const cardA = await w.askTask(SESSION.taskA, TASK.A, [Q.one])
+  const cardDef = await w.askTask(SESSION.taskDef, TASK.DEF, [Q.one])
+  const versionA = w.listed(cardA).version
+  const storedA = w.stored(cardA).value
+  assert.equal(storedA.projectId, PROJECT.A)
+  assert.equal(w.stored(cardDef).value.projectId, PROJECT.DEFAULT)
+  const assertSnapshotFallback = (stateLabel) => {
+    const itemA = w.listed(cardA)
+    const itemDef = w.listed(cardDef)
+    assert.ok(itemA && itemDef, stateLabel + ": task cards still listed: " + json(w.list()))
+    assert.equal(itemA.projectId, PROJECT.A, stateLabel + ": card uses stored snapshot")
+    assert.equal(itemA.version, versionA, stateLabel + ": version stays stable")
+    assert.equal(itemDef.projectId, PROJECT.DEFAULT, stateLabel + ": p_default snapshot used")
+    assert.deepEqual(w.stored(cardA).value, storedA, stateLabel + ": stored record unchanged")
+    const deck = w.deck()
+    const roundA = deck.decks.find((entry) => entry.sessionId === SESSION.taskA)
+    const roundDef = deck.decks.find((entry) => entry.sessionId === SESSION.taskDef)
+    assert.ok(roundA, stateLabel + ": task A round in decks: " + json(deck.decks))
+    assert.ok(roundDef, stateLabel + ": task Def round in decks: " + json(deck.decks))
+    assert.equal(roundA.projectId, PROJECT.A, stateLabel + ": task round uses stored snapshot")
+    assert.equal(roundDef.projectId, PROJECT.DEFAULT, stateLabel + ": p_default task round uses stored snapshot")
+    const scopeA = { kind: "subtree", projectId: PROJECT.A, projectIds: [] }
+    assert.deepEqual(sorted(w.list(scopeA).map((entry) => entry.cardId)), [cardA], stateLabel + ": list subtree A includes only the snapshot-A card")
+    const deckA = w.deck(scopeA)
+    assert.equal(deckA.deckId, null)
+    assert.deepEqual(sorted(deckA.decks.map((entry) => entry.sessionId)), [SESSION.taskA], stateLabel + ": deck subtree A includes the snapshot-A task round")
+    assert.equal(deckA.decks[0].projectId, PROJECT.A, stateLabel + ": scoped task round projectId matches card scope")
+    const scopeDef = { kind: "subtree", projectId: PROJECT.A, projectIds: [PROJECT.DEFAULT] }
+    assert.deepEqual(sorted(w.list(scopeDef).map((entry) => entry.cardId)), sorted([cardA, cardDef]), stateLabel + ": p_default listed includes snapshot-default card")
+    assert.deepEqual(sorted(w.deck(scopeDef).decks.map((entry) => entry.sessionId)), sorted([SESSION.taskA, SESSION.taskDef]), stateLabel + ": p_default listed includes snapshot-default round")
+    assert.equal(w.list({ kind: "subtree", projectId: PROJECT.B, projectIds: [] }).some((entry) => entry.cardId === cardA), false, stateLabel + ": subtree B excludes snapshot-A card")
+    assert.equal(w.deck({ kind: "subtree", projectId: PROJECT.B, projectIds: [] }).decks.some((entry) => entry.sessionId === SESSION.taskA), false, stateLabel + ": subtree B excludes snapshot-A round")
+  }
+  w.state.taskProjectOf.set(TASK.A, undefined)
+  w.state.taskProjectOf.set(TASK.DEF, undefined)
+  assertSnapshotFallback("taskProjectOf returns undefined")
+  delete w.cardsOptions.taskProjectOf
+  await w.restart()
+  assert.equal(w.listed(cardA)?.projectId, PROJECT.A, "after restart without taskProjectOf option: snapshot projectId")
+  assert.deepEqual(Object.keys(w.cardsOptions).includes("taskProjectOf"), false, "harness: taskProjectOf omitted")
+  assertSnapshotFallback("taskProjectOf omitted")
 })
 
 test("P3-VIEW-3 waiting list(viewer) and questions(viewer) filter provider rows/cards by projectId scope; unscoped rows/cards are main-only; no-arg reads stay global", OPTIONS, async () => {
@@ -994,6 +1086,43 @@ test("P3-COPY-1 copies.of pins task copies: legacy shape without projectOfTask; 
   assert.deepEqual(multi.map((copy) => [copy.cardId, copy.questionId, copy.mainSessionId, copy.projectId]), [["c1", "q1", SESSION.projA, PROJECT.A], ["c2", "q2", SESSION.projA, PROJECT.A]])
   assert.equal(Object.hasOwn(multi[0], "custom"), false)
   assert.equal(multi[1].custom, "FBTEST text")
+})
+
+test("P3-COPY-1 fail-closed destinationOf: projectOfTask throwing or returning a malformed non-string yields no copies and never falls back to main; explicit undefined/null/blank/p_default remain Default -> mainOf", OPTIONS, async () => {
+  const round = { sessionId: SESSION.taskA, deckId: "fbtest-p3-task-deck" }
+  const answers = () => [{ cardId: "fbtest-p3-task-card", question: Q.one.question, answer: { id: Q.one.id, selected: ["One"] } }]
+  const malformed = [
+    ["throws Error", () => { throw new Error("fbtest: project lookup failed") }],
+    ["throws non-Error", () => { throw "fbtest: project lookup failed" }],
+    ["number 42", () => 42],
+    ["number 0", () => 0],
+    ["NaN", () => Number.NaN],
+    ["object", () => ({ projectId: PROJECT.A })],
+    ["array", () => [PROJECT.A]],
+    ["boolean", () => true],
+  ]
+  for (const [label, projectOfTask] of malformed) {
+    const harness = await copyHarness({ main: () => "fbtest-p3-main-must-not-be-used", projectOfTask, projectSessionOf: () => SESSION.projA })
+    let copies
+    let thrown
+    try { copies = harness.copies.of(round, TASK.A, answers()) } catch (error) { thrown = error }
+    assert.equal(thrown, undefined, label + ": copies.of must not throw")
+    assert.deepEqual(copies, [], label + ": fail closed returns no copies")
+    assert.equal(harness.state.mainCalls, 0, label + ": never falls back to mainOf")
+    assert.equal(harness.state.projectSessionCalls.length, 0, label + ": no Project session lookup")
+  }
+  for (const value of [undefined, null, "", " ", " \t\n ", PROJECT.DEFAULT]) {
+    const harness = await copyHarness({ main: "fbtest-p3-main-explicit", projectOfTask: () => value, projectSessionOf: () => SESSION.projA })
+    const copies = harness.copies.of(round, TASK.A, answers())
+    assert.equal(copies.length, 1, "explicit " + json(value) + " still creates a copy")
+    assert.equal(copies[0].projectId, PROJECT.DEFAULT)
+    assert.equal(copies[0].mainSessionId, "fbtest-p3-main-explicit")
+  }
+  const legacy = await copyHarness({ main: "fbtest-p3-main-legacy" })
+  const legacyCopies = legacy.copies.of(round, TASK.A, answers())
+  assert.equal(legacyCopies.length, 1)
+  assert.equal(Object.hasOwn(legacyCopies[0], "projectId"), false)
+  assert.equal(legacyCopies[0].mainSessionId, "fbtest-p3-main-legacy")
 })
 
 test("P3-COPY-2 copyOf accepts old records without projectId and new records with optional nonblank projectId, rejecting malformed projectId", OPTIONS, async () => {
