@@ -500,6 +500,120 @@ test('P4-10d archived Project: Project card remains answerable from main (accept
 })
 
 // ---------------------------------------------------------------------------------------------
+// 10e. archived cold Project attachment answer fails closed; plain answer held; unarchive resumes
+
+test('P4-10e archived cold Project attachment answer: refused expired with card open, no Agent composed/resumed, no Project log appended; plain answer accepted/held; unarchive resumes original id with current model and delivers it', { timeout: 180000 }, async (t) => {
+  await withP4(t, async (api) => {
+    const board = createBoard()
+    let sid, cardId
+    await api.boot(async (w) => {
+      board.seedProject('projA', { brief: briefBlocks('projA') })
+      await postMain(w);
+      ({ sessionId: sid } = await ensureProject(w, board, 'projA'));
+      const projectAgent = w.ctx.agents.get(sid)
+      const ask = await callTool(projectAgent, 'ask_user', { questions: [{ id: 'arch-att-q', question: 'P4 archived attachment question?' }] })
+      assert.equal(ask.isError, false, ask.text)
+      cardId = ask.value?.cardId
+    }, { board })
+    await api.boot(async (w) => {
+      const main = await postMain(w)
+      assert.equal(w.ctx.agents.get(sid), undefined, 'Project session cold at restart')
+      const ps = w.boardCaller.instance.projectSessions
+      const archived = await ps.archive({ projectId: 'projA', projectSessionIds: [sid] })
+      assert.deepEqual(archived, { ok: true, projectId: 'projA', sessions: [sid] }, 'archive cold Project session')
+      const file = await logFileOf(w, sid)
+      const beforeBytes = await readFile(file, 'utf8')
+      const beforeEvents = await readLog(w, sid)
+      let frame = await pageFrame(w)
+      const card = frame.cards.find((item) => item.cardId === cardId)
+      assert.ok(card, 'archived cold Project card remains listed/answerable from main')
+      const versionBefore = card.version
+      const round = frame.decks.find((item) => item.sessionId === sid)
+      assert.ok(round && typeof round.deckId === 'string', 'archived cold Project round listed')
+      // Attachment answer must fail closed before resolving/composing the archived Project session.
+      const refused = await answerProjectCard(w, cardId, card.version, round.deckId, sid, [{ id: 'arch-att-q', selected: [], custom: 'Archived attachment answer' }], [PNG])
+      assert.equal(refused.status, 409, 'archived cold Project attachment answer refused cleanly: ' + refused.text)
+      assert.equal(refused.json?.ok, false, 'attachment answer not accepted: ' + refused.text)
+      assert.equal(refused.json?.code, 'expired', 'attachment answer refusal code is expired: ' + refused.text)
+      await new Promise((resolve) => setTimeout(resolve, P4.wait.quietMs))
+      assert.equal(w.ctx.agents.get(sid), undefined, 'archived Project Agent was not created or resumed')
+      assert.equal(w.attachmentCalls.length, 0, 'attachments never admitted for the archived Project')
+      assert.equal(requestsOf(w, sid).length, 0, 'archived Project made no model request')
+      assert.equal(await readFile(file, 'utf8'), beforeBytes, 'no Project log events appended by the refused attachment answer')
+      assert.equal((await readLog(w, sid)).length, beforeEvents.length, 'stored Project log length unchanged')
+      frame = await pageFrame(w)
+      const stillOpen = frame.cards.find((item) => item.cardId === cardId)
+      assert.ok(stillOpen, 'card remains open after refused attachment answer')
+      assert.equal(stillOpen.version, versionBefore, 'open card version unchanged')
+      // A plain answer to the same open card is still accepted and held on the archived Project lane.
+      const plain = await answerProjectCard(w, cardId, stillOpen.version, round.deckId, sid, [{ id: 'arch-att-q', selected: [], custom: 'Archived plain answer' }])
+      assert.equal(plain.status, 200, 'plain answer accepted while archived: ' + plain.text)
+      assert.deepEqual(plain.json, { ok: true, queued: true, closed: true }, 'plain answer accepted/held')
+      await new Promise((resolve) => setTimeout(resolve, P4.wait.quietMs))
+      assert.equal(w.ctx.agents.get(sid), undefined, 'archived Project still not resumed by plain answer')
+      assert.equal(requestsOf(w, sid).length, 0, 'plain answer held without any Project request')
+      assert.equal(await readFile(file, 'utf8'), beforeBytes, 'plain held answer appends no Project log events while archived')
+      // Unarchive resumes the original session under its id with main's current model and delivers the held plain answer.
+      w.setModel(P4.models.b)
+      const unarchived = await ps.unarchive({ projectId: 'projA', projectSessionIds: [sid] })
+      assert.deepEqual(unarchived, { ok: true, projectId: 'projA', sessions: [sid] }, 'unarchive resumes')
+      const resumed = await waitFor(() => w.ctx.agents.get(sid), { label: 'original Project session resumed after unarchive' })
+      assert.equal(resumed.id, sid, 'same original Project session id')
+      assert.equal(w.ctx.agentPresets.presetForSession(resumed.session), PROJECT_SESSION.preset, 'original role composition restored')
+      await waitFor(() => wakeEvents(resumed.session.snapshotEvents()).some((event) => textOfEvent(event).includes('Archived plain answer')), { label: 'held plain answer delivered after unarchive' })
+      await waitFor(() => turnsEnded(resumed) > 0, { label: 'resumed Project turn end' })
+      await waitIdle(resumed, 'resumed Project idle')
+      const resumedRequests = requestsOf(w, sid)
+      assert.ok(resumedRequests.length >= 1, 'resumed Project made a request')
+      assert.equal(resumedRequests[0].model, P4.models.b, 'resumed Project follows main current model B')
+      const log = await readLog(w, sid)
+      assert.equal(briefEvents(log).length, 1, 'brief not resent on unarchive')
+      assert.equal(wakeEvents(log).some((event) => textOfEvent(event).includes('Archived attachment answer')), false, 'refused attachment answer never entered the Project log')
+      assert.equal(log.some((event) => event.type === 'user/message' && textOfEvent(event).includes('Archived attachment answer')), false, 'no attachment answer text in Project log')
+      assert.equal(w.attachmentCalls.length, 0, 'no attachment was ever admitted for the archived Project')
+      await waitFor(async () => !(await pageFrame(w)).cards.some((item) => item.cardId === cardId), { label: 'plain answer settled after unarchive' })
+      assert.ok(main.sessionId.length > 0)
+    }, { board })
+  })
+})
+
+// ---------------------------------------------------------------------------------------------
+// 14. copy fail-closed: Project-capable board exposing projectStanding without task project data
+
+test('P4-14 copy fail-closed: Project-capable board exposing projectStanding without task project data writes no copy at all (never pinned to main)', { timeout: 180000 }, async (t) => {
+  await withP4(t, async (api) => {
+    const board = createBoard()
+    board.seedProject('projA', { brief: briefBlocks('projA') })
+    board.seedTask('taskA', { projectId: 'projA', title: 'P4 no-task-project-data task' })
+    delete board.port.taskProjectId
+    await api.boot(async (w) => {
+      const main = await postMain(w)
+      const mainId = main.sessionId
+      const { sessionId: projectSessionId } = await ensureProject(w, board, 'projA')
+      const mainAgent = w.ctx.agents.get(mainId)
+      const taskA = await createTask(w, 'taskA')
+      const cardA = await fileTaskCard(w, taskA.agent, 'taskA', 'nq-a', 'P4 no project data question?')
+      const frame = await pageFrame(w)
+      const card = frame.cards.find((item) => item.cardId === cardA)
+      assert.ok(card, 'task card still listed without task project data')
+      const round = frame.decks.find((item) => item.sessionId === taskA.sessionId)
+      assert.ok(round && typeof round.deckId === 'string', 'task round still listed: ' + json(frame.decks))
+      const mainRequestsBefore = requestsOf(w, mainId).length
+      const answered = await answerProjectCard(w, cardA, card.version, round.deckId, taskA.sessionId, [{ id: 'nq-a', selected: [], custom: 'No-project-data answer' }])
+      assert.equal(answered.status, 200, 'task card answer accepted: ' + answered.text)
+      assert.equal(answered.json?.ok, true, 'task card answer ok: ' + answered.text)
+      await new Promise((resolve) => setTimeout(resolve, P4.wait.quietMs))
+      const mainLog = mainAgent.session.snapshotEvents()
+      assert.equal(eventsOfType(mainLog, COPY_RECORD).some((event) => event.data?.taskId === 'taskA'), false, 'no copy pinned to main')
+      assert.equal(userEvents(mainLog).some((event) => event.data?.source?.kind === COPY_SOURCE), false, 'no native copy message in main')
+      assert.deepEqual(await w.boardCaller.instance.manager.answerCopies(mainAgent.session), [], 'manager.answerCopies(main) reports no copies')
+      assert.equal(eventsOfType(await readLog(w, projectSessionId), COPY_RECORD).some((event) => event.data?.taskId === 'taskA'), false, 'no copy invented for the Project session either')
+      assert.equal(requestsOf(w, mainId).length, mainRequestsBefore, 'main not woken by the failed copy')
+    }, { board })
+  })
+})
+
+// ---------------------------------------------------------------------------------------------
 // 11. C06 regression: Project card is never high-risk approval proof
 
 test('P4-11 C06: a Project-issued card is refused as high-risk approval proof (projectCard refusal) unchanged', { timeout: 60000 }, async (t) => {
