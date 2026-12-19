@@ -24,7 +24,7 @@ window.__ModuleLoader__.load({
       /** The parts in kit order: each may use what the ones before it added. */
       parts: Object.freeze([
         './client.resources.js', './client.kit.js', './client.style.js', './client.directory.js',
-        './client.procedure.js', './client.cards.js', './client.project.js', './client.board.js',
+        './client.procedure.js', './client.watch.js', './client.cards.js', './client.project.js', './client.board.js',
       ]),
       unavailable: 'fishball-taskboard: part unavailable',
       loading: 'fishball-taskboard: parts',
@@ -48,4 +48,4 @@ window.__ModuleLoader__.load({
     return { name: ENTRY.name, inject: ENTRY.inject, apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): b4c37b09926589e3 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 404eebf322a0f39d */
