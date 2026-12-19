@@ -118,13 +118,13 @@ async function p3World(t, options = {}) {
     },
     async enqueueForProject(projectId, events, sessionId) {
       const list = Array.isArray(events) ? events : [events]
-      state.projectEnqueues.push({ projectId, sessionId, events: clone(list) })
       if (options.routeLanes !== false) await routeLane(sessionId, list)
+      state.projectEnqueues.push({ projectId, sessionId, events: clone(list) })
     },
     async enqueueForTask(taskId, events, sessionId) {
       const list = Array.isArray(events) ? events : [events]
-      state.taskEnqueues.push({ taskId, sessionId, events: clone(list) })
       if (options.routeLanes !== false && typeof sessionId === "string" && sessionId !== "") await routeLane(sessionId, list)
+      state.taskEnqueues.push({ taskId, sessionId, events: clone(list) })
     },
   }
   if (options.omitTaskProjectOf) delete cards.taskProjectOf
