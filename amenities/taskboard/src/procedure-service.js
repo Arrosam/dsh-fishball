@@ -14,7 +14,7 @@ import { REVIEW, normalizeReview, reviewOf, workersRefusal } from './reviews.js'
 import { projection, resolveProject } from './projects.js'
 import { advanced, availableTo, createProcedure, currentSteps, deleteProcedure, isComplete, libraryEntry, procedureArgs, redoesReview, stepArgs, stepped, updateProcedure } from './procedures.js'
 import { transitionRefusal } from './rules.js'
-import { projectInScope, taskInScope } from './board.js'
+import { projectForScope, projectInScope, taskInScope } from './board.js'
 
 /** The progress, redo and wait actions a task may take on its own step: never revise (it changes the task's later stages). */
 const OWN_STEP_ACTIONS = Object.freeze([
@@ -128,15 +128,7 @@ export function createProcedureService({ board, closes, sessionsFor, taskOut, ca
           const items = args.project === undefined ? doc.procedures : availableTo(doc, resolveProject(doc, args.project, 'project', projects).id)
           return { ok: true, revision: doc.revision, procedures: items.map((item) => libraryEntry(doc, projects, item)) }
         }
-        projectInScope(doc, scope.projectId, 'project', scope)
-        if (args.project !== undefined) {
-          let selected
-          try { selected = resolveProject(doc, args.project, 'project', projects) } catch (error) {
-            if (error?.code === CODE.projectNotFound) throw refusal(CODE.projectNotOwned, 'project')
-            throw error
-          }
-          if (selected.id !== scope.projectId) throw refusal(CODE.projectNotOwned, 'project')
-        }
+        projectForScope(doc, args.project, 'project', projects, scope)
         const items = availableTo(doc, scope.projectId)
         return { ok: true, revision: doc.revision, procedures: items.map((item) => libraryEntry(doc, projects, item)) }
       }
@@ -155,8 +147,9 @@ export function createProcedureService({ board, closes, sessionsFor, taskOut, ca
         if (scope === undefined) return updateProcedure(doc, args, at)
         projectInScope(doc, scope.projectId, 'id', scope)
         if (typeof args.id === 'string') {
+          // Missing and foreign/global/ancestor ids are one refusal for a scoped caller: no existence oracle.
           const found = doc.procedures.find((item) => item.id === args.id)
-          if (found !== undefined && found.project_id !== scope.projectId) throw refusal(CODE.projectNotOwned, 'id')
+          if (found === undefined || found.project_id !== scope.projectId) throw refusal(CODE.projectNotOwned, 'id')
         }
         return updateProcedure(doc, args, at)
       })
@@ -165,7 +158,7 @@ export function createProcedureService({ board, closes, sessionsFor, taskOut, ca
         projectInScope(doc, scope.projectId, 'id', scope)
         if (typeof args.id === 'string') {
           const found = doc.procedures.find((item) => item.id === args.id)
-          if (found !== undefined && found.project_id !== scope.projectId) throw refusal(CODE.projectNotOwned, 'id')
+          if (found === undefined || found.project_id !== scope.projectId) throw refusal(CODE.projectNotOwned, 'id')
         }
         return deleteProcedure(doc, args)
       })
@@ -180,7 +173,7 @@ export function createProcedureService({ board, closes, sessionsFor, taskOut, ca
   }
 
   return Object.freeze({
-    step: (args) => step(args), stepOwn, procedure, judged,
+    step, stepOwn, procedure, judged,
     ownerProcedure: (body) => (isRecord(body) && body.action === PROCEDURE.action.list ? invalid('action') : procedure(body)),
   })
 }

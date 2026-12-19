@@ -88,7 +88,8 @@ export function projectForScope(doc, value, field, view, scope) {
 /** A Project by id for a scoped write: missing or foreign is project-not-owned (no hint). */
 export function projectInScope(doc, projectId, field, scope) {
   if (scope === undefined) return projectById(doc, projectId, field)
-  const project = doc.projects.find((item) => item.id === projectId && item.id === scope.projectId)
+  if (projectId !== scope.projectId) throw refusal(CODE.projectNotOwned, field)
+  const project = doc.projects.find((item) => item.id === scope.projectId)
   if (!project) throw refusal(CODE.projectNotOwned, field)
   return project
 }
