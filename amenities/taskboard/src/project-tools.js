@@ -65,8 +65,9 @@ export const OWN_PROJECT_TEXT = Object.freeze({
 
 /** Default-off copy for the own-Project tools whose old wording promised an automatic task session. */
 const TASK_SESSIONS_OFF_TEXT = Object.freeze({
-  add: `Add work tasks and watching tasks to your own Project only (main: ${PROJECT.defaultName}; a Project session: its own Project). Omit project or set it to your own Project; any other Project is refused project-not-owned. Every task needs a status: ${STATUS.inProgress} for work that should start now, ${STATUS.blocked} with block {reason, hook} for work that waits, or ${STATUS.watching} for a watching task (kind "watching"). Automatic task sessions are off (the board's taskSessions setting): a new task is a board card only and gets no task session of its own. One invalid item refuses the whole call.`,
-  append: `Append one supplementary requirement to an open direct task of your own Project without replacing its brief, the owner's words or its note. Additions keep commit order and stable ids and stay on the card; automatic task sessions are off, so no task session receives them. A foreign task is refused task-not-in-project. Memos stay main-only.`,
+  add: `Add work tasks and watching tasks to your own Project only (main: ${PROJECT.defaultName}; a Project session: its own Project). Omit project or set it to your own Project; any other Project is refused project-not-owned. Every task needs a status: ${STATUS.inProgress} for work that should start now, ${STATUS.blocked} with block {reason, hook} for work that waits, or ${STATUS.watching} for a watching task (kind "watching"). Automatic task sessions are off (the board's taskSessions setting): a new task is a board card only and gets no task session of its own (a task that already has a bound Session keeps it). One invalid item refuses the whole call.`,
+  append: `Append one supplementary requirement to an open direct task of your own Project without replacing its brief, the owner's words or its note. Additions keep commit order and stable ids and stay on the card; automatic task sessions are off, so a new task has no task session to receive them (a task that already has a bound task session still receives them there). A foreign task is refused task-not-in-project. Memos stay main-only.`,
+  watch: `Required with status watching, on a watching task only: {hookId, taskId?}. Automatic task sessions are off, so a new watching task has no task session to arm it; a task that already has a bound task session can still be armed by that Session (${TOOL.watchOwn}). A re-arm from here is refused task-not-owned.`,
 })
 
 /** The own-Project tool copy for the current taskSessions switch (enabled keeps the split wording). */
@@ -83,7 +84,7 @@ export const PROJECT_REFUSED_TOOLS = Object.freeze([
   }),
   Object.freeze({
     name: TOOL.writeWatchHook,
-    description: 'Not available in a Project session (project-not-allowed): a watching task arms its own watch through its own task session (taskboard_watch_own); the Project session does not write watch hooks.',
+    description: 'Not available in a Project session (project-not-allowed): a task that already has a bound task session arms its own watch through it (taskboard_watch_own); the Project session does not write watch hooks.',
     fields: Object.freeze({ instruction: 'Not available here.', taskId: 'Not available here.', sourceTaskId: 'Not available here.' }),
   }),
 ])
