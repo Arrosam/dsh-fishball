@@ -34,15 +34,18 @@ const LOCAL_EFFECTS = Object.freeze([
 ])
 
 /**
- * Denials per Fishball role (§41.2 Q1, §41.3). Main keeps DSH's native ask-user beside
- * Fishball cards; a task asks the owner only through cards. A task keeps its local
- * write and command tools; main is denied them (LOCAL_EFFECTS). The role is fixed by
- * which entry the trusted preset or Agent composition mounts (apply or applyTask),
- * never by anything the model sends.
+ * Denials per Fishball role (§41.2 Q1, §41.3; PS1 project session). Main keeps DSH's native
+ * ask-user beside Fishball cards; a task and a Project ask the owner only through cards. A task
+ * keeps its local write and command tools; main and a Project are denied them (LOCAL_EFFECTS).
+ * A Project's root denies the task denials plus LOCAL_EFFECTS: preset omission alone is not the
+ * boundary, because a Host row, another preset layer or an Agent-local registration could still
+ * offer a write/command or native ask tool. The role is fixed by which entry the trusted preset
+ * or Agent composition mounts (apply, applyTask or applyProject), never by anything the model sends.
  */
 const ROLE_DENIED = Object.freeze({
   main: new Set([...DENIED, ...LOCAL_EFFECTS]),
   task: new Set([...DENIED, QUESTION_CARD.nativeTool]),
+  project: new Set([...DENIED, QUESTION_CARD.nativeTool, ...LOCAL_EFFECTS]),
 })
 
 // These providers write their own instructions outside ToolDefinition.guidance.
@@ -157,4 +160,9 @@ export function apply(ctx) {
 /** The task root, published as its own entry (task-tool-registry.js). */
 export function applyTask(ctx) {
   mountRoot(ctx, ROLE_DENIED.task)
+}
+
+/** The Project root, published as its own entry (project-tool-registry.js). */
+export function applyProject(ctx) {
+  mountRoot(ctx, ROLE_DENIED.project)
 }

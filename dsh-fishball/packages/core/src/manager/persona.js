@@ -1,7 +1,8 @@
 /**
- * Fishball's role personas: main's and each task session's fixed instructions from src/persona.js,
- * registered in the agent's own scope by core's role setups. They live in core's manager folder since
- * V3 F-WIRE (the user's decision 2026-11-16), now shared by both roles (split P01).
+ * Fishball's role personas: main's, each task session's and each Project session's fixed instructions
+ * from src/persona.js, registered in the agent's own scope by core's role setups. They live in core's
+ * manager folder since V3 F-WIRE (the user's decision 2026-11-16), now shared by all three roles
+ * (split P01; PS1 adds the project role).
  *
  * @deepseek-ai/dsh-persona is scope-only and collides when mounted globally
  * (dsh-persona/lib/index.js:7-11), so core has no composition row for it. Registering the
@@ -9,7 +10,7 @@
  * the same setup runs on create and resume, so a resumed session receives the current text.
  */
 import { PERSONA_PREFIX_SECTION, PERSONA_SUFFIX_SECTION } from '@deepseek-ai/dsh-system-prompt'
-import { FIRST_OWNER_CONTEXT, HIDDEN_PROMPT_ENTRIES, PERSONA_ROW, TASK_PERSONA_ROW } from '../persona.js'
+import { FIRST_OWNER_CONTEXT, HIDDEN_PROMPT_ENTRIES, PERSONA_ROW, PROJECT_PERSONA_ROW, TASK_PERSONA_ROW } from '../persona.js'
 
 /** The text a hidden entry is shadowed with: empty, so it contributes nothing. */
 const HIDDEN_TEXT = ''
@@ -72,4 +73,13 @@ export function applyPersona(systemPrompt, welcome) {
  */
 export function applyTaskPersona(systemPrompt) {
   applyRolePersona(systemPrompt, TASK_PERSONA_ROW.config)
+}
+
+/**
+ * Compose the project role's persona into one Project session's agent scope (create and every
+ * resume): the project preset has no persona row, so this shadows DSH's default deployment persona there.
+ * @param {object} systemPrompt - the Project's agent-scoped systemPrompt service.
+ */
+export function applyProjectPersona(systemPrompt) {
+  applyRolePersona(systemPrompt, PROJECT_PERSONA_ROW.config)
 }
