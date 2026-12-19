@@ -174,6 +174,9 @@ export const ops = ({ ctx, model, world }) => {
     coreTaskQueue: ({ from = 0 } = {}) => core().taskQueue.slice(from),
     coreTaskQueueCount: () => core().taskQueue.length,
     coreTaskRefuse({ value }) { core().taskRefuse = value; return true },
+    /** PS1: every boardQueue.enqueueForProject call from `from` on ({projectId, events, taskId, receipt}); its count. */
+    coreProjectQueue: ({ from = 0 } = {}) => core().projectQueue.slice(from),
+    coreProjectQueueCount: () => core().projectQueue.length,
     /** L02: the records queued for `taskId`'s lane, each judged by the board's registered view ({current, obsolete, text}). */
     coreTaskLane: ({ taskId }) => core().taskLaneOf?.(taskId) ?? [],
     /**

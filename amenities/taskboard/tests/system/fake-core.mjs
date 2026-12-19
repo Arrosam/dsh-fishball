@@ -8,7 +8,7 @@
 import { importRuntime } from 'fishball-test-helpers/runtime'
 import { FISHBALL_HOST } from 'fishball-shared/instance-follower'
 import { decodeWakeSource, turnOutcomeOf, WAKE_ORIGIN, wakeClassOf, wakeSource } from 'fishball-shared/wake-source'
-import { DSH, FAKE_CORE, SUMMARY } from './constants.mjs'
+import { DSH, FAKE_CORE, PROJECT, SUMMARY } from './constants.mjs'
 import { guardTaskTool } from './task-tools.mjs'
 import { projectSessionsDouble, projectSessionsState } from '../ps1/fake-project-sessions.mjs'
 
@@ -22,7 +22,7 @@ export const state = (globalThis[FAKE_CORE.stateKey] ??= {
   targets: [], sessions: {}, sessionOps: {}, heldOps: [], listHold: false, heldLists: [], targetListeners: new Set(), cards: [], asksOffered: false, cardListeners: new Set(), topics: new Map(), waitingProviders: new Map(),
   ownerInput: { mode: FAKE_CORE.ownerInput.contract, blocks: [] }, ownerInputCalls: [], ownerInputAnswers: [],
   taskSetups: [], taskToolCalls: [], taskPort: null,
-  taskQueue: [], taskRefuse: false,
+  taskQueue: [], taskRefuse: false, projectQueue: [],
   ps1: undefined,
 })
 export const name = FAKE_CORE.row
@@ -272,10 +272,27 @@ function boardPorts(ctx) {
     current: view ? view.isCurrent(record) : null, obsolete: view ? view.isObsolete(record) : null,
     text: view ? view.present(record, [record]).map(({ text }) => text).join(FAKE_CORE.separator) : null,
   }))
+  /**
+   * CORE PS1 boardQueue.enqueueForProject(projectId, events, taskId): every call recorded with its projectId,
+   * taskId stamp and events. p_default resolves to main at call time, so it delegates to the main queue
+   * (notices, dedupe keys, turn budget and dispatch unchanged); a non-Default Project lane accepts the records
+   * without ever touching main's notices. Nothing here delivers to a Project Session.
+   */
+  async function enqueueForProject(projectId, input, taskId) {
+    const events = structuredClone([input].flat())
+    const call = { projectId, events, taskId: taskId ?? null, at: Date.now(), receipt: FAKE_CORE.receipt.queued }
+    state.projectQueue.push(call)
+    if (projectId === PROJECT.defaultId) {
+      try { await enqueueWake(events.length === 1 ? events[0] : events) } catch (error) { call.receipt = FAKE_CORE.refused; throw error }
+      return
+    }
+    if (state.refuse) { call.receipt = FAKE_CORE.refused; throw refusal(FAKE_CORE.refused) }
+  }
   const boardQueue = Object.freeze({
     async open() { return { migration, journal: (key) => state.journal.has(key), pendingOwned: (key) => pending.has(key) || taskLane.has(key) } },
     setSource(next) { view = next; dispatch() },
     enqueueForTask,
+    enqueueForProject,
   })
   async function enqueueWake(input) {
     // Record one observation per occurrence, even for an atomic group refused by the case.
