@@ -208,6 +208,28 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     return result
   }
   const run = (task) => serialize(task).catch(() => refusal(REFUSAL.operationFailed))
+  /**
+   * W11: while the one serialized card write is paused in a projected card's provider.onAnswer, a Task
+   * Board close it drives may call back into this card writer (withdrawTask before unbinding, or a
+   * task turn's ask_user/ask_user_withdraw while stopActivity waits for it to idle). Those operations
+   * must not queue behind the paused write (the provider is waiting for them). They touch only stored
+   * task cards, never the projected card the paused write is settling, so they run inline; every
+   * other operation still queues on `serialize` in order. The counter is non-zero only across that
+   * one await and is cleared in `finally`, so it cannot outlive the provider call.
+   */
+  let providerWaits = 0
+  let providerWork = Promise.resolve()
+  const runWhileProvider = (task) => {
+    if (providerWaits <= 0) return run(task)
+    const guarded = async () => {
+      if (closed) throw new Error(Q.answerUnavailable)
+      return task()
+    }
+    // Inline calls run one at a time; the paused serialized write drains them before it continues.
+    const result = providerWork.then(guarded).catch(() => refusal(REFUSAL.operationFailed))
+    providerWork = result.then(() => undefined)
+    return result
+  }
   const publish = () => emitIsolated(listeners)
   /** Board Project reads are optional and fail closed (no port / a port away = no bound Project). */
   const projectOfSession = (sessionId) => {
@@ -511,7 +533,18 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       taken = []
       for (const answer of answers) {
         const { id, selected, custom } = answer
-        try { await provider.onAnswer({ cardId: record.cardId, questionId: id, selected: [...selected], custom }) } catch (error) { refusal = error; break }
+        providerWaits += 1
+        try {
+          await provider.onAnswer({ cardId: record.cardId, questionId: id, selected: [...selected], custom })
+        } catch (error) { refusal = error; break }
+        finally {
+          providerWaits -= 1
+          if (providerWaits === 0) {
+            const pending = providerWork
+            providerWork = Promise.resolve()
+            await pending
+          }
+        }
         taken.push(answer)
       }
     }
@@ -765,7 +798,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   }
   const wakeSources = Object.freeze([
     { origin: WAKE_ORIGIN.cardAnswer, isCurrent, present: answerBlocks,
-      settle: (record, outcome) => serialize(() => settleAnswer(record, outcome)) },
+      settle: (member, outcome) => serialize(() => settleAnswer(member, outcome)) },
     { origin: WAKE_ORIGIN.deckClose, isCurrent,
       settle: ({ seq, payloadRef }) => serialize(() => table.put(receiptKey(payloadRef), { ...payloadRef, seq })) },
   ])
@@ -936,7 +969,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
    * session's or task's card answers exactly as an unknown one, so the refusal tells nothing about it.
    */
   function withdraw(issuer, { cardId, questionIds }) {
-    return run(async () => {
+    return runWhileProvider(async () => {
       const record = table.get(cardId)
       if (issuer === undefined || record === undefined || record.deckId !== undefined || record.source || !sameIssuer(record, issuer)
         || !issuerCurrent(issuer)) return refusal(Q.withdraw.unknownCard)
@@ -966,7 +999,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
    */
   function withdrawTask(taskId) {
     if (!nonBlank(taskId)) return Promise.resolve(invalid())
-    return run(async () => {
+    return runWhileProvider(async () => {
       const own = records().filter((record) => !record.source && record.taskId === taskId)
       if (own.some((record) => openOf(record).length > 0 && !issuerCurrent(record))) return refusal(TASK_TOOL.refusal.notOwned)
       const cards = []
@@ -1007,7 +1040,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       if (read.problems.length > 0) throw new TypeError(invalidText(read.problems))
       const questions = questionsOf(input.questions)
       const context = input[Q.invalid.contextField]
-      const result = await run(async () => {
+      const result = await runWhileProvider(async () => {
         if (issuer === undefined || !issuerCurrent(issuer)) return refusal(REFUSAL.expired)
         const cardId = Q.idPrefix + randomUUID()
         const record = {
