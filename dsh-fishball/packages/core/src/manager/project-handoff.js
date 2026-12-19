@@ -65,6 +65,8 @@ const HANDOFF_STATES = Object.freeze(Object.values(PROJECT_SESSION.handoff))
 const STATUSES = Object.freeze(Object.values(PROJECT_SESSION.status))
 const SESSION_ID_PREFIX = PROJECT_SESSION.sessionPrefix
 const DEFAULT_PROJECT = PROJECT_SESSION.defaultProjectId
+/** Fishball's own brief source kinds: any credential in a Project log must be this Project's exact project brief. */
+const BRIEF_SOURCE_KINDS = Object.freeze([PROJECT_BRIEF.sourceKind, TASK_BRIEF.sourceKind])
 
 const handoffFailure = (code, text) => new ProjectSessionError(code, text)
 const lostLog = () => handoffFailure(PROJECT_BRIEF.refusal.logMissing, PROJECT_HANDOFF.text.lost)
@@ -133,10 +135,17 @@ export function createProjectHandoff(ctx, { sessions, port, gate = createProject
     if (storedMessageId !== messageId) throw mismatch()
   }
 
-  /** Whether the record says a Session already existed for this reserved id; its log may then never be recreated. */
+  /**
+   * Whether the record says a Session was already bound for this reserved id; its log may then
+   * never be recreated. Once bindProjectSession commits, the board keeps handoff.state at
+   * bound/queued/admitted (or sets the optional bound marker) even on a later start failure;
+   * only a failure before binding may be recorded as failed/start-failed, which is the one
+   * retryable pair that may still create the reserved Session when no log exists.
+   */
   function established(record) {
     const state = record.handoff?.state
-    return record.status === PROJECT_SESSION.status.active
+    return record.bound === true
+      || record.status === PROJECT_SESSION.status.active
       || state === PROJECT_SESSION.handoff.bound
       || state === PROJECT_SESSION.handoff.queued
       || state === PROJECT_SESSION.handoff.admitted
@@ -233,10 +242,9 @@ export function createProjectHandoff(ctx, { sessions, port, gate = createProject
   /** Whether events carry any Project brief credential: exact, a different one (fail closed), or none. */
   function credentialOf(events, record) {
     if (projectBriefAdmittedIn(events, record)) return 'admitted'
-    const briefKinds = new Set([PROJECT_BRIEF.sourceKind, TASK_BRIEF.sourceKind])
     const any = Array.isArray(events) && events.some((event) => {
       const data = event?.type === HOST.userMessage && event.data?.role === 'user' ? event.data : undefined
-      return briefKinds.has(data?.source?.kind)
+      return BRIEF_SOURCE_KINDS.includes(data?.source?.kind)
     })
     if (any) return 'mismatch'
     return 'none'
@@ -248,7 +256,7 @@ export function createProjectHandoff(ctx, { sessions, port, gate = createProject
     let own = false
     for (const event of events) {
       const data = event?.type === HOST.userMessage && event.data?.role === 'user' ? event.data : undefined
-      if (data?.source?.kind !== PROJECT_BRIEF.sourceKind && data?.source?.kind !== TASK_BRIEF.sourceKind) continue
+      if (!BRIEF_SOURCE_KINDS.includes(data?.source?.kind)) continue
       if (data.source.kind === PROJECT_BRIEF.sourceKind && data.id === PROJECT_BRIEF.messageIdPrefix + projectId && data.source?.projectId === projectId) own = true
       else return 'foreign'
     }
@@ -427,9 +435,12 @@ export function createProjectHandoff(ctx, { sessions, port, gate = createProject
     let record
     try { record = held.projectHandoffState(projectId) } catch { return undefined }
     if (record === null || record === undefined || record.sessionId !== sessionId) return undefined
-    const delivered = record.status === PROJECT_SESSION.status.active
+    // Fail closed: a failed start, or a record that has not reached a bound/queued/admitted
+    // handoff, must not be resumed even when its status looks active.
+    const statusOk = record.status === PROJECT_SESSION.status.starting || record.status === PROJECT_SESSION.status.active
+    const stateOk = record.handoff?.state === PROJECT_SESSION.handoff.bound
       || record.handoff?.state === PROJECT_SESSION.handoff.queued || record.handoff?.state === PROJECT_SESSION.handoff.admitted
-    if (!delivered) return undefined
+    if (!statusOk || !stateOk) return undefined
     const live = liveOf(sessionId)
     if (live !== undefined) return live
     let cwd

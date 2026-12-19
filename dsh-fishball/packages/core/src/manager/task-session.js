@@ -171,8 +171,7 @@ export function createOrdinarySessionFactory(ctx, options, spec) {
   }
 
   async function create(request) {
-    const subject = spec.subjectOf(request)
-    const cwd = spec.resolveCwd(ctx, request, subject)
+    const { subject, cwd } = spec.resolveRequest(ctx, request)
     const { agents, presets } = requireServices()
     // Read once, before any await, so the session starts on the model main runs at the request.
     const selection = model()
@@ -236,6 +235,12 @@ export function createOrdinarySessionFactory(ctx, options, spec) {
   return { create, resume }
 }
 
+function taskSubjectOf(request) {
+  const taskId = request?.taskId
+  if (!isTaskId(taskId)) throw usage(TASK_SESSION.message.taskId)
+  return taskId
+}
+
 const TASK_SESSION_PROFILE = Object.freeze({
   preset: TASK_SESSION.preset,
   sessionPrefix: TASK_SESSION.sessionPrefix,
@@ -245,18 +250,14 @@ const TASK_SESSION_PROFILE = Object.freeze({
   error: (code, message) => new TaskSessionError(code, message),
   messages: Object.freeze({
     context: TASK_SESSION.message.context, model: TASK_SESSION.message.model, setup: TASK_SESSION.message.setup,
-    published: TASK_SESSION.message.published, cwd: TASK_SESSION.message.cwd, subject: TASK_SESSION.message.taskId,
-    unavailable: TASK_SESSION.message.unavailable, sessionId: TASK_SESSION.message.sessionId,
+    published: TASK_SESSION.message.published, unavailable: TASK_SESSION.message.unavailable, sessionId: TASK_SESSION.message.sessionId,
   }),
-  subjectOf(request) {
-    const taskId = request?.taskId
-    if (!isTaskId(taskId)) throw usage(TASK_SESSION.message.taskId)
-    return taskId
-  },
-  resolveCwd(_ctx, request) {
+  subjectOf: taskSubjectOf,
+  // Validate cwd before taskId, preserving the task factory's original refusal order.
+  resolveRequest(_ctx, request) {
     const cwd = request?.cwd
     if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) throw usage(TASK_SESSION.message.cwd)
-    return cwd
+    return { subject: taskSubjectOf(request), cwd }
   },
   identityOf: (taskId) => ({ taskId }),
   sandbox: TASK_SESSION.sandbox,

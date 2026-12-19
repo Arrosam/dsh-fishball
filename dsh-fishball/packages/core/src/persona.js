@@ -20,7 +20,10 @@ const NAME = TARGETS.toolName
 const START_ARG = TASK_START.args
 const RECOMMENDATIONS = Object.entries(Object.groupBy(RECOMMENDED_PLUGINS, ({ category }) => category))
   .map(([category, entries]) => `${category}: ${entries.map(({ packageName }) => packageName).join(', ')}`).join('; ')
-/** Project-session tool names the project persona may mention (base names; see board-tools.js). */
+/**
+ * Project-session tool names the project persona may mention (base names). board-tools.js is not in
+ * the P1 write set, so the task board's append name is declared here; `files` is display wording.
+ */
 const PROJECT_TOOLS = Object.freeze({ append: 'taskboard_append', files: 'read and read_image' })
 
 /** The shared permission-risk rubric both roles judge their own requests by. */

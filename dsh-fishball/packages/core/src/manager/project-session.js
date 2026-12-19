@@ -72,6 +72,15 @@ export function projectDirectoryOf(ctx, projectId) {
   return path.join(directory, PROJECT_SESSION.folder, projectId)
 }
 
+function projectSubjectOf(request) {
+  const projectId = request?.projectId
+  if (!isProjectFolderName(projectId)) throw usage(PROJECT_SESSION.message.projectId)
+  if (projectId === PROJECT_SESSION.defaultProjectId) {
+    throw new ProjectSessionError(PROJECT_SESSION.error.defaultProject, PROJECT_SESSION.message.defaultProject)
+  }
+  return projectId
+}
+
 const PROJECT_SESSION_PROFILE = Object.freeze({
   preset: PROJECT_SESSION.preset,
   sessionPrefix: PROJECT_SESSION.sessionPrefix,
@@ -81,24 +90,19 @@ const PROJECT_SESSION_PROFILE = Object.freeze({
   error: (code, message) => new ProjectSessionError(code, message),
   messages: Object.freeze({
     context: PROJECT_SESSION.message.context, model: PROJECT_SESSION.message.model, setup: PROJECT_SESSION.message.setup,
-    published: PROJECT_SESSION.message.published, cwd: PROJECT_SESSION.message.cwd, subject: PROJECT_SESSION.message.projectId,
-    unavailable: PROJECT_SESSION.message.unavailable, sessionId: PROJECT_SESSION.message.sessionId,
+    published: PROJECT_SESSION.message.published, unavailable: PROJECT_SESSION.message.unavailable, sessionId: PROJECT_SESSION.message.sessionId,
   }),
-  subjectOf(request) {
-    const projectId = request?.projectId
-    if (!isProjectFolderName(projectId)) throw usage(PROJECT_SESSION.message.projectId)
-    if (projectId === PROJECT_SESSION.defaultProjectId) throw new ProjectSessionError(PROJECT_SESSION.error.defaultProject, PROJECT_SESSION.message.defaultProject)
-    return projectId
-  },
-  resolveCwd(ctx, request, projectId) {
+  subjectOf: projectSubjectOf,
+  resolveRequest(ctx, request) {
+    const projectId = projectSubjectOf(request)
     const cwd = request?.cwd
     if (cwd !== undefined) {
       if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) throw usage(PROJECT_SESSION.message.cwd)
-      return cwd
+      return { subject: projectId, cwd }
     }
     // The Project's internal folder is derived from the profile home unless the composition
     // supplies it explicitly (project-handoff.js supplies the same path).
-    return projectDirectoryOf(ctx, projectId)
+    return { subject: projectId, cwd: projectDirectoryOf(ctx, projectId) }
   },
   identityOf: (projectId) => ({ projectId }),
   // No sandbox override: the project preset and project tool root keep the session read-only.

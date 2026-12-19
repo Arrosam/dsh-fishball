@@ -556,6 +556,12 @@ export interface ProjectHandoffState {
   readonly sessionId: string | null
   readonly status: ProjectSessionStatus
   readonly handoff: ProjectHandoffRecord | null
+  /**
+   * Optional committed-binding marker: true once bindProjectSession succeeded. Post-bind failures
+   * keep handoff.state at bound/queued/admitted (or set this true); `failed`/`start-failed` is only
+   * a failure before binding, so a lost log after binding can never be recreated.
+   */
+  readonly bound?: boolean
   readonly messageId: string
   readonly brief?: ProjectBrief
 }
@@ -578,6 +584,9 @@ export interface ProjectStanding {
  *   Session history (idempotent; repeat writes nothing).
  * - `projectSessionIdFor`/`projectIdForSession`/`projectStanding`: committed 1:1 binding lookups.
  */
+/** The board port type a board implements: task-session and Project-session members together. */
+export interface FishballBoardPort extends FishballTaskSessionPort, FishballProjectSessionPort {}
+
 export interface FishballProjectSessionPort {
   projectHandoffState(projectId: string): ProjectHandoffState | null | undefined
   bindProjectSession(args: { readonly projectId: string; readonly projectSessionId: string }): Promise<
