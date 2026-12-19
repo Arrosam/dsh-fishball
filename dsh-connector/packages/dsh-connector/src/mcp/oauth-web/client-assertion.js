@@ -12,7 +12,7 @@
  */
 import { constants as cryptoConstants, createPublicKey, verify as verifySignature } from 'node:crypto'
 import { CLIENT_AUTH, TIME_UNIT, oauthUrls } from '../../../mcp-schema/index.js'
-import { isClientIdUrl, isJwksUri } from './client-rules.js'
+import { isClientIdUrl, isJwksUri, supportsPrivateKeyJwt } from './client-rules.js'
 import { ASSERTION_RULES, CIMD_HTTP, LOG } from './constants.js'
 import { SILENT_LOGGER } from './io.js'
 
@@ -171,7 +171,7 @@ export function createClientAssertionVerifier({ cimd, jwks, logger = SILENT_LOGG
       if (!fetched.ok) return refuse(CLIENT_ASSERTION_REFUSAL.clientMetadataInvalid, fetched.reason)
       const doc = fetched.doc
       if (!isPlainObject(doc)) return refuse(CLIENT_ASSERTION_REFUSAL.clientMetadataInvalid)
-      if (doc[CIMD_HTTP.authMethodField] !== CLIENT_AUTH.privateKeyJwt) return refuse(CLIENT_ASSERTION_REFUSAL.methodNotPrivateKeyJwt)
+      if (!supportsPrivateKeyJwt(doc)) return refuse(CLIENT_ASSERTION_REFUSAL.methodNotPrivateKeyJwt)
       const jwksUri = doc[CIMD_HTTP.jwksUriField]
       if (!isJwksUri(jwksUri)) return refuse(CLIENT_ASSERTION_REFUSAL.clientMetadataInvalid)
 

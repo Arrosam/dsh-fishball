@@ -94,6 +94,7 @@ export const CIMD_HTTP = Object.freeze({
   clientNameField: 'client_name',
   redirectUrisField: 'redirect_uris',
   authMethodField: 'token_endpoint_auth_method',
+  authMethodsField: 'token_endpoint_auth_methods_supported',
   jwksUriField: 'jwks_uri',
 })
 

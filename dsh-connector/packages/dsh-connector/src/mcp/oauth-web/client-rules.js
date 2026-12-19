@@ -97,8 +97,21 @@ export const isLoopbackOnly = (registered) => registered.every((value) => isLoop
 export const clientNameOf = (doc) => doc[CIMD_HTTP.clientNameField]
 export const redirectUrisOf = (doc) => doc[CIMD_HTTP.redirectUrisField]
 /**
- * The authentication method a CIMD document declares for its token requests: private_key_jwt when
- * named, else the public none path (the document rule has already refused every other method).
+ * The token-endpoint authentication methods a CIMD document permits. The multi-valued field is
+ * the declaration OpenAI's CIMD transition uses (ChatGPT lists both none and private_key_jwt);
+ * the singular field is the legacy declaration, and an absent singular field is a public client.
+ */
+export const authMethodsOf = (doc) => {
+  const methods = doc[CIMD_HTTP.authMethodsField]
+  if (Array.isArray(methods)) return methods
+  const method = doc[CIMD_HTTP.authMethodField]
+  return method === undefined ? [CLIENT_AUTH.none] : [method]
+}
+export const supportsPrivateKeyJwt = (doc) => authMethodsOf(doc).includes(CLIENT_AUTH.privateKeyJwt)
+/**
+ * The authentication method required of this client's grants: none requires no client assertion,
+ * while private_key_jwt requires one. A client that permits none can redeem with PKCE alone even
+ * when its singular preference is private_key_jwt; an assertion it does present is still verified.
  */
 export const authMethodOf = (doc) =>
-  (doc[CIMD_HTTP.authMethodField] === CLIENT_AUTH.privateKeyJwt ? CLIENT_AUTH.privateKeyJwt : CLIENT_AUTH.none)
+  (authMethodsOf(doc).includes(CLIENT_AUTH.none) ? CLIENT_AUTH.none : CLIENT_AUTH.privateKeyJwt)

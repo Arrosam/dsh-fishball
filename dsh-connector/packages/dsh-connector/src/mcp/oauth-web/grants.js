@@ -158,7 +158,7 @@ class AuthorizationCodeGrant extends BrowserGrant {
     if (binding === undefined) return INVALID_GRANT
     const chain = { chainId: mintOpaque() }
     const memory = { chainId: chain.chainId, until: code.issuedAt + LIFETIME.codeMs, done: false }
-    return this.remember(digest, memory, () => issueLink(store, binding, code.clientId, code.audience, chain, now, code.clientAuthMethod), putBack)
+    return this.remember(digest, memory, () => issueLink(store, binding, code.clientId, code.audience, chain, now, clientAuthMethod), putBack)
   }
 }
 

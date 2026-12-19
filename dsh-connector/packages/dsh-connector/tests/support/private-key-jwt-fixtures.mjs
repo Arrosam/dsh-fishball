@@ -12,6 +12,7 @@ export const ORIGIN = 'https://dsh.example'
 export const OTHER_ORIGIN = 'https://other-dsh.example'
 export const AUDIENCE = oauthUrls(ORIGIN).tokenEndpoint
 export const ASSERTION_TYPE = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer'
+export const AUTH_METHODS_FIELD = 'token_endpoint_auth_methods_supported'
 export const NOW = Date.UTC(2030, 0, 1)
 
 export const REFUSAL = Object.freeze({
@@ -79,6 +80,10 @@ export const cimdDoc = (extra = {}) => ({
   client_id: CLIENT_ID, client_name: 'Agent W', redirect_uris: ['https://agent.example/cb'],
   token_endpoint_auth_method: CLIENT_AUTH.privateKeyJwt, jwks_uri: JWKS_URI, ...extra,
 })
+/** ChatGPT's CIMD shape: singular private_key_jwt preference, plural permitting none and private_key_jwt. */
+export const chatgptDoc = (extra = {}) => cimdDoc({
+  [AUTH_METHODS_FIELD]: [CLIENT_AUTH.none, CLIENT_AUTH.privateKeyJwt], ...extra,
+})
 export const docWithout = (...keys) => {
   const doc = cimdDoc()
   for (const key of keys) delete doc[key]
@@ -106,4 +111,3 @@ export const fakeJwks = (docOrHandler = { ok: true, doc: { keys: [jwkOf(RSA)] } 
     },
   }
 }
-
