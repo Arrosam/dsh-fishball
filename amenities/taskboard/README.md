@@ -47,12 +47,28 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   `taskboard_project_message {project, text}` delivers one coordinator message to a non-Default
   Project session (`fishball-project-message` source, not owner words, no board revision). Project
   archive/unarchive suspend/resume the bound Project sessions of the Project and its descendants via
-  DSH's archive/unarchive; Default refuses `default-project`. Project deletion archives the removed
-  Projects' bound Project sessions **before** closing their tasks, then moves the closed tasks to
-  Default. Project `icon`/rename/archive/unarchive/delete are owner routes; `GET project-session` is
-  the verified lookup behind Open Project session. W16/TBROUTE items (owner start route, archive
-  frame publication, durable unarchive instruction/notice) are not yet in staging; give-up/abnormal
-  failure notices also do not exist on the board yet (only final-approval completion and owner Drop).
+  DSH's archive/unarchive; Default refuses `default-project`. After the core archive/unarchive call
+  the route publishes a fresh board frame (the same board revision, even on core failure/refusal), so
+  an open Project page updates Archived/active without reload; archive state is still read live from
+  DSH. Unarchive on a real archived → unarchived transition queues one durable record on the Project
+  wake lane (`source: fishball-core-project-sessions`, delivery `{projectId, taskId: null}`): the exact
+  nonblank instruction as a waking plugin-origin wake item (origin `plugin`, delivered once after
+  resume even with no live Agent — not a raw owner-sourced message or owner words), or with no
+  instruction one non-waking `Project unarchived` context notice that rides the next natural step;
+  repeats while already unarchived queue nothing, later archive cycles queue again, and a queue
+  failure is logged best-effort. The owner `POST project/start` route accepts `{projectId|id,
+  brief:{goal,criteria,background}}` or flat `{projectId|id, goal, criteria, background}` (no `icon`
+  field), validates a non-empty brief naming the field, migrates a legacy Project with a complete
+  brief (legacy Start with brief), refuses Default/unknown/archived/deleting
+  (`default-project`/`project-not-found`/`project-archived`/`project-deleting`), retries `start-failed`
+  reusing the stored reserved session/requestId/brief, replays an identical complete brief
+  idempotently and refuses changed/partial brief fields naming the brief field. Project
+  `icon`/rename/archive/unarchive/start/delete are owner routes; `GET project-session` is the verified
+  lookup behind Open Project session. Project deletion archives the removed Projects' bound Project
+  sessions **before** closing their tasks (publishing a fresh frame after that archive call), then
+  moves the closed tasks to Default. Give-up/abnormal failure notices do not exist on the board yet
+  (only final-approval completion and owner Drop); core persona wording still has a pre-CANCEL-IMPL
+  gap (see DESIGN §42.8).
 - **Procedures**: a library (global or per Project, inherited by subprojects) of ordered stages of
   one or more parallel steps. A task copies one when it is added. Each step of the current stage is an
   internal task (no child task on the board) with its own status, session, hooks and wakes; a work
@@ -83,9 +99,11 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 - **Wakes**: no status is passive. Unattended In progress work (including new, reopened, sent-back
   and migrated tasks), unattended blocked tasks whose hook resolved, and watching tasks with no arm
   wake the owning manager: the owning Project session for a non-Default task, or main as the root
-  Project session for a Default task. Final-approval completion, owner Drop and task moves of a
-  non-Default task go only to its owning Project session and never wake main; Default tasks wake
-  main. A fired watch is delivered only to its own task Session (A04) when it has one. Send back's
+  Project session for a Default task. Final-approval completion, owner Drop and manager follow-ups
+  of a non-Default task go only to its owning Project session and never wake main; Default tasks
+  wake main. A task move wakes only its destination manager (main when the destination is Default,
+  the destination Project session otherwise), never the old manager. A fired watch is delivered
+  only to its own task Session (A04) when it has one. Send back's
   instruction rides the task's lane (its own task Session when it has one, else its owning Project
   manager); the owner's Reopen resumes the task's original Session and delivers its instruction there
   alone (L07), while a dropped task without its own Session uses the owning-manager path. After each
@@ -123,13 +141,14 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   the Project session strip: icon avatar, live inline-renamed Project name, state chip
   (Starting/Active/Start failed/Running/Idle/Archived/Unavailable), Open Project session (verified
   `GET project-session` lookup then `openProjectSession`, using `uiWorkspace.openSession`), Archive
-  project primary action with a short confirmation, More overflow with Delete, and when archived a
-  banner with optional unarchive instruction and danger-area Delete; archived pages hide task owner
-  writes and the procedures entry. Default Project's header has only its editable icon/name metadata
-  (no strip, Open, Archive or Delete). Archive/unarchive change no board revision or task/card/watch
-  state; archive frame publication and the durable unarchive instruction/notice await W16/TBROUTE,
-  and TBUI's Retry start / Start with brief controls target the owner start route that is also not yet
-  in staging. A watching task's card shows a Watch badge and
+  project primary action with a short confirmation on active non-archived Projects, More overflow with
+  Delete, and when archived a banner with optional unarchive instruction (omitted when blank) and
+  danger-area Delete; archived pages hide task owner writes and the procedures entry. Default
+  Project's header has only its editable icon/name metadata (no strip, Open, Archive or Delete).
+  Retry start (start-failed) POSTs `project/start {projectId}` only; legacy Start with brief opens a
+  form for goal, criteria and background and POSTs the flat fields; both use the registered owner
+  start route. Archive/unarchive change no board revision or task/card/watch state and publish a fresh
+  board frame so open pages update Archived/active without reload. A watching task's card shows a Watch badge and
   a Watching or Fired chip. Screens, rows and sections move with shared CSS motions (off under reduced motion). A card quotes its task into the
   composer; a procedure task shows its current stage's steps and a link to its flow. **Procedures**
   lists and edits the library. The owner can Drop, Approve, Reopen, Send back, edit a Project's icon/name,
@@ -159,7 +178,7 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 | `src/sessions.js`, `src/updater.js`, `src/model.js`, `src/updater-constants.js` | session states; returns and the step judge; the model port |
 | `src/service.js`, `src/tools.js`, `src/project-tools.js`, `src/project-entries.js`, `src/project-handoff.js`, `src/project-prompt.js`, `src/config.js` | shared task operations composing the services below; main coordinator tools; own-Project tool text/entries; Project handoff/brief/live view helpers; Project-filtered prompt/live context; typed settings (`taskSessions` default off); `src/routes.js`, `src/view.js`: owner routes and board/Project view |
 | `src/close.js`, `src/owner.js`, `src/reviews.js` | the one close queue, its recovery and the connector's stop and release; the owner's Drop, Approve, Send back and Reopen; review payloads and the decision rule |
-| `src/procedure-service.js`, `src/project-service.js`, `src/board-context.js` | steps and the procedure library; Projects, create/start/handoff, owner icon/rename/archive/unarchive routes and deletion (archive Project sessions before task close); the services' shared Store, fact routing/move bookkeeping and helpers |
+| `src/procedure-service.js`, `src/project-service.js`, `src/board-context.js` | steps and the procedure library; Projects, create/start/handoff, owner icon/rename/archive/unarchive/start routes and deletion (archive Project sessions before task close); the services' shared Store, fact routing/move bookkeeping and helpers |
 | `src/store.js`, `src/migration.js`, `src/prompt.js`, `src/panels.js` | the store, its one-at-a-time queue and the one-time alpha reset; the v3.2 → v4 migration; the prompt guide, live board context and compaction reminder; core's waiting panel and sidebar notices |
 | `src/constants/*.js`, `src/constants.js` | the values by business area (host names, statuses, transitions and refusal codes, persistence, closes, Projects, procedures, presentation, scheduling); `constants.js` re-exports them all |
 
