@@ -38,7 +38,10 @@ function w03World(label) {
     const options = {
       packages: [SUBJECT.dir], env: {},
       extension: path.join(import.meta.dirname, 'w03', 'ext.mjs'),
-      overlay: [{ insert: [{ id: FAKE_CORE.row, name: path.join(import.meta.dirname, 'w02', 'fake-core-port.mjs') }] }],
+      overlay: [
+        { insert: [{ id: FAKE_CORE.row, name: path.join(import.meta.dirname, 'w02', 'fake-core-port.mjs') }] },
+        { id: SUBJECT.name, config: { taskSessions: true } },
+      ],
     }
     const tb = new Taskboard(await bootWorld(home, options))
     await tb.startManager()

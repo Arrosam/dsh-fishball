@@ -9,7 +9,7 @@ import { PROJECT } from './constants/projects.js'
 import { CODE } from './constants/transitions.js'
 import { extraKey, refusal } from './input.js'
 import { boardTool, fieldsOf, hostRequestId } from './tools.js'
-import { OWN_PROJECT_TEXT, PROJECT_REFUSED_TOOLS } from './project-tools.js'
+import { OWN_PROJECT_TEXT, PROJECT_REFUSED_TOOLS, ownProjectText } from './project-tools.js'
 
 const FIELD_TEXT = Object.freeze({
   read: Object.freeze({ taskIds: OWN_PROJECT_TEXT.taskIds, project: OWN_PROJECT_TEXT.project }),
@@ -35,11 +35,6 @@ const FIELD_TEXT = Object.freeze({
     expectedVersion: OWN_PROJECT_TEXT.expectedVersion, review: OWN_PROJECT_TEXT.stepReview, stages: OWN_PROJECT_TEXT.stages,
     block: OWN_PROJECT_TEXT.block, note: OWN_PROJECT_TEXT.stepNote,
   }),
-})
-
-const DESCRIPTION = Object.freeze({
-  read: OWN_PROJECT_TEXT.read, add: OWN_PROJECT_TEXT.add, update: OWN_PROJECT_TEXT.update, append: OWN_PROJECT_TEXT.append,
-  attach: OWN_PROJECT_TEXT.attach, detach: OWN_PROJECT_TEXT.detach, procedure: OWN_PROJECT_TEXT.procedureTool, step: OWN_PROJECT_TEXT.stepTool,
 })
 
 const OPERATION = Object.freeze({
@@ -72,9 +67,14 @@ export function projectScopeOf(identity) {
  * Every execute first proves the calling Agent and filters arguments to declared fields; the service then
  * enforces project/task membership inside the write with the trusted `scope`.
  */
-export function projectEntries({ service, agent, identity, ownerWords = () => [] }) {
+export function projectEntries({ service, agent, identity, ownerWords = () => [], taskSessions = false }) {
   const scope = projectScopeOf(identity)
   if (scope === undefined) return []
+  const text = ownProjectText(taskSessions)
+  const DESCRIPTION = Object.freeze({
+    read: text.read, add: text.add, update: text.update, append: text.append,
+    attach: text.attach, detach: text.detach, procedure: text.procedureTool, step: text.stepTool,
+  })
   const callerRefusal = scope.role === HOST.role.main ? CODE.notManager : CODE.projectNotOwned
   const keys = scope.role === HOST.role.main
     ? ['add', 'update', 'append', 'attach', 'detach', 'procedure', 'step']

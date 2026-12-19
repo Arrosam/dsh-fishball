@@ -100,13 +100,13 @@ const idleSessions = Object.freeze({
 const scheduler = Object.freeze({ evaluate: async () => {}, dispose: () => {} })
 
 /** Open the real board service over `domain` with `core` as the current core instance; `clock.at` is the injected time. */
-export async function openBoard(t, domain, core, clock = { at: 1_000 }) {
+export async function openBoard(t, domain, core, clock = { at: 1_000 }, { taskSessions = false } = {}) {
   const ctx = { storage: { domain: { open: async () => domain.domain } } }
   const store = await openStore(ctx, { defineDomain: (spec) => spec, limits: () => CAPS })
   const service = createService({
     store, sessions: idleSessions, stateOf: () => 'idle', scheduler,
     instance: () => core.instance, model: { has: async () => false }, now: () => clock.at, limits: () => CAPS,
-    cards: () => undefined,
+    cards: () => undefined, taskSessions: () => taskSessions,
   })
   core.state.port = service.taskPort
   t.after(() => { try { store.close() } catch { /* memory store */ } })

@@ -54,7 +54,10 @@ const world = () => (mainWorld ??= (async () => {
     packages: [SUBJECT.dir],
     env: { [FAKE_CORE.taskRolesEnv]: '1' },
     extension: path.join(import.meta.dirname, 'l07', 'ext.mjs'),
-    overlay: [{ insert: [{ id: FAKE_CORE.row, name: path.join(import.meta.dirname, 'l07', 'fake-core-reopen.mjs') }] }],
+    overlay: [
+      { insert: [{ id: FAKE_CORE.row, name: path.join(import.meta.dirname, 'l07', 'fake-core-reopen.mjs') }] },
+      { id: SUBJECT.name, config: { taskSessions: true } },
+    ],
   }
   const tb = new Taskboard(await bootWorld(mainHome, options))
   await tb.startManager()
@@ -521,7 +524,7 @@ async function openL07Board(t, domain, core, clock = { at: 1_000 }) {
   const service = createService({
     store, sessions: idleSessions, stateOf: () => 'idle', scheduler,
     instance: () => core.instance, model: { has: async () => false }, now: () => clock.at, limits: () => SERVICE_CAPS,
-    cards: () => undefined,
+    cards: () => undefined, taskSessions: () => true,
   })
   core.state.port = service.taskPort
   t.after(() => { try { store.close() } catch { /* memory store */ } })

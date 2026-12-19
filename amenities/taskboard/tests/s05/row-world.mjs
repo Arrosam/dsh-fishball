@@ -79,7 +79,7 @@ export async function mountRow(t, domain, core) {
     for (const release of m.effects.splice(0).reverse()) { try { release() } catch { /* each disposer runs */ } }
   }
   t.after(dispose)
-  await row.apply(ctx, {})
+  await row.apply(ctx, { taskSessions: true })
   await until(() => core.state.setups.length > 0 && core.state.recoverChecks.length > 0, 5_000, 10)
   return { ctx, core, dispose, warnings: m.warnings, domain }
 }

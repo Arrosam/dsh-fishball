@@ -58,6 +58,7 @@ export async function bootU13b(t) {
   const h = await bootCore(undefined, {
     packages: [{ dir: TASKBOARD.abs, name: TASKBOARD.name, selected: false }],
     extension: EXTENSION,
+    overlay: [{ id: TASKBOARD.name, config: { taskSessions: true } }],
     profileConfig: { wake: { quietWindowSeconds: 0 } },
   })
   t.after(() => h.stop())

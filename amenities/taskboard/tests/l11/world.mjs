@@ -139,6 +139,7 @@ export async function boardWorld(t, { stop = 'ok', release = 'ok', doc } = {}) {
   const service = createService({
     store, sessions, stateOf, scheduler, instance: () => coreDouble.instance,
     model: { has: async () => false }, now: () => at, limits: () => L11.caps,
+    taskSessions: () => true,
   })
   controls.port = service.taskPort
   // TB1 keeps service.js frozen: project-service/project-handoff resolve core through this module runtime.

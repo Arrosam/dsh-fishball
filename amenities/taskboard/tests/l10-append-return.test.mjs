@@ -108,7 +108,10 @@ const getWorld = () => (mainWorld ??= (async () => {
   const options = {
     packages: [SUBJECT.dir],
     extension: path.join(import.meta.dirname, 'l10', 'ext.mjs'),
-    overlay: [{ insert: [{ id: FAKE_CORE.row, name: path.join(import.meta.dirname, 'l10', 'fake-core-close.mjs') }] }],
+    overlay: [
+      { insert: [{ id: FAKE_CORE.row, name: path.join(import.meta.dirname, 'l10', 'fake-core-close.mjs') }] },
+      { id: SUBJECT.name, config: { taskSessions: true } },
+    ],
     env: { [FAKE_CORE.taskRolesEnv]: '1' },
   }
   const tb = new Taskboard(await bootWorld(mainHome, options))

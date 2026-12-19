@@ -139,7 +139,7 @@ async function waitFor(predicate, label, timeoutMs = 4000) {
  *  - callMain/callProject: execute registered tools as the setup agent with a host exec
  *  - planEnsure/planTaskEnsure/planMessage, archiveProject, runningProject, addTarget/listSession
  */
-export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId = 'session-tb2a-main', targets = [], ownerWordsByTurn = {} } = {}) {
+export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId = 'session-tb2a-main', targets = [], ownerWordsByTurn = {}, config = { taskSessions: true } } = {}) {
   const row = await rowModule(path.join(import.meta.dirname, '..', '..', 'index.js'))
   const state = {
     doc: { ...clone(initialDoc), reset: STAMP, migration: { from: null, ...STAMP } },
@@ -149,7 +149,7 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
     registeredPorts: [], bridgeCalls: [], toolEvents: [], ownerWordsByTurn: clone(ownerWordsByTurn), ownerInputCalls: [],
     targets: clone(targets), listed: new Map(),
     projectCalls: { reserve: [], ensure: [], archive: [], unarchive: [], standing: [], archived: [], message: [] },
-    taskCalls: { reserve: [], ensure: [], archive: [], reopen: [], withdrawInput: [], restoreInput: [] },
+    taskCalls: { reserve: [], ensure: [], create: [], archive: [], reopen: [], withdrawInput: [], restoreInput: [] },
     queueCalls: { setSource: [], enqueueForTask: [], enqueueForProject: [], withdrawProjectTask: [] },
     listeners: { turnEnd: [], taskTurnEnd: [], projectTurnEnd: [] },
     ensurePlan: null, taskEnsurePlan: null, messagePlan: null,
@@ -213,6 +213,10 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
         }
         if (spec.admitted && typeof port?.briefAdmitted === 'function') await port.briefAdmitted({ taskId: request.taskId, sessionId: request.sessionId, messageId: 'fb_brief_' + request.taskId })
         return { sessionId: request.sessionId, admitted: spec.admitted === true, state: spec.admitted === true ? 'admitted' : 'queued' }
+      },
+      async create(request) {
+        state.taskCalls.create.push({ request: clone(request), argCount: arguments.length })
+        return { sessionId: reservedId(TB2A.taskSessionPrefix, request?.requestId ?? 'create', request?.position ?? 0), handle: { dispose() {} } }
       },
       async archive(request) { state.taskCalls.archive.push(clone(request)); return { ok: true, taskId: request?.taskId, sessionId: request?.sessionId, archived: true } },
       async reopen(request) { state.taskCalls.reopen.push(clone(request)); return { ok: true, taskId: request?.taskId, sessionId: request?.sessionId } },
@@ -300,7 +304,7 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
     effect: (fn) => { const dispose = fn(); if (typeof dispose === 'function') effects.push(dispose); return dispose },
   }
   t.after(() => { for (const dispose of effects.splice(0).reverse()) { try { dispose() } catch { /* cleanup */ } } })
-  const applyPromise = row.apply(ctx, {})
+  const applyPromise = row.apply(ctx, config)
   await applyPromise
   await waitFor(() => state.mainSetups.length > 0 && state.page !== undefined, 'the board attach (main setup + page topic)')
   core.instance = instance

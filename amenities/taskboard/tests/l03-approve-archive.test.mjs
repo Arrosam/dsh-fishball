@@ -46,7 +46,10 @@ function l03Options() {
   return {
     packages: [SUBJECT.dir],
     extension: path.join(import.meta.dirname, 'l03', 'ext.mjs'),
-    overlay: [{ insert: [{ id: FAKE_CORE.row, name: path.join(import.meta.dirname, 'l03', 'fake-core-archive.mjs') }] }],
+    overlay: [
+      { insert: [{ id: FAKE_CORE.row, name: path.join(import.meta.dirname, 'l03', 'fake-core-archive.mjs') }] },
+      { id: SUBJECT.name, config: { taskSessions: true } },
+    ],
   }
 }
 

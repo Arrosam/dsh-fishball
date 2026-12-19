@@ -15,6 +15,7 @@ import { openStore, resetRetiredBoards } from './src/store.js'
 import { nonblank, refusal } from './src/input.js'
 import { importBoardFacts, migrateBoard } from './src/migration.js'
 import { boardLimits } from './src/limits.js'
+import { taskSessionsEnabled } from './src/config.js'
 import { createModelPort } from './src/model.js'
 import { createSessions } from './src/sessions.js'
 import { createScheduler } from './src/scheduler.js'
@@ -69,6 +70,9 @@ export async function apply(ctx, config) {
   const logger = ctx.logger(NAMESPACE)
   // The owner's caps, read at each check: a settings change applies at the next write (src/config.js).
   const limits = () => boardLimits(config)
+  // The service reads taskSessions live at each add/recovery; prompt and tool copy is built at agent setup,
+  // so a runtime toggle reaches the service immediately and the copy on the next setup/remount.
+  const taskSessions = () => taskSessionsEnabled(config)
   const store = await openStore(ctx, { defineDomain, limits })
   ctx.effect(() => () => store.close())
   let ready = false
@@ -187,7 +191,7 @@ export async function apply(ctx, config) {
     }).catch((error) => logger.warn(SCHEDULE.factFailed, error?.code ?? error?.name))
     disposers.push(...registerPanels({ instance, current, store, onBoard, stateOf, now, logger, owner: () => bound, language }))
     // C04: a task's own block on its question card asks core's task cards whether that question is still open.
-    const service = createService({ store, sessions, stateOf, scheduler, instance: current, model, now, limits, cards: () => current()?.taskCards, logger })
+    const service = createService({ store, sessions, stateOf, scheduler, instance: current, model, now, limits, cards: () => current()?.taskCards, taskSessions, logger })
     // First on the close queue, before any route or tool can start a close over its journal.
     void service.recoverClose().catch(() => {})
     bound = service
@@ -250,9 +254,10 @@ export async function apply(ctx, config) {
       // Main's coordinator tools (read index, Project create/start, project message, memos) plus its own-Project
       // entries pinned to Default Project p_default (the same guarded operations a Project session gets for its own
       // Project). No write-watch-hook tool and no Project list/rename/delete tool: those are removed or owner routes.
+      const splitTaskSessions = taskSessions()
       for (const tool of createTools({ service, isManager, notManager: { ok: false, code: CODE.notManager }, ownerWords })) agentCtx.tools.register(tool)
-      for (const tool of projectEntries({ service, agent, identity, ownerWords })) agentCtx.tools.register(tool)
-      registerPrompt(agentCtx, agent, store)
+      for (const tool of projectEntries({ service, agent, identity, ownerWords, taskSessions: splitTaskSessions })) agentCtx.tools.register(tool)
+      registerPrompt(agentCtx, agent, store, splitTaskSessions)
       onResume(agentCtx, agent, () => { if (managerScope() === pollScope) lift(unpaused) })
       agentCtx.effect(() => () => {
         pollLifetime.abort()
@@ -288,8 +293,9 @@ export async function apply(ctx, config) {
         if (scope?.role !== HOST.role.project) return void logger.warn(LOG.roleSetupMissing)
         notifyChanged()
         const ownerWords = (exec) => ownerWordsOf(manager, exec)
-        for (const tool of projectEntries({ service, agent, identity, ownerWords })) agentCtx.tools.register(tool)
-        registerProjectPrompt(agentCtx, service, scope)
+        const splitTaskSessions = taskSessions()
+        for (const tool of projectEntries({ service, agent, identity, ownerWords, taskSessions: splitTaskSessions })) agentCtx.tools.register(tool)
+        registerProjectPrompt(agentCtx, service, scope, splitTaskSessions)
         agentCtx.effect(() => () => notifyChanged())
       }))
     }

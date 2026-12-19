@@ -190,7 +190,7 @@ export async function v4World(t, { limits = {}, states = {}, runPoll = async () 
     targets: () => [{ ...TARGET, state: 'connected' }], listed: () => [], refresh: async () => true,
     stateOf: () => SESSION_STATE.idle, memberTitle: () => 'fbtest worker', complete: () => true,
   }
-  const service = createService({ store, sessions, stateOf, scheduler, instance: () => WITHDRAWING_CORE, model: { has: async () => false }, now: () => at, limits: () => caps })
+  const service = createService({ store, sessions, stateOf, scheduler, instance: () => WITHDRAWING_CORE, model: { has: async () => false }, now: () => at, limits: () => caps, taskSessions: () => true })
   let sessionCount = 0
   const w = {
     store, service, scheduler, notices, states, newId, commits,

@@ -70,7 +70,8 @@ function guide() {
     systemPrompt: { section: ({ text }) => sections.push(text), context: () => {}, getSectionOrder: () => 0 },
     on: () => {}, logger: () => ({ warn: () => {} }),
   }
-  registerPrompt(agentCtx, { session: { snapshotEvents: () => [] } }, { read: () => emptyDoc() })
+  // The accepted wording covers the old automatic task-session split: opt in explicitly (default is off).
+  registerPrompt(agentCtx, { session: { snapshotEvents: () => [] } }, { read: () => emptyDoc() }, true)
   assert.equal(sections.length, 1, 'one guide section')
   return sections[0]
 }

@@ -42,7 +42,10 @@ function l08World(label) {
     const options = {
       packages: [SUBJECT.dir],
       extension: path.join(import.meta.dirname, 'l08', 'ext.mjs'),
-      overlay: [{ insert: [{ id: FAKE_CORE.row, name: path.join(import.meta.dirname, 'l08', 'fake-core.mjs') }] }],
+      overlay: [
+        { insert: [{ id: FAKE_CORE.row, name: path.join(import.meta.dirname, 'l08', 'fake-core.mjs') }] },
+        { id: SUBJECT.name, config: { taskSessions: true } },
+      ],
     }
     const t = new Taskboard(await bootWorld(home, options))
     await t.startManager()

@@ -64,7 +64,10 @@ const parse = (raw) => { try { return JSON.parse(raw) } catch { return { unparse
 const s04Options = () => ({
   packages: [SUBJECT.dir], env: { [S04_CORE.env]: S04_CORE.member.create },
   extension: path.join(import.meta.dirname, 't06', 'ext.mjs'),
-  overlay: [{ insert: [{ id: FAKE_CORE.row, name: path.join(import.meta.dirname, 's04', 'fake-core-sessions.mjs') }] }],
+  overlay: [
+    { insert: [{ id: FAKE_CORE.row, name: path.join(import.meta.dirname, 's04', 'fake-core-sessions.mjs') }] },
+    { id: SUBJECT.name, config: { taskSessions: true } },
+  ],
 })
 
 /** One manager turn started by the owner's `content`, in which the model calls taskboard_add once with `items`. */

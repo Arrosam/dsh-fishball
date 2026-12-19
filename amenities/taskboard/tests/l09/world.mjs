@@ -210,6 +210,7 @@ export async function openL09(t, { doc = emptyDoc(), state = createCoreState(), 
   const service = createService({
     store, sessions, stateOf, scheduler, instance: () => core.instance,
     model: { has: async () => false }, now: () => at, limits: () => L09.caps,
+    taskSessions: () => true,
   })
   state.port = service.taskPort
   // TB1 keeps service.js frozen: project-service/project-handoff resolve core through this module runtime.

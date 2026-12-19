@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { after, test } from 'node:test'
 import { bootWorld, newHome, removeHome } from 'fishball-test-helpers/dsh-world'
-import { FAKE_CORE, ROUTE, STATUS, TOOL, WAIT, unique } from './system/constants.mjs'
+import { FAKE_CORE, ROUTE, STATUS, SUBJECT, TOOL, WAIT, unique } from './system/constants.mjs'
 import { Taskboard, json } from './system/world.mjs'
 import { approve, approveBodyOf, drop, bodyOf } from './system/owner.mjs'
 import { S04_CORE } from './s04/fake-core-sessions.mjs'
@@ -36,7 +36,10 @@ function l13Options() {
     packages: [path.join(import.meta.dirname, '..')],
     extension: path.join(import.meta.dirname, 'l13', 'ext.mjs'),
     env: DATA.env,
-    overlay: [{ insert: [{ id: FAKE_CORE.row, name: path.join(import.meta.dirname, 'l13', 'fake-core.mjs') }] }],
+    overlay: [
+      { insert: [{ id: FAKE_CORE.row, name: path.join(import.meta.dirname, 'l13', 'fake-core.mjs') }] },
+      { id: SUBJECT.name, config: { taskSessions: true } },
+    ],
   }
 }
 

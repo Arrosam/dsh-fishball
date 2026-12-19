@@ -57,7 +57,10 @@ function c07World(label) {
     home = newHome(label)
     const options = {
       packages: [SUBJECT.dir], extension: path.join(import.meta.dirname, 'c07', 'ext.mjs'),
-      overlay: [{ insert: [{ id: FAKE_CORE.row, name: path.join(import.meta.dirname, 'c07', 'fake-core-cards.mjs') }] }],
+      overlay: [
+        { insert: [{ id: FAKE_CORE.row, name: path.join(import.meta.dirname, 'c07', 'fake-core-cards.mjs') }] },
+        { id: SUBJECT.name, config: { taskSessions: true } },
+      ],
     }
     const t = new Taskboard(await bootWorld(home, options))
     await t.startManager()
@@ -112,7 +115,9 @@ async function assertWithdrawnFirst(tb, t, m, label) {
   assert.deepEqual(calls.map((c) => [c.taskId, c.argCount]), [[t.id, 1]], label + ': one withdrawTask(taskId) call: ' + json(calls))
   const [call] = calls
   assert.equal(call.bound, t.own, label + ': the task Session was still bound when core was asked')
-  assert.equal(call.standing?.open, true, label + ': the task still stood open when core was asked: ' + json(call.standing))
+  // The whole-task close marks its uncommitted closing journal before asking core (L00/L09), so taskStanding reports
+  // closing true / open false while the task status and binding are still intact until the detach commit.
+  assert.equal(call.standing?.closing, true, label + ': the close was still uncommitted (closing) when core was asked: ' + json(call.standing))
   const all = await tb.call('coreBridgeCalls', { from: 0 })
   const stopAt = all.findIndex((c, i) => i >= m.bridge && c.op === STOP && c.args?.sessionId === t.s)
   assert.ok(stopAt >= 0, label + ': the worker was stopped: ' + json(all.slice(m.bridge)))

@@ -29,7 +29,7 @@ import { createOwnerService } from './owner.js'
 import { createProcedureService } from './procedure-service.js'
 import { createProjectService } from './project-service.js'
 import {
-  HANDOFF, createHandoffRunner, handOff, handoffIncomplete, handoffRecordOf, handoffRecords,
+  HANDOFF, createHandoffRunner, disabledHandoff, handOff, handoffIncomplete, handoffRecordOf, handoffRecords,
   markBriefAdmitted, markHandoffBound, newHandoffRequest, pruneHandoffs,
 } from './handoff.js'
 
@@ -50,10 +50,13 @@ const ownerOf = (doc, taskSessionId) => doc.tasks.find((task) => task.taskSessio
 /**
  * `limits()`: the board's caps now (limits.js boardLimits). `cards()`: core's task question cards
  * (`fishballInstance.taskCards`, split task C04), or undefined without them, read on use.
+ * `taskSessions()`: whether the old automatic split (one task Session per new card) is on now;
+ * false by default, read at each add/recovery so the owner's setting applies without remounting.
  */
-export function createService({ store, sessions, stateOf, scheduler, instance, model, now, limits = defaultLimits, cards = () => undefined, logger }) {
+export function createService({ store, sessions, stateOf, scheduler, instance, model, now, limits = defaultLimits, cards = () => undefined, taskSessions = () => false, logger }) {
   const board = boardStore({ store, scheduler, now })
   const handoffs = createHandoffRunner({ store, instance, board, logger })
+  const splitTaskSessions = () => (typeof taskSessions === 'function' ? taskSessions() : taskSessions) === true
   const sessionsFor = (doc) => (taskId) => sessionsOf(doc, taskId, stateOf)
   /** Live archive state of a Project's Project session (core capability first, then the DSH registry runtime view). */
   function projectArchived(project) {
@@ -553,23 +556,35 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   }
 
   /**
-   * taskboard_add: the batch is committed first, then each created card is handed off to its own Session
-   * (handoff.js, split tasks S04/S04a). `options.requestId` is the host-stable identity of this request
-   * (the tool's call id): replaying the same request finds the journaled cards, creates none, and retries only
-   * the items whose handoff is not yet admitted. Without core's `reserve`/`ensure` members it falls back to
-   * S04's one-shot `create` handoff. `ownerWords`: the host's snapshot for this call (owner-words.js).
-    * A watching card (split task A01) is created and handed off the same way, unarmed: no subagent, hook or arm
-    * is made here, so its own Session is briefed before anything decides its trigger, and the brief gate keeps
-    * every later input behind the first brief.
+   * taskboard_add: the batch is committed first. With automatic task sessions off (the default,
+   * `taskSessions` false) that is all: no reserve/ensure, journal, handoff or tasks folder, and each created
+   * card answers `handoff: {ok: false, code: 'task-sessions-disabled'}`. With the setting on, each created
+   * card is handed off to its own Session (handoff.js, split tasks S04/S04a). `options.requestId` is the
+   * host-stable identity of this request (the tool's call id): replaying the same request finds the journaled
+   * cards, creates none, and retries only the items whose handoff is not yet admitted. Without core's
+   * `reserve`/`ensure` members it falls back to S04's one-shot `create` handoff. `ownerWords`: the host's
+   * snapshot for this call (owner-words.js).
+    * A watching card (split task A01) is created and handed off the same way when on, unarmed: no subagent,
+    * hook or arm is made here, so its own Session is briefed before anything decides its trigger, and the brief
+    * gate keeps every later input behind the first brief.
    */
   async function add(args, ownerWords, options = {}) {
     const scope = options?.scope
+    const addCards = (doc, at) => addTasks(doc, args, at, newId, limits().openTasks, ownerWords, scope)
+    if (!splitTaskSessions()) {
+      // Disabled (default): commit the cards only. No reserve/ensure, no journal, no handoff and no tasks folder.
+      const done = await board.write((doc, at) => addCards(doc, at))
+      return {
+        ...done, revision: store.read().revision,
+        created: done.created.map((task) => ({ ...task, handoff: disabledHandoff() })),
+      }
+    }
     const supportsJournal = (() => {
       const current = instance()?.[HANDOFF.member]
       return typeof current?.reserve === 'function' && typeof current?.ensure === 'function'
     })()
     if (!supportsJournal) {
-      const done = await board.write((doc, at) => addTasks(doc, args, at, newId, limits().openTasks, ownerWords, scope))
+      const done = await board.write((doc, at) => addCards(doc, at))
       const handoffs = await handOff(store, instance(), done.created)
       return { ...done, revision: store.read().revision, created: done.created.map((task, index) => ({ ...task, handoff: handoffs[index] })) }
     }
@@ -582,7 +597,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
         if (scope !== undefined && existing.project?.id !== scope.projectId) throw refusal(CODE.projectNotOwned, 'project')
         return { request: existing }
       }
-      const added = addTasks(doc, args, at, newId, limits().openTasks, ownerWords, scope)
+      const added = addCards(doc, at)
       const sessions = instance()?.[HANDOFF.member]
       if (typeof sessions?.reserve !== 'function') throw refusal(CODE.unavailable)
       const reservations = added.created.map((_card, position) => {
@@ -610,6 +625,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
 
   /** Retry every incomplete journaled handoff (split task S04a): called on attach at cold start and safe any time. */
   async function recoverHandoffs() {
+    if (!splitTaskSessions()) return []
     if (typeof instance()?.[HANDOFF.member]?.ensure !== 'function') return []
     const pending = handoffRecords(store.read()).filter(handoffIncomplete).map((record) => record.requestId)
     return Promise.all(pending.map((requestId) => handoffs.run(requestId)))

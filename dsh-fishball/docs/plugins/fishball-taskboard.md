@@ -120,6 +120,10 @@ board that had ever held 500 tasks refused every add.
 | `maxClosedTasks` | 500 | After every write, past the cap the oldest closed tasks (by `updatedAt`, normally their close) that nothing references are removed with their activity, wake record and ended bindings. An open task is never removed. When every excess closed task is referenced, they stay until a reference ends (the next write prunes them). |
 | `maxWatchHooks` | 500 | Saving one more hook past the cap first removes the oldest saved hooks (save order) that no task's watch names, as many as needed; when too few can go, nothing is removed and the save is refused `limit-reached` field `watchHooks`. |
 
+### Automatic task sessions (`taskSessions`, default off)
+
+The owner-approved CANCEL-IMPL setting `taskSessions` (boolean, volatile, default `false`) turns the old "split" behavior back on when explicitly set `true`: every new card is handed off to its own Fishball task session (S04/S04a, with the `handoffs` journal; the disabled handoff code is not used). With the default `false`, `taskboard_add` commits cards only and returns each created card with `handoff: {ok: false, code: 'task-sessions-disabled'}` (no `taskSessionId`, no reserve/ensure call, no journal entry, no brief and no tasks folder); `recoverHandoffs` is a no-op, including for an incomplete journal left by an earlier run. The old code paths stay for opt-in. Prompts and tool copy describe the default-off mode truthfully (a new task is a board card only; a watching task gets no session and cannot be armed while off). Project sessions (PS1) are unchanged and work whether or not task sessions are on.
+
 A closed task is **referenced**, so never pruned, while: an open task or its current procedure step
 carries a dependency block on it (pending or already unlocked); an armed `taskDone` watch names it; it
 has an active binding; it is the close journal's task (`closing`, also in the commit that clears it); a
@@ -207,7 +211,10 @@ attached to no task (shown, never turned into tasks). `unfinished` counts tasks 
     is its reaction). Any other value is `invalid-input` field `tasks[i].kind`. It is armed afterwards (§3 Saved
     watches); until then it is an unarmed watching task (§5).
   - `procedure` is allowed with any status (§9); a watching task's stays unopened until its watch fires.
-  - **Handoff (split tasks S04/S04a).** The batch commit also writes one `handoffs` request keyed by the
+  - **Handoff (split tasks S04/S04a; only with `taskSessions: true`).** With the default-off setting (§2
+    Automatic task sessions) none of this journal/handoff runs and each created card answers `handoff:
+    {ok: false, code: 'task-sessions-disabled'}`. When the setting is on, the batch commit also writes one
+    `handoffs` request keyed by the
     host-stable request identity (the tool call's own `exec.callId`, never content), with each created card's
     batch position, reserved Session id (core's `taskSessions.reserve({requestId, position})`, a pure
     function of request id and position), message id `fb_brief_<taskId>` and frozen brief snapshot in state
