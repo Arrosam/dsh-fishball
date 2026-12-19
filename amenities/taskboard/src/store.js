@@ -15,9 +15,15 @@ import { latchDependencyChanges } from './blocks.js'
 import { assertForest, fenceDeletion } from './projects.js'
 import { pruneClosedTasks } from './prune.js'
 import { defaultLimits } from './limits.js'
-import { WATCH_LIFECYCLE, WATCH_SCHEMA_VERSION } from './watch/constants.js'
+import { WATCH_CADENCES, WATCH_LIFECYCLE, WATCH_SCHEMA_VERSION } from './watch/constants.js'
+import { WATCH_ID_PATTERN } from './watch/identity.js'
 
-const CONTENT = Object.freeze(['projects', 'procedures', 'tasks', 'memos', 'bindings', 'watchHooks'])
+const CONTENT = Object.freeze(['projects', 'procedures', 'tasks', 'memos', 'bindings', 'watchHooks', 'watchConversions'])
+const CONVERSION_INTENT = Object.freeze({
+  keys: Object.freeze(['watchId', 'taskId', 'title', 'note', 'definition', 'at', 'scheduleId']),
+  requiredKeys: Object.freeze(['watchId', 'taskId', 'title', 'note', 'definition', 'at']),
+  definitionKeys: Object.freeze(['schema', 'schedule', 'waitFor', 'lookIn', 'replyCriteria', 'stop']),
+})
 const LISTS = Object.freeze(['projects', 'procedures', 'tasks', 'memos', 'bindings', 'receipts', 'watchHooks', 'deletions'])
 const MAPS = Object.freeze(['wakes', 'activity'])
 const broken = () => { throw refusal(CODE.unavailable) }
@@ -27,6 +33,8 @@ export const emptyDoc = () => ({
   revision: STORE.emptyRevision, projects: [{ id: PROJECT.defaultId, name: PROJECT.defaultName, parent_project_id: null }],
   procedures: [], tasks: [], memos: [], bindings: [], wakes: {}, activity: {}, watchHooks: [], receipts: [], outbox: [],
   paused: null, updater: { model: null }, timeZone: null, deletion: null, closing: null, deletions: [], reset: null,
+  /** Durable Watch conversion intents keyed by stable watch id (content field counted in revision; cleaned on commit/reconcile/prune). */
+  watchConversions: {},
   /** The one-time v3.2 → v4 migration's stamp (migration.js); null until the first v4 start settles it. */
   migration: null,
 })
@@ -52,6 +60,35 @@ const validScheduledWatch = (task) => {
   if (watch.pending !== undefined && !isRecord(watch.pending)) return false
   return true
 }
+
+const validConversionSchedule = (schedule) => isRecord(schedule)
+  && isRecord(schedule.frequency) && WATCH_CADENCES.includes(schedule.frequency.everyMinutes)
+  && isRecord(schedule.window) && nonblank(schedule.window.start) && nonblank(schedule.window.end)
+  && nonblank(schedule.timeZone)
+const validConversionLookIn = (lookIn) => isRecord(lookIn)
+  && Array.isArray(lookIn.sources) && lookIn.sources.length > 0 && lookIn.sources.every(nonblank)
+  && (lookIn.guidance === undefined || nonblank(lookIn.guidance))
+const validConversionStop = (stop) => isRecord(stop)
+  && (stop.whenReplyReceived === true || nonblank(stop.whenTaskClosed)
+    || (isRecord(stop.notAfter) && nonblank(stop.notAfter.date)))
+const validConversionDefinition = (definition) => isRecord(definition)
+  && CONVERSION_INTENT.definitionKeys.every((key) => Object.hasOwn(definition, key))
+  && Object.keys(definition).every((key) => CONVERSION_INTENT.definitionKeys.includes(key))
+  && definition.schema === WATCH_SCHEMA_VERSION
+  && validConversionSchedule(definition.schedule) && nonblank(definition.waitFor)
+  && validConversionLookIn(definition.lookIn) && nonblank(definition.replyCriteria)
+  && validConversionStop(definition.stop)
+
+const validConversionIntent = (watchId, intent) => WATCH_ID_PATTERN.test(watchId)
+  && isRecord(intent)
+  && CONVERSION_INTENT.requiredKeys.every((key) => Object.hasOwn(intent, key))
+  && Object.keys(intent).every((key) => CONVERSION_INTENT.keys.includes(key))
+  && intent.watchId === watchId
+  && nonblank(intent.taskId)
+  && typeof intent.title === 'string' && typeof intent.note === 'string'
+  && validConversionDefinition(intent.definition)
+  && typeof intent.at === 'number' && Number.isFinite(intent.at)
+  && (intent.scheduleId === undefined || nonblank(intent.scheduleId))
 
 /** Structural checks only, so corrupt data is refused (never repaired) and a later, smaller field bound never makes a board unreadable. */
 function assertDoc(value) {
@@ -99,6 +136,14 @@ function assertDoc(value) {
         || !nonblank(record.taskId) || !nonblank(record.sessionId) || !Number.isSafeInteger(record.expectedVersion)
         || typeof record.instruction !== 'string' || !nonblank(record.noticeId)) broken()
       submissions.add(record.submissionId)
+    }
+  }
+  // Watch conversion intents are optional on boards saved before the watch v2 code/migration and are
+  // always a map keyed by the intent's stable watch id; corrupt bookkeeping is refused, never repaired.
+  if (value.watchConversions !== undefined) {
+    if (!isRecord(value.watchConversions)) broken()
+    for (const [watchId, intent] of Object.entries(value.watchConversions)) {
+      if (!validConversionIntent(watchId, intent)) broken()
     }
   }
   // A board saved before the close journal existed has no `closing` (undefined): no close in flight. An L00 early marker

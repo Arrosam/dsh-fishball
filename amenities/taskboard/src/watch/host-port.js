@@ -50,11 +50,20 @@ function normalizeProviderRecords(value) {
     const source = item.source.trim()
     const id = item.id.trim()
     if (source === '' || id === '' || id.length > TRUSTED_ID.maxIdChars) continue
+    const aliases = Array.isArray(item.aliases)
+      ? [...new Set(item.aliases
+          .filter((alias) => typeof alias === 'string')
+          .map((alias) => alias.trim())
+          .filter((alias) => alias !== '' && alias !== id && alias.length <= TRUSTED_ID.maxIdChars))]
+        .slice(0, TRUSTED_ID.maxAliases)
+      : []
     out.push({
       source, id,
+      ...(aliases.length === 0 ? {} : { aliases }),
       ...(typeof item.subject === 'string' ? { subject: item.subject.slice(0, TRUSTED_ID.maxFieldChars) } : {}),
       ...(typeof item.sender === 'string' ? { sender: item.sender.slice(0, TRUSTED_ID.maxFieldChars) } : {}),
       ...(typeof item.date === 'string' ? { date: item.date.slice(0, TRUSTED_ID.maxFieldChars) } : {}),
+      ...(typeof item.conversation === 'string' ? { conversation: item.conversation.slice(0, TRUSTED_ID.maxFieldChars) } : {}),
     })
   }
   return out

@@ -39,6 +39,7 @@ const DEFAULTS = Object.freeze({
   receiptDelayMs: 10,
   receiptMaxDelayMs: 160,
   historyTimeoutMs: WATCH_ASYNC.timeoutMs,
+  hostTimeoutMs: WATCH_ASYNC.timeoutMs,
   runDeadlineMs: 10 * 60_000,
   sweepMs: 60_000,
   settleLoops: 64,
@@ -154,6 +155,44 @@ export function createWatchCoordinator(input = {}) {
     return [...title].slice(0, SCHEDULE_TITLE_MAX).join('') || 'Fishball Watch'
   }
   const ruleLineOf = (rrule) => (typeof rrule === 'string' ? rrule.replace(/\r\n?/g, '\n').split('\n').find((line) => line.startsWith('RRULE:')) : undefined)
+  const TIMING = Object.freeze({
+    dtstartLine: /^DTSTART;TZID=([^:]+):(\d{8})T(\d{6})$/,
+  })
+  /** DTSTART TZID + local start time; the anchor date is ignored because it tracks the compile day. */
+  function dtstartOf(rrule) {
+    if (typeof rrule !== 'string') return undefined
+    const line = rrule.replace(/\r\n?/g, '\n').split('\n').find((item) => item.startsWith('DTSTART'))
+    if (line === undefined) return undefined
+    const match = TIMING.dtstartLine.exec(line)
+    return match === null ? undefined : { timeZone: match[1], time: match[3] }
+  }
+  /** Whether Host timing drifted from the compiled definition: TZID/local start time + RRULE line. */
+  function timingDiffers(compiled, actualRrule) {
+    const expectedRule = ruleLineOf(compiled)
+    if (expectedRule === undefined) return false
+    const actualRule = ruleLineOf(actualRrule)
+    if (actualRule === undefined || expectedRule !== actualRule) return true
+    const expectedStart = dtstartOf(compiled)
+    if (expectedStart === undefined) return false
+    const actualStart = dtstartOf(actualRrule)
+    if (actualStart === undefined) return true
+    return actualStart.timeZone !== expectedStart.timeZone || actualStart.time !== expectedStart.time
+  }
+  function scheduleDriftPatch(task, watch, entry, at) {
+    if (!isRecord(entry) || typeof entry.id !== 'string' || entry.code !== undefined) return {}
+    const expectedTitle = scheduleTitleOf(task)
+    const expectedPrompt = compileWatchPrompt(task, watch)
+    let compiled
+    try { compiled = compileCadence(watch, { now: at }) } catch { compiled = undefined }
+    const patch = {}
+    if (entry.title !== expectedTitle) patch.title = expectedTitle
+    if (entry.prompt !== expectedPrompt) patch.prompt = expectedPrompt
+    if (compiled !== undefined && timingDiffers(compiled, entry.rrule)) {
+      patch.timing = { kind: 'rrule', rrule: compiled }
+    }
+    return patch
+  }
+  const hostTimeoutMs = () => input.hostTimeoutMs ?? DEFAULTS.hostTimeoutMs
 
   function buildCreateRequest(task, watch, at) {
     const prompt = compileWatchPrompt(task, watch)
@@ -169,11 +208,13 @@ export function createWatchCoordinator(input = {}) {
    * empty catalog: treating it as empty would let activation/reconcile/convert create a second
    * schedule for the same Watch marker. Callers surface watch-schedule-failed/refusal and retry.
    */
-  async function readCatalog() {
+  async function readCatalog(signal) {
     const schedule = scheduleService()
     if (!schedule || typeof schedule.catalog !== 'function') throw refusal(CODE.watchScheduleFailed, 'watch')
     let entries
-    try { entries = await schedule.catalog() } catch (error) { warn(error, 'catalog'); throw refusal(CODE.watchScheduleFailed, 'watch', error) }
+    try {
+      entries = await awaitCancellable(schedule.catalog(), { signal, timeoutMs: hostTimeoutMs() })
+    } catch (error) { warn(error, 'catalog'); throw refusal(CODE.watchScheduleFailed, 'watch', error) }
     if (!Array.isArray(entries)) throw refusal(CODE.watchScheduleFailed, 'watch')
     return entries
   }
@@ -204,10 +245,13 @@ export function createWatchCoordinator(input = {}) {
     return { entry, adopted: false }
   }
 
-  async function viewSchedule(id) {
+  async function viewSchedule(id, signal) {
     const schedule = scheduleService()
     if (!schedule || typeof schedule.view !== 'function') return { unavailable: true }
-    try { return { result: await schedule.view({ id }) } } catch (error) { return { error } }
+    try {
+      const result = await awaitCancellable(schedule.view({ id }), { signal, timeoutMs: hostTimeoutMs() })
+      return { result }
+    } catch (error) { return { error } }
   }
 
   async function editSchedule(request) {
@@ -248,11 +292,11 @@ export function createWatchCoordinator(input = {}) {
     delete next.pending.notification
     return next
   }
-  /** Append one immutable pending report snapshot; bounded FIFO keeps the newest intents. */
-  const enqueueNotificationIntent = (watch, intent) => {
-    const queue = [...pendingNotifications(watch), intent]
-    return withNotificationQueue(watch, queue.slice(-WATCH_LIMITS.pendingNotifications))
-  }
+  const notificationQueueFull = (watch) => pendingNotifications(watch).length >= WATCH_LIMITS.pendingNotifications
+  /** Append one immutable pending report snapshot; the caller backpressures when the FIFO is full, never drops. */
+  const enqueueNotificationIntent = (watch, intent) => (
+    withNotificationQueue(watch, [...pendingNotifications(watch), intent])
+  )
   const removeNotificationHead = (watch, reportId) => {
     const queue = pendingNotifications(watch)
     if (queue.length === 0 || queue[0]?.reportId !== reportId) return watch
@@ -289,7 +333,9 @@ export function createWatchCoordinator(input = {}) {
           let runId = typeof head.runId === 'string' ? head.runId : ''
           if (event === undefined) {
             // Legacy single-slot pending item (stored by an older build): resolve the exact run by
-            // fingerprint only, never an unrelated lastRun fallback, and build the report once now.
+            // fingerprint only, never an unrelated lastRun fallback. Build the report once and
+            // persist its immutable event snapshot before any enqueue attempt, so a failed enqueue
+            // followed by a task rename/move/stop change retries with the exact same payload.
             const run = runForFingerprint(watch, head.fingerprint)
             if (!run?.reply) {
               await updateWatchRaw(taskId, (current) => (
@@ -306,6 +352,13 @@ export function createWatchCoordinator(input = {}) {
             })
             event = buildReportEvent({ task, reportId: head.reportId, text })
             runId = run.runId ?? ''
+            await updateWatchRaw(taskId, (current) => {
+              const queue = pendingNotifications(current)
+              if (queue[0]?.reportId !== head.reportId || isRecord(queue[0].event)) return current
+              const snapshot = { ...queue[0], event, runId }
+              return withNotificationQueue(current, [snapshot, ...queue.slice(1)])
+            }, at)
+            continue
           }
           try {
             await enqueueManagerReport({ task, event, enqueueForProject, manager })
@@ -335,7 +388,9 @@ export function createWatchCoordinator(input = {}) {
         // No committed id (crash/drop before board bind): resolve any marker schedule(s) now.
         if (!schedule || typeof schedule.catalog !== 'function') return
         let entries
-        try { entries = await schedule.catalog() } catch (error) { warn(error, 'catalog'); return }
+        try {
+          entries = await awaitCancellable(schedule.catalog(), { timeoutMs: hostTimeoutMs() })
+        } catch (error) { warn(error, 'catalog'); return }
         if (!Array.isArray(entries)) return
         const matches = entries.filter((entry) => parseWatchPromptMarker(entry?.prompt) === watch.id)
         // An empty catalog cannot prove there is no uncommitted marker schedule yet; keep the
@@ -616,7 +671,7 @@ export function createWatchCoordinator(input = {}) {
     // A starting intent may not have committed its schedule id yet; bind by the catalog's prompt marker.
     if (!resolved.task) {
       let entries
-      try { entries = await readCatalog() } catch (error) {
+      try { entries = await readCatalog(request.signal) } catch (error) {
         return finishRefusal(typeof error?.code === 'string' ? error.code : CODE.watchScheduleFailed, 'watch')
       }
       const entry = entries.find((candidate) => candidate?.id === identity.scheduleId)
@@ -725,6 +780,11 @@ export function createWatchCoordinator(input = {}) {
         await updateWatchRaw(liveTask.id, (current) => withRunRecord(current, run), at)
         await settlePendingRaw(liveTask.id, at)
       } else {
+        // Backpressure instead of silently dropping the oldest queued report when the bounded FIFO
+        // is full: refuse this new found finish retryably and leave every queued intent intact.
+        if (notificationQueueFull(watch)) {
+          return finishRefusal(WATCH_FINISH_REFUSAL.pendingFull, undefined, true)
+        }
         outcome = WATCH_OUTCOME.found
         run = runRecord({ ...base, state: WATCH_RUN_STATE.succeeded, outcome, reason: null, reply: record })
         const reportId = issue(ID.watchReport)
@@ -896,21 +956,9 @@ export function createWatchCoordinator(input = {}) {
     } catch { return false }
   }
 
-  /** Repair Host prompt/title/rrule drift to the committed board definition (crashed Host-first edit). */
+  /** Repair Host prompt/title/timing drift to the committed board definition (crashed Host-first edit). */
   async function repairHostDrift(task, watch, entry, at) {
-    if (!isRecord(entry) || typeof entry.id !== 'string' || entry.code !== undefined) return entry
-    const expectedTitle = scheduleTitleOf(task)
-    const expectedPrompt = compileWatchPrompt(task, watch)
-    let compiled
-    try { compiled = compileCadence(watch, { now: at }) } catch { compiled = undefined }
-    const expectedRule = ruleLineOf(compiled)
-    const actualRule = ruleLineOf(entry.rrule)
-    const patch = {}
-    if (entry.title !== expectedTitle) patch.title = expectedTitle
-    if (entry.prompt !== expectedPrompt) patch.prompt = expectedPrompt
-    if (expectedRule !== undefined && actualRule !== undefined && expectedRule !== actualRule) {
-      patch.timing = { kind: 'rrule', rrule: compiled }
-    }
+    const patch = scheduleDriftPatch(task, watch, entry, at)
     if (Object.keys(patch).length === 0) return entry
     try {
       const updated = await editSchedule({
@@ -981,29 +1029,36 @@ export function createWatchCoordinator(input = {}) {
 
   async function reconcileRaw(request = {}) {
     const at = Number.isFinite(request.now) ? request.now : now()
-    let entries = await readCatalog()
-    entries = await cleanupConversionIntents(entries)
-    const scoped = typeof request.scheduleId === 'string' || typeof request.taskId === 'string' || typeof request.watchId === 'string'
-    if (!scoped) {
-      // Audit all Fishball-marker schedules with no board owner (or only a stale conversion intent)
-      // and remove them; failed deletes stay in the catalog and are retried on the next sweep.
-      const ownerDoc = store.read()
-      const owners = new Set(ownerDoc.tasks.filter((task) => isScheduledWatch(task)).map((task) => task.watch.id))
-      const intentMarkers = new Set(Object.keys(ownerDoc.watchConversions ?? {}))
-      const removed = new Set()
-      for (const entry of entries) {
-        const marker = parseWatchPromptMarker(entry?.prompt)
-        if (marker === null || owners.has(marker) || intentMarkers.has(marker)) continue
-        if (await deleteScheduleEntry(entry)) removed.add(entry.id)
+    const signal = request.signal
+    let catalogError
+    let entries
+    try { entries = await readCatalog(signal) } catch (error) { catalogError = error }
+    // Marker/duplicate/orphan reconciliation needs the catalog. Pending notifications, committed
+    // pause intents and interrupted receipt settlement do not, so they still run during an outage.
+    if (entries !== undefined) {
+      entries = await cleanupConversionIntents(entries)
+      const scoped = typeof request.scheduleId === 'string' || typeof request.taskId === 'string' || typeof request.watchId === 'string'
+      if (!scoped) {
+        // Audit all Fishball-marker schedules with no board owner (or only a stale conversion intent)
+        // and remove them; failed deletes stay in the catalog and are retried on the next sweep.
+        const ownerDoc = store.read()
+        const owners = new Set(ownerDoc.tasks.filter((task) => isScheduledWatch(task)).map((task) => task.watch.id))
+        const intentMarkers = new Set(Object.keys(ownerDoc.watchConversions ?? {}))
+        const removed = new Set()
+        for (const entry of entries) {
+          const marker = parseWatchPromptMarker(entry?.prompt)
+          if (marker === null || owners.has(marker) || intentMarkers.has(marker)) continue
+          if (await deleteScheduleEntry(entry)) removed.add(entry.id)
+        }
+        if (removed.size > 0) entries = entries.filter((entry) => !removed.has(entry?.id))
       }
-      if (removed.size > 0) entries = entries.filter((entry) => !removed.has(entry?.id))
     }
     let doc = store.read()
     let candidates = doc.tasks.filter((task) => isScheduledWatch(task))
     if (typeof request.taskId === 'string') candidates = candidates.filter((task) => task.id === request.taskId)
     if (typeof request.watchId === 'string') candidates = candidates.filter((task) => task.watch.id === request.watchId)
     if (typeof request.scheduleId === 'string') {
-      const requested = entries.find((entry) => entry?.id === request.scheduleId)
+      const requested = entries?.find((entry) => entry?.id === request.scheduleId)
       const requestedMarker = parseWatchPromptMarker(requested?.prompt)
       candidates = candidates.filter((task) => scheduleIdOfWatch(task.watch) === request.scheduleId
         || (!scheduleIdOfWatch(task.watch) && requestedMarker !== null && task.watch.id === requestedMarker))
@@ -1016,6 +1071,7 @@ export function createWatchCoordinator(input = {}) {
       if (!task) continue
       let watch = task.watch
 
+      if (entries !== undefined) {
       // A dropped/closed task must never keep an armed Host schedule, even without a committed id.
       if (isClosed(task)) {
         const hasMarker = entries.some((entry) => parseWatchPromptMarker(entry?.prompt) === watch.id)
@@ -1118,6 +1174,7 @@ export function createWatchCoordinator(input = {}) {
           await recordWatchError(taskId, WATCH_LIFECYCLE.reasons.scheduleLost, at)
         }
       }
+      }
       task = scheduledTaskById(taskId)
       if (!task) continue
       watch = task.watch
@@ -1125,7 +1182,7 @@ export function createWatchCoordinator(input = {}) {
       const scheduleId = scheduleIdOfWatch(watch)
       let entry
       if (scheduleId) {
-        const viewed = await viewSchedule(scheduleId)
+        const viewed = await viewSchedule(scheduleId, signal)
         if (!viewed.unavailable && !viewed.error) {
           if (viewed.result?.code === 'schedule_not_found') entry = { miss: true }
           else if (viewed.result?.id !== undefined) { entry = viewed.result; cacheSchedule(taskId, entry) }
@@ -1140,7 +1197,7 @@ export function createWatchCoordinator(input = {}) {
           if (!task) continue
           watch = task.watch
           if (scheduleId) {
-            const refreshed = await viewSchedule(scheduleId)
+            const refreshed = await viewSchedule(scheduleId, signal)
             if (!refreshed.unavailable && !refreshed.error) {
               if (refreshed.result?.code === 'schedule_not_found') entry = { miss: true }
               else if (refreshed.result?.id !== undefined) { entry = refreshed.result; cacheSchedule(taskId, entry) }
@@ -1246,6 +1303,13 @@ export function createWatchCoordinator(input = {}) {
       if (currentTask) await recordInterruptedReceipts(currentTask, currentTask.watch, at)
       // Retry any still-pending notification/pause intents (also when the Host service is unavailable).
       if (scheduledTaskById(taskId)) await settlePendingRaw(taskId, at)
+    }
+    if (catalogError !== undefined) {
+      return {
+        ok: false,
+        code: typeof catalogError?.code === 'string' && catalogError.code !== '' ? catalogError.code : CODE.watchScheduleFailed,
+        ...(typeof catalogError?.field === 'string' ? { field: catalogError.field } : {}),
+      }
     }
     return { ok: true, checked }
   }
@@ -1434,8 +1498,24 @@ export function createWatchCoordinator(input = {}) {
           runs: [], notified: [], pending: {},
         }
         try {
-          const created = await findOrCreateSchedule({ ...task, title, note }, tempWatch, at, catalog)
+          const taskForHost = { ...task, title, note }
+          const created = await findOrCreateSchedule(taskForHost, tempWatch, at, catalog)
           entry = created.entry
+          if (created.adopted) {
+            // A retry with the same durable watch id adopts a surviving marker schedule; bring its
+            // Host title/prompt/timing up to the NEW definition before the board commits it. On
+            // edit failure/conflict the catch leaves the intent for reconcile cleanup (delete).
+            const patch = scheduleDriftPatch(taskForHost, tempWatch, entry, at)
+            if (Object.keys(patch).length > 0) {
+              const updated = await editSchedule({
+                id: entry.id, action: 'update', patch, expectedUpdatedAt: entry.updatedAt ?? null,
+              })
+              if (!isRecord(updated) || typeof updated.id !== 'string' || typeof updated.code === 'string') {
+                throw refusal(CODE.watchScheduleFailed, 'watch')
+              }
+              entry = updated
+            }
+          }
           intent = Object.freeze({ ...intent, scheduleId: entry.id })
           await updateConversionIntent(watchId, intent)
         } catch (error) {

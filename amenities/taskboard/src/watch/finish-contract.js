@@ -13,6 +13,7 @@ export const WATCH_FINISH_REFUSAL = Object.freeze({
   invalid: 'invalid',
   sourceNotSelected: 'source-not-selected',
   coverageIncomplete: 'coverage-incomplete',
+  pendingFull: 'pending-full',
 })
 
 export const WATCH_FINISH_CONTRACT = Object.freeze({
@@ -24,7 +25,7 @@ export const WATCH_FINISH_CONTRACT = Object.freeze({
     'occurrence_at', 'schedule_id', 'schedule_id_json',
   ]),
   boundedRetry: true,
-  retryableRefusals: Object.freeze([WATCH_FINISH_REFUSAL.receiptPending]),
+  retryableRefusals: Object.freeze([WATCH_FINISH_REFUSAL.receiptPending, WATCH_FINISH_REFUSAL.pendingFull]),
   rules: Object.freeze([
     'read schedule_id_json/occurrence_at from the session user/message with source.kind=schedule',
     'match schedule.history receipt targetSessionId, scheduledAt and messageId',

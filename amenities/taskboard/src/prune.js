@@ -43,12 +43,15 @@ function referencedTasks(doc, before) {
 /** `doc` without the `gone` tasks and their own bookkeeping (activity, wake record, ended bindings). */
 function withoutTasks(doc, gone) {
   const keep = (id) => !gone.has(id)
+  const watchConversions = doc.watchConversions === undefined ? undefined
+    : Object.fromEntries(Object.entries(doc.watchConversions).filter(([, intent]) => keep(intent?.taskId)))
   return {
     ...doc,
     tasks: doc.tasks.filter((task) => keep(task.id)),
     bindings: doc.bindings.filter((binding) => isActive(binding) || keep(binding.taskId)),
     activity: Object.fromEntries(Object.entries(doc.activity).filter(([id]) => keep(id))),
     wakes: Object.fromEntries(Object.entries(doc.wakes).filter(([id]) => keep(id))),
+    ...(watchConversions === undefined ? {} : { watchConversions }),
   }
 }
 
