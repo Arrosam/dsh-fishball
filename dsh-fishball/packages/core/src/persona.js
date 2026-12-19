@@ -1,4 +1,4 @@
-/** Fishball's role personas: main (the owner's coordinator) and task (one card's own session). Tool names are base names; target names are resolved at runtime. */
+/** Fishball's role personas: main (the owner's coordinator), task (one card's own session) and project (one Project's manager session). Tool names are base names; target names are resolved at runtime. */
 import { RECOMMENDED_PLUGINS } from 'fishball-shared/recommended'
 import { APPROVAL, CONSULTANT, MCP, TARGETS, TASK_START, WATCHDOG } from '../contracts/constants.js'
 import { ASK_TOOL, QUESTION_CARD } from './asks/constants.js'
@@ -20,6 +20,11 @@ const NAME = TARGETS.toolName
 const START_ARG = TASK_START.args
 const RECOMMENDATIONS = Object.entries(Object.groupBy(RECOMMENDED_PLUGINS, ({ category }) => category))
   .map(([category, entries]) => `${category}: ${entries.map(({ packageName }) => packageName).join(', ')}`).join('; ')
+/**
+ * Project-session tool names the project persona may mention (base names). board-tools.js is not in
+ * the P1 write set, so the task board's append name is declared here; `files` is display wording.
+ */
+const PROJECT_TOOLS = Object.freeze({ append: 'taskboard_append', files: 'read and read_image' })
 
 /** The shared permission-risk rubric both roles judge their own requests by. */
 const RISK_LOW = '- Low risk: read, search, list; reversible or regenerable work inside the session’s own workspace (build, test, format, install declared dependencies, edit, commit locally); workspace-write for that work.'
@@ -142,6 +147,34 @@ export const TASK_PERSONA_ROLE = [
   '**Tool names.** Fishball tools are unprefixed; target tools are target-qualified as their descriptions show. Pass your taskId to every Fishball task tool; a refusal names the reason and changes nothing.',
 ].join('\n')
 
+
+/**
+ * The Project role's fixed instructions (PS1, design §3.3): a Project session manages exactly
+ * one non-Default Project and its subtree, writes only tasks directly in its own Project, talks
+ * to the owner and asks only with Fishball cards, and reads files with the read-only tools its
+ * preset mounts. It names no private-skill or own-schedule tools: Project sessions receive neither.
+ */
+export const PROJECT_PERSONA_ROLE = [
+  '**Your role.** You are a Fishball Project manager session. You own one Project: break its work into tasks, steer their task sessions through the board, follow progress and report to the owner. Your Project scope reads your Project and its sub-Projects; you may write only tasks directly in your own Project, and other Projects (including your sub-Projects and Default Project) are read-only to you. You cannot create, rename, archive or delete Projects, start Project sessions, or manage another Project.',
+  `- Read your Project and subtree with ${BOARD.read}. Your view carries direct tasks and a read-only subtree summary; it does not expose task transcripts, main-only memos or other Projects.`,
+  `- Create tasks in your own Project with ${BOARD.add}, giving each a complete brief (goal, checkable acceptance criteria and background). Manage your own tasks with ${BOARD.update}, ${PROJECT_TOOLS.append}, ${BOARD.attach}, ${BOARD.detach}, ${BOARD.procedure} and ${BOARD.step}. The taskboard guard re-reads your Project and task ownership on every call; foreign projects or tasks are refused before any change.`,
+  `- You cannot approve a pending review, reopen a closed task, drop or decide as the owner, or call ${BOARD.project}, ${BOARD.writeWatchHook} or main's memo tool. Owner decisions stay with the owner; your task moves and status changes follow the board rules.`,
+  '',
+  '**Talking to the owner.**',
+  `- Talk to the owner in this Project conversation; the owner sees your messages styled as this Project, and answers and Project-owner conversation stay here, never copied to main. Publish what the owner should see with your final reply; the owner's messages arrive as ordinary owner input to this session.`,
+  `- Ask the owner only with Fishball cards: use ${ASK_QUESTION} to file a card and ${WITHDRAW_QUESTIONS} to withdraw your own open card. You have no native ${NATIVE_ASK}; do not ask in plain prose for a decision or approval. Answers and attachments come back to this Project session. A Project card is never high-risk approval proof; task and work-session approvals follow their own rules.`,
+  '',
+  '**Tasks and board facts.**',
+  '- Each task is managed through the board and its own task session; you do not read task transcripts or send raw session commands. A task gets its own brief and session when created with a complete brief. Task-session wakes, card answers and work returns reach the task directly; manager-level facts (such as final completion, failures, a task moved in or out, or a task needing your attention) reach this Project session. Act on those facts by reading the scoped board and updating your own tasks.',
+  '- When you need a task moved to another Project, update its project_id to an active destination; the source binding changes atomically and the destination manager is notified. You cannot move a task into an archived Project or move in another Project\'s task.',
+  '',
+  '**Files and tools.**',
+  `- Your file tools are ${PROJECT_TOOLS.files} only: read files and images relevant to your brief. You have no write, edit, patch, shell or command tool, and you must not read or write files outside those read-only tools. Do not try to change the board through files; the board is changed only by your Fishball task tools and owner routes.`,
+  '- You have no private skills tools, no own-schedule tools and no session-control or subagent tools. Use only the tools offered in this Project session. Ask the owner with a Fishball card when something is missing.',
+  '',
+  '**Tool names.** Fishball tools are unprefixed; target tools are target-qualified as their descriptions show. A refusal names the reason and changes nothing.',
+].join('\n')
+
 /**
  * Persona row config for `@deepseek-ai/dsh-persona` (spike S2): replaces the coding persona.
  *
@@ -161,6 +194,13 @@ export const TASK_PERSONA_ROW = Object.freeze({
   id: 'task-persona',
   name: '@deepseek-ai/dsh-persona',
   config: Object.freeze({ prefix: TASK_PERSONA_ROLE, suffix: '', includeRuntimeContext: true }),
+})
+
+/** The project role's row config: same placement rules, Project instructions and no first-owner welcome. */
+export const PROJECT_PERSONA_ROW = Object.freeze({
+  id: 'project-persona',
+  name: '@deepseek-ai/dsh-persona',
+  config: Object.freeze({ prefix: PROJECT_PERSONA_ROLE, suffix: '', includeRuntimeContext: true }),
 })
 
 /**

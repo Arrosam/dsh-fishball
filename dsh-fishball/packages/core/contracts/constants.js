@@ -536,6 +536,131 @@ export const TASK_WORK = Object.freeze({
   refusal: Object.freeze({ notBound: 'WORK_SESSION_NOT_BOUND' }),
 })
 
+// ------------------------------------------------------------------------- project sessions (index.d.ts)
+
+/**
+ * Core's Project-session contract values (docs/design/project-session): a non-Default Project's
+ * one ordinary session, bound 1:1 to the Project by the board's committed record. Default Project
+ * (`p_default`) has no separate project session: its owning manager is main, resolved at call time
+ * to main's current session id and never stored in an identity. The Project session is blank,
+ * follows main's model and runs the read-only `fishball-project` preset.
+ */
+export const PROJECT_SESSION = Object.freeze({
+  role: 'project',
+  defaultProjectId: 'p_default',
+  preset: 'fishball-project',
+  sessionPrefix: 'session-fishball-project-',
+  /** Each Project's own folder under <home>/fishball, parallel to main's and tasks'. */
+  folder: 'projects',
+  status: Object.freeze({ starting: 'starting', active: 'active', startFailed: 'start-failed' }),
+  /** The single Project handoff record's states; there is no separate handoff journal. */
+  handoff: Object.freeze({ reserved: 'reserved', bound: 'bound', queued: 'queued', admitted: 'admitted', failed: 'failed' }),
+  state: Object.freeze({ admitted: 'admitted', queued: 'queued' }),
+  error: Object.freeze({ unavailable: 'project-session-unavailable', defaultProject: 'default-project' }),
+  services: Object.freeze({ agents: 'agents', agentPresets: 'agentPresets', fs: 'fs', profileContext: 'profileContext' }),
+  message: Object.freeze({
+    prefix: 'fishball project session: ',
+    context: 'a Cordis context with get() is required',
+    model: 'a model function is required',
+    setup: 'a role setup function is required',
+    published: 'published must be a function when given',
+    cwd: 'an absolute working directory is required',
+    projectId: 'a non-blank projectId is required',
+    home: 'DSH\'s profile home is not available',
+    defaultProject: 'the Default Project has no separate Project session',
+    unavailable: 'Fishball cannot create a project session: DSH agents or agent presets are not available.',
+    reservation: 'reserve requires a non-blank requestId and a non-negative integer position',
+    sessionId: 'a reserved project session id must start with the project session prefix',
+  }),
+  /** Why a controlled Project-session resume/reopen failed; mirrors the task reopen discipline. */
+  reopenError: Object.freeze({
+    unavailable: 'project-reopen-unavailable', mismatch: 'project-reopen-mismatch', logMissing: 'project-reopen-log-missing',
+    logUnavailable: 'project-reopen-log-unavailable', logUnreadable: 'project-reopen-log-unreadable',
+    archiveFailed: 'project-reopen-unarchive-failed', resumeFailed: 'project-reopen-resume-failed',
+  }),
+})
+
+/**
+ * The board-only `fishballInstance.projectSessions` capability names (PS1; P2/P4 implement and
+ * expose it): reserve/ensure the Project's own Session, read standing/archive state, archive/
+ * unarchive bound Project Sessions and deliver main's guarded coordinator message.
+ */
+export const PROJECT_SESSIONS = Object.freeze({
+  member: 'projectSessions',
+  reserve: 'projectSessions.reserve', ensure: 'projectSessions.ensure', archive: 'projectSessions.archive',
+  unarchive: 'projectSessions.unarchive', standing: 'projectSessions.standing', archived: 'projectSessions.archived',
+  message: 'projectSessions.message',
+})
+
+/**
+ * A Project session's first ordinary input (index.d.ts `projectSessions.ensure`): its id is
+ * `messageIdPrefix` + the Project id, its source `{kind: sourceKind, projectId}`. Fishball's own
+ * source kind, never DSH's `user`, so the brief is never read as the owner's words and is sent once.
+ */
+export const PROJECT_BRIEF = Object.freeze({
+  messageIdPrefix: 'fb_project_brief_',
+  sourceKind: 'fishball-project-brief',
+  refusal: Object.freeze({
+    unavailable: 'project-session-unavailable',
+    unbound: 'project-session-unbound',
+    undelivered: 'project-brief-undelivered',
+    mismatch: 'project-session-mismatch',
+    logMissing: 'project-session-log-missing',
+    logUnreadable: 'project-session-log-unreadable',
+    projectNotFound: 'project-not-found',
+    defaultProject: 'default-project',
+  }),
+})
+
+/**
+ * Project refusal codes (index.d.ts `ProjectRefusalCode`): the new codes are lowercase; the board's
+ * legacy uppercase spellings stay accepted through `legacy`, which maps each to its lowercase code.
+ */
+export const PROJECT_REFUSAL = Object.freeze({
+  defaultProject: 'default-project',
+  projectDeleting: 'project-deleting',
+  projectNotFound: 'project-not-found',
+  projectNameTaken: 'project-name-taken',
+  projectSessionUnavailable: 'project-session-unavailable',
+  projectArchived: 'project-archived',
+  projectNotOwned: 'project-not-owned',
+  taskNotInProject: 'task-not-in-project',
+  projectNotAllowed: 'project-not-allowed',
+  invalidInput: 'invalid-input',
+  legacy: Object.freeze({
+    DEFAULT_PROJECT: 'default-project',
+    PROJECT_DELETING: 'project-deleting',
+    PROJECT_NOT_FOUND: 'project-not-found',
+    PROJECT_NAME_TAKEN: 'project-name-taken',
+  }),
+})
+
+/**
+ * Main's coordinator message to a non-Default Project session (design §3.2, Q4): its exact source
+ * `{kind: sourceKind, projectId, fromSessionId}` is coordinator input, never owner input, and its
+ * guard refusals are lowercase Project codes.
+ */
+export const PROJECT_MESSAGE = Object.freeze({
+  sourceKind: 'fishball-project-message',
+  state: Object.freeze({ queued: 'queued' }),
+  refusal: Object.freeze({
+    defaultProject: 'default-project',
+    projectNotFound: 'project-not-found',
+    projectSessionUnavailable: 'project-session-unavailable',
+    projectArchived: 'project-archived',
+    invalidInput: 'invalid-input',
+  }),
+})
+
+/**
+ * Project cards (design §4, Q10): a Project session issues cards through Fishball's card tools,
+ * scoped to its own Project and descendants, and a Project card is never high-risk approval proof (C06).
+ */
+export const PROJECT_CARD = Object.freeze({
+  scope: Object.freeze({ all: 'all', subtree: 'subtree' }),
+  approvalProof: false,
+})
+
 /**
  * fishball-consultant's manager tool the persona names (amenities/consultant/src/constants.js
  * TOOL.ask; core does not import the amenity). The amenity is optional, so the persona tells

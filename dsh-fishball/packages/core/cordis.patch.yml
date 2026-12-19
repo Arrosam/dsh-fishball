@@ -105,7 +105,8 @@
 - insert:
     # Core's own agent preset for the manager: `read` and `read_image` (tool-fs with no write or
     # edit); DSH provides the directory in required runtime context. DSH's native ask tool stays:
-    # main keeps it (DESIGN §41.2 Q1); only the task root (fishball-core/task-tool-registry) denies it.
+    # main keeps it (DESIGN §41.2 Q1); the task and project roots (fishball-core/task-tool-registry,
+    # fishball-core/project-tool-registry) deny it.
     # No persona row: core composes the manager's persona in code on
     # create and on every resume (src/manager/persona.js).
     - id: preset-fishball
@@ -184,6 +185,27 @@
             name: '@deepseek-ai/dsh-tool-pwsh'
             disabled: !!js process.platform !== 'win32'
             config: *task-shell
+          - *compaction
+    # Core's Project preset (PS1, design §3.1): every non-Default Project session
+    # (src/manager/project-session.js) is composed with it. It mounts the dedicated project tool root
+    # (the task denials plus LOCAL_EFFECTS: no write/edit/apply_patch/command/terminal and no native
+    # ask_user_question), read/read_image only (no write, edit or shell row) and the same built-in
+    # compaction as main and task. Project asks only with Fishball cards; it gets no own_schedule or
+    # private-skill preset row. Not the default; Default Project is main's root Project session and has
+    # no separate Project session.
+    - id: preset-fishball-project
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: fishball-project
+        name: Fishball Project
+        description: A Fishball Project manager session.
+        order: 910
+        plugins:
+          - id: tool-registry-native
+            name: fishball-core/project-tool-registry
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config: { read: true, readImage: true, write: false, edit: false }
           - *compaction
     # Core's one-time bundle self-reorder (src/guards/).
     - id: fishball-core-guards

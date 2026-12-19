@@ -83,65 +83,63 @@ export class TaskSessionError extends Error {
 function usage(message) { return new TypeError(TASK_SESSION.message.prefix + message) }
 
 /** Deterministic reserved ids (S04a): host request identity + batch position, hashed to fixed hex chars. */
-const TASK_RESERVATION = Object.freeze({ sessionDigestChars: 32, separator: '\u0000' })
+const ORDINARY_RESERVATION = Object.freeze({ sessionDigestChars: 32, separator: '\u0000' })
 
 /**
- * The reserved Session id for one item of one host request (S04a): a pure function of the request identity and
- * the item's position in the batch. Persisted before the Session exists, so a retry in another process derives
- * the same id and can check the actual Session store instead of creating a second Session.
+ * The reserved Session id for one item of one host request, shared by the task and Project
+ * session factories: a pure function of the role's prefix, the request identity and the item's
+ * position in the batch. Persisted before the Session exists, so a retry in another process
+ * derives the same id and can check the actual Session store instead of creating a second Session.
+ * @param {string} sessionPrefix - the role's reserved id prefix.
+ * @param {string} requestId - the host-stable request identity.
+ * @param {number} position - zero-based batch position.
+ * @param {string} [message] - TypeError message for invalid arguments.
+ * @returns {string}
+ */
+export function reservedOrdinarySessionId(sessionPrefix, requestId, position, message = TASK_SESSION.message.prefix + TASK_SESSION.message.reservation) {
+  if (typeof requestId !== 'string' || requestId.trim() === '' || !Number.isSafeInteger(position) || position < 0) {
+    throw new TypeError(message)
+  }
+  const digest = createHash('sha256').update(requestId + ORDINARY_RESERVATION.separator + String(position)).digest('hex').slice(0, ORDINARY_RESERVATION.sessionDigestChars)
+  return sessionPrefix + digest
+}
+
+/**
  * @param {string} requestId - the host-stable request identity.
  * @param {number} position - zero-based batch position.
  * @returns {string}
  */
 export function reservedTaskSessionId(requestId, position) {
-  if (typeof requestId !== 'string' || requestId.trim() === '' || !Number.isSafeInteger(position) || position < 0) {
-    throw new TypeError(TASK_SESSION.message.prefix + TASK_SESSION.message.reservation)
-  }
-  const digest = createHash('sha256').update(requestId + TASK_RESERVATION.separator + String(position)).digest('hex').slice(0, TASK_RESERVATION.sessionDigestChars)
-  return TASK_SESSION.sessionPrefix + digest
+  return reservedOrdinarySessionId(TASK_SESSION.sessionPrefix, requestId, position, TASK_SESSION.message.prefix + TASK_SESSION.message.reservation)
 }
 
 /**
- * Create the task-session factory over one row context.
- *
- * @param {object} ctx - the owning row's Cordis context. `agents` and `agentPresets` are read on
- *   each create, so a row that loads later is picked up; the created Agents are owned by this
- *   context (DSH binds an Agent's lifecycle to the context that calls `agents.create`).
- * @param {object} options
- * @param {() => ({provider: string, model: string, reasoningEffort?: string}|undefined)} options.model
- *   - main's current model (the manager session's `currentModel`). Undefined or null follows DSH's
- *   default, read from `agentDefaultModel`, which every DSH launcher provides as DSH's controller assumes.
- * @param {(agentCtx: object, agent: object, request: {taskId: string}) => Promise<void>} options.setup -
- *   the task role's setup (the manager service's `setupTask`), awaited inside DSH's creation setup after
- *   the preset, before the Session is published; a rejection rolls the creation back as DSH does.
- * @param {(agent: object) => void} [options.published] - told synchronously once DSH has published the new
- *   Session (`agents.create` resolved: setup done, its loop started), before `create` resolves. Work that may
- *   drive the Agent belongs here, never in setup: the wake recipients bind its lane here (wake-queue/recipients.js).
- *   It must not throw: the Session already exists, and `create` would reject without returning its handle.
- * @returns {Readonly<{create(request: {cwd: string, taskId: string}): Promise<{sessionId: string, handle: object}>}>}
- *   `create` makes one new Session per call and may be called concurrently. It resolves to the
- *   new id and DSH's AgentHandle (`handle.agent.id === sessionId`; `handle.dispose()` tears it
- *   down and releases its role setup). It rejects with a TypeError for a missing or relative `cwd`
- *   or a blank `taskId` (before any Session exists), with TaskSessionError
- *   (`task-session-unavailable`) when DSH's agents or preset registry is absent, and otherwise with
- *   DSH's own creation error. It never touches the manager's record or session id.
+ * Create one role's blank ordinary-session factory over one row context. Shared by task-session.js
+ * and project-session.js: the only per-role differences are supplied in `spec` (preset, id prefix,
+ * subject identity, sandbox policy and messages). A session starts blank with no lineage to main or
+ * another role (no parentSession/seed/fork metadata), mounts the role preset, installs DSH's model
+ * selection and calls the role setup with the trusted subject id.
+ * @param {object} ctx - the owning row's Cordis context.
+ * @param {{model: Function, setup: Function, published?: Function}} options
+ * @param {object} spec - role profile.
+ * @returns {{create(request: object): Promise<{sessionId: string, handle: object}>, resume(request: object): Promise<{sessionId: string, handle: object}>}}
  */
-function taskSessionFactory(ctx, options) {
-  if (!ctx || typeof ctx.get !== 'function') throw usage(TASK_SESSION.message.context)
+export function createOrdinarySessionFactory(ctx, options, spec) {
+  if (!ctx || typeof ctx.get !== 'function') throw spec.usage(spec.messages.context)
   const { model, setup, published } = options ?? {}
-  if (typeof model !== 'function') throw usage(TASK_SESSION.message.model)
-  if (typeof setup !== 'function') throw usage(TASK_SESSION.message.setup)
-  if (published !== undefined && typeof published !== 'function') throw usage(TASK_SESSION.message.published)
+  if (typeof model !== 'function') throw spec.usage(spec.messages.model)
+  if (typeof setup !== 'function') throw spec.usage(spec.messages.setup)
+  if (published !== undefined && typeof published !== 'function') throw spec.usage(spec.messages.published)
 
   /**
-   * Fails closed without the preset registry: a task composed without its preset would run on
-   * whatever the deployment inherits, without the task tool root's denials (F04a).
+   * Fails closed without the preset registry: a session composed without its preset would run on
+   * whatever the deployment inherits, without the role tool root's denials (F04a).
    */
   function requireServices() {
-    const agents = ctx.get(TASK_SESSION.services.agents)
-    const presets = ctx.get(TASK_SESSION.services.agentPresets)
+    const agents = ctx.get(spec.services.agents)
+    const presets = ctx.get(spec.services.agentPresets)
     if (agents === undefined || presets === undefined) {
-      throw new TaskSessionError(TASK_SESSION.error.unavailable, TASK_SESSION.message.unavailable)
+      throw spec.error(spec.unavailable, spec.messages.unavailable)
     }
     return { agents, presets }
   }
@@ -149,7 +147,7 @@ function taskSessionFactory(ctx, options) {
   /**
    * DSH's default model, followed live as DSH's controller does for an ordinary session
    * (`agentOptions`): `agents.create` itself applies no default. These accessors are read until the
-   * Session records its first request or a selection. Core's task setup selects main's effective model
+   * Session records its first request or a selection. Core's role setup selects main's effective model
    * before the first input and follows later changes (S07, task-model.js), so these accessors only
    * cover a composition without that setup.
    */
@@ -168,41 +166,39 @@ function taskSessionFactory(ctx, options) {
    */
   async function ensureDirectory(cwd) {
     await mkdir(cwd, { recursive: true })
-    const fs = ctx.get(TASK_SESSION.services.fs)
+    const fs = ctx.get(spec.services.fs)
     return fs === undefined ? cwd : fs.processPath(await fs.resolve(cwd))
   }
 
   async function create(request) {
-    const cwd = request?.cwd
-    const taskId = request?.taskId
-    if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) throw usage(TASK_SESSION.message.cwd)
-    if (!isTaskId(taskId)) throw usage(TASK_SESSION.message.taskId)
+    const { subject, cwd } = spec.resolveRequest(ctx, request)
     const { agents, presets } = requireServices()
-    // Read once, before any await, so the task starts on the model main runs at the request.
+    // Read once, before any await, so the session starts on the model main runs at the request.
     const selection = model()
     // Resolved before the directory is made, as DSH's controller does: a missing preset leaves nothing.
-    const presetId = (await presets.resolve(TASK_SESSION.preset)).id
+    const presetId = (await presets.resolve(spec.preset)).id
     const recordedCwd = await ensureDirectory(cwd)
     const reserved = request?.sessionId
-    if (reserved !== undefined && (typeof reserved !== 'string' || !reserved.startsWith(TASK_SESSION.sessionPrefix))) {
-      throw usage(TASK_SESSION.message.sessionId)
+    if (reserved !== undefined && (typeof reserved !== 'string' || !reserved.startsWith(spec.sessionPrefix))) {
+      throw spec.usage(spec.messages.sessionId)
     }
-    const sessionId = reserved ?? TASK_SESSION.sessionPrefix + randomUUID()
+    const sessionId = reserved ?? spec.sessionPrefix + randomUUID()
     // Only the metadata this Session needs: no parentSession, seed or fork marker, so it starts
-    // blank with no lineage to main or another task (§41.1).
+    // blank with no lineage to main or another session (§41.1).
     const handle = await agents.create({
       sessionId,
       meta: { cwd: recordedCwd, agentPreset: presetId },
       agentOptions: selection == null ? followDefault() : { ...selection },
       setup: async (agentCtx, agent) => {
         installModelSelection(agentCtx)
-        // Logged once at creation, as the manager's own mode is: DSH folds the 'sandbox/mode' event from the log
-        // on every resume, so a restarted task keeps it and nothing appends it again. It must precede
-        // 'agent/created', where DSH's permission presets pin the deployment's read-only default into a Session
-        // that has no mode yet.
-        setSandboxMode(agent.session, TASK_SESSION.sandbox)
+        // A task is the one role whose Session is switched to workspace-write (A03); main and Project
+        // sessions keep the deployment's read-only default with no sandbox override. Logged once at
+        // creation: DSH folds the 'sandbox/mode' event from the log on every resume, so a restarted task
+        // keeps it and nothing appends it again. It must precede 'agent/created', where DSH's permission
+        // presets pin the deployment's read-only default into a Session that has no mode yet.
+        if (spec.sandbox !== undefined) setSandboxMode(agent.session, spec.sandbox)
         await presets.mount(agentCtx, presetId)
-        await setup(agentCtx, agent, { taskId })
+        await setup(agentCtx, agent, spec.identityOf(subject))
       },
     })
     published?.(handle.agent)
@@ -210,27 +206,26 @@ function taskSessionFactory(ctx, options) {
   }
 
   /**
-   * Resume the one persisted task Session `request.sessionId` with the same role composition as `create`,
-   * without appending creation-only policy events (DSH folds the sandbox mode from the log on resume).
-   * The caller has already checked the stored record and binding; this only composes and publishes the Agent.
-   * @param {{sessionId: string, taskId: string, cwd?: string}} request
+   * Resume one persisted session with the same role composition as `create`, without appending
+   * creation-only policy events (DSH folds the sandbox mode from the log on resume). The caller has
+   * already checked the stored record and binding; this only composes and publishes the Agent.
+   * @param {object} request - includes sessionId and the role's subject id.
    * @returns {Promise<{sessionId: string, handle: object}>}
    */
   async function resume(request) {
     const sessionId = request?.sessionId
-    const taskId = request?.taskId
-    if (typeof sessionId !== 'string' || !sessionId.startsWith(TASK_SESSION.sessionPrefix)) throw usage(TASK_SESSION.message.sessionId)
-    if (!isTaskId(taskId)) throw usage(TASK_SESSION.message.taskId)
+    if (typeof sessionId !== 'string' || !sessionId.startsWith(spec.sessionPrefix)) throw spec.usage(spec.messages.sessionId)
+    const subject = spec.subjectOf(request)
     const { agents, presets } = requireServices()
     const selection = model()
-    const presetId = (await presets.resolve(TASK_SESSION.preset)).id
+    const presetId = (await presets.resolve(spec.preset)).id
     const handle = await agents.resume({
       resumeSessionId: sessionId,
       agentOptions: selection == null ? followDefault() : { ...selection },
       setup: async (agentCtx, agent) => {
         installModelSelection(agentCtx)
         await presets.mount(agentCtx, presetId)
-        await setup(agentCtx, agent, { taskId })
+        await setup(agentCtx, agent, spec.identityOf(subject))
       },
     })
     published?.(handle.agent)
@@ -240,9 +235,55 @@ function taskSessionFactory(ctx, options) {
   return { create, resume }
 }
 
+function taskSubjectOf(request) {
+  const taskId = request?.taskId
+  if (!isTaskId(taskId)) throw usage(TASK_SESSION.message.taskId)
+  return taskId
+}
+
+const TASK_SESSION_PROFILE = Object.freeze({
+  preset: TASK_SESSION.preset,
+  sessionPrefix: TASK_SESSION.sessionPrefix,
+  services: TASK_SESSION.services,
+  unavailable: TASK_SESSION.error.unavailable,
+  usage,
+  error: (code, message) => new TaskSessionError(code, message),
+  messages: Object.freeze({
+    context: TASK_SESSION.message.context, model: TASK_SESSION.message.model, setup: TASK_SESSION.message.setup,
+    published: TASK_SESSION.message.published, unavailable: TASK_SESSION.message.unavailable, sessionId: TASK_SESSION.message.sessionId,
+  }),
+  subjectOf: taskSubjectOf,
+  // Validate cwd before taskId, preserving the task factory's original refusal order.
+  resolveRequest(_ctx, request) {
+    const cwd = request?.cwd
+    if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) throw usage(TASK_SESSION.message.cwd)
+    return { subject: taskSubjectOf(request), cwd }
+  },
+  identityOf: (taskId) => ({ taskId }),
+  sandbox: TASK_SESSION.sandbox,
+})
+
+/** Create the task-session factory over one row context (options documented on createTaskSessions). */
+function taskSessionFactory(ctx, options) {
+  return createOrdinarySessionFactory(ctx, options, TASK_SESSION_PROFILE)
+}
+
 /**
  * S01's public factory: exactly `{create}` (a frozen single-member capability). S04a's resume lives on its own
  * capability so existing callers and contracts keep their shape; the task board's handoff takes both.
+ *
+ * @param {object} ctx - the owning row's Cordis context. `agents` and `agentPresets` are read on
+ *   each create, so a row that loads later is picked up; the created Agents are owned by this
+ *   context (DSH binds an Agent's lifecycle to the context that calls `agents.create`).
+ * @param {object} options
+ * @param {() => ({provider: string, model: string, reasoningEffort?: string}|undefined)} options.model
+ *   - main's current model (the manager session's `currentModel`); undefined/null follows DSH's default.
+ * @param {(agentCtx: object, agent: object, request: {taskId: string}) => Promise<void>} options.setup -
+ *   the task role's setup (the manager service's `setupTask`), awaited inside DSH's creation setup.
+ * @param {(agent: object) => void} [options.published] - told synchronously once DSH published the Session.
+ * @returns {Readonly<{create(request: {cwd: string, taskId: string, sessionId?: string}): Promise<{sessionId: string, handle: object}>}>}
+ *   Rejects with TypeError for invalid arguments before any Session exists, TaskSessionError
+ *   (`task-session-unavailable`) when DSH's agents or preset registry is absent, else DSH's error.
  */
 export function createTaskSessions(ctx, options) {
   const { create } = taskSessionFactory(ctx, options)
