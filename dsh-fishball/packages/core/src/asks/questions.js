@@ -1122,11 +1122,12 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       publish()
       // A provider may belong to main or to a Project: their held-answer rounds are asked to finish. Task rounds are
       // deliberately left alone here: a provider change is not a task card send/close.
-      const sessions = new Set([managerSessionId?.()])
+      const sessions = new Set()
       for (const ref of claims.values()) {
-        if (issuerOfSession(ref.sessionId)?.taskId === undefined) sessions.add(ref.sessionId)
+        const issuer = issuerOfSession(ref.sessionId)
+        if (issuer !== undefined && issuer.taskId === undefined) sessions.add(ref.sessionId)
       }
-      for (const sessionId of sessions) if (nonBlank(sessionId)) void run(() => finishIfComplete(sessionId))
+      for (const sessionId of sessions) void run(() => finishIfComplete(sessionId))
       // onAnswer itself can publish a provider change. Do not recursively replay a projection
       // in flight; retry only when a previously missing provider actually becomes available.
       const rebound = [...missingProviders].filter((source) => waiting?.()?.questionSource(source))
