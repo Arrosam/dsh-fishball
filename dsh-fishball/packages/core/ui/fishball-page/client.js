@@ -2109,7 +2109,34 @@ window.__ModuleLoader__.load({
         if (nextShown && !chatShown) entrance.resetBaseline(target, eventSource)
         chatShown = nextShown
       }
+      /** Whether the approved Project's session is archived in the live board records or DSH's archive list. */
+      function projectArchived(target) {
+        if (projectRecords.some((item) => item?.id === target.projectId && item?.archived === true)) return true
+        const archived = ctx.get?.('workspaces')?.list?.getSnapshot?.()?.archivedSessionIds
+        return Array.isArray(archived) && archived.includes(target.sessionId)
+      }
+      /**
+       * Leave an approved Project conversation that can no longer be shown (its Project was
+       * archived or deleted, or DSH removed an archived session from the main view), returning
+       * to main through the one intended selection. Clearing the target without selecting main
+       * would leave viewOf() at none, which the page's readiness gate hides (a blank center).
+       */
+      function leaveProject() {
+        const current = approvedProject.get()
+        if (current === null) return false
+        approvedProject.set(null)
+        if (opening !== null && opening.projectId === current.projectId) opening = null
+        select()
+        return true
+      }
       function markReady() {
+        const approvedTarget = approvedProject.get()
+        // DSH clears its main selection when the archived Project session was open; the approved
+        // Project target must not survive that clear as an unready (blank) Fishball view.
+        if (approvedTarget !== null && opening === null && !shows(approvedTarget.sessionId) && projectArchived(approvedTarget)) {
+          leaveProject()
+          return
+        }
         const target = manager.get()
         const shown = target !== null && shows(target)
         if (shown) selectFailed.set(false)
@@ -2210,7 +2237,8 @@ window.__ModuleLoader__.load({
        * PS1/CUI2: live Project records from the board/frame update only the approved target's
        * displayed name/icon; the verified session id never changes. A missing target Project fails
        * closed (clears the approval) so stale conversation chrome is never shown as an approved
-       * Project; a record naming another session cannot replace the verified session (see below).
+       * Project; an archived target Project returns to main (the archived session cannot stay
+       * shown); a record naming another session cannot replace the verified session (see below).
        */
       function syncProjects(projects) {
         const list = Array.isArray(projects) ? projects
@@ -2228,6 +2256,10 @@ window.__ModuleLoader__.load({
           approvedProject.set(null)
           if (opening !== null && opening.projectId === current.projectId) opening = null
           mark()
+          return
+        }
+        if (record.archived === true) {
+          leaveProject()
           return
         }
         const name = nonblank(record.name) ? record.name : current.name
