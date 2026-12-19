@@ -86,7 +86,7 @@ const roles = () => coreModule(ROLE_SERVICE.roles)
 test('S03 roles: SESSION_ROLE is frozen {main, task}', SERVICE, async () => {
   const { SESSION_ROLE } = await roles()
   assert.equal(Object.isFrozen(SESSION_ROLE), true)
-  assert.deepEqual({ ...SESSION_ROLE }, { main: 'main', task: 'task' })
+  assert.deepEqual({ ...SESSION_ROLE }, { main: 'main', task: 'task', project: 'project' })
 })
 
 test('S03 roles EP/BVA isTaskId: true only for a non-blank string', SERVICE, async () => {
