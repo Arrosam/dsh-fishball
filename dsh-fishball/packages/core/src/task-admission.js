@@ -12,6 +12,7 @@
  */
 import { isTaskId } from './manager/roles.js'
 import { TASK_SESSION } from './manager/task-session.js'
+import { PROJECT_SESSION } from '../contracts/constants.js'
 
 export const TASK_ADMISSION = Object.freeze({
   /** Why an input is admitted or refused; one vocabulary for driver, schedule, agent and pre-step boundaries. */
@@ -64,8 +65,11 @@ const admitted = (taskId, task) => Object.freeze({
 export const validTaskStanding = (task) => task === null || (typeof task === 'object'
   && (task.taskSessionId === null || typeof task.taskSessionId === 'string')
   && Number.isSafeInteger(task.generation) && typeof task.open === 'boolean'
-  && (task.closing === undefined || typeof task.closing === 'boolean'))
+  && (task.closing === undefined || typeof task.closing === 'boolean')
+  // PS1 additive task project binding: the task's current Project id, for Project-lane stamp checks.
+  && (task.projectId === undefined || task.projectId === null || typeof task.projectId === 'string'))
 const isTaskSessionId = (sessionId) => typeof sessionId === 'string' && sessionId.startsWith(TASK_SESSION.sessionPrefix)
+const isProjectSessionId = (sessionId) => typeof sessionId === 'string' && sessionId.startsWith(PROJECT_SESSION.sessionPrefix)
 
 /**
  * @param options.port - `() => FishballTaskSessionPort|undefined`: the task port the board holds now.
@@ -103,6 +107,8 @@ export function createTaskAdmission({ port, archived = () => false }) {
   /** Whether `sessionId` is a task Session (bound to a task now, or still carrying the task-session prefix). */
   function isTaskSession(sessionId) {
     if (typeof sessionId !== 'string' || sessionId === '') return false
+    // A Project session is never a task session even if a board lookup were to answer a task id.
+    if (isProjectSessionId(sessionId)) return false
     const held = heldPort()
     if (typeof held?.taskIdForSession === 'function') {
       try {
@@ -114,6 +120,7 @@ export function createTaskAdmission({ port, archived = () => false }) {
   }
   /** Admit input directed at `sessionId`; `taskSession` marks a known task Session so a lost binding is refused. */
   function admitSession(sessionId, { generation, taskSession = false, reopening = false } = {}) {
+    if (isProjectSessionId(sessionId)) return refused(TASK_ADMISSION.reason.notTask)
     const knownTask = taskSession || isTaskSessionId(sessionId)
     if (typeof sessionId !== 'string' || sessionId === '') return refused(knownTask ? TASK_ADMISSION.reason.unbound : TASK_ADMISSION.reason.notTask)
     const held = heldPort()
