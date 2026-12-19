@@ -1,0 +1,10 @@
+/** Public Watch contract surface (`fishball-taskboard/watch`). */
+export { WatchContractError, WATCH_ERROR } from './errors.js'
+export * from './constants.js'
+export * from './identity.js'
+export * from './finish-contract.js'
+export * from './schedule-message.js'
+export * from './fixtures.js'
+export * from './schemas.js'
+export * from './contracts.js'
+export * from './read-model.js'

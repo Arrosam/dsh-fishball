@@ -207,6 +207,10 @@
             name: '@deepseek-ai/dsh-tool-fs'
             config: { read: true, readImage: true, write: false, edit: false }
           - *compaction
+    # WATCH-CONTRACT hook (slice B owns this row): insert `preset-fishball-watch` here with
+    # config.id fishball-watch, order 920 and plugins fishball-taskboard/watch-tool-root plus
+    # fishball-taskboard/watch-finish once those plugin files replace the safe no-op stubs.
+    # Kept as a comment for now so this contract slice adds no preset/runtime behavior.
     # Core's one-time bundle self-reorder (src/guards/).
     - id: fishball-core-guards
       name: ./src/guards/row.js
