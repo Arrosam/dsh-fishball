@@ -57,8 +57,8 @@ import { HOST } from '../events/constants.js'
 import { codeOf } from '../events/diagnostics.js'
 import { createHandover } from '../events/handover.js'
 import { CONNECTOR_WAKE } from '../events/wake.js'
-import { buildWakeMessage, completeWakeItems, freezeWakeMessage, verifyAdmission, wakeDigest } from './message.js'
-import { isWakeMessageId, messageIdOf } from './queue.js'
+import { buildProjectMessage, buildWakeMessage, completeWakeItems, freezeWakeMessage, isProjectMessage, isProjectMessageRecord, projectMessageMatches, verifyAdmission, wakeDigest } from './message.js'
+import { isWakeMessageId, messageIdOf, projectMessageIdOf } from './queue.js'
 import { MAIN_TARGET, matchesTarget, WAKE_STORE, wakeRefusal, wakeTarget } from './store.js'
 
 const HELD_REASON = Object.freeze({ unavailable: 'unavailable', briefPending: 'brief-pending' })
@@ -134,8 +134,21 @@ const STANDINGS = new Set(Object.values(STANDING))
 // Identities are small JSON objects (recipients.js); stored copies come back with sorted keys, so compare by value.
 const sameDelivery = (a, b) => isDeepStrictEqual(a ?? null, b ?? null)
 const both = (first, second) => (first === undefined ? second : (record) => first(record) && second(record))
-/** A record the lane's standing may deliver: stamped with exactly its identity (none on main). */
-const deliverable = (standing) => (record) => sameDelivery(record.delivery, standing.identity)
+/**
+ * One record's verdict under its lane standing: `true` deliver, `false` withdraw as stale, `undefined`
+ * hold (a Project-lane task stamp whose board read is transiently unavailable). A standing without an
+ * `accepts` predicate keeps the Q04 identity comparison (main: no delivery; task: exact identity).
+ */
+function recordVerdict(standing, record) {
+  if (typeof standing.accepts === 'function') {
+    try {
+      const verdict = standing.accepts(record)
+      return verdict === true ? true : verdict === false ? false : undefined
+    } catch { return undefined }
+  }
+  return sameDelivery(record.delivery, standing.identity)
+}
+const deliverable = (standing) => (record) => recordVerdict(standing, record) === true
 /** A continuation credential still names the lane's current identity (Q04). */
 const continues = (request, standing) => standing.state === STANDING.current && sameDelivery(request.delivery, standing.identity)
 /** …and the very Session incarnation it was admitted in. */
@@ -302,6 +315,8 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       drained: new Map(),
       /** messageId → the delivery identity its handoff was claimed under (Q04), checked again at admission. */
       claims: new Map(),
+      /** messageIds whose handed copy was withdrawn (move/close) and must not be admitted by a later step. */
+      withdrawn: new Set(),
       /** Binding agent whose persisted Session history has been aligned with the queue (Q05). */
       reconciledFor: undefined,
       /** The one in-flight reconciliation for this lane, coalescing concurrent checks (Q05). */
@@ -348,7 +363,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     if (closed || lane.target === MAIN_TARGET) return
     if (lane.bound || lane.timer || lane.posted || lane.activating || lane.waitingGate || lane.reconciling
       || lane.dispatchPaused || lane.backoffUntilMs > now()
-      || lane.frozen.size || lane.drained.size || lane.writes.size || lane.listeners.size) return
+      || lane.frozen.size || lane.drained.size || lane.writes.size || lane.listeners.size || lane.withdrawn.size) return
     try {
       if (needsResume(lane) || lane.queue.pending().length || lane.queue.awaitingRequest() || lane.queue.unapplied().length) return
     } catch {
@@ -404,7 +419,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
    * from handing them meanwhile; their sources hear `REASON.deliveryRetired`, so nothing re-queues them.
    */
   function isolate(lane, standing) {
-    const stale = standing.state === STANDING.retired ? undefined : (record) => !deliverable(standing)(record)
+    const stale = standing.state === STANDING.retired ? undefined : (record) => recordVerdict(standing, record) === false
     const handoff = lane.queue.take({ include: stale })
     if (handoff === null) return
     warn(WAKE_DRIVER.log.isolated, handoff.messageId, handoff.members.length, standing.reason ?? WAKE_DRIVER.identityChanged)
@@ -497,9 +512,17 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   /** Whether the verified admission of `messageId` is followed in this Session log by durable model progress. */
   function admittedProgress(lane, events, messageId) {
     return typeof messageId === 'string' && messageId !== ''
-      && events.some((event) => event.type === HOST.userMessage && event.data?.id === messageId
-        && matchesTarget(lane.target, messageId) && ownedItems(lane, event.data) !== undefined
-        && modelProgressAfter(events, event.seq))
+      && events.some((event) => {
+        if (event.type !== HOST.userMessage || event.data?.id !== messageId
+          || !matchesTarget(lane.target, messageId) || !modelProgressAfter(events, event.seq)) return false
+        if (isProjectMessage(event.data)) {
+          const recorded = [recordedHandoffDigest(events, event.seq, messageId)]
+          if (typeof lane.queue.rendered === 'function') recorded.push(lane.queue.rendered(messageId))
+          const digests = recorded.filter((value) => typeof value === 'string')
+          return digests.length === 0 || digests.includes(wakeDigest(event.data))
+        }
+        return ownedItems(lane, event.data) !== undefined
+      })
   }
 
   /**
@@ -536,6 +559,23 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
         if (!stillCurrent(lane, standing, agent)) return
         const data = event.data
         if (event.type !== HOST.userMessage || !matchesTarget(lane.target, data?.id)) continue
+        if (isProjectMessage(data)) {
+          const record = pending.find((candidate) => isProjectMessageRecord(candidate)
+            && projectMessageIdOf(lane.target, candidate.key) === data.id && projectMessageMatches(candidate, data, data.id))
+          if (!record) continue
+          const recorded = [recordedHandoffDigest(events, event.seq, data.id)]
+          if (typeof lane.queue.rendered === 'function') recorded.push(lane.queue.rendered(data.id))
+          const digests = recorded.filter((value) => typeof value === 'string')
+          if (digests.length > 0 && !digests.includes(wakeDigest(data))) continue
+          const continuation = !modelProgressAfter(events, event.seq)
+            ? continuationRequest(data.id, agent, standing.identity) : undefined
+          const entry = await settleAdmission(lane, data.id, [record.seq], [], continuation)
+          if (!stillCurrent(lane, standing, agent)) return
+          if (entry === null) continue
+          bySeq.delete(record.seq)
+          if (continuation !== undefined) lane.recovery = continuation
+          continue
+        }
         const items = completeWakeItems(data)
         if (!items || !lane.queue.ownsCopy(data.id, items, data.source.idSeqs)) continue
         const memberSeqs = items.map(({ seq }) => seq)
@@ -675,7 +715,12 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     if (handoff === null) return undefined
     disarmLane(lane)
     try {
-      const message = underOriginalId(buildWakeMessage(handoff.messageId, handoff.members, present), lane.frozen.get(messageId))
+      // A Project coordinator message is its own raw exact-source message; every other handoff is
+      // the composite fishball-wake message.
+      const projectMessage = handoff.members.length === 1 && isProjectMessageRecord(handoff.members[0])
+      const message = projectMessage
+        ? buildProjectMessage(handoff.messageId, handoff.members[0])
+        : underOriginalId(buildWakeMessage(handoff.messageId, handoff.members, present), lane.frozen.get(messageId))
       recordHandoff(lane, agent, handoff.messageId, message)
       lane.frozen.set(handoff.messageId, message)
       lane.claims.set(handoff.messageId, identity)
@@ -713,7 +758,24 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     if (items && lane.queue.ownsCopy(message.id, items, message.source.idSeqs)) return items
   }
 
+  /** The pending Project-message record a raw coordinator message proves it owns, or undefined. */
+  function projectRecordForMessage(lane, message) {
+    if (!isProjectMessage(message)) return undefined
+    const candidates = [...lane.queue.members(message.id), ...lane.queue.pending()]
+    return candidates.find((record) => isProjectMessageRecord(record)
+      && projectMessageIdOf(lane.target, record.key) === message.id
+      && projectMessageMatches(record, message, message.id))
+  }
+
   function removeOwnedCopy(lane, agent, message) {
+    if (isProjectMessage(message)) {
+      if (!projectRecordForMessage(lane, message)) {
+        warn(WAKE_DRIVER.log.restoredKept, message.id)
+        return false
+      }
+      handover.removeCopy(agent, message.id)
+      return true
+    }
     const items = ownedItems(lane, message)
     if (!items) {
       warn(WAKE_DRIVER.log.restoredKept, message.id)
@@ -847,10 +909,16 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     let request
     try { request = lane.queue.awaitingRequest() } catch { request = undefined }
     const resumeId = request && WAKE_DRIVER.resumePrefix + request.messageId
-    const ours = (message) => lane.frozen.has(message.id) || message.id === resumeId
+    const ours = (message) => lane.withdrawn.has(message.id) || lane.frozen.has(message.id) || message.id === resumeId
     if (!decision.messages.some(ours)) return decision
     const standing = standingOf(lane)
     const messages = decision.messages.filter((message) => {
+      // A handed copy withdrawn by a move/close after hand-over must never reach a model step.
+      if (lane.withdrawn.has(message.id)) {
+        lane.withdrawn.delete(message.id)
+        handover.forget(message.id)
+        return false
+      }
       if (!ours(message)) return true
       if (message.id === resumeId) {
         const refusal = resumeRefusal(request, standing, agent)
@@ -865,8 +933,13 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
         lane.withheldRequest = request.messageId
         return false
       }
-      if (standing.state === STANDING.current && sameDelivery(lane.claims.get(message.id), standing.identity)) return true
-      withhold(lane, message.id, standing)
+      if (standing.state !== STANDING.current || !sameDelivery(lane.claims.get(message.id), standing.identity)) {
+        withhold(lane, message.id, standing)
+        return false
+      }
+      const members = lane.queue.members(message.id)
+      if (members.length > 0 && members.every((member) => recordVerdict(standing, member) === true)) return true
+      withholdChanged(lane, message.id, standing)
       return false
     })
     if (messages.length === decision.messages.length) return decision
@@ -883,6 +956,28 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     dismiss(lane, messageId, seqs, REASON.deliveryRetired)
   }
 
+  /**
+   * Per-record re-evaluation of one handed message on its fresh standing: a task-stamped record
+   * that moved or closed is stale (withdrawn), an unreadable stamp is held (returned to pending),
+   * and only records still accepted would stay in the step; this path drops the whole handed copy
+   * and returns its still-valid members to pending so the next hand-over rebuilds it cleanly.
+   */
+  function withholdChanged(lane, messageId, standing) {
+    warn(WAKE_DRIVER.log.withheld, messageId, standing.reason ?? WAKE_DRIVER.identityChanged)
+    handover.forget(messageId)
+    const members = lane.queue.members(messageId)
+    const stale = []
+    const returned = []
+    for (const member of members) {
+      const verdict = recordVerdict(standing, member)
+      if (verdict === false) stale.push(member.seq)
+      else returned.push(member.seq)
+    }
+    if (returned.length > 0) giveBack(lane, messageId, returned)
+    if (stale.length > 0) dismiss(lane, messageId, stale, REASON.deliveryRetired)
+    forgetMessage(lane, messageId)
+    lane.withdrawn.delete(messageId)
+  }
   // The host can claim our automatic message beside a steer. Never cancel that joint claim.
   // Strip the guarded member and its references together, preserving the other frozen ranges.
   function filterMail(lane, agent, claimed, decision, current) {
@@ -956,16 +1051,35 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     // Untracked (a restored copy): no claim this process made, so no identity a continuation could prove.
     const claim = lane.claims.get(messageId)
     if (message === undefined) {
+      if (isProjectMessage(admittedMessage)) {
+        const record = projectRecordForMessage(lane, admittedMessage)
+        if (!record) return
+        message = buildProjectMessage(messageId, record)
+      } else {
       const items = ownedItems(lane, admittedMessage)
       if (!items) return
       const seqs = new Set(items.map(({ seq }) => seq))
       const members = lane.queue.pending().filter((record) => seqs.has(record.seq))
       if (!members.length) return
       message = buildWakeMessage(messageId, members, present)
+      }
     }
     // Restoring an edited answer alone would strand it without its marker. Return it for
     // correction instead; retryable failures BEFORE admission still restore the whole handoff.
-    const { verified, dismissed, retry } = admissionVerdict(message, admittedMessage)
+    let verified
+    let dismissed
+    let retry
+    if (isProjectMessage(message)) {
+      const record = lane.queue.members(messageId).find(isProjectMessageRecord) ?? projectRecordForMessage(lane, message)
+      if (record && projectMessageMatches(record, admittedMessage, messageId)) {
+        verified = [record.seq]; dismissed = []; retry = []
+      } else {
+        verified = []; dismissed = []
+        retry = record ? [record.seq] : []
+      }
+    } else {
+      ({ verified, dismissed, retry } = admissionVerdict(message, admittedMessage))
+    }
     if (retry.length) giveBack(lane, messageId, retry)
     if (verified.length || dismissed.length) {
       const agent = admittedAgent ?? lane.bound?.agent
@@ -1072,6 +1186,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
         admitted: Object.freeze([...(lane.turn?.admitted ?? [])]),
       }))
       lane.turn = undefined
+      lane.withdrawn.clear()
       postLane(lane)
     }
   }
@@ -1118,6 +1233,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       if (lane === undefined) return true
       return lane.bound === undefined && !lane.activating && !lane.reconciling && !lane.waitingGate && lane.backoffUntilMs <= now()
         && lane.turn === undefined && lane.frozen.size === 0 && lane.drained.size === 0 && lane.claims.size === 0
+        && lane.withdrawn.size === 0
         && lane.recovery === undefined && lane.withheldRequest === undefined && lane.writes.size === 0
     },
     /**
@@ -1154,8 +1270,16 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
           const members = lane.queue.members(messageId)
           const seqs = members.filter(match).map(({ seq }) => seq)
           if (seqs.length === 0) continue
+          const remaining = members.filter((record) => !match(record)).map(({ seq }) => seq)
           pending += await settle(messageId, seqs)
-          if (lane.queue.members(messageId).length === 0) forgetMessage(lane, messageId)
+          // The handed copy still carries the withdrawn record(s): remove it from the inbox or
+          // tombstone any copy already claimed into a step, and give the still-valid members back
+          // to pending so the next hand-over rebuilds them without the stale records.
+          handover.forget(messageId)
+          const copied = lane.bound?.agent !== undefined && handover.removeCopy(lane.bound.agent, messageId)
+          if (!copied) lane.withdrawn.add(messageId)
+          if (remaining.length > 0) giveBack(lane, messageId, remaining)
+          forgetMessage(lane, messageId)
         }
       }
       let continuation = false
@@ -1245,6 +1369,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       lane.waitingGate = undefined
       lane.turn = undefined
       lane.withheldRequest = undefined
+      lane.withdrawn.clear()
       lane.reconciledFor = undefined
       agentTargets.set(agent, normalized)
       postLane(lane)
@@ -1257,6 +1382,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       lane.waitingGate = undefined
       lane.turn = undefined
       lane.withheldRequest = undefined
+      lane.withdrawn.clear()
       disarmLane(lane)
       pruneLane(lane)
     },

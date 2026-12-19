@@ -5,7 +5,7 @@ import { decodeWakeSource, isWorkItem, WAKE_ORIGIN as O, WAKE_SOURCE } from 'fis
 import { HOST } from '../events/constants.js'
 import { MESSAGE_TOOL } from './message-tools.js'
 import { isLegacyScheduleItem } from './legacy-schedule.js'
-import { isOwnerSource } from './owner-source.js'
+import { isOwnerSource, isProjectMessageSource } from './owner-source.js'
 import { isPendingRequestReplyNotice } from './pending-requests.js'
 
 const DIRECT = Object.freeze({
@@ -23,6 +23,7 @@ const DIRECT = Object.freeze({
 // The host carries the owner's real prompt separately. Only an admitted card answer with
 // its own blocks can contribute owner provenance from inside the non-owner composite.
 function ownerMessage(message, items = decodeWakeSource(message)) {
+  if (isProjectMessageSource(message)) return false
   if (!Array.isArray(message.content) || !message.content.length) return false
   if (isOwnerSource(message)) return true
   if (message.source?.kind !== WAKE_SOURCE.kind || items.length !== message.source.items?.length) return false
@@ -52,6 +53,7 @@ function ownerRetry(message) {
 // and reminder stamps: replay must not promote native schedules, schedule changes or older
 // private notices.
 function reportable(message, items) {
+  if (isProjectMessageSource(message)) return false
   if (message.source?.kind === WAKE_SOURCE.legacy.eventBatch) return true
   return items.some((item) => {
     switch (item.origin) {
@@ -59,6 +61,7 @@ function reportable(message, items) {
       case O.schedule: return !item.legacy || isLegacyScheduleItem(item)
       case O.pendingRequest: return !item.legacy || isPendingRequestReplyNotice(message)
       case O.mail: return true
+      case O.projectMessage: return false
       default: return false
     }
   })

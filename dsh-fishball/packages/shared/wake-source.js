@@ -40,6 +40,7 @@ export const WAKE_ORIGIN = Object.freeze({
   plugin: 'plugin',
   cardAnswer: 'card-answer',
   deckClose: 'deck-close',
+  projectMessage: 'project-message',
 })
 
 const O = WAKE_ORIGIN
@@ -77,6 +78,10 @@ export const WAKE_ORIGIN_RULE = Object.freeze({
   [O.plugin]: rule({ wake: K.ordinary, context: K.context, extension: true }),
   [O.cardAnswer]: rule({ context: K.context, work: WORK.always, release: R.onDeckClose }),
   [O.deckClose]: rule({ wake: K.immediate, rendered: false }),
+  // Main's coordinator message to a Project session (PS1 §3.2): an immediate wake, but never
+  // work/reportable owner input: it must not authorize an owner-facing reply or be counted as
+  // the owner's words. Only core's own Project-message port submits it (not extension-reachable).
+  [O.projectMessage]: rule({ wake: K.immediate }),
 })
 
 /**

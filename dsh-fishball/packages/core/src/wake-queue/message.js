@@ -11,12 +11,14 @@
  */
 import { isDeepStrictEqual } from 'node:util'
 import { freezeMessage } from '@deepseek-ai/dsh-llm'
-import { decodeWakeSource, wakeSource, WAKE_ORIGIN_RULE, WAKE_SOURCE } from 'fishball-shared/wake-source'
+import { decodeWakeSource, wakeSource, WAKE_ORIGIN, WAKE_ORIGIN_RULE, WAKE_SOURCE } from 'fishball-shared/wake-source'
+import { PROJECT_MESSAGE } from '../../contracts/constants.js'
 import { assembleWake } from './notices.js'
 import { digest } from './store.js'
 
 /** `role`: the composite's role (ARCH: a role-`user` message, never owner-sourced: its source is `WAKE_SOURCE.kind`). */
 export const WAKE_MESSAGE = Object.freeze({ role: 'user' })
+const PROJECT_MESSAGE_TEXT_BLOCK = 'text'
 
 /**
  * The frozen composite message of one handoff.
@@ -38,6 +40,40 @@ export function freezeWakeMessage(messageId, { content, items }) {
  */
 export const buildWakeMessage = (messageId, records, present) => freezeWakeMessage(messageId, assembleWake(records, present))
 
+/** Whether a queue record is main's coordinator message to a Project session (wake-source projectMessage). */
+export const isProjectMessageRecord = (record) => record?.origin === WAKE_ORIGIN.projectMessage
+
+/** Whether `message` is a raw Project coordinator message, identified only by its exact source kind. */
+export const isProjectMessage = (message) => message?.source?.kind === PROJECT_MESSAGE.sourceKind
+
+/**
+ * The one raw user message of a Project coordinator record: exact source
+ * `{kind: PROJECT_MESSAGE.sourceKind, projectId, fromSessionId}` and the record's exact text.
+ * Its deterministic id is the queue handoff id (`queue.js` `projectMessageIdOf`).
+ */
+export function buildProjectMessage(messageId, record) {
+  const ref = record?.payloadRef
+  if (typeof messageId !== 'string' || messageId === '' || !isProjectMessageRecord(record)
+    || typeof record.summary !== 'string' || typeof ref?.projectId !== 'string' || ref.projectId === ''
+    || typeof ref?.fromSessionId !== 'string' || ref.fromSessionId === '') {
+    throw new TypeError('a Project message needs a message id, a project, a sender and text')
+  }
+  return freezeMessage({
+    id: messageId, role: WAKE_MESSAGE.role,
+    content: [{ type: PROJECT_MESSAGE_TEXT_BLOCK, text: record.summary }],
+    source: { kind: PROJECT_MESSAGE.sourceKind, projectId: ref.projectId, fromSessionId: ref.fromSessionId },
+  })
+}
+
+/** Whether `message` carries exactly the record's coordinator text under the expected id and exact source. */
+export function projectMessageMatches(record, message, messageId) {
+  if (!isProjectMessageRecord(record) || !isProjectMessage(message)) return false
+  const ref = record.payloadRef
+  return message.id === messageId && message.role === WAKE_MESSAGE.role
+    && isDeepStrictEqual(message.content, [{ type: PROJECT_MESSAGE_TEXT_BLOCK, text: record.summary }])
+    && isDeepStrictEqual(message.source, { kind: PROJECT_MESSAGE.sourceKind, projectId: ref?.projectId, fromSessionId: ref?.fromSessionId })
+}
+
 /** Canonical JSON (sorted object keys) so a persisted copy of a message hashes identically. */
 function canonical(value) {
   if (Array.isArray(value)) return `[${value.map((item) => item === undefined ? 'null' : canonical(item)).join(',')}]`
@@ -54,7 +90,9 @@ function canonical(value) {
  * the driver records this digest in the Session log before the message can be admitted (or in the
  * queue's fallback state) and compares it with the persisted `user/message` at reconciliation.
  */
-export const wakeDigest = (message) => digest(canonical([message.content, message.source?.idSeqs ?? null, decodeWakeSource(message)]))
+export const wakeDigest = (message) => digest(canonical(isProjectMessage(message)
+  ? [message.role, message.content, message.source]
+  : [message.content, message.source?.idSeqs ?? null, decodeWakeSource(message)]))
 
 /** Whether `message` is a composite wake message (by its source kind; the id prefix alone is queue.js `isWakeMessageId`). */
 export const isWakeMessage = (message) => message?.source?.kind === WAKE_SOURCE.kind

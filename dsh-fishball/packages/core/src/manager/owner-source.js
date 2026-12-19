@@ -10,7 +10,14 @@
  * page and count as the owner's too.
  */
 import { HOST } from '../events/constants.js'
+import { PROJECT_MESSAGE } from '../../contracts/constants.js'
 
 /** `kind` is `HOST.userSource` for a typed message; direct-reply also asks for DSH's `retry` source. */
 export const isOwnerSource = (message, kind = HOST.userSource) => message?.source?.kind === kind
   && message.source.principal === undefined
+
+/**
+ * Main's coordinator message to a Project session (PS1): its own exact source kind, never
+ * DSH's owner `user` source, so it is excluded from owner words and direct-reply reportability.
+ */
+export const isProjectMessageSource = (message) => message?.source?.kind === PROJECT_MESSAGE.sourceKind

@@ -2,12 +2,14 @@ import { isAppendSurfaceEvent } from '@deepseek-ai/dsh-session'
 import { admittedAnswerBlocks } from '../asks/questions.js'
 import { HOST } from '../events/constants.js'
 import { completeWakeItems } from '../wake-queue/message.js'
-import { isOwnerSource } from './owner-source.js'
+import { isOwnerSource, isProjectMessageSource } from './owner-source.js'
 
 /** Native copies keep this source kind alongside their answer ID, never the owner prompt kind. */
 export const TASK_ANSWER_COPY = Object.freeze({ kind: 'fishball-task-answer-copy' })
 
 function ownerBlocks(sessionId, message) {
+  // A coordinator message to a Project session is never the owner's words.
+  if (isProjectMessageSource(message)) return undefined
   if (isOwnerSource(message)) return message.content.length ? message.content : undefined
   // Only an actual answer inside a wake can speak for the owner. A source tagged
   // as a copy, a schedule or a retry cannot qualify, regardless of its text or role.
