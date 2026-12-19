@@ -112,6 +112,7 @@ test('P2-manager message decision table: p_default, unknown Project, missing/unr
     ['status start-failed', recordPort({ ...activeRecord, status: 'start-failed', handoff: { state: 'failed' } }), { projectId: 'proj-A', text: 'hello' }, 'project-session-unavailable'],
     ['status active handoff failed', recordPort({ ...activeRecord, status: 'active', handoff: { state: 'failed' } }), { projectId: 'proj-A', text: 'hello' }, 'project-session-unavailable'],
     ['status active handoff reserved', recordPort({ ...activeRecord, status: 'active', handoff: { state: 'reserved' } }), { projectId: 'proj-A', text: 'hello' }, 'project-session-unavailable'],
+    ['status active handoff bound', recordPort({ ...activeRecord, status: 'active', handoff: { state: 'bound' } }), { projectId: 'proj-A', text: 'hello' }, 'project-session-unavailable'],
     ['binding mismatch', { ...recordPort(activeRecord), projectIdForSession: () => 'proj-B' }, { projectId: 'proj-A', text: 'hello' }, 'project-session-unavailable'],
     ['binding null', { ...recordPort(activeRecord), projectIdForSession: () => null }, { projectId: 'proj-A', text: 'hello' }, 'project-session-unavailable'],
     ['binding throws', { ...recordPort(activeRecord), projectIdForSession() { throw new Error('unreadable') } }, { projectId: 'proj-A', text: 'hello' }, 'project-session-unavailable'],

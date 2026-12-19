@@ -19,9 +19,9 @@ import { isProjectId } from './roles.js'
 
 export const PROJECT_RECORD = Object.freeze({
   state: Object.freeze({ ok: 'ok', unknown: 'unknown', unavailable: 'unavailable' }),
-  /** Handoff states that mean the Project session is bound and its brief is on its way or admitted. */
+  /** Handoff states that mean the Project session is bound and its brief is queued or admitted. */
   delivered: Object.freeze([
-    PROJECT_SESSION.handoff.bound, PROJECT_SESSION.handoff.queued, PROJECT_SESSION.handoff.admitted,
+    PROJECT_SESSION.handoff.queued, PROJECT_SESSION.handoff.admitted,
   ]),
 })
 

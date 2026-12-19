@@ -315,6 +315,8 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       drained: new Map(),
       /** messageId → the delivery identity its handoff was claimed under (Q04), checked again at admission. */
       claims: new Map(),
+      /** messageIds whose handed copy was withdrawn (move/close) and must not be admitted by a later step. */
+      withdrawn: new Set(),
       /** Binding agent whose persisted Session history has been aligned with the queue (Q05). */
       reconciledFor: undefined,
       /** The one in-flight reconciliation for this lane, coalescing concurrent checks (Q05). */
@@ -361,7 +363,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     if (closed || lane.target === MAIN_TARGET) return
     if (lane.bound || lane.timer || lane.posted || lane.activating || lane.waitingGate || lane.reconciling
       || lane.dispatchPaused || lane.backoffUntilMs > now()
-      || lane.frozen.size || lane.drained.size || lane.writes.size || lane.listeners.size) return
+      || lane.frozen.size || lane.drained.size || lane.writes.size || lane.listeners.size || lane.withdrawn.size) return
     try {
       if (needsResume(lane) || lane.queue.pending().length || lane.queue.awaitingRequest() || lane.queue.unapplied().length) return
     } catch {
@@ -907,10 +909,16 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     let request
     try { request = lane.queue.awaitingRequest() } catch { request = undefined }
     const resumeId = request && WAKE_DRIVER.resumePrefix + request.messageId
-    const ours = (message) => lane.frozen.has(message.id) || message.id === resumeId
+    const ours = (message) => lane.withdrawn.has(message.id) || lane.frozen.has(message.id) || message.id === resumeId
     if (!decision.messages.some(ours)) return decision
     const standing = standingOf(lane)
     const messages = decision.messages.filter((message) => {
+      // A handed copy withdrawn by a move/close after hand-over must never reach a model step.
+      if (lane.withdrawn.has(message.id)) {
+        lane.withdrawn.delete(message.id)
+        handover.forget(message.id)
+        return false
+      }
       if (!ours(message)) return true
       if (message.id === resumeId) {
         const refusal = resumeRefusal(request, standing, agent)
@@ -925,8 +933,13 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
         lane.withheldRequest = request.messageId
         return false
       }
-      if (standing.state === STANDING.current && sameDelivery(lane.claims.get(message.id), standing.identity)) return true
-      withhold(lane, message.id, standing)
+      if (standing.state !== STANDING.current || !sameDelivery(lane.claims.get(message.id), standing.identity)) {
+        withhold(lane, message.id, standing)
+        return false
+      }
+      const members = lane.queue.members(message.id)
+      if (members.length > 0 && members.every((member) => recordVerdict(standing, member) === true)) return true
+      withholdChanged(lane, message.id, standing)
       return false
     })
     if (messages.length === decision.messages.length) return decision
@@ -943,6 +956,28 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     dismiss(lane, messageId, seqs, REASON.deliveryRetired)
   }
 
+  /**
+   * Per-record re-evaluation of one handed message on its fresh standing: a task-stamped record
+   * that moved or closed is stale (withdrawn), an unreadable stamp is held (returned to pending),
+   * and only records still accepted would stay in the step; this path drops the whole handed copy
+   * and returns its still-valid members to pending so the next hand-over rebuilds it cleanly.
+   */
+  function withholdChanged(lane, messageId, standing) {
+    warn(WAKE_DRIVER.log.withheld, messageId, standing.reason ?? WAKE_DRIVER.identityChanged)
+    handover.forget(messageId)
+    const members = lane.queue.members(messageId)
+    const stale = []
+    const returned = []
+    for (const member of members) {
+      const verdict = recordVerdict(standing, member)
+      if (verdict === false) stale.push(member.seq)
+      else returned.push(member.seq)
+    }
+    if (returned.length > 0) giveBack(lane, messageId, returned)
+    if (stale.length > 0) dismiss(lane, messageId, stale, REASON.deliveryRetired)
+    forgetMessage(lane, messageId)
+    lane.withdrawn.delete(messageId)
+  }
   // The host can claim our automatic message beside a steer. Never cancel that joint claim.
   // Strip the guarded member and its references together, preserving the other frozen ranges.
   function filterMail(lane, agent, claimed, decision, current) {
@@ -1151,6 +1186,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
         admitted: Object.freeze([...(lane.turn?.admitted ?? [])]),
       }))
       lane.turn = undefined
+      lane.withdrawn.clear()
       postLane(lane)
     }
   }
@@ -1197,6 +1233,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       if (lane === undefined) return true
       return lane.bound === undefined && !lane.activating && !lane.reconciling && !lane.waitingGate && lane.backoffUntilMs <= now()
         && lane.turn === undefined && lane.frozen.size === 0 && lane.drained.size === 0 && lane.claims.size === 0
+        && lane.withdrawn.size === 0
         && lane.recovery === undefined && lane.withheldRequest === undefined && lane.writes.size === 0
     },
     /**
@@ -1233,8 +1270,16 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
           const members = lane.queue.members(messageId)
           const seqs = members.filter(match).map(({ seq }) => seq)
           if (seqs.length === 0) continue
+          const remaining = members.filter((record) => !match(record)).map(({ seq }) => seq)
           pending += await settle(messageId, seqs)
-          if (lane.queue.members(messageId).length === 0) forgetMessage(lane, messageId)
+          // The handed copy still carries the withdrawn record(s): remove it from the inbox or
+          // tombstone any copy already claimed into a step, and give the still-valid members back
+          // to pending so the next hand-over rebuilds them without the stale records.
+          handover.forget(messageId)
+          const copied = lane.bound?.agent !== undefined && handover.removeCopy(lane.bound.agent, messageId)
+          if (!copied) lane.withdrawn.add(messageId)
+          if (remaining.length > 0) giveBack(lane, messageId, remaining)
+          forgetMessage(lane, messageId)
         }
       }
       let continuation = false
@@ -1324,6 +1369,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       lane.waitingGate = undefined
       lane.turn = undefined
       lane.withheldRequest = undefined
+      lane.withdrawn.clear()
       lane.reconciledFor = undefined
       agentTargets.set(agent, normalized)
       postLane(lane)
@@ -1336,6 +1382,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       lane.waitingGate = undefined
       lane.turn = undefined
       lane.withheldRequest = undefined
+      lane.withdrawn.clear()
       disarmLane(lane)
       pruneLane(lane)
     },

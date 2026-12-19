@@ -116,6 +116,19 @@ export function createProjectSessionsMember(ctx, { handoff, port, mainSessionId,
     try { return ctx.get(services.workspaceRegistry) } catch { return undefined }
   }
 
+  /** Error code of a handoff refusal, or the resume-failed fallback. */
+  const reopenCodeOf = (error) => (typeof error?.code === 'string' && error.code !== ''
+    ? error.code : PROJECT_SESSION.reopenError.resumeFailed)
+
+  /** L07/L08 discipline: best-effort restore of previously archived Project sessions after a failed reopen. */
+  async function restoreArchived(registry, ids) {
+    if (typeof registry?.[PROJECT_SESSIONS_MEMBER.registryArchive] !== 'function') return
+    for (const sessionId of ids) {
+      try { await registry[PROJECT_SESSIONS_MEMBER.registryArchive](sessionId, PROJECT_SESSIONS_MEMBER.archiveOptions) }
+      catch { /* keep the original refusal */ }
+    }
+  }
+
   /** Optional owner instruction reaches the resumed Project session as one owner message on its next turn. */
   function deliverInstruction(projectId, sessionId, instruction) {
     if (!nonBlank(instruction)) return
@@ -188,32 +201,36 @@ export function createProjectSessionsMember(ctx, { handoff, port, mainSessionId,
       if (typeof registry?.[PROJECT_SESSIONS_MEMBER.registryUnarchive] !== 'function') {
         return failure(PROJECT_SESSIONS_MEMBER.archiveError.unavailable, projectId)
       }
-      if (typeof handoff?.resumeReopen !== 'function') {
+      if (typeof handoff?.checkReopen !== 'function' || typeof handoff?.resumeReopen !== 'function') {
         return failure(PROJECT_SESSION.reopenError.unavailable, projectId)
       }
+      // Fail closed on the stored log/credential BEFORE any archive state changes (P1 checkReopen).
+      try { await handoff.checkReopen({ projectId, sessionId: primary.record.sessionId }) }
+      catch (error) { return failure(reopenCodeOf(error), projectId) }
       const before = registryArchived()
       if (!Array.isArray(before)) return failure(PROJECT_SESSIONS_MEMBER.archiveError.failed, projectId)
       const wasArchived = sessions.filter((sessionId) => before.includes(sessionId))
+      const unarchived = []
       for (const sessionId of sessions) {
-        try { await registry[PROJECT_SESSIONS_MEMBER.registryUnarchive](sessionId) }
-        catch { return failure(PROJECT_SESSIONS_MEMBER.archiveError.failed, projectId) }
+        try {
+          await registry[PROJECT_SESSIONS_MEMBER.registryUnarchive](sessionId)
+          unarchived.push(sessionId)
+        } catch {
+          await restoreArchived(registry, unarchived.filter((id) => wasArchived.includes(id)))
+          return failure(PROJECT_SESSIONS_MEMBER.archiveError.failed, projectId)
+        }
       }
       const after = registryArchived()
       if (!Array.isArray(after) || sessions.some((sessionId) => after.includes(sessionId))) {
+        await restoreArchived(registry, unarchived.filter((id) => wasArchived.includes(id)))
         return failure(PROJECT_SESSIONS_MEMBER.archiveError.failed, projectId)
       }
       let resumeCode
       try { await handoff.resumeReopen({ projectId, sessionId: primary.record.sessionId }) }
-      catch (error) {
-        resumeCode = typeof error?.code === 'string' && error.code !== '' ? error.code : PROJECT_SESSION.reopenError.resumeFailed
-      }
+      catch (error) { resumeCode = reopenCodeOf(error) }
       if (resumeCode !== undefined) {
         // L07/L08 discipline: a failed explicit resume must not leave an archive lifted with no live session.
-        if (typeof registry[PROJECT_SESSIONS_MEMBER.registryArchive] === 'function') {
-          for (const sessionId of wasArchived) {
-            try { await registry[PROJECT_SESSIONS_MEMBER.registryArchive](sessionId, PROJECT_SESSIONS_MEMBER.archiveOptions) } catch { /* keep the resume failure */ }
-          }
-        }
+        await restoreArchived(registry, wasArchived)
         return failure(resumeCode, projectId)
       }
       if (typeof request.instruction === 'string') {

@@ -153,7 +153,7 @@ export function fakeAgent(id, clock, bus, { createdAt = clock.now(), log = [], b
       events.push(entry)
       return bus.emit(DSH.sessionEvent, session, entry)
     },
-    async claim(messages) {
+    async claim(messages, { beforePreStep } = {}) {
       await agent.setBusy()
       turn += 1
       await agent.sessionEvent(DSH.turnStart, { turn })
@@ -161,6 +161,7 @@ export function fakeAgent(id, clock, bus, { createdAt = clock.now(), log = [], b
         agent.inbox.remove(message.id)
         await emitLocal(DSH.inboxClaimed, { agent, message, turn })
       }
+      if (beforePreStep) await beforePreStep({ agent, messages, turn })
       const payload = { agent, messages, turn, step: 1, signal: new AbortController().signal }
       const chain = local(DSH.preStep)
       const next = (i) => i < chain.length ? chain[i](payload, () => next(i + 1)) : Promise.resolve({ kind: DSH.enterStep, messages })
@@ -174,7 +175,7 @@ export function fakeAgent(id, clock, bus, { createdAt = clock.now(), log = [], b
       return admitted
     },
     async endTurn(reason = DSH.completed) { await agent.sessionEvent(DSH.turnEnd, { turn, reason }); await agent.setIdle() },
-    async completeTurn(messages) { const decision = await agent.claim(messages); const admitted = await agent.admit(decision); await agent.endTurn(); return { decision, admitted } },
+    async completeTurn(messages, options) { const decision = await agent.claim(messages, options); const admitted = await agent.admit(decision); await agent.endTurn(); return { decision, admitted } },
     async crashAfterAdmission(messages) { const decision = await agent.claim(messages); return { decision, admitted: await agent.admit(decision) } },
   }
   return agent

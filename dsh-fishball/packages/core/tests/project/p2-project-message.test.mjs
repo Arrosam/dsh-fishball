@@ -36,6 +36,7 @@ const pmRecord = (target, key, overrides = {}) => ({
 const pluginRecord = (target, key, overrides = {}) => ({
   origin: WAKE_ORIGIN.plugin, source: 'fbtest-p2', key, wake: true, summary: 'plugin ' + key, payloadRef: { key }, target, ...overrides,
 })
+const wakeInput = (key, overrides = {}) => ({ origin: WAKE_ORIGIN.plugin, source: 'fbtest-p2', key, wake: true, summary: 'summary ' + key, payloadRef: { key }, ...overrides })
 const isProjectSource = (message) => message?.source?.kind === 'fishball-project-message'
 const rawMessageFor = (target, record) => buildProjectMessage(projectMessageIdOf(target, record.key), record)
 
@@ -398,4 +399,271 @@ test('P2-driver standing.accepts isolation on a bound task agent: true delivered
   assert.deepEqual(decodeWakeSource(fourth.live.followups[0]).map(({ key }) => key), ['identity-matches'])
   assert.deepEqual(pendingKeys(w4, target), [])
   await until(() => w4.settles.some((s) => s.key === 'identity-differs' && s.outcome === OUTCOME.dismissed && s.reason === REASON.deliveryRetired), 2_000)
+})
+
+// ---------------------------------------------------------------------------
+// Regressions: per-record Project stamp re-evaluation at admission and withdrawal
+
+const wakeKeysOf = (message) => decodeWakeSource(message).map(({ key }) => key)
+const admittedWakeKeys = (admitted) => admitted.flatMap((message) => message?.source?.kind === 'fishball-wake' ? wakeKeysOf(message) : [])
+
+async function deliverValidMemberLater(w, live, alreadyDelivered, validKey, staleKey) {
+  const admitted = []
+  let index = alreadyDelivered
+  for (let attempt = 0; attempt < 12 && !admitted.includes(validKey); attempt += 1) {
+    if (live.followups.length > index) {
+      const message = live.followups[index]
+      index += 1
+      const keys = message?.source?.kind === 'fishball-wake' ? wakeKeysOf(message) : []
+      assert.ok(!keys.includes(staleKey), 'the stale record is never re-handed')
+      const turn = await live.completeTurn([message])
+      admitted.push(...admittedWakeKeys(turn.admitted))
+    } else {
+      await w.clock.advance(WAKE_DRIVER.retryMs * 2)
+    }
+  }
+  return admitted
+}
+
+async function assertStaleRetired(w, staleKey) {
+  await until(() => w.settles.some((s) => s.key === staleKey && s.outcome === OUTCOME.dismissed && s.reason === REASON.deliveryRetired), 2_000)
+  assert.ok(!w.store.read().pending.some((r) => r.key === staleKey), 'stale record is not pending')
+}
+
+function multiProjectPort() {
+  return boardPort({
+    projects: { 'proj-A': project },
+    tasks: {
+      't-stale': { taskSessionId: 'task-session-stale', projectId: 'proj-A', open: true },
+      't-valid': { taskSessionId: 'task-session-valid', projectId: 'proj-A', open: true },
+      't-other': { taskSessionId: 'task-session-other', projectId: 'proj-A', open: true },
+    },
+  })
+}
+
+for (const [variant, mutate] of [
+  ['moved', (port, taskId) => port.setTask(taskId, { projectId: 'proj-B' })],
+  ['closed', (port, taskId) => port.setTask(taskId, { open: false })],
+]) {
+  test('P2-driver pre-step ' + variant + ' Project task: a composite handed before the task ' + variant + ' admits the valid member only, withdraws the stale record and re-delivers the rest later', async (t) => {
+    const w = await openWorld(t, { port: multiProjectPort() })
+    const target = projectTarget(SESSION.projectA)
+    const live = w.project(SESSION.projectA).live
+    const staleKey = 'prestale-stale-' + variant
+    const validKey = 'prestale-valid-' + variant
+    await w.recipients.enqueueForProject('proj-A', wakeInput(staleKey), 't-stale')
+    await w.recipients.enqueueForProject('proj-A', wakeInput(validKey), 't-valid')
+    await w.clock.advanceTo(dueAfter(w))
+    assert.equal(live.followups.length, 1, 'the two records were handed as one composite')
+    const handed = live.followups[0]
+    assert.deepEqual(wakeKeysOf(handed).sort(), [staleKey, validKey].sort())
+    // Before pre-step the stale task moves or closes; accepts flips false for that record only.
+    mutate(w.holder.port, 't-stale')
+    assert.equal(w.recipients.standing(target).accepts({ key: staleKey, delivery: { projectId: 'proj-A', taskId: 't-stale' } }), false)
+    assert.equal(w.recipients.standing(target).accepts({ key: validKey, delivery: { projectId: 'proj-A', taskId: 't-valid' } }), true)
+    const turn = await live.completeTurn([handed])
+    const admittedKeys = admittedWakeKeys(turn.admitted)
+    assert.ok(!admittedKeys.includes(staleKey), 'stale record must never be admitted')
+    assert.ok(!JSON.stringify(turn.admitted).includes(staleKey), 'stale key never in admitted messages')
+    let allAdmitted = [...admittedKeys]
+    if (!allAdmitted.includes(validKey)) {
+      allAdmitted = allAdmitted.concat(await deliverValidMemberLater(w, live, 1, validKey, staleKey))
+    }
+    assert.ok(allAdmitted.includes(validKey), 'the remaining valid member is delivered and admitted later')
+    assert.equal(allAdmitted.filter((key) => key === validKey).length, 1, 'valid member admitted once')
+    assert.ok(!JSON.stringify(live.session.snapshotEvents().filter((e) => e.type === DSH.userMessage)).includes(staleKey), 'stale never entered the session log')
+    await assertStaleRetired(w, staleKey)
+  })
+}
+
+test('P2-driver pre-step p_default-stamped fact on main lane: task move/close after hand-over withholds the stale record from main and redelivers valid fact', async (t) => {
+  const port = boardPort({
+    projects: { 'proj-A': project },
+    tasks: {
+      't-main-stale': { taskSessionId: 'task-session-main-stale', projectId: 'p_default', open: true },
+      't-main-valid': { taskSessionId: 'task-session-main-valid', projectId: 'p_default', open: true },
+    },
+  })
+  const w = await openWorld(t, { port })
+  const staleKey = 'main-prestale-stale'
+  const validKey = 'main-prestale-valid'
+  await w.recipients.enqueueForProject('p_default', wakeInput(staleKey), 't-main-stale')
+  await w.recipients.enqueueForProject('p_default', wakeInput(validKey), 't-main-valid')
+  await w.clock.advanceTo(dueAfter(w))
+  assert.equal(w.main.followups.length, 1, 'main was handed the p_default composite')
+  const handed = w.main.followups[0]
+  assert.deepEqual(wakeKeysOf(handed).sort(), [staleKey, validKey].sort())
+  w.holder.port.setTask('t-main-stale', { projectId: 'proj-A' })
+  assert.equal(w.recipients.standing(MAIN_TARGET).accepts({ key: staleKey, delivery: { projectId: 'p_default', taskId: 't-main-stale' } }), false)
+  assert.equal(w.recipients.standing(MAIN_TARGET).accepts({ key: validKey, delivery: { projectId: 'p_default', taskId: 't-main-valid' } }), true)
+  const turn = await w.main.completeTurn([handed])
+  const admittedKeys = admittedWakeKeys(turn.admitted)
+  assert.ok(!admittedKeys.includes(staleKey), 'stale p_default fact must not be admitted by main')
+  assert.ok(!JSON.stringify(turn.admitted).includes(staleKey))
+  let allAdmitted = [...admittedKeys]
+  if (!allAdmitted.includes(validKey)) {
+    allAdmitted = allAdmitted.concat(await deliverValidMemberLater(w, w.main, 1, validKey, staleKey))
+  }
+  assert.ok(allAdmitted.includes(validKey), 'valid p_default fact is delivered and admitted')
+  assert.ok(!JSON.stringify(w.main.session.snapshotEvents().filter((e) => e.type === DSH.userMessage)).includes(staleKey), 'stale fact never entered main session log')
+  await assertStaleRetired(w, staleKey)
+})
+
+test('P2-driver withdraw after hand-over (inbox): withdrawProjectTask removes the stale member from the handed copy, keeps valid members pending and delivers them later without it', async (t) => {
+  const w = await openWorld(t, { port: multiProjectPort() })
+  const target = projectTarget(SESSION.projectA)
+  const live = w.project(SESSION.projectA).live
+  const staleKey = 'withdraw-inbox-stale'
+  const validKey = 'withdraw-inbox-valid'
+  await w.recipients.enqueueForProject('proj-A', wakeInput(staleKey), 't-stale')
+  await w.recipients.enqueueForProject('proj-A', wakeInput(validKey), 't-valid')
+  await w.clock.advanceTo(dueAfter(w))
+  assert.equal(live.followups.length, 1)
+  const handed = live.followups[0]
+  assert.deepEqual(wakeKeysOf(handed).sort(), [staleKey, validKey].sort())
+  const withdrawal = await w.recipients.withdrawForProjectTask('proj-A', 't-stale')
+  assert.ok(withdrawal && typeof withdrawal === 'object')
+  assert.ok(!w.store.read().pending.some((r) => r.key === staleKey))
+  // The handed copy is removed from the inbox or tombstoned: no inbox copy may still carry the stale member.
+  const inboxAfter = [...live.inbox.nextTurn]
+  assert.ok(inboxAfter.every((message) => !wakeKeysOf(message).includes(staleKey)), 'no inbox copy still carries the stale record')
+  let allAdmitted = []
+  if (inboxAfter.some((message) => message.id === handed.id)) {
+    // Tombstoned: the old copy may still be claimed, but its stale member must be stripped.
+    const oldTurn = await live.completeTurn([handed])
+    assert.ok(!admittedWakeKeys(oldTurn.admitted).includes(staleKey), 'stale member never admitted from tombstoned handed copy')
+    assert.ok(!JSON.stringify(oldTurn.admitted).includes(staleKey))
+    allAdmitted = admittedWakeKeys(oldTurn.admitted)
+  }
+  // Drain whatever valid-only handoff is present (or wait for the redelivery), never claiming a stale copy.
+  const claimed = new Set()
+  for (let attempt = 0; attempt < 12 && !allAdmitted.includes(validKey); attempt += 1) {
+    const message = live.inbox.nextTurn.find((entry) => !claimed.has(entry.id))
+    if (message) {
+      claimed.add(message.id)
+      assert.ok(!wakeKeysOf(message).includes(staleKey), 'redelivered inbox message never carries stale record')
+      const turn = await live.completeTurn([message])
+      allAdmitted.push(...admittedWakeKeys(turn.admitted))
+    } else {
+      await w.clock.advance(WAKE_DRIVER.retryMs * 2)
+    }
+  }
+  assert.ok(allAdmitted.includes(validKey), 'valid member returned to pending and delivered later')
+  assert.equal(allAdmitted.filter((key) => key === validKey).length, 1, 'valid member delivered once')
+  assert.ok(!allAdmitted.includes(staleKey), 'stale member never admitted')
+  assert.ok(!JSON.stringify(live.session.snapshotEvents().filter((e) => e.type === DSH.userMessage)).includes(staleKey))
+  await assertStaleRetired(w, staleKey)
+})
+
+test('P2-driver withdraw after the message was claimed into a step: before pre-step it is tombstoned, stale member never admitted, valid member redelivered later', async (t) => {
+  const w = await openWorld(t, { port: multiProjectPort() })
+  const live = w.project(SESSION.projectA).live
+  const staleKey = 'withdraw-claim-stale'
+  const validKey = 'withdraw-claim-valid'
+  await w.recipients.enqueueForProject('proj-A', wakeInput(staleKey), 't-stale')
+  await w.recipients.enqueueForProject('proj-A', wakeInput(validKey), 't-valid')
+  await w.clock.advanceTo(dueAfter(w))
+  assert.equal(live.followups.length, 1)
+  const handed = live.followups[0]
+  assert.deepEqual(wakeKeysOf(handed).sort(), [staleKey, validKey].sort())
+  const decision = await live.claim([handed], {
+    beforePreStep: async () => {
+      await w.recipients.withdrawForProjectTask('proj-A', 't-stale')
+    },
+  })
+  const admitted = await live.admit(decision)
+  await live.endTurn()
+  const admittedKeys = admittedWakeKeys(admitted)
+  assert.ok(!admittedKeys.includes(staleKey), 'claimed stale member never admitted')
+  let allAdmitted = [...admittedKeys]
+  if (!allAdmitted.includes(validKey)) {
+    allAdmitted = allAdmitted.concat(await deliverValidMemberLater(w, live, 1, validKey, staleKey))
+  }
+  assert.ok(allAdmitted.includes(validKey), 'valid member delivered later')
+  assert.ok(!JSON.stringify(live.session.snapshotEvents().filter((e) => e.type === DSH.userMessage)).includes(staleKey))
+  await assertStaleRetired(w, staleKey)
+})
+
+test('P2-driver normal composite Project delivery/admission control: all valid members of one handoff are admitted together and settled without retirement', async (t) => {
+  const w = await openWorld(t, { port: multiProjectPort() })
+  const live = w.project(SESSION.projectA).live
+  await w.recipients.enqueueForProject('proj-A', [wakeInput('normal-one'), wakeInput('normal-two')], 't-valid')
+  await w.clock.advanceTo(dueAfter(w))
+  assert.equal(live.followups.length, 1)
+  assert.deepEqual(wakeKeysOf(live.followups[0]).sort(), ['normal-one', 'normal-two'])
+  const { admitted } = await live.completeTurn([live.followups[0]])
+  assert.deepEqual(admittedWakeKeys(admitted).sort(), ['normal-one', 'normal-two'])
+  await sleep(50)
+  await w.clock.flush()
+  await until(() => ['normal-one', 'normal-two'].every((key) => !w.store.read().pending.some((r) => r.key === key)), 2_000)
+  assert.deepEqual(w.settles.filter((s) => ['normal-one', 'normal-two'].includes(s.key) && s.outcome === OUTCOME.dismissed), [])
+  assert.ok(['normal-one', 'normal-two'].every((key) => w.settles.some((s) => s.key === key && s.outcome === OUTCOME.admitted)))
+})
+
+test('P2-driver E2E p_default-stamped fact on main lane: standing.accepts true delivers the composite to main once and it is admitted', async (t) => {
+  const port = boardPort({
+    projects: { 'proj-A': project },
+    tasks: { 't-main-ok': { taskSessionId: 'task-session-main-ok', projectId: 'p_default', open: true } },
+  })
+  const w = await openWorld(t, { port })
+  const key = 'main-e2e-fact'
+  await w.recipients.enqueueForProject('p_default', wakeInput(key), 't-main-ok')
+  const [record] = w.store.read().pending.filter((r) => r.key === key)
+  assert.deepEqual(record.target, MAIN_TARGET)
+  assert.deepEqual({ ...record.delivery }, { projectId: 'p_default', taskId: 't-main-ok' })
+  assert.equal(w.recipients.standing(MAIN_TARGET).accepts(record), true)
+  await w.clock.advanceTo(dueAfter(w))
+  assert.equal(w.main.followups.length, 1, 'main receives the p_default composite once')
+  assert.deepEqual(wakeKeysOf(w.main.followups[0]), [key])
+  const { admitted } = await w.main.completeTurn([w.main.followups[0]])
+  assert.deepEqual(admittedWakeKeys(admitted), [key])
+  await sleep(50)
+  await w.clock.flush()
+  await until(() => !w.store.read().pending.some((r) => r.key === key), 2_000)
+  assert.ok(w.settles.some((s) => s.key === key && s.outcome === OUTCOME.admitted))
+  await w.clock.advance(60_000)
+  assert.equal(w.main.followups.length, 1, 'delivered exactly once')
+})
+test('P2-driver withdraw p_default-stamped fact after hand-over on main lane: stale task record removed/tombstoned, valid fact delivered without it', async (t) => {
+  const port = boardPort({
+    projects: { 'proj-A': project },
+    tasks: {
+      't-main-stale': { taskSessionId: 'task-session-main-stale', projectId: 'p_default', open: true },
+      't-main-valid': { taskSessionId: 'task-session-main-valid', projectId: 'p_default', open: true },
+    },
+  })
+  const w = await openWorld(t, { port })
+  const staleKey = 'main-withdraw-stale'
+  const validKey = 'main-withdraw-valid'
+  await w.recipients.enqueueForProject('p_default', wakeInput(staleKey), 't-main-stale')
+  await w.recipients.enqueueForProject('p_default', wakeInput(validKey), 't-main-valid')
+  await w.clock.advanceTo(dueAfter(w))
+  assert.equal(w.main.followups.length, 1)
+  const handed = w.main.followups[0]
+  assert.deepEqual(wakeKeysOf(handed).sort(), [staleKey, validKey].sort())
+  const withdrawal = await w.recipients.withdrawForProjectTask('p_default', 't-main-stale')
+  assert.ok(withdrawal && typeof withdrawal === 'object')
+  const inboxAfter = [...w.main.inbox.nextTurn]
+  assert.ok(inboxAfter.every((message) => !wakeKeysOf(message).includes(staleKey)), 'no main inbox copy still carries the stale fact')
+  let allAdmitted = []
+  if (inboxAfter.some((message) => message.id === handed.id)) {
+    const oldTurn = await w.main.completeTurn([handed])
+    assert.ok(!admittedWakeKeys(oldTurn.admitted).includes(staleKey), 'stale p_default fact never admitted from tombstoned copy')
+    allAdmitted = admittedWakeKeys(oldTurn.admitted)
+  }
+  const claimed = new Set()
+  for (let attempt = 0; attempt < 12 && !allAdmitted.includes(validKey); attempt += 1) {
+    const message = w.main.inbox.nextTurn.find((entry) => !claimed.has(entry.id))
+    if (message) {
+      claimed.add(message.id)
+      assert.ok(!wakeKeysOf(message).includes(staleKey), 'redelivered main inbox message never carries stale record')
+      const turn = await w.main.completeTurn([message])
+      allAdmitted.push(...admittedWakeKeys(turn.admitted))
+    } else {
+      await w.clock.advance(WAKE_DRIVER.retryMs * 2)
+    }
+  }
+  assert.ok(allAdmitted.includes(validKey), 'valid p_default fact delivered later')
+  assert.ok(!allAdmitted.includes(staleKey), 'stale p_default fact never admitted')
+  await assertStaleRetired(w, staleKey)
 })

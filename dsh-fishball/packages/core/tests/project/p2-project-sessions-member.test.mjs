@@ -50,7 +50,7 @@ const emptyPort = () => ({
   projectHandoffState: () => null, projectSessionIdFor: () => null,
   projectIdForSession: () => null, projectStanding: () => null,
 })
-function makeRegistry({ archived = [], archiveImpl, unarchiveImpl } = {}) {
+function makeRegistry({ archived = [], archiveImpl, unarchiveImpl, order } = {}) {
   const set = new Set(archived)
   const calls = []
   return {
@@ -58,11 +58,13 @@ function makeRegistry({ archived = [], archiveImpl, unarchiveImpl } = {}) {
     get archivedSessionIds() { return [...set] },
     async archiveSession(id, options) {
       calls.push({ method: 'archiveSession', id, options })
+      order?.push(['archiveSession', id, options])
       if (archiveImpl) return archiveImpl(id, options, set)
       set.add(id)
     },
     async unarchiveSession(id) {
       calls.push({ method: 'unarchiveSession', id })
+      order?.push(['unarchiveSession', id])
       if (unarchiveImpl) return unarchiveImpl(id, set)
       set.delete(id)
     },
@@ -84,6 +86,7 @@ async function memberWorld(t, options = {}) {
   const h = handoff ?? {
     reserve: (request) => { handoffCalls.push(['reserve', request]); return { sessionId: request?.projectId ? S.a : S.a } },
     ensure: async (request) => { handoffCalls.push(['ensure', request]); return { sessionId: request?.sessionId ?? S.a, admitted: false, state: 'queued' } },
+    checkReopen: async (request) => { handoffCalls.push(['checkReopen', request]) },
     resumeReopen: async (request) => { handoffCalls.push(['resumeReopen', request]); return { ok: true, projectId: request.projectId, sessionId: request.sessionId } },
   }
   const messageCalls = []
@@ -228,6 +231,8 @@ test('P2-member archive validation: invalid input, p_default, unknown, unavailab
     ['status start-failed', makePort(), undefined],
     ['handoff reserved', makePort(), undefined],
     ['handoff failed', makePort(), undefined],
+    ['handoff bound', makePort(), undefined],
+    ['handoff null', makePort(), undefined],
   ]
   const mutations = {
     'missing sessionId': (p) => p.setProject('proj-A', { sessionId: null }),
@@ -235,6 +240,8 @@ test('P2-member archive validation: invalid input, p_default, unknown, unavailab
     'status start-failed': (p) => p.setProject('proj-A', { status: 'start-failed', handoff: { state: 'failed' } }),
     'handoff reserved': (p) => p.setProject('proj-A', { status: 'active', handoff: { state: 'reserved' } }),
     'handoff failed': (p) => p.setProject('proj-A', { status: 'active', handoff: { state: 'failed' } }),
+    'handoff bound': (p) => p.setProject('proj-A', { status: 'active', handoff: { state: 'bound' } }),
+    'handoff null': (p) => p.setProject('proj-A', { status: 'active', handoff: null }),
   }
   for (const [label] of rows) {
     const port = label === 'no port' ? undefined : makePort()
@@ -270,6 +277,9 @@ test('P2-member archive success: filters non-project/main/task/unbound/default i
   const again = await world.projectSessions.archive({ projectId: 'proj-A', projectSessionIds: [S.a, S.child, S.other] })
   assert.deepEqual(again, { ok: true, projectId: 'proj-A', sessions: [S.a, S.child, S.other] })
   for (const id of [S.a, S.child, S.other]) assert.ok(registry.archivedSessionIds.includes(id))
+  // active + handoff admitted is also available.
+  world.port.setProject('proj-A', { status: 'active', handoff: { requestId: 'req-A', state: 'admitted' } })
+  assert.deepEqual(await world.projectSessions.archive({ projectId: 'proj-A', projectSessionIds: [S.a] }), { ok: true, projectId: 'proj-A', sessions: [S.a] })
   // Filter out ids mapped to p_default as well.
   const defaultMap = makePort({ projectIdForSession: (sessionId) => sessionId === S.other ? 'p_default' : sessionId === S.a ? 'proj-A' : null })
   const wDefault = await memberWorld(t, { port: defaultMap, registry: makeRegistry() })
@@ -324,6 +334,7 @@ test('P2-member unarchive validation: invalid projectId/ids/instruction, p_defau
     ['missing sessionId', (p) => p.setProject('proj-A', { sessionId: null })],
     ['status starting', (p) => p.setProject('proj-A', { status: 'starting', handoff: { state: 'reserved' } })],
     ['handoff failed', (p) => p.setProject('proj-A', { status: 'active', handoff: { state: 'failed' } })],
+    ['handoff bound', (p) => p.setProject('proj-A', { status: 'active', handoff: { state: 'bound' } })],
   ]) {
     const port = makePort(); change(port)
     const w = await memberWorld(t, { port, registry: makeRegistry() })
@@ -353,7 +364,10 @@ test('P2-member unarchive success: unarchives verified requested sessions sequen
     { method: 'unarchiveSession', id: S.a }, { method: 'unarchiveSession', id: S.child }, { method: 'unarchiveSession', id: S.other },
   ], 'only verified non-Default project sessions unarchived, sequentially')
   for (const id of [S.a, S.child, S.other]) assert.ok(!registry.archivedSessionIds.includes(id))
-  assert.deepEqual(world.handoffCalls, [['resumeReopen', { projectId: 'proj-A', sessionId: S.a }]], 'reopen resumes the bound session')
+  assert.deepEqual(world.handoffCalls, [
+    ['checkReopen', { projectId: 'proj-A', sessionId: S.a }],
+    ['resumeReopen', { projectId: 'proj-A', sessionId: S.a }],
+  ], 'checkReopen then resumeReopen on the bound session')
   assert.equal(liveCalls.length, 1, 'one owner message delivered')
   const message = liveCalls[0]
   assert.equal(message.role, 'user')
@@ -374,6 +388,11 @@ test('P2-member unarchive success: unarchives verified requested sessions sequen
   // Idempotent repeat unarchive.
   const repeat = await world.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a, S.child] })
   assert.deepEqual(repeat, { ok: true, projectId: 'proj-A', sessions: [S.a, S.child] })
+  // active + handoff admitted is also available.
+  const admittedPort = makePort()
+  admittedPort.setProject('proj-A', { status: 'active', handoff: { requestId: 'req-A', state: 'admitted' } })
+  const wAdmitted = await memberWorld(t, { port: admittedPort, registry: makeRegistry({ archived: [S.a] }) })
+  assert.deepEqual(await wAdmitted.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a] }), { ok: true, projectId: 'proj-A', sessions: [S.a] })
   // Prefix fallback when projectIdForSession is absent.
   const prefixPort = makePort()
   delete prefixPort.projectIdForSession
@@ -386,18 +405,19 @@ test('P2-member unarchive failure modes: unarchiveSession error or still-archive
   const failing = makeRegistry({ archived: [S.a], unarchiveImpl: () => { throw new Error('unarchive failed') } })
   const world = await memberWorld(t, { registry: failing })
   assert.deepEqual(await world.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a] }), { ok: false, code: 'archive-failed', projectId: 'proj-A' })
-  assert.deepEqual(world.handoffCalls, [], 'no resume after unarchive failure')
+  assert.deepEqual(world.handoffCalls.filter(([name]) => name === 'resumeReopen'), [], 'no resume after unarchive failure')
+  assert.deepEqual(world.handoffCalls.filter(([name]) => name === 'checkReopen'), [['checkReopen', { projectId: 'proj-A', sessionId: S.a }]], 'checkReopen ran before the registry attempt')
   const stillArchived = makeRegistry({ archived: [S.a], unarchiveImpl: () => {} })
   const world2 = await memberWorld(t, { registry: stillArchived })
   assert.deepEqual(await world2.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a] }), { ok: false, code: 'archive-failed', projectId: 'proj-A' })
-  assert.deepEqual(world2.handoffCalls, [], 'no resume when unarchive not verified')
+  assert.deepEqual(world2.handoffCalls.filter(([name]) => name === 'resumeReopen'), [], 'no resume when unarchive not verified')
   // resumeReopen failure: custom code returned, previously archived ids best-effort re-archived.
   const liveCalls = []
   const live = { id: S.a, followup: (message) => liveCalls.push(message) }
   const registry = makeRegistry({ archived: [S.a] })
   const error = Object.assign(new Error('resume failed'), { name: 'ProjectSessionError', code: 'project-session-log-missing' })
   const handoff = {
-    reserve() {}, ensure: async () => ({}),
+    reserve() {}, ensure: async () => ({}), checkReopen: async () => {},
     resumeReopen: async (request) => { world.handoffCallsForTest?.push(request); return Promise.reject(error) },
   }
   const w = await memberWorld(t, { registry, handoff, live })
@@ -411,10 +431,109 @@ test('P2-member unarchive failure modes: unarchiveSession error or still-archive
   // Error without a code -> fallback code; re-archive failure does not replace the resume error.
   const registry2 = makeRegistry({ archived: [S.a, S.child], archiveImpl: (id) => { if (id === S.a) throw new Error('cannot restore') } })
   const noCode = new Error('generic resume failure')
-  const handoff2 = { reserve() {}, ensure: async () => ({}), resumeReopen: async () => Promise.reject(noCode) }
+  const handoff2 = { reserve() {}, ensure: async () => ({}), checkReopen: async () => {}, resumeReopen: async () => Promise.reject(noCode) }
   const w2 = await memberWorld(t, { registry: registry2, handoff: handoff2 })
   const answer2 = await w2.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a, S.child] })
   assert.deepEqual(answer2, { ok: false, code: 'project-reopen-resume-failed', projectId: 'proj-A' })
   const archives2 = registry2.calls.filter((c) => c.method === 'archiveSession')
   assert.deepEqual(archives2.map((c) => c.id), [S.a, S.child], 'best-effort tries each previously archived id even after one fails')
+})
+
+test('P2-member unarchive fail-closed: handoff.checkReopen runs before any registry.unarchiveSession; checkReopen error returns its code/fallback with zero registry calls; missing checkReopen/resumeReopen is project-reopen-unavailable', async (t) => {
+  // Success ordering: checkReopen first, then registry unarchiveSession, then resumeReopen.
+  const order = []
+  const handoff = {
+    reserve() {}, ensure: async () => ({}),
+    checkReopen: async (request) => { order.push(['checkReopen', request]) },
+    resumeReopen: async (request) => { order.push(['resumeReopen', request]); return { ok: true, projectId: request.projectId, sessionId: request.sessionId } },
+  }
+  const registry = makeRegistry({ archived: [S.a], order })
+  const world = await memberWorld(t, { registry, handoff })
+  assert.deepEqual(await world.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a] }), { ok: true, projectId: 'proj-A', sessions: [S.a] })
+  assert.deepEqual(order, [
+    ['checkReopen', { projectId: 'proj-A', sessionId: S.a }],
+    ['unarchiveSession', S.a],
+    ['resumeReopen', { projectId: 'proj-A', sessionId: S.a }],
+  ], 'checkReopen strictly before unarchiveSession and resumeReopen')
+  // checkReopen throws before any registry mutation.
+  for (const [label, error, expectedCode] of [
+    ['error with code', Object.assign(new Error('mismatch'), { name: 'ProjectSessionError', code: 'project-reopen-mismatch' }), 'project-reopen-mismatch'],
+    ['error without code', new Error('generic failure'), 'project-reopen-resume-failed'],
+  ]) {
+    const calls = []
+    const registry2 = makeRegistry({ archived: [S.a] })
+    const handoff2 = {
+      reserve() {}, ensure: async () => ({}),
+      checkReopen: async (request) => { calls.push(['checkReopen', request]); throw error },
+      resumeReopen: async (request) => { calls.push(['resumeReopen', request]); return { ok: true, projectId: request.projectId, sessionId: request.sessionId } },
+    }
+    const w2 = await memberWorld(t, { registry: registry2, handoff: handoff2, live: { id: S.a, followup() { throw new Error('must not deliver') } } })
+    const answer = await w2.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a], instruction: 'continue' })
+    assert.deepEqual(answer, { ok: false, code: expectedCode, projectId: 'proj-A' }, label)
+    assert.deepEqual(registry2.calls, [], label + ': zero unarchive/archive registry calls')
+    assert.deepEqual(calls, [['checkReopen', { projectId: 'proj-A', sessionId: S.a }]], label + ': only checkReopen ran; no resumeReopen')
+    assert.ok(registry2.archivedSessionIds.includes(S.a), label + ': archive state untouched')
+  }
+  // Missing/non-function handoff methods refuse project-reopen-unavailable before registry mutation.
+  for (const [label, handoff3] of [
+    ['missing checkReopen', { reserve() {}, ensure: async () => ({}), resumeReopen: async () => ({ ok: true }) }],
+    ['checkReopen not function', { reserve() {}, ensure: async () => ({}), checkReopen: 'x', resumeReopen: async () => ({ ok: true }) }],
+    ['missing resumeReopen', { reserve() {}, ensure: async () => ({}), checkReopen: async () => {} }],
+    ['resumeReopen not function', { reserve() {}, ensure: async () => ({}), checkReopen: async () => {}, resumeReopen: 'x' }],
+  ]) {
+    const registry3 = makeRegistry({ archived: [S.a] })
+    const w3 = await memberWorld(t, { registry: registry3, handoff: handoff3 })
+    const answer = await w3.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a] })
+    assert.deepEqual(answer, { ok: false, code: 'project-reopen-unavailable', projectId: 'proj-A' }, label)
+    assert.deepEqual(registry3.calls, [], label + ': zero registry mutation')
+    assert.ok(registry3.archivedSessionIds.includes(S.a), label + ': archive state untouched')
+  }
+})
+
+test('P2-member unarchive rollback on partial failure: a later unarchiveSession throwing re-archives already-unarchived previously archived ids and returns archive-failed', async (t) => {
+  const order = []
+  const liveCalls = []
+  const live = { id: S.a, followup: (message) => liveCalls.push(message) }
+  const registry = makeRegistry({
+    archived: [S.a, S.child], order,
+    unarchiveImpl: (id, set) => {
+      if (id === S.a) { set.delete(id); return }
+      if (id === S.child) throw new Error('second unarchive failed')
+    },
+  })
+  const world = await memberWorld(t, { registry, live })
+  const answer = await world.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a, S.child], instruction: 'continue' })
+  assert.deepEqual(answer, { ok: false, code: 'archive-failed', projectId: 'proj-A' })
+  assert.deepEqual(order.map(([method, id]) => [method, id]), [
+    ['unarchiveSession', S.a], ['unarchiveSession', S.child], ['archiveSession', S.a],
+  ], 'rollback re-archives the previously archived id already unarchived')
+  const reArchive = registry.calls.find((call) => call.method === 'archiveSession')
+  assert.deepEqual(reArchive?.options, { stopActivity: true }, 'rollback archive uses stopActivity:true')
+  assert.ok(registry.archivedSessionIds.includes(S.a), 'sA is archived again')
+  assert.ok(registry.archivedSessionIds.includes(S.child), 'sChild stayed archived after the throw')
+  assert.ok(!world.handoffCalls.some(([name]) => name === 'resumeReopen'), 'no resumeReopen after failed unarchive')
+  assert.equal(liveCalls.length, 0, 'no instruction delivered on rollback')
+})
+
+test('P2-member unarchive rollback when an id remains archived after the loop: previously archived unarchived ids are re-archived and archive-failed returned', async (t) => {
+  const order = []
+  const registry = makeRegistry({
+    archived: [S.a, S.child], order,
+    unarchiveImpl: (id, set) => { if (id === S.a) set.delete(id) /* S.child remains in archivedSessionIds */ },
+  })
+  const world = await memberWorld(t, { registry })
+  const answer = await world.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a, S.child] })
+  assert.deepEqual(answer, { ok: false, code: 'archive-failed', projectId: 'proj-A' })
+  assert.deepEqual(order.slice(0, 2).map(([method, id]) => [method, id]), [
+    ['unarchiveSession', S.a], ['unarchiveSession', S.child],
+  ], 'both verified ids were attempted in order')
+  const rollbacks = order.slice(2)
+  assert.ok(rollbacks.length >= 1 && rollbacks.every(([method]) => method === 'archiveSession'), 'rollback re-archives archived ids: ' + JSON.stringify(rollbacks))
+  assert.ok(rollbacks.some(([, id]) => id === S.a), 'rollback re-archives the previously archived id that was actually removed')
+  for (const call of registry.calls.filter((entry) => entry.method === 'archiveSession')) {
+    assert.deepEqual(call.options, { stopActivity: true }, 'rollback archive uses stopActivity:true')
+  }
+  assert.ok(registry.archivedSessionIds.includes(S.a), 'sA restored to archived')
+  assert.ok(registry.archivedSessionIds.includes(S.child), 'sChild still archived')
+  assert.ok(!world.handoffCalls.some(([name]) => name === 'resumeReopen'), 'no resumeReopen on verification failure')
 })
