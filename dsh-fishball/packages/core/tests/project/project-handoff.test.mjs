@@ -503,3 +503,45 @@ test('PS1 project handoff undelivered brief: bind ok but followup throws rejects
   assert.equal(world.admittedCalls.length, 0)
   assert.equal(world.followups.length, 0)
 })
+
+test('PS1 project handoff bound marker: failed/start-failed + bound:true with no log fails closed project-session-log-missing (zero create/bind/followup/report); bound absent retries once; post-bind states bound/queued/admitted never recreate', async (t) => {
+  // A committed bound marker with a failed/start-failed record is a post-bind lost log: fail closed, never recreate.
+  {
+    const world = await makeWorld(t, { record: { status: 'start-failed', handoff: { requestId: 'req-A', state: 'failed', lastError: 'project-session-unbound' }, bound: true } })
+    await assert.rejects(world.handoff.ensure(world.request()), (error) => error?.code === PROJECT_BRIEF.refusal.logMissing, 'bound:true lost log code project-session-log-missing')
+    assert.equal(world.createCalls.length, 0, 'no sessions.create with bound:true')
+    assert.equal(world.resumeCalls.length, 0, 'no sessions.resume')
+    assert.equal(world.bindCalls.length, 0, 'no bind')
+    assert.equal(world.followups.length, 0, 'no brief delivered')
+    assert.equal(world.admittedCalls.length, 0, 'no admission report')
+    assert.equal(world.disposed.length, 0)
+  }
+  // Without the marker the same failed/start-failed record is the retryable pre-bind case: one creation, one bind, one brief.
+  {
+    const world = await makeWorld(t, { record: { status: 'start-failed', handoff: { requestId: 'req-A', state: 'failed', lastError: 'project-session-unbound' } } })
+    const result = await world.handoff.ensure(world.request())
+    assert.deepEqual(result, { sessionId: world.reserved, admitted: false, state: 'queued' }, 'pre-bind retry creates and queues once')
+    assert.equal(world.createCalls.length, 1, 'exactly one create')
+    assert.equal(world.bindCalls.length, 1, 'bound once after create')
+    assert.equal(world.followups.length, 1, 'brief delivered once')
+    assert.equal(world.admittedCalls.length, 0)
+    assert.ok(world.bindCalls[0].seq < world.followups[0].seq, 'bind precedes brief')
+  }
+  // Post-bind failures keep handoff.state at bound/queued/admitted (with or without the explicit bound marker):
+  // a missing log in those states is never the retryable pre-bind case and never calls create/bind/followup/report.
+  for (const state of ['bound', 'queued', 'admitted']) {
+    for (const bound of [undefined, true]) {
+      for (const status of ['starting', 'active', 'start-failed']) {
+        const label = `state=${state} status=${status} bound=${String(bound)}`
+        const record = { status, handoff: { requestId: 'req-A', state }, ...(bound === undefined ? {} : { bound }) }
+        const world = await makeWorld(t, { record })
+        await assert.rejects(world.handoff.ensure(world.request()), (error) => error?.code === PROJECT_BRIEF.refusal.logMissing, label + ': project-session-log-missing')
+        assert.equal(world.createCalls.length, 0, label + ': no create')
+        assert.equal(world.resumeCalls.length, 0, label + ': no resume')
+        assert.equal(world.bindCalls.length, 0, label + ': no bind')
+        assert.equal(world.followups.length, 0, label + ': no brief')
+        assert.equal(world.admittedCalls.length, 0, label + ': no admitted report')
+      }
+    }
+  }
+})
