@@ -20,6 +20,9 @@
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
+    "./watch": "./src/watch/contract.js",
+    "./watch-tool-root": "./src/watch/tool-root.js",
+    "./watch-finish": "./src/watch/finish-plugin.js",
     "./package.json": "./package.json"
   },
   "files": [

@@ -31,6 +31,9 @@ import { ownerWordsOf } from './src/owner-words.js'
 import { createWatchRunner } from './src/watch-runner.js'
 import { createReturns, returnRegistration } from './src/updater.js'
 import { registerRoutes } from './src/routes.js'
+import { registerWatchRoutes } from './src/watch-routes.js'
+import { migrateWatchBoard, attachWatchCoordinator } from './src/watch/coordinator-hook.js'
+import { provideWatchHost } from './src/watch/host-port.js'
 import { registerPrompt } from './src/prompt.js'
 import { activeBindings, closeBindings } from './src/tasks.js'
 import { claimOf } from './src/projects.js'
@@ -80,6 +83,8 @@ export async function apply(ctx, config) {
     await resetRetiredBoards(ctx, store, now)
     // Then the board-preserving v3.2 → v4 migration (backup first); a failure leaves the board unavailable.
     await migrateBoard(ctx, store, now, newId)
+    // Watch contract hook (slice A owns src/watch/coordinator-hook.js): v1 → v2 Watch migration, no-op until implemented.
+    await migrateWatchBoard({ ctx, store, now, newId, logger })
     ready = true
   } catch (error) { logger.warn(LOG.resetFailed, error?.code ?? error?.message ?? error?.name) }
   const model = createModelPort(ctx)
@@ -95,6 +100,9 @@ export async function apply(ctx, config) {
   const notifyChanged = () => { for (const fn of changed) { try { fn() } catch { /* a listener never fails another */ } } }
   ctx.effect(() => store.onChange(notifyChanged))
   ctx.effect(() => registerRoutes(ctx, { service: () => bound, models: modelList, onBoard }))
+  ctx.effect(() => registerWatchRoutes(ctx, { service: () => bound, models: modelList, onBoard }))
+  // Host watch service port hook (slice B owns src/watch/host-port.js): safe no-op until implemented.
+  ctx.effect(() => provideWatchHost(ctx, { service: () => bound, store, now, logger }))
   // The owner's DSH language preference, which words the review cards (src/language.js).
   const language = profileLanguage(ctx)
 
@@ -196,6 +204,12 @@ export async function apply(ctx, config) {
     void service.recoverClose().catch(() => {})
     bound = service
     disposers.push(() => { if (bound === service) bound = undefined })
+    // Watch coordinator hook (slice A owns src/watch/coordinator-hook.js): safe no-op until implemented.
+    const watch = attachWatchCoordinator({
+      ctx, store, service, current, instance, scheduler, manager, now, newId, logger, notifyChanged,
+      enqueueForTask, enqueueForProject, withdrawProjectTask,
+    })
+    if (watch) disposers.push(() => watch.dispose?.())
     // Required task start (core contracts index.d.ts `taskPort`): core refuses every guarded start
     // until the board's port is held, so it is registered once per binding, as soon as the service is
     // bound, and withdrawn on unbind. A core without the member still binds: it has no guard to serve.
@@ -259,6 +273,7 @@ export async function apply(ctx, config) {
       for (const tool of projectEntries({ service, agent, identity, ownerWords, taskSessions: splitTaskSessions })) agentCtx.tools.register(tool)
       registerPrompt(agentCtx, agent, store, splitTaskSessions)
       onResume(agentCtx, agent, () => { if (managerScope() === pollScope) lift(unpaused) })
+      watch?.onManagerSetup?.(agentCtx, { agent, identity })
       agentCtx.effect(() => () => {
         pollLifetime.abort()
         if (pollContext === pollScope) pollContext = undefined
@@ -278,6 +293,7 @@ export async function apply(ctx, config) {
       disposers.push(manager.registerTaskSetup(NAMESPACE, (agentCtx, agent, identity) => {
         if (identity?.role !== HOST.role.task) return
         if (guarded) for (const definition of taskEntries({ service, agent, identity })) taskTools.register(agentCtx.tools, definition)
+        watch?.onTaskSetup?.(agentCtx, { agent, identity })
         // B05: the owner's own message or card answer admitted in this task's Session lifts that task's Stop latch only
         // (main's rule, per Session): nothing in main's Session or another task's lifts it, nor does this lift main's.
         onResume(agentCtx, agent, () => { if (current()) lift((doc) => taskResumed(doc, identity.taskId, identity.sessionId)) })
@@ -296,6 +312,7 @@ export async function apply(ctx, config) {
         const splitTaskSessions = taskSessions()
         for (const tool of projectEntries({ service, agent, identity, ownerWords, taskSessions: splitTaskSessions })) agentCtx.tools.register(tool)
         registerProjectPrompt(agentCtx, service, scope, splitTaskSessions)
+        watch?.onProjectSetup?.(agentCtx, { agent, identity })
         agentCtx.effect(() => () => notifyChanged())
       }))
     }
