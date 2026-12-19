@@ -48,9 +48,9 @@ const optional = (value, predicate) => value === undefined || predicate(value)
 
 /**
  * A task's own move away from its block (B03's re-block, L02's submission) must not replace a pending userFeedback hook
- * on its card: that is main's question, a card in the owner's deck, and replacing the block would withdraw it (the
- * owner, 2026-12-18: OWNER_QUESTION_PENDING). A task's own linked question (C04) is held the same way: a task cannot
- * give up a wait for the owner's decision itself; only the owner's admitted answer resolves it.
+ * on its card: that is the board's projected question, a card in the owner's (viewer-scoped) deck, and replacing the
+ * block would withdraw it (the owner, 2026-12-18: OWNER_QUESTION_PENDING). A task's own linked question (C04) is held
+ * the same way: a task cannot give up a wait for the owner's decision itself; only the owner's admitted answer resolves it.
  */
 export function checkNoOwnerQuestion(task) {
   if (pendingHook(task)?.kind === HOOK.feedback) throw refusal(CODE.ownerQuestionPending, 'taskId')
@@ -59,7 +59,7 @@ export function checkNoOwnerQuestion(task) {
 /**
  * What a task's own block (B03) must pass beyond normalizeBlock, checked on its open card in the same write:
  * - no pending owner question (checkNoOwnerQuestion);
- * - a hook record of a kind outside OWN_HOOKS, or (C04) a userFeedback hook in another form than a card link (main's
+ * - a hook record of a kind outside OWN_HOOKS, or (C04) a userFeedback hook in another form than a card link (the
  *   projected question above all), is refused on `block.hook`, before the status table as B03 orders it.
  * Every other check (shape, reason, the one hook's own fields, time, dependency) stays normalizeBlock's, so both roles
  * share them; a task's userFeedback hook is taken there only as linkedFeedback (service.js blockOwn).
@@ -95,7 +95,8 @@ function normalizeFeedbackQuestion(input, field) {
 /**
  * One way to wait for the owner's decision: `fields`, the hook's only fields; `hook(input, field, id)`, the stored hook
  * (`id`: the block's, which is also its request id; `field`: the block's path in a refusal).
- * Main's (projectedFeedback): a question the board projects as a card into main's deck (panels.js) and resolves there.
+ * Board-projected (projectedFeedback): a question the board projects as a card into the owner's scoped deck (panels.js)
+ * and resolves there.
  */
 export const projectedFeedback = Object.freeze({
   fields: FEEDBACK.projectedHook,
@@ -124,8 +125,8 @@ export const linkedCard = (hook) => (hook?.kind === HOOK.feedback ? hook[FEEDBAC
 
 /**
  * A block {reason, hook} checked and stamped; `field` names it in a refusal (`tasks[i].block` in taskboard_add).
- * `feedback`: how a userFeedback hook is taken, main's projectedFeedback unless the caller passes another way (a task's
- * own block: linkedFeedback).
+ * `feedback`: how a userFeedback hook is taken, projectedFeedback unless the caller passes another way (a task's own
+ * block: linkedFeedback).
  */
 export function normalizeBlock(doc, task, input, at, newId, field = 'block', feedback = projectedFeedback) {
   if (!isRecord(input) || extraKey(input, BLOCK.fields) || !isRecord(input.hook)) invalid(field)

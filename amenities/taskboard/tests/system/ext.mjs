@@ -13,6 +13,8 @@ import { FakeAdapter, chunksFor } from 'fishball-test-helpers/fake-llm'
 import { importRuntime } from 'fishball-test-helpers/runtime'
 import { until } from 'fishball-test-helpers/wait'
 import { DSH, FAKE_CORE, STORE, WAIT } from './constants.mjs'
+// Test-only seam: mirror the TB2a index wiring of core's Project-lane callbacks into the board's scheduler.
+import './tb2a-wiring.mjs'
 import { seedArm } from '../watch-seed.mjs'
 
 const { createUserMessage } = await importRuntime('dsh-llm')
@@ -174,6 +176,11 @@ export const ops = ({ ctx, model, world }) => {
     coreTaskQueue: ({ from = 0 } = {}) => core().taskQueue.slice(from),
     coreTaskQueueCount: () => core().taskQueue.length,
     coreTaskRefuse({ value }) { core().taskRefuse = value; return true },
+    /** PS1: every boardQueue.enqueueForProject call from `from` on ({projectId, events, taskId, receipt}); its count. */
+    coreProjectQueue: ({ from = 0 } = {}) => core().projectQueue.slice(from),
+    coreProjectQueueCount: () => core().projectQueue.length,
+    /** PS1: every boardQueue.withdrawProjectTask call ({projectId, taskId, at}). */
+    coreProjectWithdrawals: ({ from = 0 } = {}) => core().projectWithdrawals.slice(from),
     /** L02: the records queued for `taskId`'s lane, each judged by the board's registered view ({current, obsolete, text}). */
     coreTaskLane: ({ taskId }) => core().taskLaneOf?.(taskId) ?? [],
     /**

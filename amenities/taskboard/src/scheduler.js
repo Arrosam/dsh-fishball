@@ -1,7 +1,8 @@
 /** Board domain deadlines only. Core owns the wake clock and the only manager handoff. */
 import { LOG } from './constants/presentation.js'
 import { SCHEDULE } from './constants/scheduling.js'
-import { createBoardFacts } from './board-context.js'
+import { isClosed } from './constants/statuses.js'
+import { createBoardFacts, movedNoticeId, withMovedTaskFacts } from './board-context.js'
 import { resolveBlocks } from './blocks.js'
 import { POLL, completePoll, nextPoll, reservePoll, resolveWatches } from './watches.js'
 import { closingJournals, forceHostStatuses } from './tasks.js'
@@ -22,14 +23,18 @@ export function plan(doc, { now, stateOf, held = new Set() }) {
  * required once a task fact can exist (the owner's send-back of a card with its own Session, L02; any fact derived for
  * such a card, B04); without it such a fact's publication fails and is retried like any failed one, never sent to main
  * instead.
+ * `enqueueForProject(projectId, events, taskId)`: core's Project-lane queue entry for manager facts (PS1), each record
+ * stamped `{projectId, taskId}`; p_default resolves to main inside core at call time and a non-Default failure is
+ * retried there, never sent to main. `withdrawProjectTask(projectId, taskId)`: core's idempotent withdrawal of one
+ * task's queued Project-lane records after a move; this scheduler also detects committed project_id changes.
  */
-export function createScheduler({ store, stateOf, manager, enqueueForTask, taskRecovery, changed, now, newId, logger, runPoll }) {
+export function createScheduler({ store, stateOf, manager, enqueueForTask, enqueueForProject, withdrawProjectTask, taskRecovery, changed, now, newId, logger, runPoll }) {
   let timer
   const holds = new Map()
   let disposed = false
   let runningPoll
   const warn = (error) => logger.warn(SCHEDULE.factFailed, error?.code ?? error?.name)
-  const facts = createBoardFacts({ store, manager, enqueueForTask, taskRecovery, changed, stateOf, held: () => holds.keys(), now, newId, warn })
+  const facts = createBoardFacts({ store, manager, enqueueForTask, enqueueForProject, taskRecovery, changed, stateOf, held: () => holds.keys(), now, newId, warn })
   // A Project deletion's claimed tasks are held too, also before its close loop takes them (and after
   // a restart until it resumes): the store fences them, so planning them would fail the whole commit.
   const heldTasks = (doc) => {
@@ -40,7 +45,45 @@ export function createScheduler({ store, stateOf, manager, enqueueForTask, taskR
   const cancelStalePoll = (doc) => {
     if (runningPoll && !nextPoll(doc, heldTasks(doc), runningPoll.armId)) runningPoll.controller.abort()
   }
-  const unwatch = runPoll && store.onChange?.(cancelStalePoll)
+  const unwatchPoll = runPoll && store.onChange ? store.onChange(cancelStalePoll) : undefined
+
+  /** Tasks whose committed project_id changed between two board snapshots. */
+  const movedTasks = (after, before) => {
+    const prior = new Map(before.tasks.map((task) => [task.id, task.project_id]))
+    return after.tasks.flatMap((task) => {
+      const fromProjectId = prior.get(task.id)
+      return fromProjectId !== undefined && fromProjectId !== task.project_id && !isClosed(task) ? [{ taskId: task.id, fromProjectId, task }] : []
+    })
+  }
+  /**
+   * PS1 task move side effects outside the move commit: withdraw the old Project lane's queued facts for the task
+   * and (when a same-commit helper did not already record it) add the destination Project's one move fact. Both are
+   * idempotent, so TB2a's same-commit call and this observer can coexist; a missing callback never falls back to main.
+   */
+  function handleMoves(after, before) {
+    const moved = movedTasks(after, before)
+    if (moved.length === 0) return
+    if (typeof withdrawProjectTask === 'function') {
+      for (const { fromProjectId, taskId } of moved) {
+        try {
+          const result = withdrawProjectTask(fromProjectId, taskId)
+          if (result && typeof result.catch === 'function') result.catch(warn)
+        } catch (error) { warn(error) }
+      }
+    }
+    const missing = moved.filter(({ task }) => {
+      const fact = after.facts?.[movedNoticeId(task)]
+      return !fact || fact.projectId !== task.project_id
+    })
+    if (missing.length === 0 || disposed) return
+    void store.change((doc) => {
+      if (disposed) return {}
+      let next = doc
+      for (const { taskId, fromProjectId } of missing) next = withMovedTaskFacts(next, taskId, fromProjectId, now(), newId)
+      return next === doc ? {} : { doc: next }
+    }).catch(warn)
+  }
+  const unwatchMoves = store.onChange?.((after, before) => handleMoves(after, before))
 
   /** Keep tool execution off both queues; only its fenced verdict runs under the writer. */
   async function checkPoll({ watch }) {
@@ -107,7 +150,8 @@ export function createScheduler({ store, stateOf, manager, enqueueForTask, taskR
     },
     dispose() {
       disposed = true
-      unwatch?.()
+      unwatchPoll?.()
+      unwatchMoves?.()
       runningPoll?.controller.abort()
       clearTimeout(timer)
       facts.dispose()

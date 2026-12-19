@@ -12,7 +12,7 @@ import { checkVersion } from './input.js'
 import { updateTask } from './board.js'
 import { REVIEW, decisionRefusal } from './reviews.js'
 import { finalApprovalRefusal } from './rules.js'
-import { withActivity, withChange, withNotice, withStatus, withTasks } from './tasks.js'
+import { managerAddress, withActivity, withChange, withNotice, withStatus, withTasks } from './tasks.js'
 import { completionFact } from './wake.js'
 
 /** The whole-task decisions whose apply/record/notice can be reconstructed from the persisted intent. */
@@ -27,7 +27,7 @@ export const ownerApproveIntent = (args, decision) => Object.freeze({
   kind: CLOSE_SOURCE.ownerApprove, taskId: args.taskId, expectedVersion: args.expectedVersion, reviewId: args.reviewId,
   decision: Object.freeze({
     action: decision.action, detail: decision.detail, feedback: decision.feedback,
-    closed: decision.closed, recipient: decision.recipient,
+    closed: decision.closed,
   }),
 })
 /** Only the fields the update tool validated; undefined arguments are omitted as JSON persistence omits them. */
@@ -36,13 +36,27 @@ export const toolUpdateIntent = (args) => Object.freeze({
   args: Object.freeze(Object.fromEntries(Object.entries(args).filter(([, value]) => value !== undefined))),
 })
 
-/** The review decision's one fact and activity line (owner.js send-back and approve, whole-close.js recovery). */
+/**
+ * The review decision's one fact and activity line (owner.js send-back and approve, whole-close.js recovery).
+ * Manager-level review facts (final approval completion, step-approval information context) go only to the
+ * task's owning Project manager, even when the task has its own Session; the task Session is told only its own
+ * instructions (send-back). The address is derived from the committed task again here, so a recovered close
+ * re-creates the identical fact under the same `owner:<reviewId>` key.
+ */
 export function recordDecision(doc, { taskId, reviewId }, { action, detail, feedback, wake = true, ...cause }, at) {
   const task = doc.tasks.find((item) => item.id === taskId)
   const next = withActivity(doc, taskId, ACTIVITY.review, feedback === undefined ? action : action + ': ' + feedback, at)
+  const { recipient, projectId, manager, ...rest } = cause
+  // Callers name manager-level review facts explicitly (final completion, step-approval information); a recovered
+  // close's intent predates the marker but is always a completion (closed:true).
+  const managerLevel = manager === true || rest.closed === true
+  const address = managerLevel ? managerAddress(task) : {
+    ...(recipient === undefined ? {} : { recipient }),
+    ...(projectId === undefined ? {} : { projectId }),
+  }
   return withNotice(next, {
-    noticeId: SCHEDULE.notice.owner + reviewId, taskIds: [taskId], reviewId, ...cause,
-    ...(cause.closed ? { [COMPLETION.pending]: true } : {}),
+    noticeId: SCHEDULE.notice.owner + reviewId, taskIds: [taskId], reviewId, ...rest, ...address,
+    ...(rest.closed ? { [COMPLETION.pending]: true } : {}),
     text: cause.closed ? completionFact(task) : REVIEW.notice(task, action, detail, feedback), wake,
   })
 }

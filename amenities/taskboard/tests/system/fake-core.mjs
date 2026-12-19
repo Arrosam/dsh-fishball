@@ -8,7 +8,7 @@
 import { importRuntime } from 'fishball-test-helpers/runtime'
 import { FISHBALL_HOST } from 'fishball-shared/instance-follower'
 import { decodeWakeSource, turnOutcomeOf, WAKE_ORIGIN, wakeClassOf, wakeSource } from 'fishball-shared/wake-source'
-import { DSH, FAKE_CORE, SUMMARY } from './constants.mjs'
+import { DSH, FAKE_CORE, PROJECT, SUMMARY } from './constants.mjs'
 import { guardTaskTool } from './task-tools.mjs'
 import { projectSessionsDouble, projectSessionsState } from '../ps1/fake-project-sessions.mjs'
 
@@ -22,7 +22,7 @@ export const state = (globalThis[FAKE_CORE.stateKey] ??= {
   targets: [], sessions: {}, sessionOps: {}, heldOps: [], listHold: false, heldLists: [], targetListeners: new Set(), cards: [], asksOffered: false, cardListeners: new Set(), topics: new Map(), waitingProviders: new Map(),
   ownerInput: { mode: FAKE_CORE.ownerInput.contract, blocks: [] }, ownerInputCalls: [], ownerInputAnswers: [],
   taskSetups: [], taskToolCalls: [], taskPort: null,
-  taskQueue: [], taskRefuse: false,
+  taskQueue: [], taskRefuse: false, projectQueue: [], projectWithdrawals: [],
   ps1: undefined,
 })
 export const name = FAKE_CORE.row
@@ -272,14 +272,55 @@ function boardPorts(ctx) {
     current: view ? view.isCurrent(record) : null, obsolete: view ? view.isObsolete(record) : null,
     text: view ? view.present(record, [record]).map(({ text }) => text).join(FAKE_CORE.separator) : null,
   }))
+  /**
+   * CORE PS1 boardQueue.enqueueForProject(projectId, events, taskId): every call recorded with its projectId,
+   * taskId stamp and events (state.projectQueue keeps call order/stamps). p_default resolves to main at call
+   * time: its events join one pending main batch and are dispatched in the next microtask together with every
+   * other p_default call of that evaluation/stop - real core's driver takes all deliverable pending records of
+   * the lane into one merged wake/notice (one batch per flush, dedupe keys and turn budget unchanged).
+   * A non-Default Project lane accepts the records without ever touching main's notices. Nothing here delivers
+   * to a Project Session.
+   */
+  const projectEventBatch = []
+  let projectFlushScheduled = false
+  function flushProjectEvents() {
+    projectFlushScheduled = false
+    const events = projectEventBatch.splice(0)
+    if (!events.length) return
+    const batch = ++batchSeq
+    try { queueEvents(events, { batch }) } catch { return /* refused: notices were recorded, nothing dispatched */ }
+    dispatch()
+  }
+  async function enqueueForProject(projectId, input, taskId) {
+    const events = structuredClone([input].flat())
+    const call = { projectId, events, taskId: taskId ?? null, at: Date.now(), receipt: FAKE_CORE.receipt.queued }
+    state.projectQueue.push(call)
+    if (projectId === PROJECT.defaultId) {
+      if (state.refuse) {
+        const batch = ++batchSeq
+        try { queueEvents(events, { batch }) } catch (error) { call.receipt = FAKE_CORE.refused; throw error }
+        return
+      }
+      projectEventBatch.push(...events)
+      if (!projectFlushScheduled) { projectFlushScheduled = true; queueMicrotask(flushProjectEvents) }
+      return
+    }
+    if (state.refuse) { call.receipt = FAKE_CORE.refused; throw refusal(FAKE_CORE.refused) }
+  }
+  /** CORE PS1 boardQueue.withdrawProjectTask(projectId, taskId): retire the moved task's queued old-Project records. */
+  async function withdrawProjectTask(projectId, taskId) {
+    state.projectWithdrawals.push({ projectId, taskId, at: Date.now() })
+  }
   const boardQueue = Object.freeze({
     async open() { return { migration, journal: (key) => state.journal.has(key), pendingOwned: (key) => pending.has(key) || taskLane.has(key) } },
     setSource(next) { view = next; dispatch() },
     enqueueForTask,
+    enqueueForProject,
+    withdrawProjectTask,
   })
-  async function enqueueWake(input) {
-    // Record one observation per occurrence, even for an atomic group refused by the case.
-    const batch = ++batchSeq
+  state.boardQueue = boardQueue
+  /** Record one observation per event (a duplicate/refusal keeps its notice with its batch), then let the caller dispatch. */
+  function queueEvents(input, { batch }) {
     for (const event of [input].flat()) {
       const { key, source: pluginId, summary, wake } = event
       const duplicate = state.keys.has(key)
@@ -290,6 +331,10 @@ function boardPorts(ctx) {
       else store(event).notice = notice
     }
     if (state.refuse) throw Object.assign(new Error(FAKE_CORE.refused), { code: FAKE_CORE.refused })
+  }
+  async function enqueueWake(input) {
+    const batch = ++batchSeq
+    queueEvents(input, { batch })
     dispatch()
   }
   const onTurnEnd = (fn) => { listeners.add(fn); return () => listeners.delete(fn) }

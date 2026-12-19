@@ -27,12 +27,14 @@ function assertRow(r, task, states) {
   assertRoster(r, states.map((state) => REVIEW_CARD.sessionLine(FIXTURE.remoteTitle, state)))
 }
 /**
- * Accept: 200 in_progress (v4), the review closed, the feedback in the activity, one wake keyed owner:<reviewId> naming the task,
- * idle bindings kept, no session started, stopped or released, the card gone; a repeat is refused and sends nothing.
+ * Accept: 200 in_progress (v4), the review closed, the feedback in the activity, idle bindings kept, no session
+ * started, stopped or released, the card gone; a repeat is refused and sends nothing. The owner instruction goes to
+ * the coordinator (main) for a Default task (or through p_default's resolution), or to the owning Project lane for
+ * `projectId` after a move to a non-Default Project - never main.
  */
-async function assertAccepted(tb, f, body) {
+async function assertAccepted(tb, f, body, { projectId = null } = {}) {
   const before = await tb.task(f.id)
-  const [mark, bridge] = [await tb.noticeMark(), await tb.call('coreBridgeCount')]
+  const [mark, projectMark, bridge] = [await tb.noticeMark(), await tb.call('coreProjectQueueCount'), await tb.call('coreBridgeCount')]
   const r = await sendBack(tb, body)
   assert.deepEqual([r.status, r.json?.ok, r.json?.task?.status], [ROUTE.status.ok, true, STATUS.inProgress], r.text)
   await tb.quiet()
@@ -40,9 +42,23 @@ async function assertAccepted(tb, f, body) {
   assert.deepEqual([after.status, after.review ?? null, activityHas(after, body.feedback.trim())], [STATUS.inProgress, null, true], 'in_progress, review closed, feedback recorded: ' + json(after))
   assert.deepEqual(after.sessions.map((s) => s.bindingId), before.sessions.map((s) => s.bindingId), 'idle bindings stay attached')
   const wakes = await tb.wakes(mark)
-  assert.equal(wakes.length, 1, 'one coordinator wake: ' + json(wakes.map((n) => [n.dedupeKey, n.text])))
-  assert.ok(String(wakes[0].dedupeKey).endsWith(SEND_BACK.dedupeEnd(f.reviewId)) && String(wakes[0].text).includes(f.id), 'keyed by the review, naming the task')
-  assert.ok(String(wakes[0].text).includes(JSON.stringify(body.feedback.trim())), 'the wake quotes the feedback: ' + wakes[0].text)
+  if (projectId === null) {
+    assert.equal(wakes.length, 1, 'one coordinator wake: ' + json(wakes.map((n) => [n.dedupeKey, n.text])))
+    assert.ok(String(wakes[0].dedupeKey).endsWith(SEND_BACK.dedupeEnd(f.reviewId)) && String(wakes[0].text).includes(f.id), 'keyed by the review, naming the task')
+    assert.ok(String(wakes[0].text).includes(JSON.stringify(body.feedback.trim())), 'the wake quotes the feedback: ' + wakes[0].text)
+  } else {
+    assert.deepEqual(wakes, [], 'no coordinator/main wake for a non-Default Project instruction: ' + json(wakes.map((n) => [n.dedupeKey, n.text])))
+    const calls = await tb.call('coreProjectQueue', { from: projectMark })
+    const sent = calls.filter((call) => call.projectId === projectId && (call.events ?? []).some((event) => String(event.key).endsWith(SEND_BACK.dedupeEnd(f.reviewId))))
+    assert.equal(sent.length, 1, 'one Project-lane instruction on ' + projectId + ': ' + json(calls))
+    const [call] = sent
+    const [event] = call.events.filter((item) => String(item.key).endsWith(SEND_BACK.dedupeEnd(f.reviewId)))
+    assert.equal(call.taskId, f.id, 'instruction carries the open task id stamp: ' + json(call))
+    assert.equal(event.wake, true, 'instruction wakes the owning Project manager: ' + json(event))
+    assert.equal(event.payloadRef?.projectId, projectId, 'instruction addressed to the owning Project: ' + json(event))
+    assert.ok(String(event.summary).includes(f.id), 'the instruction names the task: ' + event.summary)
+    assert.ok(String(event.summary).includes(JSON.stringify(body.feedback.trim())), 'the instruction quotes the feedback: ' + event.summary)
+  }
   assert.deepEqual(await sessionOps(tb, bridge), [], 'no session stopped or released')
   assert.ok((await tb.call('coreBridgeCalls', { from: bridge })).every((c) => c.op === FAKE_CORE.sessionsList), 'no session started or prompted')
   assert.equal(await waitingRow(tb, f.id), undefined, 'the decided card leaves the panel')
@@ -52,12 +68,12 @@ async function assertAccepted(tb, f, body) {
 async function assertRefused(tb, f, body, code) {
   await tb.quiet()
   const before = await tb.task(f.id)
-  const [mark, bridge] = [await tb.noticeMark(), await tb.call('coreBridgeCount')]
+  const [mark, projectMark, bridge] = [await tb.noticeMark(), await tb.call('coreProjectQueueCount'), await tb.call('coreBridgeCount')]
   const r = await sendBack(tb, body)
   refusedRoute(r, ROUTE.status.conflict, code)
   await tb.quiet()
   const after = await tb.task(f.id)
-  assert.deepEqual([after.status, after.version, after.review?.id, await tb.noticeMark(), await sessionOps(tb, bridge)], [before.status, before.version, before.review?.id, mark, []], 'nothing changed, told or stopped')
+  assert.deepEqual([after.status, after.version, after.review?.id, await tb.noticeMark(), await tb.call('coreProjectQueueCount'), await sessionOps(tb, bridge)], [before.status, before.version, before.review?.id, mark, projectMark, []], 'nothing changed, told, queued or stopped')
   return r
 }
 const bodyOf = (f, feedback = SEND_BACK.feedback('ok')) => ({ taskId: f.id, reviewId: f.reviewId, feedback })
@@ -146,6 +162,6 @@ row(world, 'TBSB-ST-01', 'body, move and edit', 'feedback missing, empty, blank 
   await tb.ok(TOOL.update, { id: f.id, project_id: p.id })
   await tb.ok(TOOL.update, { id: f.id, title: FIXTURE.title('send back retitled') })
   assert.equal((await waitingRow(tb, f.id))?.cardId, f.reviewId, 'the same card')
-  await assertAccepted(tb, f, bodyOf(f))
+  await assertAccepted(tb, f, bodyOf(f), { projectId: p.id })
   assert.equal((await tb.task(f.id)).project_id, p.id, 'the decision keeps the folder')
 })
