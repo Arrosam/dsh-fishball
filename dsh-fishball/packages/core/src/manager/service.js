@@ -21,7 +21,8 @@ import { PENDING_REQUESTS, reminderKeyOfLegacy } from './pending-requests.js'
 import { journalLimits } from './journal-limits.js'
 import { ownerInputBlocks } from './owner-input.js'
 import { answerCopies } from '../asks/answer-copies.js'
-import { isTaskId, sessionIdentity } from './roles.js'
+import { isProjectId, isTaskId, sessionIdentity } from './roles.js'
+import { PROJECT_SESSION } from '../../contracts/constants.js'
 import { MAIN_TARGET } from '../wake-queue/store.js'
 
 const MANAGER_SERVICE = Object.freeze({
@@ -48,7 +49,8 @@ const MANAGER_SERVICE = Object.freeze({
   /** ExtensionError codes and members. */
   code: Object.freeze({ queueUnavailable: 'durable-queue-unavailable', closed: 'closed' }),
   member: Object.freeze({
-    setup: 'manager.registerSetup', taskSetup: 'manager.registerTaskSetup', setupTask: 'service.setupTask', notify: 'manager.notify', ensure: 'manager.ensureSession', clear: 'manager.clearSession',
+    setup: 'manager.registerSetup', taskSetup: 'manager.registerTaskSetup', projectSetup: 'manager.registerProjectSetup',
+    setupTask: 'service.setupTask', setupProject: 'service.setupProject', notify: 'manager.notify', ensure: 'manager.ensureSession', clear: 'manager.clearSession',
     enqueue: 'manager.enqueueWake', turnEnd: 'manager.onTurnEnd', importLegacy: 'service.importLegacy',
   }),
   boundsMessage: 'userTexts requires nonnegative integer bounds',
@@ -56,9 +58,13 @@ const MANAGER_SERVICE = Object.freeze({
   setupLabel: 'fishball-core-manager: setup',
   taskReleaseLabel: 'fishball-core-manager: task release',
   taskIdMessage: 'setupTask requires a non-blank taskId',
+  projectIdMessage: 'setupProject requires a non-blank projectId',
+  projectReleaseLabel: 'fishball-core-manager: project release',
   taskReleaseFailed: 'task setup disposal rejected (%s, task %s); other sessions keep theirs',
+  projectReleaseFailed: 'project setup disposal rejected (%s, project %s); other sessions keep theirs',
   abstractCurrent: 'SetupState.current is defined by each role',
   taskChangedMessage: 'setupTask cannot change the task of an initialised task session',
+  projectChangedMessage: 'setupProject cannot change the project of an initialised project session',
   releaseFailed: 'manager setup disposal rejected (%s); registration withdrawn',
   turnEndLabel: 'fishball-core-manager: turn-end listener',
   /** The notice journal's name in the queue's migration record (migration.js importSource). */
@@ -114,6 +120,7 @@ function createSerial() {
  *   (S/wake-queue/driver.js); without it `onTurnEnd` is refused `wake-unavailable`.
  * @returns {{manager: Readonly<object>, coreSetup: Readonly<object>, clearSession(): Promise<string>, setup(agentCtx: object, live: object): Promise<void>,
  *   setupTask(agentCtx: object, live: object, request: {taskId: string}): Promise<void>, releaseTask(live: object): Promise<void>,
+ *   setupProject(agentCtx: object, live: object, request: {projectId: string}): Promise<void>, releaseProject(live: object): Promise<void>,
  *   unpublished(live: object): void, start(): Promise<void>, close(): void,
  *   markReady(): void, resumePending(): Promise<void>, importLegacy(options?: {evidence?: {admitted, parked, removed, interrupted?}}): Promise<string[]>,
  *   journal(key: string): boolean|null, legacyKey(notificationId: string): string|undefined,
@@ -130,8 +137,11 @@ export function createManagerService(ctx, { journal = () => undefined, queue, tu
   const logger = ctx.logger?.(MANAGER_SERVICE.logger)
   const registrations = new Set()
   const taskRegistrations = new Set()
+  const projectRegistrations = new Set()
   /** Live task Agents and their setup ledgers (TaskState), one per Agent instance. */
   const tasks = new Map()
+  /** Live Project Agents and their setup ledgers (ProjectState), one per Agent instance. */
+  const projects = new Map()
   const warned = new Set()
   const notices = new Map()
   const evictable = new Set()
@@ -317,7 +327,10 @@ export function createManagerService(ctx, { journal = () => undefined, queue, tu
      * registration keeps its scopes on the other live tasks and still mounts on new ones, because
      * releasing A must never take down B's or main's setups (task book S03 §4 step 3).
      */
-    failed(registration) { logger?.warn(MANAGER_SERVICE.taskReleaseFailed, registration.pluginId, this.identity.taskId) }
+    failed(registration) {
+      if (this.identity.projectId !== undefined) logger?.warn(MANAGER_SERVICE.projectReleaseFailed, registration.pluginId, this.identity.projectId)
+      else logger?.warn(MANAGER_SERVICE.taskReleaseFailed, registration.pluginId, this.identity.taskId)
+    }
     /** Track a scope's disposal; a rejection is `failed`. */
     track(registration, disposal) { return disposal.catch(() => this.failed(registration)) }
   }
@@ -343,10 +356,15 @@ export function createManagerService(ctx, { journal = () => undefined, queue, tu
   class TaskState extends SetupState {
     current() { return tasks.get(this.live) === this }
   }
+  /** A Project's ledger: current while it is the one recorded for its Agent (`projects`). */
+  class ProjectState extends SetupState {
+    current() { return projects.get(this.live) === this }
+  }
   /** Where each role's registrations live and which instances they mount on. */
   const ledgers = Object.freeze({
     main: Object.freeze({ registrations, member: MEMBER.setup, states: () => current ? [current] : [] }),
     task: Object.freeze({ registrations: taskRegistrations, member: MEMBER.taskSetup, states: () => tasks.values() }),
+    project: Object.freeze({ registrations: projectRegistrations, member: MEMBER.projectSetup, states: () => projects.values() }),
   })
   function mount(registration, state) {
     if (state.mounts.has(registration)) return
@@ -432,6 +450,17 @@ export function createManagerService(ctx, { journal = () => undefined, queue, tu
    */
   function registerTaskSetup(pluginId, fn) {
     return registerFor(this, MEMBER.taskSetup, ledgers.task, pluginId, fn)
+  }
+  /**
+   * `manager.registerProjectSetup` (PS1): the project-role counterpart of registerTaskSetup, with the
+   * same caller authentication and disposal. `fn(scope, live, identity)` runs once for every Project
+   * Agent setupProject initialises, never for main or a task, with identity
+   * `{role: 'project', sessionId, projectId}` (roles.js); a registration made while Project Agents are
+   * live mounts on each of them at once. The third ledger is isolated from main's and task's: a Project
+   * setup never resets main's or a task's registrations and vice versa.
+   */
+  function registerProjectSetup(pluginId, fn) {
+    return registerFor(this, MEMBER.projectSetup, ledgers.project, pluginId, fn)
   }
   function registerFor(self, member, ledger, pluginId, fn) {
     const owner = callerOf(ctx, manager, self, member)
@@ -522,6 +551,41 @@ export function createManagerService(ctx, { journal = () => undefined, queue, tu
   function releaseTask(live, state = tasks.get(live)) {
     if (state === undefined || tasks.get(live) !== state) return Promise.resolve()
     tasks.delete(live)
+    return Promise.all(disposeMounts(state)).then(() => {})
+  }
+  /**
+   * Role-initialise one Project Agent (PS1): run every project registration once in its own scope with
+   * identity `{role: 'project', sessionId: live.id, projectId}`. `projectId` is the trusted id its
+   * creator preset (project-session.js), never read from input; p_default is refused because Default
+   * Project is owned by main as root Project session and has no separate Project session. Each Agent
+   * instance has its own ledger, isolated from main's and every task's. Re-entry for the same instance,
+   * concurrent or later, joins its one initialisation; releaseProject or the Agent's disposal releases
+   * it. Throws synchronously: TypeError for a blank or changed projectId, `wake-invalid` for the
+   * manager's own session or p_default, `wake-closed` for a closed service. Otherwise returns the
+   * instance's one promise, which rejects `wake-closed` when released before its loop drains.
+   */
+  function setupProject(agentCtx, live, { projectId } = {}) {
+    if (closed) throw new WakeRefusal(WAKE_REFUSAL.closed, MEMBER.setupProject)
+    if (!isProjectId(projectId)) throw new TypeError(MANAGER_SERVICE.projectIdMessage)
+    if (projectId === PROJECT_SESSION.defaultProjectId) throw new WakeRefusal(WAKE_REFUSAL.invalid, MEMBER.setupProject)
+    const known = projects.get(live)
+    if (known !== undefined) {
+      if (known.identity.projectId !== projectId) throw new TypeError(MANAGER_SERVICE.projectChangedMessage)
+      return known.ready
+    }
+    if (session?.ownsSession?.(live.id) === true) throw new WakeRefusal(WAKE_REFUSAL.invalid, MEMBER.setupProject)
+    const state = new ProjectState(agentCtx, live, sessionIdentity(live, { projectId }))
+    agentCtx.effect(() => () => releaseProject(live, state), MANAGER_SERVICE.projectReleaseLabel)
+    projects.set(live, state)
+    state.ready = mountAll(ledgers.project, state).then(() => {
+      if (closed || !state.current()) throw new WakeRefusal(WAKE_REFUSAL.closed, MEMBER.setupProject)
+    })
+    return state.ready
+  }
+  /** Release one Project instance: dispose its scopes and forget it; main, tasks and other Projects keep theirs. */
+  function releaseProject(live, state = projects.get(live)) {
+    if (state === undefined || projects.get(live) !== state) return Promise.resolve()
+    projects.delete(live)
     return Promise.all(disposeMounts(state)).then(() => {})
   }
   function userTexts({ limit, maxChars }) {
@@ -753,15 +817,16 @@ export function createManagerService(ctx, { journal = () => undefined, queue, tu
     closed = true
     for (const retire of releases) retire()
     releases.clear()
-    for (const registration of [...registrations, ...taskRegistrations]) removeSetup(registration)
+    for (const registration of [...registrations, ...taskRegistrations, ...projectRegistrations]) removeSetup(registration)
     retire()
     for (const live of [...tasks.keys()]) releaseTask(live)
+    for (const live of [...projects.keys()]) releaseProject(live)
   }
   // Bind wake methods to this service and host, not to a receiver-supplied plugin name.
   // Core's own producers and recovery use the private queue port, never this object.
   const manager = Object.freeze({
     [NOTICES.tracker]: NOTICES.trackerOptions,
-    sessionId: () => session?.sessionId(), directReply: () => session?.directReply?.(), ensureSession, clearSession, registerSetup, registerTaskSetup, notify, userTexts,
+    sessionId: () => session?.sessionId(), directReply: () => session?.directReply?.(), ensureSession, clearSession, registerSetup, registerTaskSetup, registerProjectSetup, notify, userTexts,
     ownerInputBlocks, answerCopies, enqueueWake, onTurnEnd,
   })
   return {
@@ -769,9 +834,10 @@ export function createManagerService(ctx, { journal = () => undefined, queue, tu
     coreSetup: Object.freeze({
       registerSetup: (pluginId, fn) => addSetup(ledgers.main, pluginId, fn),
       registerTaskSetup: (pluginId, fn) => addSetup(ledgers.task, pluginId, fn),
+      registerProjectSetup: (pluginId, fn) => addSetup(ledgers.project, pluginId, fn),
       sessionId: manager.sessionId,
     }),
-    manager, start, setup, setupTask, releaseTask, close, clearSession: () => resetSession(), importLegacy,
+    manager, start, setup, setupTask, releaseTask, setupProject, releaseProject, close, clearSession: () => resetSession(), importLegacy,
     // Composition only: even terminal dedupe receipts own their key. A refused journal is
     // unknown, not empty; the board must quarantine rather than send those notices again.
     journal(key) { return refused ? null : notices.has(key) },

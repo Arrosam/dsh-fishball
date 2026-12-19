@@ -36,6 +36,11 @@
  * - Approved close archive (2026-12-19, L03): `taskSessions.archive`, the board-only native archive of a task's own Session.
  * - Controlled reopen (2026-12-19, L07/L08): `taskSessions.reopen`, the board-only unarchive and same-id resume of a closed
  *   task's original Session before the board commits its new generation and instruction.
+ * - Project sessions (PS1, 2026-12-19): `SESSION_ROLE.project`, project identities `{role:'project', sessionId, projectId}`
+ *   (main never stores a root Project id; `p_default` resolves to main's current session id at call time), the third role
+ *   setup ledger `registerProjectSetup`, `fishballInstance.projectSessions`, the board's Project handoff port, Project card
+ *   scope/issuer types and the exact `fishball-project-message` source (below). Runtime values: `constants.js` `PROJECT_SESSION`,
+ *   `PROJECT_BRIEF`, `PROJECT_REFUSAL`, `PROJECT_MESSAGE`, `PROJECT_CARD`.
  */
 export type {
   FishballInstanceEvents, InterceptRegistration, InterceptHandler, InterceptControl, InterceptedEvent,
@@ -110,6 +115,13 @@ export interface FishballInstance extends FishballTargetBound {
    * (`TASK_START.tools`) is refused `board-not-loaded`, which is retryable; it is never let through.
    */
   readonly taskPort?: { register(port: FishballTaskPort): () => void }
+  /**
+   * Additive in v2 (PS1): the board's Project-session capability. Reserve/ensure a Project's own
+   * ordinary Session under its single committed handoff/brief record, read standing/archive state,
+   * archive/unarchive bound Project Sessions and deliver a guarded coordinator message. Only the
+   * Project board producer may call it (its traced caller must be the board producer, else `wake-invalid`).
+   */
+  readonly projectSessions?: FishballProjectSessions
   /**
    * Additive in v2 (C04, C07, DESIGN §41.2): the board's task question cards.
    * - `isOpen` (C04): answers whether question `questionId` of card `cardId` still waits in the owner's deck for
@@ -291,10 +303,11 @@ export interface TaskToolDefinition {
 
 // ------------------------------------------------------------------------- role setup (S03)
 
-/** The identity every setup callback receives as its third argument; the task id is the creator's. */
+/** The identity every setup callback receives as its third argument; the task/Project id is the creator's. */
 export type SessionIdentity =
   | { readonly role: 'main'; readonly sessionId: string }
   | { readonly role: 'task'; readonly sessionId: string; readonly taskId: string }
+  | { readonly role: 'project'; readonly sessionId: string; readonly projectId: string }
 
 /** A setup callback: compose in `agentCtx` (its own child scope); an optional cleanup runs on release. */
 export type RoleSetup = (agentCtx: unknown, agent: { readonly id: string }, identity: SessionIdentity) =>
@@ -309,6 +322,8 @@ export type RoleSetup = (agentCtx: unknown, agent: { readonly id: string }, iden
 export interface FishballRoleSetups {
   registerSetup(pluginId: string, fn: RoleSetup): () => void
   registerTaskSetup(pluginId: string, fn: RoleSetup): () => void
+  /** PS1: runs only for Project Session Agents (`projectSessions`), with `{role:'project', sessionId, projectId}`. */
+  registerProjectSetup(pluginId: string, fn: RoleSetup): () => void
 }
 
 // ------------------------------------------------------------------------- required task start
@@ -476,6 +491,170 @@ export interface TaskWorkTarget {
 export type TaskWorkRefusal = 'WORK_SESSION_NOT_BOUND'
 
 export type TaskPortWork = { readonly ok: true; readonly bindingId: string; readonly stepId: string | null } | TaskPortRefusal
+
+
+// ------------------------------------------------------------------------- Project sessions (PS1)
+
+/** Lowercase Project refusal codes (PROJECT_REFUSAL); board routes/guards return these for new callers. */
+export type ProjectRefusalCode =
+  | 'default-project' | 'project-deleting' | 'project-not-found' | 'project-name-taken'
+  | 'project-session-unavailable' | 'project-archived' | 'project-not-owned'
+  | 'task-not-in-project' | 'project-not-allowed' | 'invalid-input'
+
+/** Legacy uppercase board spellings accepted through PROJECT_REFUSAL.legacy (mapped to ProjectRefusalCode). */
+export type LegacyProjectRefusalCode = 'DEFAULT_PROJECT' | 'PROJECT_DELETING' | 'PROJECT_NOT_FOUND' | 'PROJECT_NAME_TAKEN'
+
+/**
+ * The trusted scope a Project board write guard pins: a Project session's own projectId, or main's
+ * Default root pinned to `p_default`. Main's session identity stores no root id; the board resolves
+ * `p_default` to main's current session id at call time (a Clear may change it) and pins the guard
+ * by `role: 'main'`.
+ */
+export type ProjectBoardGuard =
+  | { readonly role: 'project'; readonly projectId: string }
+  | { readonly role: 'main'; readonly projectId: 'p_default' }
+
+/** One DSH content block of a Project's first brief message, passed to DSH unchanged. */
+export type ProjectBriefBlock = TaskBriefBlock
+
+/**
+ * The immutable brief stored on the Project record (design §2.1) and sent once as the Project
+ * session's first ordinary user message. `goal`, `criteria` and `background` are required nonblank
+ * strings; `ownerWords` are host-extracted for that turn (never a tool argument) and `attachments`
+ * only admitted owner attachments. `messageId` is PROJECT_BRIEF.messageIdPrefix + projectId.
+ */
+export interface ProjectBrief {
+  readonly goal: string
+  readonly criteria: string
+  readonly background: string
+  readonly ownerWords: readonly ProjectBriefBlock[]
+  readonly attachments?: readonly unknown[]
+  readonly messageId: string
+  readonly createdAt: number
+}
+
+/** Project session lifecycle status stored on the Project record. */
+export type ProjectSessionStatus = 'starting' | 'active' | 'start-failed'
+/** Single Project handoff record states (the record is committed atomically with the Project and brief). */
+export type ProjectHandoffStateName = 'reserved' | 'bound' | 'queued' | 'admitted' | 'failed'
+
+/** The single handoff record on a Project: request id, state and optional last failure code. */
+export interface ProjectHandoffRecord {
+  readonly requestId: string
+  readonly state: ProjectHandoffStateName
+  readonly lastError?: string
+}
+
+/**
+ * The Project handoff record core reads from the held board port on every ensure/resume
+ * (`FishballProjectSessionPort.projectHandoffState`). It must name the committed reserved Session
+ * (`sessionId`), the Project status, the single handoff record and the brief's `messageId`; a record
+ * that does not match the request is refused (fail closed) and never replaced.
+ */
+export interface ProjectHandoffState {
+  readonly projectId?: string
+  readonly sessionId: string | null
+  readonly status: ProjectSessionStatus
+  readonly handoff: ProjectHandoffRecord | null
+  readonly messageId: string
+  readonly brief?: ProjectBrief
+}
+
+/** Board-side standing of a Project's session (read-only; null for an unknown Project). */
+export interface ProjectStanding {
+  readonly projectId?: string
+  readonly projectSessionId: string | null
+  readonly status: ProjectSessionStatus
+  readonly handoff: ProjectHandoffRecord | null
+}
+
+/**
+ * The Project-session members the board port (`taskPort`) also provides (design §5.1, §8). All
+ * reads are synchronous and side-effect-free; writes are the board's own atomic commits.
+ * - `projectHandoffState`: committed record read before every handoff/resume; null for unknown Project.
+ * - `bindProjectSession`: bind a Project's reserved Session id before the brief is delivered (idempotent
+ *   for the same reserved pair; refuses another binding/foreign project).
+ * - `projectBriefAdmitted`: settle the handoff after core verified the exact brief credential in the
+ *   Session history (idempotent; repeat writes nothing).
+ * - `projectSessionIdFor`/`projectIdForSession`/`projectStanding`: committed 1:1 binding lookups.
+ */
+export interface FishballProjectSessionPort {
+  projectHandoffState(projectId: string): ProjectHandoffState | null | undefined
+  bindProjectSession(args: { readonly projectId: string; readonly projectSessionId: string }): Promise<
+    { readonly ok: true; readonly revision: number } | TaskPortRefusal
+  >
+  projectBriefAdmitted(args: { readonly projectId: string; readonly sessionId: string; readonly messageId: string }): Promise<
+    { readonly ok: true; readonly settled: boolean } | TaskPortRefusal
+  >
+  projectSessionIdFor?(projectId: string): string | null
+  projectIdForSession?(projectSessionId: string): string | null
+  projectStanding?(projectId: string): ProjectStanding | null
+}
+
+/** Result of archiving/unarchiving the bound Project sessions of a Project subtree (design §6.2). */
+export type ProjectArchiveResult =
+  | { readonly ok: true; readonly projectId: string; readonly sessions: readonly string[] }
+  | { readonly ok: false; readonly code: ProjectRefusalCode | (string & {}); readonly projectId: string }
+
+/** Result of main's guarded coordinator message to a non-Default Project session (PROJECT_MESSAGE). */
+export type ProjectMessageResult =
+  | { readonly ok: true; readonly projectId: string; readonly sessionId: string; readonly state: 'queued' }
+  | { readonly ok: false; readonly code: ProjectRefusalCode | (string & {}) }
+
+/**
+ * `fishballInstance.projectSessions` (PS1; board-only): the board's one capability over the core
+ * Project-session foundation. `reserve` is pure and deterministic (same algorithm as task reserve
+ * with the Project prefix); `ensure` is the reentrant fail-closed handoff under the committed
+ * reserved id and brief; `standing`/`archived` read the committed binding and DSH's
+ * `archivedSessionIds`; `archive`/`unarchive` act only on the given non-Default Project sessions
+ * (Default refuses `default-project`); `message` is main's guarded communication to a non-Default
+ * Project session (exact source `fishball-project-message`, never a board write).
+ */
+export interface FishballProjectSessions {
+  reserve(request: { readonly requestId: string; readonly position: number }): { readonly sessionId: string }
+  ensure(request: {
+    readonly projectId: string
+    readonly sessionId: string
+    readonly requestId: string
+    readonly position: number
+    readonly brief: readonly ProjectBriefBlock[]
+  }): Promise<{ readonly sessionId: string; readonly admitted: boolean; readonly state: 'admitted' | 'queued' }>
+  archive(request: { readonly projectId: string; readonly projectSessionIds: readonly string[] }): Promise<ProjectArchiveResult>
+  unarchive(request: { readonly projectId: string; readonly projectSessionIds: readonly string[]; readonly instruction?: string }): Promise<ProjectArchiveResult>
+  standing(projectId: string): ProjectStanding | null
+  archived(projectId: string): boolean
+  message(request: { readonly projectId: string; readonly text: string }): Promise<ProjectMessageResult>
+}
+
+/**
+ * Exact source of main's coordinator message to a Project session (design §3.2, Q4): coordinator
+ * input, never owner input, never extracted as owner words and never reportable as an owner message.
+ */
+export interface ProjectMessageSource {
+  readonly kind: 'fishball-project-message'
+  readonly projectId: string
+  readonly fromSessionId: string
+}
+
+/** Card issuer fields for a Project-issued card: its Project and issuing Project session, no taskId. */
+export interface ProjectCardIssuer {
+  readonly sessionId: string
+  readonly projectId: string
+}
+
+/**
+ * Viewer scope of a Fishball card deck (design §4, Q10): main sees and answers all cards; a Project
+ * conversation sees and answers only its own Project and descendant Projects' cards.
+ */
+export type ProjectCardViewerScope =
+  | { readonly kind: 'all' }
+  | { readonly kind: 'subtree'; readonly projectId: string; readonly projectIds: readonly string[] }
+
+/** A Project-issued card's project binding, stored with the issuer at issue. */
+export interface ProjectCardBinding {
+  readonly projectId: string
+  readonly approvalProof: false
+}
 
 // ------------------------------------------------------------------------- the wake queue
 
