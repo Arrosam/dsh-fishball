@@ -14,6 +14,9 @@ function partOf(file, kit) {
   vm.runInThisContext('(function (window) {' + readFileSync(UI.file(file), 'utf8') + '\n})', { filename: file })(window)
   return registered.factory(() => { throw new Error('fbtest: the chunk required a module') }).part(kit)
 }
+let resourcesOnce
 let modelOnce
-/** The model part: entriesOf, wireAnswerOf, heldOf, answerBodyOf, … */
-export const asksModel = () => (modelOnce ??= partOf(CHUNK.model, { ASKS_UI: partOf(CHUNK.resources).ASKS_UI }))
+/** The resources part: ASKS_UI, LAYOUT, MOTION, HOVER, IMAGE, COPY. */
+export const asksResources = () => (resourcesOnce ??= partOf(CHUNK.resources))
+/** The model part: entriesOf, roundsOf, roundIdOf, queuedOf, viewerOf, wireAnswerOf, heldOf, answerBodyOf, … */
+export const asksModel = () => (modelOnce ??= partOf(CHUNK.model, { ASKS_UI: asksResources().ASKS_UI }))

@@ -20,6 +20,7 @@ window.__ModuleLoader__.load({
         optSeat: 'fb-deck-opt-seat', option: 'fb-deck-option', mark: 'fb-deck-mark', optBody: 'fb-deck-opt-body', approves: 'fb-deck-approves', foot: 'fb-deck-foot',
         warn: 'fb-deck-warn', tip: 'fb-deck-tip', ghostBtn: 'fb-deck-ghost-btn', ghost: 'fb-deck-ghost', flash: 'fb-deck-flash',
         ghosts: 'fb-deck-ghosts', viewer: 'fb-deck-viewer', under: 'fb-deck-under', origin: 'fb-deck-origin',
+        project: 'fb-deck-project',
       })
       // Attributes the CSS reads (state, not styling): the window's layout and the stack's pairing,
       // a card's side and depth, the lifted card (v9 ①), a picked option, a stale/locked deck.
@@ -126,6 +127,8 @@ window.__ModuleLoader__.load({
         `.${C.chips}{flex:1;display:flex;flex-wrap:wrap;gap:4px 6px}`,
         `.${C.chip}{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:10px;background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12)}`,
         `.${C.chip}.${C.shield}{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 16%,transparent);color:var(--dsw-alias-state-warn-label);font-weight:600}`,
+        // A Project-issued card's issuer chip (Q10): a quiet tint of the same chip, distinct from a task id chip.
+        `.${C.chip}.${C.project}{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 12%,transparent);color:var(--dsw-alias-label-secondary)}`,
         `.${C.time}{flex:none;margin-inline-start:auto;padding-top:1px;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums}`,
         `.${C.context},.${C.detail}{margin:0;padding:10px 12px;border-radius:var(--dsw-radius-sm);background:var(--dsw-specific-selector);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13);overflow-wrap:anywhere}`,
         // v9 ②: an image is never wider than the card nor taller than the cap; its width/height attributes

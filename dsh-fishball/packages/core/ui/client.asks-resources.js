@@ -36,6 +36,18 @@ window.__ModuleLoader__.load({
         openState: 'open',
         questionKind: 'question',
         approveFlag: 'approve',
+        // Q10 viewer scope vocabulary (core question-shape.js viewerScopeOf): main sees all cards, a Project
+        // conversation sees its own Project and descendant Projects, a task conversation has no deck.
+        viewerScope: Object.freeze({
+          kind: 'kind', all: 'all', subtree: 'subtree', none: 'none', projectId: 'projectId', projectIds: 'projectIds',
+          role: 'role', roleMain: 'main', roleProject: 'project', roleTask: 'task',
+          // Optional Project scope metadata on the global asks frame (Q10): `projects` entries carry id,
+          // parent_project_id and projectSessionId; `viewers` maps a viewing session id to its scope;
+          // `projectSessions` maps a Project session id to its Project id. The client never guesses a Project
+          // from cards alone; core/board wiring must supply the mapping.
+          frame: Object.freeze({ viewers: 'viewers', projects: 'projects', projectSessions: 'projectSessions', scope: 'scope' }),
+          field: Object.freeze({ id: 'id', sessionId: 'sessionId', projectSessionId: 'projectSessionId', projectId: 'projectId', projectIds: 'projectIds', parentProjectId: 'parent_project_id' }),
+        }),
         // Core's two general answer rules (QUESTION_CARD.choiceRequiredFlag / needsNoteFlag): a question whose answer
         // must pick an option (text alone is held back), an option that is sent only with text beside it.
         choiceRequiredFlag: 'choiceRequired',
@@ -82,6 +94,11 @@ window.__ModuleLoader__.load({
          */
         storage: Object.freeze({
           open: 'fishball-asks:open', openValue: '1', order: 'fishball-asks:order', adopted: 'fishball-asks:returned',
+          // Per viewing conversation (main or Project session) so one conversation's expanded card/order/returned drafts
+          // never leak into another while both controllers live in one tab.
+          openOf: (sessionId) => 'fishball-asks:open.' + sessionId,
+          orderOf: (sessionId) => 'fishball-asks:order.' + sessionId,
+          adoptedOf: (sessionId) => 'fishball-asks:returned.' + sessionId,
           draftsOf: (sessionId) => 'fishball-asks:drafts.' + sessionId,
           pendingOf: (sessionId) => 'fishball-asks:pending.' + sessionId,
           // How a stored draft's command chip token must be spelled (DSH's stored-draft check, draft.ts snapshotSchema).
@@ -154,6 +171,8 @@ window.__ModuleLoader__.load({
           choiceNeeded: 'data-fishball-deck-choice-needed', noteNeeded: 'data-fishball-deck-note-needed',
           // The chip naming a task's card's task (its value the task id).
           task: 'data-fishball-deck-task',
+          // The chip naming a Project-issued card's Project (its value the project id).
+          project: 'data-fishball-deck-project',
         }),
         // Overflow beyond this many px is rounding, not "more above/below" (the fades at the card's edges).
         moreEpsilonPx: 2,
@@ -264,6 +283,7 @@ window.__ModuleLoader__.load({
         ...queueCopy,
         review: 'Task review',
         task: (taskId) => 'Task ' + taskId,
+        project: (projectId) => 'Project ' + projectId,
         // DSH's composer placeholder while an answer sent from it is posted (its block reason; H2).
         posting: 'Sending your answer…',
       }
@@ -282,6 +302,7 @@ window.__ModuleLoader__.load({
         ...queueCopy,
         review: '任务复核',
         task: (taskId) => '任务 ' + taskId,
+        project: (projectId) => '项目 ' + projectId,
         posting: '正在发送回答…',
       }
       return { ASKS_UI, LAYOUT, MOTION, HOVER, IMAGE, COPY: Object.freeze({ en, zh }) }

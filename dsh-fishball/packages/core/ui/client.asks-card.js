@@ -69,6 +69,8 @@ window.__ModuleLoader__.load({
         const chips = [
           // A task's card names its task (C03): the one deck draws every issuer's cards, so the owner can tell whose it is.
           ...(card?.taskId ? [h('span', { key: 'task', className: C.chip, [HOOK.task]: card.taskId }, copy.task(card.taskId))] : []),
+          // A Project-issued card (no taskId) names its Project; main-issued cards carry neither issuer chip.
+          ...(!card?.taskId && card?.projectId ? [h('span', { key: 'project', className: C.chip + ' ' + C.project, [HOOK.project]: card.projectId }, copy.project(card.projectId))] : []),
           ...(approval ? [h('span', { key: 'risk', className: C.chip + ' ' + C.shield }, h(Shield), copy.highRisk)] : []),
           ...(entry.kind === ASKS_UI.kinds.review ? [h('span', { key: 'review', className: C.chip }, copy.review)] : []),
         ]

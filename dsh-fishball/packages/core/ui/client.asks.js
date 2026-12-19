@@ -7,7 +7,9 @@
  * Everything needed to answer is on the card (the owner, 2026-12-10: "要求在卡片中包含所有回答所需的信息，
  * 还是以卡片为主要的沟通方式"); the answer is typed in DSH's own composer (the owner, 2026-12-11: no
  * second input on the card), whose send answers the expanded card instead of becoming a chat message.
- * It runs only where fishball-ui runs beside core, and draws in the manager's conversation only.
+ * It runs only where fishball-ui runs beside core, and draws in Fishball's owner conversations: main's
+ * conversation shows and answers every card (Q10 all scope), a Project conversation its own Project's and
+ * descendant Projects' cards (subtree scope); a task conversation has no deck.
  *
  * This entry loads its parts (package-local chunks, as the Task Board's entry does) in kit order, each
  * adding to one frozen kit: resources → model → motion → style → card → deck. It then
