@@ -2,12 +2,17 @@
  * The owner's routes (contract §4) on DSH's owner-only `connection.fetch`. Without a compatible
  * Fishball core every route answers 503 `board-unavailable`.
  */
-import { ROUTE } from './constants/host.js'
-import { CODE } from './constants/transitions.js'
+import { HOST, ROUTE } from './constants/host.js'
+import { CODE, canonicalProjectCode } from './constants/transitions.js'
 import { isRecord, refusal, refusalValue } from './input.js'
+import { bindProjectRuntime } from './project-handoff.js'
 
 /** Each owner write's route key → the service method it calls. */
-const OWNER_WRITES = Object.freeze({ drop: 'drop', approve: 'approve', sendBack: 'sendBack', reopen: 'reopen', reopenMessage: 'reopenMessage', settings: 'settings', projectDelete: 'deleteProject', procedure: 'ownerProcedure' })
+const OWNER_WRITES = Object.freeze({
+  drop: 'drop', approve: 'approve', sendBack: 'sendBack', reopen: 'reopen', reopenMessage: 'reopenMessage',
+  settings: 'settings', projectDelete: 'deleteProject', procedure: 'ownerProcedure',
+  projectIcon: 'setProjectIcon', projectRename: 'renameProject', projectArchive: 'archiveProject', projectUnarchive: 'unarchiveProject',
+})
 const statusOf = (status, codes) => codes.map((code) => [code, status])
 const STATUS_OF = Object.freeze(Object.fromEntries([
   ...statusOf(ROUTE.status.badRequest, [CODE.invalidInput, CODE.limitReached, CODE.defaultProject]),
@@ -15,13 +20,25 @@ const STATUS_OF = Object.freeze(Object.fromEntries([
   ...statusOf(ROUTE.status.unavailable, [CODE.unavailable, CODE.archiveIncomplete, CODE.reopenFailed]),
 ]))
 const json = (status, value) => new Response(JSON.stringify(value), { status, headers: ROUTE.json })
-// Transition refusals and stale answers are conflicts with the board's current state.
-const refused = (error) => { const value = refusalValue(error); return json(STATUS_OF[value.code] ?? ROUTE.status.conflict, value) }
+// Transition refusals and stale answers are conflicts with the board's current state; legacy uppercase
+// Project codes are canonicalized to lowercase before answering.
+const refused = (error) => {
+  const code = canonicalProjectCode(error?.code)
+  const value = refusalValue(code === error?.code ? error : { ...error, code })
+  return json(STATUS_OF[value.code] ?? ROUTE.status.conflict, value)
+}
 const bodyOf = async (request) => {
   try { const body = await request.json(); if (!isRecord(body)) throw new Error(); return body } catch { throw refusal(CODE.invalidInput) }
 }
 
 export function registerRoutes(ctx, { service, models, onBoard }) {
+  // Project icon/archived/running view state and the board-only Project Session capability are read from
+  // the live row context; the resolver is lazy so a core that binds after route registration is seen.
+  const lookup = (name) => () => { try { return ctx.get(name) } catch { return undefined } }
+  const archivedIds = () => {
+    try { return ctx.get(HOST.workspaceRegistry)?.archivedSessionIds } catch { return undefined }
+  }
+  bindProjectRuntime({ core: lookup(HOST.service), agents: lookup(HOST.agents), archivedIds })
   const streams = new Set()
   const bound = (request) => {
     const current = service()
@@ -76,6 +93,7 @@ export function registerRoutes(ctx, { service, models, onBoard }) {
       ...Object.entries(OWNER_WRITES).map(([route, method]) => ({ path: ROUTE[route], methods: [ROUTE.post], fetch: post(method) })),
       { path: ROUTE.models, methods: [ROUTE.get], fetch: route(async () => ({ ok: true, models: await models() })) },
       { path: ROUTE.taskSession, methods: [ROUTE.get], fetch: route(async (request, current) => current.taskSession({ taskId: new URL(request.url).searchParams.get(ROUTE.taskIdParam) })) },
+      { path: ROUTE.projectSession, methods: [ROUTE.get], fetch: route(async (request, current) => current.projectSession({ projectId: new URL(request.url).searchParams.get(ROUTE.projectIdParam) })) },
     ]) disposers.push(ctx.connection.fetch.register({ ...entry, requestBody: ROUTE.requestBody }))
   } catch (error) {
     // A path another row claimed: withdraw what was registered, so no half-registered set remains.

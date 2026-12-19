@@ -1,20 +1,43 @@
-/** Fishball's taskboard_project and the owner's deletion route: create, rename, list, and a deletion that closes each task as a Drop does. */
+/**
+ * Fishball's taskboard_project and the owner's Project routes: create/start/list, rename, icon,
+ * archive/unarchive, project-session lookup, and the deletion cascade that closes each task as a Drop
+ * does and then archives removed Projects' Project sessions before finalizing.
+ *
+ * PS1 Project lifecycle (docs/design/project-session): create/start commit the Project, its reserved
+ * Session id, immutable brief and single handoff record atomically, then run core's reentrant ensure;
+ * a failed start leaves the record with start-failed and the same reserved id for a later retry. Default
+ * Project is sessionless. Legacy non-default Projects without session/brief refuse session actions
+ * (project-session-unavailable) until an explicit start with a complete brief migrates them; nothing is
+ * silently minted. Live archive state comes from core/DSH; archive/unarchive only act on bound Project
+ * Sessions of the current Project and descendants, with no board revision or task/card mutation.
+ */
 import { CLOSE_SOURCE, END_REASON, SESSION_OUTCOME } from './constants/closes.js'
+import { HOST } from './constants/host.js'
 import { ID, LIMITS } from './constants/persistence.js'
 import { ACTIVITY } from './constants/presentation.js'
 import { PROJECT } from './constants/projects.js'
 import { SCHEDULE } from './constants/scheduling.js'
 import { STATUS } from './constants/statuses.js'
-import { CODE } from './constants/transitions.js'
-import { checkFields, invalid, isRecord, refusal, revisedTask } from './input.js'
+import { CODE, canonicalProjectCode } from './constants/transitions.js'
+import { checkFields, invalid, isRecord, nonblank, refusal, refusalValue, revisedTask } from './input.js'
 import { newId, taskIn } from './board-context.js'
 import { withActivity, withNotice, withStatus } from './tasks.js'
 import { sessionOut } from './close.js'
 import { OWNER_TEXT } from './wake.js'
-import { createProject, deletionScope, projectArgs, projection, renameProject } from './projects.js'
+import { NO_OWNER_WORDS } from './owner-words.js'
+import {
+  createProject, changeProjectIcon, claimOf, deletionScope, projectArgs, projectById, projection, renameProject,
+} from './projects.js'
+import {
+  boundProjectSessionId, buildProjectBrief, isLegacyProject, projectBriefBlocks, projectCore, projectHandoffStateOf,
+  projectIconId, projectIconOf, projectSessionIdOf, withProjectHandoff,
+} from './project-handoff.js'
 import { serialQueue } from './store.js'
 
 const OWNER_DELETE_ARGS = Object.freeze(['id', 'confirm_token'])
+const DEFAULT_PROJECT = PROJECT.defaultId
+const SESSION_STATE = PROJECT.session.handoff
+const SESSION_STATUS = PROJECT.session.status
 
 /** One claimed task's close outcomes, with an interrupted close's ended bindings as `unknown`, on the claim. */
 function recordDeleted(doc, taskId, results, at) {
@@ -53,19 +76,336 @@ function finalizeDeletion(doc, at) {
   }
 }
 
-export function createProjectService({ board, closes, scheduler }) {
+/**
+ * A parsed owner Project target body: canonical `projectId` or legacy `id`, exactly one of them, plus
+ * the action's own extra keys. Unknown keys are invalid-input before any state is read.
+ */
+function projectTarget(body, extraKeys = []) {
+  if (!isRecord(body)) invalid()
+  const hasProjectId = Object.hasOwn(body, 'projectId')
+  const hasId = Object.hasOwn(body, 'id')
+  if (hasProjectId && hasId) invalid('projectId')
+  const field = hasProjectId ? 'projectId' : 'id'
+  checkFields(body, [field, ...extraKeys])
+  if ((!hasProjectId && !hasId) || typeof body[field] !== 'string' || !nonblank(body[field])) invalid(field)
+  return { id: body[field], field }
+}
+
+export function createProjectService({ board, closes, scheduler, instance }) {
   // Deletions run one at a time (their own queue; each claim is taken on the close queue).
   const deletions = serialQueue()
+  const ensuring = new Map()
+  const core = typeof instance === 'function' ? instance : () => instance ?? projectCore()
+
+  function projectSessionsCapability() {
+    const current = core()
+    try { return current?.[HOST.projectSessions] } catch { return undefined }
+  }
+
+  function refusalFrom(error, fallback) {
+    const raw = typeof error?.code === 'string' && error.code !== '' ? error.code
+      : typeof error === 'string' && error !== '' ? error : fallback
+    return refusal(canonicalProjectCode(raw))
+  }
+
+  function reserveProject(request) {
+    const pss = projectSessionsCapability()
+    if (typeof pss?.reserve !== 'function') throw refusal(CODE.projectSessionUnavailable)
+    let answer
+    try { answer = pss.reserve({ requestId: request.requestId, position: request.position }) } catch (error) {
+      throw refusalFrom(error, CODE.projectSessionUnavailable)
+    }
+    if (!isRecord(answer) || !nonblank(answer.sessionId) || !answer.sessionId.startsWith(PROJECT.session.prefix)) {
+      throw refusal(CODE.projectSessionUnavailable)
+    }
+    return answer
+  }
+
+  const projectAnswer = (projectId, handoff) => {
+    const doc = board.read()
+    const project = doc.projects.find((item) => item.id === projectId)
+    if (!project) throw refusal(CODE.projectNotFound, 'projectId')
+    return {
+      ok: true, revision: doc.revision,
+      project: projection(doc).entry(project),
+      session: { sessionId: projectSessionIdOf(project), status: project.projectSessionStatus ?? null },
+      handoff,
+    }
+  }
+
+  /** Core ensure's answer must name the same reserved Session and one of queued/admitted. */
+  function ensureAnswer(answer, sessionId) {
+    if (!isRecord(answer) || answer.sessionId !== sessionId) return undefined
+    if (answer.state !== SESSION_STATE.queued && answer.state !== SESSION_STATE.admitted) return undefined
+    const admitted = answer.state === SESSION_STATE.admitted
+    if (answer.admitted !== undefined && answer.admitted !== admitted) return undefined
+    return { admitted, state: answer.state }
+  }
+
+  /** Settle a successful ensure: active + queued/admitted (never downgrading an already admitted record). */
+  async function settleHandoffSuccess(projectId, sessionId, requestId, state) {
+    await board.write((doc) => {
+      const project = doc.projects.find((item) => item.id === projectId)
+      if (!project || project.projectSessionId !== sessionId || project.projectHandoff?.requestId !== requestId) return {}
+      const current = project.projectHandoff
+      const nextState = current.state === SESSION_STATE.admitted ? SESSION_STATE.admitted : state
+      const nextHandoff = withProjectHandoff(current, nextState)
+      if (project.projectSessionStatus === SESSION_STATUS.active && current.state === nextState && current.lastError === undefined) return {}
+      const next = { ...project, projectSessionStatus: SESSION_STATUS.active, projectHandoff: nextHandoff }
+      return { doc: { ...doc, projects: doc.projects.with(doc.projects.indexOf(project), next) } }
+    })
+  }
+
+  /** Settle a failed ensure: start-failed; failed only before binding, bound/queued/admitted kept as the fail-closed marker. */
+  async function settleHandoffFailure(projectId, sessionId, requestId, code) {
+    await board.write((doc) => {
+      const project = doc.projects.find((item) => item.id === projectId)
+      if (!project || project.projectSessionId !== sessionId || project.projectHandoff?.requestId !== requestId) return {}
+      const current = project.projectHandoff
+      const failedBeforeBind = current.state === SESSION_STATE.reserved || current.state === SESSION_STATE.failed
+      const nextState = failedBeforeBind ? SESSION_STATE.failed : current.state
+      if (project.projectSessionStatus === SESSION_STATUS.startFailed && current.state === nextState && current.lastError === code) return {}
+      const next = {
+        ...project,
+        projectSessionStatus: SESSION_STATUS.startFailed,
+        projectHandoff: withProjectHandoff(current, nextState, code),
+      }
+      return { doc: { ...doc, projects: doc.projects.with(doc.projects.indexOf(project), next) } }
+    })
+  }
+
+  /**
+   * Reentrant handoff of one committed Project record through core's projectSessions.ensure under its
+   * reserved Session id and stored brief. Never creates a second id or rewrites the brief; every step
+   * decides from the committed record and core's Session store/history. Concurrent triggers coalesce.
+   */
+  async function ensureHandoff(projectId) {
+    const doc = board.read()
+    const project = doc.projects.find((item) => item.id === projectId)
+    if (!project) throw refusal(CODE.projectNotFound, 'projectId')
+    if (project.id === DEFAULT_PROJECT) throw refusal(CODE.defaultProject, 'projectId')
+    if (claimOf(doc)?.projects.has(project.id)) throw refusal(CODE.projectDeleting)
+    if (!nonblank(project.projectSessionId) || !project.brief || !project.projectHandoff) {
+      throw refusal(CODE.projectSessionUnavailable, 'projectId')
+    }
+    const sessionId = project.projectSessionId
+    const requestId = project.projectHandoff.requestId
+    if (project.projectHandoff.state === SESSION_STATE.admitted && project.projectSessionStatus === SESSION_STATUS.active) {
+      return projectAnswer(projectId, { ok: true, sessionId })
+    }
+    const pss = projectSessionsCapability()
+    if (typeof pss?.ensure !== 'function') {
+      return projectAnswer(projectId, { ok: false, code: CODE.projectSessionUnavailable })
+    }
+    try {
+      const answer = await pss.ensure({
+        projectId: project.id, sessionId, requestId,
+        position: PROJECT.session.position,
+        brief: projectBriefBlocks(project.brief, project.id),
+      })
+      const settled = ensureAnswer(answer, sessionId)
+      if (settled === undefined) {
+        await settleHandoffFailure(projectId, sessionId, requestId, PROJECT.run.failedCode)
+        return projectAnswer(projectId, { ok: false, code: PROJECT.run.failedCode })
+      }
+      await settleHandoffSuccess(projectId, sessionId, requestId, settled.state)
+      return projectAnswer(projectId, { ok: true, sessionId })
+    } catch (error) {
+      const code = typeof error?.code === 'string' && error.code !== '' ? canonicalProjectCode(error.code) : PROJECT.run.failedCode
+      await settleHandoffFailure(projectId, sessionId, requestId, code)
+      return projectAnswer(projectId, { ok: false, code })
+    }
+  }
+
+  function finishHandoff(projectId) {
+    const running = ensuring.get(projectId)
+    if (running !== undefined) return running
+    const work = ensureHandoff(projectId).finally(() => { if (ensuring.get(projectId) === work) ensuring.delete(projectId) })
+    ensuring.set(projectId, work)
+    return work
+  }
+
+  /** One new Project: validate everything, reserve its Session id in the same commit, then ensure. */
+  async function createProjectWithBrief(args, options = {}) {
+    const requestId = nonblank(options?.requestId) ? options.requestId : newId(ID.handoffRequest)
+    const done = await board.write((doc, at) => {
+      const result = createProject(doc, args, newId, {
+        at,
+        ownerWords: options?.ownerWords ?? NO_OWNER_WORDS,
+        attachments: options?.attachments,
+        requestId,
+        reserve: (request) => reserveProject(request),
+      })
+      return { doc: result.doc, id: result.id }
+    })
+    return finishHandoff(done.id)
+  }
+
+  /**
+   * taskboard_project action "start": retry an existing Project's reserved handoff, or migrate a legacy
+   * non-default Project by supplying a complete brief (never silently minting one). Default refuses.
+   */
+  async function startProject(args, options = {}) {
+    if (typeof args.id !== 'string') invalid('id')
+    const initial = board.read()
+    const project = projectById(initial, args.id, 'id')
+    if (project.id === DEFAULT_PROJECT) throw refusal(CODE.defaultProject, 'id')
+    if (claimOf(initial)?.projects.has(project.id)) throw refusal(CODE.projectDeleting)
+    if (isLegacyProject(project)) {
+      // Validate the icon now; the brief is validated (all three fields) inside the write before reserve.
+      if (args.icon !== undefined) projectIconId(args.icon, 'icon')
+      const requestId = nonblank(options?.requestId) ? options.requestId : newId(ID.handoffRequest)
+      const ownerWords = options?.ownerWords ?? NO_OWNER_WORDS
+      const attachments = options?.attachments
+      await board.write((doc, at) => {
+        const current = projectById(doc, args.id, 'id')
+        if (!isLegacyProject(current)) return {}
+        if (claimOf(doc)?.projects.has(current.id)) throw refusal(CODE.projectDeleting)
+        const brief = buildProjectBrief(args, { projectId: current.id, at, ownerWords, attachments })
+        const sessionId = reserveProject({ requestId, position: PROJECT.session.position }).sessionId
+        const icon = args.icon === undefined ? projectIconOf(current) : projectIconId(args.icon, 'icon')
+        const next = {
+          ...current, icon,
+          projectSessionId: sessionId,
+          projectSessionStatus: SESSION_STATUS.starting,
+          brief,
+          projectHandoff: { requestId, state: SESSION_STATE.reserved },
+        }
+        return { doc: { ...doc, projects: doc.projects.with(doc.projects.indexOf(current), next) } }
+      })
+      return finishHandoff(args.id)
+    }
+    // The stored brief is immutable: start/retry never rewrites it.
+    for (const field of PROJECT.brief.fields) if (args[field] !== undefined) invalid(field)
+    if (args.icon !== undefined) {
+      const icon = projectIconId(args.icon, 'icon')
+      if (icon !== projectIconOf(project)) {
+        await board.write((doc) => {
+          if (claimOf(doc)?.projects.has(args.id)) throw refusal(CODE.projectDeleting)
+          const result = changeProjectIcon(doc, args.id, icon, 'id')
+          return result.doc === doc ? {} : { doc: result.doc }
+        })
+      }
+    }
+    return finishHandoff(args.id)
+  }
+
+  /**
+   * Restart recovery for all non-claimed, non-settled Project handoffs. Each Project decides from its
+   * committed record and core's actual Session store/history; ensure is reentrant and idempotent.
+   */
+  async function recoverProjects() {
+    const doc = board.read()
+    const claim = claimOf(doc)
+    const pending = doc.projects.filter((project) => project.id !== DEFAULT_PROJECT
+      && nonblank(project.projectSessionId) && project.brief && project.projectHandoff
+      && !(claim?.projects.has(project.id))
+      && !(project.projectHandoff.state === SESSION_STATE.admitted && project.projectSessionStatus === SESSION_STATUS.active))
+    return Promise.all(pending.map((project) => finishHandoff(project.id).catch((error) => (
+      { ok: false, code: typeof error?.code === 'string' ? canonicalProjectCode(error.code) : CODE.unavailable }
+    ))))
+  }
+
+  /** Owner project-icon route: unknown icon invalid-input; deletion refuses; every other state accepts. */
+  async function setProjectIcon(body) {
+    checkFields(body, ['projectId', 'icon'])
+    if (!nonblank(body.projectId)) invalid('projectId')
+    const icon = projectIconId(body.icon, 'icon')
+    await board.write((doc) => {
+      if (claimOf(doc)?.projects.has(body.projectId)) throw refusal(CODE.projectDeleting)
+      const result = changeProjectIcon(doc, body.projectId, icon, 'projectId')
+      return result.doc === doc ? {} : { doc: result.doc }
+    })
+    const nextDoc = board.read()
+    return { ok: true, revision: nextDoc.revision, project: projection(nextDoc).entry(projectById(nextDoc, body.projectId, 'projectId')) }
+  }
+
+  /** Owner rename route: same name rules as the old tool action, no session change. */
+  async function renameProjectRoute(body) {
+    const { id, field } = projectTarget(body, ['name'])
+    await board.write((doc) => {
+      if (claimOf(doc)?.projects.has(id)) throw refusal(CODE.projectDeleting)
+      const result = renameProject(doc, { id, name: body.name }, field)
+      return result.doc === doc ? {} : { doc: result.doc }
+    })
+    const nextDoc = board.read()
+    return { ok: true, revision: nextDoc.revision, project: projection(nextDoc).entry(projectById(nextDoc, id, field)) }
+  }
+
+  function archiveTarget(body, withInstruction) {
+    const { id, field } = projectTarget(body, withInstruction ? ['instruction'] : [])
+    let instruction
+    if (withInstruction && Object.hasOwn(body, 'instruction')) {
+      if (!nonblank(body.instruction)) invalid('instruction')
+      instruction = body.instruction
+    }
+    const doc = board.read()
+    const project = projectById(doc, id, field)
+    if (project.id === DEFAULT_PROJECT) throw refusal(CODE.defaultProject, field)
+    if (claimOf(doc)?.projects.has(project.id)) throw refusal(CODE.projectDeleting)
+    return { id: project.id, field, instruction, doc, project }
+  }
+
+  /** Current Project and descendants' bound Project Session ids; descendants without one are skipped. */
+  function subtreeProjectSessionIds(doc, project, field) {
+    if (!nonblank(boundProjectSessionId(project))) throw refusal(CODE.projectSessionUnavailable, field)
+    const view = projection(doc)
+    const ids = []
+    for (const projectId of view.descendants(project.id)) {
+      const sessionId = boundProjectSessionId(view.byId.get(projectId))
+      if (sessionId !== null && !ids.includes(sessionId)) ids.push(sessionId)
+    }
+    return ids
+  }
+
+  async function changeArchive(body, unarchive) {
+    const target = archiveTarget(body, unarchive)
+    const sessionIds = subtreeProjectSessionIds(target.doc, target.project, target.field)
+    const pss = projectSessionsCapability()
+    const method = unarchive ? 'unarchive' : 'archive'
+    if (typeof pss?.[method] !== 'function') throw refusal(CODE.projectSessionUnavailable)
+    let result
+    try {
+      result = unarchive
+        ? await pss.unarchive({
+          projectId: target.project.id, projectSessionIds: sessionIds,
+          ...(target.instruction === undefined ? {} : { instruction: target.instruction }),
+        })
+        : await pss.archive({ projectId: target.project.id, projectSessionIds: sessionIds })
+    } catch (error) { throw refusalFrom(error, CODE.projectSessionUnavailable) }
+    if (!isRecord(result) || result.ok !== true) throw refusalFrom(result, CODE.projectSessionUnavailable)
+    return { ...result, ok: true, projectId: result.projectId ?? target.project.id, sessions: Array.isArray(result.sessions) ? result.sessions : sessionIds }
+  }
+
+  /**
+   * Verified Project-session lookup for Open Project session: only a bound, active Project's committed
+   * Project Session id; unknown/legacy/starting/start-failed (and Default) are one refusal.
+   */
+  function projectSession(args) {
+    if (!isRecord(args)) invalid('projectId')
+    checkFields(args, ['projectId'])
+    if (!nonblank(args.projectId)) invalid('projectId')
+    const doc = board.read()
+    const project = doc.projects.find((item) => item.id === args.projectId)
+    if (!project || project.id === DEFAULT_PROJECT) throw refusal(CODE.projectSessionUnavailable, 'projectId')
+    const sessionId = boundProjectSessionId(project)
+    const delivered = project.projectHandoff?.state === SESSION_STATE.queued || project.projectHandoff?.state === SESSION_STATE.admitted
+    if (!nonblank(sessionId) || project.projectSessionStatus !== SESSION_STATUS.active || !delivered) {
+      throw refusal(CODE.projectSessionUnavailable, 'projectId')
+    }
+    return { ok: true, projectId: project.id, sessionId }
+  }
 
   const projectWrite = (change) => board.writeEntry(change, (doc, id) => {
     const { direct: _direct, subtree: _subtree, ...project } = projection(doc).entry(doc.projects.find((item) => item.id === id))
     return { project }
   })
 
-  function project(args) {
+  function project(args, options = {}) {
     projectArgs(args)
     switch (args.action) {
-      case PROJECT.action.create: return projectWrite((doc) => createProject(doc, args, newId))
+      case PROJECT.action.create: return createProjectWithBrief(args, options)
+      case PROJECT.action.start: return startProject(args, options)
       case PROJECT.action.rename: return projectWrite((doc) => renameProject(doc, args))
       case PROJECT.action.list: {
         const doc = board.read()
@@ -97,7 +437,8 @@ export function createProjectService({ board, closes, scheduler }) {
         if (scope.confirm_token !== token) throw refusal(CODE.stale, 'confirm_token')
         const deletion = {
           operation_id: newId(ID.deletion), token, caller, id, project_path: scope.project_path,
-          project_ids: scope.project_ids, task_ids: scope.task_ids, at: board.now(), closed: [], sessions: [],
+          project_ids: scope.project_ids, task_ids: scope.task_ids, project_session_ids: scope.project_session_ids,
+          at: board.now(), closed: [], sessions: [],
         }
         return { doc: { ...doc, deletion }, operationId: deletion.operation_id }
       }))
@@ -106,14 +447,42 @@ export function createProjectService({ board, closes, scheduler }) {
     return { ok: true, revision: board.read().revision, deleted: receiptOf(token).deleted }
   }
 
+  /** Archive the removed Projects' Project Sessions before finalizing; the call is idempotent on retry. */
+  async function archiveRemovedProjectSessions(claim) {
+    const ids = Array.isArray(claim.project_session_ids) ? claim.project_session_ids : []
+    if (ids.length === 0) return
+    const pss = projectSessionsCapability()
+    if (typeof pss?.archive !== 'function') throw refusal(CODE.projectSessionUnavailable)
+    let result
+    try { result = await pss.archive({ projectId: claim.id, projectSessionIds: [...ids] }) } catch (error) {
+      throw refusalFrom(error, CODE.projectSessionUnavailable)
+    }
+    if (!isRecord(result) || result.ok !== true) throw refusalFrom(result, CODE.projectSessionUnavailable)
+  }
+
+  /** A failed Project-session archive before any task mutation releases the claim, so a retry can start clean. */
+  async function releaseDeletionClaim(claim) {
+    await closes.enqueue(() => board.change((doc) => {
+      if (doc.deletion?.operation_id !== claim.operation_id) return {}
+      return { doc: { ...doc, deletion: null }, operationId: claim.operation_id }
+    }))
+  }
+
   /**
-   * Close every claimed task through the shared close, then finalize in one commit. Each task's outcomes
-   * are recorded with its close, so a restart closes the rest and reports an interrupted one's ended
-   * bindings as `unknown` rather than repeating a remote effect.
+   * Archive removed Project sessions, close every claimed task through the shared close, then finalize
+   * in one commit. Each task's outcomes are recorded with its close, so a restart closes the rest and
+   * reports an interrupted one's ended bindings as `unknown` rather than repeating a remote effect.
+   * A Project-session archive failure before any close releases the claim and surfaces the refusal.
    */
   async function finishDeletion() {
     const claim = board.read().deletion
     if (!claim) return undefined
+    try {
+      await archiveRemovedProjectSessions(claim)
+    } catch (error) {
+      await releaseDeletionClaim(claim)
+      throw error
+    }
     const unhold = claim.task_ids.map((taskId) => scheduler.hold(taskId))
     try {
       for (const taskId of claim.task_ids) {
@@ -136,10 +505,117 @@ export function createProjectService({ board, closes, scheduler }) {
     }
   }
 
+  /** The board port's PS1 Project-session members (contracts FishballProjectSessionPort). */
+  const portMethod = (work) => async (args) => {
+    try {
+      if (!isRecord(args)) invalid()
+      return await work(args)
+    } catch (error) { return refusalValue(error) }
+  }
+
+  const projectPort = Object.freeze({
+    projectHandoffState(projectId) {
+      if (!nonblank(projectId)) return null
+      const project = board.read().projects.find((item) => item.id === projectId)
+      return project === undefined ? null : projectHandoffStateOf(project)
+    },
+    bindProjectSession: portMethod(async ({ projectId, projectSessionId }) => {
+      if (!nonblank(projectId)) invalid('projectId')
+      if (!nonblank(projectSessionId)) invalid('projectSessionId')
+      if (projectId === DEFAULT_PROJECT) throw refusal(CODE.defaultProject, 'projectId')
+      const done = await board.write((doc) => {
+        const project = doc.projects.find((item) => item.id === projectId)
+        if (!project) throw refusal(CODE.projectNotFound, 'projectId')
+        if (project.projectSessionId !== projectSessionId || !project.projectHandoff || !project.brief) {
+          throw refusal(CODE.invalidInput, 'projectSessionId')
+        }
+        if (doc.projects.some((item) => item.id !== project.id && item.projectSessionId === projectSessionId)) {
+          throw refusal(CODE.invalidInput, 'projectSessionId')
+        }
+        const state = project.projectHandoff.state
+        if (state === SESSION_STATE.bound || state === SESSION_STATE.queued || state === SESSION_STATE.admitted) return {}
+        if (state !== SESSION_STATE.reserved && state !== SESSION_STATE.failed) throw refusal(CODE.projectSessionUnavailable, 'projectId')
+        const next = { ...project, projectHandoff: withProjectHandoff(project.projectHandoff, SESSION_STATE.bound) }
+        return { doc: { ...doc, projects: doc.projects.with(doc.projects.indexOf(project), next) } }
+      })
+      return { ok: true, revision: done.revision }
+    }),
+    projectBriefAdmitted: portMethod(async ({ projectId, sessionId, messageId }) => {
+      if (!nonblank(projectId) || !nonblank(sessionId) || !nonblank(messageId)) invalid('messageId')
+      const done = await board.write((doc) => {
+        const project = doc.projects.find((item) => item.id === projectId)
+        if (!project || project.projectSessionId !== sessionId || project.brief?.messageId !== messageId || !project.projectHandoff) {
+          return { settled: false }
+        }
+        if (project.projectHandoff.state === SESSION_STATE.admitted && project.projectSessionStatus === SESSION_STATUS.active) {
+          return { settled: false }
+        }
+        const next = {
+          ...project, projectSessionStatus: SESSION_STATUS.active,
+          projectHandoff: withProjectHandoff(project.projectHandoff, SESSION_STATE.admitted),
+        }
+        return { doc: { ...doc, projects: doc.projects.with(doc.projects.indexOf(project), next) }, settled: true }
+      })
+      return { ok: true, revision: done.revision, settled: done.settled === true }
+    }),
+    projectSessionIdFor(projectId) {
+      if (!nonblank(projectId)) return null
+      if (projectId === DEFAULT_PROJECT) {
+        try {
+          const current = core()
+          return current?.manager?.sessionId?.() ?? null
+        } catch { return null }
+      }
+      const project = board.read().projects.find((item) => item.id === projectId)
+      return project === undefined ? null : projectSessionIdOf(project)
+    },
+    projectIdForSession(projectSessionId) {
+      if (!nonblank(projectSessionId)) return null
+      const project = board.read().projects.find((item) => item.id !== DEFAULT_PROJECT && item.projectSessionId === projectSessionId)
+      return project?.id ?? null
+    },
+    projectStanding(projectId) {
+      if (!nonblank(projectId)) return null
+      const project = board.read().projects.find((item) => item.id === projectId)
+      if (!project) return null
+      if (project.id === DEFAULT_PROJECT) {
+        return {
+          projectId: project.id,
+          projectSessionId: projectPort.projectSessionIdFor(project.id),
+          status: SESSION_STATUS.active,
+          handoff: null,
+        }
+      }
+      return {
+        projectId: project.id,
+        projectSessionId: projectSessionIdOf(project),
+        status: project.projectSessionStatus ?? null,
+        handoff: project.projectHandoff ? { ...project.projectHandoff } : null,
+      }
+    },
+  })
+
+  /**
+   * Startup/refresh recovery hook used by index.js: recover Project handoffs first, then resume an
+   * interrupted Project deletion. Recovery failures stay recorded on their Project record/claim as designed.
+   */
+  async function recoverDeletion() {
+    try { await recoverProjects() } catch { /* each Project recorded its own failure */ }
+    if (!board.read().deletion) return undefined
+    try { return await deletions(finishDeletion) } catch { return undefined }
+  }
+
   return Object.freeze({
     project,
     deleteProject: (body) => { checkFields(body, OWNER_DELETE_ARGS); return deleteProject(body, PROJECT.caller.owner) },
+    setProjectIcon,
+    renameProject: renameProjectRoute,
+    archiveProject: (body) => changeArchive(body, false),
+    unarchiveProject: (body) => changeArchive(body, true),
+    projectSession,
     /** A deletion interrupted by a restart continues before anything else may touch its members. */
-    recoverDeletion: () => (board.read().deletion ? deletions(finishDeletion) : Promise.resolve()),
+    recoverDeletion,
+    recoverProjects,
+    projectPort,
   })
 }

@@ -90,12 +90,18 @@ export const CODE = Object.freeze({
   reviewUnavailable: 'REVIEW_UNAVAILABLE',
   /** A task's own step cannot skip or redo past an owner-review step; only the owner decides that review. */
   reviewOwnerOnly: 'OWNER_REVIEW_REQUIRED',
-  projectNotFound: 'PROJECT_NOT_FOUND',
-  projectNameTaken: 'PROJECT_NAME_TAKEN',
-  /** The Default Project is never deleted (enforced by ID, not by its display name). */
-  defaultProject: 'DEFAULT_PROJECT',
+  /** PS1 canonical lowercase Project refusal codes (core contracts PROJECT_REFUSAL); legacy uppercase aliases map below. */
+  projectNotFound: 'project-not-found',
+  projectNameTaken: 'project-name-taken',
+  /** The Default Project is never deleted or archived (enforced by ID, not by its display name). */
+  defaultProject: 'default-project',
   /** A write to a folder, task or binding that a Project deletion has claimed. */
-  projectDeleting: 'PROJECT_DELETING',
+  projectDeleting: 'project-deleting',
+  projectSessionUnavailable: 'project-session-unavailable',
+  projectArchived: 'project-archived',
+  projectNotOwned: 'project-not-owned',
+  taskNotInProject: 'task-not-in-project',
+  projectNotAllowed: 'project-not-allowed',
   notManager: 'not-manager',
   /**
    * A task-role entry called by another Agent than the one it was set up for, or for another task than that
@@ -137,6 +143,16 @@ export const CODE = Object.freeze({
   reopenFailed: 'TASK_REOPEN_FAILED',
   ...TRANSITION_CODE,
 })
+
+/** Legacy uppercase board spellings still accepted at boundaries, mapped to their canonical lowercase code. */
+export const LEGACY_PROJECT_CODES = Object.freeze({
+  DEFAULT_PROJECT: 'default-project',
+  PROJECT_DELETING: 'project-deleting',
+  PROJECT_NOT_FOUND: 'project-not-found',
+  PROJECT_NAME_TAKEN: 'project-name-taken',
+})
+/** Canonicalize a Project refusal code: legacy uppercase aliases map to lowercase, others pass through. */
+export const canonicalProjectCode = (code) => LEGACY_PROJECT_CODES[code] ?? code
 
 /** L07/L08/U13a: reason fallbacks core's reopenError names (task-sessions-member.js), for a failed controlled reopen. */
 export const REOPEN_REASON = Object.freeze({
