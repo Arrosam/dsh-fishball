@@ -105,7 +105,9 @@ export function createProjectService({ board, closes, scheduler, instance }) {
   function refusalFrom(error, fallback) {
     const raw = typeof error?.code === 'string' && error.code !== '' ? error.code
       : typeof error === 'string' && error !== '' ? error : fallback
-    return refusal(canonicalProjectCode(raw))
+    // Mark a typed core Project-session refusal so routes preserve its code (409 fallback) instead of
+    // taskboard's generic unknown-code board-unavailable mapping used by task/card operations.
+    return Object.assign(refusal(canonicalProjectCode(raw)), { projectRefusal: true })
   }
 
   function reserveProject(request) {
