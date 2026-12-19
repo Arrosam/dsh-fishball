@@ -36,6 +36,15 @@ const COPY_SOURCE = 'fishball-task-answer-copy'
 const PNG = Object.freeze({ type: 'image', mediaType: 'image/png', name: 'p4.png', data: 'iVBORw0KGgo=' })
 const textBlock = (text) => ({ type: P4.textBlock, text })
 const textOfEvent = (event) => (event?.data?.content ?? []).filter((block) => block?.type === P4.textBlock).map((block) => block.text).join('\n')
+/** Exact text of each rendered wake item (message.source.items[].blocks), or each text block for a raw message. */
+const wakeItemTexts = (event) => {
+  const content = event?.data?.content ?? []
+  const blocksText = (range) => content.slice(range[0], range[1]).filter((block) => block?.type === P4.textBlock).map((block) => block.text).join('\n')
+  if (event?.data?.source?.kind === 'fishball-wake' && Array.isArray(event.data.source.items)) {
+    return event.data.source.items.filter((item) => Array.isArray(item.blocks)).map((item) => blocksText(item.blocks))
+  }
+  return content.filter((block) => block?.type === P4.textBlock).map((block) => block.text)
+}
 const turnsEnded = (agent) => agent.session.snapshotEvents().filter((event) => event.type === 'turn/end').length
 const requestsOf = (w, sessionId) => w.requests.filter((request) => request.sessionId === sessionId)
 const wakeEvents = (events) => events.filter((event) => event.type === 'user/message' && event.data?.source?.kind === 'fishball-wake')
@@ -892,7 +901,7 @@ test('P4-7 project message cold resume: idle cold Project session resumes same i
 // ---------------------------------------------------------------------------------------------
 // 8. Project message refusals, archive/unarchive member, archived lane hold, unarchive resume
 
-test('P4-8 archive/unarchive: message refusals, archive filters bound sessions and holds archived lane, unarchive resumes same id with current model and delivers optional instruction, unarchive without instruction sends none', { timeout: 120000 }, async (t) => {
+test('P4-8 archive/unarchive: message refusals, archive filters bound sessions and holds archived lane, unarchive resumes same id with current model and delivers optional instruction as a queued wake message, while unarchive without instruction queues one non-waking Project unarchived notice delivered on the next natural step', { timeout: 120000 }, async (t) => {
   await withP4(t, async (api) => {
     const board = createBoard()
     board.seedProject('projA', { brief: briefBlocks('projA') })
@@ -954,29 +963,45 @@ test('P4-8 archive/unarchive: message refusals, archive filters bound sessions a
       const resumed = await waitFor(() => w.ctx.agents.get(sessionId), { label: 'Project session resumed under same id' })
       assert.equal(resumed.id, sessionId, 'same original id, no replacement')
       assert.equal(w.ctx.agentPresets.presetForSession(resumed.session), PROJECT_SESSION.preset, 'role composition restored')
-      await waitFor(() => userSourceEvents(resumed.session.snapshotEvents()).some((event) => textOfEvent(event) === 'P4 unarchive instruction'), { label: 'unarchive instruction admitted' })
+      const instructionEvent = (events) => events.find((event) => event.type === 'user/message' && wakeItemTexts(event).includes('P4 unarchive instruction'))
+      await waitFor(() => instructionEvent(resumed.session.snapshotEvents()), { label: 'unarchive instruction admitted with exact text' })
       await waitFor(() => wakeEvents(resumed.session.snapshotEvents()).some((event) => textOfEvent(event).includes('P4 board fact while archived')), { label: 'held board fact delivered after unarchive' })
       await waitFor(() => resumed.session.snapshotEvents().some((event) => event.type === 'model/selection' && event.data?.model === P4.models.b), { label: 'resumed Project has main current model B' })
       await waitIdle(resumed, 'resumed Project idle')
       const unarchivedLog = await readLog(w, sessionId)
       assert.equal(briefEvents(unarchivedLog).length, 1, 'brief not resent on unarchive')
-      assert.equal(userSourceEvents(unarchivedLog).filter((event) => textOfEvent(event) === 'P4 unarchive instruction').length, 1, 'instruction delivered once')
+      const deliveredInstructions = unarchivedLog.filter((event) => event.type === 'user/message' && wakeItemTexts(event).includes('P4 unarchive instruction'))
+      assert.equal(deliveredInstructions.length, 1, 'instruction delivered once')
+      assert.equal(deliveredInstructions[0].data?.role, 'user', 'instruction arrives as a user-role wake message')
+      assert.notEqual(deliveredInstructions[0].data?.source?.kind, 'user', 'instruction is queued on the wake lane, not delivered as a live owner followup')
+      const instructionItems = wakeItemTexts(deliveredInstructions[0])
+      assert.equal(instructionItems.filter((text) => text === 'P4 unarchive instruction').length, 1, 'the wake item text equals the exact instruction text (even beside the held board fact): ' + json(instructionItems))
       const factDelivered = wakeEvents(unarchivedLog).filter((event) => textOfEvent(event).includes('P4 board fact while archived'))
       assert.equal(factDelivered.length, 1, 'held board fact delivered once')
       const resumedReqs = requestsOf(w, sessionId).slice(requestsBeforeUnarchive)
       assert.ok(resumedReqs.length >= 1, 'resumed Project made requests')
       for (const request of resumedReqs) assert.equal(request.model, P4.models.b, 'resumed Project runs on main current model B')
-      // Unarchive without an instruction resumes the same id and sends no owner message.
+      // Unarchive without an instruction resumes the same id, queues one non-waking 'Project unarchived' notice,
+      // does not wake by itself, and delivers the notice on the next natural step.
       const userBefore = userSourceEvents(await readLog(w, sessionId)).length
       const reArchive = await ps.archive({ projectId: 'projA', projectSessionIds: [sessionId] })
       assert.deepEqual(reArchive, { ok: true, projectId: 'projA', sessions: [sessionId] }, 'second archive')
+      const requestsBeforeReUnarchive = requestsOf(w, sessionId).length
       const reUnarchive = await ps.unarchive({ projectId: 'projA', projectSessionIds: [sessionId] })
       assert.deepEqual(reUnarchive, { ok: true, projectId: 'projA', sessions: [sessionId] }, 'unarchive without instruction')
       const resumedAgain = await waitFor(() => w.ctx.agents.get(sessionId), { label: 'Project resumable again' })
       await waitIdle(resumedAgain, 'Project idle after unarchive without instruction')
       await new Promise((resolve) => setTimeout(resolve, P4.wait.quietMs))
+      const noticeEvents = (events) => events.filter((event) => event.type === 'user/message' && textOfEvent(event).includes('Project unarchived'))
+      const beforeStepLog = await readLog(w, sessionId)
+      assert.equal(noticeEvents(beforeStepLog).length, 0, 'the non-waking notice does not deliver or wake by itself')
+      assert.equal(requestsOf(w, sessionId).length, requestsBeforeReUnarchive, 'unarchive without instruction runs no model turn for the notice')
+      assert.equal(userSourceEvents(beforeStepLog).length, userBefore, 'no owner instruction message without an instruction')
+      // The owner's next natural prompt is the next step: the pending context notice rides with it.
+      await runTurn(w, resumedAgain, 'P4 natural step after unarchive')
       const finalLog = await readLog(w, sessionId)
-      assert.equal(userSourceEvents(finalLog).length, userBefore, 'no instruction message without an instruction')
+      assert.equal(noticeEvents(finalLog).length, 1, 'exactly one Project unarchived notice delivered on the next natural step')
+      assert.equal(userSourceEvents(finalLog).length, userBefore + 1, 'the natural owner prompt is the only owner-source message')
       assert.equal(briefEvents(finalLog).length, 1, 'brief still once')
       assert.equal(wakeEvents(finalLog).filter((event) => textOfEvent(event).includes('P4 board fact while archived')).length, 1, 'board fact not duplicated')
       assert.equal(mainId.length > 0, true)

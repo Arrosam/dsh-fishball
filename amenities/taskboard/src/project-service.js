@@ -30,7 +30,7 @@ import {
 } from './projects.js'
 import {
   boundProjectSessionId, buildProjectBrief, isLegacyProject, projectBriefBlocks, projectCore, projectHandoffStateOf,
-  projectIconId, projectIconOf, projectSessionIdOf, withProjectHandoff,
+  projectIconId, projectIconOf, projectSessionArchived, projectSessionIdOf, withProjectHandoff,
 } from './project-handoff.js'
 import { serialQueue } from './store.js'
 
@@ -91,11 +91,31 @@ function projectTarget(body, extraKeys = []) {
   return { id: body[field], field }
 }
 
-export function createProjectService({ board, closes, scheduler, instance }) {
+export function createProjectService({ board, closes, scheduler, instance, notify, archivedOf }) {
   // Deletions run one at a time (their own queue; each claim is taken on the close queue).
   const deletions = serialQueue()
   const ensuring = new Map()
   const core = typeof instance === 'function' ? instance : () => instance ?? projectCore()
+  /** Archive state is live in core/DSH, not the board document; a frame publish refreshes open pages. */
+  const archivedProject = (project) => {
+    try {
+      const answer = typeof archivedOf === 'function' ? archivedOf(project) : projectSessionArchived(project)
+      return answer === true
+    } catch { return false }
+  }
+  /** Publish a fresh board frame after archive-state changes that do not write the board. */
+  const publishFrame = () => {
+    if (typeof notify !== 'function') return
+    try { notify() } catch { /* a frame listener never fails the archive action */ }
+  }
+  /** The shared start preconditions for main's tool and the owner start route: known, non-Default, not deleting/archived. */
+  function startableProject(doc, id, field) {
+    const project = projectById(doc, id, field)
+    if (project.id === DEFAULT_PROJECT) throw refusal(CODE.defaultProject, field)
+    if (claimOf(doc)?.projects.has(project.id)) throw refusal(CODE.projectDeleting)
+    if (archivedProject(project)) throw refusal(CODE.projectArchived, field)
+    return project
+  }
 
   function projectSessionsCapability() {
     const current = core()
@@ -255,11 +275,10 @@ export function createProjectService({ board, closes, scheduler, instance }) {
    * non-default Project by supplying a complete brief (never silently minting one). Default refuses.
    */
   async function startProject(args, options = {}) {
-    if (typeof args.id !== 'string') invalid('id')
+    const field = nonblank(options?.field) ? options.field : 'id'
+    if (typeof args.id !== 'string') invalid(field)
     const initial = board.read()
-    const project = projectById(initial, args.id, 'id')
-    if (project.id === DEFAULT_PROJECT) throw refusal(CODE.defaultProject, 'id')
-    if (claimOf(initial)?.projects.has(project.id)) throw refusal(CODE.projectDeleting)
+    const project = startableProject(initial, args.id, field)
     if (isLegacyProject(project)) {
       // Validate the icon now; the brief is validated (all three fields) inside the write before reserve.
       if (args.icon !== undefined) projectIconId(args.icon, 'icon')
@@ -267,9 +286,8 @@ export function createProjectService({ board, closes, scheduler, instance }) {
       const ownerWords = options?.ownerWords ?? NO_OWNER_WORDS
       const attachments = options?.attachments
       await board.write((doc, at) => {
-        const current = projectById(doc, args.id, 'id')
+        const current = startableProject(doc, args.id, field)
         if (!isLegacyProject(current)) return {}
-        if (claimOf(doc)?.projects.has(current.id)) throw refusal(CODE.projectDeleting)
         const brief = buildProjectBrief(args, { projectId: current.id, at, ownerWords, attachments })
         const sessionId = reserveProject({ requestId, position: PROJECT.session.position }).sessionId
         const icon = args.icon === undefined ? projectIconOf(current) : projectIconId(args.icon, 'icon')
@@ -285,18 +303,61 @@ export function createProjectService({ board, closes, scheduler, instance }) {
       return finishHandoff(args.id)
     }
     // The stored brief is immutable: start/retry never rewrites it.
-    for (const field of PROJECT.brief.fields) if (args[field] !== undefined) invalid(field)
+    for (const key of PROJECT.brief.fields) if (args[key] !== undefined) invalid(key)
     if (args.icon !== undefined) {
       const icon = projectIconId(args.icon, 'icon')
       if (icon !== projectIconOf(project)) {
         await board.write((doc) => {
           if (claimOf(doc)?.projects.has(args.id)) throw refusal(CODE.projectDeleting)
-          const result = changeProjectIcon(doc, args.id, icon, 'id')
+          const result = changeProjectIcon(doc, args.id, icon, field)
           return result.doc === doc ? {} : { doc: result.doc }
         })
       }
     }
     return finishHandoff(args.id)
+  }
+
+  /**
+   * Owner HTTP route POST project/start: UI's Start with brief (legacy/unavailable) and Retry start (start-failed).
+   * Calls the shared core Project start path. An identical complete brief on a starting/active Project is an
+   * idempotent replay of the committed reserved handoff; a retry without brief is refused outside
+   * start-failed/unavailable, and changed or partial brief fields stay immutable-brief refusals.
+   */
+  async function startProjectRoute(body) {
+    const { id, field } = projectTarget(body, [...PROJECT.brief.fields, 'brief'])
+    const flatKeys = PROJECT.brief.fields.filter((key) => Object.hasOwn(body, key))
+    let briefProvided = flatKeys.length > 0
+    let brief = Object.fromEntries(flatKeys.map((key) => [key, body[key]]))
+    if (Object.hasOwn(body, 'brief')) {
+      if (flatKeys.length > 0) invalid(flatKeys[0])
+      if (!isRecord(body.brief)) invalid('brief')
+      checkFields(body.brief, PROJECT.brief.fields)
+      briefProvided = true
+      brief = Object.fromEntries(PROJECT.brief.fields.map((key) => [key, body.brief[key]]))
+    }
+    const args = { action: PROJECT.action.start, id, ...brief }
+    const options = { field }
+    const project = startableProject(board.read(), id, field)
+    if (isLegacyProject(project)) return startProject(args, options)
+    const providedKeys = PROJECT.brief.fields.filter((key) => Object.hasOwn(brief, key))
+    if (briefProvided) {
+      for (const key of providedKeys) {
+        if (!nonblank(brief[key]) || brief[key] !== project.brief?.[key]) invalid(key)
+      }
+    }
+    const retry = { action: PROJECT.action.start, id }
+    if (project.projectSessionStatus === SESSION_STATUS.startFailed) {
+      // A complete unchanged brief on a failed start is the same start request replayed (e.g. a late double click).
+      if (briefProvided && !PROJECT.brief.fields.every((key) => Object.hasOwn(brief, key))) invalid(providedKeys[0] ?? PROJECT.brief.fields[0])
+      return startProject(retry, options)
+    }
+    if (briefProvided) {
+      if (!PROJECT.brief.fields.every((key) => Object.hasOwn(brief, key))) invalid(providedKeys[0] ?? PROJECT.brief.fields[0])
+      // Same committed brief: an in-flight or finished double click finds the existing reserved handoff.
+      return startProject(retry, options)
+    }
+    // A retry without brief is allowed only from start-failed/unavailable (legacy handled above).
+    throw refusal(CODE.projectSessionUnavailable, field)
   }
 
   /**
@@ -374,6 +435,7 @@ export function createProjectService({ board, closes, scheduler, instance }) {
     const method = unarchive ? 'unarchive' : 'archive'
     if (typeof pss?.[method] !== 'function') throw refusal(CODE.projectSessionUnavailable)
     let result
+    let failure
     try {
       result = unarchive
         ? await pss.unarchive({
@@ -381,7 +443,11 @@ export function createProjectService({ board, closes, scheduler, instance }) {
           ...(target.instruction === undefined ? {} : { instruction: target.instruction }),
         })
         : await pss.archive({ projectId: target.project.id, projectSessionIds: sessionIds })
-    } catch (error) { throw refusalFrom(error, CODE.projectSessionUnavailable) }
+    } catch (error) { failure = error }
+    // Archive state lives in core/DSH and writes no board document: publish a frame so open Project pages
+    // immediately read Archived/active again (even a partial core failure may have changed the archive set).
+    publishFrame()
+    if (failure !== undefined) throw refusalFrom(failure, CODE.projectSessionUnavailable)
     if (!isRecord(result) || result.ok !== true) throw refusalFrom(result, CODE.projectSessionUnavailable)
     return { ...result, ok: true, projectId: result.projectId ?? target.project.id, sessions: Array.isArray(result.sessions) ? result.sessions : sessionIds }
   }
@@ -466,9 +532,10 @@ export function createProjectService({ board, closes, scheduler, instance }) {
     const pss = projectSessionsCapability()
     if (typeof pss?.archive !== 'function') throw refusal(CODE.projectSessionUnavailable)
     let result
-    try { result = await pss.archive({ projectId: claim.id, projectSessionIds: [...ids] }) } catch (error) {
-      throw refusalFrom(error, CODE.projectSessionUnavailable)
-    }
+    let failure
+    try { result = await pss.archive({ projectId: claim.id, projectSessionIds: [...ids] }) } catch (error) { failure = error }
+    publishFrame()
+    if (failure !== undefined) throw refusalFrom(failure, CODE.projectSessionUnavailable)
     if (!isRecord(result) || result.ok !== true) throw refusalFrom(result, CODE.projectSessionUnavailable)
   }
 
@@ -644,6 +711,7 @@ export function createProjectService({ board, closes, scheduler, instance }) {
     renameProject: renameProjectRoute,
     archiveProject: (body) => changeArchive(body, false),
     unarchiveProject: (body) => changeArchive(body, true),
+    startProjectRoute,
     projectSession,
     /** A deletion interrupted by a restart continues before anything else may touch its members. */
     recoverDeletion,

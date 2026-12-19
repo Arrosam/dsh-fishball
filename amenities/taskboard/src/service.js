@@ -52,8 +52,9 @@ const ownerOf = (doc, taskSessionId) => doc.tasks.find((task) => task.taskSessio
  * (`fishballInstance.taskCards`, split task C04), or undefined without them, read on use.
  * `taskSessions()`: whether the old automatic split (one task Session per new card) is on now;
  * false by default, read at each add/recovery so the owner's setting applies without remounting.
+ * `notify()`: publishes a fresh board frame (the row's one change fan-out to SSE and page topics).
  */
-export function createService({ store, sessions, stateOf, scheduler, instance, model, now, limits = defaultLimits, cards = () => undefined, taskSessions = () => false, logger }) {
+export function createService({ store, sessions, stateOf, scheduler, instance, model, now, limits = defaultLimits, cards = () => undefined, taskSessions = () => false, notify, logger }) {
   const board = boardStore({ store, scheduler, now })
   const handoffs = createHandoffRunner({ store, instance, board, logger })
   const splitTaskSessions = () => (typeof taskSessions === 'function' ? taskSessions() : taskSessions) === true
@@ -82,7 +83,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   const closes = createCloseService({ board, instance, scheduler })
   const reviews = createOwnerService({ board, inventory: sessions, closes, sessionsFor, stateOf, taskOut, instance })
   const procedures = createProcedureService({ board, closes, sessionsFor, taskOut, cards })
-  const projects = createProjectService({ board, closes, scheduler })
+  const projects = createProjectService({ board, closes, scheduler, instance, notify, archivedOf: projectArchived })
 
   /**
    * taskboard_read. Main reads the all-Project index (`scope` absent). A Project role reads only its own

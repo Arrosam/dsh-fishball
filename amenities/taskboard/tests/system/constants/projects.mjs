@@ -32,7 +32,7 @@ export const PROJECT = Object.freeze({
   routes: Object.freeze({
     icon: '/api/fishball-taskboard/project-icon', rename: '/api/fishball-taskboard/project/rename',
     archive: '/api/fishball-taskboard/project/archive', unarchive: '/api/fishball-taskboard/project/unarchive',
-    session: '/api/fishball-taskboard/project-session',
+    session: '/api/fishball-taskboard/project-session', start: '/api/fishball-taskboard/project/start',
   }),
   /** Updated, TBP3 §2.6: the preview also names the procedures owned by the subtree (procedure_ids, procedures count). */
   previewKeys: Object.freeze(['confirm_token', 'destination', 'id', 'procedure_ids', 'procedures', 'project_ids', 'project_path', 'project_session_ids', 'project_sessions', 'projects', 'sessions', 'task_ids', 'tasks']),

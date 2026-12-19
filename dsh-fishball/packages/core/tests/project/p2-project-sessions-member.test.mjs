@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
+import { WAKE_ORIGIN } from 'fishball-shared/wake-source'
 import { importBound } from 'fishball-test-helpers/bind'
 import { callerHost, rejectedCalls } from '../manager/traced-receiver.mjs'
 import { PROJECT_SESSION, PROJECT_SESSIONS } from '../../contracts/constants.js'
@@ -70,6 +71,29 @@ function makeRegistry({ archived = [], archiveImpl, unarchiveImpl, order } = {})
     },
   }
 }
+/** Fake wake queue: captures every enqueue input and dedupes by the published identity (target, source, key). */
+function makeQueue({ fail } = {}) {
+  const calls = []
+  const records = []
+  const seen = new Map()
+  return {
+    calls, records,
+    async enqueue(input) {
+      for (const record of Array.isArray(input) ? input : [input]) {
+        calls.push(structuredClone(record))
+        if (fail !== undefined) throw fail
+        const identity = JSON.stringify([record?.target?.kind, record?.target?.sessionId, record?.source, record?.key])
+        const print = JSON.stringify(record)
+        if (seen.has(identity)) {
+          if (seen.get(identity) !== print) throw Object.assign(new Error('wake-conflict'), { code: 'wake-conflict' })
+          continue
+        }
+        seen.set(identity, print)
+        records.push(structuredClone(record))
+      }
+    },
+  }
+}
 async function memberWorld(t, options = {}) {
   const port = Object.hasOwn(options, 'port') ? options.port : makePort()
   const registry = Object.hasOwn(options, 'registry') ? options.registry : makeRegistry()
@@ -78,6 +102,9 @@ async function memberWorld(t, options = {}) {
   const archived = options.archived
   const live = options.live
   const agentsProvided = options.agentsProvided ?? true
+  const queue = Object.hasOwn(options, 'queue') ? options.queue : makeQueue()
+  const warnings = []
+  const logger = options.logger ?? { warn: (...args) => warnings.push(args) }
   const host = await callerHost(t)
   if (registry !== undefined) host.ctx.provide('workspaceRegistry', registry)
   const lives = live === undefined ? new Map() : new Map([['session', live]])
@@ -92,13 +119,13 @@ async function memberWorld(t, options = {}) {
   const messageCalls = []
   const msg = messenger ?? { message: async (request) => { messageCalls.push(request); return { ok: true, tag: 'messenger', request } } }
   const member = createProjectSessionsMember(host.ctx, {
-    handoff: h, port, mainSessionId: () => S.main, queue: {}, archived, messenger: msg,
+    handoff: h, port, mainSessionId: () => S.main, queue, archived, messenger: msg, logger,
   })
   host.publish({ projectSessions: member })
   const board = await host.load(BOARD)
   const other = await host.load(OTHER)
   return {
-    host, board, other, member, port, registry, handoff: h, messenger: msg,
+    host, board, other, member, port, registry, handoff: h, messenger: msg, queue, warnings,
     projectSessions: board.instance.projectSessions, handoffCalls, messageCalls,
   }
 }
@@ -346,9 +373,22 @@ test('P2-member unarchive validation: invalid projectId/ids/instruction, p_defau
   }
   const noPort = await memberWorld(t, { port: undefined, registry: makeRegistry() })
   assert.equal((await noPort.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a] })).code, 'project-session-unavailable')
+  assert.equal(world.queue.records.length, 0, 'refused unarchive queues nothing')
 })
 
-test('P2-member unarchive success: unarchives verified requested sessions sequentially, verifies removal, calls resumeReopen({projectId,sessionId:bound}) and delivers nonblank instruction once as an owner message', async (t) => {
+const UNARCHIVED_TEXT = 'Project unarchived'
+const assertProjectLaneRecord = (record, { projectId, sessionId, wake, text, label }) => {
+  assert.equal(record?.origin, WAKE_ORIGIN.plugin, label + ': origin is the plugin origin')
+  assert.equal(record.origin, 'plugin', label + ': origin word')
+  assert.deepEqual(record.target, { kind: 'project', sessionId }, label + ': target is the bound Project lane')
+  assert.equal(record.wake, wake, label + ': wake flag')
+  assert.equal(record.summary, text, label + ': summary is the exact text')
+  assert.deepEqual(record.delivery, { projectId, taskId: null }, label + ': delivery stamp names the Project and no task')
+  assert.equal(typeof record.key, 'string', label + ': key is a string')
+  assert.ok(record.key.trim() !== '', label + ': key is nonblank')
+}
+
+test('P2-member unarchive success: unarchives verified requested sessions sequentially, verifies removal, calls resumeReopen({projectId,sessionId:bound}) and queues a plugin-origin Project-lane record only on a real archived -> unarchived transition, serialized per Project with a fresh cycle key', async (t) => {
   const liveCalls = []
   const live = {
     id: S.a,
@@ -368,26 +408,99 @@ test('P2-member unarchive success: unarchives verified requested sessions sequen
     ['checkReopen', { projectId: 'proj-A', sessionId: S.a }],
     ['resumeReopen', { projectId: 'proj-A', sessionId: S.a }],
   ], 'checkReopen then resumeReopen on the bound session')
-  assert.equal(liveCalls.length, 1, 'one owner message delivered')
-  const message = liveCalls[0]
-  assert.equal(message.role, 'user')
-  assert.ok(typeof message.id === 'string' && message.id.trim() !== '', 'message id nonblank')
-  assert.deepEqual(message.content, [{ type: 'text', text: instruction }])
-  assert.deepEqual(message.source, { kind: 'user' })
-  // No instruction / blank instruction: no message delivered, still ok and idempotent.
-  for (const blank of [undefined, '', '   ', '\t\n']) {
-    const w = await memberWorld(t, { registry: makeRegistry({ archived: [S.a] }), live })
-    const before = liveCalls.length
+  assert.equal(liveCalls.length, 0, 'the unarchive instruction never goes through live.followup/send/steer/inject')
+  assert.equal(world.warnings.length, 0, 'no warning on a successful queue write')
+  assert.equal(world.queue.calls.length, 1, 'one enqueue on the archived -> unarchived transition')
+  assert.equal(world.queue.records.length, 1, 'one durable Project-lane record queued')
+  const record = world.queue.records[0]
+  assertProjectLaneRecord(record, { projectId: 'proj-A', sessionId: S.a, wake: true, text: instruction, label: 'instruction' })
+
+  // Same-world repeat while already unarchived: no real transition, so nothing is enqueued or duplicated.
+  const repeatInstruction = await world.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a, S.child], instruction })
+  assert.deepEqual(repeatInstruction, { ok: true, projectId: 'proj-A', sessions: [S.a, S.child] })
+  assert.equal(world.queue.calls.length, 1, 'repeat while unarchived enqueues nothing')
+  assert.equal(world.queue.records.length, 1, 'repeat while unarchived duplicates nothing')
+  assert.deepEqual(world.warnings, [], 'repeat while unarchived logs no warning')
+
+  // A fresh archived -> unarchived cycle enqueues again with a new fresh cycle identity in its key.
+  registry.set.add(S.a)
+  const secondCycle = await world.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a], instruction })
+  assert.deepEqual(secondCycle, { ok: true, projectId: 'proj-A', sessions: [S.a] })
+  assert.equal(world.queue.calls.length, 2, 'fresh archive cycle enqueues again once')
+  assert.equal(world.queue.records.length, 2, 'fresh archive cycle queues one new record')
+  const secondInstruction = world.queue.records[1]
+  assertProjectLaneRecord(secondInstruction, { projectId: 'proj-A', sessionId: S.a, wake: true, text: instruction, label: 'second-cycle instruction' })
+  assert.notEqual(secondInstruction.key, record.key, 'fresh archive -> unarchive cycle uses a different key')
+
+  // Same-world repeat without instruction while already unarchived enqueues no notice.
+  const noTransitionNotice = await world.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a] })
+  assert.deepEqual(noTransitionNotice, { ok: true, projectId: 'proj-A', sessions: [S.a] })
+  assert.equal(world.queue.calls.length, 2, 'omitted instruction while unarchived enqueues no notice')
+  assert.equal(world.queue.records.length, 2)
+
+  // Fresh notice cycles: each separate archive -> unarchive transition queues one notice with a new key.
+  registry.set.add(S.a)
+  const firstNoticeResult = await world.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a] })
+  assert.deepEqual(firstNoticeResult, { ok: true, projectId: 'proj-A', sessions: [S.a] })
+  assert.equal(world.queue.calls.length, 3, 'first archived notice cycle enqueues once')
+  assert.equal(world.queue.records.length, 3)
+  const firstNotice = world.queue.records[2]
+  assertProjectLaneRecord(firstNotice, { projectId: 'proj-A', sessionId: S.a, wake: false, text: UNARCHIVED_TEXT, label: 'first-cycle notice' })
+  assert.notEqual(firstNotice.key, record.key, 'notice key differs from instruction key')
+  assert.notEqual(firstNotice.key, secondInstruction.key, 'notice key differs from second-cycle instruction key')
+  registry.set.add(S.a)
+  const secondNoticeResult = await world.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a] })
+  assert.deepEqual(secondNoticeResult, { ok: true, projectId: 'proj-A', sessions: [S.a] })
+  assert.equal(world.queue.calls.length, 4, 'second archived notice cycle enqueues once')
+  assert.equal(world.queue.records.length, 4)
+  const secondNotice = world.queue.records[3]
+  assertProjectLaneRecord(secondNotice, { projectId: 'proj-A', sessionId: S.a, wake: false, text: UNARCHIVED_TEXT, label: 'second-cycle notice' })
+  assert.notEqual(secondNotice.key, firstNotice.key, 'fresh notice cycle uses a different key')
+
+  // Concurrent repeated unarchive requests on one archived Project are serialized: only the first enqueues.
+  const concurrentRegistry = makeRegistry({ archived: [S.a] })
+  const wConcurrent = await memberWorld(t, { registry: concurrentRegistry })
+  const [concurrentA, concurrentB] = await Promise.all([
+    wConcurrent.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a], instruction }),
+    wConcurrent.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a], instruction }),
+  ])
+  assert.deepEqual(concurrentA, { ok: true, projectId: 'proj-A', sessions: [S.a] })
+  assert.deepEqual(concurrentB, { ok: true, projectId: 'proj-A', sessions: [S.a] })
+  assert.equal(wConcurrent.queue.calls.length, 1, 'concurrent repeated instruction unarchive enqueues only once')
+  assert.equal(wConcurrent.queue.records.length, 1)
+  assertProjectLaneRecord(wConcurrent.queue.records[0], { projectId: 'proj-A', sessionId: S.a, wake: true, text: instruction, label: 'concurrent instruction' })
+  const concurrentNoticeRegistry = makeRegistry({ archived: [S.a] })
+  const wConcurrentNotice = await memberWorld(t, { registry: concurrentNoticeRegistry })
+  const [noticeA, noticeB] = await Promise.all([
+    wConcurrentNotice.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a] }),
+    wConcurrentNotice.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a] }),
+  ])
+  assert.deepEqual(noticeA, { ok: true, projectId: 'proj-A', sessions: [S.a] })
+  assert.deepEqual(noticeB, { ok: true, projectId: 'proj-A', sessions: [S.a] })
+  assert.equal(wConcurrentNotice.queue.calls.length, 1, 'concurrent repeated notice unarchive enqueues only once')
+  assert.equal(wConcurrentNotice.queue.records.length, 1)
+  assertProjectLaneRecord(wConcurrentNotice.queue.records[0], { projectId: 'proj-A', sessionId: S.a, wake: false, text: UNARCHIVED_TEXT, label: 'concurrent notice' })
+
+  // No instruction / blank instruction on a fresh archived cycle: exactly one non-waking notice on the Project lane.
+  for (const [index, blank] of [undefined, '', '   ', '\t\n'].entries()) {
+    const w = await memberWorld(t, { registry: makeRegistry({ archived: [S.a] }) })
     const result = await w.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a], ...(blank === undefined ? {} : { instruction: blank }) })
-    assert.equal(result.ok, true, 'blank/omitted instruction ' + JSON.stringify(blank))
-    assert.equal(liveCalls.length, before, 'no owner message for blank/omitted instruction')
+    assert.deepEqual(result, { ok: true, projectId: 'proj-A', sessions: [S.a] }, 'blank/omitted instruction ' + JSON.stringify(blank))
+    assert.equal(w.queue.calls.length, 1, 'exactly one enqueue for ' + JSON.stringify(blank))
+    assert.equal(w.queue.records.length, 1, 'exactly one queued notice for ' + JSON.stringify(blank))
+    const notice = w.queue.records[0]
+    assertProjectLaneRecord(notice, { projectId: 'proj-A', sessionId: S.a, wake: false, text: UNARCHIVED_TEXT, label: 'notice ' + index })
   }
-  // No live resumed agent: success without delivery.
-  const wNoLive = await memberWorld(t, { registry: makeRegistry({ archived: [S.a] }), agentsProvided: false })
-  assert.deepEqual(await wNoLive.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a], instruction: 'hello?' }), { ok: true, projectId: 'proj-A', sessions: [S.a] })
-  // Idempotent repeat unarchive.
-  const repeat = await world.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a, S.child] })
-  assert.deepEqual(repeat, { ok: true, projectId: 'proj-A', sessions: [S.a, S.child] })
+
+  // No live resumed agent / no agents service: the instruction is still queued durably.
+  for (const [label, options] of [['no agents service', { agentsProvided: false }], ['no live agent', { live: undefined }]]) {
+    const wNoLive = await memberWorld(t, { registry: makeRegistry({ archived: [S.a] }), ...options })
+    assert.deepEqual(await wNoLive.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a], instruction: 'hello?' }), { ok: true, projectId: 'proj-A', sessions: [S.a] }, label)
+    assert.equal(wNoLive.queue.calls.length, 1, label + ': one enqueue')
+    assert.equal(wNoLive.queue.records.length, 1, label + ': instruction queued without a live agent')
+    assertProjectLaneRecord(wNoLive.queue.records[0], { projectId: 'proj-A', sessionId: S.a, wake: true, text: 'hello?', label })
+  }
+
   // active + handoff admitted is also available.
   const admittedPort = makePort()
   admittedPort.setProject('proj-A', { status: 'active', handoff: { requestId: 'req-A', state: 'admitted' } })
@@ -399,6 +512,30 @@ test('P2-member unarchive success: unarchives verified requested sessions sequen
   const wPrefix = await memberWorld(t, { port: prefixPort, registry: makeRegistry({ archived: [S.a, S.main] }) })
   const prefixAnswer = await wPrefix.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.main, S.a, 'foreign-unbound'] })
   assert.deepEqual(prefixAnswer, { ok: true, projectId: 'proj-A', sessions: [S.a] })
+})
+
+test('P2-member unarchive queue failures are best effort: no queue, missing enqueue, or a throwing enqueue still unarchives and resumes with a warning and no live.followup fallback', async (t) => {
+  const cases = [
+    ['enqueue throws wake-unavailable', { queue: { async enqueue() { throw Object.assign(new Error('queue unavailable'), { code: 'wake-unavailable' }) } } }],
+    ['enqueue throws generic error', { queue: { async enqueue() { throw new Error('fbtest queue failure') } } }],
+    ['no queue option', { queue: undefined }],
+    ['queue object without enqueue', { queue: {} }],
+  ]
+  for (const [label, options] of cases) {
+    for (const instruction of [undefined, 'continue despite the queue failure']) {
+      const warnings = []
+      const liveCalls = []
+      const registry = makeRegistry({ archived: [S.a] })
+      const live = { id: S.a, followup: (message) => liveCalls.push(message) }
+      const w = await memberWorld(t, { registry, live, logger: { warn: (...args) => warnings.push(args) }, ...options })
+      const result = await w.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a], ...(instruction === undefined ? {} : { instruction }) })
+      assert.deepEqual(result, { ok: true, projectId: 'proj-A', sessions: [S.a] }, label + ' / ' + String(instruction))
+      assert.ok(!registry.archivedSessionIds.includes(S.a), label + ': unarchive still completed')
+      assert.equal(w.handoffCalls.filter(([name]) => name === 'resumeReopen').length, 1, label + ': resumeReopen still ran')
+      assert.equal(liveCalls.length, 0, label + ': no live.followup fallback')
+      assert.ok(warnings.length >= 1, label + ' / ' + String(instruction) + ': a warning was logged: ' + JSON.stringify(warnings))
+    }
+  }
 })
 
 test('P2-member unarchive failure modes: unarchiveSession error or still-archived -> archive-failed; resumeReopen failure returns error code/fallback and best-effort re-archives previously archived ids', async (t) => {
@@ -428,6 +565,7 @@ test('P2-member unarchive failure modes: unarchiveSession error or still-archive
   const reArchive = registry.calls.filter((c) => c.method === 'archiveSession')
   assert.deepEqual(reArchive, [{ method: 'archiveSession', id: S.a, options: { stopActivity: true } }], 'best-effort re-archive of previously archived id')
   assert.equal(liveCalls.length, 0, 'no instruction delivered on failure')
+  assert.equal(w.queue.records.length, 0, 'no instruction or notice queued on resume failure')
   // Error without a code -> fallback code; re-archive failure does not replace the resume error.
   const registry2 = makeRegistry({ archived: [S.a, S.child], archiveImpl: (id) => { if (id === S.a) throw new Error('cannot restore') } })
   const noCode = new Error('generic resume failure')
@@ -435,6 +573,7 @@ test('P2-member unarchive failure modes: unarchiveSession error or still-archive
   const w2 = await memberWorld(t, { registry: registry2, handoff: handoff2 })
   const answer2 = await w2.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a, S.child] })
   assert.deepEqual(answer2, { ok: false, code: 'project-reopen-resume-failed', projectId: 'proj-A' })
+  assert.equal(w2.queue.records.length, 0, 'no instruction or notice queued on fallback resume failure')
   const archives2 = registry2.calls.filter((c) => c.method === 'archiveSession')
   assert.deepEqual(archives2.map((c) => c.id), [S.a, S.child], 'best-effort tries each previously archived id even after one fails')
 })
@@ -471,6 +610,7 @@ test('P2-member unarchive fail-closed: handoff.checkReopen runs before any regis
     const answer = await w2.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a], instruction: 'continue' })
     assert.deepEqual(answer, { ok: false, code: expectedCode, projectId: 'proj-A' }, label)
     assert.deepEqual(registry2.calls, [], label + ': zero unarchive/archive registry calls')
+    assert.equal(w2.queue.records.length, 0, label + ': no instruction or notice queued')
     assert.deepEqual(calls, [['checkReopen', { projectId: 'proj-A', sessionId: S.a }]], label + ': only checkReopen ran; no resumeReopen')
     assert.ok(registry2.archivedSessionIds.includes(S.a), label + ': archive state untouched')
   }
@@ -513,6 +653,7 @@ test('P2-member unarchive rollback on partial failure: a later unarchiveSession 
   assert.ok(registry.archivedSessionIds.includes(S.child), 'sChild stayed archived after the throw')
   assert.ok(!world.handoffCalls.some(([name]) => name === 'resumeReopen'), 'no resumeReopen after failed unarchive')
   assert.equal(liveCalls.length, 0, 'no instruction delivered on rollback')
+  assert.equal(world.queue.records.length, 0, 'no instruction or notice queued on rollback')
 })
 
 test('P2-member unarchive rollback when an id remains archived after the loop: previously archived unarchived ids are re-archived and archive-failed returned', async (t) => {
@@ -536,4 +677,5 @@ test('P2-member unarchive rollback when an id remains archived after the loop: p
   assert.ok(registry.archivedSessionIds.includes(S.a), 'sA restored to archived')
   assert.ok(registry.archivedSessionIds.includes(S.child), 'sChild still archived')
   assert.ok(!world.handoffCalls.some(([name]) => name === 'resumeReopen'), 'no resumeReopen on verification failure')
+  assert.equal(world.queue.records.length, 0, 'no instruction or notice queued on verification failure')
 })
