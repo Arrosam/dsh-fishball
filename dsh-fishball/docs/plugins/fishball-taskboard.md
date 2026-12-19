@@ -1163,7 +1163,7 @@ start, delete; §3 Projects and Project sessions). The approved mockup is the
   Awaiting review, **Watching** (watching tasks, fired first), Done, Dropped. There is no To do
   section. Open sections start expanded; closed ones start collapsed with condensed rows. A non-Default
   Project's header also carries the **Project session strip**: the Project's built-in icon avatar (opens
-  the icon picker; **Change icon** is the same trigger), the live **Project name** as an inline rename
+  the icon picker), the live **Project name** as an inline rename
   button (same name grammar; no reparting), a text state chip (`Starting`, `Active`, `Start failed`,
   `Running`, `Idle`, `Archived`, or `Unavailable` for a legacy Project with no session group; the chip is
   null on Default), **Open Project session** when the Project is non-archived and its session is active

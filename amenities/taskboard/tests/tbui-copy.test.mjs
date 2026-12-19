@@ -7,7 +7,7 @@ import { V3 } from './view/constants.mjs'
 import { boardTab } from './view/page.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
 import { installPageView, okJson, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
-import { PATTERN, accessibleName, activate, archivedDisclosure, briefFields, buttonsIn, cancelIn, confirmArchiveIn, descriptorsOf, dialogs, ensurePicker, failureRetry, findControls, formFields, iconOptions, isDisabled, norm, openBrief, optionForIcon, parentMap, projectEntryNode, projectStateChip, show, truthy, unarchiveInput, visibleIn, visibleText } from './view/tbui-readers.mjs'
+import { PATTERN, accessibleName, activate, archivedDisclosure, briefFields, buttonsIn, cancelIn, changeIconTextButtons, confirmArchiveIn, descriptorsOf, dialogs, ensurePicker, failureRetry, findControls, formFields, headerIconTrigger, headerScope, iconOptions, isDisabled, norm, openBrief, optionForIcon, parentMap, projectEntryNode, projectStateChip, show, truthy, unarchiveInput, visibleIn, visibleText } from './view/tbui-readers.mjs'
 
 const HAN = /\p{Script=Han}/u
 const DEFAULT = tbuiProject(TBUI.defaultId, TBUI.defaultName, { isDefault: true, icon: 'folder' })
@@ -18,7 +18,7 @@ const archived = tbuiProject('p_archived', 'Archived bay', { icon: 'flag', archi
 const legacy = tbuiProject('p_legacy', 'Legacy bay', { icon: 'flask', legacy: true })
 
 const NEW_LABEL = Object.freeze([
-  /\bopen\b.*\bsession\b/i, /change\s+(project\s+)?icon/i, /\barchive project\b/i, /\bunarchive project\b/i,
+  /\bopen\b.*\bsession\b/i, /\bchange\s+project\s+icon\b/i, /\barchive project\b/i, /\bunarchive project\b/i,
   /\bretry start\b/i, /\bstart with brief\b/i, /^retry\b/i, /^cancel\b/i, /^delete\b/i,
   /\barchived\s*[\(（]\s*\d+\s*[\)）]/i, /\b(folder|flag|rocket|book|wrench|flask)\b.*icon/i,
 ])
@@ -80,12 +80,13 @@ function assertButtonsLocalized(enTab, zhTab, label) {
 
 async function openPickerPair(enTab, zhTab) {
   if (iconOptions(zhTab).length === 0) {
-    const enTriggers = buttonsIn(enTab)
-    const idx = enTriggers.findIndex((n) => PATTERN.changeIcon.some((re) => [accessibleName(enTab, n), norm(textOf(n))].some((v) => re.test(v))))
-    assert.ok(idx >= 0, 'en Change icon trigger index')
+    const enTrigger = headerIconTrigger(enTab)
+    assert.ok(enTrigger, 'en Project icon avatar trigger')
+    const idx = buttonsIn(enTab).indexOf(enTrigger)
+    assert.ok(idx >= 0, 'en Project icon avatar trigger is a native header button')
     const zhButtons = buttonsIn(zhTab)
-    assert.ok(zhButtons[idx], 'zh Change icon button at same position')
-    await activate(zhTab, zhButtons[idx], 'Change icon zh')
+    assert.ok(zhButtons[idx], 'zh Project icon avatar button at same position')
+    await activate(zhTab, zhButtons[idx], 'Project icon avatar zh')
   }
   await ensurePicker(enTab)
 }
@@ -102,6 +103,10 @@ export function registerTbuiCopy() {
   for (const [label, project, projects, archivedOpen] of fixtures) {
     caseTest('TBUI-COPY-EP-01', label, '(' + label + ') en and zh copy exists for the new Project UI: state chip, new action buttons, all six picker option names, and (active) archive dialog copy, (archived) banner/instruction, (legacy) brief field labels contain Chinese copy distinct from English', async (c) => {
       const { en, zh } = await pairPages(c, project, projects, { archivedOpen })
+      for (const [lang, page] of [['en', en], ['zh', zh]]) {
+        const scope = headerScope(page.tab, project.name) ?? page.tab.tree()
+        assert.equal(changeIconTextButtons(page.tab, scope).length, 0, label + ' ' + lang + ': no separate Change icon text button in the Project header')
+      }
       if (label !== 'default') {
         const enPaths = nodePaths(en.tab)
         const zhPaths = nodePaths(zh.tab)

@@ -1,6 +1,6 @@
 /**
  * PS1 Project page header and lifecycle UI: the Project session strip (icon avatar, live name, state chip,
- * Open Project session, Change icon), the icon picker, inline rename, Archive confirmation, Unarchive with an
+ * Open Project session), the icon picker, inline rename, Archive confirmation, Unarchive with an
  * optional instruction, the archived banner/read-only cues, overflow Delete, legacy Start with brief and the
  * failure/retry line. A part of client.js. The server routes are authoritative; refusals show their lowercase
  * canonical code. Project archive only suspends Project/Project-session sessions; tasks/cards are untouched.
@@ -258,9 +258,6 @@ window.__ModuleLoader__.load({
             'aria-label': t('renameProjectOf', { name: project.name }), title: t('renameProject'), onClick: startEditName,
           }, project.name)
         const stateChip = state ? h('span', { className: S.projectState, [HOOK.projectState]: state }, t('projectState.' + state)) : null
-        const changeButton = button(t('changeIcon'), iconPicker.toggle, {
-          key: 'change-icon', variant: BOARD.variant.outline, 'aria-expanded': pickerOpen, 'aria-controls': iconPicker.pickerId, [HOOK.action]: BOARD.action.changeIcon,
-        })
         const picker = pickerOpen
           ? h(ProjectIconPicker, { t, project, pickerId: iconPicker.pickerId, busy: write.busy, onChoose: (icon) => { void iconPicker.choose(icon) } })
           : null
@@ -269,7 +266,7 @@ window.__ModuleLoader__.load({
         if (isDefault) {
           // Default Project has no separate Project session: only its editable icon/name metadata is shown.
           return h('div', { className: classes(S.projectMeta, S.enter), [HOOK.projectMeta]: project.id, onKeyDown },
-            avatar, h('div', { className: S.projectIdentity }, nameControl), h('div', { className: S.projectActions }, changeButton), picker, line)
+            avatar, h('div', { className: S.projectIdentity }, nameControl), picker, line)
         }
 
         const banner = archived
@@ -309,7 +306,6 @@ window.__ModuleLoader__.load({
               h(IconTrashOutlineRegular, { size: BOARD.smallIcon }), t('deleteProject')))
           : null
         const actions = [
-          changeButton,
           canOpen ? button(t('openProjectSession'), () => { void openSession() }, { key: 'open-session', variant: BOARD.variant.primary, disabled: opening, [HOOK.action]: BOARD.action.openProjectSession }) : null,
           state === BOARD.projectState.unavailable ? button(t('startWithBrief'), () => setBriefOpen((open) => !open), {
             key: 'start-brief', variant: BOARD.variant.primary, 'aria-expanded': briefOpen, 'aria-controls': briefId, [HOOK.action]: BOARD.action.startWithBrief,
@@ -320,12 +316,12 @@ window.__ModuleLoader__.load({
             iconButton(t('moreProjectActions'), IconChevronDownOutlineRegular, () => setMenuOpen((open) => !open), {
               [HOOK.action]: BOARD.action.moreProject, 'aria-haspopup': 'menu', 'aria-expanded': menuOpen, 'aria-controls': menuId, disabled: write.busy,
             }), menu) : null,
-        ]
+        ].filter(Boolean)
         return h(React.Fragment, null,
           h('div', { className: classes(S.projectHeader, S.enter), onKeyDown },
             banner,
             h('section', { className: S.projectStrip, 'aria-label': t('projectSession'), [HOOK.projectStrip]: project.id },
-              avatar, h('div', { className: S.projectIdentity }, nameControl, stateChip), h('div', { className: S.projectActions }, actions),
+              avatar, h('div', { className: S.projectIdentity }, nameControl, stateChip), actions.length ? h('div', { className: S.projectActions }, actions) : null,
               briefForm, picker, line)),
           archiveOpen ? h(ArchiveDialog, { t, project, titleId: archiveTitleId, busy: write.busy, onConfirm: () => { void confirmArchive() }, onCancel: () => setArchiveOpen(false) }) : null)
       }
