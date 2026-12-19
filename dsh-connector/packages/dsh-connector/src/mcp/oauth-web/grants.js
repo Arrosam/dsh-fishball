@@ -5,8 +5,10 @@
  * parameter, a missing or unknown `grant_type`) and records `countedFailure`.
  *
  * Counted failures: only a refused credential counts (FAILURE_LIMIT "Counted"); here that is a
- * client secret sent on a public grant. A code or refresh token is a 256-bit bearer value, not a
- * guessable credential, so an unknown one is `invalid_grant` without counting.
+ * client secret sent on a public grant, or a refused private_key_jwt assertion (including one that
+ * tries to downgrade a private_key_jwt code or refresh record to the public none path). A code or
+ * refresh token is a 256-bit bearer value, not a guessable credential, so an unknown one is
+ * `invalid_grant` without counting.
  *
  * Concurrency: a redemption's issuance (the new refresh token's durable write, then the access
  * token) is held as a promise in this grant's memory from the moment it starts, before any await.
@@ -16,6 +18,7 @@
  * token's unspent record), so the client's retry is a retry, not a replay.
  */
 import { CLIENT_AUTH, GRANT, LIFETIME, OAUTH_ERROR } from '../../../mcp-schema/index.js'
+import { CLIENT_ASSERTION_REFUSAL } from './client-assertion.js'
 import { TOKEN_FIELD } from './constants.js'
 import { issueLink, liveBinding } from './issue.js'
 import { digestOf, mintOpaque, verifierMatches } from './secrets.js'
@@ -24,16 +27,22 @@ const refused = (error, countedFailure = false) => Object.freeze({ ok: false, er
 const INVALID_GRANT = refused(OAUTH_ERROR.invalidGrant)
 const INVALID_TARGET = refused(OAUTH_ERROR.invalidTarget)
 const INVALID_REQUEST = refused(OAUTH_ERROR.invalidRequest)
+const REFUSED_CREDENTIAL = refused(OAUTH_ERROR.invalidClient, true)
 const granted = (body) => Object.freeze({ ok: true, body })
 
-/** Whether the client authenticated with a secret: browser clients are public (`none`, CIMD draft §4.1). */
-const carriesSecret = (client) => client.secret !== undefined || client.method !== CLIENT_AUTH.none
+/** Whether the client authenticated with a shared secret: browser clients use `none` or private_key_jwt. */
+const carriesSecret = (client) => client.secret !== undefined
+  || (client.method !== CLIENT_AUTH.none && client.method !== CLIENT_AUTH.privateKeyJwt)
+/** Whether a stored code/refresh record requires private_key_jwt and the request came in as `none`. */
+const downgraded = (requiredAuthMethod, clientAuthMethod) =>
+  requiredAuthMethod === CLIENT_AUTH.privateKeyJwt && clientAuthMethod !== CLIENT_AUTH.privateKeyJwt
 
 /** Resolves once `promise` settles, whatever its outcome. */
 const settled = (promise) => promise.then(() => undefined, () => undefined)
 
 /**
- * The shared steps of a public browser grant: no client secret, then the presented code or refresh
+ * The shared steps of a browser grant: authenticate the client (`none` for a public client or a
+ * verified `private_key_jwt` assertion, never a shared secret), then the presented code or refresh
  * token, which the subclass redeems. Each subclass keeps `held`: digest → `{until, issuance, …}`, a
  * short memory of its in-flight and recent redemptions.
  * Subclasses set `grantType`, `secretError` (the answer to a client secret) and `credentialField`.
@@ -41,19 +50,41 @@ const settled = (promise) => promise.then(() => undefined, () => undefined)
 class BrowserGrant {
   held = new Map()
 
-  /** @param deps `{store: OAuthTokenStore, tokens: TokenRegistry, pairs: PairStore}` */
+  /** @param deps `{store: OAuthTokenStore, tokens: TokenRegistry, pairs: PairStore, assertions?}` */
   constructor(deps) {
     this.deps = deps
   }
 
+  /**
+   * How this request names the browser client: the form's `client_id` for a public client, or the
+   * verified assertion's client id. A malformed assertion request is `invalid_request` (uncounted);
+   * a refused assertion is a refused credential (`invalid_client`, counted) and changes no grant
+   * state. A shared-secret method keeps each grant's historical `secretError`.
+   * @returns `{clientId, clientAuthMethod}` or `{refused}`
+   */
+  async authenticate(ctx) {
+    const { client } = ctx
+    if (carriesSecret(client)) return { refused: refused(this.secretError, true) }
+    if (client.method === CLIENT_AUTH.none) return { clientId: client.clientId, clientAuthMethod: CLIENT_AUTH.none }
+    if (this.deps.assertions === undefined) return { refused: REFUSED_CREDENTIAL }
+    const verified = await this.deps.assertions.verify(client, { origin: ctx.origin, now: ctx.now })
+    if (!verified.ok) {
+      const malformed = verified.reason === CLIENT_ASSERTION_REFUSAL.assertionTypeInvalid
+        || verified.reason === CLIENT_ASSERTION_REFUSAL.assertionMissing
+      return { refused: malformed ? INVALID_REQUEST : REFUSED_CREDENTIAL }
+    }
+    return { clientId: verified.clientId, clientAuthMethod: CLIENT_AUTH.privateKeyJwt }
+  }
+
   /** K1b `GrantHandler.handle`: never throws for a bad request; a storage failure rejects (C-OAUTH: 500). */
   async handle(form, ctx) {
-    if (carriesSecret(ctx.client)) return refused(this.secretError, true)
+    const auth = await this.authenticate(ctx)
+    if (auth.refused !== undefined) return auth.refused
     const presented = form[this.credentialField]
     // RFC 6749 §5.2: a missing required parameter is `invalid_request`.
     if (typeof presented !== 'string' || presented === '') return INVALID_REQUEST
     this.prune(ctx.now)
-    return this.redeem(digestOf(presented), form, ctx.now)
+    return this.redeem(digestOf(presented), form, auth.clientId, auth.clientAuthMethod, ctx.now)
   }
 
   /** Forgets memories whose `until` passed; one whose issuance is still running stays until it settles. */
@@ -104,15 +135,17 @@ class AuthorizationCodeGrant extends BrowserGrant {
   secretError = OAUTH_ERROR.invalidClient
   credentialField = TOKEN_FIELD.code
 
-  async redeem(digest, form, now) {
+  async redeem(digest, form, clientId, clientAuthMethod, now) {
     const { store } = this.deps
     const replay = this.held.get(digest)
     if (replay !== undefined) return this.revoke(digest, replay)
     const code = store.takeCode(digest)
     if (code === undefined || now >= code.issuedAt + LIFETIME.codeMs) return INVALID_GRANT
-    const bound = code.clientId === form[TOKEN_FIELD.clientId] && code.redirectUri === form[TOKEN_FIELD.redirectUri]
+    const bound = code.clientId === clientId && code.redirectUri === form[TOKEN_FIELD.redirectUri]
       && verifierMatches(form[TOKEN_FIELD.codeVerifier], code.codeChallenge)
-    const answer = !bound ? INVALID_GRANT : form[TOKEN_FIELD.resource] !== code.audience ? INVALID_TARGET : undefined
+    // A private_key_jwt client's code requires an assertion; the public none path cannot redeem it.
+    const answer = !bound ? INVALID_GRANT : downgraded(code.clientAuthMethod, clientAuthMethod) ? REFUSED_CREDENTIAL
+      : form[TOKEN_FIELD.resource] !== code.audience ? INVALID_TARGET : undefined
     const putBack = () => store.putCode(digest, code)
     if (answer !== undefined) {
       // `takeCode` is the store's only read, and it removes; the unconsumed code goes back as it was.
@@ -125,7 +158,7 @@ class AuthorizationCodeGrant extends BrowserGrant {
     if (binding === undefined) return INVALID_GRANT
     const chain = { chainId: mintOpaque() }
     const memory = { chainId: chain.chainId, until: code.issuedAt + LIFETIME.codeMs, done: false }
-    return this.remember(digest, memory, () => issueLink(store, binding, code.clientId, code.audience, chain, now), putBack)
+    return this.remember(digest, memory, () => issueLink(store, binding, code.clientId, code.audience, chain, now, code.clientAuthMethod), putBack)
   }
 }
 
@@ -151,15 +184,19 @@ class RefreshTokenGrant extends BrowserGrant {
     return liveBinding(this.deps, record.entryKey, record.clientId, record.generation)
   }
 
-  async redeem(digest, form, now) {
+  async redeem(digest, form, clientId, clientAuthMethod, now) {
     const memory = this.held.get(digest)
-    if (memory !== undefined) return this.repeat(digest, memory, form, now)
+    if (memory !== undefined) {
+      if (downgraded(memory.record.authMethod, clientAuthMethod)) return REFUSED_CREDENTIAL
+      return this.repeat(digest, memory, form, clientId, clientAuthMethod, now)
+    }
     const { store } = this.deps
     const record = store.getRefresh(digest)
     if (record === undefined) return INVALID_GRANT
+    if (downgraded(record.authMethod, clientAuthMethod)) return REFUSED_CREDENTIAL
     if (record.spentAt !== undefined) return this.revoke(digest, { chainId: record.chainId })
     // AUTH-ST-05 rows 3c, 4, 5: a wrong client or resource rotates nothing.
-    if (form[TOKEN_FIELD.clientId] !== record.clientId) return INVALID_GRANT
+    if (clientId !== record.clientId) return INVALID_GRANT
     if (form[TOKEN_FIELD.resource] !== record.audience) return INVALID_TARGET
     // R-OA-16 (3), AUTH-ST-05 rows 6, 8b: nothing replays a disable or delete made
     // while the connector was down and C-OAUTH runs no startup sweep (Fishball 2026-11-14), so the
@@ -169,7 +206,7 @@ class RefreshTokenGrant extends BrowserGrant {
     const rotation = { record, chainId: record.chainId, until: now + LIFETIME.refreshGraceMs, done: false }
     const rotate = async () => {
       await store.putRefresh(digest, { ...record, spentAt: now })
-      return issueLink(store, binding, record.clientId, record.audience, record, now)
+      return issueLink(store, binding, record.clientId, record.audience, record, now, record.authMethod)
     }
     // Rolls the spend back, so a failed rotation leaves the token usable instead of a reuse trap.
     return this.remember(digest, rotation, rotate, () => store.putRefresh(digest, record))
@@ -181,23 +218,23 @@ class RefreshTokenGrant extends BrowserGrant {
    * the rotation succeeded and while its chain still lives (a code replay may have revoked it
    * since; the successor's refresh record is then gone from the store); otherwise reuse.
    */
-  async repeat(digest, rotation, form, now) {
+  async repeat(digest, rotation, form, clientId, clientAuthMethod, now) {
     if (this.stands(rotation.record) === undefined) return INVALID_GRANT
-    const sameCaller = form[TOKEN_FIELD.clientId] === rotation.record.clientId && form[TOKEN_FIELD.resource] === rotation.record.audience
+    const sameCaller = clientId === rotation.record.clientId && form[TOKEN_FIELD.resource] === rotation.record.audience
     if (now >= rotation.until || !sameCaller) return this.revoke(digest, rotation)
     let issued
     try {
       issued = await rotation.issuance
     } catch {
       // The rotation failed and was rolled back; this presentation is a fresh one.
-      return this.redeem(digest, form, now)
+      return this.redeem(digest, form, clientId, clientAuthMethod, now)
     }
     if (this.deps.store.getRefresh(issued.refreshDigest) === undefined) return INVALID_GRANT
     return granted(issued.body)
   }
 }
 
-/** @param deps `{store: OAuthTokenStore, tokens: TokenRegistry, pairs: PairStore}` (K1; C-WIRE passes C-OAUTH's store) */
+/** @param deps `{store: OAuthTokenStore, tokens: TokenRegistry, pairs: PairStore, assertions?}` (K1; C-WIRE passes C-OAUTH's store) */
 export const createAuthorizationCodeGrant = (deps) => Object.freeze(new AuthorizationCodeGrant(deps))
 /** @param deps as `createAuthorizationCodeGrant` */
 export const createRefreshTokenGrant = (deps) => Object.freeze(new RefreshTokenGrant(deps))

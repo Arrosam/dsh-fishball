@@ -438,6 +438,8 @@ export interface RefreshRecord {
   readonly generation: number
   /** Set once spent; within LIFETIME.refreshGraceMs a repeat gets `successor` (R-OA-16 (4a)). */
   readonly spentAt?: EpochMs
+  /** Only a private_key_jwt client's refresh record carries it; public records keep the original shape. */
+  readonly authMethod?: typeof CLIENT_AUTH.privateKeyJwt
 }
 export interface CodeRecord {
   readonly entryKey: EntryKey
@@ -446,6 +448,8 @@ export interface CodeRecord {
   readonly codeChallenge: string
   readonly audience: string
   readonly issuedAt: EpochMs
+  /** The CIMD document's declared method at issuance; absent on legacy/fake public records. */
+  readonly clientAuthMethod?: typeof CLIENT_AUTH.privateKeyJwt | typeof CLIENT_AUTH.none
 }
 /**
  * The OAuth token store (R-OA-05, R-OA-14, R-OA-16).
@@ -762,6 +766,10 @@ export interface ClientAuthentication {
   readonly method: typeof CLIENT_AUTH[keyof typeof CLIENT_AUTH]
   readonly clientId?: string
   readonly secret?: string
+  /** The compact JWT client assertion (private_key_jwt). Token material: never logged, never in a FailureKey. */
+  readonly assertion?: string
+  /** The client_assertion_type form value, when present. */
+  readonly assertionType?: string
 }
 
 /** What C-OAUTH hands a handler with one request. */
@@ -838,7 +846,7 @@ export declare const ARGUMENTS_STATUS: { readonly complete: "complete"; readonly
 export declare const AUTHORIZE_EXTENSION: { readonly agentIdParam: "agent_id" }
 export declare const BEARER_CHALLENGE: { readonly scheme: "Bearer"; readonly basicScheme: "Basic"; readonly params: readonly ["error", "error_description", "scope", "resource_metadata"]; readonly queryParameter: "access_token"; readonly queryClientSecret: "client_secret" }
 export declare const CIMD_LIMITS: { readonly maxBytes: 5120; readonly timeoutMs: number; readonly maxCacheMs: number; readonly cacheEntriesMax: number; readonly scheme: "https:"; readonly forbiddenAuthFields: readonly ["client_secret", "client_secret_expires_at"] }
-export declare const CLIENT_AUTH: { readonly basic: "client_secret_basic"; readonly post: "client_secret_post"; readonly none: "none" }
+export declare const CLIENT_AUTH: { readonly basic: "client_secret_basic"; readonly post: "client_secret_post"; readonly privateKeyJwt: "private_key_jwt"; readonly none: "none" }
 export declare const CONNECTED: { readonly listenResource: "dsh-agent://events" }
 export declare const CONNECTOR_STATUS: { readonly approvalPortInUse: "approval-port-in-use" }
 export declare const CONTRIBUTED_TYPE_PREFIX: "contributed:"
@@ -872,7 +880,7 @@ export declare const OAUTH_METADATA: {
     readonly grant_types_supported: readonly ["client_credentials", "authorization_code", "refresh_token"]
     readonly response_types_supported: readonly ["code"]
     readonly code_challenge_methods_supported: readonly ["S256"]
-    readonly token_endpoint_auth_methods_supported: readonly ["client_secret_basic", "client_secret_post", "none"]
+    readonly token_endpoint_auth_methods_supported: readonly ["client_secret_basic", "client_secret_post", "private_key_jwt", "none"]
     readonly client_id_metadata_document_supported: true
     readonly authorization_response_iss_parameter_supported: true
     readonly scopes_supported: readonly ["agent", "agent:pair"]

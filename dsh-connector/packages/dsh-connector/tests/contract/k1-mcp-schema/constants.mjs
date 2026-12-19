@@ -60,7 +60,7 @@ export const METADATA = Object.freeze({
   grantTypes: Object.freeze(['client_credentials', 'authorization_code', 'refresh_token']),
   responseTypes: Object.freeze(['code']),
   challengeMethods: Object.freeze(['S256']),
-  authMethods: Object.freeze(['client_secret_basic', 'client_secret_post', 'none']),
+  authMethods: Object.freeze(['client_secret_basic', 'client_secret_post', 'private_key_jwt', 'none']),
   asScopes: Object.freeze([SCOPE.full, SCOPE.pair]),
   /** RFC 9728 `bearer_methods_supported` (design §5.5 table). */
   bearerMethods: Object.freeze(['header']),

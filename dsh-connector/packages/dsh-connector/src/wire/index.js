@@ -42,7 +42,8 @@ import { createMcpEndpoint, createRequestGate } from '../mcp/http/index.js'
 import { HOSTNAME_WATCH } from '../mcp/http/constants.js'
 import { createBearerVerifier, createFailureLimiter, createTokenEndpoint, followRevocations, openOAuthTokenStore, originOf } from '../mcp/oauth/index.js'
 import {
-  approvalOriginFor, createApprovalHandler, createApprovalListener, createAuthorizationCodeGrant, createCimdFetcher, createRefreshTokenGrant,
+  approvalOriginFor, createApprovalHandler, createApprovalListener, createAuthorizationCodeGrant, createCimdFetcher,
+  createClientAssertionVerifier, createJwksFetcher, createRefreshTokenGrant,
 } from '../mcp/oauth-web/index.js'
 import { createCoreTools } from '../mcp/tools/index.js'
 import { createToolOverrides } from '../overrides/index.js'
@@ -279,11 +280,15 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
       approvalOrigin: (req, origin) => approvalOriginFor(origin, dshPort(), approvalPort()),
       now: Date.now, logger, addressOf,
     })
-    const grantDeps = Object.freeze({ store: oauthStore, tokens, pairs })
+    // One CIMD fetcher and one client-assertion verifier serve both the approval page and the token
+    // endpoint, so a private_key_jwt client's metadata and JWKS caches are shared across its grants.
+    const cimd = createCimdFetcher()
+    const assertions = createClientAssertionVerifier({ cimd, jwks: createJwksFetcher(), logger })
+    const grantDeps = Object.freeze({ store: oauthStore, tokens, pairs, assertions })
     tokenEndpoint.register(createAuthorizationCodeGrant(grantDeps))
     tokenEndpoint.register(createRefreshTokenGrant(grantDeps))
     const handler = createApprovalHandler({
-      gate, originOf, secure: facts.secure, cimd: createCimdFetcher(), tokens, pairs, store: oauthStore, limiter: failures,
+      gate, originOf, secure: facts.secure, cimd, tokens, pairs, store: oauthStore, limiter: failures,
       dshName: dshName.read, dshPort, approvalPort, pendingPerClient: () => limits().approvalPendingPerClient, now: Date.now, logger,
     })
     approval = createApprovalListener({

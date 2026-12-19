@@ -38,6 +38,15 @@ function isRegistrableRedirect(value) {
   return url.protocol === HOSTS.remoteScheme || (url.protocol === HOSTS.loopbackScheme && isLoopbackHostname(url.hostname))
 }
 
+/**
+ * A `private_key_jwt` client's key set URL: absolute `https:`, no fragment and no userinfo.
+ * Address checks (public host only, no redirects) belong to the JWKS fetch, as they do for CIMD.
+ */
+export function isJwksUri(value) {
+  const url = parse(value)
+  return url !== undefined && url.protocol === HOSTS.remoteScheme && isPlain(value, url) && url.hostname !== ''
+}
+
 const isNonEmptyString = (value) => typeof value === 'string' && value.trim() !== ''
 
 /**
@@ -50,12 +59,16 @@ export function documentProblem(doc, clientId) {
   if (!isNonEmptyString(clientNameOf(doc))) return CIMD_REFUSAL.clientNameMissing
   const redirects = redirectUrisOf(doc)
   if (!Array.isArray(redirects) || redirects.length === 0 || !redirects.every(isRegistrableRedirect)) return CIMD_REFUSAL.redirectUrisInvalid
-  // Browser clients are public (CIMD draft §4.1): no secret field, and no auth method but `none`
-  // (Fishball 2026-11-14, item 7: any other method, private_key_jwt included, is refused, because
-  // the two browser grants support `none` only).
+  // Browser clients are public (CIMD draft §4.1) or authenticate with private_key_jwt (the owner's
+  // option 1, 2026-12-19): never a shared secret. private_key_jwt requires a key set URL so the
+  // token endpoint can verify the client_assertion; any other method is refused as secret-bearing.
   const method = doc[CIMD_HTTP.authMethodField]
   const secretBearing = CIMD_LIMITS.forbiddenAuthFields.some((field) => Object.hasOwn(doc, field))
-  if (secretBearing || (method !== undefined && method !== CLIENT_AUTH.none)) return CIMD_REFUSAL.secretNotAllowed
+  if (secretBearing) return CIMD_REFUSAL.secretNotAllowed
+  if (method === CLIENT_AUTH.privateKeyJwt) {
+    return isJwksUri(doc[CIMD_HTTP.jwksUriField]) ? undefined : CIMD_REFUSAL.jwksUriInvalid
+  }
+  if (method !== undefined && method !== CLIENT_AUTH.none) return CIMD_REFUSAL.secretNotAllowed
   return undefined
 }
 
@@ -83,3 +96,9 @@ export const isLoopbackOnly = (registered) => registered.every((value) => isLoop
 /** The document's `client_name` and registered redirect URIs, by their field names. */
 export const clientNameOf = (doc) => doc[CIMD_HTTP.clientNameField]
 export const redirectUrisOf = (doc) => doc[CIMD_HTTP.redirectUrisField]
+/**
+ * The authentication method a CIMD document declares for its token requests: private_key_jwt when
+ * named, else the public none path (the document rule has already refused every other method).
+ */
+export const authMethodOf = (doc) =>
+  (doc[CIMD_HTTP.authMethodField] === CLIENT_AUTH.privateKeyJwt ? CLIENT_AUTH.privateKeyJwt : CLIENT_AUTH.none)

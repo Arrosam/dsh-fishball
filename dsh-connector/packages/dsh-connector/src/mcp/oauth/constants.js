@@ -15,8 +15,14 @@
 export const TOKEN_FORM = Object.freeze({
   mediaType: 'application/x-www-form-urlencoded',
   mediaTypeParameterSeparator: ';',
-  // The form's client fields (RFC 6749 §2.3.1, §3.2); `resource` is RFC 8707's.
-  fields: Object.freeze({ clientId: 'client_id', clientSecret: 'client_secret', resource: 'resource' }),
+  // The form's client fields (RFC 6749 §2.3.1, §3.2; RFC 7523 §2.2's assertion pair); `resource` is RFC 8707's.
+  fields: Object.freeze({
+    clientId: 'client_id',
+    clientSecret: 'client_secret',
+    clientAssertion: 'client_assertion',
+    clientAssertionType: 'client_assertion_type',
+    resource: 'resource',
+  }),
 })
 
 /** Request and response header names (Node delivers request header names in lower case). */
