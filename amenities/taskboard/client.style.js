@@ -88,7 +88,7 @@ window.__ModuleLoader__.load({
         ...toneRules([HOOK.stepState], STEP_TONE),
         ...toneRules([HOOK.projectState], PROJECT_TONE),
         // Only the tab's own native controls: DSH's Buttons keep their own focus style.
-        `${[S.toggle, S.link, S.groupToggle, S.select, S.quote, S.input, S.segment, S.count, S.pulseTile, S.zoneToggle, S.rowTitle, S.rowPath, S.currentQuote, S.tile, S.crumb, S.ancestor, S.folder, S.reveal, S.judgeMark, S.projectAvatar, S.projectName, S.projectOption, S.menuItem, S.sessionShortcut, S.archivedToggle].map((name) => `.${name}:focus-visible`).join(',')},.${S.root} summary:focus-visible{${focusRing}}`,
+        `${[S.toggle, S.link, S.groupToggle, S.select, S.quote, S.input, S.segment, S.count, S.pulseTile, S.zoneToggle, S.rowTitle, S.rowPath, S.currentQuote, S.tile, S.crumb, S.ancestor, S.folder, S.reveal, S.judgeMark, S.projectAvatar, S.projectName, S.projectOption, S.menuItem, S.sessionShortcut, S.archivedToggle, S.tileIconButton].map((name) => `.${name}:focus-visible`).join(',')},.${S.root} summary:focus-visible{${focusRing}}`,
         `.${S.screen}{display:flex;flex-direction:column;gap:12px;min-width:0;overflow-wrap:anywhere}`,
         `.${S.screen} :is(h3,p){margin:0}`,
         `.${S.heading}{margin:0;font:var(--dsw-font-s-strong-14);flex:1;min-width:0}`,
@@ -367,6 +367,12 @@ window.__ModuleLoader__.load({
         `.${S.tileArchived} .${S.tileHead} strong{color:var(--dsw-alias-label-secondary)}`,
         `.${S.sessionShortcut}{position:absolute;top:8px;inset-inline-end:8px;display:inline-grid;place-items:center;width:24px;height:24px;padding:0;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:${layer};color:var(--dsw-alias-label-secondary);cursor:pointer}`,
         `.${S.sessionShortcut}:hover{color:var(--dsw-alias-label-primary);border-color:${mix(accentVar, BOARD.mix.glowBorder, 'var(--dsw-alias-border-l2)')}}`,
+        // A Home tile icon is its change-icon trigger: an empty overlay over the tile icon keeps the tile
+        // markup (glyph inside the navigation button) intact while reserving the click and keyboard target.
+        `.${S.tileIconButton}{position:absolute;top:10px;inset-inline-start:10px;z-index:1;box-sizing:border-box;width:30px;height:30px;padding:0;border:1px solid transparent;border-radius:var(--dsw-radius-sm);background:transparent;cursor:pointer}`,
+        `.${S.tileIconButton}:hover{background:${mix(accentVar, BOARD.mix.hover)};border-color:${mix(accentVar, BOARD.mix.glowBorder, 'var(--dsw-alias-border-l2)')}}`,
+        `.${S.tilePicker}{grid-column:1;min-width:0;margin-top:4px;padding:6px 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:${layer}}`,
+        `.${S.tileWrap}>.${S.projectLine}{grid-column:1;min-width:0}`,
         `.${S.archivedSection}{display:grid;gap:6px;min-width:0}`,
         `.${S.archivedToggle}{align-self:flex-start;display:inline-flex;align-items:center;gap:4px;padding:3px 6px;border:0;border-radius:var(--dsw-radius-xs);background:none;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-strong-12);cursor:pointer}`,
         `.${S.archivedToggle}:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}`,
