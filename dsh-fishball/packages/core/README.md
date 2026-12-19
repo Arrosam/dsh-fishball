@@ -61,8 +61,10 @@ row; in a standalone DSH you install it yourself, last (see the [Fishball instal
   §34), and the one manager session with its persona, creator-only `own_schedule_*` tools, `message_user`
   (its one way to speak to the user on the Fishball page, §32), `ask_user` (question cards) and private
   Skills, plus the Project-session capability `fishballInstance.projectSessions`
-  (reserve/ensure/bind/brief, archive/unarchive, standing/archived, guarded coordinator message) and the
-  three role-setup ledgers (main, task, project). It provides `fishballInstance` (apiVersion 2) and
+  (reserve/ensure/bind/brief, archive/unarchive, standing/archived, guarded coordinator message; on a
+  real archived → unarchived transition unarchive queues one durable Project-lane record — the exact
+  nonblank owner instruction as a plugin-origin waking wake item, or with none one non-waking
+  `Project unarchived` notice) and the three role-setup ledgers (main, task, project). It provides `fishballInstance` (apiVersion 2) and
   `fishballStatus`.
 - `fishball-core-session` (`src/session/route.js`): `GET|POST /api/fishball/session`, the manager
   session the Fishball page opens; `GET /api/fishball/session?sessionId=<id>` is the read-only
@@ -174,7 +176,13 @@ taskboard manager fact for a non-Default task is queued on that Project's lane w
 `delivery: {projectId, taskId}` stamp (`taskId: null` for terminal project-level records) and never
 falls back to main; Default task facts resolve to main. A Project-session coordinator message
 (`origin: 'project-message'`, source `fishball-project-message`) wakes only that Project lane and is
-never treated as owner words or direct-reply/reportable input. Core derives each item's **origin** from the producer,
+never treated as owner words or direct-reply/reportable input. Core's unarchive input uses the same
+Project lane (source `fishball-core-project-sessions`, delivery `{projectId, taskId: null}`): a nonblank
+instruction is a waking plugin-origin record (`origin: 'plugin'`, `wake: true`, summary the exact text)
+delivered once after resume even with no live Agent — not a raw owner-sourced message or owner words —
+while a missing/blank instruction queues one non-waking context notice (`wake: false`, summary
+`Project unarchived`) that rides the next natural step; repeats while already unarchived queue nothing
+and the queue write is best effort. Core derives each item's **origin** from the producer,
 not the text, role or a caller-supplied class. There are three fixed behaviors:
 
 - **Ordinary** connector events, board follow-ups, reminders and plugin wakes
