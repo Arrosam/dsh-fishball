@@ -9,6 +9,7 @@ import { setImmediate } from 'node:timers/promises'
 import { WAKE_ORIGIN, wakeClassOf } from 'fishball-shared/wake-source'
 import { createScheduler } from '../../src/scheduler.js'
 import { createService } from '../../src/service.js'
+import { bindProjectRuntime } from '../../src/project-handoff.js'
 import { WORK_BRIEF } from '../work-brief.mjs'
 import { projectSessionsDouble, projectSessionsState } from '../ps1/fake-project-sessions.mjs'
 import { SESSION_STATE, START, STATUS, answer, json, memoryBoardStore } from '../v4-support.mjs'
@@ -140,6 +141,12 @@ export async function boardWorld(t, { stop = 'ok', release = 'ok', doc } = {}) {
     model: { has: async () => false }, now: () => at, limits: () => L11.caps,
   })
   controls.port = service.taskPort
+  // TB1 keeps service.js frozen: project-service/project-handoff resolve core through this module runtime.
+  bindProjectRuntime({
+    core: () => coreDouble.instance,
+    agents: () => ({ get: () => undefined }),
+    archivedIds: () => [...controls.ps1.archived],
+  })
   const commits = []
   store.onChange((after) => commits.push(after))
   let sessionOrdinal = 0

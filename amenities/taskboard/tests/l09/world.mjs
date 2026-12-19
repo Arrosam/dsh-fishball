@@ -10,6 +10,7 @@ import { setImmediate } from 'node:timers/promises'
 import { createScheduler } from '../../src/scheduler.js'
 import { createService } from '../../src/service.js'
 import { emptyDoc } from '../../src/store.js'
+import { bindProjectRuntime } from '../../src/project-handoff.js'
 import { WORK_BRIEF } from '../work-brief.mjs'
 import { projectSessionsDouble, projectSessionsState } from '../ps1/fake-project-sessions.mjs'
 import { SESSION_STATE, START, STATUS, answer, json, memoryBoardStore } from '../v4-support.mjs'
@@ -211,6 +212,13 @@ export async function openL09(t, { doc = emptyDoc(), state = createCoreState(), 
     model: { has: async () => false }, now: () => at, limits: () => L09.caps,
   })
   state.port = service.taskPort
+  // TB1 keeps service.js frozen: project-service/project-handoff resolve core through this module runtime.
+  state.projectArchived ??= new Set()
+  bindProjectRuntime({
+    core: () => core.instance,
+    agents: () => ({ get: () => undefined }),
+    archivedIds: () => [...state.projectArchived],
+  })
 
   const flush = async (yields = 20) => { for (let i = 0; i < yields; i += 1) await setImmediate() }
   const findTask = (taskId) => store.read().tasks.find((task) => task.id === taskId)
