@@ -62,6 +62,36 @@ window.__ModuleLoader__.load({
           outcome.retry ? button(t('retry'), () => outcome.retry(), { variant: BOARD.variant.outline, disabled, [HOOK.action]: BOARD.action.retryProject }) : null)
         : null)
 
+      /**
+       * The icon-picker state of one Project: opening/closing with focus return to its trigger, and the single
+       * owner project-icon write. Callers pass the write their surface uses so a refusal shares its line and
+       * Retry with other writes there. The trigger is a sibling of a navigable tile, never nested in it.
+       */
+      function useProjectIconPicker(project, write) {
+        const [open, setOpen] = React.useState(false)
+        const pickerId = React.useId()
+        const triggerRef = React.useRef(null)
+        const choose = async (icon) => {
+          if (write.busy) return
+          await write.send({ path: BOARD.route.projectIcon, payload: { projectId: project.id, icon } })
+        }
+        const close = () => { setOpen(false); triggerRef.current?.focus?.({ preventScroll: true }) }
+        const toggle = () => { if (open) close(); else setOpen(true) }
+        return { open, pickerId, triggerRef, choose, close, toggle }
+      }
+
+      /** The six built-in Project icons: shared by the Project strip and each Home tile. */
+      function ProjectIconPicker({ t, project, pickerId, busy, onChoose, className }) {
+        const iconId = projectIconOf(project.icon)
+        return h('div', { id: pickerId, className: classes(S.projectPicker, S.enter, className), role: 'group', 'aria-label': t('projectIconPicker'), [HOOK.projectPicker]: true },
+          h('span', { className: S.subheading }, t('projectIconPicker')),
+          h('div', { className: S.projectOptions }, BOARD.projectIcons.ids.map((id) => native({
+            key: id, className: S.projectOption, 'aria-label': t('projectIconOption', { name: t('projectIcon.' + id) }),
+            'aria-pressed': iconId === id, [HOOK.iconOption]: id, [HOOK.action]: BOARD.action.selectIcon, disabled: busy,
+            onClick: () => { onChoose(id) },
+          }, h(ProjectIcon, { icon: id, size: BOARD.projectIcons.pickerPx }), h('span', null, t('projectIcon.' + id))))))
+      }
+
       /** Archive confirmation: short operation summary, Cancel and primary Archive project; Escape/Cancel closes. */
       function ArchiveDialog({ t, project, onConfirm, onCancel, busy, titleId }) {
         const ref = React.useRef(null)
@@ -89,7 +119,6 @@ window.__ModuleLoader__.load({
         const state = projectStateOf(project, board.defaultProjectId)
         const iconId = projectIconOf(project.icon)
         const iconLabel = t('projectIcon.' + iconId)
-        const [pickerOpen, setPickerOpen] = React.useState(false)
         const [menuOpen, setMenuOpen] = React.useState(false)
         const [archiveOpen, setArchiveOpen] = React.useState(false)
         const [editingName, setEditingName] = React.useState(false)
@@ -99,14 +128,14 @@ window.__ModuleLoader__.load({
         const [instruction, setInstruction] = React.useState('')
         const [opening, setOpening] = React.useState(false)
         const write = useProjectWrite(t)
+        const iconPicker = useProjectIconPicker(project, write)
+        const pickerOpen = iconPicker.open
         const titleRef = React.useRef(null)
-        const avatarRef = React.useRef(null)
         const menuRef = React.useRef(null)
         const nameInputRef = React.useRef(null)
         const briefFirstRef = React.useRef(null)
         const pendingFocus = React.useRef(false)
         const hadPreview = React.useRef(false)
-        const pickerId = React.useId()
         const menuId = React.useId()
         const briefId = React.useId()
         const archiveTitleId = React.useId()
@@ -162,10 +191,6 @@ window.__ModuleLoader__.load({
             after: () => { pendingFocus.current = true; setEditingName(false) },
           })
         }
-        const chooseIcon = async (icon) => {
-          if (write.busy) return
-          await write.send({ path: BOARD.route.projectIcon, payload: { projectId: project.id, icon } })
-        }
         const openSession = async () => {
           if (opening) return
           setOpening(true)
@@ -201,20 +226,19 @@ window.__ModuleLoader__.load({
           })
         }
         const askDelete = () => { setMenuOpen(false); write.clear(); void deletion?.ask?.() }
-        const closePicker = () => { setPickerOpen(false); avatarRef.current?.focus?.({ preventScroll: true }) }
         const closeMenu = () => { setMenuOpen(false); menuRef.current?.querySelector?.('button')?.focus?.({ preventScroll: true }) }
         const onKeyDown = (event) => {
           if (event.key !== BOARD.key.escape) return
           if (editingName) { event.preventDefault(); event.stopPropagation(); cancelEditName() }
           else if (briefOpen) { event.preventDefault(); event.stopPropagation(); setBriefOpen(false); rootRef?.current?.querySelector?.(`[${HOOK.action}="${BOARD.action.startWithBrief}"]`)?.focus?.({ preventScroll: true }) }
           else if (menuOpen) { event.preventDefault(); event.stopPropagation(); closeMenu() }
-          else if (pickerOpen) { event.preventDefault(); event.stopPropagation(); closePicker() }
+          else if (pickerOpen) { event.preventDefault(); event.stopPropagation(); iconPicker.close() }
         }
 
         const avatar = native({
-          ref: avatarRef, className: S.projectAvatar, [HOOK.projectAvatar]: project.id, [HOOK.action]: BOARD.action.changeIcon,
-          'aria-label': t('changeProjectIcon', { icon: iconLabel }), 'aria-expanded': pickerOpen, 'aria-controls': pickerId,
-          onClick: () => setPickerOpen((open) => !open),
+          ref: iconPicker.triggerRef, className: S.projectAvatar, [HOOK.projectAvatar]: project.id, [HOOK.action]: BOARD.action.changeIcon,
+          'aria-label': t('changeProjectIcon', { icon: iconLabel }), 'aria-expanded': pickerOpen, 'aria-controls': iconPicker.pickerId,
+          onClick: iconPicker.toggle,
         }, h(ProjectIcon, { icon: project.icon, size: BOARD.projectIcons.avatarPx }))
         const nameControl = editingName
           ? h('form', { className: S.projectRename, onSubmit: submitName, noValidate: true },
@@ -234,17 +258,11 @@ window.__ModuleLoader__.load({
             'aria-label': t('renameProjectOf', { name: project.name }), title: t('renameProject'), onClick: startEditName,
           }, project.name)
         const stateChip = state ? h('span', { className: S.projectState, [HOOK.projectState]: state }, t('projectState.' + state)) : null
-        const changeButton = button(t('changeIcon'), () => setPickerOpen((open) => !open), {
-          key: 'change-icon', variant: BOARD.variant.outline, 'aria-expanded': pickerOpen, 'aria-controls': pickerId, [HOOK.action]: BOARD.action.changeIcon,
+        const changeButton = button(t('changeIcon'), iconPicker.toggle, {
+          key: 'change-icon', variant: BOARD.variant.outline, 'aria-expanded': pickerOpen, 'aria-controls': iconPicker.pickerId, [HOOK.action]: BOARD.action.changeIcon,
         })
         const picker = pickerOpen
-          ? h('div', { id: pickerId, className: classes(S.projectPicker, S.enter), role: 'group', 'aria-label': t('projectIconPicker'), [HOOK.projectPicker]: true },
-            h('span', { className: S.subheading }, t('projectIconPicker')),
-            h('div', { className: S.projectOptions }, BOARD.projectIcons.ids.map((id) => native({
-              key: id, className: S.projectOption, 'aria-label': t('projectIconOption', { name: t('projectIcon.' + id) }),
-              'aria-pressed': iconId === id, [HOOK.iconOption]: id, [HOOK.action]: BOARD.action.selectIcon, disabled: write.busy,
-              onClick: () => { void chooseIcon(id) },
-            }, h(ProjectIcon, { icon: id, size: BOARD.projectIcons.pickerPx }), h('span', null, t('projectIcon.' + id))))))
+          ? h(ProjectIconPicker, { t, project, pickerId: iconPicker.pickerId, busy: write.busy, onChoose: (icon) => { void iconPicker.choose(icon) } })
           : null
         const line = h(ProjectLine, { t, outcome: write.outcome, disabled: write.busy })
 
@@ -312,7 +330,7 @@ window.__ModuleLoader__.load({
           archiveOpen ? h(ArchiveDialog, { t, project, titleId: archiveTitleId, busy: write.busy, onConfirm: () => { void confirmArchive() }, onCancel: () => setArchiveOpen(false) }) : null)
       }
 
-      return { ProjectHeader }
+      return { ProjectHeader, ProjectIconPicker, ProjectLine, useProjectWrite, useProjectIconPicker }
     }
     return { part }
   },

@@ -8,12 +8,13 @@ window.__ModuleLoader__.load({
   factory() {
     function part({
       React, h, ui, BOARD, en, zh, S, HOOK, css, list, marked, request, useLanguage, useWrite, isOpen, openOf, statuses,
-      openStatusesOf, statusText, classes, joinText, countLabel, projectTarget, button, iconButton, native, Notice, Empty,
+      openStatusesOf, statusText, classes, joinText, countLabel, button, iconButton, native, Notice, Empty,
       Section, Fish, SessionList, runningOf, liveState, countText, tallyText, ProjectIcon, canOpenProjectSession,
       openProjectSessionOf, projectOpenError, chevron, disclosure, Root, createFeed,
       useFeed, Corner, Screen, BoardPane, usePlaces, FlowIcon, TaskFlow, ProcedureLibrary, draftOf,
       ProcedureEditorScreen, needsOf, taskDecision, useQuote, Summary, StatusSections, FolderRows,
       ProjectDeleteDialog, useProjectDelete, ProjectHeader,
+      projectIconOf, useProjectWrite, useProjectIconPicker, ProjectIconPicker, ProjectLine,
     }) {
       const { IconChecklistOutlineRegular, IconCloseOutlineRegular, IconSettingsOutlineRegular, IconChevronRightOutlineRegular } = ui
       /** All statuses' total in a computed counts object. */
@@ -105,17 +106,28 @@ window.__ModuleLoader__.load({
 
       /**
        * A Project tile: its SVG icon and name, a needs badge, its open counts (dot and number) and its child folders
-       * on one quiet line. An archived tile (Home's Archived disclosure) shows only its icon/name. The session
-       * shortcut is a sibling button, never nested in the tile's navigation button; it opens a verified lookup.
+       * on one quiet line. An archived tile (the Home Archived disclosure) shows only its icon/name. The session
+       * shortcut and icon-picker trigger are sibling buttons, never nested in the navigation button; the shortcut
+       * opens a verified lookup and the trigger opens the shared six-icon picker.
        */
       function ProjectTile({ view, view: { t }, project, needs, counts, archived = false, shortcut = false }) {
         const children = archived ? [] : view.forest.children(project.id).filter((child) => child.archived !== true)
         const shown = archived ? [] : openStatusesOf(counts)
         const label = archived ? project.name
           : joinText(project.name, totalOf(counts) > 0 ? tallyText(t, counts) : null, needs > 0 ? countLabel(t('needsYou'), needs) : null, children.map((child) => child.name).join(BOARD.listSeparator))
-        return h('li', { className: classes(S.tileWrap, shortcut && S.hasShortcut) },
+        const write = useProjectWrite(t)
+        const iconPicker = useProjectIconPicker(project, write)
+        const iconLabel = t('projectIcon.' + projectIconOf(project.icon))
+        const onKeyDown = (event) => {
+          if (!iconPicker.open || event.key !== BOARD.key.escape) return
+          event.preventDefault(); event.stopPropagation(); iconPicker.close()
+        }
+        const onTileClick = (event) => {
+          if (event.target === event.currentTarget || event.target.closest?.('.' + S.tile)) view.navigate(project.id)
+        }
+        return h('li', { className: classes(S.tileWrap, shortcut && S.hasShortcut), [HOOK.project]: project.id, onClick: onTileClick, onKeyDown },
           native({
-            className: classes(S.tile, archived && S.tileArchived), ...projectTarget(view, project),
+            className: classes(S.tile, archived && S.tileArchived),
             [HOOK.completed]: !archived && totalOf(counts) > 0 && openOf(counts) === 0 ? true : undefined,
             [HOOK.archivedProject]: archived ? project.id : undefined, 'aria-label': label,
           },
@@ -125,11 +137,20 @@ window.__ModuleLoader__.load({
             ? h('span', { className: S.tileCounts }, shown.map((status) => h('span', { key: status, className: S.count, [HOOK.count]: status, title: countText(t, status, counts[status]) }, h('strong', null, counts[status]))))
             : h('span', { className: S.tally }, tallyText(t, counts)),
           !archived && children.length > 0 ? h('span', { className: S.tileSub }, children.map((child) => child.name).join(BOARD.textSeparator)) : null),
+          native({
+            ref: iconPicker.triggerRef, className: S.tileIconButton, [HOOK.tileIcon]: project.id, [HOOK.action]: BOARD.action.changeIcon,
+            'aria-label': t('changeProjectIconOf', { name: project.name, icon: iconLabel }), 'aria-expanded': iconPicker.open, 'aria-controls': iconPicker.pickerId,
+            onClick: iconPicker.toggle,
+          }),
           shortcut ? native({
             className: S.sessionShortcut, 'aria-label': t('openProjectSessionOf', { name: project.name }), title: t('openProjectSession'),
             [HOOK.homeSession]: project.id, [HOOK.action]: BOARD.action.openProjectSession,
             onClick: (event) => { event.stopPropagation(); void view.openProjectSession(project) },
-          }, h(IconChevronRightOutlineRegular, { size: BOARD.smallIcon })) : null)
+          }, h(IconChevronRightOutlineRegular, { size: BOARD.smallIcon })) : null,
+          iconPicker.open ? h(ProjectIconPicker, {
+            t, project, pickerId: iconPicker.pickerId, busy: write.busy, onChoose: (icon) => { void iconPicker.choose(icon) }, className: S.tilePicker,
+          }) : null,
+          h(ProjectLine, { t, outcome: write.outcome, disabled: write.busy }))
       }
 
       /**
