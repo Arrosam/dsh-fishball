@@ -60,7 +60,8 @@ export const REMOVED = Object.freeze({
  * with the v4 creation line, which teaches blocked with a dependency hook (BOARD NTW.guide.names).
  */
 export const GUIDE_V3 = Object.freeze({
-  projects: 'Create a Project for a group of independent tasks. List Projects to find an ID or exact path; omit project to add to Default.',
+  // TB2a: main is the overall coordinator and root Project session for Default Project; main's guide says so.
+  projects: 'As main you are the overall coordinator and the root Project session for Default Project.',
   /** The removed task-tree words; "in progress" (the status in plain English, v4's watching sentence) is not the removed progress. */
   gone: Object.freeze([/subtask/i, /parentId/, /(?<!\bin )\bprogress\b/i, /\bchildren\b/i]),
 })

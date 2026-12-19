@@ -264,7 +264,9 @@ a01Row('A01-R3', 'mixed batch', 'one call into a Project given by its exact path
     workItem('waits on the watch', { status: STATUS.blocked, block: { reason: 'fbtest waits for the watch', hook: { kind: 'dependency', item: 1 } } }),
   ]
   const before = await observe(tb)
-  const created = assertShape(await tb.ok(TOOL.add, { project: project.project_path, tasks: items.map((i) => i.task) }), 3)
+  // TB2a: adding into a non-Default Project is the Project session's own write (main is pinned to Default).
+  const projectSession = await tb.projectSession(project.id)
+  const created = assertShape(await tb.ok(TOOL.add, { project: project.project_path, tasks: items.map((i) => i.task) }, projectSession), 3)
   assert.deepEqual(created.map((c) => c.project_id), [project.id, project.id, project.id], 'all in the Project: ' + json(created))
   const cards = await assertHandedOff(tb, before.creates, created)
   const [work, watch, dependent] = created.map((c) => cards.get(c.id))
@@ -369,12 +371,13 @@ a01Row('A01-R7', 'fields', 'a watching item\'s title ' + TITLES.map(([l, , ok]) 
 })
 
 // ================================================================= R6: an unknown project, then a retry
-a01Row('A01-R8', 'unknown project', 'a watching item into a well-formed unknown Project ID or an unknown path is PROJECT_NOT_FOUND: no card, no create, no hook, no subagent; the retry with a valid Project ID makes exactly one card in it, one create call and one binding', async (tb) => {
+a01Row('A01-R8', 'unknown project', '(TB2a) a watching item through main into a well-formed unknown Project ID or path is refused project-not-owned (main is pinned to Default); the retry through the owning Project session with the valid Project ID makes exactly one card in it, one create call and one binding', async (tb) => {
   const it = watchItem('project retry', { note: 'fbtest reaction ' + unique() })
-  await inputs([['unknown ID', PROJECT.missingId], ['unknown path', FIXTURE.name('a01 nowhere') + PROJECT.separator + FIXTURE.name('child')]], (label, project) => refusedAdd(tb, [it.task], (out) => refusedWith(out, PROJECT.code.notFound), project))
+  await inputs([['unknown ID', PROJECT.missingId], ['unknown path', FIXTURE.name('a01 nowhere') + PROJECT.separator + FIXTURE.name('child')]], (label, project) => refusedAdd(tb, [it.task], (out) => refusedWith(out, PROJECT.code.notOwned), project))
   const project = await tb.createProject(FIXTURE.name('a01 retry'))
   const before = await observe(tb)
-  const created = assertShape(await tb.ok(TOOL.add, { project: project.id, tasks: [it.task] }), 1)
+  const projectSession = await tb.projectSession(project.id)
+  const created = assertShape(await tb.ok(TOOL.add, { project: project.id, tasks: [it.task] }, projectSession), 1)
   assert.equal(created[0].project_id, project.id, json(created))
   await assertHandedOff(tb, before.creates, created)
   const after = await observe(tb)
@@ -384,54 +387,40 @@ a01Row('A01-R8', 'unknown project', 'a watching item into a well-formed unknown 
 })
 
 // ================================================================= R7: write_watch_hook no longer creates tasks
-a01Row('A01-R9', 'write_watch_hook task refused', 'taskboard_write_watch_hook with task {title} / {} / {title, note, procedure} / {title} and sourceTaskId is invalid-input on "task", task with taskId is invalid-input, sourceTaskId without taskId is invalid-input on sourceTaskId, taskId of a work task is TASK_KIND_WATCHING with a hint naming taskboard_add; each before any subagent starts (no start, no child call although an output is ready) and with nothing written', async (tb) => {
-  const work = await tb.addOne(FIXTURE.title('a01 source'))
-  const watching = await addWatching(tb, 'a01 existing')
+a01Row('A01-R9', 'write_watch_hook task refused', '(TB2a) main has no taskboard_write_watch_hook tool; the Project role exposes it only as a refusal that answers project-not-allowed before any subagent starts, with nothing written, no task created and no hook saved', async (tb) => {
+  assert.equal((await tb.call('visibleTools', { sessionId: tb.manager, names: [TOOL.writeWatchHook] }))[TOOL.writeWatchHook], false, 'main has no taskboard_write_watch_hook')
+  const project = await tb.createProject(FIXTURE.name('a01 hook refusal'))
+  const session = await tb.projectSession(project.id)
   const task = { title: FIXTURE.title('a01 never created') }
-  await inputs([
-    ['task {title}', { task }, A01.taskField],
-    ['task {}', { task: {} }, A01.taskField],
-    ['task {title, note, procedure}', { task: { ...task, note: 'fbtest reaction', procedure: { name: 'fbtest p', stages: [{ steps: [{ name: 'R' }] }] } } }, A01.taskField],
-    ['task {title} with sourceTaskId', { task, sourceTaskId: work }, A01.taskField],
-    ['task with taskId', { task, taskId: watching }, undefined],
-    ['sourceTaskId without taskId', { sourceTaskId: work }, A01.sourceField],
-    ['taskId of a work task', { taskId: work }, undefined, CODE.taskKindWatching],
-  ], async (label, args, field, code = CODE.invalidInput) => {
+  for (const args of [{ task }, { task: {}, taskId: 'x' }, { sourceTaskId: 'wh_fbtest' }]) {
     const before = await observe(tb)
-    const out = await writeHook(tb, args, WATCH.armedOutput('fbtest a01 never used'))
-    refusedWith(out, code, field)
-    // A01: a watching task is created by taskboard_add, so the kind refusal points there.
-    if (code === CODE.taskKindWatching) assert.ok(String(out.hint ?? '').includes(A01.addTool), 'the hint names taskboard_add: ' + json(out))
-    await assertUnchanged(tb, before, label)
+    const out = await tb.tool(TOOL.writeWatchHook, { instruction: A01.instruction, ...args }, session)
+    refusedWith(out, PROJECT.code.notAllowed)
+    await assertUnchanged(tb, before, 'Project write_watch_hook refusal')
     assert.equal((await tb.read()).tasks.some((t) => t.title === task.title), false, 'no task created')
-  })
-  assertUnarmed(await tb.task(watching), 'the existing watching card is untouched')
+  }
 })
 
 // ================================================================= R7 state transitions: created unarmed → (A02) main cannot arm
 // Updated, A02 (a watching task arms only its own watch, 2026-12-19): main's write_watch_hook {taskId} and its update
 // {status watching, watch {hookId}} no longer arm a card; only the card's own task Session does (a02-watch-own).
-a01Row('A01-R10', 'main cannot arm a created card', '(updated, A02) a card created by taskboard_add (unarmed) is NOT armed by main: write_watch_hook {instruction, taskId} and {taskId, sourceTaskId} are task-not-owned before any subagent starts (no start, no child call, no hook, nothing written); neither target still saves a definition only (a start, no task changed); taskboard_update {status watching, watch {hookId}} with that saved definition is task-not-owned, nothing written; the card stays unarmed with its reaction note', async (tb) => {
+a01Row('A01-R10', 'main cannot arm a created card', '(updated, A02/TB2a) a card created by taskboard_add (unarmed) is NOT armed by main: main has no write_watch_hook, and taskboard_update {status watching, watch {hookId}} is refused task-not-owned before any change; the card stays unarmed with its reaction note; the Project refusal for write_watch_hook changes nothing', async (tb) => {
   const note = 'fbtest a01 reaction ' + unique()
   const id = await addWatching(tb, 'arm by id', { note })
   const source = await tb.addOne(FIXTURE.title('a01 done source'))
-  await inputs([
-    ['taskId', { taskId: id }, WATCH.armedOutput('fbtest a01 arm hook')],
-    ['taskId and sourceTaskId', { taskId: id, sourceTaskId: source }, WATCH.doneOutput('fbtest a01 done hook')],
-  ], async (label, args, output) => {
+  assert.equal((await tb.call('visibleTools', { sessionId: tb.manager, names: [TOOL.writeWatchHook] }))[TOOL.writeWatchHook], false, 'main has no write_watch_hook')
+  for (const watch of [{ hookId: WATCH.hookPrefix + 'fbtest-a01' }, { hookId: WATCH.hookPrefix + 'fbtest-a01', taskId: source }]) {
     const before = await observe(tb)
-    refusedWith(await writeHook(tb, args, output), A01.notOwned)
-    await assertUnchanged(tb, before, label)
-  })
-  let before = await observe(tb)
-  const saved = await writeHook(tb, {}, WATCH.armedOutput('fbtest a01 saved hook'))
-  assert.equal(saved?.ok, true, json(saved))
-  assert.equal(saved.task, undefined, 'no task: ' + json(saved))
-  const after = await observe(tb)
-  assert.deepEqual([after.tasks, after.starts, after.hooks.includes(saved.hook.id)], [before.tasks, before.starts + 1, true], 'a definition only')
-  before = await observe(tb)
-  refusedWith(await tb.tool(TOOL.update, { id, status: STATUS.watching, watch: { hookId: saved.hook.id } }), A01.notOwned)
-  await assertUnchanged(tb, before, 'arming by a saved hook')
+    refusedWith(await tb.tool(TOOL.update, { id, status: STATUS.watching, watch }), A01.notOwned)
+    await assertUnchanged(tb, before, 'main update arm')
+  }
+  const project = await tb.createProject(FIXTURE.name('a01 arm refusal'))
+  const session = await tb.projectSession(project.id)
+  await tb.call('fakeWatchOutput', { output: WATCH.armedOutput('fbtest a01 never used') })
+  const before = await observe(tb)
+  const out = await tb.tool(TOOL.writeWatchHook, { instruction: A01.instruction, taskId: id }, session)
+  refusedWith(out, PROJECT.code.notAllowed)
+  await assertUnchanged(tb, before, 'Project write_watch_hook refusal')
   const card = await tb.task(id)
   assertUnarmed(card, 'after every refused arm')
   assert.deepEqual([card.kind, card.status, card.note], [KIND.watching, STATUS.watching, note], json(card))

@@ -544,28 +544,14 @@ row(world, 'A02-2', 'nobody else arms A', 'DT: B (own Session) without taskId an
     ['B with A\'s taskId', () => ownTool(tb, B.session, A02.tool, { taskId: A.id, hook: timer(DATA.minuteMs) }), A02.code.notOwned],
     ['B forcing main\'s update with A\'s hookId', () => tb.call('tool', { sessionId: tb.manager, name: TOOL.update, args: { id: A.id, status: SYS_STATUS.watching, watch: { hookId: card.watch.hookId } }, asSessionId: B.session }), A02.code.notManager],
     ['main\'s update with A\'s hookId', () => tb.call('tool', { sessionId: tb.manager, name: TOOL.update, args: { id: A.id, status: SYS_STATUS.watching, watch: { hookId: card.watch.hookId } } }), A02.code.notOwned],
-    ['main\'s write_watch_hook {taskId A}', () => tb.call('tool', { sessionId: tb.manager, name: TOOL.writeWatchHook, args: { instruction: DATA.instruction, taskId: A.id } }), A02.code.notOwned],
   ], async (label, call, code) => {
     refusedOut(await call(), code)
     assert.equal(await storedArm(tb, A.id), keep, 'A\'s version, watch id, dueAt and the definitions unchanged')
   })
   assert.equal(await children(), calls, 'no write_watch_hook subagent ran')
   assert.equal((await storedCard(tb, B.id)).watch?.state ?? null, null, 'B is unarmed')
-
-  const work = await tb.addBlocked(FIXTURE.title('a02 work'))
-  await inputs([
-    ['a work card', { instruction: DATA.instruction, taskId: work }, A02.code.kindWatching],
-    ['an unknown id', { instruction: DATA.instruction, taskId: DATA.unknownTask }, A02.code.notFound],
-  ], async (label, args, code) => {
-    assertRefusal(await tb.tool(TOOL.writeWatchHook, args), code)
-    assert.equal(await children(), calls, 'no subagent ran')
-  })
-  const tasks = json((await tb.storedBoard()).tasks.map(({ id, version, watch }) => ({ id, version, watch })))
-  const saved = await tb.ok(TOOL.writeWatchHook, { instruction: DATA.instruction })
-  assert.ok(String(saved.hook?.id).startsWith(A02.hookPrefix), 'a definition: ' + json(saved))
-  const after = await tb.storedBoard()
-  assert.ok(after.watchHooks.some((h) => h.id === saved.hook.id), 'saved')
-  assert.equal(json(after.tasks.map(({ id, version, watch }) => ({ id, version, watch }))), tasks, 'no card changed')
+  // TB2a: main has no taskboard_write_watch_hook at all; the service's save-only check is covered by A02-U2.
+  assert.equal((await tb.call('visibleTools', { sessionId: tb.manager, names: [TOOL.writeWatchHook] }))[TOOL.writeWatchHook], false, 'main has no write_watch_hook')
 })
 
 row(world, 'A02-3', 'replace', 'ST armed → armed: A replaces with delayMs 0 and with an already past instant: refused, nothing written, the original arm stays; then a future instant: exactly one current arm (new id, kind time, dueAt that instant)', async (tb) => {

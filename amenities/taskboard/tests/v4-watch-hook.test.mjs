@@ -14,7 +14,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { inputs, row } from './system/cases.mjs'
-import { CODE as SYS_CODE, TOOL } from './system/constants.mjs'
+import { CODE as SYS_CODE, PROJECT, TOOL } from './system/constants.mjs'
 import { sharedWorld } from './system/world.mjs'
 import { withBrief } from './work-brief.mjs'
 import { registerPrompt } from '../src/prompt.js'
@@ -39,14 +39,20 @@ async function armedWatching(tb, label, output = ARMED(label), { sourceTaskId } 
   const out = await tb.rearmByHook(id, { output, sourceTaskId })
   return { id, out }
 }
-/** A02: main's write_watch_hook (args, output) is refused task-not-owned before the subagent starts and saves nothing. */
-async function notOwned(tb, args, output) {
+/** TB2a: main has no write_watch_hook; a Project-role call is only a project-not-allowed refusal before any child or write. */
+async function projectRefusesWriteHook(tb, session, args, output) {
+  if (output !== undefined) await tb.call('fakeWatchOutput', { output })
   const [before, callsBefore] = [await tb.read(), await calls(tb)]
-  const out = await write(tb, args, output)
-  assert.deepEqual([out?.ok, out?.code], [false, SYS_CODE.taskNotOwned], json(out))
+  const out = await tb.tool(TOOL.writeWatchHook, { instruction: INSTRUCTION, ...args }, session)
+  assert.deepEqual([out?.ok, out?.code], [false, PROJECT.code.notAllowed], json(out))
   const after = await tb.read()
   assert.deepEqual([after.revision, await calls(tb), after.watchHooks.length], [before.revision, callsBefore, before.watchHooks.length], 'no subagent, no revision, no hook')
   return out
+}
+async function projectRefusalSession(tb, label) {
+  assert.equal((await tb.call('visibleTools', { sessionId: tb.manager, names: [TOOL.writeWatchHook] }))[TOOL.writeWatchHook], false, 'main has no write_watch_hook')
+  const project = await tb.createProject('fbtest v4 watch refusal ' + label + ' ' + Date.now().toString(36))
+  return tb.projectSession(project.id)
 }
 /** The arm a created watching task carries (README §2.1; LEAD). */
 function assertArmed(task, hook, label) {
@@ -56,28 +62,24 @@ function assertArmed(task, hook, label) {
   assert.deepEqual([w.hookId, w.title, w.kind, w.state, typeof w.armedAt], [hook.id, hook.title, hook.kind, WATCH_STATE.armed, 'number'], label + ': ' + json(w))
 }
 
-row(world, 'TB4-WH-ST-01', 'arm a created card refused', '(updated, A01, A02) a card created by taskboard_add {kind watching, status watching, note, procedure} is NOT armed by main\'s write_watch_hook {instruction, taskId}: task-not-owned before the subagent starts, no revision, no hook, the card unarmed with its note and its procedure unopened', async (tb) => {
+row(world, 'TB4-WH-ST-01', 'arm a created card refused', '(TB2a) main has no write_watch_hook; a Project-role refusal is project-not-allowed before the subagent starts with no revision, no hook; the taskboard_add watching card stays unarmed with its note and its procedure unopened', async (tb) => {
   const id = await addWatching(tb, 'create', { note: 'fbtest then follow up', procedure: PROCEDURE([['R']]) })
-  await notOwned(tb, { taskId: id }, ARMED('create'))
+  const session = await projectRefusalSession(tb, 'st01')
+  await projectRefusesWriteHook(tb, session, { taskId: id }, ARMED('create'))
   const task = await tb.task(id)
   assert.deepEqual([task.kind, task.status, task.watch ?? null, task.note], [KIND.watching, STATUS.watching, null, 'fbtest then follow up'], json(task))
   assert.deepEqual(stepsOf(task).map((s) => s.status), ['pending'], 'the reaction procedure is unopened')
 })
 
-row(world, 'TB4-WH-ST-02', 're-arm refused and neither', '(updated, A02) with taskId of an armed watching task: task-not-owned before the subagent, the arm kept; with neither: only a saved definition (no task created or changed); a taskDone hook with taskId and sourceTaskId: task-not-owned, nothing saved', async (tb) => {
+row(world, 'TB4-WH-ST-02', 're-arm refused and neither', '(TB2a) main has no write_watch_hook; a Project-role refusal with the armed taskId or sourceTaskId is project-not-allowed, saves nothing and keeps the arm; the watching card stays unarmed where it was', async (tb) => {
   const { id } = await armedWatching(tb, 'rearm', ARMED('rearm a'))
   const arm = (await tb.task(id)).watch
-  await notOwned(tb, { taskId: id }, ARMED('rearm b'))
+  const session = await projectRefusalSession(tb, 'st02')
+  await projectRefusesWriteHook(tb, session, { taskId: id }, ARMED('rearm b'))
   assert.deepEqual((await tb.task(id)).watch, arm, 'the arm is kept')
-  const saved = await tb.read()
-  const only = await write(tb, {}, ARMED('neither'))
-  assert.equal(only?.ok, true, json(only))
-  assert.equal(only.task, undefined, 'no task: ' + json(only))
-  const after = await tb.read()
-  assert.deepEqual([after.tasks.map((t) => [t.id, t.version]), after.watchHooks.some((h) => h.id === only.hook.id)], [saved.tasks.map((t) => [t.id, t.version]), true])
   const source = await tb.addOne(title('source'))
   const onDone = await addWatching(tb, 'on done')
-  await notOwned(tb, { taskId: onDone, sourceTaskId: source }, HOOK_DEF.taskDone(title('done hook')))
+  await projectRefusesWriteHook(tb, session, { taskId: onDone, sourceTaskId: source }, HOOK_DEF.taskDone(title('done hook')))
   assert.equal((await tb.task(onDone)).watch ?? null, null, 'still unarmed')
 })
 
@@ -93,12 +95,9 @@ row(world, 'TB4-WH-EP-01', 'arguments first', 'refused before the subagent start
     ['empty title', { task: { title: '' } }, CODE.invalidInput],
     ['unknown task key', { task: { title: title('key'), status: STATUS.inProgress } }, CODE.invalidInput],
   ]
-  await tb.call('fakeWatchOutput', { output: ARMED('never used') })
-  await inputs(CASES, async (label, args, code) => {
-    const [before, callsBefore] = [await tb.read(), await calls(tb)]
-    const out = await tb.tool(TOOL.writeWatchHook, { instruction: INSTRUCTION, ...args })
-    assert.deepEqual([out?.ok, out?.code], [false, code], json(out))
-    assert.deepEqual([(await tb.read()).revision, await calls(tb)], [before.revision, callsBefore], 'no subagent, no revision')
+  const session = await projectRefusalSession(tb, 'ep01')
+  await inputs(CASES, async (label, args) => {
+    await projectRefusesWriteHook(tb, session, args, ARMED('never used'))
   })
   await tb.call('fakeWatchOutput', { output: undefined })
 })
@@ -110,17 +109,13 @@ const BAD_OUTPUT = Object.freeze([
   ['a poll below one minute', { title: 'fbtest bad poll', kind: 'poll', intervalMs: 1000, script: 'true' }],
   ['an empty title', { title: '', kind: 'timer', delayMs: 60000 }],
 ])
-row(world, 'TB4-WH-EP-02', 'bad output', 'a subagent output the host refuses (' + BAD_OUTPUT.map(([l]) => l).join(', ') + ') saves nothing: refused, the same revision, hooks and tasks, with taskId (the arm is kept) and (updated, A01: no task creation any more) with neither target', async (tb) => {
+row(world, 'TB4-WH-EP-02', 'bad output', '(TB2a) main has no write_watch_hook: bad subagent outputs (' + BAD_OUTPUT.map(([l]) => l).join(', ') + ') are never reached by main; the Project refusal answers project-not-allowed with the same revision, hooks and tasks and keeps the arm', async (tb) => {
   const { id } = await armedWatching(tb, 'keep')
   const arm = (await tb.task(id)).watch
-  // Updated, A02: with taskId the call is refused (task-not-owned) before the output is read; either way nothing is saved.
+  const session = await projectRefusalSession(tb, 'ep02')
   await inputs(BAD_OUTPUT, async (label, output) => {
     for (const args of [{}, { taskId: id }]) {
-      const before = await tb.read()
-      const out = await write(tb, args, output)
-      assert.equal(out?.ok, false, json(out))
-      const after = await tb.read()
-      assert.deepEqual([after.revision, after.watchHooks.map((h) => h.id), after.tasks.map((t) => t.id)], [before.revision, before.watchHooks.map((h) => h.id), before.tasks.map((t) => t.id)], json(args))
+      await projectRefusesWriteHook(tb, session, args, output)
       assert.deepEqual((await tb.task(id)).watch, arm, 'the arm is kept')
     }
   })

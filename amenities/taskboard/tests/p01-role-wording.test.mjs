@@ -24,7 +24,7 @@ import { FAKE_CORE, FIXTURE, KIND, STATUS, SUBJECT, TOOL, TOOLS, WAIT, unique } 
 import { Taskboard, json, sharedWorld, worldOptions } from './system/world.mjs'
 
 const P01 = Object.freeze({
-  mainOnlyTools: Object.freeze([TOOL.read, TOOL.add, TOOL.update, TOOL.memo, TOOL.attach, TOOL.detach, TOOL.writeWatchHook, TOOL.project, TOOL.procedure, TOOL.append]),
+  mainOnlyTools: Object.freeze([TOOL.read, TOOL.add, TOOL.update, TOOL.memo, TOOL.attach, TOOL.detach, TOOL.project, TOOL.projectMessage, TOOL.procedure, TOOL.append]),
   ownTools: Object.freeze(['taskboard_read_own', 'taskboard_block_own', 'taskboard_submit_own', 'taskboard_watch_own', 'taskboard_append_own', 'taskboard_report_own', TOOL.step]),
   taskCallable: Object.freeze(['taskboard_read_own', 'taskboard_block_own', 'taskboard_submit_own', 'taskboard_watch_own', 'taskboard_append_own', 'taskboard_report_own', 'taskboard_step', 'session_start', 'session_message', 'session_read', 'session_stop', 'ask_user', 'ask_user_withdraw']),
   guide: 'fishball-taskboard',
@@ -103,10 +103,12 @@ caseTest('P01-TB-SYS-ROLES', 'main guide, contexts, descriptions and wakes are r
   for (const field of ['title', 'goal', 'criteria', 'background', 'status']) {
     assert.ok(addSchema.includes(field), 'taskboard_add schema names field ' + field + ': ' + addSchema)
   }
-  for (const name of [TOOL.update, TOOL.writeWatchHook]) {
-    const description = await tb.call('toolDescription', { sessionId: main, name })
-    assert.match(String(description), /task-not-owned|only its own task session|taskboard_watch_own/i, name + ' description says main cannot arm/re-arm a watch')
-    assert.equal(/Reacted, keep watching|watch\s*\{\s*hookId/i.test(String(description)), false, name + ' description offers main a re-arm')
+  // TB2a: main has no taskboard_write_watch_hook; the guide above carries the cannot-arm rule and its update description offers no re-arm.
+  {
+    const description = await tb.call('toolDescription', { sessionId: main, name: TOOL.update })
+    assert.equal(/Reacted, keep watching|watch\s*\{\s*hookId|taskboard_write_watch_hook/i.test(String(description)), false, 'taskboard_update description offers main a re-arm')
+    assert.equal(await tb.call('toolDescription', { sessionId: main, name: TOOL.writeWatchHook }), null, 'main no longer has taskboard_write_watch_hook')
+    assert.ok(String(await tb.call('toolDescription', { sessionId: main, name: TOOL.projectMessage })).length > 0, 'main has taskboard_project_message')
   }
   for (const name of P01.mainOnlyTools) assert.ok(String(await tb.call('toolDescription', { sessionId: main, name })).length > 0, 'main has ' + name)
   for (const name of P01.ownTools.filter((n) => n !== TOOL.step)) assert.equal(await tb.call('toolDescription', { sessionId: main, name }), null, 'main does not have task tool ' + name)
@@ -204,7 +206,7 @@ test('P01-TB-REMOUNT initial and restarted main requests keep the same role-corr
     assert.ok(state.contextText.includes(f.watchMark), label + ' contexts carry the armed watch after remount: ' + state.contextText)
     assert.equal(state.watchDescription, null, label + ' main still has no taskboard_watch_own')
     assert.match(String(state.addDescription), /goal/i, label + ' taskboard_add description keeps goal')
-    assert.match(String(state.updateDescription), /task-not-owned|taskboard_watch_own|cannot arm or re-?arm/i, label + ' update description keeps main cannot re-arm')
+    assert.equal(/Reacted, keep watching|watch\s*\{\s*hookId|taskboard_write_watch_hook/i.test(String(state.updateDescription)), false, label + ' update description offers main no re-arm')
     assertNoForbidden([guide, state.contextText, state.addDescription, state.updateDescription].join('\n'), label + ' assembled prompt')
   }
 })

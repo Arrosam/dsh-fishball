@@ -204,12 +204,12 @@ row(world, 'TBP-DEL-EP-02', 'tool refusals', 'delete of Default (default-project
 
 row(world, 'TBP-DEL-UC-01', 'owner route', 'POST project/delete previews like the tool; a tool token is stale on the route and a route token stale on the tool; the route confirm answers {ok, revision, deleted} and replays it; then the removed id is 404, Default and bad bodies 400; an empty folder deletes with zero tasks and sessions', async (tb) => {
   const f = await scope(tb, 'route')
-  const viaTool = (await tb.ok(TOOL.project, { action: action.delete, id: f.r.id })).preview
   const previewed = await routeDelete(tb, { id: f.r.id })
   assert.equal(previewed.status, ROUTE.status.ok, previewed.text)
   const routeToken = (previewed.json.preview ?? previewed.json).confirm_token
-  refusedRoute(await routeDelete(tb, { id: f.r.id, confirm_token: viaTool.confirm_token }), ROUTE.status.conflict, CODE.stale)
-  refusedWith(await del(tb, { id: f.r.id, confirm_token: routeToken }), CODE.stale, field.token)
+  // TB2a: tool delete is removed from main (project-not-allowed); the owner route owns preview/confirm/replay.
+  const removedTool = await tb.call('tool', { sessionId: tb.manager, name: TOOL.project, args: { action: action.delete, id: f.r.id } })
+  assert.deepEqual([removedTool.value?.ok, removedTool.value?.code, removedTool.value?.field], [false, PROJECT.code.notAllowed, field.action], json(removedTool))
   const confirmed = await routeDelete(tb, { id: f.r.id, confirm_token: routeToken })
   assert.deepEqual([confirmed.status, confirmed.json.ok, typeof confirmed.json.revision, sorted(confirmed.json.deleted.task_ids)], [ROUTE.status.ok, true, 'number', sorted(f.members)], confirmed.text)
   const replay = await routeDelete(tb, { id: f.r.id, confirm_token: routeToken })

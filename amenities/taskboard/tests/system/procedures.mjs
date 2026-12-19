@@ -22,15 +22,30 @@ export const bodyOf = (label, spec) => ({ name: FIXTURE.name(label), stages: sta
 export const MISSING_PROCEDURE = 'pr_00000000-0000-4000-8000-0000000000ff'
 
 // ---------------------------------------------------------------- the library (taskboard_procedure, owner route)
-export const procedureTool = (tb, args) => tb.tool(TOOL.procedure, args)
+/**
+ * TB2a: main's taskboard_procedure modifies only Default-owned procedures; global procedures are owner-managed.
+ * This legacy helper keeps the library mechanics rows on the old value shape by using the owner route for all
+ * procedure mutations (its JSON body is the same {ok, revision, procedure/deleted} or refusal shape).
+ */
+export async function procedureTool(tb, args) {
+  const r = await procedureRoute(tb, args)
+  return r.json ?? { ok: false, code: 'http-' + r.status }
+}
 export const procedureRoute = (tb, body) => tb.post(PROCEDURE.route, body)
-/** Creates a library procedure (global, or owned by `projectId`); answers the result's procedure. */
+/** Creates a library procedure (global through the owner route, or owned by `projectId` through its Project session); answers the result's procedure. */
 export async function createProcedure(tb, body, projectId) {
-  return (await tb.ok(TOOL.procedure, { action: action.create, ...body, ...(projectId === undefined ? {} : { project_id: projectId }) })).procedure
+  if (projectId === undefined) {
+    const r = await procedureRoute(tb, { action: action.create, ...body })
+    assert.equal(r.status, 200, 'owner global procedure create: ' + r.text)
+    return r.json.procedure
+  }
+  return (await tb.ok(TOOL.procedure, { action: action.create, ...body, project_id: projectId })).procedure
 }
 /** The list action's procedures (all, or those available to the Project `project`). */
 export async function listed(tb, project) {
-  return (await tb.ok(TOOL.procedure, { action: action.list, ...(project === undefined ? {} : { project }) })).procedures
+  if (project !== undefined) return (await tb.ok(TOOL.procedure, { action: action.list, project })).procedures
+  // TB2a: main's list is Default-scoped; legacy rows that ask for every procedure read the owner board view.
+  return (await tb.board()).procedures
 }
 export const idsOf = (list) => list.map((p) => p.id)
 

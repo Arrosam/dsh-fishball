@@ -67,7 +67,7 @@ export const NTW = Object.freeze({
     persistent: 'After every completed turn, the board queues one ordinary follow-up per unhandled task, including all its due steps and outstanding instructions. Ending a turn without acting does not clear the work.',
     /** v4 §5.2: what the guide must say ("Create as in_progress only what you staff in this turn. Create everything else blocked with a hook…"). */
     names: Object.freeze([
-      ['taskboard_write_watch_hook', /taskboard_write_watch_hook/],
+      ['taskboard_project_message', /taskboard_project_message/],
       ['in_progress only for work that should start now', /in_progress only work that should start now|in_progress only what you staff/i],
       ['everything else blocked with a hook', /everything else blocked with a hook/],
     ]),

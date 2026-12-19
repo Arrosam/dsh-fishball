@@ -11,13 +11,18 @@ export const SUBJECT = Object.freeze({ dir: PACKAGE_DIR, name: 'fishball-taskboa
 /** C §3; V3: taskboard_project. */
 export const TOOL = Object.freeze({
   read: 'taskboard_read', add: 'taskboard_add', update: 'taskboard_update', memo: 'taskboard_memo',
-  attach: 'taskboard_attach', detach: 'taskboard_detach', writeWatchHook: 'taskboard_write_watch_hook', project: 'taskboard_project',
+  attach: 'taskboard_attach', detach: 'taskboard_detach', project: 'taskboard_project',
+  /** PS1/TB2a: main's guarded coordinator message to a non-Default Project session. */
+  projectMessage: 'taskboard_project_message',
   /** TBP3 (the lead's implementation decisions, 2026-12-05): the procedure library and the step tool. */
   procedure: 'taskboard_procedure', step: 'taskboard_step',
   /** B06 (the lead's requirements, 2026-12-19): one ordered requirement addition appended to a card's brief. */
   append: 'taskboard_append',
+  /** PS1/TB2a: no longer mounted on main; kept for the rows asserting its absence or the Project refusal. */
+  writeWatchHook: 'taskboard_write_watch_hook',
 })
-export const TOOLS = Object.freeze(Object.values(TOOL))
+/** Main's eleven mounted tools (TB2a: taskboard_project_message replaces main's taskboard_write_watch_hook). */
+export const TOOLS = Object.freeze(Object.values(TOOL).filter((name) => name !== TOOL.writeWatchHook))
 export const AUTHORED = Object.freeze({
   block: Object.freeze({ reason: 'Wait for the fixture deadline', hook: Object.freeze({ kind: 'time', at: '2099-01-01T00:00:00Z' }) }),
   review: Object.freeze({ whatToReview: 'Inspect the synthetic results', howToVerify: 'Compare the report totals' }),
@@ -58,6 +63,8 @@ export const CODE = Object.freeze({
   taskClosed: 'TASK_CLOSED', alreadyBound: 'SESSION_ALREADY_BOUND',
   /** A02 (the lead, 2026-12-19): only a watching card's own task Session may arm it; main's arming paths are refused. */
   taskNotOwned: 'task-not-owned',
+  /** TB2a: scoped own-Project management refusals. */
+  taskNotInProject: 'task-not-in-project', projectNotOwned: 'project-not-owned', projectNotAllowed: 'project-not-allowed',
 })
 /** TBP3 §0 (the owner, 2026-12-06): next_step and step_review are gone, and no host value replaces them. */
 export const BLOCKED_REASON = Object.freeze({ routineExpired: 'routine_expired', waitingForOwner: 'waiting_for_owner' })

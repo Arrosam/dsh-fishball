@@ -19,7 +19,8 @@ const namesOf = (stages) => stages.map((s) => s.steps.map((x) => x.name))
 const create = (tb, body, extra = {}) => procedureTool(tb, { action: action.create, ...body, ...extra })
 const remove = (tb, id) => procedureTool(tb, { action: action.delete, id })
 const update = (tb, p, version, extra) => procedureTool(tb, { action: action.update, id: p.id, expectedVersion: version, ...extra })
-const entryOf = async (tb, id) => (await listed(tb)).find((x) => x.id === id)
+// TB2a: main's procedure list is Default-scoped; the owner board view still lists every Project's procedure.
+const entryOf = async (tb, id) => (await tb.board()).procedures.find((x) => x.id === id)
 
 row(world, 'TBPR-UC-01', 'tool and copy on use', 'create (padded name) answers a global pr_ procedure, version 1, trimmed name, a new revision, listed (and in GET board) with scope null; a task started from it keeps its snapshot through a rename + stages update (version 2, tasks_using 1) and the delete (answer tasks_using 1); a stale update writes nothing; a second delete is PROCEDURE_NOT_FOUND', async (tb) => {
   const body = bodyOf('crud', [['A', 'B'], ['C']])
@@ -35,7 +36,8 @@ row(world, 'TBPR-UC-01', 'tool and copy on use', 'create (padded name) answers a
   const now = (await tb.read()).revision
   refusedWith(await update(tb, p, 1, { name: FIXTURE.name('crud stale') }), code.stale)
   assert.equal((await tb.read()).revision, now, 'a stale update writes nothing')
-  const out = await tb.ok(TOOL.procedure, { action: action.delete, id: p.id })
+  const out = await remove(tb, p.id)
+  assert.equal(out?.ok, true, 'global procedure delete through its owner route: ' + json(out))
   assert.deepEqual([out[PROCEDURE.deleted], out[PROCEDURE.tasksUsing], withoutWakes((await tb.task(id)).procedure), idsOf(await listed(tb)).includes(p.id)], [p.id, 1, withoutWakes(snapshot), false])
   refusedWith(await remove(tb, p.id), code.notFound)
 })

@@ -21,7 +21,7 @@ export const state = (globalThis[FAKE_CORE.stateKey] ??= {
   observers: new Set(), intercepts: [], dispatched: [], currentWork: true, currentWorkHold: false, heldChecks: [], bridgeCalls: [],
   targets: [], sessions: {}, sessionOps: {}, heldOps: [], listHold: false, heldLists: [], targetListeners: new Set(), cards: [], asksOffered: false, cardListeners: new Set(), topics: new Map(), waitingProviders: new Map(),
   ownerInput: { mode: FAKE_CORE.ownerInput.contract, blocks: [] }, ownerInputCalls: [], ownerInputAnswers: [],
-  taskSetups: [], taskToolCalls: [], taskPort: null,
+  taskSetups: [], projectSetups: [], taskToolCalls: [], taskPort: null,
   taskQueue: [], taskRefuse: false,
   ps1: undefined,
 })
@@ -51,6 +51,8 @@ export async function runSetups(agent) {
 }
 /** CORE taskSessions (S03): every registerTaskSetup setup once on a task Session's Agent, with its task identity. */
 export const runTaskSetups = (agent, taskId) => applySetups(agent, state.taskSetups, identityOf(agent, taskId))
+/** PS1/TB2a: every registerProjectSetup setup once on a Project Session's Agent, with its trusted Project identity. */
+export const runProjectSetups = (agent, projectId) => applySetups(agent, state.projectSetups, Object.freeze({ role: FAKE_CORE.role.project, sessionId: agent.id, projectId }))
 /** Not core's: the main setups on any Agent with any identity (undefined: none), to show what a wrong role registers. */
 export const runSetupsAs = (agent, identity) => applySetups(agent, state.setups, identity)
 
@@ -298,7 +300,7 @@ function boardPorts(ctx) {
 
 export function apply(ctx) {
   // ext.mjs reaches these through the shared state (the row and the extension may be two module instances).
-  state.api = { runSetups, runTaskSetups, runSetupsAs, targetsChanged, cardsChanged, agents: () => ctx.get('agents') }
+  state.api = { runSetups, runTaskSetups, runProjectSetups, runSetupsAs, targetsChanged, cardsChanged, agents: () => ctx.get('agents') }
   ctx.on('agent/created', ({ agent }) => runSetups(agent))
   const { boardQueue, enqueueWake, onTurnEnd } = boardPorts(ctx)
   // A core without ownerInputBlocks (FAKE_CORE.ownerInputNoMemberEnv): the member is absent from the start.
@@ -323,6 +325,7 @@ export function apply(ctx) {
   const baseTaskCards = Object.freeze({ withdrawTask: async (taskId) => ({ ok: true, taskId, cards: [] }) })
   const manager = Object.freeze({
     ...owner, ...roles.manager,
+    registerProjectSetup: (pluginId, fn) => registerIn('projectSetups', pluginId, fn),
     enqueueWake, onTurnEnd,
     sessionId: () => state.manager,
     registerSetup(pluginId, fn) {

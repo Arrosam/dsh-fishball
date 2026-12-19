@@ -120,10 +120,10 @@ row(world, 'TBPS-R-04', 'attach retries', 'P2: re-attaching a step\'s own sessio
 row(world, 'TBPS-R-05', 'procedure with watching', 'P2 (v4: watching is no work status and a watch payload on a work task is refused): taskboard_update {procedure, status watching, watch} on a never-attached in_progress work task is refused and writes nothing (no procedure, no watch, in_progress, the same revision)', async (tb) => {
   const source = await tb.addOne(FIXTURE.title('R5 source'))
   const id = await tb.addOne(FIXTURE.title('R5'))
-  await tb.call('fakeWatchOutput', { output: { title: 'fbtest R5 watch', kind: 'taskDone' } })
-  const { hook } = await tb.ok(TOOL.writeWatchHook, { instruction: 'Create a reusable hook which fires after another task is done' })
+  // TB2a: main has no write_watch_hook; any hook id suffices for the refused atomic update (the arm check runs first).
+  const hookId = 'wh_fbtest_r5'
   const revision = (await tb.read()).revision
-  const out = await tb.tool(TOOL.update, { id, procedure: { name: FIXTURE.name('R5'), stages: [{ steps: [{ name: 'A', instruction: '', review: false }] }] }, status: STATUS.watching, watch: { hookId: hook.id, taskId: source } })
+  const out = await tb.tool(TOOL.update, { id, procedure: { name: FIXTURE.name('R5'), stages: [{ steps: [{ name: 'A', instruction: '', review: false }] }] }, status: STATUS.watching, watch: { hookId, taskId: source } })
   assert.equal(out?.ok, false, 'refused: ' + json(out))
   const t = await tb.task(id)
   assert.deepEqual([t.kind, t.status, t.procedure ?? null, t.watch ?? null, (await tb.read()).revision], ['work', STATUS.inProgress, null, null, revision], json(t))

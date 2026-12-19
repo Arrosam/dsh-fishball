@@ -60,12 +60,77 @@ export class Taskboard {
   }
   sessions(t, sessions) { return this.call('coreSessions', { targetId: t.targetId, sessions }) }
 
-  /** A tool in an agent's own scope (C §3: the tools never throw). */
+  /**
+   * A tool in an agent's own scope (C §3: the tools never throw).
+   * TB2a authority: the main manager only writes Default-Project tasks and its own procedure scope. A legacy row
+   * that calls a main board write on a task/selector of a non-Default Project is routed to that Project's real
+   * Project-role session (as the core's Project session would act), so the row keeps testing the board mechanics.
+   */
   async tool(name, args, sessionId = this.manager) {
-    const out = await this.w.call('tool', { sessionId, name, args })
+    // TB2a: main's taskboard_project has only create/start; legacy rows that call its removed list/rename/delete
+    // actions are answered through the new equivalent surface (read index for list; owner routes for rename/delete).
+    if (sessionId === this.manager && name === TOOL.project && args && typeof args === 'object' && ['rename', 'list', 'delete'].includes(args.action)) {
+      if (args.action === 'list') {
+        const out = await this.w.call('tool', { sessionId: this.manager, name: TOOL.read, args: {} })
+        assert.ok(!out.missing && !out.threw, 'main read index for project list: ' + json(out))
+        return out.value
+      }
+      const { action, ...body } = args
+      const route = action === 'rename' ? PROJECT.routes.rename : PROJECT.route
+      const response = await this.post(route, body)
+      return response.json ?? { ok: false, code: 'http-' + response.status }
+    }
+    let target = sessionId
+    if (sessionId === this.manager) {
+      const projectId = await this.projectScopeFor(name, args)
+      if (projectId) target = await this.projectSession(projectId)
+    }
+    const out = await this.w.call('tool', { sessionId: target, name, args })
     assert.ok(!out.missing, name + ' is not visible in the manager scope')
     assert.ok(!out.threw, name + ' threw instead of returning a refusal: ' + json(out.threw))
     return out.value
+  }
+  /** The non-Default owning Project a legacy manager-scope board write belongs to, or null for main itself. */
+  async projectScopeFor(name, args) {
+    if (!args || typeof args !== 'object') return null
+    const writesTask = [TOOL.update, TOOL.append, TOOL.attach, TOOL.detach, TOOL.step].includes(name)
+    const needsBoard = writesTask || name === TOOL.add || name === TOOL.procedure
+    if (!needsBoard) return null
+    const board = await this.storedBoard()
+    if (!board) return null
+    const pathOf = (project) => {
+      const names = []
+      for (let p = project; p; p = board.projects.find((x) => x.id === p.parent_project_id)) names.unshift(p.name)
+      return names.join(PROJECT.separator)
+    }
+    const findProject = (value) => typeof value === 'string'
+      ? board.projects.find((p) => p.id === value || p.name === value || pathOf(p) === value) ?? null
+      : null
+    if (writesTask) {
+      const taskId = [TOOL.update, TOOL.append].includes(name) ? args.id : args.taskId
+      if (typeof taskId !== 'string') return null
+      const task = board.tasks.find((t) => t.id === taskId)
+      return task && task.project_id !== PROJECT.defaultId ? task.project_id : null
+    }
+    if (name === TOOL.add) {
+      const project = findProject(args.project)
+      return project && project.id !== PROJECT.defaultId ? project.id : null
+    }
+    if (name === TOOL.procedure) {
+      if (args.action === 'list' && typeof args.project === 'string') {
+        const project = findProject(args.project)
+        return project && project.id !== PROJECT.defaultId ? project.id : null
+      }
+      if (args.action === 'create' && typeof args.project_id === 'string') {
+        const project = findProject(args.project_id)
+        return project && project.id !== PROJECT.defaultId ? project.id : null
+      }
+      if ((args.action === 'update' || args.action === 'delete') && typeof args.id === 'string') {
+        const procedure = board.procedures.find((item) => item.id === args.id)
+        return procedure?.project_id && procedure.project_id !== PROJECT.defaultId ? procedure.project_id : null
+      }
+    }
+    return null
   }
   async ok(name, args) {
     const value = await this.tool(name, args)
@@ -136,7 +201,29 @@ export class Taskboard {
     for (const name of names) made.push(await this.createProject(name, made.at(-1)?.id ?? parent))
     return made
   }
-  async projects() { return new Map((await this.ok(TOOL.project, { action: PROJECT.action.list })).projects.map((p) => [p.id, p])) }
+  /** PS1/TB2a: a real DSH session with the board's Project-role tools for `projectId`, cached per Project. */
+  async projectSession(projectId) {
+    this._projectSessions ??= new Map()
+    let sessionId = this._projectSessions.get(projectId)
+    if (!sessionId) {
+      sessionId = await this.session()
+      await this.call('coreProjectSession', { sessionId, projectId })
+      this._projectSessions.set(projectId, sessionId)
+    }
+    return sessionId
+  }
+  /** A Project-role tool call (same assertion shape as tool/ok), never the main manager. */
+  async projectTool(projectId, name, args) {
+    const out = await this.tool(name, args, await this.projectSession(projectId))
+    return out
+  }
+  async projectOk(projectId, name, args) {
+    const value = await this.projectTool(projectId, name, args)
+    if (value?.ok !== true) assert.fail(name + ' succeeds in Project ' + projectId + ': ' + json(value) + '\nrow log: ' + json(await this.rowProblems()))
+    return value
+  }
+  /** TB2a: listing Projects is part of main's read-only index; taskboard_project has only create/start. */
+  async projects() { return new Map((await this.ok(TOOL.read, {})).projects.map((p) => [p.id, p])) }
   move(id, projectId, extra = {}) { return this.tool(TOOL.update, { id, project_id: projectId, ...extra }) }
 
   async storedBoard() {

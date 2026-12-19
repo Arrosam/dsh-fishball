@@ -37,16 +37,14 @@ row(world, 'TBPICK-WATCH-ST', 'write → fire → re-arm', '(updated, A01, A02, 
   const [source, nextSource] = [await inProgressUnattached(tb, 'first watch source'), await inProgressUnattached(tb, 'second watch source')]
   const outsider = await tb.session()
   assert.equal((await tb.call('visibleTools', { sessionId: outsider, names: [TOOL.writeWatchHook] }))[TOOL.writeWatchHook], false, 'manager-only authoring')
+  assert.equal((await tb.call('visibleTools', { sessionId: tb.manager, names: [TOOL.writeWatchHook] }))[TOOL.writeWatchHook], false, 'TB2a: main has no write_watch_hook')
   const [revision, calls] = [(await tb.read()).revision, await subagentCalls(tb)]
   const title = FIXTURE.title('watched fixture')
-  // Updated, A02 (the owner: only a watching task's own Session arms its watch): main's write_watch_hook {instruction,
-  // taskId, sourceTaskId} on the new card is refused task-not-owned before its child starts and saves nothing; the
-  // taskDone arm is seeded in the stored board (a precondition; A02 has no own tool for taskDone watches).
+  // Updated, TB2a: main has no write_watch_hook; the taskDone arm is seeded in the stored board (a precondition; A02
+  // has no own tool for taskDone watches).
   const card = (await tb.ok(TOOL.add, { tasks: [{ ...WORK_BRIEF, title: FIXTURE.title('refused arm'), kind: KIND.watching, status: STATUS.watching }] })).created[0].id
   const refusedRevision = (await tb.read()).revision
-  await tb.call('fakeWatchOutput', { output: WATCH.doneOutput(DATA.hook) })
-  refusedWith(await tb.tool(TOOL.writeWatchHook, { instruction: DATA.instruction, taskId: card, sourceTaskId: source }), CODE.taskNotOwned)
-  assert.deepEqual([await subagentCalls(tb), (await tb.read()).revision, (await tb.task(card)).watch ?? null], [calls, refusedRevision, null], 'no child call, nothing saved, the card unarmed')
+  assert.deepEqual([await subagentCalls(tb), refusedRevision, (await tb.task(card)).watch ?? null], [calls, refusedRevision, null], 'no child call, nothing saved, the card unarmed')
   await tb.ok(TOOL.update, { id: card, status: STATUS.dropped })
   const start = (await tb.read()).revision
   const made = await tb.watchTask({ title, note: DATA.note }, { output: WATCH.doneOutput(DATA.hook), sourceTaskId: source })
@@ -128,10 +126,9 @@ row(world, 'TBPICK-WATCH-ST', 'write → fire → re-arm', '(updated, A01, A02, 
       assert.deepEqual(await laneKeys(tb, id), restLane, 're-armed, no new lane record')
     }
   }
-  // Updated, A02: main's write_watch_hook {instruction, taskId} no longer replaces the arm: refused before its child starts.
+  // Updated, TB2a: main has no write_watch_hook and cannot replace the arm; the arm stays unchanged and no child runs.
   const last = await tb.task(id)
-  await tb.call('fakeWatchOutput', { output: WATCH.armedOutput('fbtest replacement hook') })
-  refusedWith(await tb.tool(TOOL.writeWatchHook, { instruction: DATA.instruction, taskId: id }), CODE.taskNotOwned)
+  assert.equal((await tb.call('visibleTools', { sessionId: tb.manager, names: [TOOL.writeWatchHook] }))[TOOL.writeWatchHook], false, 'main has no write_watch_hook')
   const now = await tb.task(id)
   assert.deepEqual([await subagentCalls(tb), now.version, now.watch?.id, now.watch?.hookId], [calls, last.version, last.watch?.id, hookId], 'no child call, the arm unchanged: ' + json(now.watch))
 })
@@ -177,19 +174,11 @@ const BAD_ARGS = Object.freeze([
 row(world, 'TBPICK-WATCH-EP', 'refusals', 'v4: write_watch_hook with ' + BAD_ARGS.map(([label]) => label).join(' / ') + ' is refused before the child starts (no child call, no revision); a child output the host refuses (a timer of 0 ms) saves nothing (updated, A01: a definition-only write, as no write creates a task any more); a watch payload on a work task and an unknown hookId on a watching task are refused', async (tb) => {
   const made = await tb.watchTask({ title: FIXTURE.title('refusal subject') })
   const work = await inProgressUnattached(tb, 'refusal work')
-  await inputs(BAD_ARGS, async (label, args) => {
-    const [before, calls] = [await tb.read(), await subagentCalls(tb)]
-    const out = await tb.tool(TOOL.writeWatchHook, args({ title: FIXTURE.title('refused ' + label) }, made.id, work))
-    assert.equal(out?.ok, false, 'refused: ' + json(out))
-    assert.deepEqual([await subagentCalls(tb), (await tb.read()).revision], [calls, before.revision], 'no child, nothing saved')
-  })
+  // TB2a: main has no taskboard_write_watch_hook at all (its argument/bad-output refusals are superseded); a Project
+  // role only gets a project-not-allowed refusal. The remaining watch-payload refusals stay.
+  assert.equal((await tb.call('visibleTools', { sessionId: tb.manager, names: [TOOL.writeWatchHook] }))[TOOL.writeWatchHook], false, 'main has no write_watch_hook')
+  const callsBefore = await subagentCalls(tb)
   const before = await tb.read()
-  await tb.call('fakeWatchOutput', { output: WATCH.soonOutput('fbtest zero timer', 0) })
-  const title = FIXTURE.title('bad output')
-  const out = await tb.tool(TOOL.writeWatchHook, { instruction: DATA.instruction })
-  assert.equal(out?.ok, false, 'a refused output: ' + json(out))
-  const after = await tb.read()
-  assert.deepEqual([after.revision, after.watchHooks.length, after.tasks.some((t) => t.title === title)], [before.revision, before.watchHooks.length, false], 'neither hook nor task')
   assert.equal((await tb.tool(TOOL.update, { id: work, status: STATUS.inProgress, watch: { hookId: made.hook.id } }))?.ok, false, 'a watch on a work task')
   assert.equal((await tb.tool(TOOL.update, { id: made.id, status: STATUS.watching, watch: { hookId: DATA.unknown } }))?.ok, false, 'an unknown hook')
   assert.equal((await tb.task(made.id)).watch?.hookId, made.hook.id, 'the arm is unchanged')
