@@ -4,7 +4,7 @@ import { setImmediate } from 'node:timers/promises'
 import { test } from 'node:test'
 import { v4World, answer } from '../v4-support.mjs'
 import { attachWatchCoordinator } from '../../src/watch/coordinator-hook.js'
-import { activeWatch, clone, coordinatorHarness, makeWatchInput, NOW, SCHEDULED_AT } from './helpers.mjs'
+import { activeWatch, clone, coordinatorHarness, gmailLiveToolDefinitions, liveMcpManager, makeWatchInput, NOW, SCHEDULED_AT } from './helpers.mjs'
 
 test('inspect is read-only, queries by taskId/watchId/scheduleId, and returns null detail for unknown/empty queries', async (t) => {
   const h = await coordinatorHarness(t)
@@ -56,6 +56,8 @@ test('schedule/changed listener re-reads catalog, view and history (payload-less
       if (key === 'schedule') return schedule
       if (key === 'agentPresets') return { async resolve(name) { return { id: name } } }
       if (key === 'workingDirectory') return '/tmp/fishball-watch-cwd'
+      if (key === 'mcpManager') return liveMcpManager({ connected: true })
+      if (key === 'tools') return { getAll: () => gmailLiveToolDefinitions() }
     },
     on(event, fn) { listeners[event] = fn; return () => { delete listeners[event] } },
   }
@@ -135,14 +137,27 @@ test('reconcile adopts a marker orphan after create failure, only from the promp
   assert.deepEqual(h.watch(id).lifecycle, afterFirst.lifecycle)
 })
 
-test('reconcile ended host schedule: stopped/date_reached with notAfter, error/schedule_lost without it', async (t) => {
+test('reconcile ended host schedule: future notAfter (active or paused) is error/schedule_lost; ended after the local date passed is date_reached; no notAfter is schedule_lost', async (t) => {
   {
     const h = await coordinatorHarness(t)
     const a = await activeWatch(h, { input: makeWatchInput({ stop: { whenReplyReceived: true, notAfter: { date: '2026-12-31' } } }) })
     h.setRecord(a.scheduleId, { status: 'ended' })
     const rc = await h.coordinator.reconcile()
     assert.equal(rc.ok, true, JSON.stringify(rc))
-    assert.deepEqual(h.watch(a.taskId).lifecycle, { state: 'stopped', reason: 'date_reached', changedAt: NOW })
+    // M10: the local stop date 2026-12-31 is still in the future (NOW is 2026-12-24), so an ended Host record is not date_reached.
+    assert.deepEqual(h.watch(a.taskId).lifecycle, { state: 'error', reason: 'schedule_lost', changedAt: NOW })
+    assert.equal(h.delivered.length, 0)
+  }
+  {
+    const h = await coordinatorHarness(t)
+    const a = await activeWatch(h, { input: makeWatchInput({ stop: { whenReplyReceived: true, notAfter: { date: '2026-12-24' } } }) })
+    h.pause(a.taskId)
+    h.setRecord(a.scheduleId, { status: 'ended' })
+    const nextDay = Date.parse('2026-12-24T12:00:00Z') // 2026-12-25 01:00 Pacific/Auckland
+    h.setClock(nextDay)
+    const rc = await h.coordinator.reconcile()
+    assert.equal(rc.ok, true, JSON.stringify(rc))
+    assert.deepEqual(h.watch(a.taskId).lifecycle, { state: 'stopped', reason: 'date_reached', changedAt: nextDay })
     assert.equal(h.delivered.length, 0)
   }
   {

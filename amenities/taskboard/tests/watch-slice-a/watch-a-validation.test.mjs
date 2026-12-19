@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { validateWatchInput, validateFinishResult, sourceHealthOf } from '../../src/watch/validation.js'
-import { clone, makeWatchInput, NOW } from './helpers.mjs'
+import { clone, gmailLiveToolDefinitions, makeWatchInput, NOW } from './helpers.mjs'
 
 function thrownBy(fn) {
   let thrown
@@ -23,8 +23,19 @@ function expectRefusal(fn, expected, label = '') {
   return error
 }
 function validInput(overrides) { return makeWatchInput(overrides) }
+const LIVE_SOURCES = Object.freeze({
+  connectedMcpServerKeys: ['gmail-imap'],
+  absentSourceKinds: ['slack', 'calendar'],
+  tools: gmailLiveToolDefinitions(),
+})
 function validate(input, options = {}) {
-  return validateWatchInput(input, { now: NOW, task: { id: 't_self' }, doc: { tasks: [{ id: 't_self', kind: 'watching', status: 'watching', title: 'self' }] }, ...options })
+  return validateWatchInput(input, {
+    now: NOW,
+    task: { id: 't_self' },
+    doc: { tasks: [{ id: 't_self', kind: 'watching', status: 'watching', title: 'self' }] },
+    ...LIVE_SOURCES,
+    ...options,
+  })
 }
 
 test('validateWatchInput normalizes a valid schema:2 Watch and trims instruction fields', () => {
@@ -82,7 +93,14 @@ test('validateWatchInput validates source references and connected read-only ava
   for (const [label, ref] of [['missing colon', 'gmail'], ['empty ref', 'gmail:'], ['empty kind', ':inbox'], ['uppercase kind', 'Gmail:personal'], ['space', 'gmail:my inbox']]) {
     expectRefusal(() => validate(validInput({ lookIn: { sources: [ref] } })), { code: 'invalid-input', field: 'watch.lookIn.sources[0]' }, label)
   }
-  assert.equal(sourceHealthOf('gmail:personal'), 'available')
+  // Live inventory is required: absent tool registrations fail closed even for the configured profile.
+  assert.equal(sourceHealthOf('gmail:personal'), 'unavailable')
+  assert.equal(sourceHealthOf('gmail:personal', {
+    connectedMcpServerKeys: ['gmail-imap'], absentSourceKinds: ['slack', 'calendar'], tools: gmailLiveToolDefinitions(),
+  }), 'available')
+  assert.equal(sourceHealthOf('gmail:personal', {
+    connectedMcpServerKeys: ['gmail-imap'], absentSourceKinds: ['slack', 'calendar'], tools: gmailLiveToolDefinitions({ omit: ['get_emails_content'] }),
+  }), 'missing')
   assert.equal(sourceHealthOf('gmail:other'), 'missing')
   assert.equal(sourceHealthOf('slack:workspace'), 'unavailable')
   assert.equal(sourceHealthOf('calendar:primary'), 'unavailable')
@@ -151,7 +169,7 @@ test('validateWatchInput stop rules: at least one, whenTaskClosed constraints, i
     { id: 't_dropped', kind: 'work', status: 'dropped', title: 'dropped' },
     { id: 't_watch', kind: 'watching', status: 'watching', title: 'other watch' },
   ] }
-  const base = { now: NOW, task: { id: 't_self' }, doc }
+  const base = { now: NOW, task: { id: 't_self' }, doc, ...LIVE_SOURCES }
   for (const [label, whenTaskClosed, mode] of [
     ['self', 't_self', 'create'],
     ['missing task', 't_missing', 'create'],
@@ -180,11 +198,11 @@ test('validateWatchInput stop rules: at least one, whenTaskClosed constraints, i
   const today = validate(validInput({ stop: { notAfter: { date: '2026-12-24' } } }), { now: NOW })
   assert.deepEqual(today.stop, { notAfter: { date: '2026-12-24' } }, 'checks on the notAfter local date are allowed (inclusive)')
   const laToday = validate(validInput({
-    schedule: { frequency: { everyMinutes: 60 }, window: { start: '09:00', end: '17:00' }, timeZone: 'America/Los_Angeles' },
+    schedule: { frequency: { everyMinutes: 60 }, window: { start: '09:00', end: '21:00' }, timeZone: 'America/Los_Angeles' },
     stop: { notAfter: { date: '2026-12-23' } },
   }), { now: Date.parse('2026-12-24T00:30:00Z') })
   assert.deepEqual(laToday.stop, { notAfter: { date: '2026-12-23' } }, 'today is evaluated in the Watch timezone (UTC-8 at 00:30Z on Dec 24)')
-  expectRefusal(() => validate(validInput({ stop: { notAfter: { date: '2026-12-22' } } }), { now: Date.parse('2026-12-24T00:30:00Z'), task: { id: 't_self' }, doc: { tasks: [{ id: 't_self', kind: 'watching', status: 'watching' }] } }), { code: 'invalid-input', field: 'watch.stop.notAfter.date' }, 'LA day before yesterday')
+  expectRefusal(() => validate(validInput({ stop: { notAfter: { date: '2026-12-22' } } }), { now: Date.parse('2026-12-24T00:30:00Z'), task: { id: 't_self' }, doc: { tasks: [{ id: 't_self', kind: 'watching', status: 'watching' }] }, ...LIVE_SOURCES }), { code: 'invalid-input', field: 'watch.stop.notAfter.date' }, 'LA day before yesterday')
 })
 
 test('validateWatchInput honours fieldPrefix and accepts edit/convert modes', () => {
@@ -199,6 +217,7 @@ test('validateWatchInput honours fieldPrefix and accepts edit/convert modes', ()
 test('validateFinishResult normalizes found/none/unavailable and ignores spoofed identity arguments', () => {
   const found = validateFinishResult({
     status: 'found',
+    coverage: ['gmail:personal'],
     watchId: 'w_spoof', runId: 'wr_spoof', scheduleId: 'schedule-spoof', occurrenceAt: '1999-01-01T00:00:00.000Z',
     reply: {
       source: 'gmail:personal', conversation: '  Re: venue  ', sender: ' Mia <mia@example.com> ',
@@ -212,8 +231,9 @@ test('validateFinishResult normalizes found/none/unavailable and ignores spoofed
       source: 'gmail:personal', conversation: 'Re: venue', sender: 'Mia <mia@example.com>',
       receivedAt: '2026-12-24T08:12:00Z', excerpt: 'Available', evidence: 'message-id:<abc>',
     },
+    coverage: ['gmail:personal'],
   })
-  const withoutReceivedAt = validateFinishResult({ status: 'found', reply: { ...found.reply, receivedAt: undefined } }, { selectedSources: ['gmail:personal'] })
+  const withoutReceivedAt = validateFinishResult({ status: 'found', coverage: ['gmail:personal'], reply: { ...found.reply, receivedAt: undefined } }, { selectedSources: ['gmail:personal'] })
   assert.equal('receivedAt' in withoutReceivedAt.reply, false, 'receivedAt is optional')
   assert.equal(validateFinishResult({ status: 'none', coverage: ['gmail:personal', 'gmail:work'] }, { selectedSources: ['gmail:personal', 'gmail:work'] }).status, 'none')
   assert.equal(validateFinishResult({ status: 'unavailable', unavailable: ['gmail:personal'], reason: 'tool unavailable' }, { selectedSources: ['gmail:personal'] }).status, 'unavailable')
@@ -221,23 +241,26 @@ test('validateFinishResult normalizes found/none/unavailable and ignores spoofed
 
 test('validateFinishResult rejects malformed results, missing coverage and sources outside selected', () => {
   const opts = { selectedSources: ['gmail:personal', 'gmail:work'] }
-  const baseFound = { status: 'found', reply: { source: 'gmail:personal', conversation: 'Re: venue', sender: 'Mia', receivedAt: '2026-12-24T08:12:00Z', excerpt: 'Hello', evidence: 'message-id:<abc>' } }
+  const baseFound = { status: 'found', coverage: ['gmail:personal', 'gmail:work'], reply: { source: 'gmail:personal', conversation: 'Re: venue', sender: 'Mia', receivedAt: '2026-12-24T08:12:00Z', excerpt: 'Hello', evidence: 'message-id:<abc>' } }
   for (const [label, result, expected] of [
     ['unknown status', { status: 'maybe' }, { code: 'invalid', field: 'result.status' }],
     ['missing result', undefined, { code: 'invalid' }],
     ['non-selected reply source', { ...baseFound, reply: { ...baseFound.reply, source: 'slack:workspace' } }, { code: 'source-not-selected', field: 'result.reply.source' }],
-    ['blank sender', { ...baseFound, reply: { ...baseFound.reply, sender: '   ' } }, { code: 'invalid-input', field: 'result.reply.sender' }],
-    ['blank conversation', { ...baseFound, reply: { ...baseFound.reply, conversation: '' } }, { code: 'invalid-input', field: 'result.reply.conversation' }],
-    ['blank evidence', { ...baseFound, reply: { ...baseFound.reply, evidence: ' ' } }, { code: 'invalid-input', field: 'result.reply.evidence' }],
-    ['excerpt over 1000 code points', { ...baseFound, reply: { ...baseFound.reply, excerpt: 'x'.repeat(1001) } }, { code: 'invalid-input', field: 'result.reply.excerpt' }],
+    ['blank sender', { ...baseFound, reply: { ...baseFound.reply, sender: '   ' } }, { code: 'invalid', field: 'result.reply.sender' }],
+    ['blank conversation', { ...baseFound, reply: { ...baseFound.reply, conversation: '' } }, { code: 'invalid', field: 'result.reply.conversation' }],
+    ['blank evidence', { ...baseFound, reply: { ...baseFound.reply, evidence: ' ' } }, { code: 'invalid', field: 'result.reply.evidence' }],
+    ['excerpt over 1000 code points', { ...baseFound, reply: { ...baseFound.reply, excerpt: 'x'.repeat(1001) } }, { code: 'invalid', field: 'result.reply.excerpt' }],
     ['none with empty coverage', { status: 'none', coverage: [] }, { code: 'invalid' }],
     ['none coverage omits selected source', { status: 'none', coverage: ['gmail:personal'] }, { code: 'coverage-incomplete', field: 'result.coverage' }],
     ['none coverage includes unselected source', { status: 'none', coverage: ['gmail:personal', 'gmail:work', 'slack:workspace'] }, { code: 'source-not-selected', field: 'result.coverage' }],
     ['none duplicate coverage', { status: 'none', coverage: ['gmail:personal', 'gmail:personal', 'gmail:work'] }, { code: 'invalid', field: 'result.coverage' }],
     ['unavailable source not selected', { status: 'unavailable', unavailable: ['slack:workspace'], reason: 'tool down' }, { code: 'source-not-selected', field: 'result.unavailable' }],
-    ['unavailable blank reason', { status: 'unavailable', unavailable: ['gmail:personal'], reason: '   ' }, { code: 'invalid-input', field: 'result.reason' }],
-    ['unavailable empty list', { status: 'unavailable', unavailable: [], reason: 'tool down' }, { code: 'invalid', field: 'result' }],
+    ['unavailable blank reason', { status: 'unavailable', unavailable: ['gmail:personal'], reason: '   ' }, { code: 'invalid', field: 'result.reason' }],
+    ['unavailable empty list', { status: 'unavailable', unavailable: [], reason: 'tool down' }, { code: 'invalid', field: 'result.unavailable' }],
     ['found with bogus source ref', { ...baseFound, reply: { ...baseFound.reply, source: 'gmail' } }, { code: 'invalid', field: 'result.reply.source' }],
+    ['found with missing coverage', { status: 'found', reply: baseFound.reply }, { code: 'coverage-incomplete', field: 'result.coverage' }],
+    ['found coverage omits a selected source', { ...baseFound, coverage: ['gmail:personal'] }, { code: 'coverage-incomplete', field: 'result.coverage' }],
+    ['found coverage includes unselected source', { ...baseFound, coverage: ['gmail:personal', 'gmail:work', 'slack:workspace'] }, { code: 'source-not-selected', field: 'result.coverage' }],
   ]) {
     expectRefusal(() => validateFinishResult(clone(result), opts), expected, label)
   }

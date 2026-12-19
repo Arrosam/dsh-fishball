@@ -28,8 +28,8 @@ test('projectEntries mounts taskboard_watch_pause/resume/convert for main and Pr
     const pause = findTool(defs, 'taskboard_watch_pause')
     const resume = findTool(defs, 'taskboard_watch_resume')
     const convert = findTool(defs, 'taskboard_watch_convert')
-    assert.deepEqual(fieldKeys(pause), ['id'], label + ' pause fields')
-    assert.deepEqual(fieldKeys(resume), ['id'], label + ' resume fields')
+    assert.deepEqual(fieldKeys(pause), ['expectedVersion', 'id'], label + ' pause fields include optional expectedVersion')
+    assert.deepEqual(fieldKeys(resume), ['expectedVersion', 'id'], label + ' resume fields include optional expectedVersion')
     assert.deepEqual(fieldKeys(convert), ['expectedVersion', 'id', 'watch'], label + ' convert fields')
     for (const tool of [pause, resume, convert]) assert.ok(typeof tool.description === 'string' && tool.description.length > 0, tool.name + ' description')
     assert.equal(typeof pause.execute, 'function')
@@ -71,7 +71,7 @@ test('watch tools refuse a foreign agent and extra keys before any service call,
   assert.equal(extra.field, 'surprise')
   assert.equal(calls.length, 0, 'extra key never reaches service')
 
-  const paused = await pause.execute({ id: 't_1' }, { agent, callId: 'call-1' })
+  const paused = await pause.execute({ id: 't_1', expectedVersion: 4 }, { agent, callId: 'call-1' })
   assert.equal(paused.ok, true, JSON.stringify(paused))
   assert.equal(paused.marker, 'paused')
   assert.equal(calls.length, 1)
@@ -79,11 +79,13 @@ test('watch tools refuse a foreign agent and extra keys before any service call,
   const pauseArgs = JSON.stringify(calls[0][1])
   assert.ok(pauseArgs.includes('t_1'), 'task id reaches service: ' + pauseArgs)
   assert.ok(pauseArgs.includes('p_default'), 'trusted main scope reaches service: ' + pauseArgs)
+  assert.ok(pauseArgs.includes('expectedVersion') && pauseArgs.includes('4'), 'optional expectedVersion reaches service: ' + pauseArgs)
 
-  const resumed = await resume.execute({ id: 't_2' }, { agent })
+  const resumed = await resume.execute({ id: 't_2', expectedVersion: 7 }, { agent })
   assert.equal(resumed.ok, true, JSON.stringify(resumed))
   assert.equal(resumed.marker, 'resumed')
   assert.equal(calls[1][0], 'resume')
+  assert.ok(JSON.stringify(calls[1][1]).includes('expectedVersion') && JSON.stringify(calls[1][1]).includes('7'), 'resume expectedVersion reaches service')
   const converted = await convert.execute({ id: 't_3', watch: makeWatchInput(), expectedVersion: 2 }, { agent, callId: 'call-3' })
   assert.equal(converted.ok, true, JSON.stringify(converted))
   assert.equal(converted.marker, 'converted')
@@ -113,6 +115,40 @@ test('service.watch surface and owner methods exist and delegate to the bound co
   const ack = await h.service.watch.finish(a.request(foundResult()))
   assert.equal(ack.ok, true, JSON.stringify(ack))
   assert.equal(ack.outcome, 'found')
+})
+
+test('coordinator pause/resume honor expectedVersion: a stale version is refused stale without Host edits; the matching version succeeds', async (t) => {
+  const h = await coordinatorHarness(t)
+  const out = await h.addWatch(makeWatchInput())
+  assert.equal(out.ok, true)
+  const id = out.created[0].id
+  const version = h.task(id).version
+  h.clearCalls()
+  const stalePause = await answer(() => h.service.watchPause({ id, expectedVersion: version + 99 }))
+  assert.equal(stalePause.ok, false, JSON.stringify(stalePause))
+  assert.equal(stalePause.code, 'stale')
+  assert.equal(stalePause.field, 'expectedVersion')
+  assert.equal(h.callsOf('edit').length, 0, 'stale pause never edits Host')
+  assert.equal(h.watch(id).lifecycle.state, 'active')
+  const paused = await answer(() => h.service.watchPause({ id, expectedVersion: version }))
+  assert.equal(paused.ok, true, JSON.stringify(paused))
+  assert.equal(h.watch(id).lifecycle.state, 'paused')
+  // Simulate a concurrent board write bumping the task version after the read used for Resume.
+  await h.seedDocChange((doc) => ({
+    ...doc,
+    tasks: doc.tasks.map((task) => task.id === id ? { ...task, version: task.version + 1 } : task),
+  }))
+  const newVersion = h.task(id).version
+  assert.notEqual(newVersion, version, 'task version changed since the stale resume snapshot')
+  h.clearCalls()
+  const staleResume = await answer(() => h.service.watchResume({ id, expectedVersion: version }))
+  assert.equal(staleResume.ok, false, JSON.stringify(staleResume))
+  assert.equal(staleResume.code, 'stale')
+  assert.equal(h.callsOf('edit').length, 0, 'stale resume never edits Host')
+  assert.equal(h.watch(id).lifecycle.state, 'paused')
+  const resumed = await answer(() => h.service.watchResume({ id, expectedVersion: newVersion }))
+  assert.equal(resumed.ok, true, JSON.stringify(resumed))
+  assert.equal(h.watch(id).lifecycle.state, 'active')
 })
 
 test('taskboard add/update integration: new watching requires v2 watch, huge note/title rules hold, add creates no task session, attach/bind refused', async (t) => {

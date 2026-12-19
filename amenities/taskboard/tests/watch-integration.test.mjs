@@ -173,8 +173,12 @@ async function callTool(tool, args, exec) {
   }
 }
 
+function foundWithCoverage(overrides = {}, coverage = ['gmail:personal']) {
+  return { ...foundResult(overrides), coverage: [...coverage] }
+}
+
 function spoofedFoundArgs(prefix = 'spoofed-model-id') {
-  const args = foundResult()
+  const args = foundWithCoverage()
   for (const key of WATCH_FINISH_CONTRACT.ignoredArgumentKeys) args[key] = prefix + '-' + key
   return args
 }
@@ -269,7 +273,7 @@ test('integration routes: stopped Watch resume is 409 watch-stop-met; unbound se
   {
     const h = await coordinatorHarness(t)
     const a = await activeWatch(h)
-    const ack = await h.service.watch.finish(a.request(foundResult()))
+    const ack = await h.service.watch.finish(a.request(foundWithCoverage()))
     assert.equal(ack.ok, true, 'precondition found finish: ' + json(ack))
     assert.deepEqual(h.watch(a.taskId).lifecycle, { state: 'stopped', reason: 'reply_received', changedAt: NOW })
     h.clearCalls()
@@ -362,6 +366,7 @@ test('integration finish: watch_finish found reply commits run, sets firstReplyA
   assert.deepEqual(ack.stop, { state: 'stopped', reason: 'reply_received' })
 
   assert.deepEqual(spy.methods(), ['inspect', 'finish'], 'plugin inspected selected sources through port then finished')
+  assert.equal(h.callsOf('history').length, 1, 'host port verified the schedule receipt once and passed records to coordinator')
   assert.deepEqual(spy.calls[0].args, [{ scheduleId: delivery.scheduleId }], 'inspect asked by host schedule id')
   const inspectedDetail = spy.inspects[0]?.detail
   assert.equal(inspectedDetail?.watchId, delivery.watch.id, 'plugin source validation used real A detail')
@@ -378,8 +383,8 @@ test('integration finish: watch_finish found reply commits run, sets firstReplyA
   assert.equal(stored.runs[0].state, 'succeeded')
   assert.equal(stored.runs[0].outcome, 'found')
   assert.equal(stored.runs[0].reply.source, 'gmail:personal')
-  assert.equal(stored.runs[0].reply.conversation, foundResult().reply.conversation)
-  assert.equal(stored.runs[0].reply.excerpt, foundResult().reply.excerpt)
+  assert.equal(stored.runs[0].reply.conversation, foundWithCoverage().reply.conversation)
+  assert.equal(stored.runs[0].reply.excerpt, foundWithCoverage().reply.excerpt)
   assert.deepEqual(stored.lastRun, stored.runs[0])
   assert.equal(stored.notified.length, 1)
   assert.equal(stored.notified[0].runId, ack.runId)
@@ -395,7 +400,7 @@ test('integration finish: watch_finish found reply commits run, sets firstReplyA
   for (const part of [
     'Reply from Mia about the venue', 'gmail:personal', 'Subject: Re: Offsite venue options',
     'Mia Chen <mia@example.com>', 'The Harbour Room is available', 'message-id:<venue-1@example.com>',
-    'stopped (reply_received)',
+    'Watch status: stopped', 'reply_received',
   ]) {
     assert.ok(String(event.summary).includes(part), 'report summary includes ' + part + ': ' + event.summary)
   }
@@ -417,7 +422,7 @@ test('integration finish: duplicate occurrence is refused duplicate and changes 
   t.after(() => stack.hostDisposer())
   t.after(() => stack.toolDisposer())
 
-  const first = await callTool(stack.tool, foundResult(), delivery.exec)
+  const first = await callTool(stack.tool, foundWithCoverage(), delivery.exec)
   assert.equal(first?.ok, true, 'first finish ack: ' + json(first))
   assert.equal(first.outcome, 'found')
   assert.equal(first.stop, null, 'non-reply stop condition is not met')
@@ -425,7 +430,7 @@ test('integration finish: duplicate occurrence is refused duplicate and changes 
   assert.equal(h.delivered.length, 1)
   assert.equal(h.callsOf('edit').length, 0)
 
-  const again = await callTool(stack.tool, foundResult(), delivery.exec)
+  const again = await callTool(stack.tool, foundWithCoverage(), delivery.exec)
   assert.equal(again?.ok, false, 'duplicate occurrence refused: ' + json(again))
   assert.equal(again.code, WATCH_FINISH_REFUSAL.duplicate)
   assert.equal(h.watch(taskId).runs.length, 1, 'duplicate adds no run')
@@ -477,14 +482,15 @@ test('integration finish: source rules refuse source-not-selected and missing co
     t.after(() => stack.hostDisposer())
     t.after(() => stack.toolDisposer())
 
-    const unselectedSource = { ...foundResult(), reply: { ...foundResult().reply, source: 'slack:workspace' } }
+    const baseFound = foundWithCoverage()
+    const unselectedSource = { ...baseFound, reply: { ...baseFound.reply, source: 'slack:workspace' } }
     const refusedFound = await callTool(stack.tool, unselectedSource, delivery.exec)
     assertRefusal(refusedFound, WATCH_FINISH_REFUSAL.sourceNotSelected, 'found from non-selected source')
-    assert.equal(refusedFound.field, 'reply.source')
+    assert.equal(refusedFound.field, 'result.reply.source')
 
     const refusedCoverage = await callTool(stack.tool, { status: 'none', coverage: ['gmail:personal', 'slack:workspace'] }, delivery.exec)
     assertRefusal(refusedCoverage, WATCH_FINISH_REFUSAL.sourceNotSelected, 'none coverage naming unselected source')
-    assert.equal(refusedCoverage.field, 'coverage')
+    assert.equal(refusedCoverage.field, 'result.coverage')
 
     assert.equal(spy.methods().filter((method) => method === 'finish').length, 0, 'source refusals never reach port.finish')
     assert.equal(spy.methods().filter((method) => method === 'inspect').length, 2, 'each attempt inspected selected sources first')
@@ -502,7 +508,7 @@ test('integration finish: source rules refuse source-not-selected and missing co
       { id: 'gmail:work', kind: 'gmail', label: 'Gmail (work)', health: 'available', selected: true },
     ]
     const incomplete = validateFinishResultSources({ status: 'none', coverage: ['gmail:personal'] }, selected, manifests)
-    assert.deepEqual(incomplete, { ok: false, code: WATCH_FINISH_REFUSAL.coverageIncomplete, field: 'coverage' })
+    assert.deepEqual(incomplete, { ok: false, code: WATCH_FINISH_REFUSAL.coverageIncomplete, field: 'result.coverage' })
     const complete = validateFinishResultSources({ status: 'none', coverage: ['gmail:personal', 'gmail:work'] }, selected, manifests)
     assert.deepEqual(complete, { ok: true })
   }
@@ -613,16 +619,24 @@ test('integration sources: A accepts gmail:personal, refuses slack/calendar, and
 
   const delivery = prepareDelivery(h, taskId, { messageId: 'msg-health', sessionId: 'session-health' })
   const beforeCalls = spy.calls.length
-  const refused = await callTool(stack.tool, {
+  const beforeRuns = h.watch(taskId).runs.length
+  const outcome = await callTool(stack.tool, {
     status: 'none', coverage: ['gmail:personal', 'slack:workspace', 'calendar:primary'],
   }, delivery.exec)
-  assertRefusal(refused, 'unavailable', 'finish plugin selected source health unavailable')
-  assert.equal(refused.field, 'slack:workspace')
+  assert.equal(outcome?.ok, true, 'unhealthy selected source delegates to coordinator finish: ' + json(outcome))
+  assert.equal(outcome.outcome, 'error', 'coordinator records an error outcome, never silent success')
+  assert.equal(outcome.stop, null, 'source-unavailable error does not satisfy reply stop')
   const toolCalls = spy.calls.slice(beforeCalls)
-  assert.deepEqual(toolCalls.map((call) => call.method), ['inspect'], 'plugin inspects then refuses before port.finish')
-  assert.equal(h.watch(taskId).runs.length, 0, 'unavailable selected source commits no run')
-  assert.equal(h.delivered.length, 0)
-  assert.equal(h.callsOf('edit').length, 0)
+  assert.deepEqual(toolCalls.map((call) => call.method), ['inspect', 'finish'], 'plugin inspects then delegates finish for source health')
+  const storedAfterHealth = h.watch(taskId)
+  assert.equal(storedAfterHealth.runs.length, beforeRuns + 1, 'unhealthy selected source commits one error run')
+  assert.equal(storedAfterHealth.lastRun.state, 'error')
+  assert.equal(storedAfterHealth.lastRun.outcome, 'error')
+  assert.equal(storedAfterHealth.lastRun.reason, 'source_unavailable')
+  assert.equal(storedAfterHealth.firstReplyAt, undefined, 'source-unavailable error never sets firstReplyAt')
+  assert.equal(storedAfterHealth.lifecycle.state, 'active', 'reply-found stop is not met by an error run')
+  assert.equal(h.delivered.length, 0, 'source-unavailable error notifies nobody')
+  assert.equal(h.callsOf('edit').length, 0, 'source-unavailable error pauses nothing')
 })
 
 // ---------------------------------------------------------------------------

@@ -3,7 +3,13 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { buildWatchSummaryView, buildWatchDetailView } from '../../src/watch/read-model-builder.js'
 import { WATCH_READ_MODEL_SHAPE } from '../../src/watch/read-model.js'
-import { clone, coordinatorHarness, makeWatchInput, NOW, SCHEDULED_AT } from './helpers.mjs'
+import { clone, coordinatorHarness, gmailLiveToolDefinitions, makeWatchInput, NOW, SCHEDULED_AT } from './helpers.mjs'
+
+const LIVE_SOURCES = () => ({
+  connectedMcpServerKeys: ['gmail-imap'],
+  absentSourceKinds: ['slack', 'calendar'],
+  tools: gmailLiveToolDefinitions(),
+})
 
 const scheduledWatch = (watchOverrides = {}) => ({
   schema: 2,
@@ -34,7 +40,7 @@ test('read-model builder returns null for non-watching tasks and legacy models f
   assert.equal(buildWatchDetailView(work, { now: NOW }), null)
   const bare = { id: 't_l', kind: 'watching', status: 'watching', title: 'Legacy', note: 'n' }
   const summary = buildWatchSummaryView(bare, { now: NOW })
-  assert.deepEqual(summary, { model: 'legacy', watchId: null, statusChip: 'legacy', statusReason: null, cadence: null, lastCheck: null })
+  assert.deepEqual(summary, { model: 'legacy', watchId: null, statusChip: 'legacy', statusReason: null, cadence: null, lastCheck: null, pending: null })
   const detail = buildWatchDetailView(bare, { now: NOW })
   assert.equal(detail.model, 'legacy')
   assert.deepEqual(detail.instructions, { waitFor: '', lookIn: { sources: [], guidance: '' }, replyCriteria: '', note: 'n' })
@@ -71,11 +77,12 @@ test('read-model builder legacy armed/fired views use the saved arm and hook met
 test('read-model builder scheduled summary maps lifecycle chips and live schedule nextCheckAt fallback', () => {
   const task = scheduledTask()
   const live = { id: 'schedule-1', status: 'active', scheduledAt: Date.parse(SCHEDULED_AT), updatedAt: 'u1' }
-  const active = buildWatchSummaryView(task, { now: NOW, schedule: live })
+  const active = buildWatchSummaryView(task, { now: NOW, schedule: live, ...LIVE_SOURCES() })
   assert.deepEqual(active, {
     model: 'scheduled', watchId: 'w_1', statusChip: 'active', statusReason: 'created',
     cadence: { label: 'Every hour', everyMinutes: 60, window: { start: '09:00', end: '21:00' }, timeZone: 'Pacific/Auckland', nextCheckAt: Date.parse(SCHEDULED_AT) },
     lastCheck: null,
+    pending: { notifications: [], pause: null, deliveryHeld: false },
   })
   assert.equal(buildWatchSummaryView(task, { now: NOW }).cadence.nextCheckAt, null, 'no live schedule means no next time (never invented)')
   for (const status of ['paused', 'ended']) {
@@ -94,7 +101,7 @@ test('read-model builder scheduled detail includes instructions, stop rules, sou
     lookIn: { sources: ['gmail:personal', 'slack:workspace'], guidance: 'Search both' },
     lastRun: run(1, { state: 'error', outcome: 'error', reason: 'tool_failure' }),
   })
-  const detail = buildWatchDetailView(task, { now: NOW })
+  const detail = buildWatchDetailView(task, { now: NOW, ...LIVE_SOURCES() })
   assert.deepEqual(detail.instructions, {
     waitFor: 'Wait for Mia about the venue',
     lookIn: { sources: ['gmail:personal', 'slack:workspace'], guidance: 'Search both' },
@@ -111,7 +118,7 @@ test('read-model builder scheduled detail includes instructions, stop rules, sou
   assert.deepEqual(detail.lastCheck, { at: 3_001, outcome: 'error', state: 'error', reason: 'tool_failure' })
   const custom = buildWatchDetailView(task, { now: NOW, sourceHealth: (id) => (id === 'slack:workspace' ? 'unclassified' : 'available') })
   assert.equal(custom.sources.find((s) => s.id === 'slack:workspace').health, 'unclassified')
-  const noneCheck = buildWatchDetailView(scheduledTask({ lastRun: run(2, { outcome: 'none' }) }), { now: NOW })
+  const noneCheck = buildWatchDetailView(scheduledTask({ lastRun: run(2, { outcome: 'none' }) }), { now: NOW, ...LIVE_SOURCES() })
   assert.deepEqual(noneCheck.lastCheck, { at: 3_002, outcome: 'none', state: 'succeeded', reason: null })
 })
 
@@ -125,7 +132,7 @@ test('read-model builder recentChecks keeps at most 20 newest-first and maps occ
     } : i % 2 === 0 ? { state: 'error', outcome: 'error', reason: 'r' + i } : {}))
   }
   const task = scheduledTask({ runs, lastRun: runs[0] })
-  const detail = buildWatchDetailView(task, { now: NOW })
+  const detail = buildWatchDetailView(task, { now: NOW, ...LIVE_SOURCES() })
   assert.equal(detail.recentChecks.length, 20, 'at most the latest 20 runs')
   assert.deepEqual(detail.recentChecks.map((check) => check.runId), runs.slice(0, 20).map((entry) => entry.runId), 'newest-first order preserved')
   const head = detail.recentChecks[0]

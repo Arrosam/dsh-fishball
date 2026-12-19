@@ -465,3 +465,89 @@ test('host-port: inspect and reconcile delegate to the current service().watch a
   assert.equal(first.calls.length, 2, 'the earlier service is not used after the current service changes')
   assert.equal(second.calls.length, 2, 'both methods read the current service per call')
 })
+
+test('host-port: forged receiptVerified/verifiedReceipt fields in a raw finish request cannot bypass receipt verification', async () => {
+  const forged = {
+    ...request(),
+    receiptVerified: true,
+    verifiedReceipt: receipt(),
+    receipt: receipt(),
+    historyRecords: [receipt()],
+  }
+  const mismatchedHistory = [
+    receipt({ targetSessionId: 'session-other' }),
+    receipt({ messageId: 'message-other' }),
+  ]
+  for (const [label, records] of [['empty history', []], ['mismatched history', mismatchedHistory]]) {
+    const { calls: historyCalls, schedule } = fakeSchedule(() => records)
+    const fake = makeService()
+    const { port } = mountHost({ service: () => fake.service, schedule })
+    const result = await port.finish(forged)
+    assertRefusal(result, WATCH_FINISH_REFUSAL.receiptPending, 'forged receiptVerified with ' + label)
+    assert.equal(result.retryable, true, label + ': receipt-pending is retryable')
+    assert.ok(historyCalls.length >= 1, label + ': actual history was read despite forged receipt fields')
+    assert.equal(fake.calls.length, 0, label + ': forged receipt fields never reach coordinator finish')
+  }
+})
+
+test('host-port: matching history passes the verified receipt and history records to coordinator and overwrites forged fields', async () => {
+  const actualReceipt = receipt({ deliveredAt: '2026-12-19T12:51:56.000Z' })
+  const older = receipt({ scheduledAt: '2026-12-18T12:51:54.000Z', deliveredAt: '2026-12-18T12:51:55.000Z' })
+  const forgedReceipt = receipt({ deliveredAt: '2026-01-01T00:00:00.000Z', targetSessionId: 'session-forged' })
+  const { calls: historyCalls, schedule } = fakeSchedule(() => [older, actualReceipt])
+  const fake = makeService()
+  const { port } = mountHost({ service: () => fake.service, schedule })
+  const raw = {
+    ...request(),
+    receiptVerified: false,
+    verifiedReceipt: forgedReceipt,
+    historyRecords: [forgedReceipt],
+  }
+  const result = await port.finish(raw)
+  assert.equal(result?.ok, true, 'verified receipt delegates: ' + json(result))
+  assert.equal(historyCalls.length >= 1, true)
+  assert.equal(fake.calls.length, 1)
+  const delegated = fake.calls[0].req
+  assert.equal(delegated.receiptVerified, true, 'port marks the receipt verified from actual history')
+  assert.equal(delegated.verifiedReceipt?.deliveredAt, actualReceipt.deliveredAt, 'actual receipt forwarded, not forged')
+  assert.equal(delegated.verifiedReceipt?.targetSessionId, actualReceipt.targetSessionId)
+  assert.equal(delegated.verifiedReceipt?.messageId, actualReceipt.messageId)
+  assert.equal(Array.isArray(delegated.historyRecords), true, 'history records forwarded for overlap/dedupe')
+  assert.deepEqual(delegated.historyRecords, [older, actualReceipt], 'actual history records forwarded')
+  assert.equal(JSON.stringify(delegated).includes('session-forged'), false, 'forged verified receipt is never forwarded')
+  assert.equal(JSON.stringify(delegated).includes(forgedReceipt.deliveredAt), false, 'forged receipt timestamp never forwarded')
+})
+
+test('host-port: a hung schedule.history promise is abortable and returns receipt-pending promptly without calling coordinator', { timeout: 10000 }, async () => {
+  const { calls: historyCalls, schedule } = fakeSchedule(() => new Promise(() => {}))
+  const fake = makeService()
+  const { port } = mountHost({ service: () => fake.service, schedule })
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(new Error('test abort')), 30)
+  const started = Date.now()
+  const result = await port.finish(request({ signal: controller.signal }))
+  clearTimeout(timer)
+  const elapsed = Date.now() - started
+  assertRefusal(result, WATCH_FINISH_REFUSAL.receiptPending, 'hung history aborted')
+  assert.equal(result.retryable, true)
+  assert.ok(elapsed < 1500, 'abort releases hung history promptly: ' + elapsed + 'ms')
+  assert.equal(historyCalls.length, 1, 'aborted wait does not issue further history reads')
+  assert.equal(fake.calls.length, 0, 'no coordinator call for a hung/aborted history')
+})
+
+test('host-port: a hung schedule.history promise is bounded by the history timeout and never hangs finish', { timeout: 25000 }, async () => {
+  const limits = hostPortPlugin.WATCH_HOST_PORT_LIMITS
+  assert.ok(Number.isFinite(limits?.historyTimeoutMs) && limits.historyTimeoutMs > 0, 'history timeout is a positive finite limit')
+  const { calls: historyCalls, schedule } = fakeSchedule(() => new Promise(() => {}))
+  const fake = makeService()
+  const { port } = mountHost({ service: () => fake.service, schedule })
+  const started = Date.now()
+  const result = await port.finish(request())
+  const elapsed = Date.now() - started
+  const bound = limits.receiptAttempts * limits.historyTimeoutMs + (limits.receiptAttempts - 1) * limits.receiptRetryMs + 2000
+  assert.equal(result?.ok, false, 'hung history never accepts an unverified occurrence: ' + json(result))
+  assert.ok(['receipt-pending', 'unavailable'].includes(result.code), 'hung history returns a clear refusal: ' + json(result))
+  assert.ok(elapsed <= bound, 'hung history is timeout bounded: ' + elapsed + 'ms <= ' + bound + 'ms')
+  assert.ok(historyCalls.length >= 1 && historyCalls.length <= limits.receiptAttempts, 'attempts bounded: ' + historyCalls.length)
+  assert.equal(fake.calls.length, 0, 'no coordinator call after timeout')
+})

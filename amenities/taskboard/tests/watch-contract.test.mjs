@@ -867,7 +867,7 @@ test('WATCH_FINISH_RESULT_SCHEMA defines closed found, none, and unavailable var
   assert.equal(variants.size, 3)
 
   const found = variants.get('found')
-  assertRequiredIncludes(found.required, ['status', 'reply'], 'found')
+  assertRequiredIncludes(found.required, ['status', 'reply', 'coverage'], 'found')
   const reply = found.properties?.reply
   assert.equal(reply?.type, 'object')
   for (const field of ['source', 'conversation', 'sender', 'excerpt', 'evidence']) {
@@ -879,6 +879,17 @@ test('WATCH_FINISH_RESULT_SCHEMA defines closed found, none, and unavailable var
   assert.ok(receivedAt, 'found must define optional receivedAt')
   assert.equal((receivedAt.owner.required ?? []).includes('receivedAt'), false, 'receivedAt must be optional')
   assertIsoTimestampSchema(receivedAt.node, 'receivedAt')
+  const foundCoverage = found.properties?.coverage
+  assert.equal(foundCoverage?.type, 'array', 'found requires a coverage array')
+  assert.equal(foundCoverage.minItems, 1)
+  assert.equal(foundCoverage.uniqueItems, true)
+  const foundCoverageItem = Array.isArray(foundCoverage.items) ? foundCoverage.items[0] : foundCoverage.items
+  assert.equal(foundCoverageItem?.type, 'string')
+  if (typeof foundCoverageItem?.pattern === 'string') {
+    const coveragePattern = new RegExp(foundCoverageItem.pattern)
+    assert.equal(coveragePattern.test('gmail:personal'), true, 'found coverage pattern accepts a source ref')
+    assert.equal(coveragePattern.test('Not A Source'), false, 'found coverage pattern rejects a non-ref')
+  }
 
   const none = variants.get('none')
   assertRequiredIncludes(none.required, ['status', 'coverage'], 'none')
@@ -945,6 +956,9 @@ test('read-model exports status chips, check outcomes, recent-check limit, and o
     for (const field of ['instructions', 'stopRules', 'sources', 'recentChecks']) {
       assert.ok(detailTokens.has(field), 'read-model detail shape must cover ' + field)
     }
+    const lastCheckTokens = collectStringsAndKeys(shape.lastCheck)
+    assert.ok(lastCheckTokens.has('state'), 'read-model lastCheck shape uses state')
+    assert.equal(lastCheckTokens.has('runState'), false, 'read-model lastCheck shape does not drift to runState')
   }
 })
 

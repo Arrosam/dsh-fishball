@@ -9,20 +9,14 @@ import { before, test } from 'node:test'
 import { importBound } from 'fishball-test-helpers/bind'
 import { importDsh } from 'fishball-test-helpers/dsh'
 
-import { WATCH_PLUGIN, WATCH_TOOL, WATCH_SOURCE_KINDS } from '../src/watch/constants.js'
+import { WATCH_PLUGIN, WATCH_TOOL, WATCH_SOURCE_HEALTH, WATCH_SOURCE_KINDS } from '../src/watch/constants.js'
+import {
+  CONNECTED_GMAIL_PROFILE, GMAIL_ACCOUNT_SCOPED_RAW, GMAIL_NO_ARGUMENT_RAW, GMAIL_PUBLIC_PREFIX,
+  GMAIL_PUBLIC_TOOLS, GMAIL_RAW_READ_TOOLS, PINNED_GMAIL_SCHEMAS, pinnedGmailDefinition,
+  pinnedGmailDefinitions,
+} from './watch-audit-b-fixtures.mjs'
 
 const WATCH_DIR = path.join(import.meta.dirname, '..', 'src', 'watch')
-
-const GMAIL_PUBLIC_TOOLS = Object.freeze([
-  'list_available_accounts',
-  'list_email_tags',
-  'list_emails_metadata',
-  'get_emails_content',
-  'list_allowed_recipients',
-  'list_allowed_senders',
-  'list_mailboxes',
-  'get_attachment_content',
-].map((raw) => 'mcp__gmail-imap__' + raw))
 
 const DENIED_NAMES = Object.freeze([
   // Local writes/commands/session control/PTC.
@@ -123,6 +117,7 @@ test('tool-root: module contract and apply mount a NativeToolRegistry through ct
         return () => {}
       },
     },
+    on() { return () => {} },
   }
   toolRootPlugin.apply(ctx)
   assert.equal(mounted.length, 1, 'apply calls ctx.tools.setRoot exactly once')
@@ -141,8 +136,14 @@ test('tool-root: included source exposes exactly watch_finish plus the vetted re
   )
 
   const calls = []
-  const definitions = [...new Set([...allowed, ...DENIED_NAMES, ...UNKNOWN_AND_DECOY_NAMES])]
+  const others = [...new Set([...DENIED_NAMES, ...UNKNOWN_AND_DECOY_NAMES])]
+    .filter((name) => !new Set(allowed).has(name))
     .map((name) => fakeDefinition(name, 'fake-' + name, calls))
+  const definitions = [
+    ...pinnedGmailDefinitions({ calls }),
+    fakeDefinition(WATCH_TOOL.finish, 'fake-' + WATCH_TOOL.finish, calls),
+    ...others,
+  ]
   const source = fakeSource(definitions)
   const root = freshRoot()
   root.include(source)
@@ -174,10 +175,10 @@ test('tool-root: without any included registration the root exposes nothing', ()
   for (const name of GMAIL_PUBLIC_TOOLS) assert.equal(root.get(name), undefined)
 })
 
-test('tool-root: get_emails_content refuses any present non-false mark_as_read before the underlying execute', async () => {
+test('tool-root: get_emails_content refuses any present non-false mark_as_read at the pinned personal account before execute', async () => {
   const name = 'mcp__gmail-imap__get_emails_content'
   const calls = []
-  const underlying = fakeDefinition(name, 'gmail-content', calls)
+  const underlying = pinnedGmailDefinition('get_emails_content', { calls, marker: 'gmail-content' })
   const root = freshRoot()
   root.include(fakeSource([underlying]))
   const visible = root.getAll()
@@ -197,9 +198,9 @@ test('tool-root: get_emails_content refuses any present non-false mark_as_read b
   }
 
   for (const definition of [viaGet, viaAll]) {
-    for (const markAsRead of [true, 'true', 'yes', 1, 0, null]) {
+    for (const markAsRead of [true, 'true', 'yes', 1, 0, null, {}]) {
       const before = calls.length
-      const args = { account: 'personal', uid: '42', mark_as_read: markAsRead }
+      const args = { account_name: 'personal', email_ids: ['42'], mark_as_read: markAsRead }
       const outcome = await attempt(definition, args)
       assert.equal(calls.length, before, 'underlying get_emails_content must not run for mark_as_read=' + json(markAsRead))
       if (!outcome.threw) {
@@ -211,19 +212,130 @@ test('tool-root: get_emails_content refuses any present non-false mark_as_read b
       }
     }
 
-    const absentArgs = { account: 'personal', uid: '42' }
+    const absentArgs = { account_name: 'personal', email_ids: ['42'] }
     const beforeAbsent = calls.length
     const absent = await attempt(definition, absentArgs)
     assert.equal(absent.threw, false, 'absent mark_as_read reaches the underlying execute: ' + String(absent.value))
     assert.equal(calls.length, beforeAbsent + 1, 'underlying execute runs when mark_as_read is absent')
     assert.deepEqual(absent.value, { marker: 'gmail-content', name, args: absentArgs })
 
-    const falseArgs = { account: 'personal', uid: '42', mark_as_read: false }
+    const falseArgs = { account_name: 'personal', email_ids: ['42'], mark_as_read: false }
     const beforeFalse = calls.length
     const falseOutcome = await attempt(definition, falseArgs)
     assert.equal(falseOutcome.threw, false, 'mark_as_read: false reaches the underlying execute: ' + String(falseOutcome.value))
     assert.equal(calls.length, beforeFalse + 1, 'underlying execute runs when mark_as_read is false')
     assert.deepEqual(falseOutcome.value, { marker: 'gmail-content', name, args: falseArgs })
+  }
+})
+
+test('tool-root: account-scoped Gmail tools require account_name=personal for every wrong or missing value before execute', async () => {
+  const calls = []
+  const definitions = pinnedGmailDefinitions({ calls })
+  const root = freshRoot()
+  root.include(fakeSource(definitions))
+  const exec = { callId: 'call-account', signal: new AbortController().signal }
+
+  async function attempt(definition, args) {
+    try {
+      return { threw: false, value: await definition.execute(args, exec) }
+    } catch (error) {
+      return { threw: true, value: error }
+    }
+  }
+
+  function argsFor(raw, account) {
+    const base = {
+      list_email_tags: {},
+      list_emails_metadata: {},
+      get_emails_content: { email_ids: ['42'] },
+      list_mailboxes: {},
+      get_attachment_content: { email_id: '42', attachment_name: 'report.pdf' },
+    }[raw]
+    return account === undefined ? { ...base } : { ...base, account_name: account }
+  }
+
+  const wrongAccounts = [undefined, null, '', 'work', 'Personal', 'PERSONAL', 'personal ', 0, 1, true, {}, []]
+  for (const raw of GMAIL_ACCOUNT_SCOPED_RAW) {
+    const name = GMAIL_PUBLIC_PREFIX + raw
+    const viaGet = root.get(name)
+    const viaAll = root.getAll().find((tool) => tool.name === name)
+    assert.ok(viaGet && viaAll, 'account-scoped tool exposed when definitions match: ' + name)
+    for (const definition of [viaGet, viaAll]) {
+      for (const account of wrongAccounts) {
+        const before = calls.length
+        const args = argsFor(raw, account)
+        const outcome = await attempt(definition, args)
+        assert.equal(calls.length, before, raw + ' must reject account_name=' + json(account) + ' before execute')
+        if (!outcome.threw) {
+          assert.notEqual(outcome.value?.marker, 'gmail-' + raw, raw + ' refused call returned underlying result')
+        }
+      }
+      for (const nonObject of [null, [], 'personal', 42]) {
+        const before = calls.length
+        const outcome = await attempt(definition, nonObject)
+        assert.equal(calls.length, before, raw + ' must reject non-object args ' + json(nonObject))
+        if (!outcome.threw) assert.notEqual(outcome.value?.marker, 'gmail-' + raw)
+      }
+    }
+    const validArgs = argsFor(raw, 'personal')
+    const before = calls.length
+    const valid = await attempt(viaGet, validArgs)
+    assert.equal(valid.threw, false, raw + ' accepts account_name=personal: ' + String(valid.value))
+    assert.equal(calls.length, before + 1, raw + ' reaches underlying execute for personal')
+    assert.deepEqual(valid.value, { marker: 'gmail-' + raw, name, args: validArgs })
+  }
+
+  for (const raw of GMAIL_NO_ARGUMENT_RAW) {
+    const name = GMAIL_PUBLIC_PREFIX + raw
+    const definition = root.get(name)
+    assert.ok(definition, 'no-argument tool exposed: ' + name)
+    const before = calls.length
+    const outcome = await attempt(definition, {})
+    assert.equal(outcome.threw, false, raw + ' does not require account_name: ' + String(outcome.value))
+    assert.equal(calls.length, before + 1, raw + ' reaches underlying execute with empty args')
+    assert.deepEqual(outcome.value, { marker: 'gmail-' + raw, name, args: {} })
+  }
+})
+
+test('tool-root and source health: schema drift from the pinned 1.17.0 input schema fails closed', async () => {
+  for (const raw of GMAIL_RAW_READ_TOOLS) {
+    const publicName = GMAIL_PUBLIC_PREFIX + raw
+    const calls = []
+    const definitions = pinnedGmailDefinitions({ calls }).map((definition) => {
+      if (definition.name !== publicName) return definition
+      const schema = structuredClone(definition.parameters)
+      if (schema.properties && Object.keys(schema.properties).length > 0) {
+        const first = Object.keys(schema.properties)[0]
+        schema.properties[first] = { ...schema.properties[first], maxLength: 1 }
+      } else {
+        schema.properties.injected = { type: 'string' }
+      }
+      return { ...definition, parameters: schema }
+    })
+    const health = await sources.sourceHealth('gmail:personal', { profile: CONNECTED_GMAIL_PROFILE, tools: definitions })
+    assert.notEqual(health, WATCH_SOURCE_HEALTH.available, raw + ' schema drift is not available')
+    assert.equal(health, WATCH_SOURCE_HEALTH.unclassified, raw + ' schema drift health is unclassified')
+
+    const root = freshRoot()
+    root.include(fakeSource([
+      fakeDefinition(WATCH_TOOL.finish, 'fake-watch_finish', calls),
+      ...definitions,
+    ]))
+    const visible = root.getAll().map((tool) => tool.name)
+    const exposedMismatch = visible.includes(publicName)
+    assert.ok(!exposedMismatch || health !== WATCH_SOURCE_HEALTH.available,
+      raw + ' schema mismatch must either be hidden at the root or fail source health closed')
+    if (raw === 'list_mailboxes') {
+      // Root may either hide only the mismatched tool or expose the union and rely on health fail-closed.
+      assert.equal(root.get(WATCH_TOOL.finish)?.name, WATCH_TOOL.finish, 'watch_finish still resolves at the root')
+    }
+  }
+
+  const calls = []
+  const pinned = pinnedGmailDefinitions({ calls })
+  for (const raw of GMAIL_RAW_READ_TOOLS) {
+    const definition = pinned.find((item) => item.name === GMAIL_PUBLIC_PREFIX + raw)
+    assert.deepEqual(definition.parameters, PINNED_GMAIL_SCHEMAS[raw], raw + ' fixture carries the pinned schema verbatim')
   }
 })
 

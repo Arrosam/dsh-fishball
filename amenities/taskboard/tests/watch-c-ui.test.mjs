@@ -571,6 +571,49 @@ export function registerWatchCSliceUiTests() {
     assert.ok(messages.length > 0, 'an empty-state message is drawn for no recent checks: ' + show(text.slice(Math.max(0, text.indexOf('Recent checks')), Math.max(0, text.indexOf('Recent checks')) + 240)))
   })
 
+  caseTest('WATCH-C-AUDIT-PENDING-HELD', 'pending notification held', 'a Watch with a pending report notification shows explicit "Reply found — delivery held" on both the card and the opened panel, without claiming Stop pending', async (c) => {
+    const watch = watchDetail({
+      statusChip: 'active',
+      lastCheck: { at: CHECK_AT, outcome: 'found', state: 'succeeded', reason: null },
+      pending: { notifications: [{ reportId: 'wn_fbtest_1', at: CHECK_AT }], pause: null, deliveryHeld: true },
+    })
+    const tab = await onBoard(c, [watchTask(60, watch)])
+    const cardText = readable(rowOf(tab, 60))
+    assert.match(cardText, /reply found\s*[—–-]\s*delivery held/i, 'card shows explicit delivery held: ' + cardText)
+    assert.doesNotMatch(cardText, /stop pending/i, 'card does not claim Stop pending while only delivery is held')
+    const panel = await openPanel(tab, 60)
+    const panelText = readable(panel)
+    assert.match(panelText, /reply found\s*[—–-]\s*delivery held/i, 'panel shows explicit delivery held: ' + panelText.slice(0, 500))
+    assert.doesNotMatch(panelText, /stop pending/i, 'panel does not claim Stop pending while only delivery is held')
+    assertNoWatchEditor(panel, 'pending delivery held panel')
+  })
+
+  caseTest('WATCH-C-AUDIT-PENDING-STOP', 'pending stop state', 'a Watch with a pending Host pause shows explicit "Stop pending" on card and panel, alone and alongside held delivery, without leaking provider data', async (c) => {
+    const stopPending = watchDetail({
+      statusChip: 'active',
+      pending: { notifications: [], pause: { reason: 'reply_received', at: CHECK_AT }, deliveryHeld: false },
+    })
+    const bothPending = watchDetail({
+      statusChip: 'active',
+      lastCheck: { at: CHECK_AT, outcome: 'found', state: 'succeeded', reason: null },
+      pending: { notifications: [{ reportId: 'wn_fbtest_2', at: CHECK_AT }], pause: { reason: 'reply_received', at: CHECK_AT }, deliveryHeld: true },
+    })
+    const stopTab = await onBoard(c, [watchTask(61, stopPending)])
+    const stopCard = readable(rowOf(stopTab, 61))
+    assert.match(stopCard, /stop pending/i, 'card shows Stop pending: ' + stopCard)
+    assert.doesNotMatch(stopCard, /delivery held/i, 'card does not claim delivery held for a pause-only pending state')
+    const stopPanel = readable(await openPanel(stopTab, 61))
+    assert.match(stopPanel, /stop pending/i, 'panel shows Stop pending: ' + stopPanel.slice(0, 500))
+    assert.doesNotMatch(stopPanel, /delivery held/i)
+    const bothTab = await onBoard(c, [watchTask(62, bothPending)])
+    const bothCard = readable(rowOf(bothTab, 62))
+    assert.match(bothCard, /stop pending/i, 'both-pending card shows Stop pending')
+    assert.match(bothCard, /reply found\s*[—–-]\s*delivery held/i, 'both-pending card shows delivery held')
+    const bothPanel = readable(await openPanel(bothTab, 62))
+    assert.match(bothPanel, /stop pending/i, 'both-pending panel shows Stop pending')
+    assert.match(bothPanel, /reply found\s*[—–-]\s*delivery held/i, 'both-pending panel shows delivery held')
+  })
+
   caseTest('WATCH-C-CSS', 'responsive watch grid stylesheet', 'the published stylesheet defines watch panel/fields CSS grid rules and a narrow @container/@media rule that collapses the watch grid to a single column', async (c) => {
     const tab = await onBoard(c, [watchTask(70, watchDetail())])
     await openPanel(tab, 70)
@@ -635,4 +678,3 @@ export function registerWatchCSliceUiTests() {
 
 after(stopBrowser)
 registerWatchCSliceUiTests()
-

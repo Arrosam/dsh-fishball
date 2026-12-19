@@ -253,7 +253,7 @@ test('finish refuses source-not-selected, coverage-incomplete, invalid, unknown-
   }
 })
 
-test('finish notification enqueue failure keeps pending.notification and reconcile retries the same reportId once', async (t) => {
+test('finish notification enqueue failure keeps pending.notifications queue entry and reconcile retries the same reportId once', async (t) => {
   const h = await coordinatorHarness(t, { enqueueFailAt: (attempt) => attempt === 1 })
   const a = await activeWatch(h)
   const ack = await h.coordinator.finish(a.request(foundResult()))
@@ -261,13 +261,15 @@ test('finish notification enqueue failure keeps pending.notification and reconci
   assert.equal(ack.outcome, 'found')
   assert.equal(h.delivered.length, 0, 'failed enqueue delivered nothing')
   const watch = h.watch(a.taskId)
-  assert.equal(watch.pending.notification.reportId.startsWith('wn_'), true)
-  assert.equal(watch.pending.notification.fingerprint, replyFingerprint)
-  assert.equal(watch.pending.notification.at, NOW)
+  assert.equal(Array.isArray(watch.pending.notifications), true, 'pending.notifications is a FIFO queue')
+  assert.equal(watch.pending.notifications.length, 1)
+  assert.equal(watch.pending.notifications[0].reportId.startsWith('wn_'), true)
+  assert.equal(watch.pending.notifications[0].fingerprint, replyFingerprint)
+  assert.equal(watch.pending.notifications[0].at, NOW)
   assert.equal(watch.runs.length, 1, 'run is committed even while notification is pending')
   assert.equal(watch.firstReplyAt, NOW)
   assert.deepEqual(watch.notified, [], 'notified ledger is only recorded after enqueue acceptance')
-  const reportId = watch.pending.notification.reportId
+  const reportId = watch.pending.notifications[0].reportId
 
   const rc = await h.coordinator.reconcile()
   assert.equal(rc.ok, true, JSON.stringify(rc))
@@ -318,18 +320,25 @@ test('owner Stop latch holds the found report pending; reconcile after unpause d
   const ack = await h.coordinator.finish(a.request(foundResult()))
   assert.equal(ack.ok, true, JSON.stringify(ack))
   assert.equal(ack.outcome, 'found')
-  assert.deepEqual(h.watch(a.taskId).pending.notification.reportId.startsWith('wn_'), true)
-  const reportId = h.watch(a.taskId).pending.notification.reportId
-  assert.equal(h.watch(a.taskId).pending.pause.reason, 'reply_received')
+  assert.equal(h.watch(a.taskId).pending.notifications[0].reportId.startsWith('wn_'), true)
+  const reportId = h.watch(a.taskId).pending.notifications[0].reportId
   assert.equal(h.delivered.length, 0, 'owner Stop holds chat delivery')
   assert.deepEqual(h.watch(a.taskId).notified, [])
   assert.equal(h.watch(a.taskId).firstReplyAt, NOW)
+  // M1: Host pause is decoupled from the held notification and still happens silently (active:false).
+  const edits = h.callsOf('edit')
+  assert.ok(edits.length >= 1, 'Host pause edit still issued while Stop latches delivery')
+  assert.deepEqual(edits[0][0], { id: a.scheduleId, action: 'update', patch: { active: false }, expectedUpdatedAt: 'u1' })
+  assert.equal(edits[0].length, 1, 'silent one-arg edit')
+  assert.equal(h.records.get(a.scheduleId).status, 'paused')
+  assert.equal(h.watch(a.taskId).pending.pause, undefined, 'pause intent cleared after Host ack')
 
+  h.clearCalls()
   const held = await h.coordinator.reconcile()
   assert.equal(held.ok, true)
   assert.equal(h.delivered.length, 0, 'reconcile still holds while owner Stop is latched')
-  assert.equal(h.watch(a.taskId).pending.notification.reportId, reportId)
-  assert.equal(h.watch(a.taskId).pending.pause.reason, 'reply_received')
+  assert.equal(h.watch(a.taskId).pending.notifications[0].reportId, reportId)
+  assert.equal(h.callsOf('edit').length, 0, 'already paused Host is not edited again')
 
   await h.seedDocChange((doc) => ({ ...doc, paused: null }))
   const released = await h.coordinator.reconcile()
@@ -345,7 +354,7 @@ test('owner Stop latch holds the found report pending; reconcile after unpause d
   assert.equal(h.delivered.length, 1, 'no duplicate after release')
 })
 
-test('finish overlapping stale occurrence with a different reply is recorded as error/overlap with no extra notification', async (t) => {
+test('finish overlapping later occurrence with a different reply is recorded as error/overlap with no extra notification; the earlier occurrence remains authoritative', async (t) => {
   const h = await coordinatorHarness(t)
   const a = await activeWatch(h, { input: makeWatchInput({ stop: { notAfter: { date: '2026-12-31' } } }) })
   const occNew = '2026-12-24T20:15:00.000Z'
@@ -355,10 +364,11 @@ test('finish overlapping stale occurrence with a different reply is recorded as 
   h.setHistory({ records: [receiptNew, receiptOld] })
   const newAck = await h.coordinator.finish(a.request(foundResult({ evidence: 'message-id:<new@example>', excerpt: 'New reply' }), { occurrenceAt: occNew, messageId: 'msg-new', sessionId: 'sess-new' }))
   assert.equal(newAck.ok, true, JSON.stringify(newAck))
-  assert.equal(newAck.outcome, 'found')
+  assert.equal(newAck.outcome, 'error', 'later overlapping occurrence is ignored as error/overlap')
+  assert.equal(h.delivered.length, 0, 'overlapping new finish sends no report')
   const oldAck = await h.coordinator.finish(a.request(foundResult({ evidence: 'message-id:<old@example>', excerpt: 'Old reply' }), { occurrenceAt: occOld, messageId: 'msg-old', sessionId: 'sess-old' }))
   assert.equal(oldAck.ok, true, JSON.stringify(oldAck))
-  assert.equal(oldAck.outcome, 'error')
+  assert.equal(oldAck.outcome, 'found', 'earlier occurrence O1 is authoritative despite finishing second')
   assert.equal(oldAck.stop, null)
   const watch = h.watch(a.taskId)
   assert.equal(watch.runs.length, 2)
@@ -367,8 +377,9 @@ test('finish overlapping stale occurrence with a different reply is recorded as 
   assert.ok(overlap, 'stale occurrence recorded with reason overlap: ' + JSON.stringify(watch.runs))
   assert.equal(overlap.state, 'error')
   assert.equal(overlap.outcome, 'error')
-  assert.equal(overlap.occurrenceAt, Date.parse(occOld))
-  assert.equal(h.delivered.length, 1, 'only the authoritative new reply notified')
+  assert.equal(overlap.occurrenceAt, Date.parse(occNew))
+  assert.equal(h.delivered.length, 1, 'only the authoritative old reply notified')
+  assert.match(String(h.delivered[0].event.summary), /Old reply/)
   assert.equal(watch.notified.length, 1)
 })
 

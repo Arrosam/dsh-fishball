@@ -43,7 +43,8 @@ const FOUND_BASE = Object.freeze({
   excerpt: 'The Harbour Room is available on 14 March; I have placed a hold.',
   evidence: 'message-id:abc123',
 })
-const FOUND_ARGS = Object.freeze({ status: 'found', reply: FOUND_BASE })
+const FOUND_COVERAGE = Object.freeze(['gmail:personal'])
+const FOUND_ARGS = Object.freeze({ status: 'found', reply: FOUND_BASE, coverage: FOUND_COVERAGE })
 const NONE_ARGS = Object.freeze({ status: 'none', coverage: Object.freeze(['gmail:personal']) })
 const UNAVAILABLE_ARGS = Object.freeze({
   status: 'unavailable',
@@ -376,13 +377,13 @@ test('finish-plugin: source membership, none coverage and unavailable-list rules
     {
       label: 'found reply from unselected available source',
       sources: [sourceEntry('gmail:personal'), sourceEntry('slack:workspace', WATCH_SOURCE_HEALTH.available, false)],
-      args: { status: 'found', reply: { ...FOUND_BASE, source: 'slack:workspace' } },
+      args: { status: 'found', reply: { ...FOUND_BASE, source: 'slack:workspace' }, coverage: ['gmail:personal'] },
       code: WATCH_FINISH_REFUSAL.sourceNotSelected,
     },
     {
       label: 'found reply from source absent from detail',
       sources: [sourceEntry('gmail:personal')],
-      args: { status: 'found', reply: { ...FOUND_BASE, source: 'gmail:other' } },
+      args: { status: 'found', reply: { ...FOUND_BASE, source: 'gmail:other' }, coverage: ['gmail:personal'] },
       code: WATCH_FINISH_REFUSAL.sourceNotSelected,
     },
     {
@@ -398,10 +399,10 @@ test('finish-plugin: source membership, none coverage and unavailable-list rules
       code: WATCH_FINISH_REFUSAL.sourceNotSelected,
     },
     {
-      label: 'found reply from selected source whose health is missing',
-      sources: [sourceEntry('gmail:personal', WATCH_SOURCE_HEALTH.missing)],
-      args: { status: 'found', reply: { ...FOUND_BASE, source: 'gmail:personal' } },
-      code: 'unavailable',
+      label: 'found reply source unselected even when the selected source is unhealthy',
+      sources: [sourceEntry('gmail:personal', WATCH_SOURCE_HEALTH.missing), sourceEntry('slack:workspace', WATCH_SOURCE_HEALTH.available, false)],
+      args: { status: 'found', reply: { ...FOUND_BASE, source: 'slack:workspace' }, coverage: ['gmail:personal'] },
+      code: WATCH_FINISH_REFUSAL.sourceNotSelected,
     },
   ]
   for (const entry of cases) {
@@ -414,13 +415,23 @@ test('finish-plugin: source membership, none coverage and unavailable-list rules
   }
 })
 
-test('finish-plugin: any selected source with missing, unclassified or unavailable health fails closed before finish', async () => {
+test('finish-plugin: selected-source health is delegated to the coordinator so an error run is recorded instead of a pre-refusal', async () => {
   for (const health of [WATCH_SOURCE_HEALTH.missing, WATCH_SOURCE_HEALTH.unclassified, WATCH_SOURCE_HEALTH.unavailable]) {
-    const fake = makePort({ sources: [sourceEntry('gmail:personal', health, true)] })
+    const fake = makePort({
+      sources: [sourceEntry('gmail:personal', health, true)],
+      finishResponse: {
+        ok: true, watchId: 'w_fixture', taskId: 't_fixture', runId: 'wr_fixture',
+        identity: { ...FIXTURE_IDENTITY }, outcome: 'error', stop: null,
+      },
+    })
     const { tool } = mountPlugin(fake.port)
     const outcome = await invoke(tool, structuredClone(NONE_ARGS))
-    assertReturnedRefusal(outcome, 'unavailable', 'selected source health ' + health)
-    assert.equal(fake.finishCalls().length, 0, 'finish not called when selected source health is ' + health)
+    assert.equal(outcome.threw, false, 'unhealthy selected source delegates: ' + String(outcome.value))
+    assert.equal(outcome.value?.ok, true, 'delegated error outcome is not a pre-refusal: ' + json(outcome.value))
+    assert.equal(outcome.value.outcome, 'error', 'coordinator records an error run, not silence')
+    assert.equal(fake.inspectCalls().length, 1, 'selected sources consulted for coverage')
+    assert.equal(fake.finishCalls().length, 1, 'finish called so the ledger records source_unavailable')
+    assert.deepEqual(fake.finishCalls()[0].req.result, structuredClone(NONE_ARGS))
   }
 
   const twoSelected = makePort({
@@ -428,14 +439,31 @@ test('finish-plugin: any selected source with missing, unclassified or unavailab
       sourceEntry('gmail:personal', WATCH_SOURCE_HEALTH.available, true),
       sourceEntry('calendar:primary', WATCH_SOURCE_HEALTH.missing, true),
     ],
+    finishResponse: { ok: true, watchId: 'w_fixture', taskId: 't_fixture', runId: 'wr_fixture', identity: { ...FIXTURE_IDENTITY }, outcome: 'error', stop: null },
   })
   const mounted = mountPlugin(twoSelected.port)
   const outcome = await invoke(mounted.tool, {
     status: 'none',
     coverage: ['gmail:personal', 'calendar:primary'],
   })
-  assertReturnedRefusal(outcome, 'unavailable', 'one unhealthy selected source among several')
-  assert.equal(twoSelected.finishCalls().length, 0)
+  assert.equal(outcome.value?.ok, true, 'one unhealthy selected source among several still delegates: ' + json(outcome.value))
+  assert.equal(outcome.value.outcome, 'error')
+  assert.equal(twoSelected.finishCalls().length, 1)
+
+  // Shape/source/coverage validation still happens in the plugin even when sources are unhealthy.
+  const incomplete = makePort({
+    sources: [
+      sourceEntry('gmail:personal', WATCH_SOURCE_HEALTH.available, true),
+      sourceEntry('calendar:primary', WATCH_SOURCE_HEALTH.missing, true),
+    ],
+  })
+  const incompleteMount = mountPlugin(incomplete.port)
+  const coverageRefusal = await invoke(incompleteMount.tool, {
+    status: 'none',
+    coverage: ['gmail:personal'],
+  })
+  assertReturnedRefusal(coverageRefusal, WATCH_FINISH_REFUSAL.coverageIncomplete, 'incomplete coverage still refused')
+  assert.equal(incomplete.finishCalls().length, 0, 'coverage refusal precedes finish')
 
   const healthySelectedUnhealthyUnselected = makePort({
     sources: [
@@ -449,6 +477,43 @@ test('finish-plugin: any selected source with missing, unclassified or unavailab
   assert.equal(healthySelectedUnhealthyUnselected.finishCalls().length, 1)
 })
 
+test('finish-plugin: found requires coverage of every selected source, only selected names, and no duplicates', async () => {
+  const TWO_SOURCES = [
+    sourceEntry('gmail:personal', WATCH_SOURCE_HEALTH.available, true),
+    sourceEntry('gmail:work', WATCH_SOURCE_HEALTH.available, true),
+    sourceEntry('slack:workspace', WATCH_SOURCE_HEALTH.available, false),
+  ]
+  const cases = [
+    ['found missing coverage', [sourceEntry('gmail:personal')], { status: 'found', reply: { ...FOUND_BASE } }, WATCH_FINISH_REFUSAL.coverageIncomplete],
+    ['found empty coverage', [sourceEntry('gmail:personal')], { status: 'found', reply: { ...FOUND_BASE }, coverage: [] }, [WATCH_FINISH_REFUSAL.invalid, WATCH_FINISH_REFUSAL.coverageIncomplete]],
+    ['found incomplete coverage', TWO_SOURCES, { status: 'found', reply: { ...FOUND_BASE }, coverage: ['gmail:personal'] }, WATCH_FINISH_REFUSAL.coverageIncomplete],
+    ['found unselected coverage', [sourceEntry('gmail:personal')], { status: 'found', reply: { ...FOUND_BASE }, coverage: ['gmail:personal', 'slack:workspace'] }, WATCH_FINISH_REFUSAL.sourceNotSelected],
+    ['found duplicate coverage', [sourceEntry('gmail:personal')], { status: 'found', reply: { ...FOUND_BASE }, coverage: ['gmail:personal', 'gmail:personal'] }, WATCH_FINISH_REFUSAL.invalid],
+    ['found reply source unselected with full selected coverage', TWO_SOURCES, { status: 'found', reply: { ...FOUND_BASE, source: 'slack:workspace' }, coverage: ['gmail:personal', 'gmail:work'] }, WATCH_FINISH_REFUSAL.sourceNotSelected],
+  ]
+  for (const [label, sources, args, code] of cases) {
+    const fake = makePort({ sources })
+    const { tool } = mountPlugin(fake.port)
+    const outcome = await invoke(tool, structuredClone(args))
+    if (Array.isArray(code)) {
+      assert.equal(outcome.value?.ok, false, label + ': refused: ' + json(outcome.value))
+      assert.ok(code.includes(outcome.value?.code), label + ': unexpected code: ' + json(outcome.value))
+    } else {
+      assertReturnedRefusal(outcome, code, label)
+    }
+    assert.equal(fake.finishCalls().length, 0, label + ': no finish before refusal')
+  }
+
+  const fullFake = makePort({ sources: TWO_SOURCES })
+  const fullMount = mountPlugin(fullFake.port)
+  const fullArgs = { status: 'found', reply: { ...FOUND_BASE }, coverage: ['gmail:work', 'gmail:personal'] }
+  const full = await invoke(fullMount.tool, structuredClone(fullArgs))
+  assert.equal(full.threw, false, 'full coverage accepted: ' + String(full.value))
+  assert.equal(full.value?.ok, true, 'full coverage reaches port: ' + json(full.value))
+  assert.equal(fullFake.finishCalls().length, 1)
+  assert.deepEqual(fullFake.finishCalls()[0].req.result, fullArgs, 'normalized found result forwards coverage')
+})
+
 test('finish-plugin: malformed results return an invalid refusal and never reach finish', async () => {
   const tooLongExcerpt = 'x'.repeat(1001)
   const exactLimitExcerpt = 'x'.repeat(1000)
@@ -456,23 +521,23 @@ test('finish-plugin: malformed results return an invalid refusal and never reach
     ['bad status', { status: 'maybe' }],
     ['missing status', {}],
     ['null status', { status: null }],
-    ['found missing reply', { status: 'found' }],
-    ['found null reply', { status: 'found', reply: null }],
-    ['found reply missing source', { status: 'found', reply: { ...FOUND_BASE, source: undefined } }],
-    ['found reply missing conversation', { status: 'found', reply: { ...FOUND_BASE, conversation: undefined } }],
-    ['found reply missing sender', { status: 'found', reply: { ...FOUND_BASE, sender: undefined } }],
-    ['found reply missing excerpt', { status: 'found', reply: { ...FOUND_BASE, excerpt: undefined } }],
-    ['found reply missing evidence', { status: 'found', reply: { ...FOUND_BASE, evidence: undefined } }],
-    ['found reply extra non-ignored key', { status: 'found', reply: { ...FOUND_BASE, extra: 'not allowed' } }],
-    ['found extra top-level non-ignored key', { status: 'found', reply: { ...FOUND_BASE }, extra: 'not allowed' }],
-    ['found bad source ref', { status: 'found', reply: { ...FOUND_BASE, source: 'Not A Source' } }],
-    ['found uppercase source kind', { status: 'found', reply: { ...FOUND_BASE, source: 'Gmail:personal' } }],
-    ['found blank conversation', { status: 'found', reply: { ...FOUND_BASE, conversation: '   ' } }],
-    ['found blank sender', { status: 'found', reply: { ...FOUND_BASE, sender: '   ' } }],
-    ['found blank excerpt', { status: 'found', reply: { ...FOUND_BASE, excerpt: '   ' } }],
-    ['found blank evidence', { status: 'found', reply: { ...FOUND_BASE, evidence: '   ' } }],
-    ['found excerpt over limit', { status: 'found', reply: { ...FOUND_BASE, excerpt: tooLongExcerpt } }],
-    ['found bad receivedAt', { status: 'found', reply: { ...FOUND_BASE, receivedAt: 'not-a-date' } }],
+    ['found missing reply', { status: 'found', coverage: ['gmail:personal'] }],
+    ['found null reply', { status: 'found', reply: null, coverage: ['gmail:personal'] }],
+    ['found reply missing source', { status: 'found', reply: { ...FOUND_BASE, source: undefined }, coverage: ['gmail:personal'] }],
+    ['found reply missing conversation', { status: 'found', reply: { ...FOUND_BASE, conversation: undefined }, coverage: ['gmail:personal'] }],
+    ['found reply missing sender', { status: 'found', reply: { ...FOUND_BASE, sender: undefined }, coverage: ['gmail:personal'] }],
+    ['found reply missing excerpt', { status: 'found', reply: { ...FOUND_BASE, excerpt: undefined }, coverage: ['gmail:personal'] }],
+    ['found reply missing evidence', { status: 'found', reply: { ...FOUND_BASE, evidence: undefined }, coverage: ['gmail:personal'] }],
+    ['found reply extra non-ignored key', { status: 'found', reply: { ...FOUND_BASE, extra: 'not allowed' }, coverage: ['gmail:personal'] }],
+    ['found extra top-level non-ignored key', { status: 'found', reply: { ...FOUND_BASE }, coverage: ['gmail:personal'], extra: 'not allowed' }],
+    ['found bad source ref', { status: 'found', reply: { ...FOUND_BASE, source: 'Not A Source' }, coverage: ['gmail:personal'] }],
+    ['found uppercase source kind', { status: 'found', reply: { ...FOUND_BASE, source: 'Gmail:personal' }, coverage: ['gmail:personal'] }],
+    ['found blank conversation', { status: 'found', reply: { ...FOUND_BASE, conversation: '   ' }, coverage: ['gmail:personal'] }],
+    ['found blank sender', { status: 'found', reply: { ...FOUND_BASE, sender: '   ' }, coverage: ['gmail:personal'] }],
+    ['found blank excerpt', { status: 'found', reply: { ...FOUND_BASE, excerpt: '   ' }, coverage: ['gmail:personal'] }],
+    ['found blank evidence', { status: 'found', reply: { ...FOUND_BASE, evidence: '   ' }, coverage: ['gmail:personal'] }],
+    ['found excerpt over limit', { status: 'found', reply: { ...FOUND_BASE, excerpt: tooLongExcerpt }, coverage: ['gmail:personal'] }],
+    ['found bad receivedAt', { status: 'found', reply: { ...FOUND_BASE, receivedAt: 'not-a-date' }, coverage: ['gmail:personal'] }],
     ['none missing coverage', { status: 'none' }],
     ['none empty coverage', { status: 'none', coverage: [] }],
     ['none coverage not an array', { status: 'none', coverage: 'gmail:personal' }],
@@ -501,6 +566,7 @@ test('finish-plugin: malformed results return an invalid refusal and never reach
   const boundaryArgs = {
     status: 'found',
     reply: { source: 'gmail:personal', conversation: 'Boundary', sender: 'Mia', excerpt: exactLimitExcerpt, evidence: 'message-id:boundary' },
+    coverage: ['gmail:personal'],
   }
   const boundary = await invoke(boundaryMount.tool, boundaryArgs)
   assert.equal(boundary.threw, false, 'exactly 1000 chars excerpt is valid: ' + String(boundary.value))

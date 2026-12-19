@@ -83,7 +83,7 @@ test('dedupe normalization: whitespace/NFC text, sender address lowercase, conve
   assert.equal(receivedAtMinute(null), '')
 })
 
-test('fingerprintReply uses trusted message-id evidence first and falls back to normalized content', () => {
+test('fingerprintReply trusts only a host-supplied provider id; free-form evidence is ignored and the fallback uses normalized reply content', () => {
   const base = {
     source: 'gmail:personal', conversation: 'Re: venue', sender: 'Mia <mia@example.com>',
     receivedAt: '2026-12-24T08:12:00Z', excerpt: 'Hello', evidence: 'message-id:<abc@example>',
@@ -93,10 +93,12 @@ test('fingerprintReply uses trusted message-id evidence first and falls back to 
   assert.equal(trustedMessageId('<abc@example>'), 'abc@example')
   assert.equal(trustedMessageId('permalink https://example.test/message/1'), '')
   assert.equal(trustedMessageId(null), '')
-  const fp = fingerprintReply(base)
+  const fp = fingerprintReply(base, 'abc@example')
   assert.match(fp, /^sha256:[0-9a-f]{64}$/)
-  assert.equal(fp, fingerprintReply({ ...base, conversation: 'Different subject', sender: 'Someone <other@example.com>', receivedAt: '2020-01-01T00:00:00Z', excerpt: 'Different text' }), 'the same trusted message id dominates wording')
-  assert.notEqual(fp, fingerprintReply({ ...base, evidence: 'message-id:<other@example>' }), 'a different trusted message id is a different fingerprint')
+  assert.equal(fp, fingerprintReply({ ...base, evidence: 'varying free-form evidence', conversation: 'Different subject', sender: 'Someone <other@example.com>', receivedAt: '2020-01-01T00:00:00Z', excerpt: 'Different text' }, 'abc@example'), 'the same host-trusted provider id dominates wording and model evidence')
+  assert.notEqual(fp, fingerprintReply({ ...base, evidence: 'message-id:<abc@example>' }, 'other@example'), 'a different host-trusted provider id is a different fingerprint')
+  assert.notEqual(fingerprintReply(base), fp, 'free-form evidence alone is never treated as a trusted provider id')
+  assert.equal(fingerprintReply({ ...base, evidence: 'message-id:<abc@example>' }), fingerprintReply({ ...base, evidence: 'message-id:<other@example>' }), 'fallback does not hash model-supplied evidence')
   const fallback = { ...base, evidence: 'permalink https://example.test/thread/7' }
   const fallbackFp = fingerprintReply(fallback)
   assert.match(fallbackFp, /^sha256:[0-9a-f]{64}$/)
