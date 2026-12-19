@@ -17,6 +17,11 @@ export const ps1Calls = (tb) => tb.call('corePs1Calls')
 /** The session-affecting core calls (reserve/ensure/archive/unarchive), ignoring live standing/archived reads. */
 export const sessionCalls = (calls) => ({ reserve: calls.reserve, ensure: calls.ensure, archive: calls.archive, unarchive: calls.unarchive })
 export const setPs1 = (tb, spec) => tb.call('corePs1Script', spec)
+/** A Project created active+admitted (settled handoff so later automatic Project recovery skips it). */
+export async function createSettledProject(tb, name, parent) {
+  await setPs1(tb, { ensure: [{ admitted: true, briefAdmitted: true }] })
+  return tb.createProject(name, parent)
+}
 export async function resetPs1(tb) {
   await tb.call('corePs1Script', { ensure: [], archive: [], unarchive: [], standing: {} })
   await tb.call('corePs1Release', {})

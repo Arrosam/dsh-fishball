@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { CODE, FAKE_CORE, FIXTURE, PROJECT, ROUTE } from './system/constants.mjs'
 import { refusedWith, row, sortedKeys } from './system/cases.mjs'
 import { json, sharedWorld } from './system/world.mjs'
-import { BRIEF, archiveRoute, createBody, entryOf, iconRoute, ps1Calls, ps1Wait, refusedRoute, renameRoute, resetPs1, sessionCalls, sessionRoute, setPs1, sorted, storedProject, storedProjects, unarchiveRoute } from './ps1/system-helpers.mjs'
+import { BRIEF, archiveRoute, createBody, createSettledProject, entryOf, iconRoute, ps1Calls, ps1Wait, refusedRoute, renameRoute, resetPs1, sessionCalls, sessionRoute, setPs1, sorted, storedProject, storedProjects, unarchiveRoute } from './ps1/system-helpers.mjs'
 
 const world = sharedWorld('tb-ps1-owner-routes')
 const { code, field } = PROJECT
@@ -185,13 +185,14 @@ row(world, 'PS1-RENAME-DT-01', 'project/rename owner route', 'POST project/renam
 
 row(world, 'PS1-ARCHIVE-ST-01', 'archive/unarchive routes', 'POST project/archive archives the bound Project sessions of the current Project and its descendants once (skipping legacy/start-failed/unbound descendants and outside Projects), awaits core projectSessions.archive, returns its {ok, projectId, sessions}, changes no board revision/task/card/watch/work-session; unarchive passes an optional nonblank instruction and omits it when absent, validates instruction, is idempotent, and core refusal codes propagate canonical lowercase with mapped statuses', async (tb) => {
   try {
-    const root = await tb.createProject(FIXTURE.name('ps1 arch root'))
-    const child = await tb.createProject(FIXTURE.name('ps1 arch child'), root.id)
-    const grand = await tb.createProject(FIXTURE.name('ps1 arch grand'), child.id)
-    const outside = await tb.createProject(FIXTURE.name('ps1 arch outside'))
-    await setPs1(tb, { ensure: [{ action: 'reject', code: 'fbtest-arch-unbound' }] })
+    const root = await createSettledProject(tb, FIXTURE.name('ps1 arch root'))
+    const child = await createSettledProject(tb, FIXTURE.name('ps1 arch child'), root.id)
+    const grand = await createSettledProject(tb, FIXTURE.name('ps1 arch grand'), child.id)
+    const outside = await createSettledProject(tb, FIXTURE.name('ps1 arch outside'))
+    // Persistent reject keeps the unbound descendant start-failed even if automatic Project recovery retries it.
+    const keepUnbound = { ensure: [{ action: 'reject', code: 'fbtest-arch-unbound', repeat: true }] }
+    await setPs1(tb, keepUnbound)
     const failed = (await tb.project(createBody(FIXTURE.name('ps1 arch failed'), { parent_project_id: child.id }))).project
-    await setPs1(tb, {})
     assert.equal(failed.projectSessionStatus, PROJECT.status.startFailed)
     const legacyId = 'p_fbtest_ps1_arch_legacy'
     await tb.call('boardSeedProject', { project: { id: legacyId, name: FIXTURE.name('ps1 arch legacy'), parent_project_id: root.id } })
@@ -265,13 +266,13 @@ row(world, 'PS1-ARCHIVE-ST-01', 'archive/unarchive routes', 'POST project/archiv
     }
     assert.deepEqual({ calls: sessionCalls(await ps1Calls(tb)), stored: await storedProjects(tb), revision: (await tb.read()).revision }, refusalBefore, 'refusals write nothing and call no core archive/unarchive')
     // core result refusal codes propagate canonical lowercase with status mapping
-    await setPs1(tb, { archive: [{ action: 'refuse', code: 'PROJECT_DELETING' }] })
+    await setPs1(tb, { ...keepUnbound, archive: [{ action: 'refuse', code: 'PROJECT_DELETING' }] })
     refusedRoute(await archiveRoute(tb, { projectId: root.id }), ROUTE.status.conflict, code.deleting)
-    await setPs1(tb, { archive: [{ action: 'refuse', code: 'default-project' }] })
+    await setPs1(tb, { ...keepUnbound, archive: [{ action: 'refuse', code: 'default-project' }] })
     refusedRoute(await archiveRoute(tb, { projectId: root.id }), ROUTE.status.badRequest, code.isDefault)
-    await setPs1(tb, { archive: [{ action: 'reject', code: 'project-archived' }] })
+    await setPs1(tb, { ...keepUnbound, archive: [{ action: 'reject', code: 'project-archived' }] })
     refusedRoute(await archiveRoute(tb, { projectId: root.id }), ROUTE.status.conflict, code.archived)
-    await setPs1(tb, { unarchive: [{ action: 'refuse', code: 'fbtest-core-unarchive-fail' }] })
+    await setPs1(tb, { ...keepUnbound, unarchive: [{ action: 'refuse', code: 'fbtest-core-unarchive-fail' }] })
     refusedRoute(await unarchiveRoute(tb, { projectId: root.id }), ROUTE.status.conflict, 'fbtest-core-unarchive-fail')
     assert.deepEqual({ stored: await storedProjects(tb), revision: (await tb.read()).revision }, { stored: refusalBefore.stored, revision: refusalBefore.revision }, 'core refusals change no board state')
   } finally { await resetPs1(tb) }

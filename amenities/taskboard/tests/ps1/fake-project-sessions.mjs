@@ -52,6 +52,7 @@ export function projectSessionsDouble({ getPort, plans, archived, held }) {
     if (!Array.isArray(queue) || !queue.length) return {}
     const first = queue[0]
     if (typeof first === 'function') return first(request) ?? {}
+    if (first !== null && typeof first === 'object' && first.repeat === true) return first
     return queue.shift()
   }
   const port = () => getPort?.() ?? undefined

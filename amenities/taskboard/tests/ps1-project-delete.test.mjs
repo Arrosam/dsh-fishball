@@ -7,7 +7,7 @@ import { CODE, DEFAULT_DESTINATION, FIXTURE, PROJECT, ROUTE, STATUS, TOOL } from
 import { refusedWith, row, sortedKeys } from './system/cases.mjs'
 import { openTask } from './system/owner.mjs'
 import { json, sharedWorld } from './system/world.mjs'
-import { ps1Calls, ps1Wait, refusedRoute, resetPs1, sessionCalls, setPs1, sorted, storedProject, storedProjects } from './ps1/system-helpers.mjs'
+import { createSettledProject, ps1Calls, ps1Wait, refusedRoute, resetPs1, sessionCalls, setPs1, sorted, storedProject, storedProjects } from './ps1/system-helpers.mjs'
 
 const world = sharedWorld('tb-ps1-project-delete')
 const { code, field } = PROJECT
@@ -18,16 +18,17 @@ const previewViaRoute = async (tb, id) => {
   return r.json.preview ?? r.json
 }
 const legacyIdOf = (label) => 'p_fbtest_ps1_del_' + label + '_' + FIXTURE.name('id').replace(/[^a-z0-9]/gi, '').slice(-8)
+const UNBOUND = Object.freeze({ ensure: [{ action: 'reject', code: 'fbtest-del-unbound', repeat: true }] })
 async function makeSubtree(tb, label) {
-  const root = await tb.createProject(FIXTURE.name(label + ' root'))
-  const child = await tb.createProject(FIXTURE.name(label + ' child'), root.id)
-  const grand = await tb.createProject(FIXTURE.name(label + ' grand'), child.id)
-  const outside = await tb.createProject(FIXTURE.name(label + ' outside'))
+  const root = await createSettledProject(tb, FIXTURE.name(label + ' root'))
+  const child = await createSettledProject(tb, FIXTURE.name(label + ' child'), root.id)
+  const grand = await createSettledProject(tb, FIXTURE.name(label + ' grand'), child.id)
+  const outside = await createSettledProject(tb, FIXTURE.name(label + ' outside'))
   const legacyId = legacyIdOf(label)
   await tb.call('boardSeedProject', { project: { id: legacyId, name: FIXTURE.name(label + ' legacy'), parent_project_id: root.id } })
-  await setPs1(tb, { ensure: [{ action: 'reject', code: 'fbtest-del-unbound' }] })
+  // Persistent reject: automatic Project recovery triggered by openTask's attach must leave this descendant failed/unbound.
+  await setPs1(tb, UNBOUND)
   const failed = (await tb.project({ action: PROJECT.action.create, name: FIXTURE.name(label + ' failed'), parent_project_id: child.id, goal: 'g', criteria: 'c', background: 'b' })).project
-  await setPs1(tb, {})
   assert.equal(failed.projectSessionStatus, PROJECT.status.startFailed)
   const task = await openTask(tb, label + ' task', STATUS.inProgress, { project: child.id })
   await tb.quiet()
@@ -52,6 +53,7 @@ row(world, 'PS1-DEL-PREVIEW-01', 'preview snapshot and token staleness', 'delete
   assert.deepEqual([(await tb.read()).revision, sessionCalls(await ps1Calls(tb)), await storedProjects(tb)], [revision, sessionCalls(callsBefore), storedBefore], 'preview writes nothing')
 
   // Bind the previously unbound start-failed descendant after preview: old token is stale.
+  await setPs1(tb, {})
   const started = await tb.project({ action: PROJECT.action.start, id: f.failed.id })
   assert.equal(started?.ok, true, 'start the descendant: ' + json(started))
   assert.equal(started.project.projectSessionStatus, PROJECT.status.active)
@@ -87,7 +89,7 @@ row(world, 'PS1-DEL-ST-01', 'archives before task close and claim snapshot', 'wh
   const preview = await previewViaRoute(tb, f.root.id)
   const boundIds = sorted([f.root, f.child, f.grand].map((project) => project.projectSessionId))
   const before = { task: await tb.task(f.task), bridge: await tb.call('coreBridgeCount'), archive: (await ps1Calls(tb)).archive.length }
-  await setPs1(tb, { archive: [{ action: 'wait' }] })
+  await setPs1(tb, { ...UNBOUND, archive: [{ action: 'wait' }] })
   const deleting = tb.post(PROJECT.route, { id: f.root.id, confirm_token: preview.confirm_token })
   deleting.catch(() => {})
   try {
@@ -101,7 +103,7 @@ row(world, 'PS1-DEL-ST-01', 'archives before task close and claim snapshot', 'wh
     assert.equal(done.status, ROUTE.status.ok, 'deletion completes: ' + done.text)
     assert.equal(done.json.ok, true)
   } finally { await resetPs1(tb); await deleting.catch(() => {}) }
-  assert.equal((await tb.storedProjects(tb)).some((project) => project.id === f.root.id), false, 'subtree removed')
+  assert.equal((await storedProjects(tb)).some((project) => project.id === f.root.id), false, 'subtree removed')
   const task = await tb.task(f.task)
   assert.deepEqual([task.status, task.project_id, task.sessions], [STATUS.dropped, PROJECT.defaultId, []])
   const archivedIds = await tb.call('corePs1ArchivedIds')
@@ -114,7 +116,7 @@ row(world, 'PS1-DEL-FAIL-01', 'archive refusal releases claim and retry', 'when 
   const boundIds = sorted([f.root, f.child, f.grand].map((project) => project.projectSessionId))
   const before = { read: await tb.read(), task: await tb.task(f.task), bridge: await tb.call('coreBridgeCount'), stored: await storedProjects(tb), revisions: (await tb.storedBoard()).deletions?.length ?? 0, archive: (await ps1Calls(tb)).archive.length }
   try {
-    await setPs1(tb, { archive: [{ action: 'refuse', code: 'fbtest-del-refused' }] })
+    await setPs1(tb, { ...UNBOUND, archive: [{ action: 'refuse', code: 'fbtest-del-refused' }] })
     const failed = await tb.post(PROJECT.route, { id: f.root.id, confirm_token: preview.confirm_token })
     refusedRoute(failed, ROUTE.status.conflict, 'fbtest-del-refused')
     const boardDoc = await tb.storedBoard()
@@ -126,13 +128,13 @@ row(world, 'PS1-DEL-FAIL-01', 'archive refusal releases claim and retry', 'when 
     const archiveCalls = (await ps1Calls(tb)).archive.slice(before.archive)
     assert.equal(archiveCalls.length, 1)
     assert.deepEqual([archiveCalls[0].request.projectId, sorted(archiveCalls[0].request.projectSessionIds)], [f.root.id, boundIds])
-    await setPs1(tb, {})
+    await setPs1(tb, UNBOUND)
     const retried = await tb.post(PROJECT.route, { id: f.root.id, confirm_token: preview.confirm_token })
     assert.equal(retried.status, ROUTE.status.ok, 'retry with the same token succeeds: ' + retried.text)
     assert.equal(retried.json.ok, true)
     assert.equal(retried.json.deleted?.id, f.root.id)
     assert.equal((await tb.storedBoard()).deletion ?? null, null)
-    assert.equal((await tb.storedProjects(tb)).some((project) => project.id === f.root.id), false)
+    assert.equal((await storedProjects(tb)).some((project) => project.id === f.root.id), false)
     const task = await tb.task(f.task)
     assert.deepEqual([task.status, task.project_id, task.sessions], [STATUS.dropped, PROJECT.defaultId, []])
     const archivedIds = await tb.call('corePs1ArchivedIds')
@@ -145,7 +147,7 @@ row(world, 'PS1-DEL-FAIL-01', 'archive refusal releases claim and retry', 'when 
   const partialIds = sorted([p.root, p.child, p.grand].map((project) => project.projectSessionId))
   const partialBefore = { read: await tb.read(), task: await tb.task(p.task), stored: await storedProjects(tb), receipts: ((await tb.storedBoard()).deletions ?? []).length, archive: (await ps1Calls(tb)).archive.length }
   try {
-    await setPs1(tb, { archive: [{ action: 'partial', archiveCount: 1, code: 'fbtest-del-partial' }] })
+    await setPs1(tb, { ...UNBOUND, archive: [{ action: 'partial', archiveCount: 1, code: 'fbtest-del-partial' }] })
     const failed = await tb.post(PROJECT.route, { id: p.root.id, confirm_token: partialPreview.confirm_token })
     refusedRoute(failed, ROUTE.status.conflict, 'fbtest-del-partial')
     const boardDoc = await tb.storedBoard()
@@ -155,14 +157,14 @@ row(world, 'PS1-DEL-FAIL-01', 'archive refusal releases claim and retry', 'when 
     assert.deepEqual(await tb.task(p.task), partialBefore.task)
     const archivedIdsAfterPartial = await tb.call('corePs1ArchivedIds')
     assert.equal(partialIds.filter((id) => archivedIdsAfterPartial.includes(id)).length, 1, 'one session archived before failure')
-    await setPs1(tb, {})
+    await setPs1(tb, UNBOUND)
     const from = (await ps1Calls(tb)).archive.length
     const retried = await tb.post(PROJECT.route, { id: p.root.id, confirm_token: partialPreview.confirm_token })
     assert.equal(retried.status, ROUTE.status.ok, 'partial retry succeeds: ' + retried.text)
     const calls = (await ps1Calls(tb)).archive.slice(from)
     assert.equal(calls.length, 1)
     assert.deepEqual([calls[0].request.projectId, sorted(calls[0].request.projectSessionIds)], [p.root.id, partialIds], 'retry re-sends the same snapshot')
-    assert.equal((await tb.storedProjects(tb)).some((project) => project.id === p.root.id), false)
+    assert.equal((await storedProjects(tb)).some((project) => project.id === p.root.id), false)
     assert.equal(((await tb.storedBoard()).deletions ?? []).length, partialBefore.receipts + 1, 'one receipt after successful retry')
     const archivedFinal = await tb.call('corePs1ArchivedIds')
     for (const id of partialIds) assert.ok(archivedFinal.includes(id), 'archived ' + id)
