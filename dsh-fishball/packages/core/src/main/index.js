@@ -48,7 +48,7 @@ import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-sto
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { SEAM_PAGE_STREAM, SEAM_TARGETS, UI_SEAM } from 'fishball-shared/ui-seam'
 import { decodeWakeSource, WAKE_ORIGIN, WAKE_REFUSAL, WAKE_SOURCE } from 'fishball-shared/wake-source'
-import { QUESTION_CARD, QUESTION_IMAGE } from '../asks/constants.js'
+import { ASK_FRAME, QUESTION_CARD, QUESTION_IMAGE } from '../asks/constants.js'
 import { createQuestionCards, digest, openQuestionCards } from '../asks/questions.js'
 import { isRecord, nonBlank } from '../asks/question-shape.js'
 import { createAnswerCopies } from '../asks/answer-copies.js'
@@ -237,7 +237,8 @@ export async function apply(ctx, config) {
       // A Project-capable board that omits the task's Project cannot be guessed as Default; an older
       // board without any Project methods still owns only Default/legacy tasks.
       if (typeof held.projectHandoffState === 'function' || typeof held.projectSessionIdFor === 'function'
-        || typeof held.projectIdForSession === 'function' || typeof held.projectStanding === 'function') throw wakeRefusal(WAKE_REFUSAL.unavailable)
+        || typeof held.projectIdForSession === 'function' || typeof held.projectStanding === 'function'
+        || typeof held.projects === 'function') throw wakeRefusal(WAKE_REFUSAL.unavailable)
     }
     return undefined
   }
@@ -267,6 +268,67 @@ export async function apply(ctx, config) {
       const held = taskPorts.port()
       return typeof held?.projectSessionIdFor === 'function' ? held.projectSessionIdFor(projectId) : null
     } catch { return undefined }
+  }
+  /**
+   * PS1 W10: the asks frame's Project tree/session mapping, read from the held board port on each
+   * frame (the board owns the committed tree and Project Session ids). A board without the read,
+   * a malformed answer or a throwing port leaves the frame without mapping (viewers then resolve
+   * to no deck, never a guessed Project); task cards and review/feedback rows are unaffected.
+   */
+  const EMPTY_PROJECT_MAPPING = Object.freeze({
+    [ASK_FRAME.projects]: Object.freeze([]), [ASK_FRAME.projectSessions]: Object.freeze({}), [ASK_FRAME.viewers]: Object.freeze({}),
+  })
+  function asksProjectMapping() {
+    try {
+      const held = taskPorts.port()
+      if (typeof held?.projects !== 'function') return EMPTY_PROJECT_MAPPING
+      const listed = held.projects()
+      if (!Array.isArray(listed)) return EMPTY_PROJECT_MAPPING
+      const projects = listed.flatMap((row) => {
+        if (!isRecord(row) || typeof row[ASK_FRAME.id] !== 'string' || row[ASK_FRAME.id].trim() === '') return []
+        const parent = row[ASK_FRAME.parentProjectId]
+        const session = row[ASK_FRAME.projectSessionId]
+        return [Object.freeze({
+          [ASK_FRAME.id]: row[ASK_FRAME.id],
+          [ASK_FRAME.parentProjectId]: typeof parent === 'string' && parent.trim() !== '' ? parent : null,
+          [ASK_FRAME.projectSessionId]: typeof session === 'string' && session.trim() !== '' ? session : null,
+        })]
+      })
+      // A Project Session id is committed to at most one Project (the board enforces the 1:1 binding).
+      const projectSessions = {}
+      for (const project of projects) {
+        if (project[ASK_FRAME.projectSessionId] !== null) projectSessions[project[ASK_FRAME.projectSessionId]] = project[ASK_FRAME.id]
+      }
+      // Q10: a Project conversation's scope is its own Project plus every descendant, never a parent
+      // or sibling; walking parent_project_id once here keeps the frame the one mapping of the tree.
+      const children = new Map()
+      for (const project of projects) {
+        const parent = project[ASK_FRAME.parentProjectId]
+        if (parent === null) continue
+        if (!children.has(parent)) children.set(parent, [])
+        children.get(parent).push(project[ASK_FRAME.id])
+      }
+      const viewers = {}
+      for (const [sessionId, projectId] of Object.entries(projectSessions)) {
+        const ids = new Set([projectId])
+        for (const stack = [projectId]; stack.length > 0;) {
+          const current = stack.pop()
+          for (const child of children.get(current) ?? []) {
+            if (ids.has(child)) continue
+            ids.add(child)
+            stack.push(child)
+          }
+        }
+        viewers[sessionId] = Object.freeze({
+          [ASK_FRAME.kind]: ASK_FRAME.subtree, [ASK_FRAME.projectId]: projectId, [ASK_FRAME.projectIds]: Object.freeze([...ids]),
+        })
+      }
+      return Object.freeze({
+        [ASK_FRAME.projects]: Object.freeze(projects),
+        [ASK_FRAME.projectSessions]: Object.freeze(projectSessions),
+        [ASK_FRAME.viewers]: Object.freeze(viewers),
+      })
+    } catch { return EMPTY_PROJECT_MAPPING }
   }
   /** A Project card round's own lane enqueue; the board binding must still name the issuing Session. */
   async function enqueueForProject(projectId, events, sessionId) {
@@ -1042,7 +1104,10 @@ export async function apply(ctx, config) {
   ctx.effect(() => registerExposureRoutes(ctx, { clientModules: () => ctx.get(EXPOSURE.probe.clientModules) }))
   const frame = () => {
     const rows = waiting.list()
-    return { managerSessionId: session.sessionId() ?? null, ...questions.deck(), cards: questions.list(), ...(rows.length > 0 ? { rows } : {}) }
+    return {
+      managerSessionId: session.sessionId() ?? null, ...questions.deck(), cards: questions.list(),
+      ...(rows.length > 0 ? { rows } : {}), ...asksProjectMapping(),
+    }
   }
   const onChange = (fn) => {
     const offCards = questions.onChange(fn)
