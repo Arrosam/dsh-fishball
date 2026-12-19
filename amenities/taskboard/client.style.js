@@ -17,6 +17,12 @@ window.__ModuleLoader__.load({
       const reviewVar = cssVar(BOARD.token.review)
       const secondaryVar = cssVar(BOARD.token.secondary)
       const successVar = cssVar(BOARD.token.success)
+      const errorVar = cssVar(BOARD.token.error)
+      /** Scheduled Watch chips/card tones: active business, paused warn, stopped success, legacy muted, starting warn, error error. */
+      const WATCH_TONE = Object.freeze({
+        active: cssVar(BOARD.token.watching), paused: warnVar, stopped: successVar,
+        legacy: cssVar(BOARD.token.tertiary), starting: warnVar, error: errorVar,
+      })
       /** Each status's colour, for its chip's dot and tint, its counts and numerals and a condensed row's mark. */
       const TONE = Object.freeze({
         in_progress: accentVar, blocked: warnVar, awaiting_review: reviewVar,
@@ -47,7 +53,7 @@ window.__ModuleLoader__.load({
        * hovered control, a chevron turning) transition over the change token. Reduced motion turns all off.
        */
       const CHANGING = [
-        ...[HOOK.status, HOOK.chip, HOOK.count, HOOK.sessionState, HOOK.stepState].map((hook) => `.${S.root} [${hook}]`),
+        ...[HOOK.status, HOOK.chip, HOOK.count, HOOK.sessionState, HOOK.stepState, HOOK.watchTone, HOOK.watchOpen].map((hook) => `.${S.root} [${hook}]`),
         ...[S.card, S.line, S.homeRow, S.tile, S.pulseTile, S.folder, S.crumb, S.ancestor, S.reveal, S.zoneToggle, S.toggle, S.chevron, S.quote, S.quoteMark, S.quoteBox, S.count, S.rowTitle, S.rowPath, S.currentQuote, S.link, S.groupToggle].map((name) => '.' + name),
       ]
       const motionCss = [
@@ -87,8 +93,9 @@ window.__ModuleLoader__.load({
         ...toneRules([HOOK.sessionState], SESSION_TONE),
         ...toneRules([HOOK.stepState], STEP_TONE),
         ...toneRules([HOOK.projectState], PROJECT_TONE),
+        ...toneRules([HOOK.watchTone], WATCH_TONE),
         // Only the tab's own native controls: DSH's Buttons keep their own focus style.
-        `${[S.toggle, S.link, S.groupToggle, S.select, S.quote, S.input, S.segment, S.count, S.pulseTile, S.zoneToggle, S.rowTitle, S.rowPath, S.currentQuote, S.tile, S.crumb, S.ancestor, S.folder, S.reveal, S.judgeMark, S.projectAvatar, S.projectName, S.projectOption, S.menuItem, S.sessionShortcut, S.archivedToggle, S.tileIconButton].map((name) => `.${name}:focus-visible`).join(',')},.${S.root} summary:focus-visible{${focusRing}}`,
+        `${[S.toggle, S.link, S.groupToggle, S.select, S.quote, S.input, S.segment, S.count, S.pulseTile, S.zoneToggle, S.rowTitle, S.rowPath, S.currentQuote, S.tile, S.crumb, S.ancestor, S.folder, S.reveal, S.judgeMark, S.projectAvatar, S.projectName, S.projectOption, S.menuItem, S.sessionShortcut, S.archivedToggle, S.tileIconButton, S.watchRunLink].map((name) => `.${name}:focus-visible`).join(',')},.${S.root} summary:focus-visible{${focusRing}}`,
         `.${S.screen}{display:flex;flex-direction:column;gap:12px;min-width:0;overflow-wrap:anywhere}`,
         `.${S.screen} :is(h3,p){margin:0}`,
         `.${S.heading}{margin:0;font:var(--dsw-font-s-strong-14);flex:1;min-width:0}`,
@@ -377,8 +384,61 @@ window.__ModuleLoader__.load({
         `.${S.archivedToggle}{align-self:flex-start;display:inline-flex;align-items:center;gap:4px;padding:3px 6px;border:0;border-radius:var(--dsw-radius-xs);background:none;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-strong-12);cursor:pointer}`,
         `.${S.archivedToggle}:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}`,
         `.${S.archivedTiles}{margin-top:2px}`,
+        // Scheduled Watch checks (docs/design/watch-redesign): the card's state lines, muted paused/stopped tone and the read-only detail panel.
+        `.${S.watchCard}{gap:5px}`,
+        `.${S.watchCard}[${HOOK.watchOpen}="true"]{border-color:${mix(toneVar, BOARD.mix.glowBorder, 'var(--dsw-alias-border-l2)')};box-shadow:0 0 0 2px ${mix(toneVar, BOARD.mix.glowRing)}}`,
+        `.${S.watchCard}[${HOOK.watchTone}="paused"],.${S.watchCard}[${HOOK.watchTone}="stopped"]{background:${mix(toneVar, BOARD.mix.memo, layer)};opacity:.88}`,
+        `.${S.watchTop}{display:flex;align-items:flex-start;gap:8px;min-width:0}`,
+        `.${S.watchTitleRow}{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;flex:1}`,
+        `.${S.watchTitleRow} .${S.quote}{flex:0 1 auto}`,
+        `.${S.watchChip}{flex:none}`,
+        `.${S.watchLine}{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin:0;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}`,
+        `.${S.watchSub}{margin:0;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary)}`,
+        `.${S.watchActions}{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-inline-start:auto;flex:none}`,
+        `.${S.watchPanelWrap}{display:grid;min-width:0}`,
+        `.${S.watchPanel}{display:grid;gap:12px;padding:12px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${mix(accentVar, BOARD.mix.reviewFill, layer)};min-width:0;cursor:auto}`,
+        `.${S.watchPanel} :is(h3,p){margin:0}`,
+        `.${S.watchPanelTop}{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;flex-wrap:wrap}`,
+        `.${S.watchPanelTitle}{font:var(--dsw-font-s-strong-14);overflow-wrap:anywhere}`,
+        `.${S.watchPanelSub}{margin-top:2px;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
+        `.${S.watchPanelActions}{display:flex;align-items:center;gap:6px;flex-wrap:wrap}`,
+        `.${S.watchPanelActions}>.${S.slot}{margin-inline-start:0}`,
+        `.${S.watchFields}{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}`,
+        `.${S.watchField}{display:grid;gap:4px;min-width:0;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:${layer}}`,
+        `.${S.watchFieldWide}{grid-column:1/-1}`,
+        `.${S.watchLabel}{font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-secondary)}`,
+        `.${S.watchValue}{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-primary);white-space:pre-wrap;overflow-wrap:anywhere}`,
+        `.${S.watchChips}{display:flex;flex-wrap:wrap;gap:4px}`,
+        `.${S.watchSourceChip}{display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xs);font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-primary)}`,
+        `.${S.watchSourceChip}[data-selected="true"]{border-color:${mix(accentVar, BOARD.mix.glowBorder, 'var(--dsw-alias-border-l2)')}}`,
+        `.${S.watchSourceOk} .${S.watchSourceHealth}{color:${mix(successVar, '70%', 'var(--dsw-alias-label-primary)')}}`,
+        `.${S.watchSourceBad} .${S.watchSourceHealth}{color:var(--dsw-alias-state-warn-primary)}`,
+        `.${S.watchStopRow}{display:flex;flex-wrap:wrap;gap:5px}`,
+        `.${S.watchStopTag}{display:inline-flex;align-items:center;gap:4px;padding:3px 7px;border:1px solid ${mix(cssVar(BOARD.token.watching), BOARD.mix.reviewBorder, 'var(--dsw-alias-border-l2)')};border-radius:var(--dsw-radius-sm);background:${mix(cssVar(BOARD.token.watching), BOARD.mix.summary, layer)};font:var(--dsw-font-xxs-12)}`,
+        `.${S.watchStopTag}::before{font-size:11px;line-height:1}`,
+        `.${S.watchStopMet}{border-color:${mix(successVar, BOARD.mix.glowBorder, 'var(--dsw-alias-border-l2)')}}`,
+        `.${S.watchStopMet}::before{content:"${BOARD.watch.stopMark.met}";color:${mix(successVar, '70%', 'var(--dsw-alias-label-primary)')}}`,
+        `.${S.watchStopUnmet}{background:${layer}}`,
+        `.${S.watchStopUnmet}::before{content:"${BOARD.watch.stopMark.unmet}";color:var(--dsw-alias-label-tertiary)}`,
+        `.${S.watchSectionHead}{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}`,
+        `.${S.watchSectionHead} h3{margin:0;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-secondary)}`,
+        `.${S.watchPill}{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xl);font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
+        `.${S.watchRuns}{display:grid;gap:4px;margin:0;padding:0;list-style:none}`,
+        `.${S.watchRun}{display:grid;grid-template-columns:56px 88px minmax(0,1fr);gap:8px;align-items:start;padding:5px 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:${layer};font:var(--dsw-font-xxs-12)}`,
+        `.${S.watchRunTime}{color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}`,
+        `.${S.watchRunOutcome}{font-weight:600;color:var(--dsw-alias-label-secondary)}`,
+        `[${HOOK.watchOutcome}="found"] .${S.watchRunOutcome}{color:${mix(successVar, '70%', 'var(--dsw-alias-label-primary)')}}`,
+        `[${HOOK.watchOutcome}="error"] .${S.watchRunOutcome}{color:${errorVar}}`,
+        `[${HOOK.watchOutcome}="none"] .${S.watchRunOutcome},[${HOOK.watchOutcome}="duplicate"] .${S.watchRunOutcome}{color:var(--dsw-alias-label-tertiary)}`,
+        `.${S.watchRunNote}{min-width:0;overflow-wrap:anywhere;color:var(--dsw-alias-label-secondary)}`,
+        `.${S.watchRunExcerpt}{margin:0;color:var(--dsw-alias-label-primary)}`,
+        `.${S.watchRunMeta}{margin-top:2px;color:var(--dsw-alias-label-tertiary)}`,
+        `.${S.watchRunLink}{color:${accentTextVar};text-decoration:underline;overflow-wrap:anywhere}`,
+        `.${S.watchEmpty}{margin:0;padding:8px;border:1px dashed var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary)}`,
+        `.${S.watchFoot}{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary)}`,
         ...motionCss,
         `@container (max-width:${BOARD.grid.narrowPx}px){.${S.tiles}{grid-template-columns:1fr}.${S.pulse}{grid-template-columns:repeat(${BOARD.grid.narrowPulse},minmax(0,1fr))}}`,
+        `@container (max-width:${BOARD.watch.narrowPx}px){.${S.watchFields}{grid-template-columns:1fr}.${S.watchFieldWide}{grid-column:auto}.${S.watchRun}{grid-template-columns:52px 76px minmax(0,1fr)}}`,
       ].join('')
       return { css }
     }

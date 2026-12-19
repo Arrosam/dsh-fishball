@@ -1121,8 +1121,8 @@ conversation (the page stream's frame names `managerSessionId`); another session
 board belongs to Fishball and shows no data. **The board has no task editing UI**: there is no task
 detail editor, no edit mode and no hard delete. Tasks, notes and statuses are set by Fishball with its
 tools; the owner tells Fishball in chat. The owner's writes are the task decision routes (Drop,
-Approve, Reopen, Send back) and the owner-only Project routes (icon, rename, archive, unarchive,
-start, delete; §3 Projects and Project sessions). The approved mockup is the
+Approve, Reopen, Send back), the Watch Pause/Resume routes and the owner-only Project routes (icon,
+rename, archive, unarchive, start, delete; §3 Projects and Project sessions). The approved mockup is the
 [v3 design](<../../../docs/design/taskboard-v3/README.md>); quotes follow
 [docs/proposals/taskboard-quotes/](<../proposals/taskboard-quotes/README.md>).
 
@@ -1194,10 +1194,29 @@ start, delete; §3 Projects and Project sessions). The approved mockup is the
   line. Every attached session is listed (`S-…` short id, title, running / waiting for you / idle /
   unknown). While an attached session waits on the owner the chip reads blocked and the wake line
   reads "Waiting for you", beside any running work. No progress or percentages.
-- **A watching task's card** adds an eye **Watch** badge beside its chip. The chip reads **Watching**
-  (armed) or **Fired** (accent tone). Its watch line reads "<hook title> · next <time>" while armed,
-  "Fired <time> · <hook title>" once fired, and "No armed watch" after a Reopen; the note (its
-  reaction) shows as on any card. A dropped watching task sits in Dropped with its badge.
+- **A watching task's card** ([Watch redesign](<../../../docs/design/watch-redesign/README.md>), approved
+  2026-12-20) keeps the eye **Watch** badge. Its state chip uses the Watch read model: **Active**,
+  **Paused**, **Stopped** (plus Starting / Error when the lifecycle is not settled), or **Legacy** for
+  an old arm. Scheduled cards show the cadence label, window `start–end`, stored timezone and next check
+  (while active) on the watch line, and the last result (`Last check <time> · no reply / reply found /
+  failed / duplicate`, or `No checks yet`) below it. Paused and stopped cards stay in the Watching
+  section muted. A legacy card shows `Old hook · <kind> · <armed/fired/none>` and keeps its old trigger
+  explanation until converted. A dropped watching task sits in Dropped condensed with its badge and
+  Reopen.
+  A **Details / Hide details** control opens the read-only Watch panel under the card: **Schedule**
+  (cadence, window, timezone, next check or `after Resume`), **Stop when** tags (✓ met / ○ unmet),
+  **Wait for**, **Where to look** (guidance and selected sources), **What counts as a reply**,
+  **Your note**, **Connected sources** (all profile sources with available/unavailable/unclassified/
+  missing health and selected state, so absent Slack/calendar read unavailable), and **Recent checks**
+  (latest 20, newest first; `No reply` rows collapsed to time and outcome; found rows show excerpt,
+  sender, source, conversation, received time and evidence as a safe http(s) link only; failures show a
+  bounded single-line sanitized reason). The panel has no field editor: **Pause** / **Resume** (per
+  lifecycle; stopped shows a disabled `Watch stopped`), **Drop** with the existing confirmation, and
+  **Ask Fishball to edit**, which uses the existing card quote action. The legacy panel shows the old
+  trigger, why conversion is manual, what stays on conversion, **Convert in chat** (the same quote
+  action) and **Drop** — never Pause/Resume. Archived Project pages keep owner writes hidden. Found-reply
+  chat bubbles are posted by the coordinator/manager lane, not by the browser; the card and Recent
+  checks only display the stored state.
 - **Quote.** A card's title is one native button with a quote mark at the card's top right; a click on
   the card's plain parts, Enter or Space quotes the task into Fishball's composer through DSH's own
   session action `inputActions.insertQuote(text, summary)` (the one DSH's selection Quote calls): the
@@ -1248,6 +1267,8 @@ start, delete; §3 Projects and Project sessions). The approved mockup is the
 | `POST /api/fishball-taskboard/approve` | `{taskId, expectedVersion, reviewId, feedback?}` → `{ok, revision, task, sessions, archive?}` (§3.1; `archive: {sessionId, outcome: 'archived'}` when the whole task's Session was archived) |
 | `POST /api/fishball-taskboard/send-back` | `{taskId, reviewId, feedback}` → `{ok, revision, task}` (§3.1) |
 | `POST /api/fishball-taskboard/drop` | `{taskId, expectedVersion}` → `{ok, revision, task, sessions:[{bindingId, sessionId, targetId, outcome}]}` with outcome `released`, `stopped`, `detached` or `failed` (§3.1) |
+| `POST /api/fishball-taskboard/watch/pause` | `{taskId|id, expectedVersion?}` (the UI sends `{taskId, expectedVersion}`) → `{ok, ...serviceResult}` from `service.watchPause`; pauses the scheduled Watch and its Host schedule; 400 `invalid-input`/`limit-reached`/`default-project`, 404 `not-found`/`project-not-found`/`procedure-not-found`, 409 `stale`/transition codes/other refusals, 503 `board-unavailable` unbound or `watch-unavailable` when the bound service lacks the Watch owner method; invalid JSON/non-object body 400 `invalid-input`; POST only |
+| `POST /api/fishball-taskboard/watch/resume` | `{taskId|id, expectedVersion?}` (the UI sends `{taskId, expectedVersion}`) → `{ok, ...serviceResult}` from `service.watchResume`; resumes a paused scheduled Watch, refusing stopped/dropped/closed or unmet rules through the service's envelope; same JSON/refusal statuses and POST-only owner route as pause |
 | `POST /api/fishball-taskboard/reopen` | `{taskId, expectedVersion, instruction}` → `{ok, revision, task}` (§3.1); 409 `TASK_SESSION_UNAVAILABLE` for a closed card without its committed task Session; 503 `TASK_REOPEN_FAILED` with `sessionId` and `reason` when core's controlled resume fails |
 | `POST /api/fishball-taskboard/reopen-message` | `{taskId, sessionId, expectedVersion, message, submissionId}` → `{ok, revision, task, submissionId, noticeId}` (U13a; same errors as Reopen, plus 400 `invalid-input` field `submissionId`, 409 `stale` field `sessionId` on binding mismatch or `submissionId` on a conflicting replay) |
 | `POST /api/fishball-taskboard/project/delete` | `{id}` → `{ok, revision, preview}`; `{id, confirm_token}` → `{ok, revision, deleted}` (preview includes `procedure_ids`/`procedures` and `project_session_ids`/`project_sessions`; shapes in §3 Projects) |
@@ -1275,6 +1296,7 @@ codes above, `TASK_SESSION_UNAVAILABLE`, `project-deleting`,
 `task-not-in-project`, `project-not-allowed`, and core archive/unarchive refusal codes
 (`archive-failed`, `archive-unverified`, `archive-unavailable`, `project-reopen-*`) returned as
 conflicts; 503 `board-unavailable` without compatible core or with an unwritable board,
+`watch-unavailable` when a bound taskboard service lacks the Watch Pause/Resume owner methods,
 `TASK_ARCHIVE_INCOMPLETE` when an approval cannot archive its task Session (with `sessionId`, `outcome` and `archiveCode`), and
 `TASK_REOPEN_FAILED` when a reopen cannot resume the original task Session (with `sessionId` and `reason`). The
 board is also the page-stream topic `fishball-taskboard`, frame `{managerSessionId, board}`; any

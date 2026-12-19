@@ -956,21 +956,32 @@ test('coordinator-hook migration and attach stubs are harmless no-ops', async ()
   assert.equal(attachWatchCoordinator(input), undefined)
 })
 
-// Slice B replaced the plugin/tool-root/finish/Host-port stubs; their behavior is covered by the
-// watch-b-* tests. Slice C still owns the registerWatchRoutes no-op stub assertion.
-test('registerWatchRoutes returns a safe no-op disposer returning undefined', () => {
-  const calls = []
-  const ctx = new Proxy({}, {
-    get(_target, property) {
-      if (property === 'then') return undefined
-      return (...args) => {
-        calls.push([property, args])
-      }
+// Slices A/B/C replaced the migration/attach/plugin/tool-root/finish/Host-port/route stubs; their
+// behavior is covered by the slice-specific tests. The contract suite keeps the route registration check.
+test('registerWatchRoutes registers the two owner POST watch routes and returns a disposer withdrawing both', async () => {
+  const registered = []
+  const withdrawn = []
+  const ctx = {
+    connection: {
+      fetch: {
+        register(entry) {
+          registered.push(entry)
+          return async () => { withdrawn.push(entry.path) }
+        },
+      },
     },
-  })
-  const dispose = registerWatchRoutes(ctx, {})
+  }
+    },
+  }
+  const bound = { watchPause() { return { ok: true } }, watchResume() { return { ok: true } } }
+  const dispose = registerWatchRoutes(ctx, { service: () => bound, models: async () => [], onBoard: () => () => {} })
   assert.equal(typeof dispose, 'function')
-  const callsBeforeDispose = calls.length
-  assert.equal(dispose(), undefined)
-  assert.equal(calls.length, callsBeforeDispose, 'disposer should not call context methods')
+  assert.deepEqual(registered.map((entry) => entry.path).sort(), [WATCH_ROUTE.pause, WATCH_ROUTE.resume].sort())
+  for (const entry of registered) {
+    assert.deepEqual(entry.methods, ['POST'])
+    assert.equal(entry.requestBody, 'buffered')
+    assert.equal(typeof entry.fetch, 'function')
+  }
+  await dispose()
+  assert.deepEqual(withdrawn.sort(), [WATCH_ROUTE.pause, WATCH_ROUTE.resume].sort())
 })
