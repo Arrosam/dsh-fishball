@@ -4,7 +4,7 @@ import { ACTIVITY } from './constants/presentation.js'
 import { CODE } from './constants/transitions.js'
 import { explicitInstant, extraKey, invalid, isRecord, nonblank, refusal, taskText } from './input.js'
 import { revisedUnit, unitOf, unitsOf, withActivity, withTask } from './tasks.js'
-import { firedWatch } from './watches.js'
+import { firedWatch, isScheduledWatch, watchReplied } from './watches.js'
 
 export const HOOK = Object.freeze({ time: 'time', dependency: 'dependency', feedback: 'userFeedback' })
 /**
@@ -38,9 +38,10 @@ const FEEDBACK = Object.freeze({
  * What a dependency hook waits for (Task Board v4): a work task being done, or a watching task's watch firing (the
  * event happening is the dependency being met; a watching task is never done).
  */
-export const dependencyMet = (task) => task !== undefined && (isWatching(task) ? firedWatch(task) !== undefined : task.status === STATUS.done)
+const watchingMet = (task) => (isScheduledWatch(task) ? watchReplied(task) : firedWatch(task) !== undefined)
+export const dependencyMet = (task) => task !== undefined && (isWatching(task) ? watchingMet(task) : task.status === STATUS.done)
 /** A dependency's state as the board tracks and shows it: a work task's status, or "fired" for a fired watching task. */
-export const dependencyStatus = (task) => (task === undefined ? null : isWatching(task) && firedWatch(task) ? WATCH_STATE.fired : task.status)
+export const dependencyStatus = (task) => (task === undefined ? null : isWatching(task) && watchingMet(task) ? WATCH_STATE.fired : task.status)
 /** The resolution evidence of a met dependency. */
 const metDetails = (task) => ({ taskId: task.id, ...(isWatching(task) ? { fired: true } : {}) })
 

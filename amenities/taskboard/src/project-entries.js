@@ -10,6 +10,7 @@ import { CODE } from './constants/transitions.js'
 import { extraKey, refusal } from './input.js'
 import { boardTool, fieldsOf, hostRequestId } from './tools.js'
 import { OWN_PROJECT_TEXT, PROJECT_REFUSED_TOOLS, ownProjectText } from './project-tools.js'
+import { watchTools } from './watch/watch-tools.js'
 
 const FIELD_TEXT = Object.freeze({
   read: Object.freeze({ taskIds: OWN_PROJECT_TEXT.taskIds, project: OWN_PROJECT_TEXT.project }),
@@ -91,9 +92,10 @@ export function projectEntries({ service, agent, identity, ownerWords = () => []
       return operation.run(service, passed, exec, scope, ownerWords)
     })
   })
-  if (scope.role !== HOST.role.project) return tools
+  const watchManagerTools = watchTools({ service, agent, identity, scope })
+  if (scope.role !== HOST.role.project) return [...tools, ...watchManagerTools]
   // Forbidden tools stay visible only as explicit refusals: the Project role has no Project lifecycle or watch-hook authority.
-  return [...tools, ...PROJECT_REFUSED_TOOLS.map((tool) => boardTool(tool.name, tool.description, fieldsOf(tool.fields), async (_args, exec) => {
+  return [...tools, ...watchManagerTools, ...PROJECT_REFUSED_TOOLS.map((tool) => boardTool(tool.name, tool.description, fieldsOf(tool.fields), async (_args, exec) => {
     if (exec?.agent !== agent) throw refusal(callerRefusal)
     throw refusal(CODE.projectNotAllowed)
   }))]

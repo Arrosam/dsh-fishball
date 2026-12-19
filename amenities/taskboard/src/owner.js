@@ -21,6 +21,7 @@ import { OWNER_TEXT, wakeEntry } from './wake.js'
 import { newId, sessionsOut, taskAt, taskIn, taskResumed } from './board-context.js'
 import { REVIEW, decisionRefusal } from './reviews.js'
 import { approvedStep, sentBackStep, stepReviewOf } from './procedures.js'
+import { isScheduledWatch } from './watches.js'
 
 const ALLOWED = Object.freeze({ drop: Object.freeze([STATUS.dropped]), approve: Object.freeze([STATUS.done]) })
 /**
@@ -29,7 +30,8 @@ const ALLOWED = Object.freeze({ drop: Object.freeze([STATUS.dropped]), approve: 
  */
 const taskGeneration = (task) => task?.[TASK_SESSION.generationField] ?? TASK_SESSION.firstGeneration
 const reopenedChange = (task, advanceGeneration = false) => ({
-  ...(isWatching(task) ? { status: STATUS.watching, watch: undefined } : { status: STATUS.inProgress }),
+  // A scheduled Watch reopens with its v2 definition preserved but still paused/stopped until an explicit Resume.
+  ...(isWatching(task) ? { status: STATUS.watching, ...(isScheduledWatch(task) ? {} : { watch: undefined }) } : { status: STATUS.inProgress }),
   ...(advanceGeneration && hasTaskSession(task) ? { [TASK_SESSION.generationField]: taskGeneration(task) + TASK_SESSION.generationStep } : {}),
 })
 /** L08: one stable owner-operation identity per task at the version the owner saw, so a replay cannot queue twice. */
@@ -174,7 +176,7 @@ const OWNER_CLOSE = Object.freeze({
   drop: new Drop(OWNER_CLOSE_KIND.drop), approve: new TaskApproval(OWNER_CLOSE_KIND.approve), approveStep: new StepApproval(OWNER_CLOSE_KIND.approveStep),
 })
 
-export function createOwnerService({ board, inventory, closes, sessionsFor, stateOf, taskOut, instance = () => undefined }) {
+export function createOwnerService({ board, inventory, closes, sessionsFor, stateOf, taskOut, instance = () => undefined, onTaskChange = async () => {} }) {
   const reopenQueue = serialQueue()
   /** Refresh the decided task's live workers until the set is stable, then check the decision (a failed refresh: unknown). */
   async function verifyDecision(args) {
@@ -233,12 +235,14 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
       notice: (closed) => close.notice(closed),
     })
     const sessions = sessionsOut(done.results)
-    const task = taskOut(args.taskId)
     // The task changed while its sessions were stopped: the owner hears why it kept its status.
     if (done.overtaken) {
-      if (!refused) throw close.refusal(task, sessions)
+      const current = taskOut(args.taskId)
+      if (!refused) throw close.refusal(current, sessions)
       throw sessions.length ? transitionError({ ...refusalValue(refused), sessions }) : refused
     }
+    await onTaskChange(args.taskId, { action: close.parts.source === CLOSE_SOURCE.ownerDrop ? 'drop' : 'close' }).catch(() => {})
+    const task = taskOut(args.taskId)
     return {
       ok: true, revision: done.revision, task, sessions,
       ...(done.taskSession === undefined ? {} : { taskSession: done.taskSession }),
@@ -301,6 +305,7 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
       // (L07); only a task without its own Session is manager-addressed by its owning Project (PS1).
       return { doc: withNotice(next, { noticeId: newId(SCHEDULE.notice.wake), taskIds: [task.id], text, wake: true, instruction: true, repeatText: OWNER_TEXT.reopenInstruction(instruction), ...(hasTaskSession(reopened) ? {} : factAddress(reopened)) }) }
     })
+    await onTaskChange(args.taskId, { action: 'reopen' }).catch(() => {})
     return { ...done, task: taskOut(args.taskId) }
   }
 

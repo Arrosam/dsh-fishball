@@ -38,6 +38,10 @@ export const ID = Object.freeze({
   step: 'ps_',
   /** One committed requirement addition on a card (split task B06); also its stable queue identity. */
   addition: 'ad_',
+  /** Scheduled Watch identities (slice A): Watch, run ledger entry and durable manager report. */
+  watch: 'w_',
+  watchRun: 'wr_',
+  watchReport: 'wn_',
   /** The UI's short session label: 'S-' and the first characters of the remote id. */
   shortSessionPrefix: 'S-',
 })
@@ -48,12 +52,19 @@ export const ID = Object.freeze({
  * `previous`: the v3.2 board, migrated once into v4 (migration.js) and never deleted, so a downgrade reopens it.
  */
 export const STORE = Object.freeze({
-  domain: 'fishball_task_scopes_v4', previous: 'fishball_task_scopes_v3_2', version: 1, emptyRevision: 0,
+  domain: 'fishball_task_scopes_v4', previous: 'fishball_task_scopes_v3_2', version: 2, compatibleVersions: Object.freeze([1]), emptyRevision: 0,
   // v3.2's steps are task-like units with no reader of the v3.1 board (the owner: no compatibility in alpha, wipe once).
   retired: Object.freeze(['fishball_task_scopes', 'fishball_task_scopes_v2', 'fishball_taskboard', 'fishball_task_scopes_v3', 'fishball_task_scopes_v3_1']),
   /** dsh-storage-json keeps a single-layout unit at `<profile home>/storages/<name>.json`. */
   directory: 'storages', extension: '.json',
 })
+/** Watch v2 domain migration: a byte-checked backup beside the v1 board is written before the first v2 write. */
+export const WATCH_MIGRATION = Object.freeze({
+  from: 1,
+  to: 2,
+  backup: (domain, at) => `${domain}.pre-watch-v2-${new Date(at).toISOString().replace(/[-:]|\.\d+/g, '')}.json.bak`,
+})
+
 /**
  * The board-preserving v3.2 → v4 migration (docs/design/taskboard-v4 §6; the owner, 2026-12-09: todo becomes
  * in_progress). `legacy`: v3.2's statuses v4 no longer has on a work task.

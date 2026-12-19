@@ -15,6 +15,7 @@ import { latchDependencyChanges } from './blocks.js'
 import { assertForest, fenceDeletion } from './projects.js'
 import { pruneClosedTasks } from './prune.js'
 import { defaultLimits } from './limits.js'
+import { WATCH_LIFECYCLE, WATCH_SCHEMA_VERSION } from './watch/constants.js'
 
 const CONTENT = Object.freeze(['projects', 'procedures', 'tasks', 'memos', 'bindings', 'watchHooks'])
 const LISTS = Object.freeze(['projects', 'procedures', 'tasks', 'memos', 'bindings', 'receipts', 'watchHooks', 'deletions'])
@@ -39,6 +40,18 @@ const validClosing = (closing) => isRecord(closing) && Array.isArray(closing.ses
     && Object.values(TASK_ARCHIVE.outcome).includes(closing.archive.outcome)))
 const validTask = (task) => isRecord(task) && typeof task.id === 'string' && Number.isSafeInteger(task.version)
   && Object.hasOwn(KIND_STATUSES, taskKind(task)) && KIND_STATUSES[taskKind(task)].includes(task.status)
+  && validScheduledWatch(task)
+const validScheduledWatch = (task) => {
+  const watch = task?.watch
+  if (!isRecord(watch) || watch.schema !== WATCH_SCHEMA_VERSION) return true
+  if (task.kind !== 'watching' || typeof watch.id !== 'string' || !/^w_[A-Za-z0-9-]+$/.test(watch.id)) return false
+  if (!isRecord(watch.schedule) || !isRecord(watch.lifecycle)) return false
+  if (!Object.values(WATCH_LIFECYCLE.states).includes(watch.lifecycle.state)) return false
+  if (watch.runs !== undefined && !Array.isArray(watch.runs)) return false
+  if (watch.notified !== undefined && !Array.isArray(watch.notified)) return false
+  if (watch.pending !== undefined && !isRecord(watch.pending)) return false
+  return true
+}
 
 /** Structural checks only, so corrupt data is refused (never repaired) and a later, smaller field bound never makes a board unreadable. */
 function assertDoc(value) {
@@ -115,7 +128,7 @@ export function serialQueue() {
 }
 
 const SPEC = Object.freeze({
-  name: STORE.domain, version: STORE.version, tables: {},
+  name: STORE.domain, version: STORE.version, compatibleVersions: STORE.compatibleVersions, tables: {},
   global: { schema: schemaOf(assertDoc), initial: emptyDoc() },
 })
 
@@ -166,9 +179,22 @@ export async function openStore(ctx, { defineDomain, limits = defaultLimits }) {
     })
   }
 
+  /** Rewrite the current document under the current domain version without content changes (watch v2 restamp). */
+  function restamp() {
+    return queue(async () => {
+      if (writesUncertain) throw refusal(CODE.unavailable)
+      const current = domain.global.get()
+      try { await domain.global.set(assertDoc(current)) } catch (error) {
+        writesUncertain = true
+        throw refusal(CODE.unavailable, undefined, error)
+      }
+      return current
+    })
+  }
+
   return Object.freeze({
     read: () => domain.global.get(),
-    change, bindFacts,
+    change, restamp, bindFacts,
     canWrite: () => !writesUncertain,
     onChange: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
     close: () => domain.close(),

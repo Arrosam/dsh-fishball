@@ -81,6 +81,8 @@ export const HOST = Object.freeze({
   ...FISHBALL_HOST,
   pageMember: 'page', pageTopic: NAMESPACE,
   llm: 'llm', profileContext: 'profileContext',
+  /** DSH host services the scheduled Watch coordinator reads (looked up lazily, never injected). */
+  schedule: 'schedule', agentPresets: 'agentPresets', workingDirectory: 'workingDirectory',
   sessionEvent: 'session/event', agentStatus: 'agent/status',
   turnStart: 'turn/start', turnEnd: 'turn/end', userMessage: 'user/message', compactionEnd: 'compaction/end',
   /** DSH logs each model-requested call as `tool/call` {turn, callId} before running it. */
