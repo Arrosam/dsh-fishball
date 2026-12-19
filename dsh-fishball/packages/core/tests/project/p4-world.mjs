@@ -252,7 +252,7 @@ export class P4World extends ManagerHostWorld {
       isAttachmentError: () => false,
     })
     await installLoader(ctx)
-    const mainRow = ctx.plugin(this.main, {})
+    const mainRow = ctx.plugin(this.main, options.mainConfig ?? {})
     await mainRow.await()
     const routeFile = path.join(import.meta.dirname, '..', '..', 'src', 'session', 'route.js')
     const routeId = await ctx.loader.create({ name: pathToFileURL(routeFile).href })

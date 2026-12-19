@@ -585,6 +585,14 @@ export interface ProjectStanding {
   readonly handoff: ProjectHandoffRecord | null
 }
 
+/** One entry of the board's Project tree/session mapping for the global asks frame (PS1 W10). */
+export interface ProjectTreeEntry {
+  readonly id: string
+  readonly parent_project_id: string | null
+  /** The Project's 1:1 Session id (reserved at creation, or bound/active); null for Default and a legacy unbound Project. */
+  readonly projectSessionId: string | null
+}
+
 /**
  * The Project-session members the board port (`taskPort`) also provides (design §5.1, §8). All
  * reads are synchronous and side-effect-free; writes are the board's own atomic commits.
@@ -594,6 +602,8 @@ export interface ProjectStanding {
  * - `projectBriefAdmitted`: settle the handoff after core verified the exact brief credential in the
  *   Session history (idempotent; repeat writes nothing).
  * - `projectSessionIdFor`/`projectIdForSession`/`projectStanding`: committed 1:1 binding lookups.
+ * - `projects`: the committed Project tree with each Project's Session binding for the asks frame's
+ *   viewer scope (PS1 W10); a board without it leaves the frame without Project mapping.
  */
 /** The board port type a board implements: task-session and Project-session members together. */
 export interface FishballBoardPort extends FishballTaskSessionPort, FishballProjectSessionPort {}
@@ -609,6 +619,7 @@ export interface FishballProjectSessionPort {
   projectSessionIdFor?(projectId: string): string | null
   projectIdForSession?(projectSessionId: string): string | null
   projectStanding?(projectId: string): ProjectStanding | null
+  projects?(): readonly ProjectTreeEntry[] | null
 }
 
 /** Result of archiving/unarchiving the bound Project sessions of a Project subtree (design §6.2). */

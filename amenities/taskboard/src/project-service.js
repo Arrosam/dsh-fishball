@@ -613,6 +613,18 @@ export function createProjectService({ board, closes, scheduler, instance }) {
         handoff: project.projectHandoff ? { ...project.projectHandoff } : null,
       }
     },
+    /**
+     * PS1 W10: the Project tree and Session bindings core's asks frame carries so a Project conversation
+     * resolves its own-plus-descendants card scope (parent_project_id walks the tree; a reserved or bound
+     * session id both identify its Project; Default Project is sessionless). Reads only.
+     */
+    projects() {
+      return board.read().projects.map((project) => ({
+        id: project.id,
+        parent_project_id: project.parent_project_id ?? null,
+        projectSessionId: projectSessionIdOf(project),
+      }))
+    },
   })
 
   /**

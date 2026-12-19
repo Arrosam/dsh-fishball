@@ -113,4 +113,10 @@ export interface AskCardFrame {
   /** Every current issuer's round with a listed open question or held answers, main's included (C02). */
   readonly decks: readonly AskCardRound[]
   readonly cards: readonly FishballQuestionCard[]
+  /** PS1 W10: the board's Project tree/session mapping, when the held board port exposes it. */
+  readonly projects?: readonly { readonly id: string; readonly parent_project_id: string | null; readonly projectSessionId: string | null }[]
+  /** PS1 W10: Project Session id -> Project id map derived from `projects`. */
+  readonly projectSessions?: Readonly<Record<string, string>>
+  /** PS1 W10: viewing Project Session id -> its own-plus-descendants card scope (Q10). */
+  readonly viewers?: Readonly<Record<string, { readonly kind: 'all' } | { readonly kind: 'subtree'; readonly projectId: string; readonly projectIds: readonly string[] }>>
 }

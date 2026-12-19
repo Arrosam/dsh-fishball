@@ -228,6 +228,17 @@ export const QUESTION_CARD = Object.freeze({
 })
 
 /**
+ * PS1 W10: the global asks frame's Project mapping vocabulary (client.asks-model.js viewerOf reads
+ * the same field names): the Project tree, the Project Session -> Project map and each viewing
+ * Project Session's own-plus-descendants subtree scope.
+ */
+export const ASK_FRAME = Object.freeze({
+  projects: 'projects', projectSessions: 'projectSessions', viewers: 'viewers',
+  id: 'id', parentProjectId: 'parent_project_id', projectSessionId: 'projectSessionId',
+  kind: 'kind', subtree: PROJECT_CARD.scope.subtree, projectId: 'projectId', projectIds: 'projectIds',
+})
+
+/**
  * The Fishball notice for new rows in the "Waiting for you" panel (notices.js; the user,
  * 2026-11-29: every new item needing an answer is announced, one notice per arrival batch). It is
  * sent through embed-UI's `notify` with `important`, so the sidebar fish animates.
