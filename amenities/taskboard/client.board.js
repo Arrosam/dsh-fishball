@@ -7,14 +7,25 @@ window.__ModuleLoader__.load({
   chunk: 'client.board.js',
   factory() {
     function part({
-      React, h, ui, BOARD, en, zh, S, HOOK, css, list, marked, request, useLanguage, useWrite, isOpen, openOf, isCompleted,
+      React, h, ui, BOARD, en, zh, S, HOOK, css, list, marked, request, useLanguage, useWrite, isOpen, openOf, statuses,
       openStatusesOf, statusText, classes, joinText, countLabel, projectTarget, button, iconButton, native, Notice, Empty,
-      Section, Fish, SessionList, runningOf, liveState, countText, tallyText, Glyph, FolderIcon, Root, createFeed,
+      Section, Fish, SessionList, runningOf, liveState, countText, tallyText, ProjectIcon, canOpenProjectSession,
+      openProjectSessionOf, projectOpenError, chevron, disclosure, Root, createFeed,
       useFeed, Corner, Screen, BoardPane, usePlaces, FlowIcon, TaskFlow, ProcedureLibrary, draftOf,
       ProcedureEditorScreen, needsOf, taskDecision, useQuote, Summary, StatusSections, FolderRows,
-      ProjectDeleteDialog, useProjectDelete,
+      ProjectDeleteDialog, useProjectDelete, ProjectHeader,
     }) {
-      const { IconChecklistOutlineRegular, IconCloseOutlineRegular, IconSettingsOutlineRegular, IconTrashOutlineRegular } = ui
+      const { IconChecklistOutlineRegular, IconCloseOutlineRegular, IconSettingsOutlineRegular, IconChevronRightOutlineRegular } = ui
+      /** All statuses' total in a computed counts object. */
+      const totalOf = (counts) => statuses.reduce((sum, status) => sum + (counts?.[status] ?? 0), 0)
+      /** A task list's counts per status (Home's open counts exclude archived Projects' tasks). */
+      const countTasks = (tasks) => {
+        const result = Object.fromEntries(statuses.map((status) => [status, 0]))
+        for (const task of tasks) result[task.status] = (result[task.status] ?? 0) + 1
+        return result
+      }
+      /** Projects archived directly or through an archived ancestor (their tasks leave Home's open counts/zones). */
+      const archivedIdsOf = (projects, forest) => new Set(projects.filter((project) => forest.path(project.id).some((level) => level.archived === true)).map((project) => project.id))
 
       /**
        * Home lists one status alone across Projects (`view.filter` is `{ status }`), and only its top numeral lists it: pressed
@@ -53,7 +64,7 @@ window.__ModuleLoader__.load({
             native({ className: S.rowTitle, title: t('quoteTask', { title: task.title }), [HOOK.quote]: task.id, onClick: (event) => view.quote(task, event) }, task.title),
             h('span', { className: S.rowMeta },
               native({ className: S.rowPath, title: joinText(t('projectPath'), task.project_path), onClick: () => view.navigate(task.project_id) },
-                h(Glyph, { glyph: BOARD.folderGlyph, size: BOARD.glyphPx.step }), task.project_path),
+                h(ProjectIcon, { icon: view.forest.byId.get(task.project_id)?.icon, size: BOARD.glyphPx.step }), task.project_path),
               state ? h('span', { className: S.rowState }, state) : null)),
           action ?? null)
         return peek
@@ -92,20 +103,33 @@ window.__ModuleLoader__.load({
         className: S.reveal, 'aria-pressed': view.showCompleted, [HOOK.action]: BOARD.action.toggleCompleted, onClick: () => view.setShowCompleted(!view.showCompleted),
       }, view.t(view.showCompleted ? 'hideCompleted' : 'showCompleted', { n: hidden })) : null)
 
-      /** A root Project's tile: its glyph and name, a needs badge, its open counts (dot and number) and its child folders on one quiet line. */
-      function ProjectTile({ view, view: { t }, project, needs }) {
-        const children = view.forest.children(project.id)
-        const shown = openStatusesOf(project.subtree)
-        return h('li', null, native({
-          className: S.tile, ...projectTarget(view, project), [HOOK.completed]: isCompleted(project) || undefined,
-          'aria-label': joinText(project.name, tallyText(t, project.subtree), needs > 0 ? countLabel(t('needsYou'), needs) : null, children.map((child) => child.name).join(BOARD.listSeparator)),
-        },
-        h('span', { className: S.tileHead }, h(FolderIcon, { glyph: BOARD.folderGlyph }), h('strong', null, project.name),
-          needs > 0 ? h('span', { className: S.needBadge, 'aria-hidden': true, [HOOK.needs]: needs }, needs) : null),
-        shown.length > 0
-          ? h('span', { className: S.tileCounts }, shown.map((status) => h('span', { key: status, className: S.count, [HOOK.count]: status, title: countText(t, status, project.subtree[status]) }, h('strong', null, project.subtree[status]))))
-          : h('span', { className: S.tally }, tallyText(t, project.subtree)),
-        children.length > 0 ? h('span', { className: S.tileSub }, children.map((child) => child.name).join(BOARD.textSeparator)) : null))
+      /**
+       * A Project tile: its SVG icon and name, a needs badge, its open counts (dot and number) and its child folders
+       * on one quiet line. An archived tile (Home's Archived disclosure) shows only its icon/name. The session
+       * shortcut is a sibling button, never nested in the tile's navigation button; it opens a verified lookup.
+       */
+      function ProjectTile({ view, view: { t }, project, needs, counts, archived = false, shortcut = false }) {
+        const children = archived ? [] : view.forest.children(project.id).filter((child) => child.archived !== true)
+        const shown = archived ? [] : openStatusesOf(counts)
+        const label = archived ? project.name
+          : joinText(project.name, totalOf(counts) > 0 ? tallyText(t, counts) : null, needs > 0 ? countLabel(t('needsYou'), needs) : null, children.map((child) => child.name).join(BOARD.listSeparator))
+        return h('li', { className: classes(S.tileWrap, shortcut && S.hasShortcut) },
+          native({
+            className: classes(S.tile, archived && S.tileArchived), ...projectTarget(view, project),
+            [HOOK.completed]: !archived && totalOf(counts) > 0 && openOf(counts) === 0 ? true : undefined,
+            [HOOK.archivedProject]: archived ? project.id : undefined, 'aria-label': label,
+          },
+          h('span', { className: S.tileHead }, h('span', { className: S.folderIcon }, h(ProjectIcon, { icon: project.icon })), h('strong', null, project.name),
+            !archived && needs > 0 ? h('span', { className: S.needBadge, 'aria-hidden': true, [HOOK.needs]: needs }, needs) : null),
+          archived || totalOf(counts) === 0 ? null : shown.length > 0
+            ? h('span', { className: S.tileCounts }, shown.map((status) => h('span', { key: status, className: S.count, [HOOK.count]: status, title: countText(t, status, counts[status]) }, h('strong', null, counts[status]))))
+            : h('span', { className: S.tally }, tallyText(t, counts)),
+          !archived && children.length > 0 ? h('span', { className: S.tileSub }, children.map((child) => child.name).join(BOARD.textSeparator)) : null),
+          shortcut ? native({
+            className: S.sessionShortcut, 'aria-label': t('openProjectSessionOf', { name: project.name }), title: t('openProjectSession'),
+            [HOOK.homeSession]: project.id, [HOOK.action]: BOARD.action.openProjectSession,
+            onClick: (event) => { event.stopPropagation(); void view.openProjectSession(project) },
+          }, h(IconChevronRightOutlineRegular, { size: BOARD.smallIcon })) : null)
       }
 
       /**
@@ -114,14 +138,24 @@ window.__ModuleLoader__.load({
        * and memos. The global procedures open from the cockpit's corner.
        */
       function Home({ view, view: { t }, board }) {
-        const open = board.tasks.filter(isOpen)
+        // Archived Projects (and their descendants) stay out of Home's open tiles, status counts/zones and numerals;
+        // topmost archived Projects are listed behind the collapsed Archived (N) disclosure.
+        const forest = view.forest
+        const allProjects = list(board.projects)
+        const archivedSet = archivedIdsOf(allProjects, forest)
+        const archivedRoots = allProjects.filter((project) => project.archived === true
+          && !forest.path(project.id).slice(0, -1).some((level) => level.archived === true))
+        const visibleTasks = board.tasks.filter((task) => !archivedSet.has(task.project_id))
+        const counts = countTasks(visibleTasks)
+        const open = visibleTasks.filter(isOpen)
         const needs = new Map(open.map((task) => [task, needsOf(view, task)]))
         const row = (task, state, action, key = task.id) => ({ key, task, state, action })
         const live = (task) => liveState(t, task, view.clock)
         // Every decision a task waits on, each Approve named by its own review: sibling step reviews of one
         // stage can wait at once, and a filtered row must not hide any of them.
         const actionsOf = (task) => needs.get(task).filter((item) => item.action).map((item) => h(React.Fragment, { key: item.key }, item.action))
-        const counts = board.home
+        const archivedOpen = view.flipped(BOARD.flip.archived)
+        const archivedId = React.useId()
         const zoneOf = (name, title, rows) => ({ zone: name, status: BOARD.zoneStatus[name], title, rows, counts })
         const zones = [
           zoneOf(BOARD.zone.needs, t('needsYou'), [...needs].flatMap(([task, items]) => items.map((item) => row(task, item.state, item.action, task.id + item.key)))),
@@ -132,16 +166,22 @@ window.__ModuleLoader__.load({
         if (status) return h(RowsZone, { view, zone: BOARD.zone.filter, status, title: statusText(t, status), rows: open.filter((task) => task.status === status).map((task) => row(task, live(task), actionsOf(task))), counts })
         // A Project's tile counts what needs the owner anywhere in its subtree.
         const needy = new Map()
-        for (const [task, items] of needs) for (const level of view.forest.path(task.project_id)) needy.set(level.id, (needy.get(level.id) ?? 0) + items.length)
-        const roots = view.forest.children(BOARD.home)
-        const tiles = roots.filter((project) => view.showCompleted || !isCompleted(project))
-          .toSorted((a, b) => (needy.get(b.id) ?? 0) - (needy.get(a.id) ?? 0) || openOf(b.subtree) - openOf(a.subtree) || a.name.localeCompare(b.name))
+        for (const [task, items] of needs) for (const level of forest.path(task.project_id)) needy.set(level.id, (needy.get(level.id) ?? 0) + items.length)
+        const roots = forest.children(BOARD.home)
+        const openRoots = roots.filter((project) => project.archived !== true)
+        const countsOfRoot = new Map(openRoots.map((root) => [root.id, countTasks(visibleTasks.filter((task) => forest.path(task.project_id).some((level) => level.id === root.id)))]))
+        const completedRoot = (root) => { const own = countsOfRoot.get(root.id); return totalOf(own) > 0 && openOf(own) === 0 }
+        const tiles = openRoots.filter((project) => view.showCompleted || !completedRoot(project))
+          .toSorted((a, b) => (needy.get(b.id) ?? 0) - (needy.get(a.id) ?? 0) || openOf(countsOfRoot.get(b.id)) - openOf(countsOfRoot.get(a.id)) || a.name.localeCompare(b.name))
         const unassigned = list(board.unassigned)
         return [
           open.length === 0 ? h('div', { key: BOARD.zone.clean, className: S.clean, [HOOK.clean]: true }, h(Fish), h('span', null, t('clean'))) : null,
           ...zones.filter((item) => item.rows.length > 0).map((item) => h(RowsZone, { key: item.zone, view, ...item })),
-          h(Zone, { key: BOARD.zone.projects, zone: BOARD.zone.projects, title: t('projects'), tools: h(CompletedToggle, { view, hidden: roots.filter(isCompleted).length }) },
-            h('ul', { className: S.tiles }, tiles.map((project) => h(ProjectTile, { key: project.id, view, project, needs: needy.get(project.id) ?? 0 })))),
+          h(Zone, { key: BOARD.zone.projects, zone: BOARD.zone.projects, title: t('projects'), tools: h(CompletedToggle, { view, hidden: openRoots.filter(completedRoot).length }) },
+            h('ul', { className: S.tiles }, tiles.map((project) => h(ProjectTile, { key: project.id, view, project, needs: needy.get(project.id) ?? 0, counts: countsOfRoot.get(project.id), shortcut: canOpenProjectSession(project, board.defaultProjectId) })))),
+          archivedRoots.length > 0 ? h('section', { key: 'archived', className: S.archivedSection, [HOOK.archivedSection]: true, 'aria-label': t('archivedCount', { n: archivedRoots.length }) },
+            disclosure({ className: S.archivedToggle, open: archivedOpen, label: t('archivedCount', { n: archivedRoots.length }), 'aria-controls': archivedId, onClick: () => view.flip(BOARD.flip.archived), [HOOK.archivedToggle]: true, [HOOK.action]: BOARD.action.toggleArchived }, chevron(), t('archivedCount', { n: archivedRoots.length })),
+            archivedOpen ? h('ul', { id: archivedId, className: classes(S.tiles, S.archivedTiles, S.enter) }, archivedRoots.map((project) => h(ProjectTile, { key: project.id, view, project, needs: 0, counts: null, archived: true }))) : null) : null,
           unassigned.length > 0
             ? h(Zone, { key: BOARD.zone.unassigned, zone: BOARD.zone.unassigned, title: t('unassigned'), attrs: { [HOOK.unassigned]: true } }, h(SessionList, { t, sessions: unassigned, label: t('unassigned') }))
             : null,
@@ -233,6 +273,10 @@ window.__ModuleLoader__.load({
         React.useEffect(() => {
           page.get(BOARD.pageView.client)?.syncTasks?.(board.tasks.map(taskStateOf))
         }, [board.tasks, page])
+        // CUI2: live Project metadata (name/icon/archive list) keeps a Project conversation header in step with the board.
+        React.useEffect(() => {
+          page.get(BOARD.pageView.client)?.syncProjects?.(list(board.projects))
+        }, [board.projects, page])
         const id = React.useId()
         const [sections, setSections] = React.useState(() => new Map())
         const [showCompleted, setShowCompleted] = React.useState(false)
@@ -254,6 +298,8 @@ window.__ModuleLoader__.load({
           },
         })
         const { screen, here, visit, go, trailTo } = places
+        const hereProject = forest.byId.get(here)
+        const hereArchived = hereProject?.archived === true
         // Focus belongs to the owner opening Drop, not a later live regroup that remounts its card.
         React.useLayoutEffect(() => {
           if (pending?.kind !== BOARD.owner.drop.name) return
@@ -317,8 +363,15 @@ window.__ModuleLoader__.load({
             }, refuse)
           })
         }
+        /** Home's verified Project-session shortcut: lookup then page open; a refusal shows its lowercase code line. */
+        const openProjectSession = async (project) => {
+          const result = await openProjectSessionOf(project, page)
+          if (result.ok) write.clear()
+          else write.say({ text: projectOpenError(t, result), error: true })
+        }
         const view = {
           t, clock, pending, busy: write.busy, quote, act, openReport, forest, filter: homeFilter, setFilter: setHomeFilter,
+          page, readOnly: hereArchived, rootRef: places.scrollport.rootRef, openProjectSession,
           openProcedures: () => { setProcedureScope(here); go(BOARD.screen.procedures) },
           openFlow: (taskId) => { setFlowTaskId(taskId); go(BOARD.screen.flow) },
           // Open a board location: a folder, a tile, a row's path (forward, from the top).
@@ -330,26 +383,28 @@ window.__ModuleLoader__.load({
           flip: (key) => setFlips((current) => { const next = new Set(current); if (!next.delete(key)) next.add(key); return next }),
         }
         const settings = iconButton(t('boardSettings'), IconSettingsOutlineRegular, () => go(BOARD.screen.settings), { [HOOK.action]: BOARD.action.settings })
-        const procedures = iconButton(t('procedures'), FlowIcon, view.openProcedures, { [HOOK.action]: BOARD.action.procedures })
+        // Archived Project pages are read-only: no procedure-library edits and no task owner writes.
+        const procedures = hereArchived ? null : iconButton(t('procedures'), FlowIcon, view.openProcedures, { [HOOK.action]: BOARD.action.procedures })
         const frame = { key: places.scrollport.place, t, focus: places.moved, headingRef: places.scrollport.heading, lines }
         // Home is the cockpit (docs/design/taskboard-home): its band, the procedures beside settings, no breadcrumb.
         if (here === BOARD.home) {
-          return framed(h(Screen, { ...frame, title: t('title'), band: h(Pulse, { view, counts: board.home }), corner: h(Corner, null, procedures, settings) }, h(Home, { view, board })))
+          const archivedSet = archivedIdsOf(list(board.projects), forest)
+          const homeCounts = countTasks(board.tasks.filter((task) => !archivedSet.has(task.project_id)))
+          return framed(h(Screen, { ...frame, title: t('title'), band: h(Pulse, { view, counts: homeCounts }), corner: h(Corner, null, procedures, settings) }, h(Home, { view, board })))
         }
         const direct = board.tasks.filter((task) => task.project_id === here)
         const children = forest.children(here)
         const project = forest.byId.get(here)
-        // A Project's title bar: Back to its parent level, its directory, then its own tools (never Default's
-        // delete). The board's settings stay on Home's bar, so a narrow bar keeps room for the directory.
+        // A Project's title bar: Back to its parent level, its directory; its header strip owns lifecycle actions.
         return framed(h(Screen, {
           ...frame, title: project.name, trail: trailTo(project.parent_project_id ?? BOARD.home),
           // The directory's current level quotes this Project, as a card's title quotes its task.
           quote: { id: project.id, onClick: (event) => quoteProject(project, event) },
           back: { label: t('back'), onClick: () => visit({ at: project.parent_project_id ?? BOARD.home, back: true }) },
-          band: h(Summary, { view, counts: project.subtree, direct }),
-          corner: h(Corner, null,
-            procedures,
-            here === board.defaultProjectId ? null : iconButton(t('deleteProject'), IconTrashOutlineRegular, deletion.ask, { [HOOK.action]: BOARD.action.deleteProject, disabled: write.busy })),
+          band: h(React.Fragment, null,
+            h(ProjectHeader, { key: project.id, t, board, project, page, deletion, rootRef: places.scrollport.rootRef }),
+            h(Summary, { view, counts: project.subtree, direct })),
+          corner: h(Corner, null, procedures),
         },
         h(FolderRows, { view, children }),
         h(StatusSections, { view, tasks: direct }),
@@ -372,6 +427,10 @@ window.__ModuleLoader__.load({
       const makeHeaderEntry = (ctx, feed, t) => function TaskboardEntry({ sessionId }) {
         useLanguage(ctx)
         const { board } = useFeed(feed)
+        // Keep any open Fishball Project conversation's live name/icon in step while the header entry is mounted.
+        React.useEffect(() => {
+          if (board !== undefined) ctx.get(BOARD.pageView.client)?.syncProjects?.(list(board.projects))
+        }, [board?.projects, ctx])
         if (board === undefined || board.managerSessionId !== sessionId) return null
         return iconButton(t('open'), IconChecklistOutlineRegular, () => ctx.sidebarRight.openTab(BOARD.kind))
       }

@@ -28,6 +28,12 @@ window.__ModuleLoader__.load({
       const SESSION_TONE = Object.freeze({ running: accentVar, waiting: warnVar, idle: secondaryVar, unknown: warnVar })
       /** Each procedure step status's colour, for its badge and its card row's edge: a task status's, or its own pending and skipped. */
       const STEP_TONE = Object.freeze({ ...TONE, pending: cssVar(BOARD.token.tertiary), skipped: cssVar(BOARD.token.tertiary) })
+      /** Each Project session chip state's colour (text always names the state too). */
+      const PROJECT_TONE = Object.freeze({
+        [BOARD.projectState.starting]: warnVar, [BOARD.projectState.startFailed]: cssVar(BOARD.token.error),
+        [BOARD.projectState.running]: accentVar, [BOARD.projectState.active]: accentVar, [BOARD.projectState.idle]: secondaryVar,
+        [BOARD.projectState.archived]: cssVar(BOARD.token.tertiary), [BOARD.projectState.unavailable]: warnVar,
+      })
 
       /** Each value's tone for the elements wearing it under `hooks`. A chip carries its own tone, so it reads right outside a task's row too. */
       const toneRules = (hooks, table) => Object.entries(table).map(([value, tone]) => hooks.map((hook) => `.${S.root} [${hook}="${value}"]`).join(',') + `{${BOARD.cssVar.tone}:${tone}}`)
@@ -80,8 +86,9 @@ window.__ModuleLoader__.load({
         ...toneRules([HOOK.status, HOOK.count, HOOK.segment, HOOK.chip], Object.fromEntries([...statuses, BOARD.fired].map((status) => [status, TONE[status]]))),
         ...toneRules([HOOK.sessionState], SESSION_TONE),
         ...toneRules([HOOK.stepState], STEP_TONE),
+        ...toneRules([HOOK.projectState], PROJECT_TONE),
         // Only the tab's own native controls: DSH's Buttons keep their own focus style.
-        `${[S.toggle, S.link, S.groupToggle, S.select, S.quote, S.input, S.segment, S.count, S.pulseTile, S.zoneToggle, S.rowTitle, S.rowPath, S.currentQuote, S.tile, S.crumb, S.ancestor, S.folder, S.reveal, S.judgeMark].map((name) => `.${name}:focus-visible`).join(',')},.${S.root} summary:focus-visible{${focusRing}}`,
+        `${[S.toggle, S.link, S.groupToggle, S.select, S.quote, S.input, S.segment, S.count, S.pulseTile, S.zoneToggle, S.rowTitle, S.rowPath, S.currentQuote, S.tile, S.crumb, S.ancestor, S.folder, S.reveal, S.judgeMark, S.projectAvatar, S.projectName, S.projectOption, S.menuItem, S.sessionShortcut, S.archivedToggle].map((name) => `.${name}:focus-visible`).join(',')},.${S.root} summary:focus-visible{${focusRing}}`,
         `.${S.screen}{display:flex;flex-direction:column;gap:12px;min-width:0;overflow-wrap:anywhere}`,
         `.${S.screen} :is(h3,p){margin:0}`,
         `.${S.heading}{margin:0;font:var(--dsw-font-s-strong-14);flex:1;min-width:0}`,
@@ -317,6 +324,53 @@ window.__ModuleLoader__.load({
         `.${S.tileHead} strong{flex:1;min-width:0;font:var(--dsw-font-xs-strong-13);overflow-wrap:anywhere}`,
         `.${S.tileCounts}{display:flex;flex-wrap:wrap;gap:2px 8px}`,
         `.${S.tileSub}{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}`,
+        // PS1 Project header: icon avatar + live name + state chip + session/lifecycle actions, the icon picker, archived banner.
+        `.${S.projectHeader}{display:grid;gap:8px;min-width:0}`,
+        `.${S.projectStrip},.${S.projectMeta}{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${layer}}`,
+        `.${S.projectAvatar}{flex:none;display:inline-grid;place-items:center;box-sizing:border-box;width:${BOARD.projectIcons.avatarPx + 8}px;height:${BOARD.projectIcons.avatarPx + 8}px;padding:0;border:1px solid ${mix(accentVar, BOARD.mix.glowBorder)};border-radius:50%;background:${mix(accentVar, BOARD.mix.headingIcon)};color:${accentTextVar};cursor:pointer}`,
+        `.${S.projectAvatar}:hover{background:${mix(accentVar, BOARD.mix.chip)}}`,
+        `.${S.projectIcon}{display:block;flex:none}`,
+        `.${S.projectIdentity}{flex:1;min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:6px}`,
+        `.${S.projectName}{max-width:100%;padding:0;border:0;background:none;font:var(--dsw-font-xs-strong-13);color:inherit;text-align:start;overflow-wrap:anywhere;cursor:pointer}`,
+        `.${S.projectName}:hover{text-decoration:underline}`,
+        `.${S.projectState}{flex:none;display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:var(--dsw-radius-xl);background:${mix(toneVar, BOARD.mix.chip)};font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);white-space:nowrap}`,
+        `.${S.projectState}::before{content:"";width:6px;height:6px;border-radius:50%;background:${toneVar}}`,
+        `.${S.projectActions}{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin-inline-start:auto;min-width:0}`,
+        `.${S.projectMore}{position:relative;display:inline-flex}`,
+        `.${S.projectMenu}{position:absolute;top:100%;inset-inline-end:0;z-index:4;display:grid;gap:2px;min-width:150px;margin:2px 0 0;padding:4px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:${layer};box-shadow:0 4px 16px rgba(0,0,0,.14)}`,
+        `.${S.menuItem}{display:flex;align-items:center;gap:6px;width:100%;padding:6px 8px;border:0;border-radius:var(--dsw-radius-xs);background:none;font:inherit;color:var(--dsw-alias-state-error-primary);text-align:start;cursor:pointer}`,
+        `.${S.menuItem}:hover{background:${mix(cssVar(BOARD.token.error), BOARD.mix.error)}}`,
+        `.${S.projectRename}{display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0;max-width:100%}`,
+        `.${S.projectRename} .${S.input}{min-width:110px;max-width:100%}`,
+        `.${S.projectPicker}{flex:1 0 100%;display:grid;gap:6px;min-width:0;padding-top:6px;border-top:1px solid var(--dsw-alias-border-l2)}`,
+        `.${S.projectOptions}{display:flex;flex-wrap:wrap;gap:4px}`,
+        `.${S.projectOption}{display:inline-flex;align-items:center;gap:4px;padding:4px 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:${layer};color:inherit;font:var(--dsw-font-xxs-12);cursor:pointer}`,
+        `.${S.projectOption}:hover{background:var(--dsw-alias-interactive-bg-hover)}`,
+        `.${S.projectOption}[aria-pressed="true"]{border-color:${accentVar};background:${mix(accentVar, BOARD.mix.headingIcon)};color:${accentTextVar}}`,
+        `.${S.projectLine}{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0;flex:1 0 100%}`,
+        `.${S.projectLine} .${S.notice},.${S.projectLine} .${S.error}{flex:1;min-width:0}`,
+        `.${S.archivedBanner}{display:flex;flex-direction:column;gap:8px;min-width:0;padding:10px 12px;border:1px solid ${mix(warnVar, BOARD.mix.reviewBorder)};border-radius:var(--dsw-radius-md);background:${mix(warnVar, BOARD.mix.summary, layer)}}`,
+        `.${S.archivedText}{margin:0;font:var(--dsw-font-xs-strong-13)}`,
+        `.${S.unarchiveForm}{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}`,
+        `.${S.unarchiveForm} .${S.input}{min-width:140px}`,
+        `.${S.archivedDanger}{display:flex;justify-content:flex-end}`,
+        `.${S.archivedDanger} button{color:var(--dsw-alias-state-error-primary)}`,
+        `.${S.briefForm}{flex:1 0 100%;display:grid;gap:6px;min-width:0;padding-top:6px;border-top:1px solid var(--dsw-alias-border-l2)}`,
+        `.${S.briefField}{display:grid;gap:3px;min-width:0;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-secondary)}`,
+        `.${S.briefField} .${S.input}{min-width:0;width:100%}`,
+        `.${S.briefArea}{box-sizing:border-box;width:100%;min-height:56px;padding:6px 8px;resize:vertical;font:var(--dsw-font-xxs-12);color:inherit;background:${layer};border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm)}`,
+        `.${S.dialogText}{margin:0;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-secondary)}`,
+        `.${S.archiveHead}{color:var(--dsw-alias-label-secondary)}`,
+        // Home Project tiles: the wrapper lets the session shortcut sit beside (not inside) the tile navigation button.
+        `li.${S.tileWrap}{position:relative;display:grid;min-width:0}`,
+        `.${S.tileWrap}.${S.hasShortcut} .${S.tile}{padding-inline-end:38px}`,
+        `.${S.tileArchived} .${S.tileHead} strong{color:var(--dsw-alias-label-secondary)}`,
+        `.${S.sessionShortcut}{position:absolute;top:8px;inset-inline-end:8px;display:inline-grid;place-items:center;width:24px;height:24px;padding:0;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:${layer};color:var(--dsw-alias-label-secondary);cursor:pointer}`,
+        `.${S.sessionShortcut}:hover{color:var(--dsw-alias-label-primary);border-color:${mix(accentVar, BOARD.mix.glowBorder, 'var(--dsw-alias-border-l2)')}}`,
+        `.${S.archivedSection}{display:grid;gap:6px;min-width:0}`,
+        `.${S.archivedToggle}{align-self:flex-start;display:inline-flex;align-items:center;gap:4px;padding:3px 6px;border:0;border-radius:var(--dsw-radius-xs);background:none;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-strong-12);cursor:pointer}`,
+        `.${S.archivedToggle}:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}`,
+        `.${S.archivedTiles}{margin-top:2px}`,
         ...motionCss,
         `@container (max-width:${BOARD.grid.narrowPx}px){.${S.tiles}{grid-template-columns:1fr}.${S.pulse}{grid-template-columns:repeat(${BOARD.grid.narrowPulse},minmax(0,1fr))}}`,
       ].join('')

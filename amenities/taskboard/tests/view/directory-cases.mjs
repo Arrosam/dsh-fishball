@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { contains, findAll, textOf } from 'fishball-test-helpers/react-shim'
-import { DIR, DISCLOSE, FIXTURE, HOME, MOTION, Q, TIP, V3 } from './constants.mjs'
+import { DIR, DISCLOSE, FIXTURE, HOME, HOOK, MOTION, Q, TIP, V3 } from './constants.mjs'
 import { DEFAULT_PROJECT, board, boardTab, layoutRoot, project, quoteSpy, task, throwingQuoteSpy } from './page.mjs'
 import { POINTER, assertCloses, assertOpens, assertTip, assertTipLifetime, attrOn, clickBubbling, composerQuote, crumbs, current, norm, reducedMotion, show } from './board-readers.mjs'
 
@@ -101,7 +101,13 @@ export function registerDirectoryCases() {
       assert.ok(tab.byAttr(H.count).some((n) => contains(band, n)), 'the summary counts in the sticky header')
       assert.deepEqual(crumbs(tab), [DIR.crumb.home, ...ancestors.map((x) => x.id)], 'the crumbs')
       assert.ok(!norm(textOf(band)).includes(DIR.copy.title), 'no "Task board" title on a Project')
-      assert.deepEqual([tab.action(A.settings).length, tab.action(A.procedures).length, tab.action(A.deleteProject).length], [0, 1, deletable ? 1 : 0], 'the corner tools')
+      assert.deepEqual([tab.action(A.settings).length, tab.action(A.procedures).length, tab.action(A.deleteProject).length], [0, 1, 0], 'the corner tools: no direct Delete')
+      const more = findAll(tab.tree(), (n) => n.tag === HOOK.button && n.props?.['aria-haspopup'] === 'menu' && !attrOn(n.props.hidden))[0]
+      if (deletable) {
+        assert.ok(more, 'an active Project has the overflow trigger')
+        await tab.press(more, 'Project overflow')
+        assert.equal(tab.action(A.deleteProject).length, 1, 'Delete lives in the overflow menu')
+      } else assert.equal(more, undefined, 'Default Project has no overflow Delete')
     })
   }
 

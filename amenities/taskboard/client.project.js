@@ -1,0 +1,319 @@
+/**
+ * PS1 Project page header and lifecycle UI: the Project session strip (icon avatar, live name, state chip,
+ * Open Project session, Change icon), the icon picker, inline rename, Archive confirmation, Unarchive with an
+ * optional instruction, the archived banner/read-only cues, overflow Delete, legacy Start with brief and the
+ * failure/retry line. A part of client.js. The server routes are authoritative; refusals show their lowercase
+ * canonical code. Project archive only suspends Project/Project-session sessions; tasks/cards are untouched.
+ */
+window.__ModuleLoader__.load({
+  id: 'fishball-taskboard',
+  chunk: 'client.project.js',
+  factory() {
+    function part({
+      React, h, ui, BOARD, S, HOOK, request, classes, sendable, overChars, button, iconButton, native, Notice, marked, useDialogFocus,
+      ProjectIcon, projectIconOf, projectStateOf, canOpenProjectSession, openProjectSessionOf, projectOpenError,
+    }) {
+      const { IconArchiveOutlineRegular, IconChevronDownOutlineRegular, IconTrashOutlineRegular } = ui
+      /** The three required brief fields for a legacy Project's Start with brief form. */
+      const BRIEF_FIELDS = Object.freeze([
+        Object.freeze({ key: 'goal', label: 'briefGoal', area: false }),
+        Object.freeze({ key: 'criteria', label: 'briefCriteria', area: false }),
+        Object.freeze({ key: 'background', label: 'briefBackground', area: true }),
+      ])
+      const EMPTY_BRIEF = Object.freeze({ goal: '', criteria: '', background: '' })
+
+      /** A failed Project write's line: lowercase canonical code when the server named one, else the generic retry line. */
+      function projectFailure(t, { status, body }, staleText) {
+        if (status === BOARD.http.ok && body?.ok === true) return undefined
+        const code = typeof body?.code === 'string' && body.code !== '' ? body.code.toLowerCase() : undefined
+        if (code === BOARD.code.unavailable) return { text: t('unavailable'), error: true }
+        if (code === BOARD.code.stale) return { text: t(staleText ?? 'projectChanged'), error: true }
+        if (code) return { text: t('refused', { code, hint: body.hint ?? '' }), error: true }
+        return { text: t('failed'), error: true }
+      }
+
+      /**
+       * One Project write at a time with its failure/retry line. `send` resolves `{ ok }`, keeps the failed
+       * request for Retry, and runs `req.after` on success (including a retried success) for focus/state cleanup.
+       */
+      function useProjectWrite(t) {
+        const [busy, setBusy] = React.useState(false)
+        const [outcome, setOutcome] = React.useState(undefined)
+        const alive = React.useRef(true)
+        React.useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
+        const send = async (req) => {
+          setBusy(true)
+          setOutcome(undefined)
+          const result = await request(req.path, req.payload)
+          if (!alive.current) return { ok: false, result }
+          setBusy(false)
+          const ok = result.status === BOARD.http.ok && result.body?.ok === true
+          if (ok) { setOutcome(undefined); req.after?.(); return { ok: true, result } }
+          setOutcome({ ...projectFailure(t, result, req.stale), retry: () => { void send(req) } })
+          return { ok: false, result }
+        }
+        return { busy, outcome, send, say: setOutcome, clear: () => setOutcome(undefined) }
+      }
+
+      /** The Project header's failure/retry line. */
+      const ProjectLine = ({ t, outcome, disabled }) => (outcome
+        ? h('div', { className: classes(S.projectLine, S.enter), [HOOK.projectLine]: true },
+          h(Notice, { text: outcome.text, error: outcome.error }),
+          outcome.retry ? button(t('retry'), () => outcome.retry(), { variant: BOARD.variant.outline, disabled, [HOOK.action]: BOARD.action.retryProject }) : null)
+        : null)
+
+      /** Archive confirmation: short operation summary, Cancel and primary Archive project; Escape/Cancel closes. */
+      function ArchiveDialog({ t, project, onConfirm, onCancel, busy, titleId }) {
+        const ref = React.useRef(null)
+        useDialogFocus(ref)
+        return h('dialog', {
+          ref, className: classes(S.dialog, S.enter), [HOOK.archiveDialog]: project.id, 'aria-labelledby': titleId,
+          onCancel: (event) => { event.preventDefault(); onCancel() },
+          onKeyDown: (event) => { if (event.key === BOARD.key.escape) { event.preventDefault(); event.stopPropagation(); onCancel() } },
+        },
+          h('div', { className: classes(S.dialogHead, S.archiveHead) }, h(IconArchiveOutlineRegular, { size: BOARD.icon }), h('h3', { id: titleId }, t('archiveTitle', { name: project.name }))),
+          h('p', { className: S.dialogText }, t('archiveBody')),
+          h('div', { className: S.dialogActions },
+            button(t('cancel'), onCancel, { variant: BOARD.variant.outline, [HOOK.action]: BOARD.action.cancel }),
+            button(t('archiveProject'), onConfirm, { variant: BOARD.variant.primary, disabled: busy, [HOOK.action]: BOARD.action.confirmArchive })))
+      }
+
+      /**
+       * A Project page's header: Default gets only its editable icon/name metadata (no strip, Open, Archive or
+       * Delete); a non-Default Project gets the session strip, lifecycle actions, icon picker and archived banner.
+       * Every write posts to the owner route by canonical projectId; live board frames repaint name/icon/state.
+       */
+      function ProjectHeader({ t, board, project, page, deletion, rootRef }) {
+        const isDefault = project.id === board.defaultProjectId
+        const archived = project.archived === true
+        const state = projectStateOf(project, board.defaultProjectId)
+        const iconId = projectIconOf(project.icon)
+        const iconLabel = t('projectIcon.' + iconId)
+        const [pickerOpen, setPickerOpen] = React.useState(false)
+        const [menuOpen, setMenuOpen] = React.useState(false)
+        const [archiveOpen, setArchiveOpen] = React.useState(false)
+        const [editingName, setEditingName] = React.useState(false)
+        const [nameDraft, setNameDraft] = React.useState('')
+        const [briefOpen, setBriefOpen] = React.useState(false)
+        const [brief, setBrief] = React.useState(EMPTY_BRIEF)
+        const [instruction, setInstruction] = React.useState('')
+        const [opening, setOpening] = React.useState(false)
+        const write = useProjectWrite(t)
+        const titleRef = React.useRef(null)
+        const avatarRef = React.useRef(null)
+        const menuRef = React.useRef(null)
+        const nameInputRef = React.useRef(null)
+        const briefFirstRef = React.useRef(null)
+        const pendingFocus = React.useRef(false)
+        const hadPreview = React.useRef(false)
+        const pickerId = React.useId()
+        const menuId = React.useId()
+        const briefId = React.useId()
+        const archiveTitleId = React.useId()
+        const defaultId = board.defaultProjectId
+        const over = overChars(nameDraft, BOARD.projectNameChars)
+        const nameReady = sendable(nameDraft, BOARD.projectNameChars)
+        const briefReady = BRIEF_FIELDS.every((field) => brief[field.key].trim() !== '')
+        const canOpen = canOpenProjectSession(project, defaultId)
+        const canArchive = !archived && project.projectSessionStatus === BOARD.projectState.active
+
+        // Focus returns to the Project title action once the editor/dialog has closed (archive/unarchive/rename).
+        React.useEffect(() => {
+          if (editingName || archiveOpen || !pendingFocus.current) return
+          pendingFocus.current = false
+          titleRef.current?.focus?.({ preventScroll: true })
+        }, [editingName, archiveOpen, project.archived, project.name, project.icon])
+        React.useEffect(() => {
+          if (!editingName) return
+          nameInputRef.current?.focus?.({ preventScroll: true })
+          nameInputRef.current?.select?.()
+        }, [editingName])
+        React.useEffect(() => {
+          if (!briefOpen) return
+          briefFirstRef.current?.focus?.({ preventScroll: true })
+        }, [briefOpen])
+        // A press outside the overflow closes it, as Escape does.
+        React.useEffect(() => {
+          if (!menuOpen) return undefined
+          const doc = menuRef.current?.ownerDocument ?? rootRef?.current?.ownerDocument ?? document
+          const close = (event) => { if (!menuRef.current?.contains(event.target)) setMenuOpen(false) }
+          doc.addEventListener('pointerdown', close)
+          return () => doc.removeEventListener('pointerdown', close)
+        }, [menuOpen, rootRef])
+        // Delete's confirmation (existing preview dialog) returns focus near its trigger when cancelled.
+        React.useEffect(() => {
+          const open = Boolean(deletion?.preview)
+          if (hadPreview.current && !open) {
+            const trigger = archived
+              ? rootRef?.current?.querySelector?.(`[${HOOK.action}="${BOARD.action.deleteProject}"]`)
+              : menuRef.current?.querySelector?.('button')
+            trigger?.focus?.({ preventScroll: true })
+          }
+          hadPreview.current = open
+        }, [deletion?.preview, archived, rootRef])
+
+        const startEditName = () => { write.clear(); setNameDraft(project.name); setEditingName(true) }
+        const cancelEditName = () => { pendingFocus.current = true; setEditingName(false) }
+        const submitName = async (event) => {
+          event?.preventDefault?.()
+          if (!nameReady || write.busy) return
+          await write.send({
+            path: BOARD.route.projectRename, payload: { projectId: project.id, name: nameDraft },
+            after: () => { pendingFocus.current = true; setEditingName(false) },
+          })
+        }
+        const chooseIcon = async (icon) => {
+          if (write.busy) return
+          await write.send({ path: BOARD.route.projectIcon, payload: { projectId: project.id, icon } })
+        }
+        const openSession = async () => {
+          if (opening) return
+          setOpening(true)
+          const result = await openProjectSessionOf(project, page)
+          setOpening(false)
+          if (result.ok) write.clear()
+          else write.say({ text: projectOpenError(t, result), error: true, retry: () => { void openSession() } })
+        }
+        const retryStart = async () => {
+          await write.send({ path: BOARD.route.projectStart, payload: { projectId: project.id }, after: () => { titleRef.current?.focus?.({ preventScroll: true }) } })
+        }
+        const submitBrief = async (event) => {
+          event?.preventDefault?.()
+          if (!briefReady || write.busy) return
+          await write.send({
+            path: BOARD.route.projectStart,
+            payload: { projectId: project.id, goal: brief.goal, criteria: brief.criteria, background: brief.background },
+            after: () => { setBriefOpen(false); setBrief(EMPTY_BRIEF); titleRef.current?.focus?.({ preventScroll: true }) },
+          })
+        }
+        const confirmArchive = async () => {
+          await write.send({ path: BOARD.route.projectArchive, payload: { projectId: project.id }, after: () => { pendingFocus.current = true } })
+          setArchiveOpen(false)
+        }
+        const submitUnarchive = async (event) => {
+          event?.preventDefault?.()
+          if (write.busy) return
+          const trimmed = instruction.trim()
+          const payload = { projectId: project.id, ...(trimmed === '' ? {} : { instruction }) }
+          await write.send({
+            path: BOARD.route.projectUnarchive, payload,
+            after: () => { pendingFocus.current = true; setInstruction(''); titleRef.current?.focus?.({ preventScroll: true }) },
+          })
+        }
+        const askDelete = () => { setMenuOpen(false); write.clear(); void deletion?.ask?.() }
+        const closePicker = () => { setPickerOpen(false); avatarRef.current?.focus?.({ preventScroll: true }) }
+        const closeMenu = () => { setMenuOpen(false); menuRef.current?.querySelector?.('button')?.focus?.({ preventScroll: true }) }
+        const onKeyDown = (event) => {
+          if (event.key !== BOARD.key.escape) return
+          if (editingName) { event.preventDefault(); event.stopPropagation(); cancelEditName() }
+          else if (briefOpen) { event.preventDefault(); event.stopPropagation(); setBriefOpen(false); rootRef?.current?.querySelector?.(`[${HOOK.action}="${BOARD.action.startWithBrief}"]`)?.focus?.({ preventScroll: true }) }
+          else if (menuOpen) { event.preventDefault(); event.stopPropagation(); closeMenu() }
+          else if (pickerOpen) { event.preventDefault(); event.stopPropagation(); closePicker() }
+        }
+
+        const avatar = native({
+          ref: avatarRef, className: S.projectAvatar, [HOOK.projectAvatar]: project.id, [HOOK.action]: BOARD.action.changeIcon,
+          'aria-label': t('changeProjectIcon', { icon: iconLabel }), 'aria-expanded': pickerOpen, 'aria-controls': pickerId,
+          onClick: () => setPickerOpen((open) => !open),
+        }, h(ProjectIcon, { icon: project.icon, size: BOARD.projectIcons.avatarPx }))
+        const nameControl = editingName
+          ? h('form', { className: S.projectRename, onSubmit: submitName, noValidate: true },
+            h('input', {
+              ref: nameInputRef, type: BOARD.native.text, className: classes(S.input, over && S.invalid), value: nameDraft,
+              'aria-label': t('projectName'), 'aria-invalid': over || undefined, [HOOK.projectNameInput]: true, disabled: write.busy,
+              onChange: (event) => setNameDraft(event.target.value),
+              onKeyDown: (event) => {
+                if (event.key === BOARD.key.escape) { event.preventDefault(); event.stopPropagation(); cancelEditName() }
+                else if (event.key === BOARD.key.enter) { event.preventDefault(); event.stopPropagation(); void submitName(event) }
+              },
+            }),
+            button(t('save'), (event) => { event.preventDefault(); void submitName(event) }, { variant: BOARD.variant.primary, disabled: write.busy || !nameReady, [HOOK.action]: BOARD.action.saveProjectName }),
+            button(t('cancel'), (event) => { event.preventDefault(); cancelEditName() }, { variant: BOARD.variant.outline, disabled: write.busy, [HOOK.action]: BOARD.action.cancelProjectName }))
+          : native({
+            ref: titleRef, className: S.projectName, [HOOK.projectName]: true, [HOOK.action]: BOARD.action.renameProject,
+            'aria-label': t('renameProjectOf', { name: project.name }), title: t('renameProject'), onClick: startEditName,
+          }, project.name)
+        const stateChip = state ? h('span', { className: S.projectState, [HOOK.projectState]: state }, t('projectState.' + state)) : null
+        const changeButton = button(t('changeIcon'), () => setPickerOpen((open) => !open), {
+          key: 'change-icon', variant: BOARD.variant.outline, 'aria-expanded': pickerOpen, 'aria-controls': pickerId, [HOOK.action]: BOARD.action.changeIcon,
+        })
+        const picker = pickerOpen
+          ? h('div', { id: pickerId, className: classes(S.projectPicker, S.enter), role: 'group', 'aria-label': t('projectIconPicker'), [HOOK.projectPicker]: true },
+            h('span', { className: S.subheading }, t('projectIconPicker')),
+            h('div', { className: S.projectOptions }, BOARD.projectIcons.ids.map((id) => native({
+              key: id, className: S.projectOption, 'aria-label': t('projectIconOption', { name: t('projectIcon.' + id) }),
+              'aria-pressed': iconId === id, [HOOK.iconOption]: id, [HOOK.action]: BOARD.action.selectIcon, disabled: write.busy,
+              onClick: () => { void chooseIcon(id) },
+            }, h(ProjectIcon, { icon: id, size: BOARD.projectIcons.pickerPx }), h('span', null, t('projectIcon.' + id))))))
+          : null
+        const line = h(ProjectLine, { t, outcome: write.outcome, disabled: write.busy })
+
+        if (isDefault) {
+          // Default Project has no separate Project session: only its editable icon/name metadata is shown.
+          return h('div', { className: classes(S.projectMeta, S.enter), [HOOK.projectMeta]: project.id, onKeyDown },
+            avatar, h('div', { className: S.projectIdentity }, nameControl), h('div', { className: S.projectActions }, changeButton), picker, line)
+        }
+
+        const banner = archived
+          ? h('section', { className: classes(S.archivedBanner, S.enter), [HOOK.archivedBanner]: true, 'aria-label': t('archivedBanner') },
+            h('p', { className: S.archivedText }, t('archivedBanner')),
+            h('form', { className: S.unarchiveForm, onSubmit: submitUnarchive },
+              h('input', {
+                type: BOARD.native.text, className: S.input, value: instruction, disabled: write.busy,
+                'aria-label': t('unarchiveLabel'), placeholder: t('unarchivePlaceholder'), [HOOK.unarchiveInput]: true,
+                onChange: (event) => setInstruction(event.target.value),
+              }),
+              button(t('unarchiveProject'), (event) => { event.preventDefault(); void submitUnarchive(event) }, { variant: BOARD.variant.primary, disabled: write.busy, [HOOK.action]: BOARD.action.unarchiveProject })),
+            h('div', { className: S.archivedDanger },
+              button(t('deleteProject'), askDelete, { variant: BOARD.variant.outline, disabled: write.busy, [HOOK.action]: BOARD.action.deleteProject })))
+          : null
+        const briefForm = briefOpen && state === BOARD.projectState.unavailable
+          ? h('form', { id: briefId, className: classes(S.briefForm, S.enter), [HOOK.startBrief]: project.id, onSubmit: submitBrief, noValidate: true },
+            BRIEF_FIELDS.map((field, index) => h('label', { key: field.key, className: S.briefField },
+              h('span', null, t(field.label)),
+              field.area
+                ? h('textarea', {
+                  className: S.briefArea, value: brief[field.key], disabled: write.busy, 'aria-label': t(field.label),
+                  onChange: (event) => setBrief((current) => ({ ...current, [field.key]: event.target.value })),
+                })
+                : h('input', {
+                  ref: index === 0 ? briefFirstRef : undefined, type: BOARD.native.text, className: S.input, value: brief[field.key], disabled: write.busy,
+                  'aria-label': t(field.label),
+                  onChange: (event) => setBrief((current) => ({ ...current, [field.key]: event.target.value })),
+                  onKeyDown: (event) => { if (event.key === BOARD.key.enter) { event.preventDefault(); void submitBrief(event) } },
+                }))),
+            h('div', { className: S.projectActions },
+              button(t('start'), (event) => { event.preventDefault(); void submitBrief(event) }, { variant: BOARD.variant.primary, disabled: write.busy || !briefReady, [HOOK.action]: BOARD.action.confirmStartBrief })))
+          : null
+        const menu = menuOpen
+          ? h('div', { id: menuId, role: 'menu', className: classes(S.projectMenu, S.enter), [HOOK.projectMenu]: true, 'aria-label': t('moreProjectActions') },
+            native({ role: 'menuitem', className: S.menuItem, [HOOK.action]: BOARD.action.deleteProject, onClick: askDelete },
+              h(IconTrashOutlineRegular, { size: BOARD.smallIcon }), t('deleteProject')))
+          : null
+        const actions = [
+          changeButton,
+          canOpen ? button(t('openProjectSession'), () => { void openSession() }, { key: 'open-session', variant: BOARD.variant.primary, disabled: opening, [HOOK.action]: BOARD.action.openProjectSession }) : null,
+          state === BOARD.projectState.unavailable ? button(t('startWithBrief'), () => setBriefOpen((open) => !open), {
+            key: 'start-brief', variant: BOARD.variant.primary, 'aria-expanded': briefOpen, 'aria-controls': briefId, [HOOK.action]: BOARD.action.startWithBrief,
+          }) : null,
+          state === BOARD.projectState.startFailed ? button(t('retryStart'), () => { void retryStart() }, { key: 'retry-start', variant: BOARD.variant.primary, disabled: write.busy, [HOOK.action]: BOARD.action.retryStart }) : null,
+          canArchive ? button(t('archiveProject'), () => { write.clear(); setArchiveOpen(true) }, { key: 'archive', variant: BOARD.variant.primary, disabled: write.busy, [HOOK.action]: BOARD.action.archiveProject }) : null,
+          !archived ? h('span', { key: 'more', className: S.projectMore, ref: menuRef },
+            iconButton(t('moreProjectActions'), IconChevronDownOutlineRegular, () => setMenuOpen((open) => !open), {
+              [HOOK.action]: BOARD.action.moreProject, 'aria-haspopup': 'menu', 'aria-expanded': menuOpen, 'aria-controls': menuId, disabled: write.busy,
+            }), menu) : null,
+        ]
+        return h(React.Fragment, null,
+          h('div', { className: classes(S.projectHeader, S.enter), onKeyDown },
+            banner,
+            h('section', { className: S.projectStrip, 'aria-label': t('projectSession'), [HOOK.projectStrip]: project.id },
+              avatar, h('div', { className: S.projectIdentity }, nameControl, stateChip), h('div', { className: S.projectActions }, actions),
+              briefForm, picker, line)),
+          archiveOpen ? h(ArchiveDialog, { t, project, titleId: archiveTitleId, busy: write.busy, onConfirm: () => { void confirmArchive() }, onCancel: () => setArchiveOpen(false) }) : null)
+      }
+
+      return { ProjectHeader }
+    }
+    return { part }
+  },
+})
