@@ -36,7 +36,7 @@ export const HOSTED_NAME = Object.freeze({
 })
 
 /** createQuickAccess bound to `sdk` over one hosted token entry whose pair is `pair()` (undefined: unpaired). */
-async function quickAccessOf(sdk, { pair, current = true, token = { enabled: true } }) {
+export async function quickAccessOf(sdk, { pair, current = true, token = { enabled: true } }) {
   const mod = await importInstance(sdk, path.relative(INSTANCE.dir, HOSTED_NAME.quickAccessEntry))
   assert.equal(typeof mod[HOSTED_NAME.factory], 'function', 'quick-access.js exports no ' + HOSTED_NAME.factory)
   const pairs = {
@@ -50,7 +50,7 @@ async function quickAccessOf(sdk, { pair, current = true, token = { enabled: tru
     currentHosted: () => (current ? HOSTED_NAME.entry : undefined),
   })
 }
-const pairNamed = (fields) => Object.freeze({ entryKey: HOSTED_NAME.entry, principalKey: HOSTED_NAME.principal, ...fields })
+export const pairNamed = (fields) => Object.freeze({ entryKey: HOSTED_NAME.entry, principalKey: HOSTED_NAME.principal, ...fields })
 /** The three fields the snapshot states, of a hostedSidebar() answer. */
 const stated = (h) => (h === null ? null : { show: h.show, url: h.url, name: h.name })
 
@@ -67,12 +67,15 @@ const QUICK_ROWS = Object.freeze([
 
 /** A quick access port that states `hosted` (`undefined` leaves hostedSidebar out). */
 const portStating = (hosted) => ({ effective: () => undefined, onChange: () => () => {}, ...(hosted === undefined ? {} : { hostedSidebar: () => hosted }) })
-/** [label, what hostedSidebar answers (undefined: no hostedSidebar), the snapshot's hosted ('absent': no key)]. */
+/**
+ * [label, what hostedSidebar answers (undefined: no hostedSidebar), the snapshot's hosted ('absent': no key)].
+ * Project icon (2026-12-20, host-services/ui.d.ts): hosted also states `key`, its paired principal's key (null while unpaired).
+ */
 const SNAPSHOT_ROWS = Object.freeze([
-  ['named', { hosted: true, show: true, url: null, source: 'local', agentUrl: null, name: HOSTED_NAME.name }, { show: true, url: null, name: HOSTED_NAME.name }],
-  ['hidden, with a page URL, named', { show: false, url: HOSTED_NAME.page, name: HOSTED_NAME.name }, { show: false, url: HOSTED_NAME.page, name: HOSTED_NAME.name }],
-  ['name null', { show: true, url: null, name: null }, { show: true, url: null, name: null }],
-  ['no name field', { show: true, url: null }, { show: true, url: null, name: null }],
+  ['named', { hosted: true, show: true, url: null, source: 'local', agentUrl: null, name: HOSTED_NAME.name, key: HOSTED_NAME.principal }, { show: true, url: null, name: HOSTED_NAME.name, key: HOSTED_NAME.principal }],
+  ['hidden, with a page URL, named', { show: false, url: HOSTED_NAME.page, name: HOSTED_NAME.name, key: HOSTED_NAME.principal }, { show: false, url: HOSTED_NAME.page, name: HOSTED_NAME.name, key: HOSTED_NAME.principal }],
+  ['name null', { show: true, url: null, name: null, key: null }, { show: true, url: null, name: null, key: null }],
+  ['no name field', { show: true, url: null, key: null }, { show: true, url: null, name: null, key: null }],
   ['no hosted entry (null)', null, null],
   ['a port without hostedSidebar', undefined, 'absent'],
 ])

@@ -471,7 +471,7 @@ function partitions(sdk) {
       assert.ok(ctx.routes.find((x) => x.route === r).inEffect, routePath + ' registered outside an effect')
     }
   })
-  row(sdk, 'UIB-EP-06', '3', 'contribute: three valid K2 tools, closed schemas; notify declares message-empty', async (t) => {
+  row(sdk, 'UIB-EP-06', '3', 'contribute: four valid K2 tools (identity.set added by the project icon, 2026-12-20), closed schemas; notify declares message-empty', async (t) => {
     const w = await unit(t, sdk)
     assert.equal(w.tools.defs.length, EXPECT.toolCount)
     assert.deepEqual(w.tools.defs.map((d) => d.name).sort(), Object.values(TOOL).sort())

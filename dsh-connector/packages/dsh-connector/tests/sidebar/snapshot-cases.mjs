@@ -54,19 +54,19 @@ export function registerSnapshotCases(sdk) {
     await expect(null, 'no hosted entry')
     const h1 = await agent(t, w, { hosted: true, listen: true })
     // HOSTED-NAME (2026-12-09): hosted also states the current entry's chosen name; these agents sent none, so a
-    // generated placeholder, which is not shown (R2b): name null.
-    await expect({ show: true, url: null, name: h1.shownName }, 'paired, nothing sent')
+    // generated placeholder, which is not shown (R2b): name null. Project icon (2026-12-20): and its principal key.
+    await expect({ show: true, url: null, name: h1.shownName, key: h1.key }, 'paired, nothing sent')
     await okCall(h1.client, TOOL.setAccessUrl, { url: URLS.offer })
-    await expect({ show: true, url: URLS.offer, name: h1.shownName }, 'offered URL')
+    await expect({ show: true, url: URLS.offer, name: h1.shownName, key: h1.key }, 'offered URL')
     await setOverride(w, h1.entryKey, URLS.override)
-    await expect({ show: true, url: URLS.override, name: h1.shownName }, 'Override URL')
+    await expect({ show: true, url: URLS.override, name: h1.shownName, key: h1.key }, 'Override URL')
     await changeItem(w, h1.entryKey, (i) => ({ ...i, sidebar: false }))
-    await expect({ show: false, url: URLS.override, name: h1.shownName }, 'hidden')
+    await expect({ show: false, url: URLS.override, name: h1.shownName, key: h1.key }, 'hidden')
     const h2 = await agent(t, w, { hosted: true })
     await putFirst(w, [h2.entryKey])
-    await expect({ show: false, url: URLS.override, name: h1.shownName }, 'another hosted entry first, not connected')
+    await expect({ show: false, url: URLS.override, name: h1.shownName, key: h1.key }, 'another hosted entry first, not connected')
     await setEnabled(w, h1.entryKey, false)
-    await expect({ show: true, url: null, name: h2.shownName }, 'the connected one disabled')
+    await expect({ show: true, url: null, name: h2.shownName, key: h2.key }, 'the connected one disabled')
   })
 
   // HOSTED-NAME (the user, 2026-12-09): the sidebar row's name is the hosted Fishball's Identity "Name" when CHOSEN (sent
@@ -78,18 +78,18 @@ export function registerSnapshotCases(sdk) {
     await expect(null, 'no hosted entry')
     const h = await agent(t, w, { hosted: true, listen: true, name: HOSTED.name })
     assert.equal(h.name, HOSTED.name, 'pair did not keep the sent name')
-    await expect({ show: true, url: null, name: HOSTED.name }, 'paired with its name')
+    await expect({ show: true, url: null, name: HOSTED.name, key: h.key }, 'paired with its name')
     await okCall(h.client, TOOL.setName, { name: HOSTED.renamed })
-    await expect({ show: true, url: null, name: HOSTED.renamed }, 'renamed live')
+    await expect({ show: true, url: null, name: HOSTED.renamed, key: h.key }, 'renamed live')
     const cleared = await okCall(h.client, TOOL.setName, { name: null })
     assert.equal(typeof cleared.name, 'string', 'set_name null answered no generated name: ' + JSON.stringify(cleared))
-    await expect({ show: true, url: null, name: null }, 'name cleared: the generated placeholder is not shown')
+    await expect({ show: true, url: null, name: null, key: h.key }, 'name cleared: the generated placeholder is not shown')
     await okCall(h.client, TOOL.setName, { name: HOSTED.cased })
-    await expect({ show: true, url: null, name: HOSTED.cased }, 'a chosen name after a generated one, spelled as sent')
+    await expect({ show: true, url: null, name: HOSTED.cased, key: h.key }, 'a chosen name after a generated one, spelled as sent')
     await refusedCall(h.client, TOOL.setName, { name: HOSTED.blank }, SIDEBAR.refusal.nameInvalid)
-    await expect({ show: true, url: null, name: HOSTED.cased }, 'a refused set_name keeps the chosen name')
+    await expect({ show: true, url: null, name: HOSTED.cased, key: h.key }, 'a refused set_name keeps the chosen name')
     await changeItem(w, h.entryKey, (i) => ({ ...i, sidebar: false }))
-    await expect({ show: false, url: null, name: HOSTED.cased }, 'hidden')
+    await expect({ show: false, url: null, name: HOSTED.cased, key: h.key }, 'hidden')
   })
 
   // Display name (2026-12-09): [the change, hosted.name after it]; the stream must carry each without a restart.
@@ -97,7 +97,7 @@ export function registerSnapshotCases(sdk) {
     const w = await sidebarWorld(sdk)
     const expect = expectHostedOf(w)
     const h = await agent(t, w, { hosted: true, listen: true, name: HOSTED.name })
-    await expect({ show: true, url: null, name: HOSTED.name }, 'no displayName: the chosen name')
+    await expect({ show: true, url: null, name: HOSTED.name, key: h.key }, 'no displayName: the chosen name')
     const labelAtStart = (await tokensOf(w)).find((i) => i.key === h.entryKey).label
     const s = await stream(t, w)
     for (const [what, change, name] of [
@@ -111,7 +111,7 @@ export function registerSnapshotCases(sdk) {
       ['displayName removed again', () => setDisplayName(w, h.entryKey, undefined), null],
     ]) {
       await change()
-      await expect({ show: true, url: null, name }, what)
+      await expect({ show: true, url: null, name, key: h.key }, what)
       await s.seen((frame) => frame.hosted?.name === name, `hosted.name ${JSON.stringify(name)} (${what})`)
       assert.equal(s.latest().hosted?.name, name, 'the stream\'s newest frame after: ' + what)
     }
@@ -153,14 +153,14 @@ export function registerSnapshotCases(sdk) {
     const expect = expectHostedOf(w)
     const h = await agent(t, w, { hosted: true, listen: true })
     assert.equal(typeof h.name, 'string', 'precondition: the pair got a generated name')
-    await expect({ show: true, url: null, name: null }, 'paired without a name')
+    await expect({ show: true, url: null, name: null, key: h.key }, 'paired without a name')
     await okCall(h.client, TOOL.setName, { name: HOSTED.name })
-    await expect({ show: true, url: null, name: HOSTED.name }, 'H chose a name')
+    await expect({ show: true, url: null, name: HOSTED.name, key: h.key }, 'H chose a name')
     const h2 = await agent(t, w, { hosted: true, name: HOSTED.name })
     assert.equal(h2.shownName, null, 'precondition: H2\'s name was refused')
     await setEnabled(w, h.entryKey, false)
-    await expect({ show: true, url: null, name: null }, 'H2 current, its name generated after the refusal')
+    await expect({ show: true, url: null, name: null, key: h2.key }, 'H2 current, its name generated after the refusal')
     await okCall(h2.client, TOOL.setName, { name: HOSTED.lower })
-    await expect({ show: true, url: null, name: HOSTED.lower }, 'H2 chose a lower-case name')
+    await expect({ show: true, url: null, name: HOSTED.lower, key: h2.key }, 'H2 chose a lower-case name')
   })
 }

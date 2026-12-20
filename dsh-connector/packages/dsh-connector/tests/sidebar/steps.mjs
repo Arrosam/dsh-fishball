@@ -36,6 +36,10 @@ export async function agent(t, w, { hosted = false, pair = true, listen = false,
   a.name = paired.name
   // R2b (the user, 2026-12-09): only a name the agent chose shows on the hosted row; a generated placeholder does not.
   a.shownName = paired.nameAssigned === true ? paired.name : null
+  // Project icon (2026-12-20, host-services/ui.d.ts): the snapshot's hosted.key is the paired principal's key, read where
+  // the hand-over service states it (principals(): {key, id, ...}).
+  a.key = (await w.service(SURFACE.service.handover, 'principals')).value.find((p) => p.id === a.id)?.key ?? null
+  assert.ok(a.key, 'harness: the paired agent has no principal key')
   if (listen) await listenOn(t, w, a)
   return a
 }

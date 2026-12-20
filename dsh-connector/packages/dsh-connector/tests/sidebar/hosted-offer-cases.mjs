@@ -12,10 +12,10 @@ import { agent, eventually, expectSidebar, listenOn, okCall, putFirst, refusedCa
 const { TOOL } = K1
 const S = SIDEBAR.source
 const offer = (a, url) => okCall(a.client, TOOL.setAccessUrl, { url })
-/** The snapshot's hosted entry: shown, framing `url`, with agent `a`'s chosen name or null (HOSTED-NAME, 2026-12-09). */
+/** The snapshot's hosted entry: shown, framing `url`, with agent `a`'s chosen name or null (HOSTED-NAME, 2026-12-09) and its principal key (project icon, 2026-12-20). */
 async function expectHosted(w, url, a, what) {
   await eventually(async () => (await snapshot(w)).hosted?.url === url)
-  assert.deepEqual((await snapshot(w)).hosted, { show: true, url, name: a.shownName }, what)
+  assert.deepEqual((await snapshot(w)).hosted, { show: true, url, name: a.shownName, key: a.key }, what)
 }
 
 export function registerHostedOfferCases(sdk) {

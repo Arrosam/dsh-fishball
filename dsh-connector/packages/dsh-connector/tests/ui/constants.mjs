@@ -59,14 +59,16 @@ export const SURFACE = Object.freeze({
   frame: Object.freeze({ prefix: 'data: ', end: '\n\n' }),
   /** Snapshot keys and their nested keys. */
   // Contract A (2026-11-21, entries by window): the snapshot gains `windows`.
-  snapshotKeys: Object.freeze(['attention', 'light', 'marks', 'notice', 'targets', 'windows']),
+  // Project icon (2026-12-20, amenities/taskboard/docs/project-icon.md): the snapshot gains `icons`.
+  snapshotKeys: Object.freeze(['attention', 'icons', 'light', 'marks', 'notice', 'targets', 'windows']),
   windowKeys: Object.freeze(['id', 'key', 'name']),
   targetKeys: Object.freeze(['id', 'key', 'name', 'online']),
   refKeys: Object.freeze(['id', 'key', 'name']),
   noticeKeys: Object.freeze(['count', 'important', 'message']),
   /** The UI's contributor package (R-EXT-13); its namespace is K2's alias of it. */
   uiPackage: 'dsh-connector-ui',
-  tools: Object.freeze({ notify: 'notify', signal: 'attention.signal', state: 'attention.state' }),
+  // Project icon (2026-12-20): embed-UI also contributes identity.set (public name embed-ui.identity.set).
+  tools: Object.freeze({ notify: 'notify', signal: 'attention.signal', state: 'attention.state', identity: 'identity.set' }),
   /** The K2 schema words the closed input schemas are checked with. */
   schema: Object.freeze({ object: 'object', string: 'string', boolean: 'boolean' }),
 })
@@ -143,8 +145,8 @@ export const EXPECT = Object.freeze({
   twoTargets: 2,
   /** One frame per change (the stream's contract). */
   oneFrame: 1,
-  /** Tools the backend contributes. */
-  toolCount: 3,
+  /** Tools the backend contributes (four since the project icon's identity.set, 2026-12-20). */
+  toolCount: 4,
   /** Listeners left on the hand-over service after close(). */
   noListeners: 0,
   /** Disposer calls of one registration after its contribution ends (idempotent). */
