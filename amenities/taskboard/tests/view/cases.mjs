@@ -9,7 +9,7 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { contains, findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { parseColour } from 'fishball-test-helpers/wcag'
 import { AUTO_JUDGE, BOUND, COPY, DIR, HARNESS, HOME, HOOK, PSEUDO, THEME, V3 } from './constants.mjs'
-import { board, boardTab, inChromium, task } from './page.mjs'
+import { board, boardTab, inChromium, project, task } from './page.mjs'
 import { evidence, show, tr } from './board-readers.mjs'
 
 const near = (a, b, tolerance) => Math.abs(a - b) <= tolerance
@@ -63,14 +63,29 @@ function cornerProbe(arg) {
 export function registerCornerCases() {
   after(stopBrowser)
 
-  caseTest('TBV-UC-01', 'gear', '(DIR) Home\'s title bar is the fish and "' + DIR.copy.title + '" in the cockpit band, with no directory, Back or Delete project; one icon-only gear [data-fishball-action=settings] there (aria-label and tooltip "' + COPY.settings + '", svg, no visible text); no text button ' + show(COPY.forbiddenButtons), async (c) => {
+  caseTest('TBV-UC-01', 'gear', '(DIR) Home\'s title bar is the fish and the Default Project name "' + V3.defaultName + '" (main is Default\'s session) in the cockpit band, with no directory, Back or Delete project; one icon-only gear [data-fishball-action=settings] there (aria-label and tooltip "' + COPY.settings + '", svg, no visible text); no text button ' + show(COPY.forbiddenButtons), async (c) => {
     const tab = await onHome(c)
     const band = tab.byAttr(HOME.hook.sticky)[0]
-    assert.ok(tab.walk().some(({ node }) => node.tag === HOOK.svg && contains(band, node)) && textOf(band).includes(DIR.copy.title), 'the fish and the title: ' + textOf(band).slice(0, 120))
+    assert.ok(tab.walk().some(({ node }) => node.tag === HOOK.svg && contains(band, node)) && textOf(band).includes(V3.defaultName), 'the fish and the Default Project name: ' + textOf(band).slice(0, 120))
+    assert.ok(!textOf(band).includes(DIR.copy.title), 'no "' + DIR.copy.title + '" title while the board has a Default Project: ' + textOf(band).slice(0, 120))
     assert.deepEqual([tab.byAttr(V3.hook.breadcrumb).length, back(tab).length, tab.action(DIR.action.deleteProject).length], [0, 0, 0], 'no directory, Back or Delete project on Home')
     assert.ok(gear(tab)[0] && contains(band, gear(tab)[0]), 'the gear sits in Home\'s cockpit band')
     await assertIconOnly(tab, gear(tab), COPY.settings, 'the settings gear')
     assert.deepEqual(names(tab.buttons()).filter((n) => COPY.forbiddenButtons.includes(n)), [], 'forbidden text buttons')
+  })
+  // R-A (taskboard-project-entry, 2026-12-20): the title is the Default Project's live name; with no Default Project on
+  // the board it falls back to "Task board".
+  caseTest('TBV-UC-01', 'title follows Default', '(R-A) Home\'s cockpit band title follows a live rename of the Default Project; a board with no Default Project titles it "' + DIR.copy.title + '"', async (c) => {
+    const renamed = 'fbtest renamed default'
+    const tab = await onHome(c)
+    const view = board([task(1), task(2)])
+    await tab.deliver({ ...view, revision: 2, projects: view.projects.map((p) => (p.id === V3.defaultId ? { ...p, name: renamed } : p)) })
+    const band = () => textOf(tab.byAttr(HOME.hook.sticky)[0])
+    assert.ok(band().includes(renamed) && !band().includes(V3.defaultName), 'the renamed Default title: ' + band().slice(0, 120))
+    const other = project('p_fbtest_other', 'fbtest other')
+    const bare = board([task(3, { project: other })], [other])
+    await tab.deliver({ ...bare, revision: 3, defaultProjectId: null, projects: bare.projects.filter((p) => p.id !== V3.defaultId) })
+    assert.ok(band().includes(DIR.copy.title), 'no Default Project: the "' + DIR.copy.title + '" title: ' + band().slice(0, 120))
   })
   caseTest('TBV-ST-01', 'Home → Settings → Home', 'the gear opens [data-fishball-settings] (paused board): the model picker and Resume, no "' + COPY.imported + '", no [data-fishball-review], no "' + COPY.judge + '"; its one back control is icon-only "Back", which returns to Home', async (c) => {
     const tab = await onHome(c, { paused: { reason: 'owner-stop', at: 1 } })
