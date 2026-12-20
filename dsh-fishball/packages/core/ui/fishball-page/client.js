@@ -2847,8 +2847,10 @@ window.__ModuleLoader__.load({
       const C = SIDEBAR.css
       const rail = `.${C.root}[${SIDEBAR.hook.root}="${SIDEBAR.view.rail}"]`
       return [
-        // The lower half of the sidebar: it shares the targets' column and scrolls on its own.
-        `.${C.root}{display:flex;flex-direction:column;flex:1 1 0;min-height:0;margin:0 8px 0 4px;border-top:.5px solid var(--dsw-alias-border-l3)}`,
+        // The lower half of the sidebar: it shares the targets' column and scrolls on its own. `flex:1`
+        // (a 0% basis), as the targets' own root: DSH's region does not grow, and against its
+        // indefinite height a percentage basis falls back to the content, where a 0px one collapses.
+        `.${C.root}{display:flex;flex-direction:column;flex:1;min-height:0;margin:0 8px 0 4px;border-top:.5px solid var(--dsw-alias-border-l3)}`,
         `${rail}{align-items:center;margin:0;padding-top:4px}`,
         `.${C.head}{padding:12px 8px 6px;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-tertiary)}`,
         // The main session stays in place; only the Project rows scroll.
