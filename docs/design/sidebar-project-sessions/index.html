@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fishball · 项目会话</title>
+<style>
+body{margin:0;background:#eef0f4;color:#292e37;font:14px system-ui,sans-serif}
+nav,main{width:min(100% - 24px,1040px);margin:auto}
+nav{display:flex;align-items:center;gap:4px;padding:12px 0;flex-wrap:wrap}
+strong{margin-right:auto;padding:6px}
+button{font:inherit;font-size:13px;border:none;color:#525d70;background:none;padding:6px 10px;border-radius:7px;cursor:pointer;transition:background .15s}
+button[aria-pressed=true],button:hover{background:white;color:#202637}
+main{background:white;box-shadow:0 3px 20px #2229400e;overflow:auto;border-radius:12px}
+svg{display:block;width:100%;min-width:760px;height:auto}
+[role=button]{cursor:pointer;outline:none}
+.hit{transition:fill-opacity .14s}
+[role=button]:hover .hit{fill-opacity:.065}
+[role=button]:focus-visible .hit{stroke:#4666ef;stroke-width:2}
+.change{animation:show .16s ease-out}
+@keyframes show{from{opacity:.45;transform:translateY(2px)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+<nav aria-label="设计稿场景">
+  <strong>Fishball · 侧栏</strong>
+  <button data-scene="main">主会话</button><button data-scene="project">项目会话</button>
+  <button data-scene="recent">新活动</button><button data-scene="rail">收起</button>
+  <button data-scene="empty">空状态</button><button data-scene="error">不可用</button>
+</nav>
+<main aria-label="Fishball 交互稿"></main>
+<script>
+// 静态画板。项目图标沿用 fishball-page 的 PROJECT.shapes。
+const paths = {
+  folder: 'M3 6h6l2 2h10v10H3z',
+  flag: 'M5 3h2v18H5z M7.5 4h10l-2.2 3.5L17.5 11h-10z',
+  rocket: 'M12 2c2.8 2 4.2 5 4.2 8.2L19 13l-1.1 2.1-3.1-1H9.2l-3.1 1L5 13l2.8-2.8C7.8 7 9.2 4 12 2z M10.4 16h3.2l-.8 5h-1.6z',
+  book: 'M4 4h7v15H6a2 2 0 01-2-2z M13 4h7v13a2 2 0 01-2 2h-5z',
+  wrench: 'M14.5 3a5 5 0 00-4.9 6.3L3 15.9V21h5.1l6.6-6.6A5 5 0 0021 9.5l-2.8 2.8-2.7-.4-.4-2.7L17.9 6.4A5 5 0 0014.5 3z',
+  flask: 'M9 3h6v2h-1v4.2l4.2 7.4A2 2 0 0116.5 20h-9a2 2 0 01-1.7-3.4L10 9.2V5H9z M8.5 14h7l1.5 2.6a1 1 0 01-.9 1.4h-8.2a1 1 0 01-.9-1.4z',
+  fish: 'M7.4 16.6V9.9L11.3 5.6H18.4V12.7L14.1 16.6Z M7.4 16.6L2.6 21.4H7.4Z',
+}
+const ink = '#222833', muted = '#656e80', accent = '#3c56cc', line = '#e1e5eb'
+const sessions = {
+  main: ['fish', '主会话', '09:10', '今天有哪些进展？', '发布清单已经核对完了，文档站还有两处链接待确认。', '我会继续跟进各项目的进度。'],
+  release: ['rocket', '桌面版发布', '14:32', '安装包验证完了吗？', '两个平台的安装包都已验证，签名也检查过了。', '还差最后一项：确认更新日志。'],
+  docs: ['book', '文档站', '13:08', '新版文档准备好了吗？', '快速入门和迁移指南已经更新。', '还有两处旧链接，分别在安装和配置章节。'],
+  sync: ['wrench', '同步服务', '10:46', '断线重连的结果呢？', '离线期间新增的 12 条记录都同步成功了。', '没有发现重复记录。'],
+  lab: ['flask', '搜索实验', '昨天', '新检索方案的效果如何？', '在同一批问题里，首条命中数从 36 增至 42。', '共测试了 50 个问题。'],
+  beta: ['flag', '内测回访', '周四', '反馈收齐了吗？', '已收到 24 份反馈，主要集中在首次安装。', '我把可复现的问题单独列了出来。'],
+}
+const order = ['main','release','docs','sync','lab','beta']
+const updated = ['main','docs','release','sync','lab','beta']
+const scenes = {
+  main: {id:'main'}, project: {id:'release'}, rail: {id:'release', rail:true},
+  recent: {id:'release', recent:true}, empty: {id:'main', empty:true}, error: {id:'release', error:true, starting:true}
+}
+function frame({id, rail, recent, empty, error, starting, detail, settings}) {
+  const w = rail ? 56 : 268, center = (960+w)/2
+  const [icon,name,time,question,first,second] = sessions[id]
+  const clock = key => recent && key === 'docs' ? '14:40' : sessions[key][2]
+  const svg = [`<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1400" viewBox="0 0 960 700" font-family="Helvetica Neue, PingFang SC, sans-serif">`]
+  const add = value => svg.push(value)
+  const rect = (x,y,width,height,fill,r=0,stroke="none") => add(`<rect x="${x}" y="${y}" width="${width}" height="${height}" fill="${fill}" rx="${r}" stroke="${stroke}"/>`)
+  const text = (x,y,value,size=14,color=ink,weight=400,anchor="start") => add(`<text x="${x}" y="${y}" font-size="${size}" fill="${color}" font-weight="${weight}" text-anchor="${anchor}">${value}</text>`)
+  const dot = (x,y,color,r=4) => add(`<circle cx="${x}" cy="${y}" r="${r}" fill="${color}"/>`)
+  const stroke = (d,color=muted,width=1.6) => add(`<path d="${d}" stroke="${color}" stroke-width="${width}" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`)
+  function glyph(key,x,y,color=muted,size=20) {
+    add(`<g transform="translate(${x-size/2} ${y-size/2}) scale(${size/24})"><path fill="${color}" d="${paths[key]}"/>`)
+    if (key === "fish") rect(14.6,7.4,2,2,"#ec0a6e")
+    add("</g>")
+  }
+  function control(action,label,x,y,width,height,draw,selected=false) {
+    add(`<g role="button" aria-label="${label}" tabindex="0" data-action="${action}" aria-pressed="${selected}"><title>${label}</title>`)
+    if (selected) rect(x,y,width,height,"#e4eaff",9)
+    draw()
+    add(`<rect class="hit" x="${x}" y="${y}" width="${width}" height="${height}" rx="9" fill="#354873" fill-opacity="0"/></g>`)
+  }
+  rect(0,0,960,700,"white")
+  rect(0,0,w,700,"#f7f8fa")
+  rect(w,0,1,700,line)
+  if (!rail) {
+    glyph("fish",27,29,ink,30)
+    text(47,35,"Fishball",19,ink,700)
+    text(16,89,"DSH 目标",12,muted,600)
+  }
+  control("rail", rail ? "展开侧栏" : "收起侧栏", w-46,11,36,36,()=>{
+    rect(w-36,22,16,14,"none",3,muted)
+    stroke(`M${w-30} 23v12`)
+  })
+  const targets = [["工作站","已连接","#14825a"],["设计笔记本","离线",muted]]
+  targets.forEach(([label,status,color],index)=>{
+    const y = index ? 192 : 120
+    control("target"+index,label+" · "+status,8,y-18,w-16,36,()=>{
+      dot(rail ? 28 : 21,y,color)
+      if (!rail) {
+        text(36,y+5,label)
+        text(248,y+4,status,12,color,500,"end")
+      }
+    })
+  })
+  if (!rail) {
+    stroke("M21 140v11q0 4 4 4h9",line)
+    dot(44,155,"#4564cf",3)
+    text(56,160,"校验安装包签名",13,muted)
+    if (detail) {
+      add('<g class="change">')
+      rect(14,216,240,62,"#eef0f5",8)
+      text(26,240,targets[detail][0],13,ink,600)
+      text(26,261,detail === "0" ? "localhost:46102  ·  12 个工具" : "studio.local  ·  0 个工具",13,muted)
+      add("</g>")
+    }
+    text(16,335,"项目会话",12,muted,600)
+  }
+  rect(14,304,w-28,1,line)
+  add('<g class="change">')
+  const rows = empty ? ["main"] : recent ? updated : order
+  rows.forEach((key,index)=>{
+    const [mark,title] = sessions[key], y = 366+index*38
+    const current = id === key && !settings, color = current ? accent : ink
+    const retry = error && index === 0
+    control(retry ? "retry" : key, retry ? "主会话不可用 · 重试" : title+" · "+clock(key),8,y-18,w-16,36,()=>{
+      glyph(mark,28,y,current ? accent : muted,21)
+      if (retry) dot(38,y-7,"#bd5421",3.5)
+      if (!rail) {
+        text(47,y+5,title,14,color,current ? 600 : 400)
+        if (retry) text(164,y+4,"不可用",12,"#a64618")
+        text(247,y+4,retry ? "重试" : clock(key),12,retry ? accent : muted,400,"end")
+      }
+    },current)
+  })
+  if (!rail && empty) text(47,408,"暂无项目会话",13,muted)
+  if (!rail && starting) {
+    glyph("folder",28,594,muted)
+    text(47,599,"数据迁移",14,muted)
+    text(247,598,"启动中",12,muted,400,"end")
+  }
+  add("</g>")
+  rect(14,642,w-28,1,line)
+  control("settings",settings ? "返回" : "设置",8,653,w-16,36,()=>{
+    if (settings) stroke("M34 671H21m6-6-6 6 6 6")
+    else {
+      stroke("M25 664l3-2 3 2 4 1v4l2 2-2 3v3l-4 1-3 2-3-2-4-1v-3l-2-3 2-2v-4z")
+      dot(28,671,muted,3.8)
+      dot(28,671,"#f7f8fa",2.3)
+    }
+    if (!rail) text(47,676,settings ? "返回" : "设置")
+  })
+  add('<g class="change">')
+  rect(w+1,58,959-w,1,"#edf0f3")
+  if (settings) {
+    text(w+26,36,"设置",16,ink,600)
+    text(w+30,116,"语言")
+    text(920,116,"简体中文",14,muted,400,"end")
+    text(w+30,164,"外观")
+    text(920,164,"浅色",14,muted,400,"end")
+  } else {
+    glyph(icon,w+32,30,ink,22)
+    text(w+52,35,name,16,ink,600)
+    const left=center-275, right=center+275
+    text(center,143,clock(id),12,muted,400,"middle")
+    const bubble = question.length*15+30
+    rect(right-bubble,179,bubble,44,"#eff3ff",16)
+    text(right-bubble+15,206,question,15)
+    dot(left+14,271,"#edf1fc",16)
+    glyph(icon,left+14,271,icon === "fish" ? ink : accent,24)
+    text(left+42,276,id === "main" ? "Fishball" : name,15,ink,600)
+    text(left+42,311,first,15)
+    text(left+42,339,second,15)
+    rect(left-16,548,582,118,"white",20,"#d8dde7")
+    text(left+4,583,"发送消息",15,muted)
+    stroke(`M${left+4} 635h14m-7-7v14`)
+    dot(right-17,635,"#e8ebf1",16)
+    stroke(`M${right-17} 641v-12m-5 5 5-5 5 5`)
+  }
+  add("</g></svg>")
+  return svg.join("\n")
+}
+const canvas = document.querySelector("main")
+let state = {...scenes.project}
+function render(focus) {
+  canvas.innerHTML = frame(state)
+  document.querySelectorAll("nav button").forEach(button=>{
+    const view = state.error ? "error" : state.empty ? "empty" : state.recent ? "recent" : state.rail ? "rail" : state.id === "main" ? "main" : "project"
+    button.setAttribute("aria-pressed",String(button.dataset.scene === view))
+  })
+  if (focus) canvas.querySelector(`[data-action="${focus}"]`)?.focus({preventScroll:true})
+}
+document.querySelector("nav").addEventListener("click", event=>{
+  if (!event.target.dataset.scene) return
+  const scene = event.target.dataset.scene
+  state = scene === "recent" ? {...scenes.recent, id:state.id} : {...scenes[scene]}
+  render()
+})
+function activate(event) {
+  const key = event.target.closest("[data-action]")?.dataset.action
+  if (!key) return
+  event.preventDefault()
+  if (key === "rail" || key === "settings") state[key] = !state[key]
+  else if (key.startsWith("target")) {
+    state.detail = !state.rail && state.detail === key.at(-1) ? null : key.at(-1)
+    state.rail = false
+  } else if (key === "retry") state.error = false
+  else { state.id = key; state.settings = false }
+  render(key === "retry" ? "main" : key)
+}
+canvas.addEventListener("click",activate)
+canvas.addEventListener("keydown",event=>{
+  if (["Enter"," "].includes(event.key)) activate(event)
+})
+render()
+</script>
+</html>
