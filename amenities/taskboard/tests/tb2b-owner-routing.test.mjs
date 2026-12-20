@@ -7,7 +7,7 @@
  * preserves the pending completion marker, settles once and publishes once to the owning Project.
  *
  * By design there is no give-up / abnormal-exit failure notice fact (owner decision, 2026-12-20): a task
- * error or abnormal exit takes the board's normal follow-up path, which wakes the task's owner.
+ * error or abnormal exit takes the board's normal follow-up path, which can wake the task's owner.
  * No failure fact is expected here; completion remains the only approval manager fact.
  */
 import assert from 'node:assert/strict'

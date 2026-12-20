@@ -33,7 +33,7 @@ export const GROUP = Object.freeze({ minTasks: 2, countFrom: 2 })
  * (p_default resolves to main at call time); the design's separate coordinator-level batched completion summary
  * does not exist on this board and is not invented here. There is deliberately no separate failure notice either
  * (owner decision, 2026-12-20): an error or abnormal exit takes the board's normal follow-up path. Once the task is
- * eligible (its sessions idle, no unresolved hook, no owner Stop or paused board), the board wakes the task's own
+ * eligible (its sessions idle, no unresolved hook, no owner Stop or paused board), the board can wake the task's own
  * Session if bound, else its owning Project session. A task session cannot give up its task at all; it can only
  * block itself with a hook.
  */

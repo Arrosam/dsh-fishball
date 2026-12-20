@@ -751,7 +751,7 @@ title or model text.
 **No separate failure notice, by design.** There is no give-up / abnormal-exit failure fact (former
 L05/L12), and none is needed (owner decision, 2026-12-20): an error or abnormal exit takes the
 board's normal follow-up path. Once the task is eligible (its sessions idle, no unresolved hook, no
-owner Stop or paused board), the board wakes the task's own Session if bound, else its owning
+owner Stop or paused board), the board can wake the task's own Session if bound, else its owning
 Project session (Default resolves to main). A task session
 cannot give up its task at all; it can only block itself with a hook. The manager outcome facts are
 final-approval completion and the owner's Drop.

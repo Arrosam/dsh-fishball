@@ -68,7 +68,7 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   sessions **before** closing their tasks (publishing a fresh frame after that archive call), then
   moves the closed tasks to Default. There is deliberately no separate give-up/abnormal-exit failure
   notice (owner decision, 2026-12-20): an error or abnormal exit takes the board's normal follow-up
-  path, which wakes the task's own Session if bound, else its owning Project session, once the task
+  path, which can wake the task's own Session if bound, else its owning Project session, once the task
   is eligible (the manager outcome facts are final-approval completion and owner Drop). Core persona wording
   still has a pre-CANCEL-IMPL gap (see DESIGN §42.8).
 - **Procedures**: a library (global or per Project, inherited by subprojects) of ordered stages of

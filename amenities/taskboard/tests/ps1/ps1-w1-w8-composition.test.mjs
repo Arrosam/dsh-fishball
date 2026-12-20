@@ -16,7 +16,7 @@
  *   task and accepted by real core; a post-move follow-up fact also accepted.
  *
  * By design there is no give-up/abnormal-exit failure fact (owner decision, 2026-12-20): a task
- * error or abnormal exit takes the board's normal follow-up path, which wakes the task's owner.
+ * error or abnormal exit takes the board's normal follow-up path, which can wake the task's owner.
  * No failure fact is expected here.
  */
 import assert from 'node:assert/strict'
