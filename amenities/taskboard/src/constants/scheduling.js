@@ -23,12 +23,12 @@ export const BOARD_QUEUE = Object.freeze({ member: 'boardQueue' })
  * main session id, and never falls back to main for a non-Default Project.
  *
  * Gap (not invented here): the design's coordinator-level batched final-acceptance completion summary does not
- * exist on this board yet. The only existing manager outcome fact is the final-approval completion fact
- * (owner.js / whole-close.js), which is routed only to the owning Project (Default -> main at call time).
- * No failure fact (former L05/L12) is needed, by design (owner decision, 2026-12-20): a task that errors or ends
- * abnormally leaves its sessions idle, and the board's idle follow-up already wakes the task's owner (its own
- * Session, else its owning Project session), so the abnormal path takes the normal path. A task session cannot
- * give up its task at all; it can only block itself with a hook.
+ * exist on this board yet. The existing manager outcome facts are final-approval completion (owner.js /
+ * whole-close.js) and owner Drop (close.js), both routed only to the owning Project (Default -> main at call time).
+ * No failure fact (former L05/L12) is needed, by design (owner decision, 2026-12-20): an error or abnormal exit
+ * takes the board's normal follow-up path. Once the task is eligible (its sessions idle, no unresolved hook, no
+ * owner Stop or paused board), the board wakes the task's own Session if bound, else its owning Project session.
+ * A task session cannot give up its task at all; it can only block itself with a hook.
  */
 export const FACT_RECIPIENT = Object.freeze({ main: 'main', task: 'task', project: 'project' })
 
