@@ -67,7 +67,7 @@ export const NTW = Object.freeze({
   wakeState: Object.freeze({ notActionable: 'not-actionable', due: 'due' }),
   guide: Object.freeze({
     /** v4/P01: the main guide's persistent-follow-up and idle-rule sentence. */
-    persistent: 'After every completed turn, the board queues one ordinary follow-up per unhandled task, including all its due steps and outstanding instructions. Ending a turn without acting does not clear the work.',
+    persistent: 'After a completed turn, the board normally queues one ordinary follow-up per unhandled task, including all its due steps and outstanding instructions (the persistent wake). The one exception is backoff: when a turn after the wake of a task ends with nothing about that task changed, its next follow-up waits for a growing delay instead, and if that keeps happening the board blocks it itself on a question card to the owner (a task it cannot block stops being followed up until it changes). Ending a turn without acting does not clear the work.',
     /** v4 §5.2: what the guide must say ("Create as in_progress only what you staff in this turn. Create everything else blocked with a hook…"). */
     names: Object.freeze([
       ['taskboard_project_message', /taskboard_project_message/],
