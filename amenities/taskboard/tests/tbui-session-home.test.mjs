@@ -133,7 +133,7 @@ export function registerTbuiSessionHome() {
     assertLookupFailure(bare, { label: 'missing page service' })
   })
 
-  caseTest('TBUI-SESSION-HOME-01', 'no session shortcut beside a Home tile; the tile itself is the entry', '(rewritten, taskboard-project-entry: was the tile shortcut decision table; the full entry table is project-tile-entry.test.mjs) No open tile (active, starting, start-failed, legacy, Default) nor archived entry has a separate session shortcut beside it; pressing the active Alpha tile itself GETs project-session for alpha only and opens the verified target; a refusal shows a failure line and opens nothing; the Default tile performs no lookup and opens its page', async (c) => {
+  caseTest('TBUI-SESSION-HOME-01', 'no session shortcut beside a Home tile; the tile itself is the entry', '(rewritten, taskboard-project-entry: was the tile shortcut decision table; the full entry table is project-tile-entry.test.mjs) No open tile (active, starting, start-failed, legacy, Default) nor archived entry has a separate session shortcut beside it; pressing the active Alpha tile itself GETs project-session for alpha only and opens the verified target; a refusal shows a failure line and opens nothing; the Default tile performs no lookup and returns to main (fishballPageView.back() once), the board staying on Home', async (c) => {
     const { tab, pageView } = await homePage(c, frameOf([DEFAULT, alpha, beta, starting, failed, legacy, archived]))
     const byId = new Map([alpha, beta, starting, failed, legacy, DEFAULT, archived].map((p) => [p.id, p]))
     for (const id of [alpha.id, beta.id, starting.id, failed.id, legacy.id, DEFAULT.id]) {
@@ -166,7 +166,8 @@ export function registerTbuiSessionHome() {
     await tab.press(tileOf(tab, DEFAULT.id), 'Default tile')
     assert.equal(callsTo(tab, TBUI.route.session).length, sessionFetches, 'Default tile performs no project-session lookup')
     assert.equal(pageView.openCalls.length, opens, 'Default opens no Project session')
-    assert.ok(visibleText(tab).includes(DEFAULT.name), 'Default page opened')
+    assert.equal(pageView.backCalls, 1, 'Default returns to main through back() once')
+    assert.ok(tileOf(tab, alpha.id) && tab.byAttr(V3.hook.breadcrumb).length === 0, 'the board stays on Home (tiles, no breadcrumb)')
   })
 
   caseTest('TBUI-HOME-EP-ICONS', 'Home Project SVG icons and live update', 'Every open Project tile and expanded archived row draws its Project SVG icon (the same distinct built-in shape the picker uses); a frame changing a Project icon and name updates the Home tile live', async (c) => {

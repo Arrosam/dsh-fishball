@@ -10,6 +10,12 @@ import { BOUND, FIXTURE, HARNESS, HOME, HOOK, MOTION, PAGE_STREAM, RIGHT_SIDEBAR
 
 export const project = (id, name, parent = null) => Object.freeze({ id, name, parent })
 export const DEFAULT_PROJECT = project(V3.defaultId, V3.defaultName)
+/**
+ * The Default tile returns to main instead of opening Default's place (taskboard-project-entry), so on main Default's
+ * page is reached only through an open task row's Project path. A fixture with no open Default task gets a passing
+ * frame carrying this harness-only open task, is walked in by its row path, then gets its own frame back.
+ */
+const DEFAULT_ENTRY = Object.freeze({ anchor: 9_901 })
 export const pathOf = (p) => (p.parent ? pathOf(p.parent) + V3.separator : '') + p.name
 // C §3 TaskView test data; the default wake view (NTW): "due" for in_progress, else the status. v4: no todo, so a task is
 // in_progress unless given a status; status watching makes a watching-kind task (kind is listed on every task) with an
@@ -176,7 +182,9 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
      * Open Project `id`'s board place. A Home tile of an open non-Default Project enters that Project's own Project session
      * (taskboard-project-entry), so on main the page of such a root is reached in-board through a task row's Project path
      * (a Home zone row, else its status's listing); when no open task of the chain has a row, its own Project session's
-     * board (rooted at that Project) is mounted instead. Default and archived roots still open from their tile.
+     * board (rooted at that Project) is mounted instead. The Default tile returns to main rather than opening a place
+     * (taskboard-project-entry), so Default's page is reached the same in-board way, through a task row's Project
+     * path; an archived root still opens from its tile.
      */
     async openProject(id) {
       const byId = new Map((tab.view?.projects ?? []).map((p) => [p.id, p]))
@@ -186,12 +194,18 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
       const home = tab.byAttr(V3.hook.crumb, V3.home)[0]
       if (home) await tab.press(home, 'Home')
       const root = byId.get(chain[0])
-      if (root.id === (tab.view?.defaultProjectId ?? V3.defaultId) || root.archived === true) {
+      if (root.archived === true) {
         if (!tab.folder(chain[0])) await tab.press(tab.action(V3.action.toggleCompleted)[0], 'Show completed')
         for (const step of chain) await tab.press(tab.folder(step), 'folder ' + step)
         return
       }
       let reached = await tab.viaRowPath(chain)
+      if (reached < 0 && root.id === (tab.view?.defaultProjectId ?? V3.defaultId)) {
+        const own = tab.view
+        await tab.deliver({ ...own, tasks: [...own.tasks, task(DEFAULT_ENTRY.anchor, { project: project(root.id, root.name) })] })
+        reached = await tab.viaRowPath(chain.slice(0, 1))
+        await tab.deliver(own)
+      }
       if (reached < 0) {
         if (typeof root.projectSessionId !== 'string') throw new Error('no in-board way into ' + root.id + ' on main: no open task row and no Project session')
         await tab.remount(root.projectSessionId)

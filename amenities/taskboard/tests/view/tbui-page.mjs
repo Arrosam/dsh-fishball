@@ -47,12 +47,16 @@ export function tbuiTab(c, options = {}) {
 }
 
 /**
- * Install fishball-page's public view service (CUI2) for the tab. Records every openProjectSession target and
- * every syncProjects argument. The board asks it to open a verified Project session and to sync live Projects.
+ * Install fishball-page's public view service (CUI2) for the tab. Records every openProjectSession target, every
+ * syncProjects argument and every back() (its return to main). The board asks it to open a verified Project
+ * session, to sync live Projects and (the Default tile on main's Home) to return to main.
  */
 export function installPageView(tab, { openResult = true, throwOpen = false } = {}) {
-  const state = { openCalls: [], syncCalls: [], openResult, throwOpen }
+  const state = { openCalls: [], syncCalls: [], backCalls: 0, openResult, throwOpen }
   const service = {
+    back() {
+      state.backCalls += 1
+    },
     openProjectSession(target) {
       state.openCalls.push(clone(target))
       if (state.throwOpen) throw new Error('fbtest page view refused')

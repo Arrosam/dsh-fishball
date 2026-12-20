@@ -1,8 +1,9 @@
 // Project tile entry and the Project-rooted board (taskboard-project-entry, task t_a1713665), written from the
 // owner-approved requirements alone (black-box over the rendered Task board tab): a Home Project tile is one native
-// button entering its Project (verified Project-session lookup for an active non-Default Project; Default and archived
-// tiles open their board place; starting / start-failed / legacy stay put with an inline line), and the tab on a
-// Project's own Project session shows the board rooted at that Project. EP / BVA / decision tables / state transitions.
+// button entering its Project (verified Project-session lookup for an active non-Default Project; the Default tile
+// returns to main through fishballPageView.back(); an archived tile opens its board place; starting / start-failed /
+// legacy stay put with an inline line), each tile named for what its press does, one hover face on the tile itself,
+// and the tab on a Project's own Project session shows the board rooted at that Project. EP / BVA / DT / ST.
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { findAll, textOf } from 'fishball-test-helpers/react-shim'
@@ -36,6 +37,17 @@ const PTE = Object.freeze({
       retryStart: 'Retry start', needsYou: 'Needs you',
     }),
     zh: Object.freeze({ openOf: (name) => '打开项目会话：' + name }),
+  }),
+  /** A not-openable tile's state word, after its name and the board's text separator (R11). */
+  state: Object.freeze({
+    en: Object.freeze({ starting: 'Starting', startFailed: 'Start failed', unavailable: 'Unavailable' }),
+    zh: Object.freeze({ starting: '启动中', startFailed: '启动失败', unavailable: '不可用' }),
+  }),
+  textSeparator: ' · ',
+  /** The tile's hover face (R12): the main session's theme accent at this share over the tile's own background. */
+  hover: Object.freeze({
+    accentVar: 'var(--fb-tb-accent)', share: '30%', mixFn: 'color-mix(', prop: 'background', pseudo: /::?(before|after)\b/,
+    handlers: Object.freeze(['onMouseEnter', 'onMouseOver', 'onMouseLeave', 'onMouseOut', 'onPointerEnter', 'onPointerOver', 'onPointerLeave', 'onPointerOut']),
   }),
   role: Object.freeze({ alert: 'alert', status: 'status' }),
   header: Object.freeze({ slot: 'conversation.session.header.actions', id: 'fishball-taskboard' }),
@@ -78,6 +90,15 @@ const lineNotices = (tab) => findAll(zoneLines(tab), (n) => n.props?.role === PT
 const lineText = (tab) => norm(zoneLines(tab).map(textOf).join(' '))
 const heading = (tab) => norm(textOf(findAll(tab.tree(), (n) => n.tag === 'h2')[0] ?? { children: [] }))
 const backs = (tab) => tab.action(PTE.action.back)
+/** The board's style sheet as flat rules {selectors, body} (rules nested in @-blocks included). */
+const cssRules = (tab) => [...tab.sheets().join('\n').matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => ({ selectors: selector.split(',').map((s) => s.trim()), body }))
+/** One declaration's value in a rule body, spaces removed (undefined when absent). */
+const declOf = (body, prop) => body.split(';').map((d) => d.split(':')).find(([name]) => name.trim() === prop)?.slice(1).join(':').replace(/\s+/g, '')
+/** Open the Archived (1) disclosure and press the archived entry for `p`: a move to its read-only board place. */
+async function visitArchived(tab, p = archived) {
+  await activate(tab, archivedDisclosure(tab, 1), 'Archived (1)')
+  await tab.press(projectEntryNode(tab, p), p.name)
+}
 
 async function home(c, { frame = frameOf(), service = true, ...options } = {}) {
   const tab = await boardTab(c, { open: null, ...options })
@@ -159,6 +180,61 @@ export function registerProjectTileEntry() {
       assert.equal(z, archived.name, 'an archived tile is named by its plain name')
     })
   }
+
+  // R11 decision table: a tile's accessible name over projectSessionStatus (active / starting / start-failed /
+  // missing) × archived × Default. "open": the Open Project session phrase; "plain": the bare name; a state key: the
+  // name, the text separator, then that state's word (never the open phrase).
+  const named = (id, name, options) => tbuiProject('p_pte_name_' + id, name, options)
+  const NAMES = [
+    ['active running', named('run', 'Run nook', { running: true }), 'open'],
+    ['active idle', named('idle', 'Idle nook'), 'open'],
+    ['starting', named('starting', 'Start nook', { status: 'starting' }), 'starting'],
+    ['start-failed', named('failed', 'Fail nook', { status: 'start-failed' }), 'startFailed'],
+    ['missing status (sessionless)', named('legacy', 'Bare nook', { legacy: true }), 'unavailable'],
+    ['archived active', named('arch', 'Shelf nook', { archived: true }), 'plain'],
+    ['archived starting', named('arch_start', 'Shelf start', { archived: true, status: 'starting' }), 'plain'],
+    ['archived start-failed', named('arch_failed', 'Shelf failed', { archived: true, status: 'start-failed' }), 'plain'],
+    ['archived sessionless', named('arch_legacy', 'Shelf bare', { archived: true, legacy: true }), 'plain'],
+    ['Default (active status, no session)', DEFAULT, 'plain'],
+  ]
+  for (const lang of ['en', 'zh']) {
+    for (const [label, p, kind] of NAMES) {
+      const openPhrase = PTE.copy[lang].openOf('')
+      const expected = kind === 'open' ? PTE.copy[lang].openOf(p.name) : kind === 'plain' ? p.name : p.name + PTE.textSeparator + PTE.state[lang][kind]
+      caseTest('PTE-DT-04', label + ' ' + lang, '(' + lang + ') R11 DT (' + label + '): the tile\'s aria-label starts with "' + expected + '"' + (kind === 'open' ? '' : ' and never with "' + openPhrase + '"'), async (c) => {
+        const { tab } = await home(c, { lang, frame: frameOf([DEFAULT, p]) })
+        if (p.archived) await activate(tab, archivedDisclosure(tab, 1), 'Archived (1)')
+        const name = String((p.archived ? projectEntryNode(tab, p) : tileOf(tab, p.id))?.props?.['aria-label'] ?? '')
+        assert.ok(name.startsWith(expected), label + ': ' + show(name))
+        if (kind !== 'open') assert.ok(!name.startsWith(openPhrase), label + ': no open phrase: ' + show(name))
+      })
+    }
+  }
+
+  // ================================================================ R12: the tile's own hover face
+  caseTest('PTE-EP-06', 'tile hover face', 'R12: the style sheet has exactly one .fb-tb-tile:hover rule; its background is color-mix of the theme accent var(--fb-tb-accent) at 30% over the tile\'s own (.fb-tb-tile) background; no :hover selector on the tile reaches a pseudo-element or a descendant, the tile has no ::before/::after rule, and no tile carries a hover handler (hover adds no overlay node)', async (c) => {
+    const { tab } = await home(c)
+    const tileSel = '.' + PTE.cls.tile
+    const rules = cssRules(tab)
+    const withSel = (sel) => rules.filter((rule) => rule.selectors.includes(sel))
+    const base = withSel(tileSel).map((rule) => declOf(rule.body, PTE.hover.prop)).find(Boolean)
+    assert.ok(base, 'the tile has its own background: ' + show(base))
+    const hover = withSel(tileSel + ':hover')
+    assert.equal(hover.length, 1, 'one tile hover rule')
+    const face = declOf(hover[0].body, PTE.hover.prop)
+    assert.ok(face?.startsWith(PTE.hover.mixFn), 'a color-mix: ' + show(face))
+    assert.ok(face.includes(PTE.hover.accentVar + PTE.hover.share), 'the accent at ' + PTE.hover.share + ': ' + show(face))
+    assert.ok(face.endsWith(',' + base + ')'), 'over the tile\'s own background ' + show(base) + ': ' + show(face))
+    // The tile's class token alone (not fb-tb-tile-wrap, fb-tb-tiles, ...), wherever it sits in a selector.
+    const tileToken = new RegExp('\\.' + PTE.cls.tile + '(?![\\w-])')
+    const tileSelectors = rules.flatMap((rule) => rule.selectors).filter((sel) => tileToken.test(sel))
+    const hovering = tileSelectors.filter((sel) => sel.includes(tileSel + ':hover'))
+    assert.deepEqual(hovering, [tileSel + ':hover'], 'the tile\'s hover reaches only the tile itself')
+    assert.deepEqual(tileSelectors.filter((sel) => PTE.hover.pseudo.test(sel.slice(sel.search(tileToken)))), [], 'no tile pseudo-element')
+    for (const tile of tilesOf(tab)) {
+      assert.deepEqual(PTE.hover.handlers.filter((name) => tile.props?.[name] !== undefined), [], String(tile.props[V3.hook.project]) + ': no hover handler')
+    }
+  })
 
   // ================================================================ R2: active tile → verified lookup → page open
   caseTest('PTE-ST-01', 'active tile opens its Project session', 'R2: pressing the active Alpha tile sends exactly one GET project-session?projectId=<alpha> (no other request) and, on {ok:true, projectId: alpha, sessionId}, calls fishballPageView.openProjectSession({projectId, sessionId, name, icon}) once; no line; the board stays on Home (no in-board Project page); Beta (active, not running) opens its own verified session', async (c) => {
@@ -260,21 +336,43 @@ export function registerProjectTileEntry() {
   })
 
   // ================================================================ R5 / R6: Default and archived tiles
-  caseTest('PTE-EP-03', 'Default tile', 'R5: the Default tile does no lookup and calls no openProjectSession; it opens the Default Project\'s page on main (title Default Project, its breadcrumb with Home, Back) and Home again shows the tiles', async (c) => {
+  // PTE-EP-03 (the Default tile drilled into a Home › Default place with Back) is retired: the Default tile now
+  // returns to main through the page view service (PTE-DT-05, PTE-ST-07).
+  const DEFAULT_SERVICE = [['page view service present', true], ['no page view service', false]]
+  for (const [label, service] of DEFAULT_SERVICE) {
+    caseTest('PTE-DT-05', label, 'R5 DT (' + label + '): pressing the Default tile on main\'s Home ' + (service ? 'calls fishballPageView.back() exactly once' : 'does nothing and does not throw') + '; it sends no project-session lookup (nor any other request) and calls no openProjectSession; the board stays on Home: no breadcrumb, no Back, no Default Project heading', async (c) => {
+      const { tab, pageView } = await home(c, { service })
+      const from = tab.fetches().length
+      await tab.press(tileOf(tab, DEFAULT.id), 'Default tile')
+      assert.deepEqual(tab.fetches().slice(from).map((call) => call.path), [], 'no request at all, so no lookup for Default')
+      if (pageView) assert.deepEqual([pageView.backCalls, pageView.openCalls.length], [1, 0], 'back() once, no openProjectSession')
+      assertStayed(tab, null, 0, label)
+      assert.deepEqual([backs(tab).length, tab.byAttr(V3.hook.breadcrumb).length], [0, 0], 'no Back, no breadcrumb')
+      assert.notEqual(heading(tab), DEFAULT.name, 'no Default location heading')
+    })
+  }
+  caseTest('PTE-ST-07', 'Default tile clears the line, once per press', 'R5 ST: Home with a stuck tile\'s refusal line (legacy) → Default press: back() once, the line cleared, still Home; Default again: back() twice in all (exactly one per press); a start-failed line then Default: cleared again; no lookup or openProjectSession throughout', async (c) => {
     const { tab, pageView } = await home(c)
-    await tab.press(tileOf(tab, DEFAULT.id), 'Default tile')
-    assert.deepEqual([lookups(tab).length, pageView.openCalls.length], [0, 0], 'no lookup, no open')
-    assert.equal(heading(tab), DEFAULT.name, 'the Default Project page')
-    assert.ok(crumbs(tab).includes(V3.home) && backs(tab).length === 1, 'on main: the Home crumb and Back')
-    await tab.press(backs(tab)[0], 'Back')
-    assert.ok(onHome(tab), 'Back returns Home')
+    const pressDefault = async (presses, label) => {
+      await tab.press(tileOf(tab, DEFAULT.id), label)
+      assert.equal(pageView.backCalls, presses, label + ': back() once per press')
+      assert.deepEqual(zoneLines(tab), [], label + ': no entry line')
+      assertStayed(tab, pageView, 0, label)
+    }
+    await tab.press(tileOf(tab, legacy.id), legacy.name)
+    assert.equal(zoneLines(tab).length, 1, 'legacy line shown')
+    await pressDefault(1, 'Default after a legacy line')
+    await pressDefault(2, 'Default again')
+    await tab.press(tileOf(tab, failed.id), failed.name)
+    assert.equal(zoneLines(tab).length, 1, 'start-failed line shown')
+    await pressDefault(3, 'Default after a start-failed line')
+    assert.equal(lookups(tab).length, 0, 'no lookup throughout')
   })
   caseTest('PTE-EP-04', 'archived tile', 'R6 EP (archived with an active session status, archived legacy): pressing an archived entry in the Archived (N) disclosure does no lookup and opens that Project\'s read-only board place (its archived banner and Archived state), on main with the Home crumb', async (c) => {
     const archivedLegacy = tbuiProject('p_pte_arch_legacy', 'Archived legacy', { icon: 'book', archived: true, legacy: true })
     for (const p of [archived, archivedLegacy]) {
       const { tab, pageView } = await home(c, { frame: frameOf([...ALL.filter((x) => x !== archived), p]) })
-      await activate(tab, archivedDisclosure(tab, 1), 'Archived (1)')
-      await tab.press(projectEntryNode(tab, p), p.name)
+      await visitArchived(tab, p)
       assert.deepEqual([lookups(tab).length, pageView.openCalls.length], [0, 0], p.name + ': no lookup, no open')
       assert.equal(heading(tab), p.name, p.name + ': its page')
       assert.ok(tab.byAttr(PTE.hook.archivedBanner).length >= 1 || visibleText(tab).includes(TBUI.state.archived), p.name + ': read-only archived page')
@@ -324,11 +422,11 @@ export function registerProjectTileEntry() {
     assertStayed(tab, pageView, 0, 'retry')
   })
 
-  caseTest('PTE-ST-04', 'the tile line clears', 'R7 ST: a tile line is cleared when the board moves to another place (Default\'s page, then Home again: no line); a line stays across a frame with the Project in the same state and clears on a frame showing it in another state (starting → active; legacy → starting); a press on another stuck tile replaces it', async (c) => {
+  caseTest('PTE-ST-04', 'the tile line clears', 'R7 ST: a tile line is cleared when the board moves to another place (an archived Project\'s page, then Home again: no line); a line stays across a frame with the Project in the same state and clears on a frame showing it in another state (starting → active; legacy → starting); a press on another stuck tile replaces it', async (c) => {
     const { tab } = await home(c)
     await tab.press(tileOf(tab, legacy.id), legacy.name)
     assert.equal(zoneLines(tab).length, 1, 'legacy line shown')
-    await tab.press(tileOf(tab, DEFAULT.id), 'Default tile')
+    await visitArchived(tab)
     await tab.goHome()
     assert.deepEqual(zoneLines(tab), [], 'a move clears the line')
     await tab.press(tileOf(tab, starting.id), starting.name)
@@ -430,9 +528,9 @@ export function registerProjectTileEntry() {
     })
   }
 
-  caseTest('PTE-ST-06', 'switching sessions', 'R9 ST: one tab switched main → Alpha\'s session → main → Alpha\'s session shows each board at its own root: Home on main (even after main opened Default\'s page), Alpha\'s page on Alpha\'s session (even after it browsed into Kid bench); the foreign note on another session', async (c) => {
+  caseTest('PTE-ST-06', 'switching sessions', 'R9 ST: one tab switched main → Alpha\'s session → main → Alpha\'s session shows each board at its own root: Home on main (even after main opened an archived Project\'s page), Alpha\'s page on Alpha\'s session (even after it browsed into Kid bench); the foreign note on another session', async (c) => {
     const { tab } = await home(c)
-    await tab.press(tileOf(tab, DEFAULT.id), 'Default tile')
+    await visitArchived(tab)
     await tab.remount(alpha.projectSessionId)
     assert.equal(heading(tab), alpha.name, 'Alpha\'s session: its root')
     assert.equal(backs(tab).length, 0, 'no Back')
