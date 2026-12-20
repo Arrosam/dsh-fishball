@@ -10,12 +10,18 @@
  * Q4 the kind decides, not the flags: a plain question with choiceRequired and a needsNote option still writes the label,
  *    and text that selects no option is not held back (no choice line, never read as a rejection): it posts selected []
  *    plus that text, without U+2060. Only an approval or a review holds it (the owner's ruling).
+ * Q5 (FIX-CARDERR; the owner's ruling, 2026-12-16) a plain question's needsNote option picked so the composer holds exactly
+ *    its label is not held (heldOf null) and goes as {id, selected: [label]} with no custom; the same option on an
+ *    approval or a review card is still held for a note.
  * Approval and review cards keep the mark: accept-only-mark.test.mjs and review-card-reply.test.mjs.
- * Techniques: ST (click → click → send; click → edit → send), EP (send way; the card kind's flags), BVA (the mark alone,
- * the mark beside text).
+ * Techniques: ST (click → click → send; click → edit → send; click a needsNote option → send), EP (send way; the card
+ * kind's flags), BVA (the mark alone, the mark beside text), DT ASKTEXT-DT-01 (card kind × the needsNote option picked
+ * alone → held or sent, over the deck's pure model).
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
+import { caseTest } from 'fishball-test-helpers/cases'
+import { asksModel, asksResources } from './support/asks-model.mjs'
 import { deckLive } from './support/deck-live.mjs'
 import { REVIEW_SOURCE, WORDS, answerBody, deckFrame, free, multi, projectedCard, qCard, single } from './support/deck-cards.mjs'
 import { QUIET_MS, SEND_WAYS, assertNoPost, assertPosts, bodiesOf, confirmBy, deckCase, openedWith, pick, pickedLabels, show, sleep, until } from './support/deck-steps.mjs'
@@ -135,5 +141,55 @@ for (const [row, make, tag, held] of KINDS) {
     }
     await confirmBy(d, () => d.enter())
     await assertPosts(d, [answerBody(card, card.questions[0], [], KIND.typed)], row)
+  })
+}
+
+// ============================================================================ FIX-CARDERR (Q5)
+// The deck already sent a plain card's needsNote option alone (core refused it until FIX-CARDERR); these rows pin the
+// deck's side of the owner's ruling (2026-12-16) so the two stay in step.
+const NOTE_PICK = Object.freeze({ go: 'FBTEST-AT Go', hold: 'FBTEST-AT Hold, I will say why', request: Object.freeze({ sessionId: 'fbtest-at-s1', requestId: 'apr_' + '6'.repeat(32) }) })
+/** A plain single-choice question whose second option needs a note (with the given flags). */
+const notePlain = (flags = {}) => single('q', 'FBTEST-AT which way?', [NOTE_PICK.go, { label: NOTE_PICK.hold, needsNote: true }], flags)
+/** [row, question, card kind, held]: the same needsNote option on each card kind. */
+const NOTE_KINDS = Object.freeze([
+  ['plain question', () => notePlain(), 'ask', false],
+  ['plain question with choiceRequired', () => notePlain({ choiceRequired: true }), 'ask', false],
+  ['approval', () => single('q', 'FBTEST-AT deploy?', [{ label: NOTE_PICK.go, approve: true }, { label: NOTE_PICK.hold, needsNote: true }], { choiceRequired: true, request: NOTE_PICK.request }), 'approval', true],
+  ['review', () => notePlain({ choiceRequired: true }), 'review', true],
+])
+for (const [row, make, kind, held] of NOTE_KINDS) {
+  caseTest('ASKTEXT-DT-01', row, 'Q5: on a ' + row + ' card (kind ' + kind + ') the needsNote option ' + NOTE_PICK.hold + ' picked (pickChoice) with nothing typed → ' + (held ? 'heldOf {reason: note, label: ' + NOTE_PICK.hold + '} (still held for a note)' : 'the composer holds exactly its label; heldOf null; wireAnswerOf {id, selected: [' + NOTE_PICK.hold + ']} with no custom (also read from the label text alone)'), () => {
+    const m = asksModel()
+    const { kinds, held: HELD } = asksResources().ASKS_UI
+    assert.equal(kinds[kind], kind, 'precondition: the card kind')
+    const q = make()
+    const chosen = m.pickChoice(q, '', 1, undefined, kind)
+    // An approval's or review's pick writes no label (text null), only its mark, if any (a rejecting option inserts none).
+    const draft = chosen.text ?? chosen.mark
+    if (held) {
+      assert.equal(chosen.text, null, 'an approval or review pick writes no label')
+      assert.deepEqual(chosen.picks, [1], 'the needsNote option is selected')
+      assert.deepEqual(m.heldOf(q, draft, chosen, kind), { reason: HELD.note, label: NOTE_PICK.hold })
+      return
+    }
+    assert.equal(draft, NOTE_PICK.hold, 'the composer holds exactly the label')
+    for (const [how, pick] of [['picked', chosen], ['typed as the label', undefined]]) {
+      assert.equal(m.heldOf(q, draft, pick, kind), null, how + ': not held')
+      assert.deepEqual(m.wireAnswerOf(q, draft, pick, kind), { id: q.id, selected: [NOTE_PICK.hold] }, how + ': the bare pick, no custom')
+    }
+  })
+}
+for (const [way, send] of SEND_WAYS) {
+  deckCase('ASKTEXT-ST-03', 'needsNote option alone, ' + way, 'Q5 (FIX-CARDERR): a plain single-choice card whose option ' + NOTE_PICK.hold + ' needs a note; clicked → the draft is exactly "' + NOTE_PICK.hold + '", no choice or note line; sent by ' + way + ' → ONE POST {selected: [' + NOTE_PICK.hold + ']} with no custom; no U+2060 ever written', async (t) => {
+    const card = qCard([notePlain()])
+    const d = await opened(t, deckFrame([card, nextCard()]))
+    await pick(d, [NOTE_PICK.hold])
+    await until(d, (x) => x.draft === NOTE_PICK.hold && show(pickedLabels(x)) === show([NOTE_PICK.hold]))
+    await sleep(QUIET_MS)
+    const s = await d.state()
+    assert.deepEqual([s.draft, pickedLabels(s), s.deck.front.choiceNeeded ?? [], s.deck.front.noteNeeded ?? []], [NOTE_PICK.hold, [NOTE_PICK.hold], [], []], 'the label written, not held')
+    await confirmBy(d, () => send(d))
+    await assertPosts(d, [answerBody(card, card.questions[0], [NOTE_PICK.hold])], way)
+    await assertNoMark(d, way)
   })
 }
