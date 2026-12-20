@@ -204,11 +204,16 @@ export function registerNavCases() {
 
   // ---- requirement A: fishball-page keeps its fail-closed Empty occupant of sidebar.workspaces at -1
   // (so with fishball-ui's target list unloaded, DSH's workspace browser still never shows).
-  t('MULTI-NAV-EP-03', 'empty shadow', `fishball-page registers ${NAV_PAGE.workspacesSlot} at priority ${NAV_PAGE.emptyShadowPriority}, below DSH's 0, and draws no workspace or session control there`, async (c) => {
+  // Re-baselined (sidebar Project sessions, 2026-12-20): the page also registers its Project sessions list in this
+  // slot at -1.5 (fishball-ui's strip at -2 still wins); the Empty shadow at -1 stays and still draws nothing.
+  t('MULTI-NAV-EP-03', 'empty shadow', `fishball-page registers ${NAV_PAGE.workspacesSlot} at priority ${NAV_PAGE.emptyShadowPriority} (beside its sessions list at ${NAV_PAGE.sessionsListPriority}), below DSH's 0, and the ${NAV_PAGE.emptyShadowPriority} occupant draws no workspace or session control`, async (c) => {
     const page = await navPage(c)
     const mine = page.log.registrations.filter((r) => r.name === NAV_PAGE.workspacesSlot)
-    assert.deepEqual(mine.map((r) => r.priority), [NAV_PAGE.emptyShadowPriority])
-    const drawn = page.shim.treeOf(NAV_PAGE.workspacesSlot + ':0')
+    assert.deepEqual(mine.map((r) => r.priority).sort((x, y) => x - y), [NAV_PAGE.sessionsListPriority, NAV_PAGE.emptyShadowPriority])
+    // nav-page.mjs keys each mounted root name:(id ?? mounts so far); chat node registrations are not mounted.
+    const at = page.log.registrations.filter((r) => r.name !== NAV_PAGE.slot.chatNode)
+    const shadow = at.findIndex((r) => r.name === NAV_PAGE.workspacesSlot && r.priority === NAV_PAGE.emptyShadowPriority)
+    const drawn = page.shim.treeOf(NAV_PAGE.workspacesSlot + ':' + (at[shadow].id ?? shadow))
     assert.deepEqual(below({ children: drawn }).filter((n) => n.tag === 'button' || n.props?.role === 'tree' || n.props?.role === 'treeitem').map((n) => n.tag), [])
   })
 

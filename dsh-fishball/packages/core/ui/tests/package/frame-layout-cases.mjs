@@ -92,9 +92,12 @@ export function registerFrameLayoutCases() {
   const assertContents = (r, panels) => {
     assert.deepEqual(r.rows.map(b => b.id), panels.map(p => p.id))
     assert.deepEqual(r.icons.filter(i => i.shown).map(i => i.id), panels.map(p => p.id))
-    for (const button of [...r.rows, r.toggle, r.footer, r.settings]) {
+    // Sidebar Project sessions (2026-12-20): the page's Fishball footer entry is removed, so the bar has none; the
+    // return to main is the Project sessions list's main row, reached through the native sidebar toggle / sheet.
+    for (const button of [...r.rows, r.toggle, r.settings]) {
       assert.ok(button.shown && button.y >= r.column.y - L.epsilon && button.y + button.h <= r.viewport.h + L.epsilon, `outside the row: ${show(button)}`)
     }
+    assert.equal(r.footer.shown, false, `a Fishball footer entry in the bottom row: ${show(r.footer)}`)
     assert.equal(r.workspaces, false, 'target list in bottom row')
     assert.equal(new Set(r.rows.map(b => Math.round(b.y))).size, 1, 'panel buttons wrap')
     assert.ok(r.rows.every((b, i) => !i || b.x > r.rows[i-1].x), 'panel order reversed')
@@ -296,7 +299,9 @@ export function registerFrameLayoutCases() {
       const last = panels.at(-1).id
       const visibility = (index, budget = L.focusScrollBudgetMs) => tab.evaluate(`(${panelVisibility})(${index},${budget})`)
       assert.notEqual(await visibility(panels.length - 1, 0), null, 'precondition: last button is already fully in view')
-      const required = [...panels.map(p => p.id), 'toggle', 'footer', 'settings']
+      // Sidebar Project sessions (2026-12-20): no Fishball footer entry in the bar any more (its return-to-main
+      // control is the sessions list's main row, behind the native toggle), so it is no longer a required stop.
+      const required = [...panels.map(p => p.id), 'toggle', 'settings']
       const focused = `(() => { const el = document.activeElement; if (__fbOriginalRows.includes(el)) return el.getAttribute('${L.panelHook}'); if (el.matches('[data-fbtest-toggle]')) return 'toggle'; for (const [name,key] of [['sidebar.settings','settings'],['sidebar.footer.action','footer']]) if (el.matches('[data-slot="'+name+'"] button')) return key; return null })()`
       // A bounded walk, never a programmatic focus: inert, tabindex=-1 and clipped rows must fail.
       for (const backwards of [false, true]) {

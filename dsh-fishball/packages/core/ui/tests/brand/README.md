@@ -217,15 +217,17 @@ Level: fishball-page's real client in navPage (`../support/nav-page.mjs`, its `p
 
 ## FOOTER-LOGO — the Fishball footer entry draws the logo theme's mark (the lead's relayed requirement, 2026-12-09)
 
-fishball-page's "Fishball" entry in DSH's sidebar foot (slot `sidebar.footer.action`, registration id
-`fishball-page.return`, the button carrying `data-fishball-nav="fishball"`) follows the same logo setting as
-the avatar (core's `brandStyle` in `configForms.get('fishball-core')`, followed by `subscribe()`):
+fishball-page's return-to-main control follows the same logo setting as the avatar. Since the sidebar Project
+sessions change (2026-12-20) that control is the main row of the page's Project sessions list (slot
+`sidebar.workspaces`, the button `[data-fishball-session-kind="main"]` that still carries
+`data-fishball-nav="fishball"`); the former footer entry (`sidebar.footer.action`, id `fishball-page.return`) is
+removed, and these rows also check it is no longer registered. The setting is core's `brandStyle` in
+`configForms.get('fishball-core')`, followed by `subscribe()`:
 
 - **Fishball** (`fishball`, absent, or any other value): Fishball's fish, one `<svg viewBox="0 0 24 24">` with
   the body path filled `currentColor` and the eye path filled `#EC0A6E`; no `FishLogo`.
 - **DeepSeek** (`deepseek`): DSH's `FishLogo` primitive, the only drawing.
-- Size: 16 in the wide sidebar row, 18 in the rail / bar (the slot's owner prop `wide` true / false,
-  dsh-client-ui-sidebar `SidebarFooterActionOwnerProps`).
+- Size: 16 in the wide sidebar row, 18 in the rail (the slot's owner prop `wide` true / false).
 - A form notification redraws the icon without remounting the page; `<html data-fishball-page-brand>` keeps
   following the same value.
 

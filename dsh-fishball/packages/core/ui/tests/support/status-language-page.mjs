@@ -6,8 +6,11 @@
  * - React is ./deck-react.mjs. LITE's own React rebuilds the whole DOM on every render, which would recreate the
  *   status element and drop focus on any re-render; U05 asserts exactly those (no re-announcement, focus kept), so
  *   the page's React (and react-dom) is replaced before the page loads. LITE's own internals keep their closures.
- * - The page's slot occupants are rendered by this file into DSH's seats of the frame: `sidebar.footer.action` with
- *   DSH's owner prop `wide`, `settings.launcher` with SettingsLauncherOwnerProps; other slots with no props.
+ * - The page's slot occupants are rendered by this file into DSH's seats of the frame: `sidebar.workspaces` with
+ *   DSH's owner props `wide` / `expandSidebar`, `settings.launcher` with SettingsLauncherOwnerProps; other slots
+ *   with no props. Sidebar Project sessions (2026-12-20): the "Fishball" footer entry is gone; its return control,
+ *   status and Retry are the main row of the page's Project sessions list ([data-fishball-sessions], a
+ *   `sidebar.workspaces` occupant), and that list root is the unit the language swap moves ("the footer entry" below).
  *   A change of the frame's collapsed / drawer state remounts both (DSH draws the rail and the column as different
  *   subtrees), so a collapse to the rail and back is a remount.
  * - Primitives: Button is the one <button type=button>; Tooltip renders its child inside a display:contents
@@ -34,13 +37,13 @@ import { FRAME_LAYOUT as L } from '../package/polish-constants.mjs'
 /** The requirement's vocabulary (DESIGN.md §41.4 rows 7 and 9; the page copy of task U05). */
 export const U05 = Object.freeze({
   text: Object.freeze({
-    en: Object.freeze({ back: 'Fishball', settings: 'Settings', starting: 'Starting Fishball…', unavailable: 'Fishball session unavailable', failed: 'Fishball shortcut protection unavailable', pending: 'Preparing Fishball shortcut protection', retry: 'Retry' }),
-    zh: Object.freeze({ back: 'Fishball', settings: '设置', starting: '正在启动 Fishball…', unavailable: 'Fishball 会话不可用', failed: 'Fishball 快捷键保护不可用', pending: '正在准备 Fishball 快捷键保护', retry: '重试' }),
+    en: Object.freeze({ back: 'Main session', settings: 'Settings', starting: 'Starting Fishball…', unavailable: 'Fishball session unavailable', failed: 'Fishball shortcut protection unavailable', pending: 'Preparing Fishball shortcut protection', retry: 'Retry' }),
+    zh: Object.freeze({ back: '主会话', settings: '设置', starting: '正在启动 Fishball…', unavailable: 'Fishball 会话不可用', failed: 'Fishball 快捷键保护不可用', pending: '正在准备 Fishball 快捷键保护', retry: '重试' }),
   }),
   kinds: Object.freeze({ starting: 'starting', unavailable: 'unavailable', failed: 'failed', pending: 'pending' }),
-  hooks: Object.freeze({ status: 'data-fishball-nav-status', nav: 'data-fishball-nav', departure: 'data-fishball-departure', tooltip: 'data-fbtest-tooltip', slot: 'data-fbtest-slot' }),
+  hooks: Object.freeze({ status: 'data-fishball-nav-status', nav: 'data-fishball-nav', departure: 'data-fishball-departure', tooltip: 'data-fbtest-tooltip', slot: 'data-fbtest-slot', list: 'data-fishball-sessions' }),
   controls: Object.freeze({ fishball: 'fishball', retry: 'retry', settings: 'settings' }),
-  slots: Object.freeze({ footer: 'sidebar.footer.action', launcher: 'settings.launcher', chatNode: 'conversation.chat.node' }),
+  slots: Object.freeze({ workspaces: 'sidebar.workspaces', launcher: 'settings.launcher', chatNode: 'conversation.chat.node' }),
   frame: Object.freeze({ sidebar: '[data-slot="sidebar"]', conversation: '[data-slot="main.conversation"]', collapsed: 'data-sidebar-collapsed', drawer: 'data-sidebar-drawer' }),
   locale: Object.freeze({
     bundle: path.join(DSH_RUNTIME, '@deepseek-ai', 'dsh-client-locale', 'lib', 'client.js'),
@@ -122,7 +125,7 @@ function prepareU05(args, spec, createReact, localeEntry) {
   const frame = document.querySelector(spec.frame.sidebar).parentElement.parentElement
   const wide = () => frame.hasAttribute(spec.frame.drawer) || !frame.hasAttribute(spec.frame.collapsed)
   const owners = {
-    [spec.slots.footer]: () => ({ wide: wide() }),
+    [spec.slots.workspaces]: () => ({ wide: wide(), expandSidebar() {} }),
     [spec.slots.launcher]: () => ({ wide: wide(), settingsOpen: false, openSettings: () => { lite.log.openSettings++ }, openOnboarding() {} }),
   }
   const mounted = new Set()
@@ -169,9 +172,13 @@ function prepareU05(args, spec, createReact, localeEntry) {
     const timing = a.effect?.getComputedTiming?.()
     return a.effect?.target && a.playState === 'running' && timing && Number.isFinite(timing.endTime) && timing.endTime > 0
   })
-  /** The footer entry: the occupant's top element (the one under the seat holder that holds the Fishball button). */
-  const footerRoot = (holder, fishball) => { let n = fishball; while (n && n.parentElement !== holder) n = n.parentElement; return n }
+  /** The footer entry's successor: the Project sessions list root, whose main row holds the Fishball control. */
+  const listRoot = () => q('[' + spec.hooks.list + ']')
   const labelOf = (el) => el?.getAttribute('aria-label') ?? null
+  /** The return control's accessible name: its aria-label (rail) or its text (the wide row's name). */
+  const nameOf = (el) => (el ? el.getAttribute('aria-label') ?? el.textContent.trim() : null)
+  /** What a live region announces: its text without aria-hidden parts (the wide row's short visible status word). */
+  const spoken = (el) => { if (!el) return null; const copy = el.cloneNode(true); for (const n of copy.querySelectorAll('[aria-hidden="true"]')) n.remove(); return copy.textContent.trim() }
   const tooltipOf = (el) => el?.parentElement?.closest('[' + spec.hooks.tooltip + ']')?.getAttribute(spec.hooks.tooltip) ?? null
   const visibleStatuses = () => [...document.querySelectorAll('[role="status"]')].filter((el) => !el.closest('[aria-hidden="true"]')).length
   const centre = (el) => { const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] }
@@ -179,10 +186,9 @@ function prepareU05(args, spec, createReact, localeEntry) {
   const departureSeen = new Map()
   function snapshot() {
     const anims = running()
-    const footerHolder = holderOf(spec.slots.footer)
     const launcherHolder = holderOf(spec.slots.launcher)
     const fishball = nav(spec.controls.fishball)
-    const root = footerRoot(footerHolder, fishball)
+    const root = listRoot()
     const status = q('[' + spec.hooks.status + ']')
     const retry = nav(spec.controls.retry)
     const launcher = nav(spec.controls.settings)
@@ -204,9 +210,9 @@ function prepareU05(args, spec, createReact, localeEntry) {
       footer: footerUnit, status: statusOwn, launcher: launcherMoving, fishball: own(fishball, root), departures: departures.length,
       departureIds: departures.map(idOf),
       moving: anims.length > 0 || footerUnit || statusOwn || launcherMoving || own(fishball, root),
-      kind: status?.getAttribute(spec.hooks.status) ?? null, statusId: idOf(status), statusText: status?.textContent.trim() ?? null, statusTooltip: tooltipOf(status),
+      kind: status?.getAttribute(spec.hooks.status) ?? null, statusId: idOf(status), statusText: spoken(status), statusTooltip: tooltipOf(status),
       retryId: idOf(retry), retryLabel: labelOf(retry), retryTooltip: tooltipOf(retry),
-      fishballId: idOf(fishball), fishballLabel: labelOf(fishball), launcherId: idOf(launcher), launcherLabel: labelOf(launcher),
+      fishballId: idOf(fishball), fishballLabel: nameOf(fishball), launcherId: idOf(launcher), launcherLabel: labelOf(launcher),
       liveStatuses: visibleStatuses(), focus: idOf(document.activeElement), retryHit,
       conversation: idOf(q(spec.frame.conversation)),
     }
@@ -248,7 +254,7 @@ function prepareU05(args, spec, createReact, localeEntry) {
     /** Inline motion styles left on the footer entry, status, Retry and launcher (and their ancestors in the seats). */
     inlineLeft() {
       const parts = [nav(spec.controls.fishball), q('[' + spec.hooks.status + ']'), nav(spec.controls.retry), nav(spec.controls.settings)].filter(Boolean)
-      const holders = [holderOf(spec.slots.footer), holderOf(spec.slots.launcher)]
+      const holders = [listRoot()?.closest('[' + spec.hooks.slot + ']'), holderOf(spec.slots.launcher)]
       const left = []
       for (const el of parts) for (let n = el; n && !holders.includes(n); n = n.parentElement) {
         for (const name of ['opacity', 'transform', 'translate', 'scale']) if (n.style.getPropertyValue(name)) left.push(name + ':' + n.style.getPropertyValue(name))

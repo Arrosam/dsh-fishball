@@ -73,6 +73,8 @@ export const NAV_PAGE = Object.freeze({
   sidebarToggle: 'sidebar.left.toggle',
   workspacesSlot: 'sidebar.workspaces',
   emptyShadowPriority: -1,
+  /** Sidebar Project sessions (2026-12-20): the page's own sessions list occupant of the same slot. */
+  sessionsListPriority: -1.5,
   stillRemapped: Object.freeze(['session.new', 'session.search', 'workspace.add', 'session.rename', 'session.fork', 'session.archive']),
   mediaWidth: /\((max|min)-width:\s*(\d+)px\)/,
   maxWidth: 'max',

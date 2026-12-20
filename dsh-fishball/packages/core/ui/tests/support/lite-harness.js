@@ -15,9 +15,10 @@
     sdkPrefix: '/sdk/',
     sessionRoute: '/api/fishball/session',
     pageScriptMarker: '/page/client.js',
-    // MULTI-3 (PLAN-MULTI §6.4): the page draws no navigation of its own; its Fishball entry, status
-    // and Retry are its `sidebar.footer.action` occupant, beside DSH's Settings.
-    pageStatusSeat: '[data-fbtest-slot="sidebar.footer.action"]',
+    // MULTI-3 (PLAN-MULTI §6.4): the page draws no navigation of its own. Sidebar Project sessions
+    // (2026-12-20): the footer entry is gone; its return-to-main control, status and Retry are the main
+    // row of the page's Project sessions list (its `sidebar.workspaces` occupant, [data-fishball-sessions]).
+    pageStatusSeat: '[data-fishball-sessions]',
     statusRole: '[role="status"]',
     primitivesModule: '@deepseek-ai/dsh-client-ui-primitives',
     buttonType: 'button',
@@ -608,7 +609,7 @@
         retry: [...document.querySelectorAll('button')].some((node) => nameOf(node) === 'Retry' && shown(node)),
       }
     },
-    /** Status nodes and buttons inside the page's own entry (its sidebar footer action). */
+    /** Status nodes and buttons inside the page's own entry (its Project sessions list, whose main row holds them). */
     navStatus() {
       const nav = document.querySelector(H.pageStatusSeat)
       if (!nav) return null

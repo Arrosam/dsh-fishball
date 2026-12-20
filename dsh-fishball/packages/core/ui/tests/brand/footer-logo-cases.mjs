@@ -1,7 +1,9 @@
 /**
- * FOOTER-LOGO rows (README.md "FOOTER-LOGO"): on the Fishball page, fishball-page's "Fishball" entry in DSH's
- * sidebar foot (slot sidebar.footer.action, id fishball-page.return, button[data-fishball-nav="fishball"])
- * draws the logo theme's mark instead of always DSH's whale, and follows core's brandStyle setting live
+ * FOOTER-LOGO rows (README.md "FOOTER-LOGO"): on the Fishball page, fishball-page's return-to-main control draws
+ * the logo theme's mark instead of always DSH's whale, and follows core's brandStyle setting live. Re-baselined
+ * (sidebar Project sessions, 2026-12-20): the "Fishball" footer entry (sidebar.footer.action) is gone; the control
+ * is now the main row of the page's Project sessions list (slot sidebar.workspaces, the button
+ * [data-fishball-session-kind="main"][data-fishball-nav="fishball"]), and these rows check its icon
  * (configForms 'fishball-core'): 'deepseek' -> DSH's FishLogo primitive; 'fishball', absent or anything
  * else -> Fishball's fish (<svg viewBox="0 0 24 24">, body filled currentColor, eye filled #EC0A6E) and no
  * FishLogo. Size: 16 in the wide sidebar row (owner prop wide true), 18 in the rail / bar (wide false).
@@ -27,13 +29,12 @@ const sizeOf = (wide) => (wide ? FOOTER_LOGO.size.wide : FOOTER_LOGO.size.rail)
 /** One Fishball page whose footer actions get the owner prop 'wide'. */
 const footerPage = (c, style, wide) => avatarPage(c, { style, page: { owner: { [FOOTER_LOGO.slot]: { wide } }, react: withFishLogo } })
 
-/** The page's one footer registration (id fishball-page.return) and its one Fishball button, with the button's subtree. */
+/** The page's one main row (the return-to-main control of its Project sessions list), with the button's subtree. */
 function footerButton(p) {
-  const mine = p.page.log.registrations.filter((r) => r.name === FOOTER_LOGO.slot && r.id === FOOTER_LOGO.id)
-  assert.equal(mine.length, 1, 'registrations of ' + FOOTER_LOGO.slot + ' / ' + FOOTER_LOGO.id + ': ' + show(p.page.log.registrations))
-  const tree = p.page.shim.treeOf(FOOTER_LOGO.slot + ':' + FOOTER_LOGO.id)
-  const buttons = findAll(tree, (n) => n.tag === 'button' && String(n.props[FOOTER_LOGO.hook]) === FOOTER_LOGO.value)
-  assert.equal(buttons.length, 1, buttons.length + ' button[' + FOOTER_LOGO.hook + '="' + FOOTER_LOGO.value + '"] in the footer entry')
+  assert.equal(p.page.log.registrations.filter((r) => r.name === FOOTER_LOGO.retiredSlot).length, 0, 'the retired footer entry is registered')
+  const buttons = p.page.nodes().filter((n) => n.tag === 'button' && String(n.props[FOOTER_LOGO.kindHook]) === FOOTER_LOGO.kind)
+  assert.equal(buttons.length, 1, buttons.length + ' button[' + FOOTER_LOGO.kindHook + '="' + FOOTER_LOGO.kind + '"] (the main row)')
+  assert.equal(String(buttons[0].props[FOOTER_LOGO.hook]), FOOTER_LOGO.value, 'the main row carries ' + FOOTER_LOGO.hook + '="' + FOOTER_LOGO.value + '"')
   return findAll(buttons, () => true)
 }
 

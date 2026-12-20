@@ -45,9 +45,11 @@ export const NATIVE_GOAL_ROW_IDS = Object.freeze(['goal-round-driver', 'ui-goal'
  * Core's own patch as it was before the members joined it ("all previous core rows/guards unchanged"):
  * the top-level rows it inserts, and the ids of its other entries (the guard, policy and Preview
  * Notice rows) in patch order. Their values are other areas' rows (wire, child-plugins, status).
+ * Sidebar Project sessions (2026-12-20) adds core's own last-message-time projection row
+ * (fishball-core-session-activity, its value checked in ../session-activity.test.mjs).
  */
 export const CORE_OWN = Object.freeze({
-  inserted: Object.freeze(['preset-fishball', 'preset-fishball-task', 'preset-fishball-project', 'preset-fishball-watch', 'fishball-core-guards', 'fishball-core', 'fishball-core-session', 'fishball-ui', 'fishball-page', 'fishball-recommend-plugins', 'fishball-child-plugins']),
+  inserted: Object.freeze(['preset-fishball', 'preset-fishball-task', 'preset-fishball-project', 'preset-fishball-watch', 'fishball-core-guards', 'fishball-core', 'fishball-core-session', 'fishball-core-session-activity', 'fishball-ui', 'fishball-page', 'fishball-recommend-plugins', 'fishball-child-plugins']),
   entries: Object.freeze([
     // F05 inherits the shipped scheduler; the global schedule UI stays guarded below.
     'open-in-app', 'terminal-controller', 'dsh-instance',

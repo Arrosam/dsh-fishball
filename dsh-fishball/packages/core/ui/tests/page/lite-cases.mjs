@@ -62,7 +62,9 @@ const NATIVE = Object.freeze({
 const command = (id) => ({ id, defaults: NATIVE[id] })
 const commands = (ids) => ids.map(command)
 const desired = (id) => ({ code: DESIRED[id], modifiers: [...ALL_FOUR] })
-const STATUS = Object.freeze({ en: 'Fishball shortcut protection unavailable', zh: 'Fishball 快捷键保护不可用', retry: 'Retry', fishball: 'Fishball' })
+// Sidebar Project sessions (2026-12-20): the explicit return to Fishball is the Project sessions list's main row
+// (accessible name 'Main session'), no longer the removed 'Fishball' footer entry.
+const STATUS = Object.freeze({ en: 'Fishball shortcut protection unavailable', zh: 'Fishball 快捷键保护不可用', retry: 'Retry', fishball: 'Main session' })
 const MAC = 'web:macos'
 const LINUX_PLATFORM = 'Linux x86_64'
 /** Bounded wait for asynchronous page work (host-side only; never a product readiness oracle). */
@@ -336,7 +338,7 @@ lite('LITE-UC-02', 'Preserve native Settings and Plugins with explicit Fishball 
   await page.tab.click(launcher.x, launcher.y)
   assert.ok((await page.log()).openSettings > settingsBefore, 'Settings launcher opens native Settings')
   // Explicit return to Fishball selects the same manager.
-  assert.ok(await page.click(STATUS.fishball), 'Fishball button present')
+  assert.ok(await page.click(STATUS.fishball), 'return-to-main (main row) button present')
   await page.settled()
   const opens = await page.calls('uiWorkspace', 'openSession')
   assert.ok(opens.length >= 1 && opens.every((call) => call.args[0] === FIXTURE.manager), 'explicit return opens the same manager')
@@ -925,7 +927,7 @@ lite('LITE-ST-04', 'Allow initial selection and explicit return but never correc
   assert.equal((await page.state()).protectedMarker, false, 'drifted view is not marked ready')
   await assertNoCorrection(page)
   // Explicit user return.
-  await page.click(STATUS.fishball)
+  assert.ok(await page.click(STATUS.fishball), 'return-to-main (main row) button present')
   await page.protected()
   const opens = await page.calls('uiWorkspace', 'openSession')
   assert.equal(opens.length, 2)
