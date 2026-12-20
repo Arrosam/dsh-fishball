@@ -110,10 +110,12 @@ export function createQuickAccess({ tokens, pairs, isHosted, currentHosted }) {
     /**
      * The current hosted entry's sidebar entry (currentHosted), or null without one. Its agent's own
      * name is the hosted Fishball's `identity.name` (sent by `pair`/`set_name`) or a page-bound name.
+     * `key` is its paired principal's key (null while unpaired): the UI snapshot's `hosted.key`, so the
+     * sidebar can draw that agent's self-drawn icon (state.js Icons).
      */
     hostedSidebar() {
       const entryKey = currentHosted()
-      return entryKey === undefined ? null : sidebar(entryKey)
+      return entryKey === undefined ? null : Object.freeze({ ...sidebar(entryKey), key: pairs.pairOf(entryKey)?.principalKey ?? null })
     },
     revoke: access.revoke,
     onChange(listener) {

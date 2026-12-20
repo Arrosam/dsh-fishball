@@ -11,6 +11,7 @@
  */
 import { CALL_CODE, SCHEMA_SUBSET } from '../../tools/index.js'
 import { NOTIFY, UI_CODE, UI_TOOL } from './constants.js'
+import { validIcon } from './icon.js'
 
 const TYPE = SCHEMA_SUBSET.type
 const ACCEPTED = Object.freeze({ ok: true, data: Object.freeze({ accepted: true }) })
@@ -24,7 +25,7 @@ const flag = (description) => ({ type: TYPE.boolean, description })
 
 /**
  * @param state - the UI state (`./state.js`)
- * @returns the three ContributedTool definitions, in a fixed order
+ * @returns the four ContributedTool definitions, in a fixed order
  */
 export function uiTools(state) {
   return Object.freeze([
@@ -63,6 +64,21 @@ export function uiTools(state) {
       annotations: { readOnlyHint: true },
       async execute() {
         return { ok: true, data: state.attention() }
+      },
+    },
+    {
+      name: UI_TOOL.identity.name,
+      title: UI_TOOL.identity.title,
+      description: UI_TOOL.identity.description,
+      // `icon` is an object or null; its inside is checked by the whitelist (icon.js), not the schema subset.
+      inputSchema: closed({ icon: { oneOf: [{ type: TYPE.object }, { type: TYPE.null }], description: UI_TOOL.identity.icon } }, ['icon']),
+      codes: [UI_CODE.invalidIcon, UI_CODE.stale],
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+      // Stored for the calling principal only (`call.principal.key`, set by the connector, never by the args).
+      async execute({ icon }, call) {
+        if (icon !== null && !validIcon(icon)) return refused(UI_CODE.invalidIcon)
+        const result = state.setIcon(call.principal.key, icon)
+        return result.ok ? ACCEPTED : refused(result.code)
       },
     },
   ])

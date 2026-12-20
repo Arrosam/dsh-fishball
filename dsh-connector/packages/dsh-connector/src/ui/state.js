@@ -19,13 +19,22 @@
  *   `quickAccess` the online agents' quick access rows (quick-access.js `effective`) and `hosted`
  *   the hosted Fishball entry's `{show, url, name}` (`hostedSidebar`; null without a hosted entry).
  *   A sidebar row's `name` is the owner's Display name when set, else the agent's.
- * Nothing here is stored: the latch and the notice are in memory, as V2's latch was (D3).
+ *   `hosted.key` is its principal key (null while unpaired), so the shell can draw that agent's icon.
+ * - **Icons** (amenities/taskboard/docs/project-icon.md): each principal's self-drawn icon, set by its
+ *   own `identity.set` call, keyed by its principal key: `icons: {[principalKey]: {drawnIcon, iconColor,
+ *   revision}}`. A lower revision than the stored one is refused `stale` and changes nothing; an equal
+ *   one changes nothing; null clears. A disconnect or the end of embed-UI's contribution keeps them:
+ *   the agent sends them again on its next connect, and a stale frame never wins.
+ * Nothing here is stored: the latch, the notice and the icons are in memory, as V2's latch was (D3).
  */
-import { LATCH } from './constants.js'
+import { LATCH, UI_CODE } from './constants.js'
 
 const freezeAll = (rows) => Object.freeze(rows.map((row) => Object.freeze(row)))
 /** The clear latch: count 0, not important. Frozen, so every clear shares it. */
 const CLEARED = Object.freeze({ count: LATCH.clear, important: false })
+/** `setIcon`'s two answers. */
+const ICON_SET = Object.freeze({ ok: true })
+const ICON_STALE = Object.freeze({ ok: false, code: UI_CODE.stale })
 
 /**
  * @param {object} deps
@@ -39,6 +48,8 @@ const CLEARED = Object.freeze({ count: LATCH.clear, important: false })
 export function createUiState({ handover, pairs, windows, quickAccess, changed }) {
   let latch = CLEARED
   let notice = null
+  /** principal key → its frozen icon `{drawnIcon, iconColor, revision}` (the module header's Icons). */
+  const icons = new Map()
   /** Applies a change. It publishes only if something changed, so a no-op sends no frame. */
   function update(nextLatch, nextNotice) {
     const same = nextLatch.count === latch.count && nextLatch.important === latch.important && nextNotice === notice
@@ -67,6 +78,22 @@ export function createUiState({ handover, pairs, windows, quickAccess, changed }
     opened: clearAll,
     /** Embed-UI's contribution ended (its unload): nothing it showed survives it (§13.6). */
     reset: clearAll,
+    /**
+     * `identity.set` (the module header's Icons) for the caller `principalKey`, with an already
+     * whitelisted `icon` (icon.js) or null. @returns `{ok: true}` or `{ok: false, code: UI_CODE.stale}`
+     */
+    setIcon(principalKey, icon) {
+      const stored = icons.get(principalKey)
+      if (icon === null) {
+        if (icons.delete(principalKey)) changed()
+        return ICON_SET
+      }
+      if (stored !== undefined && icon.revision < stored.revision) return ICON_STALE
+      if (stored !== undefined && icon.revision === stored.revision) return ICON_SET
+      icons.set(principalKey, Object.freeze({ drawnIcon: structuredClone(icon.drawnIcon), iconColor: icon.iconColor, revision: icon.revision }))
+      changed()
+      return ICON_SET
+    },
     snapshot() {
       const marks = freezeAll(handover.managed().map(({ sessionId, principal }) => ({ sessionId, principal: Object.freeze({ key: principal.key, name: principal.name, id: principal.id }) })))
       const listed = handover.principals().filter((row) => row.enabled && row.paired)
@@ -84,10 +111,10 @@ export function createUiState({ handover, pairs, windows, quickAccess, changed }
           const url = online ? quickAccess.effective(key) : undefined
           return url === undefined ? [] : [{ key, name: sidebarName(key, name), id, url }]
         })),
-        ...(hosted === undefined ? {} : { hosted: hosted === null ? null : Object.freeze({ show: hosted.show, url: hosted.url, name: hosted.name ?? null }) }),
+        ...(hosted === undefined ? {} : { hosted: hosted === null ? null : Object.freeze({ show: hosted.show, url: hosted.url, name: hosted.name ?? null, key: hosted.key ?? null }) }),
       }
       const light = Object.freeze({ on: latch.count === LATCH.set || notice !== null, important: latch.important || notice?.important === true })
-      return Object.freeze({ marks, targets, windows: windowRows, ...accessRows, attention: attention(), notice, light })
+      return Object.freeze({ marks, targets, windows: windowRows, ...accessRows, attention: attention(), notice, light, icons: Object.freeze(Object.fromEntries(icons)) })
     },
   })
 }

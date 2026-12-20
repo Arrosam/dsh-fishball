@@ -36,7 +36,7 @@ export type {
   LoopbackHostname, AdmitRequest, AdmitView, AdmitLang, AdmitErrorCode, ProviderSync, ProviderSyncStatus,
   ProviderSyncCheckResult, ProviderSyncAddResult, ReconnectRefusalCode,
 } from './child.js'
-export type { DshConnectorUi, UiSnapshot, UiMark, UiTarget, UiAttention, UiNotice, UiRoutes } from './ui.js'
+export type { DshConnectorUi, UiSnapshot, UiMark, UiTarget, UiAttention, UiNotice, UiIcon, UiRoutes } from './ui.js'
 export type { DshConnectorSessions, PermissionDelegate, DelegatedRequest, DelegatedDescriptor, DelegateVerdict, SessionReadMessage } from './sessions.js'
 export type { DshConnectorToolOverrides, ShadowRefusalCode } from './overrides.js'
 

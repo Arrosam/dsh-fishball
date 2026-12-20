@@ -46,15 +46,19 @@ globalThis.__ModuleLoader__?.load({
       const routes = available.ui
       const useSnapshot = snapshotHook(routes)
 
-      /** The sidebar fish with the backend's light: the dot while on, the animation while important. */
-      function Mark({ size }) {
+      /**
+       * The sidebar fish with the backend's light: the dot while on, the animation while important.
+       * `principal` is the agent of the row it sits on (the shell's makeMark): its self-drawn icon, if
+       * any, is drawn in place of the fish (kit.FishballIcon).
+       */
+      function Mark({ size, principal }) {
         const { light } = useSnapshot()
         return h('span', {
           className: CLS.markBox,
           'data-fishball-fish-light': light.on ? FISH.on : FISH.off,
           ...(light.important ? { 'data-fishball-fish-important': true } : {}),
         },
-          h(FishballIcon, { size, unread: light.important }),
+          h(FishballIcon, { size, unread: light.important, principal }),
           light.on ? attentionDot(ROW_MARK.dot.lit) : null)
       }
 

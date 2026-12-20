@@ -244,6 +244,54 @@ window.__ModuleLoader__.load({
       eyeColor: FISHBALL_ACCENT,
     })
     /**
+     * An agent's self-drawn icon (amenities/taskboard/docs/project-icon.md): the connector
+     * snapshot's `icons[principalKey]` (`{drawnIcon, iconColor, revision}`), drawn in place of the fish.
+     * The connector already whitelisted it (src/ui/constants.js UI_ICON, restated here because this
+     * classic chunk imports no package module: change both together); it is checked again before any
+     * SVG node is created, and anything outside the whitelist draws the fish. Nodes are created with
+     * React, never from text, so no received string reaches markup or CSS.
+     * - `tones`: the palette, `[seed, lightSurface, lightInk, darkSurface, darkInk]` (`tone` indexes it);
+     *   with a colour the glyph sits in the ink at `tile.glyph` of the seat on a rounded surface tile,
+     *   without one it is drawn alone in the seat's label colour (currentColor). The seed replaces the
+     *   fish's magenta eye for that agent; the colour marks identity only (no light, bubble or pill);
+     * - `dark`: DSH's dark-palette hook (dsh-client-ui-theme sets `body[data-ds-dark-theme]`).
+     */
+    const DRAWN = Object.freeze({
+      viewBoxLength: 4, size: Object.freeze({ min: 1, max: 512 }), maxShapes: 64,
+      geometry: Object.freeze({
+        path: Object.freeze({ required: Object.freeze(['d']) }),
+        circle: Object.freeze({ required: Object.freeze(['cx', 'cy', 'r']) }),
+        rect: Object.freeze({ required: Object.freeze(['x', 'y', 'width', 'height']), optional: Object.freeze(['rx', 'ry']) }),
+        line: Object.freeze({ required: Object.freeze(['x1', 'y1', 'x2', 'y2']) }),
+        polyline: Object.freeze({ required: Object.freeze(['points']) }),
+        polygon: Object.freeze({ required: Object.freeze(['points']) }),
+      }),
+      paint: Object.freeze({ required: Object.freeze(['fill', 'stroke']), optional: Object.freeze(['stroke-width', 'stroke-linecap', 'stroke-linejoin', 'fill-rule']) }),
+      value: Object.freeze({
+        fill: Object.freeze(['currentColor', 'none']), stroke: Object.freeze(['currentColor', 'none']),
+        'stroke-linecap': Object.freeze(['butt', 'round', 'square']), 'stroke-linejoin': Object.freeze(['miter', 'round', 'bevel']),
+        'fill-rule': Object.freeze(['nonzero', 'evenodd']),
+        // Canonical numbers are JS String(Number) output, so an exponent may carry `+`.
+        d: /^[0-9+\-.eE ,MmLlHhVvCcSsQqTtAaZz]+$/, points: /^[0-9+\-.eE ,]+$/,
+      }),
+      number: /^[0-9+\-.eE]+$/,
+      tones: Object.freeze({
+        mint: Object.freeze(['#009579', '#c9f2e6', '#006452', '#123f38', '#7fe4c6']),
+        blue: Object.freeze(['#3974ed', '#d8e7ff', '#2253b6', '#1d375e', '#a7caff']),
+        amber: Object.freeze(['#d78017', '#ffebca', '#924700', '#513519', '#ffce82']),
+        violet: Object.freeze(['#8756cb', '#eddefd', '#7136af', '#412858', '#dcb3ff']),
+      }),
+      tone: Object.freeze({ seed: 0, light: Object.freeze({ surface: 1, ink: 2 }), dark: Object.freeze({ surface: 3, ink: 4 }) }),
+      dark: 'body[data-ds-dark-theme]',
+      /** The tile's own grid (any size: the svg scales), the glyph's share of it and the corner radius's. */
+      tile: Object.freeze({ side: 24, glyph: 2 / 3, radius: 0.25 }),
+      /** React's names for the hyphenated SVG attributes. */
+      reactName: Object.freeze({ 'stroke-width': 'strokeWidth', 'stroke-linecap': 'strokeLinecap', 'stroke-linejoin': 'strokeLinejoin', 'fill-rule': 'fillRule' }),
+      /** The tile's classes (the sheet below sets each tone's surface and ink, light and dark) and the mark's colour hook. */
+      css: Object.freeze({ tone: 'fb-drawn-tone-', surface: '--fb-drawn-surface', ink: '--fb-drawn-ink', tile: 'fb-drawn-tile', glyph: 'fb-drawn-glyph' }),
+      attr: 'data-fishball-drawn-icon',
+    })
+    /**
      * The font the unread count ends on. DSH sets <html lang> to its display language
      * (dsh-client-locale), and a bare `sans-serif` then picks a per-language face: PingFang SC in
      * Chinese, lighter and shaped differently. Named Latin faces first give every language the English face.
@@ -385,21 +433,106 @@ window.__ModuleLoader__.load({
       `.${CLS.noticeCount}{flex:none;min-width:${UNREAD_BADGE.minWidth};height:${UNREAD_BADGE.height};padding:0 ${UNREAD_BADGE.paddingX};border-radius:${UNREAD_BADGE.radius};background:${UNREAD_BADGE.fill};color:${UNREAD_BADGE.textColor};font:${UNREAD_BADGE.fontWeight} ${UNREAD_BADGE.fontSize}/${UNREAD_BADGE.height} ${UNREAD_BADGE.fontFamily};text-align:center}`,
       // The one accent token (§8.5).
       `:root{--fb-accent:${FISHBALL_ACCENT}}`,
+      // A self-drawn icon's tile (DRAWN): each tone's surface and ink, light, then DSH's dark palette.
+      ...Object.entries(DRAWN.tones).flatMap(([name, tone]) => [
+        `.${DRAWN.css.tone}${name}{${toneVars(tone, DRAWN.tone.light)}}`,
+        `${DRAWN.dark} .${DRAWN.css.tone}${name}{${toneVars(tone, DRAWN.tone.dark)}}`,
+      ]),
+      `.${DRAWN.css.tile}{fill:var(${DRAWN.css.surface})}`,
+      `.${DRAWN.css.glyph}{color:var(${DRAWN.css.ink})}`,
     ].join('')
 
     /**
-     * Fishball's fish: wags while anything is unread. The fish is plain everywhere it is drawn,
-     * where it keeps the unread pill and the green dot (the user's answer to D0). The managed
-     * session rows show the connector's own icon, drawn by dsh-agent-connector (DESIGN.md §28).
+     * Fishball's fish, or the self-drawn icon of the agent `principal` (a principal key) stands for
+     * when the snapshot has one (DRAWN): wags while anything is unread. The fish is plain everywhere it
+     * is drawn, where it keeps the unread pill and the green dot (the user's answer to D0), its eye in
+     * the agent's colour seed when it has one. The managed session rows show the connector's own icon,
+     * drawn by dsh-agent-connector (DESIGN.md §28).
      */
-    function FishballIcon({ size, unread, decorative = false }) {
+    function FishballIcon({ size, unread, decorative = false, principal }) {
+      const { icon, color } = useIdentity(principal)
       const animation = unread ? CLS.wag : null
       // `decorative`: a brand glyph in the window's chrome (its header, the hint's well). It carries
       // no `data-fishball-mark`, which names the fish that stands for the light (the sidebar's),
       // so the hook keeps meaning exactly that fish.
-      return h('svg', { width: size, height: size, viewBox: FISH_MARK.viewBox, className: [CLS.mark, animation].filter(Boolean).join(' '), 'aria-hidden': true, ...(decorative ? {} : { 'data-fishball-mark': true }) },
-        h('path', { d: FISH_MARK.body, fill: FISH_MARK.bodyColor }),
-        h('path', { d: FISH_MARK.eye, fill: FISH_MARK.eyeColor }))
+      const svg = (viewBox, ...children) => h('svg', {
+        width: size, height: size, viewBox, className: [CLS.mark, animation].filter(Boolean).join(' '), 'aria-hidden': true,
+        ...(decorative ? {} : { 'data-fishball-mark': true }), ...(icon === null ? {} : { [DRAWN.attr]: color ?? '' }),
+      }, ...children)
+      if (icon === null) {
+        return svg(FISH_MARK.viewBox,
+          h('path', { d: FISH_MARK.body, fill: FISH_MARK.bodyColor }),
+          h('path', { d: FISH_MARK.eye, fill: color === null ? FISH_MARK.eyeColor : DRAWN.tones[color][DRAWN.tone.seed] }))
+      }
+      if (color === null) return svg(icon.viewBox.join(' '), ...drawnShapes(icon))
+      const { side, glyph, radius } = DRAWN.tile
+      const inset = (side - side * glyph) / 2
+      return svg(`0 0 ${side} ${side}`,
+        h('g', { className: DRAWN.css.tone + color },
+          h('rect', { className: DRAWN.css.tile, width: side, height: side, rx: side * radius }),
+          h('svg', { className: DRAWN.css.glyph, x: inset, y: inset, width: side * glyph, height: side * glyph, viewBox: icon.viewBox.join(' ') }, ...drawnShapes(icon))))
+    }
+
+    /** One tone's surface and ink custom properties for `scheme` (DRAWN.tone.light or .dark). */
+    function toneVars(tone, scheme) {
+      return `${DRAWN.css.surface}:${tone[scheme.surface]};${DRAWN.css.ink}:${tone[scheme.ink]}`
+    }
+    const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
+    const allowedValue = (name, value) => {
+      const rule = Object.hasOwn(DRAWN.value, name) ? DRAWN.value[name] : DRAWN.number
+      return typeof value === 'string' && (Array.isArray(rule) ? rule.includes(value) : rule.test(value))
+    }
+    /** One shape's React props, or null when its tag, an attribute name or a value is outside DRAWN. */
+    function shapeProps(shape) {
+      if (!isRecord(shape) || !Object.hasOwn(DRAWN.geometry, shape.tag) || !isRecord(shape.attrs)) return null
+      const { required, optional = [] } = DRAWN.geometry[shape.tag]
+      const allowed = [...required, ...optional, ...DRAWN.paint.required, ...DRAWN.paint.optional]
+      const names = Object.keys(shape.attrs)
+      if (!names.every((name) => allowed.includes(name) && allowedValue(name, shape.attrs[name]))) return null
+      if (![...required, ...DRAWN.paint.required].every((name) => names.includes(name))) return null
+      return Object.freeze({ tag: shape.tag, props: Object.freeze(Object.fromEntries(names.map((name) => [DRAWN.reactName[name] ?? name, shape.attrs[name]]))) })
+    }
+    /** A snapshot icon's drawing as `{viewBox, shapes}`, or null when there is none this shell will draw. */
+    function drawnIconOf(entry) {
+      const icon = isRecord(entry) ? entry.drawnIcon : null
+      if (!isRecord(icon) || !Array.isArray(icon.viewBox) || icon.viewBox.length !== DRAWN.viewBoxLength || !icon.viewBox.every(Number.isFinite)) return null
+      const [, , width, height] = icon.viewBox
+      if (width !== height || width < DRAWN.size.min || width > DRAWN.size.max) return null
+      if (!Array.isArray(icon.shapes) || icon.shapes.length < 1 || icon.shapes.length > DRAWN.maxShapes) return null
+      const shapes = icon.shapes.map(shapeProps)
+      return shapes.includes(null) ? null : Object.freeze({ viewBox: icon.viewBox, shapes })
+    }
+    const drawnShapes = (icon) => icon.shapes.map(({ tag, props }, index) => h(tag, { key: index, ...props }))
+
+    /** No principal, or none with an icon: the fish with its own eye. */
+    const NO_IDENTITY = Object.freeze({ icon: null, color: null })
+    /**
+     * The connector snapshot's `icons` as last stated. A frame without `windows` (a hidden tab, a
+     * reconnect: the empty state) states nothing, so it keeps the icons, as followHosted keeps its
+     * entry: a gap never turns an agent's icon back into the fish. The shell's apply follows the
+     * snapshot into it (followIcons); before that, and without the shell, it is empty.
+     */
+    const knownIcons = valueStore(Object.freeze({}))
+    /** `principal`'s identity from the known icons: its drawing (or null) and its palette key (or null). */
+    function useIdentity(principal) {
+      const icons = React.useSyncExternalStore(knownIcons.subscribe, knownIcons.get)
+      const entry = typeof principal === 'string' && Object.hasOwn(icons, principal) ? icons[principal] : undefined
+      if (entry === undefined) return NO_IDENTITY
+      return { icon: drawnIconOf(entry), color: typeof entry?.iconColor === 'string' && Object.hasOwn(DRAWN.tones, entry.iconColor) ? entry.iconColor : null }
+    }
+    /** Follows the snapshot's `icons` into knownIcons (above); its disposer empties it. */
+    function followIcons(store) {
+      let seen = JSON.stringify(knownIcons.get())
+      const update = () => {
+        const snapshot = store.get()
+        if (!Array.isArray(snapshot?.windows)) return
+        const next = isRecord(snapshot.icons) ? snapshot.icons : {}
+        const text = JSON.stringify(next)
+        if (text !== seen) { seen = text; knownIcons.set(next) }
+      }
+      const unsubscribe = store.subscribe(update)
+      update()
+      return () => { unsubscribe(); knownIcons.set(Object.freeze({})) }
     }
 
     /** The fish's light as a dot on its mark (§13.6): no timer, no animation of its own. */
@@ -425,11 +558,14 @@ window.__ModuleLoader__.load({
     })()
 
     /** The sidebar mark before (or without) the attention part: Fishball's icon alone, with no latch (R-UI-09). */
-    const PlainMark = ({ size }) => h(FishballIcon, { size, unread: false })
-    /** The first sidebar row's mark: the attention part's seat, else `Plain`. */
-    function makeMark(Plain) {
+    const PlainMark = ({ size, principal }) => h(FishballIcon, { size, unread: false, principal })
+    /**
+     * The first sidebar row's mark: the attention part's seat, else `Plain`, drawn for the agent
+     * `usePrincipal()` names (the row the mark sits on).
+     */
+    function makeMark(Plain, usePrincipal) {
       return function Mark(props) {
-        return h(seats.use(SEAT.mark) ?? Plain, props)
+        return h(seats.use(SEAT.mark) ?? Plain, { ...props, principal: usePrincipal() })
       }
     }
 
@@ -638,11 +774,11 @@ window.__ModuleLoader__.load({
      * - `onRefresh`: Refresh, enabled by `canRefresh`;
      * - `openUrl`: Open in new window for that URL (never a one-time admission, which is single-use).
      */
-    function FrameChrome({ t, title, page, state, code, canRefresh, onRefresh, openUrl, statusWarning, body }) {
+    function FrameChrome({ t, title, page, principal, state, code, canRefresh, onRefresh, openUrl, statusWarning, body }) {
       return h('section', { className: CLS.embed, 'aria-label': title, 'data-fishball-embed': true, 'data-fishball-embed-page': page },
         h('header', { className: CLS.embedBar, 'data-window-drag': true },
           h('span', { className: CLS.embedTitle },
-            h(FishballIcon, { size: HEADER_MARK_PX, unread: false, decorative: true }),
+            h(FishballIcon, { size: HEADER_MARK_PX, unread: false, decorative: true, principal }),
             h('span', { className: CLS.embedName }, title)),
           state === undefined ? null : h(FrameState, { state, code, t }),
           h('div', { className: CLS.embedActions },
@@ -714,10 +850,11 @@ window.__ModuleLoader__.load({
      * shows its state and the Retry link, no frame. Without a URL, a page opened under any name but
      * a loopback one gets `hostname-refused` and shows R-UI-02's text instead of a frame. Only the
      * framed page's fixed document-ready marker can reveal that frame, whichever address it has.
+     * Its header draws the hosted agent's icon (`usePrincipal`: the hosted entry's principal key).
      */
-    function makeChildView(ctx, t, route, useHostedUrl, useTitle) {
+    function makeChildView(ctx, t, route, useHostedUrl, useTitle, usePrincipal) {
       const frameLang = frameLangStore(ctx.locale)
-      function FishballChildFrame({ title }) {
+      function FishballChildFrame({ title, principal }) {
         const page = FRAME_UI.page.chat
         const lang = React.useSyncExternalStore(frameLang.subscribe, frameLang.get)
         const [generation, setGeneration] = React.useState(0)
@@ -757,7 +894,7 @@ window.__ModuleLoader__.load({
                   : h('p', { role: 'alert', 'data-fishball-admit-refused': admission.refused ?? '' }, t('admitFailed')))
                 : h(AdmittedFrame, { key: frameKey, t, src: admission.url, onRetry: reopen })
         return h(FrameChrome, {
-          t, title, page, state, code, statusWarning: check?.unreadable,
+          t, title, page, principal, state, code, statusWarning: check?.unreadable,
           canRefresh: !hostnameRefused && (check?.unreadable || (status !== undefined && (!ready || admission !== undefined))),
           onRefresh: refresh,
           // Only a framed hosted URL opens in a new window: admit's URL is single-use (admission.url is hostedUrl once ready).
@@ -767,9 +904,10 @@ window.__ModuleLoader__.load({
       }
       return function FishballChildView() {
         const title = useTitle()
+        const principal = usePrincipal()
         useWindowOpened()
         const Gate = seats.use(SEAT.portalGate)
-        const renderFrame = () => h(FishballChildFrame, { title })
+        const renderFrame = () => h(FishballChildFrame, { title, principal })
         return Gate === undefined ? renderFrame() : h(Gate, { title, renderFrame })
       }
     }
@@ -804,7 +942,7 @@ window.__ModuleLoader__.load({
     function makeQuickAccessView(t, useRow) {
       return function QuickAccessView() {
         useWindowOpened()
-        const { title, url } = useRow()
+        const { title, url, principal } = useRow()
         // Strip the browser's persisted credentials, even on redirects to the parent origin.
         // Fail closed on browsers without credentialless isolation.
         const isolated = typeof HTMLIFrameElement !== 'undefined' && 'credentialless' in HTMLIFrameElement.prototype
@@ -815,7 +953,7 @@ window.__ModuleLoader__.load({
               credentialless: '', sandbox: QUICK_ACCESS.sandbox, referrerPolicy: EMBED_UI.iframeReferrerPolicy,
               'data-connector-quick-access-frame': true,
             })
-        return h(FrameChrome, { t, title, page: QUICK_ACCESS.page, openUrl: url, body })
+        return h(FrameChrome, { t, title, page: QUICK_ACCESS.page, principal, openUrl: url, body })
       }
     }
 
@@ -824,10 +962,16 @@ window.__ModuleLoader__.load({
 
     /**
      * Keep a selected main panel mounted across renames and URL replacements. `firstMark()` is the
-     * first row's icon, read at each reconcile.
+     * first row's icon when it carries the light (undefined otherwise), read at each reconcile; every
+     * other row draws its own agent's mark (`rowMark`, one component per agent so a reconcile keeps it).
      */
     function followQuickAccess(ctx, t, store, firstMark) {
       const entries = new Map()
+      const rowMarks = new Map()
+      function rowMark(principal) {
+        if (!rowMarks.has(principal)) rowMarks.set(principal, ({ size }) => h(PlainMark, { size, principal }))
+        return rowMarks.get(principal)
+      }
       const sameRow = (a, b) => a.order === b.order && a.label === b.label && a.Icon === b.Icon
       const registerRow = (id, row) => registerPanelRow(ctx, id, { ...row, label: () => row.label })
       function remove(id, entry) {
@@ -835,6 +979,7 @@ window.__ModuleLoader__.load({
         entry.disposeRow()
         entry.disposeView()
         entries.delete(id)
+        rowMarks.delete(entry.row.principal)
       }
       function reconcile() {
         const snapshot = store.get()
@@ -846,8 +991,9 @@ window.__ModuleLoader__.load({
             order: EMBED_UI.panelOrder + index * EMBED_UI.panelOrderStep,
             label,
             title: t('quickAccessTitle', { name: label }),
-            Icon: index === 0 ? firstMark() : PlainMark,
+            Icon: (index === 0 ? firstMark() : undefined) ?? rowMark(agent.key),
             url: agent.url,
+            principal: agent.key,
           }]
         }))
         for (const [id, entry] of entries) if (!wanted.has(id)) remove(id, entry)
@@ -877,13 +1023,14 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** The hosted entry until the connector states it (no frame yet, or no hosted entry): shown, the local default, no name. */
-    const HOSTED_DEFAULT = Object.freeze({ show: true, url: null, name: null })
+    /** The hosted entry until the connector states it (no frame yet, or no hosted entry): shown, the local default, no name, no principal. */
+    const HOSTED_DEFAULT = Object.freeze({ show: true, url: null, name: null, key: null })
 
     /**
      * The hosted Fishball entry as the connector's snapshot states it, live (`hosted`: `{show, url, name}`,
      * url the Override URL ▸ Quick access URL or null for the local default, name the owner's
-     * Display name ▸ the hosted Fishball's chosen name, or null; null without a hosted entry). The last frame's value is kept while the stream has none (the empty state of a hidden
+     * Display name ▸ the hosted Fishball's chosen name, or null; null without a hosted entry; key its
+     * principal key or null, for its icon). The last frame's value is kept while the stream has none (the empty state of a hidden
      * tab or a reconnect has no `windows`), so a gap neither reloads the frame nor brings a hidden
      * row back. @returns `{get, subscribe, dispose}`
      */
@@ -893,9 +1040,9 @@ window.__ModuleLoader__.load({
         const snapshot = store.get()
         if (!Array.isArray(snapshot?.windows)) return
         const textOrNull = (field) => (typeof snapshot.hosted?.[field] === 'string' ? snapshot.hosted[field] : null)
-        const next = { show: snapshot.hosted?.show !== false, url: textOrNull('url'), name: textOrNull('name') }
+        const next = { show: snapshot.hosted?.show !== false, url: textOrNull('url'), name: textOrNull('name'), key: textOrNull('key') }
         const current = value.get()
-        if (next.show !== current.show || next.url !== current.url || next.name !== current.name) value.set(Object.freeze(next))
+        if (Object.keys(next).some((field) => next[field] !== current[field])) value.set(Object.freeze(next))
       }
       const unsubscribe = store.subscribe(update)
       update()
@@ -965,13 +1112,25 @@ window.__ModuleLoader__.load({
       }))
       const store = snapshotStore(available.ui)
       const hostedTitle = () => t('hostedTitle')
-      const AttentionMark = makeMark(PlainMark)
+      ctx.effect(() => followIcons(store), 'fishball: agent icons')
       ctx.effect(() => ctx.slots.inject(SLOT.main, () => {
         // Subscribed before the quick access rows, so their reconcile of the same frame reads its `show`.
         const hosted = available.page ? followHosted(store) : undefined
-        const useHostedUrl = () => React.useSyncExternalStore(hosted.subscribe, hosted.get).url
+        const useHosted = () => React.useSyncExternalStore(hosted.subscribe, hosted.get)
+        const useHostedUrl = () => useHosted().url
+        /**
+         * Whose icon the light's mark draws: the row it sits on (`firstMark` below), the hosted Fishball
+         * row while that is shown, else the first quick access row. So the one fish carrying the light
+         * stands for the agent of the row it is drawn on, never for another agent.
+         */
+        const useMarkPrincipal = () => {
+          const snapshot = React.useSyncExternalStore(store.subscribe, store.get)
+          const entry = hosted === undefined ? undefined : useHosted()
+          return entry?.show ? entry.key : snapshot?.quickAccess?.[0]?.key
+        }
+        const AttentionMark = makeMark(PlainMark, useMarkPrincipal)
         const disposePortal = available.page ? ctx.slots.register(
-          { name: SLOT.main, key: PORTAL_SERVICE.panelId, locale: NS }, makeChildView(ctx, t, available.routes, useHostedUrl, hostedTitle)) : undefined
+          { name: SLOT.main, key: PORTAL_SERVICE.panelId, locale: NS }, makeChildView(ctx, t, available.routes, useHostedUrl, hostedTitle, () => useHosted().key)) : undefined
         const disposeRows = ctx.slots.inject(SLOT.panelList, () => {
           // The trusted launcher follows the hosted panel and its entry's `show`, not pairing.
           // The row reads the owner's Display name ▸ the hosted Fishball's own name (its Identity "Name"), the local default without either.
@@ -979,7 +1138,7 @@ window.__ModuleLoader__.load({
           const disposeHostedRow = available.page ? showHostedRow(hosted, () => registerPanelRow(ctx, PORTAL_SERVICE.panelId,
             { order: EMBED_UI.hostedPanelOrder, label: hostedLabel, Icon: AttentionMark })) : undefined
           // The connector's shared attention indicator belongs on one row, preferably a shown Fishball row.
-          const stopFollowing = followQuickAccess(ctx, t, store, () => (hosted?.get().show ? PlainMark : AttentionMark))
+          const stopFollowing = followQuickAccess(ctx, t, store, () => (hosted?.get().show ? undefined : AttentionMark))
           return () => { stopFollowing(); disposeHostedRow?.() }
         })
         return () => { disposeRows(); disposePortal?.(); hosted?.dispose() }

@@ -38,8 +38,13 @@ is the connector's UI backend (`dshConnectorUi`). It holds no state and stores n
   waiting; an important one animates the fish. A notice shows as a bubble beside the fish until you
   click it or open the window.
 - **Tools for agents**, declared through the connector's contribution service:
-  `embed-ui.notify` (show the user a short notice), `embed-ui.attention.signal` (light the fish) and
-  `embed-ui.attention.state` (read the light).
+  `embed-ui.notify` (show the user a short notice), `embed-ui.attention.signal` (light the fish),
+  `embed-ui.attention.state` (read the light) and `embed-ui.identity.set` (the calling agent's
+  self-drawn icon, which its sidebar entry and window header then draw in place of the fish;
+  Fishball's core sets main's, never its model).
+- **Self-drawn icons.** An agent that set one through `identity.set` gets its icon on its Fishball
+  sidebar entry and window header: on a rounded tile in its palette colour, or in the label colour
+  without one. Without one the fish is drawn, its eye in the agent's colour when it has one.
 
 Hand over / Take back, "Managed by" and the managed row mark are not here: they are the
 connector's own (`client.marks.js`), so every DSH with the connector shows them.

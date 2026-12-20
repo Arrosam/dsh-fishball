@@ -59,15 +59,56 @@ export const UI_CODE = Object.freeze({
   noteTooLarge: CALL_CODE.limitExceeded,
   /** Declared by the notify tool (K2 `codes`): the message is empty after trimming. */
   messageEmpty: 'message-empty',
+  /** Declared by the identity tool (K2 `codes`): the icon is outside the whitelist (UI_ICON). */
+  invalidIcon: 'invalid-icon',
+  /** Declared by the identity tool: its `revision` is lower than the one stored for the caller; nothing changed. */
+  stale: 'stale',
 })
 
 /** R-FN-01: a notify message is 1–4000 code points after trimming (fold-notify's `NOTIFY.maxChars`). */
 export const NOTIFY = Object.freeze({ maxChars: 4000 })
 
 /**
+ * The identity tool's icon (amenities/taskboard/docs/project-icon.md, "Stored / published shape"):
+ * `{drawnIcon: {viewBox: [minX, minY, size, size], shapes: [{tag, attrs}]}, iconColor, revision}`. The
+ * calling Fishball canonicalised it; the connector still holds it to this whitelist (icon.js), since
+ * the browser creates SVG nodes from it. The browser shell (ui/src/client/client.shell.js `DRAWN`)
+ * restates it, as a classic chunk imports no package module: change both together.
+ * - `keys`: each record's exact keys; `geometry`: each tag's required and optional geometry;
+ * - `paint`: the paint attributes every shape carries (`required`) or may carry;
+ * - `value`: an attribute's keyword list or character pattern; any other attribute is a number
+ *   (`number`). Canonical numbers are JS String(Number) output, so an exponent may carry `+`;
+ * - `colors`: the palette keys (`iconColor` is one of them or null).
+ */
+export const UI_ICON = Object.freeze({
+  keys: Object.freeze({ icon: Object.freeze(['drawnIcon', 'iconColor', 'revision']), drawnIcon: Object.freeze(['viewBox', 'shapes']), shape: Object.freeze(['tag', 'attrs']) }),
+  viewBoxLength: 4,
+  size: Object.freeze({ min: 1, max: 512 }),
+  shapes: Object.freeze({ min: 1, max: 64 }),
+  geometry: Object.freeze({
+    path: Object.freeze({ required: Object.freeze(['d']) }),
+    circle: Object.freeze({ required: Object.freeze(['cx', 'cy', 'r']) }),
+    rect: Object.freeze({ required: Object.freeze(['x', 'y', 'width', 'height']), optional: Object.freeze(['rx', 'ry']) }),
+    line: Object.freeze({ required: Object.freeze(['x1', 'y1', 'x2', 'y2']) }),
+    polyline: Object.freeze({ required: Object.freeze(['points']) }),
+    polygon: Object.freeze({ required: Object.freeze(['points']) }),
+  }),
+  paint: Object.freeze({ required: Object.freeze(['fill', 'stroke']), optional: Object.freeze(['stroke-width', 'stroke-linecap', 'stroke-linejoin', 'fill-rule']) }),
+  value: Object.freeze({
+    fill: Object.freeze(['currentColor', 'none']), stroke: Object.freeze(['currentColor', 'none']),
+    'stroke-linecap': Object.freeze(['butt', 'round', 'square']), 'stroke-linejoin': Object.freeze(['miter', 'round', 'bevel']),
+    'fill-rule': Object.freeze(['nonzero', 'evenodd']),
+    d: /^[0-9+\-.eE ,MmLlHhVvCcSsQqTtAaZz]+$/, points: /^[0-9+\-.eE ,]+$/,
+  }),
+  number: /^[0-9+\-.eE]+$/,
+  colors: Object.freeze(['blue', 'amber', 'violet', 'mint']),
+})
+
+/**
  * The tools embed-UI declares through the contribution service (R-EXT-13). The local names are
  * embed-UI's; the namespace comes from the caller (`dsh-connector-ui`, K2's alias `embed-ui`), so
- * the public names are `embed-ui.notify`, `embed-ui.attention.signal`, `embed-ui.attention.state`.
+ * the public names are `embed-ui.notify`, `embed-ui.attention.signal`, `embed-ui.attention.state`
+ * and `embed-ui.identity.set` (main's self-drawn icon, which Fishball's core offers; never its model).
  * The descriptions are model-facing text; fold-notify's own notify wording is kept where it still
  * applies (REMOVE-FN: "its notify text and limits move to C-UI-BACKEND's constants").
  */
@@ -89,6 +130,12 @@ export const UI_TOOL = Object.freeze({
     name: 'attention.state',
     title: 'Read the fish light',
     description: 'Read the attention latch: count 0 or 1, and whether it is important.',
+  }),
+  identity: Object.freeze({
+    name: 'identity.set',
+    title: 'Set your icon',
+    description: 'Set or clear the self-drawn icon this DSH draws for you, the calling agent, in place of the fish. icon is {drawnIcon: {viewBox, shapes}, iconColor, revision} in Fishball\'s canonical form, or null to clear it. A revision lower than the one stored is refused as stale; the same revision changes nothing.',
+    icon: 'The canonical icon {drawnIcon, iconColor, revision}, or null to clear it.',
   }),
 })
 
