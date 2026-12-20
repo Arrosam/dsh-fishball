@@ -27,7 +27,7 @@ function normalised(value) {
   if (!isRecord(value) || Object.keys(value).some((key) => !MAIN_ICON.fields.includes(key))) return undefined
   const { drawnIcon, iconColor = null, iconRevision } = value
   if (drawnIcon === undefined || drawnIcon === null) return null
-  if (!isDrawnIcon(drawnIcon) || (iconColor !== null && typeof iconColor !== 'string') || !isRevision(iconRevision)) return undefined
+  if (!isDrawnIcon(drawnIcon) || (iconColor !== null && !MAIN_ICON.colors.includes(iconColor)) || !isRevision(iconRevision)) return undefined
   // A copy, so a caller that changes its object later never changes what core reports or offers.
   return Object.freeze({ drawnIcon: structuredClone(drawnIcon), iconColor, iconRevision })
 }

@@ -87,9 +87,10 @@ export const UI_ICON = Object.freeze({
   shapes: Object.freeze({ min: 1, max: 64 }),
   geometry: Object.freeze({
     path: Object.freeze({ required: Object.freeze(['d']) }),
-    circle: Object.freeze({ required: Object.freeze(['cx', 'cy', 'r']) }),
-    rect: Object.freeze({ required: Object.freeze(['x', 'y', 'width', 'height']), optional: Object.freeze(['rx', 'ry']) }),
-    line: Object.freeze({ required: Object.freeze(['x1', 'y1', 'x2', 'y2']) }),
+    // As the taskboard requires them (src/constants/projects.js PROJECT_DRAWN.required): the rest default as SVG does.
+    circle: Object.freeze({ required: Object.freeze(['r']), optional: Object.freeze(['cx', 'cy']) }),
+    rect: Object.freeze({ required: Object.freeze(['width', 'height']), optional: Object.freeze(['x', 'y', 'rx', 'ry']) }),
+    line: Object.freeze({ required: Object.freeze([]), optional: Object.freeze(['x1', 'y1', 'x2', 'y2']) }),
     polyline: Object.freeze({ required: Object.freeze(['points']) }),
     polygon: Object.freeze({ required: Object.freeze(['points']) }),
   }),
@@ -101,6 +102,8 @@ export const UI_ICON = Object.freeze({
     d: /^[0-9+\-.eE ,MmLlHhVvCcSsQqTtAaZz]+$/, points: /^[0-9+\-.eE ,]+$/,
   }),
   number: /^[0-9+\-.eE]+$/,
+  /** One attribute value is never longer than the whole SVG text the taskboard accepts (PROJECT_DRAWN.maxBytes). */
+  maxValueChars: 16384,
   colors: Object.freeze(['blue', 'amber', 'violet', 'mint']),
 })
 

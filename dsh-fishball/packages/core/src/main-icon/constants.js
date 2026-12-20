@@ -10,4 +10,6 @@ export const MAIN_ICON = Object.freeze({
   fields: Object.freeze(['drawnIcon', 'iconColor', 'iconRevision']),
   /** A drawn icon's `viewBox`: `[minX, minY, size, size]`. */
   viewBoxLength: 4,
+  /** The palette keys (the taskboard's PROJECT_DRAWN.colors): an unknown colour would be refused by every connector. */
+  colors: Object.freeze(['blue', 'amber', 'violet', 'mint']),
 })

@@ -50,6 +50,8 @@ export function createUiState({ handover, pairs, windows, quickAccess, changed }
   let notice = null
   /** principal key → its frozen icon `{drawnIcon, iconColor, revision}` (the module header's Icons). */
   const icons = new Map()
+  /** Each principal's last cleared revision (setIcon's floor after a clear). */
+  const cleared = new Map()
   /** Applies a change. It publishes only if something changed, so a no-op sends no frame. */
   function update(nextLatch, nextNotice) {
     const same = nextLatch.count === latch.count && nextLatch.important === latch.important && nextNotice === notice
@@ -85,11 +87,15 @@ export function createUiState({ handover, pairs, windows, quickAccess, changed }
     setIcon(principalKey, icon) {
       const stored = icons.get(principalKey)
       if (icon === null) {
+        // The cleared icon's revision stays as a floor, so an older icon arriving after the clear is still stale.
+        if (stored !== undefined) cleared.set(principalKey, stored.revision)
         if (icons.delete(principalKey)) changed()
         return ICON_SET
       }
-      if (stored !== undefined && icon.revision < stored.revision) return ICON_STALE
+      const floor = stored?.revision ?? cleared.get(principalKey)
+      if (floor !== undefined && icon.revision < floor) return ICON_STALE
       if (stored !== undefined && icon.revision === stored.revision) return ICON_SET
+      cleared.delete(principalKey)
       icons.set(principalKey, Object.freeze({ drawnIcon: structuredClone(icon.drawnIcon), iconColor: icon.iconColor, revision: icon.revision }))
       changed()
       return ICON_SET

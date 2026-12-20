@@ -14,8 +14,9 @@ import { CODE } from './constants/transitions.js'
 import { isRecord, refusal } from './input.js'
 
 const badSvg = () => { throw refusal(CODE.invalidSvg, DRAWN.fields.svg) }
-const NUMBER = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y
-const WHOLE_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/
+// `\d+(?:\.\d*)?`, not `\d+\.?\d*`: the latter backtracks quadratically on a long digit run that fails to match.
+const NUMBER = /[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/y
+const WHOLE_NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/
 const SEPARATOR = /[\s,]*/y
 const LIST_SEPARATOR = /[\s,]+/
 const SPACE = /\s*/y
@@ -157,7 +158,8 @@ function elementAt(text, at) {
   const open = matchAt(OPEN, text, at)
   if (open === null) badSvg()
   let cursor = at + open[0].length
-  const attrs = {}
+  // A null-prototype map, so an attribute named __proto__ is kept (and then refused) like any other unknown name.
+  const attrs = Object.create(null)
   for (let found = matchAt(ATTRIBUTE, text, cursor); found !== null; found = matchAt(ATTRIBUTE, text, cursor)) {
     if (Object.hasOwn(attrs, found[1])) badSvg()
     attrs[found[1]] = found[2] ?? found[3]

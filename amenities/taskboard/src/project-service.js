@@ -406,7 +406,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     const color = args.color === undefined ? undefined : projectIconColor(args.color)
     const forbidden = () => refusal(CODE.iconForbidden)
     const liveCaller = (project) => (scope.role === HOST.role.main
-      ? core()?.manager?.sessionId?.() === sessionId
+      ? nonblank(sessionId) && core()?.manager?.sessionId?.() === sessionId
       : nonblank(sessionId) && project.projectSessionId === sessionId)
     let written
     try {

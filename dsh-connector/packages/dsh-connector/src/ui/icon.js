@@ -12,7 +12,7 @@ const hasKeys = (record, keys) => isRecord(record) && Object.keys(record).length
 
 function allowedValue(name, value) {
   const rule = Object.hasOwn(UI_ICON.value, name) ? UI_ICON.value[name] : UI_ICON.number
-  return typeof value === 'string' && (Array.isArray(rule) ? rule.includes(value) : rule.test(value))
+  return typeof value === 'string' && value.length <= UI_ICON.maxValueChars && (Array.isArray(rule) ? rule.includes(value) : rule.test(value))
 }
 
 function validShape(shape) {
