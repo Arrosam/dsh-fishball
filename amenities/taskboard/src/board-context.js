@@ -183,7 +183,10 @@ function followUp({ wakes, facts }, task, key, units, address) {
   if (key === undefined || units.length === 0) return
   const noticeId = FACT.repeat(key, task.id)
   for (const { id } of units) {
-    wakes[id].pendingKey = noticeId
+    // An interrupted turn's notice to the Project session only supersedes the unit's queued copies (`latest`): it is not
+    // the task lane's pending delivery, so a task move that withdraws it, or its settlement on another lane, never
+    // leaves the unit a pendingKey nothing clears (which would also suppress S05 restart recovery).
+    if (address.interrupted !== true) wakes[id].pendingKey = noticeId
     wakes[id].latest = noticeId
   }
   facts[noticeId] = { noticeId, taskIds: [task.id], wake: true, turn: key, units, ...address }
@@ -490,7 +493,9 @@ function projection(doc, { stateOf, held, stopping }, available) {
         if (unit.block?.id !== ref.blockId || unit.block.unlockedAt != null) continue
       } else if (!edge || prior?.edge !== edge || answered(own)) continue
       // A later follow-up replaces the same unit in an older queued prompt.
-      if (!ref.blockId && task.status !== STATUS.watching && prior?.latest && prior.latest !== key) continue
+      // A watching task's fire notice keeps its own validity (watchNoticeCurrent), but its turn follow-ups, including an
+      // interrupted one sent to the Project session, are superseded by a later one like any other task's.
+      if (!ref.blockId && (task.status !== STATUS.watching || ref.turn !== undefined) && prior?.latest && prior.latest !== key) continue
       valid = true
       if (holds.has(id) || !canRemind(unit, own)) continue
       if (ref.blockId || eligible(task, unit, own, prior.owner)) units.push(unit)

@@ -12,7 +12,7 @@ import { TASK_START_TEXT as START } from './constants/transitions.js'
 import { isWatching, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { HOOK } from './blocks.js'
 import { REVIEW } from './reviews.js'
-import { allowedTargets, transitionRefusal } from './rules.js'
+import { allowedTargets, followsSteps, transitionRefusal } from './rules.js'
 import { firedWatch, unarmedWatching } from './watches.js'
 import { anyIn, runsProcedure, unitSessions, unitsOf } from './tasks.js'
 import { currentSteps, isComplete, runOf } from './procedures.js'
@@ -97,7 +97,10 @@ export const WAKE_TEXT = Object.freeze({
    * Session ended its last turn `interrupted` (owner decision, 2026-12-20): that Session is idle and nothing else
    * wakes it, so the manager decides. Options are spelled out here, as a context entry carries none.
    */
-  taskInterrupted: (task) => `its own task session ${task.taskSessionId} ended its last turn abnormally (an error, a blocked step, or a cancel by a parent or hook) and is now idle; nothing else will wake it. Decide: resume it with ${TOOL.append} {id, text} saying what to do next (it wakes that session); if it keeps failing, ask the owner with an ${HOST.askUser} card; or ${TOOL.update} it to "${STATUS.blocked}" with a hook, or to "${STATUS.dropped}" if it is no longer wanted.`,
+  taskInterrupted: (task) => `its own task session ${task.taskSessionId} ended its last turn abnormally (an error, a blocked step, or a cancel by a parent or hook) and is now idle; nothing else will wake it. Decide: resume it with ${TOOL.append} {id, text} saying what to do next (it wakes that session); if it keeps failing, ask the owner with an ${HOST.askUser} card; `
+    + (isWatching(task) ? `or ${TOOL.update} it to "${STATUS.dropped}" if it is no longer wanted.`
+      : followsSteps(task) ? `or block the stuck step with ${TOOL.step} action "block" and a hook, or ${TOOL.update} the task to "${STATUS.dropped}" if it is no longer wanted.`
+        : `or ${TOOL.update} it to "${STATUS.blocked}" with a hook, or to "${STATUS.dropped}" if it is no longer wanted.`),
   /** PS1 move destination fact: names the moved task and its Project ids so the destination manager can read the card. */
   moved: (task, fromProjectId) => `Task board: task ${task.id} ${JSON.stringify(task.title)} moved from Project ${JSON.stringify(fromProjectId)} into Project ${JSON.stringify(task.project_id)}. Read its card and take over its management.`,
 })
