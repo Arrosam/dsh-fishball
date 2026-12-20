@@ -374,7 +374,9 @@ window.__ModuleLoader__.load({
         /** A child screen's frame: Back (to `to`, the place it was opened from, as it was left), its directory and lines. */
         const child = (to, trail) => ({ t, back: { label: t('back'), onClick: () => go(to, true) }, trail, focus: true, lines })
         if (screen === BOARD.screen.settings) return framed(h(Settings, { key: screen, t, board, write, frame: child(BOARD.screen.board, trailTo(BOARD.home)) }))
-        const openDraft = (item) => { setDraft(draftOf(item)); go(BOARD.screen.editor) }
+        // A draft belongs to the library it is opened from: a fallen-back library (its location left the scope) hands
+        // its root location on, so the editor is in scope and not closed as soon as it opens.
+        const openDraft = (item) => { setProcedureScope(libraryScope); setDraft(draftOf(item)); go(BOARD.screen.editor) }
         const libraryTitle = t(libraryScope === BOARD.home ? 'globalProcedures' : 'procedures')
         if (screen === BOARD.screen.procedures) {
           return framed(h(ProcedureLibrary, { key: screen, t, board, forest, scope: libraryScope, title: libraryTitle, open: openDraft, frame: child(BOARD.screen.board, trailTo(libraryScope)) }))

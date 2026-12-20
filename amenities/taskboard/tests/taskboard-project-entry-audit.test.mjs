@@ -215,15 +215,13 @@ export function registerProjectEntryAudit() {
     assert.deepEqual(procIds(tab), [PROC.global.id], 'only the global procedure')
   })
 
-  // Known defect (reported to the lead): after the fallback, New in the root's library closes its own draft at once
-  // with the not-saved line, so New never reaches the root's scope. Kept as a todo so it runs and reports without
-  // failing the package until the client is fixed; drop the todo option then.
+  // After a fallback, New in the root's library opens a draft in the root's scope (not closed as out of scope).
   const FALLBACKS = [
     ['Alpha\'s session, Kid moved under Beta', async (c) => { const tab = await atKidOnAlpha(c); await openLibrary(tab); await tab.deliver(movedKid(tab, beta)); return tab }, alpha.id],
     ['main, Kid deleted', async (c) => { const { tab } = await mainTab(c); await tab.openProject(kid.id); await openLibrary(tab); await tab.deliver(frameOf(ALL.filter((p) => p !== kid), [], Object.values(PROC).filter((p) => p !== PROC.kid))); return tab }, null],
   ]
   for (const [label, reach, scope] of FALLBACKS) {
-    caseTest('PTE-AU-11', label, 'R2 ST (' + label + '): in the fallback library, New opens the editor (no not-saved line) and Save creates in ' + (scope ?? 'the global scope'), { todo: 'client defect: New after a library fallback closes its draft at once (reported)' }, async (c) => {
+    caseTest('PTE-AU-11', label, 'R2 ST (' + label + '): in the fallback library, New opens the editor (no not-saved line) and Save creates in ' + (scope ?? 'the global scope'), {}, async (c) => {
       const tab = await reach(c)
       assert.equal(await newScope(tab), scope, 'New creates in the fallback scope')
       assert.ok(!alerts(tab).includes(AU.copy.draftLeft), 'no not-saved line: ' + show(alerts(tab)))
