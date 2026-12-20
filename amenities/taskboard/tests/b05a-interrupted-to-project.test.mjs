@@ -23,11 +23,30 @@
  *   own lane as before (B05). A task-lane follow-up still queued when the interrupted turn end arrives turns obsolete:
  *   the Project fact takes over the unit's latest key.
  *
+ * Code-review requirements (owner-approved feature, 2026-12-20), restated:
+ * - RV1 A bound WATCHING task (kind watching, status watching, bound to its own Session) has its turn follow-ups
+ *   superseded like any task's: a queued, undelivered completed-turn nudge on its own lane turns obsolete once an
+ *   interrupted turn end routes the Project follow-up; conversely a still-queued Project interrupted follow-up turns
+ *   obsolete once a later completed turn end of the task Session produces a newer follow-up (the reverse direction is
+ *   also checked for a plain work task). The watch fire notice keeps its own rules (no new assertion here).
+ * - RV2 After the interrupted turn end alone, the task's wake record has latest = the Project fact's key but its
+ *   pendingKey is not that key (the Project notice is not the task lane's pending delivery). Moving the task to Project
+ *   B while that follow-up is still queued for Project A leaves no pendingKey naming the withdrawn fact (undefined, or a
+ *   fact still in the stored facts), and Project A never receives the old follow-up. After the move and a restart with
+ *   an eligible task and a quiet lane (taskRecovery true), one recovery follow-up reaches the task's own lane.
+ * - RV3 The interrupted follow-up's entry for the task (its own line(s); the shared head and tail are not counted)
+ *   offers, per kind: plain work task: taskboard_append, ask_user, taskboard_update to "blocked" with a hook, "dropped";
+ *   work task with an open procedure step: taskboard_append, ask_user, taskboard_step action "block", "dropped" and not
+ *   taskboard_update to "blocked"; watching task: taskboard_append, ask_user, "dropped" and no blocked offer.
+ *
  * Techniques: decision tables (Project Default / non-Default × outcome completed / interrupted / stopped / teardown ×
  * repaired × sessionId own / foreign; turn-end owner task / main / Project session), equivalence partitions (worker
  * state running / waiting / unknown / idle; task status; block kind; board pause / task Stop latch), boundary values
  * (1, 2, 3 consecutive interrupted turn ends; the same seq observed again), state transitions (completed nudge queued
- * → interrupted: nudge obsolete, Project fact latest → Project fact admitted → completed: nudge on the task lane again).
+ * → interrupted: nudge obsolete, Project fact latest → Project fact admitted → completed: nudge on the task lane again;
+ * RV1 both supersession directions for a watching task; RV2 Project fact queued for A → move to B → restart → recovery
+ * on the task lane), decision table RV3 (task kind plain work / work with an open procedure step / watching × offered
+ * tool or status present / absent), equivalence partitions RV1 (task kind work / watching).
  *
  * Levels: unit. Routing cases use the TB2b world (real store, service, scheduler and source view; core faked at the
  * published boundary, recording enqueueForProject per Project with the p_default → main target, enqueueForTask and
@@ -39,11 +58,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { WAKE_ORIGIN, wakeClassOf, wakeSource } from 'fishball-shared/wake-source'
-import { TB2B, json, openTb2b } from './tb2b/world.mjs'
+import { TB2B, docWithProjects, json, openTb2b } from './tb2b/world.mjs'
 import { LANE, LANE_DATA, laneWorld, iso, show } from './task-lane/world.mjs'
-import { BLOCK, REVIEW, START, STATUS } from './v4-support.mjs'
+import { ids } from './unit/scheduler.mjs'
+import { seedLegacyWatching } from './watch-seed.mjs'
+import { BLOCK, KIND, PROCEDURE, REVIEW, START, STATUS, stepsOf } from './v4-support.mjs'
 
 const A = TB2B.project.a.id
+const B = TB2B.project.b.id
 const P_DEFAULT = TB2B.defaultProject
 
 /** The requirement's published names (R1–R4). */
@@ -56,7 +78,11 @@ const B05A = Object.freeze({
   tools: Object.freeze({ append: 'taskboard_append', ask: 'ask_user', update: 'taskboard_update' }),
   statuses: Object.freeze([STATUS.blocked, STATUS.dropped]),
   words: Object.freeze({ abnormal: /abnormal/i, idle: /idle/i, hook: /hook/i }),
+  /** RV3: a procedure task's step tool and its block action. */
+  step: Object.freeze({ tool: 'taskboard_step', block: 'block' }),
 })
+/** A status or action as the board's text offers it: quoted. */
+const quoted = (name) => '"' + name + '"'
 /** Test data only. */
 const DATA = Object.freeze({
   repeats: 3,
@@ -65,6 +91,8 @@ const DATA = Object.freeze({
   foreign: 'session-fbtest-b05a-foreign',
   laneHookMs: 120_000,
   owner: 'fbtest b05a owner words',
+  watchNote: 'fbtest b05a watch note',
+  procedure: PROCEDURE([['fbtest b05a step']]),
 })
 
 // ------------------------------------------------------------------------------------------------- TB2b harness
@@ -105,9 +133,14 @@ function turnEnds(w) {
  * A bound, in_progress task in `projectId` with no worker whose first notice its own Session already took (settled
  * admitted): eligible for follow-up at its own turn ends. `scene` ({w, turnEnd}) adds it to an existing world.
  */
-async function boundTask(t, projectId, label, scene) {
+async function boundTask(t, projectId, label, scene, extra) {
   const w = scene?.w ?? await openTb2b(t)
-  const taskId = await w.add(projectId, TB2B.title(label))
+  const taskId = await w.add(projectId, TB2B.title(label), extra)
+  return bindTold(w, taskId, label, scene)
+}
+
+/** Binds stored task taskId to its own Session and settles admitted the first notice that Session was told. */
+async function bindTold(w, taskId, label, scene) {
   const sessionId = await w.bindTask(taskId, TB2B.taskSession(label))
   await w.tick()
   const told = w.laneOf(taskId).filter((record) => record.wake === true)
@@ -298,6 +331,164 @@ test('B05a-6 (ST nudge queued → interrupted → Project fact admitted → comp
   assert.deepEqual(projectAbout(s, taskId), [], 'the completed turn end puts nothing on the Project lane: ' + showTb(s))
   assert.deepEqual(mainAbout(s, taskId), [], 'nor on main: ' + showTb(s))
 })
+
+// ------------------------------------------------------------------------------- RV1: watching task supersession
+
+/**
+ * A bound, unarmed WATCHING task in Project A (kind watching, status watching): seeded as a stored card (taskboard_add
+ * needs a scheduled watch now; watch-seed.mjs builds the card through the board's own work add), then bound to its own
+ * Session, whose first notice is settled admitted (as boundTask does for a work task).
+ */
+async function boundWatching(t, label) {
+  let n = 0
+  const seeded = seedLegacyWatching(docWithProjects(), { title: TB2B.title(label), note: DATA.watchNote }, { at: START, newId: (prefix) => prefix + 'fbtest-b05a-' + (++n), project: A })
+  const w = await openTb2b(t, { doc: seeded.doc })
+  const scene = await bindTold(w, seeded.task.id, label)
+  const card = w.task(scene.taskId)
+  assert.deepEqual([card.kind, card.status, card.project_id, card.taskSessionId], [KIND.watching, STATUS.watching, A, scene.sessionId], 'precondition: a bound watching task in Project A: ' + json(card))
+  return scene
+}
+/** The Project-lane record of a fact by key (the harness's core-side store). */
+const projectRecordOf = (w, key) => [...w.projectRecords.values()].find((record) => record.key === key)
+
+test('RV1-1 (ST watching: completed nudge queued → interrupted): the queued task-lane nudge of a bound watching task turns obsolete and the interrupted Project fact becomes the unit\'s latest and reaches Project A', async (t) => {
+  const { w, taskId, sessionId, turnEnd } = await boundWatching(t, 'rv1 watch forward')
+  let m = w.mark()
+  await turnEnd({ sessionId, taskId, outcome: B05A.outcome.completed })
+  const queued = w.since(m).laneRecords.filter((record) => record.delivery?.taskId === taskId && record.wake === true)
+  assert.equal(queued.length, 1, 'precondition: a completed turn end queued one nudge on the watching task\'s lane: ' + json(w.since(m).laneRecords))
+  assert.deepEqual([w.isCurrent(queued[0]), w.isObsolete(queued[0])], [true, false], 'precondition: the nudge is current and undelivered')
+  m = w.mark()
+  await turnEnd({ sessionId, taskId, outcome: B05A.outcome.interrupted })
+  const s = w.since(m)
+  const { event } = oneProjectFollowUp(s, { taskId, projectId: A }, 'watching task interrupted over a queued nudge')
+  assert.deepEqual([w.isCurrent(queued[0]), w.isObsolete(queued[0])], [false, true], 'the queued nudge turned obsolete: ' + json(queued[0]))
+  assert.equal(w.doc().wakes[taskId]?.latest, event.key, 'the Project fact holds the unit\'s latest key: ' + json(w.doc().wakes[taskId]))
+  assert.equal(s.projectHanded.filter((item) => item.key === event.key).length, 1, 'the Project fact reached Project A once: ' + json(s.projectHanded))
+})
+
+for (const [kind, scene] of [
+  [KIND.work, (t) => boundTask(t, A, 'rv1 work reverse')],
+  [KIND.watching, (t) => boundWatching(t, 'rv1 watch reverse')],
+]) {
+  test('RV1-2 (ST ' + kind + ': Project fact queued → completed): a still-queued interrupted Project follow-up turns obsolete once a later completed turn end of the task Session queues a newer nudge on its own lane; Project A never receives the old one', async (t) => {
+    const { w, taskId, sessionId, turnEnd } = await scene(t)
+    w.holdProject(A)
+    let m = w.mark()
+    await turnEnd({ sessionId, taskId, outcome: B05A.outcome.interrupted })
+    const { event } = oneProjectFollowUp(w.since(m), { taskId, projectId: A }, kind + ' interrupted, Project A held')
+    const record = projectRecordOf(w, event.key)
+    assert.ok(record, 'precondition: the Project fact is stored core-side: ' + json([...w.projectRecords.keys()]))
+    assert.deepEqual([w.isCurrent(record), w.isObsolete(record)], [true, false], 'precondition: the held Project fact is current and undelivered')
+    m = w.mark()
+    await turnEnd({ sessionId, taskId, outcome: B05A.outcome.completed })
+    const s = w.since(m)
+    const nudges = laneAbout(s, taskId).filter((e) => e.wake === true)
+    assert.equal(nudges.length, 1, 'the completed turn end queued one nudge on the task\'s own lane: ' + showTb(s))
+    assert.notEqual(nudges[0].key, event.key, 'a newer fact: ' + json(nudges[0]))
+    assert.deepEqual([w.isCurrent(record), w.isObsolete(record)], [false, true], 'the queued Project fact turned obsolete: ' + json(record))
+    assert.equal(w.doc().wakes[taskId]?.latest, nudges[0].key, 'the nudge holds the unit\'s latest key: ' + json(w.doc().wakes[taskId]))
+    w.holdProject(A, false)
+    await w.tick()
+    assert.deepEqual(w.projectHanded.filter((item) => item.key === event.key), [], 'Project A never receives the superseded follow-up: ' + json(w.projectHanded))
+  })
+}
+
+// ------------------------------------------------------------------------------ RV2: a move does not strand recovery
+
+test('RV2 (ST Project fact queued for A → move to B → restart): latest names the Project fact but pendingKey never does; after the move no pendingKey names the withdrawn fact and Project A never receives it; after a restart one recovery follow-up reaches the task\'s own lane', async (t) => {
+  // Production ids are never reissued across a restart; both worlds share one generator.
+  const newId = ids()
+  const { w, taskId, sessionId, turnEnd } = await boundTask(t, A, 'rv2 move', { w: await openTb2b(t, { newId }) })
+  w.holdProject(A)
+  const m = w.mark()
+  await turnEnd({ sessionId, taskId, outcome: B05A.outcome.interrupted })
+  const { event } = oneProjectFollowUp(w.since(m), { taskId, projectId: A }, 'interrupted, Project A held')
+  const record = projectRecordOf(w, event.key)
+  assert.ok(record, 'precondition: the Project fact is stored core-side: ' + json([...w.projectRecords.keys()]))
+  const before = w.doc().wakes[taskId]
+  assert.equal(before?.latest, event.key, 'after the interrupted turn end alone, latest is the Project fact: ' + json(before))
+  assert.notEqual(before?.pendingKey, event.key, 'after the interrupted turn end alone, pendingKey is not the Project fact: ' + json(before))
+
+  await w.update({ id: taskId, project_id: B })
+  assert.equal(w.task(taskId).project_id, B, 'precondition: the task moved to Project B')
+  const after = w.doc().wakes[taskId]
+  const facts = json(w.doc().facts ?? {})
+  assert.notEqual(after?.pendingKey, event.key, 'after the move, pendingKey does not name the withdrawn Project fact: ' + json(after))
+  assert.ok(after?.pendingKey === undefined || facts.includes(json(after.pendingKey).slice(1, -1)), 'after the move, pendingKey is undefined or names a stored fact: ' + json(after) + ' facts ' + facts)
+  assert.equal(w.isCurrent(record), false, 'the old Project A follow-up is no longer current: ' + json(record))
+  w.holdProject(A, false)
+  await w.tick()
+  const handed = w.since(m).projectHanded
+  assert.deepEqual(handed.filter((item) => item.key === event.key || (item.projectId === A && item.taskId === taskId)), [], 'Project A never receives the old follow-up (nor anything else for the task) since the interrupted turn end: ' + json(handed))
+
+  const snap = w.snapshot()
+  w.dispose()
+  const second = await openTb2b(t, { doc: snap, taskRecovery: () => true, newId })
+  const m2 = second.mark()
+  await second.tick()
+  await second.flush()
+  const s = second.since(m2)
+  const recovered = laneAbout(s, taskId).filter((e) => e.wake === true)
+  assert.equal(recovered.length, 1, 'after the restart one recovery follow-up on the task\'s own lane: ' + showTb(s))
+  const [laneRecord] = s.laneRecords.filter((item) => item.key === recovered[0].key)
+  assert.equal(laneRecord?.target?.sessionId, sessionId, 'addressed to the task\'s own Session: ' + json(laneRecord))
+  assert.deepEqual(projectAbout(s, taskId), [], 'nothing on a Project lane for the task: ' + showTb(s))
+  assert.deepEqual(mainAbout(s, taskId), [], 'nothing to main: ' + showTb(s))
+})
+
+// --------------------------------------------------------------------------- RV3: Project-facing text per task kind
+
+/** The task's own entry in a presented notice: the line naming the task id and the indented lines under it. */
+function entryOf(text, taskId) {
+  const lines = text.split('\n')
+  const at = lines.findIndex((line) => line.includes(taskId))
+  if (at < 0) return ''
+  const end = lines.findIndex((line, i) => i > at && !/^\s/.test(line))
+  return lines.slice(at, end < 0 ? lines.length : end).join('\n')
+}
+
+for (const { label, scene, offers, never } of [
+  {
+    label: 'plain work task',
+    scene: (t) => boundTask(t, A, 'rv3 plain'),
+    offers: [B05A.tools.append, B05A.tools.ask, B05A.tools.update, quoted(STATUS.blocked), quoted(STATUS.dropped)],
+    never: [],
+  },
+  {
+    label: 'work task with an open procedure step',
+    scene: async (t) => {
+      const scene = await boundTask(t, A, 'rv3 procedure', undefined, { procedure: DATA.procedure })
+      const steps = stepsOf(scene.w.task(scene.taskId))
+      assert.ok(steps.some((step) => step.status === STATUS.inProgress), 'precondition: a procedure step is open: ' + json(scene.w.task(scene.taskId).procedure))
+      return scene
+    },
+    offers: [B05A.tools.append, B05A.tools.ask, B05A.step.tool, quoted(B05A.step.block), quoted(STATUS.dropped)],
+    never: [quoted(STATUS.blocked)],
+  },
+  {
+    label: 'watching task',
+    scene: (t) => boundWatching(t, 'rv3 watching'),
+    offers: [B05A.tools.append, B05A.tools.ask, quoted(STATUS.dropped)],
+    never: [quoted(STATUS.blocked), B05A.step.tool, quoted(B05A.step.block)],
+  },
+]) {
+  test('RV3 (DT ' + label + '): the interrupted follow-up\'s entry for the task offers ' + offers.join(', ') + (never.length ? ' and never ' + never.join(', ') : ''), async (t) => {
+    const { w, taskId, sessionId, turnEnd } = await scene(t)
+    const m = w.mark()
+    await turnEnd({ sessionId, taskId, outcome: B05A.outcome.interrupted })
+    const s = w.since(m)
+    const { event } = oneProjectFollowUp(s, { taskId, projectId: A }, label)
+    const [handed] = s.projectHanded.filter((item) => item.key === event.key)
+    assert.ok(handed, 'precondition: handed to Project A: ' + json(s.projectHanded))
+    const entry = entryOf(handed.text, taskId)
+    assert.ok(entry.includes(sessionId), 'precondition: the entry names the task\'s own session: ' + handed.text)
+    assert.match(entry, B05A.words.abnormal, 'says its last turn ended abnormally: ' + entry)
+    for (const item of offers) assert.ok(entry.includes(item), label + ' offers ' + item + ': ' + entry)
+    for (const item of never) assert.ok(!entry.includes(item), label + ' never offers ' + item + ': ' + entry)
+    if (offers.includes(quoted(STATUS.blocked))) assert.match(entry, B05A.words.hook, 'blocked with a hook: ' + entry)
+  })
+}
 
 // --------------------------------------------------------------------- R4: eligibility gates (task-lane world)
 
