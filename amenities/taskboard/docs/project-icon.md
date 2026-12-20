@@ -19,7 +19,8 @@ This file is the implementation contract shared by the taskboard, core, fishball
 - Permission: the calling agent must be the setup's agent; the Project must exist, not be claimed by a deletion, and (Project role) its stored `projectSessionId` must still be the caller's session. Otherwise `forbidden`.
 
 ## SVG rules (server, strict)
-- UTF-8 ≤ 16384 bytes (`too_large`). One `<svg>` root, optional leading `<?xml …?>` declaration; no DOCTYPE, entity, comment, CDATA, processing instruction or non-whitespace text.
+- UTF-8 ≤ 16384 bytes (`too_large`). One `<svg>` root, optional leading XML declaration in its own grammar only (`<?xml version="1.n"` then optional `encoding="name"`, optional
+  `standalone="yes|no"`, in that order, `?>`); no DOCTYPE, entity, comment, CDATA, processing instruction or non-whitespace text.
 - Root attributes: `xmlns` (only `http://www.w3.org/2000/svg`), `viewBox` (required; 4 finite numbers, width = height in 1–512), optional `width`/`height` (finite, 1–512), and the paint attributes.
 - Children: flat `path | circle | rect | line | polyline | polygon` only (no nesting), 1–64 of them, ≤ 512 path segments and
   polyline/polygon points in total (one cap; `invalid_svg`).

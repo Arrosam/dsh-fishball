@@ -33,6 +33,8 @@ export const PROJECT_DRAWN = Object.freeze({
   root: 'svg',
   namespace: Object.freeze({ attribute: 'xmlns', value: 'http://www.w3.org/2000/svg' }),
   viewBox: 'viewBox',
+  /** `[minX, minY, width, height]`. */
+  viewBoxLength: 4,
   /** Optional root display sizes: checked like the viewBox side, never stored (each seat sizes the icon). */
   size: Object.freeze(['width', 'height']),
   /** Each primitive's geometry attributes; `required` ones must be present, the rest default as SVG does. */
@@ -67,6 +69,7 @@ export const PROJECT_DRAWN = Object.freeze({
   /** Path commands and how many numbers one segment of each takes; arc flags are its 4th and 5th numbers. */
   commands: Object.freeze({ m: 2, l: 2, h: 1, v: 1, c: 6, s: 4, q: 4, t: 2, a: 7, z: 0 }),
   arcFlags: Object.freeze([3, 4]),
+  arc: 'a',
   moveTo: 'm',
   lineTo: 'l',
   colors: Object.freeze(['blue', 'amber', 'violet', 'mint']),

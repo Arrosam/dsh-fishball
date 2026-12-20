@@ -20,7 +20,8 @@ const WHOLE_NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/
 const SEPARATOR = /[\s,]*/y
 const LIST_SEPARATOR = /[\s,]+/
 const SPACE = /\s*/y
-const DECLARATION = /<\?xml(?:\s+[A-Za-z]+\s*=\s*(?:"[^"<&]*"|'[^'<&]*'))*\s*\?>/y
+// The XML declaration's own grammar (XML 1.0 §2.8 XMLDecl): version, then optional encoding and standalone, in that order.
+const DECLARATION = /<\?xml\s+version\s*=\s*(?:"1\.[0-9]+"|'1\.[0-9]+')(?:\s+encoding\s*=\s*(?:"[A-Za-z][A-Za-z0-9._-]*"|'[A-Za-z][A-Za-z0-9._-]*'))?(?:\s+standalone\s*=\s*(?:"(?:yes|no)"|'(?:yes|no)'))?\s*\?>/y
 const OPEN = /<([A-Za-z][A-Za-z0-9]*)/y
 const ATTRIBUTE = /\s+([A-Za-z_][A-Za-z0-9_.:-]*)\s*=\s*(?:"([^"<&]*)"|'([^'<&]*)')/y
 const OPEN_END = /\s*(\/?)>/y
@@ -52,7 +53,7 @@ function numberList(text) {
 /** The viewBox: four finite numbers, a square whose side is within the approved bounds. */
 function viewBoxOf(text) {
   const box = numberList(text)
-  if (box.length !== 4 || box[2] !== box[3] || box[2] < DRAWN.side.min || box[2] > DRAWN.side.max) badSvg()
+  if (box.length !== DRAWN.viewBoxLength || box[2] !== box[3] || box[2] < DRAWN.side.min || box[2] > DRAWN.side.max) badSvg()
   return box
 }
 
@@ -83,7 +84,7 @@ function pathOf(text) {
       const values = []
       for (let index = 0; index < count; index += 1) {
         if (index > 0) at += matchAt(SEPARATOR, text, at)[0].length
-        const pattern = command.toLowerCase() === 'a' && DRAWN.arcFlags.includes(index) ? FLAG : NUMBER
+        const pattern = command.toLowerCase() === DRAWN.arc && DRAWN.arcFlags.includes(index) ? FLAG : NUMBER
         const found = matchAt(pattern, text, at)
         if (found === null) badSvg()
         const value = Number(found[0])
