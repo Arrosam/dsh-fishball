@@ -69,7 +69,12 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   moves the closed tasks to Default. There is deliberately no separate give-up/abnormal-exit failure
   notice (owner decision, 2026-12-20): an error or abnormal exit takes the board's normal follow-up
   path, which can wake the task's own Session if bound, else its owning Project session, once the task
-  is eligible (the manager outcome facts are final-approval completion and owner Drop). Core persona wording
+  is eligible (the manager outcome facts are final-approval completion and owner Drop). One exception
+  (owner decision, 2026-12-20): when a task's own Session ends a turn `interrupted` (an error, a blocked
+  step, a cancel by a parent or hook), that turn end's follow-up goes to the task's owning Project
+  session (Default resolves to main), not back to the task Session, once per such turn end. The owner's
+  Stop, an owner teardown and DSH's synthetic crash-repair turn end after a restart are not routed
+  (restart recovery handles the last). Core persona wording
   still has a pre-CANCEL-IMPL gap (see DESIGN §42.8).
 - **Procedures**: a library (global or per Project, inherited by subprojects) of ordered stages of
   one or more parallel steps. A task copies one when it is added. Each step of the current stage is an

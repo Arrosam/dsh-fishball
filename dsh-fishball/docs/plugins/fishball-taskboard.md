@@ -756,6 +756,21 @@ Project session (Default resolves to main). A task session
 cannot give up its task at all; it can only block itself with a hook. The manager outcome facts are
 final-approval completion and the owner's Drop.
 
+**An interrupted task turn goes to the Project session (owner decision, 2026-12-20).** A task bound to
+its own Session is otherwise followed up only at that Session's completed turn ends, so a turn that ends
+`interrupted` (an error, a blocked step, a cancel by a parent or hook) would leave the task idle with
+nobody woken. At such a turn end the board derives the same follow-up it would at a completed one, but
+addresses it with `managerAddress(task)` to the task's owning Project session (Default resolves to main
+at call time), marked `interrupted: true`, never back to the task Session. Its entry says the task
+Session ended abnormally and is idle; the Project session decides to resume it (`taskboard_append`),
+ask the owner, block or drop it. It is one fact per interrupted turn end, keyed like any turn
+follow-up (`[turn, taskId]`), so a repeated observation adds nothing and a Session that keeps failing
+wakes the Project session once per failed turn, never in a loop of its own. The usual gates apply: a
+paused board, the task's owner Stop latch, a running or unknown worker, an unresolved hook, a pending
+addition or a closed task send nothing. Not routed: the owner's Stop (`stopped`), an owner teardown
+(`teardown`, redelivered by core), and DSH's synthetic crash-repair turn end on resume (core marks it
+`repaired: true`), which core's continuation and restart recovery (S05) handle.
+
 **Current limits.** The Project create path supplies host owner words only; optional brief `attachments`
 remain a stored-shape field not yet wired into create. Core's fixed role personas still contain some
 pre-CANCEL-IMPL/pre-PS1 wording (code copy outside this contract; DESIGN §42.8).
@@ -1383,7 +1398,9 @@ core's shared quiet window. Core waits for idle before starting an automatic tur
 has no separate idle check or timer. See [the wake queue](<../../DESIGN.md#29-one-wake-queue-per-manager-2026-12-14>).
 A task with its own Session (split B05, DESIGN §41; only with `taskSessions: true` or on an already bound
 task) is submitted again only after each completed turn of that Session (core's `boardQueue.onTaskTurnEnd`),
-on its own task lane; main's, a Project's and other tasks' turns never re-submit it. A manager-addressed
+on its own task lane; main's, a Project's and other tasks' turns never re-submit it. A turn of that
+Session that ends `interrupted` is followed up once too, but addressed to the owning Project session
+instead (see "An interrupted task turn goes to the Project session" above). A manager-addressed
 task without its own Session is followed up at its owning manager's completed turn end
 (`boardQueue.onProjectTurnEnd` tagged with `projectId` for a Project session; main's turn end for
 Default): main's turn end never follows up a non-Default task, and a Project session's turn end follows
