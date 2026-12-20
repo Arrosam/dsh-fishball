@@ -7,6 +7,7 @@ import { resolveBlocks } from './blocks.js'
 import { POLL, completePoll, nextPoll, reservePoll, resolveWatches } from './watches.js'
 import { closingJournals, forceHostStatuses } from './tasks.js'
 import { claimOf } from './projects.js'
+import { nextDue } from './stall.js'
 
 /** A watch may unlock a dependent block; both may advance a procedure in this same commit. */
 export function plan(doc, { now, stateOf, held = new Set() }) {
@@ -28,13 +29,15 @@ export function plan(doc, { now, stateOf, held = new Set() }) {
  * retried there, never sent to main. `withdrawProjectTask(projectId, taskId)`: core's idempotent withdrawal of one
  * task's queued Project-lane records after a move; this scheduler also detects committed project_id changes.
  */
-export function createScheduler({ store, stateOf, manager, enqueueForTask, enqueueForProject, withdrawProjectTask, taskRecovery, changed, now, newId, logger, runPoll }) {
+export function createScheduler({ store, stateOf, manager, enqueueForTask, enqueueForProject, withdrawProjectTask, taskRecovery, changed, now, newId, logger, runPoll, language }) {
   let timer
+  // The last plan's deadline, kept for a turn end's reschedule (FIX-WAKELOOP) that runs no plan of its own.
+  let planned
   const holds = new Map()
   let disposed = false
   let runningPoll
   const warn = (error) => logger.warn(SCHEDULE.factFailed, error?.code ?? error?.name)
-  const facts = createBoardFacts({ store, manager, enqueueForTask, enqueueForProject, taskRecovery, changed, stateOf, held: () => holds.keys(), now, newId, warn })
+  const facts = createBoardFacts({ store, manager, enqueueForTask, enqueueForProject, taskRecovery, changed, stateOf, held: () => holds.keys(), now, newId, warn, language })
   // A Project deletion's claimed tasks are held too, also before its close loop takes them (and after
   // a restart until it resumes): the store fences them, so planning them would fail the whole commit.
   const heldTasks = (doc) => {
@@ -111,6 +114,9 @@ export function createScheduler({ store, stateOf, manager, enqueueForTask, enque
     const poll = runPoll && !runningPoll ? nextPoll(doc, heldTasks(doc)) : undefined
     if (poll && poll.watch.dueAt <= now()) void checkPoll(poll)
     else if (poll) nextAt = Math.min(nextAt ?? poll.watch.dueAt, poll.watch.dueAt)
+    // FIX-WAKELOOP: a stalled unit's follow-up is due when its backoff elapses (stall.js); only future ones keep a timer.
+    const stalled = nextDue(doc, now())
+    if (stalled !== undefined) nextAt = Math.min(nextAt ?? stalled, stalled)
     clearTimeout(timer)
     if (!Number.isFinite(nextAt)) return
     timer = setTimeout(() => void evaluate(), Math.min(Math.max(nextAt - now(), 0), SCHEDULE.maxTimerMs))
@@ -124,8 +130,14 @@ export function createScheduler({ store, stateOf, manager, enqueueForTask, enque
     try {
       // An end goes straight to the facts writer. In particular, Stop fences the view
       // synchronously; it cannot wait for an inventory read or a deadline.
-      if (fact) return await facts.evaluate(fact)
+      if (fact) {
+        await facts.evaluate(fact)
+        // A turn end may start a stalled unit's backoff (stall.js): its timer joins the last plan's deadline.
+        if (nextDue(store.read(), now()) !== undefined) schedule(planned)
+        return
+      }
       const { result } = await store.change((doc) => disposed ? {} : plan(doc, { now: now(), stateOf, held: heldTasks(doc) }))
+      planned = result.nextAt
       schedule(result.nextAt)
       await facts.evaluate()
     } catch (error) { warn(error) }

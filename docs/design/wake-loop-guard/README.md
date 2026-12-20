@@ -15,9 +15,9 @@ existing projected userFeedback question card; there is no new UI.
 ## Detection: an ineffective answer
 
 - When core admits a unit’s pending board wake (`settleFact`, outcome admitted) the board records the unit’s
-  **handling mark** beside the existing `admission`: `wakes[unitId].admittedMark = [task.version, active binding ids]`.
+  **handling mark** beside the existing `admission`: `wakes[unitId].admittedMark = [task.version, active bindings with their lastReport time]`.
   `task.version` rises on every task or step change (status, block/hook, review, note, additions, steps, Project move,
-  a resolved hook); the active binding ids change on attach/detach.
+  a resolved hook); the bindings change on attach/detach and on an attached session’s return (its report).
 - At the next **completed turn end of the unit’s manager lane** after that admission, while the unit is still eligible
   (still `in_progress` unattended / unlocked / an unarmed or fired watching task / a due step, with no session running
   or waiting), the answer is judged once:
@@ -27,8 +27,14 @@ existing projected userFeedback question card; there is no new UI.
   session, a step run change, a re-arm) already removes the unit’s wake record; it removes the stall record too.
   Any later change of the mark while a stall stands (even outside a judged turn) also removes it.
 - A turn end with no newly admitted wake of the unit (the owner chatting, another task’s wake) judges nothing.
+- A lane turn end that is not judged (the owner’s Stop, a failed or cut turn, a turn while the board is paused) and a
+  restart **consume** the lane’s admissions unjudged (`wakes[unitId].judgedSeq`): a wake the manager never answered in a
+  completed turn is never counted, so the owner’s next chat turn does not judge it.
+- The mark is task-level: any change of the task (even the board’s own block of a sibling step, or a watch fire) resets
+  every unit’s stall. Accepted: it only makes the guard more lenient.
 
-Stored state (additive, in the persisted `wakes` map): `wakes[unitId].stall = {count, seq, mark, dueAt?}`.
+Stored state (additive, in the persisted `wakes` map): `wakes[unitId].stall = {count, seq, mark, dueAt?}`, plus
+`admittedMark` and `judgedSeq` beside the existing `admission`.
 
 ## Thresholds and backoff (`SCHEDULE`-side constants `STALL` in `constants/scheduling.js`)
 
@@ -41,7 +47,8 @@ Stored state (additive, in the persisted `wakes` map): `wakes[unitId].stall = {c
 
 - After an ineffective answer the unit is **not** followed up at the lane’s turn ends any more; its follow-up is due at
   `stall.dueAt`. The board’s scheduler timer includes the earliest future `dueAt`; when it passes, one follow-up for
-  that unit is queued (its own fact, like a turn follow-up). Other tasks keep their ordinary per-turn follow-ups.
+  that unit is queued (its own fact, like a turn follow-up), not while the owner’s Stop pauses the board. A quiet or
+  resumed unit never starts its task’s restart recovery. Other tasks keep their ordinary per-turn follow-ups.
 - So a work unit sees: wake → ineffective → (5 min) strengthened wake → ineffective → automatic block. A watching task
   (main cannot block it) sees 5, 10 and 20 min backoff and then no more wakes until it is handled.
 
@@ -59,7 +66,8 @@ userFeedback (or time) hook, and that the board will block it on a question card
   `block = {reason, hook: {kind: "userFeedback", question}}` through the ordinary `normalizeBlock` (projected
   question). The card shows in the owner’s waiting deck (main, or the Project conversation by Project id), in the
   DSH language preference (en/zh) at creation. Answering it resolves the hook (existing `answeredBlock`), which wakes
-  the manager as an ordinary unlocked block.
+  the manager as an ordinary unlocked block. When the unit had a standing owner instruction (Send back, Reopen), the
+  question quotes it, because the block ends that instruction’s repeats.
 - One non-waking context fact tells the owning manager that the board blocked the task and why. No follow-up is
   queued, so the automatic flow wakes nobody. A unit with a pending owner question is not eligible, so a second card
   for the same stall is impossible; a new stall (after the owner answered) can file a new card.
@@ -76,3 +84,7 @@ ending the turn; never end a turn while a task still wakes you.
 - “Version change resets” is taken literally: any task/step change or attach/detach counts as handling.
 - A watching task cannot be blocked, so it gets the backoff and the hard cap but no card.
 - The task-session lane keeps its behaviour (the report was about manager sessions).
+- Open question for the owner: a unit with a standing owner instruction is counted and auto-blocked like any other
+  (its instruction is quoted on the card); exempting it instead would need an owner decision.
+- Existing tests that asserted “a task wakes after every completed turn, with no limit” encoded the superseded rule and
+  were updated to it.

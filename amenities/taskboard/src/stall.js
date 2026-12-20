@@ -1,0 +1,93 @@
+/**
+ * The wake-loop guard (FIX-WAKELOOP, owner decision 2026-12-20; docs/design/wake-loop-guard): a manager that answers a
+ * unit's wake by ending its turn with nothing about the task changed gave an ineffective answer. The unit's next
+ * follow-up then backs off (STALL.backoff) and carries a strengthened line (wake.js WAKE_TEXT.stalled); at
+ * STALL.blockAfter a unit the status rules let block is blocked on a projected owner question, and a unit that cannot
+ * be blocked stops being followed up at STALL.maxIneffective. Pure: board-context.js derive applies it to `wakes`.
+ * Manager lanes only (main, Project sessions): a task's own Session lane keeps its behaviour.
+ */
+import { ACTIVITY, STALL_CARD } from './constants/presentation.js'
+import { STALL } from './constants/scheduling.js'
+import { STATUS } from './constants/statuses.js'
+import { HOOK, normalizeBlock } from './blocks.js'
+import { transitionRefusal } from './rules.js'
+import { activeBindings, revisedUnit, settleProcedure, withActivity, withTasks, withTask } from './tasks.js'
+
+/**
+ * What a manager's handling of `task` changes: its version (any task or step change: status, block and hook, note,
+ * additions, review, Project, a resolved hook), its attachments (attach and detach raise no version) or an attached
+ * session's return (its binding's lastReport: a prompted session may run and return between two observations, so
+ * its run alone may never be seen). The owner's rule: any such change is handling and resets the count.
+ */
+export const handlingMark = (doc, task) => JSON.stringify([task.version,
+  activeBindings(doc, task.id).map((binding) => [binding.bindingId, binding.lastReport?.at ?? null])])
+
+/**
+ * The manager guides' rule (main's prompt.js and the Project's project-prompt.js; core's personas say the same): waiting
+ * for the owner is a block with a hook, never a turn ended on a task that still wakes the manager.
+ */
+export const HOLD_OFF_RULE = `When the owner says to wait or hold off on a task, or you choose not to act on it this turn, set it ${STATUS.blocked} with a hook ("${HOOK.feedback}" to ask the owner, "${HOOK.time}" or "${HOOK.dependency}") before ending the turn; never end a turn while a task you manage still wakes you. A task whose wakes you answer without acting is woken less often, then the board blocks it itself on a question card to the owner.`
+
+/** The delay of a unit's next follow-up after its `count`-th ineffective answer. */
+export const backoffMs = (count) => Math.min(STALL.backoff.maxMs, STALL.backoff.firstMs * STALL.backoff.factor ** (count - 1))
+
+/**
+ * Whether the unit's last admitted wake (`wake.admission`, board-context.js settleFact) still waits for its judgement:
+ * `wake.judgedSeq` is the admission last judged, or consumed unjudged by a lane turn end that was stopped, failed or
+ * cut, or by a restart (board-context.js withConsumedTurn, derive): a turn the manager never completed is no answer.
+ */
+export const unjudged = (wake) => wake.admission !== undefined && wake.admission !== wake.judgedSeq
+/** `wake` with its last admission consumed without a judgement (see unjudged). */
+export const consumed = (wake) => (unjudged(wake) ? { ...wake, judgedSeq: wake.admission } : wake)
+
+/**
+ * The unit's stall after its lane's completed turn end at `at` judged its unjudged admission (`wake`: its wake
+ * record; `mark`: handlingMark now, against `wake.admittedMark` from settleFact): unchanged, one more ineffective
+ * answer with its follow-up due after the backoff; changed, the task was handled and the stall ends (undefined).
+ */
+export function judged(wake, mark, at) {
+  if (wake.admittedMark !== mark) return undefined
+  const count = (wake.stall?.count ?? 0) + 1
+  return { count, seq: wake.admission, mark, dueAt: at + backoffMs(count) }
+}
+
+/** Whether the stall still stands: any handling since its judgement (a changed mark) ends it. */
+export const stands = (stall, mark) => stall !== undefined && stall.mark === mark
+/** Whether the unit's follow-up is held: its backoff has not elapsed, or (a unit that cannot be blocked) its hard cap is reached. */
+export const backingOff = (stall, at) => stall !== undefined && (stall.count >= STALL.maxIneffective || stall.dueAt > at)
+/** Whether the unit's backoff elapsed at `at` with its follow-up not yet queued. */
+export const elapsed = (stall, at) => stall?.dueAt !== undefined && stall.dueAt <= at && stall.count < STALL.maxIneffective
+/** Whether the unit's wake entry carries the strengthened line. */
+export const strengthened = (stall) => (stall?.count ?? 0) >= STALL.promptAfter
+/** The earliest backoff still running at `at` (the scheduler's timer), else undefined. */
+export function nextDue(doc, at) {
+  const times = Object.values(doc.wakes).map((wake) => wake.stall?.dueAt).filter((time) => Number.isFinite(time) && time > at)
+  return times.length ? Math.min(...times) : undefined
+}
+
+/**
+ * Whether the board may block `unit` of `task` itself now (`own`: the unit's own sessions): exactly when the status
+ * rules let its manager do so (a task's move, an unlocked unit's same-status re-block, or a step's block).
+ */
+export const blockable = (task, unit, own) => transitionRefusal({ task: unit, to: STATUS.blocked, sessions: own }) === undefined
+
+/** Whether `count` ineffective answers make the board block the unit now. */
+export const blocksNow = (stall) => stall !== undefined && stall.count >= STALL.blockAfter
+
+const nameOf = (task, unit) => JSON.stringify(task.title) + (unit === task ? '' : ' · ' + JSON.stringify(unit.name))
+
+/**
+ * `doc` with `unit` of `task` blocked by the board on one projected owner question (the ordinary userFeedback hook,
+ * normalizeBlock), after `count` ineffective answers, worded in `language` (en/zh, src/language.js). A standing owner
+ * instruction (`instruction`: Send back or Reopen, wake.owner.text) is quoted in the question, since the block ends
+ * its repeats. A step's status follows its procedure in the same commit (settleProcedure), as a manager's step block does.
+ */
+export function stallBlocked(doc, task, unit, { count, at, newId, language, instruction }) {
+  const copy = STALL_CARD.copy[language]
+  const question = copy.question(nameOf(task, unit)) + (instruction === undefined ? '' : copy.instruction(instruction))
+  const block = normalizeBlock(doc, task, { reason: copy.reason(count), hook: { kind: HOOK.feedback, question: { question } } }, at, newId)
+  // A step's move drops its old payloads (procedures.js changedStep); an unlocked step's re-block keeps them, as taskboard_step does.
+  const revised = revisedUnit(task, unit, { status: STATUS.blocked, block }, at, unit !== task && unit.status !== STATUS.blocked)
+  const next = withTasks(doc, withTask(doc, task, revised).tasks, { at })
+  return withActivity(unit === task ? next : settleProcedure(next, task.id, at), task.id, ACTIVITY.status, copy.reason(count), at)
+}

@@ -176,6 +176,8 @@ export async function apply(ctx, config) {
       store, stateOf, manager, enqueueForTask, enqueueForProject, withdrawProjectTask, changed: sourceChanged, now, newId, logger,
       taskRecovery: typeof ports.taskRecoverable === 'function' ? (taskId) => ports.taskRecoverable(taskId) : undefined,
       runPoll: createWatchRunner({ newId, context: managerScope }),
+      // The wake-loop guard's owner question card is worded in the owner's language (FIX-WAKELOOP, src/stall.js).
+      language,
     })
     disposers.push(() => sourceChanged(undefined), () => scheduler.dispose())
     disposers.push(manager.onTurnEnd((fact) => { if (current()) void scheduler.evaluate(fact) }))

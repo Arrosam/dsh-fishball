@@ -114,6 +114,13 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   now, what clears it (ending the turn does not) and per task only the options valid now. One turn is
   one notice: a task that woke Fishball alone keeps its own notice; several tasks share one heading,
   each entry with its unprocessed age and, from the second wake in a row, its wake count.
+  **Wake-loop guard** (FIX-WAKELOOP, [design](<../../docs/design/wake-loop-guard/README.md>)): on a manager lane, a
+  completed turn after an admitted wake that left the task, its hook, bindings and reports unchanged is an ineffective
+  answer (`wakes[unitId].stall`; any such change resets it). The unit then backs off (5, 10, 20 min; `STALL`), its next
+  wake carries a `Still waking you` line with what clears it, and at the second ineffective answer the board blocks a
+  blockable unit itself on a projected userFeedback question card (one non-waking notice to its manager; the owner's
+  answer unlocks it as usual). A unit that cannot be blocked (a watching task) stops waking after four. The guides and
+  core's personas tell managers to block a task with a hook when the owner says to hold off.
 - **Blocks and watches**: A block requires one time, dependency, or user-feedback hook, at creation
   too. A watching task fires and stays `watching` (shown **Fired**) with one `watchNoticeCurrent`
   trigger fact for its task Session; the task's response and single re-arm (new arm id) replace that

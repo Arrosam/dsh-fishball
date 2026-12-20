@@ -99,6 +99,28 @@ export const REVIEW_CARD = Object.freeze({
   }),
 })
 
+/**
+ * The owner's question card the wake-loop guard files when it blocks a unit by itself (FIX-WAKELOOP, wake.js STALL
+ * text; docs/design/wake-loop-guard): an ordinary projected userFeedback question (panels.js shows the task title as
+ * its header), worded once at creation in the language of DSH's Settings → Language preference (src/language.js), as
+ * the review card is. `reason` is the block's reason on the board card; `question(name)` names the blocked task or step;
+ * `instruction(text)` quotes the owner's standing instruction the block ends.
+ */
+export const STALL_CARD = Object.freeze({
+  copy: Object.freeze({
+    en: Object.freeze({
+      reason: (count) => `Fishball was woken for this ${count} times in a row and each turn ended without acting on it, so the board blocked it until you answer.`,
+      question: (name) => `${name} is blocked: Fishball kept being woken for it but took no action. How should Fishball go on (for example continue now, wait until a time, or drop it)?`,
+      instruction: (text) => ` Your earlier instruction, not yet carried out: ${JSON.stringify(text)}`,
+    }),
+    zh: Object.freeze({
+      reason: (count) => `Fishball 连续 ${count} 次被唤醒处理它，每次都没有采取任何行动就结束了回合，因此任务板已将它设为 blocked，等待你的答复。`,
+      question: (name) => `${name} 已被自动设为 blocked：Fishball 多次被唤醒处理它，却没有采取任何行动。接下来 Fishball 应该怎么做（例如现在继续、等到某个时间再做，或放弃它）？`,
+      instruction: (text) => ` 你之前的指示尚未执行：${JSON.stringify(text)}`,
+    }),
+  }),
+})
+
 export const LOG = Object.freeze({
   notifyFailed: 'task board notice not delivered to Fishball (%s)',
   pollWriteFailed: 'task board poll state could not be written (%s)',

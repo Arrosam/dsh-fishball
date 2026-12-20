@@ -44,3 +44,19 @@ export const SCHEDULE = Object.freeze({
   group: Object.freeze({ project: '|project', separator: ':' }),
   factFailed: 'Task Board could not persist or publish a source fact (%s)',
 })
+
+/**
+ * The wake-loop guard (FIX-WAKELOOP, owner decision 2026-12-20; docs/design/wake-loop-guard): a manager's ineffective
+ * answers to one unit's wakes (its turn ended with nothing about the task changed). The owner fixed the steps (a
+ * strengthened wake, then an automatic block on a question card) but no numbers; these values are this design's.
+ * - `promptAfter`: from this many ineffective answers on, the unit's wake entry carries the strengthened line.
+ * - `blockAfter`: at this many, a unit the status rules let block is blocked on a projected owner question (hard cap).
+ * - `maxIneffective`: hard cap for a unit that cannot be blocked (a watching task): no follow-up until it changes.
+ * - `backoff`: the delay of the unit's next follow-up after its n-th ineffective answer, min(maxMs, firstMs·factor^(n−1)).
+ */
+export const STALL = Object.freeze({
+  promptAfter: 1,
+  blockAfter: 2,
+  maxIneffective: 4,
+  backoff: Object.freeze({ firstMs: 300_000, factor: 2, maxMs: 3_600_000 }),
+})

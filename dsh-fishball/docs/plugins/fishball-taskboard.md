@@ -1430,7 +1430,19 @@ before handoff and turns obsolete once the task re-arms or closes.
 **Streaks.** `wakes[unitId].streak = {since, count}`: each reserved wake a unit is part of (an entry, or the owner's instruction) adds one, keeping
 `since`; the plan removes it once the unit is no longer due (not eligible and no standing owner instruction), so a later wake counts from one.
 A repeated owner instruction (Reopen, Send back) is prefixed `Task board: repeat <k> of the owner's instruction below.` (`wakes[unitId].owner.repeats`).
-Both are additive fields of the persisted `wakes` map and change no timing. The guide tells Fishball to message the owner on a board
+Both are additive fields of the persisted `wakes` map and change no timing.
+
+**Wake-loop guard** (FIX-WAKELOOP, owner 2026-12-20; `docs/design/wake-loop-guard`). Manager lanes only (main for Default
+Project, a Project session for its own tasks). Core's admission of a unit's wake records `wakes[unitId].admittedMark` (task
+version, active bindings and their last report time). At that lane's next completed turn end, a still-eligible unit whose
+mark is unchanged gave one ineffective answer: `wakes[unitId].stall = {count, seq, mark, dueAt}`; a changed mark (any
+task/step change, attach/detach, a session return) removes the stall, also between turns. A stalled unit is not followed up
+at turn ends; once `dueAt` (`STALL.backoff`: 5 min doubling, 60 min cap) passes the scheduler queues its own follow-up.
+From `STALL.promptAfter` (1) its entry adds `Still waking you: …` under its Why (the block advice and the automatic card
+only when the unit may be blocked now). At `STALL.blockAfter` (2) a unit the status rules let block is blocked in that
+commit with a projected userFeedback question (en/zh by the DSH language preference) and one non-waking manager fact; no
+follow-up is queued. A unit that cannot be blocked stops being followed up at `STALL.maxIneffective` (4) until its mark
+changes. A task's own Session lane is unchanged. The guide tells Fishball to message the owner on a board
 wake only when something actually changed (a new report, a status change), and otherwise to stay silent.
 
 The owner's instructions (Reopen, Send back) are first delivered as a wake without waiting for a new
