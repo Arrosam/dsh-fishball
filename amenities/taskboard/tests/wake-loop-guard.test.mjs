@@ -633,6 +633,8 @@ const PARENT = Object.freeze({
   step: 'taskboard_step', start: 'taskId and stepId', drop: 'status "dropped"',
   never: Object.freeze(['status "blocked"', '"awaiting_review"', 'status "done"']),
   stops: 'stops',
+  /** M1-R1: wording that operates an existing step session, illegal while no session works on the step. */
+  unstaffedNever: Object.freeze(['prompt a step\'s session', 'prompt session', 'prompt its session', 'taskboard_step redo']),
 })
 /** The entry of taskId in a presented notice: its "- Task <id>" line and the indented lines under it. */
 function entryOf(text, taskId) {
@@ -675,6 +677,9 @@ test('WLG-M1-01 (Default Project, procedure parent): a running procedure\'s task
   for (const move of PARENT.never) assert.ok(!entry.includes(move), '(c) the parent is never offered ' + move + ': ' + entry)
   assert.ok(!lines[0].includes(STILL.card) && !lines[0].includes(STILL.hook), '(c) no promised self-block on a question card: ' + lines[0])
   assert.ok(lines[0].includes(PARENT.stops), '(c) it says the board wakes less often and then stops: ' + lines[0])
+  // (d) M1-R1: every current step is unstaffed (no session), so nothing may suggest prompting a step's session.
+  assert.ok(entry.includes('no session'), 'precondition: its current step has no session: ' + entry)
+  for (const bad of PARENT.unstaffedNever) assert.ok(!entry.includes(bad), '(d) an unstaffed step is never offered ' + json(bad) + ': ' + entry)
   // The parent cannot be blocked: a second ineffective answer leaves it unblocked with no card.
   const second = await idleTurn(f)
   assert.equal(countOf(w, id), GUARD.blockAfter, 'precondition: the parent\'s second ineffective answer: ' + json(w.doc().wakes[id]))

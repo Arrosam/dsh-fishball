@@ -57,6 +57,8 @@ export const WAKE_TEXT = Object.freeze({
    * the board holds its reminders until the notice is read, and the task decides itself whether to go on or ask the owner why.
    */
   ownerStopped: `Task board: the owner manually stopped your turn (Stop). The board held its follow-ups for this task since then and resumes them once you have read this. Decide yourself: continue if the work should go on, or ask the owner with an ${HOST.askUser} card why they stopped it; if you cannot go on, block your task with the reason and clearing condition.`,
+  /** FIX-WAKELOOP M1-R1: one current step's option on its procedure task's strengthened entry. */
+  stepOption: (step, texts) => `On step ${step.id} ${JSON.stringify(step.name)}: ${texts.join(' Or: ')}`,
   step: (step, sessions) => `  · step ${step.id} ${JSON.stringify(step.name)} (${step.status}): ${sessions.length ? sessions.map((session) => 'session ' + session.sessionId).join(TEXT.listSeparator) : 'no session'}`
     + [step.run > PROCEDURE.firstRun && 'run ' + step.run, step.autoJudge && 'auto-judge ' + JSON.stringify(step.autoJudge), step.note && 'redo note ' + JSON.stringify(step.note),
       step.handoff && 'step judge: ' + step.handoff.verdict + ' ' + JSON.stringify(step.handoff.note) + (step.handoff.redoStepId ? ' (redo ' + step.handoff.redoStepId + ')' : '')].filter(Boolean).map((fact) => ' · ' + fact).join(''),
@@ -138,8 +140,6 @@ const OPTION = Object.freeze({
   stepEnd: option(`Its work is finished or not needed → ${TOOL.step} done or skip.`),
   stepReblock: option(`The wait continues → ${TOOL.step} block with a new hook: it replaces the resolved one.`, undefined, STATUS.blocked),
   dropTask: option(`The whole task is no longer wanted → status "${STATUS.dropped}".`, STATUS.dropped),
-  /** A running procedure's task moves only through its steps (rules.js waitsForSteps): its owner instruction is carried out there. */
-  procedureWork: option(`Carry out the owner's instruction on its current steps → ${START.fresh('its taskId and stepId')}, or ${START.existing('with its stepId')}, prompt a step's session, or ${TOOL.step} done, skip, redo or block a step (a running session keeps it quiet).`),
 })
 
 /**
@@ -189,7 +189,7 @@ const KIND = Object.freeze({
    * eligible). Its status follows its steps, so no status move but dropped is legal (rules.js): only the step work and Drop.
    * Shown only with the strengthened line (procedureStallEntry); its ordinary wake is the owner's instruction alone.
    */
-  procedureRunning: { why: `the owner's instruction below still stands on this task; its status follows its procedure's steps, so it cannot be blocked, reviewed or set done by hand.`, options: [OPTION.procedureWork, OPTION.dropTask] },
+  procedureRunning: { why: `the owner's instruction below still stands on this task; its status follows its procedure's steps, so it cannot be blocked, reviewed or set done by hand.`, options: [OPTION.dropTask], stepOptions: true },
 })
 
 /** The task role's own kinds: same reasons, only own-card options and never a self-close or self-approval. */
@@ -329,6 +329,7 @@ export function wakeEntry({ task, sessions, step = null, instruction: context, n
   const allowed = allowedTargets(task, sessions)
   const options = kind ? kind.options.filter((item) => offered(item, { task, unit, sessions, own, allowed }))
     .map(({ text }) => (typeof text === 'function' ? text(own) : text)) : []
+  if (kind?.stepOptions) options.unshift(...stepWork({ task, sessions, steps, role, allowed }))
   return [
     // A task never moved since it was created (v4 creates in_progress or blocked directly) has been in its status since then.
     WAKE_TEXT.entry(task, { since: task.statusAt ?? task.createdAt, now, tally }),
@@ -338,6 +339,24 @@ export function wakeEntry({ task, sessions, step = null, instruction: context, n
     ...(kind && strengthened(stall) ? [INDENT + WAKE_TEXT.stalled(stall.count, blockable(task, unit, own))] : []),
     ...(options.length > 0 ? [INDENT + WAKE_NOTICE.label.options, ...letteredOptions(options, INDENT)] : []),
   ].join(WAKE_NOTICE.lineSeparator)
+}
+
+/**
+ * FIX-WAKELOOP M1-R1: a running procedure's task is worked through its current steps, so its strengthened entry offers
+ * each due step's own options, classified and filtered exactly as that step's entry (kindOf + offered): never an action
+ * the step's state does not allow now (e.g. prompting a session an unstaffed step lacks). The task-level Drop stays the
+ * entry's own option, so a step's copy is left out. A step not due (its session runs or waits) offers nothing.
+ */
+function stepWork({ task, sessions, steps, role, allowed }) {
+  return steps.flatMap((step) => {
+    const own = unitSessions(task, step, sessions)
+    if (!isEligible({ task, unit: step, sessions: own })) return []
+    const texts = kindOf(task, step, own, role).options
+      .filter((item) => item !== OPTION.dropTask && offered(item, { task, unit: step, sessions, own, allowed }))
+      .map(({ text }) => (typeof text === 'function' ? text(own) : text))
+    // One lettered option per step: its alternatives read together as that step's choices.
+    return texts.length ? [WAKE_TEXT.stepOption(step, texts)] : []
+  })
 }
 
 /**
