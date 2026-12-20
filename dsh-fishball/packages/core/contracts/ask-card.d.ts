@@ -15,7 +15,8 @@ export interface FishballQuestion {
   readonly header?: string
   /**
    * `approve: true` marks the one option that approves a high-risk permission request (src/asks/high-risk.js);
-   * `needsNote: true` an option that is answered only with the user's text (`custom`) beside it.
+   * `needsNote: true` an option that is answered only with the user's text (`custom`) beside it, on an approval
+   * question only (core marks its rejecting options so); a plain question card takes such an option alone.
    */
   readonly options?: readonly { readonly label: string; readonly description?: string; readonly approve?: true; readonly needsNote?: true }[]
   readonly multi_select?: boolean

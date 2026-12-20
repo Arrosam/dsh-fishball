@@ -299,18 +299,23 @@ export function answerLine(question, answer) {
 const noteOf = (custom) => custom?.replaceAll(QUESTION_CARD.composerMark, '').trim()
 /**
  * Whether `answer` (`{selected, custom}`, custom normalized) is one `question` takes (the owner, 2026-12-15): its
- * options are the question's, a single-choice question takes at most one, and one option with a note is valid; a
- * `needsNote` option refuses to go without one. A skip (no option, no note) is always taken.
- * `choiceRequired` refuses a note without an option only on an approval or a review (the owner, 2026-12-16): a plain
- * question card takes the user's typed text alone even when it sets the flag. An approval is told by its approve
- * option (approves); a review is a provider's projected card (`projected`): of those, only a Task Board review can carry
- * the flag (a board feedback question takes no such field), so core needs no provider's source name.
+ * options are the question's, a single-choice question takes at most one, and one option with a note is valid. A skip
+ * (no option, no note) is always taken.
+ * The two decision rules hold only on an approval or a review (the owner, 2026-12-16; DESIGN "Accept carries the mark"
+ * row): `choiceRequired` refuses a note without an option, a `needsNote` option refuses to go without a note. A plain
+ * question card holds neither, exactly as the deck does (fishball-ui client.asks-model.js decisionHeldOf runs on an
+ * approval and a review only): it takes the user's typed text alone, and a `needsNote` option alone, even when the
+ * asker set the flags. Enforcing needsNote here alone made core refuse with invalid-arguments a bare pick the deck had
+ * already posted (FIX-CARDERR, a Project card, 2026-12-20). An approval is told by its approve option (approves); a
+ * review is a provider's projected card (`projected`): of those, only a Task Board review can carry the flags (a board
+ * feedback question takes no such field), so core needs no provider's source name.
  */
 function takesAnswer(question, { selected, custom }, projected) {
   const { options, multi_select, [CHOICE]: choiceRequired } = question
   const chosen = selected.map((label) => options?.find((option) => option.label === label))
   if (chosen.includes(undefined) || (multi_select !== true && selected.length > 1)) return false
-  if (choiceRequired === true && (projected || approves(question)) && selected.length === 0 && custom) return false
+  if (!projected && !approves(question)) return true
+  if (choiceRequired === true && selected.length === 0 && custom) return false
   return custom ? true : !chosen.some((option) => option[NEEDS_NOTE] === true)
 }
 
