@@ -96,10 +96,12 @@ export async function iconPage(t, { style = THEME.fishball, mainIcon, sessions =
   })
   assert.deepEqual(page.log.errors, [], 'page errors')
   const html = page.html
+  // Re-baselined (sidebar Project sessions, 2026-12-20): the footer entry is retired; the return-to-main control
+  // is the Project sessions list's main row, which still carries data-fishball-nav="fishball" (as FOOTER-LOGO).
   const footer = () => {
-    const tree = page.shim.treeOf(FOOTER_LOGO.slot + ':' + FOOTER_LOGO.id)
-    const buttons = findAll(tree, (n) => n.tag === 'button' && String(n.props[HOOK.nav]) === HOOK.navValue)
-    assert.equal(buttons.length, 1, 'footer Fishball buttons: ' + buttons.length)
+    const buttons = page.nodes().filter((n) => n.tag === 'button' && String(n.props[FOOTER_LOGO.kindHook]) === FOOTER_LOGO.kind)
+    assert.equal(buttons.length, 1, 'main-row buttons: ' + buttons.length)
+    assert.equal(String(buttons[0].props[HOOK.nav]), HOOK.navValue, 'the main row carries ' + HOOK.nav + '="' + HOOK.navValue + '"')
     return buttons[0]
   }
   return {
