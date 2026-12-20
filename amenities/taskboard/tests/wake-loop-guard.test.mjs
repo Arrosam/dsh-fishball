@@ -34,6 +34,10 @@
 // | WLG-EP-02     | EP (review 5)              | the count-1 strengthened line says "if this wake also ends"                       |
 // | WLG-M1-01     | state transition (M1)      | a reopened running procedure's task: strengthened follow-up keeps the instruction, |
 // |               |                            | offers only step work and drop, never blocked/review/done; never auto-blocked      |
+// | WLG-M1-02     | EP (M1, audit)             | a resolved-but-blocked step's strengthened wake: with no session it never offers  |
+// |               |                            | prompting its session, only a start or an attach; an idle session's step does     |
+// | WLG-M1-03     | EP (M1, audit), renderer   | the parent's strengthened entry (procedureStallEntry) over a hand-built in_progress |
+// |               |                            | parent whose resolved-but-blocked step has no session: no session prompt           |
 // | WLG-M2-01     | state transition (M2)      | a passed deadline across a turn-end reschedule before its timer ran still fires;  |
 // |               |                            | a later deadline fires only once it passes                                         |
 // | WLG-M2-02/03  | BVA (M2)                   | paused board / hard cap: no follow-up and no zero-delay timer re-arming           |
@@ -47,6 +51,7 @@ import { registerProjectPrompt } from '../src/project-prompt.js'
 import { registerPrompt } from '../src/prompt.js'
 import { emptyDoc } from '../src/store.js'
 import { attach } from '../src/tasks.js'
+import { procedureStallEntry } from '../src/wake.js'
 import { LANE, LANE_DATA, laneWorld, settle } from './task-lane/world.mjs'
 import { START as SEAM_START, boardScheduler, ids } from './unit/scheduler.mjs'
 import { seedLegacyWatching } from './watch-seed.mjs'
@@ -690,6 +695,76 @@ test('WLG-M1-01 (Default Project, procedure parent): a running procedure\'s task
   await w.tick(delayAfter(GUARD.blockAfter) + 1)
   assert.ok(!parentBlocked(), 'still not blocked once its next backoff passed: ' + json(w.task(id)))
   assert.deepEqual(questions.list(), [], 'and still no card')
+})
+
+// M1 audit: the strengthened wake offers only the operations legal now for each due step. A resolved step block
+// (block.unlockedAt set, still blocked) with no session must not send Fishball to "prompt its session". The audit
+// framed this on the parent (in_progress) of a running procedure, but the board derives a task blocked while any
+// current step is blocked (TBPS-DT-02), and a reopen resets the steps, so that parent state never exists; the same
+// step options are rendered on the step unit's own strengthened wake (and inlined "On step ..." in the parent's), so
+// the row drives that reachable wake.
+/** Oracle: the start and attach wording that staffs a step (required-start-wording's fresh / existing). */
+const STAFF_STEP = Object.freeze({
+  fresh: 'start a new session with session_start or watchdog_session_start and its taskId and stepId (the start attaches it)',
+  existing: 'taskboard_attach an existing session not yet on the task with its stepId',
+  prompt: 'prompt its session',
+  promptAny: /prompt (its|a step's) session/,
+})
+/** Both sides of the rule: a start and an attach are offered on the step (the options of a strengthened entry). */
+function assertStaffOffered(options) {
+  assert.ok(options.some((line) => line.includes(STAFF_STEP.fresh)), 'a start of a new session on the step is offered: ' + json(options))
+  assert.ok(options.some((line) => line.includes(STAFF_STEP.existing)), 'an attach of an existing session to the step is offered: ' + json(options))
+}
+/** A step with no session is never sent to prompt a session (the M1-R1 wordings and any "prompt its / a step's session"). */
+function assertNoSessionPrompt(entry) {
+  for (const bad of PARENT.unstaffedNever) assert.ok(!entry.includes(bad), 'a step with no session is never offered ' + json(bad) + ': ' + entry)
+  assert.doesNotMatch(entry, STAFF_STEP.promptAny, 'a step with no session is never offered prompting a session')
+}
+/** The partitions: the resolved-but-blocked step has no session, or one idle (neither running nor waiting) session. */
+const RESOLVED_STEP = Object.freeze([
+  Object.freeze({ label: 'no session', worker: undefined, line: 'no session', prompts: false }),
+  Object.freeze({ label: 'one idle attached session', worker: TB2B.worker('wlg-m1-02'), line: 'session ' + TB2B.worker('wlg-m1-02'), prompts: true }),
+])
+for (const kind of RESOLVED_STEP) {
+  test('WLG-M1-02 (Default Project, procedure step, ' + kind.label + '): a step blocked on a time hook that resolved (unlockedAt set, still blocked), answered by main\'s completed turn without a change, is followed up strengthened with only the moves legal now: a start or an attach' + (kind.prompts ? ', and prompting its idle session' : ', never prompting a session it does not have'), async (t) => {
+    const w = await openTb2b(t)
+    const id = await w.add(P_DEFAULT, TB2B.title('wlg resolved step ' + kind.label), { procedure: TEST.procedure })
+    await w.tick()
+    const stepId = w.task(id).procedure.stages[0].steps[0].id
+    if (kind.worker) await w.attach(id, kind.worker, { stepId })
+    await w.step({ taskId: id, stepId, action: 'block', block: { reason: 'fbtest wait a minute', hook: { kind: 'time', at: new Date(w.now() + TEST.hookMs).toISOString() } } })
+    await w.tick(TEST.hookMs + 1)
+    const step = unitOf(w, id, stepId)
+    assert.ok(step.status === STATUS.blocked && step.block?.unlockedAt != null, 'precondition: the step block resolved and the step is still blocked: ' + json(step))
+    const f = { w, id, unitId: stepId, project: P_DEFAULT }
+    const first = await idleTurn(f)
+    assert.equal(countOf(w, stepId), GUARD.promptAfter, 'precondition: one ineffective answer: ' + json(stallOf(w, stepId)))
+    const entry = entryOf(await backoffFollowUp(f, 1, first.judgedAt), id)
+    assert.equal(stillLines(entry).length, 1, 'precondition: the strengthened wake: ' + entry)
+    assert.ok(entry.includes('(blocked): ' + kind.line), 'precondition: the step line shows ' + json(kind.line) + ': ' + entry)
+    const options = optionLines(entry)
+    assertStaffOffered(options)
+    if (kind.prompts) assert.ok(options.some((line) => line.includes(STAFF_STEP.prompt)), 'prompting its idle session is offered: ' + json(options))
+    else assertNoSessionPrompt(entry)
+  })
+}
+
+// The audit's own subject: the parent's strengthened entry. The store re-derives an in_progress procedure task to
+// blocked as soon as a current step is blocked (see WLG-M1-02's note), so no board reaches this parent; the row
+// hands the exported renderer (procedureStallEntry, as the board context calls it) a hand-built parent and so
+// guards the renderer itself.
+test('WLG-M1-03 (renderer, procedure parent): the strengthened entry of an in_progress parent whose current step is blocked on a resolved hook (unlockedAt set) with no session offers a start or an attach on that step and never prompting its session', () => {
+  const added = addTasks(emptyDoc(), { tasks: [{ ...WORK_BRIEF, title: 'fbtest wlg resolved parent', status: STATUS.inProgress, procedure: TEST.procedure }] }, SEAM_START, ids())
+  const task = added.doc.tasks.find(({ id }) => id === added.created[0].id)
+  const resolved = { id: 'block:fbtest-wlg-m1-03', reason: 'fbtest wait a minute', hook: { kind: 'time', at: SEAM_START }, unlockedAt: SEAM_START + 1, resolution: { kind: 'time', at: SEAM_START + 1 } }
+  const [current, ...later] = task.procedure.stages
+  const parent = { ...task, procedure: { ...task.procedure, stages: [{ ...current, steps: current.steps.map((step) => ({ ...step, status: STATUS.blocked, block: resolved })) }, ...later] } }
+  const entry = procedureStallEntry({ task: parent, sessions: [], now: SEAM_START + TEST.hookMs, stall: { count: GUARD.promptAfter } })
+  assert.equal(typeof entry, 'string', 'precondition: a strengthened parent renders an entry: ' + json(entry))
+  assert.equal(stillLines(entry).length, 1, 'precondition: the strengthened line: ' + entry)
+  assert.ok(entry.includes('(blocked): no session'), 'precondition: the step line shows it blocked with no session: ' + entry)
+  assertStaffOffered(optionLines(entry))
+  assertNoSessionPrompt(entry)
 })
 
 /** Test data: a main turn-end seq above every turn end the world's own stop() numbered; the clock's timer steps (ms). */
