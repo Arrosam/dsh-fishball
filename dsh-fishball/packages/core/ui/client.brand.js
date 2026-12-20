@@ -102,6 +102,7 @@ window.__ModuleLoader__.load({
         id: 'fishball-brand-style', mark: 'fb-brand-mark', art: 'fb-brand-art', wag: 'fb-brand-wag', swim: 'fb-brand-swim',
         light: 'fb-brand-light', badge: 'fb-brand-badge', name: 'fb-brand-name', word: 'fb-brand-word', tag: 'fb-brand-tag',
         hidden: 'fb-brand-hidden', theme: 'fb-brand-theme-',
+        face: 'fb-brand-face', fade: 'fb-brand-fade', tile: 'fb-brand-tile', tone: 'fb-brand-tone-',
       }),
       classPrefix: 'fb-brand',
       animation: Object.freeze({
@@ -139,11 +140,97 @@ window.__ModuleLoader__.load({
     })
 
     /**
+     * Main's self-drawn icon (task t_c2c8b057; contract amenities/taskboard/docs/project-icon.md): core's
+     * strip frame `mainIcon` (`{drawnIcon, iconColor, iconRevision}` or null). It replaces the Art in
+     * the mark whatever the Logo theme (the setting itself is untouched), and its colour's seed
+     * replaces the theme accent (the tag's hard shadow; the fish, whose eye also reads the accent in
+     * the contract, is never shown then: a colour comes only with a drawn icon). The shapes are re-validated
+     * against this whitelist before any SVG node is made; anything outside it reads as no icon. The
+     * whitelist and `tones` (`[seed, lightSurface, lightInk, darkSurface, darkInk]`) restate the
+     * contract, as fishball-page's DRAWN (fishball-page/client.js) does for the conversation avatar:
+     * a chunk can import no package module. `dark` is DSH's dark-palette hook (dsh-client-ui-theme).
+     */
+    const DRAWN = Object.freeze({
+      field: 'mainIcon',
+      viewBoxLength: 4, size: Object.freeze({ min: 1, max: 512 }), maxShapes: 64,
+      geometry: Object.freeze({
+        // Each tag's geometry names; the board stores only those given (absent ones default as SVG does).
+        path: Object.freeze(['d']),
+        circle: Object.freeze(['cx', 'cy', 'r']),
+        rect: Object.freeze(['x', 'y', 'width', 'height', 'rx', 'ry']),
+        line: Object.freeze(['x1', 'y1', 'x2', 'y2']),
+        polyline: Object.freeze(['points']),
+        polygon: Object.freeze(['points']),
+      }),
+      paint: Object.freeze({ required: Object.freeze(['fill', 'stroke']), optional: Object.freeze(['stroke-width', 'stroke-linecap', 'stroke-linejoin', 'fill-rule']) }),
+      /** Each attribute's allowed values: a keyword list or a character pattern; any other name is a number. */
+      value: Object.freeze({
+        fill: Object.freeze(['currentColor', 'none']), stroke: Object.freeze(['currentColor', 'none']),
+        'stroke-linecap': Object.freeze(['butt', 'round', 'square']), 'stroke-linejoin': Object.freeze(['miter', 'round', 'bevel']),
+        'fill-rule': Object.freeze(['nonzero', 'evenodd']),
+        // Canonical numbers are JS String(Number) output, so an exponent may carry `+`.
+        d: /^[0-9+\-.eE ,MmLlHhVvCcSsQqTtAaZz]+$/, points: /^[0-9+\-.eE ,]+$/,
+      }),
+      number: /^[0-9+\-.eE]+$/,
+      tones: Object.freeze({
+        mint: Object.freeze(['#009579', '#c9f2e6', '#006452', '#123f38', '#7fe4c6']),
+        blue: Object.freeze(['#3974ed', '#d8e7ff', '#2253b6', '#1d375e', '#a7caff']),
+        amber: Object.freeze(['#d78017', '#ffebca', '#924700', '#513519', '#ffce82']),
+        violet: Object.freeze(['#8756cb', '#eddefd', '#7136af', '#412858', '#dcb3ff']),
+      }),
+      tone: Object.freeze({ seed: 0, light: Object.freeze({ surface: 1, ink: 2 }), dark: Object.freeze({ surface: 3, ink: 4 }) }),
+      dark: 'body[data-ds-dark-theme]',
+      /** With a colour: a rounded tile, the glyph at 2/3 of the seat (the mockup's 16px glyph on a 24px tile). */
+      tile: Object.freeze({ glyph: 2 / 3, radius: '25%' }),
+      reactName: Object.freeze({ 'stroke-width': 'strokeWidth', 'stroke-linecap': 'strokeLinecap', 'stroke-linejoin': 'strokeLinejoin', 'fill-rule': 'fillRule' }),
+      /** The art's key for a drawn icon (its revision and colour), beside the theme names. */
+      artKind: 'drawn',
+      /** A changed icon fades in briefly (the design's 短淡入); reduced motion shows it at once. */
+      fade: Object.freeze({ name: 'fb-brand-fade', ms: 180 }),
+      surfaceVar: '--fb-brand-tile-surface', inkVar: '--fb-brand-tile-ink',
+    })
+    const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
+    const allowedValue = (name, value) => {
+      const rule = Object.hasOwn(DRAWN.value, name) ? DRAWN.value[name] : DRAWN.number
+      return Array.isArray(rule) ? rule.includes(value) : rule.test(value)
+    }
+    /** One canonical shape, re-validated, or null when anything is outside the whitelist. */
+    function drawnShapeOf(shape) {
+      if (!isRecord(shape) || !Object.hasOwn(DRAWN.geometry, shape.tag) || !isRecord(shape.attrs)) return null
+      const allowed = new Set([...DRAWN.geometry[shape.tag], ...DRAWN.paint.required, ...DRAWN.paint.optional])
+      const attrs = {}
+      for (const [name, value] of Object.entries(shape.attrs)) {
+        if (!allowed.has(name) || typeof value !== 'string' || !allowedValue(name, value)) return null
+        attrs[DRAWN.reactName[name] ?? name] = value
+      }
+      // The board writes fill and stroke out on every shape, so a seat never depends on SVG's black default fill.
+      if (!DRAWN.paint.required.every((name) => Object.hasOwn(attrs, name))) return null
+      return Object.freeze({ tag: shape.tag, attrs: Object.freeze(attrs) })
+    }
+    /** What makes two drawn icons look different: every successful set bumps the revision; the colour is compared too. */
+    const drawnKey = (icon) => `${icon.revision}:${icon.color ?? ''}`
+    /** Core's `mainIcon` as a validated `{viewBox, shapes, color, revision}`, or null (none, or not drawable). */
+    function drawnIconOf(source) {
+      const icon = isRecord(source) ? source.drawnIcon : null
+      if (!isRecord(icon) || !Array.isArray(icon.viewBox) || icon.viewBox.length !== DRAWN.viewBoxLength || !icon.viewBox.every(Number.isFinite)) return null
+      const [, , width, height] = icon.viewBox
+      if (width !== height || width < DRAWN.size.min || width > DRAWN.size.max) return null
+      if (!Array.isArray(icon.shapes) || icon.shapes.length < 1 || icon.shapes.length > DRAWN.maxShapes) return null
+      const shapes = icon.shapes.map(drawnShapeOf)
+      if (shapes.includes(null)) return null
+      return Object.freeze({
+        viewBox: icon.viewBox.join(' '), shapes: Object.freeze(shapes),
+        color: typeof source.iconColor === 'string' && Object.hasOwn(DRAWN.tones, source.iconColor) ? source.iconColor : null,
+        revision: Number.isSafeInteger(source.iconRevision) && source.iconRevision > 0 ? source.iconRevision : 0,
+      })
+    }
+
+    /**
      * Each topic's placeholder until its first valid frame; a frame that arrived is a different
      * (frozen) object, so identity tells "not heard yet" from a frame with the same values.
      */
     const INITIAL = Object.freeze({
-      strip: Object.freeze({ on: null, brandStyle: BRAND.theme.default }),
+      strip: Object.freeze({ on: null, brandStyle: BRAND.theme.default, [DRAWN.field]: null }),
       asks: Object.freeze({ managerSessionId: null, cards: Object.freeze([]) }),
     })
 
@@ -155,6 +242,7 @@ window.__ModuleLoader__.load({
     }
 
     /** The keyframes of one animation class, as data. */
+    const toneVars = (tone, at) => `${DRAWN.surfaceVar}:${tone[at.surface]};${DRAWN.inkVar}:${tone[at.ink]}`
     const keyframes = (name, frames) => `@keyframes ${name}{${frames.map(([at, transform]) => `${at}%{transform:${transform}}`).join('')}}`
     const css = [
       `.${C.mark}{position:relative;display:inline-flex;align-items:center;justify-content:center;width:${BRAND.size}px;height:${BRAND.size}px;flex:none;color:currentColor}`,
@@ -176,7 +264,18 @@ window.__ModuleLoader__.load({
       `.${C.hidden}{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}`,
       keyframes(BRAND.animation.wag, BRAND.animation.wagKeyframes),
       keyframes(BRAND.animation.swim, BRAND.animation.swimKeyframes),
-      `@media ${BRAND.reducedMotionQuery}{.${C.art}.${C.wag},.${C.art}.${C.swim}{animation:none}}`,
+      // The art's face (the theme's Art or main's drawn icon) inside the animated wrapper, so a fade
+      // and the wag/swim never share one element's animation.
+      `.${C.face}{display:inline-flex;line-height:0}`,
+      `.${C.face}.${C.fade}{animation:${DRAWN.fade.name} ${DRAWN.fade.ms}ms ease-out}`,
+      `@keyframes ${DRAWN.fade.name}{from{opacity:0}}`,
+      // Main's drawn icon with a colour: the palette tile, its light or dark pair by DSH's palette.
+      `.${C.tile}{display:inline-flex;align-items:center;justify-content:center;border-radius:${DRAWN.tile.radius};background:var(${DRAWN.surfaceVar});color:var(${DRAWN.inkVar})}`,
+      ...Object.entries(DRAWN.tones).flatMap(([name, tone]) => [
+        `.${C.tone}${name}{${toneVars(tone, DRAWN.tone.light)}}`,
+        `${DRAWN.dark} .${C.tone}${name}{${toneVars(tone, DRAWN.tone.dark)}}`,
+      ]),
+      `@media ${BRAND.reducedMotionQuery}{.${C.art}.${C.wag},.${C.art}.${C.swim},.${C.face}.${C.fade}{animation:none}}`,
     ].join('')
 
     /**
@@ -190,6 +289,17 @@ window.__ModuleLoader__.load({
       return h('svg', { width: size, height: size, viewBox: BRAND.fish.viewBox, 'aria-hidden': 'true', focusable: 'false' },
         h('path', { d: BRAND.fish.body, fill: 'currentColor' }),
         h('path', { d: BRAND.fish.eye, fill: BRAND.accent.fishball.color }))
+    }
+
+    /**
+     * Main's drawn icon in the mark's seat: the glyph in the label colour (currentColor), or with a
+     * colour the palette tile with the glyph in its ink at 2/3. Nodes come only from drawnIconOf.
+     */
+    function DrawnArt({ icon, size }) {
+      const glyph = (side) => h('svg', { width: side, height: side, viewBox: icon.viewBox, 'aria-hidden': 'true', focusable: 'false' },
+        icon.shapes.map(({ tag, attrs }, index) => h(tag, { key: index, ...attrs })))
+      if (icon.color === null) return glyph(size)
+      return h('span', { className: `${C.tile} ${C.tone}${icon.color}`, style: { width: size, height: size } }, glyph(size * DRAWN.tile.glyph))
     }
 
     /**
@@ -240,6 +350,9 @@ window.__ModuleLoader__.load({
       const attention = !offline && open > 0
       const state = offline ? BRAND.state.offline : attention ? BRAND.state.attention : working ? BRAND.state.working : BRAND.state.idle
       const theme = BRAND.themes.includes(strip.frame.brandStyle) ? strip.frame.brandStyle : BRAND.theme.default
+      // Main's drawn icon (over the theme's Art) and, with its colour, the accent that replaces the theme's.
+      const drawn = drawnIconOf(strip.frame[DRAWN.field])
+      const accent = drawn?.color ? DRAWN.tones[drawn.color][DRAWN.tone.seed] : null
       // Whether every input has answered once, so `state` is no longer a loading placeholder (the
       // offline of a manager id not heard yet, the idle of a list not pulled yet). A topic has
       // answered with its first frame, or with a non-live health: a stream that fails at load has
@@ -251,10 +364,13 @@ window.__ModuleLoader__.load({
       const answered = (topic, initial) => topic.frame !== initial || topic.health !== kit.HEALTH.live
       const ready = answered(asks, INITIAL.asks) && answered(strip, INITIAL.strip) && sessions?.phase === BRAND.listReady
       return Object.freeze({
-        state, theme, working, listed, ready, count: attention ? open : 0, managerId, lang,
+        state, theme, working, listed, ready, count: attention ? open : 0, managerId, lang, drawn, accent,
         status: statusText(lang, state, open),
       })
     }
+
+    /** The tag's accent: main's colour seed over the theme class's own (BRAND.accentVar); none keeps the theme's. */
+    const accentStyle = (mark) => (mark.accent === null ? undefined : { [BRAND.accentVar]: mark.accent })
 
     /** The mark: art, status light and the V1 count pill; the animation follows the running turn. */
     function makeMark(kit, ctx, sources, cardMotion) {
@@ -271,11 +387,25 @@ window.__ModuleLoader__.load({
         kit.useStateSwap({ value: mark.state, ready: mark.ready, allowed: motion, cardMotion, marker: light, moving: [light], attribute: BRAND.swap.attribute })
         const animated = mark.working && motion
         const art = [C.art, animated ? (mark.theme === BRAND.theme.deepseek ? C.swim : C.wag) : null].filter(Boolean).join(' ')
+        // The face's identity: the theme's Art, or main's drawn icon by revision and colour. A changed
+        // face remounts (its key) and fades in; the first face seen once the state is ready is the
+        // baseline, so loading and a remounted mark show what they find without a fade.
+        const face = mark.drawn === null ? mark.theme : `${DRAWN.artKind}:${drawnKey(mark.drawn)}`
+        const baseline = React.useRef(null)
+        if (!mark.ready) baseline.current = null
+        else baseline.current ??= face
+        const fading = baseline.current !== null && face !== baseline.current
+        const seat = size ?? BRAND.size
         return h('span', {
-          className: `${C.mark} ${C.theme}${mark.theme}`, ref,
+          className: `${C.mark} ${C.theme}${mark.theme}`, ref, style: accentStyle(mark),
           'data-fishball-logo-mark': true, 'data-fishball-logo-state': mark.state, 'data-fishball-logo-theme': mark.theme,
+          'data-fishball-logo-art': mark.drawn === null ? mark.theme : DRAWN.artKind,
+          'data-fishball-logo-icon-color': mark.drawn?.color ?? undefined,
+          'data-fishball-logo-icon-revision': mark.drawn === null ? undefined : mark.drawn.revision,
         },
-        h('span', { className: art }, h(Art, { theme: mark.theme, size: size ?? BRAND.size })),
+        h('span', { className: art },
+          h('span', { key: face, className: fading ? `${C.face} ${C.fade}` : C.face, 'data-fishball-logo-art-fade': fading ? '' : undefined },
+            mark.drawn === null ? h(Art, { theme: mark.theme, size: seat }) : h(DrawnArt, { icon: mark.drawn, size: seat }))),
         h('span', { ref: light, className: C.light, 'aria-hidden': 'true', 'data-fishball-logo-light': mark.state }, h(StateDot, { state: BRAND.light[mark.state] })),
         mark.count > 0 ? h('span', { className: C.badge, 'data-fishball-logo-badge': true }, badgeWord(mark.count)) : null)
       }
@@ -399,7 +529,7 @@ window.__ModuleLoader__.load({
             if (ok) pendingOpen.current = null
           })
         }, [mark.listed, mark.managerId])
-        return h('span', { ref, className: `${C.name} ${C.theme}${mark.theme}`, 'data-fishball-logo-name': true, 'data-fishball-logo-state': mark.state },
+        return h('span', { ref, className: `${C.name} ${C.theme}${mark.theme}`, style: accentStyle(mark), 'data-fishball-logo-name': true, 'data-fishball-logo-state': mark.state, 'data-fishball-logo-icon-color': mark.drawn?.color ?? undefined },
           h('span', { className: C.word, 'data-fishball-logo-word': true }, BRAND.name),
           h('span', { className: C.tag, 'data-fishball-logo-tag': true }, BRAND.tag),
           h('span', { className: C.hidden, 'data-fishball-logo-status': mark.state }, mark.status))
