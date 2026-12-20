@@ -134,7 +134,8 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   opens the global procedures. **Projects** tiles show the Project's current built-in SVG icon (six-icon
   picker on a Project page header; saves through the owner `project-icon` route, available outside
   deletion in every state); each tile is one button that opens its active bound Project session, whose
-  Task board tab shows the board rooted at that Project (Default returns to main, the board top, with no breadcrumb; Starting,
+  Task board tab shows the board rooted at that Project (main is Default's session, so main's board is rooted at Default: its top lists every Project tile
+  under the heading Default Project, and Default's tile stays there, with no breadcrumb or Back; Starting,
   Start failed and sessionless Projects stay put with an inline reason);
   archived Projects are excluded from open tiles/counts/zones and listed behind a collapsed
   **Archived (N)** disclosure. A **Project** shows its child Projects and its own tasks in status sections
