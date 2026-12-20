@@ -106,13 +106,13 @@ window.__ModuleLoader__.load({
 
       /**
        * A tile's accessible name says what its press does: a tile with an openable Project session is "Open Project
-       * session: name"; Default (it returns to main) and an archived tile (read-only browsing) keep their plain name;
-       * a Starting / Start failed / Unavailable tile opens nothing (its press only explains why), so it is named with
-       * its state instead.
+       * session: name", and so is Default (main is its session; docs/design/taskboard-project-entry names every
+       * openable card "打开会话：名称"); an archived tile (read-only browsing) keeps its plain name; a Starting / Start
+       * failed / Unavailable tile opens nothing (its press only explains why), so it is named with its state instead.
        */
       function tileNameOf({ t, defaultProjectId }, project, archived) {
-        if (archived || project.id === defaultProjectId) return project.name
-        if (canOpenProjectSession(project, defaultProjectId)) return t('openProjectSessionOf', { name: project.name })
+        if (archived) return project.name
+        if (project.id === defaultProjectId || canOpenProjectSession(project, defaultProjectId)) return t('openProjectSessionOf', { name: project.name })
         return joinText(project.name, t('projectState.' + projectStateOf(project, defaultProjectId)))
       }
 
@@ -274,7 +274,8 @@ window.__ModuleLoader__.load({
 
       /**
        * The manager's board: its screens, disclosures and the owner's one pending action; a card's quote goes into `inputActions` (DSH's composer face) as DSH's own Quote does.
-       * `root` is the board's top (`boardRootOf`): Home on main, or the Project whose own Project session shows it.
+       * `root` is the board's top (`boardRootOf`): Default's root on main (the all-Project top place, `BOARD.home`,
+       * headed by Default's name), or the Project whose own Project session shows it.
        */
       function ManagerBoard({ t, board, lost, closed, recovered, language, inputActions, page, root }) {
         const [flips, setFlips] = React.useState(() => new Set())
@@ -304,6 +305,9 @@ window.__ModuleLoader__.load({
         const [draft, setDraft] = React.useState(undefined)
         const [flowTaskId, setFlowTaskId] = React.useState(undefined)
         const forest = React.useMemo(() => forestOf(list(board.projects)), [board.projects])
+        // Main is Default's session, so main's top is headed (and its directory starts) with Default's name
+        // (owner decision on t_a1713665, design main.png "Taskboard / Default Project"); undefined without a Default.
+        const defaultName = forest.byId.get(board.defaultProjectId)?.name
         const write = useWrite(t)
         // A Home tile's entry (`enterProject`): its line stays beside the tiles; one entry at a time, so a quick
         // second press (or Enter then Space) never starts a second lookup.
@@ -322,7 +326,7 @@ window.__ModuleLoader__.load({
         }, [board.projects])
         // A move leaves the place's filter, pending action and (unless it reports one) outcome line behind.
         const places = usePlaces({
-          t, forest, root,
+          t, forest, root, topName: defaultName,
           onMove: ({ located, keepOutcome }) => {
             if (located) setHomeFilter(undefined)
             setPending(undefined)
@@ -409,16 +413,17 @@ window.__ModuleLoader__.load({
           }),
         }
         /**
-         * A Home tile's press: an archived Project opens its read-only board place; Default returns to main (its
-         * session, whose board is the top, with no breadcrumb or Back) through the page's own return-to-main, never
-         * a drill into a Default place under Home; any other Project opens its own Project session through the
-         * verified lookup, whose board is rooted at it. A Project that cannot be opened stays put with its reason.
+         * A top tile's press: an archived Project opens its read-only board place; Default is main's own root, where
+         * its tile is drawn, so its press stays there (no breadcrumb, no Back, never a drill into a Default place) and
+         * only clears the entry line. It deliberately does not call the page's back(): main is already shown, and
+         * back() would only re-run the page's main selection (selectPanel(null), dropping approvals) for no change.
+         * Any other Project opens its own Project session through the verified lookup, whose board is rooted at it.
+         * A Project that cannot be opened stays put with its reason.
          */
         const enterProject = async (project) => {
           if (project.archived === true) return visit({ at: project.id })
           if (project.id === board.defaultProjectId) {
             entry.clear()
-            page.get(BOARD.pageView.client)?.back?.()
             return undefined
           }
           if (entering.current || entry.busy) return undefined
@@ -454,11 +459,12 @@ window.__ModuleLoader__.load({
         // Archived Project pages are read-only: no procedure-library edits and no task owner writes.
         const procedures = hereArchived ? null : iconButton(t('procedures'), FlowIcon, view.openProcedures, { [HOOK.action]: BOARD.action.procedures })
         const frame = { key: places.scrollport.place, t, focus: places.moved, headingRef: places.scrollport.heading, lines }
-        // Home is the cockpit (docs/design/taskboard-home): its band, the procedures beside settings, no breadcrumb.
+        // Main's top (Default's root) is the cockpit (docs/design/taskboard-home): its band, the procedures beside
+        // settings, no breadcrumb; headed by Default's name.
         if (here === BOARD.home) {
           const archivedSet = archivedIdsOf(list(board.projects), forest)
           const homeCounts = countTasks(board.tasks.filter((task) => !archivedSet.has(task.project_id)))
-          return framed(h(Screen, { ...frame, title: t('title'), band: h(Pulse, { view, counts: homeCounts }), corner: h(Corner, null, procedures, settings) }, h(Home, { view, board })))
+          return framed(h(Screen, { ...frame, title: defaultName ?? t('title'), band: h(Pulse, { view, counts: homeCounts }), corner: h(Corner, null, procedures, settings) }, h(Home, { view, board })))
         }
         const direct = board.tasks.filter((task) => task.project_id === here)
         const children = forest.children(here)
@@ -485,8 +491,10 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * The board's top for the session a tab or header entry sits on: Home on the manager's conversation (main), a Project
-       * on that Project's own bound Project session (never Default: main is its session); undefined anywhere else.
+       * The board's top for the session a tab or header entry sits on: on the manager's conversation (main), Default's
+       * root — main is Default's session, and its top place (`BOARD.home`) is the all-Project top that lists every
+       * Project's card, Default's included; a Project on that Project's own bound Project session (never Default: it
+       * has no Project session of its own); undefined anywhere else.
        */
       const boardRootOf = (board, sessionId) => (sessionId === board.managerSessionId ? BOARD.home
         : list(board.projects).find((project) => project.id !== board.defaultProjectId && typeof project.projectSessionId === 'string' && project.projectSessionId === sessionId)?.id)
