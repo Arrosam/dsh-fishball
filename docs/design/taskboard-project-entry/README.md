@@ -1,6 +1,6 @@
 # Projects · 一次点击进入项目会话
 
-[离线交互稿](index.html) · t_a1713665-ebb9-41d9-b6d4-bfdcd1a6712c · staging `d549ca851` · 待确认，未实施。
+[离线交互稿](index.html) · t_a1713665-ebb9-41d9-b6d4-bfdcd1a6712c · staging `d549ca851` · 已获批准，在 `feat/taskboard-project-entry` 实施。
 
 点 Fishball Core 或 DSH 插件，对照左侧会话名和右侧看板根；点 Fishball Instance 模拟启动失败。Show completed 可切换已完成示例。顶部场景栏、底部注解仅供评审。以下是交互稿同源 SVG 的 1600×960 PNG 设计画布导出，不是浏览器截图。
 
