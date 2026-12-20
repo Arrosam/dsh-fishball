@@ -60,9 +60,20 @@ export const backingOff = (stall, at) => stall !== undefined && (stall.count >= 
 export const elapsed = (stall, at) => stall?.dueAt !== undefined && stall.dueAt <= at && stall.count < STALL.maxIneffective
 /** Whether the unit's wake entry carries the strengthened line. */
 export const strengthened = (stall) => (stall?.count ?? 0) >= STALL.promptAfter
-/** The earliest backoff still running at `at` (the scheduler's timer), else undefined. */
-export function nextDue(doc, at) {
-  const times = Object.values(doc.wakes).map((wake) => wake.stall?.dueAt).filter((time) => Number.isFinite(time) && time > at)
+/**
+ * The earliest backoff deadline after `since` (the scheduler's timer), else undefined. `since`: when the last
+ * evaluation that could resume a unit started (scheduler.js). A deadline already passed but not yet seen by such an
+ * evaluation keeps its turn (a zero delay): recomputing the timer never loses it, as a strictly future filter did when
+ * a reschedule cleared the timer between the deadline and its callback. One that was seen and still waits is held for
+ * another reason (a pending follow-up, a hold, its sessions), whose own change evaluates again, so it is not
+ * rescheduled: no zero-delay spin. Never scheduled: a unit at its hard cap, or any while the owner's Stop pauses the
+ * board (lifting it is a board write, which evaluates).
+ */
+export function nextDue(doc, since) {
+  if (doc.paused) return undefined
+  const times = Object.values(doc.wakes).map((wake) => wake.stall)
+    .filter((stall) => stall !== undefined && stall.count < STALL.maxIneffective && Number.isFinite(stall.dueAt) && stall.dueAt > since)
+    .map((stall) => stall.dueAt)
   return times.length ? Math.min(...times) : undefined
 }
 

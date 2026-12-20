@@ -33,11 +33,18 @@ export function createScheduler({ store, stateOf, manager, enqueueForTask, enque
   let timer
   // The last plan's deadline, kept for a turn end's reschedule (FIX-WAKELOOP) that runs no plan of its own.
   let planned
+  // When the latest derive that could resume a stalled unit began (stall.js nextDue): later deadlines are still owed one.
+  let judgedSince = -Infinity
   const holds = new Map()
   let disposed = false
   let runningPoll
   const warn = (error) => logger.warn(SCHEDULE.factFailed, error?.code ?? error?.name)
   const facts = createBoardFacts({ store, manager, enqueueForTask, enqueueForProject, taskRecovery, changed, stateOf, held: () => holds.keys(), now, newId, warn, language })
+  /** facts.evaluate, noting when its derive began (none for a Stop or a repeated end): a deadline up to then was seen. */
+  const judge = async (fact) => {
+    const derivedAt = await facts.evaluate(fact)
+    if (derivedAt !== undefined) judgedSince = Math.max(judgedSince, derivedAt)
+  }
   // A Project deletion's claimed tasks are held too, also before its close loop takes them (and after
   // a restart until it resumes): the store fences them, so planning them would fail the whole commit.
   const heldTasks = (doc) => {
@@ -114,8 +121,8 @@ export function createScheduler({ store, stateOf, manager, enqueueForTask, enque
     const poll = runPoll && !runningPoll ? nextPoll(doc, heldTasks(doc)) : undefined
     if (poll && poll.watch.dueAt <= now()) void checkPoll(poll)
     else if (poll) nextAt = Math.min(nextAt ?? poll.watch.dueAt, poll.watch.dueAt)
-    // FIX-WAKELOOP: a stalled unit's follow-up is due when its backoff elapses (stall.js); only future ones keep a timer.
-    const stalled = nextDue(doc, now())
+    // FIX-WAKELOOP: a stalled unit's follow-up is due when its backoff elapses (stall.js); one no evaluation saw yet stays owed.
+    const stalled = nextDue(doc, judgedSince)
     if (stalled !== undefined) nextAt = Math.min(nextAt ?? stalled, stalled)
     clearTimeout(timer)
     if (!Number.isFinite(nextAt)) return
@@ -131,15 +138,15 @@ export function createScheduler({ store, stateOf, manager, enqueueForTask, enque
       // An end goes straight to the facts writer. In particular, Stop fences the view
       // synchronously; it cannot wait for an inventory read or a deadline.
       if (fact) {
-        await facts.evaluate(fact)
+        await judge(fact)
         // A turn end may start a stalled unit's backoff (stall.js): its timer joins the last plan's deadline.
-        if (nextDue(store.read(), now()) !== undefined) schedule(planned)
+        if (nextDue(store.read(), judgedSince) !== undefined) schedule(planned)
         return
       }
       const { result } = await store.change((doc) => disposed ? {} : plan(doc, { now: now(), stateOf, held: heldTasks(doc) }))
       planned = result.nextAt
       schedule(result.nextAt)
-      await facts.evaluate()
+      await judge()
     } catch (error) { warn(error) }
   }
 
@@ -149,7 +156,7 @@ export function createScheduler({ store, stateOf, manager, enqueueForTask, enque
     hold(id) {
       holds.set(id, (holds.get(id) ?? 0) + 1)
       cancelStalePoll(store.read())
-      void facts.evaluate().catch(warn)
+      void judge().catch(warn)
       let released = false
       return () => {
         if (released) return

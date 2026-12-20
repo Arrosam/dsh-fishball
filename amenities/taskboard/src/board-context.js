@@ -897,6 +897,9 @@ export function createBoardFacts({ store, manager, enqueueForTask, enqueueForPro
     const projectStop = stopping && taskId === undefined && projectId !== undefined
     const lane = taskId === undefined && projectId === undefined ? FACT.mainLane : fact.sessionId
     if (stopping && !projectStop) fence(lane, 1)
+    // FIX-WAKELOOP: when this evaluation's derive began (it reads the clock no earlier), for the scheduler's backoff timer
+    // (stall.js nextDue); undefined when nothing was derived (closed, a repeated end, a Stop).
+    let derivedAt
     const { before, after } = await store.change((doc) => {
       if (closed) return {}
       if (stopping) {
@@ -904,6 +907,7 @@ export function createBoardFacts({ store, manager, enqueueForTask, enqueueForPro
         return { doc: withConsumedTurn(taskId === undefined ? { ...doc, paused: { reason: PAUSE_REASON.ownerStop, at: now() } } : taskStopped(doc, fact, now(), issue), fact) }
       }
       const repeat = !doc.paused && fact?.outcome === TURN_OUTCOME.completed && (taskId === undefined || !isStopped(doc, taskId))
+      derivedAt = now()
       const derived = derive(doc, options, repeat ? { key: end, sessionId: fact.sessionId, taskId, projectId } : undefined)
       // A turn end that is not judged (failed, cut, or while paused) consumes its lane's admissions (FIX-WAKELOOP).
       return { doc: end && !repeat ? withConsumedTurn(derived, fact) : derived }
@@ -911,6 +915,7 @@ export function createBoardFacts({ store, manager, enqueueForTask, enqueueForPro
     if (stopping && !projectStop) fence(lane, -1)
     // A changed hold or worker observation need not have changed the document.
     if (after === before) refresh(store.read())
+    return derivedAt
   }
   function dispose() {
     closed = true
