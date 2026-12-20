@@ -748,9 +748,14 @@ queued/admitted bound active session, is 409 `project-session-unavailable`; succ
 binding here; the UI hides Open for archived Projects). It never resolves from a work session,
 title or model text.
 
-**Current limits.** Explicit give-up / abnormal-exit failure facts (L05/L12) do not exist on the
-board yet; the only manager outcome facts currently produced are final-approval completion and the
-owner's Drop. The Project create path supplies host owner words only; optional brief `attachments`
+**No separate failure notice, by design.** There is no give-up / abnormal-exit failure fact (former
+L05/L12), and none is needed (owner decision, 2026-12-20): a task that errors or ends abnormally
+leaves its sessions idle, and the board's idle follow-up already wakes the task's owner (its own
+Session, else its owning Project session), so the abnormal path takes the normal path. A task session
+cannot give up its task at all; it can only block itself with a hook. The manager outcome facts are
+final-approval completion and the owner's Drop.
+
+**Current limits.** The Project create path supplies host owner words only; optional brief `attachments`
 remain a stored-shape field not yet wired into create. Core's fixed role personas still contain some
 pre-CANCEL-IMPL/pre-PS1 wording (code copy outside this contract; DESIGN §42.8).
 

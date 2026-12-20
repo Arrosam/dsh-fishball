@@ -66,9 +66,11 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   `icon`/rename/archive/unarchive/start/delete are owner routes; `GET project-session` is the verified
   lookup behind Open Project session. Project deletion archives the removed Projects' bound Project
   sessions **before** closing their tasks (publishing a fresh frame after that archive call), then
-  moves the closed tasks to Default. Give-up/abnormal failure notices do not exist on the board yet
-  (only final-approval completion and owner Drop); core persona wording still has a pre-CANCEL-IMPL
-  gap (see DESIGN §42.8).
+  moves the closed tasks to Default. There is deliberately no separate give-up/abnormal-exit failure
+  notice (owner decision, 2026-12-20): a task that errors or ends abnormally leaves its sessions idle,
+  and the board's idle follow-up already wakes the task's owner, so the abnormal path takes the normal
+  path (the manager outcome facts are final-approval completion and owner Drop). Core persona wording
+  still has a pre-CANCEL-IMPL gap (see DESIGN §42.8).
 - **Procedures**: a library (global or per Project, inherited by subprojects) of ordered stages of
   one or more parallel steps. A task copies one when it is added. Each step of the current stage is an
   internal task (no child task on the board) with its own status, session, hooks and wakes; a work
