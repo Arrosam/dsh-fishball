@@ -76,6 +76,8 @@ window.__ModuleLoader__.load({
         column: '>:has(>[data-slot="sidebar"])',
         sidebar: '[data-slot="sidebar"]>*', workspaces: ':has(>[data-slot="sidebar.workspaces"])',
         foot: ':has([data-slot="sidebar.settings"])', regions: ':has(>[data-slot="sidebar.footer.action"]),:has(>[data-slot="sidebar.settings"])',
+        /** The foot's actions region (`sidebar.footer.action`), above its Settings seat. */
+        footActions: ':has(>[data-slot="sidebar.footer.action"])',
         handle: '[data-side="sidebar"]', mask: '[data-sidebar-mask]', instant: '[data-sidebar-instant]', windows: '[data-windows-titlebar]', centre: ':has([data-slot="main"])', rightbar: '[data-rightbar-col]',
       }),
       // Window focus re-reads the manager (GET only, never ensure); see refresh.
@@ -194,16 +196,22 @@ window.__ModuleLoader__.load({
      * The sidebar's "Project sessions" list (docs/design/sidebar-project-sessions, approved by the
      * owner 2026-12-20): the main session, always first, then every openable Project session by its
      * last message, newest first. It replaces the "Fishball" entry beside Settings; its first row
-     * takes over that return to main with the status and Retry. fishball-ui's targets part owns
-     * `sidebar.workspaces` and draws this list below the DSH targets (one container, no second
-     * target list); the page also occupies the slot itself at `priority` (between that part's -2
-     * and the page's Empty shadow, `PAGE.priority`), so main stays reachable without that part.
+     * takes over that return to main with the status and Retry. The list is that entry's successor
+     * in DSH's own `sidebar.footer.action` list, so it shares the foot with Settings: the owner's
+     * layout (2026-12-20) gives the list and Settings together a fixed `lowerShare` of the sidebar,
+     * the foot, and leaves the rest (panels and fishball-ui's DSH targets, which keeps
+     * `sidebar.workspaces` to itself) to the native scroll region above it. Each half scrolls on its
+     * own. The list is the page's alone, independent of fishball-ui's targets part.
      */
     const SIDEBAR = Object.freeze({
-      slot: 'sidebar.workspaces',
-      priority: -1.5,
-      /** The member of the page's `fishballPageView` service that is the list component. */
-      member: 'SessionList',
+      slot: 'sidebar.footer.action', id: 'fishball-page.sessions',
+      /**
+       * The foot's share of the sidebar's height while it holds the list (owner, 2026-12-20: the
+       * Project sessions with Settings take a fixed half). A percentage of the sidebar root's
+       * content box, whose height DSH fixes (`height:100%`); its equal top and bottom padding keep
+       * the split at the half.
+       */
+      lowerShare: '50%',
       /**
        * The Project records: fishball-taskboard's topic (src/constants/host.js NAMESPACE) on the one
        * page stream fishball-ui provides (client.js PAGE_STREAM.client), and the frame's `projects`
@@ -519,6 +527,8 @@ window.__ModuleLoader__.load({
         `${sidebar}>nav>button{flex:none}`,
         // The list lives in the sheet; the bar is navigation only.
         `${sidebar}>${hook.workspaces}{display:none!important}`,
+        // So does the Project sessions list, though it sits in the foot the bar keeps for Settings.
+        `${sidebar} .${SIDEBAR.css.root}{display:none!important}`,
         `${sidebar}>${hook.foot}{position:sticky;right:0;margin-left:auto!important;padding:0 8px!important;align-self:stretch;background:var(--dsw-specific-sidebar-fill);box-shadow:-.5px 0 0 var(--dsw-alias-border-l3)}`,
         `${each(`${sidebar} `, hook.regions)}{display:flex!important;flex-direction:row;align-items:center;gap:4px;width:auto!important}`,
         // The rail's toggle shows the brand mark until hovered; in the bar it shows DSH's own
@@ -655,6 +665,7 @@ window.__ModuleLoader__.load({
         ...(CSS.supports(PAGE.hasSupport) ? [
           // Hide the unowned wide brand immediately, including replacement DOM before observers run.
           `${root} ${PAGE.buttonTag}:has(${PAGE.brandName}):not([${PAGE.brandControl}]){display:none!important}`,
+          ...sessionFootRules(root),
           ...barRules(root),
         ] : []),
         `${root} [${WAKE_INPUT.answerRow}]{display:flex;flex-direction:column;align-items:flex-end}`,
@@ -2842,14 +2853,30 @@ window.__ModuleLoader__.load({
         },
       })
     }
+    /**
+     * The sidebar's split while the foot holds the list (SIDEBAR `lowerShare`): the foot takes its
+     * fixed share of DSH's sidebar column (a flex column), the native scroll region above it the
+     * rest, so the upper half is capped by construction. The foot's actions region, a row in DSH,
+     * becomes the column the list fills above Settings, which stays at the bottom. Scoped to the
+     * foot that holds the list, so any other sidebar keeps DSH's own geometry; the narrow bar's
+     * `flex:none!important` (barRules) keeps the bar's own row.
+     */
+    function sessionFootRules(root) {
+      const { hook } = PAGE
+      const foot = `${root} ${hook.sidebar}>${hook.foot}:has(.${SIDEBAR.css.root})`
+      return [
+        `${foot}{flex:0 0 ${SIDEBAR.lowerShare};min-height:0}`,
+        `${foot}>${hook.footActions}{flex:1 1 0;min-height:0;flex-direction:column}`,
+      ]
+    }
+
     /** The list's style rules (mountStyles), DSH's sidebar geometry as fishball-ui's target list draws it. */
     function sessionRules() {
       const C = SIDEBAR.css
       const rail = `.${C.root}[${SIDEBAR.hook.root}="${SIDEBAR.view.rail}"]`
       return [
-        // The lower half of the sidebar: it shares the targets' column and scrolls on its own. `flex:1`
-        // (a 0% basis), as the targets' own root: DSH's region does not grow, and against its
-        // indefinite height a percentage basis falls back to the content, where a 0px one collapses.
+        // The lower half of the sidebar: it fills the foot's actions region above Settings
+        // (sessionFootRules) and scrolls its Project rows on its own.
         `.${C.root}{display:flex;flex-direction:column;flex:1;min-height:0;margin:0 8px 0 4px;border-top:.5px solid var(--dsw-alias-border-l3)}`,
         `${rail}{align-items:center;margin:0;padding-top:4px}`,
         `.${C.head}{padding:12px 8px 6px;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-tertiary)}`,
@@ -3010,8 +3037,6 @@ window.__ModuleLoader__.load({
           openTask: target => session.openTask(target), syncTasks: tasks => session.syncTasks(tasks),
           openProjectSession: target => session.openProjectSession(target), syncProjects: projects => session.syncProjects(projects),
           viewTarget: () => session.viewTarget(),
-          // The Project sessions list, for fishball-ui's targets part to draw below the targets.
-          [SIDEBAR.member]: SessionList,
         })
         const provide = typeof ctx.provide === 'function' ? ctx.provide.bind(ctx)
           : typeof ctx.reflect?.provide === 'function' ? (name, value) => ctx.reflect.provide(name, value) : null
@@ -3182,8 +3207,7 @@ window.__ModuleLoader__.load({
           return projects
         }
         /**
-         * The Project sessions list (SIDEBAR): fishball-ui's targets part draws it below the DSH
-         * targets (`fishballPageView` SIDEBAR.member), and the page's own sidebar occupant alone.
+         * The Project sessions list (SIDEBAR), in the sidebar's foot above Settings.
          */
         function SessionList({ wide }) {
           const text = useText(locale)
@@ -3244,8 +3268,8 @@ window.__ModuleLoader__.load({
         // Every page occupant (Settings launcher, shadowed slots) takes its single slot's seat at
         // PAGE.priority, through inject so the registration follows the slot's own lifetime.
         own(occupy(PAGE.settingsSlot, SettingsLauncher))
-        // The Project sessions list on its own, should fishball-ui's targets part (which draws it) be absent.
-        own(ctx.slots.inject(SIDEBAR.slot, () => ctx.slots.register({ name: SIDEBAR.slot, priority: SIDEBAR.priority }, SessionList)))
+        // The Project sessions list, one entry of DSH's foot actions list (SIDEBAR).
+        own(ctx.slots.inject(SIDEBAR.slot, () => ctx.slots.register({ name: SIDEBAR.slot, id: SIDEBAR.id }, SessionList)))
         announceFrameReady()
       }))
     }
