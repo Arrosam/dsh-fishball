@@ -311,7 +311,7 @@ window.__ModuleLoader__.load({
        * `root` is the top of the board: Home on main, the Project itself on a Project session's board, whose directory starts at that
        * Project and never reaches above it (the board shows only that Project's scope).
        */
-      function usePlaces({ t, forest, onMove, root = BOARD.home, topName }) {
+      function usePlaces({ t, forest, onMove, root = BOARD.home }) {
         const [screen, setScreen] = React.useState(BOARD.screen.board)
         // Focus moves to a screen's heading on every switch, but not when the tab first mounts.
         const [moved, setMoved] = React.useState(false)
@@ -358,9 +358,9 @@ window.__ModuleLoader__.load({
           onMove({ located: at !== here, keepOutcome })
         }
         const go = (name, back = false) => visit({ name, back })
-        /** The directory's levels from the root to Project `at` (main's top first, named `topName`: Default's name), each opening its board place. */
+        /** The directory's levels from the root to Project `at` (Home first on main), each opening its board place. */
         const trailTo = (at) => [
-          ...(root === BOARD.home ? [{ key: BOARD.homeCrumb, name: topName ?? t('home'), home: true, onOpen: () => visit({ at: BOARD.home, back: true }) }] : []),
+          ...(root === BOARD.home ? [{ key: BOARD.homeCrumb, name: t('home'), home: true, onOpen: () => visit({ at: BOARD.home, back: true }) }] : []),
           ...levelsTo(at).map((project) => ({ key: project.id, name: project.name, onOpen: () => visit({ at: project.id, back: true }) })),
         ]
         const scrollport = { ref: pane, rootRef: scrollRoot, place: placeOf(screen, here), restore, active: screen === BOARD.screen.board, heading }

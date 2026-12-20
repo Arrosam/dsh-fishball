@@ -305,7 +305,7 @@ window.__ModuleLoader__.load({
         const [draft, setDraft] = React.useState(undefined)
         const [flowTaskId, setFlowTaskId] = React.useState(undefined)
         const forest = React.useMemo(() => forestOf(list(board.projects)), [board.projects])
-        // Main is Default's session, so main's top is headed (and its directory starts) with Default's name
+        // Main is Default's session, so main's top is headed with Default's name (its directory keeps the Home mark)
         // (owner decision on t_a1713665, design main.png "Taskboard / Default Project"); undefined without a Default.
         const defaultName = forest.byId.get(board.defaultProjectId)?.name
         const write = useWrite(t)
@@ -326,7 +326,7 @@ window.__ModuleLoader__.load({
         }, [board.projects])
         // A move leaves the place's filter, pending action and (unless it reports one) outcome line behind.
         const places = usePlaces({
-          t, forest, root, topName: defaultName,
+          t, forest, root,
           onMove: ({ located, keepOutcome }) => {
             if (located) setHomeFilter(undefined)
             setPending(undefined)

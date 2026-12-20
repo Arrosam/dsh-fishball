@@ -1183,7 +1183,7 @@ rename, archive, unarchive, start, delete; §3 Projects and Project sessions). T
     non-Default Project's tile anywhere opens its active bound Project session (verified Project-session
     lookup then `fishballPageView.openProjectSession`), whose Task board tab shows the board rooted at
     that Project (no Back or directory above it); main is Default's session, so main's board is rooted at Default: its top lists every Project tile
-    (Default's included) headed by Default's name (also the first crumb of a deeper place), and Default's
+    (Default's included) headed by Default's name (a deeper place's directory keeps the Home mark), and Default's
     tile (named Open Project session like any openable tile) stays at that root, with no Home › Default
     breadcrumb or Back. A
     Starting, Start failed (with Retry start) or sessionless Project stays put with an inline reason
