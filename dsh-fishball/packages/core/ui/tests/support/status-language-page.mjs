@@ -9,8 +9,9 @@
  * - The page's slot occupants are rendered by this file into DSH's seats of the frame: `sidebar.workspaces` with
  *   DSH's owner props `wide` / `expandSidebar`, `settings.launcher` with SettingsLauncherOwnerProps; other slots
  *   with no props. Sidebar Project sessions (2026-12-20): the "Fishball" footer entry is gone; its return control,
- *   status and Retry are the main row of the page's Project sessions list ([data-fishball-sessions], a
- *   `sidebar.workspaces` occupant), and that list root is the unit the language swap moves ("the footer entry" below).
+ *   status and Retry are the main row of the page's Project sessions list ([data-fishball-sessions]; since the
+ *   lower-half placement the page's `sidebar.footer.action` entry, mounted with SidebarFooterActionOwnerProps
+ *   `{wide}`), and that list root is the unit the language swap moves ("the footer entry" below).
  *   A change of the frame's collapsed / drawer state remounts both (DSH draws the rail and the column as different
  *   subtrees), so a collapse to the rail and back is a remount.
  * - Primitives: Button is the one <button type=button>; Tooltip renders its child inside a display:contents
@@ -43,7 +44,7 @@ export const U05 = Object.freeze({
   kinds: Object.freeze({ starting: 'starting', unavailable: 'unavailable', failed: 'failed', pending: 'pending' }),
   hooks: Object.freeze({ status: 'data-fishball-nav-status', nav: 'data-fishball-nav', departure: 'data-fishball-departure', tooltip: 'data-fbtest-tooltip', slot: 'data-fbtest-slot', list: 'data-fishball-sessions' }),
   controls: Object.freeze({ fishball: 'fishball', retry: 'retry', settings: 'settings' }),
-  slots: Object.freeze({ workspaces: 'sidebar.workspaces', launcher: 'settings.launcher', chatNode: 'conversation.chat.node' }),
+  slots: Object.freeze({ workspaces: 'sidebar.workspaces', footer: 'sidebar.footer.action', launcher: 'settings.launcher', chatNode: 'conversation.chat.node' }),
   frame: Object.freeze({ sidebar: '[data-slot="sidebar"]', conversation: '[data-slot="main.conversation"]', collapsed: 'data-sidebar-collapsed', drawer: 'data-sidebar-drawer' }),
   locale: Object.freeze({
     bundle: path.join(DSH_RUNTIME, '@deepseek-ai', 'dsh-client-locale', 'lib', 'client.js'),
@@ -126,6 +127,7 @@ function prepareU05(args, spec, createReact, localeEntry) {
   const wide = () => frame.hasAttribute(spec.frame.drawer) || !frame.hasAttribute(spec.frame.collapsed)
   const owners = {
     [spec.slots.workspaces]: () => ({ wide: wide(), expandSidebar() {} }),
+    [spec.slots.footer]: () => ({ wide: wide() }),
     [spec.slots.launcher]: () => ({ wide: wide(), settingsOpen: false, openSettings: () => { lite.log.openSettings++ }, openOnboarding() {} }),
   }
   const mounted = new Set()

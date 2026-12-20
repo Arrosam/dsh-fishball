@@ -73,8 +73,13 @@ export const NAV_PAGE = Object.freeze({
   sidebarToggle: 'sidebar.left.toggle',
   workspacesSlot: 'sidebar.workspaces',
   emptyShadowPriority: -1,
-  /** Sidebar Project sessions (2026-12-20): the page's own sessions list occupant of the same slot. */
-  sessionsListPriority: -1.5,
+  /**
+   * Sidebar Project sessions (2026-12-20, lower half): the page's list is no longer an occupant of this slot (it was
+   * at -1.5); it is the page's entry of DSH's footer action list.
+   */
+  retiredSessionsListPriority: -1.5,
+  footerSlot: 'sidebar.footer.action',
+  sessionsEntryId: 'fishball-page.sessions',
   stillRemapped: Object.freeze(['session.new', 'session.search', 'workspace.add', 'session.rename', 'session.fork', 'session.archive']),
   mediaWidth: /\((max|min)-width:\s*(\d+)px\)/,
   maxWidth: 'max',

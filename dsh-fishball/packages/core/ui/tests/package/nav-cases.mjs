@@ -204,12 +204,14 @@ export function registerNavCases() {
 
   // ---- requirement A: fishball-page keeps its fail-closed Empty occupant of sidebar.workspaces at -1
   // (so with fishball-ui's target list unloaded, DSH's workspace browser still never shows).
-  // Re-baselined (sidebar Project sessions, 2026-12-20): the page also registers its Project sessions list in this
-  // slot at -1.5 (fishball-ui's strip at -2 still wins); the Empty shadow at -1 stays and still draws nothing.
-  t('MULTI-NAV-EP-03', 'empty shadow', `fishball-page registers ${NAV_PAGE.workspacesSlot} at priority ${NAV_PAGE.emptyShadowPriority} (beside its sessions list at ${NAV_PAGE.sessionsListPriority}), below DSH's 0, and the ${NAV_PAGE.emptyShadowPriority} occupant draws no workspace or session control`, async (c) => {
+  // Re-baselined (sidebar Project sessions, lower half, 2026-12-20): the page's Project sessions list moved out of this
+  // slot (it was at -1.5) into DSH's footer action list (entry fishball-page.sessions); the Empty shadow at -1 is again
+  // the page's only occupant here and still draws nothing.
+  t('MULTI-NAV-EP-03', 'empty shadow', `fishball-page registers ${NAV_PAGE.workspacesSlot} only at priority ${NAV_PAGE.emptyShadowPriority} (no sessions list at ${NAV_PAGE.retiredSessionsListPriority}; the list is its ${NAV_PAGE.footerSlot} entry ${NAV_PAGE.sessionsEntryId}), below DSH's 0, and the ${NAV_PAGE.emptyShadowPriority} occupant draws no workspace or session control`, async (c) => {
     const page = await navPage(c)
     const mine = page.log.registrations.filter((r) => r.name === NAV_PAGE.workspacesSlot)
-    assert.deepEqual(mine.map((r) => r.priority).sort((x, y) => x - y), [NAV_PAGE.sessionsListPriority, NAV_PAGE.emptyShadowPriority])
+    assert.deepEqual(mine.map((r) => r.priority), [NAV_PAGE.emptyShadowPriority])
+    assert.deepEqual(page.log.registrations.filter((r) => r.name === NAV_PAGE.footerSlot).map((r) => r.id), [NAV_PAGE.sessionsEntryId])
     // nav-page.mjs keys each mounted root name:(id ?? mounts so far); chat node registrations are not mounted.
     const at = page.log.registrations.filter((r) => r.name !== NAV_PAGE.slot.chatNode)
     const shadow = at.findIndex((r) => r.name === NAV_PAGE.workspacesSlot && r.priority === NAV_PAGE.emptyShadowPriority)

@@ -191,13 +191,16 @@ export const ACCENT = Object.freeze({
  * FOOTER-LOGO (the lead's relayed requirement, 2026-12-09): fishball-page's return-to-main control draws the logo
  * theme's mark: Fishball's fish (AVATAR.fish, its body path filled currentColor, its eye filled #EC0A6E) or DSH's
  * FishLogo primitive (DSH_MARK). Its size follows the slot's owner prop `wide`: 16 in the wide row, 18 in the rail.
- * Sidebar Project sessions (2026-12-20): the footer entry (sidebar.footer.action, id fishball-page.return) is
- * removed; the control is the main row of the page's Project sessions list in slot sidebar.workspaces (the button
- * [data-fishball-session-kind="main"] that still carries data-fishball-nav="fishball").
+ * Sidebar Project sessions (2026-12-20): the "Fishball" footer entry (id fishball-page.return) is removed; the
+ * control is the main row of the page's Project sessions list (the button [data-fishball-session-kind="main"] that
+ * still carries data-fishball-nav="fishball"). Lower half (2026-12-20): that list is the page's own entry
+ * 'fishball-page.sessions' of DSH's sidebar.footer.action list (owner props {wide}), no longer in sidebar.workspaces.
  */
 export const FOOTER_LOGO = Object.freeze({
-  slot: 'sidebar.workspaces',
-  retiredSlot: 'sidebar.footer.action',
+  slot: 'sidebar.footer.action',
+  entryId: 'fishball-page.sessions',
+  retiredEntryId: 'fishball-page.return',
+  retiredSlot: 'sidebar.workspaces',
   kindHook: 'data-fishball-session-kind',
   kind: 'main',
   hook: 'data-fishball-nav',

@@ -5,13 +5,21 @@
  * - fishball-page (B): support/nav-page.mjs runs the real classic fishball-page client in its browser sandbox with
  *   the real ShortcutsService; this file adds recording shell services (sessions list with projectionsBySession and
  *   refreshProjections, uiSession, uiWorkspace, ctx.provide) and a scripted client service 'fishballPageStream'
- *   whose 'fishball-taskboard' member receives the frames a case delivers. The page's 'sidebar.workspaces' occupants
- *   are mounted with DSH's owner props {wide, expandSidebar}. The page's clock is a fixed Date (no real time).
+ *   whose 'fishball-taskboard' member receives the frames a case delivers. The page's 'sidebar.footer.action' entry
+ *   (the list) is mounted with DSH's owner props {wide} (SidebarFooterActionOwnerProps); its 'sidebar.workspaces'
+ *   Empty shadow with {wide, expandSidebar}. The page's clock is a fixed Date (no real time).
  * - fishball-ui's strip (C): support/ui-page.mjs runs fishball-ui's real client and chunks in the scripted DSH page;
- *   the 'fishballPageView' service is a stand-in whose SessionList records its props.
+ *   the 'fishballPageView' service is a stand-in that still offers an old-style SessionList member, recording any call.
+ * - Place (sidebar lower half, owner 2026-12-20, DESIGN.md §42.9 "Place"): the list is fishball-page's entry
+ *   'fishball-page.sessions' of DSH's 'sidebar.footer.action' list, no longer a 'sidebar.workspaces' occupant at -1.5;
+ *   the page's mounted CSS gives DSH's sidebar foot (the child holding sidebar.settings) a fixed 50% while it holds
+ *   the list, makes its actions region the column the list fills, and hides the list in the narrow bottom bar. The
+ *   rules are read as text in the sandbox (incl. a browser without :has()), and measured in a real Chromium over
+ *   DSH's real sidebar sheets (package/frame-layout.mjs's frame).
  *
  * Techniques:
- * - EP: slot registrations; list root (wide / rail, en / zh); row attributes; names and titles; rail rows;
+ * - EP: slot registrations (footer entry id, no -1.5 occupant, no SessionList service member); CSS support of :has()
+ *   (supported / not); foot content (the list / none) and page mark (on / off) for the 50% split; list root (wide / rail, en / zh); row attributes; names and titles; rail rows;
  * - decision tables: which Projects get a row (Default, archived, session id null / blank, status x running,
  *   parent / child); main-row status (starting / unavailable / failed / pending / healthy) -> status hook and
  *   Retry; open failures (throws / rejects / not shown / not listed) -> unchanged view and an Unavailable mark;
@@ -29,6 +37,11 @@ import { navPage } from './support/nav-page.mjs'
 import { SIDEBAR } from './support/b-targets.mjs'
 import { U09, stripFrame } from './support/target-strip-motion.mjs'
 import { uiPage } from './support/ui-page.mjs'
+import { after } from 'node:test'
+import { BROWSER, chromeBinary, measure, stopBrowser } from 'fishball-test-helpers/browser'
+import { frameDocument } from './package/frame-layout.mjs'
+import { hostState } from './package/narrow-frame.mjs'
+import { FRAME_LAYOUT as FRAME } from './package/polish-constants.mjs'
 
 // ------------------------------------------------------------------------------------------------ vocabulary
 /** The requirement's hooks, slots and services. */
@@ -45,8 +58,11 @@ const NAV_WORD = Object.freeze({ fishball: 'fishball', retry: 'retry' })
 const STATE = Object.freeze({ starting: 'starting', startFailed: 'start-failed', unavailable: 'unavailable' })
 const SLOT = Object.freeze({
   workspaces: 'sidebar.workspaces', footer: 'sidebar.footer.action', launcher: 'settings.launcher',
-  listPriority: -1.5, shadowPriority: -1,
+  /** The list's entry id in DSH's footer action list; the retired placement's priority in sidebar.workspaces. */
+  listId: 'fishball-page.sessions', retiredListPriority: -1.5, shadowPriority: -1, stripPriority: -2,
 })
+/** The fishballPageView members that stay (the list is no longer one of them). */
+const VIEW_MEMBERS = Object.freeze(['openTask', 'syncTasks', 'openProjectSession', 'syncProjects', 'viewTarget'])
 const SERVICE = Object.freeze({ view: 'fishballPageView', stream: 'fishballPageStream', topic: 'fishball-taskboard', list: 'SessionList' })
 const HEALTH = Object.freeze({ live: 'live', stale: 'stale', closed: 'closed' })
 const PROJECT_STATUS = Object.freeze({ active: 'active', starting: 'starting', failed: 'start-failed' })
@@ -152,7 +168,7 @@ async function sessionsPage(c, { lang = 'en', wide = true, listed = [MAIN], acti
   const page = await navPage(c, {
     lang, ...nav,
     session: session ?? (() => jsonResponse({ sessionId: MAIN })),
-    owner: { [SLOT.workspaces]: { wide, expandSidebar() { state.expands += 1 } } },
+    owner: { [SLOT.footer]: { wide }, [SLOT.workspaces]: { wide, expandSidebar() { state.expands += 1 } } },
     react(React) { state.React = React },
     prepare(pageArg, ctx) {
       pageArg.sandbox.Date = fixedDate(now)
@@ -213,7 +229,12 @@ async function sessionsPage(c, { lang = 'en', wide = true, listed = [MAIN], acti
     async setActivity(id, value) { state.activity[id] = value; state.list.set(catalog(state.listed, state.activity)); await page.settle() },
     async setListed(ids) { state.listed = [...ids]; state.list.set(catalog(state.listed, state.activity)); await page.settle() },
     async press(node) { assert.ok(node, 'nothing to press'); await page.press(node); await page.settle() },
-    async setWide(isWide) { await page.setOwner(SLOT.workspaces, { wide: isWide }) },
+    async setWide(isWide) { await page.setOwner(SLOT.footer, { wide: isWide }) },
+    /** The nodes one registration drew (nav-page.mjs keys each mounted root name:(id ?? mounts so far)). */
+    drawnBy(name, predicate = () => true) {
+      const at = page.log.registrations.filter((r) => r.name !== 'conversation.chat.node')
+      return at.flatMap((r, i) => (r.name === name && predicate(r) ? below({ children: page.shim.treeOf(r.name + ':' + (r.id ?? i)) }) : []))
+    },
   }
   return tp
 }
@@ -235,35 +256,37 @@ async function readyPage(c, projects, options = {}) {
 const viewTarget = (tp) => { const v = tp.view(); return typeof v?.viewTarget === 'function' ? v.viewTarget() : v?.viewTarget ?? null }
 
 // ------------------------------------------------------------------------------------------------ B: slots and service
-caseTest('SPS-SLOT-EP-01', 'registrations', 'the page registers nothing in sidebar.footer.action, keeps its settings.launcher, registers its list in sidebar.workspaces at -1.5 beside the empty shadow at -1, and provides fishballPageView.SessionList', async (c) => {
+caseTest('SPS-SLOT-EP-01', 'registrations', 'the page registers its list as the sidebar.footer.action entry fishball-page.sessions (no priority), keeps its settings.launcher, registers only its Empty shadow (-1) in sidebar.workspaces (no -1.5 list occupant), and its fishballPageView has no SessionList member', async (c) => {
   const tp = await sessionsPage(c)
   await settled(tp)
   const regs = tp.page.log.registrations
-  assert.deepEqual(regs.filter((r) => r.name === SLOT.footer), [], 'the old footer entry is still registered')
+  assert.deepEqual(regs.filter((r) => r.name === SLOT.footer).map((r) => ({ id: r.id, priority: r.priority })), [{ id: SLOT.listId, priority: undefined }], 'one footer action entry')
   assert.ok(regs.some((r) => r.name === SLOT.launcher), 'the Settings launcher is registered')
   const priorities = regs.filter((r) => r.name === SLOT.workspaces).map((r) => r.priority)
-  assert.ok(priorities.includes(SLOT.listPriority), 'a sidebar.workspaces occupant at -1.5: ' + show(priorities))
-  assert.ok(priorities.includes(SLOT.shadowPriority), 'the empty shadow occupant at -1 stays: ' + show(priorities))
-  assert.equal(typeof tp.view()?.[SERVICE.list], 'function', 'fishballPageView.SessionList is a component')
+  assert.deepEqual(priorities, [SLOT.shadowPriority], 'sidebar.workspaces holds only the Empty shadow: ' + show(priorities))
+  assert.ok(!priorities.includes(SLOT.retiredListPriority), 'the retired -1.5 list occupant')
+  const view = tp.view()
+  assert.ok(view, 'fishballPageView is provided')
+  assert.equal(SERVICE.list in view, false, 'fishballPageView still exposes SessionList')
+  for (const name of VIEW_MEMBERS) assert.ok(name in view, 'fishballPageView keeps ' + name)
   const all = tp.page.nodes()
   const inList = below(tp.root(all))
   const outside = all.filter((n) => n.tag === 'button' && n.props?.[H.nav] === NAV_WORD.fishball && !inList.includes(n))
-  assert.deepEqual(outside.map((n) => n.props[H.label] ?? textOf(n)), [], 'a Fishball button outside the list (the old footer)')
+  assert.deepEqual(outside.map((n) => n.props[H.label] ?? textOf(n)), [], 'a Fishball button outside the list')
 })
 
-caseTest('SPS-SLOT-EP-02', 'service component', 'fishballPageView.SessionList mounted by another occupant with {wide:true} draws the same list root and rows as the page\'s own occupant', async (c) => {
-  const tp = await readyPage(c, [project('a', 'Alpha')])
-  const key = 'fbtest-sps-service-list'
-  tp.page.shim.mount(key, () => tp.state.React.createElement(tp.view()[SERVICE.list], { wide: true, expandSidebar() {} }))
-  await tp.settle()
-  try {
-    const nodes = findAll(tp.page.shim.treeOf(key), () => true)
-    const root = nodes.find((n) => n.props?.[H.list] !== undefined)
-    assert.equal(root?.props[H.list], VIEW.list, 'the service list root')
-    const keys = below(root).filter((n) => n.tag === 'button' && n.props[H.kind] !== undefined).map((r) => (r.props[H.kind] === KIND.main ? KIND.main : r.props[H.project]))
-    assert.deepEqual(keys, [KIND.main, 'p_sps_a'])
-  } finally { tp.page.shim.unmountRoot(key) }
-})
+for (const [label, wide, word] of [['wide', true, VIEW.list], ['rail', false, VIEW.rail]]) {
+  caseTest('SPS-SLOT-EP-02', label, label + ': the list root [data-fishball-sessions=' + word + '] is drawn by the sidebar.footer.action entry fishball-page.sessions (owner props {wide:' + wide + '}); nothing the page put in sidebar.workspaces draws a list, row or button', async (c) => {
+    const tp = await readyPage(c, [project('a', 'Alpha')], { wide })
+    const fromFooter = tp.drawnBy(SLOT.footer, (r) => r.id === SLOT.listId)
+    const roots = fromFooter.filter((n) => n.props?.[H.list] !== undefined)
+    assert.deepEqual(roots.map((n) => n.props[H.list]), [word], 'the footer entry draws the list')
+    assert.deepEqual(below(roots[0]).filter((n) => n.tag === 'button' && n.props[H.kind] !== undefined).map(tp.keyOf), [KIND.main, 'p_sps_a'], 'its rows')
+    const fromWorkspaces = tp.drawnBy(SLOT.workspaces)
+    assert.deepEqual(fromWorkspaces.filter((n) => n.props?.[H.list] !== undefined || n.props?.[H.kind] !== undefined || n.tag === 'button').map((n) => n.tag), [], 'sidebar.workspaces draws a list part')
+    assert.equal(tp.roots().length, 1, 'one list in the whole page')
+  })
+}
 
 for (const lang of LANGS) {
   caseTest('SPS-ROOT-EP-01', 'wide ' + lang, '(' + lang + ') wide: one root [data-fishball-sessions="list"] labelled ' + show(COPY[lang].list) + ' with the caption text', async (c) => {
@@ -733,7 +756,13 @@ caseTest('SPS-SYNC-UC-01', 'frames reach syncProjects', 'with the approved Proje
 })
 
 // ------------------------------------------------------------------------------------------------ C: fishball-ui strip
-/** fishball-ui's sidebar strip with an optional fishballPageView stand-in; its SessionList records its props. */
+/** The wrapper class the retired strip+list placement drew around both. */
+const RETIRED_WRAPPER = 'fb-sidebar'
+const hasClass = (n, name) => typeof n.props?.className === 'string' && n.props.className.split(/\s+/).includes(name)
+/**
+ * fishball-ui's sidebar strip with an optional fishballPageView stand-in. With view 'component' the stand-in still
+ * offers an old-style SessionList member; every render of it is recorded (the strip must never draw it).
+ */
 async function stripWith(c, { view } = {}) {
   const world = { React: null }
   const seen = []
@@ -758,32 +787,203 @@ async function stripWith(c, { view } = {}) {
   const errors = () => [...p.world.errors.map((e) => String(e?.stack ?? e)), ...p.world.failedFibers.map((f) => 'failed fiber ' + f)]
   return { p, seen, mount, errors }
 }
+/** The strip draws exactly its one target list of 'word' with its rows, no Project sessions list and no retired wrapper. */
+function assertTargetsOnly(nodes, word) {
+  assert.deepEqual(nodes.filter((n) => n.props?.[H.targets] !== undefined).map((n) => n.props[H.targets]), [word], 'one target list')
+  assert.ok(nodes.some((n) => n.props?.[H.target] !== undefined), 'the target rows are drawn')
+  assert.deepEqual(nodes.filter((n) => n.props?.[H.list] !== undefined).map((n) => n.props[H.list]), [], 'a Project sessions list in the strip')
+  assert.deepEqual(nodes.filter((n) => n.props?.[H.kind] !== undefined).map((n) => n.props[H.kind]), [], 'a session row in the strip')
+  assert.deepEqual(nodes.filter((n) => hasClass(n, RETIRED_WRAPPER)).map((n) => n.tag), [], 'the retired ' + RETIRED_WRAPPER + ' wrapper')
+}
 for (const [label, wide, word] of [['wide', true, VIEW.list], ['rail', false, VIEW.rail]]) {
-  caseTest('SPS-STRIP-EP-01', label, label + ': with fishballPageView.SessionList the strip occupant draws one target list [data-fishball-targets=' + word + '] first, then [data-fishball-sessions=' + word + '] below it, passing {wide, expandSidebar}', async (c) => {
+  caseTest('SPS-STRIP-EP-01', label, label + ': even with a fishballPageView offering a SessionList component, the strip (sidebar.workspaces at -2) draws only [data-fishball-targets=' + word + '] and never renders that SessionList (no duplicate entry point)', async (c) => {
     const s = await stripWith(c, { view: 'component' })
-    const nodes = await s.mount(wide)
-    const targets = nodes.filter((n) => n.props?.[H.targets] !== undefined)
-    assert.equal(targets.length, 1, 'one target list (no second copy)')
-    assert.equal(targets[0].props[H.targets], word)
-    const sessions = nodes.filter((n) => n.props?.[H.list] !== undefined)
-    assert.equal(sessions.length, 1, 'one Project sessions list')
-    assert.equal(sessions[0].props[H.list], word, 'SessionList got wide=' + wide)
-    const at = nodes.indexOf(sessions[0])
-    const targetRows = nodes.filter((n) => n.props?.[H.target] !== undefined)
-    assert.ok(targetRows.length > 0, 'the target rows are drawn')
-    assert.ok(nodes.indexOf(targets[0]) < at && targetRows.every((n) => nodes.indexOf(n) < at), 'targets come first, then the sessions list')
-    assert.ok(s.seen.length > 0 && s.seen.every((x) => x.wide === wide && x.expand === 'function'), 'SessionList props: ' + show(s.seen))
+    assert.deepEqual(s.p.world.entries(SIDEBAR.slot).map((e) => e.options.priority), [SLOT.stripPriority], 'the strip\'s sidebar.workspaces occupant')
+    assertTargetsOnly(await s.mount(wide), word)
+    assert.deepEqual(s.seen, [], 'the strip rendered fishballPageView.SessionList')
     assert.deepEqual(s.errors(), [])
   })
 }
 for (const [label, view] of [['no page service', undefined], ['SessionList missing', {}], ['SessionList not a component', { [SERVICE.list]: 'not a component' }]]) {
-  caseTest('SPS-STRIP-EP-02', label, label + ': the strip draws only its target list, as before (wide and rail), with no error', async (c) => {
+  caseTest('SPS-STRIP-EP-02', label, label + ': the strip draws only its target list (wide and rail), with no error', async (c) => {
     const s = await stripWith(c, { view })
-    for (const [wide, word] of [[true, VIEW.list], [false, VIEW.rail]]) {
-      const nodes = await s.mount(wide)
-      assert.deepEqual(nodes.filter((n) => n.props?.[H.targets] !== undefined).map((n) => n.props[H.targets]), [word])
-      assert.deepEqual(nodes.filter((n) => n.props?.[H.list] !== undefined), [], 'no sessions list')
-    }
+    for (const [wide, word] of [[true, VIEW.list], [false, VIEW.rail]]) assertTargetsOnly(await s.mount(wide), word)
     assert.deepEqual(s.errors(), [])
   })
 }
+caseTest('SPS-STRIP-ST-01', 'wide -> rail -> wide', 'with a SessionList-offering fishballPageView, re-mounting the strip wide -> rail -> wide keeps drawing the targets alone each time; SessionList is never rendered', async (c) => {
+  const s = await stripWith(c, { view: 'component' })
+  for (const [wide, word] of [[true, VIEW.list], [false, VIEW.rail], [true, VIEW.list]]) assertTargetsOnly(await s.mount(wide), word)
+  assert.deepEqual(s.seen, [])
+  assert.deepEqual(s.errors(), [])
+})
+
+// ------------------------------------------------------------------------------------------------ Place: the page's CSS (text)
+/** The requirement's selector and declaration vocabulary (DESIGN.md §42.9 "Place"; owner spec item 4). */
+const CSS_RULE = Object.freeze({
+  pageScope: '[' + SIDEBAR.pageMark + ']',
+  footHas: ':has([data-slot=sidebar.settings])',
+  listHas: ':has(.fishball-sessions)',
+  regionHas: ':has(>[data-slot=sidebar.footer.action])',
+  root: '.fishball-sessions',
+  scroller: '.fishball-sessions-list',
+  narrow: /max-width:\s*480px/,
+  hasProbe: ':has',
+})
+/** One declaration value as compared: lower case, single spaces, no space before !important. */
+const normValue = (v) => String(v).trim().toLowerCase().replace(/\s+/g, ' ').replace(/\s*!\s*important/, '!important')
+/** A selector as compared: no quotes, no whitespace (the attribute values here have none). */
+const normSelector = (sel) => String(sel).replace(/["']/g, '').replace(/\s+/g, '')
+/** Flat rules of CSS text: {at: [enclosing at-rule preludes], selectors: [normalized], decls: {prop: value}}. */
+function parseRules(text) {
+  const css = String(text).replace(/\/\*[\s\S]*?\*\//g, '')
+  const out = []
+  const walk = (body, at) => {
+    let i = 0
+    while (i < body.length) {
+      const open = body.indexOf('{', i)
+      if (open < 0) return
+      const prelude = body.slice(i, open).trim()
+      let depth = 1
+      let j = open + 1
+      while (j < body.length && depth > 0) { if (body[j] === '{') depth += 1; else if (body[j] === '}') depth -= 1; j += 1 }
+      const inner = body.slice(open + 1, j - 1)
+      if (prelude.startsWith('@')) walk(inner, [...at, prelude])
+      else {
+        const decls = {}
+        for (const d of inner.split(';')) { const k = d.indexOf(':'); if (k > 0) decls[d.slice(0, k).trim().toLowerCase()] = normValue(d.slice(k + 1)) }
+        out.push({ at, selectors: prelude.split(',').map(normSelector), decls })
+      }
+      i = j
+    }
+  }
+  walk(css, [])
+  return out
+}
+const inNarrow = (rule) => rule.at.some((p) => CSS_RULE.narrow.test(p))
+const zero = (v) => ['0', '0px', '0%'].includes(v)
+const flexOneOneZero = (v) => ['1 1 0', '1 1 0px', '1 1 0%'].includes(v)
+const flexOne = (v) => ['1', '1 1 0', '1 1 0px', '1 1 0%'].includes(v)
+/** The foot rules: the 50% foot and its actions-region column (outside the narrow query). */
+const footRules = (rules) => rules.filter((r) => !inNarrow(r) && r.selectors.some((sel) => sel.includes(CSS_RULE.footHas) && sel.includes(CSS_RULE.listHas) && sel.includes(CSS_RULE.pageScope)))
+const regionRules = (rules) => rules.filter((r) => !inNarrow(r) && r.selectors.some((sel) => sel.includes(CSS_RULE.regionHas) && sel.includes(CSS_RULE.pageScope)))
+/** Declarations merged over every rule (outside the narrow query) whose selector ends with 'cls'. */
+const declsFor = (rules, cls) => Object.assign({}, ...rules.filter((r) => !inNarrow(r) && r.selectors.some((sel) => sel.endsWith(cls))).map((r) => r.decls))
+/** fishball-page's mounted rules, with CSS.supports answering 'hasSupport' for anything mentioning :has. */
+async function pageRulesWith(c, hasSupport) {
+  const page = await navPage(c, {
+    prepare(pg) {
+      const css = { supports: (...args) => hasSupport || !args.join(' ').includes(CSS_RULE.hasProbe), escape: (text) => String(text).replace(/[^\w-]/g, (ch) => '\\' + ch) }
+      pg.sandbox.CSS = css
+      pg.window.CSS = css
+    },
+  })
+  assert.deepEqual(page.log.errors, [], 'page errors')
+  return parseRules(page.styles().join('\n'))
+}
+
+caseTest('SPS-CSS-EP-01', ':has supported', 'with :has() support the page mounts: a page-scoped rule for DSH\'s sidebar foot (:has([data-slot="sidebar.settings"]) and :has(.fishball-sessions)) with flex: 0 0 50% and min-height: 0; a page-scoped rule for the foot\'s :has(>[data-slot="sidebar.footer.action"]) region with flex: 1 1 0, min-height: 0, flex-direction: column', async (c) => {
+  const rules = await pageRulesWith(c, true)
+  const foot = footRules(rules)
+  assert.ok(foot.some((r) => r.decls.flex === '0 0 50%' && zero(r.decls['min-height'])), 'no foot rule with flex 0 0 50% and min-height 0: ' + show(foot))
+  const region = regionRules(rules)
+  assert.ok(region.some((r) => flexOneOneZero(r.decls.flex) && zero(r.decls['min-height']) && r.decls['flex-direction'] === 'column'), 'no actions-region column rule: ' + show(region))
+})
+caseTest('SPS-CSS-EP-02', ':has unsupported', 'without :has() support (CSS.supports(selector(:has(a))) false) none of the foot rules is emitted: no rule selects DSH\'s foot through :has([data-slot="sidebar.settings"]) or :has(>[data-slot="sidebar.footer.action"]); the list\'s own column and scroll rules stay', async (c) => {
+  const rules = await pageRulesWith(c, false)
+  const foot = rules.filter((r) => r.selectors.some((sel) => sel.includes(CSS_RULE.footHas) || sel.includes(CSS_RULE.regionHas)))
+  assert.deepEqual(foot, [], 'foot rules without :has support')
+  assert.equal(declsFor(rules, CSS_RULE.scroller)['overflow-y'] ?? declsFor(rules, CSS_RULE.scroller).overflow, 'auto', 'the list still scrolls on its own')
+})
+caseTest('SPS-CSS-EP-03', 'list column and own scroll', '.fishball-sessions keeps display: flex, flex-direction: column, flex: 1, min-height: 0; .fishball-sessions-list keeps overflow-y: auto', async (c) => {
+  const rules = await pageRulesWith(c, true)
+  const root = declsFor(rules, CSS_RULE.root)
+  assert.equal(root.display, 'flex', show(root))
+  assert.equal(root['flex-direction'], 'column', show(root))
+  assert.ok(flexOne(root.flex), 'flex: ' + show(root))
+  assert.ok(zero(root['min-height']), 'min-height: ' + show(root))
+  const scroller = declsFor(rules, CSS_RULE.scroller)
+  assert.equal(scroller['overflow-y'] ?? scroller.overflow, 'auto', show(scroller))
+})
+caseTest('SPS-CSS-EP-04', 'narrow bar hides the list', 'inside the narrow media query (max-width: 480px) a sidebar-scoped rule hides .fishball-sessions with display: none !important (the bottom bar shows no list)', async (c) => {
+  const rules = await pageRulesWith(c, true)
+  const hides = rules.filter((r) => inNarrow(r) && r.decls.display === 'none!important' && r.selectors.some((sel) => sel.endsWith(CSS_RULE.root) && sel.includes('sidebar')))
+  assert.ok(hides.length > 0, 'no narrow rule hiding .fishball-sessions: ' + show(rules.filter(inNarrow).filter((r) => r.selectors.some((sel) => sel.includes(CSS_RULE.root)))))
+})
+
+// ------------------------------------------------------------------------------------------------ Place: measured in Chromium
+/** Geometry tolerance in CSS px, row height of the stand-in list rows, and the row counts the BVA uses. */
+const HALF = Object.freeze({
+  epsilon: 1.5, rowPx: 32, viewport: 1280, narrow: 390,
+  rows: Object.freeze({ one: 1, many: 60 }), targets: Object.freeze({ none: 0, many: 60 }),
+})
+const footerSlot = '<div data-slot="' + SLOT.footer + '" style="display:contents"></div>'
+/** The list as the page draws it, for the frame: its root and its scroller (the rows are plain stand-ins). */
+const listMarkup = (rows) => '<section class="fishball-sessions" ' + H.list + '="list" aria-label="Project sessions"><div>Project sessions</div><div class="fishball-sessions-list">'
+  + Array.from({ length: rows }, (_x, i) => '<button type="button" style="display:block;width:100%;height:' + HALF.rowPx + 'px">Row ' + i + '</button>').join('') + '</div></section>'
+const targetsMarkup = (n) => '<section ' + FRAME.workspacesHook + '>' + Array.from({ length: n }, (_x, i) => '<div style="height:' + HALF.rowPx + 'px">Target ' + i + '</div>').join('') + '</section>'
+/** One frame of DSH's real sidebar with the page's rules; the footer action list holds the list when 'rows' is a number. */
+async function halfFrame(c, { rows, targets = HALF.targets.none, mark = true, width = HALF.viewport, state = { collapsed: false, drawer: false } }) {
+  const pageRules = (await navPage(c, { width })).styles()
+  let html = frameDocument({ panels: FRAME.panels, ...state, mark, pageRules, viewport: width, workspaces: targetsMarkup(targets) })
+  assert.ok(html.includes(footerSlot), 'the frame has DSH\'s footer action seat')
+  if (rows !== undefined) html = html.replace(footerSlot, '<div data-slot="' + SLOT.footer + '" style="display:contents">' + listMarkup(rows) + '</div>')
+  return measure(html, HALF_PROBE, { settings: FRAME.settingsHook, workspaces: FRAME.workspacesHook }, { width, height: FRAME.height })
+}
+/** Runs in Chromium: the sidebar root's content height, its foot, the list, Settings and DSH's upper region. */
+const HALF_PROBE = String(function probe(arg) {
+  const rect = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return { y: r.y, h: r.height, bottom: r.bottom, display: s.display } }
+  const root = document.querySelector('[data-slot="sidebar"]').firstElementChild
+  const rs = getComputedStyle(root)
+  const content = root.clientHeight - parseFloat(rs.paddingTop) - parseFloat(rs.paddingBottom)
+  const foot = [...root.children].find((el) => el.querySelector('[data-slot="sidebar.settings"]'))
+  const section = document.querySelector('.fishball-sessions')
+  const list = document.querySelector('.fishball-sessions-list')
+  const settings = document.querySelector('[' + arg.settings + ']')
+  const region = [...root.children].find((el) => el.querySelector('[data-slot="sidebar.workspaces"]'))
+  const out = { content, root: rect(root), foot: rect(foot), section: rect(section), settings: rect(settings), region: rect(region) }
+  if (list) {
+    out.list = { ...rect(list), scrollH: list.scrollHeight, clientH: list.clientHeight, overflowY: getComputedStyle(list).overflowY }
+    list.scrollTop = list.scrollHeight
+    out.listScrolled = list.scrollTop
+    out.settingsAfter = rect(settings)
+  }
+  return out
+})
+const browserCase = (id, row, title, fn) => caseTest(id, row, title, async (c) => { if (!chromeBinary()) { c.skip(BROWSER.skipNoChrome); return } await fn(c) })
+const near = (a, b) => Math.abs(a - b) <= HALF.epsilon
+after(stopBrowser)
+
+for (const [label, rows, targets] of [
+  ['one row, no targets', HALF.rows.one, HALF.targets.none],
+  ['many rows, no targets', HALF.rows.many, HALF.targets.none],
+  ['one row, many targets', HALF.rows.one, HALF.targets.many],
+  ['many rows, many targets', HALF.rows.many, HALF.targets.many],
+]) {
+  browserCase('SPS-HALF-BVA-01', label, label + ': on the Fishball page DSH\'s sidebar foot holding the list is a fixed half of the sidebar root\'s content height (not sized by its rows); DSH\'s region above ends at or above it; Settings sits inside the foot below the list', async (c) => {
+    const r = await halfFrame(c, { rows, targets })
+    assert.ok(r.foot && r.section && r.settings, 'parts drawn: ' + show(r))
+    assert.ok(near(r.foot.h, r.content / 2), 'foot height ' + r.foot.h + ', half of ' + r.content + ' expected')
+    assert.ok(r.region.bottom <= r.foot.y + HALF.epsilon, 'DSH\'s region overlaps the foot: ' + show({ region: r.region, foot: r.foot }))
+    assert.ok(r.settings.bottom <= r.foot.bottom + HALF.epsilon && r.settings.y >= r.foot.y - HALF.epsilon, 'Settings is inside the foot: ' + show(r.settings))
+    assert.ok(r.section.bottom <= r.settings.y + HALF.epsilon, 'the list is above Settings: ' + show({ section: r.section, settings: r.settings }))
+  })
+}
+browserCase('SPS-HALF-ST-01', 'the list scrolls alone', 'many rows: the list scroller overflows with overflow-y auto and scrolls; scrolling it leaves the foot and Settings where they were', async (c) => {
+  const r = await halfFrame(c, { rows: HALF.rows.many, targets: HALF.targets.many })
+  assert.equal(r.list.overflowY, 'auto')
+  assert.ok(r.list.scrollH > r.list.clientH, 'the rows overflow the list: ' + show(r.list))
+  assert.ok(r.listScrolled > 0, 'the list did not scroll')
+  assert.ok(near(r.settingsAfter.y, r.settings.y), 'Settings moved with the list: ' + show([r.settings, r.settingsAfter]))
+  assert.ok(r.settings.bottom <= r.root.bottom + HALF.epsilon, 'Settings below the sidebar')
+})
+for (const [label, options] of [['no list in the foot', { rows: undefined }], ['not the Fishball page', { rows: HALF.rows.one, mark: false }]]) {
+  browserCase('SPS-HALF-EP-01', label, label + ': DSH\'s foot is not given the half (it stays sized by its content)', async (c) => {
+    const r = await halfFrame(c, { ...options, targets: HALF.targets.none })
+    assert.ok(r.foot.h < r.content / 2 - HALF.rowPx, 'foot height ' + r.foot.h + ' of ' + r.content)
+  })
+}
+browserCase('SPS-HALF-EP-02', 'narrow bottom bar', HALF.narrow + 'px (the bottom bar, the sidebar as DSH opens it there): the list is not shown in the bar', async (c) => {
+  const r = await halfFrame(c, { rows: HALF.rows.many, width: HALF.narrow, state: hostState(HALF.narrow) })
+  assert.ok(!r.section || r.section.display === 'none' || r.section.h === 0, 'the list shows in the bar: ' + show(r.section))
+})
