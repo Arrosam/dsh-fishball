@@ -141,20 +141,39 @@ window.__ModuleLoader__.load({
 
     /**
      * Main's self-drawn icon (task t_c2c8b057; contract amenities/taskboard/docs/project-icon.md): core's
-     * strip frame `mainIcon` (`{drawnIcon, iconColor, iconRevision}` or null). It replaces the Art in
-     * the mark whatever the Logo theme (the setting itself is untouched), and its colour's seed
-     * replaces the theme accent (the tag's hard shadow; the fish, whose eye also reads the accent in
-     * the contract, is never shown then: a colour comes only with a drawn icon). The shapes are re-validated
-     * against this whitelist before any SVG node is made; anything outside it reads as no icon. The
-     * whitelist and `tones` (`[seed, lightSurface, lightInk, darkSurface, darkInk]`) restate the
-     * contract, as fishball-page's DRAWN (fishball-page/client.js) does for the conversation avatar:
-     * a chunk can import no package module. `dark` is DSH's dark-palette hook (dsh-client-ui-theme).
+     * strip frame `mainIcon` (`{drawnIcon, iconColor, iconRevision}` or null), validated by drawnIconOf
+     * (the shared region below). It replaces the Art in the mark whatever the Logo theme (the setting
+     * itself is untouched), and its colour's seed replaces the theme accent: the tag's hard shadow and
+     * the fish's eye both read the accent variable (a colour comes only with a drawn icon, so the fish
+     * is not shown then, but the eye never keeps a colour of its own). DRAWN holds only the brand's
+     * presentation of it.
      */
     const DRAWN = Object.freeze({
       field: 'mainIcon',
-      viewBoxLength: 4, size: Object.freeze({ min: 1, max: 512 }), maxShapes: 64,
+      /** The art's key for a drawn icon (its revision and colour), beside the theme names. */
+      artKind: 'drawn',
+      /** A changed icon fades in briefly (the design's 短淡入); reduced motion shows it at once. */
+      fade: Object.freeze({ name: 'fb-brand-fade', ms: 180 }),
+      surfaceVar: '--fb-brand-tile-surface', inkVar: '--fb-brand-tile-ink',
+    })
+    // Copied from src/drawn-icon.js by scripts/client-stamps.mjs: edit it there.
+    // #region drawn-icon
+    /**
+     * The drawn-icon whitelist and palette (the contract's restatement in the browser):
+     * - `geometry`: each tag's geometry names (the board stores only those given; absent ones default as SVG does);
+     * - `paint`: the paint every shape carries (`required`, so no seat depends on SVG's black default) or may carry;
+     * - `value`: an attribute's keyword list or character pattern; any other attribute is a number (`number`);
+     *   canonical numbers are JS String(Number) output, so an exponent may carry `+`;
+     * - `tones`: the palette, `[seed, lightSurface, lightInk, darkSurface, darkInk]` (mockup `tones`), indexed by `tone`;
+     * - `dark`: DSH's dark-palette hook (dsh-client-ui-theme sets `body[data-ds-dark-theme]`);
+     * - `tile`: with a colour, a rounded tile (`radius` of its side) with the glyph at 2/3 of the seat (the mockup's
+     *   16px glyph on a 24px tile);
+     * - `reactName`: React's names for the hyphenated SVG attributes.
+     */
+    const DRAWN_ICON = Object.freeze({
+      field: 'drawnIcon',
+      viewBoxLength: 4, size: Object.freeze({ min: 1, max: 512 }), shapes: Object.freeze({ min: 1, max: 64 }),
       geometry: Object.freeze({
-        // Each tag's geometry names; the board stores only those given (absent ones default as SVG does).
         path: Object.freeze(['d']),
         circle: Object.freeze(['cx', 'cy', 'r']),
         rect: Object.freeze(['x', 'y', 'width', 'height', 'rx', 'ry']),
@@ -163,12 +182,10 @@ window.__ModuleLoader__.load({
         polygon: Object.freeze(['points']),
       }),
       paint: Object.freeze({ required: Object.freeze(['fill', 'stroke']), optional: Object.freeze(['stroke-width', 'stroke-linecap', 'stroke-linejoin', 'fill-rule']) }),
-      /** Each attribute's allowed values: a keyword list or a character pattern; any other name is a number. */
       value: Object.freeze({
         fill: Object.freeze(['currentColor', 'none']), stroke: Object.freeze(['currentColor', 'none']),
         'stroke-linecap': Object.freeze(['butt', 'round', 'square']), 'stroke-linejoin': Object.freeze(['miter', 'round', 'bevel']),
         'fill-rule': Object.freeze(['nonzero', 'evenodd']),
-        // Canonical numbers are JS String(Number) output, so an exponent may carry `+`.
         d: /^[0-9+\-.eE ,MmLlHhVvCcSsQqTtAaZz]+$/, points: /^[0-9+\-.eE ,]+$/,
       }),
       number: /^[0-9+\-.eE]+$/,
@@ -180,51 +197,76 @@ window.__ModuleLoader__.load({
       }),
       tone: Object.freeze({ seed: 0, light: Object.freeze({ surface: 1, ink: 2 }), dark: Object.freeze({ surface: 3, ink: 4 }) }),
       dark: 'body[data-ds-dark-theme]',
-      /** With a colour: a rounded tile, the glyph at 2/3 of the seat (the mockup's 16px glyph on a 24px tile). */
-      tile: Object.freeze({ glyph: 2 / 3, radius: '25%' }),
+      tile: Object.freeze({ glyph: 2 / 3, radius: 0.25, radiusCss: '25%' }),
       reactName: Object.freeze({ 'stroke-width': 'strokeWidth', 'stroke-linecap': 'strokeLinecap', 'stroke-linejoin': 'strokeLinejoin', 'fill-rule': 'fillRule' }),
-      /** The art's key for a drawn icon (its revision and colour), beside the theme names. */
-      artKind: 'drawn',
-      /** A changed icon fades in briefly (the design's 短淡入); reduced motion shows it at once. */
-      fade: Object.freeze({ name: 'fb-brand-fade', ms: 180 }),
-      surfaceVar: '--fb-brand-tile-surface', inkVar: '--fb-brand-tile-ink',
+      /** A drawn icon's revision before the first one (no revision received). */
+      noRevision: 0,
     })
-    const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
-    const allowedValue = (name, value) => {
-      const rule = Object.hasOwn(DRAWN.value, name) ? DRAWN.value[name] : DRAWN.number
-      return Array.isArray(rule) ? rule.includes(value) : rule.test(value)
+    const isDrawnRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
+    const drawnValueAllowed = (name, value) => {
+      const rule = Object.hasOwn(DRAWN_ICON.value, name) ? DRAWN_ICON.value[name] : DRAWN_ICON.number
+      return typeof value === 'string' && (Array.isArray(rule) ? rule.includes(value) : rule.test(value))
     }
-    /** One canonical shape, re-validated, or null when anything is outside the whitelist. */
+    /** One canonical shape, re-validated (its SVG attribute names kept), or null when anything is outside the whitelist. */
     function drawnShapeOf(shape) {
-      if (!isRecord(shape) || !Object.hasOwn(DRAWN.geometry, shape.tag) || !isRecord(shape.attrs)) return null
-      const allowed = new Set([...DRAWN.geometry[shape.tag], ...DRAWN.paint.required, ...DRAWN.paint.optional])
-      const attrs = {}
-      for (const [name, value] of Object.entries(shape.attrs)) {
-        if (!allowed.has(name) || typeof value !== 'string' || !allowedValue(name, value)) return null
-        attrs[DRAWN.reactName[name] ?? name] = value
-      }
-      // The board writes fill and stroke out on every shape, so a seat never depends on SVG's black default fill.
-      if (!DRAWN.paint.required.every((name) => Object.hasOwn(attrs, name))) return null
-      return Object.freeze({ tag: shape.tag, attrs: Object.freeze(attrs) })
+      if (!isDrawnRecord(shape) || !Object.hasOwn(DRAWN_ICON.geometry, shape.tag) || !isDrawnRecord(shape.attrs)) return null
+      const allowed = new Set([...DRAWN_ICON.geometry[shape.tag], ...DRAWN_ICON.paint.required, ...DRAWN_ICON.paint.optional])
+      const entries = Object.entries(shape.attrs)
+      if (!entries.every(([name, value]) => allowed.has(name) && drawnValueAllowed(name, value))) return null
+      if (!DRAWN_ICON.paint.required.every((name) => Object.hasOwn(shape.attrs, name))) return null
+      return Object.freeze({ tag: shape.tag, attrs: Object.freeze(Object.fromEntries(entries)) })
     }
-    /** What makes two drawn icons look different: every successful set bumps the revision; the colour is compared too. */
-    const drawnKey = (icon) => `${icon.revision}:${icon.color ?? ''}`
-    /** Core's `mainIcon` as a validated `{viewBox, shapes, color, revision}`, or null (none, or not drawable). */
+    /**
+     * `{drawnIcon, iconColor, iconRevision}` (a Project record or core's `mainIcon`) as the normalised
+     * `{viewBox: [minX, minY, size, size], shapes, color, revision}`, or null: no icon, or one Fishball will not draw.
+     */
     function drawnIconOf(source) {
-      const icon = isRecord(source) ? source.drawnIcon : null
-      if (!isRecord(icon) || !Array.isArray(icon.viewBox) || icon.viewBox.length !== DRAWN.viewBoxLength || !icon.viewBox.every(Number.isFinite)) return null
+      const icon = isDrawnRecord(source) ? source[DRAWN_ICON.field] : null
+      if (!isDrawnRecord(icon) || !Array.isArray(icon.viewBox) || icon.viewBox.length !== DRAWN_ICON.viewBoxLength || !icon.viewBox.every(Number.isFinite)) return null
       const [, , width, height] = icon.viewBox
-      if (width !== height || width < DRAWN.size.min || width > DRAWN.size.max) return null
-      if (!Array.isArray(icon.shapes) || icon.shapes.length < 1 || icon.shapes.length > DRAWN.maxShapes) return null
+      if (width !== height || width < DRAWN_ICON.size.min || width > DRAWN_ICON.size.max) return null
+      if (!Array.isArray(icon.shapes) || icon.shapes.length < DRAWN_ICON.shapes.min || icon.shapes.length > DRAWN_ICON.shapes.max) return null
       const shapes = icon.shapes.map(drawnShapeOf)
       if (shapes.includes(null)) return null
       return Object.freeze({
-        viewBox: icon.viewBox.join(' '), shapes: Object.freeze(shapes),
-        color: typeof source.iconColor === 'string' && Object.hasOwn(DRAWN.tones, source.iconColor) ? source.iconColor : null,
-        revision: Number.isSafeInteger(source.iconRevision) && source.iconRevision > 0 ? source.iconRevision : 0,
+        viewBox: Object.freeze([...icon.viewBox]), shapes: Object.freeze(shapes),
+        color: typeof source.iconColor === 'string' && Object.hasOwn(DRAWN_ICON.tones, source.iconColor) ? source.iconColor : null,
+        revision: Number.isSafeInteger(source.iconRevision) && source.iconRevision > DRAWN_ICON.noRevision ? source.iconRevision : DRAWN_ICON.noRevision,
       })
     }
-
+    /** What makes two drawn icons look different (null for none): every successful set bumps the revision; the colour is compared too. */
+    const drawnKey = (icon) => (icon === null || icon === undefined ? '' : `${icon.revision}:${icon.color ?? ''}`)
+    /** The main colour's seed (the identity accent), or null without a coloured drawn icon. */
+    const drawnSeedOf = (icon) => (icon?.color ? DRAWN_ICON.tones[icon.color][DRAWN_ICON.tone.seed] : null)
+    /**
+     * The tile's style rules: `.tileClass` (the rounded ground in `surfaceVar`, the glyph in `inkVar`) and one
+     * `.toneClass<name>` per palette colour setting both variables, light or dark by DSH's palette.
+     */
+    function drawnTileRules({ tileClass, toneClass, surfaceVar, inkVar }) {
+      const toneVars = (tone, at) => `${surfaceVar}:${tone[at.surface]};${inkVar}:${tone[at.ink]}`
+      return [
+        `.${tileClass}{display:inline-flex;align-items:center;justify-content:center;flex:none;border-radius:${DRAWN_ICON.tile.radiusCss};background:var(${surfaceVar});color:var(${inkVar})}`,
+        ...Object.entries(DRAWN_ICON.tones).flatMap(([name, tone]) => [
+          `.${toneClass}${name}{${toneVars(tone, DRAWN_ICON.tone.light)}}`,
+          `${DRAWN_ICON.dark} .${toneClass}${name}{${toneVars(tone, DRAWN_ICON.tone.dark)}}`,
+        ]),
+      ]
+    }
+    /**
+     * The React view of a normalised icon (`h` is React.createElement): the glyph in the seat's colour
+     * (currentColor), or with a colour the palette tile (`tileClass`, `toneClass<color>`, and `tileAttr` set to
+     * the colour when given) with the glyph at 2/3. Nodes come only from drawnIconOf's whitelisted shapes.
+     */
+    function drawnIconView(h, { tileClass, toneClass, tileAttr }) {
+      const glyph = (icon, size) => h('svg', { width: size, height: size, viewBox: icon.viewBox.join(' '), 'aria-hidden': 'true', focusable: 'false' },
+        icon.shapes.map(({ tag, attrs }, index) => h(tag, { key: index, ...Object.fromEntries(Object.entries(attrs).map(([name, value]) => [DRAWN_ICON.reactName[name] ?? name, value])) })))
+      return function DrawnIcon({ icon, size }) {
+        if (icon.color === null) return glyph(icon, size)
+        return h('span', { className: `${tileClass} ${toneClass}${icon.color}`, style: { width: size, height: size }, ...(tileAttr ? { [tileAttr]: icon.color } : {}) },
+          glyph(icon, size * DRAWN_ICON.tile.glyph))
+      }
+    }
+    // #endregion drawn-icon
     /**
      * Each topic's placeholder until its first valid frame; a frame that arrived is a different
      * (frozen) object, so identity tells "not heard yet" from a frame with the same values.
@@ -242,7 +284,6 @@ window.__ModuleLoader__.load({
     }
 
     /** The keyframes of one animation class, as data. */
-    const toneVars = (tone, at) => `${DRAWN.surfaceVar}:${tone[at.surface]};${DRAWN.inkVar}:${tone[at.ink]}`
     const keyframes = (name, frames) => `@keyframes ${name}{${frames.map(([at, transform]) => `${at}%{transform:${transform}}`).join('')}}`
     const css = [
       `.${C.mark}{position:relative;display:inline-flex;align-items:center;justify-content:center;width:${BRAND.size}px;height:${BRAND.size}px;flex:none;color:currentColor}`,
@@ -270,16 +311,12 @@ window.__ModuleLoader__.load({
       `.${C.face}.${C.fade}{animation:${DRAWN.fade.name} ${DRAWN.fade.ms}ms ease-out}`,
       `@keyframes ${DRAWN.fade.name}{from{opacity:0}}`,
       // Main's drawn icon with a colour: the palette tile, its light or dark pair by DSH's palette.
-      `.${C.tile}{display:inline-flex;align-items:center;justify-content:center;border-radius:${DRAWN.tile.radius};background:var(${DRAWN.surfaceVar});color:var(${DRAWN.inkVar})}`,
-      ...Object.entries(DRAWN.tones).flatMap(([name, tone]) => [
-        `.${C.tone}${name}{${toneVars(tone, DRAWN.tone.light)}}`,
-        `${DRAWN.dark} .${C.tone}${name}{${toneVars(tone, DRAWN.tone.dark)}}`,
-      ]),
+      ...drawnTileRules({ tileClass: C.tile, toneClass: C.tone, surfaceVar: DRAWN.surfaceVar, inkVar: DRAWN.inkVar }),
       `@media ${BRAND.reducedMotionQuery}{.${C.art}.${C.wag},.${C.art}.${C.swim},.${C.face}.${C.fade}{animation:none}}`,
     ].join('')
 
     /**
-     * The fish (Fishball theme), its eye the magenta accent; or DeepSeek's whale (DeepSeek theme):
+     * The fish (Fishball theme), its eye the accent (magenta, or main's colour); or DeepSeek's whale (DeepSeek theme):
      * DSH's own `FishLogo`, the mark DSH's official brand plugin puts in this slot, in the sidebar's
      * label colour as DSH draws it. The name stays Fishball's wordmark in both themes (the user,
      * 2026-11-20), so the button still reads as Fishball; only the accent turns DeepSeek blue.
@@ -288,19 +325,16 @@ window.__ModuleLoader__.load({
       if (theme === BRAND.theme.deepseek) return h(FishLogo, { size })
       return h('svg', { width: size, height: size, viewBox: BRAND.fish.viewBox, 'aria-hidden': 'true', focusable: 'false' },
         h('path', { d: BRAND.fish.body, fill: 'currentColor' }),
-        h('path', { d: BRAND.fish.eye, fill: BRAND.accent.fishball.color }))
+        // The accent variable (a style: an SVG presentation attribute takes no var()): the theme class's
+        // magenta, or main's colour seed (accentStyle).
+        h('path', { d: BRAND.fish.eye, fill: BRAND.accent.fishball.color, style: { fill: `var(${BRAND.accentVar},${BRAND.accent.fishball.color})` } }))
     }
 
     /**
      * Main's drawn icon in the mark's seat: the glyph in the label colour (currentColor), or with a
      * colour the palette tile with the glyph in its ink at 2/3. Nodes come only from drawnIconOf.
      */
-    function DrawnArt({ icon, size }) {
-      const glyph = (side) => h('svg', { width: side, height: side, viewBox: icon.viewBox, 'aria-hidden': 'true', focusable: 'false' },
-        icon.shapes.map(({ tag, attrs }, index) => h(tag, { key: index, ...attrs })))
-      if (icon.color === null) return glyph(size)
-      return h('span', { className: `${C.tile} ${C.tone}${icon.color}`, style: { width: size, height: size } }, glyph(size * DRAWN.tile.glyph))
-    }
+    const DrawnArt = drawnIconView(h, { tileClass: C.tile, toneClass: C.tone })
 
     /**
      * The shell clips the brand row to a 24px box; V1 opened the nearest clipping ancestor so the
@@ -352,7 +386,7 @@ window.__ModuleLoader__.load({
       const theme = BRAND.themes.includes(strip.frame.brandStyle) ? strip.frame.brandStyle : BRAND.theme.default
       // Main's drawn icon (over the theme's Art) and, with its colour, the accent that replaces the theme's.
       const drawn = drawnIconOf(strip.frame[DRAWN.field])
-      const accent = drawn?.color ? DRAWN.tones[drawn.color][DRAWN.tone.seed] : null
+      const accent = drawnSeedOf(drawn)
       // Whether every input has answered once, so `state` is no longer a loading placeholder (the
       // offline of a manager id not heard yet, the idle of a list not pulled yet). A topic has
       // answered with its first frame, or with a non-live health: a stream that fails at load has

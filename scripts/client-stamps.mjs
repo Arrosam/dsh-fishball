@@ -9,6 +9,9 @@
  * bytes. A chunk change then changes client.js too, so git checkout and npm/pnpm installs rewrite it,
  * and DSH gives every chunk a new rev.
  *
+ * The same command first refreshes the generated copies: whole chunks (CLIENT_COPIES) and shared
+ * regions of classic modules (REGION_COPIES).
+ *
  * `node scripts/client-stamps.mjs` refreshes every stamp in the repository; the test runner refuses
  * to test a package whose stamp is stale (scripts/test.mjs).
  */
@@ -60,8 +63,43 @@ const CLIENT_COPIES = Object.freeze([
   kitCopy('amenities/consultant', 'fishball-consultant'),
 ])
 
+/**
+ * Shared regions of classic browser modules, which can import no package module: the text between
+ * `// #region <name>` and `// #endregion <name>` in `from` (a plain module that exports the same
+ * names for tests) replaces the same region of each `to`, re-indented to the target's marker.
+ */
+const REGION_COPIES = Object.freeze([
+  // A self-drawn icon's whitelist, normalised value and palette tile (task t_c2c8b057).
+  Object.freeze({ from: 'dsh-fishball/packages/core/ui/src/drawn-icon.js', region: 'drawn-icon',
+    to: Object.freeze(['dsh-fishball/packages/core/ui/client.brand.js', 'dsh-fishball/packages/core/ui/fishball-page/client.js']) }),
+])
+const REGION = Object.freeze({ start: (name) => '// #region ' + name, end: (name) => '// #endregion ' + name })
+
+/** `text`'s region `name`: its lines from the start marker to the end marker, with the start marker's indentation. */
+function regionOf(text, name, file) {
+  const lines = text.split(STAMP.eol)
+  const start = lines.findIndex((line) => line.trim() === REGION.start(name))
+  const end = lines.findIndex((line) => line.trim() === REGION.end(name))
+  if (start < 0 || end < start) throw new Error('Missing region ' + name + ': ' + file)
+  return { lines, start, end, indent: lines[start].slice(0, lines[start].indexOf(REGION.start(name))) }
+}
+
+function pendingRegions(root) {
+  return REGION_COPIES.flatMap(({ from, region, to }) => to.flatMap((target) => {
+    const source = path.join(ROOT, from)
+    const client = path.join(ROOT, target)
+    if (![source, client].some((file) => file.startsWith(root + path.sep)) || !fs.existsSync(source) || !fs.existsSync(client)) return []
+    const shared = regionOf(fs.readFileSync(source, 'utf8'), region, from)
+    const text = fs.readFileSync(client, 'utf8')
+    const own = regionOf(text, region, target)
+    const copied = shared.lines.slice(shared.start, shared.end + 1).map((line) => (line === '' ? line : own.indent + line.slice(shared.indent.length)))
+    const next = [...own.lines.slice(0, own.start), ...copied, ...own.lines.slice(own.end + 1)].join(STAMP.eol)
+    return next === text ? [] : [{ client, next }]
+  }))
+}
+
 function pendingCopies(root) {
-  return CLIENT_COPIES.flatMap(({ from, to, fromId, toId }) => {
+  return [...CLIENT_COPIES.flatMap(({ from, to, fromId, toId }) => {
     const source = path.join(ROOT, from)
     const client = path.join(ROOT, to)
     if (![source, client].some((file) => file.startsWith(root + path.sep))) return []
@@ -73,7 +111,7 @@ function pendingCopies(root) {
     if (!text.includes(oldHeader)) throw new Error('Missing ModuleLoader header: ' + from)
     const next = '// Generated from ' + from + '; run ' + STAMP.command + '.\n' + text.replace(oldHeader, header(toId, to))
     return fs.existsSync(client) && fs.readFileSync(client, 'utf8') === next ? [] : [{ client, next }]
-  })
+  }), ...pendingRegions(root)]
 }
 
 /** The client file a manifest serves to DSH (`dsh.client` plus `exports["./client"]`), if any. */

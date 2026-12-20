@@ -442,48 +442,12 @@ window.__ModuleLoader__.load({
     /**
      * Self-drawn icons (task t_c2c8b057; contract amenities/taskboard/docs/project-icon.md). A Project
      * record (board frame `projects[]`, handed over by syncProjects/openProjectSession) and core's strip
-     * frame `mainIcon` carry `{drawnIcon, iconColor, iconRevision}`; the board's canonical shapes are
-     * re-validated here against this whitelist before any SVG is drawn or serialised, so no received
-     * text ever reaches markup or CSS unchecked: a tag, attribute name or value outside it drops the
-     * whole icon (the built-in icon / logo then applies). `tones` is the contract's palette
-     * (`[seed, lightSurface, lightInk, darkSurface, darkInk]`, mockup `tones`); the whitelist and the
-     * palette are restated (this classic module imports no package module) in fishball-ui's
-     * client.brand.js DRAWN, which draws main's icon in the sidebar brand. Keep both on the contract.
-     * `dark` is DSH's dark-palette hook (dsh-client-ui-theme sets `body[data-ds-dark-theme]`).
+     * frame `mainIcon` carry `{drawnIcon, iconColor, iconRevision}`; drawnIconOf (the shared region
+     * below) re-validates them before any SVG is drawn or serialised, so no received text ever reaches
+     * markup or CSS unchecked. DRAWN holds only this page's presentation: where the icon is drawn and
+     * the hooks it sets.
      */
     const DRAWN = Object.freeze({
-      viewBoxLength: 4, size: Object.freeze({ min: 1, max: 512 }), maxShapes: 64,
-      geometry: Object.freeze({
-        // Each tag's geometry names; the board stores only those given (absent ones default as SVG does).
-        path: Object.freeze(['d']),
-        circle: Object.freeze(['cx', 'cy', 'r']),
-        rect: Object.freeze(['x', 'y', 'width', 'height', 'rx', 'ry']),
-        line: Object.freeze(['x1', 'y1', 'x2', 'y2']),
-        polyline: Object.freeze(['points']),
-        polygon: Object.freeze(['points']),
-      }),
-      paint: Object.freeze({ required: Object.freeze(['fill', 'stroke']), optional: Object.freeze(['stroke-width', 'stroke-linecap', 'stroke-linejoin', 'fill-rule']) }),
-      /** Each attribute's allowed values: a keyword list or a character pattern; any other name is a number. */
-      value: Object.freeze({
-        fill: Object.freeze(['currentColor', 'none']), stroke: Object.freeze(['currentColor', 'none']),
-        'stroke-linecap': Object.freeze(['butt', 'round', 'square']), 'stroke-linejoin': Object.freeze(['miter', 'round', 'bevel']),
-        'fill-rule': Object.freeze(['nonzero', 'evenodd']),
-        // Canonical numbers are JS String(Number) output, so an exponent may carry `+`.
-        d: /^[0-9+\-.eE ,MmLlHhVvCcSsQqTtAaZz]+$/, points: /^[0-9+\-.eE ,]+$/,
-      }),
-      number: /^[0-9+\-.eE]+$/,
-      tones: Object.freeze({
-        mint: Object.freeze(['#009579', '#c9f2e6', '#006452', '#123f38', '#7fe4c6']),
-        blue: Object.freeze(['#3974ed', '#d8e7ff', '#2253b6', '#1d375e', '#a7caff']),
-        amber: Object.freeze(['#d78017', '#ffebca', '#924700', '#513519', '#ffce82']),
-        violet: Object.freeze(['#8756cb', '#eddefd', '#7136af', '#412858', '#dcb3ff']),
-      }),
-      tone: Object.freeze({ seed: 0, light: Object.freeze({ surface: 1, ink: 2 }), dark: Object.freeze({ surface: 3, ink: 4 }) }),
-      dark: 'body[data-ds-dark-theme]',
-      /** With a colour the glyph is 2/3 of the seat on a rounded tile (the mockup's 16px glyph on a 24px tile). */
-      tile: Object.freeze({ glyph: 2 / 3, radius: 0.25, radiusCss: '25%' }),
-      /** React's names for the hyphenated SVG attributes. */
-      reactName: Object.freeze({ 'stroke-width': 'strokeWidth', 'stroke-linecap': 'strokeLinecap', 'stroke-linejoin': 'strokeLinejoin', 'fill-rule': 'fillRule' }),
       svgNs: 'http://www.w3.org/2000/svg',
       /** The mask glyph's ink: a mask reads only alpha, any opaque colour serves. */
       maskInk: '#000',
@@ -497,50 +461,126 @@ window.__ModuleLoader__.load({
       /** The sidebar's main row (the former footer Fishball control) while it draws main's icon (its colour key, or `glyph`), and a drawn tile's colour. */
       navAttr: 'data-fishball-nav-drawn', tileAttr: 'data-fishball-drawn-tile',
       glyphVar: '--fishball-drawn-glyph', tileVar: Object.freeze({ light: '--fishball-drawn-tile-light', dark: '--fishball-drawn-tile-dark' }),
+      /**
+       * The fish's eye in every reply avatar that draws the fish (task views included): main's colour seed
+       * while main has a coloured drawn icon, else the Fishball accent (the contract's "Main theme colour").
+       */
+      eyeVar: '--fishball-fish-eye',
       css: Object.freeze({ tile: 'fishball-page-drawn-tile', tone: 'fishball-page-drawn-tone-', surface: '--fishball-page-drawn-surface', ink: '--fishball-page-drawn-ink' }),
       /** core's strip topic on fishball-ui's page stream service (client.js PAGE_STREAM `client` / `topic.strip`; fishball-shared SEAM_PAGE_STREAM). */
       stream: Object.freeze({ client: 'fishballPageStream', topic: 'strip', field: 'mainIcon' }),
-      /** The icon field of a Project record / `mainIcon` (whether a board target carries its own). */
-      field: 'drawnIcon',
     })
-    const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
-    const allowedValue = (name, value) => {
-      const rule = Object.hasOwn(DRAWN.value, name) ? DRAWN.value[name] : DRAWN.number
-      return Array.isArray(rule) ? rule.includes(value) : rule.test(value)
+    // Copied from fishball-ui's src/drawn-icon.js by scripts/client-stamps.mjs: edit it there.
+    // #region drawn-icon
+    /**
+     * The drawn-icon whitelist and palette (the contract's restatement in the browser):
+     * - `geometry`: each tag's geometry names (the board stores only those given; absent ones default as SVG does);
+     * - `paint`: the paint every shape carries (`required`, so no seat depends on SVG's black default) or may carry;
+     * - `value`: an attribute's keyword list or character pattern; any other attribute is a number (`number`);
+     *   canonical numbers are JS String(Number) output, so an exponent may carry `+`;
+     * - `tones`: the palette, `[seed, lightSurface, lightInk, darkSurface, darkInk]` (mockup `tones`), indexed by `tone`;
+     * - `dark`: DSH's dark-palette hook (dsh-client-ui-theme sets `body[data-ds-dark-theme]`);
+     * - `tile`: with a colour, a rounded tile (`radius` of its side) with the glyph at 2/3 of the seat (the mockup's
+     *   16px glyph on a 24px tile);
+     * - `reactName`: React's names for the hyphenated SVG attributes.
+     */
+    const DRAWN_ICON = Object.freeze({
+      field: 'drawnIcon',
+      viewBoxLength: 4, size: Object.freeze({ min: 1, max: 512 }), shapes: Object.freeze({ min: 1, max: 64 }),
+      geometry: Object.freeze({
+        path: Object.freeze(['d']),
+        circle: Object.freeze(['cx', 'cy', 'r']),
+        rect: Object.freeze(['x', 'y', 'width', 'height', 'rx', 'ry']),
+        line: Object.freeze(['x1', 'y1', 'x2', 'y2']),
+        polyline: Object.freeze(['points']),
+        polygon: Object.freeze(['points']),
+      }),
+      paint: Object.freeze({ required: Object.freeze(['fill', 'stroke']), optional: Object.freeze(['stroke-width', 'stroke-linecap', 'stroke-linejoin', 'fill-rule']) }),
+      value: Object.freeze({
+        fill: Object.freeze(['currentColor', 'none']), stroke: Object.freeze(['currentColor', 'none']),
+        'stroke-linecap': Object.freeze(['butt', 'round', 'square']), 'stroke-linejoin': Object.freeze(['miter', 'round', 'bevel']),
+        'fill-rule': Object.freeze(['nonzero', 'evenodd']),
+        d: /^[0-9+\-.eE ,MmLlHhVvCcSsQqTtAaZz]+$/, points: /^[0-9+\-.eE ,]+$/,
+      }),
+      number: /^[0-9+\-.eE]+$/,
+      tones: Object.freeze({
+        mint: Object.freeze(['#009579', '#c9f2e6', '#006452', '#123f38', '#7fe4c6']),
+        blue: Object.freeze(['#3974ed', '#d8e7ff', '#2253b6', '#1d375e', '#a7caff']),
+        amber: Object.freeze(['#d78017', '#ffebca', '#924700', '#513519', '#ffce82']),
+        violet: Object.freeze(['#8756cb', '#eddefd', '#7136af', '#412858', '#dcb3ff']),
+      }),
+      tone: Object.freeze({ seed: 0, light: Object.freeze({ surface: 1, ink: 2 }), dark: Object.freeze({ surface: 3, ink: 4 }) }),
+      dark: 'body[data-ds-dark-theme]',
+      tile: Object.freeze({ glyph: 2 / 3, radius: 0.25, radiusCss: '25%' }),
+      reactName: Object.freeze({ 'stroke-width': 'strokeWidth', 'stroke-linecap': 'strokeLinecap', 'stroke-linejoin': 'strokeLinejoin', 'fill-rule': 'fillRule' }),
+      /** A drawn icon's revision before the first one (no revision received). */
+      noRevision: 0,
+    })
+    const isDrawnRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
+    const drawnValueAllowed = (name, value) => {
+      const rule = Object.hasOwn(DRAWN_ICON.value, name) ? DRAWN_ICON.value[name] : DRAWN_ICON.number
+      return typeof value === 'string' && (Array.isArray(rule) ? rule.includes(value) : rule.test(value))
     }
-    /** One canonical shape, re-validated, or null when anything is outside the whitelist. */
+    /** One canonical shape, re-validated (its SVG attribute names kept), or null when anything is outside the whitelist. */
     function drawnShapeOf(shape) {
-      if (!isRecord(shape) || !Object.hasOwn(DRAWN.geometry, shape.tag) || !isRecord(shape.attrs)) return null
-      const allowed = new Set([...DRAWN.geometry[shape.tag], ...DRAWN.paint.required, ...DRAWN.paint.optional])
-      const attrs = {}
-      for (const [name, value] of Object.entries(shape.attrs)) {
-        if (!allowed.has(name) || typeof value !== 'string' || !allowedValue(name, value)) return null
-        attrs[name] = value
-      }
-      // The board writes fill and stroke out on every shape, so a seat never depends on SVG's black default fill.
-      if (!DRAWN.paint.required.every((name) => Object.hasOwn(attrs, name))) return null
-      return Object.freeze({ tag: shape.tag, attrs: Object.freeze(attrs) })
+      if (!isDrawnRecord(shape) || !Object.hasOwn(DRAWN_ICON.geometry, shape.tag) || !isDrawnRecord(shape.attrs)) return null
+      const allowed = new Set([...DRAWN_ICON.geometry[shape.tag], ...DRAWN_ICON.paint.required, ...DRAWN_ICON.paint.optional])
+      const entries = Object.entries(shape.attrs)
+      if (!entries.every(([name, value]) => allowed.has(name) && drawnValueAllowed(name, value))) return null
+      if (!DRAWN_ICON.paint.required.every((name) => Object.hasOwn(shape.attrs, name))) return null
+      return Object.freeze({ tag: shape.tag, attrs: Object.freeze(Object.fromEntries(entries)) })
     }
     /**
-     * `{drawnIcon, iconColor, iconRevision}` (a Project record or core's `mainIcon`) as a validated
-     * `{viewBox, shapes, color, revision}`, or null: no icon, or one this page will not draw.
+     * `{drawnIcon, iconColor, iconRevision}` (a Project record or core's `mainIcon`) as the normalised
+     * `{viewBox: [minX, minY, size, size], shapes, color, revision}`, or null: no icon, or one Fishball will not draw.
      */
     function drawnIconOf(source) {
-      const icon = isRecord(source) ? source[DRAWN.field] : null
-      if (!isRecord(icon) || !Array.isArray(icon.viewBox) || icon.viewBox.length !== DRAWN.viewBoxLength || !icon.viewBox.every(Number.isFinite)) return null
+      const icon = isDrawnRecord(source) ? source[DRAWN_ICON.field] : null
+      if (!isDrawnRecord(icon) || !Array.isArray(icon.viewBox) || icon.viewBox.length !== DRAWN_ICON.viewBoxLength || !icon.viewBox.every(Number.isFinite)) return null
       const [, , width, height] = icon.viewBox
-      if (width !== height || width < DRAWN.size.min || width > DRAWN.size.max) return null
-      if (!Array.isArray(icon.shapes) || icon.shapes.length < 1 || icon.shapes.length > DRAWN.maxShapes) return null
+      if (width !== height || width < DRAWN_ICON.size.min || width > DRAWN_ICON.size.max) return null
+      if (!Array.isArray(icon.shapes) || icon.shapes.length < DRAWN_ICON.shapes.min || icon.shapes.length > DRAWN_ICON.shapes.max) return null
       const shapes = icon.shapes.map(drawnShapeOf)
       if (shapes.includes(null)) return null
       return Object.freeze({
         viewBox: Object.freeze([...icon.viewBox]), shapes: Object.freeze(shapes),
-        color: typeof source.iconColor === 'string' && Object.hasOwn(DRAWN.tones, source.iconColor) ? source.iconColor : null,
-        revision: Number.isSafeInteger(source.iconRevision) && source.iconRevision > 0 ? source.iconRevision : 0,
+        color: typeof source.iconColor === 'string' && Object.hasOwn(DRAWN_ICON.tones, source.iconColor) ? source.iconColor : null,
+        revision: Number.isSafeInteger(source.iconRevision) && source.iconRevision > DRAWN_ICON.noRevision ? source.iconRevision : DRAWN_ICON.noRevision,
       })
     }
-    /** What makes two drawn icons look different: every successful set bumps the revision; the colour is compared too. */
-    const drawnKey = (icon) => (icon === null ? '' : `${icon.revision}:${icon.color ?? ''}`)
+    /** What makes two drawn icons look different (null for none): every successful set bumps the revision; the colour is compared too. */
+    const drawnKey = (icon) => (icon === null || icon === undefined ? '' : `${icon.revision}:${icon.color ?? ''}`)
+    /** The main colour's seed (the identity accent), or null without a coloured drawn icon. */
+    const drawnSeedOf = (icon) => (icon?.color ? DRAWN_ICON.tones[icon.color][DRAWN_ICON.tone.seed] : null)
+    /**
+     * The tile's style rules: `.tileClass` (the rounded ground in `surfaceVar`, the glyph in `inkVar`) and one
+     * `.toneClass<name>` per palette colour setting both variables, light or dark by DSH's palette.
+     */
+    function drawnTileRules({ tileClass, toneClass, surfaceVar, inkVar }) {
+      const toneVars = (tone, at) => `${surfaceVar}:${tone[at.surface]};${inkVar}:${tone[at.ink]}`
+      return [
+        `.${tileClass}{display:inline-flex;align-items:center;justify-content:center;flex:none;border-radius:${DRAWN_ICON.tile.radiusCss};background:var(${surfaceVar});color:var(${inkVar})}`,
+        ...Object.entries(DRAWN_ICON.tones).flatMap(([name, tone]) => [
+          `.${toneClass}${name}{${toneVars(tone, DRAWN_ICON.tone.light)}}`,
+          `${DRAWN_ICON.dark} .${toneClass}${name}{${toneVars(tone, DRAWN_ICON.tone.dark)}}`,
+        ]),
+      ]
+    }
+    /**
+     * The React view of a normalised icon (`h` is React.createElement): the glyph in the seat's colour
+     * (currentColor), or with a colour the palette tile (`tileClass`, `toneClass<color>`, and `tileAttr` set to
+     * the colour when given) with the glyph at 2/3. Nodes come only from drawnIconOf's whitelisted shapes.
+     */
+    function drawnIconView(h, { tileClass, toneClass, tileAttr }) {
+      const glyph = (icon, size) => h('svg', { width: size, height: size, viewBox: icon.viewBox.join(' '), 'aria-hidden': 'true', focusable: 'false' },
+        icon.shapes.map(({ tag, attrs }, index) => h(tag, { key: index, ...Object.fromEntries(Object.entries(attrs).map(([name, value]) => [DRAWN_ICON.reactName[name] ?? name, value])) })))
+      return function DrawnIcon({ icon, size }) {
+        if (icon.color === null) return glyph(icon, size)
+        return h('span', { className: `${tileClass} ${toneClass}${icon.color}`, style: { width: size, height: size }, ...(tileAttr ? { [tileAttr]: icon.color } : {}) },
+          glyph(icon, size * DRAWN_ICON.tile.glyph))
+      }
+    }
+    // #endregion drawn-icon
     const sameDrawn = (a, b) => drawnKey(a ?? null) === drawnKey(b ?? null)
     /** The glyph's shapes as SVG text: whitelisted names and values only (drawnIconOf), never other text. */
     const shapesText = (icon) => icon.shapes.map(({ tag, attrs }) => `<${tag}${Object.entries(attrs).map(([name, value]) => ` ${name}="${value}"`).join('')}/>`).join('')
@@ -550,12 +590,12 @@ window.__ModuleLoader__.load({
      */
     const glyphUrl = (icon) => AVATAR.url(`<svg xmlns="${DRAWN.svgNs}" viewBox="${icon.viewBox.join(' ')}" color="${DRAWN.maskInk}">${shapesText(icon)}</svg>`)
     function tileUrl(icon, scheme) {
-      const tone = DRAWN.tones[icon.color]
+      const tone = DRAWN_ICON.tones[icon.color]
       const side = PROJECT.box.width
-      const glyph = side * DRAWN.tile.glyph
+      const glyph = side * DRAWN_ICON.tile.glyph
       const inset = (side - glyph) / 2
-      return AVATAR.url(`<svg xmlns="${DRAWN.svgNs}" viewBox="0 0 ${side} ${side}"><rect width="${side}" height="${side}" rx="${side * DRAWN.tile.radius}" fill="${tone[DRAWN.tone[scheme].surface]}"/>`
-        + `<svg x="${inset}" y="${inset}" width="${glyph}" height="${glyph}" viewBox="${icon.viewBox.join(' ')}" color="${tone[DRAWN.tone[scheme].ink]}">${shapesText(icon)}</svg></svg>`)
+      return AVATAR.url(`<svg xmlns="${DRAWN.svgNs}" viewBox="0 0 ${side} ${side}"><rect width="${side}" height="${side}" rx="${side * DRAWN_ICON.tile.radius}" fill="${tone[DRAWN_ICON.tone[scheme].surface]}"/>`
+        + `<svg x="${inset}" y="${inset}" width="${glyph}" height="${glyph}" viewBox="${icon.viewBox.join(' ')}" color="${tone[DRAWN_ICON.tone[scheme].ink]}">${shapesText(icon)}</svg></svg>`)
     }
     /** The root hooks and data: URLs of the shown conversation's drawn icon (DRAWN.attr); null clears them. */
     function syncDrawn(root, icon) {
@@ -572,20 +612,16 @@ window.__ModuleLoader__.load({
       setRootStyle(root, DRAWN.glyphVar, tiled ? null : glyphUrl(icon))
       for (const scheme of Object.keys(DRAWN.tileVar)) setRootStyle(root, DRAWN.tileVar[scheme], tiled ? tileUrl(icon, scheme) : null)
     }
-    /** The glyph as React SVG nodes, from the same whitelisted shapes. */
-    function DrawnGlyph({ icon, size }) {
-      return h('svg', { width: size, height: size, viewBox: icon.viewBox.join(' '), 'aria-hidden': 'true', focusable: 'false' },
-        icon.shapes.map(({ tag, attrs }, index) => h(tag, { key: index, ...Object.fromEntries(Object.entries(attrs).map(([name, value]) => [DRAWN.reactName[name] ?? name, value])) })))
+    /** The fish eye's data: URL in main's colour seed (DRAWN.eyeVar), or none: the stylesheet's magenta eye applies. */
+    function syncFishEye(root, main) {
+      const seed = drawnSeedOf(main)
+      setRootStyle(root, DRAWN.eyeVar, seed === null ? null : AVATAR.url(AVATAR.svg(AVATAR.fish.eye, AVATAR.fish.box, seed)))
     }
     /**
      * A drawn icon as a page control's icon: the glyph in the control's colour, or with a colour the
-     * palette tile (surface ground, ink glyph at 2/3; light/dark by DRAWN.dark).
+     * palette tile (surface ground, ink glyph at 2/3; light/dark by DRAWN_ICON.dark).
      */
-    function DrawnIcon({ icon, size }) {
-      if (icon.color === null) return h(DrawnGlyph, { icon, size })
-      return h('span', { className: `${DRAWN.css.tile} ${DRAWN.css.tone}${icon.color}`, style: { width: size, height: size }, [DRAWN.tileAttr]: icon.color },
-        h(DrawnGlyph, { icon, size: size * DRAWN.tile.glyph }))
-    }
+    const DrawnIcon = drawnIconView(h, { tileClass: DRAWN.css.tile, toneClass: DRAWN.css.tone, tileAttr: DRAWN.tileAttr })
     /**
      * The narrow sheet's dismissal and focus (the user, 2026-11-18, choice 8A): pointer/key events,
      * the first focusable control inside the sheet, and the key that closes it. rc.1's drawer has its
@@ -774,7 +810,6 @@ window.__ModuleLoader__.load({
       const fishEye = AVATAR.url(AVATAR.svg(fish.eye, fish.box, fish.eyeColor))
       const deepseekMark = AVATAR.url(AVATAR.svg(FISH_LOGO_PATH, FISH_LOGO_VIEWBOX))
       const masked = (url) => `-webkit-mask:${url} center/contain no-repeat;mask:${url} center/contain no-repeat`
-      const toneVars = (tone, at) => `${DRAWN.css.surface}:${tone[at.surface]};${DRAWN.css.ink}:${tone[at.ink]}`
       const rules = [
         // Keep rc.1's native drawer opener in the shell's leading seat, also when the bar is
         // visible. Its New Session button is still a forbidden launcher (LABELS).
@@ -825,7 +860,8 @@ window.__ModuleLoader__.load({
         `${root} ${PAGE.main} ${OWNER.row} [class$="_bubble"]{background:var(--dsw-specific-bubble);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2)}`,
         `${root} ${avatarOf}{content:"";position:absolute;left:2px;top:22px;width:24px;height:24px}`,
         // Fishball's fish unless the theme is DeepSeek, so the fish also shows before the form is read.
-        `${root}:not(${deepseek}) ${avatarOf}{background:${fishEye} center/contain no-repeat ${fish.bodyColor};${masked(fishBody)}}`,
+        // The eye follows main's colour (DRAWN.eyeVar, syncFishEye), else the magenta accent.
+        `${root}:not(${deepseek}) ${avatarOf}{background:var(${DRAWN.eyeVar},${fishEye}) center/contain no-repeat ${fish.bodyColor};${masked(fishBody)}}`,
         `${root}${deepseek} ${avatarOf}{background:${AVATAR.deepseekColor};${masked(deepseekMark)}}`,
         `${root} ${message}>[data-slot="conversation.chat.node"]>*{padding:8px 14px;border-radius:var(--dsw-radius-xs) var(--dsw-radius-xl) var(--dsw-radius-xl) var(--dsw-radius-xl);background:var(--dsw-alias-bg-module-platform);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2);min-width:0}`,
         // Project conversation (PS1/CUI2): the same Fishball row/bubble/avatar seat as main, with
@@ -840,13 +876,9 @@ window.__ModuleLoader__.load({
         // the tile is a picture of its own (no mask), its light or dark variant by DSH's palette.
         `${root}${fishballView}[${DRAWN.attr}="${DRAWN.mode.glyph}"] ${avatarOf}{background:var(--dsw-alias-label-primary);${masked(`var(${DRAWN.glyphVar})`)}}`,
         `${root}${fishballView}[${DRAWN.attr}="${DRAWN.mode.tile}"] ${avatarOf}{background:var(${DRAWN.tileVar.light}) center/contain no-repeat;-webkit-mask:none;mask:none}`,
-        `${root}${fishballView}[${DRAWN.attr}="${DRAWN.mode.tile}"] ${DRAWN.dark} ${avatarOf}{background-image:var(${DRAWN.tileVar.dark})}`,
+        `${root}${fishballView}[${DRAWN.attr}="${DRAWN.mode.tile}"] ${DRAWN_ICON.dark} ${avatarOf}{background-image:var(${DRAWN.tileVar.dark})}`,
         // A drawn icon as a page control's icon (DrawnIcon): the palette tile, light or dark.
-        `.${DRAWN.css.tile}{display:inline-flex;align-items:center;justify-content:center;flex:none;border-radius:${DRAWN.tile.radiusCss};background:var(${DRAWN.css.surface});color:var(${DRAWN.css.ink})}`,
-        ...Object.entries(DRAWN.tones).flatMap(([name, tone]) => [
-          `.${DRAWN.css.tone}${name}{${toneVars(tone, DRAWN.tone.light)}}`,
-          `${DRAWN.dark} .${DRAWN.css.tone}${name}{${toneVars(tone, DRAWN.tone.dark)}}`,
-        ]),
+        ...drawnTileRules({ tileClass: DRAWN.css.tile, toneClass: DRAWN.css.tone, surfaceVar: DRAWN.css.surface, inkVar: DRAWN.css.ink }),
         // Tables stay inside the bubble and scroll there (the user, 2026-11-28: wide tables were cut
         // off at the bubble's edge). DSH's wide-table wrapper (`.md-table-wide`) breaks out of the
         // column and, on hover-capable pointers, scrolls only while hovered (overflow-x hidden
@@ -1141,7 +1173,7 @@ window.__ModuleLoader__.load({
      */
     function mountMainIcon(ctx, cell) {
       const take = (frame) => {
-        const next = drawnIconOf(isRecord(frame) ? frame[DRAWN.stream.field] : null)
+        const next = drawnIconOf(isDrawnRecord(frame) ? frame[DRAWN.stream.field] : null)
         if (!sameDrawn(next, cell.get())) cell.set(next)
       }
       if (typeof ctx.inject !== 'function') return () => {}
@@ -2150,6 +2182,8 @@ window.__ModuleLoader__.load({
         const view = viewOf()
         const target = view === PAGE.view.project ? approvedProject.get() : null
         syncDrawn(root, view === PAGE.view.main ? mainIcon.get() : target?.drawn ?? null)
+        // The fish eye follows main's colour in every view that draws the fish (task views too).
+        syncFishEye(root, mainIcon.get())
         if (target === null) {
           root.removeAttribute(PROJECT.iconAttr)
           root.removeAttribute(PROJECT.senderAttr)
@@ -2298,7 +2332,7 @@ window.__ModuleLoader__.load({
           name: nonblank(target?.name) ? target.name : (nonblank(known?.name) ? known.name : ''),
           icon: PROJECT_ICONS.includes(target?.icon) ? target.icon : projectIconOf(known?.icon),
           // The board's target may carry the record's icon fields; otherwise the live record's apply.
-          drawn: drawnIconOf(isRecord(target) && Object.hasOwn(target, DRAWN.field) ? target : known),
+          drawn: drawnIconOf(isDrawnRecord(target) && Object.hasOwn(target, DRAWN_ICON.field) ? target : known),
         })
         approved.set(null)
         approvedProject.set(mine)
@@ -2601,6 +2635,7 @@ window.__ModuleLoader__.load({
           document.documentElement.removeAttribute(PROJECT.senderAttr)
           setRootStyle(document.documentElement, PROJECT.senderVar, null)
           syncDrawn(document.documentElement, null)
+          syncFishEye(document.documentElement, null)
         },
       }
     }
