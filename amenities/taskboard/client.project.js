@@ -55,17 +55,17 @@ window.__ModuleLoader__.load({
         return { busy, outcome, send, say: setOutcome, clear: () => setOutcome(undefined) }
       }
 
-      /** The Project header's failure/retry line. */
+      /** The Project header's (and Home tiles') failure/retry line; `outcome.retryLabel`/`retryAction` name a retry other than the failed write's own. */
       const ProjectLine = ({ t, outcome, disabled }) => (outcome
         ? h('div', { className: classes(S.projectLine, S.enter), [HOOK.projectLine]: true },
           h(Notice, { text: outcome.text, error: outcome.error }),
-          outcome.retry ? button(t('retry'), () => outcome.retry(), { variant: BOARD.variant.outline, disabled, [HOOK.action]: BOARD.action.retryProject }) : null)
+          outcome.retry ? button(t(outcome.retryLabel ?? 'retry'), () => outcome.retry(), { variant: BOARD.variant.outline, disabled, [HOOK.action]: outcome.retryAction ?? BOARD.action.retryProject }) : null)
         : null)
 
       /**
        * The icon-picker state of one Project: opening/closing with focus return to its trigger, and the single
        * owner project-icon write. Callers pass the write their surface uses so a refusal shares its line and
-       * Retry with other writes there. The trigger is a sibling of a navigable tile, never nested in it.
+       * Retry with other writes there.
        */
       function useProjectIconPicker(project, write) {
         const [open, setOpen] = React.useState(false)
@@ -80,7 +80,7 @@ window.__ModuleLoader__.load({
         return { open, pickerId, triggerRef, choose, close, toggle }
       }
 
-      /** The six built-in Project icons: shared by the Project strip and each Home tile. */
+      /** The six built-in Project icons, under the Project page's avatar (Home tiles only enter their Project). */
       function ProjectIconPicker({ t, project, pickerId, busy, onChoose, className }) {
         const iconId = projectIconOf(project.icon)
         return h('div', { id: pickerId, className: classes(S.projectPicker, S.enter, className), role: 'group', 'aria-label': t('projectIconPicker'), [HOOK.projectPicker]: true },

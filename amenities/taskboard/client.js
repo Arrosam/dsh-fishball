@@ -1,8 +1,9 @@
 /**
  * fishball-taskboard's browser half (docs/plugins/fishball-taskboard.md §4): the "Task board" tab of DSH's
  * right sidebar (a page type opened by kind), a checklist entry in the conversation header and one on the
- * sidebar guide. There is one board, Fishball's own, shown only on the manager's conversation (the board's
- * `managerSessionId`); any other session's tab says it belongs to Fishball and shows no data. The board is
+ * sidebar guide. There is one board, Fishball's own, shown on the manager's conversation (the board's
+ * `managerSessionId`, rooted at Home) and on a Project's own Project session (rooted at that Project); any other
+ * session's tab says it belongs to Fishball and shows no data. The board is
  * read-only (the user, 2026-11-30): tasks and statuses are Fishball's, through its tools; a card quotes its
  * task into Fishball's composer (`inputActions.insertQuote`, DSH's own Quote). The owner's only writes are
  * Drop, Approve, Send back, Reopen (with a required line), Delete project (after the server's preview) and
@@ -48,4 +49,4 @@ window.__ModuleLoader__.load({
     return { name: ENTRY.name, inject: ENTRY.inject, apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 7f6de824fb250014 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): f81fcd8fef41ffbc */

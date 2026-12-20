@@ -306,12 +306,16 @@ window.__ModuleLoader__.load({
 
         render() { return h(Root, { mode: BOARD.mode.view, rootRef: this.root }, this.props.children) }
       }
-      /** The board's places (screen and location), their scroll offsets, the focus a move hands on and the directory's levels; `onMove` drops what a left place kept. */
-      function usePlaces({ t, forest, onMove }) {
+      /**
+       * The board's places (screen and location), their scroll offsets, the focus a move hands on and the directory's levels; `onMove` drops what a left place kept.
+       * `root` is the top of the board: Home on main, the Project itself on a Project session's board, whose directory starts at that
+       * Project and never reaches above it (the board shows only that Project's scope).
+       */
+      function usePlaces({ t, forest, onMove, root = BOARD.home }) {
         const [screen, setScreen] = React.useState(BOARD.screen.board)
         // Focus moves to a screen's heading on every switch, but not when the tab first mounts.
         const [moved, setMoved] = React.useState(false)
-        const [location, setLocation] = React.useState(BOARD.home)
+        const [location, setLocation] = React.useState(root)
         const heading = React.useRef(null)
         const pane = React.useRef(null)
         // Each place's last scroll offset (a board location or a screen): Back returns to it where it was left.
@@ -320,8 +324,15 @@ window.__ModuleLoader__.load({
         const restore = React.useRef(undefined)
         // The open folder's ancestors as last drawn: if it is deleted, the view moves to the nearest survivor.
         const trail = React.useRef([])
-        const here = location === BOARD.home || forest.byId.has(location) ? location : trail.current.findLast((ancestor) => forest.byId.has(ancestor)) ?? BOARD.home
-        const path = here === BOARD.home ? [] : forest.path(here)
+        const here = location === BOARD.home || forest.byId.has(location) ? location : trail.current.findLast((ancestor) => forest.byId.has(ancestor)) ?? root
+        /** The levels from the root to Project `at` (none for Home); a place outside a Project root is the root itself. */
+        const levelsTo = (at) => {
+          const levels = at === BOARD.home ? [] : forest.path(at)
+          if (root === BOARD.home) return levels
+          const start = levels.findIndex((level) => level.id === root)
+          return start < 0 ? forest.path(root) : levels.slice(start)
+        }
+        const path = levelsTo(here)
         trail.current = path.map((project) => project.id)
         const navigated = React.useRef(false)
         // Counts the owner's moves: an answer asked for at one place is dropped once the owner has moved on.
@@ -344,13 +355,13 @@ window.__ModuleLoader__.load({
           onMove({ located: at !== here, keepOutcome })
         }
         const go = (name, back = false) => visit({ name, back })
-        /** The directory's levels from Home to Project `at` (Home alone for Home), each opening its board place. */
+        /** The directory's levels from the root to Project `at` (Home first on main), each opening its board place. */
         const trailTo = (at) => [
-          { key: BOARD.homeCrumb, name: t('home'), home: true, onOpen: () => visit({ at: BOARD.home, back: true }) },
-          ...(at === BOARD.home ? [] : forest.path(at).map((project) => ({ key: project.id, name: project.name, onOpen: () => visit({ at: project.id, back: true }) }))),
+          ...(root === BOARD.home ? [{ key: BOARD.homeCrumb, name: t('home'), home: true, onOpen: () => visit({ at: BOARD.home, back: true }) }] : []),
+          ...levelsTo(at).map((project) => ({ key: project.id, name: project.name, onOpen: () => visit({ at: project.id, back: true }) })),
         ]
         const scrollport = { ref: pane, rootRef: scrollRoot, place: placeOf(screen, here), restore, active: screen === BOARD.screen.board, heading }
-        return { screen, here, path, moved, moves, visit, go, trailTo, scrollport }
+        return { screen, here, root, path, moved, moves, visit, go, trailTo, scrollport }
       }
       return { Corner, Screen, BoardPane, usePlaces }
     }

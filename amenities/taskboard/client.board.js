@@ -10,13 +10,13 @@ window.__ModuleLoader__.load({
       React, h, ui, BOARD, en, zh, S, HOOK, css, list, marked, request, useLanguage, useWrite, isOpen, openOf, statuses,
       openStatusesOf, statusText, classes, joinText, countLabel, button, iconButton, native, Notice, Empty,
       Section, Fish, SessionList, runningOf, liveState, countText, tallyText, ProjectIcon, canOpenProjectSession,
-      openProjectSessionOf, projectOpenError, chevron, disclosure, Root, createFeed,
+      openProjectSessionOf, projectOpenError, projectStateOf, chevron, disclosure, Root, createFeed,
       useFeed, Corner, Screen, BoardPane, usePlaces, FlowIcon, TaskFlow, ProcedureLibrary, draftOf,
       ProcedureEditorScreen, needsOf, taskDecision, useQuote, Summary, StatusSections, FolderRows,
       ProjectDeleteDialog, useProjectDelete, ProjectHeader,
-      projectIconOf, useProjectWrite, useProjectIconPicker, ProjectIconPicker, ProjectLine,
+      useProjectWrite, ProjectLine,
     }) {
-      const { IconChecklistOutlineRegular, IconCloseOutlineRegular, IconSettingsOutlineRegular, IconChevronRightOutlineRegular } = ui
+      const { IconChecklistOutlineRegular, IconCloseOutlineRegular, IconSettingsOutlineRegular } = ui
       /** All statuses' total in a computed counts object. */
       const totalOf = (counts) => statuses.reduce((sum, status) => sum + (counts?.[status] ?? 0), 0)
       /** A task list's counts per status (Home's open counts exclude archived Projects' tasks). */
@@ -106,51 +106,32 @@ window.__ModuleLoader__.load({
 
       /**
        * A Project tile: its SVG icon and name, a needs badge, its open counts (dot and number) and its child folders
-       * on one quiet line. An archived tile (the Home Archived disclosure) shows only its icon/name. The session
-       * shortcut and icon-picker trigger are sibling buttons, never nested in the navigation button; the shortcut
-       * opens a verified lookup and the trigger opens the shared six-icon picker.
+       * on one quiet line. An archived tile (the Home Archived disclosure) shows only its icon/name. The whole tile is
+       * one native button entering its Project (`view.enterProject`), with no other control inside or beside it
+       * (docs/design/taskboard-project-entry): one Tab stop, Enter/Space once, one hover face. The icon is changed
+       * from the Project page's avatar, so a press anywhere on the tile, its icon included, enters.
        */
-      function ProjectTile({ view, view: { t }, project, needs, counts, archived = false, shortcut = false }) {
+      function ProjectTile({ view, view: { t }, project, needs, counts, archived = false }) {
         const children = archived ? [] : view.forest.children(project.id).filter((child) => child.archived !== true)
         const shown = archived ? [] : openStatusesOf(counts)
-        const label = archived ? project.name
-          : joinText(project.name, totalOf(counts) > 0 ? tallyText(t, counts) : null, needs > 0 ? countLabel(t('needsYou'), needs) : null, children.map((child) => child.name).join(BOARD.listSeparator))
-        const write = useProjectWrite(t)
-        const iconPicker = useProjectIconPicker(project, write)
-        const iconLabel = t('projectIcon.' + projectIconOf(project.icon))
-        const onKeyDown = (event) => {
-          if (!iconPicker.open || event.key !== BOARD.key.escape) return
-          event.preventDefault(); event.stopPropagation(); iconPicker.close()
-        }
-        const onTileClick = (event) => {
-          if (event.target === event.currentTarget || event.target.closest?.('.' + S.tile)) view.navigate(project.id)
-        }
-        return h('li', { className: classes(S.tileWrap, shortcut && S.hasShortcut), [HOOK.project]: project.id, onClick: onTileClick, onKeyDown },
+        // A tile with its own Project session is named by what it does; Default (main is its session) and an archived
+        // tile (read-only browsing) open their board place, so they keep their plain name.
+        const name = archived || project.id === view.defaultProjectId ? project.name : t('openProjectSessionOf', { name: project.name })
+        const label = archived ? name
+          : joinText(name, totalOf(counts) > 0 ? tallyText(t, counts) : null, needs > 0 ? countLabel(t('needsYou'), needs) : null, children.map((child) => child.name).join(BOARD.listSeparator))
+        return h('li', { className: S.tileWrap },
           native({
             className: classes(S.tile, archived && S.tileArchived),
             [HOOK.completed]: !archived && totalOf(counts) > 0 && openOf(counts) === 0 ? true : undefined,
-            [HOOK.archivedProject]: archived ? project.id : undefined, 'aria-label': label,
+            [HOOK.project]: project.id, [HOOK.archivedProject]: archived ? project.id : undefined, [HOOK.action]: BOARD.action.enterProject,
+            'aria-label': label, onClick: () => { void view.enterProject(project) },
           },
           h('span', { className: S.tileHead }, h('span', { className: S.folderIcon }, h(ProjectIcon, { icon: project.icon })), h('strong', null, project.name),
             !archived && needs > 0 ? h('span', { className: S.needBadge, 'aria-hidden': true, [HOOK.needs]: needs }, needs) : null),
           archived || totalOf(counts) === 0 ? null : shown.length > 0
             ? h('span', { className: S.tileCounts }, shown.map((status) => h('span', { key: status, className: S.count, [HOOK.count]: status, title: countText(t, status, counts[status]) }, h('strong', null, counts[status]))))
             : h('span', { className: S.tally }, tallyText(t, counts)),
-          !archived && children.length > 0 ? h('span', { className: S.tileSub }, children.map((child) => child.name).join(BOARD.textSeparator)) : null),
-          native({
-            ref: iconPicker.triggerRef, className: S.tileIconButton, [HOOK.tileIcon]: project.id, [HOOK.action]: BOARD.action.changeIcon,
-            'aria-label': t('changeProjectIconOf', { name: project.name, icon: iconLabel }), 'aria-expanded': iconPicker.open, 'aria-controls': iconPicker.pickerId,
-            onClick: iconPicker.toggle,
-          }),
-          shortcut ? native({
-            className: S.sessionShortcut, 'aria-label': t('openProjectSessionOf', { name: project.name }), title: t('openProjectSession'),
-            [HOOK.homeSession]: project.id, [HOOK.action]: BOARD.action.openProjectSession,
-            onClick: (event) => { event.stopPropagation(); void view.openProjectSession(project) },
-          }, h(IconChevronRightOutlineRegular, { size: BOARD.smallIcon })) : null,
-          iconPicker.open ? h(ProjectIconPicker, {
-            t, project, pickerId: iconPicker.pickerId, busy: write.busy, onChoose: (icon) => { void iconPicker.choose(icon) }, className: S.tilePicker,
-          }) : null,
-          h(ProjectLine, { t, outcome: write.outcome, disabled: write.busy }))
+          !archived && children.length > 0 ? h('span', { className: S.tileSub }, children.map((child) => child.name).join(BOARD.textSeparator)) : null))
       }
 
       /**
@@ -199,7 +180,9 @@ window.__ModuleLoader__.load({
           open.length === 0 ? h('div', { key: BOARD.zone.clean, className: S.clean, [HOOK.clean]: true }, h(Fish), h('span', null, t('clean'))) : null,
           ...zones.filter((item) => item.rows.length > 0).map((item) => h(RowsZone, { key: item.zone, view, ...item })),
           h(Zone, { key: BOARD.zone.projects, zone: BOARD.zone.projects, title: t('projects'), tools: h(CompletedToggle, { view, hidden: openRoots.filter(completedRoot).length }) },
-            h('ul', { className: S.tiles }, tiles.map((project) => h(ProjectTile, { key: project.id, view, project, needs: needy.get(project.id) ?? 0, counts: countsOfRoot.get(project.id), shortcut: canOpenProjectSession(project, board.defaultProjectId) })))),
+            h('ul', { className: S.tiles }, tiles.map((project) => h(ProjectTile, { key: project.id, view, project, needs: needy.get(project.id) ?? 0, counts: countsOfRoot.get(project.id) }))),
+            // Why a tile could not enter, in place beside the tiles (the board, its filter, scroll and focus stay put).
+            h(ProjectLine, { t, outcome: view.entry.outcome, disabled: view.entry.busy })),
           archivedRoots.length > 0 ? h('section', { key: 'archived', className: S.archivedSection, [HOOK.archivedSection]: true, 'aria-label': t('archivedCount', { n: archivedRoots.length }) },
             disclosure({ className: S.archivedToggle, open: archivedOpen, label: t('archivedCount', { n: archivedRoots.length }), 'aria-controls': archivedId, onClick: () => view.flip(BOARD.flip.archived), [HOOK.archivedToggle]: true, [HOOK.action]: BOARD.action.toggleArchived }, chevron(), t('archivedCount', { n: archivedRoots.length })),
             archivedOpen ? h('ul', { id: archivedId, className: classes(S.tiles, S.archivedTiles, S.enter) }, archivedRoots.map((project) => h(ProjectTile, { key: project.id, view, project, needs: 0, counts: null, archived: true }))) : null) : null,
@@ -279,8 +262,11 @@ window.__ModuleLoader__.load({
         return { byId, children: (id) => children.get(id) ?? [], path }
       }
 
-      /** The manager's board: its screens, disclosures and the owner's one pending action; a card's quote goes into `inputActions` (DSH's composer face) as DSH's own Quote does. */
-      function ManagerBoard({ t, board, lost, closed, recovered, language, inputActions, page }) {
+      /**
+       * The manager's board: its screens, disclosures and the owner's one pending action; a card's quote goes into `inputActions` (DSH's composer face) as DSH's own Quote does.
+       * `root` is the board's top (`boardRootOf`): Home on main, or the Project whose own Project session shows it.
+       */
+      function ManagerBoard({ t, board, lost, closed, recovered, language, inputActions, page, root }) {
         const [flips, setFlips] = React.useState(() => new Set())
         const [pending, setPending] = React.useState(undefined)
         // One report navigation at a time: a later click (or unmount) makes an earlier async lookup stale,
@@ -309,12 +295,17 @@ window.__ModuleLoader__.load({
         const [flowTaskId, setFlowTaskId] = React.useState(undefined)
         const forest = React.useMemo(() => forestOf(list(board.projects)), [board.projects])
         const write = useWrite(t)
+        // A Home tile's entry (`enterProject`): its line stays beside the tiles; one entry at a time, so a quick
+        // second press (or Enter then Space) never starts a second lookup.
+        const entry = useProjectWrite(t)
+        const entering = React.useRef(false)
         // A move leaves the place's filter, pending action and (unless it reports one) outcome line behind.
         const places = usePlaces({
-          t, forest,
+          t, forest, root,
           onMove: ({ located, keepOutcome }) => {
             if (located) setHomeFilter(undefined)
             setPending(undefined)
+            entry.clear()
             if (!keepOutcome) write.clear()
           },
         })
@@ -384,15 +375,40 @@ window.__ModuleLoader__.load({
             }, refuse)
           })
         }
-        /** Home's verified Project-session shortcut: lookup then page open; a refusal shows its lowercase code line. */
-        const openProjectSession = async (project) => {
-          const result = await openProjectSessionOf(project, page)
-          if (result.ok) write.clear()
-          else write.say({ text: projectOpenError(t, result), error: true })
+        /**
+         * Why a tile's Project session cannot be entered now, per its state (never created here: the design's
+         * "prompt, do not start"): Starting waits; Start failed offers the Project page's own Retry start.
+         */
+        const ENTRY_REFUSAL = {
+          [BOARD.projectState.starting]: (project) => ({ text: t('enterStarting', { name: project.name }) }),
+          [BOARD.projectState.startFailed]: (project) => ({
+            text: t('enterStartFailed', { name: project.name }), error: true, retryLabel: 'retryStart', retryAction: BOARD.action.retryStart,
+            retry: () => { void entry.send({ path: BOARD.route.projectStart, payload: { projectId: project.id } }) },
+          }),
+        }
+        /**
+         * A Home tile's press: an archived Project opens its read-only board place, Default (main is its session)
+         * its board place here on main; any other Project opens its own Project session through the verified lookup,
+         * whose board is rooted at it. A Project that cannot be opened stays put with its reason beside the tiles.
+         */
+        const enterProject = async (project) => {
+          if (project.archived === true || project.id === board.defaultProjectId) return visit({ at: project.id })
+          if (entering.current || entry.busy) return undefined
+          if (!canOpenProjectSession(project, board.defaultProjectId)) {
+            const refusal = ENTRY_REFUSAL[projectStateOf(project, board.defaultProjectId)]
+            return entry.say(refusal ? refusal(project) : { text: t('enterUnavailable', { name: project.name }), error: true })
+          }
+          entering.current = true
+          try {
+            const result = await openProjectSessionOf(project, page)
+            if (result.ok) entry.clear()
+            else entry.say({ text: projectOpenError(t, result), error: true })
+          } finally { entering.current = false }
+          return undefined
         }
         const view = {
           t, clock, pending, busy: write.busy, quote, act, openReport, forest, filter: homeFilter, setFilter: setHomeFilter,
-          page, readOnly: hereArchived, rootRef: places.scrollport.rootRef, openProjectSession,
+          page, readOnly: hereArchived, rootRef: places.scrollport.rootRef, enterProject, entry, defaultProjectId: board.defaultProjectId,
           openProcedures: () => { setProcedureScope(here); go(BOARD.screen.procedures) },
           openFlow: (taskId) => { setFlowTaskId(taskId); go(BOARD.screen.flow) },
           // Open a board location: a folder, a tile, a row's path (forward, from the top).
@@ -417,11 +433,15 @@ window.__ModuleLoader__.load({
         const children = forest.children(here)
         const project = forest.byId.get(here)
         // A Project's title bar: Back to its parent level, its directory; its header strip owns lifecycle actions.
-        return framed(h(Screen, {
-          ...frame, title: project.name, trail: trailTo(project.parent_project_id ?? BOARD.home),
+        // The root of a Project session's board has no level above it: no Back and no directory.
+        const parentPlace = here === places.root ? null : {
+          trail: trailTo(project.parent_project_id ?? BOARD.home),
           // The directory's current level quotes this Project, as a card's title quotes its task.
           quote: { id: project.id, onClick: (event) => quoteProject(project, event) },
           back: { label: t('back'), onClick: () => visit({ at: project.parent_project_id ?? BOARD.home, back: true }) },
+        }
+        return framed(h(Screen, {
+          ...frame, title: project.name, ...parentPlace,
           band: h(React.Fragment, null,
             h(ProjectHeader, { key: project.id, t, board, project, page, deletion, rootRef: places.scrollport.rootRef }),
             h(Summary, { view, counts: project.subtree, direct })),
@@ -433,18 +453,27 @@ window.__ModuleLoader__.load({
         deletion.preview ? h(ProjectDeleteDialog, { view, deletion }) : null))
       }
 
-      /** The tab on one session: the board only on the manager's conversation, a short note on any other (no board data there). */
+      /**
+       * The board's top for the session a tab or header entry sits on: Home on the manager's conversation (main), a Project
+       * on that Project's own bound Project session (never Default: main is its session); undefined anywhere else.
+       */
+      const boardRootOf = (board, sessionId) => (sessionId === board.managerSessionId ? BOARD.home
+        : list(board.projects).find((project) => project.id !== board.defaultProjectId && typeof project.projectSessionId === 'string' && project.projectSessionId === sessionId)?.id)
+
+      /** The tab on one session: the board on main and on a Project session (rooted at its Project), a short note on any other (no board data there). */
       const makeTab = (ctx, feed, t) => function TaskboardTab({ sessionId, inputActions }) {
         const language = useLanguage(ctx)
         const { board, lost, closed, recovered, unavailable } = useFeed(feed)
         // Without the board, the tab holds one line in the board's root.
         const note = (notice) => h(Root, { mode: BOARD.mode.view }, h(Notice, notice))
         if (board === undefined) return note({ text: unavailable ? t('unavailable') : lost ? t(closed ? 'closed' : 'lost') : t('loading') })
-        if (board.managerSessionId !== sessionId) return note({ text: t('foreign'), extra: { [HOOK.foreign]: true } })
-        return h(ManagerBoard, { t, board, lost, closed, recovered, language, inputActions, page: ctx })
+        const root = boardRootOf(board, sessionId)
+        if (root === undefined) return note({ text: t('foreign'), extra: { [HOOK.foreign]: true } })
+        // Keyed by its root: another session's board starts at its own top, never at a place the last one left.
+        return h(ManagerBoard, { key: root, t, board, lost, closed, recovered, language, inputActions, page: ctx, root })
       }
 
-      /** The checklist button, only on the manager's conversation: it needs the board's `managerSessionId`, so it holds the feed as a tab does. */
+      /** The checklist button, on the sessions that show a board (`boardRootOf`): it holds the feed as a tab does. */
       const makeHeaderEntry = (ctx, feed, t) => function TaskboardEntry({ sessionId }) {
         useLanguage(ctx)
         const { board } = useFeed(feed)
@@ -452,7 +481,7 @@ window.__ModuleLoader__.load({
         React.useEffect(() => {
           if (board !== undefined) ctx.get(BOARD.pageView.client)?.syncProjects?.(list(board.projects))
         }, [board?.projects, ctx])
-        if (board === undefined || board.managerSessionId !== sessionId) return null
+        if (board === undefined || boardRootOf(board, sessionId) === undefined) return null
         return iconButton(t('open'), IconChecklistOutlineRegular, () => ctx.sidebarRight.openTab(BOARD.kind))
       }
 
