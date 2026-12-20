@@ -136,7 +136,8 @@ const OPTION = Object.freeze({
   stepPrompt: option((own) => `Unfinished → prompt session ${sessionIds(own)} to continue.`),
   stepRedo: option(`The work must be redone → ${TOOL.step} redo with a note instead of done, then ${START.fresh('its taskId and stepId')} and brief it.`),
   stepAsk: option(`Needs the owner's decision → ${TOOL.step} block with a "${HOOK.feedback}" hook (quiet until they answer).`, undefined, STATUS.blocked),
-  stepResume: option(`Resume it → prompt its session, ${START.fresh('its taskId and stepId')}, or ${START.existing('with its stepId')}.`),
+  // FIX-WAKELOOP M1-R1: prompting is offered only when the step has a session of its own; without one only a start or an attach is legal.
+  stepResume: option((own) => `Resume it → ${own.length ? 'prompt its session, ' : ''}${START.fresh('its taskId and stepId')}, or ${START.existing('with its stepId')}.`),
   stepEnd: option(`Its work is finished or not needed → ${TOOL.step} done or skip.`),
   stepReblock: option(`The wait continues → ${TOOL.step} block with a new hook: it replaces the resolved one.`, undefined, STATUS.blocked),
   dropTask: option(`The whole task is no longer wanted → status "${STATUS.dropped}".`, STATUS.dropped),
@@ -314,6 +315,9 @@ const whyOf = (kind, task, unit, now) => (unit === task && task.migratedFrom !==
  */
 const offered = (item, { task, unit, sessions, own, allowed }) => (item.stepTo === undefined || transitionRefusal({ task: unit, to: item.stepTo, sessions: own }) === undefined)
   && (item.to === undefined || (item.to === task.status ? transitionRefusal({ task, to: item.to, sessions }) === undefined : allowed.includes(item.to)))
+/** The texts of the `items` offered now (offered), each read against the unit's own sessions (`context.own`). */
+const offeredTexts = (items, context) => items.filter((item) => offered(item, context))
+  .map(({ text }) => (typeof text === 'function' ? text(context.own) : text))
 
 /**
  * A task's entry, or a due `step`'s: that step with its own sessions only. `instruction`: a context entry's
@@ -327,8 +331,7 @@ export function wakeEntry({ task, sessions, step = null, instruction: context, n
   const steps = step ? [step] : task.procedure ? currentSteps(task.procedure) : []
   const kind = context === undefined ? given ?? kindOf(task, unit, own, role) : undefined
   const allowed = allowedTargets(task, sessions)
-  const options = kind ? kind.options.filter((item) => offered(item, { task, unit, sessions, own, allowed }))
-    .map(({ text }) => (typeof text === 'function' ? text(own) : text)) : []
+  const options = kind ? offeredTexts(kind.options, { task, unit, sessions, own, allowed }) : []
   if (kind?.stepOptions) options.unshift(...stepWork({ task, sessions, steps, role, allowed }))
   return [
     // A task never moved since it was created (v4 creates in_progress or blocked directly) has been in its status since then.
@@ -351,9 +354,7 @@ function stepWork({ task, sessions, steps, role, allowed }) {
   return steps.flatMap((step) => {
     const own = unitSessions(task, step, sessions)
     if (!isEligible({ task, unit: step, sessions: own })) return []
-    const texts = kindOf(task, step, own, role).options
-      .filter((item) => item !== OPTION.dropTask && offered(item, { task, unit: step, sessions, own, allowed }))
-      .map(({ text }) => (typeof text === 'function' ? text(own) : text))
+    const texts = offeredTexts(kindOf(task, step, own, role).options.filter((item) => item !== OPTION.dropTask), { task, unit: step, sessions, own, allowed })
     // One lettered option per step: its alternatives read together as that step's choices.
     return texts.length ? [WAKE_TEXT.stepOption(step, texts)] : []
   })

@@ -35,7 +35,8 @@ const OPTION = Object.freeze({
   react: 'React now → ' + fresh('its taskId and, on its procedure, its stepId') + ', or ' + existing() + ', and brief it with the reaction.',
   stepAttach: 'Staff it → ' + fresh('its taskId and stepId') + ', or ' + existing('with its stepId') + ", and brief it with the step's redo note, if any.",
   stepRedo: 'The work must be redone → taskboard_step redo with a note instead of done, then ' + fresh('its taskId and stepId') + ' and brief it.',
-  stepResume: 'Resume it → prompt its session, ' + fresh('its taskId and stepId') + ', or ' + existing('with its stepId') + '.',
+  // FIX-WAKELOOP M1-R1: the EP-03 unlocked step has no session, so it is offered no prompt (wake-loop-guard WLG-M1-02 pins the prompt with a session).
+  stepResume: 'Resume it → ' + fresh('its taskId and stepId') + ', or ' + existing('with its stepId') + '.',
 })
 const GUIDE = Object.freeze({
   create: 'Create as in_progress only work that should start now: staff it in this turn with ' + fresh('its taskId') + ' or ' + existing() + ', or let its own task session start its work.',
