@@ -113,6 +113,8 @@ export const UI_ICON = Object.freeze({
   nonNegative: Object.freeze(['r', 'width', 'height', 'rx', 'ry', 'stroke-width']),
   negativeSign: '-',
   colors: Object.freeze(['blue', 'amber', 'violet', 'mint']),
+  /** A revision is a positive integer; a versioned clear at `c` admits only icons above it (`c + step`). */
+  revision: Object.freeze({ first: 1, step: 1 }),
 })
 
 /**
@@ -145,8 +147,8 @@ export const UI_TOOL = Object.freeze({
   identity: Object.freeze({
     name: 'identity.set',
     title: 'Set your icon',
-    description: 'Set or clear the self-drawn icon this DSH draws for you, the calling agent, in place of the fish. icon is {drawnIcon: {viewBox, shapes}, iconColor, revision} in Fishball\'s canonical form, or null to clear it. A revision lower than the one stored is refused as stale; the same revision changes nothing.',
-    icon: 'The canonical icon {drawnIcon, iconColor, revision}, or null to clear it.',
+    description: 'Set or clear the self-drawn icon this DSH draws for you, the calling agent, in place of the fish. icon is {drawnIcon: {viewBox, shapes}, iconColor, revision} in Fishball\'s canonical form; {drawnIcon: null, iconColor: null, revision} to clear it at that revision (afterwards only a higher revision is accepted); or null to clear it without a revision. A revision lower than the one stored is refused as stale; the same revision changes nothing.',
+    icon: 'The canonical icon {drawnIcon, iconColor, revision}, a versioned clear {drawnIcon: null, iconColor: null, revision}, or null to clear it.',
   }),
 })
 

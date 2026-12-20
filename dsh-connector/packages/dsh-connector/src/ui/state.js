@@ -23,11 +23,17 @@
  * - **Icons** (amenities/taskboard/docs/project-icon.md): each principal's self-drawn icon, set by its
  *   own `identity.set` call, keyed by its principal key: `icons: {[principalKey]: {drawnIcon, iconColor,
  *   revision}}`. A lower revision than the stored one is refused `stale` and changes nothing; an equal
- *   one changes nothing; null clears. A disconnect or the end of embed-UI's contribution keeps them:
- *   the agent sends them again on its next connect, and a stale frame never wins.
+ *   one changes nothing. Two clears: a versioned clear `{drawnIcon: null, iconColor: null, revision}`
+ *   (the board picked a built-in icon; its revision is above the cleared icon's) removes the icon and
+ *   admits afterwards only an icon above its revision, so a replay of the cleared icon is stale; an
+ *   unversioned null (the agent has no icon to report, e.g. its board detached) removes the icon and
+ *   admits it again at the same revision, so a restart that republishes it recovers. The two states
+ *   differ: "never set" admits anything, "cleared" keeps a floor. A disconnect or the end of embed-UI's
+ *   contribution keeps them: the agent sends them again on its next connect, and a stale frame never wins.
  * Nothing here is stored: the latch, the notice and the icons are in memory, as V2's latch was (D3).
  */
-import { LATCH, UI_CODE } from './constants.js'
+import { LATCH, UI_CODE, UI_ICON } from './constants.js'
+import { isClear } from './icon.js'
 
 const freezeAll = (rows) => Object.freeze(rows.map((row) => Object.freeze(row)))
 /** The clear latch: count 0, not important. Frozen, so every clear shares it. */
@@ -50,8 +56,8 @@ export function createUiState({ handover, pairs, windows, quickAccess, changed }
   let notice = null
   /** principal key → its frozen icon `{drawnIcon, iconColor, revision}` (the module header's Icons). */
   const icons = new Map()
-  /** Each principal's last cleared revision (setIcon's floor after a clear). */
-  const cleared = new Map()
+  /** principal key → the lowest revision setIcon admits while it has no icon (set by a clear; absent: never set). */
+  const floors = new Map()
   /** Applies a change. It publishes only if something changed, so a no-op sends no frame. */
   function update(nextLatch, nextNotice) {
     const same = nextLatch.count === latch.count && nextLatch.important === latch.important && nextNotice === notice
@@ -86,16 +92,22 @@ export function createUiState({ handover, pairs, windows, quickAccess, changed }
      */
     setIcon(principalKey, icon) {
       const stored = icons.get(principalKey)
-      if (icon === null) {
-        // The cleared icon's revision stays as a floor, so an older icon arriving after the clear is still stale.
-        if (stored !== undefined) cleared.set(principalKey, stored.revision)
+      const floor = stored?.revision ?? floors.get(principalKey)
+      const remove = (nextFloor) => {
+        floors.set(principalKey, nextFloor)
         if (icons.delete(principalKey)) changed()
         return ICON_SET
       }
-      const floor = stored?.revision ?? cleared.get(principalKey)
+      // Unversioned: the cleared icon's own revision stays admissible (restart recovery), an older one is stale.
+      if (icon === null) return stored === undefined ? ICON_SET : remove(stored.revision)
+      if (isClear(icon)) {
+        // A clear takes the revision after the icon it clears, so one at or below the stored icon is a stale frame.
+        if (stored !== undefined ? icon.revision <= stored.revision : floor !== undefined && icon.revision + UI_ICON.revision.step < floor) return ICON_STALE
+        return remove(icon.revision + UI_ICON.revision.step)
+      }
       if (floor !== undefined && icon.revision < floor) return ICON_STALE
       if (stored !== undefined && icon.revision === stored.revision) return ICON_SET
-      cleared.delete(principalKey)
+      floors.delete(principalKey)
       icons.set(principalKey, Object.freeze({ drawnIcon: structuredClone(icon.drawnIcon), iconColor: icon.iconColor, revision: icon.revision }))
       changed()
       return ICON_SET

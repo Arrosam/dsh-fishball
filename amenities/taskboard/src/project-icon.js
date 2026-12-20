@@ -253,29 +253,37 @@ export function validDrawnIcon(value) {
 export function validDrawnFields(project) {
   if (project.drawnIcon != null && !validDrawnIcon(project.drawnIcon)) return false
   if (project.iconColor != null && !DRAWN.colors.includes(project.iconColor)) return false
-  if (project.iconRevision != null && !(Number.isSafeInteger(project.iconRevision) && project.iconRevision >= 1)) return false
+  if (project.iconRevision != null && !(Number.isSafeInteger(project.iconRevision) && project.iconRevision >= DRAWN.revision.first)) return false
   // A colour is only ever stored with a drawing (a built-in icon choice clears both).
   return !(project.iconColor != null && project.drawnIcon == null)
 }
 
-/** The live icon fields of an entry: the drawing, its colour and its revision (0 before the first drawing). */
+/** The live icon fields of an entry: the drawing, its colour and its revision (`revision.none` before the first drawing). */
 export const drawnFieldsOf = (project) => ({
   drawnIcon: project?.drawnIcon ?? null,
   iconColor: project?.iconColor ?? null,
-  iconRevision: project?.iconRevision ?? 0,
+  iconRevision: project?.iconRevision ?? DRAWN.revision.none,
 })
+
+/** The revision after `project`'s current one: every drawing and every clear of one takes the next. */
+const nextRevision = (project) => (project.iconRevision ?? DRAWN.revision.none) + DRAWN.revision.step
 
 /** `project` with the drawing replaced (colour kept when omitted) and its revision advanced. */
 export function withDrawnIcon(project, drawnIcon, color) {
   const iconColor = color ?? project.iconColor
-  const next = { ...project, drawnIcon, iconRevision: (project.iconRevision ?? 0) + 1 }
+  const next = { ...project, drawnIcon, iconRevision: nextRevision(project) }
   if (iconColor === undefined || iconColor === null) delete next.iconColor
   else next.iconColor = iconColor
   return next
 }
 
-/** `project` back on a built-in icon: the drawing and its colour cleared, the revision kept monotonic. */
+/**
+ * `project` back on a built-in icon: the drawing and its colour cleared. Clearing a drawing is itself a change of
+ * the identity, so it advances the revision too: the clear is published with it (`{drawnIcon: null, revision}`,
+ * docs/project-icon.md "Clearing"), and a connector then refuses a replay of the cleared drawing as stale. A
+ * Project without a drawing keeps its revision (nothing to clear).
+ */
 export function withoutDrawnIcon(project) {
   const { drawnIcon: _drawn, iconColor: _color, ...rest } = project
-  return rest
+  return project.drawnIcon == null ? rest : { ...rest, iconRevision: nextRevision(project) }
 }

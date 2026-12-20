@@ -129,7 +129,9 @@ export interface FishballInstance extends FishballTargetBound {
    * `drawnIcon`, `iconColor` or `iconRevision` change and on attach. Core keeps the latest value in memory,
    * reports it as the page stream `strip` frame's `mainIcon` (null when none) and offers it to every connected
    * target through embed-UI's `identity.set({icon: {drawnIcon, iconColor, revision} | null})`, withheld from the
-   * model. A value without `drawnIcon` is none; a malformed value is ignored. Absent on an older core: skip it.
+   * model. A value without `drawnIcon` is none: `null`, or with an `iconRevision` the board's versioned clear (kept
+   * and offered as `{drawnIcon: null, iconColor: null, revision}`, so a replay of the cleared icon is stale); a
+   * malformed value is ignored. Absent on an older core: skip it.
    */
   readonly mainIcon?: { set(value: MainIcon | null): void }
   /**

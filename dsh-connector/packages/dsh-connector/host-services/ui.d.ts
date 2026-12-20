@@ -79,8 +79,8 @@ export interface UiSnapshot {
    * is its token entry's `sidebar` (absent = true) and `url` its Override URL ▸ its quick access
    * URL (`set_access_url`), null for the local default. `name` is the owner's Display name (its token
    * entry's `displayName`), else the name its agent chose (the hosted Fishball's `identity.name`) or a page-bound one, null for a connector-generated name or
- * none: the sidebar row then reads the local default "Fishball". Served with `quickAccess`. `key` is
- * its paired principal's key (null while unpaired), the key of its entry in `icons` (project icon, 2026-12-20).
+   * none: the sidebar row then reads the local default "Fishball". Served with `quickAccess`. `key` is
+   * its paired principal's key (null while unpaired), the key of its entry in `icons` (project icon, 2026-12-20).
    */
   readonly hosted?: { readonly show: boolean; readonly url: string | null; readonly name: string | null; readonly key: string | null } | null
   readonly attention: UiAttention
@@ -89,7 +89,9 @@ export interface UiSnapshot {
   /**
    * Each principal's self-drawn icon by principal key (project icon, 2026-12-20;
    * amenities/taskboard/docs/project-icon.md), set by its own embed-UI `identity.set({icon})` call and
-   * held in memory: a lower `revision` is refused `stale`, null clears, a disconnect keeps it. Every value
+   * held in memory: a lower `revision` is refused `stale`; a versioned clear (`drawnIcon: null` with a revision)
+   * removes it and admits only a higher revision afterwards, an unversioned null removes it and admits the same
+   * revision again; a disconnect keeps it. Every value
    * passed the connector's whitelist (`src/ui/constants.js` `UI_ICON`); a drawer still whitelists it.
    */
   readonly icons: { readonly [principalKey: string]: UiIcon }

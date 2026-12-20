@@ -70,6 +70,8 @@ export const PROJECT_DRAWN = Object.freeze({
   moveTo: 'm',
   lineTo: 'l',
   colors: Object.freeze(['blue', 'amber', 'violet', 'mint']),
+  /** `iconRevision`: absent (`none`) before the first drawing, `first` after it, +`step` per drawing and per clear. */
+  revision: Object.freeze({ none: 0, first: 1, step: 1 }),
   fields: Object.freeze({ svg: 'svg', color: 'color' }),
 })
 export const PROJECT = Object.freeze({

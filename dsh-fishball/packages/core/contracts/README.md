@@ -287,5 +287,7 @@ board's latest self-drawn icon of main (p_default), set on each change and on at
 memory only, reports it as the page stream `strip` frame's `mainIcon` (null when none) and offers it to
 every connected target through embed-UI's contributed `embed-ui.identity.set({icon: {drawnIcon, iconColor,
 revision} | null})`, on connect, on each tools list and on change, like `set_access_url`; the tool is
-withheld from the model and the operation-scoped bridge. A value without `drawnIcon` is none; a malformed
+withheld from the model and the operation-scoped bridge. A value without `drawnIcon` is none: `null` (never
+drawn, or the board detached), or with an `iconRevision` the board's versioned clear, offered as
+`{drawnIcon: null, iconColor: null, revision}` so a replay of the cleared icon is refused stale; a malformed
 value is ignored. See [the contract](<../../../../amenities/taskboard/docs/project-icon.md>).

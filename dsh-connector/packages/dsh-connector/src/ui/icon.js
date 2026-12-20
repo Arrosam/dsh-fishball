@@ -45,11 +45,15 @@ function validDrawnIcon(drawnIcon) {
 }
 
 /**
- * Whether `icon` is a whitelisted `{drawnIcon, iconColor, revision}` (not null: null clears and is the
- * caller's to handle).
+ * Whether `icon` is a whitelisted `{drawnIcon, iconColor, revision}`, or a versioned clear
+ * `{drawnIcon: null, iconColor: null, revision}` (isClear). Not null: an unversioned null clears and is
+ * the caller's to handle.
  */
 export function validIcon(icon) {
-  return hasKeys(icon, UI_ICON.keys.icon) && validDrawnIcon(icon.drawnIcon)
-    && (icon.iconColor === null || UI_ICON.colors.includes(icon.iconColor))
-    && Number.isSafeInteger(icon.revision) && icon.revision > 0
+  if (!hasKeys(icon, UI_ICON.keys.icon) || !Number.isSafeInteger(icon.revision) || icon.revision < UI_ICON.revision.first) return false
+  if (isClear(icon)) return icon.iconColor === null
+  return validDrawnIcon(icon.drawnIcon) && (icon.iconColor === null || UI_ICON.colors.includes(icon.iconColor))
 }
+
+/** Whether a valid icon is a versioned clear: the caller's icon cleared at `revision` (no drawing). */
+export const isClear = (icon) => icon.drawnIcon === null

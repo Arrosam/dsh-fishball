@@ -236,10 +236,14 @@ export function deletionScope(doc, id, caller) {
   }
 }
 
-/** Main's identity icon: Default Project's self-drawn icon with its colour and revision, or null without one. */
+/**
+ * Main's identity icon: Default Project's self-drawn icon with its colour and revision; after a clear, the clear
+ * with its revision (`drawnIcon` and `iconColor` null), so a replay of the cleared drawing is stale downstream;
+ * null when main never had a drawing.
+ */
 export function mainIconOf(doc) {
   const project = doc.projects.find((item) => item.id === PROJECT.defaultId)
-  if (project?.drawnIcon == null) return null
+  if (project?.drawnIcon == null && project?.iconRevision == null) return null
   const { drawnIcon, iconColor, iconRevision } = drawnFieldsOf(project)
   return { drawnIcon, iconColor, iconRevision }
 }

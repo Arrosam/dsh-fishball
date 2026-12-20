@@ -62,6 +62,16 @@ seat's ordinary label colour. Colour marks identity only (never text, selected r
 `themeColor = seed of p_default.iconColor`, else Fishball magenta `#EC0A6E`. It is the hover tint below. The brand tag's hard shadow (and the
 fish eye) uses the main colour's seed when one is set; without one it keeps the Logo theme's own accent (Fishball magenta / DeepSeek blue).
 
+## Clearing (versioned)
+- Picking a built-in icon over a drawing clears the drawing and its colour and advances `iconRevision` by one (every drawing and every
+  clear takes the next revision; a Project without a drawing keeps its revision).
+- The board then publishes main's clear with its revision: `mainIcon.set({drawnIcon: null, iconColor: null, iconRevision})`; core keeps
+  and offers it as `identity.set({icon: {drawnIcon: null, iconColor: null, revision}})` and its strip `mainIcon` carries it (drawers
+  read a null `drawnIcon` as no icon). `null` (unversioned) is sent only when main never had a drawing or the board detaches.
+- Connector states per principal: never set (any revision admitted); icon at r (below r stale, r no-op, above r replaces); cleared by a
+  versioned clear at c (only above c admitted, so a replay of the cleared icon is stale; a clear at or below the stored icon is stale);
+  cleared by `null` (the removed icon's revision r stays admissible, below r stale), so a restart that republishes the same icon recovers.
+
 ## Hover rule (Projects cards and the same family of buttons)
 Hover draws no new element, pseudo-element, border, outline, ring or box-shadow. It layers the theme colour at 30% onto the button's own
 background: `background-image: linear-gradient(color-mix(in srgb, <themeColor> 30%, transparent), color-mix(in srgb, <themeColor> 30%, transparent))`
@@ -74,5 +84,5 @@ background: `background-image: linear-gradient(color-mix(in srgb, <themeColor> 3
   connected target through embed-UI's contributed tool `embed-ui.identity.set` (args `{icon: {drawnIcon, iconColor, revision} | null}`), sent on
   connect, on each tools list and on change, like the `set_access_url` offer. The tool is withheld from the model.
 - connector (embed-UI tool, state): stored per calling principal key in memory; a call whose `revision` is lower than the stored one is refused
-  `stale` and changes nothing; disconnect keeps it; `null` clears. The UI snapshot carries `icons: {[principalKey]: {drawnIcon, iconColor, revision}}`.
+  `stale` and changes nothing; disconnect keeps it; clears per "Clearing" below. The UI snapshot carries `icons: {[principalKey]: {drawnIcon, iconColor, revision}}`.
   `FishballIcon` / `FrameChrome` draw the principal's icon when present (whitelisted SVG nodes), else the fish.

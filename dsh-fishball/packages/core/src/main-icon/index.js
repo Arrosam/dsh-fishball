@@ -9,7 +9,10 @@
  * `set` checks the shape defensively and ignores a malformed value (the previous one stays). The
  * board already holds the icon to the strict SVG whitelist, and every drawer (the connector, the
  * Fishball page) re-checks it before creating SVG nodes, so core does not restate that whitelist.
- * A value without a drawn icon (a built-in icon was picked, or none was ever drawn) is none: `null`.
+ * A value without a drawn icon is none: `null` when it has no revision (none was ever drawn, or the
+ * board detached), else the board's versioned clear (a built-in icon was picked), kept with its
+ * revision (`{drawnIcon: null, iconColor: null, iconRevision}`) so a connector can refuse a replay of
+ * the cleared icon as stale (docs/project-icon.md "Clearing").
  */
 import { isRecord } from '../asks/question-shape.js'
 import { emitIsolated, subscribe } from '../link/index.js'
@@ -21,12 +24,16 @@ const isDrawnIcon = (icon) => isRecord(icon) && Array.isArray(icon.viewBox) && i
   && icon.viewBox.every(Number.isFinite) && Array.isArray(icon.shapes) && icon.shapes.length > 0 && icon.shapes.every(isShape)
 const isRevision = (value) => Number.isSafeInteger(value) && value > 0
 
-/** The value `set` keeps: `null` (none), a frozen copy of the three fields, or `undefined` for a malformed value. */
+/** The value `set` keeps: `null` (none), a frozen copy of the three fields (a versioned clear has `drawnIcon: null`), or `undefined` for a malformed value. */
 function normalised(value) {
   if (value === null) return null
   if (!isRecord(value) || Object.keys(value).some((key) => !MAIN_ICON.fields.includes(key))) return undefined
   const { drawnIcon, iconColor = null, iconRevision } = value
-  if (drawnIcon === undefined || drawnIcon === null) return null
+  if (drawnIcon === undefined || drawnIcon === null) {
+    if (iconRevision === undefined || iconRevision === null) return null
+    // A colour means nothing without a drawing (the board clears both), so a clear never carries one.
+    return isRevision(iconRevision) ? Object.freeze({ drawnIcon: null, iconColor: null, iconRevision }) : undefined
+  }
   if (!isDrawnIcon(drawnIcon) || (iconColor !== null && !MAIN_ICON.colors.includes(iconColor)) || !isRevision(iconRevision)) return undefined
   // A copy, so a caller that changes its object later never changes what core reports or offers.
   return Object.freeze({ drawnIcon: structuredClone(drawnIcon), iconColor, iconRevision })
