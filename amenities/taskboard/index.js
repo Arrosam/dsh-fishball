@@ -36,7 +36,7 @@ import { migrateWatchBoard, attachWatchCoordinator } from './src/watch/coordinat
 import { provideWatchHost } from './src/watch/host-port.js'
 import { registerPrompt } from './src/prompt.js'
 import { activeBindings, closeBindings } from './src/tasks.js'
-import { claimOf } from './src/projects.js'
+import { claimOf, mainIconOf } from './src/projects.js'
 
 /**
  * Close the active bindings `match` selects, as `reason`; a failed write leaves them for the next
@@ -206,6 +206,25 @@ export async function apply(ctx, config) {
     void service.recoverClose().catch(() => {})
     bound = service
     disposers.push(() => { if (bound === service) bound = undefined })
+    // Main's identity icon (docs/project-icon.md): Default Project's self-drawn icon goes to core, which shows it in
+    // Fishball's brand and offers it to connected DSHs. Sent at attach (the board persists it, so a restart sends it
+    // again) and on every change of it; an older core without the member is skipped.
+    if (typeof instance.mainIcon?.set === 'function') {
+      let sent
+      const publishMainIcon = () => {
+        if (!current()) return
+        const value = mainIconOf(store.read())
+        const key = JSON.stringify(value)
+        if (key === sent) return
+        sent = key
+        try { instance.mainIcon.set(value) } catch (error) {
+          sent = undefined
+          logger.warn(LOG.mainIconFailed, error?.code ?? error?.name)
+        }
+      }
+      publishMainIcon()
+      disposers.push(onBoard(publishMainIcon))
+    }
     // Watch coordinator hook (slice A owns src/watch/coordinator-hook.js): safe no-op until implemented.
     const watch = attachWatchCoordinator({
       ctx, store, service, current, instance, scheduler, manager, now, newId, logger, notifyChanged,

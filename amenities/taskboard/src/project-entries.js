@@ -9,7 +9,7 @@ import { PROJECT } from './constants/projects.js'
 import { CODE } from './constants/transitions.js'
 import { extraKey, refusal } from './input.js'
 import { boardTool, fieldsOf, hostRequestId } from './tools.js'
-import { OWN_PROJECT_TEXT, PROJECT_REFUSED_TOOLS, ownProjectText } from './project-tools.js'
+import { OWN_PROJECT_TEXT, PROJECT_REFUSED_TOOLS, SET_ICON_TEXT, ownProjectText } from './project-tools.js'
 import { watchTools } from './watch/watch-tools.js'
 
 const FIELD_TEXT = Object.freeze({
@@ -92,6 +92,11 @@ export function projectEntries({ service, agent, identity, ownerWords = () => []
       return operation.run(service, passed, exec, scope, ownerWords)
     })
   })
+  // The self-drawn icon (docs/project-icon.md): any other caller is forbidden, the tool's own code, before any check.
+  tools.push(boardTool(TOOL.setProjectIcon, SET_ICON_TEXT.description, fieldsOf(SET_ICON_TEXT.fields), async (args, exec) => {
+    if (exec?.agent !== agent) throw refusal(CODE.iconForbidden)
+    return service.setDrawnProjectIcon(args, scope, agent.session?.id)
+  }))
   const watchManagerTools = watchTools({ service, agent, identity, scope })
   if (scope.role !== HOST.role.project) return [...tools, ...watchManagerTools]
   // Forbidden tools stay visible only as explicit refusals: the Project role has no Project lifecycle or watch-hook authority.

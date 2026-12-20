@@ -6,7 +6,7 @@
 import { TOOL } from './constants/host.js'
 import { LIMITS } from './constants/persistence.js'
 import { PROCEDURE } from './constants/procedures.js'
-import { PROJECT } from './constants/projects.js'
+import { PROJECT, PROJECT_DRAWN } from './constants/projects.js'
 import { INITIAL_STATUSES_BY_KIND, STATUS, TASK_KIND } from './constants/statuses.js'
 import { TASK_START_TEXT } from './constants/transitions.js'
 
@@ -61,6 +61,15 @@ export const OWN_PROJECT_TEXT = Object.freeze({
   detach: 'Detach one session from one direct task of your own Project (bindingId from taskboard_read). It never stops, releases or restarts the session and never changes task status. Foreign tasks are refused task-not-in-project.',
   bindingId: 'The binding id (b_…) from taskboard_read.',
   project_id: 'Move only: the destination active Project ID (p_…) that is not archived; it may be Default Project. Not a path.',
+})
+
+/** The self-drawn icon tool (docs/project-icon.md): main sets Default Project's (its own identity), a Project session its own. */
+export const SET_ICON_TEXT = Object.freeze({
+  description: `Draw or replace your own Project's icon (main: ${PROJECT.defaultName}, which is also your own identity icon in Fishball and in connected DSHs; a Project session: its own Project). Send one complete monochrome outline SVG: a single <svg> root with a square viewBox (side ${PROJECT_DRAWN.side.min}–${PROJECT_DRAWN.side.max}), at most ${PROJECT_DRAWN.maxShapes} flat path/circle/rect/line/polyline/polygon children and ${PROJECT_DRAWN.maxSegments} path segments, at most ${PROJECT_DRAWN.maxBytes} bytes; fill/stroke only currentColor or none; no style, class, transform, script, event attributes, links, href, url(), data: or foreignObject. Each call replaces the previous drawing. Optional color picks the tile colour: ${PROJECT_DRAWN.colors.join(' | ')}; omitted, the existing colour stays (none on the first drawing). Refusals: invalid_svg, too_large, invalid_color, forbidden, write_failed; a refusal changes nothing.`,
+  fields: Object.freeze({
+    svg: 'The whole SVG text (a string).',
+    color: `Optional: ${PROJECT_DRAWN.colors.join(' | ')}.`,
+  }),
 })
 
 /** Default-off copy for the own-Project tools whose old wording promised an automatic task session. */

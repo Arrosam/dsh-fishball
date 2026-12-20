@@ -6,6 +6,61 @@
  * read without a migration write.
  */
 export const PROJECT_ICONS = Object.freeze(['folder', 'flag', 'rocket', 'book', 'wrench', 'flask'])
+
+/**
+ * A Project's self-drawn icon (docs/project-icon.md, owner-approved design/project-icon): a monochrome outline SVG
+ * the model submits, checked by a strict whitelist and stored only in its canonical shape form, plus one key of
+ * the four-colour palette. The bounds are the approved ones: the text, the square viewBox side, the primitive and
+ * path-segment counts. Only flat primitives with currentColor/none paint exist, so no stored value can reference
+ * anything outside the drawing.
+ */
+export const PROJECT_DRAWN = Object.freeze({
+  maxBytes: 16384,
+  side: Object.freeze({ min: 1, max: 512 }),
+  maxShapes: 64,
+  maxSegments: 512,
+  root: 'svg',
+  namespace: Object.freeze({ attribute: 'xmlns', value: 'http://www.w3.org/2000/svg' }),
+  viewBox: 'viewBox',
+  /** Optional root display sizes: checked like the viewBox side, never stored (each seat sizes the icon). */
+  size: Object.freeze(['width', 'height']),
+  /** Each primitive's geometry attributes; `required` ones must be present, the rest default as SVG does. */
+  geometry: Object.freeze({
+    path: Object.freeze(['d']),
+    circle: Object.freeze(['cx', 'cy', 'r']),
+    rect: Object.freeze(['x', 'y', 'width', 'height', 'rx', 'ry']),
+    line: Object.freeze(['x1', 'y1', 'x2', 'y2']),
+    polyline: Object.freeze(['points']),
+    polygon: Object.freeze(['points']),
+  }),
+  required: Object.freeze({
+    path: Object.freeze(['d']), circle: Object.freeze(['r']), rect: Object.freeze(['width', 'height']),
+    line: Object.freeze([]), polyline: Object.freeze(['points']), polygon: Object.freeze(['points']),
+  }),
+  /** Geometry that must not be negative (SVG treats those as errors). */
+  nonNegative: Object.freeze(['r', 'width', 'height', 'rx', 'ry', 'stroke-width']),
+  /** Free-form geometry with its own grammar; every other geometry attribute is one number. */
+  pathData: 'd',
+  points: 'points',
+  /** Paint keywords; `stroke-width` is the one numeric paint attribute. */
+  paint: Object.freeze({
+    fill: Object.freeze(['currentColor', 'none']),
+    stroke: Object.freeze(['currentColor', 'none']),
+    'stroke-linecap': Object.freeze(['butt', 'round', 'square']),
+    'stroke-linejoin': Object.freeze(['miter', 'round', 'bevel']),
+    'fill-rule': Object.freeze(['nonzero', 'evenodd']),
+  }),
+  strokeWidth: 'stroke-width',
+  /** SVG's initial paint, written out on every stored shape so no client depends on inheritance. */
+  defaults: Object.freeze({ fill: 'currentColor', stroke: 'none' }),
+  /** Path commands and how many numbers one segment of each takes; arc flags are its 4th and 5th numbers. */
+  commands: Object.freeze({ m: 2, l: 2, h: 1, v: 1, c: 6, s: 4, q: 4, t: 2, a: 7, z: 0 }),
+  arcFlags: Object.freeze([3, 4]),
+  moveTo: 'm',
+  lineTo: 'l',
+  colors: Object.freeze(['blue', 'amber', 'violet', 'mint']),
+  fields: Object.freeze({ svg: 'svg', color: 'color' }),
+})
 export const PROJECT = Object.freeze({
   defaultId: 'p_default',
   defaultName: 'Default Project',

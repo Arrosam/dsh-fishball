@@ -104,6 +104,15 @@ export const CODE = Object.freeze({
   projectNotAllowed: 'project-not-allowed',
   notManager: 'not-manager',
   /**
+   * set_project_icon (docs/project-icon.md): the owner-approved snake_case codes of the self-drawn icon tool. A refusal
+   * changes neither the drawing nor the colour and publishes nothing.
+   */
+  invalidSvg: 'invalid_svg',
+  svgTooLarge: 'too_large',
+  invalidColor: 'invalid_color',
+  iconForbidden: 'forbidden',
+  iconWriteFailed: 'write_failed',
+  /**
    * A task-role entry called by another Agent than the one it was set up for, or for another task than that
    * Session's own (task-entries.js); the same word as core's guard refusal, so a task reads one meaning either way.
    */

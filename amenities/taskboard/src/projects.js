@@ -17,6 +17,7 @@ import {
   boundProjectSessionId, buildProjectBrief, projectIconId, projectIconOf, projectSessionArchived,
   projectSessionRunning, validProjectBrief, validProjectHandoff, validSessionStatus,
 } from './project-handoff.js'
+import { drawnFieldsOf, validDrawnFields, withoutDrawnIcon } from './project-icon.js'
 
 const zero = () => Object.fromEntries(STATUSES.map((status) => [status, 0]))
 const add = (into, counts) => { for (const status of STATUSES) into[status] += counts[status] }
@@ -62,6 +63,8 @@ export function projection(doc) {
     return {
       id: project.id, name: project.name, parent_project_id: project.parent_project_id, project_path: paths.get(project.id),
       icon: projectIconOf(project),
+      // The self-drawn icon (docs/project-icon.md) beside the built-in one, which stays for older readers.
+      ...drawnFieldsOf(project),
       projectSessionId: sessionless ? null : (project.projectSessionId ?? null),
       projectSessionStatus: sessionless ? null : (project.projectSessionStatus ?? null),
       archived: projectSessionArchived(project),
@@ -90,6 +93,7 @@ export function assertForest(doc) {
   const sessions = new Set()
   for (const project of doc.projects) {
     if (project.icon != null && (typeof project.icon !== 'string' || !PROJECT.icons.includes(project.icon))) corrupt()
+    if (!validDrawnFields(project)) corrupt()
     if (project.id === PROJECT.defaultId) {
       // Default Project never stores a separate Project session, brief or handoff (main is its root session).
       if (project.projectSessionId != null || project.projectSessionStatus != null
@@ -192,12 +196,15 @@ export function renameProject(doc, args, field = 'id') {
   return { doc: { ...doc, projects: doc.projects.with(doc.projects.indexOf(project), { ...project, name }) }, id: project.id }
 }
 
-/** Change only a Project's built-in icon (the caller checks deletion claim/project existence first). */
+/**
+ * Choose a Project's built-in icon (the caller checks deletion claim/project existence first). Choosing one also
+ * clears a self-drawn icon and its colour (owner decision, docs/project-icon.md), even when the built-in id is unchanged.
+ */
 export function changeProjectIcon(doc, id, icon, field = 'projectId') {
   const nextIcon = projectIconId(icon, 'icon')
   const project = projectById(doc, id, field)
-  if (projectIconOf(project) === nextIcon) return { doc, id: project.id }
-  const next = { ...project, icon: nextIcon }
+  if (projectIconOf(project) === nextIcon && project.drawnIcon == null && project.iconColor == null) return { doc, id: project.id }
+  const next = { ...withoutDrawnIcon(project), icon: nextIcon }
   return { doc: { ...doc, projects: doc.projects.with(doc.projects.indexOf(project), next) }, id: project.id }
 }
 
@@ -227,6 +234,14 @@ export function deletionScope(doc, id, caller) {
     project_session_ids: projectSessionIds, project_sessions: projectSessionIds.length,
     sessions: sessions.size, destination: view.ref(PROJECT.defaultId), confirm_token: token,
   }
+}
+
+/** Main's identity icon: Default Project's self-drawn icon with its colour and revision, or null without one. */
+export function mainIconOf(doc) {
+  const project = doc.projects.find((item) => item.id === PROJECT.defaultId)
+  if (project?.drawnIcon == null) return null
+  const { drawnIcon, iconColor, iconRevision } = drawnFieldsOf(project)
+  return { drawnIcon, iconColor, iconRevision }
 }
 
 export const claimOf = (doc) => doc.deletion && { projects: new Set(doc.deletion.project_ids), tasks: new Set(doc.deletion.task_ids) }

@@ -33,6 +33,8 @@ import {
   projectIconId, projectIconOf, projectSessionArchived, projectSessionIdOf, withProjectHandoff,
 } from './project-handoff.js'
 import { serialQueue } from './store.js'
+import { parseProjectSvg, projectIconColor, withDrawnIcon } from './project-icon.js'
+import { PROJECT_DRAWN } from './constants/projects.js'
 
 const OWNER_DELETE_ARGS = Object.freeze(['id', 'confirm_token'])
 const DEFAULT_PROJECT = PROJECT.defaultId
@@ -390,6 +392,36 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     return { ok: true, revision: nextDoc.revision, project: projection(nextDoc).entry(projectById(nextDoc, body.projectId, 'projectId')) }
   }
 
+  /**
+   * set_project_icon (docs/project-icon.md): the caller's own Project only (`scope` is the trusted setup scope, never
+   * an argument). The SVG and colour are checked before any state is read; inside the write the Project must still
+   * exist, not be claimed by a deletion, and still be bound to the calling session (main: the current manager
+   * session; a Project session: the record's projectSessionId), else forbidden. Replacing without a colour keeps
+   * the stored one. Any other write failure is write_failed; nothing changes or publishes on a refusal.
+   */
+  async function setDrawnProjectIcon(args, scope, sessionId) {
+    const extra = Object.keys(args).find((key) => !Object.values(PROJECT_DRAWN.fields).includes(key))
+    if (extra !== undefined) invalid(extra)
+    const drawnIcon = parseProjectSvg(args.svg)
+    const color = args.color === undefined ? undefined : projectIconColor(args.color)
+    const forbidden = () => refusal(CODE.iconForbidden)
+    const liveCaller = (project) => (scope.role === HOST.role.main
+      ? core()?.manager?.sessionId?.() === sessionId
+      : nonblank(sessionId) && project.projectSessionId === sessionId)
+    let written
+    try {
+      written = await board.write((doc) => {
+        const project = doc.projects.find((item) => item.id === scope.projectId)
+        if (project === undefined || claimOf(doc)?.projects.has(project.id) || !liveCaller(project)) throw forbidden()
+        const next = withDrawnIcon(project, drawnIcon, color)
+        return { doc: { ...doc, projects: doc.projects.with(doc.projects.indexOf(project), next) }, project: next }
+      })
+    } catch (error) {
+      throw error?.code === CODE.iconForbidden ? error : refusal(CODE.iconWriteFailed)
+    }
+    return { ok: true, projectId: written.project.id, revision: written.project.iconRevision, color: written.project.iconColor ?? null }
+  }
+
   /** Owner rename route: same name rules as the old tool action, no session change. */
   async function renameProjectRoute(body) {
     const { id, field } = projectTarget(body, ['name'])
@@ -708,6 +740,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     project,
     deleteProject: (body) => { checkFields(body, OWNER_DELETE_ARGS); return deleteProject(body, PROJECT.caller.owner) },
     setProjectIcon,
+    setDrawnProjectIcon,
     renameProject: renameProjectRoute,
     archiveProject: (body) => changeArchive(body, false),
     unarchiveProject: (body) => changeArchive(body, true),

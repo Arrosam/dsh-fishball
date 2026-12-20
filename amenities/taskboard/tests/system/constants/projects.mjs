@@ -19,7 +19,7 @@ export const PROJECT = Object.freeze({
     token: 'confirm_token', action: 'action', title: 'title', status: 'status',
     routeProjectId: 'projectId', icon: 'icon', goal: 'goal', criteria: 'criteria', background: 'background', instruction: 'instruction',
   }),
-  entryKeys: Object.freeze(['archived', 'direct', 'icon', 'id', 'name', 'parent_project_id', 'projectSessionId', 'projectSessionStatus', 'project_path', 'running', 'subtree']),
+  entryKeys: Object.freeze(['archived', 'direct', 'drawnIcon', 'icon', 'iconColor', 'iconRevision', 'id', 'name', 'parent_project_id', 'projectSessionId', 'projectSessionStatus', 'project_path', 'running', 'subtree']),
   /** PS1 Project record/session contract values (design §2.1; core contracts constants). */
   icons: Object.freeze(['folder', 'flag', 'rocket', 'book', 'wrench', 'flask']),
   iconDefault: 'folder',

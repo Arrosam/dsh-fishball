@@ -32,7 +32,7 @@ iconRevision: integer ≥ 1 | absent   // +1 per successful set_project_icon; ne
 `shapes[i].tag` is one of the six tags. `attrs` is a flat string map holding only: the tag's geometry
 (`path: d`; `circle: cx cy r`; `rect: x y width height [rx ry]`; `line: x1 y1 x2 y2`; `polyline|polygon: points`)
 plus always `fill` and `stroke` (resolved from root inheritance; default fill `currentColor`, stroke `none`) and, when given,
-`stroke-width`, `stroke-linecap`, `stroke-linejoin`, `fill-rule`. Numbers are canonical decimal strings; `d` is re-serialised
+`stroke-width`, `stroke-linecap`, `stroke-linejoin`, `fill-rule`. Numbers are canonical JS `String(Number)` strings (digits, `+-.eE`); `d` is re-serialised
 from parsed commands (letters `MmLlHhVvCcSsQqTtAaZz`, numbers, spaces). Clients must still whitelist tag, attribute names and
 value characters (numbers / `-.,eE ` / path letters / the keyword sets) before creating SVG nodes and must never inject strings as HTML/CSS.
 
