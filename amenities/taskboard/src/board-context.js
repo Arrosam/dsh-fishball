@@ -181,12 +181,12 @@ const laneTurn = (task, turn, toTask) => (turn !== undefined && (toTask
  */
 function followUp({ wakes, facts }, task, key, units, address) {
   if (key === undefined || units.length === 0) return
-  const noticeId = FACT.repeat(key, task.id)
+  // An interrupted turn's notice to the Project session carries its own key prefix, so a task move that withdraws it can
+  // recognise and clear the unit's pendingKey (withMovedTaskFacts); otherwise it is pending like any follow-up, which
+  // keeps admission/owner-repeat bookkeeping and keeps S05 from superseding it while it is still queued.
+  const noticeId = (address.interrupted === true ? SCHEDULE.notice.interrupted : '') + FACT.repeat(key, task.id)
   for (const { id } of units) {
-    // An interrupted turn's notice to the Project session only supersedes the unit's queued copies (`latest`): it is not
-    // the task lane's pending delivery, so a task move that withdraws it, or its settlement on another lane, never
-    // leaves the unit a pendingKey nothing clears (which would also suppress S05 restart recovery).
-    if (address.interrupted !== true) wakes[id].pendingKey = noticeId
+    wakes[id].pendingKey = noticeId
     wakes[id].latest = noticeId
   }
   facts[noticeId] = { noticeId, taskIds: [task.id], wake: true, turn: key, units, ...address }
@@ -395,7 +395,16 @@ export function withMovedTaskFacts(doc, taskId, fromProjectId, at, issue = newId
       }
       continue
     }
-    if (wake.recipient === FACT_RECIPIENT.task || wake.owner?.recipient === FACT_RECIPIENT.task) continue
+    if (wake.recipient === FACT_RECIPIENT.task || wake.owner?.recipient === FACT_RECIPIENT.task) {
+      // A task-lane unit keeps its lane, but an interrupted-turn notice pending for the old Project is withdrawn with the
+      // move (above, or core's withdrawProjectTask once published): nothing would settle it, so drop that pendingKey.
+      if (wake.pendingKey?.startsWith(SCHEDULE.notice.interrupted) === true) {
+        const { pendingKey: _withdrawn, ...kept } = wake
+        wakes[id] = kept
+        wakesChanged = true
+      }
+      continue
+    }
     const updated = { ...wake, ...address }
     if (updated.owner) updated.owner = { ...updated.owner, ...address }
     const pendingExists = updated.pendingKey !== undefined && nextFacts[updated.pendingKey] !== undefined
