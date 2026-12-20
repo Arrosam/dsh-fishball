@@ -18,6 +18,7 @@ export const TARGET_LOG = Object.freeze({
   page: 'taking a polled page',
   parentDuplicate: 'the instance points the parent at an endpoint an added target already has; both connect to it',
   sessions: 'listing a target\'s running managed sessions',
+  refused: 'the connector refused core\'s %s offer (%s)',
 })
 
 /**
@@ -73,6 +74,8 @@ export const TARGET_SESSIONS = Object.freeze({
 export const OFFER = Object.freeze({
   kind: Object.freeze({ quickAccess: 'quickAccess', mainIcon: 'mainIcon' }),
   argument: Object.freeze({ quickAccess: 'url', mainIcon: 'icon' }),
+  /** A refusal without a string code, as `refused` reports it (offer.js). */
+  unknownCode: 'unknown',
 })
 
 /** The target routes' own HTTP words (the statuses and the unavailable code are `SEAM_TARGETS.http`). */

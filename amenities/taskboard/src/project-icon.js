@@ -103,13 +103,13 @@ function pathOf(text) {
   return { d: out.join(' '), segments: out.length }
 }
 
-/** polyline/polygon points: at least two pairs of finite numbers. */
+/** polyline/polygon points: at least two pairs of finite numbers, with how many points they are. */
 function pointsOf(text) {
   const values = numberList(text)
-  if (values.length < 4 || values.length % 2 !== 0) badSvg()
+  if (values.length < DRAWN.minPoints * DRAWN.pointLength || values.length % DRAWN.pointLength !== 0) badSvg()
   const pairs = []
-  for (let index = 0; index < values.length; index += 2) pairs.push(canonical(values[index]) + ',' + canonical(values[index + 1]))
-  return pairs.join(' ')
+  for (let index = 0; index < values.length; index += DRAWN.pointLength) pairs.push(canonical(values[index]) + ',' + canonical(values[index + 1]))
+  return { points: pairs.join(' '), segments: pairs.length }
 }
 
 /** One paint attribute's canonical value (keyword sets, or stroke-width as a non-negative number). */
@@ -126,7 +126,13 @@ const isPaint = (name) => Object.hasOwn(DRAWN.paint, name) || name === DRAWN.str
 
 /**
  * One primitive in canonical form: its own geometry and paint over the root's inherited paint, with fill and
- * stroke always written out. Unknown attributes refuse; `segments` counts its path segments (0 for the rest).
+ * stroke always written out. Unknown attributes refuse; `segments` counts its path segments or its points (0 for
+ * the rest), which share one cap.
+ *
+ * The canonical form can be longer than what was submitted (`1e-6` is written `0.000001`, implicit path commands
+ * are written out), so the byte bound on the submitted text does not bound it. Each canonical value is held to
+ * `maxValueChars` here, the same bound the connector's identity tool holds every value to (its UI_ICON): a
+ * drawing this board stores is never one a connector refuses (docs/project-icon.md "Transfer bounds").
  */
 function shapeOf(tag, attrs, inherited = {}) {
   if (!Object.hasOwn(DRAWN.geometry, tag) || !isRecord(attrs)) badSvg()
@@ -138,7 +144,7 @@ function shapeOf(tag, attrs, inherited = {}) {
     if (isPaint(name)) out[name] = paintOf(name, value)
     else if (!geometry.includes(name)) badSvg()
     else if (name === DRAWN.pathData) ({ d: out[name], segments } = pathOf(value))
-    else if (name === DRAWN.points) out[name] = pointsOf(value)
+    else if (name === DRAWN.points) ({ points: out[name], segments } = pointsOf(value))
     else {
       const number = numberOf(value)
       if (DRAWN.nonNegative.includes(name) && number < 0) badSvg()
@@ -147,6 +153,7 @@ function shapeOf(tag, attrs, inherited = {}) {
   }
   if (DRAWN.required[tag].some((name) => !Object.hasOwn(out, name))) badSvg()
   const attrsOut = { ...DRAWN.defaults, ...inherited, ...out }
+  if (Object.values(attrsOut).some((value) => value.length > DRAWN.maxValueChars)) throw refusal(CODE.svgTooLarge, DRAWN.fields.svg)
   // Geometry first in the declared order, then paint, so equal drawings store equal records.
   const ordered = Object.fromEntries([...geometry, ...Object.keys(DRAWN.paint), DRAWN.strokeWidth]
     .filter((name) => Object.hasOwn(attrsOut, name)).map((name) => [name, attrsOut[name]]))

@@ -16,9 +16,20 @@ export const PROJECT_ICONS = Object.freeze(['folder', 'flag', 'rocket', 'book', 
  */
 export const PROJECT_DRAWN = Object.freeze({
   maxBytes: 16384,
+  /**
+   * The transfer bound on each canonical attribute value, in characters: the connector's identity tool holds
+   * every value it is sent to the same number (dsh-connector src/ui/constants.js UI_ICON.maxValueChars; the root
+   * tests/project-icon-contract.test.mjs ties them). Canonicalising can lengthen a value, so the submitted text's
+   * byte bound alone does not keep a stored drawing within it.
+   */
+  maxValueChars: 16384,
   side: Object.freeze({ min: 1, max: 512 }),
   maxShapes: 64,
+  /** Path segments and polyline/polygon points together, over the whole drawing. */
   maxSegments: 512,
+  /** polyline/polygon `points`: at least `minPoints` points of `pointLength` numbers each. */
+  minPoints: 2,
+  pointLength: 2,
   root: 'svg',
   namespace: Object.freeze({ attribute: 'xmlns', value: 'http://www.w3.org/2000/svg' }),
   viewBox: 'viewBox',

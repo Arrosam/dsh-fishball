@@ -79,6 +79,10 @@ export const NOTIFY = Object.freeze({ maxChars: 4000 })
  * - `value`: an attribute's keyword list or character pattern; any other attribute is a number
  *   (`number`). Canonical numbers are JS String(Number) output, so an exponent may carry `+`;
  * - `colors`: the palette keys (`iconColor` is one of them or null).
+ * - resource bounds, the taskboard's (PROJECT_DRAWN): `maxValueChars` per canonical value (the taskboard refuses
+ *   a drawing whose canonical values exceed it, so everything it stores passes here), `maxSegments` path
+ *   segments and polyline/polygon points over the whole drawing (each canonical path segment starts with its
+ *   own command letter, each point is one space-separated `x,y`), and `nonNegative` attributes.
  */
 export const UI_ICON = Object.freeze({
   keys: Object.freeze({ icon: Object.freeze(['drawnIcon', 'iconColor', 'revision']), drawnIcon: Object.freeze(['viewBox', 'shapes']), shape: Object.freeze(['tag', 'attrs']) }),
@@ -102,8 +106,12 @@ export const UI_ICON = Object.freeze({
     d: /^[0-9+\-.eE ,MmLlHhVvCcSsQqTtAaZz]+$/, points: /^[0-9+\-.eE ,]+$/,
   }),
   number: /^[0-9+\-.eE]+$/,
-  /** One attribute value is never longer than the whole SVG text the taskboard accepts (PROJECT_DRAWN.maxBytes). */
+  /** The taskboard's transfer bound on one canonical value (PROJECT_DRAWN.maxValueChars). */
   maxValueChars: 16384,
+  maxSegments: 512,
+  segment: Object.freeze({ path: 'd', points: 'points', command: /[MmLlHhVvCcSsQqTtAaZz]/g, pointsSeparator: ' ' }),
+  nonNegative: Object.freeze(['r', 'width', 'height', 'rx', 'ry', 'stroke-width']),
+  negativeSign: '-',
   colors: Object.freeze(['blue', 'amber', 'violet', 'mint']),
 })
 

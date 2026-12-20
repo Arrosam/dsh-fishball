@@ -65,7 +65,9 @@ export function createTargetRuntime(ctx, options) {
   // The volatile offers of this epoch (offer.js), each sent on connect, on a tools list and on its
   // setting's change (`announce`).
   const offers = Object.freeze(Object.fromEntries(Object.entries(offerSpecs)
-    .map(([kind, { tool, argument, value }]) => [kind, createOffer(link, { tool, argument, value, isRetired })])))
+    .map(([kind, { tool, argument, value }]) => [kind, createOffer(link, {
+      tool, argument, value, isRetired, refused: (code) => logger?.warn(TARGET_LOG.refused, kind, code),
+    })])))
   for (const offer of Object.values(offers)) disposers.push(offer.dispose)
 
   /** The naming of this epoch's façade (bridge/index.js header): target-qualified, binding-checked. */

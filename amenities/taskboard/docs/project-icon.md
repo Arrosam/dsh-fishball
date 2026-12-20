@@ -18,7 +18,8 @@ This file is the implementation contract shared by the taskboard, core, fishball
 ## SVG rules (server, strict)
 - UTF-8 ≤ 16384 bytes (`too_large`). One `<svg>` root, optional leading `<?xml …?>` declaration; no DOCTYPE, entity, comment, CDATA, processing instruction or non-whitespace text.
 - Root attributes: `xmlns` (only `http://www.w3.org/2000/svg`), `viewBox` (required; 4 finite numbers, width = height in 1–512), optional `width`/`height` (finite, 1–512), and the paint attributes.
-- Children: flat `path | circle | rect | line | polyline | polygon` only (no nesting), 1–64 of them, ≤ 512 path segments in total.
+- Children: flat `path | circle | rect | line | polyline | polygon` only (no nesting), 1–64 of them, ≤ 512 path segments and
+  polyline/polygon points in total (one cap; `invalid_svg`).
 - Paint attributes (root or child): `fill`/`stroke` ∈ `currentColor | none`, `stroke-width` (finite ≥ 0), `stroke-linecap` ∈ `butt|round|square`, `stroke-linejoin` ∈ `miter|round|bevel`, `fill-rule` ∈ `nonzero|evenodd`.
 - Anything else is `invalid_svg`: unknown attribute or namespace, `style`, `class`, `id`, `transform`, `on*`, `href`/`xlink:href`, `url(`, `data:`, `<script>`, `<foreignObject>`, animation elements.
 
@@ -35,6 +36,15 @@ plus always `fill` and `stroke` (resolved from root inheritance; default fill `c
 `stroke-width`, `stroke-linecap`, `stroke-linejoin`, `fill-rule`. Numbers are canonical JS `String(Number)` strings (digits, `+-.eE`); `d` is re-serialised
 from parsed commands (letters `MmLlHhVvCcSsQqTtAaZz`, numbers, spaces). Clients must still whitelist tag, attribute names and
 value characters (numbers / `-.,eE ` / path letters / the keyword sets) before creating SVG nodes and must never inject strings as HTML/CSS.
+
+### Transfer bounds
+The canonical form can be longer than the submitted text (`1e-6` is stored `0.000001`, implicit path commands are written out),
+so the 16384-byte bound on the submitted text does not bound what is stored and published. Each canonical attribute value is
+therefore held to 16384 characters as well (`PROJECT_DRAWN.maxValueChars`; over it: `too_large`), the same bound the connector's
+identity tool applies (`UI_ICON.maxValueChars`), with the same 64-shape and 512-segment/point caps and non-negative
+`r width height rx ry stroke-width`: every drawing the board stores is one the connector accepts. The root
+`tests/project-icon-contract.test.mjs` runs shared samples through both sides. A connector that still refuses core's offer is
+logged by core (code only, never the icon).
 
 Board/page frame Project entries (`board.projects[]`, frame `projects`) carry `drawnIcon` (or null), `iconColor` (or null) and
 `iconRevision` (0 when never set) beside the built-in `icon`.
