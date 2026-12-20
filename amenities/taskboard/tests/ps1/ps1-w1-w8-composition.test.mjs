@@ -15,8 +15,9 @@
  * - W8 move: old-Project facts withdrawn and never delivered; one destination move fact stamped to the
  *   task and accepted by real core; a post-move follow-up fact also accepted.
  *
- * Documented gap: current code has no give-up/abnormal-exit failure fact source; per the requirements
- * no failure fact is invented or expected here.
+ * By design there is no give-up/abnormal-exit failure fact (owner decision, 2026-12-20): a task that
+ * errors or ends abnormally leaves its sessions idle and the idle follow-up already wakes its owner.
+ * No failure fact is expected here.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'

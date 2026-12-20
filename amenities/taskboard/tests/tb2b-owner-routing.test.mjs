@@ -6,9 +6,9 @@
  * wired (or the transitional manager.enqueueWake fallback), never a dual copy. Whole-close recovery
  * preserves the pending completion marker, settles once and publishes once to the owning Project.
  *
- * Documented gap: the current staging board has no give-up / abnormal-exit failure notice fact.
- * Per the requirements no failure fact is invented or expected here; completion remains the only
- * approval manager fact.
+ * By design there is no give-up / abnormal-exit failure notice fact (owner decision, 2026-12-20): a task
+ * that errors or ends abnormally leaves its sessions idle and the idle follow-up already wakes its owner.
+ * No failure fact is expected here; completion remains the only approval manager fact.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
