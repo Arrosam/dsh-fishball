@@ -22,10 +22,13 @@ export const BOARD_QUEUE = Object.freeze({ member: 'boardQueue' })
  * delivery stamp. Default Project (`p_default`) resolves to main at call time inside core, never to a stored
  * main session id, and never falls back to main for a non-Default Project.
  *
- * Gap (not invented here): the design's coordinator-level batched final-acceptance completion summary and the
- * explicit give-up/abnormal-exit failure notices (L05/L12) do not exist on this board yet. The only existing
- * manager outcome fact is the final-approval completion fact (owner.js / whole-close.js), which is routed only to
- * the owning Project (Default -> main at call time); no failure fact is fabricated.
+ * Gap (not invented here): the design's coordinator-level batched final-acceptance completion summary does not
+ * exist on this board yet. The only existing manager outcome fact is the final-approval completion fact
+ * (owner.js / whole-close.js), which is routed only to the owning Project (Default -> main at call time).
+ * No failure fact (former L05/L12) is needed, by design (owner decision, 2026-12-20): a task that errors or ends
+ * abnormally leaves its sessions idle, and the board's idle follow-up already wakes the task's owner (its own
+ * Session, else its owning Project session), so the abnormal path takes the normal path. A task session cannot
+ * give up its task at all; it can only block itself with a hook.
  */
 export const FACT_RECIPIENT = Object.freeze({ main: 'main', task: 'task', project: 'project' })
 
