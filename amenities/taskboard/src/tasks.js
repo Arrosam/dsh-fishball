@@ -128,18 +128,21 @@ export const withTask = (doc, task, next) => ({ ...doc, tasks: doc.tasks.with(do
  * and current approval have a longer domain lifetime (follow-ups and approval validity).
  */
 export function withNotice(doc, notice) {
+  // `ownerWords`: an instruction's own words from the owner (FIX-WAKELOOP), kept only on its wake record (rememberNotice)
+  // for the wake-loop guard's owner card, never in the fact core is handed.
+  const { ownerWords: _words, ...fact } = notice
   // Only the pre-cutover writer sees the old format, never a board bound to the queue.
-  if (!doc.facts) return { ...doc, outbox: [...doc.outbox, notice] }
-  const prior = doc.facts[notice.noticeId]
+  if (!doc.facts) return { ...doc, outbox: [...doc.outbox, fact] }
+  const prior = doc.facts[fact.noticeId]
   if (prior) {
-    if (!isDeepStrictEqual(prior, notice)) throw refusal(CODE.unavailable)
+    if (!isDeepStrictEqual(prior, fact)) throw refusal(CODE.unavailable)
     return doc
   }
-  return { ...rememberNotice(doc, notice), facts: { ...doc.facts, [notice.noticeId]: notice } }
+  return { ...rememberNotice(doc, notice), facts: { ...doc.facts, [fact.noticeId]: fact } }
 }
 
 /** Action identity also seeds the eligibility edge so the same transition isn't nudged twice. */
-export function rememberNotice(doc, { noticeId, taskIds, stepId, instruction, text, repeatText, closed, watchId, additionId, entry, wake, recipient, projectId }) {
+export function rememberNotice(doc, { noticeId, taskIds, stepId, instruction, text, repeatText, ownerWords, closed, watchId, additionId, entry, wake, recipient, projectId }) {
   if (!wake || !(instruction || closed || watchId || additionId || entry)) return doc
   const wakes = { ...doc.wakes }
   for (const taskId of taskIds) {
@@ -157,7 +160,7 @@ export function rememberNotice(doc, { noticeId, taskIds, stepId, instruction, te
       // adding one before the addition is handed over.
       ...((watchId || additionId) && recipient !== undefined ? { recipient } : {}),
       // The instruction's recipient stands with it (L02): main's follow-ups leave a task's own instruction alone.
-      ...(instruction ? { owner: { noticeId, text: repeatText ?? text, ...(recipient === undefined ? {} : { recipient }), ...(projectId === undefined ? {} : { projectId }) } } : {}),
+      ...(instruction ? { owner: { noticeId, text: repeatText ?? text, ...(ownerWords === undefined ? {} : { words: ownerWords }), ...(recipient === undefined ? {} : { recipient }), ...(projectId === undefined ? {} : { projectId }) } } : {}),
     }
     wakes[id] = { ...wakes[id], ...change }
   }

@@ -136,8 +136,8 @@ test('TB2b-FOLLOWUP-ST-01 derived follow-ups follow only the owning manager lane
   assert.notEqual(beforeMain[boundA].recipient, 'project', 'precondition: bound task wake stays task-addressed: ' + json(beforeMain[boundA]))
 
   // (updated, FIX-WAKELOOP) each manager turn below handled its own lane's task (a note edit): a manager-lane wake
-  // answered by a turn that changes nothing backs off instead (docs/design/wake-loop-guard). The other lanes' tasks are
-  // left alone, so a follow-up for them would still show.
+  // answered by a turn that changes nothing backs off instead (docs/design/wake-loop-guard). A wrong-lane judgement would
+  // only make another lane's task quiet, which the checks below cannot see; wake-loop-guard's DT-06 rows cover it.
   const handled = (taskId) => w.update({ id: taskId, note: 'fbtest handled ' + taskId })
   // 1) Main's completed turn end: only p_default manager work (defTask) gets a follow-up.
   await handled(defTask)

@@ -57,6 +57,8 @@ export function recordDecision(doc, { taskId, reviewId }, { action, detail, feed
   return withNotice(next, {
     noticeId: SCHEDULE.notice.owner + reviewId, taskIds: [taskId], reviewId, ...rest, ...address,
     ...(rest.closed ? { [COMPLETION.pending]: true } : {}),
+    // A send-back's own words, for the wake-loop guard's owner card (tasks.js withNotice keeps them off the fact).
+    ...(rest.instruction && feedback !== undefined ? { ownerWords: feedback } : {}),
     text: cause.closed ? completionFact(task) : REVIEW.notice(task, action, detail, feedback), wake,
   })
 }

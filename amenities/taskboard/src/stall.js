@@ -44,6 +44,7 @@ export const consumed = (wake) => (unjudged(wake) ? { ...wake, judgedSeq: wake.a
  * The unit's stall after its lane's completed turn end at `at` judged its unjudged admission (`wake`: its wake
  * record; `mark`: handlingMark now, against `wake.admittedMark` from settleFact): unchanged, one more ineffective
  * answer with its follow-up due after the backoff; changed, the task was handled and the stall ends (undefined).
+ * `seq` records the judged admission for diagnosis only; wake.judgedSeq decides what is judged next.
  */
 export function judged(wake, mark, at) {
   if (wake.admittedMark !== mark) return undefined
@@ -79,7 +80,7 @@ const nameOf = (task, unit) => JSON.stringify(task.title) + (unit === task ? '' 
 /**
  * `doc` with `unit` of `task` blocked by the board on one projected owner question (the ordinary userFeedback hook,
  * normalizeBlock), after `count` ineffective answers, worded in `language` (en/zh, src/language.js). A standing owner
- * instruction (`instruction`: Send back or Reopen, wake.owner.text) is quoted in the question, since the block ends
+ * instruction's own words (`instruction`: Send back or Reopen, wake.owner.words) are quoted in the question, since the block ends
  * its repeats. A step's status follows its procedure in the same commit (settleProcedure), as a manager's step block does.
  */
 export function stallBlocked(doc, task, unit, { count, at, newId, language, instruction }) {

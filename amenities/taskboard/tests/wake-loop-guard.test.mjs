@@ -29,7 +29,8 @@
 // |               |                            | evaluations (at most the restart's one recovery, never repeated, never S1)        |
 // | WLG-RG-04b    | state transition (rev. 2)  | restart: an inherited admission is not judged at the first completed turn         |
 // | WLG-RG-05     | state transition (rev. 3)  | the owner's Stop pause: an elapsed backoff queues no waking fact until it lifts   |
-// | WLG-RG-06     | EP (review 4)              | a Send back instruction that reaches the auto-block is quoted on the card         |
+// | WLG-RG-06/07  | EP (review 4)              | a Send back / Reopen instruction reaching the auto-block: the card quotes the     |
+// |               |                            | owner's own words only, never the notice wording                                  |
 // | WLG-EP-02     | EP (review 5)              | the count-1 strengthened line says "if this wake also ends"                       |
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -574,23 +575,46 @@ test('WLG-RG-05 (review 3): while main\'s Stop pauses the board, a stalled task\
   assert.equal(mainWaking(w, mark, c).length, 1, 'one follow-up once the pause lifts: ' + json(w.since(mark).mainEvents))
 })
 
-test('WLG-RG-06 (review 4): a task sent back with the owner\'s instruction that main keeps not handling is auto-blocked on a card whose question quotes the instruction', async (t) => {
-  const w = await openTb2b(t)
-  const questions = feedbackProvider(t, w)
-  const id = await w.add(P_DEFAULT, TB2B.title('wlg send back'))
-  const reviewId = await w.fileReview(id)
-  const feedback = 'fbtest redo the totals with the March figures'
-  const sent = await w.sendBack(id, reviewId, feedback)
-  assert.equal(sent?.ok, true, 'precondition: sent back: ' + json(sent))
-  await w.tick()
-  const f = { w, id, unitId: id, project: P_DEFAULT }
-  const first = await idleTurn(f)
-  assert.equal(countOf(w, id), 1, 'precondition: the instruction\'s wake was answered without a change')
-  await backoffFollowUp(f, 1, first.judgedAt)
-  await idleTurn(f)
-  const hook = w.task(id).block?.hook
-  assert.deepEqual([w.task(id).status, hook?.kind], [STATUS.blocked, 'userFeedback'], 'precondition: auto-blocked: ' + json(w.task(id)))
-  assert.ok(String(hook.question?.question).includes(feedback), 'the card\'s question quotes the instruction: ' + json(hook.question))
-  assert.equal(questions.list().filter((card) => card.cardId === hook.requestId).length, 1, 'the card is listed')
-})
-
+/**
+ * Review 4 (the lead, 2026-12-20): the standing owner instructions (Send back feedback, a Reopen instruction) and the
+ * model-facing notice wording the card must never carry instead of the owner's own words.
+ */
+const INSTRUCTED = Object.freeze([
+  {
+    row: 'WLG-RG-06', label: 'sent back with feedback', words: 'fbtest redo the totals with the March figures',
+    notice: Object.freeze(['Task board:', 'Review sent back']),
+    async instruct(w, id, words) { const out = await w.sendBack(id, await w.fileReview(id), words); assert.equal(out?.ok, true, 'precondition: sent back: ' + json(out)) },
+  },
+  {
+    row: 'WLG-RG-07', label: 'closed by the owner (Drop) and reopened with an instruction', words: 'fbtest reopen it and add the April sheet',
+    notice: Object.freeze(['Task board:', 'The owner\'s instruction (their words, quoted)']),
+    async instruct(w, id, words) {
+      const dropped = await w.drop(id)
+      assert.equal(dropped?.ok, true, 'precondition: closed: ' + json(dropped))
+      await w.tick()
+      const out = await w.reopen(id, words)
+      assert.equal(out?.ok, true, 'precondition: reopened: ' + json(out))
+      assert.equal(w.task(id).status, STATUS.inProgress, 'precondition: reopened in_progress')
+    },
+  },
+])
+for (const { row, label, words, notice, instruct } of INSTRUCTED) {
+  test(row + ' (review 4): a Default task ' + label + ' that main keeps not handling is auto-blocked on a card whose question quotes the owner\'s own words only, never the notice wording (' + notice.join(', ') + ')', async (t) => {
+    const w = await openTb2b(t)
+    const questions = feedbackProvider(t, w)
+    const id = await w.add(P_DEFAULT, TB2B.title('wlg ' + label))
+    await instruct(w, id, words)
+    await w.tick()
+    const f = { w, id, unitId: id, project: P_DEFAULT }
+    const first = await idleTurn(f)
+    assert.equal(countOf(w, id), 1, 'precondition: the instruction\'s wake was answered without a change')
+    await backoffFollowUp(f, 1, first.judgedAt)
+    await idleTurn(f)
+    const hook = w.task(id).block?.hook
+    assert.deepEqual([w.task(id).status, hook?.kind], [STATUS.blocked, 'userFeedback'], 'precondition: auto-blocked: ' + json(w.task(id)))
+    const question = String(hook.question?.question)
+    assert.ok(question.includes(words), 'the card\'s question quotes the owner\'s words: ' + question)
+    for (const part of notice) assert.ok(!question.includes(part), 'the card never carries the notice wording ' + json(part) + ': ' + question)
+    assert.equal(questions.list().filter((card) => card.cardId === hook.requestId).length, 1, 'the card is listed')
+  })
+}

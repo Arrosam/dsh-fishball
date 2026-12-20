@@ -304,7 +304,7 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
             else wake.stall = stall
           }
           const blocking = blocksNow(wake.stall) && blockable(task, unit, own)
-          if (blocking) stallBlocks.push({ taskId: task.id, unitId: id, count: wake.stall.count, instruction: wake.owner?.text })
+          if (blocking) stallBlocks.push({ taskId: task.id, unitId: id, count: wake.stall.count, instruction: wake.owner?.words })
           // While the owner's Stop pauses the board, an elapsed backoff waits for the pause to lift, as recovery does.
           resume = !blocking && !doc.paused && !wake.pendingKey && elapsed(wake.stall, at)
           if (resume) {

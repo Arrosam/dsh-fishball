@@ -303,7 +303,7 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
       const text = OWNER_TEXT.reopenNotice(wakeEntry({ task: reopened, sessions: sessionsOf(next, task.id, stateOf) }), instruction)
       // The legacy main fallback for an older core without controlled reopen keeps its main instruction notice
       // (L07); only a task without its own Session is manager-addressed by its owning Project (PS1).
-      return { doc: withNotice(next, { noticeId: newId(SCHEDULE.notice.wake), taskIds: [task.id], text, wake: true, instruction: true, repeatText: OWNER_TEXT.reopenInstruction(instruction), ...(hasTaskSession(reopened) ? {} : factAddress(reopened)) }) }
+      return { doc: withNotice(next, { noticeId: newId(SCHEDULE.notice.wake), taskIds: [task.id], text, wake: true, instruction: true, repeatText: OWNER_TEXT.reopenInstruction(instruction), ownerWords: instruction, ...(hasTaskSession(reopened) ? {} : factAddress(reopened)) }) }
     })
     await onTaskChange(args.taskId, { action: 'reopen' }).catch(() => {})
     return { ...done, task: taskOut(args.taskId) }
@@ -376,7 +376,7 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
       const text = OWNER_TEXT.reopenTaskNotice(instruction)
       const noticed = withNotice(withoutTaskFacts(next, current.id), {
         noticeId, taskIds: [current.id], text, wake: true, instruction: true,
-        repeatText: OWNER_TEXT.reopenInstruction(instruction), ...factAddress(reopened),
+        repeatText: OWNER_TEXT.reopenInstruction(instruction), ownerWords: instruction, ...factAddress(reopened),
       })
       // A verified reopen starts a new generation; the old generation's owner-Stop latch must not hold its instruction.
       const resumed = taskResumed(noticed, current.id, sessionId).doc ?? noticed
