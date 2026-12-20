@@ -360,28 +360,32 @@ window.__ModuleLoader__.load({
         // Project's on a Project session), so New never lands in a scope it does not name.
         const libraryInScope = inScope(procedureScope)
         const libraryScope = libraryInScope ? procedureScope : places.root
-        // An open draft whose library left the scope is closed explicitly, never edited there or dropped in silence:
-        // the editor returns to the root's library with a line saying the draft was not saved.
+        // An open draft is gated on the Project that owns it, not on the library it was opened from: an inherited
+        // flow's owner can leave the scope while that library stays (or stay while the library leaves). A global flow
+        // (BOARD.home) has no owning Project and is listed in every library, so it stays editable. A draft whose owner
+        // left is closed explicitly, never edited there or dropped in silence: the editor returns to the root's library
+        // with a line saying the draft was not saved.
+        const draftInScope = draft !== undefined && (draft.project_id === BOARD.home || inScope(draft.project_id))
         React.useLayoutEffect(() => {
-          if (screen !== BOARD.screen.editor || !draft || libraryInScope) return
+          if (screen !== BOARD.screen.editor || !draft || draftInScope) return
           setDraft(undefined)
           visit({ name: BOARD.screen.procedures, back: true, keepOutcome: true })
           write.say({ text: t('draftLeftScope'), error: true })
-        }, [screen, draft, libraryInScope])
+        }, [screen, draft, draftInScope])
         // Each screen is keyed by its name (a board place by its place), so switching remounts its frame, which
         // enters, and its heading takes the focus.
         const framed = (content) => h(BoardPane, { ...places.scrollport, board, project: here, lost, recovered }, content, tip)
         /** A child screen's frame: Back (to `to`, the place it was opened from, as it was left), its directory and lines. */
         const child = (to, trail) => ({ t, back: { label: t('back'), onClick: () => go(to, true) }, trail, focus: true, lines })
         if (screen === BOARD.screen.settings) return framed(h(Settings, { key: screen, t, board, write, frame: child(BOARD.screen.board, trailTo(BOARD.home)) }))
-        // A draft belongs to the library it is opened from: a fallen-back library (its location left the scope) hands
-        // its root location on, so the editor is in scope and not closed as soon as it opens.
+        // The editor's Back and directory lead to the library it is opened from: a fallen-back library (its location
+        // left the scope) hands its root location on, so they never name a place outside the scope.
         const openDraft = (item) => { setProcedureScope(libraryScope); setDraft(draftOf(item)); go(BOARD.screen.editor) }
         const libraryTitle = t(libraryScope === BOARD.home ? 'globalProcedures' : 'procedures')
         if (screen === BOARD.screen.procedures) {
           return framed(h(ProcedureLibrary, { key: screen, t, board, forest, scope: libraryScope, title: libraryTitle, open: openDraft, frame: child(BOARD.screen.board, trailTo(libraryScope)) }))
         }
-        if (screen === BOARD.screen.editor && draft && libraryInScope) {
+        if (screen === BOARD.screen.editor && draftInScope) {
           const frame = child(BOARD.screen.procedures, [...trailTo(libraryScope), { key: BOARD.screen.procedures, name: libraryTitle, onOpen: () => go(BOARD.screen.procedures, true) }])
           // A finished library write returns to the list with its outcome line.
           return framed(h(ProcedureEditorScreen, { key: screen, t, board, draft, setDraft, write, frame, titleId: id + '-delete-procedure', done: (result) => { go(BOARD.screen.procedures, true); write.say(result) } }))
