@@ -132,8 +132,10 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   (In progress, Blocked, Awaiting review and Watching; no bars), then **Needs you** (with Approve), Running and Blocked rows across Projects
   (two rows, the third peeking; a zone has no click of its own: its heading or body presses its numeral — Needs you Awaiting review, Running In progress, Blocked Blocked — which is highlighted and lists that status), root Project tiles; the band's Procedures button
   opens the global procedures. **Projects** tiles show the Project's current built-in SVG icon (six-icon
-  picker on each tile and on a Project page header; saves through the owner `project-icon` route,
-  available outside deletion in every state) and a session shortcut for active bound Project sessions;
+  picker on a Project page header; saves through the owner `project-icon` route, available outside
+  deletion in every state); each tile is one button that opens its active bound Project session, whose
+  Task board tab shows the board rooted at that Project (Default opens its place on main; Starting,
+  Start failed and sessionless Projects stay put with an inline reason);
   archived Projects are excluded from open tiles/counts/zones and listed behind a collapsed
   **Archived (N)** disclosure. A **Project** shows its child Projects and its own tasks in status sections
   under a sticky breadcrumb (its name quotes the Project) and a summary with a stacked status bar (work

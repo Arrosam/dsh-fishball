@@ -1178,12 +1178,15 @@ rename, archive, unarchive, start, delete; §3 Projects and Project sessions). T
   - **Projects** as tiles: each tile draws the Project's current built-in SVG icon and name, open
     counts as dots and numbers, child names and a badge counting what needs the owner inside. Tiles with
     something that needs the owner come first, then by open count, then by name. A root whose whole
-    subtree is done or dropped is hidden behind "Show completed (N)". An open non-Default Project tile
-    with a bound active Project session also carries a session shortcut (verified Project-session
-    lookup then `fishballPageView.openProjectSession`) and every tile has the shared six-icon picker
-    trigger. Archived Projects (and their descendants) are excluded from Home's open tiles, status
+    subtree is done or dropped is hidden behind "Show completed (N)". Each tile is one button (no
+    chevron shortcut or icon overlay; icons change from the Project page avatar): pressing an open
+    non-Default Project's tile anywhere opens its active bound Project session (verified Project-session
+    lookup then `fishballPageView.openProjectSession`), whose Task board tab shows the board rooted at
+    that Project (no Back or directory above it); Default's tile opens its board place on main. A
+    Starting, Start failed (with Retry start) or sessionless Project stays put with an inline reason
+    beside the tiles. Archived Projects (and their descendants) are excluded from Home's open tiles, status
     counts, zones and numerals; topmost archived Projects are listed behind a collapsed **Archived (N)**
-    disclosure as icon/name-only tiles (still with the icon picker), never as open tiles.
+    disclosure as icon/name-only tiles opening their read-only board place, never as open tiles.
   - **Unassigned sessions**, shown only when there are any.
   - **Memos**.
 
