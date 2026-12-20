@@ -1182,7 +1182,7 @@ rename, archive, unarchive, start, delete; §3 Projects and Project sessions). T
     chevron shortcut or icon overlay; icons change from the Project page avatar): pressing an open
     non-Default Project's tile anywhere opens its active bound Project session (verified Project-session
     lookup then `fishballPageView.openProjectSession`), whose Task board tab shows the board rooted at
-    that Project (no Back or directory above it); Default's tile opens its board place on main. A
+    that Project (no Back or directory above it); Default's tile returns to main (its session; the board stays at its top, no Home › Default breadcrumb or Back). A
     Starting, Start failed (with Retry start) or sessionless Project stays put with an inline reason
     beside the tiles. Archived Projects (and their descendants) are excluded from Home's open tiles, status
     counts, zones and numerals; topmost archived Projects are listed behind a collapsed **Archived (N)**

@@ -105,6 +105,18 @@ window.__ModuleLoader__.load({
       }, view.t(view.showCompleted ? 'hideCompleted' : 'showCompleted', { n: hidden })) : null)
 
       /**
+       * A tile's accessible name says what its press does: a tile with an openable Project session is "Open Project
+       * session: name"; Default (it returns to main) and an archived tile (read-only browsing) keep their plain name;
+       * a Starting / Start failed / Unavailable tile opens nothing (its press only explains why), so it is named with
+       * its state instead.
+       */
+      function tileNameOf({ t, defaultProjectId }, project, archived) {
+        if (archived || project.id === defaultProjectId) return project.name
+        if (canOpenProjectSession(project, defaultProjectId)) return t('openProjectSessionOf', { name: project.name })
+        return joinText(project.name, t('projectState.' + projectStateOf(project, defaultProjectId)))
+      }
+
+      /**
        * A Project tile: its SVG icon and name, a needs badge, its open counts (dot and number) and its child folders
        * on one quiet line. An archived tile (the Home Archived disclosure) shows only its icon/name. The whole tile is
        * one native button entering its Project (`view.enterProject`), with no other control inside or beside it
@@ -114,9 +126,7 @@ window.__ModuleLoader__.load({
       function ProjectTile({ view, view: { t }, project, needs, counts, archived = false }) {
         const children = archived ? [] : view.forest.children(project.id).filter((child) => child.archived !== true)
         const shown = archived ? [] : openStatusesOf(counts)
-        // A tile with its own Project session is named by what it does; Default (main is its session) and an archived
-        // tile (read-only browsing) open their board place, so they keep their plain name.
-        const name = archived || project.id === view.defaultProjectId ? project.name : t('openProjectSessionOf', { name: project.name })
+        const name = tileNameOf(view, project, archived)
         const label = archived ? name
           : joinText(name, totalOf(counts) > 0 ? tallyText(t, counts) : null, needs > 0 ? countLabel(t('needsYou'), needs) : null, children.map((child) => child.name).join(BOARD.listSeparator))
         return h('li', { className: S.tileWrap },
@@ -399,12 +409,18 @@ window.__ModuleLoader__.load({
           }),
         }
         /**
-         * A Home tile's press: an archived Project opens its read-only board place, Default (main is its session)
-         * its board place here on main; any other Project opens its own Project session through the verified lookup,
-         * whose board is rooted at it. A Project that cannot be opened stays put with its reason beside the tiles.
+         * A Home tile's press: an archived Project opens its read-only board place; Default returns to main (its
+         * session, whose board is the top, with no breadcrumb or Back) through the page's own return-to-main, never
+         * a drill into a Default place under Home; any other Project opens its own Project session through the
+         * verified lookup, whose board is rooted at it. A Project that cannot be opened stays put with its reason.
          */
         const enterProject = async (project) => {
-          if (project.archived === true || project.id === board.defaultProjectId) return visit({ at: project.id })
+          if (project.archived === true) return visit({ at: project.id })
+          if (project.id === board.defaultProjectId) {
+            entry.clear()
+            page.get(BOARD.pageView.client)?.back?.()
+            return undefined
+          }
           if (entering.current || entry.busy) return undefined
           if (!canOpenProjectSession(project, board.defaultProjectId)) {
             const state = projectStateOf(project, board.defaultProjectId)
