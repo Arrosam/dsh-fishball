@@ -13,7 +13,12 @@
  * - B3 A procedure task with two parallel due steps, one staffed by a running session and one without a session: the
  *   follow-up names only the unstaffed step. A step whose session waits makes neither itself nor its task nudge.
  * - B4 Main's and B's completed turn ends do not nudge A again; a turn end naming A but another sessionId gives A
- *   nothing; 'interrupted' and 'teardown' give no follow-up and no stop; repeated error turns notify nobody.
+ *   nothing; 'teardown' gives no follow-up and no stop. Superseded for 'interrupted' by the owner decision of
+ *   2026-12-20 (B05a): an 'interrupted' turn end of A's own Session gives no stop and nothing on A's lane, but exactly
+ *   one follow-up per interrupted turn end addressed to A's owning Project session (here Default: this fake core has no
+ *   boardQueue.enqueueForProject, so a Default Project fact falls back to manager.enqueueWake, i.e. main's events),
+ *   marked payloadRef.interrupted true; a nudge still queued on A's lane turns obsolete. b05a-interrupted-to-project
+ *   covers the rest.
  * - B5 A's own 'stopped' turn end latches a stop for A only: A's records are held (isCurrent false, not obsolete, also
  *   a nudge queued before it), no follow-up while stopped, nothing restarts A (clock, B's / main's turn ends, the same
  *   stop again, re-attach, restart over the same store); durable; main and B unaffected; fenced synchronously.
@@ -316,7 +321,7 @@ test('B05-4 (DT sessionId × outcome): a turn end reported for A whose sessionId
   assert.notEqual((await w.card(a)).wake?.state, B05.pausedState, 'A\'s card is not paused')
 })
 
-for (const outcome of [B05.outcome.interrupted, B05.outcome.teardown]) {
+for (const outcome of [B05.outcome.teardown]) {
   test('B05-4 (EP outcome ' + outcome + ', repeated): A\'s own turn ends with outcome ' + outcome + ' give no follow-up, no notification anywhere and no stop; a later completed turn end still nudges', async (t) => {
     const w = await b05World(t)
     const a = await toldTask(w, 'A ' + outcome)
@@ -333,6 +338,42 @@ for (const outcome of [B05.outcome.interrupted, B05.outcome.teardown]) {
     oneFollowUp(w, w.since(m2), a, 'control: a completed turn end after them')
   })
 }
+
+test('B05-4 (EP outcome interrupted, repeated; owner decision 2026-12-20, B05a): A\'s own interrupted turn ends give nothing on A\'s lane and no stop, but exactly one follow-up per interrupted turn end to A\'s owning Project session (Default: main\'s events in this core), marked interrupted; the same turn end observed again adds none; A\'s queued nudge turns obsolete; a later completed turn end still nudges on A\'s lane', async (t) => {
+  const w = await b05World(t)
+  const a = await toldTask(w, 'A interrupted')
+  await w.taskTurn(a)
+  const pending = w.laneOf(a).filter((r) => !r.handed && r.wake)
+  assert.ok(pending.length > 0 && pending.every((r) => w.core.view.isCurrent(r)), 'precondition: A has a current queued nudge: ' + json(w.laneOf(a)))
+  const m = w.mark()
+  const keys = []
+  for (let i = 1; i <= DATA.repeats; i += 1) {
+    const mi = w.mark()
+    const f = await w.taskTurn(a, { outcome: B05.outcome.interrupted })
+    let s = w.since(mi)
+    assert.deepEqual(s.lanes, [], 'interrupted turn end ' + i + ': nothing on any task lane: ' + show(s))
+    const about = s.mainAbout(a).filter((e) => e.wake === true)
+    assert.equal(about.length, 1, 'interrupted turn end ' + i + ': exactly one waking follow-up about A to its owning (Default) Project session: ' + show(s))
+    const [event] = about
+    assert.equal(event.source, B05.producer, 'from the board: ' + json(event))
+    assert.equal(event.payloadRef?.interrupted, true, 'marked interrupted: ' + json(event))
+    assert.ok(!keys.includes(event.key), 'a new fact per interrupted turn end: ' + json(keys))
+    keys.push(event.key)
+    await w.replayTask(f)
+    await w.replayTask(f)
+    s = w.since(mi)
+    assert.deepEqual([s.lanes, s.mainAbout(a).filter((e) => e.wake === true).map((e) => e.key)], [[], [event.key]], 'interrupted turn end ' + i + ' observed again: nothing more: ' + show(s))
+  }
+  const s = w.since(m)
+  assert.equal(new Set(keys).size, DATA.repeats, 'one distinct follow-up per interrupted turn end: ' + show(s))
+  for (const item of pending) assert.deepEqual([w.core.view.isCurrent(item), w.core.view.isObsolete(item)], [false, true], 'A\'s queued task-lane nudge turned obsolete: ' + json(item))
+  assert.notEqual((await w.card(a)).wake?.state, B05.pausedState, 'interrupted stops nothing: A\'s card is not paused')
+  const m2 = w.mark()
+  await w.taskTurn(a)
+  const s2 = w.since(m2)
+  oneFollowUp(w, s2, a, 'control: a completed turn end after them')
+  mainNothingAbout(s2, a, 'control: the completed turn end')
+})
 
 // ---------------------------------------------------------------------------------------- B5–B7: A's own stop
 

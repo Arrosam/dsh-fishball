@@ -14,6 +14,10 @@
  *   recovery preserves the Project address and wakes the Project once.
  * - W8 move: old-Project facts withdrawn and never delivered; one destination move fact stamped to the
  *   task and accepted by real core; a post-move follow-up fact also accepted.
+ * - B05a (owner decision 2026-12-20): a bound task's own Session ending a turn 'interrupted' gives one
+ *   follow-up through enqueueForProject(task.project_id, events, taskId); real core records a non-Default
+ *   one on that Project's lane (target kind project, stamp {projectId, taskId}, accepted by that Project's
+ *   standing, rejected by main's) and resolves a Default one to main's target (accepted by main).
  *
  * By design there is no give-up/abnormal-exit failure fact (owner decision, 2026-12-20): a task
  * error or abnormal exit takes the board's normal follow-up path, which can wake the task's owner.
@@ -480,4 +484,51 @@ test('PS1-W8-MOVE-01 moving an open task A -> B withdraws old-Project facts that
   assert.equal(core.recipients.standing(MAIN_TARGET).accepts(followupRecord), false, 'post-move non-Default follow-up never accepted by main')
   assert.equal(standingProjectOf(port, task, 'moved then done task').projectId, B, 'closed moved task still names destination Project B')
   assert.equal(standingProjectOf(port, task, 'moved then done task').standing.open, false, 'moved done task reports open false')
+})
+
+test('PS1-B05A-COMPOSE-01 (DT Project Default / non-Default) an interrupted turn end of a bound task\'s own Session yields one Project fact that real core\'s enqueueForProject records on the owning Project lane (non-Default) or resolves to main (Default), with the {projectId, taskId} stamp its standing accepts', async (t) => {
+  const w = await openTb2b(t)
+  const port = w.service.taskPort
+  const core = realCore(port)
+  let seq = 20_000
+  async function interruptedFact(projectId, label) {
+    const taskId = await w.add(projectId, TB2B.title(label))
+    const sessionId = await w.bindTask(taskId, TB2B.taskSession(label))
+    await w.tick()
+    // Its own Session took its first notice (B04), so the task is eligible for a turn-end follow-up.
+    for (const record of w.laneOf(taskId).filter((item) => item.wake === true)) await w.settle(record, 'admitted')
+    await w.tick()
+    const mark = w.mark()
+    w.advance(30_000)
+    await w.scheduler.evaluate({ sessionId, seq: ++seq, outcome: 'interrupted', taskId, admitted: [] })
+    await w.flush()
+    await w.tick()
+    const since = w.since(mark)
+    const facts = eventsOf(since.projectCalls).filter(({ event }) => (event.payloadRef?.taskIds ?? []).includes(taskId))
+    assert.equal(facts.length, 1, label + ': one Project fact for the interrupted turn end: ' + json(since.projectCalls))
+    const { call, event } = facts[0]
+    assert.deepEqual([call.projectId, call.taskId, event.wake, event.payloadRef?.interrupted], [projectId, taskId, true, true], label + ': enqueueForProject(owning Project, waking interrupted event, taskId): ' + json({ call: { projectId: call.projectId, taskId: call.taskId }, event }))
+    assert.deepEqual(since.laneCalls.filter((item) => item.taskId === taskId), [], label + ': nothing on the task lane')
+    assert.deepEqual(since.mainCalls, [], label + ': no manager.enqueueWake')
+    assert.equal(standingProjectOf(port, taskId, label).projectId, projectId, label + ': the real port names the same owning Project')
+    return { taskId, call, event }
+  }
+
+  const inA = await interruptedFact(A, 'b05a compose A')
+  const targetA = projectTarget(w.project(A).projectSessionId)
+  const recordA = await core.enqueue(A, inA.event, inA.call.taskId, 'non-Default interrupted fact')
+  assert.deepEqual(recordA.target, targetA, 'real core records it on Project A\'s session lane')
+  assert.equal(recordA.target.kind, 'project', 'a Project target, not main')
+  assert.deepEqual(recordA.delivery, { projectId: A, taskId: inA.taskId }, 'real core stamps {A, task}')
+  assert.equal(core.recipients.standing(targetA).accepts(recordA), true, 'Project A standing accepts it over the real TB port')
+  assert.equal(core.recipients.standing(MAIN_TARGET).accepts(recordA), false, 'main standing rejects it')
+  await core.recipients.activate(targetA)
+  assert.deepEqual(core.activations, [targetA], 'activating its target wakes Project A, never main')
+
+  const inDefault = await interruptedFact(P_DEFAULT, 'b05a compose default')
+  const recordDefault = await core.enqueue(P_DEFAULT, inDefault.event, inDefault.call.taskId, 'Default interrupted fact')
+  assert.deepEqual(recordDefault.target, MAIN_TARGET, 'real core resolves p_default to main\'s target at call time')
+  assert.deepEqual(recordDefault.delivery, { projectId: P_DEFAULT, taskId: inDefault.taskId }, 'real core stamps {p_default, task}')
+  assert.equal(core.recipients.standing(MAIN_TARGET).accepts(recordDefault), true, 'main standing accepts the open Default task stamp')
+  assert.equal(core.recipients.standing(targetA).accepts(recordDefault), false, 'Project A standing rejects the Default fact')
 })
