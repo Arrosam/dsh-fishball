@@ -138,6 +138,8 @@ const OPTION = Object.freeze({
   stepEnd: option(`Its work is finished or not needed → ${TOOL.step} done or skip.`),
   stepReblock: option(`The wait continues → ${TOOL.step} block with a new hook: it replaces the resolved one.`, undefined, STATUS.blocked),
   dropTask: option(`The whole task is no longer wanted → status "${STATUS.dropped}".`, STATUS.dropped),
+  /** A running procedure's task moves only through its steps (rules.js waitsForSteps): its owner instruction is carried out there. */
+  procedureWork: option(`Carry out the owner's instruction on its current steps → ${START.fresh('its taskId and stepId')}, or ${START.existing('with its stepId')}, prompt a step's session, or ${TOOL.step} done, skip, redo or block a step (a running session keeps it quiet).`),
 })
 
 /**
@@ -182,6 +184,12 @@ const KIND = Object.freeze({
   stepAttended: { why: 'its session stopped and the step is not finished.', options: [OPTION.stepDone, OPTION.stepPrompt, OPTION.stepRedo, OPTION.stepAsk, OPTION.dropTask] },
   stepUnattended: { why: 'no session is attached and the step is not finished.', options: [OPTION.stepDone, OPTION.stepAttach, OPTION.stepRedo, OPTION.stepAsk, OPTION.dropTask] },
   stepUnlocked: { why: WAKE_TEXT.lifted, options: [OPTION.stepResume, OPTION.stepEnd, OPTION.stepReblock, OPTION.dropTask] },
+  /**
+   * FIX-WAKELOOP: a running procedure's own task while the owner's instruction on it stands (its only wake, board-context.js
+   * eligible). Its status follows its steps, so no status move but dropped is legal (rules.js): only the step work and Drop.
+   * Shown only with the strengthened line (procedureStallEntry); its ordinary wake is the owner's instruction alone.
+   */
+  procedureRunning: { why: `the owner's instruction below still stands on this task; its status follows its procedure's steps, so it cannot be blocked, reviewed or set done by hand.`, options: [OPTION.procedureWork, OPTION.dropTask] },
 })
 
 /** The task role's own kinds: same reasons, only own-card options and never a self-close or self-approval. */
@@ -310,13 +318,14 @@ const offered = (item, { task, unit, sessions, own, allowed }) => (item.stepTo =
 /**
  * A task's entry, or a due `step`'s: that step with its own sessions only. `instruction`: a context entry's
  * own Why (a changed dependency), with no options; `now` adds the ages; `stall` (FIX-WAKELOOP, a manager-lane unit's
- * wakes.stall) adds the strengthened line once it has STALL.promptAfter ineffective answers.
+ * wakes.stall) adds the strengthened line once it has STALL.promptAfter ineffective answers. `kind`: the entry's kind when
+ * its unit's status alone does not tell it (procedureStallEntry), else kindOf decides.
  */
-export function wakeEntry({ task, sessions, step = null, instruction: context, now, tally, role = HOST.role.main, stall }) {
+export function wakeEntry({ task, sessions, step = null, instruction: context, now, tally, role = HOST.role.main, stall, kind: given }) {
   const unit = step ?? task
   const own = unitSessions(task, unit, sessions)
   const steps = step ? [step] : task.procedure ? currentSteps(task.procedure) : []
-  const kind = context === undefined ? kindOf(task, unit, own, role) : undefined
+  const kind = context === undefined ? given ?? kindOf(task, unit, own, role) : undefined
   const allowed = allowedTargets(task, sessions)
   const options = kind ? kind.options.filter((item) => offered(item, { task, unit, sessions, own, allowed }))
     .map(({ text }) => (typeof text === 'function' ? text(own) : text)) : []
@@ -330,6 +339,15 @@ export function wakeEntry({ task, sessions, step = null, instruction: context, n
     ...(options.length > 0 ? [INDENT + WAKE_NOTICE.label.options, ...letteredOptions(options, INDENT)] : []),
   ].join(WAKE_NOTICE.lineSeparator)
 }
+
+/**
+ * FIX-WAKELOOP: the entry of a running procedure's own task (its owner instruction's unit) once its wakes stalled
+ * (stall.js): it counts ineffective answers like any manager-lane unit, but its ordinary follow-up shows no entry of its
+ * own (its steps have theirs), so the strengthened line and the moves legal now (KIND.procedureRunning) come here.
+ * Undefined while it has not stalled.
+ */
+export const procedureStallEntry = ({ stall, ...entry }) => (strengthened(stall)
+  ? wakeEntry({ ...entry, stall, kind: KIND.procedureRunning }) : undefined)
 
 /**
  * A board notice's parts around its entries: the head (headline for `tasks`, Why now, Clears when, the quoting

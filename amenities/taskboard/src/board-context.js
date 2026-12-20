@@ -15,7 +15,7 @@ import { claimOf } from './projects.js'
 import { runOf } from './procedures.js'
 import { followsSteps } from './rules.js'
 import { anyIn, closingJournals, factAddress, hasTaskSession, managerAddress, unitOf, unitSessions, unitsOf, withWakeActivity, workersOf } from './tasks.js'
-import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, completionFact, GROUP, isEligible, isStopped, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
+import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, completionFact, GROUP, isEligible, isStopped, procedureStallEntry, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
 import { backingOff, blockable, blocksNow, consumed, elapsed, handlingMark, judged, stallBlocked, stands, unjudged } from './stall.js'
 import { UNSET_LANGUAGE } from './language.js'
 import { firedWatchNotice, watchNoticeCurrent } from './watches.js'
@@ -606,6 +606,11 @@ function projection(doc, { stateOf, held, stopping }, available) {
         // FIX-WAKELOOP: a manager-lane unit with ineffective answers carries the strengthened line (stall.js); a task's own lane never stalls.
         const stall = role === HOST.role.task ? undefined : doc.wakes[unit.id]?.stall
         if (step || !followsSteps(task)) lines.push(wakeEntry({ task, step, sessions, now: at, tally, instruction, role, stall }))
+        else {
+          // A running procedure's own task (its owner instruction) stalls like any unit: once it has, it gets an entry too.
+          const entry = procedureStallEntry({ task, sessions, now: at, tally, role, stall })
+          if (entry !== undefined) lines.push(entry)
+        }
         if (owner && ref.turn) lines.push(FACT.ownerRepeat(owner.text, owner.nextRepeat ?? FACT.firstRepeat))
       }
       return ref.blockId || grouped ? lines.join(WAKE_NOTICE.lineSeparator) : boardNotice(lines, { tasks: FACT.oneTask, role })
