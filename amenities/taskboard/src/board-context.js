@@ -152,7 +152,8 @@ const eligible = (task, unit, sessions, owner) => (unit === task && followsSteps
  * (`wake.owner.recipient`, L02: the owner's send-back). While it
  * stands, main's turn-end follow-ups and restart recovery leave that unit out: they would tell main about the task's own
  * work and, by taking over the unit's latest key, make the task's own undelivered copy obsolete. The task is told once
- * when the edge is derived and followed up only at its own Session's completed turn ends (B05, laneTurn), or once
+ * when the edge is derived and followed up only at its own Session's turn ends (B05, laneTurn: a completed one on its own
+ * lane, an `interrupted` one on its owning Project session's lane, owner decision 2026-12-20), or once
  * after a restart when core confirms its lane is free of queued, continuable and executing work (S05).
  */
 const toTaskOnly = (wake) => wake.recipient === FACT_RECIPIENT.task || wake.owner?.recipient === FACT_RECIPIENT.task
@@ -209,7 +210,8 @@ const misrouted = (task, wake) => hasTaskSession(task) && wake.edge !== undefine
  * A task with its own Session gets each fact derived here there alone (B04), decided in the commit that records it
  * (the fact's and the edge's `recipient`), so a retried publication goes where the first attempt went.
  * `turn`: a completed turn end (`{key, sessionId, taskId?}`, absent for any other evaluation): main's, or (B05) one task's
- * own Session's; each follows up only the units of its own lane (laneTurn).
+ * own Session's; each follows up only the units of its own lane (laneTurn). A task Session's own `interrupted` turn end
+ * comes as `{..., interrupted: true}`: its lane's units are followed up the same way, addressed to the owning Project.
  */
 function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn }, turn) {
   const wakes = { ...doc.wakes }
@@ -313,8 +315,12 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn }, turn
     // (a pre-binding manager wake edge on a watching task, or a recovered manager follow-up); task-lane own units
     // keep the task's factAddress.
     followUp({ wakes, facts }, task, laneTurn(task, turn, false) ?? recovery, due, managerAddress(task))
-    // At the task's own completed turn end, or (S05) this binding's one restart recovery of its lane.
-    followUp({ wakes, facts }, task, laneTurn(task, turn, true) ?? recovery, ownDue, factAddress(task))
+    // At the task's own completed turn end, or (S05) this binding's one restart recovery of its lane. At its own
+    // `interrupted` turn end the same follow-up goes to the owning Project session (main for Default), never back to
+    // the Session that just failed: one fact per such turn end, keyed like any turn follow-up.
+    const ownTurn = laneTurn(task, turn, true)
+    const ownAddress = ownTurn !== undefined && turn.interrupted === true ? { ...managerAddress(task), interrupted: true } : factAddress(task)
+    followUp({ wakes, facts }, task, ownTurn ?? recovery, ownDue, ownAddress)
   }
   for (const id of Object.keys(wakes)) if (id.startsWith(ID.step) && !current.has(id)) delete wakes[id]
   return isDeepStrictEqual(wakes, doc.wakes) && isDeepStrictEqual(facts, doc.facts) ? doc : { ...doc, wakes, facts }
@@ -522,7 +528,8 @@ function projection(doc, { stateOf, held, stopping }, available) {
         const owner = doc.wakes[unit.id]?.owner
         const step = task === unit ? null : unit
         const tally = grouped && !ref.blockId ? tallyOf(unit.id, record, at) : undefined
-        const instruction = ref.blockId ? (role === HOST.role.task ? WAKE_TEXT.dependencyChangedOwn : WAKE_TEXT.dependencyChanged) : undefined
+        const instruction = ref.blockId ? (role === HOST.role.task ? WAKE_TEXT.dependencyChangedOwn : WAKE_TEXT.dependencyChanged)
+          : ref.interrupted ? WAKE_TEXT.taskInterrupted(task) : undefined
         if (step || !followsSteps(task)) lines.push(wakeEntry({ task, step, sessions, now: at, tally, instruction, role }))
         if (owner && ref.turn) lines.push(FACT.ownerRepeat(owner.text, owner.nextRepeat ?? FACT.firstRepeat))
       }
@@ -813,8 +820,12 @@ export function createBoardFacts({ store, manager, enqueueForTask, enqueueForPro
         if (projectStop) return {}
         return { doc: taskId === undefined ? { ...doc, paused: { reason: PAUSE_REASON.ownerStop, at: now() } } : taskStopped(doc, fact, now(), issue) }
       }
-      const repeat = !doc.paused && fact?.outcome === TURN_OUTCOME.completed && (taskId === undefined || !isStopped(doc, taskId))
-      return { doc: derive(doc, options, repeat ? { key: end, sessionId: fact.sessionId, taskId, projectId } : undefined) }
+      // Owner decision 2026-12-20: a task Session's own `interrupted` turn end (an error, a blocked step, a cancel by a
+      // parent or hook) is followed up like a completed one, but on the task's owning Project session (derive). Main's
+      // and a Project session's interrupted ends, and DSH's crash-repair end on resume (`repaired`), stay unrouted.
+      const interrupted = fact?.outcome === TURN_OUTCOME.interrupted && taskId !== undefined && fact.repaired !== true
+      const repeat = !doc.paused && (fact?.outcome === TURN_OUTCOME.completed || interrupted) && (taskId === undefined || !isStopped(doc, taskId))
+      return { doc: derive(doc, options, repeat ? { key: end, sessionId: fact.sessionId, taskId, projectId, ...(interrupted ? { interrupted } : {}) } : undefined) }
     })
     if (stopping && !projectStop) fence(lane, -1)
     // A changed hold or worker observation need not have changed the document.

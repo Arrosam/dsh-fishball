@@ -34,8 +34,9 @@ export const GROUP = Object.freeze({ minTasks: 2, countFrom: 2 })
  * does not exist on this board and is not invented here. There is deliberately no separate failure notice either
  * (owner decision, 2026-12-20): an error or abnormal exit takes the board's normal follow-up path. Once the task is
  * eligible (its sessions idle, no unresolved hook, no owner Stop or paused board), the board can wake the task's own
- * Session if bound, else its owning Project session. A task session cannot give up its task at all; it can only
- * block itself with a hook.
+ * Session if bound, else its owning Project session. When a bound task's own Session ends a turn `interrupted`, that
+ * turn end's follow-up goes to the owning Project session instead (WAKE_TEXT.taskInterrupted; owner decision,
+ * 2026-12-20). A task session cannot give up its task at all; it can only block itself with a hook.
  */
 export const completionFact = (task) => REVIEW.notice(task, REVIEW.approved, REVIEW.approvedDetail)
 /** An entry's own lines (sessions, steps, Why, options) sit under its `- Task` line. */
@@ -91,6 +92,12 @@ export const WAKE_TEXT = Object.freeze({
   closingProject: `Call ${TOOL.read} for your Project board.`,
   closingOwn: `Call ${TOOL.readOwn} {taskId} for your whole card.`,
   quietOwn: `for an ${STATUS.inProgress} task use ${TOOL.blockOwn} {taskId, block: {reason, hook}} (or ${TOOL.submitOwn} when its work is finished), for a step ${TOOL.step} with action "block" and a hook, and for a fired watching task re-arm it with ${TOOL.watchOwn}, rather than ending the turn; ending it changes nothing.`,
+  /**
+   * The Why of a bound task's follow-up sent to its owning Project session (main for Default) because the task's own
+   * Session ended its last turn `interrupted` (owner decision, 2026-12-20): that Session is idle and nothing else
+   * wakes it, so the manager decides. Options are spelled out here, as a context entry carries none.
+   */
+  taskInterrupted: (task) => `its own task session ${task.taskSessionId} ended its last turn abnormally (an error, a blocked step, or a cancel by a parent or hook) and is now idle; nothing else will wake it. Decide: resume it with ${TOOL.append} {id, text} saying what to do next (it wakes that session); if it keeps failing, ask the owner with an ${HOST.askUser} card; or ${TOOL.update} it to "${STATUS.blocked}" with a hook, or to "${STATUS.dropped}" if it is no longer wanted.`,
   /** PS1 move destination fact: names the moved task and its Project ids so the destination manager can read the card. */
   moved: (task, fromProjectId) => `Task board: task ${task.id} ${JSON.stringify(task.title)} moved from Project ${JSON.stringify(fromProjectId)} into Project ${JSON.stringify(task.project_id)}. Read its card and take over its management.`,
 })

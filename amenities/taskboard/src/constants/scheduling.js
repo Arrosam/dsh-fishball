@@ -28,6 +28,8 @@ export const BOARD_QUEUE = Object.freeze({ member: 'boardQueue' })
  * No failure fact (former L05/L12) is needed, by design (owner decision, 2026-12-20): an error or abnormal exit
  * takes the board's normal follow-up path. Once the task is eligible (its sessions idle, no unresolved hook, no
  * owner Stop or paused board), the board can wake the task's own Session if bound, else its owning Project session.
+ * One routed exception (owner decision, 2026-12-20): a bound task Session's own `interrupted` turn end is followed up as
+ * a `project` fact (`managerAddress`, `interrupted: true`) on the owning Project session, not back to the task Session.
  * A task session cannot give up its task at all; it can only block itself with a hook.
  */
 export const FACT_RECIPIENT = Object.freeze({ main: 'main', task: 'task', project: 'project' })
