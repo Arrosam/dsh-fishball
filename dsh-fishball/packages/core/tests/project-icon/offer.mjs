@@ -18,7 +18,7 @@ import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { until } from 'fishball-test-helpers/wait'
 import { SEAM_TARGETS, toolNameOf } from '../support/targets-oracle.mjs'
-import { FIXTURE, HARNESS, ICON, TOOL, offered } from './constants.mjs'
+import { FIXTURE, HARNESS, ICON, TOOL, clearAt, offered } from './constants.mjs'
 import { iconWorld, quiet, target, untilCount } from './world.mjs'
 
 const T = { timeout: HARNESS.boot + HARNESS.connectMs * 8 }
@@ -76,6 +76,23 @@ export function registerOfferCases() {
     await reconnected(w, office, view.targetId)
     await sent(office, 5, ICON.a, 'after a reconnect')
     assert.deepEqual(office.accessArgs().at(-1), { [TOOL.accessArgument]: FIXTURE.quickAccessUrl }, 'set_access_url argument after the reconnect')
+  })
+
+  caseTest('MAIN-ICON-OFFER-ST-03', 'versioned clear', 'icon A on connect → set({drawnIcon: null, iconColor: blue, iconRevision: 5}) → identity.set({icon: {drawnIcon: null, iconColor: null, revision: 5}}) once; an equal clear sends nothing; B → sent; null → {icon: null}', T, async () => {
+    const w = await iconWorld()
+    await w.set(ICON.a)
+    const office = await target(FIXTURE.name.office)
+    await w.connect(office)
+    await sent(office, 1, ICON.a, 'on connect')
+    await w.set({ drawnIcon: null, iconColor: 'blue', iconRevision: 5 })
+    await sent(office, 2, clearAt(5), 'the versioned clear')
+    assert.deepEqual(office.identityArgs().at(-1), { [TOOL.identityArgument]: { drawnIcon: null, iconColor: null, revision: 5 } }, 'the clear offer, literally')
+    await w.set({ iconRevision: 5 })
+    await notSent(office, 2, 'an equal clear')
+    await w.set({ ...ICON.b, iconRevision: 6 })
+    await sent(office, 3, { ...ICON.b, iconRevision: 6 }, 'a drawing after the clear')
+    await w.set(null)
+    await sent(office, 4, null, 'none')
   })
 
   caseTest('MAIN-ICON-OFFER-ST-02', 'none on connect, then set', 'no icon ever set → identity.set({icon: null}) on connect (the current value, none); setting C then reaches every connected target (two targets) once each', T, async () => {

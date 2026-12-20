@@ -6,8 +6,8 @@ and the connector") and core's contracts (`index.d.ts` `FishballInstance.mainIco
 
 | file | requirement | ids | cases |
 |---|---|---|---|
-| [main-icon.mjs](<main-icon.mjs>) | `mainIcon.set`: null / valid / drawnIcon null or absent → none / malformed ignored; the status snapshot's `mainIcon`; listeners only on change | MAIN-ICON-EP-01..04, BVA-01, ST-01 | 37 |
-| [offer.mjs](<offer.mjs>) | `embed-ui.identity.set({icon})` on connect, tools list and change; never when not listed; once per accepted value per connection; again after reconnect or refusal; withheld from the model and the bridge; set_access_url regression | MAIN-ICON-OFFER-ST-01/02, EP-01/02, DT-01 | 5 |
+| [main-icon.mjs](<main-icon.mjs>) | `mainIcon.set`: null / valid / drawnIcon null or absent with a valid revision → versioned clear, without one → none, invalid revision ignored / malformed ignored; the status snapshot's `mainIcon`; listeners only on change | MAIN-ICON-EP-01..07, BVA-01, ST-01 | 50 |
+| [offer.mjs](<offer.mjs>) | `embed-ui.identity.set({icon})` on connect, tools list and change; never when not listed; once per accepted value per connection; again after reconnect or refusal; withheld from the model and the bridge; the versioned clear offer; set_access_url regression | MAIN-ICON-OFFER-ST-01/02/03, EP-01/02, DT-01 | 6 |
 
 [world.mjs](<world.mjs>): a booted standalone Fishball DSH (../support/core-world.mjs `bootCore`) with this area's extension
 [ext.mjs](<ext.mjs>) (core's own world ops plus `mainIcon.set` and a status emission recorder), and fake target DSHs that list

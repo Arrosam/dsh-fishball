@@ -246,7 +246,7 @@ test('ICON-DT-02 colour: the four keys accepted; case variants, other names, bla
   }
 })
 
-test('ICON-ST-01 state machine: first call without colour stores none; colour kept on replacement; revision +1 per success; built-in pick clears; monotonic after', async (t) => {
+test('ICON-ST-01 state machine: first call without colour stores none; colour kept on replacement; revision +1 per success; a built-in pick over a drawing clears it and advances the revision; a pick without a drawing keeps it', async (t) => {
   const { w, draw, fields } = await iconWorld(t)
   assert.deepEqual(fields(ICON.defaultId), { drawnIcon: null, iconColor: null, iconRevision: 0 }, 'never drawn')
   const steps = [
@@ -267,20 +267,37 @@ test('ICON-ST-01 state machine: first call without colour stores none; colour ke
   }
   assert.equal(fields(ICON.defaultId).drawnIcon.shapes[0].tag, 'rect', 'the last drawing replaced the previous one')
   assert.equal(fields(ICON.defaultId).drawnIcon.shapes.length, 1)
-  // Owner built-in pick (even the same built-in id as now) clears the drawing and the colour.
-  const currentBuiltIn = w.entry(ICON.defaultId).icon
-  const picked = await answer(() => w.service.setProjectIcon({ projectId: ICON.defaultId, icon: currentBuiltIn }))
+  const pick = (icon) => answer(() => w.service.setProjectIcon({ projectId: ICON.defaultId, icon }))
+  // Owner built-in pick over a drawing (even the same built-in id as now) clears the drawing and the colour and takes
+  // the next revision (5 -> 6).
+  const picked = await pick(w.entry(ICON.defaultId).icon)
   assert.equal(picked?.ok, true, 'same built-in pick: ' + json(picked))
-  assert.deepEqual([fields(ICON.defaultId).drawnIcon, fields(ICON.defaultId).iconColor], [null, null], 'same built-in id clears drawnIcon and iconColor')
-  assert.deepEqual([w.entry(ICON.defaultId).drawnIcon, w.entry(ICON.defaultId).iconColor], [null, null], 'view entry cleared')
-  assert.ok(fields(ICON.defaultId).iconRevision <= 5, 'revision is not increased past the last drawing by a pick')
+  assert.deepEqual(fields(ICON.defaultId), { drawnIcon: null, iconColor: null, iconRevision: 6 }, 'same built-in id clears drawnIcon and iconColor and advances the revision by one')
+  assert.deepEqual([w.entry(ICON.defaultId).drawnIcon, w.entry(ICON.defaultId).iconColor, w.entry(ICON.defaultId).iconRevision], [null, null, 6], 'view entry cleared at the advanced revision')
+  // A pick with no drawing left keeps the revision.
+  assert.equal((await pick(ICON.otherBuiltIn))?.ok, true)
+  assert.deepEqual(fields(ICON.defaultId), { drawnIcon: null, iconColor: null, iconRevision: 6 }, 'pick without a drawing keeps the revision')
   const after = accepted(await draw({ svg: svg() }), 'draw after pick')
-  assert.deepEqual([after.revision, after.color], [6, null], 'revision stays monotonic (never reset); colour not resurrected: ' + json(after))
-  accepted(await draw({ svg: svg(), color: 'blue' }), 'colour again')
-  const otherPick = await answer(() => w.service.setProjectIcon({ projectId: ICON.defaultId, icon: ICON.otherBuiltIn }))
+  assert.deepEqual([after.revision, after.color], [7, null], 'the next drawing takes clear + 1; colour not resurrected: ' + json(after))
+  assert.equal(accepted(await draw({ svg: svg(), color: 'blue' }), 'colour again').revision, 8)
+  const otherPick = await pick(ICON.builtIn)
   assert.equal(otherPick?.ok, true, json(otherPick))
-  assert.deepEqual([fields(ICON.defaultId).drawnIcon, fields(ICON.defaultId).iconColor, w.entry(ICON.defaultId).icon], [null, null, ICON.otherBuiltIn], 'a different built-in clears too')
-  assert.equal(accepted(await draw({ svg: svg() }), 'after second pick').revision, 8)
+  assert.deepEqual([fields(ICON.defaultId).drawnIcon, fields(ICON.defaultId).iconColor, fields(ICON.defaultId).iconRevision, w.entry(ICON.defaultId).icon], [null, null, 9, ICON.builtIn], 'a different built-in clears too, at the next revision')
+  assert.equal(accepted(await draw({ svg: svg() }), 'after second pick').revision, 10)
+})
+
+test('ICON-ST-02 a built-in pick on a Project that never had a drawing keeps iconRevision absent', async (t) => {
+  const { w } = await iconWorld(t)
+  const a = await newProject(w, 'pick never drawn')
+  for (const icon of [ICON.builtIn, ICON.otherBuiltIn]) {
+    const out = await answer(() => w.service.setProjectIcon({ projectId: a.id, icon }))
+    assert.equal(out?.ok, true, icon + ': ' + json(out))
+    const stored = w.stored(a.id)
+    assert.equal(stored.icon, icon)
+    assert.equal(Object.hasOwn(stored, 'iconRevision'), false, icon + ': iconRevision stays absent: ' + json(stored))
+    assert.deepEqual([stored.drawnIcon ?? null, stored.iconColor ?? null], [null, null])
+    assert.equal(w.entry(a.id).iconRevision, 0, 'view reads 0 when never set')
+  }
 })
 
 test('ICON-DT-03 permissions: Project role only its own bound Project; main only while it is the manager session; deletion claim forbidden', async (t) => {

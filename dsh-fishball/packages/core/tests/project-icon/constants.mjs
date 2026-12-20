@@ -31,8 +31,11 @@ export const ICON = Object.freeze({
   b: Object.freeze({ drawnIcon: Object.freeze({ viewBox: Object.freeze([0, 0, 32, 32]), shapes: Object.freeze([path, circle]) }), iconColor: null, iconRevision: 2 }),
   c: Object.freeze({ drawnIcon: Object.freeze({ viewBox: Object.freeze([-2, -2, 512, 512]), shapes: Object.freeze([path]) }), iconColor: 'violet', iconRevision: 3 }),
 })
-/** The offer's argument for a kept value: `{drawnIcon, iconColor, revision}` (revision = iconRevision) or null. */
-export const offered = (value) => (value === null ? null : { drawnIcon: value.drawnIcon, iconColor: value.iconColor ?? null, revision: value.iconRevision })
+/** The offer's argument for a kept value: `{drawnIcon, iconColor, revision}` (revision = iconRevision) or null; a versioned
+ * clear (drawnIcon null) is offered as `{drawnIcon: null, iconColor: null, revision}` (docs/project-icon.md "Clearing (versioned)"). */
+export const offered = (value) => (value === null ? null : { drawnIcon: value.drawnIcon ?? null, iconColor: value.drawnIcon ? value.iconColor ?? null : null, revision: value.iconRevision })
+/** The kept value of a versioned clear at revision `iconRevision`. */
+export const clearAt = (iconRevision) => ({ drawnIcon: null, iconColor: null, iconRevision })
 
 /** Test data and harness waits only. */
 export const FIXTURE = Object.freeze({

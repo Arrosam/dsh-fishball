@@ -12,11 +12,20 @@
  *   one answers ok and publishes nothing; a higher one replaces and publishes; null clears; a disconnect or the end of
  *   the contribution keeps it; the snapshot carries icons {[principalKey]: {drawnIcon, iconColor, revision}} and the
  *   event stream sends a frame only on a change;
+ * - transfer bounds (docs/project-icon.md "Transfer bounds"): each value ≤ 16384 characters; path segments (command
+ *   letters) plus polyline/polygon points ≤ 512 over the whole drawing; r width height rx ry stroke-width non-negative;
+ * - clearing (docs/project-icon.md "Clearing (versioned)", lead 2026-12-20, audit M2): the icon may also be a versioned
+ *   clear {drawnIcon: null, iconColor: null, revision} (iconColor exactly null, revision a safe integer ≥ 1, else
+ *   invalid-icon). Per principal: never set → any revision admitted; icon at r → a drawing below r stale, at r a no-op,
+ *   above r replaces; a versioned clear c ≤ r is stale, c > r removes the icon and afterwards admits only drawings above c
+ *   (a replay of the cleared icon is stale), the same clear again is a no-op, an older clear stale; an unversioned null at
+ *   r removes the icon but keeps r admissible (restart recovery), below r stale;
  * - the snapshot's hosted entry states `key`, its paired principal's key, null while unpaired.
  *
  * Techniques: EP and BVA over the icon (ICON-EP-02 valid classes and boundaries, ICON-EP-03 invalid classes); a decision
- * table over the call's revision against the stored one (ICON-DT-01); state transitions of one principal's icon with
- * the stream watched (ICON-ST-01), of two principals (ICON-ST-02) and across disconnect / contribution end (ICON-ST-03);
+ * table over the call's revision against the stored one (ICON-DT-01) and over a versioned clear against the stored
+ * state (ICON-DT-03); BVA of the drawing-wide segment/point cap and non-negative lengths (ICON-BVA-01); state transitions of one principal's icon with
+ * the stream watched (ICON-ST-01), of clearing (ICON-ST-04), of two principals (ICON-ST-02) and across disconnect / contribution end (ICON-ST-03);
  * a decision table of hosted.key (ICON-DT-02); the same tool through the real contribution service (ICON-UC-01).
  * Levels: unit over FakeHandover with a capturing register (cases.mjs `unit`), integration in contribWorld (world.mjs).
  */
@@ -51,10 +60,12 @@ export const ICON = Object.freeze({
   /** A d using every path command letter, numbers, signs, exponents, commas and spaces. */
   everyLetter: 'M0,0L1 1H2V2C1 1 2 2 3 3S4 4 5 5Q1 1 2 2T3 3A1 1 0 0 1 4 4Zm0 0l1 1h1v1c1 1 2 2 3 3s1 1 2 2q1 1 2 2t1 1a1 1 0 0 0 1 1z',
   numbers: Object.freeze({ exponent: '1e1', signedExponent: '-1.5E-1', plus: '+2' }),
-  /** Characters one attribute value may hold (lead, 2026-12-20), and polygon points of exactly that many and one more. */
+  /** Characters one attribute value may hold (lead, 2026-12-20). */
   maxValueChars: 16384,
-  pointsOf: (head) => head + ' 1,1'.repeat(4095),
-  pointsHead: Object.freeze({ atMax: '10,1', overMax: '100,1' }),
+  /** Path segments (command letters) plus polyline/polygon points over the whole drawing. */
+  maxPoints: 512,
+  /** Revisions of the clearing scenarios: icon A at 7, a versioned clear at 8, icon B at 9. */
+  clearing: Object.freeze({ below: 6, a: 7, clear: 8, b: 9 }),
   other: 'M2 2L22 22',
 })
 
@@ -73,6 +84,18 @@ export function shapeOf(tag, extra = {}) {
 export function iconOf(over = {}, drawn = {}) {
   const side = ICON.side.fixture
   return { drawnIcon: { viewBox: [0, 0, side, side], shapes: [shapeOf('path')], ...drawn }, iconColor: ICON.colors[0], revision: ICON.revision.first, ...over }
+}
+/** A versioned clear at `revision`. */
+const clearOf = (revision) => ({ drawnIcon: null, iconColor: null, revision })
+/** Polygon points: `n` pairs. */
+const pointsOf = (n) => Array.from({ length: n }, (_, i) => i + ',' + i).join(' ')
+/** A path d of `n` command letters (M then L…). */
+const dOf = (n) => 'M0 0' + ' L1 1'.repeat(n - 1)
+/** A polygon points value of exactly `chars` characters and three points: the first number padded with decimals. */
+function pointsOfLength(chars) {
+  const tail = ',1 2,2 3,3'
+  const head = '1.'
+  return head + '1'.repeat(chars - head.length - tail.length) + tail
 }
 /** The stored form the snapshot states: exactly {drawnIcon, iconColor, revision}. */
 const stored = ({ drawnIcon, iconColor, revision }) => ({ drawnIcon, iconColor, revision })
@@ -149,7 +172,12 @@ const VALID = Object.freeze([
   ['circle without cx and cy', iconOf({}, circleWith({ cx: undefined, cy: undefined }))],
   ['rect without x, y, rx and ry', iconOf({}, { shapes: [shapeOf('rect', { x: undefined, y: undefined, rx: undefined, ry: undefined })] })],
   ['line without any geometry', iconOf({}, { shapes: [shapeOf('line', { x1: undefined, y1: undefined, x2: undefined, y2: undefined })] })],
-  ['a value of exactly 16384 characters (upper bound)', iconOf({}, { shapes: [shapeOf('polygon', { points: ICON.pointsOf(ICON.pointsHead.atMax) })] })],
+  ['a value of exactly 16384 characters (upper bound), 3 points', iconOf({}, { shapes: [shapeOf('polygon', { points: pointsOfLength(ICON.maxValueChars) })] })],
+  ['512 polygon points (upper bound)', iconOf({}, { shapes: [shapeOf('polygon', { points: pointsOf(ICON.maxPoints) })] })],
+  ['a path d of 512 command letters (upper bound)', iconOf({}, pathWith({ d: dOf(ICON.maxPoints) }))],
+  ['256 path segments + 256 polyline points = 512 over the drawing', iconOf({}, { shapes: [shapeOf('path', { d: dOf(ICON.maxPoints / 2) }), shapeOf('polyline', { points: pointsOf(ICON.maxPoints / 2) })] })],
+  ...['stroke-width', 'r'].map((name) => [name + ' 0 (lower bound)', iconOf({}, circleWith({ [name]: '0' }))]),
+  ...['width', 'height', 'rx', 'ry'].map((name) => ['rect ' + name + ' 0 (lower bound)', iconOf({}, { shapes: [shapeOf('rect', { [name]: '0' })] })]),
 ])
 
 /** [label, icon] refused invalid-icon (from an empty store). */
@@ -183,7 +211,12 @@ const INVALID = Object.freeze([
   ['circle without r', iconOf({}, circleWith({ r: undefined }))],
   ['rect without width', iconOf({}, { shapes: [shapeOf('rect', { width: undefined })] })],
   ['rect without height', iconOf({}, { shapes: [shapeOf('rect', { height: undefined })] })],
-  ['a value of 16385 characters (above the upper bound)', iconOf({}, { shapes: [shapeOf('polygon', { points: ICON.pointsOf(ICON.pointsHead.overMax) })] })],
+  ['a value of 16385 characters (above the upper bound), 3 points', iconOf({}, { shapes: [shapeOf('polygon', { points: pointsOfLength(ICON.maxValueChars + 1) })] })],
+  ['513 polygon points (above the upper bound)', iconOf({}, { shapes: [shapeOf('polygon', { points: pointsOf(ICON.maxPoints + 1) })] })],
+  ['a path d of 513 command letters (above the upper bound)', iconOf({}, pathWith({ d: dOf(ICON.maxPoints + 1) }))],
+  ['256 path segments + 257 polyline points = 513 over the drawing', iconOf({}, { shapes: [shapeOf('path', { d: dOf(ICON.maxPoints / 2) }), shapeOf('polyline', { points: pointsOf(ICON.maxPoints / 2 + 1) })] })],
+  ...['stroke-width', 'r'].map((name) => [name + ' -1 (negative)', iconOf({}, circleWith({ [name]: '-1' }))]),
+  ...['width', 'height', 'rx', 'ry'].map((name) => ['rect ' + name + ' -1 (negative)', iconOf({}, { shapes: [shapeOf('rect', { [name]: '-1' })] })]),
   ['fill missing', iconOf({}, pathWith({ fill: undefined }))],
   ['stroke missing', iconOf({}, pathWith({ stroke: undefined }))],
   // attribute values
@@ -208,6 +241,14 @@ const INVALID = Object.freeze([
   ['revision MAX_SAFE_INTEGER + 1 (above the upper bound)', iconOf({ revision: ICON.revision.aboveMax })],
   ['revision a string', iconOf({ revision: '1' })],
   ['revision missing', (({ revision, ...rest }) => rest)(iconOf())],
+  // versioned clear: iconColor exactly null, revision a safe integer ≥ 1
+  ...ICON.colors.map((color) => ['versioned clear with iconColor ' + color, { ...clearOf(ICON.revision.first), iconColor: color }]),
+  ['versioned clear revision 0', clearOf(0)],
+  ['versioned clear revision -1', clearOf(-1)],
+  ['versioned clear revision 1.5', clearOf(1.5)],
+  ['versioned clear revision a string', clearOf('1')],
+  ['versioned clear revision MAX_SAFE_INTEGER + 1', clearOf(ICON.revision.aboveMax)],
+  ['versioned clear revision missing', { drawnIcon: null, iconColor: null }],
 ])
 
 export function registerIconCases(sdk) {
@@ -294,7 +335,7 @@ export function registerIconCases(sdk) {
     assert.deepEqual(iconsOf(w), { [P.key]: stored(r5) })
   })
 
-  row(sdk, 'ICON-ST-01', 'floor after a clear', 'r3 → null (cleared) → r2 refused stale, still cleared, no frame → r4 accepted (frame)', async (t) => {
+  row(sdk, 'ICON-ST-01', 'floor after a clear', 'r3 → null (cleared) → r2 refused stale, still cleared, no frame → r4 accepted (frame) (r3 itself stays admissible: ICON-ST-04 restart recovery)', async (t) => {
     const w = await unit(t, sdk)
     await accepted(w, P, iconOf({ revision: ICON.revision.third }))
     await accepted(w, P, null)
@@ -304,6 +345,92 @@ export function registerIconCases(sdk) {
     const r4 = iconOf({ revision: ICON.revision.third + 1 })
     await oneFrame(sse, w, () => accepted(w, P, r4), 'r4')
     assert.deepEqual(iconsOf(w), { [P.key]: stored(r4) })
+  })
+
+  // ICON-DT-03: a versioned clear against the stored state (icon A at 7).
+  const C = ICON.clearing
+  for (const [label, clear, answer] of [
+    ['clear below the icon (6 < 7)', C.below, ICON.code.stale],
+    ['clear at the icon (7 = 7)', C.a, ICON.code.stale],
+    ['clear above the icon (8 > 7)', C.clear, 'ok'],
+  ]) {
+    row(sdk, 'ICON-DT-03', label, `icon A@7, ${label} → ${answer}; ${answer === 'ok' ? 'the icon removed, exactly one frame' : 'A kept, no frame'}`, async (t) => {
+      const w = await unit(t, sdk)
+      const a = iconOf({ revision: C.a })
+      await accepted(w, P, a)
+      const sse = await streamed(w)
+      if (answer === 'ok') await oneFrame(sse, w, () => accepted(w, P, clearOf(clear)), label)
+      else await noFrame(sse, () => refused(w, P, clearOf(clear), answer))
+      assert.deepEqual(iconsOf(w), answer === 'ok' ? {} : { [P.key]: stored(a) })
+    })
+  }
+  for (const revision of [ICON.revision.first, ICON.revision.max]) {
+    row(sdk, 'ICON-DT-03', 'nothing stored, clear at ' + revision, `never set → a versioned clear at ${revision} → ok (any revision admitted); no icon stated`, async (t) => {
+      const w = await unit(t, sdk)
+      await accepted(w, P, clearOf(revision))
+      assert.deepEqual(iconsOf(w), {})
+    })
+  }
+
+  row(sdk, 'ICON-ST-04', 'replay after a versioned clear', 'A@7 → clear@8 (frame, no icon) → replay A@7 stale, no icon, no frame → B@9 ok (frame), B stated', async (t) => {
+    const w = await unit(t, sdk)
+    const a = iconOf({ revision: C.a })
+    await accepted(w, P, a)
+    const sse = await streamed(w)
+    await oneFrame(sse, w, () => accepted(w, P, clearOf(C.clear)), 'clear@8')
+    assert.deepEqual(iconsOf(w), {})
+    await noFrame(sse, () => refused(w, P, a, ICON.code.stale))
+    assert.deepEqual(iconsOf(w), {}, 'the replayed icon is not shown')
+    const b = iconOf({ revision: C.b, iconColor: ICON.colors[3] }, pathWith({ d: ICON.other }))
+    await oneFrame(sse, w, () => accepted(w, P, b), 'B@9')
+    assert.deepEqual(iconsOf(w), { [P.key]: stored(b) })
+  })
+
+  row(sdk, 'ICON-ST-04', 'floor of a versioned clear', 'A@7 → clear@8 → a drawing @7 stale, @8 stale (= c), the same clear@8 again ok without a frame → @9 ok (frame)', async (t) => {
+    const w = await unit(t, sdk)
+    await accepted(w, P, iconOf({ revision: C.a }))
+    await accepted(w, P, clearOf(C.clear))
+    const sse = await streamed(w)
+    for (const revision of [C.a, C.clear]) await noFrame(sse, () => refused(w, P, iconOf({ revision }, pathWith({ d: ICON.other })), ICON.code.stale))
+    await noFrame(sse, () => accepted(w, P, clearOf(C.clear)))
+    assert.deepEqual(iconsOf(w), {})
+    const next = iconOf({ revision: C.clear + 1 })
+    await oneFrame(sse, w, () => accepted(w, P, next), 'c + 1')
+    assert.deepEqual(iconsOf(w), { [P.key]: stored(next) })
+  })
+
+  row(sdk, 'ICON-ST-04', 'older clear after a newer one', 'A@7 → clear@9 → clear@8 stale (no frame) → a drawing @9 stale → @10 ok', async (t) => {
+    const w = await unit(t, sdk)
+    await accepted(w, P, iconOf({ revision: C.a }))
+    await accepted(w, P, clearOf(C.b))
+    const sse = await streamed(w)
+    await noFrame(sse, () => refused(w, P, clearOf(C.clear), ICON.code.stale))
+    await noFrame(sse, () => refused(w, P, iconOf({ revision: C.b }), ICON.code.stale))
+    assert.deepEqual(iconsOf(w), {})
+    const next = iconOf({ revision: C.b + 1 })
+    await oneFrame(sse, w, () => accepted(w, P, next), 'above the newer clear')
+    assert.deepEqual(iconsOf(w), { [P.key]: stored(next) })
+  })
+
+  row(sdk, 'ICON-ST-04', 'never set, then a clear', 'clear@8 with nothing stored → ok → a drawing @8 stale → @9 ok', async (t) => {
+    const w = await unit(t, sdk)
+    await accepted(w, P, clearOf(C.clear))
+    await refused(w, P, iconOf({ revision: C.clear }), ICON.code.stale)
+    const b = iconOf({ revision: C.b })
+    await accepted(w, P, b)
+    assert.deepEqual(iconsOf(w), { [P.key]: stored(b) })
+  })
+
+  row(sdk, 'ICON-ST-04', 'restart recovery after null', 'A@7 → null (frame, no icon) → a drawing @6 stale (no frame) → replay A@7 ok (frame), A stated again', async (t) => {
+    const w = await unit(t, sdk)
+    const a = iconOf({ revision: C.a })
+    await accepted(w, P, a)
+    const sse = await streamed(w)
+    await oneFrame(sse, w, () => accepted(w, P, null), 'null')
+    assert.deepEqual(iconsOf(w), {})
+    await noFrame(sse, () => refused(w, P, iconOf({ revision: C.below }), ICON.code.stale))
+    await oneFrame(sse, w, () => accepted(w, P, a), 'replay A@7')
+    assert.deepEqual(iconsOf(w), { [P.key]: stored(a) })
   })
 
   row(sdk, 'ICON-ST-02', 'two principals', 'P sets r5, Q sets r1 (not stale: its own) → both stated; Q\'s stale call and Q\'s null leave P\'s; P\'s null leaves Q\'s', async (t) => {

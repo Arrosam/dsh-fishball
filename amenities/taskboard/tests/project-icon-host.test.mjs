@@ -1,6 +1,7 @@
 // Main identity sync of the self-drawn icon (docs/project-icon.md "Main identity to core"), in the booted DSH world:
 // the board calls fishballInstance.mainIcon.set({drawnIcon, iconColor, iconRevision}) on attach and whenever
-// p_default's icon changes, null when main has no drawing (after a built-in pick), never again when unchanged; a core
+// p_default's icon changes, null when main never had a drawing, {drawnIcon: null, iconColor: null, iconRevision} after a
+// built-in pick clears one (docs/project-icon.md "Clearing (versioned)"), never again when unchanged; a core
 // without mainIcon still binds. Also the page frame's Project entry fields. Written from the requirements only.
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -44,7 +45,7 @@ async function nextSent(count, why) {
 const drawAsMain = (tb, args) => tb.call('tool', { sessionId: tb.manager, name: ICON.tool, args })
 const storedDefault = async (tb) => (await tb.storedBoard()).projects.find((p) => p.id === ICON.defaultId)
 
-test('ICON-HOST-ST-01 mainIcon.set: attach (null without a drawing), each change of p_default, null after a built-in pick, never for an unchanged value', { timeout: WAIT.testMs }, async () => {
+test('ICON-HOST-ST-01 mainIcon.set: attach (null without a drawing), each change of p_default, a versioned clear after a built-in pick, never for an unchanged value', { timeout: WAIT.testMs }, async () => {
   const tb = await iconWorld()
   const attached = await nextSent(0, 'on attach')
   assert.deepEqual(attached.map((e) => e.value), [null], 'attach with no drawing sends null once: ' + json(attached))
@@ -81,21 +82,26 @@ test('ICON-HOST-ST-01 mainIcon.set: attach (null without a drawing), each change
   await sleep(SYNC.settleMs)
   assert.equal(sent().length, count, 'unrelated Project changes send nothing: ' + json(sent().slice(count)))
 
-  // The owner's built-in pick clears main's drawing: null is sent once; a further pick (still no drawing) sends nothing.
+  // The owner's built-in pick clears main's drawing at the next revision (2 -> 3): the versioned clear is sent once;
+  // a further pick (still no drawing, revision kept) sends nothing.
   const picked = await iconRoute(tb, { projectId: ICON.defaultId, icon: ICON.builtIns[0] })
   assert.equal(picked.status, 200, picked.text)
   const cleared = await nextSent(count, 'after the built-in pick')
-  assert.equal(cleared.at(-1).value, null, 'null after a built-in pick: ' + json(cleared.at(-1)))
+  assert.equal(cleared.length, count + 1, 'one call for the clear: ' + json(cleared.slice(count)))
+  assert.deepEqual(cleared.at(-1).value, { drawnIcon: null, iconColor: null, iconRevision: 3 }, 'versioned clear after a built-in pick: ' + json(cleared.at(-1)))
+  assert.equal((await storedDefault(tb)).iconRevision, 3, 'the stored revision advanced with the clear')
   const afterPick = sent().length
   assert.equal((await iconRoute(tb, { projectId: ICON.defaultId, icon: ICON.builtIns[1] })).status, 200)
   await sleep(SYNC.settleMs)
-  assert.equal(sent().length, afterPick, 'unchanged (still null) is not resent: ' + json(sent().slice(afterPick)))
+  assert.equal(sent().length, afterPick, 'unchanged (still cleared) is not resent: ' + json(sent().slice(afterPick)))
+  assert.equal((await storedDefault(tb)).iconRevision, 3, 'a pick without a drawing keeps the revision')
 
-  // Drawing again after the pick: revision continues, colour was cleared.
+  // Drawing again after the pick: the revision continues at clear + 1, colour was cleared.
   const redraw = await drawAsMain(tb, { svg: svg() })
-  assert.deepEqual([redraw.value?.ok, redraw.value?.revision, redraw.value?.color], [true, 3, null], json(redraw))
+  assert.deepEqual([redraw.value?.ok, redraw.value?.revision, redraw.value?.color], [true, 4, null], json(redraw))
   const last = await nextSent(afterPick, 'after redrawing')
-  assert.deepEqual([last.at(-1).value?.iconRevision, last.at(-1).value?.iconColor], [3, null], json(last.at(-1)))
+  assert.deepEqual([last.at(-1).value?.iconRevision, last.at(-1).value?.iconColor], [4, null], json(last.at(-1)))
+  assert.ok(last.at(-1).value?.drawnIcon, 'the new drawing is sent: ' + json(last.at(-1)))
 })
 
 const plain = sharedWorld('tb-project-icon-no-main-icon')

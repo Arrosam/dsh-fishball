@@ -2,17 +2,19 @@
  * MAIN-ICON rows: `fishballInstance.mainIcon.set(value)` and core's status snapshot (the page stream's strip
  * frame source). Requirements (amenities/taskboard/docs/project-icon.md, contracts index.d.ts `MainIcon`):
  * value `{drawnIcon, iconColor, iconRevision}` or null; a malformed value is ignored (no change); a value
- * whose drawnIcon is null or absent is none (null); the snapshot's `mainIcon` is the latest value (null when
- * none); listeners are told only on an actual change.
+ * whose drawnIcon is null or absent is a versioned clear `{drawnIcon: null, iconColor: null, iconRevision}` when its
+ * iconRevision is a safe integer ≥ 1 (any colour dropped), none (null) without an iconRevision, and ignored with an
+ * invalid one ("Clearing (versioned)"); the snapshot's `mainIcon` is the latest value (null when none); listeners are
+ * told only on an actual change.
  *
  * Techniques: EP (value classes: null / valid / drawnIcon null or absent / malformed by each field), BVA
  * (iconRevision 0 | 1 | MAX_SAFE_INTEGER; viewBox length 3 | 4 | 5; viewBox numbers finite / NaN / Infinity),
- * ST (none → icon → same icon → other icon → none-by-null-drawnIcon → none → icon → null → null).
+ * ST (none → icon → same icon → other icon → versioned clear → equal clear → icon → null → null).
  * System level: one standalone Fishball DSH with core (world.mjs) shared by the rows of this file.
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { HARNESS, ICON, MAIN_ICON } from './constants.mjs'
+import { HARNESS, ICON, MAIN_ICON, clearAt } from './constants.mjs'
 import { iconWorld, quiet } from './world.mjs'
 
 const T = { timeout: HARNESS.boot + HARNESS.connectMs * 2 }
@@ -54,7 +56,7 @@ export function registerMainIconCases() {
     assert.equal(snap[MAIN_ICON.member], null)
   })
 
-  caseTest('MAIN-ICON-ST-01', 'none → icon → … → none', 'null → A (one emission, snapshot A) → an equal copy of A (no emission) → B (one) → {drawnIcon: null, iconColor, iconRevision} (none: one) → {iconColor, iconRevision} without drawnIcon (already none: no emission) → C (one) → null (one) → null (no emission); every emission carries the new value', T, async () => {
+  caseTest('MAIN-ICON-ST-01', 'none → icon → … → none', 'null → A (one emission, snapshot A) → an equal copy of A (no emission) → B (one) → {drawnIcon: null, iconColor, iconRevision: 4} (versioned clear {drawnIcon: null, iconColor: null, iconRevision: 4}: one) → {iconColor, iconRevision: 4} without drawnIcon (equal clear: no emission) → C (one) → null (one) → null (no emission); every emission carries the new value', T, async () => {
     const w = await world()
     await setAndSettle(w, null)
     await w.watch()
@@ -62,8 +64,8 @@ export function registerMainIconCases() {
       ['A', ICON.a, ICON.a, true],
       ['an equal copy of A', structuredClone(ICON.a), ICON.a, false],
       ['B', ICON.b, ICON.b, true],
-      ['drawnIcon null with a colour', { drawnIcon: null, iconColor: 'blue', iconRevision: 4 }, null, true],
-      ['drawnIcon absent with a colour', { iconColor: 'amber', iconRevision: 5 }, null, false],
+      ['drawnIcon null with a colour (versioned clear, colour dropped)', { drawnIcon: null, iconColor: 'blue', iconRevision: 4 }, clearAt(4), true],
+      ['drawnIcon absent with a colour, same revision (equal clear)', { iconColor: 'amber', iconRevision: 4 }, clearAt(4), false],
       ['C (viewBox size 512)', ICON.c, ICON.c, true],
       ['null', null, null, true],
       ['null again', null, null, false],
@@ -108,6 +110,46 @@ export function registerMainIconCases() {
     }
     await setAndSettle(w, null)
   })
+
+  // Versioned clear partitions (drawnIcon null | absent) × iconRevision boundaries (1 | MAX_SAFE_INTEGER) × colour given or not.
+  const CLEARS = Object.freeze([
+    ['drawnIcon null, revision 1', { drawnIcon: null, iconColor: null, iconRevision: 1 }, 1],
+    ['drawnIcon null with a colour, revision 6', { drawnIcon: null, iconColor: 'violet', iconRevision: 6 }, 6],
+    ['drawnIcon absent, revision MAX_SAFE_INTEGER', { iconRevision: Number.MAX_SAFE_INTEGER }, Number.MAX_SAFE_INTEGER],
+    ['drawnIcon absent with a colour, revision 9', { iconColor: 'mint', iconRevision: 9 }, 9],
+  ])
+  for (const [label, value, revision] of CLEARS) {
+    caseTest('MAIN-ICON-EP-05', label, 'from icon A, set(' + label + ') keeps the versioned clear {drawnIcon: null, iconColor: null, iconRevision: ' + revision + '} with one emission', T, async () => {
+      const w = await world()
+      await setAndSettle(w, ICON.a)
+      await w.watch()
+      await setAndSettle(w, value)
+      assert.deepEqual(await kept(w), clearAt(revision), 'snapshot mainIcon')
+      assert.deepEqual(await w.emits(), [clearAt(revision)], 'one emission carrying the clear')
+      await setAndSettle(w, null)
+    })
+  }
+
+  caseTest('MAIN-ICON-EP-06', 'clear without a revision', 'from icon A, set({drawnIcon: null}) with no iconRevision is none: snapshot null, one emission (null)', T, async () => {
+    const w = await world()
+    await setAndSettle(w, ICON.a)
+    await w.watch()
+    await setAndSettle(w, { drawnIcon: null })
+    assert.equal(await kept(w), null)
+    assert.deepEqual(await w.emits(), [null])
+  })
+
+  for (const [label, iconRevision] of [['0', 0], ['-1', -1], ['1.5', 1.5], ["'2'", '2']]) for (const [priorLabel, prior] of [['icon A', ICON.a], ['a versioned clear at 3', clearAt(3)]]) {
+    caseTest('MAIN-ICON-EP-07', 'clear with iconRevision ' + label + ' from ' + priorLabel, 'from ' + priorLabel + ', set({drawnIcon: null, iconRevision: ' + label + '}) is ignored: the previous value is kept, nothing emitted', T, async () => {
+      const w = await world()
+      await setAndSettle(w, prior)
+      await w.watch()
+      await setAndSettle(w, { drawnIcon: null, iconColor: null, iconRevision })
+      assert.deepEqual(await kept(w), prior, 'the kept value changed')
+      assert.deepEqual(await w.emits(), [], 'an invalid clear was emitted')
+      await setAndSettle(w, null)
+    })
+  }
 
   for (const [label, value] of MALFORMED) {
     caseTest('MAIN-ICON-EP-04', label, 'from icon A, set(' + label + ') does not throw, leaves the snapshot A and emits nothing', T, async () => {
