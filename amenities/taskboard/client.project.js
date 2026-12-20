@@ -11,7 +11,7 @@ window.__ModuleLoader__.load({
   factory() {
     function part({
       React, h, ui, BOARD, S, HOOK, request, classes, sendable, overChars, button, iconButton, native, Notice, marked, useDialogFocus,
-      ProjectIcon, projectIconOf, projectStateOf, canOpenProjectSession, openProjectSessionOf, projectOpenError,
+      ProjectIcon, projectIconOf, projectStateOf, canOpenProjectSession, projectOpenLine,
     }) {
       const { IconArchiveOutlineRegular, IconChevronDownOutlineRegular, IconTrashOutlineRegular } = ui
       /** The three required brief fields for a legacy Project's Start with brief form. */
@@ -49,11 +49,15 @@ window.__ModuleLoader__.load({
           setBusy(false)
           const ok = result.status === BOARD.http.ok && result.body?.ok === true
           if (ok) { setOutcome(undefined); req.after?.(); return { ok: true, result } }
-          setOutcome({ ...projectFailure(t, result, req.stale), retry: () => { void send(req) } })
+          // A request may name its own retry button (`retryLabel`/`retryAction`): it stays on every retry's failure.
+          setOutcome({ ...projectFailure(t, result, req.stale), retry: () => { void send(req) }, retryLabel: req.retryLabel, retryAction: req.retryAction })
           return { ok: false, result }
         }
         return { busy, outcome, send, say: setOutcome, clear: () => setOutcome(undefined) }
       }
+
+      /** A start-failed Project's Retry start request (POST project/start with its id only); `extra` adds `after` or a retry label. */
+      const projectStartRequest = (projectId, extra) => ({ path: BOARD.route.projectStart, payload: { projectId }, ...extra })
 
       /** The Project header's (and Home tiles') failure/retry line; `outcome.retryLabel`/`retryAction` name a retry other than the failed write's own. */
       const ProjectLine = ({ t, outcome, disabled }) => (outcome
@@ -81,9 +85,9 @@ window.__ModuleLoader__.load({
       }
 
       /** The six built-in Project icons, under the Project page's avatar (Home tiles only enter their Project). */
-      function ProjectIconPicker({ t, project, pickerId, busy, onChoose, className }) {
+      function ProjectIconPicker({ t, project, pickerId, busy, onChoose }) {
         const iconId = projectIconOf(project.icon)
-        return h('div', { id: pickerId, className: classes(S.projectPicker, S.enter, className), role: 'group', 'aria-label': t('projectIconPicker'), [HOOK.projectPicker]: true },
+        return h('div', { id: pickerId, className: classes(S.projectPicker, S.enter), role: 'group', 'aria-label': t('projectIconPicker'), [HOOK.projectPicker]: true },
           h('span', { className: S.subheading }, t('projectIconPicker')),
           h('div', { className: S.projectOptions }, BOARD.projectIcons.ids.map((id) => native({
             key: id, className: S.projectOption, 'aria-label': t('projectIconOption', { name: t('projectIcon.' + id) }),
@@ -194,13 +198,13 @@ window.__ModuleLoader__.load({
         const openSession = async () => {
           if (opening) return
           setOpening(true)
-          const result = await openProjectSessionOf(project, page)
+          const line = await projectOpenLine(t, project, page)
           setOpening(false)
-          if (result.ok) write.clear()
-          else write.say({ text: projectOpenError(t, result), error: true, retry: () => { void openSession() } })
+          if (line) write.say({ ...line, retry: () => { void openSession() } })
+          else write.clear()
         }
         const retryStart = async () => {
-          await write.send({ path: BOARD.route.projectStart, payload: { projectId: project.id }, after: () => { titleRef.current?.focus?.({ preventScroll: true }) } })
+          await write.send(projectStartRequest(project.id, { after: () => { titleRef.current?.focus?.({ preventScroll: true }) } }))
         }
         const submitBrief = async (event) => {
           event?.preventDefault?.()
@@ -326,7 +330,7 @@ window.__ModuleLoader__.load({
           archiveOpen ? h(ArchiveDialog, { t, project, titleId: archiveTitleId, busy: write.busy, onConfirm: () => { void confirmArchive() }, onCancel: () => setArchiveOpen(false) }) : null)
       }
 
-      return { ProjectHeader, ProjectIconPicker, ProjectLine, useProjectWrite, useProjectIconPicker }
+      return { ProjectHeader, ProjectLine, useProjectWrite, projectStartRequest }
     }
     return { part }
   },

@@ -369,7 +369,7 @@ window.__ModuleLoader__.load({
         `.${S.dialogText}{margin:0;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-secondary)}`,
         `.${S.archiveHead}{color:var(--dsw-alias-label-secondary)}`,
         // Home Project tiles: each list item holds only its one tile button (no shortcut or icon overlay, no reserved end space).
-        `li.${S.tileWrap}{position:relative;display:grid;min-width:0}`,
+        `li.${S.tileWrap}{display:grid;min-width:0}`,
         `.${S.tileArchived} .${S.tileHead} strong{color:var(--dsw-alias-label-secondary)}`,
         `.${S.archivedSection}{display:grid;gap:6px;min-width:0}`,
         `.${S.archivedToggle}{align-self:flex-start;display:inline-flex;align-items:center;gap:4px;padding:3px 6px;border:0;border-radius:var(--dsw-radius-xs);background:none;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-strong-12);cursor:pointer}`,

@@ -10,11 +10,11 @@ window.__ModuleLoader__.load({
       React, h, ui, BOARD, en, zh, S, HOOK, css, list, marked, request, useLanguage, useWrite, isOpen, openOf, statuses,
       openStatusesOf, statusText, classes, joinText, countLabel, button, iconButton, native, Notice, Empty,
       Section, Fish, SessionList, runningOf, liveState, countText, tallyText, ProjectIcon, canOpenProjectSession,
-      openProjectSessionOf, projectOpenError, projectStateOf, chevron, disclosure, Root, createFeed,
+      projectOpenLine, projectStateOf, chevron, disclosure, Root, createFeed,
       useFeed, Corner, Screen, BoardPane, usePlaces, FlowIcon, TaskFlow, ProcedureLibrary, draftOf,
       ProcedureEditorScreen, needsOf, taskDecision, useQuote, Summary, StatusSections, FolderRows,
       ProjectDeleteDialog, useProjectDelete, ProjectHeader,
-      useProjectWrite, ProjectLine,
+      useProjectWrite, ProjectLine, projectStartRequest,
     }) {
       const { IconChecklistOutlineRegular, IconCloseOutlineRegular, IconSettingsOutlineRegular } = ui
       /** All statuses' total in a computed counts object. */
@@ -299,12 +299,24 @@ window.__ModuleLoader__.load({
         // second press (or Enter then Space) never starts a second lookup.
         const entry = useProjectWrite(t)
         const entering = React.useRef(false)
+        // The Project and state a refusal line speaks of: once a live frame moves that Project on (Starting became
+        // Active, a retried start began), the line no longer holds and goes.
+        const refusedFor = React.useRef(null)
+        React.useEffect(() => {
+          const refused = refusedFor.current
+          if (!refused) return
+          const project = list(board.projects).find((item) => item.id === refused.id)
+          if (projectStateOf(project, board.defaultProjectId) === refused.state) return
+          refusedFor.current = null
+          entry.clear()
+        }, [board.projects])
         // A move leaves the place's filter, pending action and (unless it reports one) outcome line behind.
         const places = usePlaces({
           t, forest, root,
           onMove: ({ located, keepOutcome }) => {
             if (located) setHomeFilter(undefined)
             setPending(undefined)
+            refusedFor.current = null
             entry.clear()
             if (!keepOutcome) write.clear()
           },
@@ -379,11 +391,11 @@ window.__ModuleLoader__.load({
          * Why a tile's Project session cannot be entered now, per its state (never created here: the design's
          * "prompt, do not start"): Starting waits; Start failed offers the Project page's own Retry start.
          */
-        const ENTRY_REFUSAL = {
+        const entryRefusal = {
           [BOARD.projectState.starting]: (project) => ({ text: t('enterStarting', { name: project.name }) }),
           [BOARD.projectState.startFailed]: (project) => ({
             text: t('enterStartFailed', { name: project.name }), error: true, retryLabel: 'retryStart', retryAction: BOARD.action.retryStart,
-            retry: () => { void entry.send({ path: BOARD.route.projectStart, payload: { projectId: project.id } }) },
+            retry: () => { void entry.send(projectStartRequest(project.id, { retryLabel: 'retryStart', retryAction: BOARD.action.retryStart })) },
           }),
         }
         /**
@@ -395,14 +407,17 @@ window.__ModuleLoader__.load({
           if (project.archived === true || project.id === board.defaultProjectId) return visit({ at: project.id })
           if (entering.current || entry.busy) return undefined
           if (!canOpenProjectSession(project, board.defaultProjectId)) {
-            const refusal = ENTRY_REFUSAL[projectStateOf(project, board.defaultProjectId)]
+            const state = projectStateOf(project, board.defaultProjectId)
+            const refusal = entryRefusal[state]
+            refusedFor.current = { id: project.id, state }
             return entry.say(refusal ? refusal(project) : { text: t('enterUnavailable', { name: project.name }), error: true })
           }
+          refusedFor.current = null
           entering.current = true
           try {
-            const result = await openProjectSessionOf(project, page)
-            if (result.ok) entry.clear()
-            else entry.say({ text: projectOpenError(t, result), error: true })
+            const line = await projectOpenLine(t, project, page)
+            if (line) entry.say(line)
+            else entry.clear()
           } finally { entering.current = false }
           return undefined
         }

@@ -141,6 +141,11 @@ window.__ModuleLoader__.load({
       const projectOpenError = (t, result) => (typeof result?.code === 'string' && result.code !== ''
         ? t('refused', { code: result.code.toLowerCase(), hint: result.hint ?? '' })
         : t('openProjectUnavailable'))
+      /** Open a Project's session (`openProjectSessionOf`); answers its failure line, or undefined once it opened. Never rejects. */
+      const projectOpenLine = async (t, project, page) => {
+        const result = await openProjectSessionOf(project, page).catch(() => ({ ok: false }))
+        return result.ok ? undefined : { text: projectOpenError(t, result), error: true }
+      }
       const button = (label, onClick, props) => h(Button, { ...BOARD.button, onClick, ...props }, label)
       const iconButton = (label, Icon, onClick, extra) => h(Tooltip, { ...BOARD.tooltip, label }, h(Button, { ...BOARD.button, 'aria-label': label, onClick, ...extra }, h(Icon, { size: BOARD.icon })))
       /** One of the view's own native buttons (DSH's Button is `button`). */
@@ -354,7 +359,7 @@ window.__ModuleLoader__.load({
       return {
         statuses, list, request, useLanguage, outcomeOf, useWrite, isOpen, openOf, isCompleted, openStatusesOf, vocabText,
         statusText, plural, reducedMotion, classes, joinText, countLabel, projectTarget, projectIconOf, ProjectIcon, projectStateOf,
-        canOpenProjectSession, openProjectSessionOf, projectOpenError, button, iconButton, native, chevron, disclosure,
+        canOpenProjectSession, openProjectSessionOf, projectOpenError, projectOpenLine, button, iconButton, native, chevron, disclosure,
         Chip, QuoteGlyph, PRESENCE, usePresence, presenceClass, Collapse, Notice, Empty, Section, Fish, codePoints, overChars, sendable,
         SessionList, wakeText, runningOf, liveState, countText, tallyText, Glyph, glyphIcon, DeleteDialog, useDialogFocus, marked, attr, Root,
         FolderIcon, FolderSection, FolderRow, createFeed, useFeed,

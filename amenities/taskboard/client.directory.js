@@ -324,7 +324,10 @@ window.__ModuleLoader__.load({
         const restore = React.useRef(undefined)
         // The open folder's ancestors as last drawn: if it is deleted, the view moves to the nearest survivor.
         const trail = React.useRef([])
-        const here = location === BOARD.home || forest.byId.has(location) ? location : trail.current.findLast((ancestor) => forest.byId.has(ancestor)) ?? root
+        // A place outside the root's scope (a Project root deleted from its own page moves to its parent) is never
+        // shown: the board falls back to the nearest surviving in-scope level, else its root.
+        const inScope = (at) => (root === BOARD.home ? at === BOARD.home || forest.byId.has(at) : forest.byId.has(at) && forest.path(at).some((level) => level.id === root))
+        const here = inScope(location) ? location : trail.current.findLast(inScope) ?? root
         /** The levels from the root to Project `at` (none for Home); a place outside a Project root is the root itself. */
         const levelsTo = (at) => {
           const levels = at === BOARD.home ? [] : forest.path(at)
