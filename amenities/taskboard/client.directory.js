@@ -326,6 +326,8 @@ window.__ModuleLoader__.load({
         const trail = React.useRef([])
         // A place outside the root's scope (a Project root deleted from its own page moves to its parent) is never
         // shown: the board falls back to the nearest surviving in-scope level, else its root.
+        // The one scope rule of this board: every screen that keeps a location of its own (the procedure library, its
+        // editor, a task's flow) asks this, so a live move of a Project under another root leaves none of them behind.
         const inScope = (at) => (root === BOARD.home ? at === BOARD.home || forest.byId.has(at) : forest.byId.has(at) && forest.path(at).some((level) => level.id === root))
         const here = inScope(location) ? location : trail.current.findLast(inScope) ?? root
         /** The levels from the root to Project `at` (none for Home); a place outside a Project root is the root itself. */
@@ -364,7 +366,7 @@ window.__ModuleLoader__.load({
           ...levelsTo(at).map((project) => ({ key: project.id, name: project.name, onOpen: () => visit({ at: project.id, back: true }) })),
         ]
         const scrollport = { ref: pane, rootRef: scrollRoot, place: placeOf(screen, here), restore, active: screen === BOARD.screen.board, heading }
-        return { screen, here, root, path, moved, moves, visit, go, trailTo, scrollport }
+        return { screen, here, root, path, moved, moves, visit, go, trailTo, inScope, scrollport }
       }
       return { Corner, Screen, BoardPane, usePlaces }
     }

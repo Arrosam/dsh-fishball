@@ -121,16 +121,22 @@ window.__ModuleLoader__.load({
       }
       /** Whether a Project has a bound active Project session that can be opened (never Default, archived or legacy). */
       const canOpenProjectSession = (project, defaultProjectId) => Boolean(project) && project.id !== defaultProjectId && project.archived !== true && project.projectSessionStatus === BOARD.projectState.active
+      /** Whether `value` is a usable id: a string with something besides whitespace (null, undefined and "" are not). */
+      const nonblank = (value) => typeof value === 'string' && value.trim() !== ''
       /**
        * Verified Project-session lookup then page open: GET the owner route by Project id, validate its answer names
        * the same Project and a non-blank session id, then hand only that approved target to fishballPageView.
        * Never opens an id from model text or falls back to main. Returns `{ ok, code?, hint? }` for the caller's line.
+       * `isCurrent` is asked once the lookup answers and before the page is asked to switch: the owner may have
+       * moved on during the wait (the page's own selection generation only starts at the switch), and a superseded
+       * lookup then switches nothing and answers `{ ok: false, stale: true }`.
        */
-      async function openProjectSessionOf(project, page) {
+      async function openProjectSessionOf(project, page, isCurrent = () => true) {
         const path = BOARD.route.projectSession + BOARD.projectSessionQuery + encodeURIComponent(project.id)
         const { status, body } = await request(path)
+        if (!isCurrent()) return { ok: false, stale: true }
         const sessionId = body?.sessionId
-        const valid = status === BOARD.http.ok && body?.ok === true && body.projectId === project.id && typeof sessionId === 'string' && sessionId.trim() !== ''
+        const valid = status === BOARD.http.ok && body?.ok === true && body.projectId === project.id && nonblank(sessionId)
         if (!valid) return { ok: false, ...(typeof body?.code === 'string' ? { code: body.code, hint: body.hint } : {}) }
         let opened
         try { opened = page?.get?.(BOARD.pageView.client)?.openProjectSession?.({ projectId: project.id, sessionId, name: project.name, icon: project.icon }) } catch { opened = false }
@@ -141,10 +147,10 @@ window.__ModuleLoader__.load({
       const projectOpenError = (t, result) => (typeof result?.code === 'string' && result.code !== ''
         ? t('refused', { code: result.code.toLowerCase(), hint: result.hint ?? '' })
         : t('openProjectUnavailable'))
-      /** Open a Project's session (`openProjectSessionOf`); answers its failure line, or undefined once it opened. Never rejects. */
-      const projectOpenLine = async (t, project, page) => {
-        const result = await openProjectSessionOf(project, page).catch(() => ({ ok: false }))
-        return result.ok ? undefined : { text: projectOpenError(t, result), error: true }
+      /** Open a Project's session (`openProjectSessionOf`); answers its failure line, or undefined once it opened or was superseded. Never rejects. */
+      const projectOpenLine = async (t, project, page, isCurrent) => {
+        const result = await openProjectSessionOf(project, page, isCurrent).catch(() => ({ ok: false }))
+        return result.ok || result.stale ? undefined : { text: projectOpenError(t, result), error: true }
       }
       const button = (label, onClick, props) => h(Button, { ...BOARD.button, onClick, ...props }, label)
       const iconButton = (label, Icon, onClick, extra) => h(Tooltip, { ...BOARD.tooltip, label }, h(Button, { ...BOARD.button, 'aria-label': label, onClick, ...extra }, h(Icon, { size: BOARD.icon })))
@@ -357,7 +363,7 @@ window.__ModuleLoader__.load({
       }
       const useFeed = (feed) => React.useSyncExternalStore(feed.subscribe, feed.get)
       return {
-        statuses, list, request, useLanguage, outcomeOf, useWrite, isOpen, openOf, isCompleted, openStatusesOf, vocabText,
+        statuses, list, nonblank, request, useLanguage, outcomeOf, useWrite, isOpen, openOf, isCompleted, openStatusesOf, vocabText,
         statusText, plural, reducedMotion, classes, joinText, countLabel, projectTarget, projectIconOf, ProjectIcon, projectStateOf,
         canOpenProjectSession, openProjectSessionOf, projectOpenError, projectOpenLine, button, iconButton, native, chevron, disclosure,
         Chip, QuoteGlyph, PRESENCE, usePresence, presenceClass, Collapse, Notice, Empty, Section, Fish, codePoints, overChars, sendable,

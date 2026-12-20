@@ -7,14 +7,14 @@ window.__ModuleLoader__.load({
   chunk: 'client.board.js',
   factory() {
     function part({
-      React, h, ui, BOARD, en, zh, S, HOOK, css, list, marked, request, useLanguage, useWrite, isOpen, openOf, statuses,
+      React, h, ui, BOARD, en, zh, S, HOOK, css, list, nonblank, marked, request, useLanguage, useWrite, isOpen, openOf, statuses,
       openStatusesOf, statusText, classes, joinText, countLabel, button, iconButton, native, Notice, Empty,
       Section, Fish, SessionList, runningOf, liveState, countText, tallyText, ProjectIcon, canOpenProjectSession,
       projectOpenLine, projectStateOf, chevron, disclosure, Root, createFeed,
       useFeed, Corner, Screen, BoardPane, usePlaces, FlowIcon, TaskFlow, ProcedureLibrary, draftOf,
       ProcedureEditorScreen, needsOf, taskDecision, useQuote, Summary, StatusSections, FolderRows,
       ProjectDeleteDialog, useProjectDelete, ProjectHeader,
-      useProjectWrite, ProjectLine, projectStartRequest,
+        useProjectWrite, ProjectLine, retryStartOutcome,
     }) {
       const { IconChecklistOutlineRegular, IconCloseOutlineRegular, IconSettingsOutlineRegular } = ui
       /** All statuses' total in a computed counts object. */
@@ -313,6 +313,12 @@ window.__ModuleLoader__.load({
         // second press (or Enter then Space) never starts a second lookup.
         const entry = useProjectWrite(t)
         const entering = React.useRef(false)
+        // Each tile entry's attempt number: any board move (an archived tile, a row's path, a screen), Default's press
+        // and unmount (leaving the page or switching session remounts the tab) supersede it, and its lookup is checked
+        // against it before the page is asked to switch, so a slow answer never overrides the owner's later choice.
+        const entryAttempt = React.useRef(0)
+        const dropEntry = () => { entryAttempt.current += 1; entering.current = false }
+        React.useEffect(() => () => dropEntry(), [])
         // The Project and state a refusal line speaks of: once a live frame moves that Project on (Starting became
         // Active, a retried start began), the line no longer holds and goes.
         const refusedFor = React.useRef(null)
@@ -331,11 +337,12 @@ window.__ModuleLoader__.load({
             if (located) setHomeFilter(undefined)
             setPending(undefined)
             refusedFor.current = null
+            dropEntry()
             entry.clear()
             if (!keepOutcome) write.clear()
           },
         })
-        const { screen, here, visit, go, trailTo } = places
+        const { screen, here, visit, go, trailTo, inScope } = places
         const hereProject = forest.byId.get(here)
         const hereArchived = hereProject?.archived === true
         // Focus belongs to the owner opening Drop, not a later live regroup that remounts its card.
@@ -348,6 +355,19 @@ window.__ModuleLoader__.load({
         const { quote, quoteProject, tip } = useQuote({ t, write, inputActions, rootRef: places.scrollport.rootRef })
         const deletion = useProjectDelete({ t, write, forest, places, titleId: id + '-delete' })
         const lines = [lost ? { text: closed ? t('closed') : t('lost') } : null, write.outcome ? { text: write.outcome.text, error: write.outcome.error } : null]
+        // The procedure screens' location, kept while it is in this board's scope (`inScope`); a deleted Project, or one
+        // a live update moved under another root, falls back to the board's root (Home's library on main, the root
+        // Project's on a Project session), so New never lands in a scope it does not name.
+        const libraryInScope = inScope(procedureScope)
+        const libraryScope = libraryInScope ? procedureScope : places.root
+        // An open draft whose library left the scope is closed explicitly, never edited there or dropped in silence:
+        // the editor returns to the root's library with a line saying the draft was not saved.
+        React.useLayoutEffect(() => {
+          if (screen !== BOARD.screen.editor || !draft || libraryInScope) return
+          setDraft(undefined)
+          visit({ name: BOARD.screen.procedures, back: true, keepOutcome: true })
+          write.say({ text: t('draftLeftScope'), error: true })
+        }, [screen, draft, libraryInScope])
         // Each screen is keyed by its name (a board place by its place), so switching remounts its frame, which
         // enters, and its heading takes the focus.
         const framed = (content) => h(BoardPane, { ...places.scrollport, board, project: here, lost, recovered }, content, tip)
@@ -355,18 +375,17 @@ window.__ModuleLoader__.load({
         const child = (to, trail) => ({ t, back: { label: t('back'), onClick: () => go(to, true) }, trail, focus: true, lines })
         if (screen === BOARD.screen.settings) return framed(h(Settings, { key: screen, t, board, write, frame: child(BOARD.screen.board, trailTo(BOARD.home)) }))
         const openDraft = (item) => { setDraft(draftOf(item)); go(BOARD.screen.editor) }
-        // A deleted Project's library falls back to Home's, so New never lands in a scope it does not name.
-        const libraryScope = procedureScope === BOARD.home || forest.byId.has(procedureScope) ? procedureScope : BOARD.home
         const libraryTitle = t(libraryScope === BOARD.home ? 'globalProcedures' : 'procedures')
         if (screen === BOARD.screen.procedures) {
           return framed(h(ProcedureLibrary, { key: screen, t, board, forest, scope: libraryScope, title: libraryTitle, open: openDraft, frame: child(BOARD.screen.board, trailTo(libraryScope)) }))
         }
-        if (screen === BOARD.screen.editor && draft) {
+        if (screen === BOARD.screen.editor && draft && libraryInScope) {
           const frame = child(BOARD.screen.procedures, [...trailTo(libraryScope), { key: BOARD.screen.procedures, name: libraryTitle, onOpen: () => go(BOARD.screen.procedures, true) }])
           // A finished library write returns to the list with its outcome line.
           return framed(h(ProcedureEditorScreen, { key: screen, t, board, draft, setDraft, write, frame, titleId: id + '-delete-procedure', done: (result) => { go(BOARD.screen.procedures, true); write.say(result) } }))
         }
-        const flowTask = board.tasks.find((task) => task.id === flowTaskId)
+        // A task's flow shows only while its Project is in this board's scope; otherwise the board place shows, as for a deleted task.
+        const flowTask = board.tasks.find((task) => task.id === flowTaskId && inScope(task.project_id))
         if (screen === BOARD.screen.flow && flowTask?.procedure) return framed(h(TaskFlow, { key: screen, t, task: flowTask, frame: child(BOARD.screen.board, trailTo(flowTask.project_id)) }))
         /** One owner write, its line naming the task (or `title`, a step's name), with the write's own `fields`. Answers whether it was done. */
         const act = async (kind, task, fields = {}, title = task.title) => {
@@ -387,8 +406,7 @@ window.__ModuleLoader__.load({
           void request(path).then(({ status, body }) => {
             if (reportAttempt.current !== attempt) return
             const sessionId = body?.sessionId
-            const valid = status === BOARD.http.ok && body?.ok === true && body.taskId === task.id
-              && typeof sessionId === 'string' && sessionId.trim() !== ''
+            const valid = status === BOARD.http.ok && body?.ok === true && body.taskId === task.id && nonblank(sessionId)
             const refuse = () => { if (reportAttempt.current === attempt) write.say({ text: t('openTaskUnavailable'), error: true }) }
             let opened = false
             if (valid) {
@@ -407,10 +425,7 @@ window.__ModuleLoader__.load({
          */
         const entryRefusal = {
           [BOARD.projectState.starting]: (project) => ({ text: t('enterStarting', { name: project.name }) }),
-          [BOARD.projectState.startFailed]: (project) => ({
-            text: t('enterStartFailed', { name: project.name }), error: true, retryLabel: 'retryStart', retryAction: BOARD.action.retryStart,
-            retry: () => { void entry.send(projectStartRequest(project.id, { retryLabel: 'retryStart', retryAction: BOARD.action.retryStart })) },
-          }),
+          [BOARD.projectState.startFailed]: (project) => ({ text: t('enterStartFailed', { name: project.name }), error: true, ...retryStartOutcome(entry, project.id) }),
         }
         /**
          * A top tile's press: an archived Project opens its read-only board place; Default is main's own root, where
@@ -423,6 +438,7 @@ window.__ModuleLoader__.load({
         const enterProject = async (project) => {
           if (project.archived === true) return visit({ at: project.id })
           if (project.id === board.defaultProjectId) {
+            dropEntry()
             entry.clear()
             return undefined
           }
@@ -434,12 +450,15 @@ window.__ModuleLoader__.load({
             return entry.say(refusal ? refusal(project) : { text: t('enterUnavailable', { name: project.name }), error: true })
           }
           refusedFor.current = null
+          const attempt = ++entryAttempt.current
+          const current = () => entryAttempt.current === attempt
           entering.current = true
           try {
-            const line = await projectOpenLine(t, project, page)
+            const line = await projectOpenLine(t, project, page, current)
+            if (!current()) return undefined
             if (line) entry.say(line)
             else entry.clear()
-          } finally { entering.current = false }
+          } finally { if (current()) entering.current = false }
           return undefined
         }
         const view = {
@@ -496,8 +515,12 @@ window.__ModuleLoader__.load({
        * Project's card, Default's included; a Project on that Project's own bound Project session (never Default: it
        * has no Project session of its own); undefined anywhere else.
        */
-      const boardRootOf = (board, sessionId) => (sessionId === board.managerSessionId ? BOARD.home
-        : list(board.projects).find((project) => project.id !== board.defaultProjectId && typeof project.projectSessionId === 'string' && project.projectSessionId === sessionId)?.id)
+      const boardRootOf = (board, sessionId) => {
+        // A blank or missing id never matches: two absent ids (null === null) must not make a session main or a Project's.
+        if (!nonblank(sessionId)) return undefined
+        if (sessionId === board.managerSessionId) return BOARD.home
+        return list(board.projects).find((project) => project.id !== board.defaultProjectId && project.projectSessionId === sessionId)?.id
+      }
 
       /** The tab on one session: the board on main and on a Project session (rooted at its Project), a short note on any other (no board data there). */
       const makeTab = (ctx, feed, t) => function TaskboardTab({ sessionId, inputActions }) {

@@ -58,6 +58,13 @@ window.__ModuleLoader__.load({
 
       /** A start-failed Project's Retry start request (POST project/start with its id only); `extra` adds `after` or a retry label. */
       const projectStartRequest = (projectId, extra) => ({ path: BOARD.route.projectStart, payload: { projectId }, ...extra })
+      /**
+       * The Retry start button of a line raised away from the Project header (a Home tile's Start failed line): one
+       * config for the line that offers it and for the request it retries, so a failed retry keeps the same button.
+       */
+      const RETRY_START = Object.freeze({ retryLabel: 'retryStart', retryAction: BOARD.action.retryStart })
+      /** That line's retry: the Project's Retry start request wearing RETRY_START, sent through `write`. */
+      const retryStartOutcome = (write, projectId) => ({ ...RETRY_START, retry: () => { void write.send(projectStartRequest(projectId, RETRY_START)) } })
 
       /** The Project header's (and Home tiles') failure/retry line; `outcome.retryLabel`/`retryAction` name a retry other than the failed write's own. */
       const ProjectLine = ({ t, outcome, disabled }) => (outcome
@@ -330,7 +337,7 @@ window.__ModuleLoader__.load({
           archiveOpen ? h(ArchiveDialog, { t, project, titleId: archiveTitleId, busy: write.busy, onConfirm: () => { void confirmArchive() }, onCancel: () => setArchiveOpen(false) }) : null)
       }
 
-      return { ProjectHeader, ProjectLine, useProjectWrite, projectStartRequest }
+      return { ProjectHeader, ProjectLine, useProjectWrite, projectStartRequest, retryStartOutcome }
     }
     return { part }
   },
