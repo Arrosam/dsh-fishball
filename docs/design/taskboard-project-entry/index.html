@@ -1,0 +1,86 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taskboard · Project 卡片评审</title>
+<style>
+body{max-width:800px;margin:6vh auto;padding:16px;background:#edf2f6;color:#203245;font:14px system-ui}
+button{cursor:pointer;border:1px solid #ccd6df;border-radius:8px;padding:7px 12px;background:white;color:inherit;margin:3px}
+main{margin:16px 0}svg{width:100%;height:auto;display:block} [data-go]{cursor:pointer;outline:none}
+[data-go]:focus-visible rect:first-child{stroke:#174fc3;stroke-width:2.5}.tile:hover rect:first-child{fill:#c2d9f8}
+</style><h2>Projects · 整卡进入会话</h2>
+<nav aria-label="评审场景"></nav><main aria-live="polite" tabindex="-1"></main>
+<p>评审工具 · 点卡片或用 Tab + Enter / Space。点「列表」返回。示例数据，不连接真实会话。</p>
+<script>
+const notes = {
+  list:["列表", "移除右侧按钮与占位，保留项目摘要。"],
+  area:["点击范围", "虚线内均可点击，包括图标、计数、子项目名称与右侧空白。"],
+  hover:["悬停", "整卡使用主会话主题色 30%，图标无独立高亮。"],
+  focus:["键盘焦点", "每张卡一个焦点，Enter 或空格进入。"],
+  project:["进入后", "会话与右侧任务板切换到同一个项目。"],
+  pending:["未启动", "保留当前会话与草稿，提示启动；不自动创建会话。"],
+  main:["Default 示例", "仅当已有 Default 卡时，点它回到 main。"]
+}
+const names = ["Fishball Core", "DSH 插件", "Fishball Instance", "Default Project", "Docs"]
+const ink="#1d3043", muted="#576b80", blue="#174fc3", line="#d7e0ea"
+const box=(x,y,w,h,fill="#fff",stroke=line,r=9,extra="")=>
+  `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${fill}" stroke="${stroke}" ${extra}/>`
+const label=(x,y,value,size=14,color=ink,bold=400)=>
+  `<text x="${x}" y="${y}" font-size="${size}" fill="${color}" font-weight="${bold}">${value}</text>`
+const action=(go,name,body,cls="")=>
+  `<g class="${cls}" tabindex="0" role="button" aria-label="${name}" data-go="${go}">${body}</g>`
+function canvas(scene, id=0, completed=false){
+  const [title,note]=notes[scene], opened=scene==="project", root=opened? names[id]:"Default Project"
+  const card=(i,pos)=>{
+    const x=280+pos%2*242, y=174+Math.floor(pos/2)*106, first=pos===0
+    const area=first && scene==="area", focus=first && scene==="focus"
+    const face=box(x,y,234,98,first && scene==="hover"?"#c2d9f8":"#fff",focus||area?blue:line,9,
+      area?`stroke-width="2" stroke-dasharray="6 4"`:focus?`stroke-width="2.5"`:"")
+    const folder=`<path transform="translate(${x+15} ${y+18})" d="M0 1h8l3 3h11v14H0Z M0 7h22" fill="none" stroke="#466587" stroke-width="1.7" stroke-linejoin="round"/>`
+    return action(i,"打开会话："+names[i],face+folder+label(x+48,y+32,names[i],14,ink,600)+
+      label(x+12,y+60,["进行中  2     待办  3","待办  4","进行中  1","待办  8","已完成  2"][i],13,muted)+
+      label(x+12,y+83,["Runtime · Connector","Market · CLI","Lab",""," "][i],12,muted),"tile")
+  }
+  const cards=scene==="main"?[3,0,1]:[0,1,2]
+  if(completed) cards.push(4)
+  const filter=action("filter","Show completed",box(604,133,151,30,"#fff","none")+box(612,141,14,14,completed?blue:"white",muted,3)+label(634,153,"Show completed",13))
+  const tasks=["整理运行时接口","更新插件清单","检查实例连接","","归档文档"]
+  const detail=label(280,154,"Tasks",16,ink,600)+box(280,174,476,70)+label(296,200,tasks[id],14,ink,600)+
+    label(296,226,["进行中","待办","进行中","","已完成"][id],13,blue)+label(280,286,"子项目",14,muted)+
+    label(280,319,["Runtime · Connector","Market · CLI","Lab","","暂无子项目"][id])
+  return [`<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="960" viewBox="0 0 800 480" font-family="PingFang SC, Helvetica, sans-serif">`,
+    box(0,0,800,480,"#f4f7fb","none",0),label(24,34,"FISHBALL    /    TASKBOARD",13,blue,600),label(625,34,"设计稿  ·  "+title,13,muted),
+    box(24,56,752,344),box(258,56,1,344,line,"none",0),label(44,87,opened?"Project session":"Main session",13,muted),
+    label(44,117,opened?root:"main",19,ink,600),label(280,87,"Taskboard",13,muted),label(280,117,root,19,ink,600),
+    box(44,321,194,58,"#f7f9fc"),label(56,346,opened?"发送消息…":"草稿：整理本周计划",13,muted),
+    opened?detail:label(280,154,"Projects",16,ink,600)+filter+cards.map(card).join(""),
+    scene==="pending"?box(280,397,476,38,"#fff5dc","none")+label(292,421,"Fishball Instance 会话尚未启动，请在项目详情中重试启动。",13,"#83500d"):"",
+    label(26,461,title,15,blue,600),label(142,461,note,14),"</svg>"].join("\n")
+}
+const main=document.querySelector("main")
+let scene="list", completed=false
+function show(next,id=0){
+  scene=next
+  main.innerHTML=canvas(scene,id,completed)
+  main.querySelector("[data-go=filter]")?.setAttribute("aria-pressed",String(completed))
+}
+for(const [key,[title]] of Object.entries(notes)){
+  const tab=document.createElement("button")
+  tab.textContent=title
+  tab.onclick=()=>show(key)
+  document.querySelector("nav").append(tab)
+}
+function activate(e){
+  const target=e.target.closest("[data-go]")
+  if(!target || e.repeat) return
+  e.preventDefault()
+  const go=target.dataset.go
+  if(go==="filter"){
+    completed=!completed
+    show(scene)
+  }else show(go==="3"?"list":go==="2"?"pending":"project",Number(go))
+  const restored=main.querySelector(`[data-go="${go}"]`)
+  if(restored) restored.focus()
+  else main.focus()
+}
+main.onclick=activate
+main.onkeydown=e=>{if(["Enter"," "].includes(e.key)) activate(e)}
+show(scene)
+</script></html>
